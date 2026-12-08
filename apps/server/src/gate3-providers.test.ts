@@ -193,6 +193,32 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
     ).toThrow(/destination-restricted Docker gateway harness/);
   });
 
+  it('never forwards an API key with a native sign-in profile', () => {
+    const { root, projectDir, runtimeDir } = setupProject();
+    for (const provider of ['codex', 'claude'] as const) {
+      expect(() =>
+        prepareProviderSandbox({
+          runtimeDir,
+          projectDir,
+          sessionId: 'native-profile-test',
+          provider,
+          projectSummary: {},
+          shotsSummary: {},
+          passProviderAuthEnv: true,
+          osSandboxMode: 'disabled',
+          allowLiveExecution: true,
+          dockerRuntime: {
+            networkId: 'a'.repeat(64),
+            gatewayIpv4: '10.0.0.2',
+            imageId: `sha256:${'b'.repeat(64)}`,
+            profileVolumes: { [provider]: `kator-${provider}-profile` },
+          },
+          hostEnv: { PATH: '/usr/bin:/bin', HOME: path.join(root, 'host-home') },
+        }),
+      ).toThrow(/never forwards a provider API key/);
+    }
+  });
+
   it('does not chmod or remove an external sentinel reached through a sandbox symlink during cleanup', () => {
     const { root, projectDir, runtimeDir } = setupProject();
     const sentinelDir = path.join(root, 'outside-sandbox');
@@ -283,57 +309,98 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
     }
   });
 
-  it('runs Codex and Claude CLI adapters identically over shared contracts with sandbox flags, permission gating, and unavailable usage reporting', async () => {
+  it('runs native Codex and Claude conversations over Kator tools with permission gating, staging and native resume', async () => {
     const { root, pm } = setupProject();
-    const codexLog = path.join(root, 'codex-args.json');
-    const claudeLog = path.join(root, 'claude-args.json');
+    const codexLog = path.join(root, 'codex-log.jsonl');
+    const claudeLog = path.join(root, 'claude-log.jsonl');
     const codexStub = path.join(root, 'fake-codex.mjs');
     const claudeStub = path.join(root, 'fake-claude.mjs');
+    const trim = (ticks: string) => ({
+      kind: 'trim',
+      clipId: 'clip-01',
+      sourceIn: { ticks: '0', rateNumerator: 30000, rateDenominator: 1001 },
+      sourceOut: { ticks, rateNumerator: 30000, rateDenominator: 1001 },
+    });
 
+    // Codex App Server fake: JSON-RPC over stdio. A new thread stages one proposal; a resumed
+    // thread only reads the summary.
     writeExecutableStub(
       codexStub,
       `
 import fs from 'node:fs';
-fs.writeFileSync(${JSON.stringify(codexLog)}, JSON.stringify({ argv: process.argv.slice(2), envKeys: Object.keys(process.env) }));
-let stdin = '';
-process.stdin.on('data', (d) => (stdin += d));
-process.stdin.on('end', () => {
-  const proposal = {
-    summary: 'Codex trim clip-01 to 21 frames',
-    commands: [{
-      kind: 'trim',
-      clipId: 'clip-01',
-      sourceIn: { ticks: '0', rateNumerator: 30000, rateDenominator: 1001 },
-      sourceOut: { ticks: '21', rateNumerator: 30000, rateDenominator: 1001 },
-    }],
-  };
-  console.log(JSON.stringify({ type: 'thread.started', thread_id: 'codex-thread-99' }));
-  console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(proposal) } }));
-  console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 210, output_tokens: 48 } }));
-});`,
+import readline from 'node:readline';
+const log = (entry) => fs.appendFileSync(${JSON.stringify(codexLog)}, JSON.stringify(entry) + '\\n');
+log({ argv: process.argv.slice(2), envKeys: Object.keys(process.env) });
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+let thread = null;
+let resumed = false;
+let turn = null;
+const plan = [];
+const next = () => {
+  const step = plan.shift();
+  if (step) return send({ id: step.id, method: 'item/tool/call', params: { threadId: thread, turnId: turn, callId: step.id, tool: step.tool, arguments: step.args } });
+  send({ method: 'item/agentMessage/delta', params: { delta: 'Done.' } });
+  send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: 'Done.' } } });
+  send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 210, outputTokens: 48 } } } });
+  send({ method: 'turn/completed', params: { threadId: thread, turn: { id: turn, status: 'completed' } } });
+};
+for await (const line of readline.createInterface({ input: process.stdin })) {
+  const message = JSON.parse(line);
+  log({ in: message });
+  if (message.method === 'initialize') send({ id: message.id, result: {} });
+  else if (message.method === 'account/read') send({ id: message.id, result: { account: { type: 'chatgpt' } } });
+  else if (message.method === 'thread/start') { thread = 'codex-thread-99'; send({ id: message.id, result: { thread: { id: thread } } }); }
+  else if (message.method === 'thread/resume') { thread = message.params.threadId; resumed = true; send({ id: message.id, result: { thread: { id: thread } } }); }
+  else if (message.method === 'turn/start') {
+    turn = 'turn-' + (resumed ? 'resumed' : 'first');
+    send({ id: message.id, result: { turn: { id: turn } } });
+    plan.push({ id: 'call-1', tool: 'get_project_summary', args: {} });
+    if (!resumed) plan.push({ id: 'call-2', tool: 'propose_revision', args: { summary: 'Codex trim clip-01 to 21 frames', commands: [${JSON.stringify(trim('21'))}] } });
+    next();
+  } else if (message.id !== undefined && !message.method) next();
+}
+`,
     );
 
-    // Intentionally omit usage in Claude stub to verify missing usage stays available=false (never 0)
+    // Claude Code fake: stream-json on stdio, and an MCP client over the configured relay. A
+    // new session stages one proposal; a resumed session only reads the summary. No usage is
+    // reported, so usage must stay unavailable rather than zero.
     writeExecutableStub(
       claudeStub,
       `
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-fs.writeFileSync(${JSON.stringify(claudeLog)}, JSON.stringify({ argv: process.argv.slice(2), envKeys: Object.keys(process.env) }));
-let stdin = '';
-process.stdin.on('data', (d) => (stdin += d));
-process.stdin.on('end', () => {
-  const proposal = {
-    summary: 'Claude trim clip-01 to 24 frames',
-    commands: [{
-      kind: 'trim',
-      clipId: 'clip-01',
-      sourceIn: { ticks: '0', rateNumerator: 30000, rateDenominator: 1001 },
-      sourceOut: { ticks: '24', rateNumerator: 30000, rateDenominator: 1001 },
-    }],
-  };
-  console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'claude-sess-77' }));
-  console.log(JSON.stringify({ type: 'result', structured_output: proposal }));
-});`,
+import readline from 'node:readline';
+const argv = process.argv.slice(2);
+const log = (entry) => fs.appendFileSync(${JSON.stringify(claudeLog)}, JSON.stringify(entry) + '\\n');
+log({ argv, envKeys: Object.keys(process.env), env: { ENABLE_TOOL_SEARCH: process.env.ENABLE_TOOL_SEARCH } });
+const flag = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+const resumed = flag('--resume');
+const session = resumed ?? flag('--session-id');
+const server = JSON.parse(flag('--mcp-config')).mcpServers.kator;
+const mcp = spawn(process.execPath, server.args, { stdio: ['pipe', 'pipe', 'ignore'] });
+const replies = readline.createInterface({ input: mcp.stdout })[Symbol.asyncIterator]();
+let id = 0;
+const rpc = async (method, params) => {
+  mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) + '\\n');
+  return JSON.parse((await replies.next()).value);
+};
+const input = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const user = JSON.parse((await input.next()).value);
+log({ user });
+await rpc('initialize', { protocolVersion: '2025-06-18' });
+log({ tools: (await rpc('tools/list', {})).result.tools.map((tool) => tool.name) });
+log({ call: await rpc('tools/call', { name: 'get_project_summary', arguments: {} }) });
+if (!resumed) {
+  log({ call: await rpc('tools/call', { name: 'propose_revision', arguments: { summary: 'Claude trim clip-01 to 24 frames', commands: [${JSON.stringify(trim('24'))}] } }) });
+  log({ call: await rpc('tools/call', { name: 'Bash', arguments: { command: 'id' } }) });
+}
+mcp.stdin.end();
+console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: session }));
+console.log(JSON.stringify({ type: 'stream_event', session_id: session, event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Done.' } } }));
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Done.', session_id: session }));
+await input.next();
+`,
     );
 
     try {
@@ -354,53 +421,176 @@ process.stdin.on('end', () => {
 
       const codexSess = sm.startSession({
         provider: 'codex',
-        model: 'gpt-5-mini',
+        model: 'gpt-test',
         prompt: 'Trim clip-01',
         consentGranted: true,
       });
       const codexDone = await sm.waitForSessionSettled(codexSess.sessionId);
       expect(codexDone.status).toBe('completed');
       expect(codexDone.threadId).toBe('codex-thread-99');
+      expect(codexDone.providerResumable).toBe(true);
       expect(codexDone.usage.available).toBe(true);
       expect(codexDone.usage.inputTokens).toBe(210);
 
-      const codexInv = JSON.parse(fs.readFileSync(codexLog, 'utf8')) as {
-        argv: string[];
-        envKeys: string[];
-      };
-      expect(codexInv.argv).toContain('--sandbox');
-      expect(codexInv.argv[codexInv.argv.indexOf('--sandbox') + 1]).toBe('read-only');
-      expect(codexInv.argv).toContain('--ignore-user-config');
-      expect(codexInv.argv).toContain('--ignore-rules');
-      expect(codexInv.argv).toContain('model_reasoning_effort="low"');
+      const codexEntries = fs
+        .readFileSync(codexLog, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, any>);
+      const codexArgv = codexEntries[0]!['argv'] as string[];
+      expect(codexArgv).toContain('app-server');
+      expect(codexArgv).toContain('--stdio');
+      for (const feature of ['shell_tool', 'unified_exec', 'apps']) {
+        expect(codexArgv.join(' ')).toContain(`--disable ${feature}`);
+      }
+      const threadStart = codexEntries.find((entry) => entry['in']?.method === 'thread/start');
+      expect(threadStart!['in'].params).toMatchObject({
+        sandbox: 'read-only',
+        approvalPolicy: 'never',
+        allowProviderModelFallback: false,
+      });
+      expect(
+        (threadStart!['in'].params.dynamicTools as { name: string }[]).map((tool) => tool.name),
+      ).toEqual(['get_project_summary', 'find_shots', 'propose_revision']);
+      const turnStart = codexEntries.find((entry) => entry['in']?.method === 'turn/start');
+      expect(turnStart!['in'].params).toMatchObject({ model: 'gpt-test', effort: 'low' });
+      const toolReplies = codexEntries.filter(
+        (entry) => entry['in'] && entry['in'].id !== undefined && !entry['in'].method,
+      );
+      expect(toolReplies.map((entry) => entry['in'].result.success)).toEqual([true, true]);
+      expect(JSON.stringify(toolReplies)).not.toContain(pm.projectDir);
+
+      // Native resume continues the same thread without staging.
+      sm.resumeSession(codexSess.sessionId, { prompt: 'Continue', consentGranted: true });
+      const codexResumed = await sm.waitForSessionSettled(codexSess.sessionId);
+      expect(codexResumed.status).toBe('completed');
+      expect(codexResumed.threadId).toBe('codex-thread-99');
+      expect(
+        fs
+          .readFileSync(codexLog, 'utf8')
+          .split('\n')
+          .filter((line) => line.includes('"thread/resume"')),
+      ).toHaveLength(1);
 
       const claudeSess = sm.startSession({
         provider: 'claude',
-        model: 'sonnet',
+        model: 'claude-test',
         prompt: 'Trim clip-01',
         consentGranted: true,
       });
       const claudeDone = await sm.waitForSessionSettled(claudeSess.sessionId);
       expect(claudeDone.status).toBe('completed');
-      expect(claudeDone.threadId).toBe('claude-sess-77');
+      expect(claudeDone.threadId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(claudeDone.providerResumable).toBe(true);
       // Unavailable metrics remain available=false, null (not fabricated zero)
       expect(claudeDone.usage.available).toBe(false);
       expect(claudeDone.usage.inputTokens).toBeNull();
 
-      const claudeInv = JSON.parse(fs.readFileSync(claudeLog, 'utf8')) as { argv: string[] };
-      expect(claudeInv.argv).toContain('--restricted');
-      expect(claudeInv.argv[claudeInv.argv.indexOf('--effort') + 1]).toBe('medium');
-      expect(claudeInv.argv).toContain('--strict-mcp-config');
-      expect(claudeInv.argv).toContain('--no-session-persistence');
-      expect(claudeInv.argv[claudeInv.argv.indexOf('--tools') + 1]).toBe('');
+      const claudeEntries = fs
+        .readFileSync(claudeLog, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, any>);
+      const claudeArgv = claudeEntries[0]!['argv'] as string[];
+      expect(claudeArgv[claudeArgv.indexOf('--tools') + 1]).toBe('');
+      expect(claudeArgv).toContain('--strict-mcp-config');
+      expect(claudeArgv).not.toContain('--bare');
+      expect(claudeArgv[claudeArgv.indexOf('--permission-mode') + 1]).toBe('dontAsk');
+      expect(claudeArgv[claudeArgv.indexOf('--effort') + 1]).toBe('medium');
+      expect(claudeArgv[claudeArgv.indexOf('--session-id') + 1]).toBe(claudeDone.threadId);
+      expect(claudeEntries[0]!['env']).toEqual({ ENABLE_TOOL_SEARCH: 'false' });
+      expect(claudeEntries[0]!['envKeys']).not.toContain('ANTHROPIC_API_KEY');
+      expect(claudeEntries.find((entry) => entry['tools'])!['tools']).toEqual([
+        'get_project_summary',
+        'find_shots',
+        'propose_revision',
+      ]);
+      const calls = claudeEntries.filter((entry) => entry['call']).map((entry) => entry['call']);
+      expect(calls.map((call) => call.result.isError)).toEqual([false, false, true]);
+      expect(JSON.stringify(calls)).not.toContain(pm.projectDir);
 
+      sm.resumeSession(claudeSess.sessionId, { prompt: 'Continue', consentGranted: true });
+      const claudeResumed = await sm.waitForSessionSettled(claudeSess.sessionId);
+      expect(claudeResumed.status).toBe('completed');
+      expect(claudeResumed.threadId).toBe(claudeDone.threadId);
+      const resumedArgv = fs
+        .readFileSync(claudeLog, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, any>)
+        .filter((entry) => entry['argv'])
+        .at(-1)!['argv'] as string[];
+      expect(resumedArgv[resumedArgv.indexOf('--resume') + 1]).toBe(claudeDone.threadId);
+
+      // Each new conversation staged exactly one proposal; nothing applied before approval.
       const proposals = pm.store.listProposals('proj-cli');
       expect(proposals.length).toBe(2);
+      expect(pm.readState().metadata.activeRevision).toBe('rev-0001');
       const codexProp = proposals.find((p) => p.sessionId === codexSess.sessionId);
       expect(codexProp?.status).toBe('reviewable');
       const applied = await pm.approveProposal(String(codexProp?.proposalId), 'rev-0001');
       expect(applied.revisionId).toBe('rev-0002');
       expect(pm.verifyOriginalsIntegrity()).toEqual({ ok: true, checkedCount: 1 });
+    } finally {
+      pm.close();
+    }
+  });
+
+  it('refuses to stage when the user declines the permission prompt', async () => {
+    const { root, pm } = setupProject();
+    const claudeStub = path.join(root, 'fake-claude-decline.mjs');
+    const declineLog = path.join(root, 'decline.jsonl');
+    writeExecutableStub(
+      claudeStub,
+      `
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import readline from 'node:readline';
+const argv = process.argv.slice(2);
+const session = argv[argv.indexOf('--session-id') + 1];
+const server = JSON.parse(argv[argv.indexOf('--mcp-config') + 1]).mcpServers.kator;
+const mcp = spawn(process.execPath, server.args, { stdio: ['pipe', 'pipe', 'ignore'] });
+const replies = readline.createInterface({ input: mcp.stdout })[Symbol.asyncIterator]();
+const input = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+await input.next();
+mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'propose_revision', arguments: { summary: 'Trim', commands: [{ kind: 'trim', clipId: 'clip-01', sourceIn: { ticks: '0', rateNumerator: 30000, rateDenominator: 1001 }, sourceOut: { ticks: '10', rateNumerator: 30000, rateDenominator: 1001 } }] } } }) + '\\n');
+fs.writeFileSync(${JSON.stringify(declineLog)}, (await replies.next()).value);
+mcp.stdin.end();
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Not staged.', session_id: session }));
+await input.next();
+`,
+    );
+    try {
+      const sm = new SessionManager(pm, {
+        adapters: [new ClaudeCliAdapter()],
+        policy: {
+          allowLiveExecution: false,
+          claudeExecutablePath: claudeStub,
+          osSandboxMode: 'disabled',
+          allowHermeticTestExecutables: true,
+        },
+      });
+      const sess = sm.startSession({
+        provider: 'claude',
+        model: 'claude-test',
+        prompt: 'Trim',
+        consentGranted: true,
+      });
+      for (let i = 0; i < 200; i += 1) {
+        const requested = sm
+          .getSessionSnapshot(sess.sessionId)
+          .events.find((event) => event.type === 'permission.requested');
+        if (requested) {
+          sm.resolvePermission(String(requested.payload['permissionId']), false);
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const done = await sm.waitForSessionSettled(sess.sessionId);
+      expect(done.status).toBe('completed');
+      expect(JSON.parse(fs.readFileSync(declineLog, 'utf8')).result.isError).toBe(true);
+      expect(pm.store.listProposals('proj-cli')).toHaveLength(0);
+      expect(pm.readState().metadata.activeRevision).toBe('rev-0001');
     } finally {
       pm.close();
     }
@@ -427,7 +617,7 @@ setInterval(() => {}, 1000);
     writeExecutableStub(
       unsafeStub,
       `
-console.log(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'rm -rf .' } }));
+console.log(JSON.stringify({ method: 'item/started', params: { item: { type: 'commandExecution', command: 'rm -rf .' } } }));
 `,
     );
 

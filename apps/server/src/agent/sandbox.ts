@@ -1,4 +1,5 @@
 import {
+  CODEX_PROFILE_UID,
   assertProviderDockerRuntime,
   dockerCommand,
   dockerEnv,
@@ -24,6 +25,13 @@ export interface SandboxLaunchSpec {
   readonly workspaceDir: string;
 }
 
+/** A host path Kator owns, exposed to the provider at a fixed sandbox path. */
+export interface SandboxMount {
+  readonly source: string;
+  readonly target: string;
+  readonly writable?: boolean;
+}
+
 export interface PreparedProviderSandbox {
   readonly useOsSandbox: boolean;
   readonly hostRootDir: string;
@@ -33,6 +41,8 @@ export interface PreparedProviderSandbox {
   readonly containerFilesDir: string;
   readonly containerWorkspaceDir: string;
   writeReadOnlyFile(filename: string, content: string): string;
+  /** The path the provider sees for a mount target: the target when contained, else the source. */
+  pathFor(target: string): string;
   buildLaunchSpec(executable: string, args: readonly string[]): SandboxLaunchSpec;
   cleanup(): void;
 }
@@ -149,15 +159,40 @@ export function prepareProviderSandbox(input: {
   readonly hostEnv?: NodeJS.ProcessEnv;
   readonly dockerRuntime?: ProviderDockerRuntime | undefined;
   readonly acceptProviderBillingRisk?: boolean | undefined;
+  readonly mounts?: readonly SandboxMount[] | undefined;
+  /**
+   * Persistent per-session provider state outside Docker (Docker uses the profile volume).
+   * Kator owns it; cleanup leaves it so the native conversation can resume.
+   */
+  readonly stateDir?: string | undefined;
 }): PreparedProviderSandbox {
   const hostEnv = input.hostEnv ?? process.env;
   const docker = input.dockerRuntime;
+  const mounts = input.mounts ?? [];
+  for (const mount of mounts) {
+    if (
+      !path.isAbsolute(mount.source) ||
+      !/^\/(?:opt|run)\/kator-[a-z0-9-]+(?:\.[a-z]+)?$/.test(mount.target) ||
+      /[,"\r\n]/.test(mount.source)
+    ) {
+      throw new ServerOperationError('PERMISSION_DENIED', 'Invalid sandbox mount', 400);
+    }
+  }
+  // Native sign-in: the provider's own profile volume. API-key mode stays an explicit opt-in.
+  const profileVolume = docker?.profileVolumes?.[input.provider];
+  const nativeProfile = Boolean(profileVolume);
+  if (nativeProfile && input.passProviderAuthEnv) {
+    throw new ServerOperationError(
+      'PERMISSION_DENIED',
+      'Native sign-in never forwards a provider API key',
+      403,
+    );
+  }
   if (
     input.allowLiveExecution &&
     (!docker ||
       docker.offlineFixture ||
-      !input.acceptProviderBillingRisk ||
-      !input.passProviderAuthEnv)
+      (!nativeProfile && (!input.acceptProviderBillingRisk || !input.passProviderAuthEnv)))
   ) {
     throw new ServerOperationError(
       'PERMISSION_DENIED',
@@ -167,7 +202,7 @@ export function prepareProviderSandbox(input: {
   }
   if (docker) assertProviderDockerRuntime(docker);
   const credentialName = input.provider === 'codex' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY';
-  if (input.allowLiveExecution && !hostEnv[credentialName]) {
+  if (input.allowLiveExecution && !nativeProfile && !hostEnv[credentialName]) {
     throw new ServerOperationError(
       'PROVIDER_CONSENT_REQUIRED',
       'Dedicated provider API key required',
@@ -193,7 +228,8 @@ export function prepareProviderSandbox(input: {
   const hostRootDir = path.join(sandboxParent, `${input.sessionId}-${randomUUID().slice(0, 8)}`);
   const hostHomeDir = path.join(hostRootDir, 'home');
   const hostTmpDir = path.join(hostRootDir, 'tmp');
-  const hostConfigDir = path.join(hostRootDir, 'config');
+  const hostConfigDir =
+    input.stateDir && !docker ? input.stateDir : path.join(hostRootDir, 'config');
   const hostFilesDir = path.join(hostRootDir, 'files');
   const hostWorkspaceDir = path.join(hostRootDir, 'workspace');
 
@@ -322,6 +358,12 @@ export function prepareProviderSandbox(input: {
         return path.posix.join(containerFilesDir, filename);
       },
 
+      pathFor(target: string): string {
+        const mount = mounts.find((item) => item.target === target);
+        if (!mount) throw new Error('Unknown sandbox mount');
+        return useOsSandbox ? mount.target : mount.source;
+      },
+
       buildLaunchSpec(executable: string, finalArgs: readonly string[]): SandboxLaunchSpec {
         if (!finalized) {
           fs.chmodSync(hostFilesDir, 0o555);
@@ -370,8 +412,25 @@ export function prepareProviderSandbox(input: {
             if (/[,"\r\n]/.test(source)) throw new Error('Invalid Docker bind path');
             return `type=bind,source=${source},target=${target},readonly`;
           };
-          const uid = process.getuid!();
-          const gid = process.getgid!();
+          // Codex profiles belong to the harness login uid; Claude runs as the host uid so its
+          // MCP relay can reach Kator's 0600 socket.
+          const codexProfile = nativeProfile && input.provider === 'codex';
+          const uid = codexProfile ? CODEX_PROFILE_UID : process.getuid!();
+          const gid = codexProfile ? CODEX_PROFILE_UID : process.getgid!();
+          const extraMounts = mounts.flatMap((mount) => [
+            '--mount',
+            mount.writable
+              ? `type=bind,source=${mount.source},target=${mount.target}`
+              : bind(mount.source, mount.target),
+          ]);
+          // Codex code mode needs its host binary beside the executable, or it fails closed.
+          const codeModeHost = path.join(path.dirname(binary), 'codex-code-mode-host');
+          if (input.provider === 'codex' && fs.existsSync(codeModeHost)) {
+            extraMounts.push(
+              '--mount',
+              bind(fs.realpathSync(codeModeHost), '/opt/codex-code-mode-host'),
+            );
+          }
           const name = `kator-provider-${randomUUID()}`;
           dockerContainer = name;
           return {
@@ -403,16 +462,25 @@ export function prepareProviderSandbox(input: {
               bind(hostWorkspaceDir, '/sandbox/workspace'),
               '--mount',
               bind(hostFilesDir, '/sandbox/files'),
+              ...extraMounts,
+              ...(nativeProfile
+                ? [
+                    '--mount',
+                    `type=volume,source=${profileVolume},target=/var/lib/kator-${input.provider}`,
+                  ]
+                : ['--env', credentialName]),
               '--workdir',
               '/sandbox/workspace',
-              '--env',
-              credentialName,
               '--entrypoint',
               '/bin/sh',
               docker.imageId,
               '/opt/kator-gate3-harness/provider-entrypoint.sh',
               docker.gatewayIpv4,
-              docker.offlineFixture ? 'fixture' : 'gateway',
+              nativeProfile
+                ? `${input.provider}-profile`
+                : docker.offlineFixture
+                  ? 'fixture'
+                  : 'gateway',
               String(uid),
               String(gid),
               input.provider,
@@ -421,7 +489,9 @@ export function prepareProviderSandbox(input: {
             cwd: hostWorkspaceDir,
             env: {
               ...dockerEnv,
-              ...(input.allowLiveExecution ? { [credentialName]: hostEnv[credentialName]! } : {}),
+              ...(input.allowLiveExecution && !nativeProfile
+                ? { [credentialName]: hostEnv[credentialName]! }
+                : {}),
             },
             containedWithOsSandbox: true,
             networkEgressRestricted: true,
@@ -535,6 +605,9 @@ export function prepareProviderSandbox(input: {
           hostWorkspaceDir,
           '/sandbox/workspace',
         );
+        for (const mount of mounts) {
+          bwrapArgs.push(mount.writable ? '--bind' : '--ro-bind', mount.source, mount.target);
+        }
 
         let containerCommand = '';
         let containerArgs: readonly string[] = finalArgs;

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type { EditCommand, ProposalRecord, ProviderKind } from '@kator/contracts';
 import { CoreValidationError, validateEditCommand } from '@kator/core';
@@ -241,105 +241,62 @@ export function assertSafeAdapterInvocation(input: {
     }
   }
 
+  const hasPair = (flag: string, value: string): boolean => {
+    for (let i = 0; i < input.rawArgs.length - 1; i += 1) {
+      if (input.rawArgs[i] === flag && input.rawArgs[i + 1] === value) return true;
+    }
+    return false;
+  };
   if (input.provider === 'codex') {
-    const sandboxIdx = input.rawArgs.indexOf('--sandbox');
-    const cdIdx = input.rawArgs.indexOf('--cd');
-    const hasDisable = (feat: string): boolean => {
-      for (let i = 0; i < input.rawArgs.length - 1; i += 1) {
-        if (input.rawArgs[i] === '--disable' && input.rawArgs[i + 1] === feat) return true;
-      }
-      return false;
-    };
+    // App Server over stdio; the thread itself is started read-only with approvals off.
     if (
-      sandboxIdx === -1 ||
-      input.rawArgs[sandboxIdx + 1] !== 'read-only' ||
-      !input.rawArgs.includes('--ignore-user-config') ||
-      !input.rawArgs.includes('--ignore-rules') ||
-      !hasDisable('shell_tool') ||
-      !hasDisable('unified_exec') ||
-      cdIdx === -1 ||
-      input.rawArgs[cdIdx + 1] !== input.sandbox.containerWorkspaceDir
+      !input.rawArgs.includes('app-server') ||
+      !input.rawArgs.includes('--stdio') ||
+      !hasPair('--disable', 'shell_tool') ||
+      !hasPair('--disable', 'unified_exec') ||
+      !hasPair('--disable', 'apps')
     ) {
       throw new ServerOperationError(
         'PERMISSION_DENIED',
-        'Codex invocation failed preflight read-only and shell-disable containment assertions',
+        'Codex invocation failed preflight shell-disable containment assertions',
         403,
       );
     }
   } else {
-    const toolsIdx = input.rawArgs.indexOf('--tools');
-    const permModeIdx = input.rawArgs.indexOf('--permission-mode');
-    const permPromptsIdx = input.rawArgs.indexOf('--permission-prompts');
+    const allowedIdx = input.rawArgs.indexOf('--allowedTools');
+    const allowed = allowedIdx === -1 ? [] : (input.rawArgs[allowedIdx + 1] ?? '').split(',');
+    const mcpIdx = input.rawArgs.indexOf('--mcp-config');
+    let mcpServers: unknown = null;
+    try {
+      mcpServers = JSON.parse(input.rawArgs[mcpIdx + 1] ?? '')['mcpServers'];
+    } catch {
+      mcpServers = null;
+    }
     if (
-      !input.rawArgs.includes('--restricted') ||
+      !hasPair('--tools', '') ||
       !input.rawArgs.includes('--strict-mcp-config') ||
-      !input.rawArgs.includes('--no-session-persistence') ||
-      !input.rawArgs.includes('--disallowedTools') ||
-      toolsIdx === -1 ||
-      input.rawArgs[toolsIdx + 1] !== '' ||
-      permModeIdx === -1 ||
-      input.rawArgs[permModeIdx + 1] !== 'manual' ||
-      permPromptsIdx === -1 ||
-      input.rawArgs[permPromptsIdx + 1] !== 'none'
+      !hasPair('--permission-mode', 'dontAsk') ||
+      allowed.length === 0 ||
+      !allowed.every((tool) => /^mcp__kator__[a-z_]+$/.test(tool)) ||
+      mcpIdx === -1 ||
+      !mcpServers ||
+      typeof mcpServers !== 'object' ||
+      Object.keys(mcpServers).join(',') !== 'kator'
     ) {
       throw new ServerOperationError(
         'PERMISSION_DENIED',
-        'Claude invocation failed preflight restricted/no-tools containment assertions',
+        'Claude invocation failed preflight no-built-in-tools containment assertions',
         403,
       );
     }
   }
 }
 
-export function buildCompactProjectPrompt(input: {
-  readonly userPrompt: string;
-  readonly summary: unknown;
-  readonly shots: unknown;
-}): string {
-  return [
-    'You are preparing a Kator editing proposal.',
-    'Do not attempt direct shell commands, file reads/writes, or external tools; output ONLY structured JSON matching { "summary": string, "commands": EditCommand[] }.',
-    `Project summary JSON: ${JSON.stringify(input.summary)}`,
-    `Available media metadata JSON: ${JSON.stringify(input.shots)}`,
-    `User request: ${input.userPrompt}`,
-  ].join('\n');
-}
-
-/** Parses structured provider output and validates every discriminated EditCommand at runtime. */
-export function parseStructuredProposalPayload(rawText: string): {
+/** Validates `propose_revision` arguments and every discriminated EditCommand at runtime. */
+export function validateProposalPayload(candidate: unknown): {
   summary: string;
   commands: EditCommand[];
 } {
-  let candidate: unknown;
-  if (rawText.length > 1024 * 1024) {
-    throw new ServerOperationError(
-      'UNSUPPORTED_MUTATION',
-      'Proposal JSON exceeded 1 MiB limit',
-      400,
-    );
-  }
-  try {
-    candidate = JSON.parse(rawText);
-  } catch {
-    const match = /\{[\s\S]*\}/.exec(rawText);
-    if (!match) {
-      throw new ServerOperationError(
-        'UNSUPPORTED_MUTATION',
-        'Provider did not emit valid structured JSON proposal output',
-        400,
-      );
-    }
-    try {
-      candidate = JSON.parse(match[0]);
-    } catch {
-      throw new ServerOperationError(
-        'UNSUPPORTED_MUTATION',
-        'Provider emitted malformed JSON proposal output',
-        400,
-      );
-    }
-  }
-
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
     throw new ServerOperationError(
       'UNSUPPORTED_MUTATION',
@@ -359,7 +316,7 @@ export function parseStructuredProposalPayload(rawText: string): {
   ) {
     throw new ServerOperationError(
       'UNSUPPORTED_MUTATION',
-      'Proposal JSON must include bounded non-empty summary and >=1 EditCommand',
+      'Proposal must include a bounded non-empty summary and at least one EditCommand',
       400,
     );
   }
@@ -385,12 +342,20 @@ export function parseStructuredProposalPayload(rawText: string): {
  * - hard execution timeout & bounded stdout/stderr/line buffers
  * - race-safe detached process group cancellation & EPIPE guards
  */
+/** Writes to a running provider over its stdin, or ends the run with an error. */
+export interface NdjsonIo {
+  write(message: unknown): void;
+  end(): void;
+  fail(error: unknown): void;
+}
+
 export async function runContainedNdjsonCli(input: {
   readonly provider: Exclude<ProviderKind, 'mock'>;
   readonly launchSpec: SandboxLaunchSpec;
-  readonly stdinPrompt: string;
+  /** Initial stdin lines. Stdin stays open until the adapter calls `io.end()`. */
+  readonly stdinLines: readonly unknown[];
   readonly ctx: ProviderTurnContext;
-  readonly onNdjsonEvent: (event: Record<string, unknown>) => void;
+  readonly onNdjsonEvent: (event: Record<string, unknown>, io: NdjsonIo) => void;
 }): Promise<{ exitCode: number | null; signal: NodeJS.Signals | null; stderr: string }> {
   const timeoutMs = boundedPositiveInteger(
     input.ctx.policy.executionTimeoutMs,
@@ -474,11 +439,26 @@ export async function runContainedNdjsonCli(input: {
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
     try {
-      input.onNdjsonEvent(parsed as Record<string, unknown>);
+      input.onNdjsonEvent(parsed as Record<string, unknown>, io);
     } catch (err) {
       callbackError = err;
       stopProcessGroupNow();
     }
+  };
+
+  const io: NdjsonIo = {
+    write(message) {
+      if (terminating || child.stdin.destroyed || child.stdin.writableEnded) return;
+      child.stdin.write(`${JSON.stringify(message)}\n`);
+    },
+    end() {
+      if (!child.stdin.destroyed) child.stdin.end();
+    },
+    fail(error) {
+      if (callbackError || terminalError) return;
+      callbackError = error;
+      stopProcessGroupNow();
+    },
   };
 
   const onAbort = () => {
@@ -553,8 +533,7 @@ export async function runContainedNdjsonCli(input: {
   });
 
   try {
-    child.stdin.write(input.stdinPrompt);
-    child.stdin.end();
+    for (const line of input.stdinLines) io.write(line);
   } catch {
     // Synchronous write race handled cleanly via close/error listeners.
   }
@@ -609,65 +588,140 @@ export async function runContainedNdjsonCli(input: {
   }
 }
 
-/** Stages a validated CLI proposal through Kator's permission prompt and ScopedProjectToolRouter. */
-export async function stageCliProposal(
-  ctx: ProviderTurnContext,
-  proposalPayload: { summary: string; commands: EditCommand[] },
-): Promise<ProposalRecord> {
-  const approved = await ctx.requestPermission(
-    'propose_revision',
-    `${ctx.provider}: ${proposalPayload.summary}`,
-    'propose',
+/** Kator tools offered to native provider conversations. Kator executes every call. */
+export const KATOR_NATIVE_TOOLS = [
+  {
+    name: 'get_project_summary',
+    description: 'Read the current Kator project summary, revision and clip timing.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'find_shots',
+    description: 'List the project media assets and their durations.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'propose_revision',
+    description:
+      'Stage one editing proposal for human review. It never applies edits; the user approves in Kator.',
+    inputSchema: PROPOSAL_JSON_SCHEMA as unknown as Record<string, unknown>,
+  },
+] as const;
+
+/**
+ * Where a native conversation persists: the provider profile volume in Docker, or a Kator-owned
+ * per-session directory outside Docker. Fixture and API-key Docker runs keep state in a
+ * throwaway home, so they are not resumable.
+ */
+export function nativeStatePlan(ctx: ProviderTurnContext): {
+  readonly stateDir: string | undefined;
+  readonly resumable: boolean;
+} {
+  const docker = ctx.policy.dockerRuntime;
+  if (docker)
+    return {
+      stateDir: undefined,
+      resumable: Boolean(docker.profileVolumes?.[ctx.provider as 'codex' | 'claude']),
+    };
+  const stateDir = path.join(
+    ctx.sandboxRuntimeDir,
+    'provider-state',
+    `${ctx.provider}-${ctx.sessionId.replace(/[^A-Za-z0-9_-]/g, '')}`,
   );
-  if (!approved) {
-    throw new ServerOperationError(
-      'PERMISSION_DENIED',
-      `Permission denied to stage ${ctx.provider} proposal`,
-      403,
-    );
-  }
-  return (await ctx.callTool('propose_revision', {
-    baseRevision: ctx.baseRevision,
-    summary: proposalPayload.summary,
-    requestId: `${ctx.provider}-${ctx.sessionId}`,
-    commands: proposalPayload.commands,
-  })) as ProposalRecord;
+  fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  return { stateDir, resumable: true };
 }
 
-/** Creates an isolated per-turn temp workspace containing runtime schema/config JSON and cleans it automatically. */
-export async function withProviderConfigTempDir<T>(
-  fn: (tempDir: string) => Promise<T>,
-): Promise<T> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-cli-cfg-'));
+export const KATOR_NATIVE_INSTRUCTIONS =
+  'You are editing a Kator video project. Use only the Kator tools. Read the project with get_project_summary before proposing. Stage at most one proposal per turn with propose_revision; the user reviews and approves it in Kator.';
+
+/** Per-turn state shared by a native adapter's tool calls. */
+export interface NativeTurnState {
+  stagedProposal?: ProposalRecord;
+  toolCalls: number;
+}
+
+/**
+ * Executes one provider tool call through Kator's permission prompt and scoped router.
+ * Returns bounded text for the provider; error details stay server-side.
+ */
+export async function callNativeKatorTool(
+  ctx: ProviderTurnContext,
+  state: NativeTurnState,
+  name: string,
+  args: unknown,
+): Promise<{ readonly isError: boolean; readonly text: string }> {
+  state.toolCalls += 1;
+  if (state.toolCalls > 32) return { isError: true, text: 'Tool call limit reached for this turn' };
+  if (!KATOR_NATIVE_TOOLS.some((tool) => tool.name === name)) {
+    return { isError: true, text: 'Tool unavailable' };
+  }
   try {
-    return await fn(dir);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    if (name !== 'propose_revision') {
+      return { isError: false, text: JSON.stringify(await ctx.callTool(name, {})) };
+    }
+    if (state.stagedProposal) {
+      return { isError: true, text: 'A proposal is already staged in this turn' };
+    }
+    const proposal = validateProposalPayload(args);
+    const approved = await ctx.requestPermission(
+      'propose_revision',
+      `${ctx.provider}: ${proposal.summary}`,
+      'propose',
+    );
+    if (!approved) return { isError: true, text: 'The user declined to stage this proposal' };
+    const staged = (await ctx.callTool('propose_revision', {
+      baseRevision: ctx.baseRevision,
+      summary: proposal.summary,
+      requestId: `${ctx.provider}-${ctx.sessionId}-${randomUUID().slice(0, 8)}`,
+      commands: proposal.commands,
+    })) as ProposalRecord;
+    state.stagedProposal = staged;
+    return {
+      isError: false,
+      text: JSON.stringify({
+        proposalId: staged.proposalId,
+        status: staged.status,
+        note: 'Staged for review. Kator applies it only after the user approves.',
+      }),
+    };
+  } catch (err) {
+    const code = err instanceof ServerOperationError ? err.code : 'TOOL_FAILED';
+    return { isError: true, text: `Kator rejected the request (${code})` };
   }
 }
 
-export function buildUnavailableOrPartialResult(
-  threadId: string,
-  proposal: ProposalRecord,
-  exitCode: number | null,
-  latencyMs: number,
-  usage?: { inputTokens?: number | null; outputTokens?: number | null; costUsd?: number | null },
-): ProviderTurnResult {
-  const hasUsage =
-    typeof usage?.inputTokens === 'number' || typeof usage?.outputTokens === 'number';
+/** Builds the turn result. Unavailable metrics stay null, never zero. */
+export function buildNativeTurnResult(input: {
+  readonly providerSessionRef: string;
+  readonly message: string;
+  readonly state: NativeTurnState;
+  readonly exitCode: number | null;
+  readonly latencyMs: number;
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly costUsd?: number | null;
+  /** Only when the provider's conversation store outlives this process. */
+  readonly resumable: boolean;
+}): ProviderTurnResult {
+  const available = input.inputTokens !== null || input.outputTokens !== null;
   return {
-    threadId,
-    message: `Staged proposal ${proposal.proposalId} (${proposal.status})`,
-    stagedProposal: proposal,
-    exitCode,
-    providerResumable: false,
-    providerSessionRef: null,
+    threadId: input.providerSessionRef,
+    message:
+      input.message.slice(0, 2000) ||
+      (input.state.stagedProposal
+        ? `Staged proposal ${input.state.stagedProposal.proposalId}`
+        : 'Turn completed'),
+    ...(input.state.stagedProposal ? { stagedProposal: input.state.stagedProposal } : {}),
+    exitCode: input.exitCode,
+    providerResumable: input.resumable,
+    providerSessionRef: input.resumable ? input.providerSessionRef : null,
     usage: {
-      available: hasUsage,
-      inputTokens: typeof usage?.inputTokens === 'number' ? usage.inputTokens : null,
-      outputTokens: typeof usage?.outputTokens === 'number' ? usage.outputTokens : null,
-      estimatedCostUsd: typeof usage?.costUsd === 'number' ? usage.costUsd : null,
-      latencyMs,
+      available,
+      inputTokens: input.inputTokens,
+      outputTokens: input.outputTokens,
+      estimatedCostUsd: input.costUsd ?? null,
+      latencyMs: input.latencyMs,
     },
   };
 }

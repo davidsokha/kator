@@ -19,6 +19,8 @@ for (const provider of ['CODEX', 'CLAUDE']) {
     if (!process.env[key]) throw new Error(`Missing ${key}`);
   }
 }
+// Rebuild so the fixture and entrypoint match this checkout (cached when unchanged).
+execFileSync('docker', ['build', '-q', '-t', tag, here], { stdio: 'ignore', timeout: 300_000 });
 const imageId = docker(['image', 'inspect', tag, '-f', '{{.Id}}']);
 const networkId = docker(['network', 'create', '--internal', name]);
 try {
@@ -77,6 +79,14 @@ try {
   );
   console.log(evidencePath);
 } finally {
+  // The fixture logs only request kinds and planned tool names.
+  if (process.env.KATOR_FIXTURE_LOG === '1') {
+    try {
+      console.log(docker(['logs', name]));
+    } catch {
+      console.error('Fixture log unavailable');
+    }
+  }
   for (const args of [
     ['rm', '-f', name],
     ['network', 'rm', networkId],

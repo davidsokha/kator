@@ -21,6 +21,25 @@ export type KatorMcpCall = (
 
 export const MAX_MCP_LINE_BYTES = 1024 * 1024;
 
+/**
+ * Source of the stdio relay Claude Code starts from `--mcp-config`. Kator writes it read-only
+ * for each turn; `tests/gate-3-harness/kator-mcp-relay.mjs` must stay identical.
+ */
+export const KATOR_MCP_RELAY_SOURCE = `import net from 'node:net';
+
+// Stdio MCP server entry for Claude Code's documented \`--mcp-config\` route.
+// It relays newline-delimited JSON-RPC bytes to the Kator socket and holds no
+// tool logic or project access: Kator answers every MCP request.
+const socketPath = process.argv[2];
+if (!socketPath) process.exit(2);
+const socket = net.connect(socketPath);
+socket.on('error', () => process.exit(1));
+socket.on('close', () => process.exit(0));
+process.stdin.on('end', () => socket.end());
+process.stdin.pipe(socket);
+socket.pipe(process.stdout);
+`;
+
 type JsonRpc = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonRpc =>
   value !== null && typeof value === 'object' && !Array.isArray(value);

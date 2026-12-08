@@ -8,7 +8,16 @@ export interface ProviderDockerRuntime {
   readonly gatewayIpv4: string;
   readonly imageId: string;
   readonly offlineFixture?: boolean;
+  /**
+   * Docker volumes holding each provider's own sign-in profile (`claude auth login` or
+   * `codex login`). The provider owns the credentials in it; Kator mounts it only. A provider
+   * with a profile volume needs no API key and none is forwarded.
+   */
+  readonly profileVolumes?: { readonly codex?: string; readonly claude?: string };
 }
+
+/** Codex profiles are created by the Gate 3 harness login, which runs as this uid. */
+export const CODEX_PROFILE_UID = 10001;
 
 export const dockerCommand = '/usr/bin/docker';
 export const dockerEnv = { PATH: '/usr/bin:/bin', DOCKER_HOST: 'unix:///var/run/docker.sock' };
@@ -22,6 +31,25 @@ export function assertProviderDockerRuntime(runtime: ProviderDockerRuntime): voi
     !process.getgid?.()
   ) {
     throw new ServerOperationError('PERMISSION_DENIED', 'Invalid provider Docker runtime', 403);
+  }
+  for (const volumeName of Object.values(runtime.profileVolumes ?? {})) {
+    if (runtime.offlineFixture || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(volumeName)) {
+      throw new ServerOperationError('PERMISSION_DENIED', 'Invalid provider profile volume', 403);
+    }
+    const volume = JSON.parse(
+      execFileSync(dockerCommand, ['volume', 'inspect', volumeName], {
+        env: dockerEnv,
+        encoding: 'utf8',
+        timeout: 5000,
+      }),
+    )[0];
+    if (volume?.Driver !== 'local' || Object.keys(volume.Options ?? {}).length) {
+      throw new ServerOperationError(
+        'PERMISSION_DENIED',
+        'Provider profile volume must be a plain local volume',
+        403,
+      );
+    }
   }
   const network = JSON.parse(
     execFileSync(dockerCommand, ['network', 'inspect', runtime.networkId], {

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  KATOR_MCP_RELAY_SOURCE,
   MAX_MCP_LINE_BYTES,
   handleMcpMessage,
   startKatorMcpSocket,
@@ -17,6 +18,14 @@ const tools: KatorMcpTool[] = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ];
+
+it('keeps the harness relay identical to the relay Kator writes for each turn', () => {
+  const harnessRelay = fs.readFileSync(
+    new URL('../../../../tests/gate-3-harness/kator-mcp-relay.mjs', import.meta.url),
+    'utf8',
+  );
+  expect(harnessRelay).toBe(KATOR_MCP_RELAY_SOURCE);
+});
 
 describe('handleMcpMessage', () => {
   it('answers initialize and lists only Kator tools', async () => {

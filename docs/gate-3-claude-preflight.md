@@ -13,7 +13,7 @@ Source: [Claude Code legal and compliance](https://code.claude.com/docs/en/legal
 | User signs in to the unmodified Claude Code binary with their own subscription | Permitted. The documentation states that nothing prevents "an end user from signing in to the unmodified Claude Code binary with their own Claude subscription." Sign-in "must complete through Anthropic's own flow". Developers "may not collect, store, or intermediate Claude.ai credentials or session tokens." |
 | Running Claude Code in a product | Requires "agreeing to our Commercial Terms of Service" and meeting these conditions: the binary is not modified, there is no payment, resale or intermediation of usage, and each end user authenticates with their own credentials. Product naming must not use the Claude Code or Anthropic names or logos. **Owner decision pending.** |
 | Agent SDK with subscription login | **Not permitted for third-party products.** Products "including those using the Agent SDK, should use API key authentication." Anthropic does not permit routing requests "through Free, Pro, Max, or Ultra plan credentials on behalf of their users." |
-| `--bare` | Never reads OAuth credentials or the keychain, so it cannot use a subscription. The Gate 3 Claude test configuration no longer uses it (see section 4). `--bare` remains only in the legacy one-shot `claude-adapter.ts` path. That path is the optional API-key mode, and the scope review has already marked it for removal. |
+| `--bare` | Never reads OAuth credentials or the keychain, so it cannot use a subscription. The Gate 3 Claude test configuration no longer uses it (see section 4). The application adapter no longer uses it either (section 9). |
 
 Conclusion: use the **unmodified streaming CLI**. Do not use the Agent SDK. Kator preserves the CLI's own sign-in methods. Users can choose a claude.ai subscription or a Console account through `claude auth login`. Kator does not require an API key and never falls back to API billing.
 
@@ -61,7 +61,7 @@ No functional limitation was found on the documented route, so **Kator uses it**
 
 The nine checks validate the **native acceptance path**: `claude-native-acceptance.test.ts`, `claude-mcp-socket.ts`, `kator-mcp-relay.mjs` and the harness container. They prove that the documented interfaces support Kator's contract end to end.
 
-They do **not** validate the application adapter. `ClaudeCliAdapter` (`claude-adapter.ts`) is still the legacy one-shot route: `--print`, `--no-session-persistence`, `--json-schema` output, an empty MCP config, `supportsNativeResume = false` and, in the Docker runtime, `--bare` with a dedicated API key. The session manager and UI do not use the validated path yet. Section 9 describes the smallest integration.
+They did not validate the application adapter, which was then still the legacy one-shot route. Section 9 records its replacement by the native route, with offline evidence. The live application path has not run yet.
 
 ## 5. Offline evidence
 
@@ -112,16 +112,31 @@ Kator makes no automatic retries, model changes or effort escalation. A usage-li
 
 Anthropic states that "preinstalling or running Claude Code in your products or services … requires agreeing to our Commercial Terms of Service". The owner treated the Gate 3 runs as personal use of their own installed Claude Code and subscription on their own machine. That is the same user-facing model T3 Code documents ("drives your Claude Code installation, login"), and T3 Code does not ask its users to accept Commercial Terms. Before Kator ships Claude support, the owner must accept the Commercial Terms or obtain clarification from Anthropic. This is not legal advice.
 
-## 9. Smallest application integration (pending)
+## 9. Application integration
 
-This connects the validated path to `ProviderAdapter` and `AgentSessionManager` without new provider infrastructure. It does not cover the editor UI or production containment.
+Both application adapters now use the validated native routes. They run through `ProviderAdapter` and `AgentSessionManager`, with no new provider infrastructure.
 
-1. **`ClaudeCliAdapter.runTurn`.** Start one CLI process with `--session-id <uuid>`, using the same arguments as the acceptance test. Write `ctx.prompt` as one `user` line and finish at the `result` frame. Return `providerResumable: true` and `providerSessionRef: <uuid>`. Set `supportsNativeResume = true`.
-2. **`resumeTurn`.** Identical, but with `--resume <providerSessionRef>`. The session manager already routes resumable sessions here.
-3. **Tools.** Serve `startKatorMcpSocket` from the sandbox root and dispatch to `ctx.callTool`. Before `propose_revision` is dispatched, the adapter calls `ctx.requestPermission`, the same gate that `stageCliProposal` uses, so staging stays behind the owner's permission prompt and approval stays in `approveProposal`.
-4. **Cancellation.** Map `ctx.signal` to `SIGINT` on the CLI. Report `error_during_execution` after the abort as `SESSION_CANCELLED`.
-5. **Streaming and usage.** Map `stream_event` text deltas to `assistant.delta`. Take usage from the `result` frame. Record the CLI's cost estimate only as an estimate.
-6. **Launch.** Keep the existing trusted `dockerRuntime` launch. Replace the Claude API-key requirement and `--bare` with the Claude Code profile volume, so the user signs in with `claude auth login`. Mount the socket directory and the relay read-only. This is the only policy change: live Claude execution no longer requires `ANTHROPIC_API_KEY`. It still never reads or forwards one.
-7. **Removal.** Delete the one-shot `--print`/`--json-schema`/`--bare` route and its API-key-only tests once the native route covers their cases.
+- **`ClaudeCliAdapter`:**
+  - Runs one stream-json process per turn. Kator assigns the session with `--session-id <uuid>` and continues it with `--resume`.
+  - Kator's tools (`get_project_summary`, `find_shots`, `propose_revision`) are served over `--mcp-config` through a relay that Kator writes read-only for each turn.
+  - Built-in tools are off (`--tools ""`) and the permission mode is `dontAsk`. There is no `--bare` and no `--json-schema`.
+- **`CodexCliAdapter`:**
+  - Runs `codex app-server --stdio` with shell, unified exec and apps disabled.
+  - Threads are read-only with approvals off. Kator's tools are dynamic tools, dispatched to Kator through `item/tool/call`.
+  - Threads continue with `thread/resume`. The code-mode host binary is mounted when present.
+- **Staging:** `propose_revision` goes through the session's permission prompt, then the scoped router. At most one proposal is staged per turn. Approval stays in `approveProposal`.
+- **Sign-in policy:** with a provider profile volume (`ProviderDockerRuntime.profileVolumes`), live execution needs no API key, and Kator refuses to forward one. Codex additionally refuses any account that is not ChatGPT. API-key mode remains an explicit opt-in.
+- **Resume:** the adapters claim resumability only when the conversation store persists: the profile volume in Docker, or a Kator-owned per-session directory outside Docker. Fixture and API-key Docker runs report resume as unsupported.
+- **Cancellation:** stops the process group, which is the existing tested path.
+- **Usage:** Codex reports thread totals, which on a resumed thread include earlier turns.
 
-Acceptance: the existing offline fixture runs through `AgentSessionManager` (start, stage, approve, resume, cancel), with the same nine checks.
+**Evidence ([native app offline](evidence/gate-3/native-app-offline.json)):** `verify-offline-app.mjs` ran with the real `codex-cli 0.174.0` and `2.1.339 (Claude Code)` binaries against the offline fixture on an internal bridge:
+
+- Each provider called `get_project_summary`, then staged `propose_revision` through the permission prompt.
+- The proposal was reviewable, and approval produced the expected trim.
+- The failure, cancellation and timeout cases ended cleanly with no proposal and no remaining container.
+- Resume was correctly refused, and the originals were unchanged after reopening.
+
+Hermetic tests cover native resume through `AgentSessionManager`, a declined permission, a refused undeclared tool, blocked Codex item types, cancellation of child processes, and output and time bounds.
+
+**Not yet run:** the live application path. `verify-restricted-egress.mjs --native-app=claude` (or `codex`, or `codex,claude`) runs `AgentSessionManager` against the signed-in profile volumes, with stage, approve and native resume. It needs owner approval for live turns. Production containment and the editor UI remain separate work.
