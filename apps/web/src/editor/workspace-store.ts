@@ -3,6 +3,7 @@ import {
   addRationalTime,
   compareRationalTime,
   convertRationalTime,
+  CoreValidationError,
   createRationalTime,
   rationalTimeToSeconds,
 } from '@kator/core';
@@ -558,35 +559,45 @@ export type TransientUiToolCommand =
       readonly tool: 'seek';
       readonly targetClientId: string;
       readonly targetProjectId: string;
+      readonly expectedRevision?: number | undefined;
       readonly time: RationalTime;
     }
   | {
       readonly tool: 'select_clip';
       readonly targetClientId: string;
       readonly targetProjectId: string;
+      readonly expectedRevision?: number | undefined;
       readonly clipId: string;
     }
   | {
       readonly tool: 'select_media';
       readonly targetClientId: string;
       readonly targetProjectId: string;
+      readonly expectedRevision?: number | undefined;
       readonly mediaId: string;
     }
   | {
       readonly tool: 'open_panel';
       readonly targetClientId: string;
       readonly targetProjectId: string;
+      readonly expectedRevision?: number | undefined;
       readonly panel: RightPanelTab;
     }
   | {
       readonly tool: 'set_zoom';
       readonly targetClientId: string;
       readonly targetProjectId: string;
+      readonly expectedRevision?: number | undefined;
       readonly pxPerSecond: number;
     };
 
 export type TransientUiToolErrorCode =
-  'CLIENT_UNAVAILABLE' | 'PROJECT_MISMATCH' | 'TARGET_NOT_FOUND';
+  | 'CLIENT_UNAVAILABLE'
+  | 'PROJECT_MISMATCH'
+  | 'TARGET_NOT_FOUND'
+  | 'INVALID_ARGUMENT'
+  | 'STALE_REVISION'
+  | 'OUT_OF_RANGE';
 
 export type TransientUiToolResult =
   | { readonly ok: true; readonly state: WorkspaceUiState }
@@ -598,13 +609,20 @@ export type TransientUiToolResult =
 
 /**
  * Executes a scoped transient UI tool for a specific client and open project.
- * Never mutates canonical project state or creates project revisions.
+ * Validates arguments, revision freshness, and seek range; never mutates canonical project state.
  */
 export function executeTransientUiTool(
   state: WorkspaceUiState,
   project: WorkspaceProjectView | null,
   command: TransientUiToolCommand,
 ): TransientUiToolResult {
+  if (!command.targetClientId.trim() || !command.targetProjectId.trim()) {
+    return {
+      ok: false,
+      code: 'INVALID_ARGUMENT',
+      reason: 'targetClientId and targetProjectId must be non-empty strings.',
+    };
+  }
   if (command.targetClientId !== state.clientId) {
     return {
       ok: false,
@@ -619,14 +637,67 @@ export function executeTransientUiTool(
       reason: `Target project "${command.targetProjectId}" is not active in this client.`,
     };
   }
+  if (command.expectedRevision !== undefined) {
+    if (!Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) {
+      return {
+        ok: false,
+        code: 'INVALID_ARGUMENT',
+        reason: 'expectedRevision must be a non-negative integer.',
+      };
+    }
+    if (command.expectedRevision !== project.revision) {
+      return {
+        ok: false,
+        code: 'STALE_REVISION',
+        reason: `Expected revision r${command.expectedRevision}, but active project is r${project.revision}.`,
+      };
+    }
+  }
 
   switch (command.tool) {
-    case 'seek':
+    case 'seek': {
+      let validatedTime: RationalTime;
+      try {
+        validatedTime = createRationalTime(
+          command.time.ticks,
+          command.time.rateNumerator,
+          command.time.rateDenominator,
+        );
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'INVALID_ARGUMENT',
+          reason:
+            err instanceof CoreValidationError
+              ? err.message
+              : 'Malformed rational time payload for seek.',
+        };
+      }
+      const zero = createRationalTime('0', project.fpsNumerator, project.fpsDenominator);
+      const duration = getProjectDuration(project);
+      if (
+        compareRationalTime(validatedTime, zero) < 0 ||
+        compareRationalTime(validatedTime, duration) > 0
+      ) {
+        return {
+          ok: false,
+          code: 'OUT_OF_RANGE',
+          reason: `Seek time ${formatTimecode(validatedTime)} is outside [0, ${formatTimecode(duration)}].`,
+        };
+      }
       return {
         ok: true,
-        state: workspaceReducer(state, { type: 'set_playhead', time: command.time }),
+        state: workspaceReducer(state, { type: 'set_playhead', time: validatedTime }),
       };
+    }
     case 'select_clip': {
+      if (!command.clipId.trim()) {
+        return {
+          ok: false,
+          code: 'INVALID_ARGUMENT',
+          reason: 'clipId must be a non-empty string.',
+        };
+      }
       const orderedClipIds = project.clips.map((clip) => clip.id);
       if (!orderedClipIds.includes(command.clipId)) {
         return {
@@ -646,6 +717,13 @@ export function executeTransientUiTool(
       };
     }
     case 'select_media': {
+      if (!command.mediaId.trim()) {
+        return {
+          ok: false,
+          code: 'INVALID_ARGUMENT',
+          reason: 'mediaId must be a non-empty string.',
+        };
+      }
       const orderedMediaIds = project.media.map((item) => item.id);
       if (!orderedMediaIds.includes(command.mediaId)) {
         return {
@@ -670,6 +748,13 @@ export function executeTransientUiTool(
         state: workspaceReducer(state, { type: 'set_right_tab', tab: command.panel }),
       };
     case 'set_zoom':
+      if (!Number.isFinite(command.pxPerSecond) || command.pxPerSecond <= 0) {
+        return {
+          ok: false,
+          code: 'INVALID_ARGUMENT',
+          reason: 'pxPerSecond must be a positive finite number.',
+        };
+      }
       return {
         ok: true,
         state: workspaceReducer(state, {

@@ -186,6 +186,7 @@ export function SplitHandle({
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     event.preventDefault();
+    event.currentTarget.focus();
     const coord = orientation === 'vertical' ? event.clientX : event.clientY;
     dragStateRef.current = { startCoord: coord, startValue: value };
     event.currentTarget.setPointerCapture?.(event.pointerId);

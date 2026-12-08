@@ -1,4 +1,4 @@
-import { useEffect, useReducer, type KeyboardEvent } from 'react';
+import { useEffect, useReducer, useRef, type ReactNode } from 'react';
 import { PHASE_0_PROJECT_SCHEMA_VERSION } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { Button, SplitHandle, StatusBadge, ToggleButton } from '../ui/primitives.js';
@@ -18,23 +18,20 @@ import {
 } from './workspace-store.js';
 
 export interface EditorShellProps {
-  readonly initialProject?: WorkspaceProjectView | null;
-  readonly clientId?: string;
-}
-
-function isButtonLikeTarget(target: EventTarget | null): boolean {
-  if (!target || typeof target !== 'object') return false;
-  const el = target as { tagName?: string; getAttribute?(name: string): string | null };
-  const tag = el.tagName?.toUpperCase() ?? '';
-  if (tag === 'BUTTON' || tag === 'A') return true;
-  const role = el.getAttribute?.('role');
-  return role === 'tab' || role === 'button' || role === 'option';
+  readonly initialProject?: WorkspaceProjectView | null | undefined;
+  readonly clientId?: string | undefined;
+  readonly agentSlot?: ReactNode | undefined;
+  readonly reviewSlot?: ReactNode | undefined;
+  readonly serverStatusLabel?: string | undefined;
 }
 
 /** Persistent viewport-bounded Phase 0 editor shell (docs/09-ux-ui-guidelines.md). */
 export function EditorShell({
   initialProject = null,
   clientId = 'client-local-1',
+  agentSlot,
+  reviewSlot,
+  serverStatusLabel = 'Server: disconnected',
 }: EditorShellProps) {
   const project = initialProject;
   const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) =>
@@ -45,6 +42,18 @@ export function EditorShell({
   const fpsNumerator = project?.fpsNumerator ?? 30000;
   const fpsDenominator = project?.fpsDenominator ?? 1001;
   const projectDuration = getProjectDuration(project);
+  const shortcutContextRef = useRef({
+    state,
+    fpsNumerator,
+    fpsDenominator,
+    projectDuration,
+  });
+  shortcutContextRef.current = {
+    state,
+    fpsNumerator,
+    fpsDenominator,
+    projectDuration,
+  };
 
   // Sync document title cleanly without mutating project state.
   useEffect(() => {
@@ -53,23 +62,20 @@ export function EditorShell({
     }
   }, [project]);
 
-  function handleWorkspaceKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if ((event.key === ' ' || event.code === 'Space') && isButtonLikeTarget(event.target)) {
-      return;
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    function handleWindowKeyDown(event: globalThis.KeyboardEvent) {
+      const action = resolveEditorShortcut(event, shortcutContextRef.current);
+      if (!action) return;
+      event.preventDefault();
+      dispatch(action);
     }
-    const action = resolveEditorShortcut(event, {
-      state,
-      fpsNumerator,
-      fpsDenominator,
-      projectDuration,
-    });
-    if (!action) return;
-    event.preventDefault();
-    dispatch(action);
-  }
+    window.addEventListener('keydown', handleWindowKeyDown);
+    return () => window.removeEventListener('keydown', handleWindowKeyDown);
+  }, []);
 
   return (
-    <div className="kator-editor-shell" onKeyDown={handleWorkspaceKeyDown}>
+    <div className="kator-editor-shell">
       <header className="kator-editor-header">
         <div className="kator-editor-header__left">
           <span className="kator-editor-header__title">Kator</span>
@@ -213,6 +219,8 @@ export function EditorShell({
               timelineSelection={state.timelineSelection}
               onTabChange={(tab) => dispatch({ type: 'set_right_tab', tab })}
               onCollapse={() => dispatch({ type: 'toggle_inspector_collapsed', collapsed: true })}
+              agentSlot={agentSlot}
+              reviewSlot={reviewSlot}
             />
           </>
         ) : null}
@@ -228,7 +236,7 @@ export function EditorShell({
         </div>
         <div className="kator-editor-statusbar__group">
           <span className="kator-mono">Playhead: {formatTimecode(state.playhead)}</span>
-          <span className="kator-mono">Server: disconnected</span>
+          <span className="kator-mono">{serverStatusLabel}</span>
         </div>
       </footer>
     </div>

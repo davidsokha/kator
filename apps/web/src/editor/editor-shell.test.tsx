@@ -87,4 +87,19 @@ describe('EditorShell accessible workspace rendering', () => {
     expect(html).toContain('Missing');
     expect(html).toContain('Muted');
   });
+
+  it('mounts optional Gate 3 agentSlot, reviewSlot, and serverStatusLabel inside the right panel', () => {
+    const html = renderToStaticMarkup(
+      <EditorShell
+        initialProject={POPULATED_PROJECT}
+        serverStatusLabel="Server: connected (127.0.0.1:4173)"
+        agentSlot={<div>Gate 3 Agent Session Controls</div>}
+        reviewSlot={<div>Gate 3 Staged Proposal Review</div>}
+      />,
+    );
+
+    expect(html).toContain('Server: connected (127.0.0.1:4173)');
+    expect(html).toContain('Gate 3 Agent Session Controls');
+    expect(html).toContain('Gate 3 Staged Proposal Review');
+  });
 });
