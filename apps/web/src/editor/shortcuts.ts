@@ -1,0 +1,179 @@
+import type { RationalTime } from '@kator/contracts';
+import { createRationalTime } from '@kator/core';
+import type { WorkspaceAction, WorkspaceUiState } from './workspace-store.js';
+
+export interface ShortcutBinding {
+  readonly id: string;
+  readonly keys: string;
+  readonly description: string;
+}
+
+/** Documented Phase 0 transient editor shortcuts (docs/09-ux-ui-guidelines.md §5). */
+export const EDITOR_SHORTCUTS: readonly ShortcutBinding[] = [
+  { id: 'play_pause', keys: 'Space', description: 'Toggle preview playback' },
+  { id: 'clear_or_stop', keys: 'Escape', description: 'Stop playback or clear active selection' },
+  { id: 'step_back_frame', keys: 'ArrowLeft', description: 'Step backward 1 frame' },
+  { id: 'step_forward_frame', keys: 'ArrowRight', description: 'Step forward 1 frame' },
+  { id: 'step_back_second', keys: 'Shift+ArrowLeft', description: 'Step backward 1 second' },
+  { id: 'step_forward_second', keys: 'Shift+ArrowRight', description: 'Step forward 1 second' },
+  { id: 'seek_start', keys: 'Home', description: 'Jump playhead to start' },
+  { id: 'seek_end', keys: 'End', description: 'Jump playhead to timeline end' },
+  { id: 'toggle_media', keys: '[', description: 'Toggle media panel' },
+  { id: 'toggle_inspector', keys: ']', description: 'Toggle inspector / agent panel' },
+  { id: 'zoom_in', keys: '+ / =', description: 'Zoom in timeline' },
+  { id: 'zoom_out', keys: '-', description: 'Zoom out timeline' },
+];
+
+export interface ShortcutTargetLike {
+  readonly tagName?: string;
+  readonly isContentEditable?: boolean;
+  getAttribute?(name: string): string | null;
+  closest?(selector: string): unknown;
+}
+
+export interface ShortcutKeyEventLike {
+  readonly key: string;
+  readonly code?: string;
+  readonly shiftKey?: boolean;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+  readonly altKey?: boolean;
+  readonly defaultPrevented?: boolean;
+  readonly target?: EventTarget | ShortcutTargetLike | null;
+}
+
+export interface ShortcutContext {
+  readonly state: WorkspaceUiState;
+  readonly fpsNumerator: number;
+  readonly fpsDenominator: number;
+  readonly projectDuration: RationalTime;
+}
+
+const SUPPRESSED_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+
+function asTargetLike(target: ShortcutKeyEventLike['target']): ShortcutTargetLike | null {
+  if (!target || typeof target !== 'object') return null;
+  return target as ShortcutTargetLike;
+}
+
+/**
+ * Suppresses editing shortcuts inside form inputs, contenteditable elements, and dialogs
+ * (while allowing Escape so users can dismiss or clear context).
+ */
+export function shouldSuppressShortcut(
+  target: ShortcutKeyEventLike['target'],
+  key?: string,
+): boolean {
+  const element = asTargetLike(target);
+  if (!element) return false;
+
+  const tag = element.tagName?.toUpperCase() ?? '';
+  if (SUPPRESSED_TAGS.has(tag)) {
+    return true;
+  }
+
+  if (element.isContentEditable) {
+    return true;
+  }
+
+  const contentEditableAttr = element.getAttribute?.('contenteditable');
+  if (
+    contentEditableAttr !== null &&
+    contentEditableAttr !== undefined &&
+    contentEditableAttr !== 'false'
+  ) {
+    return true;
+  }
+
+  if (typeof element.closest === 'function') {
+    if (element.closest('[contenteditable=""], [contenteditable="true"]')) {
+      return true;
+    }
+    if (key !== 'Escape' && element.closest('[role="dialog"]')) {
+      return true;
+    }
+  } else if (key !== 'Escape' && element.getAttribute?.('role') === 'dialog') {
+    return true;
+  }
+
+  return false;
+}
+
+/** Resolves a keyboard event into a transient WorkspaceAction without overriding OS shortcuts. */
+export function resolveEditorShortcut(
+  event: ShortcutKeyEventLike,
+  context: ShortcutContext,
+): WorkspaceAction | null {
+  if (event.defaultPrevented) return null;
+  if (event.altKey || event.ctrlKey || event.metaKey) return null;
+  if (shouldSuppressShortcut(event.target, event.key)) return null;
+
+  const { state, fpsNumerator, fpsDenominator, projectDuration } = context;
+  const framesPerSecond = Math.max(1, Math.round(fpsNumerator / fpsDenominator));
+
+  if (event.key === ' ' || event.code === 'Space') {
+    return { type: 'toggle_playing' };
+  }
+
+  if (event.key === 'Escape') {
+    if (state.isPlaying) {
+      return { type: 'toggle_playing', playing: false };
+    }
+    if (state.activeSelectionContext !== null) {
+      return { type: 'clear_active_selection' };
+    }
+    return null;
+  }
+
+  if (event.key === 'ArrowLeft') {
+    return {
+      type: 'step_playhead_frames',
+      frames: event.shiftKey ? -framesPerSecond : -1,
+      fpsNumerator,
+      fpsDenominator,
+      maxTime: projectDuration,
+    };
+  }
+
+  if (event.key === 'ArrowRight') {
+    return {
+      type: 'step_playhead_frames',
+      frames: event.shiftKey ? framesPerSecond : 1,
+      fpsNumerator,
+      fpsDenominator,
+      maxTime: projectDuration,
+    };
+  }
+
+  if (event.key === 'Home') {
+    return {
+      type: 'set_playhead',
+      time: createRationalTime('0', fpsNumerator, fpsDenominator),
+    };
+  }
+
+  if (event.key === 'End') {
+    return {
+      type: 'set_playhead',
+      time: projectDuration,
+    };
+  }
+
+  if (event.key === '[') {
+    return { type: 'toggle_media_collapsed' };
+  }
+
+  if (event.key === ']') {
+    return { type: 'toggle_inspector_collapsed' };
+  }
+
+  if (event.key === '+' || event.key === '=') {
+    return { type: 'step_timeline_zoom', delta: 12 };
+  }
+
+  if (event.key === '-' || event.key === '_') {
+    return { type: 'step_timeline_zoom', delta: -12 };
+  }
+
+  return null;
+}
