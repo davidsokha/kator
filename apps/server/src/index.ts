@@ -1,12 +1,20 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
-import { PHASE_0_PROJECT_SCHEMA_VERSION, type ServerHealth } from '@kator/contracts';
+import {
+  PHASE_0_PROJECT_SCHEMA_VERSION,
+  type EditRequest,
+  type ProviderKind,
+  type ServerHealth,
+} from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
+import type { SessionManager } from './agent/session-manager.js';
+import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
   formatLoopbackHostForUrl,
   isAllowedHostHeader,
   isAllowedOriginHeader,
+  redactSensitiveText,
   resolveContainedPath,
   verifyCapabilityToken,
 } from './security.js';
@@ -17,9 +25,38 @@ export {
   formatLoopbackHostForUrl,
   isAllowedHostHeader,
   isAllowedOriginHeader,
+  redactSensitiveText,
   resolveContainedPath,
   verifyCapabilityToken,
 };
+export {
+  ProjectManager,
+  ServerOperationError,
+  sha256Hex,
+  type AppliedMutationResult,
+  type CrashFaultStage,
+  type ProjectOpenResult,
+} from './project/project-manager.js';
+export { KatorSqliteStore, type StoredJournalDetails } from './store/sqlite-store.js';
+export { ScopedProjectToolRouter } from './agent/tool-router.js';
+export { MockProviderAdapter, type MockScenario } from './agent/mock-adapter.js';
+export { CodexCliAdapter } from './agent/codex-adapter.js';
+export { ClaudeCliAdapter } from './agent/claude-adapter.js';
+export {
+  PROPOSAL_JSON_SCHEMA,
+  assertAuthorizedCliInvocation,
+  buildCompactProjectPrompt,
+  parseStructuredProposalPayload,
+} from './agent/cli-runner.js';
+export {
+  buildScrubbedProviderEnv,
+  terminateProcessGroup,
+  type ProviderAdapter,
+  type ProviderRuntimePolicy,
+  type ProviderTurnContext,
+  type ProviderTurnResult,
+} from './agent/provider-adapter.js';
+export { SessionManager } from './agent/session-manager.js';
 
 export interface ServerRuntimeConfig {
   readonly host: string;
@@ -73,12 +110,165 @@ function writeJson(res: ServerResponse, statusCode: number, body: unknown): void
   res.end(payload);
 }
 
+export interface ServerProjectRuntime {
+  readonly projectManager: ProjectManager;
+  readonly sessionManager: SessionManager;
+}
+
+const MAX_BODY_BYTES = 1024 * 1024;
+
+function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        reject(
+          new ServerOperationError('UNSUPPORTED_MUTATION', 'Request body exceeds 1 MiB limit', 413),
+        );
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      if (!text) {
+        resolve({});
+        return;
+      }
+      try {
+        const parsed = JSON.parse(text) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(
+            new ServerOperationError('UNSUPPORTED_MUTATION', 'JSON object body required', 400),
+          );
+          return;
+        }
+        resolve(parsed as Record<string, unknown>);
+      } catch {
+        reject(new ServerOperationError('UNSUPPORTED_MUTATION', 'Malformed JSON body', 400));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+async function handleProjectApiRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  runtime: ServerProjectRuntime,
+): Promise<void> {
+  const { projectManager, sessionManager } = runtime;
+  const { metadata } = projectManager.readState();
+  const projectPrefix = `/api/projects/${metadata.projectId}`;
+
+  if (url.pathname === projectPrefix && req.method === 'GET') {
+    const state = projectManager.readState();
+    writeJson(res, 200, {
+      metadata: state.metadata,
+      document: state.document,
+      checkpoints: projectManager.store.listCheckpoints(),
+      proposals: projectManager.store.listProposals(metadata.projectId),
+      sessions: projectManager.store.listSessions(metadata.projectId),
+      unreconciledJournals: projectManager.store.getOpenRecoveryJournals(metadata.projectId),
+    });
+    return;
+  }
+
+  if (url.pathname === `${projectPrefix}/reconcile` && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const strategy = body['strategy'] === 'complete_commit' ? 'complete_commit' : 'rollback';
+    const result = await projectManager.reconcileRecovery(strategy);
+    writeJson(res, 200, result);
+    return;
+  }
+
+  if (url.pathname === `${projectPrefix}/commands` && req.method === 'POST') {
+    const body = (await readJsonBody(req)) as unknown as EditRequest;
+    const result = await projectManager.applyHumanEdit(body);
+    writeJson(res, 200, result);
+    return;
+  }
+
+  if (url.pathname.startsWith(`${projectPrefix}/checkpoints/`) && req.method === 'POST') {
+    const match = new RegExp(`^${projectPrefix}/checkpoints/([^/]+)/restore$`).exec(url.pathname);
+    if (match?.[1]) {
+      const body = await readJsonBody(req);
+      const reqId =
+        typeof body['requestId'] === 'string' ? body['requestId'] : `restore-${Date.now()}`;
+      const restored = await projectManager.restoreCheckpoint(match[1], reqId);
+      writeJson(res, 200, restored);
+      return;
+    }
+  }
+
+  if (url.pathname === `${projectPrefix}/sessions` && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const session = sessionManager.startSession({
+      provider: (body['provider'] as ProviderKind) ?? 'mock',
+      model: typeof body['model'] === 'string' ? body['model'] : 'mock-default',
+      prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
+      consentGranted: body['consentGranted'] === true,
+    });
+    writeJson(res, 201, session);
+    return;
+  }
+
+  const sessionMatch = new RegExp(`^${projectPrefix}/sessions/([^/]+)$`).exec(url.pathname);
+  if (sessionMatch?.[1] && req.method === 'GET') {
+    const sinceSeq = Number(url.searchParams.get('sinceSeq') ?? '0') || 0;
+    writeJson(res, 200, sessionManager.getSessionSnapshot(sessionMatch[1], sinceSeq));
+    return;
+  }
+
+  const cancelMatch = new RegExp(`^${projectPrefix}/sessions/([^/]+)/cancel$`).exec(url.pathname);
+  if (cancelMatch?.[1] && req.method === 'POST') {
+    const out = await sessionManager.cancelSession(cancelMatch[1]);
+    writeJson(res, 200, out);
+    return;
+  }
+
+  const permMatch = new RegExp(`^${projectPrefix}/permissions/([^/]+)$`).exec(url.pathname);
+  if (permMatch?.[1] && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const updated = sessionManager.resolvePermission(permMatch[1], body['approved'] === true);
+    writeJson(res, 200, updated);
+    return;
+  }
+
+  const approveMatch = new RegExp(`^${projectPrefix}/proposals/([^/]+)/approve$`).exec(
+    url.pathname,
+  );
+  if (approveMatch?.[1] && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const expectedBase =
+      typeof body['baseRevision'] === 'string' ? body['baseRevision'] : metadata.activeRevision;
+    const applied = await projectManager.approveProposal(approveMatch[1], expectedBase);
+    writeJson(res, 200, applied);
+    return;
+  }
+
+  const rejectMatch = new RegExp(`^${projectPrefix}/proposals/([^/]+)/reject$`).exec(url.pathname);
+  if (rejectMatch?.[1] && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const reason = typeof body['reason'] === 'string' ? body['reason'] : 'Rejected by reviewer';
+    const rejected = await projectManager.rejectProposal(rejectMatch[1], reason);
+    writeJson(res, 200, rejected);
+    return;
+  }
+
+  writeJson(res, 404, { error: 'NOT_FOUND' });
+}
+
 /** Handles HTTP requests with loopback Host/Origin checks and bearer capability enforcement. */
 export function handleLocalRequest(
   req: IncomingMessage,
   res: ServerResponse,
   config: ServerRuntimeConfig,
   actualPort: number,
+  runtime?: ServerProjectRuntime,
 ): void {
   if (!isAllowedHostHeader(req.headers.host, actualPort)) {
     writeJson(res, 403, { error: 'FORBIDDEN_HOST' });
@@ -119,16 +309,31 @@ export function handleLocalRequest(
     return;
   }
 
+  if (runtime && url.pathname.startsWith('/api/projects/')) {
+    void handleProjectApiRequest(req, res, url, runtime).catch((err: unknown) => {
+      if (err instanceof ServerOperationError) {
+        writeJson(res, err.statusCode, { error: err.code, message: err.message });
+        return;
+      }
+      const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+      writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+    });
+    return;
+  }
+
   writeJson(res, 404, { error: 'NOT_FOUND' });
 }
 
-/** Starts a loopback-only Phase 0 health server with zero external egress. */
-export async function startLocalServer(config: ServerRuntimeConfig): Promise<LocalServerHandle> {
+/** Starts a loopback-only Phase 0 health & RPC server with zero external egress. */
+export async function startLocalServer(
+  config: ServerRuntimeConfig,
+  runtime?: ServerProjectRuntime,
+): Promise<LocalServerHandle> {
   const bindHost = assertLoopbackHost(config.host);
   let actualPort = config.port;
 
   const server = http.createServer((req, res) => {
-    handleLocalRequest(req, res, config, actualPort);
+    handleLocalRequest(req, res, config, actualPort, runtime);
   });
 
   await new Promise<void>((resolve, reject) => {

@@ -14,3 +14,17 @@ export {
   subtractRationalTime,
   type RationalRoundingMode,
 } from './timing.js';
+
+export {
+  computeCompositionDuration,
+  parseFilmComposition,
+  reconstructRationalSeconds,
+  renderParameterizedTemplate,
+  serializeFilmComposition,
+  type ParsedClip,
+  type ParsedFilmDocument,
+  type ParsedTrack,
+  type TimebaseSpec,
+} from './film.js';
+
+export { canonicalJson, validateAndCompileEditBatch, type CompiledEditResult } from './commands.js';

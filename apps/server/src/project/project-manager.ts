@@ -1,0 +1,880 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  PHASE_0_PROJECT_SCHEMA_VERSION,
+  type CheckpointRecord,
+  type EditRequest,
+  type KatorErrorCode,
+  type ProjectMetadata,
+  type ProposalRecord,
+  type RecoveryJournalRecord,
+} from '@kator/contracts';
+import {
+  CoreValidationError,
+  canonicalJson,
+  parseFilmComposition,
+  validateAndCompileEditBatch,
+  type ParsedFilmDocument,
+} from '@kator/core';
+import { resolveContainedPath } from '../security.js';
+import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
+
+export type CrashFaultStage =
+  'before_rename' | 'after_rename_before_git' | 'after_git_before_journal_commit';
+
+export class ServerOperationError extends Error {
+  readonly code: KatorErrorCode;
+  readonly statusCode: number;
+
+  constructor(code: KatorErrorCode, message: string, statusCode = 400) {
+    super(message);
+    this.name = 'ServerOperationError';
+    this.code = code;
+    this.statusCode = statusCode;
+  }
+}
+
+export interface ProjectOpenResult {
+  readonly projectDir: string;
+  readonly runtimeDir: string;
+  readonly metadata: ProjectMetadata;
+  readonly document: ParsedFilmDocument;
+  readonly filmHtml: string;
+  readonly unreconciledJournals: readonly RecoveryJournalRecord[];
+}
+
+export interface AppliedMutationResult {
+  readonly revisionId: string;
+  readonly checkpoint: CheckpointRecord;
+  readonly metadata: ProjectMetadata;
+  readonly filmHtml: string;
+  readonly document: ParsedFilmDocument;
+  readonly deduplicated: boolean;
+}
+
+export function sha256Hex(content: string | Buffer): string {
+  return createHash('sha256').update(content).digest('hex');
+}
+
+function runGit(projectDir: string, args: readonly string[]): string {
+  return execFileSync('git', [...args], {
+    cwd: projectDir,
+    encoding: 'utf8',
+    env: {
+      PATH: process.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
+      HOME: process.env['HOME'] ?? '/tmp',
+      GIT_TERMINAL_PROMPT: '0',
+    },
+  }).trim();
+}
+
+function writeAtomicSync(targetPath: string, content: string): void {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${targetPath}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.renameSync(tmpPath, targetPath);
+  } finally {
+    fs.rmSync(tmpPath, { force: true });
+  }
+}
+
+function copyTreeSync(srcDir: string, dstDir: string): void {
+  fs.mkdirSync(dstDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const src = path.join(srcDir, entry.name);
+    const dst = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      copyTreeSync(src, dst);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(src, dst);
+    }
+  }
+}
+
+function nextRevisionId(currentRevision: string): string {
+  const m = /^rev-(\d+)$/.exec(currentRevision);
+  const nextNum = m?.[1] ? Number(m[1]) + 1 : 2;
+  return `rev-${String(nextNum).padStart(4, '0')}`;
+}
+
+/**
+ * Owns canonical project persistence (`film.html` + `project.json`), coordinated SQLite/Git
+ * checkpoints, crash-recovery reconciliation, and staged proposal acceptance for one project.
+ */
+export class ProjectManager {
+  readonly projectDir: string;
+  readonly runtimeDir: string;
+  readonly store: KatorSqliteStore;
+  private mutationQueue: Promise<unknown> = Promise.resolve();
+
+  private constructor(projectDir: string, runtimeDir: string, store: KatorSqliteStore) {
+    this.projectDir = fs.realpathSync(path.resolve(projectDir));
+    this.runtimeDir = path.resolve(runtimeDir);
+    this.store = store;
+  }
+
+  /** Initializes a clean local project directory + Git history + SQLite operational DB. */
+  static initialize(options: {
+    readonly projectDir: string;
+    readonly runtimeDir: string;
+    readonly metadata: ProjectMetadata;
+    readonly initialFilmHtml: string;
+  }): ProjectManager {
+    const { projectDir, runtimeDir, metadata, initialFilmHtml } = options;
+    if (metadata.schemaVersion !== PHASE_0_PROJECT_SCHEMA_VERSION) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_SCHEMA_VERSION',
+        `Unsupported schema version ${String(metadata.schemaVersion)}`,
+        400,
+      );
+    }
+
+    // Validate canonical HTML and timing before writing to disk.
+    parseFilmComposition(initialFilmHtml, metadata.defaultTimebase);
+
+    fs.mkdirSync(projectDir, { recursive: true });
+    fs.mkdirSync(path.join(projectDir, 'shots'), { recursive: true });
+    fs.mkdirSync(runtimeDir, { recursive: true });
+
+    const gitignore = [
+      '*.sqlite*',
+      'originals/',
+      'media/',
+      'proxies/',
+      'cache/',
+      'exports/',
+      '.openfilm/',
+      '*.tmp',
+      '',
+    ].join('\n');
+    writeAtomicSync(path.join(projectDir, '.gitignore'), gitignore);
+    writeAtomicSync(
+      path.join(projectDir, 'project.json'),
+      `${JSON.stringify(metadata, null, 2)}\n`,
+    );
+    writeAtomicSync(path.join(projectDir, 'film.html'), initialFilmHtml);
+
+    if (!fs.existsSync(path.join(projectDir, '.git'))) {
+      runGit(projectDir, ['init', '-b', 'main']);
+    }
+    runGit(projectDir, ['add', '.gitignore', 'project.json', 'film.html']);
+    runGit(projectDir, [
+      '-c',
+      'user.name=Kator',
+      '-c',
+      'user.email=kator@localhost',
+      'commit',
+      '-m',
+      `Initial project revision ${metadata.activeRevision}`,
+    ]);
+    const headSha = runGit(projectDir, ['rev-parse', 'HEAD']);
+
+    const store = new KatorSqliteStore(path.join(runtimeDir, 'runtime.sqlite'));
+    store.saveCheckpoint({
+      checkpointId: randomUUID(),
+      revisionId: metadata.activeRevision,
+      parentRevisionId: null,
+      gitCommitSha: headSha,
+      authorKind: 'human',
+      sourceId: 'init',
+      summary: `Initial revision ${metadata.activeRevision}`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return new ProjectManager(projectDir, runtimeDir, store);
+  }
+
+  /** Reopens an existing project directory and checks schema version, timing, and crash journals. */
+  static open(
+    projectDir: string,
+    runtimeDir: string,
+  ): ProjectOpenResult & { manager: ProjectManager } {
+    const projectJsonPath = resolveContainedPath(projectDir, 'project.json');
+    if (!fs.existsSync(projectJsonPath)) {
+      throw new ServerOperationError(
+        'MISSING_ASSET',
+        'Missing project.json in project directory',
+        404,
+      );
+    }
+    const rawMeta = JSON.parse(fs.readFileSync(projectJsonPath, 'utf8')) as {
+      schemaVersion?: unknown;
+    } & ProjectMetadata;
+    if (rawMeta.schemaVersion !== PHASE_0_PROJECT_SCHEMA_VERSION) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_SCHEMA_VERSION',
+        `Refusing unsupported project schemaVersion=${String(rawMeta.schemaVersion)}; expected ${String(PHASE_0_PROJECT_SCHEMA_VERSION)}`,
+        400,
+      );
+    }
+
+    const filmHtmlPath = resolveContainedPath(projectDir, 'film.html');
+    if (!fs.existsSync(filmHtmlPath)) {
+      throw new ServerOperationError('MISSING_ASSET', 'Missing canonical film.html', 404);
+    }
+    const filmHtml = fs.readFileSync(filmHtmlPath, 'utf8');
+    const document = parseFilmComposition(filmHtml, rawMeta.defaultTimebase);
+
+    const store = new KatorSqliteStore(path.join(runtimeDir, 'runtime.sqlite'));
+    const manager = new ProjectManager(projectDir, runtimeDir, store);
+
+    // Inspect open recovery journals cleanly on reopen without erasing evidence.
+    const openJournals = store.getOpenRecoveryJournals(rawMeta.projectId);
+    for (const j of openJournals) {
+      if (j.state !== 'unreconciled') {
+        store.upsertRecoveryJournal({
+          ...j,
+          state: 'unreconciled',
+          errorMessage:
+            j.errorMessage ??
+            `Interrupted ${j.operationType} (${j.state}) detected on project open; explicit reconcile required`,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    return {
+      manager,
+      projectDir: manager.projectDir,
+      runtimeDir: manager.runtimeDir,
+      metadata: rawMeta,
+      document,
+      filmHtml,
+      unreconciledJournals: store.getOpenRecoveryJournals(rawMeta.projectId),
+    };
+  }
+
+  close(): void {
+    this.store.close();
+  }
+
+  private runSerialized<T>(fn: () => T | Promise<T>): Promise<T> {
+    const next = this.mutationQueue.then(fn, fn);
+    this.mutationQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  readState(): { metadata: ProjectMetadata; filmHtml: string; document: ParsedFilmDocument } {
+    const metadata = JSON.parse(
+      fs.readFileSync(resolveContainedPath(this.projectDir, 'project.json'), 'utf8'),
+    ) as ProjectMetadata;
+    const filmHtml = fs.readFileSync(resolveContainedPath(this.projectDir, 'film.html'), 'utf8');
+    const document = parseFilmComposition(filmHtml, metadata.defaultTimebase);
+    return { metadata, filmHtml, document };
+  }
+
+  assertReconciled(projectId: string): void {
+    const open = this.store.getOpenRecoveryJournals(projectId);
+    if (open.length > 0) {
+      throw new ServerOperationError(
+        'UNRECONCILED_RECOVERY_STATE',
+        `Project "${projectId}" has ${String(open.length)} unreconciled recovery journal(s); reconcile before mutating`,
+        409,
+      );
+    }
+  }
+
+  /** Reconciles interrupted journal entries cleanly by rolling back to pre-mutation snapshot. */
+  async reconcileRecovery(strategy: 'rollback' | 'complete_commit' = 'rollback'): Promise<{
+    reconciledCount: number;
+    activeRevision: string;
+    strategy: string;
+  }> {
+    return this.runSerialized(() => {
+      const { metadata } = this.readState();
+      const open = this.store.getOpenRecoveryJournals(metadata.projectId);
+      if (open.length === 0) {
+        return {
+          reconciledCount: 0,
+          activeRevision: metadata.activeRevision,
+          strategy,
+        };
+      }
+
+      const now = new Date().toISOString();
+      for (const journal of open) {
+        if (strategy === 'rollback') {
+          if (journal.backupPath && fs.existsSync(journal.backupPath)) {
+            const snapFilm = path.join(journal.backupPath, 'film.html');
+            const snapMeta = path.join(journal.backupPath, 'project.json');
+            if (fs.existsSync(snapFilm)) {
+              writeAtomicSync(
+                resolveContainedPath(this.projectDir, 'film.html'),
+                fs.readFileSync(snapFilm, 'utf8'),
+              );
+            }
+            if (fs.existsSync(snapMeta)) {
+              writeAtomicSync(
+                resolveContainedPath(this.projectDir, 'project.json'),
+                fs.readFileSync(snapMeta, 'utf8'),
+              );
+            }
+          }
+          // Clean up any staged temporary workspace left behind by the interrupted operation.
+          if (journal.stagingPath && fs.existsSync(journal.stagingPath)) {
+            fs.rmSync(journal.stagingPath, { recursive: true, force: true });
+          }
+          // Reset working tree to last committed Git snapshot so disk and Git match cleanly.
+          const currentHead = runGit(this.projectDir, ['rev-parse', 'HEAD']);
+          const status = runGit(this.projectDir, ['status', '--porcelain']);
+          if (status) {
+            runGit(this.projectDir, ['checkout', currentHead, '--', 'film.html', 'project.json']);
+          }
+          this.store.upsertRecoveryJournal({
+            ...journal,
+            state: 'rolled_back',
+            errorMessage: 'Rolled back interrupted transaction cleanly',
+            updatedAt: now,
+          });
+        } else {
+          // Complete interrupted commit: stage current validated files into Git + record checkpoint.
+          const latestMeta = JSON.parse(
+            fs.readFileSync(resolveContainedPath(this.projectDir, 'project.json'), 'utf8'),
+          ) as ProjectMetadata;
+          const latestHtml = fs.readFileSync(
+            resolveContainedPath(this.projectDir, 'film.html'),
+            'utf8',
+          );
+          parseFilmComposition(latestHtml, latestMeta.defaultTimebase);
+          const status = runGit(this.projectDir, ['status', '--porcelain']);
+          if (status) {
+            runGit(this.projectDir, ['add', 'film.html', 'project.json', 'shots']);
+            runGit(this.projectDir, [
+              '-c',
+              'user.name=Kator',
+              '-c',
+              'user.email=kator@localhost',
+              'commit',
+              '-m',
+              `Recovered commit ${latestMeta.activeRevision}`,
+            ]);
+          }
+          const headSha = runGit(this.projectDir, ['rev-parse', 'HEAD']);
+          if (!this.store.getCheckpointByRevision(latestMeta.activeRevision)) {
+            this.store.saveCheckpoint({
+              checkpointId: randomUUID(),
+              revisionId: latestMeta.activeRevision,
+              parentRevisionId: journal.fromRevision,
+              gitCommitSha: headSha,
+              authorKind: 'human',
+              sourceId: journal.requestId,
+              summary: `Recovered checkpoint ${latestMeta.activeRevision}`,
+              createdAt: now,
+            });
+          }
+          if (journal.stagingPath && fs.existsSync(journal.stagingPath)) {
+            fs.rmSync(journal.stagingPath, { recursive: true, force: true });
+          }
+          this.store.upsertRecoveryJournal({
+            ...journal,
+            state: 'committed',
+            updatedAt: now,
+          });
+        }
+      }
+
+      const reconciledState = this.readState();
+      return {
+        reconciledCount: open.length,
+        activeRevision: reconciledState.metadata.activeRevision,
+        strategy,
+      };
+    });
+  }
+
+  /** Verifies every registered original media file exists and matches its immutable SHA-256 hash. */
+  verifyOriginalsIntegrity(): { ok: boolean; checkedCount: number } {
+    const { metadata } = this.readState();
+    for (const asset of metadata.assets) {
+      if (!fs.existsSync(asset.locator)) {
+        throw new ServerOperationError(
+          'MISSING_ASSET',
+          `Missing registered original media asset "${asset.aliasPath}"`,
+          404,
+        );
+      }
+      const actualHash = sha256Hex(fs.readFileSync(asset.locator));
+      if (actualHash !== asset.sha256) {
+        throw new ServerOperationError(
+          'ASSET_FINGERPRINT_MISMATCH',
+          `SHA-256 mismatch for "${asset.aliasPath}": expected ${asset.sha256}, got ${actualHash}`,
+          409,
+        );
+      }
+    }
+    return { ok: true, checkedCount: metadata.assets.length };
+  }
+
+  /** Direct human edit path: validates atomically against Core and commits via coordinated recovery journal. */
+  async applyHumanEdit(
+    request: EditRequest,
+    faultInjection?: CrashFaultStage,
+  ): Promise<AppliedMutationResult> {
+    return this.runSerialized(() => {
+      const { metadata, filmHtml } = this.readState();
+      this.assertReconciled(metadata.projectId);
+
+      const payloadHash = sha256Hex(canonicalJson(request));
+      const existingIdemp = this.store.getIdempotencyRecord(metadata.projectId, request.requestId);
+      if (existingIdemp) {
+        if (existingIdemp.payloadHash !== payloadHash) {
+          throw new ServerOperationError(
+            'IDEMPOTENCY_MISMATCH',
+            `Request id "${request.requestId}" already used with different payload`,
+            409,
+          );
+        }
+        const cached = JSON.parse(existingIdemp.responseJson) as AppliedMutationResult;
+        return { ...cached, deduplicated: true };
+      }
+
+      const compiled = this.compileWithServerErrors(filmHtml, metadata, request);
+      return this.commitRevision({
+        metadata,
+        nextFilmHtml: compiled.nextHtml,
+        shotFiles: compiled.shotFiles,
+        operationType: 'command',
+        authorKind: request.actor,
+        sourceId: request.requestId,
+        requestId: request.requestId,
+        payloadHash,
+        summary: `Applied ${String(request.commands.length)} command(s)`,
+        faultInjection,
+      });
+    });
+  }
+
+  /** Stages an agent proposal without mutating canonical film.html or project revision. */
+  async stageProposal(input: {
+    readonly sessionId: string | null;
+    readonly request: EditRequest;
+    readonly summary: string;
+  }): Promise<ProposalRecord> {
+    return this.runSerialized(() => {
+      const { metadata, filmHtml } = this.readState();
+      const now = new Date().toISOString();
+      const proposalId = `prop-${randomUUID().slice(0, 8)}`;
+
+      try {
+        const compiled = validateAndCompileEditBatch({
+          html: filmHtml,
+          metadata,
+          currentRevision: metadata.activeRevision,
+          request: input.request,
+        });
+        const proposalHash = sha256Hex(
+          canonicalJson({
+            baseRevision: metadata.activeRevision,
+            commands: input.request.commands,
+            nextHtml: compiled.nextHtml,
+          }),
+        );
+        const record: ProposalRecord = {
+          proposalId,
+          sessionId: input.sessionId,
+          projectId: metadata.projectId,
+          requestId: input.request.requestId,
+          baseRevision: metadata.activeRevision,
+          proposalHash,
+          status: 'reviewable',
+          summary: input.summary,
+          commands: input.request.commands,
+          diff: compiled.diff,
+          createdAt: now,
+          updatedAt: now,
+        };
+        this.store.saveProposal(record);
+        return record;
+      } catch (err) {
+        const code = err instanceof CoreValidationError ? err.code : 'UNSUPPORTED_MUTATION';
+        const message = err instanceof Error ? err.message : String(err);
+        const currentDoc = parseFilmComposition(filmHtml, metadata.defaultTimebase);
+        const fallbackDur = currentDoc.tracks[0]?.clips[0]?.sourceOut ?? {
+          ticks: '0',
+          rateNumerator: metadata.defaultTimebase.rateNumerator,
+          rateDenominator: metadata.defaultTimebase.rateDenominator,
+        };
+        const record: ProposalRecord = {
+          proposalId,
+          sessionId: input.sessionId,
+          projectId: metadata.projectId,
+          requestId: input.request.requestId,
+          baseRevision: input.request.baseRevision,
+          proposalHash: sha256Hex(canonicalJson(input.request)),
+          status: 'invalid',
+          summary: input.summary,
+          commands: input.request.commands,
+          diff: {
+            baseRevision: metadata.activeRevision,
+            affectedClipIds: [],
+            beforeDuration: fallbackDur,
+            afterDuration: fallbackDur,
+            deltaSeconds: 0,
+            diagnostics: [{ code, message }],
+          },
+          createdAt: now,
+          updatedAt: now,
+        };
+        this.store.saveProposal(record);
+        return record;
+      }
+    });
+  }
+
+  /** Revalidates a reviewable proposal against current revision/locks/hash and applies atomically. */
+  async approveProposal(
+    proposalId: string,
+    expectedBaseRevision: string,
+    faultInjection?: CrashFaultStage,
+  ): Promise<AppliedMutationResult> {
+    return this.runSerialized(() => {
+      const { metadata, filmHtml } = this.readState();
+      this.assertReconciled(metadata.projectId);
+
+      const proposal = this.store.getProposal(proposalId);
+      if (!proposal) {
+        throw new ServerOperationError('MISSING_ASSET', `Unknown proposal "${proposalId}"`, 404);
+      }
+      if (proposal.status === 'rejected') {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          `Proposal "${proposalId}" was already rejected`,
+          409,
+        );
+      }
+      if (proposal.status === 'invalid') {
+        throw new ServerOperationError(
+          proposal.diff.diagnostics[0]?.code ?? 'UNSUPPORTED_MUTATION',
+          proposal.diff.diagnostics[0]?.message ?? `Proposal "${proposalId}" is invalid`,
+          400,
+        );
+      }
+
+      const idempKey = `approve:${proposalId}`;
+      const payloadHash = sha256Hex(canonicalJson({ proposalId, expectedBaseRevision }));
+      const existingIdemp = this.store.getIdempotencyRecord(metadata.projectId, idempKey);
+      if (existingIdemp) {
+        if (existingIdemp.payloadHash !== payloadHash) {
+          throw new ServerOperationError(
+            'IDEMPOTENCY_MISMATCH',
+            `Proposal approval "${proposalId}" conflicts with prior approval revision`,
+            409,
+          );
+        }
+        return {
+          ...(JSON.parse(existingIdemp.responseJson) as AppliedMutationResult),
+          deduplicated: true,
+        };
+      }
+
+      if (
+        proposal.baseRevision !== metadata.activeRevision ||
+        expectedBaseRevision !== metadata.activeRevision
+      ) {
+        const now = new Date().toISOString();
+        this.store.saveProposal({
+          ...proposal,
+          status: 'stale',
+          updatedAt: now,
+          rejectionReason: `Base moved to ${metadata.activeRevision}`,
+        });
+        throw new ServerOperationError(
+          'STALE_REVISION',
+          `Proposal "${proposalId}" targeted "${proposal.baseRevision}" but active revision is "${metadata.activeRevision}"`,
+          409,
+        );
+      }
+
+      const compiled = this.compileWithServerErrors(filmHtml, metadata, {
+        projectId: metadata.projectId,
+        baseRevision: proposal.baseRevision,
+        requestId: proposal.requestId,
+        actor: 'agent',
+        commands: proposal.commands,
+      });
+
+      const currentHash = sha256Hex(
+        canonicalJson({
+          baseRevision: proposal.baseRevision,
+          commands: proposal.commands,
+          nextHtml: compiled.nextHtml,
+        }),
+      );
+      if (currentHash !== proposal.proposalHash) {
+        throw new ServerOperationError(
+          'STALE_REVISION',
+          `Proposal content hash mismatch on "${proposalId}"; replan required`,
+          409,
+        );
+      }
+
+      const result = this.commitRevision({
+        metadata,
+        nextFilmHtml: compiled.nextHtml,
+        shotFiles: compiled.shotFiles,
+        operationType: 'proposal_apply',
+        authorKind: 'agent',
+        sourceId: proposal.proposalId,
+        requestId: idempKey,
+        payloadHash,
+        summary: `Applied proposal ${proposal.proposalId}: ${proposal.summary}`,
+        faultInjection,
+      });
+
+      this.store.saveProposal({
+        ...proposal,
+        status: 'applied',
+        updatedAt: new Date().toISOString(),
+      });
+
+      return result;
+    });
+  }
+
+  /** Rejects a staged proposal explicitly without mutating accepted film.html or checkpoints. */
+  async rejectProposal(
+    proposalId: string,
+    reason = 'Rejected by reviewer',
+  ): Promise<ProposalRecord> {
+    return this.runSerialized(() => {
+      const proposal = this.store.getProposal(proposalId);
+      if (!proposal) {
+        throw new ServerOperationError('MISSING_ASSET', `Unknown proposal "${proposalId}"`, 404);
+      }
+      if (proposal.status === 'applied') {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          `Cannot reject already applied proposal "${proposalId}"`,
+          409,
+        );
+      }
+      const next: ProposalRecord = {
+        ...proposal,
+        status: 'rejected',
+        rejectionReason: reason,
+        updatedAt: new Date().toISOString(),
+      };
+      this.store.saveProposal(next);
+      return next;
+    });
+  }
+
+  /** Restores an earlier checkpoint as a new revision + checkpoint without destroying Git history. */
+  async restoreCheckpoint(revisionId: string, requestId: string): Promise<AppliedMutationResult> {
+    return this.runSerialized(() => {
+      const { metadata } = this.readState();
+      this.assertReconciled(metadata.projectId);
+
+      const targetCp = this.store.getCheckpointByRevision(revisionId);
+      if (!targetCp) {
+        throw new ServerOperationError('MISSING_ASSET', `Unknown checkpoint "${revisionId}"`, 404);
+      }
+
+      const restoredHtml = runGit(this.projectDir, ['show', `${targetCp.gitCommitSha}:film.html`]);
+      const restoredMetaRaw = JSON.parse(
+        runGit(this.projectDir, ['show', `${targetCp.gitCommitSha}:project.json`]),
+      ) as ProjectMetadata;
+      const mergedMeta: ProjectMetadata = {
+        ...restoredMetaRaw,
+        activeRevision: metadata.activeRevision,
+      };
+      parseFilmComposition(restoredHtml, mergedMeta.defaultTimebase);
+
+      return this.commitRevision({
+        metadata: mergedMeta,
+        nextFilmHtml: `${restoredHtml.replace(/\n*$/, '')}\n`,
+        shotFiles: {},
+        operationType: 'checkpoint_restore',
+        authorKind: 'restore',
+        sourceId: revisionId,
+        requestId,
+        payloadHash: sha256Hex(canonicalJson({ restoreRevision: revisionId, requestId })),
+        summary: `Restored checkpoint ${revisionId}`,
+      });
+    });
+  }
+
+  private compileWithServerErrors(
+    filmHtml: string,
+    metadata: ProjectMetadata,
+    request: EditRequest,
+  ) {
+    try {
+      return validateAndCompileEditBatch({
+        html: filmHtml,
+        metadata,
+        currentRevision: metadata.activeRevision,
+        request,
+      });
+    } catch (err) {
+      if (err instanceof CoreValidationError) {
+        const status =
+          err.code === 'STALE_REVISION' || err.code === 'LOCKED_PROPERTY'
+            ? 409
+            : err.code === 'MISSING_ASSET'
+              ? 404
+              : 400;
+        throw new ServerOperationError(err.code, err.message, status);
+      }
+      throw err;
+    }
+  }
+
+  private commitRevision(input: {
+    readonly metadata: ProjectMetadata;
+    readonly nextFilmHtml: string;
+    readonly shotFiles: Readonly<Record<string, string>>;
+    readonly operationType: RecoveryJournalRecord['operationType'];
+    readonly authorKind: CheckpointRecord['authorKind'];
+    readonly sourceId: string;
+    readonly requestId: string;
+    readonly payloadHash: string;
+    readonly summary: string;
+    readonly faultInjection?: CrashFaultStage | undefined;
+  }): AppliedMutationResult {
+    const newRevision = nextRevisionId(input.metadata.activeRevision);
+    const nextMetadata: ProjectMetadata = {
+      ...input.metadata,
+      activeRevision: newRevision,
+    };
+    const nextMetadataJson = `${JSON.stringify(nextMetadata, null, 2)}\n`;
+    const journalId = `jrnl-${randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+
+    const backupPath = path.join(this.runtimeDir, 'snapshots', journalId);
+    const stagingPath = path.join(this.runtimeDir, 'staging', journalId);
+    fs.mkdirSync(backupPath, { recursive: true });
+    fs.mkdirSync(stagingPath, { recursive: true });
+
+    // Pre-commit durable snapshot (non-destructive recovery anchor).
+    fs.copyFileSync(
+      resolveContainedPath(this.projectDir, 'film.html'),
+      path.join(backupPath, 'film.html'),
+    );
+    fs.copyFileSync(
+      resolveContainedPath(this.projectDir, 'project.json'),
+      path.join(backupPath, 'project.json'),
+    );
+    const shotsDir = resolveContainedPath(this.projectDir, 'shots');
+    if (fs.existsSync(shotsDir)) {
+      copyTreeSync(shotsDir, path.join(backupPath, 'shots'));
+    }
+
+    // Write candidate artifacts to external staging area first.
+    writeAtomicSync(path.join(stagingPath, 'film.html'), input.nextFilmHtml);
+    writeAtomicSync(path.join(stagingPath, 'project.json'), nextMetadataJson);
+    for (const [relPath, html] of Object.entries(input.shotFiles)) {
+      writeAtomicSync(resolveContainedPath(stagingPath, relPath), html);
+    }
+
+    const journal: StoredJournalDetails = {
+      journalId,
+      projectId: input.metadata.projectId,
+      operationType: input.operationType,
+      requestId: input.requestId,
+      fromRevision: input.metadata.activeRevision,
+      targetRevision: newRevision,
+      stagingPath,
+      backupPath,
+      state: 'pending_staging',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.store.upsertRecoveryJournal(journal);
+
+    if (input.faultInjection === 'before_rename') {
+      throw new ServerOperationError(
+        'UNRECONCILED_RECOVERY_STATE',
+        'Simulated crash before atomic filesystem rename',
+        500,
+      );
+    }
+
+    // Promote staged artifacts atomically into contained canonical paths.
+    writeAtomicSync(resolveContainedPath(this.projectDir, 'film.html'), input.nextFilmHtml);
+    writeAtomicSync(resolveContainedPath(this.projectDir, 'project.json'), nextMetadataJson);
+    const touchedFiles = ['film.html', 'project.json'];
+    for (const [relPath, html] of Object.entries(input.shotFiles)) {
+      const target = resolveContainedPath(this.projectDir, relPath);
+      writeAtomicSync(target, html);
+      touchedFiles.push(relPath);
+    }
+
+    this.store.upsertRecoveryJournal({
+      ...journal,
+      state: 'pending_git',
+      updatedAt: new Date().toISOString(),
+    });
+
+    if (input.faultInjection === 'after_rename_before_git') {
+      throw new ServerOperationError(
+        'UNRECONCILED_RECOVERY_STATE',
+        'Simulated crash after filesystem rename before Git checkpoint',
+        500,
+      );
+    }
+
+    runGit(this.projectDir, ['add', ...touchedFiles]);
+    runGit(this.projectDir, [
+      '-c',
+      'user.name=Kator',
+      '-c',
+      'user.email=kator@localhost',
+      'commit',
+      '-m',
+      `${newRevision}: ${input.summary}`,
+    ]);
+    const commitSha = runGit(this.projectDir, ['rev-parse', 'HEAD']);
+
+    if (input.faultInjection === 'after_git_before_journal_commit') {
+      throw new ServerOperationError(
+        'UNRECONCILED_RECOVERY_STATE',
+        'Simulated crash after Git checkpoint before SQLite journal commit',
+        500,
+      );
+    }
+
+    const checkpoint: CheckpointRecord = {
+      checkpointId: randomUUID(),
+      revisionId: newRevision,
+      parentRevisionId: input.metadata.activeRevision,
+      gitCommitSha: commitSha,
+      authorKind: input.authorKind,
+      sourceId: input.sourceId,
+      summary: input.summary,
+      createdAt: new Date().toISOString(),
+    };
+    this.store.saveCheckpoint(checkpoint);
+    this.store.upsertRecoveryJournal({
+      ...journal,
+      state: 'committed',
+      updatedAt: new Date().toISOString(),
+    });
+    fs.rmSync(stagingPath, { recursive: true, force: true });
+
+    const doc = parseFilmComposition(input.nextFilmHtml, nextMetadata.defaultTimebase);
+    const result: AppliedMutationResult = {
+      revisionId: newRevision,
+      checkpoint,
+      metadata: nextMetadata,
+      filmHtml: input.nextFilmHtml,
+      document: doc,
+      deduplicated: false,
+    };
+    this.store.saveIdempotencyRecord(
+      input.metadata.projectId,
+      input.requestId,
+      input.payloadHash,
+      JSON.stringify(result),
+      new Date().toISOString(),
+    );
+    return result;
+  }
+}

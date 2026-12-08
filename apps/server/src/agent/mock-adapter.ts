@@ -1,0 +1,123 @@
+import type { EditCommand, ProposalRecord } from '@kator/contracts';
+import { createRationalTime } from '@kator/core';
+import { ServerOperationError } from '../project/project-manager.js';
+import type {
+  ProviderAdapter,
+  ProviderTurnContext,
+  ProviderTurnResult,
+} from './provider-adapter.js';
+
+export interface MockScenario {
+  readonly mode?:
+    | 'propose_trim'
+    | 'slow_cancellable'
+    | 'attempt_unsafe_write'
+    | 'attempt_traversal'
+    | 'propose_stale_or_invalid';
+  readonly commands?: readonly EditCommand[];
+  readonly delayMs?: number;
+}
+
+/**
+ * Deterministic mock provider used in routine CI and hermetic failure/cancellation tests.
+ * Executes through the exact same ScopedProjectToolRouter and permission flow as real CLIs.
+ */
+export class MockProviderAdapter implements ProviderAdapter {
+  readonly kind = 'mock' as const;
+  private readonly scenarioResolver: ((ctx: ProviderTurnContext) => MockScenario) | undefined;
+
+  constructor(scenarioResolver?: (ctx: ProviderTurnContext) => MockScenario) {
+    this.scenarioResolver = scenarioResolver;
+  }
+
+  async runTurn(ctx: ProviderTurnContext): Promise<ProviderTurnResult> {
+    const startMs = Date.now();
+    const scenario: MockScenario = this.scenarioResolver
+      ? this.scenarioResolver(ctx)
+      : { mode: 'propose_trim' };
+
+    const checkAborted = (): void => {
+      if (ctx.signal.aborted) {
+        throw new ServerOperationError('SESSION_CANCELLED', 'Session cancelled by request', 499);
+      }
+    };
+
+    checkAborted();
+    await ctx.callTool('get_project_summary', {});
+    ctx.emitEvent('assistant.delta', { text: 'Inspected project summary and revision state.' });
+
+    if (scenario.mode === 'attempt_unsafe_write') {
+      await ctx.callTool('bash', { command: 'rm -rf originals' });
+    }
+
+    if (scenario.mode === 'attempt_traversal') {
+      await ctx.callTool('find_shots', { path: '../../etc/passwd' });
+    }
+
+    if (scenario.mode === 'slow_cancellable') {
+      const waitMs = scenario.delayMs ?? 2000;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, waitMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(
+            new ServerOperationError('SESSION_CANCELLED', 'Mock turn aborted in-progress', 499),
+          );
+        };
+        if (ctx.signal.aborted) {
+          onAbort();
+          return;
+        }
+        ctx.signal.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+
+    checkAborted();
+    await ctx.callTool('find_shots', {});
+
+    const allowed = await ctx.requestPermission(
+      'propose_revision',
+      'Stage proposed timeline edit against current base revision',
+      'propose',
+    );
+    if (!allowed) {
+      throw new ServerOperationError(
+        'PERMISSION_DENIED',
+        'User denied permission to stage proposal',
+        403,
+      );
+    }
+
+    const commands: readonly EditCommand[] = scenario.commands ?? [
+      {
+        kind: 'trim',
+        clipId: 'clip-01',
+        sourceIn: createRationalTime('0', 30000, 1001),
+        sourceOut: createRationalTime('24', 30000, 1001),
+      },
+    ];
+    const baseRevision =
+      scenario.mode === 'propose_stale_or_invalid' ? 'rev-0000-stale' : ctx.baseRevision;
+
+    const proposal = (await ctx.callTool('propose_revision', {
+      baseRevision,
+      summary: `Mock proposal (${scenario.mode ?? 'propose_trim'})`,
+      requestId: `mock-${ctx.sessionId}`,
+      commands,
+    })) as ProposalRecord;
+
+    return {
+      threadId: ctx.threadId,
+      message: `Staged proposal ${proposal.proposalId} (${proposal.status})`,
+      stagedProposal: proposal,
+      usage: {
+        available: true,
+        inputTokens: 120,
+        outputTokens: 64,
+        estimatedCostUsd: null,
+        latencyMs: Date.now() - startMs,
+      },
+      exitCode: 0,
+    };
+  }
+}
