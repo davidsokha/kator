@@ -3,6 +3,7 @@ import type { ProviderKind } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import {
   KatorAgentRpcClient,
+  alignLoopbackServerUrl,
   canApproveProposal,
   type ProjectSnapshotResponse,
   type SessionSnapshotResponse,
@@ -16,6 +17,7 @@ import {
   type DevLocalMediaEntry,
 } from './editor/demo-fixture.js';
 import {
+  applyServerMediaUrls,
   projectSnapshotToWorkspaceView,
   type WorkspaceProjectView,
 } from './editor/workspace-store.js';
@@ -68,6 +70,13 @@ export function App() {
   const [devMediaEntries, setDevMediaEntries] = useState<readonly DevLocalMediaEntry[]>([]);
   const [localFixture, setLocalFixture] = useState<WorkspaceProjectView | null>(null);
   const [rpcError, setRpcError] = useState<string | null>(null);
+  const [serverMediaUrls, setServerMediaUrls] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const [mediaGrantError, setMediaGrantError] = useState<string | null>(null);
+  // Bumped to re-request grants, e.g. after a server restart invalidated the previous ones.
+  const [mediaGrantNonce, setMediaGrantNonce] = useState(0);
+  const lastGrantRetryRef = useRef(0);
   const lastProcessedSeqRef = useRef(0);
   const turnStartedAtRef = useRef<number | null>(null);
 
@@ -104,11 +113,12 @@ export function App() {
       })
       .then(async (conn) => {
         if (cancelled || !conn?.serverUrl || !conn.projectId || !conn.token) return;
-        setServerUrl(conn.serverUrl);
+        const alignedServerUrl = alignLoopbackServerUrl(conn.serverUrl, window.location.hostname);
+        setServerUrl(alignedServerUrl);
         setProjectId(conn.projectId);
         setToken(conn.token);
         const autoClient = new KatorAgentRpcClient({
-          baseUrl: conn.serverUrl,
+          baseUrl: alignedServerUrl,
           capabilityToken: conn.token,
         });
         const snap = await autoClient.getProjectSnapshot(conn.projectId);
@@ -130,6 +140,63 @@ export function App() {
         : null,
     [token, serverUrl],
   );
+
+  // Signed preview URLs for the open project's originals. Re-requested when the project or its
+  // asset list changes, and again before the grants expire.
+  const mediaProjectId = projectSnap?.metadata.projectId ?? null;
+  const mediaAssetKey = projectSnap?.metadata.assets.map((asset) => asset.assetId).join('\n') ?? '';
+  useEffect(() => {
+    if (!client || !mediaProjectId) {
+      setServerMediaUrls(new Map());
+      return undefined;
+    }
+    let cancelled = false;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const load = () => {
+      client
+        .createMediaGrants(mediaProjectId)
+        .then((grants) => {
+          if (cancelled) return;
+          setServerMediaUrls(new Map(grants.map((grant) => [grant.assetId, grant.url])));
+          setMediaGrantError(null);
+          const earliest = Math.min(...grants.map((grant) => Date.parse(grant.expiresAt)));
+          if (Number.isFinite(earliest)) {
+            const refreshInMs = Math.max(60_000, earliest - Date.now() - 30 * 60_000);
+            refreshTimer = setTimeout(load, refreshInMs);
+          }
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setServerMediaUrls(new Map());
+          setMediaGrantError(err instanceof Error ? err.message : String(err));
+        });
+    };
+    load();
+    return () => {
+      cancelled = true;
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, [client, mediaProjectId, mediaAssetKey, mediaGrantNonce]);
+
+  // A server restart invalidates every grant, and the media elements then fail to load. Media
+  // `error` events do not bubble, so listen in the capture phase and request fresh grants, at
+  // most once every 15 seconds so a genuinely missing file cannot cause a request loop.
+  useEffect(() => {
+    if (typeof document === 'undefined' || !serverUrl) return undefined;
+    const mediaPrefix = `${serverUrl}/api/projects/`;
+    const onMediaError = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLMediaElement || target instanceof HTMLImageElement)) return;
+      const src = target.currentSrc || target.getAttribute('src') || '';
+      if (!src.startsWith(mediaPrefix) || !src.includes('/media/')) return;
+      const now = Date.now();
+      if (now - lastGrantRetryRef.current < 15_000) return;
+      lastGrantRetryRef.current = now;
+      setMediaGrantNonce((value) => value + 1);
+    };
+    document.addEventListener('error', onMediaError, true);
+    return () => document.removeEventListener('error', onMediaError, true);
+  }, [serverUrl]);
 
   function appendSettledTurnMessage(detail: SessionSnapshotResponse) {
     if (detail.session.status === 'running' || detail.session.status === 'awaiting_permission') {
@@ -405,7 +472,10 @@ export function App() {
       : null;
 
   const workspaceProject = projectSnap
-    ? enrichProjectWithDevMedia(projectSnapshotToWorkspaceView(projectSnap), devMediaEntries)
+    ? enrichProjectWithDevMedia(
+        applyServerMediaUrls(projectSnapshotToWorkspaceView(projectSnap), serverMediaUrls),
+        devMediaEntries,
+      )
     : (localFixture ?? devFixture);
   const allProposals = projectSnap?.proposals ?? sessionSnap?.proposals ?? [];
   const activeProposal = sessionSnap?.proposals[0] ?? projectSnap?.proposals[0] ?? null;
@@ -437,7 +507,9 @@ export function App() {
       messages={chatMessages}
       liveEvents={liveTurnEvents}
       turnStartedAtMs={turnStartedAtMs}
-      rpcError={rpcError}
+      rpcError={
+        rpcError ?? (mediaGrantError ? `Preview media unavailable: ${mediaGrantError}` : null)
+      }
       onProviderChange={(nextProvider) => {
         setProvider(nextProvider);
         setConsentGranted(false);

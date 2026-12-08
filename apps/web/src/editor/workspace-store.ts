@@ -107,6 +107,32 @@ function inferMediaKind(codec: string, aliasPath: string): MediaKind {
   return 'video';
 }
 
+/**
+ * Points media at the server's signed preview URLs, keyed by asset ID. Video and audio get a
+ * playable source; images also use it as their thumbnail. Assets without a URL are unchanged.
+ */
+export function applyServerMediaUrls(
+  view: WorkspaceProjectView,
+  urls: ReadonlyMap<string, string>,
+): WorkspaceProjectView {
+  if (urls.size === 0) return view;
+  const media = view.media.map((item) => {
+    const url = urls.get(item.id);
+    if (!url) return item;
+    return item.kind === 'image'
+      ? { ...item, previewUrl: url, thumbnailUrl: url }
+      : { ...item, previewUrl: url };
+  });
+  const imageUrls = new Map(
+    media.filter((item) => item.kind === 'image').map((item) => [item.id, item.thumbnailUrl]),
+  );
+  const clips = view.clips.map((clip) => {
+    const thumbnailUrl = imageUrls.get(clip.mediaId);
+    return thumbnailUrl ? { ...clip, thumbnailUrl } : clip;
+  });
+  return { ...view, media, clips };
+}
+
 /** Projects canonical Gate 3 ProjectMetadata + ParsedFilmDocument into read-only EditorShell view state. */
 export function projectSnapshotToWorkspaceView(input: {
   readonly metadata: ProjectMetadata;
