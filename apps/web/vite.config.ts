@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { isAllowedDevRequest } from './src/dev-request-guard.js';
 
 const MEDIA_EXT_INFO: Record<string, { kind: 'video' | 'audio' | 'image'; mime: string }> = {
   '.mp4': { kind: 'video', mime: 'video/mp4' },
@@ -71,6 +72,30 @@ function devLocalMediaPlugin(): Plugin {
         }
 
         const requestUrl = req.url.split('?')[0] ?? '';
+        if (!requestUrl.startsWith('/__kator-dev-')) {
+          next();
+          return;
+        }
+        // The port Vite actually bound, which differs from the configured one after a fallback.
+        const address = server.httpServer?.address();
+        const port =
+          address && typeof address === 'object'
+            ? address.port
+            : (server.config.server.port ?? 5173);
+        if (
+          !isAllowedDevRequest(
+            {
+              host: req.headers.host,
+              origin: req.headers.origin,
+              'sec-fetch-site': req.headers['sec-fetch-site'] as string | undefined,
+            },
+            port,
+          )
+        ) {
+          res.statusCode = 403;
+          res.end('Forbidden');
+          return;
+        }
 
         if (requestUrl === '/__kator-dev-server/connection.json') {
           const serverUrl = process.env.KATOR_DEV_SERVER_URL?.trim();
