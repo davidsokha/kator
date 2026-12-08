@@ -1,6 +1,6 @@
 # Gate 3 — Agent runtime, persistence, and CLI isolation evidence
 
-**Status:** Offline and gateway evidence below is historical. The [Gate 3 scope review](gate-3-scope-review.md) sets the current Codex-first acceptance path. Codex passed its authenticated checks on 2026-12-08 (see the final section).
+**Status (2026-12-08):** Both providers passed the nine authenticated acceptance checks. Claude Code passed first and is Kator's first validated provider; see [Claude Code native integration](gate-3-claude-preflight.md) and [ADR-G3-02](08-roadmap-decisions.md#adr-g3-02--first-validated-provider-and-gate-3-feasibility). Codex results are in the final section. Statements below that Claude "remains deferred" record the Codex-first plan when they were written. Offline and gateway evidence below is historical. The [Gate 3 scope review](gate-3-scope-review.md) sets the acceptance path.
 
 Machine-readable summary evidence is preserved in [gate-3-summary.json](evidence/gate-3/gate-3-summary.json) against [Gate 3 readiness](gate-3-readiness.md).
 

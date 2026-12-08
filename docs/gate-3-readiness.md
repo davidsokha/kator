@@ -50,7 +50,7 @@ The [scope review](gate-3-scope-review.md) supersedes earlier experimental launc
 | Claude parity after Codex | Evaluate the unmodified official streaming CLI first. Consider the Agent SDK only if it is the smallest supported route. Track Claude compatibility separately if integration conditions remain unresolved. Exercise the same project contract with `claude-opus-5-5` at medium effort. Report policy or capability blockers explicitly. |
 | Live evidence | Record actual integration route, auth mode, model and effort where observable, latency, available usage, approval and integrity outcomes, and cleanup. Neither offline tests nor host login status establishes live acceptance. |
 
-Docker and the restricted gateway are test infrastructure. The chosen execution mode must still pass containment and egress checks. API keys and API spending authorization are optional and apply only to a separately authorized API run. No subscription credential handling or automatic billing fallback. Keep PR #10 open pending the authenticated Codex workflow and owner merge approval. Claude compatibility can remain a separately tracked outcome.
+Docker and the restricted gateway are test infrastructure. The chosen execution mode must still pass containment and egress checks. API keys and API spending authorization are optional and apply only to a separately authorized API run. No subscription credential handling or automatic billing fallback. Keep PR #10 open pending the authenticated Codex workflow and owner merge approval. Claude is tracked in PR #12, which is stacked on PR #10.
 
 ### Claude Code checklist
 
