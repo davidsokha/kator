@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "sourceCommit": "1cda23a5a5c01983f8e418b7f2b9e63e1dfe8b7c",
   "executedAt": "2026-12-08T07:33:03.592Z",
   "dockerServerVersion": "29.10.1",
   "baseHarness": "kator-gate2-harness:phase0",
