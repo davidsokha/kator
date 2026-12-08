@@ -1,0 +1,92 @@
+{
+  "version": "2.1.339 (Claude Code)",
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "sessionId": "uuid-assigned-by-kator",
+  "firstTurn": {
+    "resultSubtype": "success",
+    "isError": false,
+    "sessionIdMatches": true,
+    "streamEvents": 12,
+    "finalText": "fixture-project"
+  },
+  "secondTurn": {
+    "resultSubtype": "success",
+    "sessionIdMatches": true
+  },
+  "cancelledTurn": {
+    "interruptAccepted": true,
+    "resultSubtype": "error_during_execution",
+    "toolCallsDuringCancelledTurn": 0
+  },
+  "resumedTurn": {
+    "resultSubtype": "success",
+    "sessionIdMatches": true,
+    "priorToolResultInResumedRequest": true
+  },
+  "observed": {
+    "fixtureRequests": 5,
+    "toolDeclaredInModelRequest": true,
+    "otherToolsDeclared": [],
+    "fixtureInvokedOnlyDeclaredTool": true,
+    "mcpMethods": [
+      "initialize",
+      "notifications/initialized",
+      "tools/list",
+      "tools/call",
+      "initialize",
+      "notifications/initialized",
+      "tools/list"
+    ],
+    "toolCallsReceivedByKator": 1,
+    "toolResultReachedModel": true,
+    "permissionRequests": 0,
+    "requestedModels": [
+      "claude-opus-5-5",
+      "claude-opus-5-5",
+      "claude-opus-5-5",
+      "claude-opus-5-5",
+      "claude-opus-5-5"
+    ],
+    "requestedEffort": [
+      "medium",
+      "medium",
+      "medium",
+      "medium",
+      "medium"
+    ],
+    "requestToolNames": [
+      [
+        "mcp__kator__get_project_summary"
+      ],
+      [
+        "mcp__kator__get_project_summary"
+      ],
+      [
+        "mcp__kator__get_project_summary"
+      ],
+      [
+        "mcp__kator__get_project_summary"
+      ],
+      [
+        "mcp__kator__get_project_summary"
+      ]
+    ],
+    "lastRequestHistoryHasToolResult": true
+  },
+  "inferenceCalls": 0,
+  "container": {
+    "network": "none",
+    "readOnlyRoot": true,
+    "user": "10001:10001",
+    "capabilities": "none",
+    "noNewPrivileges": true,
+    "binaryMount": "read-only, unmodified installed ELF"
+  },
+  "credentials": {
+    "real": false,
+    "fixturePlaceholder": "accepted only by the loopback fixture"
+  },
+  "deferredToolPlaceholder": "Without ENABLE_TOOL_SEARCH=false the CLI also declared DeferredToolPlaceholder beside the Kator tool; disabled for an exact tool surface.",
+  "containersRemaining": 0
+}

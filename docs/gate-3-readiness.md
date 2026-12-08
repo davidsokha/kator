@@ -52,6 +52,10 @@ The [scope review](gate-3-scope-review.md) supersedes earlier experimental launc
 
 Docker and the restricted gateway are test infrastructure. The chosen execution mode must still pass containment and egress checks. API keys and API spending authorization are optional and apply only to a separately authorized API run. No subscription credential handling or automatic billing fallback. Keep PR #10 open pending the authenticated Codex workflow and owner merge approval. Claude compatibility can remain a separately tracked outcome.
 
+### Claude Code checklist
+
+Claude uses the same nine checks as Codex: the unmodified streaming CLI, the user's own native sign-in, `claude-opus-5-5` at medium effort, and no Agent SDK. See the [Claude preflight](gate-3-claude-preflight.md) for permitted paths, the protocol mapping, offline evidence and blockers. Authenticated Claude runs wait for owner confirmation of the published integration conditions.
+
 ### Authenticated Codex checklist
 
 The following checklist applies to a real contained workflow. Offline protocol and fixture tests do not satisfy it.
