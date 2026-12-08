@@ -39,11 +39,29 @@ for (const file of supportedSchemas) assert(fs.existsSync(path.join(schema, file
 const params = JSON.parse(fs.readFileSync(path.join(schema, 'v2/TurnStartParams.json'), 'utf8'));
 assert(Object.hasOwn(params.properties, 'effort'));
 
-const namespaceEnabled = process.argv.includes('--fixture-namespace');
+// gpt-6.2-sol is `code_mode_only` in the bundled 0.174.0 catalog, so dynamic
+// tools are reachable only through the `exec` custom tool (upstream
+// core/tests/suite/code_mode_dynamic_tools_tests.rs). The positive control uses
+// that test's plain `lookup` tool; the default run substitutes the Kator tool.
+const upstreamControl = process.argv.includes('--upstream-control');
+const namespaceEnabled = !upstreamControl;
+const toolName = upstreamControl ? 'lookup' : 'get_project_summary';
+const codeModeName = upstreamControl ? 'lookup' : 'kator__get_project_summary';
+const toolInput = upstreamControl ? { key: 'A' } : {};
+const toolSchema = upstreamControl
+  ? {
+      type: 'object',
+      properties: { key: { type: 'string' } },
+      required: ['key'],
+      additionalProperties: false,
+    }
+  : { type: 'object', properties: {}, additionalProperties: false };
+const fixtureModel = 'gpt-6.2-sol';
 const fixtureEnabled = process.argv.includes('--fixture-turn');
 let modelSawTool = false;
 let modelSawResult = false;
 let fixtureRequests = 0;
+const observed = {};
 const fixture = http.createServer(async (req, res) => {
   let body = '';
   for await (const chunk of req) {
@@ -60,27 +78,50 @@ const fixture = http.createServer(async (req, res) => {
     ...(parsed.tools ?? []),
     ...parsed.input.flatMap((entry) => entry.tools ?? []),
   ];
-  modelSawTool ||= declarations.some(
-    (tool) =>
-      tool.name === 'get_project_summary' ||
-      tool.tools?.some((child) => child.name === 'get_project_summary'),
-  );
+  const exec = declarations
+    .flatMap((tool) => (tool.type === 'namespace' ? (tool.tools ?? []) : [tool]))
+    .find((tool) => tool.name === 'exec');
+  // The fixture may call only what the outgoing request declares.
+  const visible =
+    exec !== undefined &&
+    new RegExp(`declare const tools: \\{ ${codeModeName}\\(`).test(exec.description ?? '');
+  if (fixtureRequests === 1) {
+    observed.declarationNames = declarations.map((tool) => tool.name);
+    observed.declarationShape = declarations.map((tool) => [
+      tool.type,
+      tool.name,
+      (tool.tools ?? []).map((child) => `${child.type}:${child.name}`),
+    ]);
+    observed.execDeclared = exec !== undefined;
+    observed.toolInExecDeclaration = visible;
+    observed.toolDeclaredDirectly = declarations.some(
+      (tool) =>
+        tool.name === toolName ||
+        (tool.name === 'kator' && tool.tools?.some((child) => child.name === toolName)),
+    );
+  }
+  modelSawTool ||= visible;
+  if (fixtureRequests === 1 && !visible) {
+    res
+      .writeHead(400, { 'Content-Type': 'application/json' })
+      .end(JSON.stringify({ error: { message: 'Fixture refused to invoke an undeclared tool' } }));
+    return;
+  }
   modelSawResult ||=
     parsed.input?.some(
       (item) =>
-        item.type === 'function_call_output' &&
+        item.type === 'custom_tool_call_output' &&
         item.call_id === 'call_summary' &&
-        JSON.stringify(item.output).includes('fixture-project'),
+        JSON.stringify(item.output).includes(upstreamControl ? 'lookup-A' : 'fixture-project'),
     ) === true;
   const item =
     fixtureRequests === 1
       ? {
-          type: 'function_call',
-          id: 'fc_fixture',
+          type: 'custom_tool_call',
+          id: 'ctc_fixture',
           call_id: 'call_summary',
-          name: 'get_project_summary',
-          ...(namespaceEnabled ? { namespace: 'kator' } : {}),
-          arguments: '{}',
+          name: 'exec',
+          input: `const r = await tools.${codeModeName}(${JSON.stringify(toolInput)});\ntext(JSON.stringify(r));`,
           status: 'completed',
         }
       : {
@@ -175,7 +216,7 @@ try {
     cwd: workspace,
     sandbox: 'read-only',
     approvalPolicy: 'never',
-    model: 'gpt-6.2-sol',
+    model: fixtureModel,
     ephemeral: true,
     dynamicTools: namespaceEnabled
       ? [
@@ -186,9 +227,9 @@ try {
             tools: [
               {
                 type: 'function',
-                name: 'get_project_summary',
+                name: toolName,
                 description: 'Read the synthetic project summary.',
-                inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+                inputSchema: toolSchema,
                 deferLoading: false,
               },
             ],
@@ -196,11 +237,9 @@ try {
         ]
       : [
           {
-            type: 'function',
-            name: 'get_project_summary',
+            name: toolName,
             description: 'Read the current synthetic Kator project summary and its projectId.',
-            inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-            deferLoading: false,
+            inputSchema: toolSchema,
           },
         ],
   });
@@ -210,7 +249,7 @@ try {
     const { turn } = await request('turn/start', {
       threadId: thread.thread.id,
       effort: 'low',
-      input: [{ type: 'text', text: 'Call get_project_summary.', text_elements: [] }],
+      input: [{ type: 'text', text: `Call ${toolName}.`, text_elements: [] }],
     });
     for (let i = 0; i < 256; i++) {
       const event = await iterator.next();
@@ -219,24 +258,41 @@ try {
       if (message.method === 'item/tool/call') {
         assert.equal(message.params.threadId, thread.thread.id);
         assert.equal(message.params.turnId, turn.id);
-        assert.equal(message.params.tool, 'get_project_summary');
-        assert.deepEqual(message.params.arguments, {});
+        assert.equal(message.params.tool, toolName);
+        assert.equal(message.params.namespace ?? null, namespaceEnabled ? 'kator' : null);
+        assert.deepEqual(message.params.arguments, toolInput);
         fixtureToolCallback = true;
         child.stdin.write(
           JSON.stringify({
             id: message.id,
             result: {
               success: true,
-              contentItems: [{ type: 'inputText', text: '{"projectId":"fixture-project"}' }],
+              contentItems: [
+                {
+                  type: 'inputText',
+                  text: upstreamControl ? 'lookup-A' : '{"projectId":"fixture-project"}',
+                },
+              ],
             },
           }) + '\n',
         );
+      } else if (message.method === 'warning' || message.method === 'error') {
+        observed.warnings = [
+          ...(observed.warnings ?? []),
+          String(message.params?.message ?? message.params?.error?.message ?? '').slice(0, 300),
+        ];
       } else if (message.method === 'turn/completed') {
+        observed.turnStatus = message.params.turn.status;
+        observed.turnError = message.params.turn.error?.message?.slice(0, 300) ?? null;
+        if (message.params.turn.status !== 'completed') console.error(JSON.stringify(observed));
         assert.equal(message.params.turn.status, 'completed');
         break;
       }
     }
-    assert(fixtureToolCallback && modelSawResult, 'Dynamic tool callback round-trip failed');
+    assert(
+      modelSawTool && fixtureToolCallback && modelSawResult,
+      `Dynamic tool callback round-trip failed: ${JSON.stringify({ fixtureToolCallback, modelSawTool, modelSawResult, observed: { ...observed, declarationShape: undefined } })}`,
+    );
   }
   console.log(
     JSON.stringify(
@@ -254,6 +310,8 @@ try {
         registrationShape: namespaceEnabled ? 'namespace' : 'function',
         modelSawTool,
         modelSawResult,
+        codeModeName,
+        observed,
         inferenceCalls: 0,
       },
       null,

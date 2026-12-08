@@ -89,8 +89,32 @@ The original run's persisted history was queried using App Server `thread/list` 
 
 The installed 0.174.0 generated schema describes `thread/start.dynamicTools`, `item/tool/call` with thread, turn, call and tool identifiers and arguments, and the `contentItems` response. It permits a canonical function and a canonical namespace with a tagged function child. The pinned T3 Code adapter advertises dynamic callbacks and projects native `dynamicToolCall` items. It is a reference for lifecycle and normalization, while the installed schema governs this probe. Nine deterministic tests cover eager registration parameters, request and response ID correlation (including collisions), scoped dispatch, malformed inputs and generic error replies.
 
-The no-network native App Server fixture observed two loopback Responses requests per run. Both canonical forms passed `thread/start`. A forced model function call produced a real `item/tool/call`, and the reply keyed by the original RPC ID appeared in the next fixture request as `function_call_output`. **The Kator function declaration was absent from both requests in both forms**, including the inspected nested tool declarations. This establishes an advertisement gap in the installed binary with the local fixture provider. The fixture provider differs from the authenticated backend, so this does not establish the exact reason the live backend omitted the call.
+The no-network native App Server fixture observed two loopback Responses requests per run. Both canonical forms passed `thread/start`, and a forced call produced a correlated `item/tool/call` round trip. That fixture checked only top-level function declarations, so its finding that the Kator declaration was absent is **superseded** below.
 
-One authenticated read-only attempt requested `gpt-6.2-sol` at low effort. It registered exactly one function in the accepted `thread/start` request and explicitly instructed Codex to read the project ID using it. The turn completed, emitting 23 text deltas. App Server sent zero dynamic tool requests, so Kator accepted and rejected zero. The synthetic composition was unchanged. No retry, proposal staging, approval, resume or cancellation followed. Authentication, native conversation and event streaming are verified. Actual Kator tool invocation remains the blocker.
+### Code-mode trace (Codex 0.174.0 source)
 
-Next isolate why the installed App Server leaves the tool out of the model-side catalog before exercising another live turn. Continue with dynamic tools and the selected model, effort and containment. Claude remains deferred.
+The source trace from `thread/start` to the outgoing request established the following. See [trace evidence](evidence/gate-3/codex-code-mode-trace.json).
+
+- The bundled model catalog sets `gpt-6.2-sol` to `tool_mode: code_mode_only`, and the model setting takes precedence over feature flags.
+- Dynamic tools are registered as third-party runtimes with direct exposure when `deferLoading` is false. In `code_mode_only`, those tools are removed from the top-level tool list and declared inside the `exec` custom tool in the default `functions` namespace. The model calls them from JavaScript as `tools.get_project_summary(...)`; namespaced tools use `tools.kator__get_project_summary(...)`.
+- `experimentalApi` negotiation and `thread/start.dynamicTools` acceptance were already verified. `code_mode_only_strict_3p_tools` is off by default, and no namespace override is required.
+- `exec` runs in `codex-code-mode-host`, which Codex looks for beside its own executable. When the host is missing, `code_mode_only` **fails closed**: the tool is still declared, but `exec` cannot reach it. Only `code_mode` falls back to direct tools.
+
+**Harness defect:** the Gate 3 containers mounted only the `codex` ELF, without the sibling `codex-code-mode-host` from the same installed package. The harness now mounts the host read-only at the expected sibling path. Edit and read runs fail before Docker starts if the host is missing. Authentication, gateway, network policy and the editing domain are unchanged.
+
+The offline fixture now invokes only a tool that appears in the outgoing `exec` declaration, and it refuses the first request otherwise. It follows the upstream `core/tests/suite/code_mode_dynamic_tools_tests.rs` pattern:
+
+| Run | Tool declared in `exec` | Callback reached Kator | Correlated result reached model |
+| --- | --- | --- | --- |
+| Host mounted, upstream control `lookup` | Yes | Yes | Yes |
+| Host mounted, Kator `kator__get_project_summary` | Yes | Yes | Yes |
+| Host missing, control | Yes | No | No |
+| Host missing, Kator | Yes | No | No |
+
+All four runs used `--network none`, and no containers remained. The fixture project has no composition.
+
+### Authenticated read-only attempt with the host mounted
+
+One bounded turn requested `gpt-6.2-sol` at low effort with the host mounted. App Server created a native thread, and the turn failed after about five seconds with `codexErrorInfo: usageLimitExceeded`. This means the ChatGPT plan usage limit was reached. The provider reported a reset at 12:52 UTC. The turn had no text deltas or tool requests, and the composition was unchanged. The cause came from persisted history through `thread/read`, without inference. The read harness now records turn status and bounded error text directly. No retry was attempted.
+
+Tool invocation with the live backend therefore remains **unverified, not failed**. The next step is one read-only turn after the provider limit resets and with owner approval. Proposal staging, approval, multi-turn, resume and cancellation follow only if that turn succeeds. Claude remains deferred.

@@ -116,10 +116,23 @@ it.skipIf(!args || !historyOnly)(
           includeTurns: true,
         });
         output.push(
-          thread.turns.map((turn: { status: string; items: { type: string }[] }) => ({
-            status: turn.status,
-            itemTypes: turn.items.map((entry) => entry.type),
-          })),
+          thread.turns.map(
+            (turn: {
+              status: string;
+              items: { type: string }[];
+              error?: { message?: string; codexErrorInfo?: unknown } | null;
+            }) => ({
+              status: turn.status,
+              itemTypes: turn.items.map((entry) => entry.type),
+              // Provider error text only, bounded; no prompts, outputs or tool payloads.
+              error: turn.error
+                ? {
+                    message: String(turn.error.message ?? '').slice(0, 300),
+                    codexErrorInfo: turn.error.codexErrorInfo ?? null,
+                  }
+                : null,
+            }),
+          ),
         );
       }
       recordProbe({ persistedTurnItems: output });
@@ -205,6 +218,8 @@ it.skipIf(!args || historyOnly)(
           completed: false,
           itemTypes: [] as string[],
           projectUnchanged: false,
+          turnStatus: null as string | null,
+          turnError: null as string | null,
         };
         const before = projectManager.readState().filmHtml;
         try {
@@ -254,6 +269,11 @@ it.skipIf(!args || historyOnly)(
                 observed.itemTypes.push(msg.params.item.type);
               } else if (msg.method === 'turn/completed' && msg.params?.turn?.id === turn.id) {
                 observed.completed = msg.params.turn.status === 'completed';
+                observed.turnStatus = String(msg.params.turn.status);
+                observed.turnError =
+                  msg.params.turn.error?.message === undefined
+                    ? null
+                    : String(msg.params.turn.error.message).slice(0, 300);
                 break;
               }
             }

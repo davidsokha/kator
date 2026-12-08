@@ -115,6 +115,7 @@ const subscriptionNetworkCheck =
   process.argv.includes('--subscription-network-check') || codexProfileProbe;
 const profileVolume = 'kator-gate3-codex-native';
 let profileBinary;
+let codeModeHost;
 if (codexProfileProbe) {
   assert(
     !runLive &&
@@ -132,6 +133,12 @@ if (codexProfileProbe) {
     'Run Codex native login from your interactive terminal',
   );
   profileBinary = resolveNativeCodex();
+  codeModeHost = path.join(path.dirname(profileBinary), 'codex-code-mode-host');
+  if (codexEdit)
+    assert(
+      executableElf(codeModeHost),
+      `Codex code-mode host not found beside the native binary; dynamic tools would be unreachable`,
+    );
 }
 
 if (runLive && (subscriptionNetworkCheck || process.env.KATOR_PROVIDER_AUTH_MODE !== 'api-key')) {
@@ -373,6 +380,11 @@ try {
       '/tmp:rw,nosuid,nodev,size=64m',
       '--mount',
       `type=bind,src=${profileBinary},dst=/opt/kator-provider,readonly`,
+      // gpt-6.2-sol is code_mode_only in Codex 0.174.0: dynamic tools run only through
+      // `exec`, which spawns this sibling host. Without it, code mode fails closed.
+      ...(codexEdit
+        ? ['--mount', `type=bind,src=${codeModeHost},dst=/opt/codex-code-mode-host,readonly`]
+        : []),
       '--mount',
       `type=volume,src=${profileVolume},dst=/var/lib/kator-codex`,
       '--workdir',

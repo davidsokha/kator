@@ -1,4 +1,6 @@
 {
+  "supersededBy": "codex-code-mode-trace.json",
+  "supersededReason": "offlineFixture inspected only top-level declarations; in code_mode_only the tool is declared inside `exec`",
   "version": "codex-cli 0.174.0",
   "historicalItemTypes": [
     [
