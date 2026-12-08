@@ -1,6 +1,6 @@
 # Gate 3 provider acceptance
 
-The application launches each provider in a disposable Docker container on a dedicated internal IPv4 bridge. It checks the gateway and the pinned local image before launch. The provider container mounts only its native executable and the sandbox's read-only summaries and schema files. Its root filesystem is read-only, its home is temporary, and it has a private PID namespace. The startup script installs default-deny IPv4 and IPv6 rules, blocks Docker DNS, and drops capabilities before starting the provider. The only external connection permitted from the container is to the gateway. The gateway allows TLS connections to the public IPv4 destinations for the two official provider API hosts.
+For the controlled acceptance experiment, the harness launches each provider in a disposable Docker container on a dedicated internal IPv4 bridge. It checks the gateway and the pinned local image before launch. The provider container mounts only its native executable and the sandbox's read-only summaries and schema files. Its root filesystem is read-only, its home is temporary, and it has a private PID namespace. The startup script installs default-deny IPv4 and IPv6 rules, blocks Docker DNS, and drops capabilities before starting the provider. The only external connection permitted from the container is to the gateway. The gateway allows TLS connections to the public IPv4 destinations for the two official provider API hosts.
 
 ## Offline checks
 
