@@ -9,7 +9,7 @@ Tests are a product asset, not a post-release task. Adopt proven testing pattern
 | Property-based | Long edit sequences, random split/trim/move, round-trip invariants, time conversion drift, idempotency |
 | Integration | Project I/O, SQLite sessions, Git checkpointing, crash recovery, provider event normalization, job cancellation |
 | Browser E2E | Import, play/seek, manual edit, agent tools, proposal review, stale rejection, restore, export |
-| Visual regression | Templates at multiple frames/aspect ratios; workspace screenshots where useful; pinned renderer baseline |
+| Visual regression | Independent workspace screenshots and template frames at multiple times/aspect ratios; pinned environments and explicit baseline approval |
 | Security | Agent staging containment, RPC origin/auth, cross-project isolation, renderer restrictions, symlink/junction and traversal attempts |
 | Media correctness | Decode, frame count/duration, A/V sync fixtures, VFR and rational fps, source integrity |
 | Real agent evaluation | Identical editing tasks across compatible models, cost/latency and blind creative evaluation |
@@ -73,6 +73,10 @@ A real-model benchmark should use the same footage, task instructions, tools and
 Hard requirements are separate from subjective scores: valid timeline, original integrity, locks preserved, successful export and zero unresolved structural errors. For target fixtures, aim for 100% pass on these hard checks; every failure is recorded. Do not count a blocked or unattempted run as success. Maximum one repair pass in Phase 0.
 
 For valid results, blind-review outputs using a 1–5 rubric for shot relevance, continuity, pacing, composition/framing, typography, and audio treatment where applicable. Define anchors: 1 = unusable, 3 = acceptable with refinement, 5 = publication-ready for that brief. Use the same brief and ideally more than one reviewer; if only owner review exists, label it subjective single-reviewer. Report both automated pass rate and creative scores. A model with cheaper calls but more manual rework may not be more efficient overall.
+
+## UI regression acceptance
+
+Follow [UX/UI guidelines](09-ux-ui-guidelines.md) for fixture cases, environment manifests, visual review, compact and standard viewport testing and keyboard/accessibility checks. Test actual components with production tokens and synthetic inputs, not static mockups. Maintain UI screenshot baselines independently of procedural media frame baselines. Fail comparison on missing cases or incompatible capture environments; document tolerance and require explicit approval for new or changed baselines. Gate 4 adds the initial fixture harness, Gate 5 adds proposal and conflict states, and Gate 6 measures responsiveness and tests applicable accessibility behavior. No screenshot or native-window test is claimed before implementation. Keep expensive runs manual when justified; never mark an unrun gate passed.
 
 ## CI and release evidence
 

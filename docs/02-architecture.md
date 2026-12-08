@@ -58,6 +58,10 @@ Core should be testable without an agent, browser or database; rendering-depende
 
 Prefer a supported upstream API or package when available; otherwise use a narrow vendored adapter with recorded upstream commit and license. A permanent fork is a gate outcome, not a starting assumption. Keep upstream patches small, independently tested and documented. Do not copy unrelated T3 features or replace OpenFilm's entire UI to achieve theoretical architectural purity.
 
+## UX/UI ownership
+
+[UX/UI guidelines](09-ux-ui-guidelines.md) define the persistent editor shell, semantic tokens, component primitives, accessibility and visual regression contract. Keep the small, on-demand wrapper layer inside apps/web/src/ui/; preserve upstream functionality and document exceptions. No new workspace package, custom timeline rewrite or backend authority change follows from the design guideline.
+
 ## Interfaces and state
 
 Typed RPC requests use runtime-validated schemas with stable IDs, request IDs and explicit errors. Server events carry sequence/cursor information so reconnecting clients can rehydrate state and avoid double applying events. Long-running jobs have a job ID, lifecycle (queued/running/succeeded/failed/cancelled), progress and cancellation. Cancellation must not publish incomplete outputs.

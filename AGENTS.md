@@ -1,6 +1,6 @@
 # Kator — coding agent instructions
 
-Read `README.md` and the eight specifications in `docs/` before proposing implementation. This is the pre-implementation baseline, not evidence of completed work. Follow the current phase and decision register. If upstream evidence contradicts a decision, document the finding and propose a narrow ADR instead of silently changing direction.
+Read `README.md` and the nine specifications in `docs/` before proposing implementation. This is the pre-implementation baseline, not evidence of completed work. Follow the current phase and decision register. If upstream evidence contradicts a decision, document the finding and propose a narrow ADR instead of silently changing direction.
 
 ## Non-negotiable rules
 
@@ -12,6 +12,10 @@ Read `README.md` and the eight specifications in `docs/` before proposing implem
 - Do not expose provider credentials, unrestricted shell/filesystem tools or privileged renderer APIs to generated content. If isolation cannot be enforced, disable the unsafe feature.
 - Reuse upstream code selectively; pin provenance, preserve notices, and record deviations. Avoid speculative rewrites, unrelated refactors and permanent forks before feasibility evidence.
 - Do not fabricate test results, costs, benchmarks, provider capabilities or licenses. Unavailable metrics are unavailable, not zero.
+
+## UI design rules (mandatory)
+
+Read [UX/UI guidelines](docs/09-ux-ui-guidelines.md) and [brand guidelines](BRAND.md) before any UI change. The guideline owns workspace and interaction standards; BRAND.md owns identity. Use shared semantic tokens and on-demand primitives in apps/web/src/ui/; adapt existing upstream controls before creating replacements. No decorative colored border stripes, gratuitous gradients/glass effects, AI motifs, redundant cards/controls, hardcoded repeated UI colors or mixed icon styles. Functional timeline lines and visible focus outlines are allowed. Keep preview/timeline central and preserve keyboard, focus, recovery and real backend authority. No hover-only required actions or fake progress. Transient workspace state never creates project revisions. Follow the UI PR checklist and record screenshot evidence or explicit gaps; new visual baselines require review. No new package or timeline rewrite is implied by these guidelines.
 
 ## Workflow for implementation tasks
 

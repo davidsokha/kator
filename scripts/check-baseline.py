@@ -1,10 +1,10 @@
 from pathlib import Path
 import re, xml.etree.ElementTree as ET
 root = Path(__file__).resolve().parents[1]
-required = ['README.md','AGENTS.md','BRAND.md','LICENSE','SECURITY.md','CONTRIBUTING.md','THIRD_PARTY_NOTICES.md','assets/brand/logo.svg']
+required = ['README.md','AGENTS.md','BRAND.md','LICENSE','SECURITY.md','CONTRIBUTING.md','THIRD_PARTY_NOTICES.md','assets/brand/logo.svg','docs/09-ux-ui-guidelines.md']
 for rel in required:
     assert (root / rel).is_file(), rel
-assert len(list((root / 'docs').glob('0[1-8]-*.md'))) == 8
+assert len(list((root / 'docs').glob('0[1-9]-*.md'))) == 9
 for p in root.rglob('*.md'):
     s = p.read_text(encoding='utf-8')
     assert not re.search(r'Frame Studio|frame-studio|frame-core|Example\.frame/', s), p
