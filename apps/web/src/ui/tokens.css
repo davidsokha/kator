@@ -12,12 +12,43 @@
   --kator-surface-base: var(--kator-carbon);
   --kator-surface-elevated: #1e211d;
   --kator-surface-control: var(--kator-graphite);
+  --kator-surface-hover: #313630;
+  --kator-surface-selected: #2a3324;
+  --kator-surface-input: #141713;
+
+  /* Borders & focus */
   --kator-border-subtle: #323730;
+  --kator-border-strong: #4a5247;
+  --kator-focus-ring: var(--kator-lime);
+  --kator-focus-offset: 2px;
+
+  /* Text & accent */
   --kator-text-primary: var(--kator-chalk);
   --kator-text-muted: #b5bab0;
   --kator-accent: var(--kator-lime);
   --kator-on-accent: var(--kator-carbon);
-  --kator-focus-ring: var(--kator-lime);
+
+  /* Semantic status tokens (fill, text, and full outline — no decorative stripes) */
+  --kator-status-success: #7fd49a;
+  --kator-status-success-bg: #1d2e23;
+  --kator-status-success-border: #3a6b4b;
+  --kator-status-warning: #e8c468;
+  --kator-status-warning-bg: #2f2919;
+  --kator-status-warning-border: #705a26;
+  --kator-status-danger: #f08a8a;
+  --kator-status-danger-bg: #331e1e;
+  --kator-status-danger-border: #7a3939;
+  --kator-status-info: #89bde8;
+  --kator-status-info-bg: #1c2833;
+  --kator-status-info-border: #385975;
+
+  /* Track type tokens */
+  --kator-track-video: #6ea8d9;
+  --kator-track-video-bg: #1f2b36;
+  --kator-track-audio: #7bc79b;
+  --kator-track-audio-bg: #1d2e25;
+  --kator-track-overlay: #c6a0e6;
+  --kator-track-overlay-bg: #292233;
 
   /* Typography & layout geometry */
   --kator-font-sans: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -27,6 +58,7 @@
   --kator-space-3: 12px;
   --kator-space-4: 16px;
   --kator-radius-sm: 4px;
+  --kator-radius-md: 6px;
   --kator-header-height: 42px;
   --kator-statusbar-height: 26px;
   --kator-media-width: 240px;

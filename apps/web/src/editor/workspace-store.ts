@@ -1,0 +1,681 @@
+import type { RationalTime } from '@kator/contracts';
+import {
+  addRationalTime,
+  compareRationalTime,
+  convertRationalTime,
+  createRationalTime,
+  rationalTimeToSeconds,
+} from '@kator/core';
+
+export const LAYOUT_LIMITS = {
+  mediaWidth: { default: 240, min: 180, max: 420 },
+  inspectorWidth: { default: 320, min: 240, max: 480 },
+  timelineHeight: { default: 240, min: 140, max: 480 },
+  timelineZoom: { default: 48, min: 12, max: 240 },
+} as const;
+
+export type MediaKind = 'video' | 'audio' | 'image';
+export type MediaStatus = 'ready' | 'missing' | 'unreadable';
+export type RightPanelTab = 'inspector' | 'agent' | 'review';
+export type MediaViewMode = 'grid' | 'list';
+export type PreviewZoomMode = 'fit' | '50%' | '100%' | '200%';
+export type SelectionContext = 'media' | 'timeline' | null;
+export type SelectionMode = 'replace' | 'toggle' | 'range' | 'clear';
+
+export interface MediaItemView {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: MediaKind;
+  readonly durationSeconds: number;
+  readonly timebaseNumerator: number;
+  readonly timebaseDenominator: number;
+  readonly status: MediaStatus;
+}
+
+export interface TimelineTrackView {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: 'video' | 'audio' | 'overlay';
+  readonly locked: boolean;
+  readonly muted: boolean;
+}
+
+export interface TimelineClipView {
+  readonly id: string;
+  readonly mediaId: string;
+  readonly trackId: string;
+  readonly label: string;
+  readonly startTime: RationalTime;
+  readonly durationTime: RationalTime;
+  readonly locked: boolean;
+  readonly missing: boolean;
+}
+
+/** Read-only view projection derived from server/project state. Never a writable timeline. */
+export interface WorkspaceProjectView {
+  readonly projectId: string;
+  readonly projectName: string;
+  readonly revision: number;
+  readonly fpsNumerator: number;
+  readonly fpsDenominator: number;
+  readonly media: readonly MediaItemView[];
+  readonly tracks: readonly TimelineTrackView[];
+  readonly clips: readonly TimelineClipView[];
+}
+
+/** Transient UI-only workspace state. Never creates project revisions or Git history. */
+export interface WorkspaceUiState {
+  readonly clientId: string;
+  readonly mediaWidth: number;
+  readonly inspectorWidth: number;
+  readonly timelineHeight: number;
+  readonly mediaCollapsed: boolean;
+  readonly inspectorCollapsed: boolean;
+  readonly mediaSearch: string;
+  readonly mediaViewMode: MediaViewMode;
+  readonly activeRightTab: RightPanelTab;
+  readonly previewZoom: PreviewZoomMode;
+  readonly timelineZoom: number;
+  readonly playhead: RationalTime;
+  readonly isPlaying: boolean;
+  readonly mediaSelection: readonly string[];
+  readonly mediaAnchorId: string | null;
+  readonly timelineSelection: readonly string[];
+  readonly timelineAnchorId: string | null;
+  readonly activeSelectionContext: SelectionContext;
+}
+
+export interface WorkspaceLayoutPrefs {
+  readonly mediaWidth: number;
+  readonly inspectorWidth: number;
+  readonly timelineHeight: number;
+  readonly mediaCollapsed: boolean;
+  readonly inspectorCollapsed: boolean;
+  readonly mediaViewMode: MediaViewMode;
+  readonly activeRightTab: RightPanelTab;
+  readonly timelineZoom: number;
+}
+
+export type WorkspaceAction =
+  | { readonly type: 'set_media_width'; readonly width: number }
+  | { readonly type: 'set_inspector_width'; readonly width: number }
+  | { readonly type: 'set_timeline_height'; readonly height: number }
+  | { readonly type: 'toggle_media_collapsed'; readonly collapsed?: boolean | undefined }
+  | { readonly type: 'toggle_inspector_collapsed'; readonly collapsed?: boolean | undefined }
+  | { readonly type: 'set_media_search'; readonly query: string }
+  | { readonly type: 'set_media_view_mode'; readonly mode: MediaViewMode }
+  | { readonly type: 'set_right_tab'; readonly tab: RightPanelTab }
+  | { readonly type: 'set_preview_zoom'; readonly zoom: PreviewZoomMode }
+  | { readonly type: 'set_timeline_zoom'; readonly pxPerSecond: number }
+  | { readonly type: 'step_timeline_zoom'; readonly delta: number }
+  | { readonly type: 'set_playhead'; readonly time: RationalTime }
+  | {
+      readonly type: 'step_playhead_frames';
+      readonly frames: number;
+      readonly fpsNumerator: number;
+      readonly fpsDenominator: number;
+      readonly maxTime?: RationalTime | undefined;
+    }
+  | { readonly type: 'toggle_playing'; readonly playing?: boolean | undefined }
+  | {
+      readonly type: 'select_media';
+      readonly id?: string | undefined;
+      readonly mode: SelectionMode;
+      readonly orderedIds: readonly string[];
+    }
+  | {
+      readonly type: 'select_timeline';
+      readonly id?: string | undefined;
+      readonly mode: SelectionMode;
+      readonly orderedIds: readonly string[];
+    }
+  | { readonly type: 'clear_active_selection' };
+
+export function clampNumber(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+export function createInitialWorkspaceState(
+  clientId = 'client-local-1',
+  prefs?: Partial<WorkspaceLayoutPrefs>,
+): WorkspaceUiState {
+  return {
+    clientId,
+    mediaWidth: clampNumber(
+      prefs?.mediaWidth ?? LAYOUT_LIMITS.mediaWidth.default,
+      LAYOUT_LIMITS.mediaWidth.min,
+      LAYOUT_LIMITS.mediaWidth.max,
+    ),
+    inspectorWidth: clampNumber(
+      prefs?.inspectorWidth ?? LAYOUT_LIMITS.inspectorWidth.default,
+      LAYOUT_LIMITS.inspectorWidth.min,
+      LAYOUT_LIMITS.inspectorWidth.max,
+    ),
+    timelineHeight: clampNumber(
+      prefs?.timelineHeight ?? LAYOUT_LIMITS.timelineHeight.default,
+      LAYOUT_LIMITS.timelineHeight.min,
+      LAYOUT_LIMITS.timelineHeight.max,
+    ),
+    mediaCollapsed: Boolean(prefs?.mediaCollapsed ?? false),
+    inspectorCollapsed: Boolean(prefs?.inspectorCollapsed ?? false),
+    mediaSearch: '',
+    mediaViewMode: prefs?.mediaViewMode === 'list' ? 'list' : 'grid',
+    activeRightTab:
+      prefs?.activeRightTab === 'agent' || prefs?.activeRightTab === 'review'
+        ? prefs.activeRightTab
+        : 'inspector',
+    previewZoom: 'fit',
+    timelineZoom: clampNumber(
+      prefs?.timelineZoom ?? LAYOUT_LIMITS.timelineZoom.default,
+      LAYOUT_LIMITS.timelineZoom.min,
+      LAYOUT_LIMITS.timelineZoom.max,
+    ),
+    playhead: createRationalTime('0', 30000, 1001),
+    isPlaying: false,
+    mediaSelection: [],
+    mediaAnchorId: null,
+    timelineSelection: [],
+    timelineAnchorId: null,
+    activeSelectionContext: null,
+  };
+}
+
+/** Computes next selection IDs and anchor for plain, toggle (Ctrl/Cmd), range (Shift), and clear. */
+function updateSelection(
+  currentIds: readonly string[],
+  currentAnchor: string | null,
+  targetId: string | undefined,
+  mode: SelectionMode,
+  orderedIds: readonly string[],
+): { readonly ids: readonly string[]; readonly anchorId: string | null } {
+  if (mode === 'clear' || !targetId) {
+    return { ids: [], anchorId: null };
+  }
+  if (!orderedIds.includes(targetId)) {
+    return { ids: currentIds, anchorId: currentAnchor };
+  }
+  if (mode === 'replace') {
+    return { ids: [targetId], anchorId: targetId };
+  }
+  if (mode === 'toggle') {
+    const exists = currentIds.includes(targetId);
+    const ids = exists ? currentIds.filter((id) => id !== targetId) : [...currentIds, targetId];
+    return {
+      ids,
+      anchorId: exists ? (ids[ids.length - 1] ?? null) : targetId,
+    };
+  }
+  // Range selection preserves ordered sequence from anchor to targetId.
+  const anchor = currentAnchor && orderedIds.includes(currentAnchor) ? currentAnchor : targetId;
+  const startIdx = orderedIds.indexOf(anchor);
+  const endIdx = orderedIds.indexOf(targetId);
+  const lo = Math.min(startIdx, endIdx);
+  const hi = Math.max(startIdx, endIdx);
+  return {
+    ids: orderedIds.slice(lo, hi + 1),
+    anchorId: anchor,
+  };
+}
+
+function clampRationalNonNegative(
+  candidate: RationalTime,
+  fpsNumerator: number,
+  fpsDenominator: number,
+  maxTime?: RationalTime,
+): RationalTime {
+  const zero = createRationalTime('0', fpsNumerator, fpsDenominator);
+  if (compareRationalTime(candidate, zero) <= 0) {
+    return zero;
+  }
+  if (maxTime && compareRationalTime(candidate, maxTime) > 0) {
+    return maxTime;
+  }
+  return candidate;
+}
+
+/** Pure state transition reducer for transient workspace interactions. */
+export function workspaceReducer(
+  state: WorkspaceUiState,
+  action: WorkspaceAction,
+): WorkspaceUiState {
+  switch (action.type) {
+    case 'set_media_width':
+      return {
+        ...state,
+        mediaWidth: clampNumber(
+          action.width,
+          LAYOUT_LIMITS.mediaWidth.min,
+          LAYOUT_LIMITS.mediaWidth.max,
+        ),
+      };
+    case 'set_inspector_width':
+      return {
+        ...state,
+        inspectorWidth: clampNumber(
+          action.width,
+          LAYOUT_LIMITS.inspectorWidth.min,
+          LAYOUT_LIMITS.inspectorWidth.max,
+        ),
+      };
+    case 'set_timeline_height':
+      return {
+        ...state,
+        timelineHeight: clampNumber(
+          action.height,
+          LAYOUT_LIMITS.timelineHeight.min,
+          LAYOUT_LIMITS.timelineHeight.max,
+        ),
+      };
+    case 'toggle_media_collapsed':
+      return {
+        ...state,
+        mediaCollapsed: action.collapsed ?? !state.mediaCollapsed,
+      };
+    case 'toggle_inspector_collapsed':
+      return {
+        ...state,
+        inspectorCollapsed: action.collapsed ?? !state.inspectorCollapsed,
+      };
+    case 'set_media_search':
+      return { ...state, mediaSearch: action.query };
+    case 'set_media_view_mode':
+      return { ...state, mediaViewMode: action.mode };
+    case 'set_right_tab':
+      return {
+        ...state,
+        activeRightTab: action.tab,
+        inspectorCollapsed: false,
+      };
+    case 'set_preview_zoom':
+      return { ...state, previewZoom: action.zoom };
+    case 'set_timeline_zoom':
+      return {
+        ...state,
+        timelineZoom: clampNumber(
+          action.pxPerSecond,
+          LAYOUT_LIMITS.timelineZoom.min,
+          LAYOUT_LIMITS.timelineZoom.max,
+        ),
+      };
+    case 'step_timeline_zoom':
+      return {
+        ...state,
+        timelineZoom: clampNumber(
+          state.timelineZoom + action.delta,
+          LAYOUT_LIMITS.timelineZoom.min,
+          LAYOUT_LIMITS.timelineZoom.max,
+        ),
+      };
+    case 'set_playhead': {
+      const clamped = clampRationalNonNegative(
+        action.time,
+        action.time.rateNumerator,
+        action.time.rateDenominator,
+      );
+      return { ...state, playhead: clamped };
+    }
+    case 'step_playhead_frames': {
+      const aligned = convertRationalTime(
+        state.playhead,
+        action.fpsNumerator,
+        action.fpsDenominator,
+        'round',
+      );
+      const delta = createRationalTime(action.frames, action.fpsNumerator, action.fpsDenominator);
+      const next = addRationalTime(aligned, delta);
+      return {
+        ...state,
+        playhead: clampRationalNonNegative(
+          next,
+          action.fpsNumerator,
+          action.fpsDenominator,
+          action.maxTime,
+        ),
+      };
+    }
+    case 'toggle_playing':
+      return { ...state, isPlaying: action.playing ?? !state.isPlaying };
+    case 'select_media': {
+      const next = updateSelection(
+        state.mediaSelection,
+        state.mediaAnchorId,
+        action.id,
+        action.mode,
+        action.orderedIds,
+      );
+      return {
+        ...state,
+        mediaSelection: next.ids,
+        mediaAnchorId: next.anchorId,
+        activeSelectionContext:
+          next.ids.length > 0 ? 'media' : state.timelineSelection.length > 0 ? 'timeline' : null,
+      };
+    }
+    case 'select_timeline': {
+      const next = updateSelection(
+        state.timelineSelection,
+        state.timelineAnchorId,
+        action.id,
+        action.mode,
+        action.orderedIds,
+      );
+      return {
+        ...state,
+        timelineSelection: next.ids,
+        timelineAnchorId: next.anchorId,
+        activeSelectionContext:
+          next.ids.length > 0 ? 'timeline' : state.mediaSelection.length > 0 ? 'media' : null,
+      };
+    }
+    case 'clear_active_selection':
+      if (state.activeSelectionContext === 'timeline') {
+        return {
+          ...state,
+          timelineSelection: [],
+          timelineAnchorId: null,
+          activeSelectionContext: state.mediaSelection.length > 0 ? 'media' : null,
+        };
+      }
+      if (state.activeSelectionContext === 'media') {
+        return {
+          ...state,
+          mediaSelection: [],
+          mediaAnchorId: null,
+          activeSelectionContext: state.timelineSelection.length > 0 ? 'timeline' : null,
+        };
+      }
+      return state;
+  }
+}
+
+/** Removes disappeared IDs explicitly after revision updates without silently retargeting. */
+export function reconcileSelection(
+  state: WorkspaceUiState,
+  project: WorkspaceProjectView | null,
+): WorkspaceUiState {
+  if (!project) {
+    if (
+      state.mediaSelection.length === 0 &&
+      state.timelineSelection.length === 0 &&
+      state.activeSelectionContext === null
+    ) {
+      return state;
+    }
+    return {
+      ...state,
+      mediaSelection: [],
+      mediaAnchorId: null,
+      timelineSelection: [],
+      timelineAnchorId: null,
+      activeSelectionContext: null,
+      isPlaying: false,
+    };
+  }
+
+  const mediaIds = new Set(project.media.map((item) => item.id));
+  const clipIds = new Set(project.clips.map((clip) => clip.id));
+  const nextMedia = state.mediaSelection.filter((id) => mediaIds.has(id));
+  const nextTimeline = state.timelineSelection.filter((id) => clipIds.has(id));
+
+  let nextContext = state.activeSelectionContext;
+  if (nextContext === 'media' && nextMedia.length === 0) {
+    nextContext = nextTimeline.length > 0 ? 'timeline' : null;
+  } else if (nextContext === 'timeline' && nextTimeline.length === 0) {
+    nextContext = nextMedia.length > 0 ? 'media' : null;
+  }
+
+  return {
+    ...state,
+    mediaSelection: nextMedia,
+    mediaAnchorId:
+      state.mediaAnchorId && mediaIds.has(state.mediaAnchorId) ? state.mediaAnchorId : null,
+    timelineSelection: nextTimeline,
+    timelineAnchorId:
+      state.timelineAnchorId && clipIds.has(state.timelineAnchorId) ? state.timelineAnchorId : null,
+    activeSelectionContext: nextContext,
+  };
+}
+
+/** Computes total project timeline duration as rational time from clip end boundaries. */
+export function getProjectDuration(project: WorkspaceProjectView | null): RationalTime {
+  if (!project || project.clips.length === 0) {
+    return createRationalTime('0', project?.fpsNumerator ?? 30000, project?.fpsDenominator ?? 1001);
+  }
+  let maxEnd = createRationalTime('0', project.fpsNumerator, project.fpsDenominator);
+  for (const clip of project.clips) {
+    const end = addRationalTime(clip.startTime, clip.durationTime);
+    if (compareRationalTime(end, maxEnd) > 0) {
+      maxEnd = end;
+    }
+  }
+  return maxEnd;
+}
+
+/** Formats rational time into deterministic HH:MM:SS.mmm timecode using core conversion. */
+export function formatTimecode(time: RationalTime): string {
+  const totalSeconds = Math.max(0, rationalTimeToSeconds(time));
+  const totalMs = Math.round(totalSeconds * 1000);
+  const hours = Math.floor(totalMs / 3_600_000);
+  const minutes = Math.floor((totalMs % 3_600_000) / 60_000);
+  const seconds = Math.floor((totalMs % 60_000) / 1000);
+  const millis = totalMs % 1000;
+
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
+}
+
+/** Formats rational timebase (e.g. 30000/1001 -> 29.97 fps) for timeline headers. */
+export function formatTimebaseLabel(fpsNumerator: number, fpsDenominator: number): string {
+  const fps = fpsNumerator / fpsDenominator;
+  return Number.isInteger(fps) ? `${fps} fps` : `${fps.toFixed(2)} fps`;
+}
+
+export function serializeLayoutPrefs(state: WorkspaceUiState): string {
+  const prefs: WorkspaceLayoutPrefs = {
+    mediaWidth: state.mediaWidth,
+    inspectorWidth: state.inspectorWidth,
+    timelineHeight: state.timelineHeight,
+    mediaCollapsed: state.mediaCollapsed,
+    inspectorCollapsed: state.inspectorCollapsed,
+    mediaViewMode: state.mediaViewMode,
+    activeRightTab: state.activeRightTab,
+    timelineZoom: state.timelineZoom,
+  };
+  return JSON.stringify(prefs);
+}
+
+/** Parses stored layout preferences safely, falling back on invalid/corrupt payloads. */
+export function parseLayoutPrefs(raw: string | null | undefined): Partial<WorkspaceLayoutPrefs> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const record = parsed as Record<string, unknown>;
+    const prefs: {
+      mediaWidth?: number;
+      inspectorWidth?: number;
+      timelineHeight?: number;
+      mediaCollapsed?: boolean;
+      inspectorCollapsed?: boolean;
+      mediaViewMode?: MediaViewMode;
+      activeRightTab?: RightPanelTab;
+      timelineZoom?: number;
+    } = {};
+
+    if (typeof record.mediaWidth === 'number' && Number.isFinite(record.mediaWidth)) {
+      prefs.mediaWidth = clampNumber(
+        record.mediaWidth,
+        LAYOUT_LIMITS.mediaWidth.min,
+        LAYOUT_LIMITS.mediaWidth.max,
+      );
+    }
+    if (typeof record.inspectorWidth === 'number' && Number.isFinite(record.inspectorWidth)) {
+      prefs.inspectorWidth = clampNumber(
+        record.inspectorWidth,
+        LAYOUT_LIMITS.inspectorWidth.min,
+        LAYOUT_LIMITS.inspectorWidth.max,
+      );
+    }
+    if (typeof record.timelineHeight === 'number' && Number.isFinite(record.timelineHeight)) {
+      prefs.timelineHeight = clampNumber(
+        record.timelineHeight,
+        LAYOUT_LIMITS.timelineHeight.min,
+        LAYOUT_LIMITS.timelineHeight.max,
+      );
+    }
+    if (typeof record.mediaCollapsed === 'boolean') {
+      prefs.mediaCollapsed = record.mediaCollapsed;
+    }
+    if (typeof record.inspectorCollapsed === 'boolean') {
+      prefs.inspectorCollapsed = record.inspectorCollapsed;
+    }
+    if (record.mediaViewMode === 'grid' || record.mediaViewMode === 'list') {
+      prefs.mediaViewMode = record.mediaViewMode;
+    }
+    if (
+      record.activeRightTab === 'inspector' ||
+      record.activeRightTab === 'agent' ||
+      record.activeRightTab === 'review'
+    ) {
+      prefs.activeRightTab = record.activeRightTab;
+    }
+    if (typeof record.timelineZoom === 'number' && Number.isFinite(record.timelineZoom)) {
+      prefs.timelineZoom = clampNumber(
+        record.timelineZoom,
+        LAYOUT_LIMITS.timelineZoom.min,
+        LAYOUT_LIMITS.timelineZoom.max,
+      );
+    }
+
+    return prefs;
+  } catch {
+    return {};
+  }
+}
+
+export type TransientUiToolCommand =
+  | {
+      readonly tool: 'seek';
+      readonly targetClientId: string;
+      readonly targetProjectId: string;
+      readonly time: RationalTime;
+    }
+  | {
+      readonly tool: 'select_clip';
+      readonly targetClientId: string;
+      readonly targetProjectId: string;
+      readonly clipId: string;
+    }
+  | {
+      readonly tool: 'select_media';
+      readonly targetClientId: string;
+      readonly targetProjectId: string;
+      readonly mediaId: string;
+    }
+  | {
+      readonly tool: 'open_panel';
+      readonly targetClientId: string;
+      readonly targetProjectId: string;
+      readonly panel: RightPanelTab;
+    }
+  | {
+      readonly tool: 'set_zoom';
+      readonly targetClientId: string;
+      readonly targetProjectId: string;
+      readonly pxPerSecond: number;
+    };
+
+export type TransientUiToolErrorCode =
+  'CLIENT_UNAVAILABLE' | 'PROJECT_MISMATCH' | 'TARGET_NOT_FOUND';
+
+export type TransientUiToolResult =
+  | { readonly ok: true; readonly state: WorkspaceUiState }
+  | {
+      readonly ok: false;
+      readonly code: TransientUiToolErrorCode;
+      readonly reason: string;
+    };
+
+/**
+ * Executes a scoped transient UI tool for a specific client and open project.
+ * Never mutates canonical project state or creates project revisions.
+ */
+export function executeTransientUiTool(
+  state: WorkspaceUiState,
+  project: WorkspaceProjectView | null,
+  command: TransientUiToolCommand,
+): TransientUiToolResult {
+  if (command.targetClientId !== state.clientId) {
+    return {
+      ok: false,
+      code: 'CLIENT_UNAVAILABLE',
+      reason: `Target client "${command.targetClientId}" is unavailable or disconnected.`,
+    };
+  }
+  if (!project || command.targetProjectId !== project.projectId) {
+    return {
+      ok: false,
+      code: 'PROJECT_MISMATCH',
+      reason: `Target project "${command.targetProjectId}" is not active in this client.`,
+    };
+  }
+
+  switch (command.tool) {
+    case 'seek':
+      return {
+        ok: true,
+        state: workspaceReducer(state, { type: 'set_playhead', time: command.time }),
+      };
+    case 'select_clip': {
+      const orderedClipIds = project.clips.map((clip) => clip.id);
+      if (!orderedClipIds.includes(command.clipId)) {
+        return {
+          ok: false,
+          code: 'TARGET_NOT_FOUND',
+          reason: `Clip "${command.clipId}" was not found in the active project.`,
+        };
+      }
+      return {
+        ok: true,
+        state: workspaceReducer(state, {
+          type: 'select_timeline',
+          id: command.clipId,
+          mode: 'replace',
+          orderedIds: orderedClipIds,
+        }),
+      };
+    }
+    case 'select_media': {
+      const orderedMediaIds = project.media.map((item) => item.id);
+      if (!orderedMediaIds.includes(command.mediaId)) {
+        return {
+          ok: false,
+          code: 'TARGET_NOT_FOUND',
+          reason: `Media item "${command.mediaId}" was not found in the active project.`,
+        };
+      }
+      return {
+        ok: true,
+        state: workspaceReducer(state, {
+          type: 'select_media',
+          id: command.mediaId,
+          mode: 'replace',
+          orderedIds: orderedMediaIds,
+        }),
+      };
+    }
+    case 'open_panel':
+      return {
+        ok: true,
+        state: workspaceReducer(state, { type: 'set_right_tab', tab: command.panel }),
+      };
+    case 'set_zoom':
+      return {
+        ok: true,
+        state: workspaceReducer(state, {
+          type: 'set_timeline_zoom',
+          pxPerSecond: command.pxPerSecond,
+        }),
+      };
+  }
+}
