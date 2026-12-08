@@ -1,5 +1,12 @@
 name: Phase 0 checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+concurrency:
+  group: workspace-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -13,7 +20,6 @@ jobs:
           node-version-file: '.node-version'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check:baseline
       - run: pnpm fmt:check
       - run: pnpm typecheck
       - run: pnpm test

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const MAX_SYMLINK_HOPS = 40;
 
 /** Normalizes and validates that a bind host targets loopback only. */
 export function assertLoopbackHost(host: string): string {
@@ -13,6 +14,12 @@ export function assertLoopbackHost(host: string): string {
     );
   }
   return normalized === '[::1]' ? '::1' : normalized;
+}
+
+/** Formats a validated loopback host for HTTP/URL origin construction (brackets IPv6). */
+export function formatLoopbackHostForUrl(host: string): string {
+  const normalized = assertLoopbackHost(host);
+  return normalized === '::1' ? '[::1]' : normalized;
 }
 
 /** Generates a 256-bit ephemeral capability token for loopback RPC/HTTP calls. */
@@ -81,31 +88,28 @@ export function isAllowedOriginHeader(
   return allowedPorts.includes(port);
 }
 
-function resolveDeepestExistingRealPath(targetPath: string): {
-  existingRealPath: string;
-  remainingSegments: string[];
-} {
-  const remainingSegments: string[] = [];
-  let cursor = path.resolve(targetPath);
+function isSubpathOrEqual(rootDir: string, candidatePath: string): boolean {
+  const rel = path.relative(rootDir, candidatePath);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
 
-  while (!fs.existsSync(cursor)) {
-    const parent = path.dirname(cursor);
-    if (parent === cursor) {
-      throw new Error(`No existing ancestor directory for path "${targetPath}".`);
-    }
-    remainingSegments.unshift(path.basename(cursor));
-    cursor = parent;
+function splitRelativeSegments(rootDir: string, targetPath: string): string[] {
+  const rel = path.relative(rootDir, targetPath);
+  if (rel === '') {
+    return [];
   }
-
-  return {
-    existingRealPath: fs.realpathSync(cursor),
-    remainingSegments,
-  };
+  return rel.split(path.sep).filter((seg) => seg.length > 0 && seg !== '.');
 }
 
 /**
- * Resolves a candidate path inside an approved root and rejects traversal or symlink escapes.
- * Works both for existing files and for not-yet-created descendants under approved folders.
+ * Resolves a candidate path inside an approved root and rejects traversal or symlink escapes
+ * for both existing and nonexistent (dangling) symlink targets.
+ *
+ * Security limitation (TOCTOU): this validates path containment via `lstatSync`/`readlinkSync`
+ * before a subsequent filesystem call. If an untrusted process has concurrent write access to
+ * intermediate directories inside `approvedRoot`, a directory/symlink swap could occur between
+ * validation and open/write. Gates 3 and 6 require OS-level isolation (`O_NOFOLLOW`/read-only
+ * mounts/unprivileged process boundaries) alongside path validation.
  */
 export function resolveContainedPath(approvedRoot: string, candidatePath: string): string {
   if (candidatePath.includes('\0') || approvedRoot.includes('\0')) {
@@ -116,14 +120,60 @@ export function resolveContainedPath(approvedRoot: string, candidatePath: string
   }
 
   const realRoot = fs.realpathSync(path.resolve(approvedRoot));
-  const resolvedCandidate = path.resolve(realRoot, candidatePath);
-  const { existingRealPath, remainingSegments } = resolveDeepestExistingRealPath(resolvedCandidate);
-  const canonicalCandidate = path.join(existingRealPath, ...remainingSegments);
-
-  const relative = path.relative(realRoot, canonicalCandidate);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+  const initialTarget = path.resolve(realRoot, candidatePath);
+  if (!isSubpathOrEqual(realRoot, initialTarget)) {
     throw new Error(`Path "${candidatePath}" escapes approved root.`);
   }
 
-  return canonicalCandidate;
+  let currentDir = realRoot;
+  let queue = splitRelativeSegments(realRoot, initialTarget);
+  let hops = 0;
+
+  while (queue.length > 0) {
+    const segment = queue.shift();
+    if (!segment || segment === '.') {
+      continue;
+    }
+    if (segment === '..') {
+      if (currentDir === realRoot) {
+        throw new Error(`Path "${candidatePath}" escapes approved root.`);
+      }
+      currentDir = path.dirname(currentDir);
+      continue;
+    }
+
+    const nextPath = path.join(currentDir, segment);
+    let stat: fs.Stats | undefined;
+    try {
+      stat = fs.lstatSync(nextPath);
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+
+    if (stat?.isSymbolicLink()) {
+      hops += 1;
+      if (hops > MAX_SYMLINK_HOPS) {
+        throw new Error(`Too many symbolic link hops resolving "${candidatePath}".`);
+      }
+      const linkTarget = fs.readlinkSync(nextPath);
+      const resolvedLink = path.resolve(currentDir, linkTarget);
+      if (!isSubpathOrEqual(realRoot, resolvedLink)) {
+        throw new Error(`Symlink target for "${candidatePath}" escapes approved root.`);
+      }
+      const linkSegments = splitRelativeSegments(realRoot, resolvedLink);
+      currentDir = realRoot;
+      queue = [...linkSegments, ...queue];
+      continue;
+    }
+
+    currentDir = nextPath;
+  }
+
+  if (!isSubpathOrEqual(realRoot, currentDir)) {
+    throw new Error(`Path "${candidatePath}" escapes approved root.`);
+  }
+  return currentDir;
 }

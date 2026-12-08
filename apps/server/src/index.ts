@@ -4,6 +4,7 @@ import { createRationalTime } from '@kator/core';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
+  formatLoopbackHostForUrl,
   isAllowedHostHeader,
   isAllowedOriginHeader,
   resolveContainedPath,
@@ -13,6 +14,7 @@ import {
 export {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
+  formatLoopbackHostForUrl,
   isAllowedHostHeader,
   isAllowedOriginHeader,
   resolveContainedPath,
@@ -96,7 +98,22 @@ export function handleLocalRequest(
     return;
   }
 
-  const url = new URL(req.url ?? '/', `http://${config.host}:${String(actualPort)}`);
+  const baseOrigin = `http://${formatLoopbackHostForUrl(config.host)}:${String(actualPort)}`;
+  const rawUrl = req.url ?? '/';
+  let url: URL;
+  try {
+    url = new URL(rawUrl, baseOrigin);
+  } catch {
+    writeJson(res, 400, { error: 'BAD_REQUEST' });
+    return;
+  }
+
+  // Reject absolute-form proxy requests targeting an unexpected origin.
+  if (url.origin !== baseOrigin) {
+    writeJson(res, 400, { error: 'BAD_REQUEST' });
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname === '/health') {
     writeJson(res, 200, createServerHealthPayload(config));
     return;
@@ -128,7 +145,7 @@ export async function startLocalServer(config: ServerRuntimeConfig): Promise<Loc
     });
   });
 
-  const formattedHost = bindHost === '::1' ? '[::1]' : bindHost;
+  const formattedHost = formatLoopbackHostForUrl(bindHost);
   return {
     host: bindHost,
     port: actualPort,

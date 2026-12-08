@@ -203,11 +203,23 @@ export function rationalTimeToSeconds(time: RationalTime): number {
   return result;
 }
 
-/** Quantizes a finite second value onto a rational time base. */
+function roundFloatWithMode(value: number, mode: Exclude<RationalRoundingMode, 'exact'>): number {
+  if (mode === 'floor') {
+    return Math.floor(value);
+  }
+  if (mode === 'ceil') {
+    return Math.ceil(value);
+  }
+  // Half-away-from-zero to match BigInt convertRationalTime(..., 'round') for negative ties.
+  return value < 0 ? -Math.round(-value) : Math.round(value);
+}
+
+/** Quantizes a finite second value onto a rational time base using unified rounding semantics. */
 export function secondsToRationalTime(
   seconds: number,
   rateNumerator: number,
   rateDenominator = 1,
+  rounding: Exclude<RationalRoundingMode, 'exact'> = 'round',
 ): RationalTime {
   if (!Number.isFinite(seconds)) {
     throw new CoreValidationError(
@@ -217,7 +229,7 @@ export function secondsToRationalTime(
   }
   const base = createRationalTime(0, rateNumerator, rateDenominator);
   const scaled = (seconds * base.rateNumerator) / base.rateDenominator;
-  const ticks = Math.round(scaled);
+  const ticks = roundFloatWithMode(scaled, rounding);
   if (!Number.isSafeInteger(ticks)) {
     throw new CoreValidationError(
       'INVALID_TIME_BASE',

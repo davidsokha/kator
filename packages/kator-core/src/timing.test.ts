@@ -72,6 +72,31 @@ describe('@kator/core rational timing', () => {
     );
   });
 
+  it('unifies negative rounding semantics between convertRationalTime and secondsToRationalTime', () => {
+    const negHalf = createRationalTime('-1', 2, 1);
+    const negOneAndHalf = createRationalTime('-3', 2, 1);
+    const negQuarter = createRationalTime('-1', 4, 1);
+
+    for (const mode of ['round', 'floor', 'ceil'] as const) {
+      expect(convertRationalTime(negHalf, 1, 1, mode)).toEqual(
+        secondsToRationalTime(-0.5, 1, 1, mode),
+      );
+      expect(convertRationalTime(negOneAndHalf, 1, 1, mode)).toEqual(
+        secondsToRationalTime(-1.5, 1, 1, mode),
+      );
+      expect(convertRationalTime(negQuarter, 1, 1, mode)).toEqual(
+        secondsToRationalTime(-0.25, 1, 1, mode),
+      );
+    }
+
+    // Half-away-from-zero ties: -0.5 -> -1, -1.5 -> -2, -0.25 -> 0
+    expect(secondsToRationalTime(-0.5, 1, 1)).toEqual(createRationalTime('-1', 1, 1));
+    expect(secondsToRationalTime(-1.5, 1, 1)).toEqual(createRationalTime('-2', 1, 1));
+    expect(secondsToRationalTime(-0.25, 1, 1)).toEqual(createRationalTime('0', 1, 1));
+    expect(secondsToRationalTime(-0.25, 1, 1, 'floor')).toEqual(createRationalTime('-1', 1, 1));
+    expect(secondsToRationalTime(-0.25, 1, 1, 'ceil')).toEqual(createRationalTime('0', 1, 1));
+  });
+
   it('enforces half-open [start, end) intervals, adjacency, and cross-rate overlap', () => {
     const zero = createRationalTime('0', 30, 1);
     const mid = createRationalTime('150', 30, 1);
