@@ -391,9 +391,10 @@ ${timelineClips.join('\n')}
         providerResumable: true,
         providerSessionRef: `mock-ref-${ctx.threadId}`,
         usage: {
-          available: true,
-          inputTokens: 140,
-          outputTokens: 78,
+          // The mock provider makes no model call, so it has no real usage to report.
+          available: false,
+          inputTokens: null,
+          outputTokens: null,
           estimatedCostUsd: null,
           latencyMs: Date.now() - startMs,
         },

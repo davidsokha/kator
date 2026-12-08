@@ -121,7 +121,7 @@ Keep the canonical composition, server command validation, staged proposals and 
 - `dev-server.ts` builds a throwaway project from a local folder. Media metadata comes from ffprobe; files it cannot probe are skipped.
 - Before the first usable alpha, preview media must be served through Kator's server under its capability check.
 
-The review screenshots in `docs/evidence/track-b-review/` are not approved visual baselines.
+No workspace screenshots are committed. The earlier review screenshots showed fixture media that was removed. Deterministic workspace fixtures, with explicit baseline review, remain open Gate 4 evidence.
 
 **Revisit trigger:**
 - OpenFilm publishes embeddable editor components under compatible terms.
