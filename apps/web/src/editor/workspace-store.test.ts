@@ -318,4 +318,76 @@ describe('executeTransientUiTool scoped bridge', () => {
       reason: 'Clip "missing-clip" was not found in the active project.',
     });
   });
+
+  it('rejects invalid IDs, malformed rational time, stale revisions, and out-of-range seeks', () => {
+    const project = createFixtureProject();
+    const snapshot = JSON.stringify(project);
+    const state = createInitialWorkspaceState('window-a');
+
+    expect(
+      executeTransientUiTool(state, project, {
+        tool: 'select_clip',
+        targetClientId: '  ',
+        targetProjectId: 'proj-01',
+        clipId: 'c1',
+      }),
+    ).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+
+    expect(
+      executeTransientUiTool(state, project, {
+        tool: 'select_media',
+        targetClientId: 'window-a',
+        targetProjectId: 'proj-01',
+        mediaId: ' ',
+      }),
+    ).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+
+    expect(
+      executeTransientUiTool(state, project, {
+        tool: 'set_zoom',
+        targetClientId: 'window-a',
+        targetProjectId: 'proj-01',
+        pxPerSecond: -10,
+      }),
+    ).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+
+    expect(
+      executeTransientUiTool(state, project, {
+        tool: 'seek',
+        targetClientId: 'window-a',
+        targetProjectId: 'proj-01',
+        time: { ticks: 'not-an-int', rateNumerator: 30000, rateDenominator: 1001 },
+      }),
+    ).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+
+    expect(
+      executeTransientUiTool(state, project, {
+        tool: 'seek',
+        targetClientId: 'window-a',
+        targetProjectId: 'proj-01',
+        expectedRevision: 2,
+        time: createRationalTime('30', 30000, 1001),
+      }),
+    ).toMatchObject({ ok: false, code: 'STALE_REVISION' });
+
+    expect(
+      executeTransientUiTool(state, project, {
+        tool: 'seek',
+        targetClientId: 'window-a',
+        targetProjectId: 'proj-01',
+        time: createRationalTime('-1', 30000, 1001),
+      }),
+    ).toMatchObject({ ok: false, code: 'OUT_OF_RANGE' });
+
+    expect(
+      executeTransientUiTool(state, project, {
+        tool: 'seek',
+        targetClientId: 'window-a',
+        targetProjectId: 'proj-01',
+        time: createRationalTime('999', 30000, 1001),
+      }),
+    ).toMatchObject({ ok: false, code: 'OUT_OF_RANGE' });
+
+    expect(JSON.stringify(project)).toBe(snapshot);
+  });
 });

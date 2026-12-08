@@ -122,6 +122,8 @@
   align-items: flex-start;
   gap: var(--kator-space-1);
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   padding: var(--kator-space-2);
   border: 1px solid var(--kator-border-subtle);
   border-radius: var(--kator-radius-sm);
@@ -164,10 +166,16 @@
 
 .kator-media-card__meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--kator-space-1);
+  max-width: 100%;
   font-size: 11px;
   color: var(--kator-text-muted);
+}
+
+.kator-preview-viewport:focus {
+  outline: none;
 }
 
 /* Preview Monitor */

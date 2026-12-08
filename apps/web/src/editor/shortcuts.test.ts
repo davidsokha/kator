@@ -98,4 +98,23 @@ describe('editor keyboard shortcuts', () => {
     expect(resolveEditorShortcut({ key: 'z', ctrlKey: true }, ctx)).toBeNull();
     expect(resolveEditorShortcut({ key: 'ArrowLeft', metaKey: true }, ctx)).toBeNull();
   });
+
+  it('suppresses Space and navigation keys when focus is on tabs, split handles, buttons, or options', () => {
+    const ctx = createContext();
+    const widgetTargets = [
+      { tagName: 'BUTTON' },
+      { tagName: 'A' },
+      { tagName: 'BUTTON', getAttribute: (name: string) => (name === 'role' ? 'tab' : null) },
+      { tagName: 'DIV', getAttribute: (name: string) => (name === 'role' ? 'separator' : null) },
+      { tagName: 'BUTTON', getAttribute: (name: string) => (name === 'role' ? 'option' : null) },
+    ];
+
+    for (const target of widgetTargets) {
+      for (const key of [' ', 'ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+        expect(shouldSuppressShortcut(target, key)).toBe(true);
+        expect(resolveEditorShortcut({ key, target }, ctx)).toBeNull();
+      }
+      expect(shouldSuppressShortcut(target, '[')).toBe(false);
+    }
+  });
 });

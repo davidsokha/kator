@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { rationalTimeToSeconds } from '@kator/core';
 import {
   EmptyState,
@@ -23,6 +24,8 @@ export interface RightPanelProps {
   readonly timelineSelection: readonly string[];
   readonly onTabChange: (tab: RightPanelTab) => void;
   readonly onCollapse: () => void;
+  readonly agentSlot?: ReactNode | undefined;
+  readonly reviewSlot?: ReactNode | undefined;
 }
 
 const RIGHT_TABS: readonly TabItem<RightPanelTab>[] = [
@@ -155,6 +158,8 @@ export function RightPanel({
   timelineSelection,
   onTabChange,
   onCollapse,
+  agentSlot,
+  reviewSlot,
 }: RightPanelProps) {
   return (
     <aside
@@ -204,17 +209,21 @@ export function RightPanel({
         className="kator-tabpanel"
         hidden={activeTab !== 'agent'}
       >
-        <StatusBadge tone="neutral" label="Disconnected — awaiting server session" />
-        <dl className="kator-kv-list">
-          <dt>Provider</dt>
-          <dd>Unavailable</dd>
-          <dt>Usage</dt>
-          <dd>Unavailable</dd>
-        </dl>
-        <EmptyState
-          title="No active agent session"
-          description="Connect to the local Kator server to start a provider-backed editing session."
-        />
+        {agentSlot ?? (
+          <>
+            <StatusBadge tone="neutral" label="Disconnected — awaiting server session" />
+            <dl className="kator-kv-list">
+              <dt>Provider</dt>
+              <dd>Unavailable</dd>
+              <dt>Usage</dt>
+              <dd>Unavailable</dd>
+            </dl>
+            <EmptyState
+              title="No active agent session"
+              description="Connect to the local Kator server to start a provider-backed editing session."
+            />
+          </>
+        )}
       </div>
 
       <div
@@ -224,10 +233,12 @@ export function RightPanel({
         className="kator-tabpanel"
         hidden={activeTab !== 'review'}
       >
-        <EmptyState
-          title="No pending proposals"
-          description="Staged agent proposals will appear here with base revision, clip diffs, and lock conflicts before apply."
-        />
+        {reviewSlot ?? (
+          <EmptyState
+            title="No pending proposals"
+            description="Staged agent proposals will appear here with base revision, clip diffs, and lock conflicts before apply."
+          />
+        )}
       </div>
     </aside>
   );

@@ -50,6 +50,19 @@ export interface ShortcutContext {
 }
 
 const SUPPRESSED_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+const INTERACTIVE_TAGS = new Set(['BUTTON', 'A']);
+const INTERACTIVE_WIDGET_ROLES = new Set([
+  'tab',
+  'separator',
+  'slider',
+  'listbox',
+  'option',
+  'button',
+  'menuitem',
+]);
+const INTERACTIVE_WIDGET_SELECTOR =
+  'button, a, [role="tab"], [role="separator"], [role="slider"], [role="listbox"], [role="option"], [role="button"], [role="menuitem"]';
+const WIDGET_NAV_KEYS = new Set([' ', 'Space', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
 
 function asTargetLike(target: ShortcutKeyEventLike['target']): ShortcutTargetLike | null {
   if (!target || typeof target !== 'object') return null;
@@ -59,6 +72,8 @@ function asTargetLike(target: ShortcutKeyEventLike['target']): ShortcutTargetLik
 /**
  * Suppresses editing shortcuts inside form inputs, contenteditable elements, and dialogs
  * (while allowing Escape so users can dismiss or clear context).
+ * Also suppresses Space/Arrow/Home/End navigation shortcuts when focus is on interactive widgets
+ * such as tabs, split handles, buttons, or listbox options.
  */
 export function shouldSuppressShortcut(
   target: ShortcutKeyEventLike['target'],
@@ -96,6 +111,19 @@ export function shouldSuppressShortcut(
     return true;
   }
 
+  if (key && WIDGET_NAV_KEYS.has(key)) {
+    if (INTERACTIVE_TAGS.has(tag)) {
+      return true;
+    }
+    const role = element.getAttribute?.('role');
+    if (role && INTERACTIVE_WIDGET_ROLES.has(role)) {
+      return true;
+    }
+    if (typeof element.closest === 'function' && element.closest(INTERACTIVE_WIDGET_SELECTOR)) {
+      return true;
+    }
+  }
+
   return false;
 }
 
@@ -106,7 +134,8 @@ export function resolveEditorShortcut(
 ): WorkspaceAction | null {
   if (event.defaultPrevented) return null;
   if (event.altKey || event.ctrlKey || event.metaKey) return null;
-  if (shouldSuppressShortcut(event.target, event.key)) return null;
+  const effectiveKey = event.code === 'Space' && event.key === ' ' ? 'Space' : event.key;
+  if (shouldSuppressShortcut(event.target, effectiveKey)) return null;
 
   const { state, fpsNumerator, fpsDenominator, projectDuration } = context;
   const framesPerSecond = Math.max(1, Math.round(fpsNumerator / fpsDenominator));

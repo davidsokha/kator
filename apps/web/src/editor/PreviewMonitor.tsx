@@ -45,7 +45,7 @@ export function PreviewMonitor({
 
   return (
     <section className="kator-preview-region" aria-label="Preview monitor">
-      <div className="kator-preview-viewport">
+      <div className="kator-preview-viewport" tabIndex={-1}>
         <div className={`kator-preview-stage ${ZOOM_CLASS_MAP[zoom]}`.trim()}>
           {project ? (
             <>
