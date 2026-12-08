@@ -1,0 +1,508 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { ProviderKind } from '@kator/contracts';
+import { ServerOperationError } from '../project/project-manager.js';
+import { buildScrubbedProviderEnv, type OsSandboxMode } from './provider-adapter.js';
+
+export interface SandboxLaunchSpec {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly containedWithOsSandbox: boolean;
+  /** Bubblewrap currently shares the host network namespace; this is never an egress allowlist. */
+  readonly networkEgressRestricted: false;
+  readonly isolatedHomeDir: string;
+  readonly workspaceDir: string;
+}
+
+export interface PreparedProviderSandbox {
+  readonly useOsSandbox: boolean;
+  readonly hostRootDir: string;
+  readonly hostWorkspaceDir: string;
+  readonly containerHomeDir: string;
+  readonly containerConfigDir: string;
+  readonly containerFilesDir: string;
+  readonly containerWorkspaceDir: string;
+  writeReadOnlyFile(filename: string, content: string): string;
+  buildLaunchSpec(executable: string, args: readonly string[]): SandboxLaunchSpec;
+  cleanup(): void;
+}
+
+let cachedBwrapSupport: boolean | null = null;
+
+function appendRootMounts(args: string[]): void {
+  args.push('--ro-bind', '/usr', '/usr');
+  for (const top of ['/bin', '/lib', '/lib64', '/sbin']) {
+    try {
+      const st = fs.lstatSync(top);
+      if (st.isSymbolicLink()) {
+        args.push('--symlink', fs.readlinkSync(top), top);
+      } else if (st.isDirectory()) {
+        args.push('--ro-bind', top, top);
+      }
+    } catch {
+      // Optional root path absent on host distro.
+    }
+  }
+}
+
+/**
+ * Verifies real bubblewrap user/PID namespace usability (including AppArmor constraints)
+ * rather than trusting binary presence or --version alone.
+ */
+export function detectBubblewrapSupport(forceRefresh = false): boolean {
+  if (!forceRefresh && cachedBwrapSupport !== null) {
+    return cachedBwrapSupport;
+  }
+  try {
+    const probeArgs: string[] = [];
+    appendRootMounts(probeArgs);
+    probeArgs.push('--tmpfs', '/tmp', '--unshare-pid', '--die-with-parent', '--', 'true');
+    execFileSync('bwrap', probeArgs, { stdio: 'ignore', timeout: 3000 });
+    cachedBwrapSupport = true;
+  } catch {
+    cachedBwrapSupport = false;
+  }
+  return cachedBwrapSupport;
+}
+
+function resolveExecutableOnPath(command: string, pathEnv: string | undefined): string | null {
+  if (path.isAbsolute(command) || command.includes(path.sep)) {
+    return fs.existsSync(command) ? path.resolve(command) : null;
+  }
+  const entries = (pathEnv ?? '/usr/local/bin:/usr/bin:/bin').split(path.delimiter).filter(Boolean);
+  for (const dir of entries) {
+    const candidate = path.join(dir, command);
+    try {
+      const st = fs.statSync(candidate);
+      if (st.isFile()) return candidate;
+    } catch {
+      // Try next PATH entry.
+    }
+  }
+  return null;
+}
+
+function findNodePackageRoot(realScriptPath: string): { pkgRoot: string; relEntry: string } | null {
+  const marker = `${path.sep}node_modules${path.sep}`;
+  const idx = realScriptPath.lastIndexOf(marker);
+  if (idx === -1) return null;
+  const after = realScriptPath.slice(idx + marker.length);
+  const parts = after.split(path.sep);
+  const pkgName =
+    parts[0]?.startsWith('@') && parts[1] ? `${parts[0]}/${parts[1]}` : (parts[0] ?? '');
+  if (!pkgName) return null;
+  const pkgRoot = path.join(realScriptPath.slice(0, idx + marker.length), pkgName);
+  const relEntry = path.relative(pkgRoot, realScriptPath);
+  if (!relEntry || relEntry.startsWith('..')) return null;
+  return { pkgRoot, relEntry };
+}
+
+function sanitizeAssetSummary(shots: unknown): unknown {
+  if (!shots || typeof shots !== 'object') return shots;
+  const record = shots as Record<string, unknown>;
+  if (!Array.isArray(record['assets'])) return shots;
+  return {
+    assets: record['assets'].map((item) => {
+      if (!item || typeof item !== 'object') return item;
+      const asset = { ...(item as Record<string, unknown>) };
+      delete asset['locator'];
+      return asset;
+    }),
+  };
+}
+
+function sanitizeProjectSummary(summary: unknown): unknown {
+  if (!summary || typeof summary !== 'object') return summary;
+  const copy = { ...(summary as Record<string, unknown>) };
+  delete copy['projectDir'];
+  delete copy['runtimeDir'];
+  return copy;
+}
+
+function stageSingleProviderAuthFile(input: {
+  provider: Exclude<ProviderKind, 'mock'>;
+  hostEnv: NodeJS.ProcessEnv;
+  hostConfigDir: string;
+}): void {
+  const hostHome = input.hostEnv['HOME'];
+  if (input.provider === 'codex') {
+    if (input.hostEnv['OPENAI_API_KEY']) return;
+    const sourceDir =
+      input.hostEnv['CODEX_HOME'] ?? (hostHome ? path.join(hostHome, '.codex') : null);
+    if (!sourceDir) return;
+    const sourceAuth = path.join(sourceDir, 'auth.json');
+    try {
+      const sourceStat = fs.lstatSync(sourceAuth);
+      if (sourceStat.isFile() && !sourceStat.isSymbolicLink()) {
+        const destAuth = path.join(input.hostConfigDir, 'auth.json');
+        fs.copyFileSync(sourceAuth, destAuth);
+        fs.chmodSync(destAuth, 0o600);
+      }
+    } catch {
+      // Missing or non-regular credentials are treated as unavailable.
+    }
+    return;
+  }
+
+  if (input.hostEnv['ANTHROPIC_API_KEY']) return;
+  const sourceDir =
+    input.hostEnv['CLAUDE_CONFIG_DIR'] ?? (hostHome ? path.join(hostHome, '.claude') : null);
+  if (!sourceDir) return;
+  const sourceCreds = path.join(sourceDir, '.credentials.json');
+  try {
+    const sourceStat = fs.lstatSync(sourceCreds);
+    if (sourceStat.isFile() && !sourceStat.isSymbolicLink()) {
+      const destCreds = path.join(input.hostConfigDir, '.credentials.json');
+      fs.copyFileSync(sourceCreds, destCreds);
+      fs.chmodSync(destCreds, 0o600);
+    }
+  } catch {
+    // Missing or non-regular credentials are treated as unavailable.
+  }
+}
+
+/**
+ * Prepares an isolated per-turn sandbox with:
+ * - private ephemeral HOME & TMPDIR (never inheriting unrestricted host HOME)
+ * - read-only sanitized workspace snapshot (never exposing canonical projectDir)
+ * - scoped single-provider auth staging (without unrelated user configs, plugins, or histories)
+ * - bubblewrap OS mount/PID namespace containment (fail-closed when required)
+ */
+export function prepareProviderSandbox(input: {
+  readonly runtimeDir: string;
+  readonly projectDir: string;
+  readonly sessionId: string;
+  readonly provider: Exclude<ProviderKind, 'mock'>;
+  readonly projectSummary: unknown;
+  readonly shotsSummary: unknown;
+  readonly passProviderAuthEnv: boolean;
+  readonly osSandboxMode: OsSandboxMode;
+  readonly allowLiveExecution: boolean;
+  readonly hostEnv?: NodeJS.ProcessEnv;
+}): PreparedProviderSandbox {
+  const hostEnv = input.hostEnv ?? process.env;
+  if (input.allowLiveExecution && input.osSandboxMode === 'disabled') {
+    throw new ServerOperationError(
+      'PERMISSION_DENIED',
+      'OS-level sandbox containment cannot be disabled for live provider execution',
+      403,
+    );
+  }
+
+  let useOsSandbox = false;
+  if (input.osSandboxMode === 'required' || input.allowLiveExecution) {
+    if (!detectBubblewrapSupport()) {
+      throw new ServerOperationError(
+        'PERMISSION_DENIED',
+        'OS-level sandbox containment (bubblewrap) is unavailable; refusing uncontained provider execution',
+        403,
+      );
+    }
+    useOsSandbox = true;
+  } else if (input.osSandboxMode === 'auto') {
+    useOsSandbox = detectBubblewrapSupport();
+  }
+
+  const sandboxParent = path.join(input.runtimeDir, 'sandboxes');
+  fs.mkdirSync(sandboxParent, { recursive: true, mode: 0o700 });
+  const hostRootDir = path.join(sandboxParent, `${input.sessionId}-${randomUUID().slice(0, 8)}`);
+  const hostHomeDir = path.join(hostRootDir, 'home');
+  const hostTmpDir = path.join(hostRootDir, 'tmp');
+  const hostConfigDir = path.join(hostRootDir, 'config');
+  const hostFilesDir = path.join(hostRootDir, 'files');
+  const hostWorkspaceDir = path.join(hostRootDir, 'workspace');
+
+  try {
+    for (const dir of [
+      hostRootDir,
+      hostHomeDir,
+      hostTmpDir,
+      hostConfigDir,
+      hostFilesDir,
+      hostWorkspaceDir,
+    ]) {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
+  } catch (error) {
+    fs.rmSync(hostRootDir, { recursive: true, force: true });
+    throw error;
+  }
+
+  const removeSandboxRoot = (): void => {
+    const restore = (dir: string): void => {
+      try {
+        fs.chmodSync(dir, 0o700);
+        for (const entry of fs.readdirSync(dir)) {
+          const full = path.join(dir, entry);
+          const st = fs.lstatSync(full);
+          if (st.isDirectory()) restore(full);
+          else if (st.isFile()) fs.chmodSync(full, 0o600);
+        }
+      } catch {
+        // Best effort before removal.
+      }
+    };
+    try {
+      restore(hostRootDir);
+      fs.rmSync(hostRootDir, { recursive: true, force: true });
+    } catch {
+      // Cleanup must not replace the original setup or provider error.
+    }
+  };
+
+  if (
+    path.resolve(hostWorkspaceDir) === path.resolve(input.projectDir) ||
+    path.resolve(hostWorkspaceDir).startsWith(path.resolve(input.projectDir) + path.sep)
+  ) {
+    fs.rmSync(hostRootDir, { recursive: true, force: true });
+    throw new ServerOperationError(
+      'PERMISSION_DENIED',
+      'Sandbox workspace cannot overlap canonical projectDir',
+      500,
+    );
+  }
+
+  try {
+    if (input.passProviderAuthEnv) {
+      stageSingleProviderAuthFile({
+        provider: input.provider,
+        hostEnv,
+        hostConfigDir,
+      });
+    }
+
+    const summaryPath = path.join(hostWorkspaceDir, 'project-summary.json');
+    const shotsPath = path.join(hostWorkspaceDir, 'shots.json');
+    fs.writeFileSync(
+      summaryPath,
+      `${JSON.stringify(sanitizeProjectSummary(input.projectSummary), null, 2)}\n`,
+      { encoding: 'utf8', mode: 0o444 },
+    );
+    fs.writeFileSync(
+      shotsPath,
+      `${JSON.stringify(sanitizeAssetSummary(input.shotsSummary), null, 2)}\n`,
+      { encoding: 'utf8', mode: 0o444 },
+    );
+    fs.chmodSync(hostWorkspaceDir, 0o555);
+
+    const containerHomeDir = useOsSandbox ? '/sandbox/home' : hostHomeDir;
+    const containerConfigDir = useOsSandbox ? '/sandbox/config' : hostConfigDir;
+    const containerFilesDir = useOsSandbox ? '/sandbox/files' : hostFilesDir;
+    const containerWorkspaceDir = useOsSandbox ? '/sandbox/workspace' : hostWorkspaceDir;
+    const containerTmpDir = useOsSandbox ? '/tmp' : hostTmpDir;
+    let finalized = false;
+
+    const restoreWritableForCleanup = (dir: string): void => {
+      if (!fs.existsSync(dir)) return;
+      try {
+        fs.chmodSync(dir, 0o700);
+        for (const entry of fs.readdirSync(dir)) {
+          const full = path.join(dir, entry);
+          try {
+            const st = fs.lstatSync(full);
+            if (st.isDirectory()) {
+              restoreWritableForCleanup(full);
+            } else {
+              fs.chmodSync(full, 0o600);
+            }
+          } catch {
+            // Best-effort permission restoration during cleanup.
+          }
+        }
+      } catch {
+        // Ignore cleanup permission restoration errors.
+      }
+    };
+
+    return {
+      useOsSandbox,
+      hostRootDir,
+      hostWorkspaceDir,
+      containerHomeDir,
+      containerConfigDir,
+      containerFilesDir,
+      containerWorkspaceDir,
+
+      writeReadOnlyFile(filename: string, content: string): string {
+        if (finalized) {
+          throw new Error('Cannot add sandbox files after launch spec creation');
+        }
+        if (!/^[a-zA-Z0-9._-]+$/.test(filename) || filename.includes('..')) {
+          throw new ServerOperationError('PERMISSION_DENIED', 'Invalid sandbox filename', 400);
+        }
+        const target = path.join(hostFilesDir, filename);
+        fs.writeFileSync(target, content, { encoding: 'utf8', mode: 0o444 });
+        return path.posix.join(containerFilesDir, filename);
+      },
+
+      buildLaunchSpec(executable: string, finalArgs: readonly string[]): SandboxLaunchSpec {
+        if (!finalized) {
+          fs.chmodSync(hostFilesDir, 0o555);
+          finalized = true;
+        }
+
+        const scrubbedEnv = buildScrubbedProviderEnv(
+          input.provider,
+          input.passProviderAuthEnv,
+          hostEnv,
+          {
+            homeDir: containerHomeDir,
+            tmpDir: containerTmpDir,
+            configDir: containerConfigDir,
+            pathOverride: useOsSandbox
+              ? '/sandbox/bin:/sandbox/node/bin:/usr/local/bin:/usr/bin:/bin'
+              : undefined,
+          },
+        );
+
+        if (!useOsSandbox) {
+          return {
+            command: executable,
+            args: finalArgs,
+            cwd: hostWorkspaceDir,
+            env: scrubbedEnv,
+            containedWithOsSandbox: false,
+            networkEgressRestricted: false,
+            isolatedHomeDir: containerHomeDir,
+            workspaceDir: hostWorkspaceDir,
+          };
+        }
+
+        const resolvedInput = resolveExecutableOnPath(executable, hostEnv['PATH']);
+        if (!resolvedInput) {
+          throw new ServerOperationError(
+            'PROVIDER_UNAVAILABLE',
+            `Configured "${input.provider}" executable "${executable}" could not be resolved`,
+            400,
+          );
+        }
+
+        const realExec = fs.realpathSync(resolvedInput);
+        const realNode = fs.realpathSync(process.execPath);
+        const bwrapArgs: string[] = [
+          '--unshare-pid',
+          '--unshare-ipc',
+          '--unshare-uts',
+          '--cap-drop',
+          'ALL',
+          '--die-with-parent',
+          '--dev',
+          '/dev',
+          '--proc',
+          '/proc',
+          '--ro-bind',
+          '/usr',
+          '/usr',
+        ];
+
+        for (const top of ['/bin', '/lib', '/lib64', '/sbin']) {
+          try {
+            const st = fs.lstatSync(top);
+            if (st.isSymbolicLink()) {
+              const linkTarget = fs.readlinkSync(top);
+              bwrapArgs.push('--symlink', linkTarget, top);
+            } else if (st.isDirectory()) {
+              bwrapArgs.push('--ro-bind', top, top);
+            }
+          } catch {
+            // Optional top-level root symlink/dir absent on distro.
+          }
+        }
+
+        for (const etcItem of [
+          '/etc/ssl',
+          '/etc/ca-certificates',
+          '/etc/pki',
+          '/etc/nsswitch.conf',
+          '/etc/hosts',
+          '/etc/ld.so.cache',
+          '/etc/ld.so.conf',
+          '/etc/ld.so.conf.d',
+        ]) {
+          bwrapArgs.push('--ro-bind-try', etcItem, etcItem);
+        }
+
+        try {
+          if (fs.existsSync('/etc/resolv.conf')) {
+            const realResolv = fs.realpathSync('/etc/resolv.conf');
+            bwrapArgs.push('--ro-bind', realResolv, '/etc/resolv.conf');
+          }
+        } catch {
+          bwrapArgs.push('--ro-bind-try', '/etc/resolv.conf', '/etc/resolv.conf');
+        }
+
+        // Bind Node runtime read-only without exposing parent user directories.
+        if (!realNode.startsWith('/usr/')) {
+          bwrapArgs.push('--dir', '/sandbox/node', '--dir', '/sandbox/node/bin');
+          bwrapArgs.push('--ro-bind', realNode, '/sandbox/node/bin/node');
+        } else {
+          bwrapArgs.push('--dir', '/sandbox/node/bin');
+          bwrapArgs.push('--symlink', realNode, '/sandbox/node/bin/node');
+        }
+
+        bwrapArgs.push(
+          '--tmpfs',
+          '/tmp',
+          '--dir',
+          '/sandbox',
+          '--dir',
+          '/sandbox/bin',
+          '--bind',
+          hostHomeDir,
+          '/sandbox/home',
+          '--bind',
+          hostConfigDir,
+          '/sandbox/config',
+          '--ro-bind',
+          hostFilesDir,
+          '/sandbox/files',
+          '--ro-bind',
+          hostWorkspaceDir,
+          '/sandbox/workspace',
+        );
+
+        let containerCommand = '';
+        let containerArgs: readonly string[] = finalArgs;
+        const pkgInfo = findNodePackageRoot(realExec);
+        if (pkgInfo) {
+          bwrapArgs.push('--ro-bind', pkgInfo.pkgRoot, '/sandbox/pkg');
+          containerCommand = '/sandbox/node/bin/node';
+          containerArgs = [`/sandbox/pkg/${pkgInfo.relEntry}`, ...finalArgs];
+        } else {
+          const execDest = `/sandbox/bin/${path.basename(resolvedInput)}`;
+          bwrapArgs.push('--ro-bind', realExec, execDest);
+          containerCommand = execDest;
+        }
+
+        bwrapArgs.push('--chdir', '/sandbox/workspace', '--', containerCommand, ...containerArgs);
+
+        return {
+          command: 'bwrap',
+          args: bwrapArgs,
+          cwd: hostWorkspaceDir,
+          env: scrubbedEnv,
+          containedWithOsSandbox: true,
+          networkEgressRestricted: false,
+          isolatedHomeDir: '/sandbox/home',
+          workspaceDir: '/sandbox/workspace',
+        };
+      },
+
+      cleanup(): void {
+        restoreWritableForCleanup(hostHomeDir);
+        restoreWritableForCleanup(hostTmpDir);
+        restoreWritableForCleanup(hostConfigDir);
+        restoreWritableForCleanup(hostFilesDir);
+        restoreWritableForCleanup(hostWorkspaceDir);
+        removeSandboxRoot();
+      },
+    };
+  } catch (error) {
+    removeSandboxRoot();
+    throw error;
+  }
+}

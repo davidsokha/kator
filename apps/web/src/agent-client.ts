@@ -22,6 +22,14 @@ export interface SessionSnapshotResponse {
   readonly session: AgentSessionRecord;
   readonly events: readonly AgentEventRecord[];
   readonly proposals: readonly ProposalRecord[];
+  readonly continuity?: {
+    readonly mode: 'event_replay' | 'provider_resumed';
+    readonly replayedAfterSeq: number;
+    readonly totalPersistedSeq: number;
+    readonly providerResumable: boolean;
+    readonly canResumeProvider: boolean;
+    readonly interrupted: boolean;
+  };
 }
 
 export interface RpcConnectionConfig {
@@ -95,13 +103,27 @@ export class KatorAgentRpcClient {
     readonly model: string;
     readonly prompt: string;
     readonly consentGranted: boolean;
+    readonly sessionId?: string;
   }): Promise<AgentSessionRecord> {
     return this.request('POST', `/api/projects/${encodeURIComponent(input.projectId)}/sessions`, {
       provider: input.provider,
       model: input.model,
       prompt: input.prompt,
       consentGranted: input.consentGranted,
+      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
     });
+  }
+
+  resumeSession(
+    projectId: string,
+    sessionId: string,
+    input: { readonly prompt: string; readonly consentGranted: boolean },
+  ): Promise<AgentSessionRecord> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/resume`,
+      input,
+    );
   }
 
   getSessionSnapshot(

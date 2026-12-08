@@ -1,34 +1,47 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { ServerOperationError } from '../project/project-manager.js';
 import {
   PROPOSAL_JSON_SCHEMA,
   assertAuthorizedCliInvocation,
+  assertSafeAdapterInvocation,
   buildCompactProjectPrompt,
   buildUnavailableOrPartialResult,
   parseStructuredProposalPayload,
-  runDetachedNdjsonCli,
+  runContainedNdjsonCli,
   stageCliProposal,
-  withProviderConfigTempDir,
 } from './cli-runner.js';
 import type {
   ProviderAdapter,
   ProviderTurnContext,
   ProviderTurnResult,
 } from './provider-adapter.js';
+import { prepareProviderSandbox } from './sandbox.js';
 
-const BLOCKED_CLAUDE_TOOL_NAMES = new Set(['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+const DISALLOWED_CLAUDE_TOOLS_LIST = [
+  'Bash',
+  'Edit',
+  'Write',
+  'MultiEdit',
+  'NotebookEdit',
+  'Read',
+  'Glob',
+  'Grep',
+  'WebFetch',
+  'WebSearch',
+  'Agent',
+  'Task',
+].join(',');
 
 /**
  * Kator-owned adapter for Claude Code (`claude --print --output-format stream-json --restricted --tools ""`).
- * Disables built-in shell/filesystem tools and rogue MCP configs at launch; edits enter only as staged proposals.
+ * Disables built-in shell/filesystem/web/MCP tools pre-execution and isolates HOME/projectDir in OS sandbox.
  */
 export class ClaudeCliAdapter implements ProviderAdapter {
   readonly kind = 'claude' as const;
+  readonly supportsNativeResume = false;
 
   async runTurn(ctx: ProviderTurnContext): Promise<ProviderTurnResult> {
     const startMs = Date.now();
-    const { executable } = assertAuthorizedCliInvocation('claude', ctx);
+    const { executable, usesOverride } = assertAuthorizedCliInvocation('claude', ctx);
 
     const summary = await ctx.callTool('get_project_summary', {});
     const shots = await ctx.callTool('find_shots', {});
@@ -38,9 +51,25 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       shots,
     });
 
-    return withProviderConfigTempDir(async (cfgDir) => {
-      const mcpConfigPath = path.join(cfgDir, 'strict-empty-mcp.json');
-      fs.writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }, null, 2), 'utf8');
+    const sandbox = prepareProviderSandbox({
+      runtimeDir: ctx.sandboxRuntimeDir,
+      projectDir: ctx.canonicalProjectDir,
+      sessionId: ctx.sessionId,
+      provider: 'claude',
+      projectSummary: summary,
+      shotsSummary: shots,
+      passProviderAuthEnv: Boolean(ctx.policy.passProviderAuthEnv),
+      osSandboxMode:
+        ctx.policy.osSandboxMode ??
+        (ctx.policy.allowLiveExecution || !usesOverride ? 'required' : 'auto'),
+      allowLiveExecution: ctx.policy.allowLiveExecution,
+    });
+
+    try {
+      const mcpConfigPath = sandbox.writeReadOnlyFile(
+        'strict-empty-mcp.json',
+        `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`,
+      );
 
       const args = [
         '--print',
@@ -50,6 +79,8 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         '--restricted',
         '--tools',
         '',
+        '--disallowedTools',
+        DISALLOWED_CLAUDE_TOOLS_LIST,
         '--permission-mode',
         'manual',
         '--permission-prompts',
@@ -64,6 +95,15 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         ...(ctx.model ? ['--model', ctx.model] : []),
       ];
 
+      const launchSpec = sandbox.buildLaunchSpec(executable, args);
+      assertSafeAdapterInvocation({
+        provider: 'claude',
+        rawArgs: args,
+        sandbox,
+        canonicalProjectDir: ctx.canonicalProjectDir,
+        launchSpec,
+      });
+
       let threadId = ctx.threadId;
       let structuredOutputRaw: string | null = null;
       let lastText = '';
@@ -71,10 +111,9 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       let outputTokens: number | null = null;
       let costUsd: number | null = null;
 
-      const cliRes = await runDetachedNdjsonCli({
+      const cliRes = await runContainedNdjsonCli({
         provider: 'claude',
-        executable,
-        args,
+        launchSpec,
         stdinPrompt: prompt,
         ctx,
         onNdjsonEvent: (ev) => {
@@ -88,15 +127,14 @@ export class ClaudeCliAdapter implements ProviderAdapter {
             for (const block of content) {
               if (!block || typeof block !== 'object') continue;
               const b = block as Record<string, unknown>;
-              if (b['type'] === 'tool_use' && typeof b['name'] === 'string') {
-                if (BLOCKED_CLAUDE_TOOL_NAMES.has(b['name'])) {
-                  throw new ServerOperationError(
-                    'PERMISSION_DENIED',
-                    `Claude attempted disallowed built-in tool "${b['name']}"`,
-                    403,
-                  );
-                }
-              } else if (b['type'] === 'text' && typeof b['text'] === 'string') {
+              if (b['type'] === 'tool_use') {
+                throw new ServerOperationError(
+                  'PERMISSION_DENIED',
+                  `Claude attempted disallowed tool "${String(b['name'] ?? 'unknown')}" despite restricted empty toolset`,
+                  403,
+                );
+              }
+              if (b['type'] === 'text' && typeof b['text'] === 'string') {
                 lastText = b['text'];
                 ctx.emitEvent('assistant.delta', { text: b['text'].slice(0, 240) });
               }
@@ -139,6 +177,8 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         Date.now() - startMs,
         { inputTokens, outputTokens, costUsd },
       );
-    });
+    } finally {
+      sandbox.cleanup();
+    }
   }
 }

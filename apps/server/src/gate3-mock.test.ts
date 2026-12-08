@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ProjectMetadata } from '@kator/contracts';
+import type { AgentSessionRecord, ProjectMetadata } from '@kator/contracts';
 import { createRationalTime, parseFilmComposition } from '@kator/core';
 import {
   MockProviderAdapter,
@@ -103,6 +103,75 @@ function createTempProjectFixture(): {
 }
 
 describe('@kator/server Gate 3 deterministic mock, approval, and recovery workflow', () => {
+  it('distinguishes duplicate identity, persisted event replay, interrupted recovery, and unsupported provider resume', async () => {
+    const fixture = createTempProjectFixture();
+    const pm = ProjectManager.initialize({
+      projectDir: fixture.projectDir,
+      runtimeDir: fixture.runtimeDir,
+      metadata: fixture.metadata,
+      initialFilmHtml: fixture.initialHtml,
+    });
+
+    try {
+      const now = new Date().toISOString();
+      const interrupted: AgentSessionRecord = {
+        sessionId: 'interrupted-session',
+        projectId: 'proj-g3',
+        provider: 'mock',
+        model: 'mock-v1',
+        threadId: 'mock-thread-1',
+        baseRevision: 'rev-0001',
+        status: 'running',
+        consentGranted: true,
+        providerResumable: false,
+        providerSessionRef: null,
+        lastSeq: 0,
+        usage: {
+          available: false,
+          inputTokens: null,
+          outputTokens: null,
+          estimatedCostUsd: null,
+          latencyMs: null,
+        },
+        createdAt: now,
+        updatedAt: now,
+      };
+      expect(pm.store.createSession(interrupted)).toBe(true);
+
+      const sessions = new SessionManager(pm, { adapters: [new MockProviderAdapter()] });
+      const snapshot = sessions.getSessionSnapshot('interrupted-session', 0);
+      expect(snapshot.session.status).toBe('interrupted');
+      expect(snapshot.events.map((event) => event.type)).toContain('session.interrupted');
+      expect(snapshot.continuity).toEqual({
+        mode: 'event_replay',
+        replayedAfterSeq: 0,
+        totalPersistedSeq: 1,
+        providerResumable: false,
+        canResumeProvider: false,
+        interrupted: true,
+      });
+
+      expect(() =>
+        sessions.startSession({
+          provider: 'mock',
+          model: 'mock-v1',
+          prompt: 'duplicate identity',
+          consentGranted: true,
+          sessionId: 'interrupted-session',
+        }),
+      ).toThrow(/already exists/);
+
+      expect(() =>
+        sessions.resumeSession('interrupted-session', {
+          prompt: 'continue',
+          consentGranted: true,
+        }),
+      ).toThrow(/does not support native resumption/);
+    } finally {
+      pm.close();
+    }
+  });
+
   it('completes permission gating, proposal approval, stale rejection, idempotency, reopen timing, and checkpoint restore over HTTP', async () => {
     const fixture = createTempProjectFixture();
     const pm = ProjectManager.initialize({

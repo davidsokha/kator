@@ -7,7 +7,9 @@ export type EditActor = 'human' | 'agent';
 export type ProposalStatus = 'draft' | 'invalid' | 'reviewable' | 'applied' | 'rejected' | 'stale';
 
 export type AgentSessionStatus =
-  'idle' | 'running' | 'awaiting_permission' | 'completed' | 'failed' | 'cancelled';
+  'idle' | 'running' | 'awaiting_permission' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+
+export type SessionContinuityMode = 'event_replay' | 'provider_resumed';
 
 export type TemplateId = 'editorial_title' | 'lower_third' | 'callout';
 
@@ -137,6 +139,8 @@ export interface AgentSessionRecord {
   readonly baseRevision: string;
   readonly status: AgentSessionStatus;
   readonly consentGranted: boolean;
+  readonly providerResumable: boolean;
+  readonly providerSessionRef: string | null;
   readonly lastSeq: number;
   readonly errorCode?: KatorErrorCode;
   readonly errorMessage?: string;
@@ -155,6 +159,8 @@ export type AgentEventType =
   | 'session.completed'
   | 'session.failed'
   | 'session.cancelled'
+  | 'session.interrupted'
+  | 'session.resumed'
   | 'usage.recorded';
 
 export interface AgentEventRecord {

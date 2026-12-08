@@ -16,6 +16,7 @@ import {
   canonicalJson,
   parseFilmComposition,
   validateAndCompileEditBatch,
+  validateEditRequest,
   type ParsedFilmDocument,
 } from '@kator/core';
 import { resolveContainedPath } from '../security.js';
@@ -421,13 +422,26 @@ export class ProjectManager {
       const { metadata, filmHtml } = this.readState();
       this.assertReconciled(metadata.projectId);
 
-      const payloadHash = sha256Hex(canonicalJson(request));
-      const existingIdemp = this.store.getIdempotencyRecord(metadata.projectId, request.requestId);
+      let validatedRequest: EditRequest;
+      try {
+        validatedRequest = validateEditRequest(request);
+      } catch (err) {
+        if (err instanceof CoreValidationError) {
+          throw new ServerOperationError(err.code, err.message, 400);
+        }
+        throw err;
+      }
+
+      const payloadHash = sha256Hex(canonicalJson(validatedRequest));
+      const existingIdemp = this.store.getIdempotencyRecord(
+        metadata.projectId,
+        validatedRequest.requestId,
+      );
       if (existingIdemp) {
         if (existingIdemp.payloadHash !== payloadHash) {
           throw new ServerOperationError(
             'IDEMPOTENCY_MISMATCH',
-            `Request id "${request.requestId}" already used with different payload`,
+            `Request id "${validatedRequest.requestId}" already used with different payload`,
             409,
           );
         }
@@ -435,17 +449,17 @@ export class ProjectManager {
         return { ...cached, deduplicated: true };
       }
 
-      const compiled = this.compileWithServerErrors(filmHtml, metadata, request);
+      const compiled = this.compileWithServerErrors(filmHtml, metadata, validatedRequest);
       return this.commitRevision({
         metadata,
         nextFilmHtml: compiled.nextHtml,
         shotFiles: compiled.shotFiles,
         operationType: 'command',
-        authorKind: request.actor,
-        sourceId: request.requestId,
-        requestId: request.requestId,
+        authorKind: validatedRequest.actor,
+        sourceId: validatedRequest.requestId,
+        requestId: validatedRequest.requestId,
         payloadHash,
-        summary: `Applied ${String(request.commands.length)} command(s)`,
+        summary: `Applied ${String(validatedRequest.commands.length)} command(s)`,
         faultInjection,
       });
     });

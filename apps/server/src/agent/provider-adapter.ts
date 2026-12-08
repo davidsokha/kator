@@ -6,14 +6,28 @@ import type {
   ProviderKind,
 } from '@kator/contracts';
 
+export type OsSandboxMode = 'required' | 'auto' | 'disabled';
+
 export interface ProviderRuntimePolicy {
   /** Must be explicitly enabled via config/env for live non-mock CLI network execution. */
   readonly allowLiveExecution: boolean;
   /** Optional override binary path used by hermetic subprocess adapter tests or custom installs. */
   readonly codexExecutablePath?: string;
   readonly claudeExecutablePath?: string;
-  /** Optional explicit opt-in permission for reading local provider credential env/auth dirs. */
+  /** Test-only bypass for fake local CLI binaries; never enable in application runtime config. */
+  readonly allowHermeticTestExecutables?: boolean;
+  /** Optional explicit opt-in permission for staging single-provider auth into an isolated sandbox dir. */
   readonly passProviderAuthEnv?: boolean;
+  /** OS namespace/filesystem containment mode (required for live execution). */
+  readonly osSandboxMode?: OsSandboxMode;
+  /** Subprocess execution timeout bound in milliseconds. */
+  readonly executionTimeoutMs?: number;
+  /** Upper bound on total buffered/streamed stdout bytes from a provider subprocess. */
+  readonly maxStdoutBytes?: number;
+  /** Upper bound on retained stderr bytes from a provider subprocess. */
+  readonly maxStderrBytes?: number;
+  /** Upper bound on single incomplete NDJSON line length in bytes. */
+  readonly maxLineBytes?: number;
 }
 
 export interface ProviderTurnContext {
@@ -26,7 +40,8 @@ export interface ProviderTurnContext {
   readonly prompt: string;
   readonly consentGranted: boolean;
   readonly policy: ProviderRuntimePolicy;
-  readonly sandboxReadDir: string;
+  readonly sandboxRuntimeDir: string;
+  readonly canonicalProjectDir: string;
   readonly signal: AbortSignal;
   readonly emitEvent: (type: AgentEventType, payload: Record<string, unknown>) => void;
   readonly callTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -45,11 +60,15 @@ export interface ProviderTurnResult {
   readonly stagedProposal?: ProposalRecord;
   readonly usage: AgentUsageMetrics;
   readonly exitCode?: number | null;
+  readonly providerResumable?: boolean;
+  readonly providerSessionRef?: string | null;
 }
 
 export interface ProviderAdapter {
   readonly kind: ProviderKind;
+  readonly supportsNativeResume?: boolean;
   runTurn(ctx: ProviderTurnContext): Promise<ProviderTurnResult>;
+  resumeTurn?(ctx: ProviderTurnContext, providerSessionRef: string): Promise<ProviderTurnResult>;
 }
 
 const ALWAYS_STRIPPED_ENV_RE =
@@ -57,34 +76,50 @@ const ALWAYS_STRIPPED_ENV_RE =
 
 /**
  * Builds a minimal child-process environment stripped of host GitHub, cloud, SSH, and unrelated
- * provider tokens. Only passes explicit auth variables for the single consented target provider.
+ * provider tokens. Never inherits unrestricted host HOME or TMPDIR.
  */
 export function buildScrubbedProviderEnv(
   provider: Exclude<ProviderKind, 'mock'>,
   passProviderAuthEnv: boolean,
   hostEnv: NodeJS.ProcessEnv = process.env,
+  sandboxDirs?: {
+    readonly homeDir: string;
+    readonly tmpDir: string;
+    readonly configDir?: string;
+    readonly pathOverride?: string | undefined;
+  },
 ): Record<string, string> {
+  const isolatedHome = sandboxDirs?.homeDir ?? '/nonexistent-kator-sandbox-home';
+  const isolatedTmp = sandboxDirs?.tmpDir ?? '/nonexistent-kator-sandbox-tmp';
   const scrubbed: Record<string, string> = {
-    PATH: hostEnv['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
+    PATH: sandboxDirs?.pathOverride ?? hostEnv['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
     LANG: hostEnv['LANG'] ?? 'C.UTF-8',
     LC_ALL: 'C.UTF-8',
-    HOME: hostEnv['HOME'] ?? '/tmp',
-    TMPDIR: hostEnv['TMPDIR'] ?? '/tmp',
+    HOME: isolatedHome,
+    TMPDIR: isolatedTmp,
   };
+
+  if (sandboxDirs?.configDir) {
+    if (provider === 'codex') {
+      scrubbed['CODEX_HOME'] = sandboxDirs.configDir;
+    } else if (provider === 'claude') {
+      scrubbed['CLAUDE_CONFIG_DIR'] = sandboxDirs.configDir;
+    }
+  }
 
   if (!passProviderAuthEnv) {
     return scrubbed;
   }
 
   if (provider === 'codex') {
-    for (const key of ['OPENAI_API_KEY', 'CODEX_HOME']) {
-      const val = hostEnv[key];
-      if (val) scrubbed[key] = val;
+    if (hostEnv['OPENAI_API_KEY']) scrubbed['OPENAI_API_KEY'] = hostEnv['OPENAI_API_KEY'];
+    if (!sandboxDirs?.configDir && hostEnv['CODEX_HOME']) {
+      scrubbed['CODEX_HOME'] = hostEnv['CODEX_HOME'];
     }
   } else if (provider === 'claude') {
-    for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR']) {
-      const val = hostEnv[key];
-      if (val) scrubbed[key] = val;
+    if (hostEnv['ANTHROPIC_API_KEY']) scrubbed['ANTHROPIC_API_KEY'] = hostEnv['ANTHROPIC_API_KEY'];
+    if (!sandboxDirs?.configDir && hostEnv['CLAUDE_CONFIG_DIR']) {
+      scrubbed['CLAUDE_CONFIG_DIR'] = hostEnv['CLAUDE_CONFIG_DIR'];
     }
   }
 

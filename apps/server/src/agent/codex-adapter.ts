@@ -1,32 +1,40 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { ServerOperationError } from '../project/project-manager.js';
 import {
   PROPOSAL_JSON_SCHEMA,
   assertAuthorizedCliInvocation,
+  assertSafeAdapterInvocation,
   buildCompactProjectPrompt,
   buildUnavailableOrPartialResult,
   parseStructuredProposalPayload,
-  runDetachedNdjsonCli,
+  runContainedNdjsonCli,
   stageCliProposal,
-  withProviderConfigTempDir,
 } from './cli-runner.js';
 import type {
   ProviderAdapter,
   ProviderTurnContext,
   ProviderTurnResult,
 } from './provider-adapter.js';
+import { prepareProviderSandbox } from './sandbox.js';
+
+const BLOCKED_CODEX_ITEM_TYPES = new Set([
+  'command_execution',
+  'file_change',
+  'mcp_tool_call',
+  'web_search',
+]);
 
 /**
  * Kator-owned adapter for Codex CLI (`codex exec --json --sandbox read-only --ephemeral ...`).
- * Codex runs strictly read-only with user config/rules ignored; edits enter only as staged proposals.
+ * Codex runs strictly inside an isolated OS sandbox with shell/exec disabled, user config/rules
+ * ignored, no host HOME inheritance, and zero exposure of canonical projectDir.
  */
 export class CodexCliAdapter implements ProviderAdapter {
   readonly kind = 'codex' as const;
+  readonly supportsNativeResume = false;
 
   async runTurn(ctx: ProviderTurnContext): Promise<ProviderTurnResult> {
     const startMs = Date.now();
-    const { executable } = assertAuthorizedCliInvocation('codex', ctx);
+    const { executable, usesOverride } = assertAuthorizedCliInvocation('codex', ctx);
 
     const summary = await ctx.callTool('get_project_summary', {});
     const shots = await ctx.callTool('find_shots', {});
@@ -36,9 +44,25 @@ export class CodexCliAdapter implements ProviderAdapter {
       shots,
     });
 
-    return withProviderConfigTempDir(async (cfgDir) => {
-      const schemaPath = path.join(cfgDir, 'proposal-schema.json');
-      fs.writeFileSync(schemaPath, `${JSON.stringify(PROPOSAL_JSON_SCHEMA, null, 2)}\n`, 'utf8');
+    const sandbox = prepareProviderSandbox({
+      runtimeDir: ctx.sandboxRuntimeDir,
+      projectDir: ctx.canonicalProjectDir,
+      sessionId: ctx.sessionId,
+      provider: 'codex',
+      projectSummary: summary,
+      shotsSummary: shots,
+      passProviderAuthEnv: Boolean(ctx.policy.passProviderAuthEnv),
+      osSandboxMode:
+        ctx.policy.osSandboxMode ??
+        (ctx.policy.allowLiveExecution || !usesOverride ? 'required' : 'auto'),
+      allowLiveExecution: ctx.policy.allowLiveExecution,
+    });
+
+    try {
+      const schemaPath = sandbox.writeReadOnlyFile(
+        'proposal-schema.json',
+        `${JSON.stringify(PROPOSAL_JSON_SCHEMA, null, 2)}\n`,
+      );
 
       const args = [
         'exec',
@@ -48,24 +72,38 @@ export class CodexCliAdapter implements ProviderAdapter {
         '--ephemeral',
         '--ignore-user-config',
         '--ignore-rules',
+        '--disable',
+        'shell_tool',
+        '--disable',
+        'unified_exec',
+        '--disable',
+        'apps',
         '--skip-git-repo-check',
         '--cd',
-        ctx.sandboxReadDir,
+        sandbox.containerWorkspaceDir,
         '--output-schema',
         schemaPath,
         ...(ctx.model ? ['-m', ctx.model] : []),
         '-',
       ];
 
+      const launchSpec = sandbox.buildLaunchSpec(executable, args);
+      assertSafeAdapterInvocation({
+        provider: 'codex',
+        rawArgs: args,
+        sandbox,
+        canonicalProjectDir: ctx.canonicalProjectDir,
+        launchSpec,
+      });
+
       let threadId = ctx.threadId;
       let finalMessageText = '';
       let inputTokens: number | null = null;
       let outputTokens: number | null = null;
 
-      const cliRes = await runDetachedNdjsonCli({
+      const cliRes = await runContainedNdjsonCli({
         provider: 'codex',
-        executable,
-        args,
+        launchSpec,
         stdinPrompt: prompt,
         ctx,
         onNdjsonEvent: (ev) => {
@@ -74,17 +112,27 @@ export class CodexCliAdapter implements ProviderAdapter {
             threadId = ev['thread_id'];
             return;
           }
-          if (evType === 'item.completed' && ev['item'] && typeof ev['item'] === 'object') {
+          if (
+            (evType === 'item.started' || evType === 'item.completed') &&
+            ev['item'] &&
+            typeof ev['item'] === 'object'
+          ) {
             const item = ev['item'] as Record<string, unknown>;
-            if (item['type'] === 'agent_message' && typeof item['text'] === 'string') {
-              finalMessageText = item['text'];
-              ctx.emitEvent('assistant.delta', { text: item['text'].slice(0, 240) });
-            } else if (item['type'] === 'command_execution') {
+            const itemType = typeof item['type'] === 'string' ? item['type'] : '';
+            if (BLOCKED_CODEX_ITEM_TYPES.has(itemType)) {
               throw new ServerOperationError(
                 'PERMISSION_DENIED',
-                'Codex reported unexpected shell execution despite read-only confinement',
+                `Codex attempted disallowed item type "${itemType}" despite pre-execution containment`,
                 403,
               );
+            }
+            if (
+              evType === 'item.completed' &&
+              itemType === 'agent_message' &&
+              typeof item['text'] === 'string'
+            ) {
+              finalMessageText = item['text'];
+              ctx.emitEvent('assistant.delta', { text: item['text'].slice(0, 240) });
             }
             return;
           }
@@ -113,6 +161,8 @@ export class CodexCliAdapter implements ProviderAdapter {
         Date.now() - startMs,
         { inputTokens, outputTokens },
       );
-    });
+    } finally {
+      sandbox.cleanup();
+    }
   }
 }

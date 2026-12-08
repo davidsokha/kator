@@ -16,6 +16,7 @@ export interface MockScenario {
     | 'propose_stale_or_invalid';
   readonly commands?: readonly EditCommand[];
   readonly delayMs?: number;
+  readonly resumable?: boolean;
 }
 
 /**
@@ -24,6 +25,7 @@ export interface MockScenario {
  */
 export class MockProviderAdapter implements ProviderAdapter {
   readonly kind = 'mock' as const;
+  readonly supportsNativeResume = true;
   private readonly scenarioResolver: ((ctx: ProviderTurnContext) => MockScenario) | undefined;
 
   constructor(scenarioResolver?: (ctx: ProviderTurnContext) => MockScenario) {
@@ -102,7 +104,7 @@ export class MockProviderAdapter implements ProviderAdapter {
     const proposal = (await ctx.callTool('propose_revision', {
       baseRevision,
       summary: `Mock proposal (${scenario.mode ?? 'propose_trim'})`,
-      requestId: `mock-${ctx.sessionId}`,
+      requestId: `mock-${ctx.sessionId}-seq-${Date.now().toString(36)}`,
       commands,
     })) as ProposalRecord;
 
@@ -110,6 +112,8 @@ export class MockProviderAdapter implements ProviderAdapter {
       threadId: ctx.threadId,
       message: `Staged proposal ${proposal.proposalId} (${proposal.status})`,
       stagedProposal: proposal,
+      providerResumable: Boolean(scenario.resumable),
+      providerSessionRef: scenario.resumable ? `mock-ref-${ctx.threadId}` : null,
       usage: {
         available: true,
         inputTokens: 120,

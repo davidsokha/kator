@@ -70,6 +70,72 @@ function inspectCliOffline(binName, helpArgs) {
   }
 }
 
+function inspectBubblewrap() {
+  let version;
+  try {
+    version = execFileSync('bwrap', ['--version'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 5000,
+    }).trim();
+  } catch {
+    return { installed: false, version: null, namespaceProbePassed: false };
+  }
+  try {
+    const probeArgs = [
+      '--unshare-pid',
+      '--unshare-ipc',
+      '--unshare-uts',
+      '--cap-drop',
+      'ALL',
+      '--die-with-parent',
+      '--dev',
+      '/dev',
+      '--proc',
+      '/proc',
+      '--ro-bind',
+      '/usr',
+      '/usr',
+    ];
+    for (const top of ['/bin', '/lib', '/lib64', '/sbin']) {
+      try {
+        const st = fs.lstatSync(top);
+        if (st.isSymbolicLink()) probeArgs.push('--symlink', fs.readlinkSync(top), top);
+        else if (st.isDirectory()) probeArgs.push('--ro-bind', top, top);
+      } catch {
+        // Distro-dependent root paths are optional, matching provider sandbox setup.
+      }
+    }
+    probeArgs.push(
+      '--tmpfs',
+      '/tmp',
+      '--dir',
+      '/sandbox',
+      '--ro-bind',
+      fs.realpathSync(process.execPath),
+      '/sandbox/node',
+      '--',
+      '/sandbox/node',
+      '-e',
+      'process.exit(0)',
+    );
+    execFileSync('bwrap', probeArgs, {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { installed: true, version, namespaceProbePassed: true };
+  } catch {
+    return {
+      installed: true,
+      version,
+      namespaceProbePassed: false,
+      failure: 'namespace_probe_failed',
+    };
+  }
+}
+
 function main() {
   const preserve = process.argv.includes('--preserve-evidence');
   const allowLiveCodex = process.argv.includes('--allow-live-codex');
@@ -100,6 +166,7 @@ function main() {
 
   const codexProbe = inspectCliOffline('codex', ['exec', '--help']);
   const claudeProbe = inspectCliOffline('claude', ['--help']);
+  const bubblewrapProbe = inspectBubblewrap();
 
   const summary = {
     executedAt: new Date().toISOString(),
@@ -133,16 +200,24 @@ function main() {
         supportsJsonSchema: claudeProbe.helpText.includes('--json-schema'),
       },
     },
+    containment: {
+      bubblewrap: bubblewrapProbe,
+      filesystemAndPidIsolationAvailable: bubblewrapProbe.namespaceProbePassed,
+      networkNamespaceIsolated: false,
+      providerEgressDestinationRestricted: false,
+    },
     liveProviderStatus: {
       codex: {
-        status: 'skipped_consent_required',
-        note: 'Routine Gate 3 verification exercises CodexCliAdapter via detached hermetic subprocesses; live network API execution requires explicit KATOR_LIVE_PROVIDER_CONSENT=1 authorization.',
+        status: 'skipped_consent_and_egress_ack_required',
+        note: 'Hermetic adapter tests are not live integration evidence. Live execution additionally requires KATOR_LIVE_PROVIDER_CONSENT=1 and explicit acknowledgment that bubblewrap currently shares unrestricted host network egress.',
       },
       claude: {
-        status: 'skipped_consent_required',
-        note: 'Routine Gate 3 verification exercises ClaudeCliAdapter via detached hermetic subprocesses; live network API execution requires explicit KATOR_LIVE_PROVIDER_CONSENT=1 authorization.',
+        status: 'skipped_consent_and_egress_ack_required',
+        note: 'Hermetic adapter tests are not live integration evidence. Live execution additionally requires KATOR_LIVE_PROVIDER_CONSENT=1 and explicit acknowledgment that bubblewrap currently shares unrestricted host network egress.',
       },
     },
+    liveProviderIntegrationVerified: false,
+    liveAcceptanceHarness: 'apps/server/src/live-provider-acceptance.test.ts',
     gate3ChecksPassed: allSuitesPassed,
   };
 

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,12 +6,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ProjectMetadata } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import {
+  detectBubblewrapSupport,
   ClaudeCliAdapter,
   CodexCliAdapter,
   ProjectManager,
   SessionManager,
   buildScrubbedProviderEnv,
   createDefaultServerConfig,
+  prepareProviderSandbox,
   sha256Hex,
 } from './index.js';
 
@@ -93,12 +96,95 @@ function setupProject(): {
 }
 
 describe('@kator/server Codex & Claude provider adapters + OS containment', () => {
+  it.skipIf(!detectBubblewrapSupport())(
+    'keeps the canonical project and originals outside the provider mount namespace',
+    () => {
+      const { root, projectDir, runtimeDir } = setupProject();
+      const protectedPath = path.join(projectDir, 'must-not-be-visible.txt');
+      fs.writeFileSync(protectedPath, 'private canonical project marker');
+      const sandbox = prepareProviderSandbox({
+        runtimeDir,
+        projectDir,
+        sessionId: 'os-containment-test',
+        provider: 'codex',
+        projectSummary: { projectId: 'proj-cli', projectDir },
+        shotsSummary: { assets: [] },
+        passProviderAuthEnv: false,
+        osSandboxMode: 'required',
+        allowLiveExecution: false,
+        hostEnv: { PATH: '/usr/bin:/bin', HOME: path.join(root, 'host-home') },
+      });
+
+      try {
+        const launch = sandbox.buildLaunchSpec(process.execPath, [
+          '-e',
+          `const fs=require('node:fs');if(fs.readdirSync('/tmp').length!==0)process.exit(3);process.stdout.write(JSON.stringify({home:process.env.HOME,cwd:process.cwd()}))`,
+        ]);
+        const output = execFileSync(launch.command, [...launch.args], {
+          cwd: launch.cwd,
+          env: launch.env,
+          encoding: 'utf8',
+          timeout: 10_000,
+        });
+        const observed = JSON.parse(output) as { home: string; cwd: string };
+        expect(launch.containedWithOsSandbox).toBe(true);
+        expect(observed.home).toBe('/sandbox/home');
+        expect(observed.cwd).toBe('/sandbox/workspace');
+        expect(launch.args.join(' ')).not.toContain(projectDir);
+        expect(launch.networkEgressRestricted).toBe(false);
+      } finally {
+        sandbox.cleanup();
+      }
+    },
+  );
+
+  it('stages only regular provider credentials into a private sandbox and removes canonical paths from context', () => {
+    const { root, projectDir, runtimeDir } = setupProject();
+    const home = path.join(root, 'host-home');
+    const config = path.join(home, '.codex');
+    const secretTarget = path.join(root, 'unrelated-secret');
+    fs.mkdirSync(config, { recursive: true });
+    fs.writeFileSync(secretTarget, 'private-value');
+    fs.symlinkSync(secretTarget, path.join(config, 'auth.json'));
+
+    const sandbox = prepareProviderSandbox({
+      runtimeDir,
+      projectDir,
+      sessionId: 'sandbox-test',
+      provider: 'codex',
+      projectSummary: { projectId: 'proj-cli', projectDir, runtimeDir },
+      shotsSummary: {
+        assets: [{ assetId: 'asset-01', locator: path.join(root, 'private-original.mp4') }],
+      },
+      passProviderAuthEnv: true,
+      osSandboxMode: 'disabled',
+      allowLiveExecution: false,
+      hostEnv: { HOME: home, CODEX_HOME: config, PATH: '/usr/bin:/bin' },
+    });
+
+    try {
+      const launch = sandbox.buildLaunchSpec(process.execPath, ['-e', '']);
+      expect(launch.env['HOME']).not.toBe(home);
+      expect(launch.cwd).not.toBe(projectDir);
+      expect(JSON.stringify(launch)).not.toContain(projectDir);
+      expect(JSON.stringify(launch)).not.toContain(secretTarget);
+      expect(fs.readdirSync(sandbox.containerConfigDir)).toEqual([]);
+      expect(launch.networkEgressRestricted).toBe(false);
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
   it('blocks live Codex/Claude CLI execution without explicit authorization and scrubs child secrets', () => {
     const { pm } = setupProject();
     try {
       const sm = new SessionManager(pm, {
         adapters: [new CodexCliAdapter(), new ClaudeCliAdapter()],
-        policy: { allowLiveExecution: false },
+        policy: {
+          allowLiveExecution: false,
+          codexExecutablePath: '/usr/bin/true',
+          allowHermeticTestExecutables: false,
+        },
       });
 
       expect(() =>
@@ -211,6 +297,8 @@ process.stdin.on('end', () => {
           codexExecutablePath: codexStub,
           claudeExecutablePath: claudeStub,
           passProviderAuthEnv: false,
+          osSandboxMode: 'disabled',
+          allowHermeticTestExecutables: true,
         },
         autoApprovePermissions: true,
       });
@@ -299,6 +387,8 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'command_exec
           allowLiveExecution: false,
           claudeExecutablePath: hangingStub,
           codexExecutablePath: unsafeStub,
+          osSandboxMode: 'disabled',
+          allowHermeticTestExecutables: true,
         },
       });
 
@@ -344,6 +434,93 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'command_exec
       expect(() => ProjectManager.open(pm.projectDir, path.join(root, 'runtime-2'))).toThrow(
         /UNSUPPORTED_SCHEMA_VERSION|unsupported project schemaVersion/i,
       );
+    } finally {
+      pm.close();
+    }
+  });
+
+  it('bounds provider wall time and output, preserving project state when cancellation races a stream failure', async () => {
+    const { root, pm } = setupProject();
+    const timeoutStub = path.join(root, 'timeout-claude.mjs');
+    const noisyStub = path.join(root, 'noisy-claude.mjs');
+    const noisyMarker = path.join(root, 'noisy.started');
+    writeExecutableStub(timeoutStub, `setInterval(() => {}, 1000);`);
+    writeExecutableStub(
+      noisyStub,
+      `
+import fs from 'node:fs';
+fs.writeFileSync(${JSON.stringify(noisyMarker)}, 'started');
+process.stdout.write('x'.repeat(1024));
+setInterval(() => {}, 1000);
+`,
+    );
+
+    try {
+      const policy = {
+        allowLiveExecution: false,
+        claudeExecutablePath: timeoutStub,
+        osSandboxMode: 'disabled' as const,
+        allowHermeticTestExecutables: true,
+        executionTimeoutMs: 100,
+        maxStdoutBytes: 128,
+        maxStderrBytes: 64,
+        maxLineBytes: 96,
+      };
+      const timeoutManager = new SessionManager(pm, {
+        adapters: [new ClaudeCliAdapter()],
+        policy,
+      });
+      const timed = timeoutManager.startSession({
+        provider: 'claude',
+        model: 'sonnet-test',
+        prompt: 'Timeout test',
+        consentGranted: true,
+      });
+      const timedDone = await timeoutManager.waitForSessionSettled(timed.sessionId);
+      expect(timedDone.status).toBe('failed');
+      expect(timedDone.errorCode).toBe('PROVIDER_UNAVAILABLE');
+      expect(timedDone.errorMessage).toContain('timed out');
+
+      const noisyManager = new SessionManager(pm, {
+        adapters: [new ClaudeCliAdapter()],
+        policy: { ...policy, claudeExecutablePath: noisyStub, executionTimeoutMs: 5000 },
+      });
+      const noisy = noisyManager.startSession({
+        provider: 'claude',
+        model: 'sonnet-test',
+        prompt: 'Output limit test',
+        consentGranted: true,
+      });
+      const noisyDone = await noisyManager.waitForSessionSettled(noisy.sessionId);
+      expect(noisyDone.status).toBe('failed');
+      expect(noisyDone.errorCode).toBe('PROVIDER_UNAVAILABLE');
+      expect(noisyDone.errorMessage).toContain('stdout exceeded');
+
+      fs.rmSync(noisyMarker, { force: true });
+      const raceManager = new SessionManager(pm, {
+        adapters: [new ClaudeCliAdapter()],
+        policy: { ...policy, claudeExecutablePath: noisyStub, executionTimeoutMs: 5000 },
+      });
+      const race = raceManager.startSession({
+        provider: 'claude',
+        model: 'sonnet-test',
+        prompt: 'Cancel while output limit is exceeded',
+        consentGranted: true,
+      });
+      for (let i = 0; i < 100 && !fs.existsSync(noisyMarker); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      expect(fs.existsSync(noisyMarker)).toBe(true);
+      const cancellation = raceManager.cancelSession(race.sessionId);
+      const [cancelResult, settled] = await Promise.all([
+        cancellation,
+        raceManager.waitForSessionSettled(race.sessionId),
+      ]);
+      expect(['cancelled', 'failed']).toContain(settled.status);
+      expect(cancelResult.orphanRemaining).toBe(false);
+      expect(pm.store.listProposals('proj-cli')).toHaveLength(0);
+      expect(pm.readState().metadata.activeRevision).toBe('rev-0001');
+      expect(pm.verifyOriginalsIntegrity()).toEqual({ ok: true, checkedCount: 1 });
     } finally {
       pm.close();
     }

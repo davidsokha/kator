@@ -43,6 +43,12 @@ export { MockProviderAdapter, type MockScenario } from './agent/mock-adapter.js'
 export { CodexCliAdapter } from './agent/codex-adapter.js';
 export { ClaudeCliAdapter } from './agent/claude-adapter.js';
 export {
+  prepareProviderSandbox,
+  detectBubblewrapSupport,
+  type PreparedProviderSandbox,
+  type SandboxLaunchSpec,
+} from './agent/sandbox.js';
+export {
   PROPOSAL_JSON_SCHEMA,
   assertAuthorizedCliInvocation,
   buildCompactProjectPrompt,
@@ -51,12 +57,13 @@ export {
 export {
   buildScrubbedProviderEnv,
   terminateProcessGroup,
+  type OsSandboxMode,
   type ProviderAdapter,
   type ProviderRuntimePolicy,
   type ProviderTurnContext,
   type ProviderTurnResult,
 } from './agent/provider-adapter.js';
-export { SessionManager } from './agent/session-manager.js';
+export { SessionManager, type SessionContinuitySnapshot } from './agent/session-manager.js';
 
 export interface ServerRuntimeConfig {
   readonly host: string;
@@ -211,8 +218,20 @@ async function handleProjectApiRequest(
       model: typeof body['model'] === 'string' ? body['model'] : 'mock-default',
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
       consentGranted: body['consentGranted'] === true,
+      ...(typeof body['sessionId'] === 'string' ? { sessionId: body['sessionId'] } : {}),
     });
     writeJson(res, 201, session);
+    return;
+  }
+
+  const resumeMatch = new RegExp(`^${projectPrefix}/sessions/([^/]+)/resume$`).exec(url.pathname);
+  if (resumeMatch?.[1] && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const resumed = sessionManager.resumeSession(resumeMatch[1], {
+      prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
+      consentGranted: body['consentGranted'] === true,
+    });
+    writeJson(res, 200, resumed);
     return;
   }
 

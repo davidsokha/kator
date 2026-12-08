@@ -1,7 +1,7 @@
 {
-  "executedAt": "2026-12-08T06:25:12.144Z",
+  "executedAt": "2026-12-08T07:08:25.218Z",
   "nodeVersion": "v22.23.2",
-  "gitCommit": "a000209",
+  "gitCommit": "87ec0f8",
   "workspacePackages": [
     {
       "package": "@kator/contracts",
@@ -18,18 +18,18 @@
       "directory": "packages/kator-core",
       "numTotalTestSuites": 4,
       "numPassedTestSuites": 4,
-      "numTotalTests": 11,
-      "numPassedTests": 11,
+      "numTotalTests": 12,
+      "numPassedTests": 12,
       "numFailedTests": 0,
       "success": true
     },
     {
       "package": "@kator/server",
       "directory": "apps/server",
-      "numTotalTestSuites": 6,
-      "numPassedTestSuites": 6,
-      "numTotalTests": 11,
-      "numPassedTests": 11,
+      "numTotalTestSuites": 8,
+      "numPassedTestSuites": 8,
+      "numTotalTests": 16,
+      "numPassedTests": 15,
       "numFailedTests": 0,
       "success": true
     },
@@ -45,8 +45,8 @@
     }
   ],
   "totals": {
-    "totalTests": 25,
-    "totalPassed": 25,
+    "totalTests": 31,
+    "totalPassed": 30,
     "allSuitesPassed": true
   },
   "offlineCliCapabilities": {
@@ -68,15 +68,27 @@
       "supportsJsonSchema": true
     }
   },
+  "containment": {
+    "bubblewrap": {
+      "installed": true,
+      "version": "bubblewrap 0.11.1",
+      "namespaceProbePassed": true
+    },
+    "filesystemAndPidIsolationAvailable": true,
+    "networkNamespaceIsolated": false,
+    "providerEgressDestinationRestricted": false
+  },
   "liveProviderStatus": {
     "codex": {
-      "status": "skipped_consent_required",
-      "note": "Routine Gate 3 verification exercises CodexCliAdapter via detached hermetic subprocesses; live network API execution requires explicit KATOR_LIVE_PROVIDER_CONSENT=1 authorization."
+      "status": "skipped_consent_and_egress_ack_required",
+      "note": "Hermetic adapter tests are not live integration evidence. Live execution additionally requires KATOR_LIVE_PROVIDER_CONSENT=1 and explicit acknowledgment that bubblewrap currently shares unrestricted host network egress."
     },
     "claude": {
-      "status": "skipped_consent_required",
-      "note": "Routine Gate 3 verification exercises ClaudeCliAdapter via detached hermetic subprocesses; live network API execution requires explicit KATOR_LIVE_PROVIDER_CONSENT=1 authorization."
+      "status": "skipped_consent_and_egress_ack_required",
+      "note": "Hermetic adapter tests are not live integration evidence. Live execution additionally requires KATOR_LIVE_PROVIDER_CONSENT=1 and explicit acknowledgment that bubblewrap currently shares unrestricted host network egress."
     }
   },
+  "liveProviderIntegrationVerified": false,
+  "liveAcceptanceHarness": "apps/server/src/live-provider-acceptance.test.ts",
   "gate3ChecksPassed": true
 }

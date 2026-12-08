@@ -27,4 +27,10 @@ export {
   type TimebaseSpec,
 } from './film.js';
 
-export { canonicalJson, validateAndCompileEditBatch, type CompiledEditResult } from './commands.js';
+export {
+  canonicalJson,
+  validateAndCompileEditBatch,
+  validateEditCommand,
+  validateEditRequest,
+  type CompiledEditResult,
+} from './commands.js';

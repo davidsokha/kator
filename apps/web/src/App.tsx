@@ -225,6 +225,14 @@ export function App() {
               <div className="kator-muted">
                 {formatSessionUsageLabel(sessionSnap.session.usage)}
               </div>
+              {sessionSnap.continuity ? (
+                <div className="kator-muted">
+                  Continuity: {sessionSnap.continuity.mode} · Provider resume:{' '}
+                  {sessionSnap.continuity.canResumeProvider
+                    ? 'available'
+                    : 'unavailable (ephemeral)'}
+                </div>
+              ) : null}
             </div>
           ) : null}
 

@@ -16,6 +16,7 @@ export const KATOR_ERROR_CODES = [
   'PROVIDER_CONSENT_REQUIRED',
   'IDEMPOTENCY_MISMATCH',
   'SESSION_CANCELLED',
+  'PROVIDER_RESUMPTION_UNSUPPORTED',
 ] as const;
 
 export type KatorErrorCode = (typeof KATOR_ERROR_CODES)[number];

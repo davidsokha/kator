@@ -5,6 +5,8 @@ import {
   createRationalTime,
   parseFilmComposition,
   validateAndCompileEditBatch,
+  validateEditCommand,
+  validateEditRequest,
 } from './index.js';
 
 function createFixtureMetadata(overrides: Partial<ProjectMetadata> = {}): ProjectMetadata {
@@ -268,5 +270,151 @@ describe('@kator/core composition & command compiler', () => {
         },
       }),
     ).toThrow(/unsafe markup/);
+  });
+
+  it('validates discriminated EditCommand schemas strictly and rejects malformed/traversal payloads', () => {
+    // All 5 valid discriminated variants pass runtime validation cleanly.
+    expect(
+      validateEditRequest({
+        projectId: 'proj-1',
+        baseRevision: 'rev-0001',
+        requestId: 'req-valid',
+        actor: 'agent',
+        commands: [
+          {
+            kind: 'trim',
+            clipId: 'clip-01',
+            sourceIn: createRationalTime('0', 30000, 1001),
+            sourceOut: createRationalTime('30', 30000, 1001),
+          },
+          {
+            kind: 'split',
+            clipId: 'clip-01',
+            at: createRationalTime('15', 30000, 1001),
+            newClipId: 'clip-01-part2',
+          },
+          {
+            kind: 'move',
+            clipId: 'clip-01',
+            trackId: 'track-video',
+            at: createRationalTime('30', 30000, 1001),
+          },
+          {
+            kind: 'applyTemplate',
+            clipId: 'title-02',
+            trackId: 'track-overlay',
+            at: createRationalTime('0', 30000, 1001),
+            duration: createRationalTime('60', 30000, 1001),
+            templateId: 'lower_third',
+            version: 1,
+            props: { text: 'Host Title', accent: true, lineWidth: 2 },
+          },
+          {
+            kind: 'setOverride',
+            clipId: 'title-02',
+            elementId: 'headline',
+            property: 'opacity',
+            value: 0.85,
+          },
+        ],
+      }).commands,
+    ).toHaveLength(5);
+
+    const invalidCases: Array<{ payload: unknown; expectedPattern: RegExp }> = [
+      {
+        payload: { kind: 'shell', clipId: 'clip-01' },
+        expectedPattern: /Unsupported EditCommand kind/,
+      },
+      {
+        payload: {
+          kind: 'trim',
+          clipId: 'clip-01',
+          sourceIn: { ticks: 0, rateNumerator: 30000, rateDenominator: 1001 },
+          sourceOut: createRationalTime('30', 30000, 1001),
+        },
+        expectedPattern: /canonical integer string/,
+      },
+      {
+        payload: {
+          kind: 'trim',
+          clipId: 'clip-01',
+          sourceIn: { ticks: '9'.repeat(41), rateNumerator: 30000, rateDenominator: 1001 },
+          sourceOut: createRationalTime('30', 30000, 1001),
+        },
+        expectedPattern: /canonical integer string/,
+      },
+      {
+        payload: {
+          kind: 'trim',
+          clipId: 'clip-01',
+          sourceIn: createRationalTime('0', 30000, 1001),
+          sourceOut: createRationalTime('30', 30000, 1001),
+          unexpected: 'boom',
+        },
+        expectedPattern: /Unexpected property/,
+      },
+      {
+        payload: {
+          kind: 'applyTemplate',
+          clipId: '../../etc/passwd',
+          trackId: 'track-video',
+          at: createRationalTime('0', 30000, 1001),
+          duration: createRationalTime('30', 30000, 1001),
+          templateId: 'editorial_title',
+          version: 1,
+          props: { text: 'Traversal' },
+        },
+        expectedPattern: /Invalid identifier/,
+      },
+      {
+        payload: {
+          kind: 'applyTemplate',
+          clipId: 'tpl-bad',
+          trackId: 'track-video',
+          at: createRationalTime('0', 30000, 1001),
+          duration: createRationalTime('30', 30000, 1001),
+          templateId: 'unknown_tpl',
+          version: 1,
+          props: { text: 'Title' },
+        },
+        expectedPattern: /Unsupported templateId/,
+      },
+      {
+        payload: {
+          kind: 'applyTemplate',
+          clipId: 'tpl-bad-prop',
+          trackId: 'track-video',
+          at: createRationalTime('0', 30000, 1001),
+          duration: createRationalTime('30', 30000, 1001),
+          templateId: 'callout',
+          version: 1,
+          props: { text: 'Valid', nested: { bad: 1 } },
+        },
+        expectedPattern: /must be a string, finite number, or boolean/,
+      },
+      {
+        payload: {
+          kind: 'setOverride',
+          clipId: 'clip-01',
+          elementId: 'headline',
+          property: 'onclick',
+          value: 'javascript:alert(1)',
+        },
+        expectedPattern: /unsafe markup/,
+      },
+      {
+        payload: {
+          kind: 'split',
+          clipId: 'clip-01',
+          at: createRationalTime('10', 30000, 1001),
+          newClipId: 'clip-01',
+        },
+        expectedPattern: /must differ/,
+      },
+    ];
+
+    for (const c of invalidCases) {
+      expect(() => validateEditCommand(c.payload)).toThrow(c.expectedPattern);
+    }
   });
 });

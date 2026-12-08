@@ -33,6 +33,8 @@ interface RawSessionRow {
   base_revision: string;
   status: AgentSessionStatus;
   consent_granted: number;
+  provider_resumable: number;
+  provider_session_ref: string | null;
   last_seq: number;
   error_code: string | null;
   error_message: string | null;
@@ -136,6 +138,8 @@ export class KatorSqliteStore {
         base_revision TEXT NOT NULL,
         status TEXT NOT NULL,
         consent_granted INTEGER NOT NULL,
+        provider_resumable INTEGER NOT NULL DEFAULT 0,
+        provider_session_ref TEXT,
         last_seq INTEGER NOT NULL DEFAULT 0,
         error_code TEXT,
         error_message TEXT,
@@ -217,6 +221,17 @@ export class KatorSqliteStore {
         updated_at TEXT NOT NULL
       );
     `);
+
+    const cols = this.db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name?: string }>;
+    const colNames = new Set(cols.map((c) => c.name ?? ''));
+    if (!colNames.has('provider_resumable')) {
+      this.db.exec(
+        'ALTER TABLE sessions ADD COLUMN provider_resumable INTEGER NOT NULL DEFAULT 0;',
+      );
+    }
+    if (!colNames.has('provider_session_ref')) {
+      this.db.exec('ALTER TABLE sessions ADD COLUMN provider_session_ref TEXT;');
+    }
   }
 
   private mapSession(row: RawSessionRow): AgentSessionRecord {
@@ -229,6 +244,8 @@ export class KatorSqliteStore {
       baseRevision: row.base_revision,
       status: row.status,
       consentGranted: row.consent_granted === 1,
+      providerResumable: row.provider_resumable === 1,
+      providerSessionRef: row.provider_session_ref ?? null,
       lastSeq: row.last_seq,
       ...(row.error_code ? { errorCode: row.error_code as KatorErrorCode } : {}),
       ...(row.error_message ? { errorMessage: row.error_message } : {}),
@@ -238,17 +255,49 @@ export class KatorSqliteStore {
     };
   }
 
+  createSession(session: AgentSessionRecord): boolean {
+    const info = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO sessions (
+          session_id, project_id, provider, model, thread_id, base_revision,
+          status, consent_granted, provider_resumable, provider_session_ref, last_seq,
+          error_code, error_message, usage_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        session.sessionId,
+        session.projectId,
+        session.provider,
+        session.model,
+        session.threadId,
+        session.baseRevision,
+        session.status,
+        session.consentGranted ? 1 : 0,
+        session.providerResumable ? 1 : 0,
+        session.providerSessionRef,
+        session.lastSeq,
+        session.errorCode ?? null,
+        session.errorMessage ?? null,
+        JSON.stringify(session.usage),
+        session.createdAt,
+        session.updatedAt,
+      );
+    return Number(info.changes) > 0;
+  }
+
   upsertSession(session: AgentSessionRecord): void {
     this.db
       .prepare(
         `INSERT INTO sessions (
           session_id, project_id, provider, model, thread_id, base_revision,
-          status, consent_granted, last_seq, error_code, error_message,
-          usage_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          status, consent_granted, provider_resumable, provider_session_ref, last_seq,
+          error_code, error_message, usage_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_id) DO UPDATE SET
           thread_id = excluded.thread_id,
           status = excluded.status,
+          provider_resumable = excluded.provider_resumable,
+          provider_session_ref = excluded.provider_session_ref,
           last_seq = excluded.last_seq,
           error_code = excluded.error_code,
           error_message = excluded.error_message,
@@ -264,6 +313,8 @@ export class KatorSqliteStore {
         session.baseRevision,
         session.status,
         session.consentGranted ? 1 : 0,
+        session.providerResumable ? 1 : 0,
+        session.providerSessionRef,
         session.lastSeq,
         session.errorCode ?? null,
         session.errorMessage ?? null,
@@ -351,6 +402,24 @@ export class KatorSqliteStore {
       createdAt: r.created_at,
       ...(r.resolved_at ? { resolvedAt: r.resolved_at } : {}),
     };
+  }
+
+  listPendingPermissionsForSession(sessionId: string): PermissionRequestRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM permissions WHERE session_id = ? AND status = 'pending'")
+      .all(sessionId) as unknown as RawPermissionRow[];
+    return rows.map((r) => ({
+      permissionId: r.permission_id,
+      sessionId: r.session_id,
+      projectId: r.project_id,
+      toolName: r.tool_name,
+      summary: r.summary,
+      scope: r.scope,
+      status: r.status,
+      ...(r.resolved_by ? { resolvedBy: r.resolved_by } : {}),
+      createdAt: r.created_at,
+      ...(r.resolved_at ? { resolvedAt: r.resolved_at } : {}),
+    }));
   }
 
   saveProposal(proposal: ProposalRecord): void {
