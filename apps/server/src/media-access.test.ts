@@ -164,7 +164,7 @@ describe('server media route', () => {
       expect(whole.body.equals(CLIP_BYTES)).toBe(true);
       expect(whole.headers['content-type']).toBe('video/mp4');
       expect(whole.headers['accept-ranges']).toBe('bytes');
-      expect(whole.headers['cross-origin-resource-policy']).toBe('same-site');
+      expect(whole.headers['cross-origin-resource-policy']).toBe('cross-origin');
       expect(whole.headers['x-content-type-options']).toBe('nosniff');
 
       const partial = await request(clipUrl, { headers: { range: 'bytes=5-9' } });

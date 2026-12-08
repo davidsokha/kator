@@ -177,7 +177,10 @@ export function serveProjectMedia(
     'accept-ranges': 'bytes',
     'cache-control': 'private, no-store',
     'x-content-type-options': 'nosniff',
-    'cross-origin-resource-policy': 'same-site',
+    // For IP-address hosts the browser treats each port as its own site, so `same-site` would
+    // block the workspace (127.0.0.1:5173) from embedding media served from 127.0.0.1:4173.
+    // Access is enforced by the per-asset grant and the cross-site refusal above instead.
+    'cross-origin-resource-policy': 'cross-origin',
   };
   const range = parseByteRange(
     typeof req.headers.range === 'string' ? req.headers.range : undefined,
