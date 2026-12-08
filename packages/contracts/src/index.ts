@@ -5,10 +5,18 @@ export const KATOR_ERROR_CODES = [
   'STALE_REVISION',
   'LOCKED_PROPERTY',
   'MISSING_ASSET',
+  'ASSET_FINGERPRINT_MISMATCH',
   'TEMPLATE_PROPS_INVALID',
   'UNSUPPORTED_SCHEMA_VERSION',
   'UNSUPPORTED_MUTATION',
   'INVALID_TIME_BASE',
+  'UNRECONCILED_RECOVERY_STATE',
+  'PERMISSION_DENIED',
+  'PROVIDER_UNAVAILABLE',
+  'PROVIDER_CONSENT_REQUIRED',
+  'IDEMPOTENCY_MISMATCH',
+  'SESSION_CANCELLED',
+  'PROVIDER_RESUMPTION_UNSUPPORTED',
 ] as const;
 
 export type KatorErrorCode = (typeof KATOR_ERROR_CODES)[number];
@@ -28,3 +36,5 @@ export interface ServerHealth {
   readonly bindHost: string;
   readonly phase: 'phase-0';
 }
+
+export * from './gate3.js';

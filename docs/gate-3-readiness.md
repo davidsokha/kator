@@ -38,12 +38,32 @@ Both provider adapters implement one Kator-owned lifecycle interface:
    - Restore creates a **new** accepted revision + checkpoint rather than destructively rewinding Git history.
    - On server startup, any `pending_commit` journal entry without matching checkpoint state halts mutating writes (`UNRECONCILED_RECOVERY_STATE` / actionable recovery instructions) until reconciled or explicitly rolled back.
 
-## 5. Gate 3 acceptance & verification matrix
+## 5. Gate 3 acceptance and order
 
-| Check | Mode | Required pass condition |
-| --- | --- | --- |
-| Contract & Core unit tests | CI (`MockProviderAdapter`) | Valid commands apply atomically; invalid batch leaves `film.html` unchanged; `STALE_REVISION`, `LOCKED_PROPERTY`, `SOURCE_RANGE_OUT_OF_BOUNDS`, and `ASSET_FINGERPRINT_MISMATCH` fail explicitly |
-| Permission & isolation negative tests | CI | Provider attempt to touch unapproved paths, invoke disallowed write tools, reuse stale revision, or inherit secret env vars is blocked cleanly and redacted from logs |
-| Cancellation & reconnect tests | CI | Cancelling mid-turn leaves zero partial writes; restarting local server resumes persisted session events from sequence cursor without double-applying edits |
-| Crash-recovery journal injection tests | CI | Simulating crash between staging/SQLite journal/Git checkpoint causes startup reconciliation refusal or deterministic clean rollback without silently dropping accepted history |
-| Opt-in real Codex & Claude sessions | Local authenticated | Both `CodexCliAdapter` and `ClaudeCliAdapter` execute the shared read + staged `propose_revision` flow, respect explicit consent + user accept/reject, and pass offline network-egress audit (`strace`/proxy verifying only consented API host contacted) |
+The [scope review](gate-3-scope-review.md) supersedes earlier experimental launch and authentication prerequisites.
+
+| Check | Required evidence |
+| --- | --- |
+| Deterministic CI | Valid commands commit atomically through the existing canonical composition. Invalid, stale, locked and out-of-range edits leave accepted state unchanged. Preserve replay, cancellation and crash recovery tests. |
+| Codex preflight | Version and App Server schema identified. Officially supported access to the existing authenticated installation is confirmed without credentials being read by Kator. Verify filesystem/process containment, restricted egress, no inherited unrelated tools or secrets, and explicit provider consent. |
+| Codex first | One synthetic conversation on `gpt-6.2-sol` at low effort. The agent calls the scoped summary and staged proposal tools. Approval applies through Kator validation. Reopen and verify canonical state and original hashes. Verify native identity, multi-turn, cancellation and supported resumption separately from event replay. |
+| Claude parity after Codex | Evaluate the unmodified official streaming CLI first. Consider the Agent SDK only if it is the smallest supported route. Track Claude compatibility separately if integration conditions remain unresolved. Exercise the same project contract with `claude-opus-5-5` at medium effort. Report policy or capability blockers explicitly. |
+| Live evidence | Record actual integration route, auth mode, model and effort where observable, latency, available usage, approval and integrity outcomes, and cleanup. Neither offline tests nor host login status establishes live acceptance. |
+
+Docker and the restricted gateway are test infrastructure. The chosen execution mode must still pass containment and egress checks. API keys and API spending authorization are optional and apply only to a separately authorized API run. No subscription credential handling or automatic billing fallback. Keep PR #10 open pending the authenticated Codex workflow and owner merge approval. Claude compatibility can remain a separately tracked outcome.
+
+### Authenticated Codex checklist
+
+The following checklist applies to a real contained workflow. Offline protocol and fixture tests do not satisfy it.
+
+- [x] Detect existing provider-managed authentication without extracting credentials.
+- [x] Start a native authenticated conversation.
+- [x] Stream conversation events into Kator.
+- [x] Invoke a real Kator read-only tool during the turn.
+- [x] Invoke a tool that stages an editing proposal.
+- [x] Apply changes only after explicit user approval.
+- [x] Continue the same native conversation across multiple turns.
+- [x] Resume the conversation after reopening the project.
+- [x] Handle cancellation and runtime failure without unintended changes.
+
+All nine checks passed on 2026-12-08 with `gpt-6.2-sol` at low effort ([evidence](gate-3-evidence.md#authenticated-codex-acceptance-2026-12-08)). The runtime failure case is the `usageLimitExceeded` turn, which ended without changes. Cancellation passed on an owner-authorized single-turn rerun after a test timing fix.

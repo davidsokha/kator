@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "dockerNetwork": "none",
+  "fixtureStatus": 400,
+  "liveModelCalls": 0,
+  "records": [
+    {
+      "provider": "codex",
+      "version": "codex-cli 0.174.0",
+      "requestedModel": "gpt-6.2-sol",
+      "requestedEffort": "low",
+      "requests": [
+        {
+          "model": "gpt-6.2-sol",
+          "effort": "low",
+          "expectedCredential": true
+        }
+      ],
+      "probeLatencyMs": 193,
+      "tokenUsage": null,
+      "costUsd": null
+    },
+    {
+      "provider": "claude",
+      "version": "2.1.339 (Claude Code)",
+      "requestedModel": "claude-opus-5-5",
+      "requestedEffort": "medium",
+      "requests": [
+        {
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "expectedCredential": true
+        },
+        {
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "expectedCredential": true
+        },
+        {
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "expectedCredential": true
+        }
+      ],
+      "probeLatencyMs": 223,
+      "tokenUsage": null,
+      "costUsd": null
+    }
+  ]
+}

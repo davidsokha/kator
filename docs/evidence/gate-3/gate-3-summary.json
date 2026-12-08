@@ -1,0 +1,95 @@
+{
+  "executedAt": "2026-12-08T07:35:23.980Z",
+  "nodeVersion": "v22.23.2",
+  "gitCommit": "1cda23a",
+  "workspacePackages": [
+    {
+      "package": "@kator/contracts",
+      "directory": "packages/contracts",
+      "numTotalTestSuites": 2,
+      "numPassedTestSuites": 2,
+      "numTotalTests": 1,
+      "numPassedTests": 1,
+      "numFailedTests": 0,
+      "success": true
+    },
+    {
+      "package": "@kator/core",
+      "directory": "packages/kator-core",
+      "numTotalTestSuites": 4,
+      "numPassedTestSuites": 4,
+      "numTotalTests": 12,
+      "numPassedTests": 12,
+      "numFailedTests": 0,
+      "success": true
+    },
+    {
+      "package": "@kator/server",
+      "directory": "apps/server",
+      "numTotalTestSuites": 8,
+      "numPassedTestSuites": 8,
+      "numTotalTests": 18,
+      "numPassedTests": 17,
+      "numFailedTests": 0,
+      "success": true
+    },
+    {
+      "package": "@kator/web",
+      "directory": "apps/web",
+      "numTotalTestSuites": 2,
+      "numPassedTestSuites": 2,
+      "numTotalTests": 2,
+      "numPassedTests": 2,
+      "numFailedTests": 0,
+      "success": true
+    }
+  ],
+  "totals": {
+    "totalTests": 33,
+    "totalPassed": 32,
+    "allSuitesPassed": true
+  },
+  "offlineCliCapabilities": {
+    "codex": {
+      "installed": true,
+      "version": "codex-cli 0.174.0",
+      "supportsReadOnlySandbox": true,
+      "supportsJsonOutput": true,
+      "supportsIgnoreUserConfig": true,
+      "supportsOutputSchema": true
+    },
+    "claude": {
+      "installed": true,
+      "version": "2.1.339 (Claude Code)",
+      "supportsRestrictedMode": true,
+      "supportsStrictMcpConfig": true,
+      "supportsStreamJson": true,
+      "supportsNoSessionPersistence": true,
+      "supportsJsonSchema": true
+    }
+  },
+  "containment": {
+    "bubblewrap": {
+      "installed": true,
+      "version": "bubblewrap 0.11.1",
+      "namespaceProbePassed": true
+    },
+    "filesystemAndPidIsolationAvailable": true,
+    "networkNamespaceIsolated": false,
+    "providerEgressDestinationRestricted": false,
+    "restrictedGatewayControls": "separate Docker harness; inspect docs/evidence/gate-3/egress-controls.json"
+  },
+  "liveProviderStatus": {
+    "codex": {
+      "status": "blocked_restricted_runtime_not_wired",
+      "note": "Hermetic and gateway-control tests are not live integration evidence. The app runtime is not yet launched inside the destination-restricted Docker topology."
+    },
+    "claude": {
+      "status": "blocked_restricted_runtime_not_wired",
+      "note": "Hermetic and gateway-control tests are not live integration evidence. The app runtime is not yet launched inside the destination-restricted Docker topology."
+    }
+  },
+  "liveProviderIntegrationVerified": false,
+  "liveAcceptanceHarness": "apps/server/src/live-provider-acceptance.test.ts",
+  "gate3ChecksPassed": true
+}

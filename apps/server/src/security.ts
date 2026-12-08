@@ -177,3 +177,32 @@ export function resolveContainedPath(approvedRoot: string, candidatePath: string
   }
   return currentDir;
 }
+
+const SECRET_ASSIGNMENT_RE =
+  /\b([A-Z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD|PASS|AUTH|CREDENTIAL)[A-Z0-9_]*)\s*=\s*([^\s"']+|"[^"]*"|'[^']*')/gi;
+const BEARER_RE = /\b(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi;
+const API_KEY_PREFIX_RE = /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,})\b/g;
+
+/** Redacts secret assignments, bearer tokens, API key tokens, and optional local path prefixes from logs/events. */
+export function redactSensitiveText(
+  text: string,
+  extraSecrets: readonly string[] = [],
+  pathPrefixes: readonly string[] = [],
+): string {
+  let out = String(text)
+    .replace(BEARER_RE, '$1[REDACTED]')
+    .replace(API_KEY_PREFIX_RE, '[REDACTED_KEY]')
+    .replace(SECRET_ASSIGNMENT_RE, '$1=[REDACTED]');
+
+  for (const secret of extraSecrets) {
+    if (secret && secret.length >= 4) {
+      out = out.replaceAll(secret, '[REDACTED]');
+    }
+  }
+  for (const prefix of pathPrefixes) {
+    if (prefix) {
+      out = out.replaceAll(prefix, '<root>');
+    }
+  }
+  return out;
+}

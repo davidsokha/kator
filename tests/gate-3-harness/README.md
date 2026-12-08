@@ -1,0 +1,56 @@
+# Gate 3 provider acceptance
+
+For the controlled acceptance experiment, the harness launches each provider in a disposable Docker container on a dedicated internal IPv4 bridge. It checks the gateway and the pinned local image before launch. The provider container mounts only its native executable and the sandbox's read-only summaries and schema files. Its root filesystem is read-only, its home is temporary, and it has a private PID namespace. The startup script installs default-deny IPv4 and IPv6 rules, blocks Docker DNS, and drops capabilities before starting the provider. The only external connection permitted from the container is to the gateway. The gateway allows TLS connections to the public IPv4 destinations for the two official provider API hosts.
+
+## Offline checks
+
+1. Run `node tests/gate-3-harness/verify-restricted-egress.mjs`. This builds the images and tests unauthenticated provider reachability and blocked destinations.
+2. Set the six variables below, then run `node tests/gate-3-harness/verify-offline-app.mjs`. The runner creates a separate internal bridge and a fixture using synthetic credentials. It uses the application adapters and the same container startup and cleanup path. The fixture emits structured editing proposals, rejects requests or holds them open for cancellation and timeout checks.
+
+| Provider | Native Linux ELF executable | Model | Effort |
+| --- | --- | --- | --- |
+| Codex | `KATOR_CODEX_BINARY` | `KATOR_CODEX_MODEL` | `KATOR_CODEX_EFFORT` |
+| Claude Code | `KATOR_CLAUDE_BINARY` | `KATOR_CLAUDE_MODEL` | `KATOR_CLAUDE_EFFORT` |
+
+Use the native Codex binary behind its npm launcher. Owner selections are `gpt-6.2-sol` at `low` and `claude-opus-5-5` at `medium`. The direct CLI request probe `run-offline-provider-runtime.mjs` uses the same model and effort variables and accepts binary paths through `KATOR_CODEX_NATIVE_BIN` and `KATOR_CLAUDE_NATIVE_BIN`.
+
+Kator launches one CLI subprocess for each session and never retries failed sessions or selects a fallback model or higher effort. Its custom Codex provider disables request and stream retries. Claude Code can issue multiple internal requests within one CLI invocation. The terminal HTTP 400 probe observed three, all with the requested model and effort. The existing gateway restricts destinations at the TLS tunnel level and leaves vendor HTTP handling intact.
+
+## Live acceptance direction
+
+The [scope review](../../docs/gate-3-scope-review.md) supersedes the dual-provider API experiment as a Gate 3 prerequisite. The paid API-key dual-provider entry point (`--live-provider-app`) has been removed. Its captured evidence is preserved, and the application's offline fixture parity still runs through `verify-offline-app.mjs`. Prove the Codex App Server slice first and then verify a supported Claude integration. Docker and this gateway remain test infrastructure. Live runs require verified containment and explicit provider consent.
+
+## Subscription preflight
+
+Run `node tests/gate-3-harness/detect-provider-auth.mjs` to check the installed CLIs' native status. The probe emits only version and authentication classification. It does not read credential files. Host results do not establish that the isolated provider is signed in.
+
+Run `node tests/gate-3-harness/verify-restricted-egress.mjs --subscription-network-check` for unauthenticated TLS reachability to the candidate CLI authentication and session hosts. This profile does not start an editing session. See [Gate 3 readiness](../../docs/gate-3-readiness.md) for the isolated native sign-in acceptance criteria. Host status and gateway reachability do not establish that the product can use those subscriptions. See the scope review for provider-specific requirements and blockers.
+
+## Codex App Server preflight
+
+With the Gate 2 image built, set `KATOR_CODEX_NATIVE_BIN` to the absolute path of the installed native Codex binary. Run the following from the repository root:
+
+```sh
+docker run --rm --network none --read-only --user 10001:10001 \
+  --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 \
+  --tmpfs /tmp:rw,nosuid,nodev,size=128m,uid=10001,gid=10001 \
+  --mount "type=bind,src=$KATOR_CODEX_NATIVE_BIN,dst=/opt/kator-codex,readonly" \
+  --mount "type=bind,src=$PWD/tests/gate-3-harness/probe-codex-app-server.mjs,dst=/opt/probe.mjs,readonly" \
+  --entrypoint node kator-gate2-harness:phase0 /opt/probe.mjs
+```
+
+The probe generates the installed binary's schema and checks initialization, signed-out account state and ephemeral thread allocation. It sends no prompt or provider credentials.
+
+### Codex native login fallback
+
+Use this controlled test only when the existing sign-in cannot be reused inside a verified boundary. Run the following in your own interactive terminal. The harness resolves a native Codex executable from PATH, including the standard npm launcher. If your installation uses a different layout, set `KATOR_CODEX_NATIVE_BIN` to the absolute path of its native executable.
+
+```sh
+node tests/gate-3-harness/verify-restricted-egress.mjs --codex-native-login
+```
+
+Follow Codex's device sign-in instructions in your browser. Device sign-in may require enabling it in ChatGPT security settings. Codex writes its own state to the local `kator-gate3-codex-native` Docker volume. Kator does not inspect or copy that state. Use `--codex-native-status` with the same binary to check the profile afterward. The login and status commands run behind the existing restricted gateway and do not start inference. This profile is test infrastructure, not a production requirement.
+
+After sign-in, `--codex-native-edit` is the opt-in synthetic inference test. It starts an App Server conversation and expects native calls to Kator's two scoped editing tools. The test checks the expected trim before its explicit approval step. The first authenticated attempt completed a turn without a successful Kator tool call and stopped. Diagnose tool registration and dispatch before repeating the live test.
+
+For dynamic-tool diagnosis, `--codex-native-history` reads only item types and turn statuses from the dedicated synthetic profile. `--codex-native-read` makes one authenticated inference turn and exposes only `get_project_summary`. Both write sanitized evidence to `codex-probe.json` in their run directory. Append `--fixture-turn` to the no-network App Server probe command to exercise a loopback Responses fixture. `gpt-6.2-sol` is `code_mode_only` in Codex 0.174.0, so dynamic tools are declared inside the `exec` tool and run through `codex-code-mode-host`. Mount that binary from the same package read-only at `/opt/codex-code-mode-host`, beside `/opt/kator-codex`. The fixture calls the tool through `exec` only when the outgoing declaration contains it. The default run uses the namespaced Kator tool; `--upstream-control` uses the upstream `lookup` test tool. Edit and read runs mount the host automatically and fail before Docker starts if it is missing.

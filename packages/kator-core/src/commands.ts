@@ -1,0 +1,659 @@
+import type {
+  DiagnosticEntry,
+  EditCommand,
+  EditRequest,
+  MediaAssetRecord,
+  ProjectMetadata,
+  ProposalDiffSummary,
+  RationalTime,
+  SafeScalar,
+  TemplateId,
+} from '@kator/contracts';
+import {
+  computeCompositionDuration,
+  parseFilmComposition,
+  renderParameterizedTemplate,
+  serializeFilmComposition,
+  type ParsedClip,
+  type ParsedFilmDocument,
+  type ParsedTrack,
+} from './film.js';
+import {
+  CoreValidationError,
+  addRationalTime,
+  assertHalfOpenInterval,
+  assertWithinSourceBounds,
+  compareRationalTime,
+  createRationalTime,
+  rationalTimeToSeconds,
+  subtractRationalTime,
+} from './timing.js';
+
+export interface CompiledEditResult {
+  readonly nextHtml: string;
+  readonly shotFiles: Readonly<Record<string, string>>;
+  readonly diff: ProposalDiffSummary;
+  readonly document: ParsedFilmDocument;
+}
+
+const SAFE_IDENTIFIER_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+const HEADER_TOKEN_RE = /^[^\r\n\0]{1,128}$/;
+const OVERRIDE_PROPERTY_RE = /^[a-zA-Z][a-zA-Z0-9-]{0,63}$/;
+const TEMPLATE_PROP_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
+const RATIONAL_TICKS_STR_RE = /^-?\d{1,40}$/;
+const UNSAFE_SCALAR_MARKUP_RE = /<script\b|javascript:|on[a-z]+\s*=|<iframe\b|<object\b/i;
+const VALID_TEMPLATE_IDS = new Set<TemplateId>(['editorial_title', 'lower_third', 'callout']);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
+function assertExactKeys(
+  record: Record<string, unknown>,
+  requiredKeys: readonly string[],
+  label: string,
+): void {
+  const keys = Object.keys(record);
+  const allowed = new Set(requiredKeys);
+  for (const key of keys) {
+    if (!allowed.has(key) || key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Unexpected property "${key}" in ${label}`,
+      );
+    }
+  }
+  for (const req of requiredKeys) {
+    if (!Object.prototype.hasOwnProperty.call(record, req)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Missing required property "${req}" in ${label}`,
+      );
+    }
+  }
+}
+
+function assertSafeIdentifier(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !SAFE_IDENTIFIER_RE.test(value)) {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      `Invalid identifier for ${label}: must match ${SAFE_IDENTIFIER_RE.source}`,
+    );
+  }
+  return value;
+}
+
+function assertBoundedToken(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim() || !HEADER_TOKEN_RE.test(value)) {
+    throw new CoreValidationError('UNSUPPORTED_MUTATION', `Invalid non-empty token for ${label}`);
+  }
+  return value;
+}
+
+function validateSafeScalarValue(
+  value: unknown,
+  label: string,
+  errorCode: 'UNSUPPORTED_MUTATION' | 'TEMPLATE_PROPS_INVALID',
+): SafeScalar {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new CoreValidationError(errorCode, `${label} number must be finite`);
+    }
+    return value;
+  }
+  if (typeof value === 'string') {
+    if (value.length > 512) {
+      throw new CoreValidationError(errorCode, `${label} string exceeds 512 characters`);
+    }
+    if (UNSAFE_SCALAR_MARKUP_RE.test(value)) {
+      throw new CoreValidationError(
+        errorCode,
+        `Rejected unsafe markup or script expression in ${label}`,
+      );
+    }
+    return value;
+  }
+  throw new CoreValidationError(errorCode, `${label} must be a string, finite number, or boolean`);
+}
+
+function validateRationalTimeField(value: unknown, label: string): RationalTime {
+  if (!isPlainRecord(value)) {
+    throw new CoreValidationError('INVALID_TIME_BASE', `${label} must be a RationalTime object`);
+  }
+  assertExactKeys(value, ['ticks', 'rateNumerator', 'rateDenominator'], label);
+  const rawTicks = value['ticks'];
+  if (typeof rawTicks !== 'string' || !RATIONAL_TICKS_STR_RE.test(rawTicks) || rawTicks === '-0') {
+    throw new CoreValidationError(
+      'INVALID_TIME_BASE',
+      `${label}.ticks must be a canonical integer string`,
+    );
+  }
+  return createRationalTime(
+    rawTicks,
+    value['rateNumerator'] as number,
+    value['rateDenominator'] as number,
+  );
+}
+
+/** Validates a single discriminated EditCommand at runtime before staging or execution. */
+export function validateEditCommand(raw: unknown): EditCommand {
+  if (!isPlainRecord(raw)) {
+    throw new CoreValidationError('UNSUPPORTED_MUTATION', 'EditCommand must be a plain object');
+  }
+  const kind = raw['kind'];
+  if (kind === 'trim') {
+    assertExactKeys(raw, ['kind', 'clipId', 'sourceIn', 'sourceOut'], 'trim command');
+    const clipId = assertSafeIdentifier(raw['clipId'], 'trim.clipId');
+    const sourceIn = validateRationalTimeField(raw['sourceIn'], 'trim.sourceIn');
+    const sourceOut = validateRationalTimeField(raw['sourceOut'], 'trim.sourceOut');
+    assertHalfOpenInterval(sourceIn, sourceOut);
+    return { kind: 'trim', clipId, sourceIn, sourceOut };
+  }
+  if (kind === 'split') {
+    assertExactKeys(raw, ['kind', 'clipId', 'at', 'newClipId'], 'split command');
+    const clipId = assertSafeIdentifier(raw['clipId'], 'split.clipId');
+    const newClipId = assertSafeIdentifier(raw['newClipId'], 'split.newClipId');
+    if (newClipId === clipId) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'split.newClipId must differ from split.clipId',
+      );
+    }
+    const at = validateRationalTimeField(raw['at'], 'split.at');
+    if (rationalTimeToSeconds(at) < 0) {
+      throw new CoreValidationError('SOURCE_RANGE_OUT_OF_BOUNDS', 'split.at cannot be negative');
+    }
+    return { kind: 'split', clipId, at, newClipId };
+  }
+  if (kind === 'move') {
+    assertExactKeys(raw, ['kind', 'clipId', 'trackId', 'at'], 'move command');
+    const clipId = assertSafeIdentifier(raw['clipId'], 'move.clipId');
+    const trackId = assertSafeIdentifier(raw['trackId'], 'move.trackId');
+    const at = validateRationalTimeField(raw['at'], 'move.at');
+    if (rationalTimeToSeconds(at) < 0) {
+      throw new CoreValidationError('SOURCE_RANGE_OUT_OF_BOUNDS', 'move.at cannot be negative');
+    }
+    return { kind: 'move', clipId, trackId, at };
+  }
+  if (kind === 'applyTemplate') {
+    assertExactKeys(
+      raw,
+      ['kind', 'clipId', 'trackId', 'at', 'duration', 'templateId', 'version', 'props'],
+      'applyTemplate command',
+    );
+    const clipId = assertSafeIdentifier(raw['clipId'], 'applyTemplate.clipId');
+    const trackId = assertSafeIdentifier(raw['trackId'], 'applyTemplate.trackId');
+    const at = validateRationalTimeField(raw['at'], 'applyTemplate.at');
+    const duration = validateRationalTimeField(raw['duration'], 'applyTemplate.duration');
+    if (rationalTimeToSeconds(at) < 0 || rationalTimeToSeconds(duration) <= 0) {
+      throw new CoreValidationError(
+        'SOURCE_RANGE_OUT_OF_BOUNDS',
+        'applyTemplate requires non-negative at and positive duration',
+      );
+    }
+    const rawTemplateId = raw['templateId'];
+    if (typeof rawTemplateId !== 'string' || !VALID_TEMPLATE_IDS.has(rawTemplateId as TemplateId)) {
+      throw new CoreValidationError(
+        'TEMPLATE_PROPS_INVALID',
+        `Unsupported templateId "${String(rawTemplateId)}"`,
+      );
+    }
+    const version = raw['version'];
+    if (typeof version !== 'number' || !Number.isInteger(version) || version !== 1) {
+      throw new CoreValidationError(
+        'TEMPLATE_PROPS_INVALID',
+        `Unsupported template version "${String(version)}"`,
+      );
+    }
+    const rawProps = raw['props'];
+    if (!isPlainRecord(rawProps)) {
+      throw new CoreValidationError(
+        'TEMPLATE_PROPS_INVALID',
+        'applyTemplate.props must be an object',
+      );
+    }
+    const propKeys = Object.keys(rawProps);
+    if (propKeys.length > 16) {
+      throw new CoreValidationError(
+        'TEMPLATE_PROPS_INVALID',
+        'applyTemplate.props exceeds 16 keys',
+      );
+    }
+    const props: Record<string, SafeScalar> = {};
+    for (const key of propKeys) {
+      if (!TEMPLATE_PROP_KEY_RE.test(key)) {
+        throw new CoreValidationError(
+          'TEMPLATE_PROPS_INVALID',
+          `Invalid template prop key "${key}"`,
+        );
+      }
+      props[key] = validateSafeScalarValue(
+        rawProps[key],
+        `template prop "${key}"`,
+        'TEMPLATE_PROPS_INVALID',
+      );
+    }
+    if (typeof props['text'] !== 'string' || !props['text'].trim()) {
+      throw new CoreValidationError(
+        'TEMPLATE_PROPS_INVALID',
+        `Template "${rawTemplateId}" requires non-empty string prop "text"`,
+      );
+    }
+    return {
+      kind: 'applyTemplate',
+      clipId,
+      trackId,
+      at,
+      duration,
+      templateId: rawTemplateId as TemplateId,
+      version,
+      props,
+    };
+  }
+  if (kind === 'setOverride') {
+    assertExactKeys(
+      raw,
+      ['kind', 'clipId', 'elementId', 'property', 'value'],
+      'setOverride command',
+    );
+    const clipId = assertSafeIdentifier(raw['clipId'], 'setOverride.clipId');
+    const elementId = assertSafeIdentifier(raw['elementId'], 'setOverride.elementId');
+    const property = raw['property'];
+    if (typeof property !== 'string' || !OVERRIDE_PROPERTY_RE.test(property)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Invalid override property name "${String(property)}"`,
+      );
+    }
+    const value = validateSafeScalarValue(
+      raw['value'],
+      `override "${property}"`,
+      'UNSUPPORTED_MUTATION',
+    );
+    return { kind: 'setOverride', clipId, elementId, property, value };
+  }
+  throw new CoreValidationError(
+    'UNSUPPORTED_MUTATION',
+    `Unsupported EditCommand kind "${String(kind)}"`,
+  );
+}
+
+/** Validates an incoming EditRequest object and every discriminated EditCommand at runtime. */
+export function validateEditRequest(raw: unknown): EditRequest {
+  if (!isPlainRecord(raw)) {
+    throw new CoreValidationError('UNSUPPORTED_MUTATION', 'EditRequest must be a plain object');
+  }
+  assertExactKeys(
+    raw,
+    ['projectId', 'baseRevision', 'requestId', 'actor', 'commands'],
+    'EditRequest',
+  );
+  const projectId = assertBoundedToken(raw['projectId'], 'EditRequest.projectId');
+  const baseRevision = assertBoundedToken(raw['baseRevision'], 'EditRequest.baseRevision');
+  const requestId = assertBoundedToken(raw['requestId'], 'EditRequest.requestId');
+  const actor = raw['actor'];
+  if (actor !== 'human' && actor !== 'agent') {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      `Invalid EditRequest actor "${String(actor)}"`,
+    );
+  }
+  const rawCommands = raw['commands'];
+  if (!Array.isArray(rawCommands) || rawCommands.length === 0 || rawCommands.length > 100) {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      'EditRequest.commands must contain between 1 and 100 commands',
+    );
+  }
+  const commands = rawCommands.map((item) => validateEditCommand(item));
+  return { projectId, baseRevision, requestId, actor, commands };
+}
+
+interface MutableTrack {
+  id: string;
+  locked: boolean;
+  attrs: Record<string, string | true>;
+  clips: ParsedClip[];
+}
+
+function findClipLocation(
+  tracks: readonly MutableTrack[],
+  clipId: string,
+): { trackIndex: number; clipIndex: number; track: MutableTrack; clip: ParsedClip } | null {
+  for (let t = 0; t < tracks.length; t += 1) {
+    const track = tracks[t];
+    if (!track) continue;
+    for (let c = 0; c < track.clips.length; c += 1) {
+      const clip = track.clips[c];
+      if (clip && clip.id === clipId) {
+        return { trackIndex: t, clipIndex: c, track, clip };
+      }
+    }
+  }
+  return null;
+}
+
+function assertNotLocked(
+  metadata: ProjectMetadata,
+  track: MutableTrack,
+  clipId: string,
+  property: string,
+  elementId?: string,
+): void {
+  if (track.locked) {
+    throw new CoreValidationError(
+      'LOCKED_PROPERTY',
+      `Track "${track.id}" is locked against edits to clip "${clipId}"`,
+    );
+  }
+  for (const lock of metadata.locks) {
+    if (lock.clipId !== clipId) continue;
+    if (lock.elementId && elementId && lock.elementId !== elementId) continue;
+    if (lock.property === '*' || lock.property === property) {
+      throw new CoreValidationError(
+        'LOCKED_PROPERTY',
+        `Property "${property}" on clip "${clipId}" is manually locked`,
+      );
+    }
+  }
+}
+
+function resolveAssetForClip(
+  metadata: ProjectMetadata,
+  clip: ParsedClip,
+): MediaAssetRecord | undefined {
+  if (clip.tag === 'iframe') return undefined;
+  return metadata.assets.find(
+    (a) => a.aliasPath === clip.sourcePath || a.locator === clip.sourcePath,
+  );
+}
+
+function canonicalSortValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalSortValue);
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      const v = (value as Record<string, unknown>)[key];
+      if (v !== undefined) out[key] = canonicalSortValue(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Deterministic canonical JSON serialization used to compute content and proposal hashes. */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(canonicalSortValue(value));
+}
+
+function updateClipRecord(
+  clip: ParsedClip,
+  patch: Partial<Omit<ParsedClip, 'rawElement'>>,
+): ParsedClip {
+  const { rawElement: _removed, ...rest } = clip;
+  return {
+    ...rest,
+    ...patch,
+  };
+}
+
+function applySingleCommand(
+  tracks: MutableTrack[],
+  metadata: ProjectMetadata,
+  cmd: EditCommand,
+  shotFiles: Record<string, string>,
+  affected: Set<string>,
+): void {
+  if (cmd.kind === 'trim') {
+    const loc = findClipLocation(tracks, cmd.clipId);
+    if (!loc) {
+      throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${cmd.clipId}"`);
+    }
+    assertNotLocked(metadata, loc.track, cmd.clipId, 'trim');
+    assertHalfOpenInterval(cmd.sourceIn, cmd.sourceOut);
+    const asset = resolveAssetForClip(metadata, loc.clip);
+    if (loc.clip.tag !== 'iframe') {
+      if (!asset) {
+        throw new CoreValidationError(
+          'MISSING_ASSET',
+          `No registered media asset matches clip "${cmd.clipId}" (${loc.clip.sourcePath})`,
+        );
+      }
+      assertWithinSourceBounds(cmd.sourceIn, cmd.sourceOut, asset.duration);
+    }
+    loc.track.clips[loc.clipIndex] = updateClipRecord(loc.clip, {
+      sourceIn: cmd.sourceIn,
+      sourceOut: cmd.sourceOut,
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+
+  if (cmd.kind === 'split') {
+    const loc = findClipLocation(tracks, cmd.clipId);
+    if (!loc) {
+      throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${cmd.clipId}"`);
+    }
+    if (findClipLocation(tracks, cmd.newClipId)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Split target clip id "${cmd.newClipId}" already exists`,
+      );
+    }
+    assertNotLocked(metadata, loc.track, cmd.clipId, 'split');
+
+    const offsetIntoClip = subtractRationalTime(cmd.at, loc.clip.at);
+    const clipDuration = subtractRationalTime(loc.clip.sourceOut, loc.clip.sourceIn);
+    const zero = createRationalTime('0', cmd.at.rateNumerator, cmd.at.rateDenominator);
+    if (
+      compareRationalTime(offsetIntoClip, zero) <= 0 ||
+      compareRationalTime(offsetIntoClip, clipDuration) >= 0
+    ) {
+      throw new CoreValidationError(
+        'SOURCE_RANGE_OUT_OF_BOUNDS',
+        `Split point for clip "${cmd.clipId}" must lie strictly inside active clip span`,
+      );
+    }
+
+    const splitSourceTime = addRationalTime(loc.clip.sourceIn, offsetIntoClip);
+    const firstHalf = updateClipRecord(loc.clip, { sourceOut: splitSourceTime });
+    const secondHalf = updateClipRecord(loc.clip, {
+      id: cmd.newClipId,
+      sourceIn: splitSourceTime,
+      at: cmd.at,
+    });
+    loc.track.clips.splice(loc.clipIndex, 1, firstHalf, secondHalf);
+    affected.add(cmd.clipId);
+    affected.add(cmd.newClipId);
+    return;
+  }
+
+  if (cmd.kind === 'move') {
+    const loc = findClipLocation(tracks, cmd.clipId);
+    if (!loc) {
+      throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${cmd.clipId}"`);
+    }
+    const targetTrack = tracks.find((t) => t.id === cmd.trackId);
+    if (!targetTrack) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Unknown target track "${cmd.trackId}"`,
+      );
+    }
+    assertNotLocked(metadata, loc.track, cmd.clipId, 'move');
+    assertNotLocked(metadata, targetTrack, cmd.clipId, 'move');
+    if (rationalTimeToSeconds(cmd.at) < 0) {
+      throw new CoreValidationError('SOURCE_RANGE_OUT_OF_BOUNDS', 'Clip position at cannot be < 0');
+    }
+
+    const updated = updateClipRecord(loc.clip, { at: cmd.at });
+    if (loc.track.id === targetTrack.id) {
+      loc.track.clips[loc.clipIndex] = updated;
+    } else {
+      loc.track.clips.splice(loc.clipIndex, 1);
+      targetTrack.clips.push(updated);
+    }
+    affected.add(cmd.clipId);
+    return;
+  }
+
+  if (cmd.kind === 'applyTemplate') {
+    const targetTrack = tracks.find((t) => t.id === cmd.trackId);
+    if (!targetTrack) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Unknown target track "${cmd.trackId}"`,
+      );
+    }
+    assertNotLocked(metadata, targetTrack, cmd.clipId, 'applyTemplate');
+
+    const durSec = rationalTimeToSeconds(cmd.duration);
+    if (rationalTimeToSeconds(cmd.at) < 0 || durSec <= 0) {
+      throw new CoreValidationError(
+        'SOURCE_RANGE_OUT_OF_BOUNDS',
+        'Template placement requires non-negative at and positive duration',
+      );
+    }
+
+    const shotRelPath = `shots/${cmd.clipId}.html`;
+    shotFiles[shotRelPath] = renderParameterizedTemplate(
+      cmd.templateId,
+      cmd.version,
+      durSec,
+      cmd.props,
+    );
+
+    const existingIdx = targetTrack.clips.findIndex((c) => c.id === cmd.clipId);
+    const clipRecord: ParsedClip = {
+      id: cmd.clipId,
+      tag: 'iframe',
+      src: `${shotRelPath}#t=0,${String(Number(durSec.toFixed(3)))}`,
+      sourcePath: shotRelPath,
+      sourceIn: createRationalTime('0', cmd.duration.rateNumerator, cmd.duration.rateDenominator),
+      sourceOut: cmd.duration,
+      at: cmd.at,
+      disabled: false,
+      attrs: {
+        'data-kator-template': cmd.templateId,
+        'data-kator-template-version': String(cmd.version),
+      },
+    };
+    if (existingIdx >= 0) {
+      targetTrack.clips[existingIdx] = clipRecord;
+    } else {
+      targetTrack.clips.push(clipRecord);
+    }
+    affected.add(cmd.clipId);
+    return;
+  }
+
+  if (cmd.kind === 'setOverride') {
+    const loc = findClipLocation(tracks, cmd.clipId);
+    if (!loc) {
+      throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${cmd.clipId}"`);
+    }
+    assertNotLocked(metadata, loc.track, cmd.clipId, cmd.property, cmd.elementId);
+    if (!OVERRIDE_PROPERTY_RE.test(cmd.property)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Invalid override property name "${cmd.property}"`,
+      );
+    }
+    const attrKey = `data-override-${cmd.elementId}-${cmd.property}`;
+    const nextAttrs: Record<string, string | true> = {
+      ...loc.clip.attrs,
+      [attrKey]: String(cmd.value),
+    };
+    loc.track.clips[loc.clipIndex] = updateClipRecord(loc.clip, { attrs: nextAttrs });
+    affected.add(cmd.clipId);
+    return;
+  }
+
+  throw new CoreValidationError(
+    'UNSUPPORTED_MUTATION',
+    `Unsupported EditCommand kind "${String((cmd as { kind?: unknown }).kind)}"`,
+  );
+}
+
+/**
+ * Validates and compiles an EditRequest against current canonical film.html and project metadata
+ * atomically. Partial batches never produce partial state.
+ */
+export function validateAndCompileEditBatch(input: {
+  readonly html: string;
+  readonly metadata: ProjectMetadata;
+  readonly currentRevision: string;
+  readonly request: EditRequest;
+}): CompiledEditResult {
+  const { html, metadata, currentRevision } = input;
+  const request = validateEditRequest(input.request);
+  if (request.projectId !== metadata.projectId) {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      `Project id mismatch: expected "${metadata.projectId}", got "${request.projectId}"`,
+    );
+  }
+  if (request.baseRevision !== currentRevision) {
+    throw new CoreValidationError(
+      'STALE_REVISION',
+      `Base revision "${request.baseRevision}" is stale; current revision is "${currentRevision}"`,
+    );
+  }
+  if (request.commands.length === 0) {
+    throw new CoreValidationError('UNSUPPORTED_MUTATION', 'EditRequest must contain >=1 command');
+  }
+
+  const parsed = parseFilmComposition(html, metadata.defaultTimebase);
+  const beforeDuration = computeCompositionDuration(parsed);
+  const mutableTracks: MutableTrack[] = parsed.tracks.map((track) => ({
+    id: track.id,
+    locked: track.locked,
+    attrs: { ...track.attrs },
+    clips: [...track.clips],
+  }));
+
+  const shotFiles: Record<string, string> = {};
+  const affected = new Set<string>();
+  const diagnostics: DiagnosticEntry[] = [];
+
+  for (const cmd of request.commands) {
+    applySingleCommand(mutableTracks, metadata, cmd, shotFiles, affected);
+  }
+
+  const nextTracks: ParsedTrack[] = mutableTracks.map((t) => ({
+    id: t.id,
+    locked: t.locked,
+    attrs: t.attrs,
+    clips: t.clips,
+  }));
+  const nextDoc: ParsedFilmDocument = {
+    width: parsed.width,
+    height: parsed.height,
+    timebase: parsed.timebase,
+    tracks: nextTracks,
+  };
+
+  const afterDuration = computeCompositionDuration(nextDoc);
+  const nextHtml = serializeFilmComposition(nextDoc);
+
+  return {
+    nextHtml,
+    shotFiles,
+    document: nextDoc,
+    diff: {
+      baseRevision: currentRevision,
+      affectedClipIds: [...affected],
+      beforeDuration,
+      afterDuration,
+      deltaSeconds: Number(
+        (rationalTimeToSeconds(afterDuration) - rationalTimeToSeconds(beforeDuration)).toFixed(6),
+      ),
+      diagnostics,
+    },
+  };
+}

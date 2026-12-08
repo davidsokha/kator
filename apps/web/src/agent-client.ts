@@ -1,0 +1,175 @@
+import type {
+  AgentEventRecord,
+  AgentSessionRecord,
+  AgentUsageMetrics,
+  CheckpointRecord,
+  PermissionRequestRecord,
+  ProjectMetadata,
+  ProposalRecord,
+  ProviderKind,
+  RecoveryJournalRecord,
+} from '@kator/contracts';
+
+export interface ProjectSnapshotResponse {
+  readonly metadata: ProjectMetadata;
+  readonly checkpoints: readonly CheckpointRecord[];
+  readonly proposals: readonly ProposalRecord[];
+  readonly sessions: readonly AgentSessionRecord[];
+  readonly unreconciledJournals: readonly RecoveryJournalRecord[];
+}
+
+export interface SessionSnapshotResponse {
+  readonly session: AgentSessionRecord;
+  readonly events: readonly AgentEventRecord[];
+  readonly proposals: readonly ProposalRecord[];
+  readonly continuity?: {
+    readonly mode: 'event_replay' | 'provider_resumed';
+    readonly replayedAfterSeq: number;
+    readonly totalPersistedSeq: number;
+    readonly providerResumable: boolean;
+    readonly canResumeProvider: boolean;
+    readonly interrupted: boolean;
+  };
+}
+
+export interface RpcConnectionConfig {
+  readonly baseUrl: string;
+  readonly capabilityToken: string;
+}
+
+/** Formats reported usage metrics faithfully without fabricating zeroes for unavailable fields. */
+export function formatSessionUsageLabel(usage: AgentUsageMetrics): string {
+  if (!usage.available) {
+    return 'Usage: unavailable';
+  }
+  const inTok = usage.inputTokens ?? 'unavailable';
+  const outTok = usage.outputTokens ?? 'unavailable';
+  return `Tokens in=${String(inTok)} / out=${String(outTok)}`;
+}
+
+/** Evaluates whether a staged proposal can currently be approved against activeRevision. */
+export function canApproveProposal(
+  proposal: ProposalRecord,
+  activeRevision: string,
+  hasUnreconciledState: boolean,
+): { allowed: boolean; reason: string | null } {
+  if (hasUnreconciledState) {
+    return { allowed: false, reason: 'Unreconciled recovery journal — reconcile project first' };
+  }
+  if (proposal.status !== 'reviewable') {
+    return { allowed: false, reason: `Proposal status is "${proposal.status}"` };
+  }
+  if (proposal.baseRevision !== activeRevision) {
+    return {
+      allowed: false,
+      reason: `STALE_REVISION: targets ${proposal.baseRevision}, active is ${activeRevision}`,
+    };
+  }
+  return { allowed: true, reason: null };
+}
+
+/** Typed loopback RPC client for Kator local server agent & proposal actions. */
+export class KatorAgentRpcClient {
+  constructor(private readonly conn: RpcConnectionConfig) {}
+
+  private async request<T>(method: string, pathname: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${this.conn.capabilityToken}`,
+    };
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+    }
+    const res = await fetch(`${this.conn.baseUrl}${pathname}`, {
+      method,
+      headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    const parsed = (await res.json()) as Record<string, unknown>;
+    if (!res.ok) {
+      const code = typeof parsed['error'] === 'string' ? parsed['error'] : 'RPC_ERROR';
+      const msg = typeof parsed['message'] === 'string' ? parsed['message'] : res.statusText;
+      throw new Error(`${code}: ${msg}`);
+    }
+    return parsed as T;
+  }
+
+  getProjectSnapshot(projectId: string): Promise<ProjectSnapshotResponse> {
+    return this.request('GET', `/api/projects/${encodeURIComponent(projectId)}`);
+  }
+
+  startSession(input: {
+    readonly projectId: string;
+    readonly provider: ProviderKind;
+    readonly model: string;
+    readonly prompt: string;
+    readonly consentGranted: boolean;
+    readonly sessionId?: string;
+  }): Promise<AgentSessionRecord> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(input.projectId)}/sessions`, {
+      provider: input.provider,
+      model: input.model,
+      prompt: input.prompt,
+      consentGranted: input.consentGranted,
+      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+    });
+  }
+
+  resumeSession(
+    projectId: string,
+    sessionId: string,
+    input: { readonly prompt: string; readonly consentGranted: boolean },
+  ): Promise<AgentSessionRecord> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/resume`,
+      input,
+    );
+  }
+
+  getSessionSnapshot(
+    projectId: string,
+    sessionId: string,
+    sinceSeq = 0,
+  ): Promise<SessionSnapshotResponse> {
+    return this.request(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}?sinceSeq=${String(sinceSeq)}`,
+    );
+  }
+
+  cancelSession(projectId: string, sessionId: string): Promise<{ session: AgentSessionRecord }> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/cancel`,
+      {},
+    );
+  }
+
+  resolvePermission(
+    projectId: string,
+    permissionId: string,
+    approved: boolean,
+  ): Promise<PermissionRequestRecord> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/permissions/${encodeURIComponent(permissionId)}`,
+      { approved },
+    );
+  }
+
+  approveProposal(projectId: string, proposalId: string, baseRevision: string): Promise<unknown> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/proposals/${encodeURIComponent(proposalId)}/approve`,
+      { baseRevision },
+    );
+  }
+
+  rejectProposal(projectId: string, proposalId: string, reason: string): Promise<ProposalRecord> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/proposals/${encodeURIComponent(proposalId)}/reject`,
+      { reason },
+    );
+  }
+}

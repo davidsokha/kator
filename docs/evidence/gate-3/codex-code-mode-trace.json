@@ -1,0 +1,83 @@
+{
+  "version": "codex-cli 0.174.0",
+  "sourceTrace": {
+    "catalog": "models-manager/models.json: gpt-6.2-sol tool_mode=code_mode_only, supports_search_tool=true",
+    "modeSelection": "core/src/tools/mod.rs requested_tool_mode/effective_tool_mode: model tool_mode wins; only CodeMode (not CodeModeOnly) falls back to direct when the host is unavailable",
+    "registration": "core/src/tools/spec_plan.rs append_dynamic_tool_runtimes -> DynamicToolHandler exposure Direct (deferLoading=false), is_third_party_tool=true",
+    "visibility": "core/src/tools/spec_plan.rs is_hidden_by_code_mode_only: in CodeModeOnly, code-mode-available tools are removed from the top-level request and declared inside the `exec` custom tool",
+    "strictThirdParty": "features code_mode_only_strict_3p_tools default_enabled=false (not active)",
+    "namespaceOverride": "code_mode.direct_only_tool_namespaces is supported but not needed",
+    "experimentalApi": "negotiated in initialize; thread/start accepted dynamicTools",
+    "hostDiscovery": "install-context/src/lib.rs code_mode_host_program_from_exe: codex-code-mode-host is resolved beside the running executable; code_mode_host.rs availability fails when it is absent",
+    "failClosed": "core/src/tools/code_mode/mod.rs take_unavailable_warning: CodeModeOnly 'will fail closed'",
+    "codeModeName": "tools/src/code_mode.rs: plain `x` -> tools.x, namespace `kator`.`x` -> tools.kator__x",
+    "upstreamTestReused": "core/tests/suite/code_mode_dynamic_tools_tests.rs (custom_tool_call `exec` invoking tools.lookup)"
+  },
+  "harnessDefect": "Gate 3 harness mounted only the `codex` ELF; the sibling `codex-code-mode-host` from the same installed package was not mounted, so `exec` could not run nested tools.",
+  "supersededFinding": "The earlier offline conclusion that the Kator declaration was absent from model requests was a fixture error: it inspected only top-level function declarations, not the `exec` description inside the `functions` namespace.",
+  "offlineMatrix": {
+    "withHost_upstreamControl_lookup": {
+      "passed": true,
+      "toolName": "lookup",
+      "fixtureRequests": 2,
+      "execDeclared": true,
+      "toolInExecDeclaration": true,
+      "toolDeclaredAsTopLevelFunction": false,
+      "fixtureInvokedOnlyDeclaredTool": true,
+      "callbackReachedKator": true,
+      "correlatedResultReachedModel": true,
+      "turnStatus": "completed"
+    },
+    "withHost_kator_get_project_summary": {
+      "passed": true,
+      "toolName": "kator__get_project_summary",
+      "fixtureRequests": 2,
+      "execDeclared": true,
+      "toolInExecDeclaration": true,
+      "toolDeclaredAsTopLevelFunction": false,
+      "fixtureInvokedOnlyDeclaredTool": true,
+      "callbackReachedKator": true,
+      "correlatedResultReachedModel": true,
+      "turnStatus": "completed"
+    },
+    "withoutHost_upstreamControl_lookup": {
+      "passed": false,
+      "execDeclared": true,
+      "toolInExecDeclaration": true,
+      "callbackReachedKator": false,
+      "correlatedResultReachedModel": false,
+      "turnStatus": "completed"
+    },
+    "withoutHost_kator_get_project_summary": {
+      "passed": false,
+      "execDeclared": true,
+      "toolInExecDeclaration": true,
+      "callbackReachedKator": false,
+      "correlatedResultReachedModel": false,
+      "turnStatus": "completed"
+    }
+  },
+  "offlineContainersRemaining": 0,
+  "authenticatedReadOnlyAttempt": {
+    "model": "gpt-6.2-sol",
+    "effort": "low",
+    "account": "chatgpt",
+    "submittedToolCount": 1,
+    "nativeThreadCreated": true,
+    "toolRequests": 0,
+    "acceptedRequests": 0,
+    "rejectedRequests": 0,
+    "agentDeltas": 0,
+    "completed": false,
+    "itemTypes": [
+      "userMessage"
+    ],
+    "projectUnchanged": true,
+    "codeModeHostMounted": true,
+    "persistedTurnStatus": "failed",
+    "persistedCodexErrorInfo": "usageLimitExceeded",
+    "providerResetTimeUtc": "12:52",
+    "retried": false,
+    "cause": "Provider refused the turn with usageLimitExceeded (ChatGPT plan usage limit); no model output, tool request or project change. Not attributable to Kator, the harness or dynamic-tool registration."
+  }
+}
