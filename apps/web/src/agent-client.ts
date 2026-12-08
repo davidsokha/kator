@@ -71,6 +71,27 @@ export function canApproveProposal(
   return { allowed: true, reason: null };
 }
 
+const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/**
+ * Uses the page's loopback name for a loopback server URL. Browsers treat `localhost` and
+ * `127.0.0.1` as different sites, and the server refuses cross-site media requests, so a page
+ * opened on `localhost` must also reach the server as `localhost`. Other URLs are unchanged.
+ */
+export function alignLoopbackServerUrl(serverUrl: string, pageHostname: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(serverUrl);
+  } catch {
+    return serverUrl;
+  }
+  const pageHost = pageHostname === '::1' ? '[::1]' : pageHostname;
+  if (!LOOPBACK_NAMES.has(parsed.hostname) || !LOOPBACK_NAMES.has(pageHost)) return serverUrl;
+  if (parsed.hostname === pageHost) return serverUrl;
+  parsed.hostname = pageHost;
+  return parsed.origin;
+}
+
 /** A signed, read-only preview URL for one registered asset. */
 export interface MediaGrant {
   readonly assetId: string;

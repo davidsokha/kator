@@ -81,3 +81,27 @@ describe('server preview media', () => {
     expect(grants[0]!.url).not.toContain('secret-token');
   });
 });
+
+describe('loopback server URL alignment', () => {
+  it('reaches a loopback server under the page’s loopback name', async () => {
+    const { alignLoopbackServerUrl } = await import('../agent-client.js');
+    expect(alignLoopbackServerUrl('http://127.0.0.1:4173', 'localhost')).toBe(
+      'http://localhost:4173',
+    );
+    expect(alignLoopbackServerUrl('http://localhost:4173', '127.0.0.1')).toBe(
+      'http://127.0.0.1:4173',
+    );
+    expect(alignLoopbackServerUrl('http://127.0.0.1:4173', '::1')).toBe('http://[::1]:4173');
+    expect(alignLoopbackServerUrl('http://127.0.0.1:4173', '127.0.0.1')).toBe(
+      'http://127.0.0.1:4173',
+    );
+    // Non-loopback pages or servers are left alone.
+    expect(alignLoopbackServerUrl('http://127.0.0.1:4173', 'example.com')).toBe(
+      'http://127.0.0.1:4173',
+    );
+    expect(alignLoopbackServerUrl('http://192.168.1.5:4173', 'localhost')).toBe(
+      'http://192.168.1.5:4173',
+    );
+    expect(alignLoopbackServerUrl('not a url', 'localhost')).toBe('not a url');
+  });
+});

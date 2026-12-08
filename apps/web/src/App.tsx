@@ -3,6 +3,7 @@ import type { ProviderKind } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import {
   KatorAgentRpcClient,
+  alignLoopbackServerUrl,
   canApproveProposal,
   type ProjectSnapshotResponse,
   type SessionSnapshotResponse,
@@ -112,11 +113,12 @@ export function App() {
       })
       .then(async (conn) => {
         if (cancelled || !conn?.serverUrl || !conn.projectId || !conn.token) return;
-        setServerUrl(conn.serverUrl);
+        const alignedServerUrl = alignLoopbackServerUrl(conn.serverUrl, window.location.hostname);
+        setServerUrl(alignedServerUrl);
         setProjectId(conn.projectId);
         setToken(conn.token);
         const autoClient = new KatorAgentRpcClient({
-          baseUrl: conn.serverUrl,
+          baseUrl: alignedServerUrl,
           capabilityToken: conn.token,
         });
         const snap = await autoClient.getProjectSnapshot(conn.projectId);
