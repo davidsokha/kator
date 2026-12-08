@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isPublicIpv4 } from './address-policy.mjs';
@@ -34,6 +35,75 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function executableElf(candidate) {
+  if (!candidate || !path.isAbsolute(candidate)) return null;
+  try {
+    const binary = fs.realpathSync(candidate);
+    if (/[,"\r\n]/.test(binary) || !fs.statSync(binary).isFile()) return null;
+    fs.accessSync(binary, fs.constants.X_OK);
+    const fd = fs.openSync(binary, 'r');
+    try {
+      const magic = Buffer.alloc(4);
+      fs.readSync(fd, magic, 0, 4, 0);
+      return magic.equals(Buffer.from([127, 69, 76, 70])) ? binary : null;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+function resolveNativeCodex() {
+  const override = process.env.KATOR_CODEX_NATIVE_BIN;
+  if (override !== undefined) {
+    const binary = executableElf(override);
+    assert(
+      binary,
+      'KATOR_CODEX_NATIVE_BIN must be an absolute path to an executable Linux Codex binary',
+    );
+    return binary;
+  }
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue;
+    const command = path.join(dir, 'codex');
+    let launcher;
+    try {
+      fs.accessSync(command, fs.constants.X_OK);
+      launcher = fs.realpathSync(command);
+    } catch {
+      continue;
+    }
+    const direct = executableElf(launcher);
+    if (direct) return direct;
+    const triple = { x64: 'x86_64', arm64: 'aarch64' }[process.arch];
+    if (process.platform === 'linux' && triple && launcher.endsWith('/bin/codex.js')) {
+      try {
+        const require = createRequire(launcher);
+        const packageRoot = path.dirname(path.dirname(launcher));
+        const manifest = JSON.parse(
+          fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'),
+        );
+        if (manifest.name === '@openai/codex') {
+          const vendorPath = path.join('vendor', `${triple}-unknown-linux-musl`, 'bin', 'codex');
+          const platformPackage = `@openai/codex-linux-${process.arch}/package.json`;
+          const vendored = executableElf(path.join(packageRoot, vendorPath));
+          if (vendored) return vendored;
+          const platformRoot = path.dirname(require.resolve(platformPackage));
+          const native = executableElf(path.join(platformRoot, vendorPath));
+          if (native) return native;
+        }
+      } catch {
+        // Fall through to the explicit override for unsupported install layouts.
+      }
+    }
+    break;
+  }
+  throw new Error(
+    'Could not locate the native Codex executable. Set KATOR_CODEX_NATIVE_BIN to its absolute path and retry.',
+  );
+}
+
 const runLive = process.argv.includes('--live-provider-app');
 const codexLogin = process.argv.includes('--codex-native-login');
 const codexStatus = process.argv.includes('--codex-native-status');
@@ -41,6 +111,7 @@ const codexProfileProbe = codexLogin || codexStatus;
 const subscriptionNetworkCheck =
   process.argv.includes('--subscription-network-check') || codexProfileProbe;
 const profileVolume = 'kator-gate3-codex-native';
+let profileBinary;
 if (codexProfileProbe) {
   assert(
     !runLive && !(codexLogin && codexStatus),
@@ -50,6 +121,7 @@ if (codexProfileProbe) {
     !codexLogin || (process.stdin.isTTY && process.stdout.isTTY),
     'Run Codex native login from your interactive terminal',
   );
+  profileBinary = resolveNativeCodex();
 }
 
 if (runLive && (subscriptionNetworkCheck || process.env.KATOR_PROVIDER_AUTH_MODE !== 'api-key')) {
@@ -264,21 +336,6 @@ try {
   );
   process.stdout.write(`${JSON.stringify(evidence, null, 2)}\n`);
   if (codexProfileProbe) {
-    const requestedBinary = process.env.KATOR_CODEX_NATIVE_BIN;
-    assert(
-      requestedBinary && path.isAbsolute(requestedBinary),
-      'Set KATOR_CODEX_NATIVE_BIN to the installed native binary',
-    );
-    const binary = fs.realpathSync(requestedBinary);
-    assert(!/[,"\r\n]/.test(binary), 'Invalid Docker bind path');
-    const fd = fs.openSync(binary, 'r');
-    try {
-      const magic = Buffer.alloc(4);
-      fs.readSync(fd, magic, 0, 4, 0);
-      assert(magic.equals(Buffer.from([127, 69, 76, 70])), 'Expected native Linux Codex binary');
-    } finally {
-      fs.closeSync(fd);
-    }
     if (codexLogin) docker(['volume', 'create', '--driver', 'local', profileVolume]);
     const volume = JSON.parse(docker(['volume', 'inspect', profileVolume]))[0];
     assert(
@@ -305,7 +362,7 @@ try {
       '--tmpfs',
       '/tmp:rw,nosuid,nodev,size=64m',
       '--mount',
-      `type=bind,src=${binary},dst=/opt/kator-provider,readonly`,
+      `type=bind,src=${profileBinary},dst=/opt/kator-provider,readonly`,
       '--mount',
       `type=volume,src=${profileVolume},dst=/var/lib/kator-codex`,
       '--workdir',

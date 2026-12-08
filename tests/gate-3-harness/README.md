@@ -43,7 +43,7 @@ The probe generates the installed binary's schema and checks initialization, sig
 
 ### Codex native login fallback
 
-Use this controlled test only when the existing sign-in cannot be reused inside a verified boundary. With `KATOR_CODEX_NATIVE_BIN` set to the absolute path of the installed ELF executable, run the following in your own interactive terminal:
+Use this controlled test only when the existing sign-in cannot be reused inside a verified boundary. Run the following in your own interactive terminal. The harness resolves a native Codex executable from PATH, including the standard npm launcher. If your installation uses a different layout, set `KATOR_CODEX_NATIVE_BIN` to the absolute path of its native executable.
 
 ```sh
 node tests/gate-3-harness/verify-restricted-egress.mjs --codex-native-login
