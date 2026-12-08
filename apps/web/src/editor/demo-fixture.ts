@@ -119,8 +119,6 @@ export const DEMO_WORKSPACE_FIXTURE: WorkspaceProjectView = {
       timebaseNumerator: 30000,
       timebaseDenominator: 1001,
       status: 'ready',
-      thumbnailUrl: '/dev-fixtures/intro-aerial.jpg',
-      previewUrl: '/dev-fixtures/intro-aerial.mp4',
     },
     {
       id: 'm2',
@@ -130,8 +128,6 @@ export const DEMO_WORKSPACE_FIXTURE: WorkspaceProjectView = {
       timebaseNumerator: 30000,
       timebaseDenominator: 1001,
       status: 'ready',
-      thumbnailUrl: '/dev-fixtures/interview-cam-a.jpg',
-      previewUrl: '/dev-fixtures/interview-cam-a.mp4',
     },
     {
       id: 'm3',
@@ -167,7 +163,6 @@ export const DEMO_WORKSPACE_FIXTURE: WorkspaceProjectView = {
       durationTime: createRationalTime('120', 30000, 1001),
       locked: false,
       missing: false,
-      thumbnailUrl: '/dev-fixtures/intro-aerial.jpg',
     },
     {
       id: 'c2',
@@ -178,7 +173,6 @@ export const DEMO_WORKSPACE_FIXTURE: WorkspaceProjectView = {
       durationTime: createRationalTime('150', 30000, 1001),
       locked: true,
       missing: false,
-      thumbnailUrl: '/dev-fixtures/interview-cam-a.jpg',
     },
     {
       id: 'c3',
