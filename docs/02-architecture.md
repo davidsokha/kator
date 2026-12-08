@@ -8,7 +8,7 @@ The execution environment that owns the project files owns project mutations, pr
 
 ```mermaid
 flowchart TD
-  U[React editor / agent UI] -->|typed RPC| S[Local frame-server]
+  U[React editor / agent UI] -->|typed RPC| S[Local kator-server]
   A[Local coding agent subprocess] -->|scoped MCP tools| S
   S --> C[Kator Core: validate / plan / apply]
   C --> P[film.html and shot documents]
@@ -70,7 +70,7 @@ Persistent composition and source definitions live in the canonical project. SQL
 
 ## Future architecture (not initial scaffold)
 
-If justified, extract `frame-ui`, `frame-timeline`, `frame-agent`, `frame-media`, `frame-render`, `frame-review`, and `frame-mcp` from existing modules; add `apps/desktop`, workers for Chromium/FFmpeg/transcription and optional skills/test harness directories. Keep the same project contract. Optional Rust workers must have a measured workload, clear protocol and parity test. Remote execution requires authentication, authorization, transport and media-access review; never expose the local daemon merely because it is headless-capable.
+If justified, extract `kator-ui`, `kator-timeline`, `kator-agent`, `kator-media`, `kator-render`, `kator-review`, and `kator-mcp` from existing modules; add `apps/desktop`, workers for Chromium/FFmpeg/transcription and optional skills/test harness directories. Keep the same project contract. Optional Rust workers must have a measured workload, clear protocol and parity test. Remote execution requires authentication, authorization, transport and media-access review; never expose the local daemon merely because it is headless-capable.
 
 ## Package identity
 

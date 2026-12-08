@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/
+coverage/
+pnpm-lock.yaml
+assets/brand/
+docs/
+.github/ISSUE_TEMPLATE/
+*.md

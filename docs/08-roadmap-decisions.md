@@ -64,7 +64,7 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | Dependency/binary/branding restrictions | High | Audit exact pinned refs and distribution artifacts; no public release before review |
 | Project name availability | Low | Trademark/domain/package-name search before public branding; Kator is the selected name; clearance remains pending |
 
-Open decisions for Gate 1: actual upstream commits, package manager and Node version, exact API/adapter reuse, import/link strategy, renderer security boundary and supported codecs, real provider availability. Gate 2–6 resolve preview timing support, safe persistence ordering, benchmark hardware, practical template selection and performance thresholds. The initial architecture is sufficiently defined to start the audit; these are not reasons to restart general framework research.
+Open decisions for Gate 1: actual upstream commits, package manager and Node version, exact API/adapter reuse, import/link strategy, renderer security boundary and supported codecs, real provider availability. Initial static upstream pins and local toolchain baselines are recorded in [Gate 1 audit](gate-1-audit.md) (`Node >=22.18.0`, `pnpm@11.20.0`, TypeScript `5.9.3`, React `19.3.1`, narrow Kator-owned provider adapter pattern for T3 Code, selective npm evaluation for `openfilm@0.5.4` and `@ui-sdk/react@0.1.0-beta.24`), pending runtime smoke checks and owner confirmation. Gate 2–6 resolve preview timing support, safe persistence ordering, benchmark hardware, practical template selection and performance thresholds. The initial architecture is sufficiently defined to start the audit; these are not reasons to restart general framework research.
 
 ## Upstream reference index
 
