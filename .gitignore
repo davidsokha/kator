@@ -18,3 +18,4 @@ analysis-cache/
 *.log
 .DS_Store
 Thumbs.db
+tests/gate-2-harness/.out/

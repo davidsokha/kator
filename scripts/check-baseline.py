@@ -6,9 +6,12 @@ for rel in required:
     assert (root / rel).is_file(), rel
 numbers = sorted(int(p.name[:2]) for p in (root / 'docs').glob('[0-9][0-9]-*.md'))
 assert numbers == list(range(1, 13)), numbers
+IGNORED_DIRS = {'node_modules', '.git', 'dist', 'build', 'coverage'}
 for p in root.rglob('*.md'):
+    if any(part in IGNORED_DIRS or part.startswith('.vite') for part in p.parts):
+        continue
     s = p.read_text(encoding='utf-8')
-    assert not re.search(r'Frame Studio|frame-studio|frame-core|Example\.frame/', s), p
+    assert not re.search(r'Frame Studio|frame-studio|frame-core|frame-server|Example\.frame/', s), p
     for target in re.findall(r'\]\(([^)]+)\)', s):
         target = target.split('#')[0]
         if target and not re.match(r'^[a-z]+:|^/', target):

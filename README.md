@@ -6,15 +6,15 @@
 
 **The agent-native video editing IDE.** Local-first. Human-controlled. Agent-powered.
 
-**Documentation baseline:** 2026-12-08 · v0.2-draft · Pre-implementation
+**Documentation baseline:** 2026-12-08 · v0.2-draft · Phase 0 Gate 1 readiness
 
 Kator is a desktop-oriented video editing workspace where people and locally authenticated AI agents share an editable, non-destructive project. It combines the agent orchestration patterns of T3 Code, OpenFilm's creative runtime and project format, and UI SDK's interaction behaviors. Kator Core supplies deterministic editing commands, compact media context, validation, and reviewable revisions so routine work does not depend on expensive models.
 
-This repository pack is documentation only. No application, dependency pin, benchmark, license audit or integration has been completed by this deliverable.
+This repository currently holds the baseline specifications, static Gate 1 upstream audit, and a minimal four-package Phase 0 TypeScript/React workspace skeleton. No application runtime, benchmark, or upstream runtime integration has passed Phase 0 gates yet.
 
 ## Project status
 
-Experimental, pre-implementation. Intended public GitHub repository: `davidsokha/kator`. No binaries or application are available yet. See [brand guidelines](BRAND.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md), and [third-party audit plan](THIRD_PARTY_NOTICES.md).
+Experimental, pre-implementation. Intended public GitHub repository: `davidsokha/kator`. No binaries or application are available yet. See [Gate 1 audit](docs/gate-1-audit.md), [launch checklist](docs/launch-checklist.md), [brand guidelines](BRAND.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md), and [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Read in this order
 

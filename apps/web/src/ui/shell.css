@@ -1,0 +1,121 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  background-color: var(--kator-surface-base);
+  color: var(--kator-text-primary);
+  font-family: var(--kator-font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.kator-shell {
+  display: grid;
+  grid-template-rows: var(--kator-header-height) minmax(0, 1fr) var(--kator-statusbar-height);
+  height: 100vh;
+  overflow: hidden;
+}
+
+.kator-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-3);
+  padding: 0 var(--kator-space-3);
+  background-color: var(--kator-surface-elevated);
+  border-bottom: 1px solid var(--kator-border-subtle);
+}
+
+.kator-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  font-weight: 600;
+}
+
+.kator-workspace {
+  display: grid;
+  grid-template-columns: var(--kator-media-width) minmax(0, 1fr) var(--kator-inspector-width);
+  min-height: 0;
+}
+
+.kator-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--kator-surface-elevated);
+  border-right: 1px solid var(--kator-border-subtle);
+  padding: var(--kator-space-3);
+}
+
+.kator-panel--right {
+  border-right: none;
+  border-left: 1px solid var(--kator-border-subtle);
+}
+
+.kator-center {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(160px, 36%);
+  min-width: 0;
+  min-height: 0;
+}
+
+.kator-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--kator-space-4);
+  background-color: var(--kator-preview-surround);
+  border-bottom: 1px solid var(--kator-border-subtle);
+}
+
+.kator-timeline {
+  padding: var(--kator-space-3);
+  background-color: var(--kator-surface-base);
+}
+
+.kator-panel-title {
+  margin: 0 0 var(--kator-space-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.kator-muted {
+  color: var(--kator-text-muted);
+  font-size: 12px;
+}
+
+.kator-mono {
+  font-family: var(--kator-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.kator-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--kator-space-3);
+  background-color: var(--kator-surface-elevated);
+  border-top: 1px solid var(--kator-border-subtle);
+  color: var(--kator-text-muted);
+  font-size: 12px;
+}
+
+@media (max-width: 960px) {
+  .kator-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kator-panel {
+    display: none;
+  }
+}

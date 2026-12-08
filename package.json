@@ -1,0 +1,25 @@
+{
+  "name": "kator",
+  "private": true,
+  "version": "0.0.0",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.20.0",
+  "engines": {
+    "node": ">=22.18.0 <23.0.0"
+  },
+  "scripts": {
+    "check:baseline": "python3 scripts/check-baseline.py",
+    "fmt": "prettier --write .",
+    "fmt:check": "prettier --check .",
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "prettier": "3.10.2",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,41 @@
+:root {
+  color-scheme: dark;
+
+  /* Brand palette (BRAND.md / assets/brand/tokens.css) */
+  --kator-carbon: #171916;
+  --kator-graphite: #292d28;
+  --kator-lime: #d3ef8d;
+  --kator-chalk: #f0f2e9;
+
+  /* Semantic workspace surfaces (docs/09-ux-ui-guidelines.md) */
+  --kator-preview-surround: #141414;
+  --kator-surface-base: var(--kator-carbon);
+  --kator-surface-elevated: #1e211d;
+  --kator-surface-control: var(--kator-graphite);
+  --kator-border-subtle: #323730;
+  --kator-text-primary: var(--kator-chalk);
+  --kator-text-muted: #b5bab0;
+  --kator-accent: var(--kator-lime);
+  --kator-on-accent: var(--kator-carbon);
+  --kator-focus-ring: var(--kator-lime);
+
+  /* Typography & layout geometry */
+  --kator-font-sans: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --kator-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --kator-space-1: 4px;
+  --kator-space-2: 8px;
+  --kator-space-3: 12px;
+  --kator-space-4: 16px;
+  --kator-radius-sm: 4px;
+  --kator-header-height: 42px;
+  --kator-statusbar-height: 26px;
+  --kator-media-width: 240px;
+  --kator-inspector-width: 320px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
