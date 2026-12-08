@@ -1,0 +1,52 @@
+# 05 — Security and reliability
+
+## Threat model and trust boundaries
+
+Kator executes media parsers, external agent processes and potentially agent-generated web code. Treat imported media, project HTML, provider output, transcripts, templates from third parties and arbitrary procedural code as untrusted. An agent with direct terminal/filesystem access may bypass MCP permissions; an iframe alone is not a sufficient security boundary for hostile code.
+
+| Risk | Required control |
+| --- | --- |
+| Source media modified or deleted | Brokered/read-only access; separate writable staging/cache/output directories; test original fingerprints |
+| Agent overwrites accepted project or user edits | Scoped staged proposal; server-only canonical mutation; base revision check and lock validation |
+| Generated shot reads credentials or host files | Isolated renderer/process and OS-level access restrictions appropriate to threat model; no privileged APIs or credential inheritance |
+| Local RPC hijack or cross-project access | Loopback binding, authenticated session/capability, origin checks and project authorization for all RPC/MCP/job operations |
+| Path traversal, symlink escape, asset substitution | Canonical path checks, approved roots/IDs, containment at open, reject unexpected link targets; test symlink/junction races |
+| Provider prompt injection from content | Separate instructions from untrusted media-derived text; enforce permissions at tool execution |
+| Resource exhaustion | Bounded tool output, media size/job limits, worker concurrency, cancellation/timeouts and disk quotas |
+| Secrets in logs | Minimize environment inheritance, redact credentials and avoid recording raw sensitive payloads by default |
+| Unapproved external upload | Explicit provider and media-context policy; no network in generated shots by default |
+
+When packaging Electron, use context isolation, sandboxing, disabled Node integration in content renderers, narrow preload bridge, validated IPC sender and navigation controls, and restrictive CSP appropriate to each surface. Render custom compositions in a separate unprivileged worker with restricted file and network access; do not rely solely on Electron settings to contain arbitrary provider shell execution. Use Chromium/FFmpeg builds from pinned trusted distributions; patch and audit dependencies. If isolation fails, disable raw code execution and advanced file-edit tools until fixed.
+Phase 0 should not bind to public interfaces. Remote/Tailscale capability is deferred; tailnet access by itself is not application authorization. No public share links or account federation yet.
+
+## Lint layers
+
+| Rule | Layer | Default |
+| --- | --- | --- |
+| Missing media, invalid IDs, invalid timestamps or trims | Structural | Error |
+| Unsupported attributes lost during serialization | Structural | Error |
+| Broken locked elements, stale revision, invalid template props | Structural | Error |
+| Gap/overlap inconsistent with declared intent | Structural | Warning, or error if invalid track semantics |
+| Black frames, unsafe text, high audio peaks/clipping | Sampled media | Warning; blocking if configured/confirmed as invalid |
+| Caption timing or text overflow | Structural + sampled media | Warning; explicit acceptance if intended |
+| Non-deterministic procedural output in pinned environment | Render verification | Error for supported deterministic shots |
+| Export missing stream, wrong duration, failed decode or sync test | Export verification | Error |
+| Similar/repeated footage or questionable pacing | Heuristic | Suggestion only |
+
+Run structural lint synchronously on candidate commands. Run media/frame lint on affected sections after an agent turn when practical, with an explicit pending status until results arrive. Pre-export validate required assets, streams, dimensions, frame rate, duration, approved revision and renderer config; after export use FFprobe plus decode/sync fixtures or appropriate media checks. A metadata check alone does not prove absence of drift. Allow intentional gaps, fades, silence and creative overlaps. User can acknowledge warnings, not bypass fundamental integrity or security errors.
+
+## Deterministic render contract
+
+Use the pinned OpenFilm runtime initially. For procedural shots, verify the actual upstream `window.film.frame(t)` and `openfilm look` semantics; require deterministic behavior at independently sampled and out-of-order times. Randomness must be seeded, fonts/assets pinned, animations based on requested time rather than wall-clock or accumulated prior state. Wait for declared readiness rather than arbitrary sleeps. Compare hashes or pixel differences in a controlled Chromium/OS/font/GPU environment; use documented tolerances where needed. Cross-machine pixel identity is not assumed.
+
+Preview may use proxies; export resolves approved originals and the exact accepted revision, template version, assets and render settings. Generate into a temporary destination, validate, then publish atomically where possible. Refuse overwrite unless the user explicitly approves. Cancellation removes only temporary files owned by the job. A render failure leaves the accepted project intact.
+
+## Recovery and observability
+
+Record structured events for project revision, provider start/exit, proposals, approvals, analysis/render jobs, validation errors, crash recovery and resource usage. Logs are bounded and privacy-aware. Keep user-visible failure messages concise and include an identifier for debugging. Capture a project snapshot before migration or risky edits; a restore must be non-destructive to source assets. Document recovery after partial file commits, SQLite/Git mismatch and application restart. Keep derived data disposable/rebuildable. Do not assume that Git alone is a backup of original footage.
+
+See [telemetry and diagnostics](10-telemetry-diagnostics.md) for egress controls, allowlisted events, consent, retention and redaction; see [project lifecycle](11-project-lifecycle.md) for safe cleanup, portability and migration. Recovery records are not optional telemetry.
+
+## Release checklist (later than Phase 0)
+
+Verify license obligations for each pinned dependency and distributed binary; preserve MIT notices and any applicable Apache notices. Inspect T3 Code branding policy; rebrand any distributed derivative as required. FFmpeg distribution obligations depend on the compiled configuration, codecs and linked libraries; review exact binary before packaging. Review fonts, stock footage, music, third-party templates, provider terms and telemetry. No public distribution until this is documented. This pack does not perform the audit or grant legal clearance.

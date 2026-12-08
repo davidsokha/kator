@@ -1,0 +1,36 @@
+# Kator — coding agent instructions
+
+Read `README.md` and the twelve specifications in `docs/` before proposing implementation. This is the pre-implementation baseline, not evidence of completed work. Follow the current phase and decision register. If upstream evidence contradicts a decision, document the finding and propose a narrow ADR instead of silently changing direction.
+
+## Non-negotiable rules
+
+- Phase 0 has four workspace packages: `apps/server`, `apps/web`, `packages/contracts`, `packages/kator-core`. Use React and TypeScript. Do not scaffold the future package tree.
+- Preserve one canonical composition (`film.html` initially); no independent writable timeline database or JSON timeline. Derived analysis and plans are allowed.
+- All persistent edits pass through the same revision-aware validated command path. Transient UI tools do not create project revisions. Do not allow silent stale writes, locked-property overwrites or partial accepted mutations.
+- Preserve originals; use approved media IDs, read-only access and scoped staging. Never copy large media into Git worktrees. Never change/delete user originals as cleanup.
+- Keep models responsible for creative choices, not frame arithmetic. Prefer compact context, semantic tools, tested templates and deterministic validation. No unapproved paid escalation or external media transfer.
+- Do not expose provider credentials, unrestricted shell/filesystem tools or privileged renderer APIs to generated content. If isolation cannot be enforced, disable the unsafe feature.
+- Keep Kator's MIT license intact; follow [trademark and brand policy](TRADEMARK.md), preserve upstream copyright/license notices and do not import assets or code without provenance and compatible terms. Do not claim trademark clearance or registration.
+- Reuse upstream code selectively; pin provenance, preserve notices, and record deviations. Avoid speculative rewrites, unrelated refactors and permanent forks before feasibility evidence.
+- Do not fabricate test results, costs, benchmarks, provider capabilities or licenses. Unavailable metrics are unavailable, not zero.
+
+## Privacy, lifecycle and maintenance rules (mandatory)
+
+Read [privacy commitments](PRIVACY.md), [telemetry and diagnostics](docs/10-telemetry-diagnostics.md), [project lifecycle](docs/11-project-lifecycle.md) and [release and maintenance](docs/12-release-maintenance.md). No undisclosed outbound requests, remote analytics SDKs, automatic crash uploads, session recording or fingerprinting. Local optional diagnostics are bounded and allowlisted; never log raw private content, credentials, paths or tool payloads. Provider consent is separate from telemetry; verify actual upstream egress. Export diagnostics locally with explicit review/share, and never clear project or recovery state as analytics. Reject unsupported project versions; preserve original media and recovery snapshots; clean only verified owned derived files. Document upstream pins, patches, notices and release evidence. No installer, updater or hosted telemetry in Phase 0.
+
+## UI design rules (mandatory)
+
+Read [UX/UI guidelines](docs/09-ux-ui-guidelines.md) and [brand guidelines](BRAND.md) before any UI change. The guideline owns workspace and interaction standards; BRAND.md owns identity. Use shared semantic tokens and on-demand primitives in apps/web/src/ui/; adapt existing upstream controls before creating replacements. No decorative colored border stripes, gratuitous gradients/glass effects, AI motifs, redundant cards/controls, hardcoded repeated UI colors or mixed icon styles. Functional timeline lines and visible focus outlines are allowed. Keep preview/timeline central and preserve keyboard, focus, recovery and real backend authority. No hover-only required actions or fake progress. Transient workspace state never creates project revisions. Follow the UI PR checklist and record screenshot evidence or explicit gaps; new visual baselines require review. No new package or timeline rewrite is implied by these guidelines.
+
+## Workflow for implementation tasks
+
+1. Identify the active gate and relevant decisions. Inspect existing code/upstream refs before adding dependencies.
+2. Define smallest vertical slice, acceptance tests and known risks; keep changes scoped to one purpose.
+3. Implement and test happy path plus failure/negative paths. Use mock providers in routine CI; real model tests require configured access and budget.
+4. Run relevant formatter, typecheck, unit/integration and media/security checks. Record exact commit, commands, outcomes and skipped tests. Do not change visual baselines without explicit review.
+5. Update docs/decision register when behavior, scope or assumptions change. Surface blockers and unsupported cases. Do not mark a gate passed unless its evidence supports it.
+6. Seek owner approval for repository visibility changes, destructive operations, public releases, major architecture changes and budget escalation. Do not deploy or publish merely because a test passed.
+
+## Definition of done for Phase 0
+
+A user can import three clips, manually edit, start a real agent session, create and inspect a staged edit, accept or reject it, manually refine the project, preserve locks/originals, restore a checkpoint and export a valid MP4. The server rejects stale revisions and unsafe access. Test and benchmark evidence documents the exact integration paths, limitations, security status and economy model baseline. No extra feature is required to prove the concept.

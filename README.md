@@ -1,0 +1,58 @@
+# Kator
+
+<img src="assets/brand/logo.svg" alt="Kator icon" width="96" />
+
+**កាត់ត · Cut. Join. Create.**
+
+**The agent-native video editing IDE.** Local-first. Human-controlled. Agent-powered.
+
+**Documentation baseline:** 2026-12-08 · v0.2-draft · Pre-implementation
+
+Kator is a desktop-oriented video editing workspace where people and locally authenticated AI agents share an editable, non-destructive project. It combines the agent orchestration patterns of T3 Code, OpenFilm's creative runtime and project format, and UI SDK's interaction behaviors. Kator Core supplies deterministic editing commands, compact media context, validation, and reviewable revisions so routine work does not depend on expensive models.
+
+This repository pack is documentation only. No application, dependency pin, benchmark, license audit or integration has been completed by this deliverable.
+
+## Project status
+
+Experimental, pre-implementation. Intended public GitHub repository: `davidsokha/kator`. No binaries or application are available yet. See [brand guidelines](BRAND.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md), and [third-party audit plan](THIRD_PARTY_NOTICES.md).
+
+## Read in this order
+
+| Document | Purpose |
+| --- | --- |
+| [01 — Product brief](docs/01-product.md) | Vision, workflows, boundaries and user experience |
+| [02 — Architecture](docs/02-architecture.md) | Four-package prototype, ownership, upstream reuse and evolution |
+| [03 — Editing and data contracts](docs/03-editing-contract.md) | Canonical project, timing, commands, revisions and overrides |
+| [04 — Agent and model efficiency](docs/04-agent-intelligence.md) | Provider runtime, semantic tools, analysis, templates and budgets |
+| [05 — Security and reliability](docs/05-security-reliability.md) | Threat model, isolation, persistence, linting and render verification |
+| [06 — Phase 0 implementation plan](docs/06-phase-0.md) | Sequencing, deliverables, gates, reference corpus and exit decision |
+| [07 — Testing and evaluation](docs/07-testing-evaluation.md) | Test matrix, model benchmark, performance and visual regression |
+| [08 — Roadmap and decision register](docs/08-roadmap-decisions.md) | Scope, decisions, risks, unresolved questions and upstream references |
+| [09 — UX/UI guidelines](docs/09-ux-ui-guidelines.md) | Workspace design, interaction patterns, component rules, accessibility and visual acceptance |
+| [10 — Telemetry and diagnostics](docs/10-telemetry-diagnostics.md) | Local metrics, consent, retention, egress and support exports |
+| [11 — Project lifecycle](docs/11-project-lifecycle.md) | Portability, relinking, migration, recovery and resources |
+| [12 — Release and maintenance](docs/12-release-maintenance.md) | Upstream governance, packaging, updates and support |
+| [AGENTS.md](AGENTS.md) | Working rules for coding agents implementing this specification |
+
+## Privacy and community
+
+Local editing and rendering must not require a Kator account or telemetry service. Phase 0 uses bounded local diagnostics and no remote product analytics or automatic crash reporting. Remote AI providers may receive explicitly approved context. See [privacy commitments](PRIVACY.md) and [community code of conduct](CODE_OF_CONDUCT.md). These are pre-implementation requirements, not verified application behavior.
+
+## License and branding
+
+Kator's original software, documentation and editing templates are available under the [MIT License](LICENSE), unless otherwise noted. Commercial use, modification and redistribution are welcome. Third-party materials retain their applicable licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
+
+The Kator name, logo and wordmark identify the official project. See [trademark and brand usage policy](TRADEMARK.md) and [brand guidelines](BRAND.md) for accurate attribution and independent fork branding. MIT copyright permissions are unchanged; no trademark registration or clearance is claimed.
+
+## Status vocabulary
+
+- **Baseline:** agreed direction from the product discussions; change only with a documented decision.
+- **Proposed:** a concrete engineering default to evaluate, not a commitment or measured fact.
+- **Gate:** acceptance condition to verify with reproducible evidence.
+- **Deferred:** deliberately outside the Phase 0 scope.
+
+If a feasibility gate contradicts a baseline assumption, record evidence and amend the decision before expanding implementation. Favor a smaller working integration over a new abstraction or a permanent upstream fork.
+
+## First milestone
+
+Import three local clips, ask Codex for a 30-second showcase, inspect and accept a proposed edit, manually adjust a clip or title, then export a playable MP4. A second provider should exercise the same editing contract if adapter reuse is feasible. The prototype must preserve originals, reject stale edits, isolate generated content and report resource usage.

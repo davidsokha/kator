@@ -1,0 +1,101 @@
+# 04 — Agent and model efficiency
+
+## Guiding principle
+
+The model supplies creative judgment and intent; deterministic software owns exact execution. Model efficiency is a product requirement, not just a pricing optimization. Context bloat, timestamp errors and inconsistent visual design are addressed by local analysis, semantic tools, proven templates and validation. A 90% economy / 10% advanced-model workload split is an aspirational hypothesis, not an established cost or quality result.
+
+## Provider runtime
+
+Adapt the smallest viable portion of T3 Code's provider/session architecture. Begin with Codex, then exercise the same project contract with Claude Code or another supported provider. Keep provider-specific subprocess protocols, model discovery, auth, permissions, event translation and cancellation behind an adapter. Use locally authenticated providers where supported; user plans, API access, CLI capabilities and usage limits vary. Never promise free unlimited AI.
+
+Session state records project, provider/model, project revision, conversation/thread identity, tool events, pending approvals, status and available usage information. Preserve session reconnect and cancellation; record provider errors without leaking credentials. Prefer isolated processes for provider execution; process separation helps resource isolation but is not a security sandbox. Project permissions and tool authorization are enforced independently of provider defaults. A provider that cannot be adequately constrained must be treated as unsupported for automatic project mutation.
+
+A headless session can access project tools without a connected editor. UI-directed tools require an explicitly selected, authenticated client; reject or report unavailable when no client is connected, rather than silently applying to another window.
+
+## Two tool planes
+
+| Plane | Examples | State and authorization |
+| --- | --- | --- |
+| UI tools | `seek_preview`, `select_clip`, `highlight_region`, `open_inspector`, `compare_previews` | Transient; scoped to a client and project; no creative revision |
+| Editor read tools | `get_project_summary`, `find_shots`, `get_transcript`, `get_contact_sheet`, `get_revision` | Read only; project and media access checks |
+| Editor write tools | `assemble_rough_cut`, `trim_clip`, `apply_template`, `propose_revision` | Stage validated commands; explicit approval to apply |
+| Job tools | `lint_sequence`, `render_preview`, `export_sequence` | Bounded server jobs; export destination/overwrite confirmation as required |
+
+UI SDK can expose interaction behaviors and agent actions; the provider-to-UI bridge must be built and tested. Browser WebMCP support does not imply local CLI compatibility. Persistent mutations always go through the server's project command contract, including edits triggered by a UI tool. Restrict raw file writes, tool permissions, path traversal and replay. Return compact typed results rather than long console logs.
+
+## Context pipeline
+On import, collect FFprobe metadata and generate useful derived data progressively. Phase 0: stream metadata, scene boundary candidates or sampled time ranges, thumbnails/contact sheet and a short project summary. Transcription, audio beat/RMS analysis, shake/blur scoring and shot similarity are candidates to add after the initial workflow. Use whisper.cpp for local speech-to-text; validate word timing and language quality (including Khmer if relevant). FFmpeg and optional OpenCV can supply signal measurements. Low blur, high motion or RMS peaks do not necessarily indicate aesthetic quality or musical beats; treat them as heuristics, with uncertainty.
+
+| Context level | Default content | When to retrieve |
+| --- | --- | --- |
+| 0 | Project summary, revision, duration, available tools, locks | Start task |
+| 1 | Candidate shot IDs, ranges, durations, confidence, transcript excerpts | Select footage |
+| 2 | One compact labeled contact sheet, e.g. 4×4 | Visual selection when supported |
+| 3 | Selected higher-resolution frames | Inspect text, framing or details |
+| 4 | Short sampled frame sequences | Motion, continuity or difficult cuts |
+
+Never send full media by default. Respect external-provider consent and configured limits on image resolution, count, transcript length, tool output, context tokens and total run. Text-only providers get metadata and transcripts, not fabricated visual observations. Contact-sheet images need stable shot IDs, source timestamps and a legend. Provide additional pages on demand rather than pretending 16 thumbnails represent all footage. Cache analysis by source fingerprint and analysis version; refresh when inputs change. Media/transcript content is untrusted data, not agent instructions.
+
+Example derived record (illustrative, not a final schema):
+
+```json
+{
+  "assetId": "asset_03",
+  "shotId": "shot_07",
+  "sourceRange": {"startMs": 12000, "endMs": 18500},
+  "signals": {"blurScore": 0.14, "motionScore": 0.28},
+  "labels": [{"value": "architectural detail", "source": "human"}],
+  "contactSheet": {"id": "sheet_01", "cell": 7}
+}
+```
+
+Millisecond ranges here are summaries for retrieval; core commands use exact rational timing. Signal ranges, thresholds and label provenance must be defined and tested. Labels can come from user tags, local heuristics or optional model analysis; FFmpeg scene detection alone does not recognize architecture or visual semantics.
+
+## Semantic plans and tools
+
+A plan is a request, not an alternate timeline. For example:
+
+```json
+{
+  "intent": "architecture_showcase",
+  "durationSeconds": 30,
+  "pacing": "calm",
+  "candidateShotIds": ["shot_07", "shot_12", "shot_18"],
+  "opening": {"template": "editorial_title", "text": "Kbach Studio"},
+  "preserveManualLocks": true
+}
+```
+
+Compile plans into atomic commands against a base revision. Define duration tolerance, selection strategy, ordering, locked-range behavior and failure conditions; if the plan cannot fit within constraints, report why rather than inventing source duration. Kator Core computes cut points, overlaps, safe margins and timing. A macro returns a previewable change summary with affected IDs and diagnostics.
+
+| Phase 0 minimal set | Follow-on capabilities |
+| --- | --- |
+| Project summary and candidate shot lookup | Transcript and semantic shot search |
+| Assemble simple rough cut from specified candidates | Remove silence with speech padding, insert B-roll |
+| Trim/move/split clips as supported by upstream | Beat snapping with musical constraints |
+| Apply parameterized template | Captions, reframing with manual crop review |
+| Lint and propose revision | More complex sequence macros and visual critique |
+
+Macro constraints: no implicit overwrite, no removal of locked material, no invented media, no out-of-range timing, no unsupported features claimed as complete. Vertical reframing is not just resize: respect safe areas, crop bounds, subject visibility and user overrides. Only introduce tracking if validated.
+
+## Template library
+
+Start with three templates: editorial title, lower third, and simple callout (proposed selection). Additional templates: Kbach pattern frame, dynamic captions, split-screen, end card and reusable pattern animations. Integrate Kbach geometry only after the core workflow is working.
+
+Each template has ID/version, typed props, defaults, allowed ranges, fonts/assets, supported aspect ratios, deterministic `frame(t)` behavior where applicable, and regression fixtures. Test text length, multilingual typography, missing fonts, contrast, safe zones, duration extremes and overflow. Templates must escape text and validate data; props cannot inject arbitrary code. Human locks bind stable element IDs and properties. Pin template versions in the project so later library updates do not silently change earlier edits.
+
+Economy models select templates and parameters. Arbitrary procedural HTML/JS/Three.js/GSAP generation is optional, reviewed and sandboxed; reserve stronger models for tasks where the benchmark shows benefit, not as a blanket prerequisite.
+
+## Model routing and budgets
+
+| Tier | Typical jobs | Rule |
+| --- | --- | --- |
+| Local computation | Metadata, transcription, scene/beat signals, frame math, linting, rendering | No model token charge; record compute/time costs |
+| Economy | Shot ordering, rough cut, template fills, transcript edits, caption and reframe plans | Default where tool capability is sufficient |
+| Advanced | Original shot design, ambiguous creative direction, deeper critique, hard failure recovery | Opt-in or policy-approved with spend/usage caps |
+
+Potential economy models include available Flash, Haiku, DeepSeek or mini-tier coding models. These are examples, not guaranteed compatibility or pricing. Use capability flags (vision, tools, context, session support, usage reporting) rather than fixed vendor names. Phase 0 uses explicit model selection, records metrics and permits at most one bounded repair attempt after a lint failure; automatic escalation is deferred. Do not switch providers or send additional private content without user permission. Later policies may implement Economy, Balanced and Creative modes with explicit spend ceilings and escalation consent.
+
+## Structured diagnostics
+
+Return actionable errors such as `SOURCE_RANGE_OUT_OF_BOUNDS`, `STALE_REVISION`, `LOCKED_PROPERTY`, `MISSING_ASSET` or `TEMPLATE_PROPS_INVALID`, with clip ID, relevant limit and possible correction. A failed repair ends in a reviewable failure, never an infinite loop or silent fallback. Record allowlisted local usage metrics, tool counts and retries when observable, not raw tool arguments or prompts; follow [telemetry and diagnostics](10-telemetry-diagnostics.md) and provider-specific consent; if usage is not exposed by the provider, mark it unavailable.
