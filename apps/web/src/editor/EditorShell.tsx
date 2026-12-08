@@ -81,7 +81,7 @@ export function EditorShell({
           <span className="kator-editor-header__title">Kator</span>
           <StatusBadge tone="neutral" label={`Schema v${PHASE_0_PROJECT_SCHEMA_VERSION}`} />
           <span className="kator-editor-header__project">
-            {project ? `${project.projectName} (r${project.revision})` : 'No project open'}
+            {project ? `${project.projectName} (${project.revision})` : 'No project open'}
           </span>
         </div>
 

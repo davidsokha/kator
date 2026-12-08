@@ -2,13 +2,13 @@ import { createRationalTime } from '@kator/core';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 /**
- * Synthetic read-only fixture enabled only via `?fixture=demo` for manual UX review
+ * Synthetic read-only fixture enabled only in dev/test via `?fixture=demo` for manual UX review
  * and browser interaction testing. Never used as production default project state.
  */
 export const DEMO_WORKSPACE_FIXTURE: WorkspaceProjectView = {
   projectId: 'proj-demo-fixture',
   projectName: 'Gate 4 Review Fixture',
-  revision: 4,
+  revision: 'rev-0004',
   fpsNumerator: 30000,
   fpsDenominator: 1001,
   media: [
@@ -97,3 +97,13 @@ export const DEMO_WORKSPACE_FIXTURE: WorkspaceProjectView = {
     },
   ],
 };
+
+/**
+ * Resolves the synthetic demo fixture strictly in development/test contexts (`isDev === true`)
+ * when `?fixture=demo` is present; always returns `null` in production builds.
+ */
+export function resolveDevDemoFixture(search: string, isDev: boolean): WorkspaceProjectView | null {
+  if (!isDev) return null;
+  const params = new URLSearchParams(search);
+  return params.get('fixture') === 'demo' ? DEMO_WORKSPACE_FIXTURE : null;
+}

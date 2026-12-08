@@ -7,7 +7,7 @@ import type { WorkspaceProjectView } from './workspace-store.js';
 const POPULATED_PROJECT: WorkspaceProjectView = {
   projectId: 'proj-fixture',
   projectName: 'Kator Fixture Edit',
-  revision: 2,
+  revision: 'rev-0002',
   fpsNumerator: 30000,
   fpsDenominator: 1001,
   media: [
@@ -79,7 +79,7 @@ describe('EditorShell accessible workspace rendering', () => {
   it('renders populated timeline clips with locked and missing media indicators', () => {
     const html = renderToStaticMarkup(<EditorShell initialProject={POPULATED_PROJECT} />);
 
-    expect(html).toContain('Kator Fixture Edit (r2)');
+    expect(html).toContain('Kator Fixture Edit (rev-0002)');
     expect(html).toContain('29.97 fps');
     expect(html).toContain('Intro Clip');
     expect(html).toContain('Offline B-Roll');

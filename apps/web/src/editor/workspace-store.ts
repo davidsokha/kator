@@ -1,4 +1,4 @@
-import type { RationalTime } from '@kator/contracts';
+import type { ProjectMetadata, RationalTime } from '@kator/contracts';
 import {
   addRationalTime,
   compareRationalTime,
@@ -6,6 +6,8 @@ import {
   CoreValidationError,
   createRationalTime,
   rationalTimeToSeconds,
+  subtractRationalTime,
+  type ParsedFilmDocument,
 } from '@kator/core';
 
 export const LAYOUT_LIMITS = {
@@ -56,12 +58,123 @@ export interface TimelineClipView {
 export interface WorkspaceProjectView {
   readonly projectId: string;
   readonly projectName: string;
-  readonly revision: number;
+  readonly revision: string;
   readonly fpsNumerator: number;
   readonly fpsDenominator: number;
   readonly media: readonly MediaItemView[];
   readonly tracks: readonly TimelineTrackView[];
   readonly clips: readonly TimelineClipView[];
+}
+
+function inferTrackKind(trackId: string, firstTag?: string): 'video' | 'audio' | 'overlay' {
+  const lower = trackId.toLowerCase();
+  if (lower.startsWith('a') || lower.includes('audio') || firstTag === 'audio') {
+    return 'audio';
+  }
+  if (
+    lower.startsWith('t') ||
+    lower.includes('title') ||
+    lower.includes('overlay') ||
+    firstTag === 'iframe'
+  ) {
+    return 'overlay';
+  }
+  return 'video';
+}
+
+function inferMediaKind(codec: string, aliasPath: string): MediaKind {
+  const lower = `${codec} ${aliasPath}`.toLowerCase();
+  if (
+    lower.includes('wav') ||
+    lower.includes('aac') ||
+    lower.includes('mp3') ||
+    lower.includes('pcm') ||
+    lower.includes('flac')
+  ) {
+    return 'audio';
+  }
+  if (
+    lower.includes('png') ||
+    lower.includes('jpg') ||
+    lower.includes('jpeg') ||
+    lower.includes('webp')
+  ) {
+    return 'image';
+  }
+  return 'video';
+}
+
+/** Projects canonical Gate 3 ProjectMetadata + ParsedFilmDocument into read-only EditorShell view state. */
+export function projectSnapshotToWorkspaceView(input: {
+  readonly metadata: ProjectMetadata;
+  readonly document?: ParsedFilmDocument;
+}): WorkspaceProjectView {
+  const { metadata, document } = input;
+  const lockedClipIds = new Set(metadata.locks.map((lock) => lock.clipId));
+
+  const media: MediaItemView[] = metadata.assets.map((asset) => {
+    const filename = asset.aliasPath.split('/').pop() ?? asset.assetId;
+    return {
+      id: asset.assetId,
+      name: filename,
+      kind: inferMediaKind(asset.codec, asset.aliasPath),
+      durationSeconds: rationalTimeToSeconds(asset.duration),
+      timebaseNumerator: asset.duration.rateNumerator,
+      timebaseDenominator: asset.duration.rateDenominator,
+      status: 'ready',
+    };
+  });
+
+  const tracks: TimelineTrackView[] = [];
+  const clips: TimelineClipView[] = [];
+
+  if (document) {
+    for (const track of document.tracks) {
+      const firstClip = track.clips[0];
+      tracks.push({
+        id: track.id,
+        label: track.id,
+        kind: inferTrackKind(track.id, firstClip?.tag),
+        locked: track.locked,
+        muted: false,
+      });
+
+      for (const clip of track.clips) {
+        const matchedAsset = metadata.assets.find(
+          (asset) =>
+            asset.aliasPath === clip.sourcePath ||
+            asset.locator === clip.sourcePath ||
+            asset.assetId === clip.sourcePath,
+        );
+        const rawLabel = clip.attrs['data-label'];
+        const label = typeof rawLabel === 'string' && rawLabel.trim() ? rawLabel : clip.id;
+        clips.push({
+          id: clip.id,
+          mediaId: matchedAsset?.assetId ?? clip.sourcePath,
+          trackId: track.id,
+          label,
+          startTime: clip.at,
+          durationTime: subtractRationalTime(clip.sourceOut, clip.sourceIn),
+          locked: track.locked || lockedClipIds.has(clip.id),
+          missing:
+            clip.tag !== 'iframe' &&
+            matchedAsset === undefined &&
+            !clip.sourcePath.startsWith('template:'),
+        });
+      }
+    }
+  }
+
+  return {
+    projectId: metadata.projectId,
+    projectName: metadata.name,
+    revision: metadata.activeRevision,
+    fpsNumerator: document?.timebase.rateNumerator ?? metadata.defaultTimebase.rateNumerator,
+    fpsDenominator: document?.timebase.rateDenominator ?? metadata.defaultTimebase.rateDenominator,
+    media,
+    tracks,
+    clips,
+  };
 }
 
 /** Transient UI-only workspace state. Never creates project revisions or Git history. */
@@ -559,35 +672,35 @@ export type TransientUiToolCommand =
       readonly tool: 'seek';
       readonly targetClientId: string;
       readonly targetProjectId: string;
-      readonly expectedRevision?: number | undefined;
+      readonly expectedRevision?: string | undefined;
       readonly time: RationalTime;
     }
   | {
       readonly tool: 'select_clip';
       readonly targetClientId: string;
       readonly targetProjectId: string;
-      readonly expectedRevision?: number | undefined;
+      readonly expectedRevision?: string | undefined;
       readonly clipId: string;
     }
   | {
       readonly tool: 'select_media';
       readonly targetClientId: string;
       readonly targetProjectId: string;
-      readonly expectedRevision?: number | undefined;
+      readonly expectedRevision?: string | undefined;
       readonly mediaId: string;
     }
   | {
       readonly tool: 'open_panel';
       readonly targetClientId: string;
       readonly targetProjectId: string;
-      readonly expectedRevision?: number | undefined;
+      readonly expectedRevision?: string | undefined;
       readonly panel: RightPanelTab;
     }
   | {
       readonly tool: 'set_zoom';
       readonly targetClientId: string;
       readonly targetProjectId: string;
-      readonly expectedRevision?: number | undefined;
+      readonly expectedRevision?: string | undefined;
       readonly pxPerSecond: number;
     };
 
@@ -638,18 +751,18 @@ export function executeTransientUiTool(
     };
   }
   if (command.expectedRevision !== undefined) {
-    if (!Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) {
+    if (!command.expectedRevision.trim()) {
       return {
         ok: false,
         code: 'INVALID_ARGUMENT',
-        reason: 'expectedRevision must be a non-negative integer.',
+        reason: 'expectedRevision must be a non-empty revision string.',
       };
     }
     if (command.expectedRevision !== project.revision) {
       return {
         ok: false,
         code: 'STALE_REVISION',
-        reason: `Expected revision r${command.expectedRevision}, but active project is r${project.revision}.`,
+        reason: `Expected revision ${command.expectedRevision}, but active project is ${project.revision}.`,
       };
     }
   }

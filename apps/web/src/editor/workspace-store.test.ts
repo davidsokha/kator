@@ -17,7 +17,7 @@ function createFixtureProject(): WorkspaceProjectView {
   return {
     projectId: 'proj-01',
     projectName: 'Kator Demo',
-    revision: 3,
+    revision: 'rev-0003',
     fpsNumerator: 30000,
     fpsDenominator: 1001,
     media: [
@@ -189,7 +189,7 @@ describe('workspace selection and reconciliation', () => {
 
     const updatedProject: WorkspaceProjectView = {
       ...project,
-      revision: 4,
+      revision: 'rev-0004',
       clips: project.clips.filter((clip) => clip.id !== 'c2'),
     };
     const reconciled = reconcileSelection(state, updatedProject);
@@ -365,7 +365,7 @@ describe('executeTransientUiTool scoped bridge', () => {
         tool: 'seek',
         targetClientId: 'window-a',
         targetProjectId: 'proj-01',
-        expectedRevision: 2,
+        expectedRevision: 'rev-0002',
         time: createRationalTime('30', 30000, 1001),
       }),
     ).toMatchObject({ ok: false, code: 'STALE_REVISION' });

@@ -68,7 +68,7 @@ function InspectorBody({
           <dt>Selection</dt>
           <dd>{selectedClips.length} timeline clips (mixed values)</dd>
           <dt>Revision</dt>
-          <dd className="kator-mono">r{project.revision}</dd>
+          <dd className="kator-mono">{project.revision}</dd>
         </dl>
       );
     }
@@ -90,7 +90,7 @@ function InspectorBody({
           <dt>Duration</dt>
           <dd className="kator-mono">{rationalTimeToSeconds(clip.durationTime).toFixed(3)}s</dd>
           <dt>Authority</dt>
-          <dd>Read-only committed state (r{project.revision})</dd>
+          <dd>Read-only committed state ({project.revision})</dd>
         </dl>
       </>
     );

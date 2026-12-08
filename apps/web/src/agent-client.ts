@@ -3,15 +3,18 @@ import type {
   AgentSessionRecord,
   AgentUsageMetrics,
   CheckpointRecord,
+  EditRequest,
   PermissionRequestRecord,
   ProjectMetadata,
   ProposalRecord,
   ProviderKind,
   RecoveryJournalRecord,
 } from '@kator/contracts';
+import type { ParsedFilmDocument } from '@kator/core';
 
 export interface ProjectSnapshotResponse {
   readonly metadata: ProjectMetadata;
+  readonly document?: ParsedFilmDocument;
   readonly checkpoints: readonly CheckpointRecord[];
   readonly proposals: readonly ProposalRecord[];
   readonly sessions: readonly AgentSessionRecord[];
@@ -171,5 +174,27 @@ export class KatorAgentRpcClient {
       `/api/projects/${encodeURIComponent(projectId)}/proposals/${encodeURIComponent(proposalId)}/reject`,
       { reason },
     );
+  }
+
+  applyHumanEdit(projectId: string, editRequest: EditRequest): Promise<unknown> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/commands`,
+      editRequest,
+    );
+  }
+
+  restoreCheckpoint(projectId: string, checkpointId: string, requestId?: string): Promise<unknown> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
+      requestId ? { requestId } : {},
+    );
+  }
+
+  reconcileRecovery(projectId: string, strategy: 'rollback' | 'complete_commit'): Promise<unknown> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/reconcile`, {
+      strategy,
+    });
   }
 }
