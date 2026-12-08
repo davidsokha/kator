@@ -57,6 +57,12 @@ No functional limitation was found on the documented route, so **Kator uses it**
 - The container runs as the host uid so the relay can reach the `0600` socket.
 - Before sign-in, the contained status check reported `loggedIn: false` and `authMethod: none`. This confirms there is no inherited credential and no silent API fallback.
 
+### What is validated and what is not
+
+The nine checks validate the **native acceptance path**: `claude-native-acceptance.test.ts`, `claude-mcp-socket.ts`, `kator-mcp-relay.mjs` and the harness container. They prove that the documented interfaces support Kator's contract end to end.
+
+They do **not** validate the application adapter. `ClaudeCliAdapter` (`claude-adapter.ts`) is still the legacy one-shot route: `--print`, `--no-session-persistence`, `--json-schema` output, an empty MCP config, `supportsNativeResume = false` and, in the Docker runtime, `--bare` with a dedicated API key. The session manager and UI do not use the validated path yet. Section 9 describes the smallest integration.
+
 ## 5. Offline evidence
 
 - **Probe** (`tests/gate-3-harness/probe-claude-stream.mjs`) ran with `--network none`, a read-only root, uid 10001 and no capabilities. Every request declared exactly one tool, `mcp__kator__get_project_summary`. Kator received one `tools/call` through the relay, and its result reached the model. A second turn, `SIGINT` cancellation with no tool calls, and `--resume` with history intact all passed. The run had zero control frames and no leftover containers. See [evidence](evidence/gate-3/claude-stream-preflight.json).
@@ -105,3 +111,17 @@ Kator makes no automatic retries, model changes or effort escalation. A usage-li
 ## 8. Release requirement: Anthropic Commercial Terms
 
 Anthropic states that "preinstalling or running Claude Code in your products or services … requires agreeing to our Commercial Terms of Service". The owner treated the Gate 3 runs as personal use of their own installed Claude Code and subscription on their own machine. That is the same user-facing model T3 Code documents ("drives your Claude Code installation, login"), and T3 Code does not ask its users to accept Commercial Terms. Before Kator ships Claude support, the owner must accept the Commercial Terms or obtain clarification from Anthropic. This is not legal advice.
+
+## 9. Smallest application integration (pending)
+
+This connects the validated path to `ProviderAdapter` and `AgentSessionManager` without new provider infrastructure. It does not cover the editor UI or production containment.
+
+1. **`ClaudeCliAdapter.runTurn`.** Start one CLI process with `--session-id <uuid>`, using the same arguments as the acceptance test. Write `ctx.prompt` as one `user` line and finish at the `result` frame. Return `providerResumable: true` and `providerSessionRef: <uuid>`. Set `supportsNativeResume = true`.
+2. **`resumeTurn`.** Identical, but with `--resume <providerSessionRef>`. The session manager already routes resumable sessions here.
+3. **Tools.** Serve `startKatorMcpSocket` from the sandbox root and dispatch to `ctx.callTool`. Before `propose_revision` is dispatched, the adapter calls `ctx.requestPermission`, the same gate that `stageCliProposal` uses, so staging stays behind the owner's permission prompt and approval stays in `approveProposal`.
+4. **Cancellation.** Map `ctx.signal` to `SIGINT` on the CLI. Report `error_during_execution` after the abort as `SESSION_CANCELLED`.
+5. **Streaming and usage.** Map `stream_event` text deltas to `assistant.delta`. Take usage from the `result` frame. Record the CLI's cost estimate only as an estimate.
+6. **Launch.** Keep the existing trusted `dockerRuntime` launch. Replace the Claude API-key requirement and `--bare` with the Claude Code profile volume, so the user signs in with `claude auth login`. Mount the socket directory and the relay read-only. This is the only policy change: live Claude execution no longer requires `ANTHROPIC_API_KEY`. It still never reads or forwards one.
+7. **Removal.** Delete the one-shot `--print`/`--json-schema`/`--bare` route and its API-key-only tests once the native route covers their cases.
+
+Acceptance: the existing offline fixture runs through `AgentSessionManager` (start, stage, approve, resume, cancel), with the same nine checks.

@@ -77,7 +77,13 @@ export async function handleMcpMessage(
         result: { isError: true, content: [{ type: 'text', text: 'Tool unavailable' }] },
       };
     }
-    const outcome = await call(name, args);
+    let outcome: Awaited<ReturnType<KatorMcpCall>>;
+    try {
+      outcome = await call(name, args);
+    } catch {
+      // A failing tool must still answer its request id; details stay server-side.
+      outcome = { isError: true, text: 'Tool failed' };
+    }
     return {
       jsonrpc: '2.0',
       id,
@@ -105,35 +111,45 @@ export async function startKatorMcpSocket(
     let chain = Promise.resolve();
     let buffered = '';
     const handleLine = (line: string) => {
-      chain = chain.then(async () => {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(line);
-        } catch {
-          connection.write(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              id: null,
-              error: { code: -32700, message: 'Parse error' },
-            }) + '\n',
-          );
-          return;
-        }
-        const reply = await handleMcpMessage(parsed, tools, call);
-        if (reply && !connection.destroyed) connection.write(JSON.stringify(reply) + '\n');
-      });
+      chain = chain
+        .then(async () => {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(line);
+          } catch {
+            connection.write(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: null,
+                error: { code: -32700, message: 'Parse error' },
+              }) + '\n',
+            );
+            return;
+          }
+          const reply = await handleMcpMessage(parsed, tools, call);
+          if (reply && !connection.destroyed) connection.write(JSON.stringify(reply) + '\n');
+        })
+        // An unexpected failure ends this connection instead of stalling later replies.
+        .catch(() => {
+          connection.destroy();
+        });
     };
     connection.setEncoding('utf8');
     connection.on('data', (chunk: string) => {
+      if (connection.destroyed) return;
       buffered += chunk;
       let newline = buffered.indexOf('\n');
       while (newline >= 0) {
         const line = buffered.slice(0, newline).replace(/\r$/, '');
         buffered = buffered.slice(newline + 1);
+        // Every message is bounded, whether or not it is newline-terminated.
+        if (Buffer.byteLength(line) > MAX_MCP_LINE_BYTES) {
+          connection.destroy();
+          return;
+        }
         if (line.trim()) handleLine(line);
         newline = buffered.indexOf('\n');
       }
-      // Bound an unterminated line instead of buffering it without limit.
       if (Buffer.byteLength(buffered) > MAX_MCP_LINE_BYTES) connection.destroy();
     });
   });

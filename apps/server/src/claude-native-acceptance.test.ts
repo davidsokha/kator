@@ -326,7 +326,8 @@ it.skipIf(!offline && !liveArgs)(
       evidence.usage.push(result.usage ?? null);
       evidence.reportedCostUsd.push(result.total_cost_usd ?? null);
     };
-    try {
+    // Turns run in one function so every mode reaches the shared cleanup assertions below.
+    const runTurns = async () => {
       // Turn 1: native session assigned by Kator.
       const name1 = `kator-claude-${randomUUID()}`;
       names.push(name1);
@@ -443,11 +444,18 @@ it.skipIf(!offline && !liveArgs)(
         resultSubtype: result3?.subtype ?? null,
         toolCallsAfterSignal: evidence.toolCalls.length - callsBefore,
       };
-      expect(evidence.toolCalls.slice(callsBefore)).not.toContain('propose_revision');
+      // SIGINT must end the turn as a reported interruption, not a crash or a silent success.
+      expect(result3?.subtype).toBe('error_during_execution');
+      expect(result3?.session_id).toBe(sessionId);
+      expect(exit.code).toBe(0);
+      expect(evidence.toolCalls.slice(callsBefore)).toEqual([]);
       expect(projectManager.readState().filmHtml).toBe(accepted);
       evidence.unchangedAfterCancellation = true;
       expect(evidence.streamEvents).toBeGreaterThan(0);
       expect(evidence.sessionIdStable).toBe(true);
+    };
+    try {
+      await runTurns();
     } finally {
       evidence.originalUnchanged = sha256Hex(fs.readFileSync(sourcePath)) === sourceHash;
       evidence.elapsedMs = Date.now() - start;

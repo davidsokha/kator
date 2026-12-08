@@ -83,6 +83,27 @@ describe('handleMcpMessage', () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it('answers a rejected tool call with an error result for the same id', async () => {
+    const call = vi.fn(async () => {
+      throw new Error('private detail /home/user/project');
+    });
+    const reply = await handleMcpMessage(
+      {
+        jsonrpc: '2.0',
+        id: 8,
+        method: 'tools/call',
+        params: { name: 'get_project_summary', arguments: {} },
+      },
+      tools,
+      call,
+    );
+    expect(reply).toEqual({
+      jsonrpc: '2.0',
+      id: 8,
+      result: { isError: true, content: [{ type: 'text', text: 'Tool failed' }] },
+    });
+  });
+
   it('ignores notifications and rejects unknown methods and invalid envelopes', async () => {
     const call = vi.fn();
     expect(
@@ -101,13 +122,13 @@ describe('handleMcpMessage', () => {
 });
 
 describe('startKatorMcpSocket', () => {
-  async function withSocket(run: (socketPath: string) => Promise<void>) {
+  async function withSocket(
+    run: (socketPath: string) => Promise<void>,
+    call = vi.fn(async () => ({ isError: false, text: 'ok' })),
+  ) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-mcp-'));
     const socketPath = path.join(dir, 'kator-mcp.sock');
-    const server = await startKatorMcpSocket(socketPath, tools, async () => ({
-      isError: false,
-      text: 'ok',
-    }));
+    const server = await startKatorMcpSocket(socketPath, tools, call);
     try {
       expect(fs.statSync(socketPath).mode & 0o777).toBe(0o600);
       await run(socketPath);
@@ -159,5 +180,28 @@ describe('startKatorMcpSocket', () => {
       client.write('x'.repeat(MAX_MCP_LINE_BYTES + 1));
       await closed;
     });
+  });
+
+  it('closes a connection that sends an oversized terminated message without dispatch', async () => {
+    const call = vi.fn(async () => ({ isError: false, text: 'ok' }));
+    await withSocket(async (socketPath) => {
+      const client = net.connect(socketPath);
+      client.on('error', () => {});
+      const replies: string[] = [];
+      client.on('data', (chunk) => replies.push(chunk.toString()));
+      const closed = new Promise((resolve) => client.on('close', resolve));
+      const padding = 'x'.repeat(MAX_MCP_LINE_BYTES);
+      client.write(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'get_project_summary', arguments: { padding } },
+        }) + '\n',
+      );
+      await closed;
+      expect(replies).toEqual([]);
+    }, call);
+    expect(call).not.toHaveBeenCalled();
   });
 });
