@@ -40,3 +40,13 @@ docker run --rm --network none --read-only --user 10001:10001 \
 ```
 
 The probe generates the installed binary's schema and checks initialization, signed-out account state and ephemeral thread allocation. It sends no prompt or provider credentials.
+
+### Codex native login fallback
+
+Use this controlled test only when the existing sign-in cannot be reused inside a verified boundary. With `KATOR_CODEX_NATIVE_BIN` set to the absolute path of the installed ELF executable, run the following in your own interactive terminal:
+
+```sh
+node tests/gate-3-harness/verify-restricted-egress.mjs --codex-native-login
+```
+
+Follow Codex's device sign-in instructions in your browser. Device sign-in may require enabling it in ChatGPT security settings. Codex writes its own state to the local `kator-gate3-codex-native` Docker volume. Kator does not inspect or copy that state. Use `--codex-native-status` with the same binary to check the profile afterward. The login and status commands run behind the existing restricted gateway and do not start inference. This profile is test infrastructure, not a production requirement.

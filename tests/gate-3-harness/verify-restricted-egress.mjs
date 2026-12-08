@@ -35,7 +35,23 @@ function assert(condition, message) {
 }
 
 const runLive = process.argv.includes('--live-provider-app');
-const subscriptionNetworkCheck = process.argv.includes('--subscription-network-check');
+const codexLogin = process.argv.includes('--codex-native-login');
+const codexStatus = process.argv.includes('--codex-native-status');
+const codexProfileProbe = codexLogin || codexStatus;
+const subscriptionNetworkCheck =
+  process.argv.includes('--subscription-network-check') || codexProfileProbe;
+const profileVolume = 'kator-gate3-codex-native';
+if (codexProfileProbe) {
+  assert(
+    !runLive && !(codexLogin && codexStatus),
+    'Select only one Codex native profile operation',
+  );
+  assert(
+    !codexLogin || (process.stdin.isTTY && process.stdout.isTTY),
+    'Run Codex native login from your interactive terminal',
+  );
+}
+
 if (runLive && (subscriptionNetworkCheck || process.env.KATOR_PROVIDER_AUTH_MODE !== 'api-key')) {
   throw new Error(
     'Select explicit api-key mode for the optional API acceptance path. Subscription execution awaits isolated native sign-in verification.',
@@ -62,6 +78,8 @@ if (runLive) {
 
 let gatewayCreated = false;
 let clientCreated = false;
+const profileClient = `kator-g3-codex-profile-${suffix}`;
+let profileClientAttempted = false;
 let result;
 try {
   const dockerInfo = JSON.parse(docker(['info', '--format', '{{json .}}']));
@@ -245,6 +263,75 @@ try {
     { mode: 0o600 },
   );
   process.stdout.write(`${JSON.stringify(evidence, null, 2)}\n`);
+  if (codexProfileProbe) {
+    const requestedBinary = process.env.KATOR_CODEX_NATIVE_BIN;
+    assert(
+      requestedBinary && path.isAbsolute(requestedBinary),
+      'Set KATOR_CODEX_NATIVE_BIN to the installed native binary',
+    );
+    const binary = fs.realpathSync(requestedBinary);
+    assert(!/[,"\r\n]/.test(binary), 'Invalid Docker bind path');
+    const fd = fs.openSync(binary, 'r');
+    try {
+      const magic = Buffer.alloc(4);
+      fs.readSync(fd, magic, 0, 4, 0);
+      assert(magic.equals(Buffer.from([127, 69, 76, 70])), 'Expected native Linux Codex binary');
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (codexLogin) docker(['volume', 'create', '--driver', 'local', profileVolume]);
+    const volume = JSON.parse(docker(['volume', 'inspect', profileVolume]))[0];
+    assert(
+      volume.Driver === 'local' && !Object.keys(volume.Options ?? {}).length,
+      'Unexpected profile volume configuration',
+    );
+    profileClientAttempted = true;
+    const args = [
+      'run',
+      '--rm',
+      '--name',
+      profileClient,
+      '--network',
+      clientNetwork,
+      '--read-only',
+      '--cap-drop=ALL',
+      '--cap-add=NET_ADMIN',
+      '--cap-add=SETUID',
+      '--cap-add=SETGID',
+      '--cap-add=CHOWN',
+      '--security-opt=no-new-privileges:true',
+      '--pids-limit',
+      '128',
+      '--tmpfs',
+      '/tmp:rw,nosuid,nodev,size=64m',
+      '--mount',
+      `type=bind,src=${binary},dst=/opt/kator-provider,readonly`,
+      '--mount',
+      `type=volume,src=${profileVolume},dst=/var/lib/kator-codex`,
+      '--workdir',
+      '/work',
+      '--entrypoint',
+      '/bin/sh',
+      ...(codexLogin ? ['-it'] : []),
+      image,
+      '/opt/kator-gate3-harness/provider-entrypoint.sh',
+      gatewayAddress,
+      'codex-profile',
+      '10001',
+      '10001',
+      'codex',
+      '-c',
+      'forced_login_method="chatgpt"',
+      '-c',
+      'analytics.enabled=false',
+      'login',
+      ...(codexLogin ? ['--device-auth'] : ['status']),
+    ];
+    execFileSync('docker', args, {
+      stdio: 'inherit',
+      timeout: codexLogin ? 300_000 : 10_000,
+    });
+  }
   if (runLive) {
     execFileSync(
       'pnpm',
@@ -274,6 +361,13 @@ try {
     );
   }
 } finally {
+  if (profileClientAttempted) {
+    try {
+      docker(['rm', '-f', profileClient], { stdio: 'ignore', timeout: 5000 });
+    } catch {
+      // Docker normally removes the container when the CLI exits.
+    }
+  }
   if (clientCreated) {
     try {
       docker(['rm', '-f', client], { stdio: 'ignore' });

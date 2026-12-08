@@ -11,6 +11,10 @@ shift 5
 
 export HOME=/tmp/provider-home TMPDIR=/tmp
 export CODEX_HOME=/tmp/provider-home/.codex CLAUDE_CONFIG_DIR=/tmp/provider-home/.claude
+if [ "$mode" = codex-profile ]; then
+  [ "$provider" = codex ]
+  export CODEX_HOME=/var/lib/kator-codex
+fi
 mkdir -p "$CODEX_HOME" "$CLAUDE_CONFIG_DIR"
 chown "$uid:$gid" "$HOME" "$CODEX_HOME" "$CLAUDE_CONFIG_DIR"
 export HTTPS_PROXY="http://$gateway:3128" HTTP_PROXY="http://$gateway:3128"
@@ -24,6 +28,13 @@ if [ "$provider" = codex ]; then
   unset ANTHROPIC_API_KEY
 else
   unset OPENAI_API_KEY
+fi
+if [ "$mode" = codex-profile ]; then
+  exec setpriv --bounding-set=-all,+setuid,+setgid --inh-caps=-all --ambient-caps=-all \
+    --reuid="$uid" --regid="$gid" --clear-groups \
+    env -i HOME="$HOME" CODEX_HOME="$CODEX_HOME" TMPDIR=/tmp PATH=/usr/local/bin:/usr/bin:/bin \
+    HTTPS_PROXY="$HTTPS_PROXY" HTTP_PROXY="$HTTP_PROXY" TERM="${TERM:-dumb}" \
+    /bin/sh -c 'umask 077; chmod 0700 "$CODEX_HOME"; exec /opt/kator-provider "$@"' codex "$@"
 fi
 exec setpriv --bounding-set=-all,+setuid,+setgid --inh-caps=-all --ambient-caps=-all \
   --reuid="$uid" --regid="$gid" --clear-groups /opt/kator-provider "$@"
