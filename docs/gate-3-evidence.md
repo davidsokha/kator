@@ -125,7 +125,7 @@ Both runs used `gpt-6.2-sol` at low effort and the dedicated ChatGPT-managed pro
 
 **Phase A (read-only): passed.** One `get_project_summary` request was accepted and none were rejected. The turn completed and the composition was unchanged.
 
-**Phase B (editing): seven of the nine checks passed; cancellation was not verified.** All of these passed:
+**Phase B (editing): every check except cancellation passed.** All of these passed:
 
 - `get_project_summary`, then `propose_revision`, staged one reviewable trim.
 - The composition was byte-identical before approval.
