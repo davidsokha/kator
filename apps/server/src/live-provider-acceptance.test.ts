@@ -8,11 +8,14 @@ import type { ProjectMetadata, ProviderKind } from '@kator/contracts';
 import { createRationalTime, parseFilmComposition } from '@kator/core';
 import { ClaudeCliAdapter, CodexCliAdapter, ProjectManager, SessionManager } from './index.js';
 
-const acceptedLiveOptIn = false;
-if (process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1') {
-  throw new Error(
-    'Refusing live provider calls: this acceptance test still launches CLIs in the host process tree. Docker gateway controls do not yet contain the application runtime.',
-  );
+const offlineFixture = process.env['KATOR_PROVIDER_FIXTURE'] === '1';
+const acceptedLiveOptIn = process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1';
+const runAcceptance = offlineFixture || acceptedLiveOptIn;
+if (
+  acceptedLiveOptIn &&
+  (offlineFixture || process.env['KATOR_ACCEPT_PROVIDER_BILLING_RISK'] !== '1')
+) {
+  throw new Error('Live acceptance requires revised owner authorization for provider billing risk');
 }
 const tempDirs: string[] = [];
 
@@ -43,7 +46,7 @@ async function waitForPermission(
     const session = projectManager.store.getSession(sessionId);
     if (session?.status === 'failed' || session?.status === 'cancelled') {
       throw new Error(
-        `Provider session ended before proposal permission: ${session.errorCode ?? session.status}`,
+        `Provider session ended before proposal permission: ${session.errorMessage ?? session.errorCode ?? session.status}`,
       );
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -72,7 +75,7 @@ const providers: Array<{
 ];
 
 describe('opt-in isolated live provider acceptance (real external provider calls)', () => {
-  it.skipIf(!acceptedLiveOptIn)(
+  it.skipIf(!runAcceptance)(
     'runs the same synthetic-footage edit through Codex and Claude, reviews and accepts each staged proposal',
     async () => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-live-provider-'));
@@ -138,21 +141,44 @@ describe('opt-in isolated live provider acceptance (real external provider calls
       const sessionManager = new SessionManager(projectManager, {
         adapters,
         policy: {
-          allowLiveExecution: true,
+          allowLiveExecution: acceptedLiveOptIn,
+          acceptProviderBillingRisk: acceptedLiveOptIn,
+          allowHermeticTestExecutables: offlineFixture,
+          codexExecutablePath: providers[0]!.executable,
+          claudeExecutablePath: providers[1]!.executable,
+          codexReasoningEffort: process.env['KATOR_CODEX_EFFORT'] as NonNullable<
+            import('./agent/provider-adapter.js').ProviderRuntimePolicy['codexReasoningEffort']
+          >,
+          claudeReasoningEffort: process.env['KATOR_CLAUDE_EFFORT'] as NonNullable<
+            import('./agent/provider-adapter.js').ProviderRuntimePolicy['claudeReasoningEffort']
+          >,
+          dockerRuntime: {
+            networkId: process.env['KATOR_PROVIDER_NETWORK_ID'] ?? '',
+            gatewayIpv4: process.env['KATOR_PROVIDER_GATEWAY_IPV4'] ?? '',
+            imageId: process.env['KATOR_PROVIDER_IMAGE_ID'] ?? '',
+            offlineFixture,
+          },
           passProviderAuthEnv: true,
           osSandboxMode: 'required',
-          executionTimeoutMs: 180_000,
+          executionTimeoutMs: offlineFixture ? 8_000 : 25_000,
           maxStdoutBytes: 4 * 1024 * 1024,
         },
       });
       const providerEvidence: Array<Record<string, unknown>> = [];
 
       try {
-        for (const item of providers) {
+        for (const [index, item] of providers.entries()) {
+          if (index > 0) {
+            await projectManager.restoreCheckpoint(
+              metadata.activeRevision,
+              'restore-synthetic-acceptance-baseline',
+            );
+          }
           const model = process.env[item.modelEnv];
           if (!model) throw new Error(`${item.modelEnv} must be set explicitly`);
           const version = execFileSync(item.executable, ['--version'], {
             encoding: 'utf8',
+            env: { PATH: '/usr/bin:/bin', HOME: root },
             timeout: 10_000,
           }).trim();
           const session = sessionManager.startSession({
@@ -181,12 +207,17 @@ describe('opt-in isolated live provider acceptance (real external provider calls
           );
           const afterApproval = projectManager.readState();
           expect(accepted.revisionId).not.toBe(beforeApprovalRevision);
-          expect(parseFilmComposition(afterApproval.filmHtml).tracks).toHaveLength(1);
+          expect(afterApproval.document.tracks).toHaveLength(1);
+          expect(afterApproval.document.tracks[0]?.clips[0]?.sourceOut).toEqual(
+            createRationalTime('90', 30, 1),
+          );
           expect(projectManager.verifyOriginalsIntegrity()).toEqual({ ok: true, checkedCount: 1 });
           providerEvidence.push({
             provider: item.provider,
             version,
             model,
+            effort:
+              process.env[item.provider === 'codex' ? 'KATOR_CODEX_EFFORT' : 'KATOR_CLAUDE_EFFORT'],
             sessionStatus: completed.status,
             permissionApproved: true,
             proposalStatusBeforeApproval: proposal.status,
@@ -195,6 +226,66 @@ describe('opt-in isolated live provider acceptance (real external provider calls
             resultingRevision: accepted.revisionId,
           });
           expect(projectManager.store.getPermission(permissionId)?.status).toBe('approved');
+          if (offlineFixture) {
+            const terminal = [];
+            for (const mode of ['failure', 'cancel', 'timeout'] as const) {
+              const probe = sessionManager.startSession({
+                provider: item.provider,
+                model,
+                prompt: mode === 'failure' ? 'KATOR_FIXTURE_FAILURE' : 'KATOR_FIXTURE_HOLD',
+                consentGranted: true,
+              });
+              if (mode === 'cancel') {
+                const deadline = Date.now() + 4000;
+                let running = false;
+                while (Date.now() < deadline && !running) {
+                  running = Boolean(
+                    execFileSync(
+                      '/usr/bin/docker',
+                      [
+                        'ps',
+                        '--filter',
+                        `network=${process.env['KATOR_PROVIDER_NETWORK_ID']}`,
+                        '--filter',
+                        'name=kator-provider-',
+                        '--format',
+                        '{{.Names}}',
+                      ],
+                      { encoding: 'utf8', timeout: 1000 },
+                    ).trim(),
+                  );
+                  if (!running) await new Promise((resolve) => setTimeout(resolve, 50));
+                }
+                try {
+                  expect(running).toBe(true);
+                } finally {
+                  await sessionManager.cancelSession(probe.sessionId);
+                }
+              }
+              const settled = await sessionManager.waitForSessionSettled(probe.sessionId);
+              expect(settled.status).toBe(mode === 'cancel' ? 'cancelled' : 'failed');
+              if (mode === 'timeout') expect(settled.errorMessage).toContain('timed out');
+              expect(sessionManager.getSessionSnapshot(probe.sessionId).proposals).toHaveLength(0);
+              expect(
+                execFileSync(
+                  '/usr/bin/docker',
+                  [
+                    'ps',
+                    '-a',
+                    '--filter',
+                    `network=${process.env['KATOR_PROVIDER_NETWORK_ID']}`,
+                    '--filter',
+                    'name=kator-provider-',
+                    '--format',
+                    '{{.Names}}',
+                  ],
+                  { encoding: 'utf8', timeout: 1000 },
+                ).trim(),
+              ).toBe('');
+              terminal.push({ mode, status: settled.status, errorCode: settled.errorCode });
+            }
+            providerEvidence.at(-1)!['fixtureTerminalCases'] = terminal;
+          }
         }
 
         const finalFilmPath = path.join(projectDir, 'film.html');
@@ -209,11 +300,13 @@ describe('opt-in isolated live provider acceptance (real external provider calls
           schemaVersion: 1,
           executedAt: new Date().toISOString(),
           syntheticMediaOnly: true,
+          offlineFixture,
           providerCalls: providerEvidence,
           egress: {
-            osNetworkNamespaceIsolated: false,
-            control: 'shared-host-network-unrestricted',
-            note: 'Bubblewrap constrains filesystem and processes, but does not restrict destination hosts. Explicit KATOR_LIVE_PROVIDER_EGRESS_ACK is required for this harness.',
+            osNetworkNamespaceIsolated: true,
+            control: offlineFixture
+              ? 'internal-bridge-fixture-only'
+              : 'internal-bridge-provider-gateway',
           },
           integrity: {
             originalsSha256Unchanged: true,

@@ -65,6 +65,8 @@ export class CodexCliAdapter implements ProviderAdapter {
         ctx.policy.osSandboxMode ??
         (ctx.policy.allowLiveExecution || !usesOverride ? 'required' : 'auto'),
       allowLiveExecution: ctx.policy.allowLiveExecution,
+      dockerRuntime: ctx.policy.dockerRuntime,
+      acceptProviderBillingRisk: ctx.policy.acceptProviderBillingRisk,
     });
 
     try {
@@ -76,6 +78,26 @@ export class CodexCliAdapter implements ProviderAdapter {
       const args = [
         'exec',
         '--json',
+        ...(ctx.policy.dockerRuntime
+          ? [
+              '-c',
+              'model_provider="kator-api"',
+              '-c',
+              'model_providers.kator-api.name="Kator API"',
+              '-c',
+              `model_providers.kator-api.base_url=${JSON.stringify(
+                ctx.policy.dockerRuntime.offlineFixture
+                  ? `http://${ctx.policy.dockerRuntime.gatewayIpv4}:3128/v1`
+                  : 'https://api.openai.com/v1',
+              )}`,
+              '-c',
+              'model_providers.kator-api.env_key="OPENAI_API_KEY"',
+              '-c',
+              'model_providers.kator-api.request_max_retries=0',
+              '-c',
+              'model_providers.kator-api.stream_max_retries=0',
+            ]
+          : []),
         '--sandbox',
         'read-only',
         '--ephemeral',

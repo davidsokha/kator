@@ -34,6 +34,26 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+const runLive = process.argv.includes('--live-provider-app');
+if (runLive) {
+  assert(
+    process.env.KATOR_LIVE_PROVIDER_CONSENT === '1' &&
+      process.env.KATOR_ACCEPT_PROVIDER_BILLING_RISK === '1',
+    'Live runs require explicit owner consent and revised billing authorization',
+  );
+  for (const key of [
+    'KATOR_CODEX_BINARY',
+    'KATOR_CODEX_MODEL',
+    'KATOR_CODEX_EFFORT',
+    'OPENAI_API_KEY',
+    'KATOR_CLAUDE_BINARY',
+    'KATOR_CLAUDE_MODEL',
+    'KATOR_CLAUDE_EFFORT',
+    'ANTHROPIC_API_KEY',
+  ])
+    assert(process.env[key], `Missing ${key}`);
+}
+
 let gatewayCreated = false;
 let clientCreated = false;
 let result;
@@ -161,23 +181,8 @@ try {
     image,
     '-c',
     [
-      'iptables -P OUTPUT DROP',
-      'iptables -P INPUT DROP',
-      'ip6tables -P OUTPUT DROP',
-      'ip6tables -P INPUT DROP',
-      'iptables -A OUTPUT -o lo -j ACCEPT',
-      'iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT',
-      `iptables -A OUTPUT -d ${gatewayAddress} -p tcp --dport 3128 -j ACCEPT`,
-      'iptables -A INPUT -i lo -j ACCEPT',
-      'iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT',
-      'iptables -A OUTPUT -j REJECT',
-      'iptables -A INPUT -j REJECT',
-      'ip6tables -A OUTPUT -o lo -j ACCEPT',
-      'ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT',
-      'ip6tables -A INPUT -i lo -j ACCEPT',
-      'ip6tables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT',
-      'ip6tables -A OUTPUT -j REJECT',
-      'ip6tables -A INPUT -j REJECT',
+      'gateway="$KATOR_PROXY_HOST"',
+      '. /opt/kator-gate3-harness/provider-firewall.sh',
       'exec setpriv --bounding-set=-all,+setuid,+setgid --inh-caps=-all --ambient-caps=-all --reuid=10001 --regid=10001 --clear-groups node /opt/kator-gate3-harness/network-controls.mjs',
     ].join(' && '),
   ];
@@ -230,6 +235,34 @@ try {
     { mode: 0o600 },
   );
   process.stdout.write(`${JSON.stringify(evidence, null, 2)}\n`);
+  if (runLive) {
+    execFileSync(
+      'pnpm',
+      [
+        '--filter',
+        '@kator/server',
+        'exec',
+        'vitest',
+        'run',
+        'src/live-provider-acceptance.test.ts',
+        '--config',
+        '../../vitest.config.ts',
+      ],
+      {
+        cwd: path.resolve(here, '../..'),
+        timeout: 120_000,
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          KATOR_PROVIDER_FIXTURE: '0',
+          KATOR_PROVIDER_NETWORK_ID: networkInfo.Id,
+          KATOR_PROVIDER_GATEWAY_IPV4: gatewayAddress,
+          KATOR_PROVIDER_IMAGE_ID: docker(['image', 'inspect', image, '--format', '{{.Id}}']),
+          KATOR_LIVE_PROVIDER_EVIDENCE_PATH: path.join(evidenceDir, 'app-acceptance.json'),
+        },
+      },
+    );
+  }
 } finally {
   if (clientCreated) {
     try {

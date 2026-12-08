@@ -1,6 +1,6 @@
 # Gate 3 — Agent runtime, persistence, and CLI isolation evidence
 
-**Status:** Gate 3 acceptance remains pending. The follow-up adds symlink-safe cleanup, network-control probes, and a fail-closed live-run guard. Exact-head CI and a live acceptance run remain outstanding. The Docker controls are not live provider integration evidence. Workspace package scope remains locked to the four Phase 0 packages (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` unchanged from `origin/main` commit `a000209`).
+**Status:** Gate 3 acceptance remains pending both live provider workflows and revised owner billing authorization. The application fixture and gateway controls are verified offline. Sections 1–5 describe earlier runs. Workspace package scope remains locked to the four Phase 0 packages (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` unchanged from `origin/main` commit `a000209`).
 
 Machine-readable summary evidence is preserved in [gate-3-summary.json](evidence/gate-3/gate-3-summary.json) against [Gate 3 readiness](gate-3-readiness.md).
 
@@ -48,3 +48,11 @@ These tests verify the gateway and client routing controls only. The app/CLI run
 - The former host-launched opt-in path now fails closed. Do not set `KATOR_LIVE_PROVIDER_CONSENT` to run it: the app runtime is not yet inside the restricted network container.
 - Proposed model IDs for a later owner-authorized run are `gpt-6.2-astra` and `claude-sonnet-5`; the installed Codex CLI `0.174.0` and Claude Code `2.1.339` versions and account entitlements have not been authenticated against these IDs. Proposed API-key-only endpoints are `api.openai.com:443` and `api.anthropic.com:443`.
 - The proposed scope is two sessions, one shared synthetic four-second trim task per model, one staged proposal and approval per session, no real media, and an owner-set spend limit. No call or spend is authorized by this proposal. Exact token use, cost, account capability, latency and CLI compatibility remain unverified.
+
+## Application Docker verification
+
+The earlier entries describe historical runs. The application now launches the provider subprocess through the restricted Docker client boundary, with per-provider credentials, a pinned image, and a private read-only filesystem outside its temporary home. The existing gateway remains the live egress path. The offline test substitutes a loopback-free fixture on an internal Docker bridge.
+
+Both installed CLIs completed an offline proposal, passed Kator's permission and approval flow, and preserved the originals on reopen. The fixture separately exercised HTTP failure, cancellation during execution, timeout, and container cleanup for both CLIs. The fixture's usage values and CLI cost estimate are synthetic. See [application fixture evidence](evidence/gate-3/offline-app-runtime.json) and [serialized model and effort evidence](evidence/gate-3/offline-cli-requests.json).
+
+Kator does not retry sessions or escalate to another model. Claude Code issued three provider-internal requests after a terminal HTTP 400 in the direct request probe. A hard combined $5 ceiling is unverified. Live acceptance and Gate 3 approval remain pending revised owner authorization and both live workflows.

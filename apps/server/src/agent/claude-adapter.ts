@@ -72,6 +72,8 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         ctx.policy.osSandboxMode ??
         (ctx.policy.allowLiveExecution || !usesOverride ? 'required' : 'auto'),
       allowLiveExecution: ctx.policy.allowLiveExecution,
+      dockerRuntime: ctx.policy.dockerRuntime,
+      acceptProviderBillingRisk: ctx.policy.acceptProviderBillingRisk,
     });
 
     try {
@@ -81,6 +83,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       );
 
       const args = [
+        ...(ctx.policy.dockerRuntime ? ['--bare', '--max-turns', '1'] : []),
         '--print',
         '--output-format',
         'stream-json',
@@ -137,7 +140,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
             for (const block of content) {
               if (!block || typeof block !== 'object') continue;
               const b = block as Record<string, unknown>;
-              if (b['type'] === 'tool_use') {
+              if (b['type'] === 'tool_use' && b['name'] !== 'StructuredOutput') {
                 throw new ServerOperationError(
                   'PERMISSION_DENIED',
                   `Claude attempted disallowed tool "${String(b['name'] ?? 'unknown')}" despite restricted empty toolset`,
@@ -152,6 +155,13 @@ export class ClaudeCliAdapter implements ProviderAdapter {
             return;
           }
           if (evType === 'result') {
+            if (ev['is_error'] === true) {
+              throw new ServerOperationError(
+                'PROVIDER_UNAVAILABLE',
+                'Claude reported a failed turn',
+                502,
+              );
+            }
             if (ev['structured_output'] && typeof ev['structured_output'] === 'object') {
               structuredOutputRaw = JSON.stringify(ev['structured_output']);
             } else if (typeof ev['result'] === 'string') {
@@ -177,6 +187,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         );
       }
 
+      // Structured output is validated before staging.
       const rawOutput = structuredOutputRaw ?? lastText;
       const parsedProposal = parseStructuredProposalPayload(rawOutput);
       const staged = await stageCliProposal(ctx, parsedProposal);

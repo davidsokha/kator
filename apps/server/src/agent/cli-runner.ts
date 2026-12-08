@@ -163,6 +163,17 @@ export function assertAuthorizedCliInvocation(
       403,
     );
   }
+  if (
+    ctx.policy.dockerRuntime &&
+    (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(ctx.model) ||
+      !(provider === 'codex' ? ctx.policy.codexReasoningEffort : ctx.policy.claudeReasoningEffort))
+  ) {
+    throw new ServerOperationError(
+      'UNSUPPORTED_MUTATION',
+      'Docker provider requires explicit model and effort',
+      400,
+    );
+  }
   const overridePath =
     provider === 'codex' ? ctx.policy.codexExecutablePath : ctx.policy.claudeExecutablePath;
   const authorizedHermeticOverride = Boolean(

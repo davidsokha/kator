@@ -1,3 +1,4 @@
+import type { ProviderDockerRuntime } from './docker-provider.js';
 import type {
   AgentEventType,
   AgentUsageMetrics,
@@ -11,6 +12,8 @@ export type OsSandboxMode = 'required' | 'auto' | 'disabled';
 export interface ProviderRuntimePolicy {
   /** Must be explicitly enabled via config/env for live non-mock CLI network execution. */
   readonly allowLiveExecution: boolean;
+  readonly dockerRuntime?: ProviderDockerRuntime;
+  readonly acceptProviderBillingRisk?: boolean;
   /** Optional override binary path used by hermetic subprocess adapter tests or custom installs. */
   readonly codexExecutablePath?: string;
   readonly codexReasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh';

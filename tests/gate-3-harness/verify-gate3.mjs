@@ -142,7 +142,7 @@ function main() {
   const allowLiveClaude = process.argv.includes('--allow-live-claude');
   if (allowLiveCodex || allowLiveClaude || process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1') {
     throw new Error(
-      'Refusing live provider calls: the Gate 3 CLI acceptance path is not yet wired inside the destination-restricted Docker gateway harness.',
+      'Run live acceptance only through verify-restricted-egress.mjs --live-provider-app after revised owner authorization.',
     );
   }
 
@@ -208,12 +208,12 @@ function main() {
     },
     liveProviderStatus: {
       codex: {
-        status: 'blocked_restricted_runtime_not_wired',
-        note: 'Hermetic and gateway-control tests are not live integration evidence. The app runtime is not yet launched inside the destination-restricted Docker topology.',
+        status: 'pending_authorized_live_acceptance',
+        note: 'Offline application and gateway controls are verified separately. Live acceptance requires revised owner billing authorization.',
       },
       claude: {
-        status: 'blocked_restricted_runtime_not_wired',
-        note: 'Hermetic and gateway-control tests are not live integration evidence. The app runtime is not yet launched inside the destination-restricted Docker topology.',
+        status: 'pending_authorized_live_acceptance',
+        note: 'Offline application and gateway controls are verified separately. Live acceptance requires revised owner billing authorization.',
       },
     },
     liveProviderIntegrationVerified: false,

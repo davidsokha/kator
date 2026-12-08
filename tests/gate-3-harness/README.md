@@ -1,48 +1,23 @@
-# Gate 3 provider network acceptance harness
+# Gate 3 provider acceptance
 
-## Boundary
+The application launches each provider in a disposable Docker container on a dedicated internal IPv4 bridge. It checks the gateway and the pinned local image before launch. The provider container mounts only its native executable and the sandbox's read-only summaries and schema files. Its root filesystem is read-only, its home is temporary, and it has a private PID namespace. The startup script installs default-deny IPv4 and IPv6 rules, blocks Docker DNS, and drops capabilities before starting the provider. The only external connection permitted from the container is to the gateway. The gateway allows TLS connections to the public IPv4 destinations for the two official provider API hosts.
 
-The app's current provider launcher uses bubblewrap for filesystem and process containment, but it shares the host network namespace. `prepareProviderSandbox` now rejects every live launch until the app runtime itself is placed inside the Docker gateway topology below. The opt-in live acceptance test also fails closed. Never set an unrestricted-host-network acknowledgment to make a provider test run.
+## Offline checks
 
-The restricted-egress harness reuses the Gate 2 Docker image and verifies network controls independently. It creates a Docker `--internal` client network, a gateway attached to that network and a separate egress network, and a disposable client. The client installs IPv4 and IPv6 default-deny firewall policies, permits only the gateway's TCP/3128 endpoint plus loopback and established replies, then drops all Linux capabilities before running probes. There are no host binds, published ports, credentials, project mounts, or Docker socket mounts. The gateway accepts CONNECT only for `api.openai.com:443` and `api.anthropic.com:443`; its own IPv4/IPv6 firewall defaults to DROP and allows outbound TCP/443 only to public provider A records resolved for that run. The gateway process has no network-administration capability after installing the firewall.
-
-Run the no-credential network controls on a Linux Docker Engine:
-
-```sh
-node tests/gate-3-harness/verify-restricted-egress.mjs
-```
-
-The positive controls establish TLS to the provider API hosts and make unauthenticated `GET /v1/models` requests, which must receive an authentication denial. These are endpoint reachability checks, not model calls. Negative controls require the gateway to return 403 for `example.com` and require direct public-IP and Docker host-gateway connections to fail. Sanitized results are written under `tests/gate-3-harness/.out/`.
-
-This harness does **not** yet launch the Codex or Claude CLI inside the restricted container. So the gateway tests establish routing controls, but they do not establish contained provider execution or live provider integration. Both remain blocked pending wiring the app runtime into this topology and passing its own containment tests. Bubblewrap remains required for filesystem/process containment on its current host execution path.
-
-## Model and authentication proposal (no authorization implied)
-
-Official vendor documentation recommends `gpt-6.2-astra` for reasoning workloads including Codex CLI and lists `claude-sonnet-5` as an active Claude API model. Local CLI versions are Codex CLI `0.174.0` and Claude Code `2.1.339`. Account entitlement, organization policy, and whether those installed CLI builds accept those exact IDs have not been checked with authenticated calls.
-
-For a future owner-authorized run, use provider API-key authentication only: `OPENAI_API_KEY` to `api.openai.com:443` and `ANTHROPIC_API_KEY` to `api.anthropic.com:443`. Do not mount general CLI auth files, cookies, or OAuth state. The test should run the same one-trim task through each model using only the four-second synthetic clip and a sanitized project summary; no real footage or unrelated project data. Expected activity is two provider sessions, one per model, one staged proposal and one approval per session. Token usage and charge are currently unavailable; the harness must record returned usage metrics without inventing costs, and the owner must set an explicit spend limit before calls.
-
-No provider call may be made until all of the following are true: the CLI subprocess is launched inside the tested Docker topology; the positive and negative network controls pass; a human explicitly authorizes the exact model IDs, test task, authentication method, and spend limit. Hermetic tests and unauthenticated endpoint probes are not Gate 3 live acceptance evidence.
-
-Model references: [OpenAI reasoning model guidance](https://developers.openai.com/api/docs/guides/reasoning), [Anthropic model deprecations and active IDs](https://docs.anthropic.com/en/docs/about-claude/model-deprecations), [Codex CLI](https://developers.openai.com/codex/cli), [Claude Code authentication](https://docs.anthropic.com/en/docs/claude-code/iam).
-
-## Offline request verification with the installed CLIs
-
-Build the Gate 2 image if it is absent:
-
-```sh
-docker build -t kator-gate2-harness:phase0 tests/gate-2-harness
-```
-
-Run `node tests/gate-3-harness/run-offline-provider-runtime.mjs` with these environment variables:
+1. Run `node tests/gate-3-harness/verify-restricted-egress.mjs`. This builds the images and tests unauthenticated provider reachability and blocked destinations.
+2. Set the six variables below, then run `node tests/gate-3-harness/verify-offline-app.mjs`. The runner creates a separate internal bridge and a fixture using synthetic credentials. It uses the application adapters and the same container startup and cleanup path. The fixture emits structured editing proposals, rejects requests or holds them open for cancellation and timeout checks.
 
 | Provider | Native Linux ELF executable | Model | Effort |
 | --- | --- | --- | --- |
-| Codex | `KATOR_CODEX_NATIVE_BIN` | `KATOR_CODEX_MODEL` | `KATOR_CODEX_EFFORT` |
-| Claude Code | `KATOR_CLAUDE_NATIVE_BIN` | `KATOR_CLAUDE_MODEL` | `KATOR_CLAUDE_EFFORT` |
+| Codex | `KATOR_CODEX_BINARY` | `KATOR_CODEX_MODEL` | `KATOR_CODEX_EFFORT` |
+| Claude Code | `KATOR_CLAUDE_BINARY` | `KATOR_CLAUDE_MODEL` | `KATOR_CLAUDE_EFFORT` |
 
-Use the native Codex binary behind its npm launcher. The runner starts a separate read-only Docker container per CLI, with no external network, an isolated PID namespace, no capabilities, and two read-only file mounts for the CLI and probe. Each CLI receives only a synthetic key and a localhost test endpoint. The probe inspects the serialized inference requests and requires the exact model, effort and authentication header, plus exactly one request after a terminal HTTP 400. It prints only allowlisted metrics. The real server adapters take effort through `ProviderRuntimePolicy.codexReasoningEffort` and `ProviderRuntimePolicy.claudeReasoningEffort`. The model continues to come from the session configuration.
+Use the native Codex binary behind its npm launcher. Owner selections are `gpt-6.2-sol` at `low` and `claude-opus-5-5` at `medium`. The direct CLI request probe `run-offline-provider-runtime.mjs` uses the same model and effort variables and accepts binary paths through `KATOR_CODEX_NATIVE_BIN` and `KATOR_CLAUDE_NATIVE_BIN`.
 
-The owner's current selections replace the earlier model proposal for acceptance: Codex `gpt-6.2-sol` at `low` and Claude `claude-opus-5-5` at `medium`. Both serialized the selected effort in the offline probe. Claude emitted multiple inference requests on the error path, so the probe deliberately exits nonzero. The probe uses the vendor executables directly. The adapter integration tests separately check argument construction.
+Kator launches one CLI subprocess for each session and never retries failed sessions or selects a fallback model or higher effort. Its custom Codex provider disables request and stream retries. Claude Code can issue multiple internal requests within one CLI invocation. The terminal HTTP 400 probe observed three, all with the requested model and effort. The existing gateway restricts destinations at the TLS tunnel level and leaves vendor HTTP handling intact.
 
-The offline containers do not enable the gateway-backed application runtime. A live path needs a request-level control that rejects duplicate inference submissions and enforces a verified combined $5 ceiling before dispatch. The existing CONNECT gateway can restrict destinations but cannot enforce a dollar ceiling or count requests inside TLS. Provider entitlements, upstream effort handling, billed usage and cost require an authorized live run after those controls are verified.
+## Live acceptance
+
+The live route is `verify-restricted-egress.mjs --live-provider-app` with the six variables above and dedicated `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` credentials. Each CLI container receives only its own key. The runner requires `KATOR_LIVE_PROVIDER_CONSENT=1` and `KATOR_ACCEPT_PROVIDER_BILLING_RISK=1` after the owner specifically approves the revised billing terms. Those flags represent authorization and do not enforce a dollar limit. The live test runs one synthetic editing session per provider with a 25-second subprocess limit.
+
+OpenAI documents an optional project hard limit that stops future requests after tracked spend reaches the budget. Anthropic documents organization and workspace monthly spend limits. Those controls are provider-specific and do not establish a combined, exact $5 charge ceiling for two in-flight CLI sessions. The owner must approve the revised terms before any paid run. See [OpenAI project limits](https://help.openai.com/en/articles/9186755-managing-your-work-in-the-api-platform) and [Anthropic API limits](https://platform.claude.com/docs/en/api/rate-limits).

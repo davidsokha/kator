@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "executedAt": "2026-12-08T07:58:56.501Z",
+  "syntheticMediaOnly": true,
+  "offlineFixture": true,
+  "providerCalls": [
+    {
+      "provider": "codex",
+      "version": "codex-cli 0.174.0",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "sessionStatus": "completed",
+      "permissionApproved": true,
+      "proposalStatusBeforeApproval": "reviewable",
+      "proposalApproved": true,
+      "usage": {
+        "available": true,
+        "inputTokens": 12,
+        "outputTokens": 30,
+        "estimatedCostUsd": null,
+        "latencyMs": 5860
+      },
+      "resultingRevision": "rev-0002",
+      "fixtureTerminalCases": [
+        {
+          "mode": "failure",
+          "status": "failed",
+          "errorCode": "PROVIDER_UNAVAILABLE"
+        },
+        {
+          "mode": "cancel",
+          "status": "cancelled"
+        },
+        {
+          "mode": "timeout",
+          "status": "failed",
+          "errorCode": "PROVIDER_UNAVAILABLE"
+        }
+      ]
+    },
+    {
+      "provider": "claude",
+      "version": "2.1.339 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "effort": "medium",
+      "sessionStatus": "completed",
+      "permissionApproved": true,
+      "proposalStatusBeforeApproval": "reviewable",
+      "proposalApproved": true,
+      "usage": {
+        "available": true,
+        "inputTokens": 12,
+        "outputTokens": 30,
+        "estimatedCostUsd": 0.000648,
+        "latencyMs": 930
+      },
+      "resultingRevision": "rev-0004",
+      "fixtureTerminalCases": [
+        {
+          "mode": "failure",
+          "status": "failed",
+          "errorCode": "PROVIDER_UNAVAILABLE"
+        },
+        {
+          "mode": "cancel",
+          "status": "cancelled"
+        },
+        {
+          "mode": "timeout",
+          "status": "failed",
+          "errorCode": "PROVIDER_UNAVAILABLE"
+        }
+      ]
+    }
+  ],
+  "egress": {
+    "osNetworkNamespaceIsolated": true,
+    "control": "internal-bridge-fixture-only"
+  },
+  "integrity": {
+    "originalsSha256Unchanged": true,
+    "finalFilmSha256": "537c8f2d57dac6e67635521b93fd7f1625e779b2e1b3f323dcb3054b83dffbce",
+    "reopenedActiveRevision": "rev-0004"
+  }
+}

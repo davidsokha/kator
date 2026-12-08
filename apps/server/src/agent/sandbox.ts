@@ -1,3 +1,9 @@
+import {
+  assertProviderDockerRuntime,
+  dockerCommand,
+  dockerEnv,
+  type ProviderDockerRuntime,
+} from './docker-provider.js';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -13,7 +19,7 @@ export interface SandboxLaunchSpec {
   readonly env: Readonly<Record<string, string>>;
   readonly containedWithOsSandbox: boolean;
   /** Bubblewrap currently shares the host network namespace; this is never an egress allowlist. */
-  readonly networkEgressRestricted: false;
+  readonly networkEgressRestricted: boolean;
   readonly isolatedHomeDir: string;
   readonly workspaceDir: string;
 }
@@ -183,17 +189,35 @@ export function prepareProviderSandbox(input: {
   readonly osSandboxMode: OsSandboxMode;
   readonly allowLiveExecution: boolean;
   readonly hostEnv?: NodeJS.ProcessEnv;
+  readonly dockerRuntime?: ProviderDockerRuntime | undefined;
+  readonly acceptProviderBillingRisk?: boolean | undefined;
 }): PreparedProviderSandbox {
   const hostEnv = input.hostEnv ?? process.env;
-  if (input.allowLiveExecution) {
+  const docker = input.dockerRuntime;
+  if (
+    input.allowLiveExecution &&
+    (!docker ||
+      docker.offlineFixture ||
+      !input.acceptProviderBillingRisk ||
+      !input.passProviderAuthEnv)
+  ) {
     throw new ServerOperationError(
       'PERMISSION_DENIED',
       'Live provider execution is disabled until the CLI is launched inside the destination-restricted Docker gateway harness',
       403,
     );
   }
-  let useOsSandbox = false;
-  if (input.osSandboxMode === 'required' || input.allowLiveExecution) {
+  if (docker) assertProviderDockerRuntime(docker);
+  const credentialName = input.provider === 'codex' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY';
+  if (input.allowLiveExecution && !hostEnv[credentialName]) {
+    throw new ServerOperationError(
+      'PROVIDER_CONSENT_REQUIRED',
+      'Dedicated provider API key required',
+      403,
+    );
+  }
+  let useOsSandbox = Boolean(docker);
+  if (!docker && (input.osSandboxMode === 'required' || input.allowLiveExecution)) {
     if (!detectBubblewrapSupport()) {
       throw new ServerOperationError(
         'PERMISSION_DENIED',
@@ -202,7 +226,7 @@ export function prepareProviderSandbox(input: {
       );
     }
     useOsSandbox = true;
-  } else if (input.osSandboxMode === 'auto') {
+  } else if (!docker && input.osSandboxMode === 'auto') {
     useOsSandbox = detectBubblewrapSupport();
   }
 
@@ -231,6 +255,7 @@ export function prepareProviderSandbox(input: {
     throw error;
   }
 
+  let dockerContainer: string | undefined;
   const removeSandboxRoot = (): void => {
     const restore = (dir: string): void => {
       try {
@@ -269,7 +294,7 @@ export function prepareProviderSandbox(input: {
   }
 
   try {
-    if (input.passProviderAuthEnv) {
+    if (input.passProviderAuthEnv && !docker) {
       stageSingleProviderAuthFile({
         provider: input.provider,
         hostEnv,
@@ -366,6 +391,94 @@ export function prepareProviderSandbox(input: {
               : undefined,
           },
         );
+
+        if (docker) {
+          const resolved = resolveExecutableOnPath(executable, hostEnv['PATH']);
+          if (!resolved || !path.isAbsolute(resolved)) {
+            throw new ServerOperationError(
+              'PROVIDER_UNAVAILABLE',
+              'Native Linux provider executable required',
+              400,
+            );
+          }
+          const binary = fs.realpathSync(resolved);
+          const fd = fs.openSync(binary, 'r');
+          try {
+            const magic = Buffer.alloc(4);
+            fs.readSync(fd, magic, 0, 4, 0);
+            if (!magic.equals(Buffer.from([127, 69, 76, 70]))) {
+              throw new ServerOperationError(
+                'PROVIDER_UNAVAILABLE',
+                'Native Linux provider executable required',
+                400,
+              );
+            }
+          } finally {
+            fs.closeSync(fd);
+          }
+          const bind = (source: string, target: string): string => {
+            if (/[,"\r\n]/.test(source)) throw new Error('Invalid Docker bind path');
+            return `type=bind,source=${source},target=${target},readonly`;
+          };
+          const uid = process.getuid!();
+          const gid = process.getgid!();
+          const name = `kator-provider-${randomUUID()}`;
+          dockerContainer = name;
+          return {
+            command: dockerCommand,
+            args: [
+              'run',
+              '--rm',
+              '-i',
+              '--name',
+              name,
+              '--network',
+              docker.networkId,
+              '--user',
+              '0:0',
+              '--read-only',
+              '--cap-drop=ALL',
+              '--cap-add=NET_ADMIN',
+              '--cap-add=SETUID',
+              '--cap-add=SETGID',
+              '--cap-add=CHOWN',
+              '--security-opt=no-new-privileges:true',
+              '--pids-limit',
+              '128',
+              '--tmpfs',
+              `/tmp:rw,nosuid,nodev,size=128m,uid=${uid},gid=${gid}`,
+              '--mount',
+              bind(binary, '/opt/kator-provider'),
+              '--mount',
+              bind(hostWorkspaceDir, '/sandbox/workspace'),
+              '--mount',
+              bind(hostFilesDir, '/sandbox/files'),
+              '--workdir',
+              '/sandbox/workspace',
+              '--env',
+              credentialName,
+              '--entrypoint',
+              '/bin/sh',
+              docker.imageId,
+              '/opt/kator-gate3-harness/provider-entrypoint.sh',
+              docker.gatewayIpv4,
+              docker.offlineFixture ? 'fixture' : 'gateway',
+              String(uid),
+              String(gid),
+              input.provider,
+              ...finalArgs,
+            ],
+            cwd: hostWorkspaceDir,
+            env: {
+              ...dockerEnv,
+              ...(input.allowLiveExecution ? { [credentialName]: hostEnv[credentialName]! } : {}),
+            },
+            containedWithOsSandbox: true,
+            networkEgressRestricted: true,
+            isolatedHomeDir: '/tmp/provider-home',
+            workspaceDir: '/sandbox/workspace',
+          };
+        }
 
         if (!useOsSandbox) {
           return {
@@ -501,6 +614,17 @@ export function prepareProviderSandbox(input: {
       },
 
       cleanup(): void {
+        if (dockerContainer) {
+          try {
+            execFileSync(dockerCommand, ['rm', '-f', dockerContainer], {
+              env: dockerEnv,
+              stdio: 'ignore',
+              timeout: 5000,
+            });
+          } catch {
+            // Docker can already have removed the container on normal exit.
+          }
+        }
         restoreWritableForCleanup(hostHomeDir);
         restoreWritableForCleanup(hostTmpDir);
         restoreWritableForCleanup(hostConfigDir);
