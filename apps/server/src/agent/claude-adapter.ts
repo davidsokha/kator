@@ -236,7 +236,13 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         exitCode: cliRes.exitCode,
         latencyMs: Date.now() - startMs,
         resumable: statePlan.resumable,
-        inputTokens: number(usage['input_tokens']),
+        // Claude reports cached prompt tokens separately; count all of them as input.
+        inputTokens:
+          number(usage['input_tokens']) === null
+            ? null
+            : (number(usage['input_tokens']) ?? 0) +
+              (number(usage['cache_creation_input_tokens']) ?? 0) +
+              (number(usage['cache_read_input_tokens']) ?? 0),
         outputTokens: number(usage['output_tokens']),
         // The CLI's own estimate; a subscription sign-in is not billed per request.
         costUsd: number(final['total_cost_usd']),

@@ -61,7 +61,7 @@ No functional limitation was found on the documented route, so **Kator uses it**
 
 The nine checks validate the **native acceptance path**: `claude-native-acceptance.test.ts`, `claude-mcp-socket.ts`, `kator-mcp-relay.mjs` and the harness container. They prove that the documented interfaces support Kator's contract end to end.
 
-They did not validate the application adapter, which was then still the legacy one-shot route. Section 9 records its replacement by the native route, with offline evidence. The live application path has not run yet.
+They did not validate the application adapter, which was then still the legacy one-shot route. Section 9 records its replacement by the native route, with offline evidence. The live application path passed for both providers on 2026-12-08.
 
 ## 5. Offline evidence
 
@@ -139,4 +139,4 @@ Both application adapters now use the validated native routes. They run through 
 
 Hermetic tests cover native resume through `AgentSessionManager`, a declined permission, a refused undeclared tool, blocked Codex item types, cancellation of child processes, and output and time bounds.
 
-**Not yet run:** the live application path. `verify-restricted-egress.mjs --native-app=claude` (or `codex`, or `codex,claude`) runs `AgentSessionManager` against the signed-in profile volumes, with stage, approve and native resume. It needs owner approval for live turns. Production containment and the editor UI remain separate work.
+**Live application path ([evidence](evidence/gate-3/native-app-live.json)):** with owner approval, `verify-restricted-egress.mjs --native-app=codex,claude` ran once on 2026-12-08 (commit `eb4852b`). It ran `SessionManager` with the real adapters against each provider's signed-in profile volume behind the gateway, with no API key. Codex (`gpt-6.2-sol`, low) and Claude (`claude-opus-5-5`, medium) each staged a reviewable proposal behind the permission prompt. Approval applied it, and each conversation then resumed natively. Originals were unchanged, and reopening the project found the final revision. Claude's input-token figure in that run omitted cached tokens; the adapter now counts them. Production containment and the editor UI remain separate work.

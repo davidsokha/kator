@@ -363,8 +363,8 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     );
 
     // Claude Code fake: stream-json on stdio, and an MCP client over the configured relay. A
-    // new session stages one proposal; a resumed session only reads the summary. No usage is
-    // reported, so usage must stay unavailable rather than zero.
+    // new session stages one proposal and reports no usage, so usage must stay unavailable rather
+    // than zero. A resumed session only reads the summary and reports usage with cached tokens.
     writeExecutableStub(
       claudeStub,
       `
@@ -398,7 +398,7 @@ if (!resumed) {
 mcp.stdin.end();
 console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: session }));
 console.log(JSON.stringify({ type: 'stream_event', session_id: session, event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Done.' } } }));
-console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Done.', session_id: session }));
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Done.', session_id: session, ...(resumed ? { usage: { input_tokens: 6, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 20 } } : {}) }));
 await input.next();
 `,
     );
@@ -513,6 +513,9 @@ await input.next();
       const claudeResumed = await sm.waitForSessionSettled(claudeSess.sessionId);
       expect(claudeResumed.status).toBe('completed');
       expect(claudeResumed.threadId).toBe(claudeDone.threadId);
+      // Cached prompt tokens count as input.
+      expect(claudeResumed.usage.inputTokens).toBe(1106);
+      expect(claudeResumed.usage.outputTokens).toBe(20);
       const resumedArgv = fs
         .readFileSync(claudeLog, 'utf8')
         .trim()
