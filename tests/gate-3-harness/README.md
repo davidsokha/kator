@@ -57,7 +57,7 @@ For dynamic-tool diagnosis, `--codex-native-history` reads only item types and t
 
 ### Claude Code stream-json preflight
 
-This offline probe runs the unmodified Claude Code binary with `--network none` and a loopback model fixture. Kator hosts its tool over the CLI's stdio control channel. Run it from the repository root:
+This offline probe runs the unmodified Claude Code binary with `--network none` and a loopback model fixture. Claude loads Kator's tool through the documented `--mcp-config` route: `kator-mcp-relay.mjs` relays MCP to Kator's socket. Run it from the repository root:
 
 ```sh
 docker run --rm --network none --read-only --user 10001:10001 \
@@ -65,7 +65,10 @@ docker run --rm --network none --read-only --user 10001:10001 \
   --tmpfs /tmp:rw,nosuid,nodev,size=256m,uid=10001,gid=10001 \
   --mount "type=bind,src=$(readlink -f "$(command -v claude)"),dst=/opt/kator-provider,readonly" \
   --mount "type=bind,src=$PWD/tests/gate-3-harness/probe-claude-stream.mjs,dst=/opt/probe.mjs,readonly" \
+  --mount "type=bind,src=$PWD/tests/gate-3-harness/kator-mcp-relay.mjs,dst=/opt/kator-mcp-relay.mjs,readonly" \
   --entrypoint node kator-gate2-harness:phase0 /opt/probe.mjs
 ```
 
-The probe sends no prompt to any provider and uses no real credential. It covers tool declaration, a tool round trip, multi-turn continuation, interrupt and `--resume`. See [the preflight](../../docs/gate-3-claude-preflight.md).
+To run the acceptance test offline against a real synthetic composition, run this from `apps/server`: `KATOR_CLAUDE_OFFLINE=1 KATOR_CLAUDE_BINARY="$(readlink -f "$(command -v claude)")" pnpm exec vitest run src/claude-native-acceptance.test.ts --config ../../vitest.config.ts`. Add `KATOR_CLAUDE_READ_ONLY=1` for the read-only turn.
+
+The contained native profile uses `--claude-native-login`, `--claude-native-status`, `--claude-native-read` and `--claude-native-edit` on `verify-restricted-egress.mjs`. It uses no `--bare` and no API-key variables. See [the preflight](../../docs/gate-3-claude-preflight.md).

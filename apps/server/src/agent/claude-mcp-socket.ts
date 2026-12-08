@@ -1,0 +1,151 @@
+import { once } from 'node:events';
+import fs from 'node:fs';
+import net from 'node:net';
+
+/**
+ * Kator's side of Claude Code's documented `--mcp-config` stdio route. Claude
+ * starts `kator-mcp-relay.mjs`, which only relays newline-delimited JSON-RPC
+ * to this socket. Kator answers every MCP request and keeps tool authority;
+ * the provider never receives project files or a writable project path.
+ */
+export interface KatorMcpTool {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: Readonly<Record<string, unknown>>;
+}
+
+export type KatorMcpCall = (
+  name: string,
+  args: Readonly<Record<string, unknown>>,
+) => Promise<{ readonly isError: boolean; readonly text: string }>;
+
+export const MAX_MCP_LINE_BYTES = 1024 * 1024;
+
+type JsonRpc = Record<string, unknown>;
+const isRecord = (value: unknown): value is JsonRpc =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Returns the JSON-RPC reply, or null for notifications and client responses. */
+export async function handleMcpMessage(
+  message: unknown,
+  tools: readonly KatorMcpTool[],
+  call: KatorMcpCall,
+): Promise<JsonRpc | null> {
+  if (!isRecord(message) || message['jsonrpc'] !== '2.0') {
+    return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } };
+  }
+  const id = message['id'];
+  const method = message['method'];
+  if (typeof method !== 'string' || id === undefined) return null;
+  if (typeof id !== 'string' && typeof id !== 'number') {
+    return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request id' } };
+  }
+  const params = isRecord(message['params']) ? message['params'] : {};
+  if (method === 'initialize') {
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: {
+        protocolVersion:
+          typeof params['protocolVersion'] === 'string' ? params['protocolVersion'] : '2025-06-18',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'kator', version: '0.1.0' },
+      },
+    };
+  }
+  if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
+  if (method === 'tools/list') {
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: {
+        tools: tools.map(({ name, description, inputSchema }) => ({
+          name,
+          description,
+          inputSchema,
+        })),
+      },
+    };
+  }
+  if (method === 'tools/call') {
+    const name = params['name'];
+    const args = params['arguments'] ?? {};
+    if (typeof name !== 'string' || !tools.some((tool) => tool.name === name) || !isRecord(args)) {
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: { isError: true, content: [{ type: 'text', text: 'Tool unavailable' }] },
+      };
+    }
+    const outcome = await call(name, args);
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: { isError: outcome.isError, content: [{ type: 'text', text: outcome.text }] },
+    };
+  }
+  return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } };
+}
+
+/** Serves MCP over a Unix socket. The caller owns the socket directory. */
+export async function startKatorMcpSocket(
+  socketPath: string,
+  tools: readonly KatorMcpTool[],
+  call: KatorMcpCall,
+  socketMode = 0o600,
+): Promise<{ readonly connections: () => number; close(): Promise<void> }> {
+  let connections = 0;
+  const open = new Set<net.Socket>();
+  const server = net.createServer((connection) => {
+    connections++;
+    open.add(connection);
+    connection.on('close', () => open.delete(connection));
+    connection.on('error', () => {});
+    // Replies keep request order so a slow tool cannot reorder responses.
+    let chain = Promise.resolve();
+    let buffered = '';
+    const handleLine = (line: string) => {
+      chain = chain.then(async () => {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          connection.write(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: null,
+              error: { code: -32700, message: 'Parse error' },
+            }) + '\n',
+          );
+          return;
+        }
+        const reply = await handleMcpMessage(parsed, tools, call);
+        if (reply && !connection.destroyed) connection.write(JSON.stringify(reply) + '\n');
+      });
+    };
+    connection.setEncoding('utf8');
+    connection.on('data', (chunk: string) => {
+      buffered += chunk;
+      let newline = buffered.indexOf('\n');
+      while (newline >= 0) {
+        const line = buffered.slice(0, newline).replace(/\r$/, '');
+        buffered = buffered.slice(newline + 1);
+        if (line.trim()) handleLine(line);
+        newline = buffered.indexOf('\n');
+      }
+      // Bound an unterminated line instead of buffering it without limit.
+      if (Buffer.byteLength(buffered) > MAX_MCP_LINE_BYTES) connection.destroy();
+    });
+  });
+  server.listen(socketPath);
+  await once(server, 'listening');
+  fs.chmodSync(socketPath, socketMode);
+  return {
+    connections: () => connections,
+    async close() {
+      for (const connection of open) connection.destroy();
+      server.close();
+      await once(server, 'close').catch(() => {});
+    },
+  };
+}

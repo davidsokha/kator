@@ -4,15 +4,17 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-// Offline preflight for the unmodified Claude Code CLI in stream-json mode.
-// Kator hosts its tools as an SDK-type MCP server over the CLI's stdio control
-// channel (`initialize.sdkMcpServers`, then `mcp_message` requests), so Kator
-// keeps tool authority without another process, socket or gateway. The model
-// backend is a loopback fixture; the placeholder key is accepted only by it.
+// Offline preflight for the unmodified Claude Code CLI in stream-json mode,
+// using only documented interfaces: `--mcp-config` loads a stdio MCP server
+// (kator-mcp-relay.mjs) that relays to Kator's socket, where Kator answers
+// every MCP request. Cancellation is a process signal; resume is `--resume`.
+// The model backend is a loopback fixture; the placeholder key is accepted only
+// by it.
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
 assert.notEqual(process.getuid(), 0);
 assert(!fs.existsSync('/var/run/docker.sock'));
@@ -35,8 +37,9 @@ const observed = {
   fixtureInvokedOnlyDeclaredTool: false,
   mcpMethods: [],
   toolCallsReceivedByKator: 0,
+  mcpConnections: 0,
+  controlFrames: 0,
   toolResultReachedModel: false,
-  permissionRequests: 0,
   requestedModels: [],
   requestedEffort: [],
 };
@@ -146,6 +149,77 @@ const env = {
   ENABLE_TOOL_SEARCH: 'false',
 };
 const children = new Set();
+const socketDir = path.join(root, 'run');
+fs.mkdirSync(socketDir, { mode: 0o700 });
+const socketPath = path.join(socketDir, 'kator-mcp.sock');
+const mcpConfig = JSON.stringify({
+  mcpServers: {
+    kator: { type: 'stdio', command: 'node', args: ['/opt/kator-mcp-relay.mjs', socketPath] },
+  },
+});
+
+function answerMcp(message) {
+  observed.mcpMethods.push(message.method ?? 'response');
+  if (message.method === 'initialize') {
+    return {
+      jsonrpc: '2.0',
+      id: message.id,
+      result: {
+        protocolVersion: message.params.protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: 'kator', version: '0.1.0' },
+      },
+    };
+  }
+  if (message.method === 'tools/list') {
+    return {
+      jsonrpc: '2.0',
+      id: message.id,
+      result: {
+        tools: [
+          {
+            name: toolName,
+            description: 'Read the current synthetic Kator project summary and its projectId.',
+            inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+            annotations: { readOnlyHint: true },
+          },
+        ],
+      },
+    };
+  }
+  if (message.method === 'tools/call' && message.params?.name === toolName) {
+    observed.toolCallsReceivedByKator++;
+    return {
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { content: [{ type: 'text', text: '{"projectId":"fixture-project"}' }] },
+    };
+  }
+  return {
+    jsonrpc: '2.0',
+    id: message.id,
+    error: { code: -32601, message: 'Unavailable in Kator preflight' },
+  };
+}
+
+// Kator side of the documented MCP route: newline-delimited JSON-RPC.
+const katorMcp = net.createServer((connection) => {
+  observed.mcpConnections++;
+  const reader = readline.createInterface({ input: connection, crlfDelay: Infinity });
+  reader.on('line', (line) => {
+    if (line.length > 1024 * 1024) return connection.destroy();
+    const message = JSON.parse(line);
+    // Notifications and client responses need no reply.
+    if (message.id === undefined || message.method === undefined) {
+      if (message.method) observed.mcpMethods.push(message.method);
+      return;
+    }
+    connection.write(JSON.stringify(answerMcp(message)) + '\n');
+  });
+  connection.on('error', () => {});
+});
+katorMcp.listen(socketPath);
+await once(katorMcp, 'listening');
 const version = execFileSync(binary, ['--version'], { cwd: workspace, env, timeout: 10_000 })
   .toString()
   .trim();
@@ -167,6 +241,8 @@ function launch(sessionArgs) {
       effort,
       '--tools',
       '',
+      '--mcp-config',
+      mcpConfig,
       '--strict-mcp-config',
       '--allowedTools',
       wireToolName,
@@ -182,83 +258,16 @@ function launch(sessionArgs) {
   const iterator = lines[Symbol.asyncIterator]();
   const closed = once(child, 'close');
   const send = (message) => child.stdin.write(JSON.stringify(message) + '\n');
-  let controlId = 0;
-  const pending = new Map();
   const events = [];
   let waiter = null;
-
-  function answerMcp(message) {
-    observed.mcpMethods.push(message.method ?? 'response');
-    if (message.id === undefined) return { jsonrpc: '2.0', result: {}, id: 0 };
-    if (message.method === 'initialize') {
-      return {
-        jsonrpc: '2.0',
-        id: message.id,
-        result: {
-          protocolVersion: message.params.protocolVersion,
-          capabilities: { tools: {} },
-          serverInfo: { name: 'kator', version: '0.1.0' },
-        },
-      };
-    }
-    if (message.method === 'tools/list') {
-      return {
-        jsonrpc: '2.0',
-        id: message.id,
-        result: {
-          tools: [
-            {
-              name: toolName,
-              description: 'Read the current synthetic Kator project summary and its projectId.',
-              inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-              annotations: { readOnlyHint: true },
-            },
-          ],
-        },
-      };
-    }
-    if (message.method === 'tools/call' && message.params?.name === toolName) {
-      observed.toolCallsReceivedByKator++;
-      return {
-        jsonrpc: '2.0',
-        id: message.id,
-        result: { content: [{ type: 'text', text: '{"projectId":"fixture-project"}' }] },
-      };
-    }
-    return {
-      jsonrpc: '2.0',
-      id: message.id,
-      error: { code: -32601, message: 'Unavailable in Kator preflight' },
-    };
-  }
 
   (async () => {
     for await (const line of iterator) {
       assert(line.length <= 1024 * 1024);
       const message = JSON.parse(line);
-      if (message.type === 'control_request') {
-        const { subtype } = message.request;
-        let response;
-        if (subtype === 'mcp_message' && message.request.server_name === 'kator') {
-          response = { mcp_response: answerMcp(message.request.message) };
-        } else if (subtype === 'can_use_tool') {
-          observed.permissionRequests++;
-          response = { behavior: 'deny', message: 'Denied by Kator preflight policy' };
-        }
-        send({
-          type: 'control_response',
-          response: response
-            ? { subtype: 'success', request_id: message.request_id, response }
-            : {
-                subtype: 'error',
-                request_id: message.request_id,
-                error: `Unsupported: ${subtype}`,
-              },
-        });
-      } else if (message.type === 'control_response') {
-        const resolve = pending.get(message.response.request_id);
-        pending.delete(message.response.request_id);
-        resolve?.(message.response);
+      if (message.type === 'control_request' || message.type === 'control_response') {
+        // The documented route never needs the SDK control channel.
+        observed.controlFrames++;
       } else {
         events.push(message);
         waiter?.();
@@ -270,11 +279,6 @@ function launch(sessionArgs) {
   return {
     child,
     events,
-    control(request) {
-      const requestId = `kator_${++controlId}`;
-      send({ type: 'control_request', request_id: requestId, request });
-      return new Promise((resolve) => pending.set(requestId, resolve));
-    },
     user(text, sessionId) {
       send({
         type: 'user',
@@ -282,6 +286,10 @@ function launch(sessionArgs) {
         parent_tool_use_id: null,
         session_id: sessionId,
       });
+    },
+    async exit() {
+      if (child.exitCode === null && child.signalCode === null) await closed;
+      return { code: child.exitCode, signal: child.signalCode };
     },
     async until(predicate, label) {
       const deadline = Date.now() + 20_000;
@@ -318,9 +326,6 @@ try {
   // Turn 1: read-only tool round trip on a Kator-assigned native session ID.
   const first = launch(['--session-id', sessionId]);
   step('launched');
-  const init = await first.control({ subtype: 'initialize', sdkMcpServers: ['kator'] });
-  assert.equal(init.subtype, 'success', JSON.stringify(init).slice(0, 300));
-  step('initialized');
   first.user('KATOR_PREFLIGHT Call get_project_summary and reply with the projectId.', sessionId);
   const result1 = await first.until((event) => event.type === 'result', 'first result');
   summary.firstTurn = {
@@ -346,31 +351,32 @@ try {
   };
   assert.equal(result2.subtype, 'success');
 
-  // Cancellation: hold the model stream, then interrupt through the control channel.
+  // Cancellation: hold the model stream, then signal the CLI process.
   const callsBeforeCancel = observed.toolCallsReceivedByKator;
   first.user('KATOR_PREFLIGHT KATOR_HOLD Call get_project_summary.', sessionId);
   const holdDeadline = Date.now() + 15_000;
   while (!hold && Date.now() < holdDeadline) await new Promise((r) => setTimeout(r, 100));
   assert(hold, 'fixture never received the held request');
-  const interrupt = await first.control({ subtype: 'interrupt' });
-  const result3 = await first.until(
-    (event) => event.type === 'result' && event !== result1 && event !== result2,
-    'interrupted result',
-  );
+  first.child.kill('SIGINT');
+  const exited = await Promise.race([
+    first.exit(),
+    new Promise((resolve) => setTimeout(() => resolve(null), 10_000)),
+  ]);
   hold.destroy();
+  const result3 = first.events.filter((event) => event.type === 'result')[2] ?? null;
   summary.cancelledTurn = {
-    interruptAccepted: interrupt.subtype === 'success',
-    resultSubtype: result3.subtype,
+    signal: 'SIGINT',
+    processExited: exited !== null,
+    exit: exited,
+    resultSubtype: result3?.subtype ?? null,
     toolCallsDuringCancelledTurn: observed.toolCallsReceivedByKator - callsBeforeCancel,
   };
-  assert.equal(interrupt.subtype, 'success');
+  assert(exited !== null, 'CLI did not stop after SIGINT');
   assert.equal(observed.toolCallsReceivedByKator, callsBeforeCancel);
   await first.close();
 
   // Resume in a new process from the CLI's own persisted session.
   const resumed = launch(['--resume', sessionId]);
-  const reinit = await resumed.control({ subtype: 'initialize', sdkMcpServers: ['kator'] });
-  assert.equal(reinit.subtype, 'success');
   const before = observed.fixtureRequests;
   resumed.user('KATOR_PREFLIGHT KATOR_NO_TOOL What projectId did the tool return?', sessionId);
   const result4 = await resumed.until((event) => event.type === 'result', 'resumed result');
@@ -393,7 +399,7 @@ try {
   assert.equal(observed.toolCallsReceivedByKator, 1);
   assert(observed.toolResultReachedModel);
   assert.deepEqual(observed.otherToolsDeclared, []);
-  assert.equal(observed.permissionRequests, 0);
+  assert.equal(observed.controlFrames, 0);
   console.log(JSON.stringify({ ...summary, observed, inferenceCalls: 0 }, null, 2));
 } catch (error) {
   console.error(JSON.stringify({ ...summary, observed, error: String(error).slice(0, 400) }));
@@ -404,4 +410,5 @@ try {
   hold?.destroy();
   fixture.closeAllConnections();
   fixture.close();
+  katorMcp.close();
 }

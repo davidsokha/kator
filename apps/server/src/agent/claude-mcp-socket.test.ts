@@ -1,0 +1,163 @@
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  MAX_MCP_LINE_BYTES,
+  handleMcpMessage,
+  startKatorMcpSocket,
+  type KatorMcpTool,
+} from './claude-mcp-socket.js';
+
+const tools: KatorMcpTool[] = [
+  {
+    name: 'get_project_summary',
+    description: 'Read the project summary.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+];
+
+describe('handleMcpMessage', () => {
+  it('answers initialize and lists only Kator tools', async () => {
+    const call = vi.fn();
+    const init = await handleMcpMessage(
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
+      tools,
+      call,
+    );
+    expect(init).toMatchObject({ id: 1, result: { protocolVersion: '2025-06-18' } });
+    const list = await handleMcpMessage(
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      tools,
+      call,
+    );
+    expect(list).toEqual({
+      jsonrpc: '2.0',
+      id: 2,
+      result: {
+        tools: tools.map(({ name, description, inputSchema }) => ({
+          name,
+          description,
+          inputSchema,
+        })),
+      },
+    });
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it('dispatches a declared tool and correlates the reply id', async () => {
+    const call = vi.fn(async () => ({ isError: false, text: '{"projectId":"p"}' }));
+    const reply = await handleMcpMessage(
+      {
+        jsonrpc: '2.0',
+        id: 'call-7',
+        method: 'tools/call',
+        params: { name: 'get_project_summary', arguments: {} },
+      },
+      tools,
+      call,
+    );
+    expect(call).toHaveBeenCalledWith('get_project_summary', {});
+    expect(reply).toEqual({
+      jsonrpc: '2.0',
+      id: 'call-7',
+      result: { isError: false, content: [{ type: 'text', text: '{"projectId":"p"}' }] },
+    });
+  });
+
+  it('rejects undeclared tools and malformed arguments without dispatch', async () => {
+    const call = vi.fn();
+    for (const params of [
+      { name: 'Bash', arguments: { command: 'id' } },
+      { name: 'get_project_summary', arguments: [] },
+      { arguments: {} },
+    ]) {
+      const reply = await handleMcpMessage(
+        { jsonrpc: '2.0', id: 3, method: 'tools/call', params },
+        tools,
+        call,
+      );
+      expect(reply).toMatchObject({ id: 3, result: { isError: true } });
+    }
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it('ignores notifications and rejects unknown methods and invalid envelopes', async () => {
+    const call = vi.fn();
+    expect(
+      await handleMcpMessage({ jsonrpc: '2.0', method: 'notifications/initialized' }, tools, call),
+    ).toBeNull();
+    expect(
+      await handleMcpMessage({ jsonrpc: '2.0', id: 4, method: 'resources/read' }, tools, call),
+    ).toMatchObject({ id: 4, error: { code: -32601 } });
+    expect(await handleMcpMessage({ id: 5, method: 'tools/list' }, tools, call)).toMatchObject({
+      error: { code: -32600 },
+    });
+    expect(
+      await handleMcpMessage({ jsonrpc: '2.0', id: { bad: true }, method: 'ping' }, tools, call),
+    ).toMatchObject({ error: { code: -32600 } });
+  });
+});
+
+describe('startKatorMcpSocket', () => {
+  async function withSocket(run: (socketPath: string) => Promise<void>) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-mcp-'));
+    const socketPath = path.join(dir, 'kator-mcp.sock');
+    const server = await startKatorMcpSocket(socketPath, tools, async () => ({
+      isError: false,
+      text: 'ok',
+    }));
+    try {
+      expect(fs.statSync(socketPath).mode & 0o777).toBe(0o600);
+      await run(socketPath);
+    } finally {
+      await server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('answers newline-delimited requests in order and reports parse errors', async () => {
+    await withSocket(async (socketPath) => {
+      const client = net.connect(socketPath);
+      const replies: unknown[] = [];
+      let buffered = '';
+      client.setEncoding('utf8');
+      client.on('data', (chunk: string) => {
+        buffered += chunk;
+        const parts = buffered.split('\n');
+        buffered = parts.pop()!;
+        for (const part of parts) replies.push(JSON.parse(part));
+      });
+      client.write(
+        [
+          '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_project_summary","arguments":{}}}',
+          '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+          'not json',
+          '{"jsonrpc":"2.0","id":2,"method":"ping"}',
+        ].join('\n') + '\n',
+      );
+      await vi.waitFor(() => expect(replies).toHaveLength(3));
+      expect(replies).toEqual([
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          result: { isError: false, content: [{ type: 'text', text: 'ok' }] },
+        },
+        { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } },
+        { jsonrpc: '2.0', id: 2, result: {} },
+      ]);
+      client.destroy();
+    });
+  });
+
+  it('closes a connection that sends an oversized unterminated line', async () => {
+    await withSocket(async (socketPath) => {
+      const client = net.connect(socketPath);
+      client.on('error', () => {});
+      const closed = new Promise((resolve) => client.on('close', resolve));
+      client.write('x'.repeat(MAX_MCP_LINE_BYTES + 1));
+      await closed;
+    });
+  });
+});

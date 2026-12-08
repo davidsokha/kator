@@ -15,7 +15,12 @@
     "sessionIdMatches": true
   },
   "cancelledTurn": {
-    "interruptAccepted": true,
+    "signal": "SIGINT",
+    "processExited": true,
+    "exit": {
+      "code": 0,
+      "signal": null
+    },
     "resultSubtype": "error_during_execution",
     "toolCallsDuringCancelledTurn": 0
   },
@@ -30,17 +35,20 @@
     "otherToolsDeclared": [],
     "fixtureInvokedOnlyDeclaredTool": true,
     "mcpMethods": [
+      "server/discover",
       "initialize",
       "notifications/initialized",
       "tools/list",
       "tools/call",
+      "server/discover",
       "initialize",
       "notifications/initialized",
       "tools/list"
     ],
     "toolCallsReceivedByKator": 1,
+    "mcpConnections": 2,
+    "controlFrames": 0,
     "toolResultReachedModel": true,
-    "permissionRequests": 0,
     "requestedModels": [
       "claude-opus-5-5",
       "claude-opus-5-5",
@@ -75,6 +83,7 @@
     "lastRequestHistoryHasToolResult": true
   },
   "inferenceCalls": 0,
+  "route": "documented: --mcp-config stdio relay to Kator socket; SIGINT cancellation; --resume",
   "container": {
     "network": "none",
     "readOnlyRoot": true,
@@ -87,6 +96,7 @@
     "real": false,
     "fixturePlaceholder": "accepted only by the loopback fixture"
   },
-  "deferredToolPlaceholder": "Without ENABLE_TOOL_SEARCH=false the CLI also declared DeferredToolPlaceholder beside the Kator tool; disabled for an exact tool surface.",
+  "deferredToolPlaceholder": "Without ENABLE_TOOL_SEARCH=false the CLI also declared DeferredToolPlaceholder; disabled for an exact tool surface.",
+  "superseded": "An earlier run used the Agent SDK stdio control channel (initialize.sdkMcpServers / mcp_message / interrupt). Replaced by the documented route; controlFrames=0 here.",
   "containersRemaining": 0
 }
