@@ -107,14 +107,15 @@ function resolveNativeCodex() {
 const runLive = process.argv.includes('--live-provider-app');
 const codexLogin = process.argv.includes('--codex-native-login');
 const codexStatus = process.argv.includes('--codex-native-status');
-const codexProfileProbe = codexLogin || codexStatus;
+const codexEdit = process.argv.includes('--codex-native-edit');
+const codexProfileProbe = codexLogin || codexStatus || codexEdit;
 const subscriptionNetworkCheck =
   process.argv.includes('--subscription-network-check') || codexProfileProbe;
 const profileVolume = 'kator-gate3-codex-native';
 let profileBinary;
 if (codexProfileProbe) {
   assert(
-    !runLive && !(codexLogin && codexStatus),
+    !runLive && [codexLogin, codexStatus, codexEdit].filter(Boolean).length === 1,
     'Select only one Codex native profile operation',
   );
   assert(
@@ -369,7 +370,7 @@ try {
       '/work',
       '--entrypoint',
       '/bin/sh',
-      ...(codexLogin ? ['-it'] : []),
+      ...(codexLogin ? ['-it'] : codexEdit ? ['-i'] : []),
       image,
       '/opt/kator-gate3-harness/provider-entrypoint.sh',
       gatewayAddress,
@@ -381,13 +382,42 @@ try {
       'forced_login_method="chatgpt"',
       '-c',
       'analytics.enabled=false',
-      'login',
-      ...(codexLogin ? ['--device-auth'] : ['status']),
+      ...(codexEdit
+        ? [
+            'app-server',
+            '--stdio',
+            '--disable',
+            'shell_tool',
+            '--disable',
+            'unified_exec',
+            '--disable',
+            'apps',
+          ]
+        : ['login', ...(codexLogin ? ['--device-auth'] : ['status'])]),
     ];
-    execFileSync('docker', args, {
-      stdio: 'inherit',
-      timeout: codexLogin ? 300_000 : 10_000,
-    });
+    if (codexEdit) {
+      execFileSync(
+        'pnpm',
+        [
+          '--filter',
+          '@kator/server',
+          'exec',
+          'vitest',
+          'run',
+          'src/codex-native-acceptance.test.ts',
+          '--config',
+          '../../vitest.config.ts',
+        ],
+        {
+          cwd: path.resolve(here, '../..'),
+          stdio: 'inherit',
+          timeout: 110_000,
+          env: { ...process.env, KATOR_CODEX_APP_SERVER_ARGS: JSON.stringify(args) },
+        },
+      );
+    } else {
+      execFileSync('docker', args, { stdio: 'inherit', timeout: codexLogin ? 300_000 : 10_000 });
+    }
   }
   if (runLive) {
     execFileSync(

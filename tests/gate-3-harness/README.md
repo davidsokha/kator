@@ -50,3 +50,5 @@ node tests/gate-3-harness/verify-restricted-egress.mjs --codex-native-login
 ```
 
 Follow Codex's device sign-in instructions in your browser. Device sign-in may require enabling it in ChatGPT security settings. Codex writes its own state to the local `kator-gate3-codex-native` Docker volume. Kator does not inspect or copy that state. Use `--codex-native-status` with the same binary to check the profile afterward. The login and status commands run behind the existing restricted gateway and do not start inference. This profile is test infrastructure, not a production requirement.
+
+After sign-in, `--codex-native-edit` is the opt-in synthetic inference test. It starts an App Server conversation and expects native calls to Kator's two scoped editing tools. The test checks the expected trim before its explicit approval step. The first authenticated attempt completed a turn without a successful Kator tool call and stopped. Diagnose tool registration and dispatch before repeating the live test.
