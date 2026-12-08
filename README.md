@@ -31,6 +31,12 @@ Experimental, pre-implementation. Intended public GitHub repository: `davidsokha
 | [09 — UX/UI guidelines](docs/09-ux-ui-guidelines.md) | Workspace design, interaction patterns, component rules, accessibility and visual acceptance |
 | [AGENTS.md](AGENTS.md) | Working rules for coding agents implementing this specification |
 
+## License and branding
+
+Kator's original software, documentation and editing templates are available under the [MIT License](LICENSE), unless otherwise noted. Commercial use, modification and redistribution are welcome. Third-party materials retain their applicable licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
+
+The Kator name, logo and wordmark identify the official project. See [trademark and brand usage policy](TRADEMARK.md) and [brand guidelines](BRAND.md) for accurate attribution and independent fork branding. MIT copyright permissions are unchanged; no trademark registration or clearance is claimed.
+
 ## Status vocabulary
 
 - **Baseline:** agreed direction from the product discussions; change only with a documented decision.

@@ -19,6 +19,8 @@ The approved user-supplied concept has an off-white K and a separate lime chevro
 
 These are adopted working values from the earlier palette proposal, not sampled colors. Use Inter for Latin UI (system fallback), Noto Sans Khmer for Khmer text if appropriately licensed. The wordmark uses outlined Inter Display Bold where available. No font binaries are bundled. Verify font licenses before distributing them. Verify actual text/background contrast and focus indicators in the application. Avoid decorative AI motifs, excessive borders and gradients.
 
-## Naming and clearance
+## Brand usage and naming clearance
+
+The [trademark and brand usage policy](TRADEMARK.md) governs identification of the official project and independent distributions. These visual guidelines do not restrict MIT copyright permissions or lawful descriptive use.
 
 Repository intended `davidsokha/kator`; CLI `kator`; packages `@kator/*`; project folder `.kator`; preferred domain `kator.video`. None of these names imply reservation, registration or trademark clearance. Preliminary public search found existing KATOR marks; review relevant markets, goods/services and logo similarity, and verify rights to the supplied logo before publication. Do not publish packages or buy domains as part of feasibility.

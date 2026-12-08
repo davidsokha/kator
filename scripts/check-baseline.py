@@ -1,7 +1,7 @@
 from pathlib import Path
 import re, xml.etree.ElementTree as ET
 root = Path(__file__).resolve().parents[1]
-required = ['README.md','AGENTS.md','BRAND.md','LICENSE','SECURITY.md','CONTRIBUTING.md','THIRD_PARTY_NOTICES.md','assets/brand/logo.svg','docs/09-ux-ui-guidelines.md']
+required = ['README.md','AGENTS.md','BRAND.md','LICENSE','TRADEMARK.md','SECURITY.md','CONTRIBUTING.md','THIRD_PARTY_NOTICES.md','assets/brand/logo.svg','docs/09-ux-ui-guidelines.md']
 for rel in required:
     assert (root / rel).is_file(), rel
 assert len(list((root / 'docs').glob('0[1-9]-*.md'))) == 9

@@ -10,6 +10,7 @@ Read `README.md` and the nine specifications in `docs/` before proposing impleme
 - Preserve originals; use approved media IDs, read-only access and scoped staging. Never copy large media into Git worktrees. Never change/delete user originals as cleanup.
 - Keep models responsible for creative choices, not frame arithmetic. Prefer compact context, semantic tools, tested templates and deterministic validation. No unapproved paid escalation or external media transfer.
 - Do not expose provider credentials, unrestricted shell/filesystem tools or privileged renderer APIs to generated content. If isolation cannot be enforced, disable the unsafe feature.
+- Keep Kator's MIT license intact; follow [trademark and brand policy](TRADEMARK.md), preserve upstream copyright/license notices and do not import assets or code without provenance and compatible terms. Do not claim trademark clearance or registration.
 - Reuse upstream code selectively; pin provenance, preserve notices, and record deviations. Avoid speculative rewrites, unrelated refactors and permanent forks before feasibility evidence.
 - Do not fabricate test results, costs, benchmarks, provider capabilities or licenses. Unavailable metrics are unavailable, not zero.
 

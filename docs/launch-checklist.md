@@ -1,6 +1,6 @@
 # Publication and Gate 1 handoff
 
-- [ ] Review documents, ownership/license notice, and supplied logo rights for public distribution.
+- [ ] Review documents, MIT copyright notice, [trademark and brand usage policy](../TRADEMARK.md), and supplied logo rights for public distribution.
 - [ ] Check name and logo clearance in intended markets; verify domain and npm scope separately.
 - [x] Create public `davidsokha/kator` repository with `main` (initial empty README).
 - [ ] Review and merge documentation baseline; upload prepared PNG and ICO assets; confirm CI passes; enable branch protection and secret scanning where available, Issues, Discussions and private vulnerability reporting.
