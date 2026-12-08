@@ -71,6 +71,13 @@ export function canApproveProposal(
   return { allowed: true, reason: null };
 }
 
+/** A signed, read-only preview URL for one registered asset. */
+export interface MediaGrant {
+  readonly assetId: string;
+  readonly url: string;
+  readonly expiresAt: string;
+}
+
 /** Typed loopback RPC client for Kator local server agent & proposal actions. */
 export class KatorAgentRpcClient {
   constructor(private readonly conn: RpcConnectionConfig) {}
@@ -98,6 +105,21 @@ export class KatorAgentRpcClient {
 
   getProjectSnapshot(projectId: string): Promise<ProjectSnapshotResponse> {
     return this.request('GET', `/api/projects/${encodeURIComponent(projectId)}`);
+  }
+
+  /**
+   * Requests short-lived, per-asset preview URLs. Media elements cannot send the bearer token, so
+   * the server signs one URL per registered original; the token itself never appears in a URL.
+   */
+  async createMediaGrants(projectId: string): Promise<readonly MediaGrant[]> {
+    const response = await this.request<{
+      grants: Array<Omit<MediaGrant, 'url'> & { path: string }>;
+    }>('POST', `/api/projects/${encodeURIComponent(projectId)}/media-grants`);
+    return response.grants.map((grant) => ({
+      assetId: grant.assetId,
+      url: `${this.conn.baseUrl}${grant.path}`,
+      expiresAt: grant.expiresAt,
+    }));
   }
 
   startSession(input: {

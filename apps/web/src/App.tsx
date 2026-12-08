@@ -16,6 +16,7 @@ import {
   type DevLocalMediaEntry,
 } from './editor/demo-fixture.js';
 import {
+  applyServerMediaUrls,
   projectSnapshotToWorkspaceView,
   type WorkspaceProjectView,
 } from './editor/workspace-store.js';
@@ -68,6 +69,10 @@ export function App() {
   const [devMediaEntries, setDevMediaEntries] = useState<readonly DevLocalMediaEntry[]>([]);
   const [localFixture, setLocalFixture] = useState<WorkspaceProjectView | null>(null);
   const [rpcError, setRpcError] = useState<string | null>(null);
+  const [serverMediaUrls, setServerMediaUrls] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const [mediaGrantError, setMediaGrantError] = useState<string | null>(null);
   const lastProcessedSeqRef = useRef(0);
   const turnStartedAtRef = useRef<number | null>(null);
 
@@ -130,6 +135,43 @@ export function App() {
         : null,
     [token, serverUrl],
   );
+
+  // Signed preview URLs for the open project's originals. Re-requested when the project or its
+  // asset list changes, and again before the grants expire.
+  const mediaProjectId = projectSnap?.metadata.projectId ?? null;
+  const mediaAssetKey = projectSnap?.metadata.assets.map((asset) => asset.assetId).join('\n') ?? '';
+  useEffect(() => {
+    if (!client || !mediaProjectId) {
+      setServerMediaUrls(new Map());
+      return undefined;
+    }
+    let cancelled = false;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const load = () => {
+      client
+        .createMediaGrants(mediaProjectId)
+        .then((grants) => {
+          if (cancelled) return;
+          setServerMediaUrls(new Map(grants.map((grant) => [grant.assetId, grant.url])));
+          setMediaGrantError(null);
+          const earliest = Math.min(...grants.map((grant) => Date.parse(grant.expiresAt)));
+          if (Number.isFinite(earliest)) {
+            const refreshInMs = Math.max(60_000, earliest - Date.now() - 30 * 60_000);
+            refreshTimer = setTimeout(load, refreshInMs);
+          }
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setServerMediaUrls(new Map());
+          setMediaGrantError(err instanceof Error ? err.message : String(err));
+        });
+    };
+    load();
+    return () => {
+      cancelled = true;
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, [client, mediaProjectId, mediaAssetKey]);
 
   function appendSettledTurnMessage(detail: SessionSnapshotResponse) {
     if (detail.session.status === 'running' || detail.session.status === 'awaiting_permission') {
@@ -405,7 +447,10 @@ export function App() {
       : null;
 
   const workspaceProject = projectSnap
-    ? enrichProjectWithDevMedia(projectSnapshotToWorkspaceView(projectSnap), devMediaEntries)
+    ? enrichProjectWithDevMedia(
+        applyServerMediaUrls(projectSnapshotToWorkspaceView(projectSnap), serverMediaUrls),
+        devMediaEntries,
+      )
     : (localFixture ?? devFixture);
   const allProposals = projectSnap?.proposals ?? sessionSnap?.proposals ?? [];
   const activeProposal = sessionSnap?.proposals[0] ?? projectSnap?.proposals[0] ?? null;
@@ -437,7 +482,9 @@ export function App() {
       messages={chatMessages}
       liveEvents={liveTurnEvents}
       turnStartedAtMs={turnStartedAtMs}
-      rpcError={rpcError}
+      rpcError={
+        rpcError ?? (mediaGrantError ? `Preview media unavailable: ${mediaGrantError}` : null)
+      }
       onProviderChange={(nextProvider) => {
         setProvider(nextProvider);
         setConsentGranted(false);

@@ -8,6 +8,7 @@ import {
 import { createRationalTime } from '@kator/core';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
+import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
@@ -39,6 +40,12 @@ export {
 } from './project/project-manager.js';
 export { KatorSqliteStore, type StoredJournalDetails } from './store/sqlite-store.js';
 export { ScopedProjectToolRouter } from './agent/tool-router.js';
+export {
+  MEDIA_GRANT_TTL_SECONDS,
+  MediaGrantSigner,
+  mediaTypeForPath,
+  parseByteRange,
+} from './media-access.js';
 export { MockProviderAdapter, type MockScenario } from './agent/mock-adapter.js';
 export { CodexCliAdapter } from './agent/codex-adapter.js';
 export { ClaudeCliAdapter } from './agent/claude-adapter.js';
@@ -160,6 +167,18 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   });
 }
 
+// One grant signing key per runtime, created on first use and never persisted.
+const mediaSigners = new WeakMap<ServerProjectRuntime, MediaGrantSigner>();
+
+function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
+  let signer = mediaSigners.get(runtime);
+  if (!signer) {
+    signer = new MediaGrantSigner();
+    mediaSigners.set(runtime, signer);
+  }
+  return signer;
+}
+
 async function handleProjectApiRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -180,6 +199,21 @@ async function handleProjectApiRequest(
       sessions: projectManager.store.listSessions(metadata.projectId),
       unreconciledJournals: projectManager.store.getOpenRecoveryJournals(metadata.projectId),
     });
+    return;
+  }
+
+  if (url.pathname === `${projectPrefix}/media-grants` && req.method === 'POST') {
+    // Preview URLs for every registered asset; each grant covers one asset, read-only.
+    const signer = mediaSignerFor(runtime);
+    const grants = metadata.assets.map((asset) => {
+      const { grant, expiresAt } = signer.issue(metadata.projectId, asset.assetId);
+      return {
+        assetId: asset.assetId,
+        path: `${projectPrefix}/media/${encodeURIComponent(asset.assetId)}?grant=${grant}`,
+        expiresAt: new Date(expiresAt * 1000).toISOString(),
+      };
+    });
+    writeJson(res, 200, { grants });
     return;
   }
 
@@ -324,6 +358,31 @@ export function handleLocalRequest(
         : undefined;
     res.writeHead(204, preflightHeaders);
     res.end();
+    return;
+  }
+
+  // Media elements cannot send the bearer token; this route checks a per-asset grant instead.
+  const mediaMatch = runtime ? MEDIA_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && mediaMatch?.[1] && mediaMatch[2]) {
+    let mediaUrl: URL;
+    try {
+      mediaUrl = new URL(req.url ?? '/', 'http://kator.invalid');
+    } catch {
+      writeJson(res, 400, { error: 'BAD_REQUEST' });
+      return;
+    }
+    try {
+      serveProjectMedia(req, res, {
+        url: mediaUrl,
+        metadata: runtime.projectManager.readState().metadata,
+        projectId: mediaMatch[1],
+        assetId: mediaMatch[2],
+        signer: mediaSignerFor(runtime),
+      });
+    } catch {
+      if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+      else res.destroy();
+    }
     return;
   }
 
