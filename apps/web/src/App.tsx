@@ -73,6 +73,9 @@ export function App() {
     () => new Map(),
   );
   const [mediaGrantError, setMediaGrantError] = useState<string | null>(null);
+  // Bumped to re-request grants, e.g. after a server restart invalidated the previous ones.
+  const [mediaGrantNonce, setMediaGrantNonce] = useState(0);
+  const lastGrantRetryRef = useRef(0);
   const lastProcessedSeqRef = useRef(0);
   const turnStartedAtRef = useRef<number | null>(null);
 
@@ -171,7 +174,27 @@ export function App() {
       cancelled = true;
       if (refreshTimer) clearTimeout(refreshTimer);
     };
-  }, [client, mediaProjectId, mediaAssetKey]);
+  }, [client, mediaProjectId, mediaAssetKey, mediaGrantNonce]);
+
+  // A server restart invalidates every grant, and the media elements then fail to load. Media
+  // `error` events do not bubble, so listen in the capture phase and request fresh grants, at
+  // most once every 15 seconds so a genuinely missing file cannot cause a request loop.
+  useEffect(() => {
+    if (typeof document === 'undefined' || !serverUrl) return undefined;
+    const mediaPrefix = `${serverUrl}/api/projects/`;
+    const onMediaError = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLMediaElement || target instanceof HTMLImageElement)) return;
+      const src = target.currentSrc || target.getAttribute('src') || '';
+      if (!src.startsWith(mediaPrefix) || !src.includes('/media/')) return;
+      const now = Date.now();
+      if (now - lastGrantRetryRef.current < 15_000) return;
+      lastGrantRetryRef.current = now;
+      setMediaGrantNonce((value) => value + 1);
+    };
+    document.addEventListener('error', onMediaError, true);
+    return () => document.removeEventListener('error', onMediaError, true);
+  }, [serverUrl]);
 
   function appendSettledTurnMessage(detail: SessionSnapshotResponse) {
     if (detail.session.status === 'running' || detail.session.status === 'awaiting_permission') {
