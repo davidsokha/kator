@@ -91,3 +91,11 @@ Remotion was considered but is not the baseline creative runtime. OpenChatCut an
 Prioritize existing provider-managed local sign-in where officially supported and compatible with verified isolation. API-key authentication remains optional and requires explicit opt-in. Do not copy credentials, implement a token broker, or auto-select API billing. Claude subscription support is conditional on authorization for the exact integration. Host auth detection and offline fixtures are preflight evidence only.
 
 Keep the canonical composition, server command validation, staged proposals and explicit approval. An unverified auth or isolation mode blocks the live experiment. No T3 packages or source files were imported for this review.
+
+### ADR-G3-02 — First validated provider and Gate 3 feasibility
+
+**Status:** Accepted by the owner on 2026-12-08.
+
+**Decision:** Claude Code is Kator's first validated provider. Gate 3 architectural feasibility is **GO**: a provider staged an edit through Kator's scoped tools, and Kator applied it only through explicit approval ([evidence](gate-3-claude-preflight.md)). The validated route is the unmodified streaming CLI with the user's own sign-in, plus Kator tools over the documented `--mcp-config` stdio route. It does not use the Agent SDK or its internal control channel.
+
+**Not established:** application adapter integration (the app still uses the legacy one-shot `ClaudeCliAdapter` and `CodexCliAdapter`) and production containment. Codex later passed its own nine checks through the App Server on the same day. Merging is held until the review fixes and clean-install CI pass. Acceptance or clarification of Anthropic's Commercial Terms is a **release requirement**. T3 Code's approach is a technical reference, not evidence of legal compliance. Do not add authentication infrastructure, another provider or gateway scope.

@@ -15,6 +15,10 @@ if [ "$mode" = codex-profile ]; then
   [ "$provider" = codex ]
   export CODEX_HOME=/var/lib/kator-codex
 fi
+if [ "$mode" = claude-profile ]; then
+  [ "$provider" = claude ]
+  export CLAUDE_CONFIG_DIR=/var/lib/kator-claude
+fi
 mkdir -p "$CODEX_HOME" "$CLAUDE_CONFIG_DIR"
 chown "$uid:$gid" "$HOME" "$CODEX_HOME" "$CLAUDE_CONFIG_DIR"
 export HTTPS_PROXY="http://$gateway:3128" HTTP_PROXY="http://$gateway:3128"
@@ -35,6 +39,16 @@ if [ "$mode" = codex-profile ]; then
     env -i HOME="$HOME" CODEX_HOME="$CODEX_HOME" TMPDIR=/tmp PATH=/usr/local/bin:/usr/bin:/bin \
     HTTPS_PROXY="$HTTPS_PROXY" HTTP_PROXY="$HTTP_PROXY" TERM="${TERM:-dumb}" \
     /bin/sh -c 'umask 077; chmod 0700 "$CODEX_HOME"; exec /opt/kator-provider "$@"' codex "$@"
+fi
+if [ "$mode" = claude-profile ]; then
+  # Native sign-in profile: no API-key variables, no --bare. Claude Code owns its credentials.
+  exec setpriv --bounding-set=-all,+setuid,+setgid --inh-caps=-all --ambient-caps=-all \
+    --reuid="$uid" --regid="$gid" --clear-groups \
+    env -i HOME="$HOME" CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR" TMPDIR=/tmp \
+    PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
+    HTTPS_PROXY="$HTTPS_PROXY" HTTP_PROXY="$HTTP_PROXY" TERM="${TERM:-dumb}" \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 ENABLE_TOOL_SEARCH=false \
+    /bin/sh -c 'umask 077; chmod 0700 "$CLAUDE_CONFIG_DIR"; exec /opt/kator-provider "$@"' claude "$@"
 fi
 exec setpriv --bounding-set=-all,+setuid,+setgid --inh-caps=-all --ambient-caps=-all \
   --reuid="$uid" --regid="$gid" --clear-groups /opt/kator-provider "$@"

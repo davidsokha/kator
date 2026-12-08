@@ -54,3 +54,21 @@ Follow Codex's device sign-in instructions in your browser. Device sign-in may r
 After sign-in, `--codex-native-edit` is the opt-in synthetic inference test. It starts an App Server conversation and expects native calls to Kator's two scoped editing tools. The test checks the expected trim before its explicit approval step. The first authenticated attempt completed a turn without a successful Kator tool call and stopped. Diagnose tool registration and dispatch before repeating the live test.
 
 For dynamic-tool diagnosis, `--codex-native-history` reads only item types and turn statuses from the dedicated synthetic profile. `--codex-native-read` makes one authenticated inference turn and exposes only `get_project_summary`. Both write sanitized evidence to `codex-probe.json` in their run directory. Append `--fixture-turn` to the no-network App Server probe command to exercise a loopback Responses fixture. `gpt-6.2-sol` is `code_mode_only` in Codex 0.174.0, so dynamic tools are declared inside the `exec` tool and run through `codex-code-mode-host`. Mount that binary from the same package read-only at `/opt/codex-code-mode-host`, beside `/opt/kator-codex`. The fixture calls the tool through `exec` only when the outgoing declaration contains it. The default run uses the namespaced Kator tool; `--upstream-control` uses the upstream `lookup` test tool. Edit and read runs mount the host automatically and fail before Docker starts if it is missing.
+
+### Claude Code stream-json preflight
+
+This offline probe runs the unmodified Claude Code binary with `--network none` and a loopback model fixture. Claude loads Kator's tool through the documented `--mcp-config` route: `kator-mcp-relay.mjs` relays MCP to Kator's socket. Run it from the repository root:
+
+```sh
+docker run --rm --network none --read-only --user 10001:10001 \
+  --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 \
+  --tmpfs /tmp:rw,nosuid,nodev,size=256m,uid=10001,gid=10001 \
+  --mount "type=bind,src=$(readlink -f "$(command -v claude)"),dst=/opt/kator-provider,readonly" \
+  --mount "type=bind,src=$PWD/tests/gate-3-harness/probe-claude-stream.mjs,dst=/opt/probe.mjs,readonly" \
+  --mount "type=bind,src=$PWD/tests/gate-3-harness/kator-mcp-relay.mjs,dst=/opt/kator-mcp-relay.mjs,readonly" \
+  --entrypoint node kator-gate2-harness:phase0 /opt/probe.mjs
+```
+
+To run the acceptance test offline against a real synthetic composition, run this from `apps/server`: `KATOR_CLAUDE_OFFLINE=1 KATOR_CLAUDE_BINARY="$(readlink -f "$(command -v claude)")" pnpm exec vitest run src/claude-native-acceptance.test.ts --config ../../vitest.config.ts`. Add `KATOR_CLAUDE_READ_ONLY=1` for the read-only turn.
+
+The contained native profile uses `--claude-native-login`, `--claude-native-status`, `--claude-native-read` and `--claude-native-edit` on `verify-restricted-egress.mjs`. It uses no `--bare` and no API-key variables. See [the preflight](../../docs/gate-3-claude-preflight.md).
