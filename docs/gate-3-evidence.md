@@ -14,7 +14,7 @@ Machine-readable summary evidence is preserved in [gate-3-summary.json](evidence
 | `@kator/web` (`apps/web`) | `2/2` passed | Minimal Inspector/Agent proposal review UI (`agent-client.ts`, `App.tsx`, `shell.css`), fail-closed unavailable usage labeling, stale/unreconciled approval blocking (`workspace.test.ts`), and `vite build` output |
 | Gate 2 fail-closed suite (`tests/gate-2-harness/test-fail-closed.mjs`) | `7/7` passed | Re-verified host isolation gating and path sanitization alongside baseline checks (`pnpm check:baseline`, `pnpm fmt:check`, `pnpm typecheck`, `pnpm build`) |
 
-Note: `docs/evidence/gate-3/gate-3-summary.json` records the source commit present when the harness was last run. Exact commit and exact-head CI will be refreshed after the follow-up changes are committed.
+Note: `docs/evidence/gate-3/gate-3-summary.json` records source commit `324c16d` after the hardening implementation was committed. The evidence refresh is a separate documentation-only commit; required CI still needs to confirm the resulting PR head.
 
 ## 2. Single canonical composition & crash-recovery verification
 
