@@ -432,7 +432,7 @@ try {
         {
           cwd: path.resolve(here, '../..'),
           stdio: 'inherit',
-          timeout: 110_000,
+          timeout: 170_000,
           env: {
             ...process.env,
             KATOR_CODEX_APP_SERVER_ARGS: JSON.stringify(args),

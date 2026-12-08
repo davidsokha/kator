@@ -47,7 +47,7 @@ async function withAppServer<T>(
   const closed = once(child, 'close');
   const reader = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
   const lines = reader[Symbol.asyncIterator]();
-  const timer = setTimeout(() => child.kill('SIGKILL'), 40_000);
+  const timer = setTimeout(() => child.kill('SIGKILL'), 60_000);
   child.stdin.on('error', () => {});
   let sequence = 0;
   let receivedBytes = 0;
@@ -297,7 +297,14 @@ it.skipIf(!args || historyOnly)(
         scopedToolRequests: 0,
         rejectedToolRequests: 0,
         approvalApplied: false,
+        unchangedBeforeApproval: false,
+        approvedMatchesReference: false,
+        turnStatuses: [] as string[],
+        cancellationRequested: false,
+        cancelledTurnStatus: null as string | null,
+        unchangedAfterCancellation: false,
       };
+      const initialState = projectManager.readState().filmHtml;
       const start = Date.now();
       try {
         let proposalId: string | undefined;
@@ -306,6 +313,7 @@ it.skipIf(!args || historyOnly)(
           threadId: string,
           prompt: string,
           allowStage: boolean,
+          interrupt = false,
         ) {
           const started = await rpc.request('turn/start', {
             threadId,
@@ -314,6 +322,10 @@ it.skipIf(!args || historyOnly)(
             input: [{ type: 'text', text: prompt, text_elements: [] }],
           });
           expect(typeof started.turn.id).toBe('string');
+          if (interrupt) {
+            await rpc.request('turn/interrupt', { threadId, turnId: started.turn.id });
+            evidence.cancellationRequested = true;
+          }
           for (let count = 0; count < 1000; count++) {
             const event = await rpc.receive();
             if (event.method === 'item/tool/call' && event.id !== undefined) {
@@ -383,11 +395,13 @@ it.skipIf(!args || historyOnly)(
               event.method === 'turn/completed' &&
               event.params?.turn?.id === started.turn.id
             ) {
+              evidence.turnStatuses.push(String(event.params.turn.status));
               expect(
                 event.params.turn.status,
                 String(event.params.turn.error?.codexErrorInfo ?? 'no provider error code'),
-              ).toBe('completed');
-              evidence.nativeTurnCompleted = true;
+              ).toBe(interrupt ? 'interrupted' : 'completed');
+              if (interrupt) evidence.cancelledTurnStatus = event.params.turn.status;
+              else evidence.nativeTurnCompleted = true;
               return;
             }
           }
@@ -414,7 +428,8 @@ it.skipIf(!args || historyOnly)(
         });
         expect(evidence.toolCalls).toEqual(['get_project_summary', 'propose_revision']);
         expect(proposalId).toBeDefined();
-        expect(projectManager.readState().filmHtml).toContain('#t=0,4');
+        expect(projectManager.readState().filmHtml).toBe(initialState);
+        evidence.unchangedBeforeApproval = true;
         const proposal = projectManager.store
           .listProposals(metadata.projectId)
           .find((item) => item.proposalId === proposalId);
@@ -433,6 +448,42 @@ it.skipIf(!args || historyOnly)(
           createRationalTime('90', 30, 1),
         );
         const accepted = projectManager.readState().filmHtml;
+        expect(accepted).not.toBe(initialState);
+        // Reference: the same trim applied through the same validated staging and approval path.
+        const reference = ProjectManager.initialize({
+          projectDir: path.join(root, 'Reference.kator'),
+          runtimeDir: path.join(root, 'reference-runtime'),
+          metadata,
+          initialFilmHtml,
+        });
+        try {
+          const staged = await new ScopedProjectToolRouter(reference).execute({
+            sessionId: 'reference',
+            toolName: 'propose_revision',
+            args: {
+              summary: 'Reference trim',
+              commands: [
+                {
+                  kind: 'trim',
+                  clipId: 'synthetic-clip',
+                  sourceIn: createRationalTime('0', 30, 1),
+                  sourceOut: createRationalTime('90', 30, 1),
+                },
+              ],
+              baseRevision: metadata.activeRevision,
+              requestId: 'reference-trim',
+            },
+            permissionApproved: true,
+          });
+          await reference.approveProposal(
+            staged.stagedProposal!.proposalId,
+            metadata.activeRevision,
+          );
+          expect(accepted).toBe(reference.readState().filmHtml);
+          evidence.approvedMatchesReference = true;
+        } finally {
+          reference.close();
+        }
         projectManager.close();
         projectManager = ProjectManager.open(projectDir, runtimeDir).manager;
         await withAppServer(async (rpc) => {
@@ -451,26 +502,36 @@ it.skipIf(!args || historyOnly)(
             'Call get_project_summary. Confirm you are continuing the same synthetic trim conversation. Do not propose any edits.',
             false,
           );
+          // Cancellation: interrupt immediately; no tool may run and nothing may change.
+          await runTurn(
+            rpc,
+            thread.id,
+            'Use propose_revision to trim synthetic-clip to frames 0 to 30.',
+            false,
+            true,
+          );
+          expect(projectManager.readState().filmHtml).toBe(accepted);
+          evidence.unchangedAfterCancellation = true;
         });
         expect(evidence.toolCalls.at(-1)).toBe('get_project_summary');
         expect(evidence.streamedEvents).toBeGreaterThan(0);
         expect(projectManager.readState().filmHtml).toBe(accepted);
         expect(sha256Hex(fs.readFileSync(sourcePath))).toBe(sourceHash);
       } finally {
-        console.log(
-          JSON.stringify({
-            ...evidence,
-            model,
-            effort: 'low',
-            originalUnchanged: sha256Hex(fs.readFileSync(sourcePath)) === sourceHash,
-            elapsedMs: Date.now() - start,
-          }),
-        );
+        const summary = {
+          ...evidence,
+          model,
+          effort: 'low',
+          originalUnchanged: sha256Hex(fs.readFileSync(sourcePath)) === sourceHash,
+          elapsedMs: Date.now() - start,
+        };
+        console.log(JSON.stringify(summary));
+        recordProbe(summary);
         projectManager.close();
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
   },
-  95_000,
+  150_000,
 );
