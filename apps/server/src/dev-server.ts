@@ -17,6 +17,7 @@ import {
   type ProviderTurnContext,
   type ProviderTurnResult,
 } from './index.js';
+import { layoutDevTimeline, type DevTimelineSource } from './dev-timeline.js';
 
 const SUPPORTED_MEDIA: Record<string, { kind: 'video' | 'audio' | 'image' }> = {
   '.mp4': { kind: 'video' },
@@ -34,10 +35,7 @@ const SUPPORTED_MEDIA: Record<string, { kind: 'video' | 'audio' | 'image' }> = {
 type AssetRecord = ProjectMetadata['assets'][number];
 
 function formatClipLabel(filename: string): string {
-  return filename
-    .replace(/\.[^.]+$/, '')
-    .replace(/_/g, ' ')
-    .replace(/"/g, '&quot;');
+  return filename.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
 }
 
 // Default length for a still image placed on the timeline. This is an editing default, not a
@@ -227,37 +225,20 @@ function buildDevWorkspace() {
     videoAssets.push(a1, a2);
   }
 
-  const timelineClips: string[] = [];
-  let cursorSec = 0;
-  let clipIndex = 0;
-
-  for (const asset of videoAssets) {
-    clipIndex += 1;
-    const id = `clip-${String(clipIndex).padStart(2, '0')}`;
-    const filename = path.posix.basename(asset.aliasPath);
-    const durSec = Math.floor(
-      (Number(asset.duration.ticks) * asset.duration.rateDenominator) /
-        asset.duration.rateNumerator,
-    );
-    timelineClips.push(
-      `  <video id="${id}" data-label="${formatClipLabel(filename)}" src="${asset.aliasPath}#t=0,${durSec}" at="${cursorSec}"></video>`,
-    );
-    cursorSec += durSec;
-  }
-
-  for (const asset of imageAssets) {
-    clipIndex += 1;
-    const id = `clip-${String(clipIndex).padStart(2, '0')}`;
-    const filename = path.posix.basename(asset.aliasPath);
-    const durSec = Math.floor(
-      (Number(asset.duration.ticks) * asset.duration.rateDenominator) /
-        asset.duration.rateNumerator,
-    );
-    timelineClips.push(
-      `  <img id="${id}" data-label="${formatClipLabel(filename)}" src="${asset.aliasPath}#t=0,${durSec}" at="${cursorSec}">`,
-    );
-    cursorSec += durSec;
-  }
+  const timelineSources: DevTimelineSource[] = [...videoAssets, ...imageAssets].map(
+    (asset, index) => ({
+      tag: imageAssets.includes(asset) ? 'img' : 'video',
+      id: `clip-${String(index + 1).padStart(2, '0')}`,
+      label: formatClipLabel(path.posix.basename(asset.aliasPath)),
+      aliasPath: asset.aliasPath,
+      duration: asset.duration,
+    }),
+  );
+  const timelineClips = layoutDevTimeline(timelineSources, {
+    rateNumerator: fpsNumerator,
+    rateDenominator: fpsDenominator,
+  });
+  const clipIndex = timelineClips.length;
 
   const locks = clipIndex >= 2 ? [{ clipId: 'clip-02', property: 'trim' as const }] : [];
 
