@@ -301,6 +301,32 @@ export function handleLocalRequest(
     return;
   }
 
+  if (
+    typeof req.headers.origin === 'string' &&
+    req.headers.origin.trim() &&
+    typeof res.setHeader === 'function'
+  ) {
+    res.setHeader('access-control-allow-origin', req.headers.origin);
+    res.setHeader('vary', 'Origin');
+    res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+    res.setHeader('access-control-allow-headers', 'authorization, content-type');
+  }
+
+  if (req.method === 'OPTIONS') {
+    const preflightHeaders =
+      typeof req.headers.origin === 'string' && req.headers.origin.trim()
+        ? {
+            'access-control-allow-origin': req.headers.origin,
+            vary: 'Origin',
+            'access-control-allow-methods': 'GET, POST, OPTIONS',
+            'access-control-allow-headers': 'authorization, content-type',
+          }
+        : undefined;
+    res.writeHead(204, preflightHeaders);
+    res.end();
+    return;
+  }
+
   if (!verifyCapabilityToken(req.headers.authorization, config.capabilityToken)) {
     writeJson(res, 401, { error: 'UNAUTHORIZED' });
     return;

@@ -53,7 +53,7 @@ Core should be testable without an agent, browser or database; rendering-depende
 | Foundation | Reuse goal | Verify before commitment |
 | --- | --- | --- |
 | T3 Code | Agent providers, subprocess/event plumbing, persistent threads, permission behavior, typed RPC patterns | Actual dependency graph, provider auth, current adapter availability, isolation boundaries, packaging and branding |
-| OpenFilm | `film.html` project model, editor, overrides, deterministic procedural frame contract, preview/export | Format semantics and time precision, edit hooks, audio/video support, renderer isolation and practical performance |
+| OpenFilm | `film.html` project model, overrides, deterministic procedural frame contract, preview/export; the editor UI is Kator-owned ([ADR-G4-01](08-roadmap-decisions.md#adr-g4-01--kator-owned-editor-workspace-instead-of-openfilms-editor-ui)) | Format semantics and time precision, edit hooks, audio/video support, renderer isolation and practical performance |
 | UI SDK | Resizing, multi-select, focus/keyboard, inspector interactions and agent UI tools | Pinned beta API, React adapter, browser/runtime support and license |
 
 Prefer a supported upstream API or package when available; otherwise use a narrow vendored adapter with recorded upstream commit and license. A permanent fork is a gate outcome, not a starting assumption. Keep upstream patches small, independently tested and documented. Do not copy unrelated T3 features or replace OpenFilm's entire UI to achieve theoretical architectural purity.

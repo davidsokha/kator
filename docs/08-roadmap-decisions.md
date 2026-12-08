@@ -99,3 +99,31 @@ Keep the canonical composition, server command validation, staged proposals and 
 **Decision:** Claude Code is Kator's first validated provider. Gate 3 architectural feasibility is **GO**: a provider staged an edit through Kator's scoped tools, and Kator applied it only through explicit approval ([evidence](gate-3-claude-preflight.md)). The validated route is the unmodified streaming CLI with the user's own sign-in, plus Kator tools over the documented `--mcp-config` stdio route. It does not use the Agent SDK or its internal control channel.
 
 **Live application path:** passed for both providers on 2026-12-08 with native sign-in, staging, approval and native resume ([section 9](gate-3-claude-preflight.md#9-application-integration)). **Not established:** production containment. Codex later passed its own nine checks through the App Server on the same day. Gate 3 was accepted (`GO`) by the owner on 2026-12-08, and merging PRs #10, #12 and #14 was approved. Production release is not approved: production containment and acceptance of Anthropic's Commercial Terms are release blockers, and unverified execution modes stay disabled. Acceptance or clarification of Anthropic's Commercial Terms is a **release requirement**. T3 Code's approach is a technical reference, not evidence of legal compliance. Do not add authentication infrastructure, another provider or gateway scope.
+
+### ADR-G4-01 — Kator-owned editor workspace instead of OpenFilm's editor UI
+
+**Status:** Accepted by the owner on 2026-12-08 ([PR #13](https://github.com/davidsokha/kator/pull/13)).
+
+**Finding:** OpenFilm's editor cannot be embedded from the published package. `openfilm@0.5.4` ships its studio UI only as a prebuilt bundle (`studio/ui/dist`). Its `./studio` and `./studio-ui/*` exports point at `studio/ui/src`, which the package does not contain. Running the bundle requires OpenFilm's own server, including the hosted account and community modules that the [Gate 1 audit](gate-1-audit.md) excluded. Reusing the editor would mean vendoring its source from GitHub as a long-lived fork, or running OpenFilm's whole application beside Kator's server. Both conflict with the existing rules: no permanent fork as a starting point, and Kator's server as the only write authority. Kator replaces OpenFilm's editor UI because it cannot be reused, not for architectural purity.
+
+**Decision:** Kator builds its own React editor workspace in `apps/web`: project header, media panel, preview, timeline, inspector, agent and review panel, and status bar.
+- Interaction primitives come from `@ui-sdk/react` and `@ui-sdk/core` `0.1.0-beta.24` (Apache-2.0), wrapped in `apps/web/src/ui/` so that beta API changes stay in one place.
+- `@phosphor-icons/react` `2.1.10` (MIT) is the single icon family.
+- The timeline is drawn with DOM elements; there is no Canvas rewrite.
+
+**Unchanged:**
+- `film.html` remains the only canonical composition, parsed and serialized through `@kator/core`. OpenFilm's format semantics apply.
+- The Gate 2 render and export path through OpenFilm is retained.
+- The server remains the only write authority. Editor and agent edits go through the same revision-aware `/commands` path, and the browser keeps only transient workspace state.
+
+**Development shortcuts, not production paths:**
+- The Vite dev server's connection and media routes are development-only. They answer only same-origin requests addressed to the loopback dev server.
+- `dev-server.ts` builds a throwaway project from a local folder. Media metadata comes from ffprobe; files it cannot probe are skipped.
+- Before the first usable alpha, preview media must be served through Kator's server under its capability check.
+
+No workspace screenshots are committed. The earlier review screenshots showed fixture media that was removed. Deterministic workspace fixtures, with explicit baseline review, remain open Gate 4 evidence.
+
+**Revisit trigger:**
+- OpenFilm publishes embeddable editor components under compatible terms.
+- A measured DOM timeline bottleneck appears in Gate 6.
+- A UI SDK release breaks the wrappers.
