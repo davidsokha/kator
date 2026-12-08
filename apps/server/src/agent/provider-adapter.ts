@@ -21,7 +21,7 @@ export interface ProviderRuntimePolicy {
   readonly claudeExecutablePath?: string;
   /** Test-only bypass for fake local CLI binaries; never enable in application runtime config. */
   readonly allowHermeticTestExecutables?: boolean;
-  /** Optional explicit opt-in permission for staging single-provider auth into an isolated sandbox dir. */
+  /** Optional opt-in permission for the selected provider API key in the isolated subprocess environment. */
   readonly passProviderAuthEnv?: boolean;
   /** OS namespace/filesystem containment mode (required for live execution). */
   readonly osSandboxMode?: OsSandboxMode;

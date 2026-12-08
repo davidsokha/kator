@@ -13,7 +13,9 @@ const acceptedLiveOptIn = process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1';
 const runAcceptance = offlineFixture || acceptedLiveOptIn;
 if (
   acceptedLiveOptIn &&
-  (offlineFixture || process.env['KATOR_ACCEPT_PROVIDER_BILLING_RISK'] !== '1')
+  (offlineFixture ||
+    process.env['KATOR_PROVIDER_AUTH_MODE'] !== 'api-key' ||
+    process.env['KATOR_ACCEPT_PROVIDER_BILLING_RISK'] !== '1')
 ) {
   throw new Error('Live acceptance requires revised owner authorization for provider billing risk');
 }

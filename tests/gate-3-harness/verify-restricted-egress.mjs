@@ -35,6 +35,12 @@ function assert(condition, message) {
 }
 
 const runLive = process.argv.includes('--live-provider-app');
+const subscriptionNetworkCheck = process.argv.includes('--subscription-network-check');
+if (runLive && (subscriptionNetworkCheck || process.env.KATOR_PROVIDER_AUTH_MODE !== 'api-key')) {
+  throw new Error(
+    'Select explicit api-key mode for the optional API acceptance path. Subscription execution awaits isolated native sign-in verification.',
+  );
+}
 if (runLive) {
   assert(
     process.env.KATOR_LIVE_PROVIDER_CONSENT === '1' &&
@@ -71,27 +77,29 @@ try {
     clientSubnet && /^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(clientSubnet),
     'Docker returned an invalid internal subnet',
   );
-  const openAiAddresses = [
-    ...new Set(
-      (await dns.lookup('api.openai.com', { all: true, family: 4 })).map(
-        (record) => record.address,
-      ),
-    ),
+  const subscriptionHosts = ['auth.openai.com', 'chatgpt.com', 'platform.claude.com'];
+  const hosts = [
+    'api.openai.com',
+    'api.anthropic.com',
+    ...(subscriptionNetworkCheck ? subscriptionHosts : []),
   ];
-  const anthropicAddresses = [
-    ...new Set(
-      (await dns.lookup('api.anthropic.com', { all: true, family: 4 })).map(
-        (record) => record.address,
-      ),
+  const addresses = Object.fromEntries(
+    await Promise.all(
+      hosts.map(async (host) => {
+        const records = [
+          ...new Set(
+            (await dns.lookup(host, { all: true, family: 4 })).map((entry) => entry.address),
+          ),
+        ];
+        assert(
+          records.length > 0 && records.every(isPublicIpv4),
+          `No safe public IPv4 addresses for ${host}`,
+        );
+        return [host, records];
+      }),
     ),
-  ];
-  for (const address of [...openAiAddresses, ...anthropicAddresses]) {
-    assert(isPublicIpv4(address), 'Provider DNS returned a non-public destination');
-  }
-  assert(
-    openAiAddresses.length > 0 && anthropicAddresses.length > 0,
-    'Provider hostnames did not resolve to IPv4',
   );
+  const allowedAddresses = [...new Set(Object.values(addresses).flat())];
   docker(
     [
       'run',
@@ -113,9 +121,9 @@ try {
       '--env',
       `KATOR_CLIENT_SUBNET=${clientSubnet}`,
       '--env',
-      `KATOR_OPENAI_IPS=${openAiAddresses.join(',')}`,
+      `KATOR_EGRESS_ADDRESSES=${JSON.stringify(addresses)}`,
       '--env',
-      `KATOR_ANTHROPIC_IPS=${anthropicAddresses.join(',')}`,
+      `KATOR_EGRESS_IPV4=${allowedAddresses.join(',')}`,
       '--entrypoint',
       'sh',
       image,
@@ -149,7 +157,7 @@ try {
     gatewayFirewall6.includes(':OUTPUT DROP') && gatewayFirewall6.includes(':INPUT DROP'),
     'gateway IPv6 firewall is not default-deny',
   );
-  for (const address of [...openAiAddresses, ...anthropicAddresses]) {
+  for (const address of allowedAddresses) {
     assert(
       gatewayFirewall4.includes(`-d ${address}/32 -p tcp -m tcp --dport 443 -j ACCEPT`),
       'gateway firewall omitted an allowed provider address',
@@ -174,6 +182,8 @@ try {
     '/tmp:rw,noexec,nosuid,nodev,size=16m',
     '--env',
     `KATOR_PROXY_HOST=${gatewayAddress}`,
+    '--env',
+    `KATOR_SUBSCRIPTION_HOSTS=${subscriptionNetworkCheck ? subscriptionHosts.join(',') : ''}`,
     '--env',
     `KATOR_HOST_GATEWAY=${hostGateway}`,
     '--entrypoint',
@@ -214,7 +224,7 @@ try {
     gatewayNoPublishedPorts: Object.keys(gatewayInspect.HostConfig.PortBindings ?? {}).length === 0,
     gatewayFirewall:
       'IPv4/IPv6 INPUT/OUTPUT DROP; allow internal TCP/3128 input and established replies; outbound TCP/443 limited to per-run public provider A records',
-    gatewayAllowedProviderAddressCount: openAiAddresses.length + anthropicAddresses.length,
+    gatewayAllowedProviderAddressCount: allowedAddresses.length,
     gatewayProcessCapabilitiesDropped: true,
     clientNetworks,
     clientNoHostMounts: !clientInspect.Mounts?.length && !clientInspect.HostConfig.Binds?.length,

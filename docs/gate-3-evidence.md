@@ -56,3 +56,9 @@ The earlier entries describe historical runs. The application now launches the p
 Both installed CLIs completed an offline proposal, passed Kator's permission and approval flow, and preserved the originals on reopen. The fixture separately exercised HTTP failure, cancellation during execution, timeout, and container cleanup for both CLIs. The fixture's usage values and CLI cost estimate are synthetic. See [application fixture evidence](evidence/gate-3/offline-app-runtime.json) and [serialized model and effort evidence](evidence/gate-3/offline-cli-requests.json).
 
 Kator does not retry sessions or escalate to another model. Claude Code issued three provider-internal requests after a terminal HTTP 400 in the direct request probe. A hard combined $5 ceiling is unverified. Live acceptance and Gate 3 approval remain pending revised owner authorization and both live workflows.
+
+## Subscription authentication preflight
+
+The owner replaced the paid API experiment with subscription-first acceptance. The installed CLIs reported ChatGPT sign-in (Codex 0.174.0) and first-party Claude subscription sign-in (Claude Code 2.1.339) through their native status commands. Kator did not read credential files or use those sign-ins to run inference. These are host status results. Isolated native sign-in and both authenticated editing workflows are still required. See [ADR-G3-01](08-roadmap-decisions.md#adr-g3-01--installed-provider-cli-authentication).
+
+The restricted gateway verified TLS certificates for `auth.openai.com`, `chatgpt.com` and `platform.claude.com`. The two API requests reached their endpoints and returned unauthenticated denials. Unlisted proxy destinations, direct IPv4/IPv6, and the Docker host gateway were blocked. This run mounted no credentials and made no inference calls.

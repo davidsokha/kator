@@ -10,11 +10,26 @@ if (effectiveCapabilities !== '0000000000000000') {
   throw new Error('egress gateway retained Linux capabilities after firewall setup');
 }
 
-const ALLOWED_HOSTS = new Set(['api.openai.com', 'api.anthropic.com']);
-const ALLOWED_ADDRESSES = new Map([
-  ['api.openai.com', (process.env['KATOR_OPENAI_IPS'] ?? '').split(',').filter(Boolean)],
-  ['api.anthropic.com', (process.env['KATOR_ANTHROPIC_IPS'] ?? '').split(',').filter(Boolean)],
+const providerHosts = new Set([
+  'api.openai.com',
+  'api.anthropic.com',
+  'auth.openai.com',
+  'chatgpt.com',
+  'platform.claude.com',
 ]);
+const ALLOWED_ADDRESSES = new Map(
+  Object.entries(JSON.parse(process.env.KATOR_EGRESS_ADDRESSES ?? '{}')),
+);
+for (const [host, addresses] of ALLOWED_ADDRESSES) {
+  if (
+    !providerHosts.has(host) ||
+    !Array.isArray(addresses) ||
+    !addresses.length ||
+    !addresses.every(isPublicIpv4)
+  ) {
+    throw new Error('Invalid gateway destination configuration');
+  }
+}
 
 function reject(socket, status, message) {
   socket.end(
@@ -37,7 +52,7 @@ const server = net.createServer((client) => {
     const match = /^CONNECT ([a-z0-9.-]+):([0-9]+) HTTP\/1\.[01]$/i.exec(line ?? '');
     const hostname = match?.[1]?.toLowerCase();
     const port = Number(match?.[2]);
-    if (!match || !hostname || port !== 443 || !ALLOWED_HOSTS.has(hostname)) {
+    if (!match || !hostname || port !== 443 || !ALLOWED_ADDRESSES.has(hostname)) {
       reject(client, '403 Forbidden', 'destination denied');
       return;
     }

@@ -35,7 +35,7 @@ function connectProxy(hostname) {
   });
 }
 
-function providerHandshake(hostname) {
+function providerHandshake(hostname, tlsOnly = false) {
   return new Promise((resolve, reject) => {
     const proxy = net.connect(3128, proxyHost);
     let response = '';
@@ -52,7 +52,13 @@ function providerHandshake(hostname) {
         return;
       }
       const secure = tls.connect({ socket: proxy, servername: hostname, rejectUnauthorized: true });
+      secure.setTimeout(5000, () => secure.destroy(new Error('TLS timeout')));
       secure.once('secureConnect', () => {
+        if (tlsOnly) {
+          resolve('certificate_verified');
+          secure.destroy();
+          return;
+        }
         secure.write(`GET /v1/models HTTP/1.1\r\nHost: ${hostname}\r\nConnection: close\r\n\r\n`);
       });
       let status = '';
@@ -97,4 +103,12 @@ const result = {
   deniedDirectPublicIpv6: await mustBeBlocked('2606:4700:4700::1111', 443),
   deniedHostGateway: await mustBeBlocked(hostGateway, 22),
 };
+result.subscriptionTls = Object.fromEntries(
+  await Promise.all(
+    (process.env.KATOR_SUBSCRIPTION_HOSTS ?? '')
+      .split(',')
+      .filter(Boolean)
+      .map(async (host) => [host, await providerHandshake(host, true)]),
+  ),
+);
 process.stdout.write(`${JSON.stringify(result)}\n`);

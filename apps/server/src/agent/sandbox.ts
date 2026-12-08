@@ -129,53 +129,11 @@ function sanitizeProjectSummary(summary: unknown): unknown {
   return copy;
 }
 
-function stageSingleProviderAuthFile(input: {
-  provider: Exclude<ProviderKind, 'mock'>;
-  hostEnv: NodeJS.ProcessEnv;
-  hostConfigDir: string;
-}): void {
-  const hostHome = input.hostEnv['HOME'];
-  if (input.provider === 'codex') {
-    if (input.hostEnv['OPENAI_API_KEY']) return;
-    const sourceDir =
-      input.hostEnv['CODEX_HOME'] ?? (hostHome ? path.join(hostHome, '.codex') : null);
-    if (!sourceDir) return;
-    const sourceAuth = path.join(sourceDir, 'auth.json');
-    try {
-      const sourceStat = fs.lstatSync(sourceAuth);
-      if (sourceStat.isFile() && !sourceStat.isSymbolicLink()) {
-        const destAuth = path.join(input.hostConfigDir, 'auth.json');
-        fs.copyFileSync(sourceAuth, destAuth);
-        fs.chmodSync(destAuth, 0o600);
-      }
-    } catch {
-      // Missing or non-regular credentials are treated as unavailable.
-    }
-    return;
-  }
-
-  if (input.hostEnv['ANTHROPIC_API_KEY']) return;
-  const sourceDir =
-    input.hostEnv['CLAUDE_CONFIG_DIR'] ?? (hostHome ? path.join(hostHome, '.claude') : null);
-  if (!sourceDir) return;
-  const sourceCreds = path.join(sourceDir, '.credentials.json');
-  try {
-    const sourceStat = fs.lstatSync(sourceCreds);
-    if (sourceStat.isFile() && !sourceStat.isSymbolicLink()) {
-      const destCreds = path.join(input.hostConfigDir, '.credentials.json');
-      fs.copyFileSync(sourceCreds, destCreds);
-      fs.chmodSync(destCreds, 0o600);
-    }
-  } catch {
-    // Missing or non-regular credentials are treated as unavailable.
-  }
-}
-
 /**
  * Prepares an isolated per-turn sandbox with:
  * - private ephemeral HOME & TMPDIR (never inheriting unrestricted host HOME)
  * - read-only sanitized workspace snapshot (never exposing canonical projectDir)
- * - scoped single-provider auth staging (without unrelated user configs, plugins, or histories)
+ * - explicit provider API-key environment support
  * - bubblewrap OS mount/PID namespace containment (fail-closed when required)
  */
 export function prepareProviderSandbox(input: {
@@ -294,14 +252,6 @@ export function prepareProviderSandbox(input: {
   }
 
   try {
-    if (input.passProviderAuthEnv && !docker) {
-      stageSingleProviderAuthFile({
-        provider: input.provider,
-        hostEnv,
-        hostConfigDir,
-      });
-    }
-
     const summaryPath = path.join(hostWorkspaceDir, 'project-summary.json');
     const shotsPath = path.join(hostWorkspaceDir, 'shots.json');
     fs.writeFileSync(

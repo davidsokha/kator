@@ -138,14 +138,13 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
     },
   );
 
-  it('stages only regular provider credentials into a private sandbox and removes canonical paths from context', () => {
+  it('leaves host credential files untouched and removes canonical paths from context', () => {
     const { root, projectDir, runtimeDir } = setupProject();
     const home = path.join(root, 'host-home');
     const config = path.join(home, '.codex');
-    const secretTarget = path.join(root, 'unrelated-secret');
+    const secretTarget = path.join(config, 'auth.json');
     fs.mkdirSync(config, { recursive: true });
     fs.writeFileSync(secretTarget, 'private-value');
-    fs.symlinkSync(secretTarget, path.join(config, 'auth.json'));
 
     const sandbox = prepareProviderSandbox({
       runtimeDir,
@@ -169,6 +168,7 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
       expect(JSON.stringify(launch)).not.toContain(projectDir);
       expect(JSON.stringify(launch)).not.toContain(secretTarget);
       expect(fs.readdirSync(sandbox.containerConfigDir)).toEqual([]);
+      expect(fs.readFileSync(secretTarget, 'utf8')).toBe('private-value');
       expect(launch.networkEgressRestricted).toBe(false);
     } finally {
       sandbox.cleanup();
