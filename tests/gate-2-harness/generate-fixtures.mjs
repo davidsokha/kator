@@ -162,13 +162,16 @@ function writeSamplePages(outDir, clipSec) {
 <meta name="viewport" content="width=1920, height=1080">
 </head>
 <body>
-<section id="track-overlay" locked>
-  <iframe id="opening-title" src="title.html#t=0,3" at="0"></iframe>
+<section id="track-overlay" locked data-kator-track="overlay">
+  <iframe id="opening-title" src="title.html#t=0,3" at="0" data-kator-role="title"></iframe>
 </section>
-<section id="track-video">
-  <video id="clip-01" src="clip-01.mp4#t=0,${String(clipSec)}" at="0"></video>
-  <video id="clip-02" src="clip-02.mp4#t=0,${String(clipSec)}" at="${String(clipSec)}"></video>
-  <video id="clip-03" src="clip-03.mp4#t=0,${String(clipSec)}" at="${String(clipSec * 2)}"></video>
+<section id="track-video" data-kator-track="main">
+  <video id="clip-01" src="clip-01.mp4#t=0,${String(clipSec)}" at="0" data-kator-slot="1"></video>
+  <video id="clip-02" src="clip-02.mp4#t=0,${String(clipSec)}" at="${String(clipSec)}" data-kator-slot="2"></video>
+  <video id="clip-03" src="clip-03.mp4#t=0,${String(clipSec)}" at="${String(clipSec * 2)}" data-kator-slot="3"></video>
+</section>
+<section id="track-disabled" data-kator-track="disabled-track">
+  <video id="clip-disabled" src="clip-01.mp4#t=0,1" at="0" disabled data-kator-preserved="disabled-flag"></video>
 </section>
 </body>
 </html>

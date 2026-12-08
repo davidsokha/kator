@@ -17,7 +17,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ALLOW_INSTALL = process.argv.includes('--allow-install');
@@ -189,10 +189,17 @@ async function main() {
       { env: sanitizedEnv, stdio: 'inherit' },
     );
 
+    const manifest = JSON.parse(fs.readFileSync(path.join(originalsDir, 'manifest.json'), 'utf8'));
+    const vfrFixture = manifest.fixtures?.find((f) => f.file === 'clip-vfr.mp4');
+    if (!vfrFixture || !Number.isFinite(vfrFixture.durationSec)) {
+      throw new Error('manifest.json is missing valid clip-vfr.mp4 durationSec');
+    }
+    const vfrTrimEndSec = Math.floor((vfrFixture.durationSec - 0.05) * 10) / 10;
+
     const origFilm = fs.readFileSync(path.join(originalsDir, 'film.html'), 'utf8');
     fs.writeFileSync(
       path.join(workDir, 'film.html'),
-      origFilm.replaceAll('src="clip-', 'src="../originals/clip-'),
+      origFilm.replaceAll('src="clip-', 'src="assets/originals/clip-'),
       'utf8',
     );
     fs.copyFileSync(path.join(originalsDir, 'title.html'), path.join(workDir, 'title.html'));
@@ -200,21 +207,21 @@ async function main() {
     // NTSC 29.97 composition (30 frames = 1.001s)
     fs.writeFileSync(
       path.join(ntscDir, 'film.html'),
-      `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head><body><section id="track-ntsc"><video id="ntsc" src="../originals/clip-2997.mp4#t=0,1.001" at="0"></video></section></body></html>\n`,
+      `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head><body><section id="track-ntsc"><video id="ntsc" src="assets/originals/clip-2997.mp4#t=0,1.001" at="0"></video></section></body></html>\n`,
       'utf8',
     );
 
     // A/V sync composition
     fs.writeFileSync(
       path.join(syncDir, 'film.html'),
-      `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head><body><section id="track-sync"><video id="sync" src="../originals/sync-flash.mp4#t=0,3" at="0"></video></section></body></html>\n`,
+      `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head><body><section id="track-sync"><video id="sync" src="assets/originals/sync-flash.mp4#t=0,3" at="0"></video></section></body></html>\n`,
       'utf8',
     );
 
-    // VFR composition
+    // VFR composition (trimmed strictly within measured duration)
     fs.writeFileSync(
       path.join(vfrDir, 'film.html'),
-      `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head><body><section id="track-vfr"><video id="vfr" src="../originals/clip-vfr.mp4#t=0,2" at="0"></video></section></body></html>\n`,
+      `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head><body><section id="track-vfr"><video id="vfr" src="assets/originals/clip-vfr.mp4#t=0,${String(vfrTrimEndSec)}" at="0"></video></section></body></html>\n`,
       'utf8',
     );
 
@@ -230,6 +237,19 @@ async function main() {
       env: sanitizedEnv,
       stdio: 'inherit',
     });
+
+    const mediaLinks = await import(
+      pathToFileURL(path.join(pkgDir, 'node_modules/openfilm/src/media-links.mjs')).href
+    );
+    mediaLinks.addLinkedPlaces([originalsDir]);
+    const linkedAt = Date.now();
+    for (const dir of [workDir, ntscDir, syncDir, vfrDir]) {
+      fs.mkdirSync(path.join(dir, '.openfilm'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.openfilm', 'opened'), '');
+      mediaLinks.changeMediaReferences(dir, () => [
+        { name: 'assets/originals', to: originalsDir, directory: true, added: linkedAt },
+      ]);
+    }
 
     const lockfile = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package-lock.json'), 'utf8'));
     const openfilmEntry = lockfile.packages?.['node_modules/openfilm'] ?? {};
@@ -302,11 +322,22 @@ async function main() {
         sanitizedEnv,
         path.join(sandboxRoot, 'strace-vfr.log'),
       );
-      evidence.checks.vfrHandling = { outcome: 'rendered', file: vfrExport };
+      evidence.checks.vfrHandling = {
+        outcome: 'rendered',
+        requestedDurationSec: vfrTrimEndSec,
+        file: vfrExport,
+      };
     } catch (vfrErr) {
+      const msg = vfrErr instanceof Error ? vfrErr.message : String(vfrErr);
+      if (/404|no such file|not found|ends past/i.test(msg)) {
+        throw new Error(
+          `VFR fixture failed due to path or trim error instead of VFR handling: ${msg}`,
+        );
+      }
       evidence.checks.vfrHandling = {
         outcome: 'explicit_error',
-        message: vfrErr instanceof Error ? vfrErr.message : String(vfrErr),
+        requestedDurationSec: vfrTrimEndSec,
+        message: msg,
       };
     }
 

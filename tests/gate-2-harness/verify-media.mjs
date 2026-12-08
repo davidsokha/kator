@@ -10,6 +10,7 @@ function parseArgs(argv) {
   let exportPath = null;
   let expectedDuration = null;
   let verifySyncPath = null;
+  let verifyVfrPath = null;
   let expectedFps = 30;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -25,15 +26,20 @@ function parseArgs(argv) {
     } else if (arg === '--verify-sync' && argv[i + 1]) {
       verifySyncPath = path.resolve(argv[i + 1]);
       i += 1;
+    } else if (arg === '--verify-vfr' && argv[i + 1]) {
+      verifyVfrPath = path.resolve(argv[i + 1]);
+      i += 1;
     } else if (arg === '--expected-fps' && argv[i + 1]) {
       expectedFps = Number(argv[i + 1]);
       i += 1;
     }
   }
-  if (!manifestPath && !verifySyncPath) {
-    throw new Error('Missing required --manifest <path> or --verify-sync <path>');
+  if (!manifestPath && !verifySyncPath && !verifyVfrPath && !exportPath) {
+    throw new Error(
+      'Missing required --manifest <path>, --export <path>, --verify-sync <path>, or --verify-vfr <path>',
+    );
   }
-  return { manifestPath, exportPath, expectedDuration, verifySyncPath, expectedFps };
+  return { manifestPath, exportPath, expectedDuration, verifySyncPath, verifyVfrPath, expectedFps };
 }
 
 function sha256File(filePath) {
@@ -42,13 +48,69 @@ function sha256File(filePath) {
   return hash.digest('hex');
 }
 
-function probeFile(filePath) {
+export function probeFile(filePath) {
   const stdout = execFileSync(
     'ffprobe',
     ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', filePath],
     { encoding: 'utf8' },
   );
   return JSON.parse(stdout);
+}
+
+function parseRate(rateExpr) {
+  if (!rateExpr || typeof rateExpr !== 'string') return null;
+  const parts = rateExpr.split('/');
+  if (parts.length !== 2) return Number(rateExpr) || null;
+  const num = Number(parts[0]);
+  const den = Number(parts[1]);
+  if (!Number.isFinite(num) || !Number.isFinite(den) || den === 0) return null;
+  return num / den;
+}
+
+/** Verifies that a file genuinely exhibits variable frame-to-frame PTS deltas. */
+export function verifyVfrStream(mediaPath) {
+  const ptsCsv = execFileSync(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-select_streams',
+      'v:0',
+      '-show_entries',
+      'frame=pts_time',
+      '-of',
+      'csv=p=0',
+      mediaPath,
+    ],
+    { encoding: 'utf8' },
+  );
+  const framePts = ptsCsv
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => Number(line.trim()))
+    .filter(Number.isFinite);
+
+  if (framePts.length < 5) {
+    throw new Error(`Expected >=5 frames for VFR verification, found ${String(framePts.length)}`);
+  }
+
+  const deltas = [];
+  for (let i = 1; i < framePts.length; i += 1) {
+    deltas.push(framePts[i] - framePts[i - 1]);
+  }
+  const minDelta = Math.min(...deltas);
+  const maxDelta = Math.max(...deltas);
+  if (!(minDelta > 0) || maxDelta / minDelta < 1.2) {
+    throw new Error(
+      `Expected variable PTS deltas in ${mediaPath}, got min=${String(minDelta)}s max=${String(maxDelta)}s`,
+    );
+  }
+  return {
+    frameCount: framePts.length,
+    minDeltaMs: Number((minDelta * 1000).toFixed(2)),
+    maxDeltaMs: Number((maxDelta * 1000).toFixed(2)),
+  };
 }
 
 /** Measures visual flash frame PTS vs 1 kHz audio impulse sample onset in a sync fixture. */
@@ -126,11 +188,15 @@ export function measureAvSync(mediaPath, expectedFps = 30) {
       `Expected >=2 flash/audio sync markers, found ${String(flashTimes.length)} video flashes and ${String(audioOnsets.length)} audio pulses.`,
     );
   }
+  if (flashTimes.length !== audioOnsets.length) {
+    throw new Error(
+      `Mismatched flash/audio marker counts: ${String(flashTimes.length)} video flashes vs ${String(audioOnsets.length)} audio pulses.`,
+    );
+  }
 
   const maxAllowedDelta = 1 / expectedFps + 0.001;
   const pairs = [];
-  const pairCount = Math.min(flashTimes.length, audioOnsets.length);
-  for (let i = 0; i < pairCount; i += 1) {
+  for (let i = 0; i < flashTimes.length; i += 1) {
     const deltaSec = Math.abs(flashTimes[i] - audioOnsets[i]);
     pairs.push({
       markerIndex: i,
@@ -147,10 +213,55 @@ export function measureAvSync(mediaPath, expectedFps = 30) {
   return { maxAllowedDeltaMs: Number((maxAllowedDelta * 1000).toFixed(2)), markers: pairs };
 }
 
+export function verifyExportFile(exportPath, expectedDuration = null, expectedFps = 30) {
+  if (!fs.existsSync(exportPath)) {
+    throw new Error(`Missing export file: ${exportPath}`);
+  }
+  const probe = probeFile(exportPath);
+  const videoStream = probe.streams.find((s) => s.codec_type === 'video');
+  const audioStream = probe.streams.find((s) => s.codec_type === 'audio');
+  if (!videoStream || !audioStream) {
+    throw new Error('Export must contain both video and audio streams.');
+  }
+  if (videoStream.width !== 1920 || videoStream.height !== 1080) {
+    throw new Error(
+      `Expected 1920x1080 export, got ${String(videoStream.width)}x${String(videoStream.height)}`,
+    );
+  }
+  const actualFps = parseRate(videoStream.r_frame_rate ?? videoStream.avg_frame_rate);
+  if (actualFps === null || Math.abs(actualFps - expectedFps) > 0.05) {
+    throw new Error(
+      `Expected ~${String(expectedFps)} fps, got r_frame_rate=${String(videoStream.r_frame_rate)} avg_frame_rate=${String(videoStream.avg_frame_rate)}`,
+    );
+  }
+  const actualDuration = Number(probe.format.duration);
+  if (!Number.isFinite(actualDuration) || actualDuration <= 0) {
+    throw new Error(`Invalid export duration: ${String(probe.format.duration)}`);
+  }
+  if (expectedDuration !== null) {
+    const tolerance = 1 / expectedFps + 0.002;
+    if (Math.abs(actualDuration - expectedDuration) > tolerance) {
+      throw new Error(
+        `Duration ${String(actualDuration)}s outside tolerance of ${String(expectedDuration)}s (+/-${String(tolerance.toFixed(4))}s)`,
+      );
+    }
+  }
+  execFileSync('ffmpeg', ['-v', 'error', '-i', exportPath, '-f', 'null', '-'], {
+    stdio: 'inherit',
+  });
+  return {
+    durationSec: actualDuration,
+    fps: actualFps,
+    r_frame_rate: videoStream.r_frame_rate,
+    avg_frame_rate: videoStream.avg_frame_rate,
+    videoCodec: videoStream.codec_name,
+    audioCodec: audioStream.codec_name,
+  };
+}
+
 function main() {
-  const { manifestPath, exportPath, expectedDuration, verifySyncPath, expectedFps } = parseArgs(
-    process.argv.slice(2),
-  );
+  const { manifestPath, exportPath, expectedDuration, verifySyncPath, verifyVfrPath, expectedFps } =
+    parseArgs(process.argv.slice(2));
 
   if (manifestPath) {
     const manifestDir = path.dirname(manifestPath);
@@ -172,38 +283,18 @@ function main() {
   }
 
   if (exportPath) {
-    if (!fs.existsSync(exportPath)) {
-      throw new Error(`Missing export file: ${exportPath}`);
-    }
-    const probe = probeFile(exportPath);
-    const videoStream = probe.streams.find((s) => s.codec_type === 'video');
-    const audioStream = probe.streams.find((s) => s.codec_type === 'audio');
-    if (!videoStream || !audioStream) {
-      throw new Error('Export must contain both video and audio streams.');
-    }
-    if (videoStream.width !== 1920 || videoStream.height !== 1080) {
-      throw new Error(
-        `Expected 1920x1080 export, got ${String(videoStream.width)}x${String(videoStream.height)}`,
-      );
-    }
-    if (expectedDuration !== null) {
-      const actualDuration = Number(probe.format.duration);
-      const tolerance = 1 / expectedFps + 0.002;
-      if (Math.abs(actualDuration - expectedDuration) > tolerance) {
-        throw new Error(
-          `Duration ${String(actualDuration)}s outside tolerance of ${String(expectedDuration)}s`,
-        );
-      }
-    }
-    execFileSync('ffmpeg', ['-v', 'error', '-i', exportPath, '-f', 'null', '-'], {
-      stdio: 'inherit',
-    });
-    console.log(`Export media verification passed: ${exportPath}`);
+    const report = verifyExportFile(exportPath, expectedDuration, expectedFps);
+    console.log(`Export media verification passed (${exportPath}):`, JSON.stringify(report));
   }
 
   if (verifySyncPath) {
     const syncReport = measureAvSync(verifySyncPath, expectedFps);
     console.log(`A/V sync verification passed (${verifySyncPath}):`, JSON.stringify(syncReport));
+  }
+
+  if (verifyVfrPath) {
+    const vfrReport = verifyVfrStream(verifyVfrPath);
+    console.log(`VFR stream verification passed (${verifyVfrPath}):`, JSON.stringify(vfrReport));
   }
 }
 

@@ -1,0 +1,5 @@
+.out/
+gate-2-evidence.json
+*.log
+*.mp4
+*.webm
