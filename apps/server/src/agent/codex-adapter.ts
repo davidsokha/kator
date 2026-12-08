@@ -36,6 +36,15 @@ export class CodexCliAdapter implements ProviderAdapter {
     const startMs = Date.now();
     const { executable, usesOverride } = assertAuthorizedCliInvocation('codex', ctx);
 
+    const effort = ctx.policy.codexReasoningEffort;
+    if (effort !== undefined && !['low', 'medium', 'high', 'xhigh'].includes(effort)) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'Unsupported codex reasoning effort',
+        400,
+      );
+    }
+
     const summary = await ctx.callTool('get_project_summary', {});
     const shots = await ctx.callTool('find_shots', {});
     const prompt = buildCompactProjectPrompt({
@@ -83,6 +92,7 @@ export class CodexCliAdapter implements ProviderAdapter {
         sandbox.containerWorkspaceDir,
         '--output-schema',
         schemaPath,
+        ...(effort ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : []),
         ...(ctx.model ? ['-m', ctx.model] : []),
         '-',
       ];

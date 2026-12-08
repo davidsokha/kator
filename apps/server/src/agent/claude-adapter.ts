@@ -43,6 +43,15 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     const startMs = Date.now();
     const { executable, usesOverride } = assertAuthorizedCliInvocation('claude', ctx);
 
+    const effort = ctx.policy.claudeReasoningEffort;
+    if (effort !== undefined && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'Unsupported claude reasoning effort',
+        400,
+      );
+    }
+
     const summary = await ctx.callTool('get_project_summary', {});
     const shots = await ctx.callTool('find_shots', {});
     const prompt = buildCompactProjectPrompt({
@@ -92,6 +101,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         '--no-session-persistence',
         '--json-schema',
         JSON.stringify(PROPOSAL_JSON_SCHEMA),
+        ...(effort ? ['--effort', effort] : []),
         ...(ctx.model ? ['--model', ctx.model] : []),
       ];
 

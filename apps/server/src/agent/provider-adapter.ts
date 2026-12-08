@@ -13,6 +13,8 @@ export interface ProviderRuntimePolicy {
   readonly allowLiveExecution: boolean;
   /** Optional override binary path used by hermetic subprocess adapter tests or custom installs. */
   readonly codexExecutablePath?: string;
+  readonly codexReasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh';
+  readonly claudeReasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   readonly claudeExecutablePath?: string;
   /** Test-only bypass for fake local CLI binaries; never enable in application runtime config. */
   readonly allowHermeticTestExecutables?: boolean;

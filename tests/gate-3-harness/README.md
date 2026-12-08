@@ -25,3 +25,24 @@ For a future owner-authorized run, use provider API-key authentication only: `OP
 No provider call may be made until all of the following are true: the CLI subprocess is launched inside the tested Docker topology; the positive and negative network controls pass; a human explicitly authorizes the exact model IDs, test task, authentication method, and spend limit. Hermetic tests and unauthenticated endpoint probes are not Gate 3 live acceptance evidence.
 
 Model references: [OpenAI reasoning model guidance](https://developers.openai.com/api/docs/guides/reasoning), [Anthropic model deprecations and active IDs](https://docs.anthropic.com/en/docs/about-claude/model-deprecations), [Codex CLI](https://developers.openai.com/codex/cli), [Claude Code authentication](https://docs.anthropic.com/en/docs/claude-code/iam).
+
+## Offline request verification with the installed CLIs
+
+Build the Gate 2 image if it is absent:
+
+```sh
+docker build -t kator-gate2-harness:phase0 tests/gate-2-harness
+```
+
+Run `node tests/gate-3-harness/run-offline-provider-runtime.mjs` with these environment variables:
+
+| Provider | Native Linux ELF executable | Model | Effort |
+| --- | --- | --- | --- |
+| Codex | `KATOR_CODEX_NATIVE_BIN` | `KATOR_CODEX_MODEL` | `KATOR_CODEX_EFFORT` |
+| Claude Code | `KATOR_CLAUDE_NATIVE_BIN` | `KATOR_CLAUDE_MODEL` | `KATOR_CLAUDE_EFFORT` |
+
+Use the native Codex binary behind its npm launcher. The runner starts a separate read-only Docker container per CLI, with no external network, an isolated PID namespace, no capabilities, and two read-only file mounts for the CLI and probe. Each CLI receives only a synthetic key and a localhost test endpoint. The probe inspects the serialized inference requests and requires the exact model, effort and authentication header, plus exactly one request after a terminal HTTP 400. It prints only allowlisted metrics. The real server adapters take effort through `ProviderRuntimePolicy.codexReasoningEffort` and `ProviderRuntimePolicy.claudeReasoningEffort`. The model continues to come from the session configuration.
+
+The owner's current selections replace the earlier model proposal for acceptance: Codex `gpt-6.2-sol` at `low` and Claude `claude-opus-5-5` at `medium`. Both serialized the selected effort in the offline probe. Claude emitted multiple inference requests on the error path, so the probe deliberately exits nonzero. The probe uses the vendor executables directly. The adapter integration tests separately check argument construction.
+
+The offline containers do not enable the gateway-backed application runtime. A live path needs a request-level control that rejects duplicate inference submissions and enforces a verified combined $5 ceiling before dispatch. The existing CONNECT gateway can restrict destinations but cannot enforce a dollar ceiling or count requests inside TLS. Provider entitlements, upstream effort handling, billed usage and cost require an authorized live run after those controls are verified.

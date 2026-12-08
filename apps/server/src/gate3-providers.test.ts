@@ -343,6 +343,8 @@ process.stdin.on('end', () => {
           allowLiveExecution: false,
           codexExecutablePath: codexStub,
           claudeExecutablePath: claudeStub,
+          codexReasoningEffort: 'low',
+          claudeReasoningEffort: 'medium',
           passProviderAuthEnv: false,
           osSandboxMode: 'disabled',
           allowHermeticTestExecutables: true,
@@ -370,6 +372,7 @@ process.stdin.on('end', () => {
       expect(codexInv.argv[codexInv.argv.indexOf('--sandbox') + 1]).toBe('read-only');
       expect(codexInv.argv).toContain('--ignore-user-config');
       expect(codexInv.argv).toContain('--ignore-rules');
+      expect(codexInv.argv).toContain('model_reasoning_effort="low"');
 
       const claudeSess = sm.startSession({
         provider: 'claude',
@@ -386,6 +389,7 @@ process.stdin.on('end', () => {
 
       const claudeInv = JSON.parse(fs.readFileSync(claudeLog, 'utf8')) as { argv: string[] };
       expect(claudeInv.argv).toContain('--restricted');
+      expect(claudeInv.argv[claudeInv.argv.indexOf('--effort') + 1]).toBe('medium');
       expect(claudeInv.argv).toContain('--strict-mcp-config');
       expect(claudeInv.argv).toContain('--no-session-persistence');
       expect(claudeInv.argv[claudeInv.argv.indexOf('--tools') + 1]).toBe('');
