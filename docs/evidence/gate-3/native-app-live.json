@@ -39,7 +39,7 @@
       "proposalApproved": true,
       "usage": {
         "available": true,
-        "inputTokens": 6,
+        "inputTokens": null,
         "outputTokens": 523,
         "estimatedCostUsd": 0.0577462,
         "latencyMs": 6784
@@ -71,7 +71,7 @@
     }
   },
   "notes": [
-    "Claude inputTokens (6) counted only uncached input; cache reads and writes were omitted. Fixed after this run to include cache_creation_input_tokens and cache_read_input_tokens; the true total for this run is unavailable.",
+    "Claude's recorded inputTokens (6) counted only uncached input; cache reads and writes were omitted. The true total for this run is unavailable, so it is recorded as null. The adapter now adds cache_creation_input_tokens and cache_read_input_tokens.",
     "Claude estimatedCostUsd is the CLI's own estimate; the subscription sign-in is not billed per request.",
     "Codex token counts are cumulative thread totals reported by the App Server."
   ]
