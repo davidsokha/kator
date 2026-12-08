@@ -56,3 +56,8 @@ If a feasibility gate contradicts a baseline assumption, record evidence and ame
 ## First milestone
 
 Import three local clips, ask Codex for a 30-second showcase, inspect and accept a proposed edit, manually adjust a clip or title, then export a playable MP4. A second provider should exercise the same editing contract if adapter reuse is feasible. The prototype must preserve originals, reject stale edits, isolate generated content and report resource usage.
+
+
+### Gate 3 provider work
+
+The [Gate 3 scope review](docs/gate-3-scope-review.md) records the pinned T3 Code comparison and corrective plan. Prove the smallest local Codex App Server conversation with scoped editing tools first, then validate Claude against the same contract where officially supported. Existing provider-managed sign-in is preferred when it can be used inside the security boundary. API keys are optional. Docker and the gateway serve as test infrastructure. Authenticated acceptance remains pending.

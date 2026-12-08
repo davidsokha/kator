@@ -1,6 +1,6 @@
 # Gate 3 — Agent runtime, persistence, and CLI isolation evidence
 
-**Status:** Gate 3 acceptance remains pending both live provider workflows and revised owner billing authorization. The application fixture and gateway controls are verified offline. Sections 1–5 describe earlier runs. Workspace package scope remains locked to the four Phase 0 packages (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` unchanged from `origin/main` commit `a000209`).
+**Status:** Offline and gateway evidence below is historical. The [Gate 3 scope review](gate-3-scope-review.md) sets the current Codex-first acceptance path. Neither authenticated workflow has passed.
 
 Machine-readable summary evidence is preserved in [gate-3-summary.json](evidence/gate-3/gate-3-summary.json) against [Gate 3 readiness](gate-3-readiness.md).
 

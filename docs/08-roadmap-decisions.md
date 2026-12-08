@@ -84,12 +84,10 @@ These are the upstream links and ideas discussed during planning. They are refer
 
 Remotion was considered but is not the baseline creative runtime. OpenChatCut and other agentic video editors were discussed as landscape references, not selected dependencies. Svelte, Web Components, WebCodecs and Tauri were considered; React/Electron/OpenFilm are preferred initially for direct reuse. Do not treat alternative evaluation as a commitment to implement multiple engines.
 
-### ADR-G3-01 — Installed provider CLI authentication
+### ADR-G3-01 — Local providers and scoped tools
 
-**Decision:** Default to provider-managed subscription sign-in where the vendor supports it. Detect installed CLIs and ask their documented status commands which authentication mode is active. Report a small normalized result. Use the native sign-in flow when needed. Never read, copy, ingest or broker subscription credentials, and never switch to API billing implicitly.
+**Decision:** Follow the [Gate 3 scope review](gate-3-scope-review.md). Evaluate a minimal Codex App Server stdio integration first. Then evaluate the smallest officially supported Claude Agent SDK or streaming CLI path against the same Kator tool and project contract. Preserve native conversation identity and distinguish native resume from local event replay. Keep Docker and the restricted gateway as test infrastructure unless an independent production need is demonstrated.
 
-T3 Code's documented existing-CLI mode delegates account management to the installed CLI and reports provider status. Kator adopts that pattern. Its restricted runtime additionally needs a clean provider-owned profile initialized through native login inside containment. An authenticated host install alone does not establish that the isolated CLI can use the subscription. Do not mount the host HOME, keyring, or existing provider profile. Keep explicit API-key mode available as a separate opt-in with its own spending consent.
+Prioritize existing provider-managed local sign-in where officially supported and compatible with verified isolation. API-key authentication remains optional and requires explicit opt-in. Do not copy credentials, implement a token broker, or auto-select API billing. Claude subscription support is conditional on authorization for the exact integration. Host auth detection and offline fixtures are preflight evidence only.
 
-**Acceptance remains open:** Verify native login and subscription classification inside containment, then verify one synthetic editing session per provider. Claude's API-oriented bare mode cannot serve as the subscription execution path. Prove equivalent hook, skill, plugin, connector and tool restrictions before enabling the subscription path.
-
-References: [T3 Code Codex](https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-codex.md), [T3 Code Claude](https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-claude.md), [Codex auth](https://developers.openai.com/codex/auth), [Claude auth](https://code.claude.com/docs/en/authentication), [Claude bare mode](https://code.claude.com/docs/en/headless).
+Keep the canonical composition, server command validation, staged proposals and explicit approval. An unverified auth or isolation mode blocks the live experiment. No T3 packages or source files were imported for this review.

@@ -38,19 +38,16 @@ Both provider adapters implement one Kator-owned lifecycle interface:
    - Restore creates a **new** accepted revision + checkpoint rather than destructively rewinding Git history.
    - On server startup, any `pending_commit` journal entry without matching checkpoint state halts mutating writes (`UNRECONCILED_RECOVERY_STATE` / actionable recovery instructions) until reconciled or explicitly rolled back.
 
-## 5. Gate 3 acceptance & verification matrix
+## 5. Gate 3 acceptance and order
 
-| Check | Mode | Required pass condition |
-| --- | --- | --- |
-| Contract & Core unit tests | CI (`MockProviderAdapter`) | Valid commands apply atomically; invalid batch leaves `film.html` unchanged; `STALE_REVISION`, `LOCKED_PROPERTY`, `SOURCE_RANGE_OUT_OF_BOUNDS`, and `ASSET_FINGERPRINT_MISMATCH` fail explicitly |
-| Permission & isolation negative tests | CI | Provider attempt to touch unapproved paths, invoke disallowed write tools, reuse stale revision, or inherit secret env vars is blocked cleanly and redacted from logs |
-| Cancellation & reconnect tests | CI | Cancelling mid-turn leaves zero partial writes; restarting local server resumes persisted session events from sequence cursor without double-applying edits |
-| Crash-recovery journal injection tests | CI | Simulating crash between staging/SQLite journal/Git checkpoint causes startup reconciliation refusal or deterministic clean rollback without silently dropping accepted history |
-| Opt-in real Codex & Claude sessions | Local authenticated | Both `CodexCliAdapter` and `ClaudeCliAdapter` execute the shared read + staged `propose_revision` flow, respect explicit consent + user accept/reject, and pass offline network-egress audit (`strace`/proxy verifying only consented API host contacted) |
+The [scope review](gate-3-scope-review.md) supersedes earlier experimental launch and authentication prerequisites.
 
-### Subscription authentication acceptance
+| Check | Required evidence |
+| --- | --- |
+| Deterministic CI | Valid commands commit atomically through the existing canonical composition. Invalid, stale, locked and out-of-range edits leave accepted state unchanged. Preserve replay, cancellation and crash recovery tests. |
+| Codex preflight | Version and App Server schema identified. Officially supported access to the existing authenticated installation is confirmed without credentials being read by Kator. Verify filesystem/process containment, restricted egress, no inherited unrelated tools or secrets, and explicit provider consent. |
+| Codex first | One synthetic conversation on `gpt-6.2-sol` at low effort. The agent calls the scoped summary and staged proposal tools. Approval applies through Kator validation. Reopen and verify canonical state and original hashes. Verify native identity, multi-turn, cancellation and supported resumption separately from event replay. |
+| Claude parity after Codex | Determine which native CLI or Agent SDK auth and tool integration is officially supported for Kator. Exercise the same project contract with `claude-opus-5-5` at medium effort. Report policy or capability blockers explicitly. |
+| Live evidence | Record actual integration route, auth mode, model and effort where observable, latency, available usage, approval and integrity outcomes, and cleanup. Neither offline tests nor host login status establishes live acceptance. |
 
-- Detect the installed CLI and validate its native status for the isolated profile. Use ChatGPT for Codex and Claude subscription sign-in for Claude Code. Where a fresh profile is needed, use `codex login --device-auth` or `claude auth login --claudeai` through the native CLI. The user's browser owns the interactive web flow. Kator receives only a normalized status.
-- Start with the CLI egress candidates `auth.openai.com` and `chatgpt.com` for Codex, and `platform.claude.com` for Claude token exchange and refresh plus `api.anthropic.com` for inference. Claude's browser sign-in uses `claude.com` and `claude.ai` and may require SSO or CAPTCHA hosts. Keep browser traffic outside the provider sandbox; add a CLI destination only if required and verified. Verify TLS reachability and negative controls, then native sign-in and refresh under the actual policy.
-- Run one synthetic session per provider at `gpt-6.2-sol` with low effort and `claude-opus-5-5` with medium effort. Require provider-reported subscription authentication for the sandbox, filesystem and network containment, explicit proposal approval, integrity on reopen, and cleanup. Omit API keys and billing authorization in subscription mode. Missing, ambiguous or unsupported subscription auth blocks the run without a paid fallback. API-key mode remains separate and explicitly authorized.
-- Record usage and cost only where available. Both authenticated workflows must pass before Gate 3 acceptance.
+Docker and the restricted gateway are test infrastructure. The chosen execution mode must still pass containment and egress checks. API keys and API spending authorization are optional and apply only to a separately authorized API run. No subscription credential handling or automatic billing fallback. Keep PR #10 open pending both authenticated workflows and owner approval.
