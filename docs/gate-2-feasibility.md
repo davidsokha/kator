@@ -39,8 +39,10 @@ All criteria below must pass **without** relaxing rules to accommodate upstream 
    - Exercise OpenFilm's real project parser/pipeline (`parseFilm`/`readFilm`, `openfilm film look`, `openfilm film render`), not merely direct Playwright screenshots.
    - Load `film.html`, perform clip trim/selection round-trips, preserve stable clip/track IDs, preserve `<section locked>`, `<video disabled>`, and `data-*` attributes.
    - Verify round-trip quantization of `30000/1001` (`29.97` fps) intervals (`1.001s` = `30` frames) through `#t=in,out` and `--fps 29.97` export without drift.
-   - Verify `clip-vfr.mp4` (trimmed within its measured VFR duration) either preserves accurate source timing or fails with an explicit structured error (no silent A/V drift).
-   - Verify negative out-of-bounds trim (`#t=0,99`) fails deterministically without writing an export file.
+   - Verify `clip-vfr.mp4` (trimmed within its measured VFR duration) either preserves accurate source presentation-timestamp frame mapping (verified frame-by-frame via `-fps_mode passthrough` against burned frame indices) or fails with an explicit structured error (no silent A/V drift or linear-index frame skew).
+   - Verify repeated fractional-frame (`30000/1001`, `24000/1001`) trims and multi-clip adjacency across `film.html` (`toFixed(3)`) stay strictly bounded (`<= 0.5 ms` per boundary, exact cycle boundaries, zero cumulative drift).
+   - Verify unresolved missing media, mismatched-fingerprint relink candidates (`ASSET_FINGERPRINT_MISMATCH`), verified SHA-256 relink recovery, and out-of-bounds trims (`#t=0,99`) behave deterministically without touching read-only originals.
+   - Verify the host orchestrator fails closed whenever container exit status, hardened inspect configuration, evidence schema/completeness, or independent host media checks fail.
 3. **Export correctness & A/V synchronization (`verify-media.mjs`):**
    - Rendered `1080p` MP4 passes `ffprobe` stream validation (1 H.264 video stream `1920x1080`, 1 AAC audio stream), frame rate check, duration tolerance (`±1` frame), and full decode (`ffmpeg -v error -i <export.mp4> -f null -`).
    - Quantitative flash-to-impulse A/V sync verification (`--verify-sync`) passes within `±1` output frame (`<= 34.33 ms` at `30 fps`) with exact matched pulse counts at both start and end markers.
@@ -55,7 +57,8 @@ All criteria below must pass **without** relaxing rules to accommodate upstream 
 ## 4. Running the Docker Gate 2 runner & recording Go/No-Go evidence
 
 ```sh
-node tests/gate-2-harness/run-docker-gate2.mjs --full
+node tests/gate-2-harness/run-docker-gate2.mjs --full --preserve-evidence
+node --test tests/gate-2-harness/test-fail-closed.mjs
 ```
 
-The runner creates a hardened container, executes the entire matrix under `--network none`, extracts `gate-2-evidence.json` and full container logs from the stopped container, removes the container, and records a binary `GO` or `NO_GO` architecture verdict (conditional passes are **not** accepted). Latest verified results are summarized in [Gate 2 evidence](gate-2-evidence.md).
+The runner creates a hardened container, executes the entire matrix under `--network none`, extracts `gate-2-evidence.json` and full container logs from the stopped container, removes the container, fails closed on any incomplete/invalid/compromised verification state, and records a binary `GO` or `NO_GO` architecture verdict (conditional passes are **not** accepted). Latest verified results and preserved JSON evidence are summarized in [Gate 2 evidence](gate-2-evidence.md).

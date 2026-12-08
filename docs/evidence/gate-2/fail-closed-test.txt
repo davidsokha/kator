@@ -1,0 +1,52 @@
+TAP version 13
+# Subtest: passes only when exit code, hardened inspect, full evidence, and host verification succeed
+ok 1 - passes only when exit code, hardened inspect, full evidence, and host verification succeed
+  ---
+  duration_ms: 3.289384
+  type: 'test'
+  ...
+# Subtest: fails closed when evidence is missing even if container exits 0
+ok 2 - fails closed when evidence is missing even if container exits 0
+  ---
+  duration_ms: 0.613873
+  type: 'test'
+  ...
+# Subtest: fails closed when evidence JSON is corrupted
+ok 3 - fails closed when evidence JSON is corrupted
+  ---
+  duration_ms: 0.319605
+  type: 'test'
+  ...
+# Subtest: fails closed when inner verdict is NO_GO or a required check fails despite exit 0
+ok 4 - fails closed when inner verdict is NO_GO or a required check fails despite exit 0
+  ---
+  duration_ms: 0.638453
+  type: 'test'
+  ...
+# Subtest: fails closed when independent host media verification throws despite GO inner verdict
+ok 5 - fails closed when independent host media verification throws despite GO inner verdict
+  ---
+  duration_ms: 0.399899
+  type: 'test'
+  ...
+# Subtest: fails closed when container security posture violates isolation invariants
+ok 6 - fails closed when container security posture violates isolation invariants
+  ---
+  duration_ms: 0.376636
+  type: 'test'
+  ...
+# Subtest: sanitizes workstation repo root paths while preserving relative structure
+ok 7 - sanitizes workstation repo root paths while preserving relative structure
+  ---
+  duration_ms: 0.213172
+  type: 'test'
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 104.935725

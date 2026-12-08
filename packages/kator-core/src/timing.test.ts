@@ -132,4 +132,60 @@ describe('@kator/core rational timing', () => {
       CoreValidationError,
     );
   });
+
+  it('bounds 1ms OpenFilm serialization quantization across repeated fractional trims and multi-clip adjacency', () => {
+    // Drive 60 repeated 1-frame trims at 30000/1001 and 24000/1001 from authoritative rational ticks.
+    for (const [rateNum, framesPerCycle] of [
+      [30000, 30],
+      [24000, 24],
+    ] as const) {
+      let cursor = createRationalTime('0', rateNum, 1001);
+      const oneFrame = createRationalTime('1', rateNum, 1001);
+      let naiveFloatSeconds = 0;
+
+      for (let step = 1; step <= framesPerCycle * 2; step += 1) {
+        cursor = addRationalTime(cursor, oneFrame);
+        const exactSeconds = rationalTimeToSeconds(cursor);
+        const serializedAt3Decimals = Number(formatMediaFragmentSeconds(cursor, 3));
+        const boundaryErrorMs = Math.abs(serializedAt3Decimals - exactSeconds) * 1000;
+
+        // Every serialization step remains strictly bounded to <= 0.5 ms with zero cumulative drift.
+        expect(boundaryErrorMs).toBeLessThanOrEqual(0.5001);
+        if (step % framesPerCycle === 0) {
+          expect(formatMediaFragmentSeconds(cursor, 3)).toBe(
+            step === framesPerCycle ? '1.001' : '2.002',
+          );
+          expect(boundaryErrorMs).toBeCloseTo(0, 9);
+        }
+
+        // Contrast: accumulating against a previously quantized 3-decimal value drifts past 1 ms.
+        naiveFloatSeconds = Number((naiveFloatSeconds + 1001 / rateNum).toFixed(3));
+      }
+
+      const cycleExactSec = (framesPerCycle * 2 * 1001) / rateNum;
+      expect(Math.abs(naiveFloatSeconds - cycleExactSec) * 1000).toBeGreaterThan(1.0);
+    }
+
+    // Multi-clip adjacent intervals at 30000/1001 maintain exact adjacency in Core regardless of clip splits.
+    const counts = [7, 11, 13, 17, 12]; // total = 60 frames = 2.002s
+    let at = createRationalTime('0', 30000, 1001);
+    const clips = counts.map((count) => {
+      const len = createRationalTime(String(count), 30000, 1001);
+      const start = at;
+      const end = addRationalTime(start, len);
+      at = end;
+      return { start, end };
+    });
+
+    for (let i = 0; i < clips.length - 1; i += 1) {
+      const prev = clips[i];
+      const next = clips[i + 1];
+      if (!prev || !next) {
+        throw new Error(`Missing adjacent clip pair at index ${String(i)}`);
+      }
+      expect(intervalsAdjacent(prev.start, prev.end, next.start, next.end)).toBe(true);
+      expect(intervalsOverlap(prev.start, prev.end, next.start, next.end)).toBe(false);
+    }
+    expect(formatMediaFragmentSeconds(at, 3)).toBe('2.002');
+  });
 });

@@ -102,16 +102,51 @@ function generateSyncFlashClip(filePath, durationSec) {
 }
 
 function generateVfrClip(filePath, durationSec) {
-  // Apply variable PTS warp so frame timestamps are non-uniform.
+  // Concatenate discrete frame-rate segments onto a shared 1200 Hz timebase so every source frame
+  // has strictly monotonic multi-rate VFR PTS deltas, and burn an 8-bit frame index bar along the
+  // bottom band (y in [620, 700)) so render outputs can verify exact VFR PTS frame mapping.
+  const segments =
+    durationSec <= 2
+      ? [
+          { rate: '15', dur: '1' },
+          { rate: '30', dur: '0.5' },
+          { rate: '10', dur: '0.5' },
+        ]
+      : [
+          { rate: '15', dur: '1' },
+          { rate: '30', dur: '1' },
+          { rate: '10', dur: '1' },
+          { rate: '24', dur: '1' },
+        ];
+
+  const inputArgs = [];
+  const tbSetup = [];
+  const concatInputs = [];
+  for (let i = 0; i < segments.length; i += 1) {
+    inputArgs.push(
+      '-f',
+      'lavfi',
+      '-i',
+      `testsrc2=size=1280x720:rate=${segments[i].rate}:duration=${segments[i].dur}`,
+    );
+    tbSetup.push(`[${String(i)}:v]settb=1/1200[v${String(i)}]`);
+    concatInputs.push(`[v${String(i)}]`);
+  }
+
+  const bitBand =
+    "geq=lum='if(gte(Y,620)*lt(Y,700),if(gte(mod(floor(N/pow(2,floor(X/160))),2),1),235,16),lum(X,Y))':cb='if(gte(Y,620)*lt(Y,700),128,cb(X,Y))':cr='if(gte(Y,620)*lt(Y,700),128,cr(X,Y))'";
+  const filterGraph = `${tbSetup.join(';')};${concatInputs.join('')}concat=n=${String(segments.length)}:v=1:a=0,${bitBand}[out]`;
+
   runFfmpeg([
-    '-f',
-    'lavfi',
-    '-i',
-    `testsrc2=size=1280x720:rate=30:duration=${String(durationSec)}`,
-    '-vf',
-    "setpts='PTS*(1+0.35*sin(T*3))'",
+    ...inputArgs,
+    '-filter_complex',
+    filterGraph,
+    '-map',
+    '[out]',
     '-fps_mode',
     'vfr',
+    '-video_track_timescale',
+    '1200',
     '-c:v',
     'libx264',
     '-preset',

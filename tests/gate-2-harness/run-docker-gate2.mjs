@@ -103,6 +103,7 @@ function resolveContainerUidGid() {
 
 function main() {
   const fullDuration = process.argv.includes('--full');
+  const preserveEvidence = process.argv.includes('--preserve-evidence');
   const runId = new Date().toISOString().replace(/[:.]/g, '-');
   const runRoot = path.join(__dirname, '.out', `docker-run-${runId}`);
   const originalsDir = path.join(runRoot, 'originals');
@@ -168,7 +169,7 @@ function main() {
     const startRes = spawnSync('docker', ['start', '-a', containerName], {
       stdio: 'inherit',
     });
-    exitCode = startRes.status ?? 1;
+    const rawContainerExit = startRes.status ?? 1;
 
     // 4. Extract logs & inspection state from the stopped container before removing it.
     const containerLogs = execFileSync('docker', ['logs', containerName], {
@@ -181,42 +182,69 @@ function main() {
     });
     fs.writeFileSync(path.join(runRoot, 'container-inspect.json'), inspectOut, 'utf8');
 
-    const evidenceFile = path.join(exportsDir, 'gate-2-evidence.json');
-    const innerEvidence = fs.existsSync(evidenceFile)
-      ? JSON.parse(fs.readFileSync(evidenceFile, 'utf8'))
-      : null;
-
-    // 5. Independently verify originals hashes & showcase/sync exports from host side as well.
-    let hostVerifyPassed = false;
-    if (innerEvidence?.verdict === 'GO') {
-      execFileSync(
-        process.execPath,
-        [
-          path.join(__dirname, 'verify-media.mjs'),
-          '--manifest',
-          path.join(originalsDir, 'manifest.json'),
-          '--export',
-          path.join(exportsDir, 'showcase.mp4'),
-          '--expected-duration',
-          fullDuration ? '30' : '6',
-          '--verify-sync',
-          path.join(exportsDir, 'sync-export.mp4'),
-          '--verify-vfr',
-          path.join(originalsDir, 'clip-vfr.mp4'),
-        ],
-        { stdio: 'inherit' },
-      );
-      hostVerifyPassed = true;
+    let inspectData = null;
+    try {
+      inspectData = JSON.parse(inspectOut);
+    } catch {
+      inspectData = null;
     }
 
+    const evidenceFile = path.join(exportsDir, 'gate-2-evidence.json');
+    const evidenceRaw = fs.existsSync(evidenceFile) ? fs.readFileSync(evidenceFile, 'utf8') : null;
+
+    // 5. Independently verify evidence schema, container boundary, and host media outputs (fail closed).
+    const evaluation = evaluateHostGate2Result({
+      containerExitCode: rawContainerExit,
+      inspectData,
+      evidenceRaw,
+      verifyMedia: () => {
+        execFileSync(
+          process.execPath,
+          [
+            path.join(__dirname, 'verify-media.mjs'),
+            '--manifest',
+            path.join(originalsDir, 'manifest.json'),
+            '--export',
+            path.join(exportsDir, 'showcase.mp4'),
+            '--expected-duration',
+            fullDuration ? '30' : '6',
+            '--verify-sync',
+            path.join(exportsDir, 'sync-export.mp4'),
+            '--verify-vfr',
+            path.join(originalsDir, 'clip-vfr.mp4'),
+            '--verify-vfr-export',
+            path.join(exportsDir, 'vfr-export.mp4'),
+          ],
+          { stdio: 'inherit' },
+        );
+        execFileSync(
+          process.execPath,
+          [
+            path.join(__dirname, 'verify-media.mjs'),
+            '--export',
+            path.join(exportsDir, 'relinked.mp4'),
+            '--expected-duration',
+            '1.5',
+            '--expected-fps',
+            '30',
+          ],
+          { stdio: 'inherit' },
+        );
+      },
+    });
+
+    exitCode = evaluation.exitCode;
     const hostSummary = {
       dockerEnvironment: dockerEnv,
       containerName,
       imageTag: IMAGE_TAG,
       containerUser: `${String(uid)}:${String(gid)}`,
-      containerExitCode: exitCode,
-      hostVerifyPassed,
-      innerEvidence,
+      containerExitCode: rawContainerExit,
+      containerSecurityOk: evaluation.containerSecurityOk,
+      hostVerifyPassed: evaluation.hostVerifyPassed,
+      hostVerdict: evaluation.hostVerdict,
+      failureReasons: evaluation.failureReasons,
+      innerEvidence: evaluation.innerEvidence,
     };
     fs.writeFileSync(
       path.join(runRoot, 'host-gate2-summary.json'),
@@ -228,7 +256,36 @@ function main() {
       `${JSON.stringify(hostSummary, null, 2)}\n`,
       'utf8',
     );
-    console.log(`Extracted Gate 2 evidence and logs into ${runRoot}`);
+
+    if (preserveEvidence && evaluation.passed) {
+      const repoRoot = path.resolve(__dirname, '..', '..');
+      const evidenceDir = path.join(repoRoot, 'docs', 'evidence', 'gate-2');
+      fs.mkdirSync(evidenceDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(evidenceDir, 'gate-2-summary.json'),
+        `${sanitizeHostPaths(JSON.stringify(hostSummary, null, 2), repoRoot)}\n`,
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(evidenceDir, 'container-inspect.json'),
+        `${sanitizeHostPaths(inspectOut.trim(), repoRoot)}\n`,
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(evidenceDir, 'container-log.txt'),
+        sanitizeHostPaths(containerLogs, repoRoot),
+        'utf8',
+      );
+      console.log(`Preserved sanitized Gate 2 evidence in ${evidenceDir}`);
+    }
+
+    if (!evaluation.passed) {
+      console.error(
+        `Gate 2 host orchestrator FAILED CLOSED (${evaluation.hostVerdict}): ${evaluation.failureReasons.join('; ')}`,
+      );
+    } else {
+      console.log(`Extracted Gate 2 evidence and logs into ${runRoot}`);
+    }
   } finally {
     if (containerCreated) {
       execFileSync('docker', ['rm', '-f', containerName], { stdio: 'inherit' });
@@ -237,6 +294,167 @@ function main() {
   }
 
   process.exitCode = exitCode;
+}
+
+/** Redacts workstation root prefixes from tracked JSON/log artifacts while preserving filenames. */
+export function sanitizeHostPaths(text, repoRoot) {
+  return String(text).replaceAll(repoRoot, '<repo>');
+}
+
+/** Verifies container inspect configuration enforces hardened non-root read-only offline isolation. */
+export function verifyContainerSecurity(inspectData) {
+  const issues = [];
+  const entry = Array.isArray(inspectData) ? inspectData[0] : inspectData;
+  if (!entry || typeof entry !== 'object') {
+    return { ok: false, issues: ['CONTAINER_INSPECT_MISSING'] };
+  }
+  const hostCfg = entry.HostConfig ?? {};
+  const cfg = entry.Config ?? {};
+  const mounts = Array.isArray(entry.Mounts) ? entry.Mounts : [];
+
+  if (hostCfg.NetworkMode !== 'none') issues.push('CONTAINER_NETWORK_NOT_NONE');
+  if (hostCfg.ReadonlyRootfs !== true) issues.push('CONTAINER_ROOT_NOT_READONLY');
+  if (hostCfg.Privileged === true) issues.push('CONTAINER_PRIVILEGED');
+  if (!Array.isArray(hostCfg.CapDrop) || !hostCfg.CapDrop.includes('ALL')) {
+    issues.push('CONTAINER_CAP_DROP_MISSING');
+  }
+  if (
+    !Array.isArray(hostCfg.SecurityOpt) ||
+    !hostCfg.SecurityOpt.includes('no-new-privileges:true')
+  ) {
+    issues.push('CONTAINER_NO_NEW_PRIVILEGES_MISSING');
+  }
+  if (typeof cfg.User !== 'string' || cfg.User.trim() === '' || /^0(:0)?$/.test(cfg.User.trim())) {
+    issues.push('CONTAINER_RUNNING_AS_ROOT');
+  }
+
+  const originalsMount = mounts.find((m) => m?.Destination === '/work/originals');
+  if (!originalsMount || originalsMount.RW !== false) {
+    issues.push('ORIGINALS_MOUNT_NOT_READONLY');
+  }
+  const dockerSockMount = mounts.find((m) => String(m?.Source ?? '').includes('docker.sock'));
+  if (dockerSockMount) {
+    issues.push('DOCKER_SOCKET_MOUNTED');
+  }
+
+  return { ok: issues.length === 0, issues };
+}
+
+/**
+ * Evaluates container execution, evidence payload validity, hardened inspect posture, and
+ * independent host verification. Always fails closed unless every gate explicitly passes.
+ */
+export function evaluateHostGate2Result({
+  containerExitCode,
+  inspectData,
+  evidenceRaw,
+  verifyMedia,
+}) {
+  const failureReasons = [];
+
+  if (containerExitCode !== 0) {
+    failureReasons.push(`CONTAINER_NON_ZERO_EXIT(${String(containerExitCode)})`);
+  }
+
+  const securityCheck = verifyContainerSecurity(inspectData);
+  if (!securityCheck.ok) {
+    failureReasons.push(...securityCheck.issues);
+  }
+
+  let innerEvidence = null;
+  if (typeof evidenceRaw !== 'string' || evidenceRaw.trim() === '') {
+    failureReasons.push('EVIDENCE_MISSING');
+  } else {
+    try {
+      const parsed = JSON.parse(evidenceRaw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        failureReasons.push('EVIDENCE_INVALID_STRUCTURE');
+      } else {
+        innerEvidence = parsed;
+      }
+    } catch {
+      failureReasons.push('EVIDENCE_INVALID_JSON');
+    }
+  }
+
+  if (innerEvidence) {
+    if (innerEvidence.verdict !== 'GO') {
+      failureReasons.push(`INNER_VERDICT_NOT_GO(${String(innerEvidence.verdict)})`);
+    }
+    const checks = innerEvidence.checks;
+    if (!checks || typeof checks !== 'object') {
+      failureReasons.push('EVIDENCE_CHECKS_MISSING');
+    } else {
+      const containment = checks.containment;
+      if (
+        !containment ||
+        containment.nonRoot !== true ||
+        containment.originalsReadOnly !== true ||
+        containment.rootReadOnly !== true ||
+        !Array.isArray(containment.sensitiveEnvVars) ||
+        containment.sensitiveEnvVars.length > 0
+      ) {
+        failureReasons.push('CHECK_FAILED(containment)');
+      }
+
+      if (checks.chromiumAndSandbox?.openfilmSandboxedLaunch?.ok !== true) {
+        failureReasons.push('CHECK_FAILED(chromiumAndSandbox)');
+      }
+
+      const requiredPassedChecks = [
+        'networkControls',
+        'filmHtmlRoundTrip',
+        'frameDeterminism',
+        'openfilmLook',
+        'showcaseRender',
+        'ntsc2997Render',
+        'vfrHandling',
+        'avSyncRender',
+        'missingAssetRefusal',
+        'outOfBoundsTrimRefusal',
+        'relinkAndFingerprint',
+        'cancellation',
+        'sourceIntegrity',
+      ];
+      for (const name of requiredPassedChecks) {
+        if (checks[name]?.passed !== true) {
+          failureReasons.push(`CHECK_FAILED(${name})`);
+        }
+      }
+      if (checks.filmHtmlRoundTrip?.fractionalTrimRegression?.passed !== true) {
+        failureReasons.push('CHECK_FAILED(fractionalTrimRegression)');
+      }
+      if (
+        checks.vfrHandling?.outcome === 'rendered' &&
+        checks.vfrHandling?.frameMapping?.passed !== true
+      ) {
+        failureReasons.push('CHECK_FAILED(vfrFrameMapping)');
+      }
+    }
+  }
+
+  let hostVerifyPassed = false;
+  if (failureReasons.length === 0) {
+    try {
+      verifyMedia();
+      hostVerifyPassed = true;
+    } catch (err) {
+      failureReasons.push(
+        `HOST_VERIFY_FAILED(${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
+  }
+
+  const passed = failureReasons.length === 0 && hostVerifyPassed;
+  return {
+    passed,
+    exitCode: passed ? 0 : 1,
+    hostVerdict: passed ? 'GO' : 'NO_GO',
+    containerSecurityOk: securityCheck.ok,
+    hostVerifyPassed,
+    failureReasons,
+    innerEvidence,
+  };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

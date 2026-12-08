@@ -1,0 +1,404 @@
+{
+  "dockerEnvironment": {
+    "preferredBackend": "Docker Desktop with Docker VMM",
+    "dockerDesktopDetected": false,
+    "vmmStatus": "not_applicable_docker_engine",
+    "activeContext": "default",
+    "activeEndpoint": "unix:///var/run/docker.sock",
+    "clientVersion": "29.10.1",
+    "serverVersion": "29.10.1",
+    "platformName": "Docker Engine - Community",
+    "defaultRuntime": "runc",
+    "osType": "linux",
+    "operatingSystem": "Ubuntu 26.04.1 LTS",
+    "kernelVersion": "7.0.0-44-generic",
+    "architecture": "x86_64",
+    "securityOptions": [
+      "name=apparmor,profile=default",
+      "name=seccomp,profile=builtin",
+      "name=cgroupns"
+    ],
+    "linuxContainersAvailable": true
+  },
+  "containerName": "kator-gate2-2026-12-08t05-30-43-637z",
+  "imageTag": "kator-gate2-harness:phase0",
+  "containerUser": "1000:1000",
+  "containerExitCode": 0,
+  "containerSecurityOk": true,
+  "hostVerifyPassed": true,
+  "hostVerdict": "GO",
+  "failureReasons": [],
+  "innerEvidence": {
+    "executedAt": "2026-12-08T05:31:07.423Z",
+    "checks": {
+      "containment": {
+        "nonRoot": true,
+        "uid": 1000,
+        "gid": 1000,
+        "sensitiveEnvVars": [],
+        "originalsReadOnly": true,
+        "originalsError": "EROFS",
+        "rootReadOnly": true,
+        "rootError": "EROFS"
+      },
+      "networkControls": {
+        "passed": true,
+        "tcpBlocked": {
+          "blocked": true,
+          "code": "ENETUNREACH"
+        },
+        "fetchBlocked": {
+          "blocked": true,
+          "error": "fetch failed"
+        },
+        "dnsBlocked": {
+          "blocked": true,
+          "code": "EAI_AGAIN"
+        },
+        "loopbackOk": {
+          "ok": true,
+          "status": 200,
+          "body": "loopback-ok"
+        }
+      },
+      "provenance": {
+        "nodeVersion": "v22.23.2",
+        "arch": "x64",
+        "platform": "linux",
+        "ffmpegVersion": "ffmpeg version 5.1.9-0+deb12u1 Copyright (c) 2000-2026 the FFmpeg developers",
+        "openfilm": {
+          "version": "0.5.4",
+          "resolved": "https://registry.npmjs.org/openfilm/-/openfilm-0.5.4.tgz",
+          "integrity": "sha512-/85awThlvK7i2lUbILBEVklhvr4FhrLm3fbMo0DHNGLLM3BFPj0xOsAAP3jGfjlKGtCyT05WwmzQpesIdxShjg==",
+          "license": "MIT"
+        },
+        "playwrightCore": {
+          "version": "1.64.1",
+          "resolved": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.64.1.tgz",
+          "integrity": "sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ==",
+          "license": "Apache-2.0"
+        },
+        "onnxruntimeWeb": {
+          "version": "1.31.1",
+          "resolved": "https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.31.1.tgz",
+          "integrity": "sha512-5GeH+bWQ+HxM10z7erGlsWqryrwMbSvm/1tkIsKTT48g0fI19VXVVC435t4t7VsPdSQeS7NmuZPXrQ73k82URw==",
+          "license": "MIT"
+        },
+        "mediapipeTasksVision": {
+          "version": "1.2.2",
+          "resolved": "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.2.2.tgz",
+          "integrity": "sha512-Z7BikxnTvlKgc3d/Nw+LV6B0xyAACxYeAHHUu/xUhm1SV7jlExa9M37beiF/wZFoy0H+cs1PlIT2Z4km02UEHQ==",
+          "license": "Apache-2.0"
+        }
+      },
+      "chromiumAndSandbox": {
+        "engineChromium": 156,
+        "executablePath": "/opt/pw-browsers/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell",
+        "chromiumVersion": "Google Chrome for Testing 156.0.8078.4",
+        "openfilmSandboxedLaunch": {
+          "ok": true,
+          "sandboxPreserved": true
+        }
+      },
+      "filmHtmlRoundTrip": {
+        "passed": true,
+        "showcaseTracks": 3,
+        "overlayLocked": true,
+        "disabledClipPreserved": true,
+        "clip01TrimTime": [
+          0.25,
+          1.75
+        ],
+        "ntsc30FramesRoundTrip": [
+          0,
+          1.001
+        ],
+        "singleFrame2997InputSec": 0.033367,
+        "singleFrame2997SerializedSec": 0.033,
+        "singleFrameDriftMs": 0.367,
+        "fractionalTrimRegression": {
+          "passed": true,
+          "rateSummaries": [
+            {
+              "rate": "30000/1001",
+              "totalSteps": 35,
+              "maxStepErrorMs": 0.5,
+              "cycleExactSec": 1.001,
+              "naiveFloatDriftMs": 12.833,
+              "boundedWithinHalfMs": true,
+              "exactCyclePreserved": true
+            },
+            {
+              "rate": "24000/1001",
+              "totalSteps": 28,
+              "maxStepErrorMs": 0.5,
+              "cycleExactSec": 1.001,
+              "naiveFloatDriftMs": 8.167,
+              "boundedWithinHalfMs": true,
+              "exactCyclePreserved": true
+            }
+          ],
+          "multiClip": {
+            "untouchedKeptVerbatim": true,
+            "lockedAndDisabledKept": true,
+            "adjacentGapMs": 0,
+            "m1EndSec": 0.334,
+            "m2AtSec": 0.334
+          }
+        }
+      },
+      "frameDeterminism": {
+        "passed": true,
+        "samples": [
+          {
+            "t": 2.5,
+            "sha256": "0989aab67ee10fcdf9a1cc82f9df427526f864fd6fd029c0d4bf180bb927dba2"
+          },
+          {
+            "t": 0,
+            "sha256": "e474a175f992442a69e502e42d7748076f7b37bd4715cf7c03ed2b7ff55231c3"
+          },
+          {
+            "t": 1.5,
+            "sha256": "0989aab67ee10fcdf9a1cc82f9df427526f864fd6fd029c0d4bf180bb927dba2"
+          },
+          {
+            "t": 2.5,
+            "sha256": "0989aab67ee10fcdf9a1cc82f9df427526f864fd6fd029c0d4bf180bb927dba2"
+          }
+        ]
+      },
+      "openfilmLook": {
+        "passed": true,
+        "status": 0,
+        "signal": null,
+        "stdout": "film  1920×1080 · 30s · 3 sounds\n♪ 0s      assets/originals/clip-01.mp4  10s  peak -17 dB\n♪ mix     0.5s–1.5s only: -18.8 LUFS integrated · true peak -17.9 dBTP\n! WebGL runs in software (ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)): slow, and pictures may differ from a GPU\n✓ 3 frames drawn twice, in two shuffled orders: same t, same picture\n→ .openfilm/cache/look/0.5-1.5s-3-moments.png\n  frames  #1 0.5s · #2 1.5s · #3 0.5s",
+        "stderr": "drawing 3 frames twice (0.5s–1.5s) and mixing the sound…",
+        "error": null,
+        "generatedImages": 1
+      },
+      "showcaseRender": {
+        "passed": true,
+        "status": 0,
+        "signal": null,
+        "stdout": "→ /work/exports/showcase.mp4\n  900 frames · 30s at 30 fps · 1920×1080 · 4 workers · libx264 · 165.0 s\n✗ copy: /work/originals/clip-01.mp4: could not be made, drawn as it is\n✗ copy: /work/originals/clip-02.mp4: could not be made, drawn as it is\n✗ copy: /work/originals/clip-03.mp4: could not be made, drawn as it is",
+        "stderr": "openfilm film render: /work/originals/clip-01.mp4: a copy this browser plays could not be made, so it is drawn as it is\nopenfilm film render: /work/originals/clip-02.mp4: a copy this browser plays could not be made, so it is drawn as it is\nopenfilm film render: /work/originals/clip-03.mp4: a copy this browser plays could not be made, so it is drawn as it is\n  rendering 900 frames with 4 browsers…\n  90/900 frames · about 98 s left\n  180/900 frames · about 109 s left\n  270/900 frames · about 92 s left\n  360/900 frames · about 80 s left\n  450/900 frames · about 71 s left\n  540/900 frames · about 56 s left\n  630/900 frames · about 42 s left\n  720/900 frames · about 28 s left\n  810/900 frames · about 15 s left",
+        "error": null,
+        "media": {
+          "durationSec": 30,
+          "fps": 30,
+          "r_frame_rate": "30/1",
+          "avg_frame_rate": "30/1",
+          "videoCodec": "h264",
+          "audioCodec": "aac"
+        }
+      },
+      "ntsc2997Render": {
+        "passed": true,
+        "status": 0,
+        "signal": null,
+        "stdout": "→ /work/exports/ntsc-2997.mp4\n  30 frames · 1.001s at 29.97 fps · 1920×1080 · 1 worker · libx264 · 8.3 s\n  30 of them composed by ffmpeg, the pages over them drawn 0 times",
+        "stderr": "rendering 30 frames with 1 browser…\n  3/30 frames · about 3 s left\n  6/30 frames · about 1 s left\n  9/30 frames · about 1 s left\n  12/30 frames · about 1 s left\n  15/30 frames · about 1 s left\n  18/30 frames · about 1 s left\n  21/30 frames · about 1 s left\n  24/30 frames · about 1 s left\n  27/30 frames · about 1 s left",
+        "error": null,
+        "media": {
+          "durationSec": 1.001,
+          "fps": 29.97002997002997,
+          "r_frame_rate": "30000/1001",
+          "avg_frame_rate": "30000/1001",
+          "videoCodec": "h264",
+          "audioCodec": "aac",
+          "nbFrames": 30
+        }
+      },
+      "vfrHandling": {
+        "passed": true,
+        "inputStats": {
+          "frameCount": 79,
+          "minDeltaMs": 33.33,
+          "maxDeltaMs": 100
+        },
+        "outcome": "rendered",
+        "requestedDurationSec": 3.9,
+        "renderedDurationSec": 3.9,
+        "rFrameRate": "30/1",
+        "avgFrameRate": "30/1",
+        "nbFrames": 117,
+        "frameMapping": {
+          "passed": true,
+          "srcFrameCount": 79,
+          "outFrameCount": 117,
+          "exactHoldMatches": 117,
+          "withinOneSourceFrameMatches": 117,
+          "outOfToleranceCount": 0,
+          "divergentLinearCount": 86,
+          "vfrMatchedOnDivergent": 86,
+          "maxTimestampErrorMs": 66.67,
+          "sampledCheckpoints": [
+            {
+              "outFrame": 0,
+              "outPtsSec": 0,
+              "decodedSrcFrame": 0,
+              "decodedSrcPtsSec": 0,
+              "expectedHoldSrcFrame": 0,
+              "expectedHoldPtsSec": 0
+            },
+            {
+              "outFrame": 15,
+              "outPtsSec": 0.5,
+              "decodedSrcFrame": 7,
+              "decodedSrcPtsSec": 0.467,
+              "expectedHoldSrcFrame": 7,
+              "expectedHoldPtsSec": 0.467
+            },
+            {
+              "outFrame": 30,
+              "outPtsSec": 1,
+              "decodedSrcFrame": 15,
+              "decodedSrcPtsSec": 1,
+              "expectedHoldSrcFrame": 15,
+              "expectedHoldPtsSec": 1
+            },
+            {
+              "outFrame": 45,
+              "outPtsSec": 1.5,
+              "decodedSrcFrame": 30,
+              "decodedSrcPtsSec": 1.5,
+              "expectedHoldSrcFrame": 30,
+              "expectedHoldPtsSec": 1.5
+            },
+            {
+              "outFrame": 60,
+              "outPtsSec": 2,
+              "decodedSrcFrame": 45,
+              "decodedSrcPtsSec": 2,
+              "expectedHoldSrcFrame": 45,
+              "expectedHoldPtsSec": 2
+            },
+            {
+              "outFrame": 75,
+              "outPtsSec": 2.5,
+              "decodedSrcFrame": 50,
+              "decodedSrcPtsSec": 2.5,
+              "expectedHoldSrcFrame": 50,
+              "expectedHoldPtsSec": 2.5
+            },
+            {
+              "outFrame": 90,
+              "outPtsSec": 3,
+              "decodedSrcFrame": 55,
+              "decodedSrcPtsSec": 3,
+              "expectedHoldSrcFrame": 55,
+              "expectedHoldPtsSec": 3
+            },
+            {
+              "outFrame": 105,
+              "outPtsSec": 3.5,
+              "decodedSrcFrame": 67,
+              "decodedSrcPtsSec": 3.5,
+              "expectedHoldSrcFrame": 67,
+              "expectedHoldPtsSec": 3.5
+            },
+            {
+              "outFrame": 116,
+              "outPtsSec": 3.867,
+              "decodedSrcFrame": 75,
+              "decodedSrcPtsSec": 3.833,
+              "expectedHoldSrcFrame": 75,
+              "expectedHoldPtsSec": 3.833
+            }
+          ]
+        }
+      },
+      "avSyncRender": {
+        "passed": true,
+        "status": 0,
+        "signal": null,
+        "stdout": "→ /work/exports/sync-export.mp4\n  180 frames · 6s at 30 fps · 1920×1080 · 1 worker · libx264 · 9.1 s\n  180 of them composed by ffmpeg, the pages over them drawn 0 times",
+        "stderr": "rendering 180 frames with 1 browser…\n  18/180 frames · about 5 s left\n  36/180 frames · about 7 s left\n  54/180 frames · about 5 s left\n  72/180 frames · about 4 s left\n  90/180 frames · about 3 s left\n  108/180 frames · about 2 s left\n  126/180 frames · about 2 s left\n  144/180 frames · about 1 s left\n  162/180 frames · about 1 s left",
+        "error": null,
+        "syncReport": {
+          "maxAllowedDeltaMs": 34.33,
+          "markers": [
+            {
+              "markerIndex": 0,
+              "videoPtsSec": 0.5,
+              "audioOnsetSec": 0.5000625,
+              "deltaMs": 0.06
+            },
+            {
+              "markerIndex": 1,
+              "videoPtsSec": 5,
+              "audioOnsetSec": 5.0000625,
+              "deltaMs": 0.06
+            }
+          ]
+        }
+      },
+      "missingAssetRefusal": {
+        "passed": true,
+        "status": 1,
+        "signal": null,
+        "stdout": "openfilm film render: film.ready failed: assets/originals/does-not-exist.mp4: there is no such file; failed to load: 404 assets/originals/does-not-exist.mp4?film-facts=1",
+        "stderr": "",
+        "error": null,
+        "exportCreated": false
+      },
+      "outOfBoundsTrimRefusal": {
+        "passed": true,
+        "status": 1,
+        "signal": null,
+        "stdout": "openfilm film render: film.ready failed: clip \"oob-clip\" (assets/originals/clip-01.mp4): #t=0,99 ends past the file's length of 10 s (#t= is a part of the file, within [0, its length]).",
+        "stderr": "",
+        "error": null,
+        "exportCreated": false
+      },
+      "relinkAndFingerprint": {
+        "passed": true,
+        "unresolvedBeforeRelink": {
+          "refused": true,
+          "status": 1,
+          "exportCreated": false
+        },
+        "mismatchedCandidate": {
+          "refused": true,
+          "errorCode": "ASSET_FINGERPRINT_MISMATCH",
+          "expectedSha256": "17b1b0de97760f42e2cd66d7611f3f6d677bc601e13078ecea1dbc50d36528a7",
+          "actualSha256": "cf2bc1719965da46a3c2380047ccf949bf5e5368d8f63a306c80a1facd7997bd"
+        },
+        "verifiedRelink": {
+          "fingerprintMatched": true,
+          "expectedSha256": "17b1b0de97760f42e2cd66d7611f3f6d677bc601e13078ecea1dbc50d36528a7",
+          "actualSha256": "17b1b0de97760f42e2cd66d7611f3f6d677bc601e13078ecea1dbc50d36528a7",
+          "renderStatus": 0,
+          "media": {
+            "durationSec": 1.5,
+            "fps": 30,
+            "r_frame_rate": "30/1",
+            "avg_frame_rate": "30/1",
+            "videoCodec": "h264",
+            "audioCodec": "aac"
+          }
+        }
+      },
+      "cancellation": {
+        "passed": true,
+        "sentSignal": true,
+        "exit": {
+          "code": null,
+          "signal": "SIGTERM"
+        },
+        "partialPublished": false,
+        "showcaseStillExists": true,
+        "filmStillExists": true,
+        "stdoutTail": "",
+        "stderrTail": ""
+      },
+      "sourceIntegrity": {
+        "passed": true,
+        "count": 6,
+        "mismatches": []
+      }
+    },
+    "verdict": "GO"
+  }
+}

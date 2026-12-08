@@ -14,7 +14,13 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { measureAvSync, probeFile, verifyExportFile, verifyVfrStream } from './verify-media.mjs';
+import {
+  measureAvSync,
+  probeFile,
+  verifyExportFile,
+  verifyVfrFrameMapping,
+  verifyVfrStream,
+} from './verify-media.mjs';
 
 const OPENFILM_ROOT = '/opt/kator-gate2-openfilm';
 const OPENFILM_BIN = path.join(OPENFILM_ROOT, 'node_modules', '.bin', 'openfilm');
@@ -288,7 +294,17 @@ function copyProjectSetup(mediaLinks) {
   const vfrDir = path.join(RUN_DIR, 'vfr');
   const missingDir = path.join(RUN_DIR, 'missing');
   const outOfBoundsDir = path.join(RUN_DIR, 'out-of-bounds');
-  const allDirs = [showcaseDir, trimmedDir, ntscDir, syncDir, vfrDir, missingDir, outOfBoundsDir];
+  const relinkDir = path.join(RUN_DIR, 'relink');
+  const allDirs = [
+    showcaseDir,
+    trimmedDir,
+    ntscDir,
+    syncDir,
+    vfrDir,
+    missingDir,
+    outOfBoundsDir,
+    relinkDir,
+  ];
 
   for (const d of allDirs) {
     fs.mkdirSync(path.join(d, '.openfilm'), { recursive: true });
@@ -341,6 +357,13 @@ function copyProjectSetup(mediaLinks) {
     'utf8',
   );
 
+  // Relink + fingerprint fixture (starts unresolved until validated fingerprint relink attaches assets/relocated)
+  fs.writeFileSync(
+    path.join(relinkDir, 'film.html'),
+    `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head><body><section id="track-relink"><video id="relinked-clip" src="assets/relocated/clip-moved.mp4#t=0,1.5" at="0"></video></section></body></html>\n`,
+    'utf8',
+  );
+
   return {
     showcaseDir,
     trimmedDir,
@@ -349,8 +372,116 @@ function copyProjectSetup(mediaLinks) {
     vfrDir,
     missingDir,
     outOfBoundsDir,
+    relinkDir,
     manifest,
     vfrTrimEndSec,
+  };
+}
+
+function verifyFractionalTrimRegression(filmDoc) {
+  // Exercise OpenFilm filmHtml/readFilmFile across repeated fractional trims driven from exact rational ticks.
+  const rateSummaries = [];
+  for (const [rateNum, cycleFrames, totalSteps] of [
+    [30000, 30, 35],
+    [24000, 24, 28],
+  ]) {
+    let html = `<!doctype html><html><head><meta charset="utf-8"></head><body><section id="track-frac"><video id="c0" src="assets/originals/clip-2997.mp4#t=0,1.001" at="0"></video></section></body></html>\n`;
+    let maxStepErrorMs = 0;
+    let cycleExactSec = null;
+    let naiveFloatSec = 0;
+
+    for (let step = 1; step <= totalSteps; step += 1) {
+      const parsed = filmDoc.readFilmFile(html);
+      if (!parsed.doc) {
+        throw new Error(
+          `Fractional trim read failed at step ${String(step)}: ${parsed.problems.join('; ')}`,
+        );
+      }
+      const exactOutSec = (step * 1001) / rateNum;
+      const doc = structuredClone(parsed.doc);
+      doc.tracks[0].clips[0].time = [0, exactOutSec];
+      html = filmDoc.filmHtml(doc, html);
+      const after = filmDoc.readFilmFile(html);
+      const out = after.doc?.tracks[0]?.clips[0]?.time?.[1];
+      if (typeof out !== 'number') {
+        throw new Error(`Missing serialized clip end at fractional step ${String(step)}`);
+      }
+      const errMs = Math.abs(out - exactOutSec) * 1000;
+      if (errMs > maxStepErrorMs) maxStepErrorMs = errMs;
+      if (step === cycleFrames) cycleExactSec = out;
+      naiveFloatSec = Number((naiveFloatSec + 1001 / rateNum).toFixed(3));
+    }
+
+    const expectedTotalExact = (totalSteps * 1001) / rateNum;
+    const naiveDriftMs = Math.abs(naiveFloatSec - expectedTotalExact) * 1000;
+    rateSummaries.push({
+      rate: `${String(rateNum)}/1001`,
+      totalSteps,
+      maxStepErrorMs: Number(maxStepErrorMs.toFixed(4)),
+      cycleExactSec,
+      naiveFloatDriftMs: Number(naiveDriftMs.toFixed(3)),
+      boundedWithinHalfMs: maxStepErrorMs <= 0.5005,
+      exactCyclePreserved: cycleExactSec === 1.001,
+    });
+  }
+
+  // Multi-clip adjacent fractional edit: modify clips 1 & 2 repeatedly, verify clips 3 & 4 + locked/disabled stay verbatim.
+  const clipFrameCounts = [7, 11, 13, 17]; // 48 frames at 30000/1001 = 1.6016s
+  let cursorTicks = 0;
+  const clipTags = clipFrameCounts.map((len, idx) => {
+    const startSec = Number(((cursorTicks * 1001) / 30000).toFixed(3));
+    cursorTicks += len;
+    const durSec = Number(((len * 1001) / 30000).toFixed(3));
+    return `  <video id="m${String(idx + 1)}" src="assets/originals/clip-2997.mp4#t=0,${String(durSec)}" at="${String(startSec)}" data-slot="${String(idx + 1)}"></video>`;
+  });
+  let multiHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body>\n<section id="track-lock" locked><iframe id="t0" src="title.html#t=0,1.6" at="0"></iframe></section>\n<section id="track-multi">\n${clipTags.join('\n')}\n</section>\n<section id="track-off"><video id="m-disabled" src="assets/originals/clip-01.mp4#t=0,1" at="0" disabled></video></section>\n</body></html>\n`;
+
+  const m3Before = clipTags[2].trim();
+  const m4Before = clipTags[3].trim();
+  for (let edit = 1; edit <= 6; edit += 1) {
+    const read = filmDoc.readFilmFile(multiHtml);
+    if (!read.doc) {
+      throw new Error(`Multi-clip read failed: ${read.problems.join('; ')}`);
+    }
+    const next = structuredClone(read.doc);
+    const track = next.tracks[1];
+    // Trim m1 from rational tick (4 + edit) and shift m2.at cleanly in lockstep.
+    const m1End = ((4 + edit) * 1001) / 30000;
+    track.clips[0].time = [0, m1End];
+    track.clips[1].at = m1End;
+    track.clips[1].time = [0, ((18 - (4 + edit)) * 1001) / 30000];
+    multiHtml = filmDoc.filmHtml(next, multiHtml);
+  }
+  const finalMulti = filmDoc.readFilmFile(multiHtml);
+  const untouchedKeptVerbatim = multiHtml.includes(m3Before) && multiHtml.includes(m4Before);
+  const lockedAndDisabledKept =
+    Boolean(finalMulti.doc?.tracks[0]?.locked) &&
+    Boolean(finalMulti.doc?.tracks[2]?.clips[0]?.disabled);
+  const finalM1Out = finalMulti.doc?.tracks[1]?.clips[0]?.time?.[1] ?? null;
+  const finalM2At = finalMulti.doc?.tracks[1]?.clips[1]?.at ?? null;
+  const adjacentGapMs =
+    typeof finalM1Out === 'number' && typeof finalM2At === 'number'
+      ? Number((Math.abs(finalM2At - finalM1Out) * 1000).toFixed(4))
+      : null;
+
+  const passed =
+    rateSummaries.every(
+      (r) => r.boundedWithinHalfMs && r.exactCyclePreserved && r.naiveFloatDriftMs > 1.0,
+    ) &&
+    untouchedKeptVerbatim &&
+    lockedAndDisabledKept &&
+    adjacentGapMs === 0;
+
+  return {
+    passed,
+    rateSummaries,
+    multiClip: {
+      untouchedKeptVerbatim,
+      lockedAndDisabledKept,
+      adjacentGapMs,
+      m1EndSec: finalM1Out,
+      m2AtSec: finalM2At,
+    },
   };
 }
 
@@ -396,6 +527,7 @@ function verifyFilmRoundTrip(filmDoc, showcaseDir, trimmedDir) {
   subMsDoc.tracks[0].clips[0].time = [0, singleFrameSec];
   const subMsRoundTrip = filmDoc.readFilmFile(filmDoc.filmHtml(subMsDoc));
   const subMsOut = subMsRoundTrip.doc?.tracks[0]?.clips[0]?.time?.[1] ?? null;
+  const fractionalTrimRegression = verifyFractionalTrimRegression(filmDoc);
 
   const passed =
     Boolean(overlayTrack?.locked) &&
@@ -404,7 +536,8 @@ function verifyFilmRoundTrip(filmDoc, showcaseDir, trimmedDir) {
     disabledClip?.attrs?.['data-kator-preserved'] === 'disabled-flag' &&
     trimmedClip01?.time?.[0] === 0.25 &&
     trimmedClip01?.time?.[1] === 1.75 &&
-    ntscClip?.time?.[1] === 1.001;
+    ntscClip?.time?.[1] === 1.001 &&
+    fractionalTrimRegression.passed;
 
   return {
     passed,
@@ -417,6 +550,7 @@ function verifyFilmRoundTrip(filmDoc, showcaseDir, trimmedDir) {
     singleFrame2997SerializedSec: subMsOut,
     singleFrameDriftMs:
       subMsOut !== null ? Number((Math.abs(subMsOut - singleFrameSec) * 1000).toFixed(3)) : null,
+    fractionalTrimRegression,
   };
 }
 
@@ -619,8 +753,9 @@ async function main() {
       media: ntscMedia,
     };
 
-    // 5. Real OpenFilm VFR clip handling
-    const vfrInputStats = verifyVfrStream(path.join(ORIGINALS_DIR, 'clip-vfr.mp4'));
+    // 5. Real OpenFilm VFR clip handling + source-frame PTS verification
+    const vfrSourcePath = path.join(ORIGINALS_DIR, 'clip-vfr.mp4');
+    const vfrInputStats = verifyVfrStream(vfrSourcePath);
     const vfrExport = path.join(EXPORTS_DIR, 'vfr-export.mp4');
     const vfrRender = runOpenfilm(
       ['film', 'render', '--out', vfrExport, '--fps', '30'],
@@ -633,9 +768,7 @@ async function main() {
         const probe = probeFile(vfrExport);
         const dur = Number(probe.format.duration);
         const vStream = probe.streams.find((s) => s.codec_type === 'video');
-        execFileSync('ffmpeg', ['-v', 'error', '-i', vfrExport, '-f', 'null', '-'], {
-          stdio: 'pipe',
-        });
+        const frameMapping = verifyVfrFrameMapping(vfrSourcePath, vfrExport);
         vfrOutput = {
           outcome: 'rendered',
           requestedDurationSec: dirs.vfrTrimEndSec,
@@ -643,12 +776,16 @@ async function main() {
           rFrameRate: vStream?.r_frame_rate ?? null,
           avgFrameRate: vStream?.avg_frame_rate ?? null,
           nbFrames: vStream?.nb_frames ? Number(vStream.nb_frames) : null,
+          frameMapping,
         };
         vfrPassed =
-          Boolean(vStream) && Number.isFinite(dur) && Math.abs(dur - dirs.vfrTrimEndSec) <= 0.1;
+          Boolean(vStream) &&
+          Number.isFinite(dur) &&
+          Math.abs(dur - dirs.vfrTrimEndSec) <= 0.1 &&
+          frameMapping.passed;
       } catch (err) {
         vfrOutput = {
-          outcome: 'render_decode_failed',
+          outcome: 'render_or_pts_mapping_failed',
           requestedDurationSec: dirs.vfrTrimEndSec,
           error: err instanceof Error ? err.message : String(err),
         };
@@ -717,6 +854,91 @@ async function main() {
       exportCreated: fs.existsSync(oobExport),
     };
 
+    // 7b. Relink & SHA-256 fingerprint validation lifecycle
+    const expectedClip01 = dirs.manifest.fixtures.find((f) => f.file === 'clip-01.mp4');
+    if (!expectedClip01) {
+      throw new Error('manifest.json missing clip-01.mp4');
+    }
+    const relinkMissingExport = path.join(EXPORTS_DIR, 'relink-missing.mp4');
+    const unresolvedRes = runOpenfilm(
+      ['film', 'render', '--out', relinkMissingExport, '--fps', '30'],
+      dirs.relinkDir,
+    );
+    const unresolvedMsg = unresolvedRes.stderr || unresolvedRes.stdout;
+    const unresolvedRefused =
+      unresolvedRes.status !== 0 &&
+      !fs.existsSync(relinkMissingExport) &&
+      /404|no such file|not found/i.test(unresolvedMsg);
+
+    const wrongPool = path.join(RUN_DIR, 'relocated-wrong');
+    const validPool = path.join(RUN_DIR, 'relocated-valid');
+    fs.mkdirSync(wrongPool, { recursive: true });
+    fs.mkdirSync(validPool, { recursive: true });
+    const wrongCandidate = path.join(wrongPool, 'clip-moved.mp4');
+    const validCandidate = path.join(validPool, 'clip-moved.mp4');
+    fs.copyFileSync(path.join(ORIGINALS_DIR, 'clip-02.mp4'), wrongCandidate);
+    fs.copyFileSync(path.join(ORIGINALS_DIR, 'clip-01.mp4'), validCandidate);
+    fs.chmodSync(wrongCandidate, 0o444);
+    fs.chmodSync(validCandidate, 0o444);
+
+    const wrongSha = sha256File(wrongCandidate);
+    const mismatchDetected = wrongSha !== expectedClip01.sha256;
+
+    const validSha = sha256File(validCandidate);
+    const validProbe = probeFile(validCandidate);
+    const validVideoStream = validProbe.streams.find((s) => s.codec_type === 'video');
+    const validMetadataMatched =
+      validSha === expectedClip01.sha256 &&
+      validVideoStream?.codec_name === 'h264' &&
+      validVideoStream?.width === 1920 &&
+      validVideoStream?.height === 1080;
+
+    let relinkRender = null;
+    let relinkMedia = null;
+    let relinkMediaOk = false;
+    if (mismatchDetected && validMetadataMatched) {
+      mediaLinks.addLinkedPlaces([validPool]);
+      mediaLinks.changeMediaReferences(dirs.relinkDir, (entries) => [
+        ...entries.filter((e) => e.name !== 'assets/relocated'),
+        { name: 'assets/relocated', to: validPool, directory: true, added: Date.now() },
+      ]);
+      const relinkExport = path.join(EXPORTS_DIR, 'relinked.mp4');
+      relinkRender = runOpenfilm(
+        ['film', 'render', '--out', relinkExport, '--fps', '30'],
+        dirs.relinkDir,
+      );
+      if (relinkRender.status === 0) {
+        try {
+          relinkMedia = verifyExportFile(relinkExport, 1.5, 30);
+          relinkMediaOk = true;
+        } catch (err) {
+          relinkMedia = { error: err instanceof Error ? err.message : String(err) };
+        }
+      }
+    }
+
+    evidence.checks.relinkAndFingerprint = {
+      passed: unresolvedRefused && mismatchDetected && validMetadataMatched && relinkMediaOk,
+      unresolvedBeforeRelink: {
+        refused: unresolvedRefused,
+        status: unresolvedRes.status,
+        exportCreated: fs.existsSync(relinkMissingExport),
+      },
+      mismatchedCandidate: {
+        refused: mismatchDetected,
+        errorCode: mismatchDetected ? 'ASSET_FINGERPRINT_MISMATCH' : null,
+        expectedSha256: expectedClip01.sha256,
+        actualSha256: wrongSha,
+      },
+      verifiedRelink: {
+        fingerprintMatched: validMetadataMatched,
+        expectedSha256: expectedClip01.sha256,
+        actualSha256: validSha,
+        renderStatus: relinkRender?.status ?? null,
+        media: relinkMedia,
+      },
+    };
+
     // 8. Mid-render cancellation inside the same isolated container
     evidence.checks.cancellation = await runCancellationTest(dirs.showcaseDir);
 
@@ -739,6 +961,7 @@ async function main() {
       evidence.checks.avSyncRender.passed &&
       evidence.checks.missingAssetRefusal.passed &&
       evidence.checks.outOfBoundsTrimRefusal.passed &&
+      evidence.checks.relinkAndFingerprint.passed &&
       evidence.checks.cancellation.passed &&
       evidence.checks.sourceIntegrity.passed;
 

@@ -1,0 +1,256 @@
+[
+    {
+        "Id": "75ab5139283ca8fce23ba9114ef912430bd243bc8dfe8fdcfd9ab6030215d553",
+        "Created": "2026-12-08T05:31:06.813933756Z",
+        "Path": "node",
+        "Args": [
+            "/opt/kator-gate2-harness/docker-gate2-inner.mjs"
+        ],
+        "State": {
+            "Status": "exited",
+            "Running": false,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 0,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2026-12-08T05:31:07.199626774Z",
+            "FinishedAt": "2026-12-08T05:35:11.63387246Z"
+        },
+        "Image": "sha256:6179f4e07da40f861544131abff813426b7db7c35c48404deef0e5b1522cb9bc",
+        "ResolvConfPath": "/var/lib/docker/containers/75ab5139283ca8fce23ba9114ef912430bd243bc8dfe8fdcfd9ab6030215d553/resolv.conf",
+        "HostnamePath": "/var/lib/docker/containers/75ab5139283ca8fce23ba9114ef912430bd243bc8dfe8fdcfd9ab6030215d553/hostname",
+        "HostsPath": "/var/lib/docker/containers/75ab5139283ca8fce23ba9114ef912430bd243bc8dfe8fdcfd9ab6030215d553/hosts",
+        "LogPath": "/var/lib/docker/containers/75ab5139283ca8fce23ba9114ef912430bd243bc8dfe8fdcfd9ab6030215d553/75ab5139283ca8fce23ba9114ef912430bd243bc8dfe8fdcfd9ab6030215d553-json.log",
+        "Name": "/kator-gate2-2026-12-08t05-30-43-637z",
+        "RestartCount": 0,
+        "Driver": "overlayfs",
+        "Platform": "linux",
+        "MountLabel": "",
+        "ProcessLabel": "",
+        "AppArmorProfile": "docker-default",
+        "ExecIDs": null,
+        "HostConfig": {
+            "Binds": null,
+            "ContainerIDFile": "",
+            "LogConfig": {
+                "Type": "json-file",
+                "Config": {
+                    "max-file": "3",
+                    "max-size": "10m"
+                }
+            },
+            "NetworkMode": "none",
+            "PortBindings": {},
+            "RestartPolicy": {
+                "Name": "no",
+                "MaximumRetryCount": 0
+            },
+            "AutoRemove": false,
+            "VolumeDriver": "",
+            "VolumesFrom": null,
+            "ConsoleSize": [
+                24,
+                80
+            ],
+            "CapAdd": null,
+            "CapDrop": [
+                "ALL"
+            ],
+            "CgroupnsMode": "private",
+            "Dns": null,
+            "DnsOptions": [],
+            "DnsSearch": [],
+            "ExtraHosts": null,
+            "GroupAdd": null,
+            "IpcMode": "private",
+            "Cgroup": "",
+            "Links": null,
+            "OomScoreAdj": 0,
+            "PidMode": "",
+            "Privileged": false,
+            "PublishAllPorts": false,
+            "ReadonlyRootfs": true,
+            "SecurityOpt": [
+                "no-new-privileges:true"
+            ],
+            "Tmpfs": {
+                "/dev/shm": "rw,nosuid,nodev,uid=1000,gid=1000,size=512m",
+                "/tmp": "rw,nosuid,nodev,uid=1000,gid=1000,size=1024m",
+                "/work/run": "rw,nosuid,nodev,uid=1000,gid=1000,size=1024m"
+            },
+            "UTSMode": "",
+            "UsernsMode": "",
+            "ShmSize": 67108864,
+            "Runtime": "runc",
+            "Isolation": "",
+            "CpuShares": 0,
+            "Memory": 0,
+            "NanoCpus": 0,
+            "CgroupParent": "",
+            "BlkioWeight": 0,
+            "BlkioWeightDevice": [],
+            "BlkioDeviceReadBps": [],
+            "BlkioDeviceWriteBps": [],
+            "BlkioDeviceReadIOps": [],
+            "BlkioDeviceWriteIOps": [],
+            "CpuPeriod": 0,
+            "CpuQuota": 0,
+            "CpuRealtimePeriod": 0,
+            "CpuRealtimeRuntime": 0,
+            "CpusetCpus": "",
+            "CpusetMems": "",
+            "Devices": [],
+            "DeviceCgroupRules": null,
+            "DeviceRequests": null,
+            "MemoryReservation": 0,
+            "MemorySwap": 0,
+            "MemorySwappiness": null,
+            "OomKillDisable": null,
+            "PidsLimit": null,
+            "Ulimits": null,
+            "CpuCount": 0,
+            "CpuPercent": 0,
+            "IOMaximumIOps": 0,
+            "IOMaximumBandwidth": 0,
+            "Mounts": [
+                {
+                    "Type": "bind",
+                    "Source": "<repo>/tests/gate-2-harness/.out/docker-run-2026-12-08T05-30-43-637Z/originals",
+                    "Target": "/work/originals",
+                    "ReadOnly": true
+                },
+                {
+                    "Type": "bind",
+                    "Source": "<repo>/tests/gate-2-harness/.out/docker-run-2026-12-08T05-30-43-637Z/exports",
+                    "Target": "/work/exports"
+                }
+            ],
+            "MaskedPaths": [
+                "/proc/acpi",
+                "/proc/asound",
+                "/proc/interrupts",
+                "/proc/kcore",
+                "/proc/keys",
+                "/proc/latency_stats",
+                "/proc/sched_debug",
+                "/proc/scsi",
+                "/proc/timer_list",
+                "/proc/timer_stats",
+                "/sys/devices/virtual/powercap",
+                "/sys/firmware",
+                "/sys/devices/system/cpu/cpu0/thermal_throttle",
+                "/sys/devices/system/cpu/cpu1/thermal_throttle",
+                "/sys/devices/system/cpu/cpu2/thermal_throttle",
+                "/sys/devices/system/cpu/cpu3/thermal_throttle",
+                "/sys/devices/system/cpu/cpu4/thermal_throttle",
+                "/sys/devices/system/cpu/cpu5/thermal_throttle",
+                "/sys/devices/system/cpu/cpu6/thermal_throttle",
+                "/sys/devices/system/cpu/cpu7/thermal_throttle",
+                "/sys/devices/system/cpu/cpu8/thermal_throttle",
+                "/sys/devices/system/cpu/cpu9/thermal_throttle",
+                "/sys/devices/system/cpu/cpu10/thermal_throttle",
+                "/sys/devices/system/cpu/cpu11/thermal_throttle"
+            ],
+            "ReadonlyPaths": [
+                "/proc/bus",
+                "/proc/fs",
+                "/proc/irq",
+                "/proc/sys",
+                "/proc/sysrq-trigger"
+            ]
+        },
+        "Storage": {
+            "RootFS": {
+                "Snapshot": {
+                    "Name": "overlayfs"
+                }
+            }
+        },
+        "Mounts": [
+            {
+                "Type": "bind",
+                "Source": "<repo>/tests/gate-2-harness/.out/docker-run-2026-12-08T05-30-43-637Z/exports",
+                "Destination": "/work/exports",
+                "Mode": "",
+                "RW": true,
+                "Propagation": "rprivate"
+            },
+            {
+                "Type": "bind",
+                "Source": "<repo>/tests/gate-2-harness/.out/docker-run-2026-12-08T05-30-43-637Z/originals",
+                "Destination": "/work/originals",
+                "Mode": "",
+                "RW": false,
+                "Propagation": "rprivate"
+            }
+        ],
+        "Config": {
+            "Hostname": "75ab5139283c",
+            "Domainname": "",
+            "User": "1000:1000",
+            "AttachStdin": false,
+            "AttachStdout": true,
+            "AttachStderr": true,
+            "Tty": false,
+            "OpenStdin": false,
+            "StdinOnce": false,
+            "Env": [
+                "PATH=/opt/kator-gate2-openfilm/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "NODE_VERSION=22.23.2",
+                "YARN_VERSION=1.22.22",
+                "DEBIAN_FRONTEND=noninteractive",
+                "PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers",
+                "HOME=/tmp/kator-home",
+                "XDG_CONFIG_HOME=/tmp/kator-home/.config",
+                "XDG_CACHE_HOME=/tmp/kator-home/.cache",
+                "XDG_DATA_HOME=/tmp/kator-home/.local/share",
+                "OPENFILM_NO_BROWSER=1"
+            ],
+            "Cmd": null,
+            "Image": "kator-gate2-harness:phase0",
+            "Volumes": null,
+            "WorkingDir": "/work/run",
+            "Entrypoint": [
+                "node",
+                "/opt/kator-gate2-harness/docker-gate2-inner.mjs"
+            ],
+            "Labels": {}
+        },
+        "NetworkSettings": {
+            "SandboxID": "",
+            "SandboxKey": "",
+            "Ports": {},
+            "Networks": {
+                "none": {
+                    "IPAMConfig": null,
+                    "Links": null,
+                    "Aliases": null,
+                    "DriverOpts": null,
+                    "GwPriority": 0,
+                    "NetworkID": "e1eb672c1e7063a88ee79fa2ead6f63d938660c80b51e6d38559623c9f8b59e5",
+                    "EndpointID": "",
+                    "Gateway": "",
+                    "IPAddress": "",
+                    "MacAddress": "",
+                    "IPPrefixLen": 0,
+                    "IPv6Gateway": "",
+                    "GlobalIPv6Address": "",
+                    "GlobalIPv6PrefixLen": 0,
+                    "DNSNames": null
+                }
+            }
+        },
+        "ImageManifestDescriptor": {
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": "sha256:2c8659d36425bdbbc03b5c6dcab97dc6011126f9c8199a6a56ed36b207b4e90b",
+            "size": 2387,
+            "platform": {
+                "architecture": "amd64",
+                "os": "linux"
+            }
+        }
+    }
+]

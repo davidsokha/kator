@@ -11,6 +11,7 @@ function parseArgs(argv) {
   let expectedDuration = null;
   let verifySyncPath = null;
   let verifyVfrPath = null;
+  let verifyVfrExportPath = null;
   let expectedFps = 30;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -29,17 +30,31 @@ function parseArgs(argv) {
     } else if (arg === '--verify-vfr' && argv[i + 1]) {
       verifyVfrPath = path.resolve(argv[i + 1]);
       i += 1;
+    } else if (arg === '--verify-vfr-export' && argv[i + 1]) {
+      verifyVfrExportPath = path.resolve(argv[i + 1]);
+      i += 1;
     } else if (arg === '--expected-fps' && argv[i + 1]) {
       expectedFps = Number(argv[i + 1]);
       i += 1;
     }
   }
-  if (!manifestPath && !verifySyncPath && !verifyVfrPath && !exportPath) {
+  if (!manifestPath && !verifySyncPath && !verifyVfrPath && !verifyVfrExportPath && !exportPath) {
     throw new Error(
       'Missing required --manifest <path>, --export <path>, --verify-sync <path>, or --verify-vfr <path>',
     );
   }
-  return { manifestPath, exportPath, expectedDuration, verifySyncPath, verifyVfrPath, expectedFps };
+  if (verifyVfrExportPath && !verifyVfrPath) {
+    throw new Error('--verify-vfr-export requires --verify-vfr <srcPath>');
+  }
+  return {
+    manifestPath,
+    exportPath,
+    expectedDuration,
+    verifySyncPath,
+    verifyVfrPath,
+    verifyVfrExportPath,
+    expectedFps,
+  };
 }
 
 function sha256File(filePath) {
@@ -67,8 +82,7 @@ function parseRate(rateExpr) {
   return num / den;
 }
 
-/** Verifies that a file genuinely exhibits variable frame-to-frame PTS deltas. */
-export function verifyVfrStream(mediaPath) {
+function readFramePts(mediaPath) {
   const ptsCsv = execFileSync(
     'ffprobe',
     [
@@ -84,12 +98,30 @@ export function verifyVfrStream(mediaPath) {
     ],
     { encoding: 'utf8' },
   );
-  const framePts = ptsCsv
+  return ptsCsv
     .trim()
     .split(/\r?\n/)
+    .map((line) => line.replace(/,/g, '').trim())
     .filter(Boolean)
-    .map((line) => Number(line.trim()))
+    .map((line) => Number(line))
     .filter(Number.isFinite);
+}
+
+function decodeBitBarFrameIndex(rawGrayBuffer, frameOffset, width = 1280) {
+  let decoded = 0;
+  for (let bit = 0; bit < 8; bit += 1) {
+    const cx = bit * 160 + 80;
+    const cy = 660;
+    if (rawGrayBuffer[frameOffset + cy * width + cx] > 128) {
+      decoded |= 1 << bit;
+    }
+  }
+  return decoded;
+}
+
+/** Verifies that a file genuinely exhibits variable frame-to-frame PTS deltas. */
+export function verifyVfrStream(mediaPath) {
+  const framePts = readFramePts(mediaPath);
 
   if (framePts.length < 5) {
     throw new Error(`Expected >=5 frames for VFR verification, found ${String(framePts.length)}`);
@@ -110,6 +142,172 @@ export function verifyVfrStream(mediaPath) {
     frameCount: framePts.length,
     minDeltaMs: Number((minDelta * 1000).toFixed(2)),
     maxDeltaMs: Number((maxDelta * 1000).toFixed(2)),
+  };
+}
+
+/**
+ * Verifies every rendered frame of a CFR VFR-sourced export decodes the source frame corresponding
+ * to its presentation timestamp (and diverges meaningfully from naive linear CFR frame indexing).
+ */
+export function verifyVfrFrameMapping(srcPath, exportPath) {
+  if (!fs.existsSync(exportPath)) {
+    throw new Error(`Missing VFR export file: ${exportPath}`);
+  }
+  execFileSync('ffmpeg', ['-v', 'error', '-i', exportPath, '-f', 'null', '-'], {
+    stdio: 'pipe',
+  });
+
+  const srcPts = readFramePts(srcPath);
+  const outPts = readFramePts(exportPath);
+  if (srcPts.length < 5 || outPts.length < 5) {
+    throw new Error(
+      `Insufficient frames for VFR mapping check: src=${String(srcPts.length)}, out=${String(outPts.length)}`,
+    );
+  }
+
+  const w = 1280;
+  const h = 720;
+  const frameBytes = w * h;
+
+  const srcGray = execFileSync(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-i',
+      srcPath,
+      '-fps_mode',
+      'passthrough',
+      '-vf',
+      'format=gray',
+      '-f',
+      'rawvideo',
+      '-',
+    ],
+    { maxBuffer: 128 * 1024 * 1024 },
+  );
+  if (srcGray.length < srcPts.length * frameBytes) {
+    throw new Error(`Incomplete decoded source VFR frames in ${srcPath}`);
+  }
+  for (let s = 0; s < srcPts.length; s += 1) {
+    const tag = decodeBitBarFrameIndex(srcGray, s * frameBytes, w);
+    if (tag !== s) {
+      throw new Error(
+        `Source VFR frame ${String(s)} bit-bar tag mismatch in ${srcPath}: decoded=${String(tag)}`,
+      );
+    }
+  }
+
+  const outGray = execFileSync(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-i',
+      exportPath,
+      '-vf',
+      `scale=${String(w)}:${String(h)},format=gray`,
+      '-f',
+      'rawvideo',
+      '-',
+    ],
+    { maxBuffer: 128 * 1024 * 1024 },
+  );
+  if (outGray.length < outPts.length * frameBytes) {
+    throw new Error(`Incomplete decoded exported VFR frames in ${exportPath}`);
+  }
+
+  const totalSrcDuration = srcPts[srcPts.length - 1] || 1;
+  let exactHoldMatches = 0;
+  let withinOneSourceFrameMatches = 0;
+  let outOfToleranceCount = 0;
+  let divergentLinearCount = 0;
+  let vfrMatchedOnDivergent = 0;
+  let maxTimestampErrorMs = 0;
+  const badSamples = [];
+  const sampledCheckpoints = [];
+
+  for (let j = 0; j < outPts.length; j += 1) {
+    const t = outPts[j];
+    const decIdx = decodeBitBarFrameIndex(outGray, j * frameBytes, w);
+    let holdIdx = 0;
+    for (let k = 0; k < srcPts.length; k += 1) {
+      if (srcPts[k] <= t + 0.002) {
+        holdIdx = k;
+      } else {
+        break;
+      }
+    }
+
+    const validTag = decIdx >= 0 && decIdx < srcPts.length;
+    const decPts = validTag ? srcPts[decIdx] : -1;
+    const errMs = validTag ? Math.abs(decPts - t) * 1000 : Number.POSITIVE_INFINITY;
+    if (Number.isFinite(errMs) && errMs > maxTimestampErrorMs) {
+      maxTimestampErrorMs = errMs;
+    }
+
+    if (decIdx === holdIdx) exactHoldMatches += 1;
+    if (validTag && Math.abs(decIdx - holdIdx) <= 1) {
+      withinOneSourceFrameMatches += 1;
+    } else {
+      outOfToleranceCount += 1;
+      if (badSamples.length < 5) {
+        badSamples.push({
+          outFrame: j,
+          outPtsSec: Number(t.toFixed(4)),
+          decodedSrcFrame: decIdx,
+          decodedSrcPtsSec: validTag ? Number(decPts.toFixed(4)) : null,
+          expectedHoldSrcFrame: holdIdx,
+          expectedHoldPtsSec: Number(srcPts[holdIdx].toFixed(4)),
+        });
+      }
+    }
+
+    const naiveLinearIdx = Math.min(
+      srcPts.length - 1,
+      Math.round((t / totalSrcDuration) * (srcPts.length - 1)),
+    );
+    if (Math.abs(naiveLinearIdx - holdIdx) >= 2) {
+      divergentLinearCount += 1;
+      if (validTag && Math.abs(decIdx - holdIdx) <= 1) {
+        vfrMatchedOnDivergent += 1;
+      }
+    }
+
+    if (j % 15 === 0 || j === outPts.length - 1) {
+      sampledCheckpoints.push({
+        outFrame: j,
+        outPtsSec: Number(t.toFixed(3)),
+        decodedSrcFrame: decIdx,
+        decodedSrcPtsSec: validTag ? Number(decPts.toFixed(3)) : null,
+        expectedHoldSrcFrame: holdIdx,
+        expectedHoldPtsSec: Number(srcPts[holdIdx].toFixed(3)),
+      });
+    }
+  }
+
+  if (divergentLinearCount < 8) {
+    throw new Error(
+      `VFR fixture failed to diverge sufficiently from uniform rate indexing (divergentFrames=${String(divergentLinearCount)}).`,
+    );
+  }
+  if (outOfToleranceCount > 0) {
+    throw new Error(
+      `VFR source-frame PTS mapping failed (${String(outOfToleranceCount)}/${String(outPts.length)} frames mismatched): ${JSON.stringify(badSamples)}`,
+    );
+  }
+
+  return {
+    passed: true,
+    srcFrameCount: srcPts.length,
+    outFrameCount: outPts.length,
+    exactHoldMatches,
+    withinOneSourceFrameMatches,
+    outOfToleranceCount,
+    divergentLinearCount,
+    vfrMatchedOnDivergent,
+    maxTimestampErrorMs: Number(maxTimestampErrorMs.toFixed(2)),
+    sampledCheckpoints,
   };
 }
 
@@ -260,8 +458,15 @@ export function verifyExportFile(exportPath, expectedDuration = null, expectedFp
 }
 
 function main() {
-  const { manifestPath, exportPath, expectedDuration, verifySyncPath, verifyVfrPath, expectedFps } =
-    parseArgs(process.argv.slice(2));
+  const {
+    manifestPath,
+    exportPath,
+    expectedDuration,
+    verifySyncPath,
+    verifyVfrPath,
+    verifyVfrExportPath,
+    expectedFps,
+  } = parseArgs(process.argv.slice(2));
 
   if (manifestPath) {
     const manifestDir = path.dirname(manifestPath);
@@ -295,6 +500,20 @@ function main() {
   if (verifyVfrPath) {
     const vfrReport = verifyVfrStream(verifyVfrPath);
     console.log(`VFR stream verification passed (${verifyVfrPath}):`, JSON.stringify(vfrReport));
+    if (verifyVfrExportPath) {
+      const mappingReport = verifyVfrFrameMapping(verifyVfrPath, verifyVfrExportPath);
+      console.log(
+        `VFR PTS frame mapping verification passed (${verifyVfrExportPath}):`,
+        JSON.stringify({
+          srcFrameCount: mappingReport.srcFrameCount,
+          outFrameCount: mappingReport.outFrameCount,
+          exactHoldMatches: mappingReport.exactHoldMatches,
+          outOfToleranceCount: mappingReport.outOfToleranceCount,
+          divergentLinearCount: mappingReport.divergentLinearCount,
+          maxTimestampErrorMs: mappingReport.maxTimestampErrorMs,
+        }),
+      );
+    }
   }
 }
 
