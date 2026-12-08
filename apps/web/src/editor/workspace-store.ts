@@ -33,6 +33,8 @@ export interface MediaItemView {
   readonly timebaseNumerator: number;
   readonly timebaseDenominator: number;
   readonly status: MediaStatus;
+  readonly thumbnailUrl?: string | undefined;
+  readonly previewUrl?: string | undefined;
 }
 
 export interface TimelineTrackView {
@@ -52,6 +54,7 @@ export interface TimelineClipView {
   readonly durationTime: RationalTime;
   readonly locked: boolean;
   readonly missing: boolean;
+  readonly thumbnailUrl?: string | undefined;
 }
 
 /** Read-only view projection derived from server/project state. Never a writable timeline. */

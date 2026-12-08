@@ -106,6 +106,7 @@ describe('editor keyboard shortcuts', () => {
       { tagName: 'A' },
       { tagName: 'BUTTON', getAttribute: (name: string) => (name === 'role' ? 'tab' : null) },
       { tagName: 'DIV', getAttribute: (name: string) => (name === 'role' ? 'separator' : null) },
+      { tagName: 'BUTTON', getAttribute: (name: string) => (name === 'role' ? 'combobox' : null) },
       { tagName: 'BUTTON', getAttribute: (name: string) => (name === 'role' ? 'option' : null) },
     ];
 

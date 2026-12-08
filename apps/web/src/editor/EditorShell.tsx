@@ -1,7 +1,29 @@
-import { useEffect, useReducer, useRef, type ReactNode } from 'react';
-import { PHASE_0_PROJECT_SCHEMA_VERSION } from '@kator/contracts';
-import { createRationalTime } from '@kator/core';
-import { Button, SplitHandle, StatusBadge, ToggleButton } from '../ui/primitives.js';
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { PHASE_0_PROJECT_SCHEMA_VERSION, type RationalTime } from '@kator/contracts';
+import { createRationalTime, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
+import {
+  DownloadIcon,
+  KatorMark,
+  PanelLeftIcon,
+  PanelRightIcon,
+  RedoIcon,
+  UndoIcon,
+} from '../ui/icons.js';
+import {
+  Button,
+  ResizableDivider,
+  ResizableGroup,
+  ResizablePane,
+  StatusBadge,
+  ToggleButton,
+} from '../ui/primitives.js';
+import {
+  createKatorUiBridge,
+  type KatorUiBridge,
+  type KatorUiBridgeRegistry,
+  type KatorUiToolHandlers,
+} from '../ui/agent-bridge.js';
+import { AudioLevelMeter } from './AudioLevelMeter.js';
 import { MediaPanel } from './MediaPanel.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import { RightPanel } from './RightPanel.js';
@@ -23,6 +45,32 @@ export interface EditorShellProps {
   readonly agentSlot?: ReactNode | undefined;
   readonly reviewSlot?: ReactNode | undefined;
   readonly serverStatusLabel?: string | undefined;
+  readonly uiBridgeRegistry?: KatorUiBridgeRegistry | undefined;
+  readonly canUndo?: boolean | undefined;
+  readonly canRedo?: boolean | undefined;
+  readonly onUndo?: (() => void) | undefined;
+  readonly onRedo?: (() => void) | undefined;
+}
+
+function hasPlayableVideoAtPlayhead(
+  project: WorkspaceProjectView | null,
+  playheadSeconds: number,
+): boolean {
+  if (!project) return false;
+  const mediaById = new Map(project.media.map((item) => [item.id, item]));
+  const videoTrackIds = new Set(
+    project.tracks.filter((track) => track.kind === 'video').map((track) => track.id),
+  );
+  for (const clip of project.clips) {
+    if (!videoTrackIds.has(clip.trackId) || clip.missing) continue;
+    const startSec = rationalTimeToSeconds(clip.startTime);
+    const durSec = rationalTimeToSeconds(clip.durationTime);
+    if (playheadSeconds >= startSec && playheadSeconds < startSec + durSec) {
+      const media = mediaById.get(clip.mediaId);
+      return Boolean(media && media.kind === 'video' && media.previewUrl);
+    }
+  }
+  return false;
 }
 
 /** Persistent viewport-bounded Phase 0 editor shell (docs/09-ux-ui-guidelines.md). */
@@ -32,6 +80,11 @@ export function EditorShell({
   agentSlot,
   reviewSlot,
   serverStatusLabel = 'Server: disconnected',
+  uiBridgeRegistry,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
 }: EditorShellProps) {
   const project = initialProject;
   const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) =>
@@ -39,9 +92,18 @@ export function EditorShell({
   );
   const state = reconcileSelection(rawState, project);
 
+  const [seekVersion, setSeekVersion] = useState(0);
+  const [previewVideoEl, setPreviewVideoEl] = useState<HTMLVideoElement | null>(null);
+  const [previewMuted, setPreviewMuted] = useState(false);
+
   const fpsNumerator = project?.fpsNumerator ?? 30000;
   const fpsDenominator = project?.fpsDenominator ?? 1001;
   const projectDuration = getProjectDuration(project);
+  const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
+  const playheadSeconds = Math.max(0, rationalTimeToSeconds(state.playhead));
+  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(project, playheadSeconds);
+  const playheadRef = useRef(state.playhead);
+  playheadRef.current = state.playhead;
   const shortcutContextRef = useRef({
     state,
     fpsNumerator,
@@ -55,6 +117,216 @@ export function EditorShell({
     projectDuration,
   };
 
+  const handleMediaSearchChange = useCallback(
+    (query: string) => dispatch({ type: 'set_media_search', query }),
+    [],
+  );
+  const handleMediaViewModeChange = useCallback(
+    (mode: 'grid' | 'list') => dispatch({ type: 'set_media_view_mode', mode }),
+    [],
+  );
+  const handleSelectMedia = useCallback(
+    (
+      id: string | undefined,
+      mode: 'replace' | 'toggle' | 'range' | 'clear',
+      orderedIds: readonly string[],
+    ) => dispatch({ type: 'select_media', id, mode, orderedIds }),
+    [],
+  );
+  const handleCollapseMedia = useCallback(
+    () => dispatch({ type: 'toggle_media_collapsed', collapsed: true }),
+    [],
+  );
+  const handleRightTabChange = useCallback(
+    (tab: 'inspector' | 'agent' | 'review') => dispatch({ type: 'set_right_tab', tab }),
+    [],
+  );
+  const handleCollapseInspector = useCallback(
+    () => dispatch({ type: 'toggle_inspector_collapsed', collapsed: true }),
+    [],
+  );
+
+  const handleUserSeek = useCallback((time: RationalTime) => {
+    dispatch({ type: 'set_playhead', time });
+    setSeekVersion((prev) => prev + 1);
+  }, []);
+
+  const handleSeekSeconds = useCallback(
+    (seconds: number) => {
+      const clamped =
+        durationSeconds > 0
+          ? Math.min(durationSeconds, Math.max(0, seconds))
+          : Math.max(0, seconds);
+      handleUserSeek(secondsToRationalTime(clamped, fpsNumerator, fpsDenominator, 'round'));
+    },
+    [durationSeconds, fpsNumerator, fpsDenominator, handleUserSeek],
+  );
+
+  const uiBridgeRef = useRef<KatorUiBridge | null>(null);
+  const uiToolHandlersRef = useRef<KatorUiToolHandlers | null>(null);
+  uiToolHandlersRef.current = {
+    seek(seconds) {
+      if (!project) {
+        return { ok: false, error: { code: 'UNAVAILABLE', message: 'No project active.' } };
+      }
+      const clamped =
+        durationSeconds > 0
+          ? Math.min(durationSeconds, Math.max(0, seconds))
+          : Math.max(0, seconds);
+      handleUserSeek(secondsToRationalTime(clamped, fpsNumerator, fpsDenominator, 'round'));
+      return { ok: true, state: { seconds: clamped } };
+    },
+    select_clip(clipId) {
+      if (!project) {
+        return { ok: false, error: { code: 'UNAVAILABLE', message: 'No project active.' } };
+      }
+      const orderedIds = project.clips.map((c) => c.id);
+      if (clipId === null) {
+        dispatch({ type: 'select_timeline', id: undefined, mode: 'clear', orderedIds });
+        return { ok: true, state: { selectedClipId: null } };
+      }
+      if (!orderedIds.includes(clipId)) {
+        return { ok: false, error: { code: 'NOT_FOUND', message: `Clip "${clipId}" not found.` } };
+      }
+      dispatch({ type: 'select_timeline', id: clipId, mode: 'replace', orderedIds });
+      return { ok: true, state: { selectedClipId: clipId } };
+    },
+    select_media(mediaId) {
+      if (!project) {
+        return { ok: false, error: { code: 'UNAVAILABLE', message: 'No project active.' } };
+      }
+      const orderedIds = project.media.map((m) => m.id);
+      if (mediaId === null) {
+        dispatch({ type: 'select_media', id: undefined, mode: 'clear', orderedIds });
+        return { ok: true, state: { selectedMediaId: null } };
+      }
+      if (!orderedIds.includes(mediaId)) {
+        return {
+          ok: false,
+          error: { code: 'NOT_FOUND', message: `Media "${mediaId}" not found.` },
+        };
+      }
+      dispatch({ type: 'select_media', id: mediaId, mode: 'replace', orderedIds });
+      return { ok: true, state: { selectedMediaId: mediaId } };
+    },
+    open_tab(tab) {
+      dispatch({ type: 'toggle_inspector_collapsed', collapsed: false });
+      dispatch({ type: 'set_right_tab', tab });
+      return { ok: true, state: { activeTab: tab } };
+    },
+  };
+
+  useEffect(() => {
+    if (!uiBridgeRegistry) {
+      uiBridgeRef.current = null;
+      return undefined;
+    }
+    const bridge = createKatorUiBridge({
+      clientId,
+      projectId: project?.projectId ?? null,
+      connected: true,
+      tools: {
+        seek: (seconds) => uiToolHandlersRef.current!.seek(seconds),
+        select_clip: (clipId) => uiToolHandlersRef.current!.select_clip(clipId),
+        select_media: (mediaId) => uiToolHandlersRef.current!.select_media(mediaId),
+        open_tab: (tab) => uiToolHandlersRef.current!.open_tab(tab),
+      },
+    });
+    uiBridgeRef.current = bridge;
+    const unregister = uiBridgeRegistry.register(bridge);
+    return () => {
+      bridge.setContext({ connected: false });
+      unregister();
+      if (uiBridgeRef.current === bridge) {
+        uiBridgeRef.current = null;
+      }
+    };
+  }, [uiBridgeRegistry, clientId]);
+
+  useEffect(() => {
+    uiBridgeRef.current?.setContext({ projectId: project?.projectId ?? null });
+  }, [project?.projectId]);
+
+  function handleStepFrames(frames: number) {
+    dispatch({
+      type: 'step_playhead_frames',
+      frames,
+      fpsNumerator,
+      fpsDenominator,
+      maxTime: projectDuration,
+    });
+    setSeekVersion((prev) => prev + 1);
+  }
+
+  function handleTogglePlay() {
+    if (!state.isPlaying && durationSeconds > 0 && playheadSeconds >= durationSeconds - 0.001) {
+      dispatch({
+        type: 'set_playhead',
+        time: createRationalTime('0', fpsNumerator, fpsDenominator),
+      });
+      setSeekVersion((prev) => prev + 1);
+    }
+    dispatch({ type: 'toggle_playing' });
+  }
+
+  // Advance playhead via wall clock only when NOT over a playable <video> clip
+  // (during video playback, PreviewMonitor drives playhead from video.currentTime).
+  useEffect(() => {
+    if (!state.isPlaying || !project || durationSeconds <= 0 || isOnPlayableVideo) {
+      return undefined;
+    }
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      return undefined;
+    }
+
+    let currentSec = Math.max(0, rationalTimeToSeconds(playheadRef.current));
+    if (currentSec >= durationSeconds - 0.001) {
+      currentSec = 0;
+      dispatch({
+        type: 'set_playhead',
+        time: createRationalTime('0', fpsNumerator, fpsDenominator),
+      });
+    }
+
+    let lastFrameTime = performance.now();
+    let rafId = 0;
+
+    function tick(now: number) {
+      const deltaSec = Math.min(0.1, Math.max(0, (now - lastFrameTime) / 1000));
+      lastFrameTime = now;
+
+      const latestSec = Math.max(0, rationalTimeToSeconds(playheadRef.current));
+      if (Math.abs(latestSec - currentSec) > 0.15) {
+        currentSec = latestSec;
+      }
+
+      currentSec += deltaSec;
+
+      if (currentSec >= durationSeconds) {
+        dispatch({ type: 'set_playhead', time: projectDuration });
+        dispatch({ type: 'toggle_playing', playing: false });
+        return;
+      }
+
+      const nextTime = secondsToRationalTime(currentSec, fpsNumerator, fpsDenominator, 'round');
+      if (nextTime.ticks !== playheadRef.current.ticks) {
+        dispatch({ type: 'set_playhead', time: nextTime });
+      }
+      rafId = window.requestAnimationFrame(tick);
+    }
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    state.isPlaying,
+    isOnPlayableVideo,
+    project,
+    fpsNumerator,
+    fpsDenominator,
+    projectDuration,
+    durationSeconds,
+  ]);
+
   // Sync document title cleanly without mutating project state.
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -62,13 +334,45 @@ export function EditorShell({
     }
   }, [project]);
 
+  const historyRef = useRef({ canUndo, canRedo, onUndo, onRedo });
+  historyRef.current = { canUndo, canRedo, onUndo, onRedo };
+
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     function handleWindowKeyDown(event: globalThis.KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        const target = event.target as HTMLElement | null;
+        const tag = target?.tagName?.toUpperCase();
+        const isEditable =
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          Boolean(target?.isContentEditable);
+        if (!isEditable) {
+          const key = event.key.toLowerCase();
+          if (key === 'z' && !event.shiftKey && historyRef.current.canUndo) {
+            event.preventDefault();
+            historyRef.current.onUndo?.();
+            return;
+          }
+          if (
+            ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey)) &&
+            historyRef.current.canRedo
+          ) {
+            event.preventDefault();
+            historyRef.current.onRedo?.();
+            return;
+          }
+        }
+      }
+
       const action = resolveEditorShortcut(event, shortcutContextRef.current);
       if (!action) return;
       event.preventDefault();
       dispatch(action);
+      if (action.type === 'set_playhead' || action.type === 'step_playhead_frames') {
+        setSeekVersion((prev) => prev + 1);
+      }
     }
     window.addEventListener('keydown', handleWindowKeyDown);
     return () => window.removeEventListener('keydown', handleWindowKeyDown);
@@ -78,33 +382,98 @@ export function EditorShell({
     <div className="kator-editor-shell">
       <header className="kator-editor-header">
         <div className="kator-editor-header__left">
-          <span className="kator-editor-header__title">Kator</span>
-          <StatusBadge tone="neutral" label={`Schema v${PHASE_0_PROJECT_SCHEMA_VERSION}`} />
+          <div className="kator-header-brand">
+            <KatorMark size={18} />
+            <span className="kator-editor-header__title">Kator</span>
+          </div>
+          <span className="kator-header-divider" aria-hidden="true" />
+          <nav className="kator-header-nav" aria-label="Workspace modes">
+            <button
+              type="button"
+              className="kator-header-nav__item"
+              title="Open media bin ([)"
+              onClick={() => dispatch({ type: 'toggle_media_collapsed', collapsed: false })}
+            >
+              Import
+            </button>
+            <button
+              type="button"
+              className="kator-header-nav__item kator-header-nav__item--active"
+              aria-current="page"
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              className="kator-header-nav__item"
+              disabled={!project}
+              title={
+                project
+                  ? 'Export requires server render integration'
+                  : 'Open a project before exporting'
+              }
+            >
+              Export
+            </button>
+          </nav>
+        </div>
+
+        <div className="kator-editor-header__center">
           <span className="kator-editor-header__project">
             {project ? `${project.projectName} (${project.revision})` : 'No project open'}
           </span>
+          <StatusBadge tone="neutral" label={`Schema v${PHASE_0_PROJECT_SCHEMA_VERSION}`} />
         </div>
 
         <div className="kator-editor-header__right">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="kator-header-icon-toggle"
+            disabled={!canUndo}
+            aria-label="Undo"
+            title="Undo (Ctrl+Z)"
+            onClick={onUndo}
+          >
+            <UndoIcon size={16} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="kator-header-icon-toggle"
+            disabled={!canRedo}
+            aria-label="Redo"
+            title="Redo (Ctrl+Shift+Z)"
+            onClick={onRedo}
+          >
+            <RedoIcon size={16} />
+          </Button>
+          <span className="kator-header-divider" aria-hidden="true" />
           <ToggleButton
+            variant="ghost"
+            className="kator-header-icon-toggle"
             pressed={!state.mediaCollapsed}
             aria-label="Toggle media panel"
             title="Toggle media panel ([)"
             onClick={() => dispatch({ type: 'toggle_media_collapsed' })}
           >
-            Media
+            <PanelLeftIcon size={16} />
           </ToggleButton>
           <ToggleButton
+            variant="ghost"
+            className="kator-header-icon-toggle"
             pressed={!state.inspectorCollapsed}
             aria-label="Toggle inspector and agent panel"
             title="Toggle right panel (])"
             onClick={() => dispatch({ type: 'toggle_inspector_collapsed' })}
           >
-            Inspector
+            <PanelRightIcon size={16} />
           </ToggleButton>
+          <span className="kator-header-divider" aria-hidden="true" />
           <Button
             variant="primary"
             size="sm"
+            className="kator-header-export-btn"
             disabled={!project}
             title={
               project
@@ -112,119 +481,148 @@ export function EditorShell({
                 : 'Open a project before exporting'
             }
           >
-            Export
+            <DownloadIcon size={15} />
+            <span>Export</span>
           </Button>
         </div>
       </header>
 
-      <div className="kator-editor-workspace">
-        {!state.mediaCollapsed ? (
-          <>
-            <MediaPanel
-              project={project}
-              width={state.mediaWidth}
-              searchQuery={state.mediaSearch}
-              viewMode={state.mediaViewMode}
-              selectedIds={state.mediaSelection}
-              onSearchChange={(query) => dispatch({ type: 'set_media_search', query })}
-              onViewModeChange={(mode) => dispatch({ type: 'set_media_view_mode', mode })}
-              onSelectMedia={(id, mode, orderedIds) =>
-                dispatch({ type: 'select_media', id, mode, orderedIds })
-              }
-              onCollapse={() => dispatch({ type: 'toggle_media_collapsed', collapsed: true })}
-            />
-            <SplitHandle
-              orientation="vertical"
-              label="Resize media panel"
-              value={state.mediaWidth}
-              min={LAYOUT_LIMITS.mediaWidth.min}
-              max={LAYOUT_LIMITS.mediaWidth.max}
-              onResize={(width) => dispatch({ type: 'set_media_width', width })}
-            />
-          </>
-        ) : null}
-
-        <main className="kator-center-column" aria-label="Editor workspace">
-          <PreviewMonitor
-            project={project}
-            playhead={state.playhead}
-            isPlaying={state.isPlaying}
-            zoom={state.previewZoom}
-            onTogglePlay={() => dispatch({ type: 'toggle_playing' })}
-            onStepFrames={(frames) =>
-              dispatch({
-                type: 'step_playhead_frames',
-                frames,
-                fpsNumerator,
-                fpsDenominator,
-                maxTime: projectDuration,
-              })
-            }
-            onJumpStart={() =>
-              dispatch({
-                type: 'set_playhead',
-                time: createRationalTime('0', fpsNumerator, fpsDenominator),
-              })
-            }
-            onJumpEnd={() => dispatch({ type: 'set_playhead', time: projectDuration })}
-            onZoomChange={(zoom) => dispatch({ type: 'set_preview_zoom', zoom })}
-          />
-
-          <SplitHandle
+      <ResizableGroup
+        orientation="vertical"
+        ariaLabel="Workspace vertical layout"
+        autoSaveId={`kator-${clientId}-vertical`}
+        className="kator-editor-workspace"
+      >
+        <ResizablePane id={`${clientId}-top`} minSize="30%" className="kator-resizable-pane">
+          <ResizableGroup
             orientation="horizontal"
-            label="Resize timeline height"
-            value={state.timelineHeight}
-            min={LAYOUT_LIMITS.timelineHeight.min}
-            max={LAYOUT_LIMITS.timelineHeight.max}
-            invertDrag
-            onResize={(height) => dispatch({ type: 'set_timeline_height', height })}
-          />
+            ariaLabel="Workspace panels layout"
+            autoSaveId={`kator-${clientId}-top`}
+            className="kator-editor-top-row"
+          >
+            {!state.mediaCollapsed ? (
+              <>
+                <ResizablePane
+                  id={`${clientId}-media`}
+                  defaultSize={`${LAYOUT_LIMITS.mediaWidth.default}px`}
+                  minSize={`${LAYOUT_LIMITS.mediaWidth.min}px`}
+                  maxSize={`${LAYOUT_LIMITS.mediaWidth.max}px`}
+                  className="kator-resizable-pane"
+                >
+                  <MediaPanel
+                    project={project}
+                    searchQuery={state.mediaSearch}
+                    viewMode={state.mediaViewMode}
+                    selectedIds={state.mediaSelection}
+                    onSearchChange={handleMediaSearchChange}
+                    onViewModeChange={handleMediaViewModeChange}
+                    onSelectMedia={handleSelectMedia}
+                    onCollapse={handleCollapseMedia}
+                  />
+                </ResizablePane>
+                <ResizableDivider orientation="vertical" label="Resize media panel" />
+              </>
+            ) : null}
 
-          <TimelinePanel
-            project={project}
-            height={state.timelineHeight}
-            zoomPxPerSecond={state.timelineZoom}
-            playhead={state.playhead}
-            selectedClipIds={state.timelineSelection}
-            onZoomStep={(delta) => dispatch({ type: 'step_timeline_zoom', delta })}
-            onZoomReset={() =>
-              dispatch({
-                type: 'set_timeline_zoom',
-                pxPerSecond: LAYOUT_LIMITS.timelineZoom.default,
-              })
-            }
-            onSelectClip={(id, mode, orderedIds) =>
-              dispatch({ type: 'select_timeline', id, mode, orderedIds })
-            }
-          />
-        </main>
+            <ResizablePane
+              id={`${clientId}-preview`}
+              minSize="30%"
+              className="kator-resizable-pane"
+            >
+              <main className="kator-center-column" aria-label="Editor workspace">
+                <PreviewMonitor
+                  project={project}
+                  playhead={state.playhead}
+                  projectDuration={projectDuration}
+                  isPlaying={state.isPlaying}
+                  zoom={state.previewZoom}
+                  seekVersion={seekVersion}
+                  onTogglePlay={handleTogglePlay}
+                  onStepFrames={handleStepFrames}
+                  onSeekTime={handleUserSeek}
+                  onJumpStart={() =>
+                    handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
+                  }
+                  onJumpEnd={() => handleUserSeek(projectDuration)}
+                  onZoomChange={(zoom) => dispatch({ type: 'set_preview_zoom', zoom })}
+                  onPlaybackTick={(time) => {
+                    if (time.ticks !== playheadRef.current.ticks) {
+                      dispatch({ type: 'set_playhead', time });
+                    }
+                  }}
+                  onPlaybackStop={() => dispatch({ type: 'toggle_playing', playing: false })}
+                  onVideoElementChange={setPreviewVideoEl}
+                  onMutedChange={setPreviewMuted}
+                />
+              </main>
+            </ResizablePane>
 
-        {!state.inspectorCollapsed ? (
-          <>
-            <SplitHandle
-              orientation="vertical"
-              label="Resize inspector and agent panel"
-              value={state.inspectorWidth}
-              min={LAYOUT_LIMITS.inspectorWidth.min}
-              max={LAYOUT_LIMITS.inspectorWidth.max}
-              invertDrag
-              onResize={(width) => dispatch({ type: 'set_inspector_width', width })}
-            />
-            <RightPanel
+            {!state.inspectorCollapsed ? (
+              <>
+                <ResizableDivider orientation="vertical" label="Resize inspector and agent panel" />
+                <ResizablePane
+                  id={`${clientId}-inspector`}
+                  defaultSize={`${LAYOUT_LIMITS.inspectorWidth.default}px`}
+                  minSize={`${LAYOUT_LIMITS.inspectorWidth.min}px`}
+                  maxSize={`${LAYOUT_LIMITS.inspectorWidth.max}px`}
+                  className="kator-resizable-pane"
+                >
+                  <RightPanel
+                    project={project}
+                    activeTab={state.activeRightTab}
+                    activeSelectionContext={state.activeSelectionContext}
+                    mediaSelection={state.mediaSelection}
+                    timelineSelection={state.timelineSelection}
+                    playhead={state.playhead}
+                    durationSeconds={durationSeconds}
+                    onSeekSeconds={handleSeekSeconds}
+                    onTabChange={handleRightTabChange}
+                    onCollapse={handleCollapseInspector}
+                    agentSlot={agentSlot}
+                    reviewSlot={reviewSlot}
+                  />
+                </ResizablePane>
+              </>
+            ) : null}
+          </ResizableGroup>
+        </ResizablePane>
+
+        <ResizableDivider orientation="horizontal" label="Resize timeline height" />
+
+        <ResizablePane
+          id={`${clientId}-timeline`}
+          defaultSize={`${LAYOUT_LIMITS.timelineHeight.default}px`}
+          minSize={`${LAYOUT_LIMITS.timelineHeight.min}px`}
+          maxSize={`${LAYOUT_LIMITS.timelineHeight.max}px`}
+          className="kator-resizable-pane"
+        >
+          <div className="kator-timeline-row">
+            <TimelinePanel
               project={project}
-              width={state.inspectorWidth}
-              activeTab={state.activeRightTab}
-              activeSelectionContext={state.activeSelectionContext}
-              mediaSelection={state.mediaSelection}
-              timelineSelection={state.timelineSelection}
-              onTabChange={(tab) => dispatch({ type: 'set_right_tab', tab })}
-              onCollapse={() => dispatch({ type: 'toggle_inspector_collapsed', collapsed: true })}
-              agentSlot={agentSlot}
-              reviewSlot={reviewSlot}
+              zoomPxPerSecond={state.timelineZoom}
+              playhead={state.playhead}
+              selectedClipIds={state.timelineSelection}
+              onZoomStep={(delta) => dispatch({ type: 'step_timeline_zoom', delta })}
+              onZoomChange={(pxPerSecond) => dispatch({ type: 'set_timeline_zoom', pxPerSecond })}
+              onZoomReset={() =>
+                dispatch({
+                  type: 'set_timeline_zoom',
+                  pxPerSecond: LAYOUT_LIMITS.timelineZoom.default,
+                })
+              }
+              onSeekTime={handleUserSeek}
+              onSelectClip={(id, mode, orderedIds) =>
+                dispatch({ type: 'select_timeline', id, mode, orderedIds })
+              }
             />
-          </>
-        ) : null}
-      </div>
+            <AudioLevelMeter
+              videoElement={previewVideoEl}
+              isPlaying={state.isPlaying}
+              muted={previewMuted}
+            />
+          </div>
+        </ResizablePane>
+      </ResizableGroup>
 
       <footer className="kator-editor-statusbar" aria-label="Status bar">
         <div className="kator-editor-statusbar__group">

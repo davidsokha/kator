@@ -1,3 +1,5 @@
+@import '@ui-sdk/core/layer.css';
+
 :root {
   color-scheme: dark;
 
@@ -8,17 +10,17 @@
   --kator-chalk: #f0f2e9;
 
   /* Semantic workspace surfaces (docs/09-ux-ui-guidelines.md) */
-  --kator-preview-surround: #141414;
+  --kator-preview-surround: #111211;
   --kator-surface-base: var(--kator-carbon);
-  --kator-surface-elevated: #1e211d;
-  --kator-surface-control: var(--kator-graphite);
-  --kator-surface-hover: #313630;
+  --kator-surface-elevated: #1c1f1b;
+  --kator-surface-control: #252924;
+  --kator-surface-hover: #2e332c;
   --kator-surface-selected: #2a3324;
   --kator-surface-input: #141713;
 
   /* Borders & focus */
-  --kator-border-subtle: #323730;
-  --kator-border-strong: #4a5247;
+  --kator-border-subtle: #252924;
+  --kator-border-strong: #363c34;
   --kator-focus-ring: var(--kator-lime);
   --kator-focus-offset: 2px;
 
@@ -59,7 +61,7 @@
   --kator-space-4: 16px;
   --kator-radius-sm: 4px;
   --kator-radius-md: 6px;
-  --kator-header-height: 42px;
+  --kator-header-height: 40px;
   --kator-statusbar-height: 26px;
   --kator-media-width: 240px;
   --kator-inspector-width: 320px;

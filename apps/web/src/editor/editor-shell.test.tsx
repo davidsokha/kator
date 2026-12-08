@@ -83,6 +83,7 @@ describe('EditorShell accessible workspace rendering', () => {
     expect(html).toContain('29.97 fps');
     expect(html).toContain('Intro Clip');
     expect(html).toContain('Offline B-Roll');
+    expect(html).toContain('kator-media-thumb');
     expect(html).toContain('Locked');
     expect(html).toContain('Missing');
     expect(html).toContain('Muted');

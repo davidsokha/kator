@@ -1,7 +1,18 @@
-import type { MouseEvent } from 'react';
+import { memo, useState, type MouseEvent } from 'react';
+import {
+  AlertTriangleIcon,
+  AudioWaveformIcon,
+  ChevronLeftIcon,
+  FilmIcon,
+  ImageIcon,
+  LayoutGridIcon,
+  ListIcon,
+  SearchIcon,
+} from '../ui/icons.js';
 import {
   EmptyState,
   IconButton,
+  Input,
   PanelHeader,
   StatusBadge,
   ToggleButton,
@@ -15,7 +26,7 @@ import type {
 
 export interface MediaPanelProps {
   readonly project: WorkspaceProjectView | null;
-  readonly width: number;
+  readonly width?: number | undefined;
   readonly searchQuery: string;
   readonly viewMode: MediaViewMode;
   readonly selectedIds: readonly string[];
@@ -29,23 +40,51 @@ export interface MediaPanelProps {
   readonly onCollapse: () => void;
 }
 
+type MediaKindFilter = 'all' | 'video' | 'image' | 'audio';
+
+const MEDIA_FILTERS: readonly { readonly id: MediaKindFilter; readonly label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'video', label: 'Video' },
+  { id: 'image', label: 'Image' },
+  { id: 'audio', label: 'Audio' },
+];
+
 function getSelectionMode(event: MouseEvent<HTMLButtonElement>): SelectionMode {
   if (event.shiftKey) return 'range';
   if (event.ctrlKey || event.metaKey) return 'toggle';
   return 'replace';
 }
 
-function filterMedia(media: readonly MediaItemView[], query: string): readonly MediaItemView[] {
+function filterMedia(
+  media: readonly MediaItemView[],
+  query: string,
+  kindFilter: MediaKindFilter,
+): readonly MediaItemView[] {
   const normalized = query.trim().toLowerCase();
-  if (!normalized) return media;
-  return media.filter(
-    (item) =>
-      item.name.toLowerCase().includes(normalized) || item.kind.toLowerCase().includes(normalized),
-  );
+  return media.filter((item) => {
+    if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
+    if (!normalized) return true;
+    return (
+      item.name.toLowerCase().includes(normalized) || item.kind.toLowerCase().includes(normalized)
+    );
+  });
+}
+
+function MediaThumbIcon({ item }: { readonly item: MediaItemView }) {
+  if (item.status !== 'ready') {
+    return <AlertTriangleIcon size={18} />;
+  }
+  if (item.kind === 'audio') {
+    return <AudioWaveformIcon size={18} />;
+  }
+  if (item.kind === 'image') {
+    return <ImageIcon size={18} />;
+  }
+  return <FilmIcon size={18} />;
 }
 
 /** Left-docked project media bin supporting search, grid/list layout, and multi-select. */
-export function MediaPanel({
+export const MediaPanel = memo(function MediaPanel({
   project,
   width,
   searchQuery,
@@ -56,14 +95,15 @@ export function MediaPanel({
   onSelectMedia,
   onCollapse,
 }: MediaPanelProps) {
+  const [kindFilter, setKindFilter] = useState<MediaKindFilter>('all');
   const allMedia = project?.media ?? [];
-  const filtered = filterMedia(allMedia, searchQuery);
+  const filtered = filterMedia(allMedia, searchQuery, kindFilter);
   const orderedIds = filtered.map((item) => item.id);
 
   return (
     <aside
       className="kator-side-panel kator-side-panel--left"
-      style={{ width: `${width}px` }}
+      style={width !== undefined ? { width: `${width}px` } : undefined}
       aria-label="Media panel"
     >
       <PanelHeader
@@ -77,7 +117,7 @@ export function MediaPanel({
               title="Display media items as grid"
               onClick={() => onViewModeChange('grid')}
             >
-              Grid
+              <LayoutGridIcon size={16} />
             </ToggleButton>
             <ToggleButton
               pressed={viewMode === 'list'}
@@ -85,94 +125,166 @@ export function MediaPanel({
               title="Display media items as list"
               onClick={() => onViewModeChange('list')}
             >
-              List
+              <ListIcon size={16} />
             </ToggleButton>
             <IconButton
               aria-label="Collapse media panel"
               title="Collapse media panel ([)"
               onClick={onCollapse}
             >
-              &lsaquo;
+              <ChevronLeftIcon size={16} />
             </IconButton>
           </>
         }
       />
 
-      <div
-        className="kator-panel-body"
-        onClick={(event) => {
-          if (event.target === event.currentTarget) {
-            onSelectMedia(undefined, 'clear', orderedIds);
-          }
-        }}
-      >
-        <div className="kator-media-controls">
-          <input
-            type="search"
-            className="kator-input kator-media-controls__search"
-            aria-label="Search media"
-            placeholder="Search media..."
-            value={searchQuery}
-            disabled={!project}
-            onChange={(event) => onSearchChange(event.target.value)}
-          />
+      <div className="kator-media-panel-body">
+        <div className="kator-media-toolbar">
+          <div className="kator-media-controls">
+            <div className="kator-search-field">
+              <span className="kator-search-field__icon" aria-hidden="true">
+                <SearchIcon size={16} />
+              </span>
+              <Input
+                type="search"
+                className="kator-search-field__input"
+                ariaLabel="Search media"
+                placeholder="Search media..."
+                value={searchQuery}
+                disabled={!project}
+                onValueChange={onSearchChange}
+              />
+            </div>
+          </div>
+
+          {project && allMedia.length > 0 ? (
+            <div className="kator-media-filters" role="group" aria-label="Filter media by type">
+              {MEDIA_FILTERS.map((f) => {
+                const count =
+                  f.id === 'all' ? allMedia.length : allMedia.filter((m) => m.kind === f.id).length;
+                if (f.id !== 'all' && count === 0) return null;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={kindFilter === f.id}
+                    className="kator-media-filter"
+                    onClick={() => setKindFilter(f.id)}
+                  >
+                    {f.label} <span className="kator-mono">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
 
-        {!project ? (
-          <EmptyState
-            title="No project open"
-            description="Open or create a project through the local server to inspect and import source clips."
-          />
-        ) : allMedia.length === 0 ? (
-          <EmptyState
-            title="No media imported"
-            description="Import video, audio, or still assets to populate the project media bin."
-          />
-        ) : filtered.length === 0 ? (
-          <EmptyState
-            title="No search matches"
-            description={`No media items match "${searchQuery}".`}
-          />
-        ) : (
-          <div
-            className={`kator-media-items kator-media-items--${viewMode}`}
-            role="listbox"
-            aria-label="Project media items"
-            aria-multiselectable="true"
-            onClick={(event) => {
-              if (event.target === event.currentTarget) {
-                onSelectMedia(undefined, 'clear', orderedIds);
+        <div
+          className="kator-media-scroll"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              onSelectMedia(undefined, 'clear', orderedIds);
+            }
+          }}
+        >
+          {!project ? (
+            <EmptyState
+              title="No project open"
+              description="Open or create a project through the local server to inspect and import source clips."
+            />
+          ) : allMedia.length === 0 ? (
+            <EmptyState
+              title="No media imported"
+              description="Import video, audio, or still assets to populate the project media bin."
+            />
+          ) : filtered.length === 0 ? (
+            <EmptyState
+              title="No search matches"
+              description={
+                searchQuery.trim()
+                  ? `No media items match "${searchQuery}".`
+                  : `No ${kindFilter} items in project.`
               }
-            }}
-          >
-            {filtered.map((item) => {
-              const selected = selectedIds.includes(item.id);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  className="kator-media-card"
-                  onClick={(event) => onSelectMedia(item.id, getSelectionMode(event), orderedIds)}
-                >
-                  <span className="kator-media-card__name">{item.name}</span>
-                  <span className="kator-media-card__meta">
-                    <span>{item.kind.toUpperCase()}</span>
-                    <span className="kator-mono">{item.durationSeconds.toFixed(2)}s</span>
-                    {item.status !== 'ready' ? (
-                      <StatusBadge
-                        tone="danger"
-                        label={item.status === 'missing' ? 'Missing' : 'Unreadable'}
-                      />
-                    ) : null}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
+            />
+          ) : (
+            <div
+              className={`kator-media-items kator-media-items--${viewMode}`}
+              role="listbox"
+              aria-label="Project media items"
+              aria-multiselectable="true"
+              onClick={(event) => {
+                if (event.target === event.currentTarget) {
+                  onSelectMedia(undefined, 'clear', orderedIds);
+                }
+              }}
+            >
+              {filtered.map((item) => {
+                const selected = selectedIds.includes(item.id);
+                const thumbClasses = [
+                  'kator-media-thumb',
+                  `kator-media-thumb--${item.kind}`,
+                  item.status !== 'ready' ? 'kator-media-thumb--missing' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+                const KindBadgeIcon =
+                  item.kind === 'audio'
+                    ? AudioWaveformIcon
+                    : item.kind === 'image'
+                      ? ImageIcon
+                      : FilmIcon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className="kator-media-card"
+                    onClick={(event) => onSelectMedia(item.id, getSelectionMode(event), orderedIds)}
+                  >
+                    <div className={thumbClasses} aria-hidden="true">
+                      {item.status === 'ready' && item.thumbnailUrl ? (
+                        <img src={item.thumbnailUrl} alt="" className="kator-media-thumb__img" />
+                      ) : (
+                        <MediaThumbIcon item={item} />
+                      )}
+                      {viewMode === 'grid' && item.status === 'ready' ? (
+                        <>
+                          <span className="kator-media-thumb__kind">
+                            <KindBadgeIcon size={11} />
+                          </span>
+                          <span className="kator-mono kator-media-thumb__duration">
+                            {item.durationSeconds.toFixed(1)}s
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+                    <div className="kator-media-card__info">
+                      <div className="kator-media-card__row">
+                        <span className="kator-media-card__name" title={item.name}>
+                          {item.name}
+                        </span>
+                        {viewMode === 'list' ? (
+                          <span className="kator-mono kator-media-card__duration">
+                            {item.durationSeconds.toFixed(2)}s
+                          </span>
+                        ) : null}
+                      </div>
+                      {item.status !== 'ready' ? (
+                        <StatusBadge
+                          tone="danger"
+                          icon={<AlertTriangleIcon size={12} />}
+                          label={item.status === 'missing' ? 'Missing' : 'Unreadable'}
+                        />
+                      ) : null}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
     </aside>
   );
-}
+});

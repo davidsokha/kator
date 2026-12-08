@@ -1,17 +1,54 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProviderKind } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import {
   KatorAgentRpcClient,
   canApproveProposal,
-  formatSessionUsageLabel,
   type ProjectSnapshotResponse,
   type SessionSnapshotResponse,
 } from './agent-client.js';
+import { AgentChatPanel, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import { EditorShell } from './editor/EditorShell.js';
-import { resolveDevDemoFixture } from './editor/demo-fixture.js';
-import { projectSnapshotToWorkspaceView } from './editor/workspace-store.js';
-import { EmptyState, StatusBadge } from './ui/primitives.js';
+import {
+  buildLocalMediaWorkspaceView,
+  isLocalFixtureRequested,
+  resolveDevDemoFixture,
+  type DevLocalMediaEntry,
+} from './editor/demo-fixture.js';
+import {
+  projectSnapshotToWorkspaceView,
+  type WorkspaceProjectView,
+} from './editor/workspace-store.js';
+import { EmptyState, StatusBadge, type SelectOption } from './ui/primitives.js';
+
+function enrichProjectWithDevMedia(
+  view: WorkspaceProjectView,
+  entries: readonly DevLocalMediaEntry[],
+): WorkspaceProjectView {
+  if (entries.length === 0) return view;
+  const byName = new Map(entries.map((entry) => [entry.name, entry]));
+  const media = view.media.map((item) => {
+    const matched = byName.get(item.name);
+    if (!matched) return item;
+    return {
+      ...item,
+      previewUrl: item.previewUrl ?? matched.url,
+      thumbnailUrl: item.thumbnailUrl ?? matched.thumbnailUrl,
+    };
+  });
+  const thumbByMediaId = new Map(media.map((item) => [item.id, item.thumbnailUrl]));
+  const clips = view.clips.map((clip) => ({
+    ...clip,
+    thumbnailUrl: clip.thumbnailUrl ?? thumbByMediaId.get(clip.mediaId),
+  }));
+  return { ...view, media, clips };
+}
+
+const PROVIDER_OPTIONS: readonly SelectOption<ProviderKind>[] = [
+  { value: 'mock', label: 'Mock (CI)' },
+  { value: 'codex', label: 'Codex CLI' },
+  { value: 'claude', label: 'Claude Code CLI' },
+];
 
 export function App() {
   const [provider, setProvider] = useState<ProviderKind>('mock');
@@ -23,12 +60,176 @@ export function App() {
   const [projectId, setProjectId] = useState('');
   const [projectSnap, setProjectSnap] = useState<ProjectSnapshotResponse | null>(null);
   const [sessionSnap, setSessionSnap] = useState<SessionSnapshotResponse | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatTurnMessage[]>([]);
+  const [turnStartedAtMs, setTurnStartedAtMs] = useState<number | null>(null);
+  const [undoStack, setUndoStack] = useState<string[]>([]);
+  const [redoStack, setRedoStack] = useState<string[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [devMediaEntries, setDevMediaEntries] = useState<readonly DevLocalMediaEntry[]>([]);
+  const [localFixture, setLocalFixture] = useState<WorkspaceProjectView | null>(null);
   const [rpcError, setRpcError] = useState<string | null>(null);
+  const lastProcessedSeqRef = useRef(0);
+  const turnStartedAtRef = useRef<number | null>(null);
 
-  const client =
-    token && serverUrl
-      ? new KatorAgentRpcClient({ baseUrl: serverUrl, capabilityToken: token })
-      : null;
+  useEffect(() => {
+    if (!import.meta.env.DEV || typeof window === 'undefined') {
+      return undefined;
+    }
+
+    let cancelled = false;
+    const wantsLocalFixture = isLocalFixtureRequested(window.location.search, true);
+
+    void fetch('/__kator-dev-media/manifest.json')
+      .then(async (response) => {
+        if (!response.ok) return null;
+        return (await response.json()) as { items?: DevLocalMediaEntry[] };
+      })
+      .then((payload) => {
+        if (cancelled || !payload || !Array.isArray(payload.items)) return;
+        setDevMediaEntries(payload.items);
+        if (wantsLocalFixture) {
+          setLocalFixture(buildLocalMediaWorkspaceView(payload.items));
+        }
+      })
+      .catch(() => {});
+
+    void fetch('/__kator-dev-server/connection.json')
+      .then(async (response) => {
+        if (!response.ok) return null;
+        return (await response.json()) as {
+          serverUrl?: string;
+          projectId?: string;
+          token?: string;
+        };
+      })
+      .then(async (conn) => {
+        if (cancelled || !conn?.serverUrl || !conn.projectId || !conn.token) return;
+        setServerUrl(conn.serverUrl);
+        setProjectId(conn.projectId);
+        setToken(conn.token);
+        const autoClient = new KatorAgentRpcClient({
+          baseUrl: conn.serverUrl,
+          capabilityToken: conn.token,
+        });
+        const snap = await autoClient.getProjectSnapshot(conn.projectId);
+        if (!cancelled) {
+          setProjectSnap(snap);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const client = useMemo(
+    () =>
+      token && serverUrl
+        ? new KatorAgentRpcClient({ baseUrl: serverUrl, capabilityToken: token })
+        : null,
+    [token, serverUrl],
+  );
+
+  function appendSettledTurnMessage(detail: SessionSnapshotResponse) {
+    if (detail.session.status === 'running' || detail.session.status === 'awaiting_permission') {
+      return;
+    }
+    if (detail.session.lastSeq <= lastProcessedSeqRef.current) {
+      return;
+    }
+
+    const turnEvents = detail.events.filter((e) => e.seq > lastProcessedSeqRef.current);
+    lastProcessedSeqRef.current = detail.session.lastSeq;
+    const elapsedMs =
+      turnStartedAtRef.current !== null
+        ? Math.max(0, Date.now() - turnStartedAtRef.current)
+        : (detail.session.usage.latencyMs ?? undefined);
+    turnStartedAtRef.current = null;
+    setTurnStartedAtMs(null);
+
+    const toolCalls: Array<{
+      readonly name: string;
+      readonly seq: number;
+      readonly timestamp: string;
+    }> = [];
+    const thinkingSteps: string[] = [];
+    let completionText = '';
+    let proposalId: string | undefined;
+
+    for (const evt of turnEvents) {
+      if (evt.type === 'tool.called' && typeof evt.payload['toolName'] === 'string') {
+        toolCalls.push({
+          name: evt.payload['toolName'],
+          seq: evt.seq,
+          timestamp: evt.timestamp,
+        });
+      } else if (evt.type === 'assistant.delta' && typeof evt.payload['text'] === 'string') {
+        thinkingSteps.push(evt.payload['text']);
+      } else if (evt.type === 'proposal.staged' && typeof evt.payload['proposalId'] === 'string') {
+        proposalId = evt.payload['proposalId'];
+      } else if (evt.type === 'session.completed') {
+        if (typeof evt.payload['message'] === 'string') {
+          completionText = evt.payload['message'];
+        }
+        if (typeof evt.payload['proposalId'] === 'string') {
+          proposalId = evt.payload['proposalId'];
+        }
+      }
+    }
+
+    const fallbackText =
+      detail.session.status === 'failed'
+        ? (detail.session.errorMessage ?? 'Agent turn failed.')
+        : detail.session.status === 'cancelled'
+          ? 'Session cancelled.'
+          : 'Turn completed.';
+    const bodyText = completionText || thinkingSteps[thinkingSteps.length - 1] || fallbackText;
+
+    setChatMessages((prev) => [
+      ...prev,
+      {
+        id: `msg-assistant-${detail.session.sessionId}-${String(detail.session.lastSeq)}`,
+        role: 'assistant',
+        text: bodyText,
+        ...(thinkingSteps.length > 0 ? { thinkingSteps } : {}),
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        ...(elapsedMs !== undefined ? { durationMs: elapsedMs } : {}),
+        ...(proposalId ? { proposalId } : {}),
+        timestamp: detail.session.updatedAt,
+      },
+    ]);
+  }
+
+  useEffect(() => {
+    if (!client || !projectSnap || !sessionSnap || sessionSnap.session.status !== 'running') {
+      return undefined;
+    }
+    let cancelled = false;
+    const activeProjectId = projectSnap.metadata.projectId;
+    const activeSessionId = sessionSnap.session.sessionId;
+    const interval = window.setInterval(() => {
+      void client
+        .getSessionSnapshot(activeProjectId, activeSessionId, 0)
+        .then(async (detail) => {
+          if (cancelled) return;
+          setSessionSnap(detail);
+          if (detail.session.status !== 'running') {
+            appendSettledTurnMessage(detail);
+            const refreshed = await client.getProjectSnapshot(activeProjectId);
+            if (!cancelled) {
+              setProjectSnap(refreshed);
+            }
+          }
+        })
+        .catch(() => {});
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [client, projectSnap, sessionSnap?.session.sessionId, sessionSnap?.session.status]);
 
   async function handleRefreshProject() {
     if (!client || !projectId.trim()) return;
@@ -41,22 +242,83 @@ export function App() {
     }
   }
 
-  async function handleStartSession() {
-    if (!client || !projectId.trim() || !consentGranted) return;
+  async function handleSendMessage(overridePrompt?: string) {
+    const text = (overridePrompt ?? prompt).trim();
+    if (!client || !projectId.trim() || !consentGranted || !text) return;
     setRpcError(null);
+    setPrompt('');
+    const startedAt = Date.now();
+    turnStartedAtRef.current = startedAt;
+    setTurnStartedAtMs(startedAt);
+
+    setChatMessages((prev) => [
+      ...prev,
+      {
+        id: `msg-user-${String(Date.now())}-${String(prev.length)}`,
+        role: 'user',
+        text,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+
     try {
-      const sess = await client.startSession({
-        projectId: projectId.trim(),
-        provider,
-        model,
-        prompt,
-        consentGranted,
-      });
-      const detail = await client.getSessionSnapshot(projectId.trim(), sess.sessionId, 0);
-      setSessionSnap(detail);
+      const targetProjectId = projectId.trim();
+      const canResume = Boolean(
+        sessionSnap &&
+        sessionSnap.session.provider === provider &&
+        sessionSnap.continuity?.canResumeProvider &&
+        sessionSnap.session.status !== 'running' &&
+        sessionSnap.session.status !== 'awaiting_permission',
+      );
+
+      if (canResume && sessionSnap) {
+        lastProcessedSeqRef.current = sessionSnap.session.lastSeq;
+        await client.resumeSession(targetProjectId, sessionSnap.session.sessionId, {
+          prompt: text,
+          consentGranted,
+        });
+        const detail = await client.getSessionSnapshot(
+          targetProjectId,
+          sessionSnap.session.sessionId,
+          0,
+        );
+        setSessionSnap(detail);
+        if (detail.session.status !== 'running') {
+          appendSettledTurnMessage(detail);
+          const refreshed = await client.getProjectSnapshot(targetProjectId);
+          setProjectSnap(refreshed);
+        }
+      } else {
+        lastProcessedSeqRef.current = 0;
+        const sess = await client.startSession({
+          projectId: targetProjectId,
+          provider,
+          model,
+          prompt: text,
+          consentGranted,
+        });
+        const detail = await client.getSessionSnapshot(targetProjectId, sess.sessionId, 0);
+        setSessionSnap(detail);
+        if (detail.session.status !== 'running') {
+          appendSettledTurnMessage(detail);
+          const refreshed = await client.getProjectSnapshot(targetProjectId);
+          setProjectSnap(refreshed);
+        }
+      }
     } catch (err) {
+      turnStartedAtRef.current = null;
+      setTurnStartedAtMs(null);
       setRpcError(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  function handleNewChat() {
+    setSessionSnap(null);
+    setChatMessages([]);
+    setRpcError(null);
+    turnStartedAtRef.current = null;
+    setTurnStartedAtMs(null);
+    lastProcessedSeqRef.current = 0;
   }
 
   async function handleCancelSession() {
@@ -70,9 +332,71 @@ export function App() {
         0,
       );
       setSessionSnap(detail);
+      appendSettledTurnMessage(detail);
     } catch (err) {
       setRpcError(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  async function handleRestoreRevision(
+    targetRevisionId: string,
+    mode: 'undo' | 'redo' | 'manual' = 'manual',
+  ) {
+    if (!client || !projectSnap || historyBusy) return;
+    const prevRevision = projectSnap.metadata.activeRevision;
+    setRpcError(null);
+    setHistoryBusy(true);
+    try {
+      await client.restoreCheckpoint(projectSnap.metadata.projectId, targetRevisionId);
+      if (mode === 'undo') {
+        setUndoStack((prev) => prev.slice(0, -1));
+        setRedoStack((prev) => [...prev, prevRevision]);
+      } else if (mode === 'redo') {
+        setRedoStack((prev) => prev.slice(0, -1));
+        setUndoStack((prev) => [...prev, prevRevision]);
+      } else {
+        setUndoStack((prev) => [...prev, prevRevision]);
+        setRedoStack([]);
+      }
+      await handleRefreshProject();
+    } catch (e) {
+      setRpcError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setHistoryBusy(false);
+    }
+  }
+
+  function handleUndo() {
+    const targetRev = undoStack[undoStack.length - 1];
+    if (!targetRev) return;
+    void handleRestoreRevision(targetRev, 'undo');
+  }
+
+  function handleRedo() {
+    const targetRev = redoStack[redoStack.length - 1];
+    if (!targetRev) return;
+    void handleRestoreRevision(targetRev, 'redo');
+  }
+
+  function handleApproveProposalById(proposalId: string) {
+    if (!client || !projectSnap) return;
+    const prevRev = projectSnap.metadata.activeRevision;
+    void client
+      .approveProposal(projectSnap.metadata.projectId, proposalId, activeRevision)
+      .then(() => {
+        setUndoStack((prev) => [...prev, prevRev]);
+        setRedoStack([]);
+        return handleRefreshProject();
+      })
+      .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
+  }
+
+  function handleRejectProposalById(proposalId: string) {
+    if (!client || !projectSnap) return;
+    void client
+      .rejectProposal(projectSnap.metadata.projectId, proposalId, 'Rejected in agent panel')
+      .then(() => handleRefreshProject())
+      .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
   }
 
   const devFixture =
@@ -80,7 +404,10 @@ export function App() {
       ? resolveDevDemoFixture(window.location.search, true)
       : null;
 
-  const workspaceProject = projectSnap ? projectSnapshotToWorkspaceView(projectSnap) : devFixture;
+  const workspaceProject = projectSnap
+    ? enrichProjectWithDevMedia(projectSnapshotToWorkspaceView(projectSnap), devMediaEntries)
+    : (localFixture ?? devFixture);
+  const allProposals = projectSnap?.proposals ?? sessionSnap?.proposals ?? [];
   const activeProposal = sessionSnap?.proposals[0] ?? projectSnap?.proposals[0] ?? null;
   const activeRevision = projectSnap?.metadata.activeRevision ?? 'none';
   const hasUnreconciled = (projectSnap?.unreconciledJournals.length ?? 0) > 0;
@@ -88,123 +415,46 @@ export function App() {
     ? canApproveProposal(activeProposal, activeRevision, hasUnreconciled)
     : null;
   const firstEditableClip = workspaceProject?.clips.find((clip) => !clip.locked) ?? null;
+  const liveTurnEvents = sessionSnap
+    ? sessionSnap.events.filter((e) => e.seq > lastProcessedSeqRef.current)
+    : [];
 
   const agentSlot = (
-    <div className="kator-stack">
-      <StatusBadge
-        tone={projectSnap ? 'success' : 'neutral'}
-        label={projectSnap ? `Connected (${activeRevision})` : 'Disconnected — awaiting server'}
-      />
-
-      <label className="kator-field">
-        <span>Server URL</span>
-        <input
-          className="kator-input"
-          value={serverUrl}
-          onChange={(e) => setServerUrl(e.target.value)}
-        />
-      </label>
-      <label className="kator-field">
-        <span>Project ID</span>
-        <input
-          className="kator-input"
-          value={projectId}
-          placeholder="proj-..."
-          onChange={(e) => setProjectId(e.target.value)}
-        />
-      </label>
-      <label className="kator-field">
-        <span>Capability Token</span>
-        <input
-          className="kator-input"
-          type="password"
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-        />
-      </label>
-      <button
-        type="button"
-        className="kator-btn"
-        disabled={!client || !projectId.trim()}
-        onClick={() => void handleRefreshProject()}
-      >
-        Connect &amp; Refresh
-      </button>
-
-      <label className="kator-field">
-        <span>Provider</span>
-        <select
-          className="kator-input"
-          value={provider}
-          onChange={(e) => setProvider(e.target.value as ProviderKind)}
-        >
-          <option value="mock">Mock (CI)</option>
-          <option value="codex">Codex CLI</option>
-          <option value="claude">Claude Code CLI</option>
-        </select>
-      </label>
-      <label className="kator-field">
-        <span>Model</span>
-        <input className="kator-input" value={model} onChange={(e) => setModel(e.target.value)} />
-      </label>
-      <label className="kator-field">
-        <span>Prompt</span>
-        <input
-          className="kator-input"
-          value={prompt}
-          placeholder="Stage proposed edit..."
-          onChange={(e) => setPrompt(e.target.value)}
-        />
-      </label>
-      <label className="kator-row">
-        <input
-          type="checkbox"
-          checked={consentGranted}
-          onChange={(e) => setConsentGranted(e.target.checked)}
-        />
-        <span className="kator-muted">Explicit provider consent granted</span>
-      </label>
-
-      <div className="kator-row">
-        <button
-          type="button"
-          className="kator-btn kator-btn--primary"
-          disabled={!client || !projectId.trim() || !consentGranted}
-          onClick={() => void handleStartSession()}
-        >
-          Start Session
-        </button>
-        <button
-          type="button"
-          className="kator-btn"
-          disabled={!sessionSnap || sessionSnap.session.status !== 'running'}
-          onClick={() => void handleCancelSession()}
-        >
-          Cancel
-        </button>
-      </div>
-
-      {rpcError ? (
-        <p role="alert" className="kator-muted">
-          {rpcError}
-        </p>
-      ) : null}
-
-      {sessionSnap ? (
-        <div className="kator-surface-box kator-stack">
-          <div className="kator-mono">
-            {sessionSnap.session.provider} · {sessionSnap.session.status}
-          </div>
-          <div className="kator-muted">{formatSessionUsageLabel(sessionSnap.session.usage)}</div>
-          {sessionSnap.continuity ? (
-            <div className="kator-muted">
-              Continuity: {sessionSnap.continuity.mode} · Provider resume:{' '}
-              {sessionSnap.continuity.canResumeProvider ? 'available' : 'unavailable (ephemeral)'}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
+    <AgentChatPanel
+      providerOptions={PROVIDER_OPTIONS}
+      provider={provider}
+      model={model}
+      prompt={prompt}
+      consentGranted={consentGranted}
+      serverUrl={serverUrl}
+      projectId={projectId}
+      token={token}
+      connected={Boolean(projectSnap)}
+      activeRevision={activeRevision}
+      hasUnreconciled={hasUnreconciled}
+      sessionSnap={sessionSnap}
+      proposals={allProposals}
+      messages={chatMessages}
+      liveEvents={liveTurnEvents}
+      turnStartedAtMs={turnStartedAtMs}
+      rpcError={rpcError}
+      onProviderChange={(nextProvider) => {
+        setProvider(nextProvider);
+        setConsentGranted(false);
+      }}
+      onModelChange={setModel}
+      onPromptChange={setPrompt}
+      onConsentChange={setConsentGranted}
+      onServerUrlChange={setServerUrl}
+      onProjectIdChange={setProjectId}
+      onTokenChange={setToken}
+      onRefreshProject={() => void handleRefreshProject()}
+      onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
+      onCancelSession={() => void handleCancelSession()}
+      onNewChat={handleNewChat}
+      onApproveProposal={handleApproveProposalById}
+      onRejectProposal={handleRejectProposalById}
+    />
   );
 
   const reviewSlot = (
@@ -267,13 +517,18 @@ export function App() {
               disabled={!client || !projectSnap || !approveGate?.allowed}
               onClick={() => {
                 if (!client || !projectSnap) return;
+                const prevRev = projectSnap.metadata.activeRevision;
                 void client
                   .approveProposal(
                     projectSnap.metadata.projectId,
                     activeProposal.proposalId,
                     activeRevision,
                   )
-                  .then(() => handleRefreshProject())
+                  .then(() => {
+                    setUndoStack((prev) => [...prev, prevRev]);
+                    setRedoStack([]);
+                    return handleRefreshProject();
+                  })
                   .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
               }}
             >
@@ -315,6 +570,7 @@ export function App() {
             disabled={!client || hasUnreconciled}
             onClick={() => {
               if (!client) return;
+              const prevRev = projectSnap.metadata.activeRevision;
               void client
                 .applyHumanEdit(projectSnap.metadata.projectId, {
                   projectId: projectSnap.metadata.projectId,
@@ -338,7 +594,11 @@ export function App() {
                     },
                   ],
                 })
-                .then(() => handleRefreshProject())
+                .then(() => {
+                  setUndoStack((prev) => [...prev, prevRev]);
+                  setRedoStack([]);
+                  return handleRefreshProject();
+                })
                 .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
             }}
           >
@@ -356,13 +616,9 @@ export function App() {
               <button
                 type="button"
                 className="kator-btn"
-                disabled={!client || hasUnreconciled}
+                disabled={!client || hasUnreconciled || historyBusy}
                 onClick={() => {
-                  if (!client) return;
-                  void client
-                    .restoreCheckpoint(projectSnap.metadata.projectId, cp.checkpointId)
-                    .then(() => handleRefreshProject())
-                    .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
+                  void handleRestoreRevision(cp.revisionId, 'manual');
                 }}
               >
                 Restore
@@ -379,6 +635,14 @@ export function App() {
       initialProject={workspaceProject}
       agentSlot={agentSlot}
       reviewSlot={reviewSlot}
+      canUndo={Boolean(
+        client && projectSnap && !hasUnreconciled && !historyBusy && undoStack.length > 0,
+      )}
+      canRedo={Boolean(
+        client && projectSnap && !hasUnreconciled && !historyBusy && redoStack.length > 0,
+      )}
+      onUndo={handleUndo}
+      onRedo={handleRedo}
       serverStatusLabel={
         projectSnap ? `Server: connected (${activeRevision})` : 'Server: disconnected'
       }

@@ -1,10 +1,38 @@
 import {
   useRef,
+  useState,
   type ButtonHTMLAttributes,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
   type ReactNode,
 } from 'react';
+import { Button as UiButton } from '@ui-sdk/react/button';
+import { Input as UiInput } from '@ui-sdk/react/input';
+import {
+  NumberInput as UiNumberInput,
+  NumberInputControl as UiNumberInputControl,
+  NumberInputDecrement as UiNumberInputDecrement,
+  NumberInputGroup as UiNumberInputGroup,
+  NumberInputIncrement as UiNumberInputIncrement,
+} from '@ui-sdk/react/number-input';
+import {
+  Resizable as UiResizable,
+  ResizableHandle as UiResizableHandle,
+  ResizablePanel as UiResizablePanel,
+  type ResizableSize,
+} from '@ui-sdk/react/resizable';
+import {
+  Select as UiSelect,
+  SelectContent as UiSelectContent,
+  SelectItem as UiSelectItem,
+  SelectItemIndicator as UiSelectItemIndicator,
+  SelectTrigger as UiSelectTrigger,
+  SelectValue as UiSelectValue,
+} from '@ui-sdk/react/select';
+import { Tabs as UiTabs, TabsList as UiTabsList, TabsTab as UiTabsTab } from '@ui-sdk/react/tabs';
+import { Toggle as UiToggle } from '@ui-sdk/react/toggle';
+import { CheckIcon, ChevronDownIcon } from './icons.js';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type ButtonSize = 'sm' | 'md';
@@ -14,22 +42,31 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   readonly size?: ButtonSize;
 }
 
-/** Shared accessible button primitive using Kator semantic tokens. */
 export function Button({
   variant = 'secondary',
   size = 'sm',
   type = 'button',
   className,
   children,
+  disabled,
+  style,
+  onClick,
   ...rest
 }: ButtonProps) {
   const classes = ['kator-btn', `kator-btn--${variant}`, `kator-btn--${size}`, className]
     .filter(Boolean)
     .join(' ');
   return (
-    <button type={type} className={classes} {...rest}>
+    <UiButton
+      type={type}
+      className={classes}
+      {...(disabled !== undefined ? { disabled } : {})}
+      {...(style !== undefined ? { style } : {})}
+      {...(onClick ? { onClick: (event) => onClick(event as MouseEvent<HTMLButtonElement>) } : {})}
+      {...rest}
+    >
       {children}
-    </button>
+    </UiButton>
   );
 }
 
@@ -38,7 +75,6 @@ export interface IconButtonProps extends Omit<ButtonProps, 'aria-label' | 'title
   readonly title: string;
 }
 
-/** Icon-only control that enforces an accessible name and tooltip. */
 export function IconButton({
   variant = 'ghost',
   size = 'sm',
@@ -56,22 +92,54 @@ export function IconButton({
 
 export interface ToggleButtonProps extends Omit<ButtonProps, 'aria-pressed'> {
   readonly pressed: boolean;
+  readonly onPressedChange?: ((pressed: boolean) => void) | undefined;
 }
 
-/** Stateful toggle button exposing aria-pressed for assistive technology. */
 export function ToggleButton({
   pressed,
+  onPressedChange,
   variant = 'secondary',
   size = 'sm',
+  className,
+  children,
+  disabled,
+  style,
+  onClick,
+  value: _value,
+  defaultValue: _defaultValue,
+  type: _type,
+  onChange: _onChange,
+  onSelect: _onSelect,
   ...rest
 }: ToggleButtonProps) {
-  return <Button variant={variant} size={size} aria-pressed={pressed} {...rest} />;
+  const classes = ['kator-btn', `kator-btn--${variant}`, `kator-btn--${size}`, className]
+    .filter(Boolean)
+    .join(' ');
+  return (
+    <UiToggle
+      pressed={pressed}
+      className={classes}
+      {...(disabled !== undefined ? { disabled } : {})}
+      {...(style !== undefined ? { style } : {})}
+      {...(onClick ? { onClick } : {})}
+      onPressedChange={(nextPressed, details) => {
+        onPressedChange?.(nextPressed);
+        if (details.source === 'agent' && !onPressedChange) {
+          onClick?.({} as MouseEvent<HTMLButtonElement>);
+        }
+      }}
+      {...rest}
+    >
+      {children}
+    </UiToggle>
+  );
 }
 
 export interface TabItem<T extends string = string> {
   readonly id: T;
   readonly label: string;
   readonly panelId: string;
+  readonly icon?: ReactNode | undefined;
 }
 
 export interface TabsProps<T extends string = string> {
@@ -81,56 +149,31 @@ export interface TabsProps<T extends string = string> {
   readonly ariaLabel: string;
 }
 
-/** Accessible WAI-ARIA tablist supporting Left/Right/Home/End keyboard navigation. */
 export function Tabs<T extends string>({ items, activeId, onSelect, ariaLabel }: TabsProps<T>) {
-  const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
-
-  function handleKeyDown(index: number, event: KeyboardEvent<HTMLButtonElement>) {
-    if (items.length === 0) return;
-    let nextIndex: number | null = null;
-    if (event.key === 'ArrowRight') {
-      nextIndex = (index + 1) % items.length;
-    } else if (event.key === 'ArrowLeft') {
-      nextIndex = (index - 1 + items.length) % items.length;
-    } else if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = items.length - 1;
-    }
-
-    if (nextIndex === null) return;
-    const nextItem = items[nextIndex];
-    if (!nextItem) return;
-    event.preventDefault();
-    onSelect(nextItem.id);
-    buttonRefs.current[nextIndex]?.focus();
-  }
-
   return (
-    <div className="kator-tabs" role="tablist" aria-label={ariaLabel}>
-      {items.map((item, index) => {
-        const selected = item.id === activeId;
-        return (
-          <button
+    <UiTabs
+      value={activeId}
+      onValueChange={(nextValue) => {
+        if (nextValue) {
+          onSelect(nextValue as T);
+        }
+      }}
+    >
+      <UiTabsList className="kator-tabs" aria-label={ariaLabel}>
+        {items.map((item) => (
+          <UiTabsTab
             key={item.id}
-            ref={(el) => {
-              buttonRefs.current[index] = el;
-            }}
             id={`tab-${item.id}`}
-            type="button"
-            role="tab"
+            value={item.id}
             className="kator-tab"
-            aria-selected={selected}
             aria-controls={item.panelId}
-            tabIndex={selected ? 0 : -1}
-            onClick={() => onSelect(item.id)}
-            onKeyDown={(event) => handleKeyDown(index, event)}
           >
-            {item.label}
-          </button>
-        );
-      })}
-    </div>
+            {item.icon}
+            <span>{item.label}</span>
+          </UiTabsTab>
+        ))}
+      </UiTabsList>
+    </UiTabs>
   );
 }
 
@@ -182,13 +225,14 @@ export function SplitHandle({
   onResize,
 }: SplitHandleProps) {
   const dragStateRef = useRef<{ startCoord: number; startValue: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
 
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     event.preventDefault();
-    event.currentTarget.focus();
     const coord = orientation === 'vertical' ? event.clientX : event.clientY;
     dragStateRef.current = { startCoord: coord, startValue: value };
+    setDragging(true);
     event.currentTarget.setPointerCapture?.(event.pointerId);
   }
 
@@ -204,6 +248,7 @@ export function SplitHandle({
   function handlePointerUp(event: PointerEvent<HTMLDivElement>) {
     if (!dragStateRef.current) return;
     dragStateRef.current = null;
+    setDragging(false);
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -235,6 +280,7 @@ export function SplitHandle({
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={value}
+      data-dragging={dragging ? 'true' : undefined}
       className={`kator-split-handle kator-split-handle--${orientation}`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -250,14 +296,15 @@ export type StatusTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info';
 export interface StatusBadgeProps {
   readonly tone?: StatusTone;
   readonly label: string;
+  readonly icon?: ReactNode | undefined;
 }
 
-/** Semantic status indicator combining text label, dot glyph, and tonal surface. */
-export function StatusBadge({ tone = 'neutral', label }: StatusBadgeProps) {
+/** Semantic status indicator combining text label, optional icon glyph, and tonal surface. */
+export function StatusBadge({ tone = 'neutral', label, icon }: StatusBadgeProps) {
   const toneClass = tone === 'neutral' ? '' : `kator-badge--${tone}`;
   return (
     <span className={`kator-badge ${toneClass}`.trim()}>
-      <span className="kator-badge__dot" aria-hidden="true" />
+      {icon ?? null}
       <span>{label}</span>
     </span>
   );
@@ -278,4 +325,261 @@ export function EmptyState({ title, description, action }: EmptyStateProps) {
       {action}
     </div>
   );
+}
+
+export interface SelectOption<T extends string = string> {
+  readonly value: T;
+  readonly label: string;
+}
+
+export interface SelectProps<T extends string = string> {
+  readonly id?: string | undefined;
+  readonly ariaLabel: string;
+  readonly value: T;
+  readonly options: readonly SelectOption<T>[];
+  readonly onChange: (value: T) => void;
+  readonly size?: 'sm' | 'md' | undefined;
+  readonly placement?: 'bottom' | 'top' | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly className?: string | undefined;
+}
+
+export function Select<T extends string>({
+  id,
+  ariaLabel,
+  value,
+  options,
+  onChange,
+  size = 'md',
+  placement = 'bottom',
+  disabled = false,
+  className,
+}: SelectProps<T>) {
+  const items = options.map((opt) => ({ value: opt.value, label: opt.label }));
+
+  return (
+    <div className={['kator-select-root', className].filter(Boolean).join(' ')}>
+      <UiSelect<T>
+        value={value}
+        items={items}
+        disabled={disabled}
+        onValueChange={(nextValue) => {
+          if (nextValue !== null) {
+            onChange(nextValue);
+          }
+        }}
+      >
+        <UiSelectTrigger
+          id={id}
+          aria-label={ariaLabel}
+          className={`kator-select-trigger kator-select-trigger--${size}`}
+        >
+          <UiSelectValue className="kator-select-trigger__label" />
+          <ChevronDownIcon size={12} className="kator-select-trigger__chevron" />
+        </UiSelectTrigger>
+
+        <UiSelectContent
+          side={placement}
+          sideOffset={4}
+          align="start"
+          className="kator-select-menu"
+        >
+          {options.map((option) => (
+            <UiSelectItem
+              key={option.value}
+              value={option.value}
+              label={option.label}
+              className="kator-select-option"
+            >
+              <span className="kator-select-option__check" aria-hidden="true">
+                <UiSelectItemIndicator>
+                  <CheckIcon size={12} />
+                </UiSelectItemIndicator>
+              </span>
+              <span className="kator-select-option__label">{option.label}</span>
+            </UiSelectItem>
+          ))}
+        </UiSelectContent>
+      </UiSelect>
+    </div>
+  );
+}
+
+export interface InputProps {
+  readonly id?: string | undefined;
+  readonly ariaLabel?: string | undefined;
+  readonly value: string;
+  readonly onValueChange: (value: string) => void;
+  readonly placeholder?: string | undefined;
+  readonly type?: string | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly className?: string | undefined;
+}
+
+export function Input({
+  id,
+  ariaLabel,
+  value,
+  onValueChange,
+  placeholder,
+  type,
+  disabled,
+  readOnly,
+  className,
+}: InputProps) {
+  return (
+    <UiInput
+      value={value}
+      onValueChange={(nextValue) => onValueChange(nextValue)}
+      className={['kator-input', className].filter(Boolean).join(' ')}
+      {...(id !== undefined ? { id } : {})}
+      {...(ariaLabel !== undefined ? { 'aria-label': ariaLabel } : {})}
+      {...(placeholder !== undefined ? { placeholder } : {})}
+      {...(type !== undefined ? { type } : {})}
+      {...(disabled !== undefined ? { disabled } : {})}
+      {...(readOnly !== undefined ? { readOnly } : {})}
+    />
+  );
+}
+
+export interface NumberInputProps {
+  readonly ariaLabel: string;
+  readonly value: number;
+  readonly onValueChange?: ((value: number) => void) | undefined;
+  readonly min?: number | undefined;
+  readonly max?: number | undefined;
+  readonly step?: number | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly unit?: string | undefined;
+  readonly className?: string | undefined;
+}
+
+export function NumberInput({
+  ariaLabel,
+  value,
+  onValueChange,
+  min,
+  max,
+  step = 0.1,
+  disabled,
+  readOnly,
+  unit,
+  className,
+}: NumberInputProps) {
+  return (
+    <UiNumberInput
+      value={value}
+      step={step}
+      className={['kator-number-input-root', className].filter(Boolean).join(' ')}
+      {...(onValueChange
+        ? {
+            onValueChange: (next) => {
+              if (next !== null && Number.isFinite(next)) {
+                onValueChange(next);
+              }
+            },
+          }
+        : {})}
+      {...(min !== undefined ? { min } : {})}
+      {...(max !== undefined ? { max } : {})}
+      {...(disabled !== undefined ? { disabled } : {})}
+      {...(readOnly !== undefined ? { readOnly } : {})}
+    >
+      <UiNumberInputGroup className="kator-number-input">
+        <UiNumberInputControl
+          aria-label={ariaLabel}
+          className="kator-number-input__control kator-mono"
+        />
+        {unit ? <span className="kator-number-input__unit">{unit}</span> : null}
+        {!readOnly ? (
+          <>
+            <UiNumberInputDecrement
+              aria-label={`Decrease ${ariaLabel}`}
+              className="kator-number-input__step"
+            >
+              -
+            </UiNumberInputDecrement>
+            <UiNumberInputIncrement
+              aria-label={`Increase ${ariaLabel}`}
+              className="kator-number-input__step"
+            >
+              +
+            </UiNumberInputIncrement>
+          </>
+        ) : null}
+      </UiNumberInputGroup>
+    </UiNumberInput>
+  );
+}
+
+export interface ResizableGroupProps {
+  readonly orientation?: 'horizontal' | 'vertical' | undefined;
+  readonly autoSaveId?: string | undefined;
+  readonly ariaLabel?: string | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}
+
+export function ResizableGroup({
+  orientation,
+  autoSaveId,
+  ariaLabel,
+  className,
+  children,
+}: ResizableGroupProps) {
+  return (
+    <UiResizable
+      {...(orientation !== undefined ? { orientation } : {})}
+      {...(autoSaveId !== undefined ? { autoSaveId } : {})}
+      {...(ariaLabel !== undefined ? { 'aria-label': ariaLabel } : {})}
+      {...(className !== undefined ? { className } : {})}
+    >
+      {children}
+    </UiResizable>
+  );
+}
+
+export interface ResizablePaneProps {
+  readonly id?: string | undefined;
+  readonly defaultSize?: ResizableSize | undefined;
+  readonly minSize?: ResizableSize | undefined;
+  readonly maxSize?: ResizableSize | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}
+
+export function ResizablePane({
+  id,
+  defaultSize,
+  minSize,
+  maxSize,
+  className,
+  children,
+}: ResizablePaneProps) {
+  return (
+    <UiResizablePanel
+      {...(id !== undefined ? { id } : {})}
+      {...(defaultSize !== undefined ? { defaultSize } : {})}
+      {...(minSize !== undefined ? { minSize } : {})}
+      {...(maxSize !== undefined ? { maxSize } : {})}
+      {...(className !== undefined ? { className } : {})}
+    >
+      {children}
+    </UiResizablePanel>
+  );
+}
+
+export interface ResizableDividerProps {
+  readonly orientation: 'vertical' | 'horizontal';
+  readonly label: string;
+  readonly className?: string | undefined;
+}
+
+export function ResizableDivider({ orientation, label, className }: ResizableDividerProps) {
+  const classes = ['kator-split-handle', `kator-split-handle--${orientation}`, className]
+    .filter(Boolean)
+    .join(' ');
+  return <UiResizableHandle aria-label={label} className={classes} />;
 }

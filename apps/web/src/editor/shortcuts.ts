@@ -55,13 +55,14 @@ const INTERACTIVE_WIDGET_ROLES = new Set([
   'tab',
   'separator',
   'slider',
+  'combobox',
   'listbox',
   'option',
   'button',
   'menuitem',
 ]);
 const INTERACTIVE_WIDGET_SELECTOR =
-  'button, a, [role="tab"], [role="separator"], [role="slider"], [role="listbox"], [role="option"], [role="button"], [role="menuitem"]';
+  'button, a, [role="tab"], [role="separator"], [role="slider"], [role="combobox"], [role="listbox"], [role="option"], [role="button"], [role="menuitem"]';
 const WIDGET_NAV_KEYS = new Set([' ', 'Space', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
 
 function asTargetLike(target: ShortcutKeyEventLike['target']): ShortcutTargetLike | null {
