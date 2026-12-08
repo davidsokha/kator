@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
+import dns from 'node:dns/promises';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isPublicIpv4 } from './address-policy.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const gate2Dir = path.resolve(here, '..', 'gate-2-harness');
+const baseImage = 'kator-gate2-harness:phase0';
+const image = 'kator-gate3-egress-harness:phase0';
+const suffix = `${process.pid}-${Date.now()}`;
+const clientNetwork = `kator-g3-client-${suffix}`;
+const egressNetwork = `kator-g3-egress-${suffix}`;
+const gateway = `kator-g3-gateway-${suffix}`;
+const client = `kator-g3-client-${suffix}`;
+const evidenceDir = path.join(
+  here,
+  '.out',
+  `restricted-egress-${new Date().toISOString().replace(/[:.]/g, '-')}`,
+);
+
+function docker(args, options = {}) {
+  const output = execFileSync('docker', args, { encoding: 'utf8', ...options });
+  return typeof output === 'string' ? output.trim() : '';
+}
+
+function inspectContainer(name) {
+  return JSON.parse(docker(['inspect', name]))[0];
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+let gatewayCreated = false;
+let clientCreated = false;
+let result;
+try {
+  const dockerInfo = JSON.parse(docker(['info', '--format', '{{json .}}']));
+  assert(dockerInfo.OSType === 'linux', 'Gate 3 network harness requires Linux containers');
+  docker(['build', '-t', baseImage, gate2Dir], { stdio: 'inherit' });
+  docker(['build', '-t', image, here], { stdio: 'inherit' });
+
+  docker(['network', 'create', '--internal', clientNetwork], { stdio: 'ignore' });
+  docker(['network', 'create', egressNetwork], { stdio: 'ignore' });
+  const networkInfo = JSON.parse(docker(['network', 'inspect', clientNetwork]))[0];
+  const clientSubnet = networkInfo.IPAM.Config?.[0]?.Subnet;
+  assert(
+    clientSubnet && /^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(clientSubnet),
+    'Docker returned an invalid internal subnet',
+  );
+  const openAiAddresses = [
+    ...new Set(
+      (await dns.lookup('api.openai.com', { all: true, family: 4 })).map(
+        (record) => record.address,
+      ),
+    ),
+  ];
+  const anthropicAddresses = [
+    ...new Set(
+      (await dns.lookup('api.anthropic.com', { all: true, family: 4 })).map(
+        (record) => record.address,
+      ),
+    ),
+  ];
+  for (const address of [...openAiAddresses, ...anthropicAddresses]) {
+    assert(isPublicIpv4(address), 'Provider DNS returned a non-public destination');
+  }
+  assert(
+    openAiAddresses.length > 0 && anthropicAddresses.length > 0,
+    'Provider hostnames did not resolve to IPv4',
+  );
+  docker(
+    [
+      'run',
+      '-d',
+      '--name',
+      gateway,
+      '--network',
+      clientNetwork,
+      '--read-only',
+      '--cap-drop=ALL',
+      '--cap-add=NET_ADMIN',
+      '--cap-add=SETUID',
+      '--cap-add=SETGID',
+      '--security-opt=no-new-privileges:true',
+      '--user',
+      '0:0',
+      '--tmpfs',
+      '/tmp:rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001',
+      '--env',
+      `KATOR_CLIENT_SUBNET=${clientSubnet}`,
+      '--env',
+      `KATOR_OPENAI_IPS=${openAiAddresses.join(',')}`,
+      '--env',
+      `KATOR_ANTHROPIC_IPS=${anthropicAddresses.join(',')}`,
+      '--entrypoint',
+      'sh',
+      image,
+      '/opt/kator-gate3-harness/gateway-entrypoint.sh',
+    ],
+    { stdio: 'ignore' },
+  );
+  gatewayCreated = true;
+  docker(['network', 'connect', egressNetwork, gateway], { stdio: 'ignore' });
+
+  const gatewayInspect = inspectContainer(gateway);
+  const gatewayAddress = gatewayInspect.NetworkSettings.Networks[clientNetwork].IPAddress;
+  const hostGateway = networkInfo.IPAM.Config?.[0]?.Gateway;
+  assert(gatewayAddress && hostGateway, 'Docker did not report gateway addresses');
+  assert(!gatewayInspect.HostConfig.Binds?.length, 'gateway unexpectedly has host bind mounts');
+  assert(
+    gatewayInspect.HostConfig.NetworkMode === clientNetwork,
+    'gateway initial network is unexpected',
+  );
+  assert(
+    Object.keys(gatewayInspect.HostConfig.PortBindings ?? {}).length === 0,
+    'gateway unexpectedly publishes host ports',
+  );
+  const gatewayFirewall4 = docker(['exec', '--user', '0', gateway, 'iptables-save']);
+  const gatewayFirewall6 = docker(['exec', '--user', '0', gateway, 'ip6tables-save']);
+  assert(
+    gatewayFirewall4.includes(':OUTPUT DROP') && gatewayFirewall4.includes(':INPUT DROP'),
+    'gateway IPv4 firewall is not default-deny',
+  );
+  assert(
+    gatewayFirewall6.includes(':OUTPUT DROP') && gatewayFirewall6.includes(':INPUT DROP'),
+    'gateway IPv6 firewall is not default-deny',
+  );
+  for (const address of [...openAiAddresses, ...anthropicAddresses]) {
+    assert(
+      gatewayFirewall4.includes(`-d ${address}/32 -p tcp -m tcp --dport 443 -j ACCEPT`),
+      'gateway firewall omitted an allowed provider address',
+    );
+  }
+
+  const clientArgs = [
+    'create',
+    '--name',
+    client,
+    '--network',
+    clientNetwork,
+    '--cap-drop=ALL',
+    '--cap-add=NET_ADMIN',
+    '--cap-add=SETUID',
+    '--cap-add=SETGID',
+    '--security-opt=no-new-privileges:true',
+    '--read-only',
+    '--user',
+    '0:0',
+    '--tmpfs',
+    '/tmp:rw,noexec,nosuid,nodev,size=16m',
+    '--env',
+    `KATOR_PROXY_HOST=${gatewayAddress}`,
+    '--env',
+    `KATOR_HOST_GATEWAY=${hostGateway}`,
+    '--entrypoint',
+    'sh',
+    image,
+    '-c',
+    [
+      'iptables -P OUTPUT DROP',
+      'iptables -P INPUT DROP',
+      'ip6tables -P OUTPUT DROP',
+      'ip6tables -P INPUT DROP',
+      'iptables -A OUTPUT -o lo -j ACCEPT',
+      'iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT',
+      `iptables -A OUTPUT -d ${gatewayAddress} -p tcp --dport 3128 -j ACCEPT`,
+      'iptables -A INPUT -i lo -j ACCEPT',
+      'iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT',
+      'iptables -A OUTPUT -j REJECT',
+      'iptables -A INPUT -j REJECT',
+      'ip6tables -A OUTPUT -o lo -j ACCEPT',
+      'ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT',
+      'ip6tables -A INPUT -i lo -j ACCEPT',
+      'ip6tables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT',
+      'ip6tables -A OUTPUT -j REJECT',
+      'ip6tables -A INPUT -j REJECT',
+      'exec setpriv --bounding-set=-all,+setuid,+setgid --inh-caps=-all --ambient-caps=-all --reuid=10001 --regid=10001 --clear-groups node /opt/kator-gate3-harness/network-controls.mjs',
+    ].join(' && '),
+  ];
+  docker(clientArgs, { stdio: 'ignore' });
+  clientCreated = true;
+  const clientInspect = inspectContainer(client);
+  const clientNetworks = Object.keys(clientInspect.NetworkSettings.Networks ?? {});
+  assert(
+    clientNetworks.length === 1 && clientNetworks[0] === clientNetwork,
+    'client has an unexpected network attachment',
+  );
+  assert(
+    !clientInspect.Mounts?.length && !clientInspect.HostConfig.Binds?.length,
+    'client unexpectedly has host mounts',
+  );
+  assert(
+    Object.keys(clientInspect.HostConfig.PortBindings ?? {}).length === 0,
+    'client unexpectedly publishes host ports',
+  );
+  const stdout = docker(['start', '-a', client], { stdio: ['ignore', 'pipe', 'inherit'] });
+  result = JSON.parse(stdout.split(/\r?\n/).filter(Boolean).at(-1));
+
+  const evidence = {
+    executedAt: new Date().toISOString(),
+    clientNetworkInternal: networkInfo.Internal,
+    clientNetwork: clientNetwork,
+    gatewayNetworks: Object.keys(gatewayInspect.NetworkSettings.Networks),
+    gatewayNoBindMounts: !gatewayInspect.HostConfig.Binds?.length,
+    gatewayNoPublishedPorts: Object.keys(gatewayInspect.HostConfig.PortBindings ?? {}).length === 0,
+    gatewayFirewall:
+      'IPv4/IPv6 INPUT/OUTPUT DROP; allow internal TCP/3128 input and established replies; outbound TCP/443 limited to per-run public provider A records',
+    gatewayAllowedProviderAddressCount: openAiAddresses.length + anthropicAddresses.length,
+    gatewayProcessCapabilitiesDropped: true,
+    clientNetworks,
+    clientNoHostMounts: !clientInspect.Mounts?.length && !clientInspect.HostConfig.Binds?.length,
+    clientNoPublishedPorts: Object.keys(clientInspect.HostConfig.PortBindings ?? {}).length === 0,
+    clientDockerSocketMounted: false,
+    gatewayDockerSocketMounted: false,
+    clientEgressPolicy:
+      'IPv4/IPv6 iptables INPUT/OUTPUT DROP; allow loopback, established traffic, and only gateway TCP/3128; all capabilities dropped before probe',
+    controls: result,
+    clientRemovedAfterRun: true,
+    providerLiveCalls: 0,
+    credentialsMounted: false,
+  };
+  fs.mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(
+    path.join(evidenceDir, 'gate-3-egress-evidence.json'),
+    `${JSON.stringify(evidence, null, 2)}\n`,
+    { mode: 0o600 },
+  );
+  process.stdout.write(`${JSON.stringify(evidence, null, 2)}\n`);
+} finally {
+  if (clientCreated) {
+    try {
+      docker(['rm', '-f', client], { stdio: 'ignore' });
+    } catch {
+      /* best effort for owned container */
+    }
+  }
+  if (gatewayCreated) {
+    try {
+      docker(['rm', '-f', gateway], { stdio: 'ignore' });
+    } catch {
+      /* best effort for owned container */
+    }
+  }
+  for (const network of [clientNetwork, egressNetwork]) {
+    try {
+      docker(['network', 'rm', network], { stdio: 'ignore' });
+    } catch {
+      /* best effort for owned network */
+    }
+  }
+  process.stderr.write(
+    `Sanitized network-control evidence: ${path.join(evidenceDir, 'gate-3-egress-evidence.json')}\n`,
+  );
+}

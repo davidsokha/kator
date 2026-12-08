@@ -1,6 +1,6 @@
 # Gate 3 — Agent runtime, persistence, and CLI isolation evidence
 
-**Status:** Original Gate 3 implementation checks passed, and follow-up hardening is in progress. Final acceptance remains pending exact-head CI and owner-authorized live provider runs. Routine CI uses deterministic mocks and hermetic CLI stubs; neither establishes successful real Codex or Claude provider integration. Workspace package scope remains locked to the four Phase 0 packages (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` unchanged from `origin/main` commit `a000209`).
+**Status:** Gate 3 acceptance remains pending. The follow-up adds symlink-safe cleanup, network-control probes, and a fail-closed live-run guard. Exact-head CI and a live acceptance run remain outstanding. The Docker controls are not live provider integration evidence. Workspace package scope remains locked to the four Phase 0 packages (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` unchanged from `origin/main` commit `a000209`).
 
 Machine-readable summary evidence is preserved in [gate-3-summary.json](evidence/gate-3/gate-3-summary.json) against [Gate 3 readiness](gate-3-readiness.md).
 
@@ -31,10 +31,20 @@ Note: `docs/evidence/gate-3/gate-3-summary.json` records source commit `324c16d`
 | `CodexCliAdapter` | Historical offline capability probe: `codex-cli 0.174.0` and selected flags reported present; this is not a live integration result | Per-turn private `HOME`, sanitized workspace snapshot, no canonical project or originals mounted, bubblewrap filesystem/PID isolation required for live mode, `--sandbox read-only`, shell/exec tools disabled and invocation preflighted, bounded process/output, process-group cancellation, runtime command validation, explicit staged-proposal approval |
 | `ClaudeCliAdapter` | Historical offline capability probe: `2.1.339 (Claude Code)` and selected flags reported present; this is not a live integration result | Same isolated workspace/process controls, empty built-in tool set, strict empty MCP configuration, shell/filesystem/web/agent tools disallowed before execution, bounded process/output, process-group cancellation, runtime command validation, explicit staged-proposal approval |
 
-Follow-up containment tests confirm the canonical project directory is absent from the provider mount namespace and credentials are limited to a single regular provider auth source. Bubblewrap does **not** isolate the network namespace: current live-mode egress is unrestricted host-network egress, and destination-host restriction is unavailable. The implementation reports this limitation explicitly and does not claim an egress allowlist.
+Follow-up containment tests confirm the canonical project directory is absent from the provider mount namespace and credentials are limited to a single regular provider auth source. Bubblewrap does **not** isolate the network namespace. The app's live provider sandbox now refuses execution until the app runtime is launched inside the restricted Docker topology. Filesystem/process containment remains provided by bubblewrap on the existing host execution path.
 
-## 4. Explicit live-provider boundary
+## 4. Restricted egress controls (2026-12-08)
 
-- The isolated synthetic-footage live harness is [documented here](../tests/gate-3-harness/README.md) and requires both `KATOR_LIVE_PROVIDER_CONSENT=1` and an explicit `KATOR_LIVE_PROVIDER_EGRESS_ACK=shared-host-network-unrestricted`, plus explicit model IDs. It drives the same task through both CLIs, waits for proposal permission, approves each staged proposal, reopens the project, and verifies original/project integrity.
-- No live provider calls were run during this hardening work. Real provider behavior, actual account authentication, model selection acceptance, usage availability and latency remain unverified until owner authorization and execution.
-- The egress acknowledgment is a disclosure gate, not an egress control. Neither host allowlisting nor syscall-level live egress auditing is in place; if policy requires destination-restricted egress, live execution must remain disabled until that control is implemented and verified.
+`node tests/gate-3-harness/verify-restricted-egress.mjs` passed against the Gate 2 Docker image. The isolated client network was Docker-internal; the gateway had only that network and a separate egress network. The client had no host binds, published ports, credentials, or Docker socket; it enforced IPv4/IPv6 INPUT/OUTPUT default-deny rules, allowed only the gateway TCP port, then dropped all capabilities before probes. The gateway had no host mounts or published ports. Its IPv4/IPv6 INPUT/OUTPUT policies defaulted to DROP; outbound TCP/443 was allowed only to public provider A records resolved for that run. The gateway process dropped network-administration capability after installing those rules.
+
+The sanitized run record is preserved in [egress-controls.json](evidence/gate-3/egress-controls.json).
+
+Positive unauthenticated provider endpoint probes reached TLS and returned `401 Unauthorized` for both `api.openai.com` and `api.anthropic.com`. Negative controls returned `403 Forbidden` for `example.com`; direct public IPv4, public IPv6 and Docker host-gateway connection attempts were blocked. Zero model calls were made. Sanitized evidence is written under the ignored `tests/gate-3-harness/.out/` directory when the script runs.
+
+These tests verify the gateway and client routing controls only. The app/CLI runtime has not yet been wired into this topology, so no claim is made that a live provider process is contained by the gateway.
+
+## 5. Explicit live-provider boundary
+
+- The former host-launched opt-in path now fails closed. Do not set `KATOR_LIVE_PROVIDER_CONSENT` to run it: the app runtime is not yet inside the restricted network container.
+- Proposed model IDs for a later owner-authorized run are `gpt-6.2-astra` and `claude-sonnet-5`; the installed Codex CLI `0.174.0` and Claude Code `2.1.339` versions and account entitlements have not been authenticated against these IDs. Proposed API-key-only endpoints are `api.openai.com:443` and `api.anthropic.com:443`.
+- The proposed scope is two sessions, one shared synthetic four-second trim task per model, one staged proposal and approval per session, no real media, and an owner-set spend limit. No call or spend is authorized by this proposal. Exact token use, cost, account capability, latency and CLI compatibility remain unverified.

@@ -1,7 +1,7 @@
 {
-  "executedAt": "2026-12-08T07:09:18.402Z",
+  "executedAt": "2026-12-08T07:34:16.905Z",
   "nodeVersion": "v22.23.2",
-  "gitCommit": "324c16d",
+  "gitCommit": "030ee97",
   "workspacePackages": [
     {
       "package": "@kator/contracts",
@@ -28,8 +28,8 @@
       "directory": "apps/server",
       "numTotalTestSuites": 8,
       "numPassedTestSuites": 8,
-      "numTotalTests": 16,
-      "numPassedTests": 15,
+      "numTotalTests": 18,
+      "numPassedTests": 17,
       "numFailedTests": 0,
       "success": true
     },
@@ -45,8 +45,8 @@
     }
   ],
   "totals": {
-    "totalTests": 31,
-    "totalPassed": 30,
+    "totalTests": 33,
+    "totalPassed": 32,
     "allSuitesPassed": true
   },
   "offlineCliCapabilities": {
@@ -76,16 +76,17 @@
     },
     "filesystemAndPidIsolationAvailable": true,
     "networkNamespaceIsolated": false,
-    "providerEgressDestinationRestricted": false
+    "providerEgressDestinationRestricted": false,
+    "restrictedGatewayControls": "separate Docker harness; inspect docs/evidence/gate-3/egress-controls.json"
   },
   "liveProviderStatus": {
     "codex": {
-      "status": "skipped_consent_and_egress_ack_required",
-      "note": "Hermetic adapter tests are not live integration evidence. Live execution additionally requires KATOR_LIVE_PROVIDER_CONSENT=1 and explicit acknowledgment that bubblewrap currently shares unrestricted host network egress."
+      "status": "blocked_restricted_runtime_not_wired",
+      "note": "Hermetic and gateway-control tests are not live integration evidence. The app runtime is not yet launched inside the destination-restricted Docker topology."
     },
     "claude": {
-      "status": "skipped_consent_and_egress_ack_required",
-      "note": "Hermetic adapter tests are not live integration evidence. Live execution additionally requires KATOR_LIVE_PROVIDER_CONSENT=1 and explicit acknowledgment that bubblewrap currently shares unrestricted host network egress."
+      "status": "blocked_restricted_runtime_not_wired",
+      "note": "Hermetic and gateway-control tests are not live integration evidence. The app runtime is not yet launched inside the destination-restricted Docker topology."
     }
   },
   "liveProviderIntegrationVerified": false,

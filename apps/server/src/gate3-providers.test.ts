@@ -175,6 +175,53 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
     }
   });
 
+  it('fails closed for live providers until runtime execution uses the restricted Docker gateway', () => {
+    const { root, projectDir, runtimeDir } = setupProject();
+    expect(() =>
+      prepareProviderSandbox({
+        runtimeDir,
+        projectDir,
+        sessionId: 'live-network-denial-test',
+        provider: 'codex',
+        projectSummary: { projectId: 'proj-cli' },
+        shotsSummary: { assets: [] },
+        passProviderAuthEnv: true,
+        osSandboxMode: 'required',
+        allowLiveExecution: true,
+        hostEnv: { PATH: '/usr/bin:/bin', HOME: path.join(root, 'host-home') },
+      }),
+    ).toThrow(/destination-restricted Docker gateway harness/);
+  });
+
+  it('does not chmod or remove an external sentinel reached through a sandbox symlink during cleanup', () => {
+    const { root, projectDir, runtimeDir } = setupProject();
+    const sentinelDir = path.join(root, 'outside-sandbox');
+    const sentinel = path.join(sentinelDir, 'sentinel.txt');
+    fs.mkdirSync(sentinelDir, { mode: 0o700 });
+    fs.writeFileSync(sentinel, 'outside sentinel', { mode: 0o400 });
+
+    const sandbox = prepareProviderSandbox({
+      runtimeDir,
+      projectDir,
+      sessionId: 'symlink-cleanup-test',
+      provider: 'codex',
+      projectSummary: { projectId: 'proj-cli' },
+      shotsSummary: { assets: [] },
+      passProviderAuthEnv: false,
+      osSandboxMode: 'disabled',
+      allowLiveExecution: false,
+      hostEnv: { PATH: '/usr/bin:/bin', HOME: path.join(root, 'host-home') },
+    });
+    fs.symlinkSync(sentinel, path.join(sandbox.hostRootDir, 'external-sentinel'));
+    const originalMode = fs.statSync(sentinel).mode & 0o777;
+
+    sandbox.cleanup();
+
+    expect(fs.readFileSync(sentinel, 'utf8')).toBe('outside sentinel');
+    expect(fs.statSync(sentinel).mode & 0o777).toBe(originalMode);
+    expect(fs.existsSync(sandbox.hostRootDir)).toBe(false);
+  });
+
   it('blocks live Codex/Claude CLI execution without explicit authorization and scrubs child secrets', () => {
     const { pm } = setupProject();
     try {

@@ -185,14 +185,13 @@ export function prepareProviderSandbox(input: {
   readonly hostEnv?: NodeJS.ProcessEnv;
 }): PreparedProviderSandbox {
   const hostEnv = input.hostEnv ?? process.env;
-  if (input.allowLiveExecution && input.osSandboxMode === 'disabled') {
+  if (input.allowLiveExecution) {
     throw new ServerOperationError(
       'PERMISSION_DENIED',
-      'OS-level sandbox containment cannot be disabled for live provider execution',
+      'Live provider execution is disabled until the CLI is launched inside the destination-restricted Docker gateway harness',
       403,
     );
   }
-
   let useOsSandbox = false;
   if (input.osSandboxMode === 'required' || input.allowLiveExecution) {
     if (!detectBubblewrapSupport()) {
@@ -235,12 +234,15 @@ export function prepareProviderSandbox(input: {
   const removeSandboxRoot = (): void => {
     const restore = (dir: string): void => {
       try {
+        const st = fs.lstatSync(dir);
+        if (!st.isDirectory() || st.isSymbolicLink()) return;
+        // Recursive rm only needs writable parent directories; changing file
+        // modes is unnecessary and chmod would follow any symlink entry.
         fs.chmodSync(dir, 0o700);
         for (const entry of fs.readdirSync(dir)) {
           const full = path.join(dir, entry);
           const st = fs.lstatSync(full);
           if (st.isDirectory()) restore(full);
-          else if (st.isFile()) fs.chmodSync(full, 0o600);
         }
       } catch {
         // Best effort before removal.
@@ -297,17 +299,23 @@ export function prepareProviderSandbox(input: {
     let finalized = false;
 
     const restoreWritableForCleanup = (dir: string): void => {
-      if (!fs.existsSync(dir)) return;
+      let dirStat: fs.Stats;
       try {
+        dirStat = fs.lstatSync(dir);
+      } catch {
+        return;
+      }
+      if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return;
+      try {
+        // Leave files and links untouched. Only directory write permission is
+        // needed to unlink their entries during recursive cleanup.
         fs.chmodSync(dir, 0o700);
         for (const entry of fs.readdirSync(dir)) {
           const full = path.join(dir, entry);
           try {
             const st = fs.lstatSync(full);
-            if (st.isDirectory()) {
+            if (st.isDirectory() && !st.isSymbolicLink()) {
               restoreWritableForCleanup(full);
-            } else {
-              fs.chmodSync(full, 0o600);
             }
           } catch {
             // Best-effort permission restoration during cleanup.

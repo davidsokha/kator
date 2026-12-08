@@ -3,8 +3,8 @@
  * Reproducible Gate 3 verification & evidence collector.
  *
  * Runs workspace formatting, baseline, typecheck, unit/integration tests, and builds across the
- * four Phase 0 packages, checks offline Codex/Claude CLI sandbox flags, and enforces explicit
- * opt-in consent before attempting any live external provider invocation.
+ * four Phase 0 packages, checks offline Codex/Claude CLI flags, and refuses live provider calls
+ * until the app runtime is launched inside the restricted Docker gateway topology.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -140,11 +140,9 @@ function main() {
   const preserve = process.argv.includes('--preserve-evidence');
   const allowLiveCodex = process.argv.includes('--allow-live-codex');
   const allowLiveClaude = process.argv.includes('--allow-live-claude');
-  const liveEnvConsent = process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1';
-
-  if ((allowLiveCodex || allowLiveClaude) && !liveEnvConsent) {
+  if (allowLiveCodex || allowLiveClaude || process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1') {
     throw new Error(
-      'Refusing live provider run: explicit KATOR_LIVE_PROVIDER_CONSENT=1 environment authorization is required alongside --allow-live-* flags.',
+      'Refusing live provider calls: the Gate 3 CLI acceptance path is not yet wired inside the destination-restricted Docker gateway harness.',
     );
   }
 
@@ -205,15 +203,17 @@ function main() {
       filesystemAndPidIsolationAvailable: bubblewrapProbe.namespaceProbePassed,
       networkNamespaceIsolated: false,
       providerEgressDestinationRestricted: false,
+      restrictedGatewayControls:
+        'separate Docker harness; inspect docs/evidence/gate-3/egress-controls.json',
     },
     liveProviderStatus: {
       codex: {
-        status: 'skipped_consent_and_egress_ack_required',
-        note: 'Hermetic adapter tests are not live integration evidence. Live execution additionally requires KATOR_LIVE_PROVIDER_CONSENT=1 and explicit acknowledgment that bubblewrap currently shares unrestricted host network egress.',
+        status: 'blocked_restricted_runtime_not_wired',
+        note: 'Hermetic and gateway-control tests are not live integration evidence. The app runtime is not yet launched inside the destination-restricted Docker topology.',
       },
       claude: {
-        status: 'skipped_consent_and_egress_ack_required',
-        note: 'Hermetic adapter tests are not live integration evidence. Live execution additionally requires KATOR_LIVE_PROVIDER_CONSENT=1 and explicit acknowledgment that bubblewrap currently shares unrestricted host network egress.',
+        status: 'blocked_restricted_runtime_not_wired',
+        note: 'Hermetic and gateway-control tests are not live integration evidence. The app runtime is not yet launched inside the destination-restricted Docker topology.',
       },
     },
     liveProviderIntegrationVerified: false,

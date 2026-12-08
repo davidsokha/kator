@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "executedAt": "2026-12-08T07:33:03.592Z",
+  "dockerServerVersion": "29.10.1",
+  "baseHarness": "kator-gate2-harness:phase0",
+  "clientNetwork": {
+    "internal": true,
+    "attachments": 1,
+    "hostMounts": false,
+    "publishedPorts": false,
+    "dockerSocketMounted": false,
+    "firewall": "IPv4 and IPv6 INPUT/OUTPUT drop policies; loopback and established replies allowed; only gateway TCP/3128 allowed; all Linux capabilities dropped before probes"
+  },
+  "gateway": {
+    "attachments": ["client-internal", "egress"],
+    "hostMounts": false,
+    "publishedPorts": false,
+    "dockerSocketMounted": false,
+    "connectAllowlist": ["api.openai.com:443", "api.anthropic.com:443"],
+    "resolvedDestinationPolicy": "Per-run public IPv4 A records; private, loopback, link-local, shared, multicast, documentation and reserved ranges rejected; gateway IPv4/IPv6 OUTPUT defaults to DROP and permits TCP/443 only to these addresses",
+    "firewallRulesVerified": true,
+    "processNetworkAdminCapabilityAfterSetup": false,
+    "allowedProviderAddressCount": 3,
+    "firewallDefaultsAndProviderDestinationsInspected": true
+  },
+  "controls": {
+    "api.openai.comTlsAndUnauthenticatedModelsRequest": "401 Unauthorized",
+    "api.anthropic.comTlsAndUnauthenticatedModelsRequest": "401 Unauthorized",
+    "unlistedExampleComViaGateway": "403 Forbidden",
+    "directPublicIpv4": "blocked",
+    "directPublicIpv6": "blocked",
+    "directDockerHostGateway": "blocked"
+  },
+  "providerModelCalls": 0,
+  "credentialsMounted": false,
+  "liveProviderRuntimeContained": false,
+  "limitation": "The app CLI runtime is not yet launched inside this gateway topology. These results verify gateway/client network controls only and are not live provider integration evidence."
+}

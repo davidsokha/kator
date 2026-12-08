@@ -8,14 +8,10 @@ import type { ProjectMetadata, ProviderKind } from '@kator/contracts';
 import { createRationalTime, parseFilmComposition } from '@kator/core';
 import { ClaudeCliAdapter, CodexCliAdapter, ProjectManager, SessionManager } from './index.js';
 
-const acceptedLiveOptIn =
-  process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1' &&
-  process.env['KATOR_LIVE_PROVIDER_EGRESS_ACK'] === 'shared-host-network-unrestricted' &&
-  Boolean(process.env['KATOR_CODEX_MODEL']) &&
-  Boolean(process.env['KATOR_CLAUDE_MODEL']);
-if (process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1' && !acceptedLiveOptIn) {
+const acceptedLiveOptIn = false;
+if (process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1') {
   throw new Error(
-    'Live provider acceptance also requires KATOR_LIVE_PROVIDER_EGRESS_ACK=shared-host-network-unrestricted and explicit KATOR_CODEX_MODEL/KATOR_CLAUDE_MODEL values.',
+    'Refusing live provider calls: this acceptance test still launches CLIs in the host process tree. Docker gateway controls do not yet contain the application runtime.',
   );
 }
 const tempDirs: string[] = [];
