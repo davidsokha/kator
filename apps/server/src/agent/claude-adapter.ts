@@ -1,13 +1,19 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { ServerOperationError } from '../project/project-manager.js';
+import { KATOR_MCP_RELAY_SOURCE, startKatorMcpSocket } from './claude-mcp-socket.js';
 import {
-  PROPOSAL_JSON_SCHEMA,
+  KATOR_NATIVE_INSTRUCTIONS,
+  KATOR_NATIVE_TOOLS,
   assertAuthorizedCliInvocation,
   assertSafeAdapterInvocation,
-  buildCompactProjectPrompt,
-  buildUnavailableOrPartialResult,
-  parseStructuredProposalPayload,
+  buildNativeTurnResult,
+  callNativeKatorTool,
+  nativeStatePlan,
   runContainedNdjsonCli,
-  stageCliProposal,
+  type NativeTurnState,
 } from './cli-runner.js';
 import type {
   ProviderAdapter,
@@ -16,33 +22,45 @@ import type {
 } from './provider-adapter.js';
 import { prepareProviderSandbox } from './sandbox.js';
 
-const DISALLOWED_CLAUDE_TOOLS_LIST = [
-  'Bash',
-  'Edit',
-  'Write',
-  'MultiEdit',
-  'NotebookEdit',
-  'Read',
-  'Glob',
-  'Grep',
-  'WebFetch',
-  'WebSearch',
-  'Agent',
-  'Task',
-].join(',');
+const RELAY_TARGET = '/opt/kator-mcp-relay.mjs';
+const SOCKET_DIR_TARGET = '/run/kator-mcp';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MAX_DELTA_EVENTS = 400;
+const ALLOWED_TOOLS = KATOR_NATIVE_TOOLS.map((tool) => `mcp__kator__${tool.name}`);
 
 /**
- * Kator-owned adapter for Claude Code (`claude --print --output-format stream-json --restricted --tools ""`).
- * Disables built-in shell/filesystem/web/MCP tools pre-execution and isolates HOME/projectDir in OS sandbox.
+ * Kator-owned adapter for the unmodified Claude Code CLI in stream-json mode. The CLI has no
+ * built-in tools; Kator's tools arrive over the documented `--mcp-config` stdio route through a
+ * relay to Kator's 0600 socket. Kator assigns the native session id and resumes it with
+ * `--resume`. Claude Code keeps its own sign-in; Kator never reads or forwards credentials.
  */
 export class ClaudeCliAdapter implements ProviderAdapter {
   readonly kind = 'claude' as const;
-  readonly supportsNativeResume = false;
+  readonly supportsNativeResume = true;
 
-  async runTurn(ctx: ProviderTurnContext): Promise<ProviderTurnResult> {
+  runTurn(ctx: ProviderTurnContext): Promise<ProviderTurnResult> {
+    const sessionRef = randomUUID();
+    return this.turn(ctx, sessionRef, ['--session-id', sessionRef]);
+  }
+
+  resumeTurn(ctx: ProviderTurnContext, providerSessionRef: string): Promise<ProviderTurnResult> {
+    if (!UUID_RE.test(providerSessionRef)) {
+      throw new ServerOperationError(
+        'PROVIDER_UNAVAILABLE',
+        'Invalid Claude session reference',
+        400,
+      );
+    }
+    return this.turn(ctx, providerSessionRef, ['--resume', providerSessionRef]);
+  }
+
+  private async turn(
+    ctx: ProviderTurnContext,
+    sessionRef: string,
+    sessionArgs: readonly string[],
+  ): Promise<ProviderTurnResult> {
     const startMs = Date.now();
     const { executable, usesOverride } = assertAuthorizedCliInvocation('claude', ctx);
-
     const effort = ctx.policy.claudeReasoningEffort;
     if (effort !== undefined && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) {
       throw new ServerOperationError(
@@ -52,62 +70,76 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       );
     }
 
-    const summary = await ctx.callTool('get_project_summary', {});
-    const shots = await ctx.callTool('find_shots', {});
-    const prompt = buildCompactProjectPrompt({
-      userPrompt: ctx.prompt,
-      summary,
-      shots,
-    });
-
-    const sandbox = prepareProviderSandbox({
-      runtimeDir: ctx.sandboxRuntimeDir,
-      projectDir: ctx.canonicalProjectDir,
-      sessionId: ctx.sessionId,
-      provider: 'claude',
-      projectSummary: summary,
-      shotsSummary: shots,
-      passProviderAuthEnv: Boolean(ctx.policy.passProviderAuthEnv),
-      osSandboxMode:
-        ctx.policy.osSandboxMode ??
-        (ctx.policy.allowLiveExecution || !usesOverride ? 'required' : 'auto'),
-      allowLiveExecution: ctx.policy.allowLiveExecution,
-      dockerRuntime: ctx.policy.dockerRuntime,
-      acceptProviderBillingRisk: ctx.policy.acceptProviderBillingRisk,
-    });
-
+    const statePlan = nativeStatePlan(ctx);
+    // Short host path: Unix socket paths are limited to about 108 bytes.
+    const bridgeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-mcp-'));
+    const socketDir = path.join(bridgeDir, 'socket');
+    const relayPath = path.join(bridgeDir, 'kator-mcp-relay.mjs');
+    let sandbox: ReturnType<typeof prepareProviderSandbox> | undefined;
+    let mcp: Awaited<ReturnType<typeof startKatorMcpSocket>> | undefined;
     try {
-      const mcpConfigPath = sandbox.writeReadOnlyFile(
-        'strict-empty-mcp.json',
-        `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`,
+      fs.mkdirSync(socketDir, { mode: 0o700 });
+      fs.writeFileSync(relayPath, KATOR_MCP_RELAY_SOURCE, { mode: 0o444 });
+      sandbox = prepareProviderSandbox({
+        runtimeDir: ctx.sandboxRuntimeDir,
+        projectDir: ctx.canonicalProjectDir,
+        sessionId: ctx.sessionId,
+        provider: 'claude',
+        projectSummary: {},
+        shotsSummary: {},
+        passProviderAuthEnv: Boolean(ctx.policy.passProviderAuthEnv),
+        osSandboxMode:
+          ctx.policy.osSandboxMode ??
+          (ctx.policy.allowLiveExecution || !usesOverride ? 'required' : 'auto'),
+        allowLiveExecution: ctx.policy.allowLiveExecution,
+        dockerRuntime: ctx.policy.dockerRuntime,
+        acceptProviderBillingRisk: ctx.policy.acceptProviderBillingRisk,
+        stateDir: statePlan.stateDir,
+        mounts: [
+          { source: relayPath, target: RELAY_TARGET },
+          { source: socketDir, target: SOCKET_DIR_TARGET, writable: true },
+        ],
+      });
+
+      const state: NativeTurnState = { toolCalls: 0 };
+      mcp = await startKatorMcpSocket(
+        path.join(socketDir, 'kator-mcp.sock'),
+        KATOR_NATIVE_TOOLS,
+        (name, args) => callNativeKatorTool(ctx, state, name, args),
       );
 
       const args = [
-        ...(ctx.policy.dockerRuntime ? ['--bare', '--max-turns', '1'] : []),
-        '--print',
+        '-p',
+        '--input-format',
+        'stream-json',
         '--output-format',
         'stream-json',
         '--verbose',
-        '--restricted',
+        '--include-partial-messages',
+        ...(ctx.model ? ['--model', ctx.model] : []),
+        ...(effort ? ['--effort', effort] : []),
         '--tools',
         '',
-        '--disallowedTools',
-        DISALLOWED_CLAUDE_TOOLS_LIST,
-        '--permission-mode',
-        'manual',
-        '--permission-prompts',
-        'none',
-        '--strict-mcp-config',
         '--mcp-config',
-        mcpConfigPath,
-        '--disable-slash-commands',
-        '--no-session-persistence',
-        '--json-schema',
-        JSON.stringify(PROPOSAL_JSON_SCHEMA),
-        ...(effort ? ['--effort', effort] : []),
-        ...(ctx.model ? ['--model', ctx.model] : []),
+        JSON.stringify({
+          mcpServers: {
+            kator: {
+              type: 'stdio',
+              command: 'node',
+              args: [
+                sandbox.pathFor(RELAY_TARGET),
+                path.posix.join(sandbox.pathFor(SOCKET_DIR_TARGET), 'kator-mcp.sock'),
+              ],
+            },
+          },
+        }),
+        '--strict-mcp-config',
+        '--allowedTools',
+        ALLOWED_TOOLS.join(','),
+        '--permission-mode',
+        'dontAsk',
+        ...sessionArgs,
       ];
-
       const launchSpec = sandbox.buildLaunchSpec(executable, args);
       assertSafeAdapterInvocation({
         provider: 'claude',
@@ -117,89 +149,108 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         launchSpec,
       });
 
-      let threadId = ctx.threadId;
-      let structuredOutputRaw: string | null = null;
-      let lastText = '';
-      let inputTokens: number | null = null;
-      let outputTokens: number | null = null;
-      let costUsd: number | null = null;
-
+      let result: Record<string, unknown> | null = null;
+      let deltas = 0;
       const cliRes = await runContainedNdjsonCli({
         provider: 'claude',
         launchSpec,
-        stdinPrompt: prompt,
+        stdinLines: [
+          {
+            type: 'user',
+            message: {
+              role: 'user',
+              content: [{ type: 'text', text: `${KATOR_NATIVE_INSTRUCTIONS}\n\n${ctx.prompt}` }],
+            },
+            parent_tool_use_id: null,
+            session_id: sessionRef,
+          },
+        ],
         ctx,
-        onNdjsonEvent: (ev) => {
-          const evType = typeof ev['type'] === 'string' ? ev['type'] : '';
-          if (typeof ev['session_id'] === 'string' && ev['session_id']) {
-            threadId = ev['session_id'];
+        onNdjsonEvent: (ev, io) => {
+          const type = ev['type'];
+          if (type === 'stream_event') {
+            const inner = ev['event'] as Record<string, unknown> | undefined;
+            const delta = inner?.['delta'] as Record<string, unknown> | undefined;
+            if (
+              delta?.['type'] === 'text_delta' &&
+              typeof delta['text'] === 'string' &&
+              deltas++ < MAX_DELTA_EVENTS
+            ) {
+              ctx.emitEvent('assistant.delta', { text: delta['text'].slice(0, 240) });
+            }
+            return;
           }
-          if (evType === 'assistant' && ev['message'] && typeof ev['message'] === 'object') {
-            const msg = ev['message'] as Record<string, unknown>;
-            const content = Array.isArray(msg['content']) ? msg['content'] : [];
-            for (const block of content) {
-              if (!block || typeof block !== 'object') continue;
-              const b = block as Record<string, unknown>;
-              if (b['type'] === 'tool_use' && b['name'] !== 'StructuredOutput') {
+          if (type === 'assistant') {
+            const message = ev['message'] as Record<string, unknown> | undefined;
+            const content = Array.isArray(message?.['content']) ? message['content'] : [];
+            for (const block of content as Record<string, unknown>[]) {
+              if (
+                block?.['type'] === 'tool_use' &&
+                !ALLOWED_TOOLS.includes(String(block['name']))
+              ) {
                 throw new ServerOperationError(
                   'PERMISSION_DENIED',
-                  `Claude attempted disallowed tool "${String(b['name'] ?? 'unknown')}" despite restricted empty toolset`,
+                  'Claude attempted a tool outside the Kator tool set',
                   403,
                 );
-              }
-              if (b['type'] === 'text' && typeof b['text'] === 'string') {
-                lastText = b['text'];
-                ctx.emitEvent('assistant.delta', { text: b['text'].slice(0, 240) });
               }
             }
             return;
           }
-          if (evType === 'result') {
-            if (ev['is_error'] === true) {
-              throw new ServerOperationError(
-                'PROVIDER_UNAVAILABLE',
-                'Claude reported a failed turn',
-                502,
-              );
-            }
-            if (ev['structured_output'] && typeof ev['structured_output'] === 'object') {
-              structuredOutputRaw = JSON.stringify(ev['structured_output']);
-            } else if (typeof ev['result'] === 'string') {
-              lastText = ev['result'];
-            }
-            if (ev['usage'] && typeof ev['usage'] === 'object') {
-              const u = ev['usage'] as Record<string, unknown>;
-              if (typeof u['input_tokens'] === 'number') inputTokens = u['input_tokens'];
-              if (typeof u['output_tokens'] === 'number') outputTokens = u['output_tokens'];
-            }
-            if (typeof ev['total_cost_usd'] === 'number') {
-              costUsd = ev['total_cost_usd'];
-            }
+          if (type === 'result') {
+            result = ev;
+            // One turn per process: ending stdin lets the CLI exit after this result.
+            io.end();
           }
         },
       });
 
-      if (cliRes.exitCode !== 0) {
+      const final = result as Record<string, unknown> | null;
+      if (cliRes.exitCode !== 0 || !final) {
         throw new ServerOperationError(
           'PROVIDER_UNAVAILABLE',
-          `Claude exited with status ${String(cliRes.exitCode)}: ${cliRes.stderr || 'no details'}`,
+          `Claude exited with status ${String(cliRes.exitCode)} before a result`,
           502,
         );
       }
-
-      // Structured output is validated before staging.
-      const rawOutput = structuredOutputRaw ?? lastText;
-      const parsedProposal = parseStructuredProposalPayload(rawOutput);
-      const staged = await stageCliProposal(ctx, parsedProposal);
-      return buildUnavailableOrPartialResult(
-        threadId,
-        staged,
-        cliRes.exitCode,
-        Date.now() - startMs,
-        { inputTokens, outputTokens, costUsd },
-      );
+      if (final['session_id'] !== sessionRef) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Claude reported a different session than Kator assigned',
+          502,
+        );
+      }
+      if (final['is_error'] === true || final['subtype'] !== 'success') {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          `Claude reported a failed turn (${String(final['subtype']).slice(0, 60)})`,
+          502,
+        );
+      }
+      const usage = (final['usage'] ?? {}) as Record<string, unknown>;
+      const number = (value: unknown) => (typeof value === 'number' ? value : null);
+      return buildNativeTurnResult({
+        providerSessionRef: sessionRef,
+        message: typeof final['result'] === 'string' ? final['result'] : '',
+        state,
+        exitCode: cliRes.exitCode,
+        latencyMs: Date.now() - startMs,
+        resumable: statePlan.resumable,
+        // Claude reports cached prompt tokens separately; count all of them as input.
+        inputTokens:
+          number(usage['input_tokens']) === null
+            ? null
+            : (number(usage['input_tokens']) ?? 0) +
+              (number(usage['cache_creation_input_tokens']) ?? 0) +
+              (number(usage['cache_read_input_tokens']) ?? 0),
+        outputTokens: number(usage['output_tokens']),
+        // The CLI's own estimate; a subscription sign-in is not billed per request.
+        costUsd: number(final['total_cost_usd']),
+      });
     } finally {
-      sandbox.cleanup();
+      await mcp?.close();
+      sandbox?.cleanup();
+      fs.rmSync(bridgeDir, { recursive: true, force: true });
     }
   }
 }

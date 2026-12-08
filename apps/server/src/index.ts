@@ -51,8 +51,7 @@ export {
 export {
   PROPOSAL_JSON_SCHEMA,
   assertAuthorizedCliInvocation,
-  buildCompactProjectPrompt,
-  parseStructuredProposalPayload,
+  validateProposalPayload,
 } from './agent/cli-runner.js';
 export {
   buildScrubbedProviderEnv,

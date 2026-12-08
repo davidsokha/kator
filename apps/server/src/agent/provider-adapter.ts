@@ -111,6 +111,11 @@ export function buildScrubbedProviderEnv(
       scrubbed['CLAUDE_CONFIG_DIR'] = sandboxDirs.configDir;
     }
   }
+  if (provider === 'claude') {
+    // Kator's MCP tools must be listed up front, and no optional traffic is sent.
+    scrubbed['ENABLE_TOOL_SEARCH'] = 'false';
+    scrubbed['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] = '1';
+  }
 
   if (!passProviderAuthEnv) {
     return scrubbed;
@@ -132,7 +137,13 @@ export function buildScrubbedProviderEnv(
   for (const key of Object.keys(scrubbed)) {
     if (
       ALWAYS_STRIPPED_ENV_RE.test(key) &&
-      !['OPENAI_API_KEY', 'CODEX_HOME', 'ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR'].includes(key)
+      ![
+        'OPENAI_API_KEY',
+        'CODEX_HOME',
+        'ANTHROPIC_API_KEY',
+        'CLAUDE_CONFIG_DIR',
+        'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+      ].includes(key)
     ) {
       delete scrubbed[key];
     }

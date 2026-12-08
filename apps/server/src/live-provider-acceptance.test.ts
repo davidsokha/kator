@@ -11,14 +11,25 @@ import { ClaudeCliAdapter, CodexCliAdapter, ProjectManager, SessionManager } fro
 const offlineFixture = process.env['KATOR_PROVIDER_FIXTURE'] === '1';
 const acceptedLiveOptIn = process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1';
 const runAcceptance = offlineFixture || acceptedLiveOptIn;
+const nativeSignIn = Boolean(process.env['KATOR_PROVIDER_PROFILE_VOLUMES']);
+// Live runs use either the providers' own sign-in profiles or an explicit API-key opt-in.
 if (
   acceptedLiveOptIn &&
   (offlineFixture ||
-    process.env['KATOR_PROVIDER_AUTH_MODE'] !== 'api-key' ||
-    process.env['KATOR_ACCEPT_PROVIDER_BILLING_RISK'] !== '1')
+    (!nativeSignIn &&
+      (process.env['KATOR_PROVIDER_AUTH_MODE'] !== 'api-key' ||
+        process.env['KATOR_ACCEPT_PROVIDER_BILLING_RISK'] !== '1')))
 ) {
-  throw new Error('Live acceptance requires revised owner authorization for provider billing risk');
+  throw new Error('Live acceptance requires native sign-in profiles or an explicit API-key opt-in');
 }
+const selectedProviders = (process.env['KATOR_PROVIDERS'] ?? 'codex,claude').split(',');
+// Native sign-in run: the harness passes each provider's profile volume.
+const profileVolumes = process.env['KATOR_PROVIDER_PROFILE_VOLUMES']
+  ? (JSON.parse(process.env['KATOR_PROVIDER_PROFILE_VOLUMES']) as {
+      codex?: string;
+      claude?: string;
+    })
+  : undefined;
 const tempDirs: string[] = [];
 
 afterEach(() => {
@@ -53,7 +64,14 @@ async function waitForPermission(
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error('Timed out waiting for proposal permission request');
+  const session = projectManager.store.getSession(sessionId);
+  const events = manager
+    .getSessionSnapshot(sessionId)
+    .events.map((event) => event.type)
+    .join(',');
+  throw new Error(
+    `Timed out waiting for proposal permission request (status ${String(session?.status)}; events ${events})`,
+  );
 }
 
 const providers: Array<{
@@ -144,7 +162,7 @@ describe('opt-in isolated live provider acceptance (real external provider calls
         adapters,
         policy: {
           allowLiveExecution: acceptedLiveOptIn,
-          acceptProviderBillingRisk: acceptedLiveOptIn,
+          acceptProviderBillingRisk: acceptedLiveOptIn && !nativeSignIn,
           allowHermeticTestExecutables: offlineFixture,
           codexExecutablePath: providers[0]!.executable,
           claudeExecutablePath: providers[1]!.executable,
@@ -159,8 +177,10 @@ describe('opt-in isolated live provider acceptance (real external provider calls
             gatewayIpv4: process.env['KATOR_PROVIDER_GATEWAY_IPV4'] ?? '',
             imageId: process.env['KATOR_PROVIDER_IMAGE_ID'] ?? '',
             offlineFixture,
+            ...(profileVolumes ? { profileVolumes } : {}),
           },
-          passProviderAuthEnv: true,
+          // Native sign-in never forwards an API key; API-key mode is the explicit alternative.
+          passProviderAuthEnv: !profileVolumes,
           osSandboxMode: 'required',
           executionTimeoutMs: offlineFixture ? 8_000 : 25_000,
           maxStdoutBytes: 4 * 1024 * 1024,
@@ -169,7 +189,9 @@ describe('opt-in isolated live provider acceptance (real external provider calls
       const providerEvidence: Array<Record<string, unknown>> = [];
 
       try {
-        for (const [index, item] of providers.entries()) {
+        for (const [index, item] of providers
+          .filter((candidate) => selectedProviders.includes(candidate.provider))
+          .entries()) {
           if (index > 0) {
             await projectManager.restoreCheckpoint(
               metadata.activeRevision,
@@ -187,7 +209,7 @@ describe('opt-in isolated live provider acceptance (real external provider calls
             provider: item.provider,
             model,
             prompt:
-              'For the only approved synthetic clip, create a calm four-second edit by trimming synthetic-clip from frame 0 through frame 90 at 30 fps. Return one valid Kator trim command. Do not use tools or refer to files.',
+              'Call get_project_summary, then use propose_revision to stage one trim of synthetic-clip from frame 0 through frame 90 at 30 fps. Only stage the proposal.',
             consentGranted: true,
           });
           const permissionId = await waitForPermission(
@@ -228,6 +250,29 @@ describe('opt-in isolated live provider acceptance (real external provider calls
             resultingRevision: accepted.revisionId,
           });
           expect(projectManager.store.getPermission(permissionId)?.status).toBe('approved');
+          // Native resume needs the provider's conversation store to persist. The offline fixture
+          // and API-key modes keep it in a throwaway home, so Kator must refuse rather than
+          // pretend; the sign-in profile volume keeps it.
+          const nativeProfile = Boolean(profileVolumes);
+          expect(completed.providerResumable).toBe(nativeProfile);
+          if (nativeProfile) {
+            sessionManager.resumeSession(session.sessionId, {
+              prompt:
+                'KATOR_FIXTURE_READ Call get_project_summary and confirm the trim. Do not propose edits.',
+              consentGranted: true,
+            });
+            const resumed = await sessionManager.waitForSessionSettled(session.sessionId);
+            expect(resumed.status).toBe('completed');
+            expect(resumed.threadId).toBe(completed.threadId);
+          } else {
+            expect(() =>
+              sessionManager.resumeSession(session.sessionId, {
+                prompt: 'Continue',
+                consentGranted: true,
+              }),
+            ).toThrow(/does not support native resumption/);
+          }
+          providerEvidence.at(-1)!['nativeResume'] = nativeProfile ? 'resumed' : 'refused';
           if (offlineFixture) {
             const terminal = [];
             for (const mode of ['failure', 'cancel', 'timeout'] as const) {

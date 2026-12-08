@@ -23,6 +23,9 @@ mkdir -p "$CODEX_HOME" "$CLAUDE_CONFIG_DIR"
 chown "$uid:$gid" "$HOME" "$CODEX_HOME" "$CLAUDE_CONFIG_DIR"
 export HTTPS_PROXY="http://$gateway:3128" HTTP_PROXY="http://$gateway:3128"
 export DISABLE_NONESSENTIAL_MODEL_CALLS=1
+if [ "$provider" = claude ]; then
+  export ENABLE_TOOL_SEARCH=false CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+fi
 if [ "$mode" = fixture ]; then
   unset HTTP_PROXY HTTPS_PROXY
   export OPENAI_BASE_URL="http://$gateway:3128/v1" ANTHROPIC_BASE_URL="http://$gateway:3128"

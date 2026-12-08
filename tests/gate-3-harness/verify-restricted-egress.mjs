@@ -104,6 +104,14 @@ function resolveNativeCodex() {
   );
 }
 
+// Application path with native sign-in: Kator's SessionManager and adapters launch the
+// unmodified CLIs behind this gateway with each provider's existing profile volume.
+const nativeAppArg = process.argv.find((arg) => arg.startsWith('--native-app='));
+const nativeAppProviders = nativeAppArg?.slice('--native-app='.length).split(',') ?? [];
+assert(
+  nativeAppProviders.every((provider) => provider === 'codex' || provider === 'claude'),
+  'Use --native-app=codex, --native-app=claude or --native-app=codex,claude',
+);
 const codexLogin = process.argv.includes('--codex-native-login');
 const codexStatus = process.argv.includes('--codex-native-status');
 const codexHistory = process.argv.includes('--codex-native-history');
@@ -118,7 +126,10 @@ const claudeRead = process.argv.includes('--claude-native-read');
 const claudeEdit = process.argv.includes('--claude-native-edit') || claudeRead;
 const claudeProfileProbe = claudeLogin || claudeStatus || claudeEdit;
 const subscriptionNetworkCheck =
-  process.argv.includes('--subscription-network-check') || codexProfileProbe || claudeProfileProbe;
+  process.argv.includes('--subscription-network-check') ||
+  codexProfileProbe ||
+  claudeProfileProbe ||
+  nativeAppProviders.length > 0;
 const claudeProfileVolume = 'kator-gate3-claude-native';
 let claudeBinary;
 if (claudeProfileProbe) {
@@ -553,6 +564,43 @@ try {
       );
       process.stdout.write(`${JSON.stringify(sanitized)}\n`);
     }
+  }
+  if (nativeAppProviders.length) {
+    const profileVolumes = {};
+    for (const provider of nativeAppProviders) {
+      const volumeName = provider === 'codex' ? profileVolume : claudeProfileVolume;
+      docker(['volume', 'inspect', volumeName], { stdio: 'ignore' });
+      profileVolumes[provider] = volumeName;
+    }
+    execFileSync(
+      'pnpm',
+      [
+        '--filter',
+        '@kator/server',
+        'exec',
+        'vitest',
+        'run',
+        'src/live-provider-acceptance.test.ts',
+        '--config',
+        '../../vitest.config.ts',
+      ],
+      {
+        cwd: path.resolve(here, '../..'),
+        timeout: 300_000,
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          KATOR_LIVE_PROVIDER_CONSENT: '1',
+          KATOR_PROVIDER_FIXTURE: '0',
+          KATOR_PROVIDERS: nativeAppProviders.join(','),
+          KATOR_PROVIDER_PROFILE_VOLUMES: JSON.stringify(profileVolumes),
+          KATOR_PROVIDER_NETWORK_ID: networkInfo.Id,
+          KATOR_PROVIDER_GATEWAY_IPV4: gatewayAddress,
+          KATOR_PROVIDER_IMAGE_ID: docker(['image', 'inspect', image, '--format', '{{.Id}}']),
+          KATOR_LIVE_PROVIDER_EVIDENCE_PATH: path.join(evidenceDir, 'native-app-acceptance.json'),
+        },
+      },
+    );
   }
 } finally {
   if (profileClientAttempted) {

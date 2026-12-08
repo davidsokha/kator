@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "recordedFromCommit": "eb4852b",
+  "command": "node tests/gate-3-harness/verify-restricted-egress.mjs --native-app=codex,claude",
+  "attempts": "One live attempt. An earlier invocation stopped at the host --version check because the Codex path named the npm JS launcher instead of the native binary; it made no provider call.",
+  "signIn": "Each provider's own native profile volume; no API key forwarded",
+  "result": "pass",
+  "executedAt": "2026-12-08T15:38:02.831Z",
+  "syntheticMediaOnly": true,
+  "offlineFixture": false,
+  "providerCalls": [
+    {
+      "provider": "codex",
+      "version": "codex-cli 0.174.0",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "sessionStatus": "completed",
+      "permissionApproved": true,
+      "proposalStatusBeforeApproval": "reviewable",
+      "proposalApproved": true,
+      "usage": {
+        "available": true,
+        "inputTokens": 44436,
+        "outputTokens": 188,
+        "estimatedCostUsd": null,
+        "latencyMs": 13736
+      },
+      "resultingRevision": "rev-0002",
+      "nativeResume": "resumed"
+    },
+    {
+      "provider": "claude",
+      "version": "2.1.339 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "effort": "medium",
+      "sessionStatus": "completed",
+      "permissionApproved": true,
+      "proposalStatusBeforeApproval": "reviewable",
+      "proposalApproved": true,
+      "usage": {
+        "available": true,
+        "inputTokens": null,
+        "outputTokens": 523,
+        "estimatedCostUsd": 0.0577462,
+        "latencyMs": 6784
+      },
+      "resultingRevision": "rev-0004",
+      "nativeResume": "resumed"
+    }
+  ],
+  "egress": {
+    "osNetworkNamespaceIsolated": true,
+    "control": "internal-bridge-provider-gateway"
+  },
+  "integrity": {
+    "originalsSha256Unchanged": true,
+    "finalFilmSha256": "537c8f2d57dac6e67635521b93fd7f1625e779b2e1b3f323dcb3054b83dffbce",
+    "reopenedActiveRevision": "rev-0004"
+  },
+  "networkControls": {
+    "allowedOpenAI": "HTTP/1.1 401 Unauthorized",
+    "allowedAnthropic": "HTTP/1.1 401 Unauthorized",
+    "deniedUnlistedProxy": "HTTP/1.1 403 Forbidden",
+    "deniedDirectPublic": "connection_refused",
+    "deniedDirectPublicIpv6": "connection_refused",
+    "deniedHostGateway": "timeout",
+    "subscriptionTls": {
+      "auth.openai.com": "certificate_verified",
+      "chatgpt.com": "certificate_verified",
+      "platform.claude.com": "certificate_verified"
+    }
+  },
+  "notes": [
+    "Claude's recorded inputTokens (6) counted only uncached input; cache reads and writes were omitted. The true total for this run is unavailable, so it is recorded as null. The adapter now adds cache_creation_input_tokens and cache_read_input_tokens.",
+    "Claude estimatedCostUsd is the CLI's own estimate; the subscription sign-in is not billed per request.",
+    "Codex token counts are cumulative thread totals reported by the App Server."
+  ]
+}
