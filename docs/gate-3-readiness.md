@@ -1,6 +1,6 @@
 # Gate 3 — Preparation and implementation specification (Local agent runtime)
 
-**Status:** Execution-ready specification prepared following [Gate 2 acceptance (`GO`)](gate-2-evidence.md) for [Issue #4](https://github.com/davidsokha/kator/issues/4). No Gate 3 production code or third-party upstream runtime dependency is merged into the baseline PR prematurely.
+**Status:** Gate 3 was accepted (`GO`) by the owner on 2026-12-08, and merging PRs #10, #12 and #14 was approved. Production release is not approved: production containment and acceptance of Anthropic's Commercial Terms are release blockers, and unverified execution modes stay disabled. See [Gate 3 evidence](gate-3-evidence.md). The specification below was prepared following [Gate 2 acceptance (`GO`)](gate-2-evidence.md) for [Issue #4](https://github.com/davidsokha/kator/issues/4). No Gate 3 production code or third-party upstream runtime dependency is merged into the baseline PR prematurely.
 
 This specification translates [architecture](02-architecture.md), [editing contract](03-editing-contract.md), [agent efficiency](04-agent-intelligence.md), [security and reliability](05-security-reliability.md), and [project lifecycle](11-project-lifecycle.md) into the narrowest safe implementation slice across Kator's existing four workspace packages (`packages/contracts`, `packages/kator-core`, `apps/server`, `apps/web`), building directly on [Gate 1 audit](gate-1-audit.md) (`t3code@d6af543`) and [ADR-G2-01](gate-2-evidence.md#4-narrow-architecture-decision-adr-g2-01-openfilm-findings-and-gate-2-acceptance).
 
@@ -50,18 +50,24 @@ The [scope review](gate-3-scope-review.md) supersedes earlier experimental launc
 | Claude parity after Codex | Evaluate the unmodified official streaming CLI first. Consider the Agent SDK only if it is the smallest supported route. Track Claude compatibility separately if integration conditions remain unresolved. Exercise the same project contract with `claude-opus-5-5` at medium effort. Report policy or capability blockers explicitly. |
 | Live evidence | Record actual integration route, auth mode, model and effort where observable, latency, available usage, approval and integrity outcomes, and cleanup. Neither offline tests nor host login status establishes live acceptance. |
 
-Docker and the restricted gateway are test infrastructure. The chosen execution mode must still pass containment and egress checks. API keys and API spending authorization are optional and apply only to a separately authorized API run. No subscription credential handling or automatic billing fallback. Keep PR #10 open pending the authenticated Codex workflow and owner merge approval. Claude compatibility can remain a separately tracked outcome.
+Docker and the restricted gateway are test infrastructure. The chosen execution mode must still pass containment and egress checks. API keys and API spending authorization are optional and apply only to a separately authorized API run. No subscription credential handling or automatic billing fallback. Keep PR #10 open pending the authenticated Codex workflow and owner merge approval. Claude is tracked in PR #12, which is stacked on PR #10.
+
+### Claude Code checklist
+
+Claude uses the same nine checks as Codex: the unmodified streaming CLI, the user's own native sign-in, `claude-opus-5-5` at medium effort, and no Agent SDK. See the [Claude preflight](gate-3-claude-preflight.md) for permitted paths, the protocol mapping, offline evidence and blockers. All nine checks passed live on 2026-12-08, making Claude Code the first validated provider. Before release, Anthropic's Commercial Terms must be accepted or clarified.
 
 ### Authenticated Codex checklist
 
 The following checklist applies to a real contained workflow. Offline protocol and fixture tests do not satisfy it.
 
-- [ ] Detect existing provider-managed authentication without extracting credentials.
-- [ ] Start a native authenticated conversation.
-- [ ] Stream conversation events into Kator.
-- [ ] Invoke a real Kator read-only tool during the turn.
-- [ ] Invoke a tool that stages an editing proposal.
-- [ ] Apply changes only after explicit user approval.
-- [ ] Continue the same native conversation across multiple turns.
-- [ ] Resume the conversation after reopening the project.
-- [ ] Handle cancellation and runtime failure without unintended changes.
+- [x] Detect existing provider-managed authentication without extracting credentials.
+- [x] Start a native authenticated conversation.
+- [x] Stream conversation events into Kator.
+- [x] Invoke a real Kator read-only tool during the turn.
+- [x] Invoke a tool that stages an editing proposal.
+- [x] Apply changes only after explicit user approval.
+- [x] Continue the same native conversation across multiple turns.
+- [x] Resume the conversation after reopening the project.
+- [x] Handle cancellation and runtime failure without unintended changes.
+
+All nine checks passed on 2026-12-08 with `gpt-6.2-sol` at low effort ([evidence](gate-3-evidence.md#authenticated-codex-acceptance-2026-12-08)). The runtime failure case is the `usageLimitExceeded` turn, which ended without changes. Cancellation passed on an owner-authorized single-turn rerun after a test timing fix.

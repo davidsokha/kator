@@ -104,28 +104,66 @@ function resolveNativeCodex() {
   );
 }
 
-const runLive = process.argv.includes('--live-provider-app');
+// Application path with native sign-in: Kator's SessionManager and adapters launch the
+// unmodified CLIs behind this gateway with each provider's existing profile volume.
+const nativeAppArg = process.argv.find((arg) => arg.startsWith('--native-app='));
+const nativeAppProviders = nativeAppArg?.slice('--native-app='.length).split(',') ?? [];
+assert(
+  nativeAppProviders.every((provider) => provider === 'codex' || provider === 'claude'),
+  'Use --native-app=codex, --native-app=claude or --native-app=codex,claude',
+);
 const codexLogin = process.argv.includes('--codex-native-login');
 const codexStatus = process.argv.includes('--codex-native-status');
 const codexHistory = process.argv.includes('--codex-native-history');
 const codexRead = process.argv.includes('--codex-native-read');
-const codexEdit = process.argv.includes('--codex-native-edit') || codexHistory || codexRead;
+const codexCancel = process.argv.includes('--codex-native-cancel');
+const codexEdit =
+  process.argv.includes('--codex-native-edit') || codexHistory || codexRead || codexCancel;
 const codexProfileProbe = codexLogin || codexStatus || codexEdit;
+const claudeLogin = process.argv.includes('--claude-native-login');
+const claudeStatus = process.argv.includes('--claude-native-status');
+const claudeRead = process.argv.includes('--claude-native-read');
+const claudeEdit = process.argv.includes('--claude-native-edit') || claudeRead;
+const claudeProfileProbe = claudeLogin || claudeStatus || claudeEdit;
 const subscriptionNetworkCheck =
-  process.argv.includes('--subscription-network-check') || codexProfileProbe;
+  process.argv.includes('--subscription-network-check') ||
+  codexProfileProbe ||
+  claudeProfileProbe ||
+  nativeAppProviders.length > 0;
+const claudeProfileVolume = 'kator-gate3-claude-native';
+let claudeBinary;
+if (claudeProfileProbe) {
+  assert(
+    !codexProfileProbe &&
+      [claudeLogin, claudeStatus, claudeRead, process.argv.includes('--claude-native-edit')].filter(
+        Boolean,
+      ).length === 1,
+    'Select only one Claude native profile operation',
+  );
+  assert(
+    !claudeLogin || (process.stdin.isTTY && process.stdout.isTTY),
+    'Run Claude native login from your interactive terminal',
+  );
+  // The unmodified installed binary; Kator never reads its credentials.
+  claudeBinary = executableElf(
+    process.env.KATOR_CLAUDE_NATIVE_BIN ??
+      fs.realpathSync(execFileSync('sh', ['-c', 'command -v claude']).toString().trim()),
+  );
+  assert(claudeBinary, 'Could not locate the native Claude Code executable');
+}
 const profileVolume = 'kator-gate3-codex-native';
 let profileBinary;
 let codeModeHost;
 if (codexProfileProbe) {
   assert(
-    !runLive &&
-      [
-        codexLogin,
-        codexStatus,
-        codexHistory,
-        codexRead,
-        process.argv.includes('--codex-native-edit'),
-      ].filter(Boolean).length === 1,
+    [
+      codexLogin,
+      codexStatus,
+      codexHistory,
+      codexRead,
+      codexCancel,
+      process.argv.includes('--codex-native-edit'),
+    ].filter(Boolean).length === 1,
     'Select only one Codex native profile operation',
   );
   assert(
@@ -139,30 +177,6 @@ if (codexProfileProbe) {
       executableElf(codeModeHost),
       `Codex code-mode host not found beside the native binary; dynamic tools would be unreachable`,
     );
-}
-
-if (runLive && (subscriptionNetworkCheck || process.env.KATOR_PROVIDER_AUTH_MODE !== 'api-key')) {
-  throw new Error(
-    'Select explicit api-key mode for the optional API acceptance path. Subscription execution awaits isolated native sign-in verification.',
-  );
-}
-if (runLive) {
-  assert(
-    process.env.KATOR_LIVE_PROVIDER_CONSENT === '1' &&
-      process.env.KATOR_ACCEPT_PROVIDER_BILLING_RISK === '1',
-    'Live runs require explicit owner consent and revised billing authorization',
-  );
-  for (const key of [
-    'KATOR_CODEX_BINARY',
-    'KATOR_CODEX_MODEL',
-    'KATOR_CODEX_EFFORT',
-    'OPENAI_API_KEY',
-    'KATOR_CLAUDE_BINARY',
-    'KATOR_CLAUDE_MODEL',
-    'KATOR_CLAUDE_EFFORT',
-    'ANTHROPIC_API_KEY',
-  ])
-    assert(process.env[key], `Missing ${key}`);
 }
 
 let gatewayCreated = false;
@@ -432,12 +446,13 @@ try {
         {
           cwd: path.resolve(here, '../..'),
           stdio: 'inherit',
-          timeout: 110_000,
+          timeout: 170_000,
           env: {
             ...process.env,
             KATOR_CODEX_APP_SERVER_ARGS: JSON.stringify(args),
             KATOR_CODEX_HISTORY_ONLY: codexHistory ? '1' : '0',
             KATOR_CODEX_READ_ONLY: codexRead ? '1' : '0',
+            KATOR_CODEX_CANCEL_ONLY: codexCancel ? '1' : '0',
             KATOR_CODEX_PROBE_EVIDENCE: path.join(evidenceDir, 'codex-probe.json'),
           },
         },
@@ -446,7 +461,117 @@ try {
       execFileSync('docker', args, { stdio: 'inherit', timeout: codexLogin ? 300_000 : 10_000 });
     }
   }
-  if (runLive) {
+  if (claudeProfileProbe) {
+    if (claudeLogin || claudeStatus)
+      docker(['volume', 'create', '--driver', 'local', claudeProfileVolume]);
+    const volume = JSON.parse(docker(['volume', 'inspect', claudeProfileVolume]))[0];
+    assert(
+      volume.Driver === 'local' && !Object.keys(volume.Options ?? {}).length,
+      'Unexpected profile volume configuration',
+    );
+    // The host uid lets Claude's relay reach Kator's 0600 MCP socket in edit runs.
+    const uid = String(process.getuid());
+    const gid = String(process.getgid());
+    const prefix = [
+      'run',
+      '--rm',
+      '--network',
+      clientNetwork,
+      '--read-only',
+      '--cap-drop=ALL',
+      '--cap-add=NET_ADMIN',
+      '--cap-add=SETUID',
+      '--cap-add=SETGID',
+      '--cap-add=CHOWN',
+      '--security-opt=no-new-privileges:true',
+      '--pids-limit',
+      '128',
+      '--tmpfs',
+      '/tmp:rw,nosuid,nodev,size=64m',
+      '--mount',
+      `type=bind,src=${claudeBinary},dst=/opt/kator-provider,readonly`,
+      '--mount',
+      `type=bind,src=${path.join(here, 'kator-mcp-relay.mjs')},dst=/opt/kator-mcp-relay.mjs,readonly`,
+      '--mount',
+      `type=volume,src=${claudeProfileVolume},dst=/var/lib/kator-claude`,
+      '--workdir',
+      '/work',
+      '--entrypoint',
+      '/bin/sh',
+      ...(claudeLogin ? ['-it'] : claudeEdit ? ['-i'] : []),
+      image,
+      '/opt/kator-gate3-harness/provider-entrypoint.sh',
+      gatewayAddress,
+      'claude-profile',
+      uid,
+      gid,
+      'claude',
+    ];
+    if (claudeEdit) {
+      execFileSync(
+        'pnpm',
+        [
+          '--filter',
+          '@kator/server',
+          'exec',
+          'vitest',
+          'run',
+          'src/claude-native-acceptance.test.ts',
+          '--config',
+          '../../vitest.config.ts',
+        ],
+        {
+          cwd: path.resolve(here, '../..'),
+          stdio: 'inherit',
+          timeout: 260_000,
+          env: {
+            ...process.env,
+            KATOR_CLAUDE_DOCKER_ARGS: JSON.stringify(prefix),
+            KATOR_CLAUDE_READ_ONLY: claudeRead ? '1' : '0',
+            KATOR_CLAUDE_PROBE_EVIDENCE: path.join(evidenceDir, 'claude-probe.json'),
+          },
+        },
+      );
+    } else if (claudeLogin) {
+      // Anthropic's own sign-in flow in the user's terminal and browser.
+      execFileSync('docker', [...prefix, 'auth', 'login'], { stdio: 'inherit', timeout: 300_000 });
+    } else {
+      let output;
+      try {
+        output = execFileSync('docker', [...prefix, 'auth', 'status', '--json'], {
+          timeout: 15_000,
+        });
+      } catch (error) {
+        // Signed-out status exits non-zero but still prints JSON.
+        output = error.stdout;
+      }
+      let status = {};
+      try {
+        status = JSON.parse(String(output ?? ''));
+      } catch {
+        status = {};
+      }
+      // Report only non-identifying status fields.
+      const sanitized = {
+        loggedIn: status.loggedIn === true,
+        authMethod: status.authMethod ?? null,
+        apiProvider: status.apiProvider ?? null,
+      };
+      fs.writeFileSync(
+        path.join(evidenceDir, 'claude-status.json'),
+        `${JSON.stringify(sanitized, null, 2)}\n`,
+        { mode: 0o600 },
+      );
+      process.stdout.write(`${JSON.stringify(sanitized)}\n`);
+    }
+  }
+  if (nativeAppProviders.length) {
+    const profileVolumes = {};
+    for (const provider of nativeAppProviders) {
+      const volumeName = provider === 'codex' ? profileVolume : claudeProfileVolume;
+      docker(['volume', 'inspect', volumeName], { stdio: 'ignore' });
+      profileVolumes[provider] = volumeName;
+    }
     execFileSync(
       'pnpm',
       [
@@ -461,15 +586,18 @@ try {
       ],
       {
         cwd: path.resolve(here, '../..'),
-        timeout: 120_000,
+        timeout: 300_000,
         stdio: 'inherit',
         env: {
           ...process.env,
+          KATOR_LIVE_PROVIDER_CONSENT: '1',
           KATOR_PROVIDER_FIXTURE: '0',
+          KATOR_PROVIDERS: nativeAppProviders.join(','),
+          KATOR_PROVIDER_PROFILE_VOLUMES: JSON.stringify(profileVolumes),
           KATOR_PROVIDER_NETWORK_ID: networkInfo.Id,
           KATOR_PROVIDER_GATEWAY_IPV4: gatewayAddress,
           KATOR_PROVIDER_IMAGE_ID: docker(['image', 'inspect', image, '--format', '{{.Id}}']),
-          KATOR_LIVE_PROVIDER_EVIDENCE_PATH: path.join(evidenceDir, 'app-acceptance.json'),
+          KATOR_LIVE_PROVIDER_EVIDENCE_PATH: path.join(evidenceDir, 'native-app-acceptance.json'),
         },
       },
     );

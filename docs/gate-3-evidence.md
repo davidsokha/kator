@@ -1,6 +1,6 @@
 # Gate 3 — Agent runtime, persistence, and CLI isolation evidence
 
-**Status:** Offline and gateway evidence below is historical. The [Gate 3 scope review](gate-3-scope-review.md) sets the current Codex-first acceptance path. Neither authenticated workflow has passed.
+**Status (2026-12-08):** Gate 3 was accepted (`GO`) by the owner on 2026-12-08, and merging PRs #10, #12 and #14 was approved. Production release is not approved: production containment and acceptance of Anthropic's Commercial Terms are release blockers, and unverified execution modes stay disabled. Both providers passed the nine authenticated acceptance checks and the live application path ([evidence](evidence/gate-3/native-app-live.json)). Claude Code passed first and is Kator's first validated provider; see [Claude Code native integration](gate-3-claude-preflight.md) and [ADR-G3-02](08-roadmap-decisions.md#adr-g3-02--first-validated-provider-and-gate-3-feasibility). Codex results are in the final section. Statements below that Claude "remains deferred" record the Codex-first plan when they were written. Offline and gateway evidence below is historical. The [Gate 3 scope review](gate-3-scope-review.md) sets the acceptance path.
 
 Machine-readable summary evidence is preserved in [gate-3-summary.json](evidence/gate-3/gate-3-summary.json) against [Gate 3 readiness](gate-3-readiness.md).
 
@@ -118,3 +118,34 @@ All four runs used `--network none`, and no containers remained. The fixture pro
 One bounded turn requested `gpt-6.2-sol` at low effort with the host mounted. App Server created a native thread, and the turn failed after about five seconds with `codexErrorInfo: usageLimitExceeded`. This means the ChatGPT plan usage limit was reached. The provider reported a reset at 12:52 UTC. The turn had no text deltas or tool requests, and the composition was unchanged. The cause came from persisted history through `thread/read`, without inference. The read harness now records turn status and bounded error text directly. No retry was attempted.
 
 Tool invocation with the live backend therefore remains **unverified, not failed**. The next step is one read-only turn after the provider limit resets and with owner approval. Proposal staging, approval, multi-turn, resume and cancellation follow only if that turn succeeds. Claude remains deferred.
+
+## Authenticated Codex acceptance (2026-12-08)
+
+Both runs used `gpt-6.2-sol` at low effort and the dedicated ChatGPT-managed profile behind the restricted gateway, with the code-mode host mounted. Each ran once, with no retries. See the [Codex live evidence](evidence/gate-3/codex-native-live-acceptance.json).
+
+**Phase A (read-only): passed.** One `get_project_summary` request was accepted and none were rejected. The turn completed and the composition was unchanged.
+
+**Phase B (editing): every check except cancellation passed.** All of these passed:
+
+- `get_project_summary`, then `propose_revision`, staged one reviewable trim.
+- The composition was byte-identical before approval.
+- Explicit approval produced exactly the reference composition.
+- The project reopened and `thread/resume` continued the same native conversation.
+- The second turn completed with `get_project_summary`.
+- The original media hash was unchanged.
+
+Usage was 74,881 input tokens and 259 output tokens.
+
+The cancellation turn failed the test. The persisted thread shows that this turn started and was `interrupted` with only the user message, so no tool ran. The test sent `turn/interrupt` immediately after the `turn/start` response and recorded no acknowledgement. Codex has "no active turn" and "expected active turn id" interrupt errors, so the likely cause is that the interrupt arrived before the turn was active. This is unconfirmed: the test dropped the RPC error text and the runner output was truncated.
+
+The test now waits for `turn/started` before interrupting and records bounded error text. `--codex-native-cancel` repeats only the cancellation turn on the same native conversation.
+
+**Cancellation (owner-authorized single turn): passed.** On the Phase B conversation:
+
+- `thread/resume` returned the same thread.
+- The turn started, Codex acknowledged `turn/interrupt`, and the turn completed as `interrupted`.
+- There were no tool requests.
+
+With this, every authenticated Codex check has passed: read-only, staging, pre-approval integrity, exact approval, multi-turn continuation, native resume, cancellation and original media. Usage for the cancellation turn is unavailable; the cancellation-only mode does not record it.
+
+**Scope:** like Claude, this validates the native acceptance path. The application `CodexCliAdapter` still uses the legacy route, and production containment is not established.

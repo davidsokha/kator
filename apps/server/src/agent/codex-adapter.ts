@@ -1,13 +1,14 @@
 import { ServerOperationError } from '../project/project-manager.js';
 import {
-  PROPOSAL_JSON_SCHEMA,
+  KATOR_NATIVE_INSTRUCTIONS,
+  KATOR_NATIVE_TOOLS,
   assertAuthorizedCliInvocation,
   assertSafeAdapterInvocation,
-  buildCompactProjectPrompt,
-  buildUnavailableOrPartialResult,
-  parseStructuredProposalPayload,
+  buildNativeTurnResult,
+  callNativeKatorTool,
+  nativeStatePlan,
   runContainedNdjsonCli,
-  stageCliProposal,
+  type NativeTurnState,
 } from './cli-runner.js';
 import type {
   ProviderAdapter,
@@ -16,26 +17,45 @@ import type {
 } from './provider-adapter.js';
 import { prepareProviderSandbox } from './sandbox.js';
 
+/** App Server item types that would mean a built-in tool ran despite the disabled features. */
 const BLOCKED_CODEX_ITEM_TYPES = new Set([
-  'command_execution',
-  'file_change',
-  'mcp_tool_call',
-  'web_search',
+  'commandExecution',
+  'fileChange',
+  'mcpToolCall',
+  'webSearch',
+  'imageGeneration',
 ]);
+const THREAD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const MAX_DELTA_EVENTS = 400;
 
 /**
- * Kator-owned adapter for Codex CLI (`codex exec --json --sandbox read-only --ephemeral ...`).
- * Codex runs strictly inside an isolated OS sandbox with shell/exec disabled, user config/rules
- * ignored, no host HOME inheritance, and zero exposure of canonical projectDir.
+ * Kator-owned adapter for the Codex App Server (`codex app-server --stdio`, JSON-RPC). Shell,
+ * unified exec and apps are disabled; threads are read-only with approvals off; Kator's tools
+ * are dynamic tools that Codex dispatches back to Kator with `item/tool/call`. Native threads
+ * resume with `thread/resume`. With a profile volume Codex keeps its own ChatGPT sign-in and
+ * Kator refuses any other account type, so there is no silent API billing fallback.
  */
 export class CodexCliAdapter implements ProviderAdapter {
   readonly kind = 'codex' as const;
-  readonly supportsNativeResume = false;
+  readonly supportsNativeResume = true;
 
-  async runTurn(ctx: ProviderTurnContext): Promise<ProviderTurnResult> {
+  runTurn(ctx: ProviderTurnContext): Promise<ProviderTurnResult> {
+    return this.turn(ctx, null);
+  }
+
+  resumeTurn(ctx: ProviderTurnContext, providerSessionRef: string): Promise<ProviderTurnResult> {
+    if (!THREAD_ID_RE.test(providerSessionRef)) {
+      throw new ServerOperationError('PROVIDER_UNAVAILABLE', 'Invalid Codex thread reference', 400);
+    }
+    return this.turn(ctx, providerSessionRef);
+  }
+
+  private async turn(
+    ctx: ProviderTurnContext,
+    resumeThreadId: string | null,
+  ): Promise<ProviderTurnResult> {
     const startMs = Date.now();
     const { executable, usesOverride } = assertAuthorizedCliInvocation('codex', ctx);
-
     const effort = ctx.policy.codexReasoningEffort;
     if (effort !== undefined && !['low', 'medium', 'high', 'xhigh'].includes(effort)) {
       throw new ServerOperationError(
@@ -44,41 +64,34 @@ export class CodexCliAdapter implements ProviderAdapter {
         400,
       );
     }
-
-    const summary = await ctx.callTool('get_project_summary', {});
-    const shots = await ctx.callTool('find_shots', {});
-    const prompt = buildCompactProjectPrompt({
-      userPrompt: ctx.prompt,
-      summary,
-      shots,
-    });
+    const docker = ctx.policy.dockerRuntime;
+    const nativeProfile = Boolean(docker?.profileVolumes?.codex);
+    const statePlan = nativeStatePlan(ctx);
 
     const sandbox = prepareProviderSandbox({
       runtimeDir: ctx.sandboxRuntimeDir,
       projectDir: ctx.canonicalProjectDir,
       sessionId: ctx.sessionId,
       provider: 'codex',
-      projectSummary: summary,
-      shotsSummary: shots,
+      projectSummary: {},
+      shotsSummary: {},
       passProviderAuthEnv: Boolean(ctx.policy.passProviderAuthEnv),
       osSandboxMode:
         ctx.policy.osSandboxMode ??
         (ctx.policy.allowLiveExecution || !usesOverride ? 'required' : 'auto'),
       allowLiveExecution: ctx.policy.allowLiveExecution,
-      dockerRuntime: ctx.policy.dockerRuntime,
+      dockerRuntime: docker,
       acceptProviderBillingRisk: ctx.policy.acceptProviderBillingRisk,
+      stateDir: statePlan.stateDir,
     });
 
     try {
-      const schemaPath = sandbox.writeReadOnlyFile(
-        'proposal-schema.json',
-        `${JSON.stringify(PROPOSAL_JSON_SCHEMA, null, 2)}\n`,
-      );
-
       const args = [
-        'exec',
-        '--json',
-        ...(ctx.policy.dockerRuntime
+        '-c',
+        'analytics.enabled=false',
+        ...(nativeProfile ? ['-c', 'forced_login_method="chatgpt"'] : []),
+        // Explicit API-key mode and the offline fixture use Kator's pinned provider entry.
+        ...(docker && !nativeProfile
           ? [
               '-c',
               'model_provider="kator-api"',
@@ -86,8 +99,8 @@ export class CodexCliAdapter implements ProviderAdapter {
               'model_providers.kator-api.name="Kator API"',
               '-c',
               `model_providers.kator-api.base_url=${JSON.stringify(
-                ctx.policy.dockerRuntime.offlineFixture
-                  ? `http://${ctx.policy.dockerRuntime.gatewayIpv4}:3128/v1`
+                docker.offlineFixture
+                  ? `http://${docker.gatewayIpv4}:3128/v1`
                   : 'https://api.openai.com/v1',
               )}`,
               '-c',
@@ -98,27 +111,15 @@ export class CodexCliAdapter implements ProviderAdapter {
               'model_providers.kator-api.stream_max_retries=0',
             ]
           : []),
-        '--sandbox',
-        'read-only',
-        '--ephemeral',
-        '--ignore-user-config',
-        '--ignore-rules',
+        'app-server',
+        '--stdio',
         '--disable',
         'shell_tool',
         '--disable',
         'unified_exec',
         '--disable',
         'apps',
-        '--skip-git-repo-check',
-        '--cd',
-        sandbox.containerWorkspaceDir,
-        '--output-schema',
-        schemaPath,
-        ...(effort ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : []),
-        ...(ctx.model ? ['-m', ctx.model] : []),
-        '-',
       ];
-
       const launchSpec = sandbox.buildLaunchSpec(executable, args);
       assertSafeAdapterInvocation({
         provider: 'codex',
@@ -128,71 +129,228 @@ export class CodexCliAdapter implements ProviderAdapter {
         launchSpec,
       });
 
-      let threadId = ctx.threadId;
-      let finalMessageText = '';
+      const state: NativeTurnState = { toolCalls: 0 };
+      let nextId = 1;
+      const pending = new Map<number, (result: Record<string, unknown>) => void>();
+      let threadId: string | null = null;
+      let turnId: string | null = null;
+      let completed = false;
+      let message = '';
+      let deltas = 0;
       let inputTokens: number | null = null;
       let outputTokens: number | null = null;
+      const fail = (code: 'PROVIDER_UNAVAILABLE' | 'PERMISSION_DENIED', text: string) =>
+        new ServerOperationError(code, text, code === 'PERMISSION_DENIED' ? 403 : 502);
+      const request = (
+        method: string,
+        params: unknown,
+        onResult: (result: Record<string, unknown>) => void,
+      ) => {
+        const id = nextId++;
+        pending.set(id, onResult);
+        return { id, method, params };
+      };
+
+      const startTurn = (io: { write(message: unknown): void }) =>
+        io.write(
+          request(
+            'turn/start',
+            {
+              threadId,
+              model: ctx.model,
+              ...(effort ? { effort } : {}),
+              input: [
+                {
+                  type: 'text',
+                  text: resumeThreadId
+                    ? ctx.prompt
+                    : `${KATOR_NATIVE_INSTRUCTIONS}\n\n${ctx.prompt}`,
+                  text_elements: [],
+                },
+              ],
+            },
+            (result) => {
+              const turn = result['turn'] as Record<string, unknown> | undefined;
+              if (typeof turn?.['id'] !== 'string')
+                throw fail('PROVIDER_UNAVAILABLE', 'Codex did not start a turn');
+              turnId = turn['id'];
+            },
+          ),
+        );
+
+      const threadParams = {
+        model: ctx.model,
+        cwd: sandbox.containerWorkspaceDir,
+        sandbox: 'read-only',
+        approvalPolicy: 'never',
+      };
+      const openThread = (io: { write(message: unknown): void }) =>
+        io.write(
+          resumeThreadId
+            ? request('thread/resume', { threadId: resumeThreadId, ...threadParams }, (result) => {
+                const thread = result['thread'] as Record<string, unknown> | undefined;
+                if (thread?.['id'] !== resumeThreadId) {
+                  throw fail('PROVIDER_UNAVAILABLE', 'Codex resumed a different thread');
+                }
+                threadId = resumeThreadId;
+                startTurn(io);
+              })
+            : request(
+                'thread/start',
+                {
+                  ...threadParams,
+                  allowProviderModelFallback: false,
+                  developerInstructions: KATOR_NATIVE_INSTRUCTIONS,
+                  dynamicTools: KATOR_NATIVE_TOOLS.map((tool) => ({ type: 'function', ...tool })),
+                },
+                (result) => {
+                  const thread = result['thread'] as Record<string, unknown> | undefined;
+                  if (typeof thread?.['id'] !== 'string' || !THREAD_ID_RE.test(thread['id'])) {
+                    throw fail('PROVIDER_UNAVAILABLE', 'Codex did not start a thread');
+                  }
+                  threadId = thread['id'];
+                  startTurn(io);
+                },
+              ),
+        );
 
       const cliRes = await runContainedNdjsonCli({
         provider: 'codex',
         launchSpec,
-        stdinPrompt: prompt,
+        stdinLines: [
+          request(
+            'initialize',
+            {
+              clientInfo: { name: 'kator', version: '0.1.0' },
+              capabilities: { experimentalApi: true },
+            },
+            () => {},
+          ),
+        ],
         ctx,
-        onNdjsonEvent: (ev) => {
-          const evType = typeof ev['type'] === 'string' ? ev['type'] : '';
-          if (evType === 'thread.started' && typeof ev['thread_id'] === 'string') {
-            threadId = ev['thread_id'];
+        onNdjsonEvent: (ev, io) => {
+          const method = typeof ev['method'] === 'string' ? ev['method'] : null;
+          const id = ev['id'];
+          // Responses to Kator's requests.
+          if (!method && typeof id === 'number' && pending.has(id)) {
+            const onResult = pending.get(id)!;
+            pending.delete(id);
+            if (ev['error']) throw fail('PROVIDER_UNAVAILABLE', 'Codex rejected a Kator request');
+            const result = (ev['result'] ?? {}) as Record<string, unknown>;
+            if (id === 1) {
+              io.write({ method: 'initialized' });
+              io.write(
+                request('account/read', { refreshToken: false }, (account) => {
+                  const type = (account['account'] as Record<string, unknown> | null)?.['type'];
+                  if (nativeProfile && type !== 'chatgpt') {
+                    throw fail(
+                      'PROVIDER_UNAVAILABLE',
+                      'Codex is not signed in with ChatGPT in the Kator profile; run codex login',
+                    );
+                  }
+                  openThread(io);
+                }),
+              );
+              return;
+            }
+            onResult(result);
             return;
           }
-          if (
-            (evType === 'item.started' || evType === 'item.completed') &&
-            ev['item'] &&
-            typeof ev['item'] === 'object'
-          ) {
-            const item = ev['item'] as Record<string, unknown>;
-            const itemType = typeof item['type'] === 'string' ? item['type'] : '';
+          if (!method) return;
+          const params = (ev['params'] ?? {}) as Record<string, unknown>;
+          // Requests from Codex: only Kator's dynamic tools are served.
+          if (id !== undefined && (typeof id === 'number' || typeof id === 'string')) {
+            if (
+              method === 'item/tool/call' &&
+              threadId !== null &&
+              params['threadId'] === threadId &&
+              typeof params['turnId'] === 'string' &&
+              (turnId === null || params['turnId'] === turnId)
+            ) {
+              // A tool request can arrive before the turn/start response.
+              turnId = params['turnId'];
+              void callNativeKatorTool(ctx, state, String(params['tool']), params['arguments'])
+                .then((outcome) =>
+                  io.write({
+                    id,
+                    result: outcome.isError
+                      ? { success: false, errorMessage: outcome.text }
+                      : {
+                          success: true,
+                          contentItems: [{ type: 'inputText', text: outcome.text }],
+                        },
+                  }),
+                )
+                .catch((error: unknown) => io.fail(error));
+              return;
+            }
+            io.write({ id, error: { code: -32601, message: 'Request denied by Kator policy' } });
+            return;
+          }
+          if (method === 'item/started' || method === 'item/completed') {
+            const item = params['item'] as Record<string, unknown> | undefined;
+            const itemType = String(item?.['type'] ?? '');
             if (BLOCKED_CODEX_ITEM_TYPES.has(itemType)) {
-              throw new ServerOperationError(
-                'PERMISSION_DENIED',
-                `Codex attempted disallowed item type "${itemType}" despite pre-execution containment`,
-                403,
-              );
+              throw fail('PERMISSION_DENIED', `Codex attempted disallowed item type "${itemType}"`);
             }
             if (
-              evType === 'item.completed' &&
-              itemType === 'agent_message' &&
-              typeof item['text'] === 'string'
+              method === 'item/completed' &&
+              itemType === 'agentMessage' &&
+              typeof item?.['text'] === 'string'
             ) {
-              finalMessageText = item['text'];
-              ctx.emitEvent('assistant.delta', { text: item['text'].slice(0, 240) });
+              message = item['text'];
             }
             return;
           }
-          if (evType === 'turn.completed' && ev['usage'] && typeof ev['usage'] === 'object') {
-            const u = ev['usage'] as Record<string, unknown>;
-            if (typeof u['input_tokens'] === 'number') inputTokens = u['input_tokens'];
-            if (typeof u['output_tokens'] === 'number') outputTokens = u['output_tokens'];
+          if (method === 'item/agentMessage/delta') {
+            if (typeof params['delta'] === 'string' && deltas++ < MAX_DELTA_EVENTS) {
+              ctx.emitEvent('assistant.delta', { text: params['delta'].slice(0, 240) });
+            }
+            return;
+          }
+          if (method === 'thread/tokenUsage/updated') {
+            // Thread totals: on a resumed thread they include earlier turns.
+            const tokenUsage = params['tokenUsage'] as Record<string, unknown> | undefined;
+            const total = (tokenUsage?.['total'] ?? {}) as Record<string, unknown>;
+            if (typeof total['inputTokens'] === 'number') inputTokens = total['inputTokens'];
+            if (typeof total['outputTokens'] === 'number') outputTokens = total['outputTokens'];
+            return;
+          }
+          if (method === 'turn/completed') {
+            const turn = params['turn'] as Record<string, unknown> | undefined;
+            if (turnId !== null && turn?.['id'] !== turnId) return;
+            if (turn?.['status'] !== 'completed') {
+              const info = (turn?.['error'] as Record<string, unknown> | null)?.['codexErrorInfo'];
+              throw fail(
+                'PROVIDER_UNAVAILABLE',
+                `Codex turn ${String(turn?.['status']).slice(0, 40)}${
+                  typeof info === 'string' ? ` (${info.slice(0, 60)})` : ''
+                }`,
+              );
+            }
+            completed = true;
+            // One turn per process: closing stdin ends the App Server.
+            io.end();
           }
         },
       });
 
-      if (cliRes.exitCode !== 0) {
-        throw new ServerOperationError(
+      if (!completed || threadId === null) {
+        throw fail(
           'PROVIDER_UNAVAILABLE',
-          `Codex exited with status ${String(cliRes.exitCode)}: ${cliRes.stderr || 'no details'}`,
-          502,
+          `Codex exited with status ${String(cliRes.exitCode)} before the turn completed`,
         );
       }
-
-      const parsedProposal = parseStructuredProposalPayload(finalMessageText);
-      const staged = await stageCliProposal(ctx, parsedProposal);
-      return buildUnavailableOrPartialResult(
-        threadId,
-        staged,
-        cliRes.exitCode,
-        Date.now() - startMs,
-        { inputTokens, outputTokens },
-      );
+      return buildNativeTurnResult({
+        providerSessionRef: threadId,
+        message,
+        state,
+        exitCode: cliRes.exitCode,
+        latencyMs: Date.now() - startMs,
+        resumable: statePlan.resumable,
+        inputTokens,
+        outputTokens,
+      });
     } finally {
       sandbox.cleanup();
     }
