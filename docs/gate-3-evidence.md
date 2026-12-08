@@ -118,3 +118,24 @@ All four runs used `--network none`, and no containers remained. The fixture pro
 One bounded turn requested `gpt-6.2-sol` at low effort with the host mounted. App Server created a native thread, and the turn failed after about five seconds with `codexErrorInfo: usageLimitExceeded`. This means the ChatGPT plan usage limit was reached. The provider reported a reset at 12:52 UTC. The turn had no text deltas or tool requests, and the composition was unchanged. The cause came from persisted history through `thread/read`, without inference. The read harness now records turn status and bounded error text directly. No retry was attempted.
 
 Tool invocation with the live backend therefore remains **unverified, not failed**. The next step is one read-only turn after the provider limit resets and with owner approval. Proposal staging, approval, multi-turn, resume and cancellation follow only if that turn succeeds. Claude remains deferred.
+
+## Authenticated Codex acceptance (2026-12-08)
+
+Both runs used `gpt-6.2-sol` at low effort and the dedicated ChatGPT-managed profile behind the restricted gateway, with the code-mode host mounted. Each ran once, with no retries. See the [Codex live evidence](evidence/gate-3/codex-native-live-acceptance.json).
+
+**Phase A (read-only): passed.** One `get_project_summary` request was accepted and none were rejected. The turn completed and the composition was unchanged.
+
+**Phase B (editing): seven of the nine checks passed; cancellation was not verified.** All of these passed:
+
+- `get_project_summary`, then `propose_revision`, staged one reviewable trim.
+- The composition was byte-identical before approval.
+- Explicit approval produced exactly the reference composition.
+- The project reopened and `thread/resume` continued the same native conversation.
+- The second turn completed with `get_project_summary`.
+- The original media hash was unchanged.
+
+Usage was 74,881 input tokens and 259 output tokens.
+
+The cancellation turn failed the test. The persisted thread shows that this turn started and was `interrupted` with only the user message, so no tool ran. The test sent `turn/interrupt` immediately after the `turn/start` response and recorded no acknowledgement. Codex has "no active turn" and "expected active turn id" interrupt errors, so the likely cause is that the interrupt arrived before the turn was active. This is unconfirmed: the test dropped the RPC error text and the runner output was truncated.
+
+The test now waits for `turn/started` before interrupting and records bounded error text. `--codex-native-cancel` repeats only the cancellation turn on the same native conversation. It needs owner approval for one more live turn.

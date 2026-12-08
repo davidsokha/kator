@@ -109,7 +109,9 @@ const codexLogin = process.argv.includes('--codex-native-login');
 const codexStatus = process.argv.includes('--codex-native-status');
 const codexHistory = process.argv.includes('--codex-native-history');
 const codexRead = process.argv.includes('--codex-native-read');
-const codexEdit = process.argv.includes('--codex-native-edit') || codexHistory || codexRead;
+const codexCancel = process.argv.includes('--codex-native-cancel');
+const codexEdit =
+  process.argv.includes('--codex-native-edit') || codexHistory || codexRead || codexCancel;
 const codexProfileProbe = codexLogin || codexStatus || codexEdit;
 const subscriptionNetworkCheck =
   process.argv.includes('--subscription-network-check') || codexProfileProbe;
@@ -124,6 +126,7 @@ if (codexProfileProbe) {
         codexStatus,
         codexHistory,
         codexRead,
+        codexCancel,
         process.argv.includes('--codex-native-edit'),
       ].filter(Boolean).length === 1,
     'Select only one Codex native profile operation',
@@ -438,6 +441,7 @@ try {
             KATOR_CODEX_APP_SERVER_ARGS: JSON.stringify(args),
             KATOR_CODEX_HISTORY_ONLY: codexHistory ? '1' : '0',
             KATOR_CODEX_READ_ONLY: codexRead ? '1' : '0',
+            KATOR_CODEX_CANCEL_ONLY: codexCancel ? '1' : '0',
             KATOR_CODEX_PROBE_EVIDENCE: path.join(evidenceDir, 'codex-probe.json'),
           },
         },

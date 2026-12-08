@@ -1,0 +1,95 @@
+{
+  "recordedAt": "2026-12-08T12:56Z",
+  "codex": "codex-cli 0.174.0 App Server, contained, dedicated ChatGPT-managed profile",
+  "phaseA_readOnly": {
+    "command": "verify-restricted-egress.mjs --codex-native-read",
+    "result": "passed",
+    "model": "gpt-6.2-sol",
+    "effort": "low",
+    "account": "chatgpt",
+    "submittedToolCount": 1,
+    "nativeThreadCreated": true,
+    "toolRequests": 1,
+    "acceptedRequests": 1,
+    "rejectedRequests": 0,
+    "agentDeltas": 11,
+    "completed": true,
+    "itemTypes": [
+      "userMessage",
+      "agentMessage",
+      "dynamicToolCall",
+      "agentMessage"
+    ],
+    "projectUnchanged": true,
+    "turnStatus": "completed",
+    "turnError": null
+  },
+  "phaseB_edit": {
+    "command": "verify-restricted-egress.mjs --codex-native-edit",
+    "result": "failed at cancellation; no retry",
+    "toolCalls": [
+      "get_project_summary",
+      "propose_revision",
+      "get_project_summary"
+    ],
+    "streamedEvents": 110,
+    "usage": {
+      "inputTokens": 74881,
+      "outputTokens": 259
+    },
+    "nativeResume": true,
+    "nativeTurnCompleted": true,
+    "scopedToolRequests": 3,
+    "rejectedToolRequests": 0,
+    "approvalApplied": true,
+    "unchangedBeforeApproval": true,
+    "approvedMatchesReference": true,
+    "turnStatuses": [
+      "completed",
+      "completed"
+    ],
+    "cancellationRequested": false,
+    "cancelledTurnStatus": null,
+    "unchangedAfterCancellation": false,
+    "model": "gpt-6.2-sol",
+    "effort": "low",
+    "originalUnchanged": true,
+    "elapsedMs": 20420,
+    "failureText": "unavailable: the RPC error text was not recorded by the test at that commit and the runner output was truncated"
+  },
+  "persistedHistoryAfterPhaseB": {
+    "command": "verify-restricted-egress.mjs --codex-native-history (no inference)",
+    "turns": [
+      {
+        "status": "completed",
+        "itemTypes": [
+          "userMessage",
+          "agentMessage",
+          "dynamicToolCall",
+          "dynamicToolCall",
+          "agentMessage"
+        ],
+        "error": null
+      },
+      {
+        "status": "completed",
+        "itemTypes": [
+          "userMessage",
+          "agentMessage",
+          "dynamicToolCall",
+          "agentMessage"
+        ],
+        "error": null
+      },
+      {
+        "status": "interrupted",
+        "itemTypes": [
+          "userMessage"
+        ],
+        "error": null
+      }
+    ]
+  },
+  "diagnosis": "The third turn started and is persisted as interrupted with only the user message, so no tool ran. The test sent turn/interrupt immediately after the turn/start response and recorded no acknowledgement. The binary has 'no active turn' and 'expected active turn id' interrupt errors, so an interrupt sent before the turn was active is the likely cause. This is not confirmed.",
+  "fix": "Wait for the turn/started notification before turn/interrupt; record bounded RPC error and failure text; add --codex-native-cancel to repeat only the cancellation turn on the same native conversation."
+}

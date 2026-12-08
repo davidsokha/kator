@@ -37,6 +37,7 @@ async function withAppServer<T>(
   run: (rpc: {
     request(method: string, params: unknown): Promise<any>;
     receive(): Promise<any>;
+    requeue(messages: any[]): void;
     send(message: unknown): void;
   }) => Promise<T>,
 ): Promise<T> {
@@ -66,7 +67,11 @@ async function withAppServer<T>(
     for (let i = 0; i < 128; i++) {
       const response = await receive();
       if (correlateAppServerResponse(response, id)) {
-        if (response.error) throw new Error(`${method} rejected (RPC ${response.error.code}): `);
+        if (response.error) {
+          // Provider error text only, bounded; requests here carry no private content.
+          const detail = String(response.error.message ?? '').slice(0, 200);
+          throw new Error(`${method} rejected (RPC ${response.error.code}): ${detail}`);
+        }
         return response.result;
       }
       queued.push(response);
@@ -84,6 +89,7 @@ async function withAppServer<T>(
     return await run({
       request,
       receive: async () => (queued.length ? queued.shift() : receive()),
+      requeue: (messages: any[]) => queued.unshift(...messages),
       send,
     });
   } finally {
@@ -104,7 +110,103 @@ function recordProbe(evidence: unknown): void {
   if (file) fs.writeFileSync(file, JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
 }
 const historyOnly = process.env['KATOR_CODEX_HISTORY_ONLY'] === '1';
-it.skipIf(!args || !historyOnly)(
+const cancelOnly = process.env['KATOR_CODEX_CANCEL_ONLY'] === '1';
+type AppServerRpc = Parameters<Parameters<typeof withAppServer>[0]>[0];
+
+/** Codex accepts `turn/interrupt` only for a running turn; wait until it has started. */
+async function waitForTurnStarted(rpc: AppServerRpc, turnId: string): Promise<void> {
+  const deferred: any[] = [];
+  try {
+    for (let count = 0; count < 256; count++) {
+      const event = await rpc.receive();
+      if (event.method === 'turn/started' && event.params?.turn?.id === turnId) return;
+      deferred.push(event);
+    }
+    throw new Error('Codex turn did not start');
+  } finally {
+    // Keep every other message for the turn loop, in order.
+    rpc.requeue(deferred);
+  }
+}
+
+// Cancellation only, on the existing native conversation from the editing run, to avoid
+// repeating the stage, approval and resume turns. Any tool request is refused and counted.
+it.skipIf(!args || !cancelOnly)(
+  'interrupts a running turn on the existing native conversation',
+  async () => {
+    const evidence = {
+      model,
+      effort: 'low',
+      threadResumed: false,
+      turnStarted: false,
+      cancellationRequested: false,
+      cancelledTurnStatus: null as string | null,
+      toolRequests: 0,
+      failure: null as string | null,
+    };
+    try {
+      await withAppServer(async (rpc) => {
+        const listing = await rpc.request('thread/list', { cwd: '/work', limit: 1 });
+        const { thread } = await rpc.request('thread/resume', {
+          threadId: listing.data[0].id,
+          cwd: '/work',
+          sandbox: 'read-only',
+          approvalPolicy: 'never',
+          model,
+        });
+        evidence.threadResumed = thread.id === listing.data[0].id;
+        const started = await rpc.request('turn/start', {
+          threadId: thread.id,
+          model,
+          effort: 'low',
+          input: [
+            {
+              type: 'text',
+              text: 'Use propose_revision to trim synthetic-clip to frames 0 to 30.',
+              text_elements: [],
+            },
+          ],
+        });
+        await waitForTurnStarted(rpc, started.turn.id);
+        evidence.turnStarted = true;
+        await rpc.request('turn/interrupt', { threadId: thread.id, turnId: started.turn.id });
+        evidence.cancellationRequested = true;
+        for (let count = 0; count < 1000; count++) {
+          const event = await rpc.receive();
+          if (event.method === 'item/tool/call' && event.id !== undefined) {
+            evidence.toolRequests++;
+            rpc.send({
+              id: event.id,
+              result: { success: false, errorMessage: 'Tool unavailable' },
+            });
+          } else if (event.method && event.id !== undefined) {
+            rpc.send({
+              id: event.id,
+              error: { code: -32601, message: 'Request denied by test policy' },
+            });
+          } else if (
+            event.method === 'turn/completed' &&
+            event.params?.turn?.id === started.turn.id
+          ) {
+            evidence.cancelledTurnStatus = String(event.params.turn.status);
+            return;
+          }
+        }
+        throw new Error('Codex turn exceeded event limit');
+      });
+      expect(evidence.threadResumed).toBe(true);
+      expect(evidence.cancelledTurnStatus).toBe('interrupted');
+      expect(evidence.toolRequests).toBe(0);
+    } catch (error) {
+      evidence.failure = String((error as Error)?.message ?? error).slice(0, 300);
+      throw error;
+    } finally {
+      recordProbe(evidence);
+    }
+  },
+  90_000,
+);
+it.skipIf(!args || !historyOnly || cancelOnly)(
   'classifies persisted items from the dedicated synthetic profile',
   async () => {
     await withAppServer(async (rpc) => {
@@ -141,7 +243,7 @@ it.skipIf(!args || !historyOnly)(
   45_000,
 );
 
-it.skipIf(!args || historyOnly)(
+it.skipIf(!args || historyOnly || cancelOnly)(
   'runs one synthetic Codex conversation with Kator tools and native recovery',
   async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-native-acceptance-'));
@@ -306,6 +408,7 @@ it.skipIf(!args || historyOnly)(
       };
       const initialState = projectManager.readState().filmHtml;
       const start = Date.now();
+      let failure: string | null = null;
       try {
         let proposalId: string | undefined;
         async function runTurn(
@@ -323,6 +426,7 @@ it.skipIf(!args || historyOnly)(
           });
           expect(typeof started.turn.id).toBe('string');
           if (interrupt) {
+            await waitForTurnStarted(rpc, started.turn.id);
             await rpc.request('turn/interrupt', { threadId, turnId: started.turn.id });
             evidence.cancellationRequested = true;
           }
@@ -517,9 +621,14 @@ it.skipIf(!args || historyOnly)(
         expect(evidence.streamedEvents).toBeGreaterThan(0);
         expect(projectManager.readState().filmHtml).toBe(accepted);
         expect(sha256Hex(fs.readFileSync(sourcePath))).toBe(sourceHash);
+      } catch (error) {
+        // Bounded failure text so a failed live run is diagnosable without a rerun.
+        failure = String((error as Error)?.message ?? error).slice(0, 300);
+        throw error;
       } finally {
         const summary = {
           ...evidence,
+          failure,
           model,
           effort: 'low',
           originalUnchanged: sha256Hex(fs.readFileSync(sourcePath)) === sourceHash,
