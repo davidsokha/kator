@@ -99,5 +99,12 @@
     "loggedIn": false,
     "authMethod": "none",
     "apiProvider": "firstParty"
+  },
+  "containedProfileStatusAfterNativeLogin": {
+    "loggedIn": true,
+    "authMethod": "claude.ai",
+    "apiProvider": "firstParty",
+    "gatewayHostsChanged": false,
+    "checkedAt": "2026-12-08T11:37Z"
   }
 }

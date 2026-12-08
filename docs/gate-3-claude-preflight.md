@@ -75,7 +75,7 @@ No functional limitation was found on the documented route, so **Kator uses it**
 
 | Check | Offline (fixture model, real Kator tools) | Authenticated |
 | --- | --- | --- |
-| Detect existing provider-managed authentication without extracting credentials | The contained `auth status` reports sanitized fields only. Host: first-party `claude.ai`. | Pending sign-in |
+| Detect existing provider-managed authentication without extracting credentials | The contained `auth status` reports sanitized fields only. Host: first-party `claude.ai`. | **Passed:** after the owner's native sign-in, the contained profile reports `loggedIn: true`, `authMethod: claude.ai`, `apiProvider: firstParty`. The existing gateway allowlist was enough. |
 | Start a native conversation | Passed | Pending |
 | Stream conversation events into Kator | Passed | Pending |
 | Invoke a real Kator read-only tool during the turn | Passed | Pending |
