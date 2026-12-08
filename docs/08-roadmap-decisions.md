@@ -1,0 +1,80 @@
+# 08 — Roadmap and decision register
+
+## Roadmap
+
+Version names are proposed sequencing, not delivery dates or promised capabilities. A later milestone is gated on the earlier evidence.
+
+| Milestone | Scope | Exit |
+| --- | --- | --- |
+| Phase 0 | Four-package React prototype, upstream audit, local agent, manual + agent edits, minimal analysis/templates/lint, review and MP4 export | Reproducible vertical slice and evidence-backed architecture decision |
+| v0.1 | Initial Electron Windows app, robust local projects and import/relink, editor, persistent Codex/Claude Code support where proven, checkpoints, basic templates and export, CI | Installable, recovery-tested alpha for owner/test group |
+| v0.2 | Mature agent experience, semantic tools, stronger review, model budget controls, practical transcription/captions | Repeatable routine tasks with measurable reliability |
+| v0.3 | Richer media intelligence, beat/B-roll workflows, vertical versions, template/skill library, proxy optimizations as needed | Useful editing workflows validated on real footage |
+| v0.4+ | Parallel proposals/branching, selective merge, advanced creative shots, optional remote review and provider routing | Only features justified by actual usage and benchmark evidence |
+
+Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketplace, cloud sync and AI footage generation are not committed roadmap items. Evaluate individually. Do not add features simply for parity with upstream or a conventional NLE.
+
+## Decision register
+
+| ID | Status | Decision and rationale | Revisit trigger |
+| --- | --- | --- | --- |
+| D01 | Baseline | Kator: agent-native, local-first editing IDE; editable output and human control | Product validation disproves target workflow |
+| D02 | Baseline | TypeScript-first, React; maximize upstream reuse | Measured blocker or compelling reuse evidence || D03 | Baseline | Electron for initial packaging after Phase 0 | Packaging/security/performance evidence |
+| D04 | Baseline | Four workspace packages during Phase 0 | Demonstrated extraction boundary |
+| D05 | Baseline | T3 Code orchestration patterns/adapters, OpenFilm editor/runtime, UI SDK interaction behaviors | Gate evidence on extraction, licensing or incompatibility |
+| D06 | Baseline | `film.html` sole canonical composition; no second writable timeline | Failed precision/round-trip requirement; explicit migration ADR |
+| D07 | Baseline | Human and agent persistent edits share server-validated commands | No bypass; contract may evolve |
+| D08 | Baseline | UI tools transient; editor tools revisioned and headless-capable | No persistent mutation through an unvalidated UI path |
+| D09 | Baseline | Shared read-only original media; Git tracks lightweight creative docs | Asset portability or recovery evidence |
+| D10 | Baseline | Staged proposals, explicit review, stale rejection, override/lock protection | Refine merge UX, not integrity invariant |
+| D11 | Baseline | Local analysis, semantic plans, parameterized templates and deterministic lint enable economy models | Benchmark tunes tools and context, not goal |
+| D12 | Proposed | Three initial templates: editorial title, lower third, callout | Gate 5 selects minimal practical set |
+| D13 | Proposed | Explicit model selection, one repair attempt, no automatic escalation in Phase 0 | Agent evaluation and user budget policy |
+| D14 | Deferred | Custom Canvas timeline, native NLE, Rust/Tauri migration | Profiled performance limit and alternative comparison |
+| D15 | Deferred | Parallel delegation/worktrees, remote/Tailscale and mobile editing | Stable v0.1 and clear demand |
+| D16 | Baseline | Generated code and agent writes isolated; no inherited host privileges | No relaxation without threat-model review |
+| D17 | Baseline | Public repository from the documentation baseline; basic CI from first commit | Owner-approved visibility change or disclosure risk |
+| D18 | Proposed | MIT distribution intent; preserve upstream and dependency notices | Exact license/branding/binary audit before release |
+| D19 | Baseline | No permanent fork until integration evidence | Gate 1–6 decision |
+
+| D20 | Baseline | Product Kator (កាត់ត), `kator` CLI/repo, `.kator` project, planned `@kator/*` scope | Name clearance conflict |
+| D21 | Baseline | Approved K + lime chevron mark; flat assets; see BRAND.md | Accessibility or similarity findings |
+
+## Risk register and unresolved questions
+
+| Risk / question | Impact | Mitigation / evidence needed |
+| --- | --- | --- |
+| T3 backend tightly coupled to its original app | High | Measure minimum extraction path; use narrow provider adapter if full server reuse is costly |
+| OpenFilm's timing representation or editor hooks insufficient | High | Test round-trip at rational fps, VFR, audio sync, stable IDs; migrate only by ADR if necessary |
+| Browser-based rendering too slow for real footage | High | Benchmark existing engine first; proxies, targeted optimizations or alternate renderer only after evidence |
+| Provider CLI can bypass staged edit permissions | Critical | Verify OS/process confinement and supported permission modes; disable unsafe capabilities if not enforceable |
+| Generated HTML/JS escapes renderer or reads secrets | Critical | Negative tests for host access, network, filesystem and IPC; templates-only fallback |
+| UI SDK beta churn / WebMCP bridge unavailable | Medium | Pin exact release, wrap adapter, fall back to minimal tested React controls/explicit RPC bridge |
+| Git/filesystem/SQLite state diverges on crash | High | Journal and recovery tests; one canonical source; refuse writes until reconciled |
+| Local analysis produces misleading shot rankings | Medium | Expose confidence and provenance; human review; benchmark heuristic usefulness |
+| Economy model fails despite tools | Medium | Compare model/tool/context changes, bounded repairs, explicit escalation; no premature 90/10 claim |
+| External providers receive sensitive footage | High | Consent and context policy, minimal payloads, record provider capabilities and applicable terms |
+| Large media, caches and proxies exhaust disk | Medium | Shared originals, quotas, disposable cache, cleanup jobs scoped to owned files |
+| Khmer fonts/captions fail in render | Medium | Pinned licensed fonts, multilingual fixtures, glyph/overflow checks and ASR evaluation |
+| Dependency/binary/branding restrictions | High | Audit exact pinned refs and distribution artifacts; no public release before review |
+| Project name availability | Low | Trademark/domain/package-name search before public branding; Kator is the selected name; clearance remains pending |
+
+Open decisions for Gate 1: actual upstream commits, package manager and Node version, exact API/adapter reuse, import/link strategy, renderer security boundary and supported codecs, real provider availability. Gate 2–6 resolve preview timing support, safe persistence ordering, benchmark hardware, practical template selection and performance thresholds. The initial architecture is sufficiently defined to start the audit; these are not reasons to restart general framework research.
+
+## Upstream reference index
+
+These are the upstream links and ideas discussed during planning. They are reference pointers, not a newly verified source audit in this documentation deliverable. Gate 1 must confirm current repository contents, licenses, exact versions and API names, and record immutable commit URLs.
+
+| Project/resource | Reference | Expected area to inspect |
+| --- | --- | --- |
+| T3 Code | https://github.com/pingdotgg/t3code | Provider adapters, server/client contract, process lifecycle, sessions, checkpointing, branding |
+| T3 architecture | https://github.com/pingdotgg/t3code/blob/main/docs/internals/01_architecture.md | Execution environment ownership and RPC boundaries; verify path at pin |
+| OpenFilm | https://github.com/openfilm/openfilm | `film.html`, overrides, editor, CLI, plugins, renderer and verification |
+| UI SDK | https://github.com/vercel-labs/ui and https://ui-sdk.dev/ | Framework-neutral behaviors, React adapter, agent tools, beta stability |
+| FFmpeg | https://ffmpeg.org/ | Probing, media processing, encoding, binary licensing |
+| whisper.cpp | https://github.com/ggml-org/whisper.cpp | Local transcription and timestamps |
+| OpenCV | https://opencv.org/ | Optional local visual signals, not needed by default |
+| Playwright | https://playwright.dev/ | Browser integration and deterministic rendering environment |
+| Electron | https://www.electronjs.org/ | Later desktop packaging and security guidance |
+
+Remotion was considered but is not the baseline creative runtime. OpenChatCut and other agentic video editors were discussed as landscape references, not selected dependencies. Svelte, Web Components, WebCodecs and Tauri were considered; React/Electron/OpenFilm are preferred initially for direct reuse. Do not treat alternative evaluation as a commitment to implement multiple engines.

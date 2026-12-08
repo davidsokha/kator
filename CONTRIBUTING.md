@@ -1,0 +1,3 @@
+# Contributing to Kator
+
+Kator is experimental and documentation-first. Read [README](README.md), [AGENTS](AGENTS.md), and [Phase 0](docs/06-phase-0.md). Open a scoped issue before substantial changes. Use focused PRs, document exact checks and provenance, and do not include personal media, secrets, session data or unlicensed fixtures. Contributions are intended to be MIT-licensed; preserve third-party notices. Do not add dependencies or rewrite upstream systems without evidence. Real model calls are opt-in and never a CI requirement. Report vulnerabilities privately using [SECURITY.md](SECURITY.md).

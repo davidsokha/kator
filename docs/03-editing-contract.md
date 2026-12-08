@@ -1,0 +1,87 @@
+# 03 — Editing and data contracts
+
+## Canonical project
+
+`film.html` is the initial canonical composition, interpreted using the pinned OpenFilm format. A typed in-memory representation and serialized editing plans are derived views/instructions, not a parallel `timeline.json`. If the upstream format cannot meet timing or round-trip requirements, stop and record an explicit migration decision; do not introduce two writable timelines.
+
+```text
+Example.kator/
+  film.html              # authoritative composition
+  project.json           # metadata and project identity
+  AGENTS.md              # project-specific creative guidance
+  assets/manifest.json   # stable logical asset references
+  shots/*.html           # procedural compositions and templates
+  .git/                  # lightweight creative history
+External workspace/
+  originals/             # imported/referenced media
+  proxies/               # derived media
+  analysis/              # fingerprints, transcripts, scenes, contact sheets  cache/                 # thumbnails, waveforms, temporary render files
+  runtime.sqlite         # sessions, jobs, proposals and indexes
+```
+
+Layout is a proposed convention; Gate 1 must verify OpenFilm-relative paths and supported asset resolution. Original media can be referenced in place or copied once by explicit import policy. A stable asset ID resolves through the registry to an approved file; persist relative/logical references where possible. Relinking requires fingerprint/metadata checks and an explicit decision for mismatched content. Never silently overwrite source files. Worktrees, when later enabled, reference the shared read-only asset pool rather than copying large files. Hard links alone do not enforce read-only behavior; enforce access permissions and use brokered reads or immutable copies where needed.
+
+Asset records should carry stable ID, locator, fingerprint, media kind, stream metadata, source duration/time base, rotation, and derived-cache references. Hashing strategy is proposed: strong content fingerprint for verified identity; size/mtime may be a quick invalidation hint, not proof. Cache keys include asset fingerprint, algorithm/configuration and version. Analysis and proxy generation never change original media.
+
+## Timing and editing invariants
+
+- Use integer frame positions for constant-rate output and rational time bases (e.g. 30000/1001 fps). Keep source PTS/time bases for variable-frame-rate assets; do not repeatedly round floating-point milliseconds.
+- Specify interval semantics internally as half-open `[start,end)`. Quantize only at well-defined boundaries; preserve precision through serialization. Verify representation compatibility in Gate 2.
+- Video trims must stay within source bounds. Audio calculations use sample positions or rational time; ensure offsets, resampling and export mapping preserve synchronization.
+- Track stacking, intended overlaps, transitions, gaps, mute/solo and speed changes must have explicit semantics before supporting them. Do not infer unsupported effects.
+- Stable track, clip and element IDs survive reorder/trim; splitting creates a new ID for the new segment. Unknown upstream attributes must survive a round trip or be rejected explicitly.
+- Missing media, invalid references, invalid durations, unsupported mutations and stale revisions fail clearly, not through silent fallback.
+
+## Command API (proposed contract)
+
+Illustrative types, not confirmed upstream API:
+
+```ts
+type EditRequest = {
+  projectId: string;
+  baseRevision: string;
+  requestId: string;
+  commands: EditCommand[];
+};
+type EditCommand =
+  | { kind: 'trim'; clipId: string; sourceIn: Time; sourceOut: Time }
+  | { kind: 'split'; clipId: string; at: Time }
+  | { kind: 'move'; clipId: string; trackId: string; at: Time }
+  | { kind: 'applyTemplate'; templateId: string; props: unknown }
+  | { kind: 'setOverride'; clipId: string; elementId: string; property: string; value: unknown };
+type Time = { ticks: string; rateNumerator: number; rateDenominator: number };
+```
+
+Define Time as `ticks × rateDenominator / rateNumerator` seconds, with positive rational rate, validated integer tick string and explicit conversion functions. Command schemas may be amended after upstream inspection. No arbitrary shell command, path or executable code is accepted through editing DTOs. Template props are schema-validated per template/version.
+
+Both manual changes and semantic tools lower to these validated primitives. Server checks project permission, base revision, target IDs, locks, asset bounds and structural lint. Commands in a batch succeed together or leave the canonical composition unchanged. Drag/scrub interaction may preview continuously; commit one meaningful transaction on completion.
+
+## Proposal lifecycle and persistence
+
+```mermaid
+stateDiagram-v2
+  [*] --> Draft
+  Draft --> Invalid: validation fails
+  Draft --> Reviewable: validation passes
+  Reviewable --> Rejected: user rejects
+  Reviewable --> Stale: base changed
+  Reviewable --> Applied: approve + revalidate + commit
+  Stale --> Draft: explicit replan/rebase
+  Invalid --> Draft: targeted repair
+  Applied --> [*]
+  Rejected --> [*]
+```
+
+An agent receives the current revision and edits a staged proposal, not the accepted project. Approval is bound to project, proposal content hash and base revision. Revalidate immediately before apply; if the base changed, refuse and ask for replan or explicit rebase. No last-write-wins. Manual edits commit directly after validation, without an AI approval round-trip. Phase 0 may approve the whole proposal; per-change acceptance and dependency-aware merge are later.
+
+Use a per-project mutation lock, atomic file replacement and recoverable journal/staging for multi-file writes. Git and SQLite cannot be one atomic transaction with the filesystem: define recovery ordering, reconcile interrupted operations on restart, and refuse new writes on unreconciled state. Checkpoints record author/source, parent revision, summary and command/proposal IDs. Restore creates a new accepted revision rather than deleting history. Tests must simulate crash and duplicate requests. Idempotency keys return prior outcomes or reject payload mismatches.
+
+## Human overrides and agent code
+
+Adopt OpenFilm's structured override idea with stable element identity (e.g. `data-frame-id` where supported), explicit property locks and conflict checks. Manual overrides and locks are not identical: a normal override can be edited by an authorized operation, a lock requires explicit user unlock/approval. When a procedural shot is rewritten, preserved IDs and compatible property types allow reapplication. Missing IDs, duplicate IDs, incompatible types or dropped locked elements produce conflicts. Do not guess a replacement selector or silently discard the override.
+
+Agents should prefer validated editing tools. If an advanced agent writes raw HTML/JS for a custom shot, it writes only in an isolated staging area; validate and review its file diff before promotion. Never grant an agent unrestricted access to accepted project paths and then claim all edits are mediated by tools. Phase 0 may disable arbitrary agent file writes and use templates exclusively until isolation is proven.
+
+## Review model
+
+Show base and proposed revision, duration delta, added/removed/moved/trimmed clips, changed template parameters, lock conflicts, lint diagnostics and preview. Preview uses the same resolved assets and pinned renderer as export where feasible. Before/after time mapping is explicit when duration changes. A review is not evidence that every frame is correct; distinguish sampled checks from whole-sequence verification.

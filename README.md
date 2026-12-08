@@ -1,0 +1,44 @@
+# Kator
+
+<img src="assets/brand/logo.svg" alt="Kator icon" width="96" />
+
+**កាត់ត · Cut. Join. Create.**
+
+**The agent-native video editing IDE.** Local-first. Human-controlled. Agent-powered.
+
+**Documentation baseline:** 2026-12-07 · v0.2-draft · Pre-implementation
+
+Kator is a desktop-oriented video editing workspace where people and locally authenticated AI agents share an editable, non-destructive project. It combines the agent orchestration patterns of T3 Code, OpenFilm's creative runtime and project format, and UI SDK's interaction behaviors. Kator Core supplies deterministic editing commands, compact media context, validation, and reviewable revisions so routine work does not depend on expensive models.
+
+This repository pack is documentation only. No application, dependency pin, benchmark, license audit or integration has been completed by this deliverable.
+
+## Project status
+
+Experimental, pre-implementation. Intended public GitHub repository: `davidsokha/kator`. No binaries or application are available yet. See [brand guidelines](BRAND.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md), and [third-party audit plan](THIRD_PARTY_NOTICES.md).
+
+## Read in this order
+
+| Document | Purpose |
+| --- | --- |
+| [01 — Product brief](docs/01-product.md) | Vision, workflows, boundaries and user experience |
+| [02 — Architecture](docs/02-architecture.md) | Four-package prototype, ownership, upstream reuse and evolution |
+| [03 — Editing and data contracts](docs/03-editing-contract.md) | Canonical project, timing, commands, revisions and overrides |
+| [04 — Agent and model efficiency](docs/04-agent-intelligence.md) | Provider runtime, semantic tools, analysis, templates and budgets |
+| [05 — Security and reliability](docs/05-security-reliability.md) | Threat model, isolation, persistence, linting and render verification |
+| [06 — Phase 0 implementation plan](docs/06-phase-0.md) | Sequencing, deliverables, gates, reference corpus and exit decision |
+| [07 — Testing and evaluation](docs/07-testing-evaluation.md) | Test matrix, model benchmark, performance and visual regression |
+| [08 — Roadmap and decision register](docs/08-roadmap-decisions.md) | Scope, decisions, risks, unresolved questions and upstream references |
+| [AGENTS.md](AGENTS.md) | Working rules for coding agents implementing this specification |
+
+## Status vocabulary
+
+- **Baseline:** agreed direction from the product discussions; change only with a documented decision.
+- **Proposed:** a concrete engineering default to evaluate, not a commitment or measured fact.
+- **Gate:** acceptance condition to verify with reproducible evidence.
+- **Deferred:** deliberately outside the Phase 0 scope.
+
+If a feasibility gate contradicts a baseline assumption, record evidence and amend the decision before expanding implementation. Favor a smaller working integration over a new abstraction or a permanent upstream fork.
+
+## First milestone
+
+Import three local clips, ask Codex for a 30-second showcase, inspect and accept a proposed edit, manually adjust a clip or title, then export a playable MP4. A second provider should exercise the same editing contract if adapter reuse is feasible. The prototype must preserve originals, reject stale edits, isolate generated content and report resource usage.
