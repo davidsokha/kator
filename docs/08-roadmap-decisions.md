@@ -19,7 +19,8 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | ID | Status | Decision and rationale | Revisit trigger |
 | --- | --- | --- | --- |
 | D01 | Baseline | Kator: agent-native, local-first editing IDE; editable output and human control | Product validation disproves target workflow |
-| D02 | Baseline | TypeScript-first, React; maximize upstream reuse | Measured blocker or compelling reuse evidence || D03 | Baseline | Electron for initial packaging after Phase 0 | Packaging/security/performance evidence |
+| D02 | Baseline | TypeScript-first, React; maximize upstream reuse | Measured blocker or compelling reuse evidence |
+| D03 | Baseline | Electron for initial packaging after Phase 0 | Packaging/security/performance evidence |
 | D04 | Baseline | Four workspace packages during Phase 0 | Demonstrated extraction boundary |
 | D05 | Baseline | T3 Code orchestration patterns/adapters, OpenFilm editor/runtime, UI SDK interaction behaviors | Gate evidence on extraction, licensing or incompatibility |
 | D06 | Baseline | `film.html` sole canonical composition; no second writable timeline | Failed precision/round-trip requirement; explicit migration ADR |
@@ -36,9 +37,12 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | D17 | Baseline | Public repository from the documentation baseline; basic CI from first commit | Owner-approved visibility change or disclosure risk |
 | D18 | Proposed | MIT distribution intent; preserve upstream and dependency notices | Exact license/branding/binary audit before release |
 | D19 | Baseline | No permanent fork until integration evidence | Gate 1–6 decision |
-
 | D20 | Baseline | Product Kator (កាត់ត), `kator` CLI/repo, `.kator` project, planned `@kator/*` scope | Name clearance conflict |
 | D21 | Baseline | Approved K + lime chevron mark; flat assets; see BRAND.md | Accessibility or similarity findings |
+
+| D22 | Proposed | Bounded local diagnostics; no Phase 0 remote analytics/crash reports; separate provider consent | Runtime egress/redaction evidence; explicit approved future policy |
+| D23 | Proposed | Portable versioned projects, explicit relink, backup before migration, owned-cache cleanup | Upstream format and recovery tests |
+| D24 | Proposed | Pin upstream provenance and release evidence; packaging/update channels after Phase 0 | Feasibility and distribution audit |
 
 ## Risk register and unresolved questions
 
@@ -53,6 +57,7 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | Git/filesystem/SQLite state diverges on crash | High | Journal and recovery tests; one canonical source; refuse writes until reconciled |
 | Local analysis produces misleading shot rankings | Medium | Expose confidence and provenance; human review; benchmark heuristic usefulness |
 | Economy model fails despite tools | Medium | Compare model/tool/context changes, bounded repairs, explicit escalation; no premature 90/10 claim |
+| Unexpected upstream telemetry or diagnostic leaks | High | Dependency and runtime egress audit, scoped consent, allowlisted local events and redaction tests |
 | External providers receive sensitive footage | High | Consent and context policy, minimal payloads, record provider capabilities and applicable terms |
 | Large media, caches and proxies exhaust disk | Medium | Shared originals, quotas, disposable cache, cleanup jobs scoped to owned files |
 | Khmer fonts/captions fail in render | Medium | Pinned licensed fonts, multilingual fixtures, glyph/overflow checks and ASR evaluation |

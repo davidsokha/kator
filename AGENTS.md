@@ -1,6 +1,6 @@
 # Kator — coding agent instructions
 
-Read `README.md` and the nine specifications in `docs/` before proposing implementation. This is the pre-implementation baseline, not evidence of completed work. Follow the current phase and decision register. If upstream evidence contradicts a decision, document the finding and propose a narrow ADR instead of silently changing direction.
+Read `README.md` and the twelve specifications in `docs/` before proposing implementation. This is the pre-implementation baseline, not evidence of completed work. Follow the current phase and decision register. If upstream evidence contradicts a decision, document the finding and propose a narrow ADR instead of silently changing direction.
 
 ## Non-negotiable rules
 
@@ -13,6 +13,10 @@ Read `README.md` and the nine specifications in `docs/` before proposing impleme
 - Keep Kator's MIT license intact; follow [trademark and brand policy](TRADEMARK.md), preserve upstream copyright/license notices and do not import assets or code without provenance and compatible terms. Do not claim trademark clearance or registration.
 - Reuse upstream code selectively; pin provenance, preserve notices, and record deviations. Avoid speculative rewrites, unrelated refactors and permanent forks before feasibility evidence.
 - Do not fabricate test results, costs, benchmarks, provider capabilities or licenses. Unavailable metrics are unavailable, not zero.
+
+## Privacy, lifecycle and maintenance rules (mandatory)
+
+Read [privacy commitments](PRIVACY.md), [telemetry and diagnostics](docs/10-telemetry-diagnostics.md), [project lifecycle](docs/11-project-lifecycle.md) and [release and maintenance](docs/12-release-maintenance.md). No undisclosed outbound requests, remote analytics SDKs, automatic crash uploads, session recording or fingerprinting. Local optional diagnostics are bounded and allowlisted; never log raw private content, credentials, paths or tool payloads. Provider consent is separate from telemetry; verify actual upstream egress. Export diagnostics locally with explicit review/share, and never clear project or recovery state as analytics. Reject unsupported project versions; preserve original media and recovery snapshots; clean only verified owned derived files. Document upstream pins, patches, notices and release evidence. No installer, updater or hosted telemetry in Phase 0.
 
 ## UI design rules (mandatory)
 

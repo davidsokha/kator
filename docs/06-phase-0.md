@@ -29,6 +29,10 @@ No implementation has begun in this documentation pack. The tasks below are sequ
 
 **Gate 6 — Evidence and exit.** Run tests in document 07, security tests in document 05, and the complete demonstration below. Benchmark the pinned upstream preview before deciding on proxies/Canvas/native components. Document unsupported media formats, renderer limitations and actual integration effort. Record go/no-go/conditional result for each upstream. A conditional result is not a passed gate.
 
+## Cross-cutting operational requirements
+
+Use [telemetry and diagnostics](10-telemetry-diagnostics.md), [project lifecycle](11-project-lifecycle.md) and [release and maintenance](12-release-maintenance.md) throughout the six existing gates. Gate 1 inventories upstream licensing, provenance and egress; Gate 2 tests import/relink/offline local editing; Gate 3 checks explicit provider consent and separation of diagnostics; Gate 4 retains the minimal shell and fixtures; Gate 5 records bounded local measurements and recovery; Gate 6 tests network behavior, redaction, retention, basic local support export, resource failures and applicable schema-version/recovery behavior. No hosted telemetry, installer/updater, backup scheduler, localization expansion or additional package. Evidence or explicit blockers are required; no claim of passed privacy/recovery gates from documentation alone.
+
 ## Demonstration script
 
 1. Start server and web client locally from a clean environment using documented commands.

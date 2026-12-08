@@ -45,6 +45,8 @@ Preview may use proxies; export resolves approved originals and the exact accept
 
 Record structured events for project revision, provider start/exit, proposals, approvals, analysis/render jobs, validation errors, crash recovery and resource usage. Logs are bounded and privacy-aware. Keep user-visible failure messages concise and include an identifier for debugging. Capture a project snapshot before migration or risky edits; a restore must be non-destructive to source assets. Document recovery after partial file commits, SQLite/Git mismatch and application restart. Keep derived data disposable/rebuildable. Do not assume that Git alone is a backup of original footage.
 
+See [telemetry and diagnostics](10-telemetry-diagnostics.md) for egress controls, allowlisted events, consent, retention and redaction; see [project lifecycle](11-project-lifecycle.md) for safe cleanup, portability and migration. Recovery records are not optional telemetry.
+
 ## Release checklist (later than Phase 0)
 
 Verify license obligations for each pinned dependency and distributed binary; preserve MIT notices and any applicable Apache notices. Inspect T3 Code branding policy; rebrand any distributed derivative as required. FFmpeg distribution obligations depend on the compiled configuration, codecs and linked libraries; review exact binary before packaging. Review fonts, stock footage, music, third-party templates, provider terms and telemetry. No public distribution until this is documented. This pack does not perform the audit or grant legal clearance.

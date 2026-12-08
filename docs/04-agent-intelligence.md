@@ -98,4 +98,4 @@ Potential economy models include available Flash, Haiku, DeepSeek or mini-tier c
 
 ## Structured diagnostics
 
-Return actionable errors such as `SOURCE_RANGE_OUT_OF_BOUNDS`, `STALE_REVISION`, `LOCKED_PROPERTY`, `MISSING_ASSET` or `TEMPLATE_PROPS_INVALID`, with clip ID, relevant limit and possible correction. A failed repair ends in a reviewable failure, never an infinite loop or silent fallback. Log model usage, tool calls and retries when observable; if usage is not exposed by the provider, mark it unavailable.
+Return actionable errors such as `SOURCE_RANGE_OUT_OF_BOUNDS`, `STALE_REVISION`, `LOCKED_PROPERTY`, `MISSING_ASSET` or `TEMPLATE_PROPS_INVALID`, with clip ID, relevant limit and possible correction. A failed repair ends in a reviewable failure, never an infinite loop or silent fallback. Record allowlisted local usage metrics, tool counts and retries when observable, not raw tool arguments or prompts; follow [telemetry and diagnostics](10-telemetry-diagnostics.md) and provider-specific consent; if usage is not exposed by the provider, mark it unavailable.

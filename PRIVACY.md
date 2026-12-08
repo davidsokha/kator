@@ -1,0 +1,25 @@
+# Kator privacy commitments
+
+Status: pre-implementation policy for maintainer review. No Kator application or telemetry service is currently released. These are design requirements, not a claim that the prototype has passed privacy tests.
+
+## Local by default
+
+Kator is intended to edit and render local projects without a Kator account, hosted backend or analytics connection. Original media, projects, derived media and session history stay on the user's machine unless the user explicitly authorizes a specific transfer. Users retain their rights in their own content; using Kator does not grant the project maintainers rights to that content.
+
+Local operational diagnostics and available performance/agent usage statistics are enabled by default, bounded and inspectable; optional metrics may be disabled. Required recovery journals are separate from optional diagnostics. Kator does not send automatic product analytics or crash reports during Phase 0. Advertising trackers, session recording and device fingerprinting are out of scope permanently under this policy.
+
+## External services
+
+Local provider authentication does not mean local model inference. When a user chooses a remote AI provider, approved prompts and limited project context may be transmitted to that provider under its own terms and privacy practices. Kator must disclose destination, purpose and categories of context before enabling the transfer, enforce limits and offer a local/manual workflow when consent is declined. No full original media transfer by default. A provider's own diagnostic or telemetry behavior must be audited and disclosed; unsupported isolation or unexpected outbound behavior is a blocker for integration, not a promise of control over another company's systems.
+
+Future update checks, downloads and optional analytics are separate purposes. Disclose their network behavior independently; consent to an AI provider is not consent to analytics, and checking for updates is not consent to upload project data.
+
+## Diagnostics and sharing
+
+Diagnostic logs exclude raw prompts, media, thumbnails, transcripts, paths, credentials and other sensitive payloads by default. Support reports are generated locally, sanitized, previewable and shared only by a separate deliberate action. Proposed local retention is 30 days with a storage cap; actual values and controls must be verified before release. Clearing diagnostics must not delete projects, creative history or required recovery records.
+
+Any later remote analytics or automatic crash reporting requires a separate approved design, explicit opt-in (off by default), documented fields/destination/retention, revocation, deletion procedures and tested redaction. Do not describe data as anonymous unless re-identification risks are evaluated, including transport metadata such as IP addresses.
+
+## Contact and changes
+
+Use the official repository for general policy questions without posting private data. For sensitive matters follow [SECURITY.md](SECURITY.md) and request a private contact channel. Review this policy before distributing any application; update it when the actual data flows change and obtain fresh permission for material expansions. See the [technical telemetry specification](docs/10-telemetry-diagnostics.md) for implementation and testing requirements.

@@ -15,13 +15,16 @@ Example.kator/
 External workspace/
   originals/             # imported/referenced media
   proxies/               # derived media
-  analysis/              # fingerprints, transcripts, scenes, contact sheets  cache/                 # thumbnails, waveforms, temporary render files
+  analysis/              # fingerprints, transcripts, scenes, contact sheets
+  cache/                 # thumbnails, waveforms, temporary render files
   runtime.sqlite         # sessions, jobs, proposals and indexes
 ```
 
 Layout is a proposed convention; Gate 1 must verify OpenFilm-relative paths and supported asset resolution. Original media can be referenced in place or copied once by explicit import policy. A stable asset ID resolves through the registry to an approved file; persist relative/logical references where possible. Relinking requires fingerprint/metadata checks and an explicit decision for mismatched content. Never silently overwrite source files. Worktrees, when later enabled, reference the shared read-only asset pool rather than copying large files. Hard links alone do not enforce read-only behavior; enforce access permissions and use brokered reads or immutable copies where needed.
 
 Asset records should carry stable ID, locator, fingerprint, media kind, stream metadata, source duration/time base, rotation, and derived-cache references. Hashing strategy is proposed: strong content fingerprint for verified identity; size/mtime may be a quick invalidation hint, not proof. Cache keys include asset fingerprint, algorithm/configuration and version. Analysis and proxy generation never change original media.
+
+See [project lifecycle](11-project-lifecycle.md) for schema-version refusal, portability, relink, backups and resource ownership requirements.
 
 ## Timing and editing invariants
 

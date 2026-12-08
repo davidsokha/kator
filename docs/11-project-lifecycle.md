@@ -1,0 +1,35 @@
+# 11 — Project lifecycle, portability and resources
+
+Status: proposed operational baseline. Extends [editing contracts](03-editing-contract.md) and [security](05-security-reliability.md); does not create another canonical timeline or a new workspace package.
+
+## 1. Ownership and format
+
+The user owns their content and controls the project folder. Kator-managed metadata declares a project identity, explicit schema version and compatible composition/template versions; verify actual format fields with OpenFilm before finalizing them. Keep accepted creative state in film.html and related lightweight project files; Git is history, SQLite is runtime/recovery state. Keep provider credentials and machine-local preferences outside portable project files. Do not embed absolute paths in portable references where logical/relative IDs suffice.
+
+Opening an unknown newer schema must refuse writes with actionable explanation, or use a genuinely safe read-only mode. Never silently downgrade, drop unknown attributes or overwrite an unreadable project with an empty one.
+
+## 2. Open, import, move and relink
+
+Import policy explicitly distinguishes linking existing media versus copying to a managed location. Original source files are read-only to editing/analysis. Asset identity uses verified fingerprint and relevant stream metadata; size/mtime are hints only. Missing media remains a visible unresolved reference; offer relink without silently replacing content. A mismatched fingerprint requires explicit replacement approval and revalidation of affected timing, caches and proposals. Respect Unicode paths, Khmer and spaces, case differences, removable drives, symlinks/junctions and containment.
+
+A portable project export (later UI) includes accepted creative files, manifest, needed template/version metadata and optional lightweight history, with media inclusion explicit. It excludes credentials, provider sessions by default, caches and machine-local settings. A manifest records what is omitted and how to relink. Copy or move to a new directory must not change originals or reuse another project's runtime identity inadvertently. Verify target path, free space, hashes and rights; stage before publishing, refuse unexpected overwrite, handle cancellation without leaving a misleading complete archive.
+
+## 3. Backup, migrations and recovery
+
+A Git checkpoint is not a media backup. Document exactly which files a checkpoint, project copy and full backup protect. Before schema migrations or risky operations create and verify a recoverable snapshot of affected durable files, journal migration steps and maintain original media references. If backup or migration fails, stop writes and provide recovery instructions. Repeat migrations safely or restore pre-migration state; test interrupted operations and incompatible future versions. Do not delete old data simply to make a migration pass.
+
+Maintain server-side project mutation locking and revision checks across windows/processes. Reconcile interrupted filesystem, Git and SQLite changes before accepting new edits. Restore creates a new accepted revision, not destructive history truncation. Preserve the distinction between user-deleted project data, recoverable drafts, and disposable caches. Never promise recovery after data loss without verified backup.
+
+## 4. Resource lifecycle
+
+Derived artifacts include proxies, thumbnails, waveforms, transcripts, contact sheets and temporary render outputs; transcripts and images remain private content despite being rebuildable. Use fingerprint + algorithm/version/configuration cache keys. Invalidate only affected artifacts. Cache indexes must record ownership and active job leases; cleanup only Kator-owned derived paths, never linked originals, user exports or required recovery state. Canonicalize paths at open/delete, reject escaping symlinks/junctions, do not follow unexpected targets.
+
+Set configurable cache limits based on disk and workload evidence. Check free space before copy/proxy/export, reserve reasonable headroom, pause or fail clearly on exhaustion; never purge originals. Bound worker concurrency and queue size, release locks/leases on failure or cancellation, recover orphan staging on restart, and keep partial export distinct from completed output. Publish completed exports atomically where filesystem semantics permit and only after validation. Do not silently overwrite existing exports.
+
+## 5. Language and portability
+
+English-first interface for Phase 0; keep new user-facing strings separable from logic, avoid concatenating translatable fragments, use explicit timecode and locale-aware numeric display without changing persisted formats. Khmer-ready Unicode paths, text input, captions and titles; test font fallback, shaping, long labels, mixed Latin/Khmer text and renderer/export parity with licensed fonts. Translation completeness and full localization are later, not Phase 0 requirements.
+
+## 6. Acceptance and phase boundaries
+
+Gate 2 exercises import, close/reopen, missing asset/relink and original hashes. Gate 5 exercises checkpoint/restore and stale proposal behavior. Gate 6 exercises crash/migration boundary fixtures as applicable, cancellation, disk exhaustion, Unicode paths and cleanup containment. If schema migration is not yet implemented, explicitly refuse unsupported versions and test refusal rather than inventing migration success. Basic CLI/manual copy and restore instructions suffice for feasibility. Full backup scheduler, archive UX, cloud sync, automatic repair and localization expansion are deferred.

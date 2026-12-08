@@ -29,7 +29,14 @@ Experimental, pre-implementation. Intended public GitHub repository: `davidsokha
 | [07 — Testing and evaluation](docs/07-testing-evaluation.md) | Test matrix, model benchmark, performance and visual regression |
 | [08 — Roadmap and decision register](docs/08-roadmap-decisions.md) | Scope, decisions, risks, unresolved questions and upstream references |
 | [09 — UX/UI guidelines](docs/09-ux-ui-guidelines.md) | Workspace design, interaction patterns, component rules, accessibility and visual acceptance |
+| [10 — Telemetry and diagnostics](docs/10-telemetry-diagnostics.md) | Local metrics, consent, retention, egress and support exports |
+| [11 — Project lifecycle](docs/11-project-lifecycle.md) | Portability, relinking, migration, recovery and resources |
+| [12 — Release and maintenance](docs/12-release-maintenance.md) | Upstream governance, packaging, updates and support |
 | [AGENTS.md](AGENTS.md) | Working rules for coding agents implementing this specification |
+
+## Privacy and community
+
+Local editing and rendering must not require a Kator account or telemetry service. Phase 0 uses bounded local diagnostics and no remote product analytics or automatic crash reporting. Remote AI providers may receive explicitly approved context. See [privacy commitments](PRIVACY.md) and [community code of conduct](CODE_OF_CONDUCT.md). These are pre-implementation requirements, not verified application behavior.
 
 ## License and branding
 
