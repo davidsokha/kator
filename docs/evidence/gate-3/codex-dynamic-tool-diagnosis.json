@@ -1,0 +1,51 @@
+{
+  "version": "codex-cli 0.174.0",
+  "historicalItemTypes": [
+    [
+      {
+        "status": "completed",
+        "itemTypes": [
+          "userMessage",
+          "agentMessage",
+          "agentMessage"
+        ]
+      }
+    ]
+  ],
+  "readOnlyLiveAttempt": {
+    "model": "gpt-6.2-sol",
+    "effort": "low",
+    "account": "chatgpt",
+    "nativeThreadCreated": true,
+    "toolRequests": 0,
+    "acceptedRequests": 0,
+    "rejectedRequests": 0,
+    "agentDeltas": 23,
+    "completed": true,
+    "itemTypes": [
+      "userMessage",
+      "agentMessage",
+      "agentMessage"
+    ],
+    "projectUnchanged": true,
+    "submittedToolCount": 1
+  },
+  "offlineFixture": [
+    {
+      "registrationShape": "function",
+      "threadStartAccepted": true,
+      "fixtureRequests": 2,
+      "modelRequestAdvertisedKatorTool": false,
+      "forcedCallbackObserved": true,
+      "correlatedToolResultReachedFixture": true
+    },
+    {
+      "registrationShape": "namespace",
+      "threadStartAccepted": true,
+      "fixtureRequests": 2,
+      "modelRequestAdvertisedKatorTool": false,
+      "forcedCallbackObserved": true,
+      "correlatedToolResultReachedFixture": true
+    }
+  ]
+}

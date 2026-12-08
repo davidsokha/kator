@@ -10,6 +10,12 @@ import { createRationalTime } from '@kator/core';
 import { ProjectManager, ScopedProjectToolRouter, sha256Hex } from './index.js';
 import { PROPOSAL_JSON_SCHEMA } from './agent/cli-runner.js';
 
+import {
+  correlateAppServerResponse,
+  dispatchSummaryTool,
+  registerSummaryTool,
+} from './agent/codex-dynamic-tool-probe.js';
+
 const args = process.env['KATOR_CODEX_APP_SERVER_ARGS'];
 const model = 'gpt-6.2-sol';
 const toolSpecs = [
@@ -59,7 +65,7 @@ async function withAppServer<T>(
     send({ id, method, params });
     for (let i = 0; i < 128; i++) {
       const response = await receive();
-      if (response.id === id && !response.method) {
+      if (correlateAppServerResponse(response, id)) {
         if (response.error) throw new Error(`${method} rejected (RPC ${response.error.code}): `);
         return response.result;
       }
@@ -92,7 +98,37 @@ async function withAppServer<T>(
   }
 }
 
-it.skipIf(!args)(
+const readOnly = process.env['KATOR_CODEX_READ_ONLY'] === '1';
+function recordProbe(evidence: unknown): void {
+  const file = process.env['KATOR_CODEX_PROBE_EVIDENCE'];
+  if (file) fs.writeFileSync(file, JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
+}
+const historyOnly = process.env['KATOR_CODEX_HISTORY_ONLY'] === '1';
+it.skipIf(!args || !historyOnly)(
+  'classifies persisted items from the dedicated synthetic profile',
+  async () => {
+    await withAppServer(async (rpc) => {
+      const listing = await rpc.request('thread/list', { cwd: '/work', limit: 5 });
+      const output = [];
+      for (const item of listing.data) {
+        const { thread } = await rpc.request('thread/read', {
+          threadId: item.id,
+          includeTurns: true,
+        });
+        output.push(
+          thread.turns.map((turn: { status: string; items: { type: string }[] }) => ({
+            status: turn.status,
+            itemTypes: turn.items.map((entry) => entry.type),
+          })),
+        );
+      }
+      recordProbe({ persistedTurnItems: output });
+    });
+  },
+  45_000,
+);
+
+it.skipIf(!args || historyOnly)(
   'runs one synthetic Codex conversation with Kator tools and native recovery',
   async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-native-acceptance-'));
@@ -155,6 +191,83 @@ it.skipIf(!args)(
         initialFilmHtml,
       });
 
+      if (readOnly) {
+        const observed = {
+          model,
+          effort: 'low',
+          account: 'unchecked' as string,
+          submittedToolCount: 0,
+          nativeThreadCreated: false,
+          toolRequests: 0,
+          acceptedRequests: 0,
+          rejectedRequests: 0,
+          agentDeltas: 0,
+          completed: false,
+          itemTypes: [] as string[],
+          projectUnchanged: false,
+        };
+        const before = projectManager.readState().filmHtml;
+        try {
+          await withAppServer(async (rpc) => {
+            observed.account = 'chatgpt';
+            const config = registerSummaryTool(model);
+            const { thread } = await rpc.request('thread/start', config);
+            observed.submittedToolCount = config.dynamicTools.length;
+            observed.nativeThreadCreated = typeof thread.id === 'string';
+            const { turn } = await rpc.request('turn/start', {
+              threadId: thread.id,
+              model,
+              effort: 'low',
+              input: [
+                {
+                  type: 'text',
+                  text: 'Call the get_project_summary tool now with no arguments. Read the projectId from its result, then reply with that value alone. Do not guess or answer without calling it.',
+                  text_elements: [],
+                },
+              ],
+            });
+            for (let i = 0; i < 1000; i++) {
+              const msg = await rpc.receive();
+              if (msg.method && msg.id !== undefined) {
+                if (msg.method === 'item/tool/call') observed.toolRequests++;
+                const result = await dispatchSummaryTool(
+                  msg,
+                  { threadId: thread.id, turnId: turn.id },
+                  async () =>
+                    (
+                      await new ScopedProjectToolRouter(projectManager).execute({
+                        sessionId: thread.id,
+                        toolName: 'get_project_summary',
+                        args: {},
+                      })
+                    ).result,
+                );
+                rpc.send(result.response);
+                if (result.accepted) observed.acceptedRequests++;
+                else observed.rejectedRequests++;
+              } else if (msg.method === 'item/agentMessage/delta') {
+                observed.agentDeltas++;
+              } else if (
+                msg.method === 'item/completed' &&
+                typeof msg.params?.item?.type === 'string'
+              ) {
+                observed.itemTypes.push(msg.params.item.type);
+              } else if (msg.method === 'turn/completed' && msg.params?.turn?.id === turn.id) {
+                observed.completed = msg.params.turn.status === 'completed';
+                break;
+              }
+            }
+          });
+          expect(observed.completed).toBe(true);
+          expect(observed.acceptedRequests).toBe(1);
+          expect(projectManager.readState().filmHtml).toBe(before);
+        } finally {
+          observed.projectUnchanged = projectManager.readState().filmHtml === before;
+          recordProbe(observed);
+          projectManager.close();
+        }
+        return;
+      }
       const evidence = {
         toolCalls: [] as string[],
         streamedEvents: 0,
