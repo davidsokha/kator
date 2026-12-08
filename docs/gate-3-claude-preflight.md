@@ -1,6 +1,6 @@
-# Gate 3 — Claude Code native integration preflight
+# Gate 3 — Claude Code native integration
 
-**Status:** Offline acceptance passed on a real synthetic composition through documented interfaces only. Authenticated inference has not run. Claude compatibility remains a separately tracked Gate 3 outcome and does not block the Codex path in PR #10.
+**Status:** All nine acceptance checks passed with live authenticated inference on 2026-12-08 (`claude-opus-5-5`, medium effort, the owner's own claude.ai sign-in, contained). Claude Code is Kator's first validated provider. Commercial Terms acceptance remains a **release requirement** (section 8).
 
 Installed runtime: Claude Code `2.1.339`, an unmodified native ELF. Selected model and effort: `claude-opus-5-5` at `medium`.
 
@@ -73,33 +73,35 @@ No functional limitation was found on the documented route, so **Kator uses it**
 
 ## 6. The nine acceptance checks for Claude
 
-| Check | Offline (fixture model, real Kator tools) | Authenticated |
+Live runs used the contained profile after the owner's native sign-in, with no retries. See [live evidence](evidence/gate-3/claude-native-live-acceptance.json).
+
+| Check | Offline (fixture model) | Live |
 | --- | --- | --- |
-| Detect existing provider-managed authentication without extracting credentials | The contained `auth status` reports sanitized fields only. Host: first-party `claude.ai`. | **Passed:** after the owner's native sign-in, the contained profile reports `loggedIn: true`, `authMethod: claude.ai`, `apiProvider: firstParty`. The existing gateway allowlist was enough. |
-| Start a native conversation | Passed | Pending |
-| Stream conversation events into Kator | Passed | Pending |
-| Invoke a real Kator read-only tool during the turn | Passed | Pending |
-| Invoke a tool that stages an editing proposal | Passed | Pending |
-| Apply changes only after explicit user approval | Passed (exact reference match) | Pending |
-| Continue the same native conversation across multiple turns | Passed | Pending |
-| Resume the conversation after reopening the project | Passed | Pending |
-| Handle cancellation and runtime failure without unintended changes | Passed (`SIGINT`) | Pending |
+| Detect existing provider-managed authentication without extracting credentials | Passed | **Passed**: `loggedIn: true`, `authMethod: claude.ai`, and Kator read status fields only |
+| Start a native conversation | Passed | **Passed**: Kator-assigned session ID, stable across all turns |
+| Stream conversation events into Kator | Passed | **Passed**: 149 `stream_event` frames in the editing run |
+| Invoke a real Kator read-only tool during the turn | Passed | **Passed**: `get_project_summary` through `ScopedProjectToolRouter` |
+| Invoke a tool that stages an editing proposal | Passed | **Passed**: `propose_revision` staged a `reviewable` trim of 0–90 at 30 fps |
+| Apply changes only after explicit user approval | Passed | **Passed**: composition byte-identical before approval, and the approved result exactly matches the reference |
+| Continue the same native conversation across multiple turns | Passed | **Passed**: the resumed turn continued the same session |
+| Resume the conversation after reopening the project | Passed | **Passed**: project reopened, then `--resume` in a new container |
+| Handle cancellation and runtime failure without unintended changes | Passed | **Passed**: `SIGINT` produced `error_during_execution` and exit 0, with no tool call and the composition unchanged |
 
-## 7. Owner steps before authenticated inference
+In both live runs the original media hash was unchanged and no containers remained. The read-only turn took 3.1 s. The three-turn editing run took 13.8 s, with 424, 335 and 0 output tokens. Most input came from the prompt cache. The CLI's `total_cost_usd` is its own estimate. The runs used the owner's subscription, so Kator incurred no API charge. Model and effort are the requested values. The CLI does not report its effective settings separately.
 
-1. **Review and accept Anthropic's Commercial Terms** and confirm the integration conditions. Kator cannot accept them on the owner's behalf.
-2. **Native sign-in** in the contained test profile, from an interactive terminal in the repository root:
+## 7. Reproducing the live runs
 
-   ```sh
-   node tests/gate-3-harness/verify-restricted-egress.mjs --claude-native-login
-   ```
+From the repository root, in an interactive terminal for the login step:
 
-   Follow Claude Code's own prompts and choose any sign-in method it offers. Then confirm with `--claude-native-status`, which prints only `loggedIn`, `authMethod` and `apiProvider`. The gateway currently allows `api.anthropic.com` and `platform.claude.com`. If the CLI needs another sign-in host, the denial will name it, and it will be recorded before any change.
+```sh
+node tests/gate-3-harness/verify-restricted-egress.mjs --claude-native-login
+node tests/gate-3-harness/verify-restricted-egress.mjs --claude-native-status
+node tests/gate-3-harness/verify-restricted-egress.mjs --claude-native-read
+node tests/gate-3-harness/verify-restricted-egress.mjs --claude-native-edit
+```
 
-3. **One bounded read-only turn** (`claude-opus-5-5`, medium) runs after both steps and owner approval:
+Kator makes no automatic retries, model changes or effort escalation. A usage-limit error is recorded as a failed turn and never triggers API billing.
 
-   ```sh
-   node tests/gate-3-harness/verify-restricted-egress.mjs --claude-native-read
-   ```
+## 8. Release requirement: Anthropic Commercial Terms
 
-   The remaining checks run with `--claude-native-edit` only if the read-only turn passes. Kator makes no automatic retries, model changes or effort escalation. A usage-limit error is recorded as a failed turn and never triggers API billing.
+Anthropic states that "preinstalling or running Claude Code in your products or services … requires agreeing to our Commercial Terms of Service". The owner treated the Gate 3 runs as personal use of their own installed Claude Code and subscription on their own machine. That is the same user-facing model T3 Code documents ("drives your Claude Code installation, login"), and T3 Code does not ask its users to accept Commercial Terms. Before Kator ships Claude support, the owner must accept the Commercial Terms or obtain clarification from Anthropic. This is not legal advice.

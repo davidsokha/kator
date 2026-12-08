@@ -54,7 +54,7 @@ Docker and the restricted gateway are test infrastructure. The chosen execution 
 
 ### Claude Code checklist
 
-Claude uses the same nine checks as Codex: the unmodified streaming CLI, the user's own native sign-in, `claude-opus-5-5` at medium effort, and no Agent SDK. See the [Claude preflight](gate-3-claude-preflight.md) for permitted paths, the protocol mapping, offline evidence and blockers. Authenticated Claude runs wait for owner confirmation of the published integration conditions.
+Claude uses the same nine checks as Codex: the unmodified streaming CLI, the user's own native sign-in, `claude-opus-5-5` at medium effort, and no Agent SDK. See the [Claude preflight](gate-3-claude-preflight.md) for permitted paths, the protocol mapping, offline evidence and blockers. All nine checks passed live on 2026-12-08, making Claude Code the first validated provider. Before release, Anthropic's Commercial Terms must be accepted or clarified.
 
 ### Authenticated Codex checklist
 

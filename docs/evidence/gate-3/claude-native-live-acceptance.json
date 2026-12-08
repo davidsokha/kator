@@ -1,0 +1,119 @@
+{
+  "executedOn": "2026-12-08",
+  "cliVersion": "2.1.339 (Claude Code)",
+  "auth": {
+    "method": "claude.ai",
+    "apiProvider": "firstParty",
+    "signIn": "owner via Claude Code's own `claude auth login` in the contained profile",
+    "katorReadCredentials": false
+  },
+  "containment": "unmodified binary read-only; claude-profile entrypoint (env -i, no API-key variables, no --bare) behind the existing restricted gateway; tools only via --mcp-config relay to Kator 0600 socket",
+  "requested": {
+    "model": "claude-opus-5-5",
+    "effort": "medium"
+  },
+  "readOnlyTurn": {
+    "route": "claude-code stream-json + --mcp-config stdio relay",
+    "mode": "live",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
+    "readOnly": true,
+    "toolCalls": [
+      "get_project_summary"
+    ],
+    "rejectedToolCalls": 0,
+    "streamEvents": 13,
+    "resultSubtypes": [
+      "success"
+    ],
+    "resultErrors": [],
+    "sessionIdStable": true,
+    "usage": [
+      {
+        "input_tokens": 4,
+        "cache_creation_input_tokens": 3275,
+        "cache_read_input_tokens": 3126,
+        "output_tokens": 47
+      }
+    ],
+    "reportedCostUsd": [
+      0.0277812
+    ],
+    "unchangedBeforeApproval": true,
+    "approvalApplied": false,
+    "approvedMatchesReference": false,
+    "nativeResume": false,
+    "cancellation": null,
+    "unchangedAfterCancellation": false,
+    "originalUnchanged": true,
+    "containersRemaining": 0,
+    "elapsedMs": 3111
+  },
+  "editingWorkflow": {
+    "route": "claude-code stream-json + --mcp-config stdio relay",
+    "mode": "live",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
+    "readOnly": false,
+    "toolCalls": [
+      "get_project_summary",
+      "propose_revision",
+      "get_project_summary"
+    ],
+    "rejectedToolCalls": 0,
+    "streamEvents": 149,
+    "resultSubtypes": [
+      "success",
+      "success",
+      "error_during_execution"
+    ],
+    "resultErrors": [
+      ""
+    ],
+    "sessionIdStable": true,
+    "usage": [
+      {
+        "input_tokens": 6,
+        "cache_creation_input_tokens": 5881,
+        "cache_read_input_tokens": 10253,
+        "output_tokens": 424
+      },
+      {
+        "input_tokens": 6,
+        "cache_creation_input_tokens": 394,
+        "cache_read_input_tokens": 12005,
+        "output_tokens": 335
+      },
+      {
+        "input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 0
+      }
+    ],
+    "reportedCostUsd": [
+      0.057602600000000004,
+      0.0698796,
+      0.0739306
+    ],
+    "unchangedBeforeApproval": true,
+    "approvalApplied": true,
+    "approvedMatchesReference": true,
+    "nativeResume": true,
+    "cancellation": {
+      "signal": "SIGINT",
+      "exit": {
+        "code": 0,
+        "signal": null
+      },
+      "resultSubtype": "error_during_execution",
+      "toolCallsAfterSignal": 0
+    },
+    "unchangedAfterCancellation": true,
+    "originalUnchanged": true,
+    "containersRemaining": 0,
+    "elapsedMs": 13843
+  },
+  "costNote": "reportedCostUsd is the CLI estimate; the runs used the owner subscription, so no API charge was incurred by Kator. Values are reported by the CLI and not independently verified.",
+  "retries": 0
+}
