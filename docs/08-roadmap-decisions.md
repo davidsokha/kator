@@ -86,7 +86,7 @@ Remotion was considered but is not the baseline creative runtime. OpenChatCut an
 
 ### ADR-G3-01 — Local providers and scoped tools
 
-**Decision:** Follow the [Gate 3 scope review](gate-3-scope-review.md). Evaluate a minimal Codex App Server stdio integration first. Then evaluate the smallest officially supported Claude Agent SDK or streaming CLI path against the same Kator tool and project contract. Preserve native conversation identity and distinguish native resume from local event replay. Keep Docker and the restricted gateway as test infrastructure unless an independent production need is demonstrated.
+**Decision:** Follow the [Gate 3 scope review](gate-3-scope-review.md). Evaluate a minimal Codex App Server stdio integration first. Then evaluate the unmodified official Claude streaming CLI against the same contract, with the Agent SDK as a secondary option. Track unresolved Claude compatibility separately from Codex Gate 3 acceptance. Preserve native conversation identity and distinguish native resume from local event replay. Keep Docker and the restricted gateway as test infrastructure unless an independent production need is demonstrated.
 
 Prioritize existing provider-managed local sign-in where officially supported and compatible with verified isolation. API-key authentication remains optional and requires explicit opt-in. Do not copy credentials, implement a token broker, or auto-select API billing. Claude subscription support is conditional on authorization for the exact integration. Host auth detection and offline fixtures are preflight evidence only.
 

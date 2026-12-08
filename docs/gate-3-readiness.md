@@ -47,7 +47,21 @@ The [scope review](gate-3-scope-review.md) supersedes earlier experimental launc
 | Deterministic CI | Valid commands commit atomically through the existing canonical composition. Invalid, stale, locked and out-of-range edits leave accepted state unchanged. Preserve replay, cancellation and crash recovery tests. |
 | Codex preflight | Version and App Server schema identified. Officially supported access to the existing authenticated installation is confirmed without credentials being read by Kator. Verify filesystem/process containment, restricted egress, no inherited unrelated tools or secrets, and explicit provider consent. |
 | Codex first | One synthetic conversation on `gpt-6.2-sol` at low effort. The agent calls the scoped summary and staged proposal tools. Approval applies through Kator validation. Reopen and verify canonical state and original hashes. Verify native identity, multi-turn, cancellation and supported resumption separately from event replay. |
-| Claude parity after Codex | Determine which native CLI or Agent SDK auth and tool integration is officially supported for Kator. Exercise the same project contract with `claude-opus-5-5` at medium effort. Report policy or capability blockers explicitly. |
+| Claude parity after Codex | Evaluate the unmodified official streaming CLI first. Consider the Agent SDK only if it is the smallest supported route. Track Claude compatibility separately if integration conditions remain unresolved. Exercise the same project contract with `claude-opus-5-5` at medium effort. Report policy or capability blockers explicitly. |
 | Live evidence | Record actual integration route, auth mode, model and effort where observable, latency, available usage, approval and integrity outcomes, and cleanup. Neither offline tests nor host login status establishes live acceptance. |
 
-Docker and the restricted gateway are test infrastructure. The chosen execution mode must still pass containment and egress checks. API keys and API spending authorization are optional and apply only to a separately authorized API run. No subscription credential handling or automatic billing fallback. Keep PR #10 open pending both authenticated workflows and owner approval.
+Docker and the restricted gateway are test infrastructure. The chosen execution mode must still pass containment and egress checks. API keys and API spending authorization are optional and apply only to a separately authorized API run. No subscription credential handling or automatic billing fallback. Keep PR #10 open pending the authenticated Codex workflow and owner merge approval. Claude compatibility can remain a separately tracked outcome.
+
+### Authenticated Codex checklist
+
+The following checklist applies to a real contained workflow. Offline protocol and fixture tests do not satisfy it.
+
+- [ ] Detect existing provider-managed authentication without extracting credentials.
+- [ ] Start a native authenticated conversation.
+- [ ] Stream conversation events into Kator.
+- [ ] Invoke a real Kator read-only tool during the turn.
+- [ ] Invoke a tool that stages an editing proposal.
+- [ ] Apply changes only after explicit user approval.
+- [ ] Continue the same native conversation across multiple turns.
+- [ ] Resume the conversation after reopening the project.
+- [ ] Handle cancellation and runtime failure without unintended changes.

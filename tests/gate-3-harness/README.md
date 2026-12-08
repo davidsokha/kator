@@ -25,3 +25,18 @@ The [scope review](../../docs/gate-3-scope-review.md) supersedes the dual-provid
 Run `node tests/gate-3-harness/detect-provider-auth.mjs` to check the installed CLIs' native status. The probe emits only version and authentication classification. It does not read credential files. Host results do not establish that the isolated provider is signed in.
 
 Run `node tests/gate-3-harness/verify-restricted-egress.mjs --subscription-network-check` for unauthenticated TLS reachability to the candidate CLI authentication and session hosts. This profile does not start an editing session. See [Gate 3 readiness](../../docs/gate-3-readiness.md) for the isolated native sign-in acceptance criteria. Host status and gateway reachability do not establish that the product can use those subscriptions. See the scope review for provider-specific requirements and blockers.
+
+## Codex App Server preflight
+
+With the Gate 2 image built, set `KATOR_CODEX_NATIVE_BIN` to the absolute path of the installed native Codex binary. Run the following from the repository root:
+
+```sh
+docker run --rm --network none --read-only --user 10001:10001 \
+  --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 \
+  --tmpfs /tmp:rw,nosuid,nodev,size=128m,uid=10001,gid=10001 \
+  --mount "type=bind,src=$KATOR_CODEX_NATIVE_BIN,dst=/opt/kator-codex,readonly" \
+  --mount "type=bind,src=$PWD/tests/gate-3-harness/probe-codex-app-server.mjs,dst=/opt/probe.mjs,readonly" \
+  --entrypoint node kator-gate2-harness:phase0 /opt/probe.mjs
+```
+
+The probe generates the installed binary's schema and checks initialization, signed-out account state and ephemeral thread allocation. It sends no prompt or provider credentials.
