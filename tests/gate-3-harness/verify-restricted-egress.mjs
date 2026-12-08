@@ -104,7 +104,6 @@ function resolveNativeCodex() {
   );
 }
 
-const runLive = process.argv.includes('--live-provider-app');
 const codexLogin = process.argv.includes('--codex-native-login');
 const codexStatus = process.argv.includes('--codex-native-status');
 const codexHistory = process.argv.includes('--codex-native-history');
@@ -120,15 +119,14 @@ let profileBinary;
 let codeModeHost;
 if (codexProfileProbe) {
   assert(
-    !runLive &&
-      [
-        codexLogin,
-        codexStatus,
-        codexHistory,
-        codexRead,
-        codexCancel,
-        process.argv.includes('--codex-native-edit'),
-      ].filter(Boolean).length === 1,
+    [
+      codexLogin,
+      codexStatus,
+      codexHistory,
+      codexRead,
+      codexCancel,
+      process.argv.includes('--codex-native-edit'),
+    ].filter(Boolean).length === 1,
     'Select only one Codex native profile operation',
   );
   assert(
@@ -142,30 +140,6 @@ if (codexProfileProbe) {
       executableElf(codeModeHost),
       `Codex code-mode host not found beside the native binary; dynamic tools would be unreachable`,
     );
-}
-
-if (runLive && (subscriptionNetworkCheck || process.env.KATOR_PROVIDER_AUTH_MODE !== 'api-key')) {
-  throw new Error(
-    'Select explicit api-key mode for the optional API acceptance path. Subscription execution awaits isolated native sign-in verification.',
-  );
-}
-if (runLive) {
-  assert(
-    process.env.KATOR_LIVE_PROVIDER_CONSENT === '1' &&
-      process.env.KATOR_ACCEPT_PROVIDER_BILLING_RISK === '1',
-    'Live runs require explicit owner consent and revised billing authorization',
-  );
-  for (const key of [
-    'KATOR_CODEX_BINARY',
-    'KATOR_CODEX_MODEL',
-    'KATOR_CODEX_EFFORT',
-    'OPENAI_API_KEY',
-    'KATOR_CLAUDE_BINARY',
-    'KATOR_CLAUDE_MODEL',
-    'KATOR_CLAUDE_EFFORT',
-    'ANTHROPIC_API_KEY',
-  ])
-    assert(process.env[key], `Missing ${key}`);
 }
 
 let gatewayCreated = false;
@@ -449,34 +423,6 @@ try {
     } else {
       execFileSync('docker', args, { stdio: 'inherit', timeout: codexLogin ? 300_000 : 10_000 });
     }
-  }
-  if (runLive) {
-    execFileSync(
-      'pnpm',
-      [
-        '--filter',
-        '@kator/server',
-        'exec',
-        'vitest',
-        'run',
-        'src/live-provider-acceptance.test.ts',
-        '--config',
-        '../../vitest.config.ts',
-      ],
-      {
-        cwd: path.resolve(here, '../..'),
-        timeout: 120_000,
-        stdio: 'inherit',
-        env: {
-          ...process.env,
-          KATOR_PROVIDER_FIXTURE: '0',
-          KATOR_PROVIDER_NETWORK_ID: networkInfo.Id,
-          KATOR_PROVIDER_GATEWAY_IPV4: gatewayAddress,
-          KATOR_PROVIDER_IMAGE_ID: docker(['image', 'inspect', image, '--format', '{{.Id}}']),
-          KATOR_LIVE_PROVIDER_EVIDENCE_PATH: path.join(evidenceDir, 'app-acceptance.json'),
-        },
-      },
-    );
   }
 } finally {
   if (profileClientAttempted) {

@@ -1,6 +1,6 @@
 # Gate 3 — Agent runtime, persistence, and CLI isolation evidence
 
-**Status:** Offline and gateway evidence below is historical. The [Gate 3 scope review](gate-3-scope-review.md) sets the current Codex-first acceptance path. Neither authenticated workflow has passed.
+**Status:** Offline and gateway evidence below is historical. The [Gate 3 scope review](gate-3-scope-review.md) sets the current Codex-first acceptance path. Codex passed its authenticated checks on 2026-12-08 (see the final section).
 
 Machine-readable summary evidence is preserved in [gate-3-summary.json](evidence/gate-3/gate-3-summary.json) against [Gate 3 readiness](gate-3-readiness.md).
 
@@ -138,4 +138,14 @@ Usage was 74,881 input tokens and 259 output tokens.
 
 The cancellation turn failed the test. The persisted thread shows that this turn started and was `interrupted` with only the user message, so no tool ran. The test sent `turn/interrupt` immediately after the `turn/start` response and recorded no acknowledgement. Codex has "no active turn" and "expected active turn id" interrupt errors, so the likely cause is that the interrupt arrived before the turn was active. This is unconfirmed: the test dropped the RPC error text and the runner output was truncated.
 
-The test now waits for `turn/started` before interrupting and records bounded error text. `--codex-native-cancel` repeats only the cancellation turn on the same native conversation. It needs owner approval for one more live turn.
+The test now waits for `turn/started` before interrupting and records bounded error text. `--codex-native-cancel` repeats only the cancellation turn on the same native conversation.
+
+**Cancellation (owner-authorized single turn): passed.** On the Phase B conversation:
+
+- `thread/resume` returned the same thread.
+- The turn started, Codex acknowledged `turn/interrupt`, and the turn completed as `interrupted`.
+- There were no tool requests.
+
+With this, every authenticated Codex check has passed: read-only, staging, pre-approval integrity, exact approval, multi-turn continuation, native resume, cancellation and original media. Usage for the cancellation turn is unavailable; the cancellation-only mode does not record it.
+
+**Scope:** like Claude, this validates the native acceptance path. The application `CodexCliAdapter` still uses the legacy route, and production containment is not established.

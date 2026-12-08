@@ -91,5 +91,20 @@
     ]
   },
   "diagnosis": "The third turn started and is persisted as interrupted with only the user message, so no tool ran. The test sent turn/interrupt immediately after the turn/start response and recorded no acknowledgement. The binary has 'no active turn' and 'expected active turn id' interrupt errors, so an interrupt sent before the turn was active is the likely cause. This is not confirmed.",
-  "fix": "Wait for the turn/started notification before turn/interrupt; record bounded RPC error and failure text; add --codex-native-cancel to repeat only the cancellation turn on the same native conversation."
+  "fix": "Wait for the turn/started notification before turn/interrupt; record bounded RPC error and failure text; add --codex-native-cancel to repeat only the cancellation turn on the same native conversation.",
+  "phaseB_cancellation": {
+    "command": "verify-restricted-egress.mjs --codex-native-cancel",
+    "result": "passed",
+    "recordedAt": "2026-12-08",
+    "approval": "owner-authorized single turn on the Phase B conversation",
+    "model": "gpt-6.2-sol",
+    "effort": "low",
+    "threadResumed": true,
+    "turnStarted": true,
+    "cancellationRequested": true,
+    "cancelledTurnStatus": "interrupted",
+    "toolRequests": 0,
+    "failure": null
+  },
+  "result": "passed: read-only, staging, pre-approval integrity, exact approval, multi-turn, native resume, cancellation, original media"
 }

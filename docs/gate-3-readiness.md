@@ -56,12 +56,14 @@ Docker and the restricted gateway are test infrastructure. The chosen execution 
 
 The following checklist applies to a real contained workflow. Offline protocol and fixture tests do not satisfy it.
 
-- [ ] Detect existing provider-managed authentication without extracting credentials.
-- [ ] Start a native authenticated conversation.
-- [ ] Stream conversation events into Kator.
-- [ ] Invoke a real Kator read-only tool during the turn.
-- [ ] Invoke a tool that stages an editing proposal.
-- [ ] Apply changes only after explicit user approval.
-- [ ] Continue the same native conversation across multiple turns.
-- [ ] Resume the conversation after reopening the project.
-- [ ] Handle cancellation and runtime failure without unintended changes.
+- [x] Detect existing provider-managed authentication without extracting credentials.
+- [x] Start a native authenticated conversation.
+- [x] Stream conversation events into Kator.
+- [x] Invoke a real Kator read-only tool during the turn.
+- [x] Invoke a tool that stages an editing proposal.
+- [x] Apply changes only after explicit user approval.
+- [x] Continue the same native conversation across multiple turns.
+- [x] Resume the conversation after reopening the project.
+- [x] Handle cancellation and runtime failure without unintended changes.
+
+All nine checks passed on 2026-12-08 with `gpt-6.2-sol` at low effort ([evidence](gate-3-evidence.md#authenticated-codex-acceptance-2026-12-08)). The runtime failure case is the `usageLimitExceeded` turn, which ended without changes. Cancellation passed on an owner-authorized single-turn rerun after a test timing fix.

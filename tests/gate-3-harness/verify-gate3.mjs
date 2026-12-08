@@ -142,7 +142,7 @@ function main() {
   const allowLiveClaude = process.argv.includes('--allow-live-claude');
   if (allowLiveCodex || allowLiveClaude || process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1') {
     throw new Error(
-      'Run live acceptance only through verify-restricted-egress.mjs --live-provider-app after revised owner authorization.',
+      'Run live acceptance only through the native verify-restricted-egress.mjs --codex-native-* operations after owner authorization.',
     );
   }
 

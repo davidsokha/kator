@@ -18,7 +18,7 @@ Kator launches one CLI subprocess for each session and never retries failed sess
 
 ## Live acceptance direction
 
-The [scope review](../../docs/gate-3-scope-review.md) supersedes the dual-provider API experiment as a Gate 3 prerequisite. The existing API-key entry point is a historical opt-in test, not the acceptance path. Prove the Codex App Server slice first and then verify a supported Claude integration. Docker and this gateway remain test infrastructure. Live runs require verified containment and explicit provider consent.
+The [scope review](../../docs/gate-3-scope-review.md) supersedes the dual-provider API experiment as a Gate 3 prerequisite. The paid API-key dual-provider entry point (`--live-provider-app`) has been removed. Its captured evidence is preserved, and the application's offline fixture parity still runs through `verify-offline-app.mjs`. Prove the Codex App Server slice first and then verify a supported Claude integration. Docker and this gateway remain test infrastructure. Live runs require verified containment and explicit provider consent.
 
 ## Subscription preflight
 
