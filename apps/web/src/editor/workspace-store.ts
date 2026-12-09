@@ -186,6 +186,32 @@ export function applyServerMediaUrls(
   return { ...view, media, clips };
 }
 
+/**
+ * Marks media whose original the server could not find, and every clip that uses it, as missing,
+ * so they are told apart from ordinary clips without trying to play them. Their thumbnails and
+ * filmstrips are dropped because none can be made.
+ */
+export function markUnavailableMedia(
+  view: WorkspaceProjectView,
+  unavailableIds: ReadonlySet<string>,
+): WorkspaceProjectView {
+  if (unavailableIds.size === 0) return view;
+  const media = view.media.map((item) => {
+    if (!unavailableIds.has(item.id)) return item;
+    return {
+      ...item,
+      status: 'missing' as const,
+      thumbnailUrl: undefined,
+      filmstripUrl: undefined,
+    };
+  });
+  const clips = view.clips.map((clip) => {
+    if (!unavailableIds.has(clip.mediaId)) return clip;
+    return { ...clip, missing: true, thumbnailUrl: undefined };
+  });
+  return { ...view, media, clips };
+}
+
 /** Projects canonical Gate 3 ProjectMetadata + ParsedFilmDocument into read-only EditorShell view state. */
 export function projectSnapshotToWorkspaceView(input: {
   readonly metadata: ProjectMetadata;

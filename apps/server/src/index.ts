@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import {
@@ -195,6 +196,15 @@ function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
 // made without a disk cache rather than written there.
 const mediaFrameServices = new WeakMap<ServerProjectRuntime, MediaFrameService>();
 
+/** True when the original is a regular file on disk; never reads or changes it. */
+function originalIsPresent(locator: string): boolean {
+  try {
+    return fs.statSync(locator).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function mediaFramesFor(runtime: ServerProjectRuntime): MediaFrameService {
   let service = mediaFrameServices.get(runtime);
   if (!service) {
@@ -253,6 +263,9 @@ async function handleProjectApiRequest(
 
   if (subPath === '/media-grants' && req.method === 'POST') {
     // Preview URLs for every registered asset; each grant covers one asset, read-only.
+    // `available` says whether the original is on disk now, so the editor can mark missing
+    // media without trying to play it. It is a stat, not a hash: changed contents are reported
+    // when the project is reopened.
     const signer = mediaSignerFor(runtime);
     const grants = metadata.assets.map((asset) => {
       const { grant, expiresAt } = signer.issue(metadata.projectId, asset.assetId);
@@ -260,6 +273,7 @@ async function handleProjectApiRequest(
         assetId: asset.assetId,
         path: `${encodedPrefix}/media/${encodeURIComponent(asset.assetId)}?grant=${grant}`,
         expiresAt: new Date(expiresAt * 1000).toISOString(),
+        available: originalIsPresent(asset.locator),
       };
     });
     writeJson(res, 200, { grants });
