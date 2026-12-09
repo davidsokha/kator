@@ -1658,11 +1658,10 @@
 }
 
 .kator-audio-meter {
-  width: 62px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  padding: 6px 5px 5px;
+  padding: 6px 4px 5px;
   background-color: var(--kator-surface-elevated);
   border-left: 1px solid var(--kator-border-subtle);
   user-select: none;
@@ -1673,20 +1672,22 @@
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
-  gap: 4px;
+  gap: 3px;
 }
 
 .kator-audio-meter__channels {
   display: flex;
-  flex: 1 1 auto;
-  gap: 3px;
+  flex: 0 0 auto;
+  gap: 2px;
   min-height: 0;
 }
 
+/* Narrow bars: the meter is a glance, not a panel. */
 .kator-audio-meter__channel {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
+  width: 8px;
   gap: 3px;
   min-height: 0;
 }
@@ -1750,12 +1751,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 14px;
+  height: 12px;
   border-radius: 2px;
-  background-color: var(--kator-surface-base);
+  background-color: transparent;
   color: var(--kator-text-muted);
   font-family: var(--kator-font-mono);
-  font-size: 9px;
+  font-size: 8px;
   font-weight: 600;
   flex-shrink: 0;
 }
@@ -1765,11 +1766,11 @@
   flex-direction: column;
   justify-content: space-between;
   font-family: var(--kator-font-mono);
-  font-size: 9px;
+  font-size: 8px;
   line-height: 1;
   color: var(--kator-text-muted);
   text-align: right;
-  padding: 7px 0 18px;
+  padding: 7px 0 16px;
   flex-shrink: 0;
 }
 
