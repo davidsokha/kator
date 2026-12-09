@@ -1,6 +1,6 @@
 # Kator — coding agent instructions
 
-Read `README.md` and the twelve specifications in `docs/` before proposing implementation. This is the pre-implementation baseline, not evidence of completed work. Follow the current phase and decision register. If upstream evidence contradicts a decision, document the finding and propose a narrow ADR instead of silently changing direction.
+Read `README.md` and the twelve specifications in `docs/` before proposing implementation. Follow the [current gate status and evidence](docs/launch-checklist.md), the specifications and the accepted decision register. Distinguish requirements, implemented paths, isolated feasibility and accepted gates. If upstream evidence contradicts a decision, document the finding and propose a narrow ADR instead of silently changing direction.
 
 ## Non-negotiable rules
 
@@ -28,7 +28,7 @@ Read [UX/UI guidelines](docs/09-ux-ui-guidelines.md) and [brand guidelines](BRAN
 2. Define smallest vertical slice, acceptance tests and known risks; keep changes scoped to one purpose.
 3. Implement and test happy path plus failure/negative paths. Use mock providers in routine CI; real model tests require configured access and budget.
 4. Run relevant formatter, typecheck, unit/integration and media/security checks. Record exact commit, commands, outcomes and skipped tests. Do not change visual baselines without explicit review.
-5. Update docs/decision register when behavior, scope or assumptions change. Surface blockers and unsupported cases. Do not mark a gate passed unless its evidence supports it.
+5. Update the README when user-visible capabilities or run instructions change, the relevant specification when contracts change, and the decision register for decisions and rationale. Keep gate status in the launch checklist and exact results in gate evidence; link rather than duplicate status. Preserve historical evidence, surface blockers and unsupported cases, and do not mark a gate passed unless its evidence supports it.
 6. Seek owner approval for repository visibility changes, destructive operations, public releases, major architecture changes and budget escalation. Do not deploy or publish merely because a test passed.
 
 ## Definition of done for Phase 0
