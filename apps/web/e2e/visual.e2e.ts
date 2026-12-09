@@ -207,6 +207,8 @@ for (const viewport of VIEWPORTS.filter((v) => v.name !== 'wide')) {
       await expect(page.getByRole('status').filter({ hasText: 'Working' })).toHaveCount(0, {
         timeout: 15_000,
       });
+      // The refused tool fails the turn, and the reply says so instead of a progress note.
+      await expect(page.locator('.kator-chat-reply .kator-chat-error')).toBeVisible();
       await settleAgent(page, project);
       await expect(page).toHaveScreenshot(`agent-error-${viewport.name}.png`);
     });
