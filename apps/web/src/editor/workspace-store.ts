@@ -52,6 +52,13 @@ export interface TimelineClipView {
   readonly label: string;
   readonly startTime: RationalTime;
   readonly durationTime: RationalTime;
+  /** Source range used by the clip. Absent in fixtures, where the clip starts at source zero. */
+  readonly sourceIn?: RationalTime | undefined;
+  readonly sourceOut?: RationalTime | undefined;
+  /** Length of the registered source, when known. Trims never extend past it. */
+  readonly sourceDuration?: RationalTime | undefined;
+  /** Locked properties (`trim`, `split`, `move` or `*`). Defaults from `locked` when absent. */
+  readonly lockedProperties?: readonly string[] | undefined;
   readonly locked: boolean;
   readonly missing: boolean;
   readonly thumbnailUrl?: string | undefined;
@@ -140,6 +147,10 @@ export function projectSnapshotToWorkspaceView(input: {
 }): WorkspaceProjectView {
   const { metadata, document } = input;
   const lockedClipIds = new Set(metadata.locks.map((lock) => lock.clipId));
+  const lockedPropertiesFor = (clipId: string, trackLocked: boolean): string[] =>
+    trackLocked
+      ? ['*']
+      : metadata.locks.filter((lock) => lock.clipId === clipId).map((lock) => lock.property);
 
   const media: MediaItemView[] = metadata.assets.map((asset) => {
     const filename = asset.aliasPath.split('/').pop() ?? asset.assetId;
@@ -184,6 +195,10 @@ export function projectSnapshotToWorkspaceView(input: {
           label,
           startTime: clip.at,
           durationTime: subtractRationalTime(clip.sourceOut, clip.sourceIn),
+          sourceIn: clip.sourceIn,
+          sourceOut: clip.sourceOut,
+          sourceDuration: matchedAsset?.duration,
+          lockedProperties: lockedPropertiesFor(clip.id, track.locked),
           locked: track.locked || lockedClipIds.has(clip.id),
           missing:
             clip.tag !== 'iframe' &&

@@ -1870,3 +1870,48 @@
     max-width: 42vw;
   }
 }
+
+/* Manual edit handles: invisible hit areas over the clip edges. The visible edge stays the
+   functional line above; the handle only widens the target and sets the cursor. */
+.kator-timeline-clip[data-movable='true'] {
+  cursor: grab;
+}
+
+.kator-timeline-clip[data-dragging='true'] {
+  cursor: grabbing;
+  z-index: 3;
+  border-color: var(--kator-accent);
+}
+
+.kator-timeline-clip__handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  z-index: 3;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.kator-timeline-clip__handle--start {
+  left: 0;
+}
+
+.kator-timeline-clip__handle--end {
+  right: 0;
+}
+
+.kator-timeline-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-1) var(--kator-space-3);
+  border-bottom: 1px solid var(--kator-border-subtle);
+  color: var(--kator-text-muted);
+  font-size: 12px;
+}
+
+.kator-timeline-notice svg {
+  flex: none;
+  color: var(--kator-status-warning);
+}

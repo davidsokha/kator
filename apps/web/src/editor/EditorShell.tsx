@@ -28,7 +28,8 @@ import { MediaPanel } from './MediaPanel.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import { RightPanel } from './RightPanel.js';
 import { TimelinePanel } from './TimelinePanel.js';
-import { resolveEditorShortcut } from './shortcuts.js';
+import { resolveEditShortcut, resolveEditorShortcut, type EditIntent } from './shortcuts.js';
+import { planEditIntent, type PlannedEdit } from './edit-planning.js';
 import {
   createInitialWorkspaceState,
   formatTimecode,
@@ -50,6 +51,12 @@ export interface EditorShellProps {
   readonly canRedo?: boolean | undefined;
   readonly onUndo?: (() => void) | undefined;
   readonly onRedo?: (() => void) | undefined;
+  /** Sends a manual edit through the server's command path; resolves after the refresh. */
+  readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  /** True while edits cannot be sent (no connection, an edit pending, recovery needed). */
+  readonly editingDisabled?: boolean | undefined;
+  /** The server's answer to the last refused edit, shown on the timeline. */
+  readonly editError?: string | null | undefined;
 }
 
 function hasPlayableVideoAtPlayhead(
@@ -85,6 +92,9 @@ export function EditorShell({
   canRedo = false,
   onUndo,
   onRedo,
+  onSubmitEdit,
+  editingDisabled = false,
+  editError = null,
 }: EditorShellProps) {
   const project = initialProject;
   const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) =>
@@ -337,6 +347,28 @@ export function EditorShell({
   const historyRef = useRef({ canUndo, canRedo, onUndo, onRedo });
   historyRef.current = { canUndo, canRedo, onUndo, onRedo };
 
+  // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit.
+  const [editNotice, setEditNotice] = useState<string | null>(null);
+  const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled;
+  const submitEdit = useCallback(
+    (plan: PlannedEdit) => {
+      setEditNotice(null);
+      return onSubmitEdit ? onSubmitEdit(plan) : Promise.resolve();
+    },
+    [onSubmitEdit],
+  );
+  const runEditIntent = (intent: EditIntent) => {
+    if (!project || !canSubmitEdits) return;
+    const plan = planEditIntent(project, intent, state.playhead, state.timelineSelection);
+    if (!plan.ok) {
+      setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
+      return;
+    }
+    void submitEdit(plan);
+  };
+  const runEditIntentRef = useRef(runEditIntent);
+  runEditIntentRef.current = runEditIntent;
+
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     function handleWindowKeyDown(event: globalThis.KeyboardEvent) {
@@ -364,6 +396,17 @@ export function EditorShell({
             return;
           }
         }
+      }
+
+      const intent = resolveEditShortcut(
+        event,
+        shortcutContextRef.current.fpsNumerator,
+        shortcutContextRef.current.fpsDenominator,
+      );
+      if (intent) {
+        event.preventDefault();
+        runEditIntentRef.current(intent);
+        return;
       }
 
       const action = resolveEditorShortcut(event, shortcutContextRef.current);
@@ -614,6 +657,10 @@ export function EditorShell({
               onSelectClip={(id, mode, orderedIds) =>
                 dispatch({ type: 'select_timeline', id, mode, orderedIds })
               }
+              onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
+              editingDisabled={!canSubmitEdits}
+              onEditIntent={runEditIntent}
+              notice={editNotice ?? editError}
             />
             <AudioLevelMeter
               videoElement={previewVideoEl}

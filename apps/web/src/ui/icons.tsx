@@ -18,6 +18,7 @@ import { MagnifyingGlassPlus } from '@phosphor-icons/react/dist/ssr/MagnifyingGl
 import { Pause } from '@phosphor-icons/react/dist/ssr/Pause';
 import { Play } from '@phosphor-icons/react/dist/ssr/Play';
 import { Rewind } from '@phosphor-icons/react/dist/ssr/Rewind';
+import { Scissors } from '@phosphor-icons/react/dist/ssr/Scissors';
 import { SidebarSimple } from '@phosphor-icons/react/dist/ssr/SidebarSimple';
 import { SkipBack } from '@phosphor-icons/react/dist/ssr/SkipBack';
 import { SkipForward } from '@phosphor-icons/react/dist/ssr/SkipForward';
@@ -178,6 +179,12 @@ export function ZoomOutIcon({ size = 16, className, style }: IconProps) {
       style={style}
       aria-hidden="true"
     />
+  );
+}
+
+export function ScissorsIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Scissors size={size} weight="fill" className={className} style={style} aria-hidden="true" />
   );
 }
 

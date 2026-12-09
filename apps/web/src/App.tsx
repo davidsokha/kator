@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProviderKind } from '@kator/contracts';
-import { createRationalTime } from '@kator/core';
 import {
   KatorAgentRpcClient,
   alignLoopbackServerUrl,
@@ -10,6 +9,7 @@ import {
 } from './agent-client.js';
 import { AgentChatPanel, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import { EditorShell } from './editor/EditorShell.js';
+import { describeEditError, type PlannedEdit } from './editor/edit-planning.js';
 import {
   buildLocalMediaWorkspaceView,
   isLocalFixtureRequested,
@@ -67,6 +67,11 @@ export function App() {
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
   const [historyBusy, setHistoryBusy] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  // Held keys repeat faster than React re-renders; this stops a second edit being sent before
+  // the first has been answered.
+  const editInFlightRef = useRef(false);
   const [devMediaEntries, setDevMediaEntries] = useState<readonly DevLocalMediaEntry[]>([]);
   const [localFixture, setLocalFixture] = useState<WorkspaceProjectView | null>(null);
   const [rpcError, setRpcError] = useState<string | null>(null);
@@ -433,6 +438,36 @@ export function App() {
     }
   }
 
+  /**
+   * Sends one manual edit through the server's revision-checked command path. The server
+   * validates it again; a refused edit changes nothing and is reported on the timeline. The
+   * project is refreshed either way, so a stale timeline is replaced by the current one.
+   */
+  async function handleSubmitEdit(plan: PlannedEdit) {
+    if (!client || !projectSnap || editInFlightRef.current || historyBusy) return;
+    const { projectId: activeProjectId, activeRevision: baseRevision } = projectSnap.metadata;
+    editInFlightRef.current = true;
+    setEditBusy(true);
+    setEditError(null);
+    try {
+      await client.applyHumanEdit(activeProjectId, {
+        projectId: activeProjectId,
+        baseRevision,
+        requestId: `human-${crypto.randomUUID()}`,
+        actor: 'human',
+        commands: plan.commands,
+      });
+      setUndoStack((prev) => [...prev, baseRevision]);
+      setRedoStack([]);
+    } catch (err) {
+      setEditError(describeEditError(err instanceof Error ? err.message : String(err)));
+    } finally {
+      await handleRefreshProject();
+      editInFlightRef.current = false;
+      setEditBusy(false);
+    }
+  }
+
   function handleUndo() {
     const targetRev = undoStack[undoStack.length - 1];
     if (!targetRev) return;
@@ -484,7 +519,6 @@ export function App() {
   const approveGate = activeProposal
     ? canApproveProposal(activeProposal, activeRevision, hasUnreconciled)
     : null;
-  const firstEditableClip = workspaceProject?.clips.find((clip) => !clip.locked) ?? null;
   const liveTurnEvents = sessionSnap
     ? sessionSnap.events.filter((e) => e.seq > lastProcessedSeqRef.current)
     : [];
@@ -633,52 +667,6 @@ export function App() {
         />
       )}
 
-      {projectSnap && firstEditableClip ? (
-        <div className="kator-surface-box kator-stack" aria-label="Canonical human edit">
-          <div className="kator-muted">Canonical command path ({activeRevision})</div>
-          <button
-            type="button"
-            className="kator-btn"
-            disabled={!client || hasUnreconciled}
-            onClick={() => {
-              if (!client) return;
-              const prevRev = projectSnap.metadata.activeRevision;
-              void client
-                .applyHumanEdit(projectSnap.metadata.projectId, {
-                  projectId: projectSnap.metadata.projectId,
-                  baseRevision: activeRevision,
-                  requestId: `human-trim-${String(Date.now())}`,
-                  actor: 'human',
-                  commands: [
-                    {
-                      kind: 'trim',
-                      clipId: firstEditableClip.id,
-                      sourceIn: createRationalTime(
-                        '0',
-                        workspaceProject?.fpsNumerator ?? 30000,
-                        workspaceProject?.fpsDenominator ?? 1001,
-                      ),
-                      sourceOut: createRationalTime(
-                        '60',
-                        workspaceProject?.fpsNumerator ?? 30000,
-                        workspaceProject?.fpsDenominator ?? 1001,
-                      ),
-                    },
-                  ],
-                })
-                .then(() => {
-                  setUndoStack((prev) => [...prev, prevRev]);
-                  setRedoStack([]);
-                  return handleRefreshProject();
-                })
-                .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
-            }}
-          >
-            Apply Sample Trim (Human Command)
-          </button>
-        </div>
-      ) : null}
-
       {projectSnap && projectSnap.checkpoints.length > 0 ? (
         <div className="kator-surface-box kator-stack" aria-label="Checkpoints">
           <div className="kator-mono">Checkpoints ({projectSnap.checkpoints.length})</div>
@@ -708,13 +696,29 @@ export function App() {
       agentSlot={agentSlot}
       reviewSlot={reviewSlot}
       canUndo={Boolean(
-        client && projectSnap && !hasUnreconciled && !historyBusy && undoStack.length > 0,
+        client &&
+        projectSnap &&
+        !hasUnreconciled &&
+        !historyBusy &&
+        !editBusy &&
+        undoStack.length > 0,
       )}
       canRedo={Boolean(
-        client && projectSnap && !hasUnreconciled && !historyBusy && redoStack.length > 0,
+        client &&
+        projectSnap &&
+        !hasUnreconciled &&
+        !historyBusy &&
+        !editBusy &&
+        redoStack.length > 0,
       )}
       onUndo={handleUndo}
       onRedo={handleRedo}
+      onSubmitEdit={handleSubmitEdit}
+      editingDisabled={!client || !projectSnap || hasUnreconciled || historyBusy || editBusy}
+      editError={
+        editError ??
+        (hasUnreconciled ? 'Editing is paused until the interrupted operation is resolved.' : null)
+      }
       serverStatusLabel={
         projectSnap ? `Server: connected (${activeRevision})` : 'Server: disconnected'
       }
