@@ -9,14 +9,7 @@ import {
 } from 'react';
 import { PHASE_0_PROJECT_SCHEMA_VERSION, type RationalTime } from '@kator/contracts';
 import { createRationalTime, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
-import {
-  DownloadIcon,
-  KatorMark,
-  PanelLeftIcon,
-  PanelRightIcon,
-  RedoIcon,
-  UndoIcon,
-} from '../ui/icons.js';
+import { KatorMark, PanelLeftIcon, PanelRightIcon, RedoIcon, UndoIcon } from '../ui/icons.js';
 import {
   Button,
   ResizableDivider,
@@ -36,7 +29,24 @@ import { MediaPanel } from './MediaPanel.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import { RightPanel } from './RightPanel.js';
 import { TimelinePanel } from './TimelinePanel.js';
-import { resolveEditShortcut, resolveEditorShortcut, type EditIntent } from './shortcuts.js';
+import {
+  isPlayPauseKey,
+  resolveEditShortcut,
+  resolveEditorShortcut,
+  type EditIntent,
+} from './shortcuts.js';
+
+function pickKeyFields(event: globalThis.KeyboardEvent) {
+  return {
+    key: event.key,
+    code: event.code,
+    altKey: event.altKey,
+    ctrlKey: event.ctrlKey,
+    metaKey: event.metaKey,
+    shiftKey: event.shiftKey,
+    target: event.target,
+  };
+}
 import { planEditIntent, type PlannedEdit } from './edit-planning.js';
 import {
   createInitialWorkspaceState,
@@ -55,6 +65,12 @@ export interface EditorShellProps {
   readonly agentSlot?: ReactNode | undefined;
   readonly reviewSlot?: ReactNode | undefined;
   readonly serverStatusLabel?: string | undefined;
+  /** Whether the local server is reachable; shown beside the project title. */
+  readonly connected?: boolean | undefined;
+  /** Edits shown on screen that the server has not confirmed yet. */
+  readonly pendingEdits?: number | undefined;
+  /** Actions shown beside the right panel's tabs while the Agent tab is open. */
+  readonly agentActions?: ReactNode | undefined;
   readonly uiBridgeRegistry?: KatorUiBridgeRegistry | undefined;
   readonly canUndo?: boolean | undefined;
   readonly canRedo?: boolean | undefined;
@@ -87,6 +103,113 @@ function hasPlayableVideoAtPlayhead(
   return false;
 }
 
+type SaveState = 'offline' | 'saving' | 'saved';
+
+function saveStateOf(connected: boolean, pendingEdits: number): SaveState {
+  if (!connected) return 'offline';
+  return pendingEdits > 0 ? 'saving' : 'saved';
+}
+
+const SAVE_STATE_TEXT: Record<SaveState, string> = {
+  offline: 'Not connected',
+  saving: 'Saving…',
+  saved: 'Saved',
+};
+
+/**
+ * The project title with its save and connection state always visible, opening a small popover
+ * with the technical details (revision, schema, frame rate) that used to fill the status bar.
+ */
+function ProjectStatus({
+  project,
+  connected,
+  pendingEdits,
+  serverStatusLabel,
+}: {
+  readonly project: WorkspaceProjectView | null;
+  readonly connected: boolean;
+  readonly pendingEdits: number;
+  readonly serverStatusLabel: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const state = saveStateOf(connected, pendingEdits);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    function onPointerDown(event: PointerEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  if (!project) {
+    return <span className="kator-project-status__empty">No project open</span>;
+  }
+  const fps = project.fpsNumerator / project.fpsDenominator;
+  const fpsText = Number.isInteger(fps) ? String(fps) : fps.toFixed(3);
+
+  return (
+    <div className="kator-project-status" ref={rootRef}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="kator-project-status__button"
+        aria-expanded={open}
+        aria-controls={open ? 'kator-project-status-details' : undefined}
+        title="Project details"
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="kator-project-status__name">{project.projectName}</span>
+        <span className="kator-mono kator-project-status__rev">{project.revision}</span>
+      </button>
+      <span
+        className={`kator-project-status__state kator-project-status__state--${state}`}
+        role="status"
+      >
+        <span className="kator-project-status__dot" aria-hidden="true" />
+        {SAVE_STATE_TEXT[state]}
+      </span>
+      {open ? (
+        <div
+          id="kator-project-status-details"
+          className="kator-project-status__popover"
+          role="dialog"
+          aria-label="Project details"
+        >
+          <dl className="kator-kv-list">
+            <dt>Connection</dt>
+            <dd>{serverStatusLabel.replace(/^Server:\s*/, '')}</dd>
+            <dt>Revision</dt>
+            <dd className="kator-mono">{project.revision}</dd>
+            <dt>Format</dt>
+            <dd className="kator-mono">film.html · Schema v{PHASE_0_PROJECT_SCHEMA_VERSION}</dd>
+            <dt>Frame rate</dt>
+            <dd className="kator-mono">{fpsText} fps</dd>
+            <dt>Contents</dt>
+            <dd>
+              {project.media.length} media · {project.clips.length} clips · {project.tracks.length}{' '}
+              tracks
+            </dd>
+          </dl>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** Persistent viewport-bounded Phase 0 editor shell (docs/09-ux-ui-guidelines.md). */
 export function EditorShell({
   initialProject = null,
@@ -94,6 +217,9 @@ export function EditorShell({
   agentSlot,
   reviewSlot,
   serverStatusLabel = 'Server: disconnected',
+  connected = false,
+  pendingEdits = 0,
+  agentActions,
   uiBridgeRegistry,
   canUndo = false,
   canRedo = false,
@@ -150,10 +276,6 @@ export function EditorShell({
     ) => dispatch({ type: 'select_media', id, mode, orderedIds }),
     [],
   );
-  const handleCollapseMedia = useCallback(
-    () => dispatch({ type: 'toggle_media_collapsed', collapsed: true }),
-    [],
-  );
   const handleTimelineZoomStep = useCallback(
     (delta: number) => dispatch({ type: 'step_timeline_zoom', delta }),
     [],
@@ -176,10 +298,6 @@ export function EditorShell({
   );
   const handleRightTabChange = useCallback(
     (tab: 'inspector' | 'agent' | 'review') => dispatch({ type: 'set_right_tab', tab }),
-    [],
-  );
-  const handleCollapseInspector = useCallback(
-    () => dispatch({ type: 'toggle_inspector_collapsed', collapsed: true }),
     [],
   );
 
@@ -400,6 +518,38 @@ export function EditorShell({
     [],
   );
 
+  const togglePlayRef = useRef(handleTogglePlay);
+  togglePlayRef.current = handleTogglePlay;
+
+  // Space is caught before any focused control sees it, so a focused button, tab or slider
+  // neither swallows it nor activates as well. Text fields keep their spaces.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    function isPlainSpace(event: globalThis.KeyboardEvent) {
+      if (event.key !== ' ' && event.code !== 'Space') return false;
+      return isPlayPauseKey({ ...pickKeyFields(event), repeat: false });
+    }
+    function handleSpaceCapture(event: globalThis.KeyboardEvent) {
+      if (!isPlainSpace(event)) return;
+      // Stop the focused control's own handling, including the click a button fires on keyup.
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      togglePlayRef.current();
+    }
+    function handleSpaceKeyUp(event: globalThis.KeyboardEvent) {
+      if (!isPlainSpace(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    window.addEventListener('keydown', handleSpaceCapture, true);
+    window.addEventListener('keyup', handleSpaceKeyUp, true);
+    return () => {
+      window.removeEventListener('keydown', handleSpaceCapture, true);
+      window.removeEventListener('keyup', handleSpaceKeyUp, true);
+    };
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     function handleWindowKeyDown(event: globalThis.KeyboardEvent) {
@@ -477,26 +627,16 @@ export function EditorShell({
             >
               Edit
             </button>
-            <button
-              type="button"
-              className="kator-header-nav__item"
-              disabled={!project}
-              title={
-                project
-                  ? 'Export requires server render integration'
-                  : 'Open a project before exporting'
-              }
-            >
-              Export
-            </button>
           </nav>
         </div>
 
         <div className="kator-editor-header__center">
-          <span className="kator-editor-header__project">
-            {project ? `${project.projectName} (${project.revision})` : 'No project open'}
-          </span>
-          <StatusBadge tone="neutral" label={`Schema v${PHASE_0_PROJECT_SCHEMA_VERSION}`} />
+          <ProjectStatus
+            project={project}
+            connected={connected}
+            pendingEdits={pendingEdits}
+            serverStatusLabel={serverStatusLabel}
+          />
         </div>
 
         <div className="kator-editor-header__right">
@@ -545,7 +685,7 @@ export function EditorShell({
           </ToggleButton>
           <span className="kator-header-divider" aria-hidden="true" />
           <Button
-            variant="primary"
+            variant="secondary"
             size="sm"
             className="kator-header-export-btn"
             disabled={!project}
@@ -555,8 +695,7 @@ export function EditorShell({
                 : 'Open a project before exporting'
             }
           >
-            <DownloadIcon size={15} />
-            <span>Export</span>
+            Export
           </Button>
         </div>
       </header>
@@ -591,7 +730,6 @@ export function EditorShell({
                     onSearchChange={handleMediaSearchChange}
                     onViewModeChange={handleMediaViewModeChange}
                     onSelectMedia={handleSelectMedia}
-                    onCollapse={handleCollapseMedia}
                   />
                 </ResizablePane>
                 <ResizableDivider orientation="vertical" label="Resize media panel" />
@@ -651,7 +789,7 @@ export function EditorShell({
                     durationSeconds={durationSeconds}
                     onSeekSeconds={handleSeekSeconds}
                     onTabChange={handleRightTabChange}
-                    onCollapse={handleCollapseInspector}
+                    tabActions={agentActions ? { agent: agentActions } : undefined}
                     agentSlot={agentSlot}
                     reviewSlot={reviewSlot}
                   />
@@ -694,20 +832,6 @@ export function EditorShell({
           </div>
         </ResizablePane>
       </ResizableGroup>
-
-      <footer className="kator-editor-statusbar" aria-label="Status bar">
-        <div className="kator-editor-statusbar__group">
-          <span>
-            {project
-              ? `${project.media.length} media · ${project.clips.length} clips`
-              : 'No project open — Phase 0 Gate 4 shell ready'}
-          </span>
-        </div>
-        <div className="kator-editor-statusbar__group">
-          <span className="kator-mono">Playhead: {formatTimecode(state.playhead)}</span>
-          <span className="kator-mono">{serverStatusLabel}</span>
-        </div>
-      </footer>
     </div>
   );
 }

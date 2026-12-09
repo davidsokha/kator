@@ -218,6 +218,6 @@ describe('Gate 3 + Track B integration', () => {
     expect(html).toContain('Connect &amp; Refresh');
     expect(html).toContain('Not connected to a project.');
     expect(html).toContain('aria-label="Message the agent"');
-    expect(html).toContain('Server: disconnected');
+    expect(html).toContain('Not connected');
   });
 });

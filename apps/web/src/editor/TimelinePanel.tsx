@@ -18,7 +18,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from '../ui/icons.js';
-import { Button, EmptyState, PanelHeader, StatusBadge } from '../ui/primitives.js';
+import { Button, EmptyState, StatusBadge } from '../ui/primitives.js';
 import {
   formatTimebaseLabel,
   formatTimecode,
@@ -599,85 +599,85 @@ export const TimelinePanel = memo(function TimelinePanel({
       style={height !== undefined ? { height: `${height}px` } : undefined}
       aria-label="Timeline"
     >
-      <PanelHeader
-        title="Timeline"
-        subtitle={
-          project
-            ? `${formatTimebaseLabel(project.fpsNumerator, project.fpsDenominator)} · ${formatRulerTime(Math.round(durationSeconds))} · ${project.clips.length} ${project.clips.length === 1 ? 'clip' : 'clips'}`
-            : formatTimecode(playhead)
-        }
-        actions={
-          <div className="kator-timeline-zoom-group">
-            {onEditIntent ? (
-              <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label="Split clip at playhead"
-                  title="Split clip at playhead (S)"
-                  disabled={!project || editingDisabled}
-                  onClick={() => onEditIntent({ kind: 'split' })}
-                >
-                  <ScissorsIcon size={16} />
-                </Button>
-                <span className="kator-timeline-zoom-divider" aria-hidden="true" />
-              </>
-            ) : null}
+      <div className="kator-timeline-toolbar">
+        <h2 className="kator-sr-only">Timeline</h2>
+        <div className="kator-timeline-toolbar__group" role="toolbar" aria-label="Edit tools">
+          {onEditIntent ? (
             <Button
               size="sm"
               variant="ghost"
-              aria-label="Fit timeline to view"
-              title="Fit sequence to view"
-              onClick={handleFitToView}
+              className="kator-btn--icon"
+              aria-label="Split clip at playhead"
+              title="Split clip at playhead (S)"
+              disabled={!project || editingDisabled}
+              onClick={() => onEditIntent({ kind: 'split' })}
             >
-              Fit
+              <ScissorsIcon size={16} />
             </Button>
-            <span className="kator-timeline-zoom-divider" aria-hidden="true" />
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label="Zoom out timeline"
-              title="Zoom out timeline (-)"
-              onClick={() => onZoomStep(-12)}
-            >
-              <ZoomOutIcon size={16} />
-            </Button>
-            <input
-              type="range"
-              className="kator-timeline-zoom-slider"
-              aria-label="Timeline zoom"
-              min={LAYOUT_LIMITS.timelineZoom.min}
-              max={LAYOUT_LIMITS.timelineZoom.max}
-              step={4}
-              value={zoomPxPerSecond}
-              style={
-                {
-                  '--kator-slider-pct': `${Math.min(100, Math.max(0, ((zoomPxPerSecond - LAYOUT_LIMITS.timelineZoom.min) / (LAYOUT_LIMITS.timelineZoom.max - LAYOUT_LIMITS.timelineZoom.min)) * 100))}%`,
-                } as CSSProperties
-              }
-              onChange={(event) => onZoomChange(Number(event.target.value))}
-            />
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label="Zoom in timeline"
-              title="Zoom in timeline (+)"
-              onClick={() => onZoomStep(12)}
-            >
-              <ZoomInIcon size={16} />
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label="Reset timeline zoom"
-              title="Reset timeline zoom"
-              onClick={onZoomReset}
-            >
-              {zoomPxPerSecond}px/s
-            </Button>
-          </div>
-        }
-      />
+          ) : null}
+          <span className="kator-mono kator-timeline-toolbar__summary">
+            {project
+              ? `${formatTimebaseLabel(project.fpsNumerator, project.fpsDenominator)} · ${formatRulerTime(Math.round(durationSeconds))} · ${project.clips.length} ${project.clips.length === 1 ? 'clip' : 'clips'}`
+              : 'No project open'}
+          </span>
+        </div>
+        <div className="kator-timeline-toolbar__group" role="toolbar" aria-label="Timeline zoom">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="kator-btn--icon"
+            aria-label="Zoom out timeline"
+            title="Zoom out timeline (-)"
+            onClick={() => onZoomStep(-12)}
+          >
+            <ZoomOutIcon size={16} />
+          </Button>
+          <input
+            type="range"
+            className="kator-timeline-zoom-slider"
+            aria-label="Timeline zoom"
+            min={LAYOUT_LIMITS.timelineZoom.min}
+            max={LAYOUT_LIMITS.timelineZoom.max}
+            step={4}
+            value={zoomPxPerSecond}
+            style={
+              {
+                '--kator-slider-pct': `${Math.min(100, Math.max(0, ((zoomPxPerSecond - LAYOUT_LIMITS.timelineZoom.min) / (LAYOUT_LIMITS.timelineZoom.max - LAYOUT_LIMITS.timelineZoom.min)) * 100))}%`,
+              } as CSSProperties
+            }
+            onChange={(event) => onZoomChange(Number(event.target.value))}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            className="kator-btn--icon"
+            aria-label="Zoom in timeline"
+            title="Zoom in timeline (+)"
+            onClick={() => onZoomStep(12)}
+          >
+            <ZoomInIcon size={16} />
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="kator-mono kator-timeline-toolbar__zoom"
+            aria-label="Reset timeline zoom"
+            title="Reset timeline zoom"
+            onClick={onZoomReset}
+          >
+            {zoomPxPerSecond}px/s
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="Fit timeline to view"
+            title="Fit sequence to view"
+            onClick={handleFitToView}
+          >
+            Fit
+          </Button>
+        </div>
+      </div>
 
       {notice ? (
         <div className="kator-timeline-notice" role="status">

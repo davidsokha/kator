@@ -192,7 +192,9 @@ describe('edits show before the server answers', () => {
 
     await server.release();
     await waitFor(() => expect(leftOf('clip-01')).toBe(start));
-    expect(screen.getByRole('status').textContent).toContain('a lock protects it');
+    expect(document.querySelector('.kator-timeline-notice')?.textContent).toContain(
+      'a lock protects it',
+    );
     // The second nudge was dropped, never sent.
     expect(server.received).toHaveLength(1);
     expect(server.revision).toBe(1);

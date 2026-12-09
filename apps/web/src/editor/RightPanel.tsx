@@ -4,7 +4,6 @@ import { rationalTimeToSeconds } from '@kator/core';
 import {
   AlertTriangleIcon,
   AudioWaveformIcon,
-  ChevronRightIcon,
   FilmIcon,
   GitCompareIcon,
   ImageIcon,
@@ -12,15 +11,7 @@ import {
   SlidersIcon,
   TerminalIcon,
 } from '../ui/icons.js';
-import {
-  EmptyState,
-  IconButton,
-  NumberInput,
-  PanelHeader,
-  StatusBadge,
-  Tabs,
-  type TabItem,
-} from '../ui/primitives.js';
+import { EmptyState, NumberInput, StatusBadge, Tabs, type TabItem } from '../ui/primitives.js';
 import {
   formatTimecode,
   type RightPanelTab,
@@ -39,7 +30,8 @@ export interface RightPanelProps {
   readonly durationSeconds?: number | undefined;
   readonly onSeekSeconds?: ((seconds: number) => void) | undefined;
   readonly onTabChange: (tab: RightPanelTab) => void;
-  readonly onCollapse: () => void;
+  /** Actions shown beside the tabs while that tab is open, such as New chat for the agent. */
+  readonly tabActions?: Partial<Record<RightPanelTab, ReactNode>> | undefined;
   readonly agentSlot?: ReactNode | undefined;
   readonly reviewSlot?: ReactNode | undefined;
 }
@@ -289,7 +281,7 @@ export const RightPanel = memo(function RightPanel({
   durationSeconds,
   onSeekSeconds,
   onTabChange,
-  onCollapse,
+  tabActions,
   agentSlot,
   reviewSlot,
 }: RightPanelProps) {
@@ -299,25 +291,17 @@ export const RightPanel = memo(function RightPanel({
       style={width !== undefined ? { width: `${width}px` } : undefined}
       aria-label="Inspector and agent panel"
     >
-      <PanelHeader
-        title="Context"
-        actions={
-          <IconButton
-            aria-label="Collapse inspector and agent panel"
-            title="Collapse right panel (])"
-            onClick={onCollapse}
-          >
-            <ChevronRightIcon size={16} />
-          </IconButton>
-        }
-      />
-
-      <Tabs
-        items={RIGHT_TABS}
-        activeId={activeTab}
-        onSelect={onTabChange}
-        ariaLabel="Inspector, agent, and review tabs"
-      />
+      <div className="kator-right-panel__bar">
+        <Tabs
+          items={RIGHT_TABS}
+          activeId={activeTab}
+          onSelect={onTabChange}
+          ariaLabel="Inspector, agent, and review tabs"
+        />
+        {tabActions?.[activeTab] ? (
+          <div className="kator-right-panel__actions">{tabActions[activeTab]}</div>
+        ) : null}
+      </div>
 
       <div
         id="panel-inspector"

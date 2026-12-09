@@ -1,7 +1,8 @@
 import type { CSSProperties } from 'react';
+import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
-import { ArrowClockwise } from '@phosphor-icons/react/dist/ssr/ArrowClockwise';
-import { ArrowCounterClockwise } from '@phosphor-icons/react/dist/ssr/ArrowCounterClockwise';
+import { ArrowUUpLeft } from '@phosphor-icons/react/dist/ssr/ArrowUUpLeft';
+import { ArrowUUpRight } from '@phosphor-icons/react/dist/ssr/ArrowUUpRight';
 import { CaretDown } from '@phosphor-icons/react/dist/ssr/CaretDown';
 import { CaretLeft } from '@phosphor-icons/react/dist/ssr/CaretLeft';
 import { CaretRight } from '@phosphor-icons/react/dist/ssr/CaretRight';
@@ -11,14 +12,14 @@ import { FastForward } from '@phosphor-icons/react/dist/ssr/FastForward';
 import { FilmStrip } from '@phosphor-icons/react/dist/ssr/FilmStrip';
 import { GitDiff } from '@phosphor-icons/react/dist/ssr/GitDiff';
 import { Image } from '@phosphor-icons/react/dist/ssr/Image';
-import { ListBullets } from '@phosphor-icons/react/dist/ssr/ListBullets';
 import { LockSimple } from '@phosphor-icons/react/dist/ssr/LockSimple';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { MagnifyingGlassMinus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassMinus';
 import { MagnifyingGlassPlus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassPlus';
 import { Pause } from '@phosphor-icons/react/dist/ssr/Pause';
 import { Play } from '@phosphor-icons/react/dist/ssr/Play';
-import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
+import { PencilSimpleLine } from '@phosphor-icons/react/dist/ssr/PencilSimpleLine';
+import { Rows } from '@phosphor-icons/react/dist/ssr/Rows';
 import { Rewind } from '@phosphor-icons/react/dist/ssr/Rewind';
 import { Scissors } from '@phosphor-icons/react/dist/ssr/Scissors';
 import { SidebarSimple } from '@phosphor-icons/react/dist/ssr/SidebarSimple';
@@ -32,6 +33,12 @@ import { Stop } from '@phosphor-icons/react/dist/ssr/Stop';
 import { TerminalWindow } from '@phosphor-icons/react/dist/ssr/TerminalWindow';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Waveform } from '@phosphor-icons/react/dist/ssr/Waveform';
+
+/**
+ * One line style for the whole set. Phosphor's filled glyphs turned to blobs at 11–16 px
+ * (film strip, magnifier, export box), so every icon uses the bold line weight.
+ */
+const ICON_WEIGHT = 'bold';
 
 export interface IconProps {
   readonly size?: number | undefined;
@@ -68,7 +75,7 @@ export function PanelLeftIcon({ size = 16, className, style }: IconProps) {
   return (
     <SidebarSimple
       size={size}
-      weight="fill"
+      weight={ICON_WEIGHT}
       className={className}
       style={style}
       aria-hidden="true"
@@ -80,7 +87,7 @@ export function PanelRightIcon({ size = 16, className, style }: IconProps) {
   return (
     <SidebarSimple
       size={size}
-      weight="fill"
+      weight={ICON_WEIGHT}
       mirrored
       className={className}
       style={style}
@@ -91,35 +98,67 @@ export function PanelRightIcon({ size = 16, className, style }: IconProps) {
 
 export function ChevronLeftIcon({ size = 16, className, style }: IconProps) {
   return (
-    <CaretLeft size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <CaretLeft
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function ChevronRightIcon({ size = 16, className, style }: IconProps) {
   return (
-    <CaretRight size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <CaretRight
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function ChevronDownIcon({ size = 16, className, style }: IconProps) {
   return (
-    <CaretDown size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <CaretDown
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function CheckIcon({ size = 16, className, style }: IconProps) {
-  return <Check size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
+  return (
+    <Check
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
 }
 
 export function LayoutGridIcon({ size = 16, className, style }: IconProps) {
   return (
-    <SquaresFour size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <SquaresFour
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function ListIcon({ size = 16, className, style }: IconProps) {
   return (
-    <ListBullets size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <Rows size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
   );
 }
 
@@ -127,7 +166,7 @@ export function SearchIcon({ size = 16, className, style }: IconProps) {
   return (
     <MagnifyingGlass
       size={size}
-      weight="fill"
+      weight={ICON_WEIGHT}
       className={className}
       style={style}
       aria-hidden="true"
@@ -137,39 +176,79 @@ export function SearchIcon({ size = 16, className, style }: IconProps) {
 
 export function DownloadIcon({ size = 16, className, style }: IconProps) {
   return (
-    <Export size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <Export
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function SkipBackIcon({ size = 16, className, style }: IconProps) {
   return (
-    <SkipBack size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <SkipBack
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function StepBackIcon({ size = 16, className, style }: IconProps) {
   return (
-    <Rewind size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <Rewind
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function PlayIcon({ size = 16, className, style }: IconProps) {
-  return <Play size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
+  return (
+    <Play size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
 }
 
 export function PauseIcon({ size = 16, className, style }: IconProps) {
-  return <Pause size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
+  return (
+    <Pause
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
 }
 
 export function StepForwardIcon({ size = 16, className, style }: IconProps) {
   return (
-    <FastForward size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <FastForward
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function SkipForwardIcon({ size = 16, className, style }: IconProps) {
   return (
-    <SkipForward size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <SkipForward
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
@@ -177,7 +256,7 @@ export function ZoomOutIcon({ size = 16, className, style }: IconProps) {
   return (
     <MagnifyingGlassMinus
       size={size}
-      weight="fill"
+      weight={ICON_WEIGHT}
       className={className}
       style={style}
       aria-hidden="true"
@@ -187,7 +266,13 @@ export function ZoomOutIcon({ size = 16, className, style }: IconProps) {
 
 export function ScissorsIcon({ size = 16, className, style }: IconProps) {
   return (
-    <Scissors size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <Scissors
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
@@ -195,7 +280,7 @@ export function ZoomInIcon({ size = 16, className, style }: IconProps) {
   return (
     <MagnifyingGlassPlus
       size={size}
-      weight="fill"
+      weight={ICON_WEIGHT}
       className={className}
       style={style}
       aria-hidden="true"
@@ -205,13 +290,25 @@ export function ZoomInIcon({ size = 16, className, style }: IconProps) {
 
 export function LockIcon({ size = 16, className, style }: IconProps) {
   return (
-    <LockSimple size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <LockSimple
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function VolumeIcon({ size = 16, className, style }: IconProps) {
   return (
-    <SpeakerHigh size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <SpeakerHigh
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
@@ -219,7 +316,7 @@ export function VolumeXIcon({ size = 16, className, style }: IconProps) {
   return (
     <SpeakerSlash
       size={size}
-      weight="fill"
+      weight={ICON_WEIGHT}
       className={className}
       style={style}
       aria-hidden="true"
@@ -229,31 +326,57 @@ export function VolumeXIcon({ size = 16, className, style }: IconProps) {
 
 export function AlertTriangleIcon({ size = 16, className, style }: IconProps) {
   return (
-    <Warning size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <Warning
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function FilmIcon({ size = 16, className, style }: IconProps) {
   return (
-    <FilmStrip size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <FilmStrip
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function AudioWaveformIcon({ size = 16, className, style }: IconProps) {
   return (
-    <Waveform size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <Waveform
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function ImageIcon({ size = 16, className, style }: IconProps) {
-  return <Image size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
+  return (
+    <Image
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
 }
 
 export function SlidersIcon({ size = 16, className, style }: IconProps) {
   return (
     <SlidersHorizontal
       size={size}
-      weight="fill"
+      weight={ICON_WEIGHT}
       className={className}
       style={style}
       aria-hidden="true"
@@ -265,7 +388,7 @@ export function TerminalIcon({ size = 16, className, style }: IconProps) {
   return (
     <TerminalWindow
       size={size}
-      weight="fill"
+      weight={ICON_WEIGHT}
       className={className}
       style={style}
       aria-hidden="true"
@@ -275,15 +398,21 @@ export function TerminalIcon({ size = 16, className, style }: IconProps) {
 
 export function GitCompareIcon({ size = 16, className, style }: IconProps) {
   return (
-    <GitDiff size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <GitDiff
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
 export function UndoIcon({ size = 16, className, style }: IconProps) {
   return (
-    <ArrowCounterClockwise
+    <ArrowUUpLeft
       size={size}
-      weight="fill"
+      weight={ICON_WEIGHT}
       className={className}
       style={style}
       aria-hidden="true"
@@ -293,9 +422,9 @@ export function UndoIcon({ size = 16, className, style }: IconProps) {
 
 export function RedoIcon({ size = 16, className, style }: IconProps) {
   return (
-    <ArrowClockwise
+    <ArrowUUpRight
       size={size}
-      weight="fill"
+      weight={ICON_WEIGHT}
       className={className}
       style={style}
       aria-hidden="true"
@@ -305,14 +434,43 @@ export function RedoIcon({ size = 16, className, style }: IconProps) {
 
 export function ArrowUpIcon({ size = 16, className, style }: IconProps) {
   return (
-    <ArrowUp size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+    <ArrowUp
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
-export function PlusIcon({ size = 16, className, style }: IconProps) {
-  return <Plus size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
+/** New chat. Phosphor's filled Plus is a boxed square, which read as a disabled checkbox. */
+export function NewChatIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <PencilSimpleLine
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
 }
 
 export function StopIcon({ size = 16, className, style }: IconProps) {
-  return <Stop size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
+  return (
+    <Stop size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function ArrowRightIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowRight
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
 }

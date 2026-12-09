@@ -192,7 +192,9 @@ describe('timeline drag editing', () => {
 
   it('shows a refused edit on the timeline', () => {
     renderTimeline({ notice: 'The edit was not applied because a lock protects it.' });
-    expect(screen.getByRole('status').textContent).toContain('a lock protects it');
+    expect(document.querySelector('.kator-timeline-notice')?.textContent).toContain(
+      'a lock protects it',
+    );
   });
 });
 
@@ -227,7 +229,7 @@ describe('keyboard and toolbar editing', () => {
     // The playhead starts at frame 0, which is the edge of a clip, not inside one.
     fireEvent.click(screen.getByRole('button', { name: 'Split clip at playhead' }));
     expect(onSubmitEdit).not.toHaveBeenCalled();
-    expect(screen.getByRole('status').textContent).toContain(
+    expect(document.querySelector('.kator-timeline-notice')?.textContent).toContain(
       'Place the playhead inside a clip to split it.',
     );
 
@@ -240,7 +242,7 @@ describe('keyboard and toolbar editing', () => {
     expect(onSubmitEdit.mock.calls[0]![0].commands).toEqual([
       { kind: 'split', clipId: 'clip-01', at: t(30), newClipId: 'clip-03' },
     ]);
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(document.querySelector('.kator-timeline-notice')).toBeNull();
   });
 
   it('does not send keyboard edits while editing is disabled', () => {

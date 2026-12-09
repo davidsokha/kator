@@ -68,6 +68,8 @@ function renderPanel(overrides: Partial<AgentChatPanelProps> = {}) {
     messages: [],
     liveEvents: [],
     turnStartedAtMs: null,
+    settingsOpen: false,
+    onSettingsOpenChange: vi.fn(),
     rpcError: null,
     onProviderChange: vi.fn(),
     onModelChange: vi.fn(),
@@ -108,8 +110,6 @@ describe('AgentChatPanel', () => {
     expect(screen.getByText('Read the project').closest('li')?.getAttribute('title')).toBe(
       'get_project_summary',
     );
-    // The header names the chat by its first request, not by revision or provider.
-    expect(document.querySelector('.kator-chat-header__title')?.textContent).toBe('Trim the intro');
   });
 
   it('presents a proposal in plain words and accepts or rejects it', () => {
@@ -201,11 +201,11 @@ describe('AgentChatPanel', () => {
 
   it('offers suggestions only when connected, and fills the composer with one', () => {
     const props = renderPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'Trim the intro to 5 seconds' }));
-    expect(props.onPromptChange).toHaveBeenCalledWith('Trim the intro to 5 seconds');
+    fireEvent.click(screen.getByRole('button', { name: 'Make the intro shorter' }));
+    expect(props.onPromptChange).toHaveBeenCalledWith('Make the intro shorter');
     cleanup();
     renderPanel({ connected: false, token: '' });
     expect(screen.getByText('Not connected to a project.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Trim the intro to 5 seconds' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Make the intro shorter' })).toBeNull();
   });
 });

@@ -6,15 +6,8 @@ import type {
   ProviderKind,
 } from '@kator/contracts';
 import type { SessionSnapshotResponse } from '../agent-client.js';
-import {
-  ArrowUpIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  PlusIcon,
-  SlidersIcon,
-  StopIcon,
-} from '../ui/icons.js';
-import { Button, IconButton, Select, ToggleButton, type SelectOption } from '../ui/primitives.js';
+import { ArrowRightIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, StopIcon } from '../ui/icons.js';
+import { Button, IconButton, Select, type SelectOption } from '../ui/primitives.js';
 
 export interface ChatToolCallSummary {
   readonly name: string;
@@ -34,6 +27,9 @@ export interface ChatTurnMessage {
 }
 
 export interface AgentChatPanelProps {
+  /** Connection settings are toggled from the panel's tab bar, outside this component. */
+  readonly settingsOpen: boolean;
+  readonly onSettingsOpenChange: (open: boolean) => void;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
   readonly provider: ProviderKind;
   readonly model: string;
@@ -66,7 +62,7 @@ export interface AgentChatPanelProps {
   readonly onRejectProposal: (proposalId: string) => void;
 }
 
-const SUGGESTIONS = ['Trim the intro to 5 seconds', 'Cut a 15-second version'] as const;
+const SUGGESTIONS = ['Make the intro shorter', 'Cut a 15-second version'] as const;
 
 const TOOL_LABELS: Record<string, string> = {
   get_project_summary: 'Read the project',
@@ -252,6 +248,8 @@ function WorkTrace({
 }
 
 export function AgentChatPanel({
+  settingsOpen,
+  onSettingsOpenChange,
   providerOptions,
   provider,
   model,
@@ -283,7 +281,6 @@ export function AgentChatPanel({
   onApproveProposal,
   onRejectProposal,
 }: AgentChatPanelProps) {
-  const [settingsOpen, setSettingsOpen] = useState(!connected);
   const [elapsedMs, setElapsedMs] = useState(0);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -294,8 +291,8 @@ export function AgentChatPanel({
   const awaitingPermission = sessionSnap?.session.status === 'awaiting_permission';
 
   useEffect(() => {
-    if (connected) setSettingsOpen(false);
-  }, [connected]);
+    if (connected) onSettingsOpenChange(false);
+  }, [connected, onSettingsOpenChange]);
 
   useEffect(() => {
     if (!isRunning || turnStartedAtMs === null) {
@@ -326,8 +323,6 @@ export function AgentChatPanel({
   const canSend = connectionReady && consentGranted && Boolean(prompt.trim()) && !isRunning;
 
   const proposalById = new Map(proposals.map((p) => [p.proposalId, p]));
-  const firstUserText = messages.find((m) => m.role === 'user')?.text;
-  const title = firstUserText ?? 'New chat';
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
   const usageText = sessionSnap ? formatUsage(sessionSnap.session.usage) : null;
 
@@ -360,32 +355,6 @@ export function AgentChatPanel({
 
   return (
     <div className="kator-chat-panel">
-      <div className="kator-chat-header">
-        <span className="kator-chat-header__title" title={firstUserText}>
-          {title}
-        </span>
-        <div className="kator-chat-header__actions">
-          <IconButton
-            aria-label="New chat"
-            title="New chat"
-            disabled={isRunning || (messages.length === 0 && !sessionSnap)}
-            onClick={onNewChat}
-          >
-            <PlusIcon size={16} />
-          </IconButton>
-          <ToggleButton
-            variant="ghost"
-            className="kator-btn--icon"
-            pressed={settingsOpen}
-            aria-label="Connection settings"
-            title="Connection settings"
-            onClick={() => setSettingsOpen((prev) => !prev)}
-          >
-            <SlidersIcon size={16} />
-          </ToggleButton>
-        </div>
-      </div>
-
       {settingsOpen ? (
         <div className="kator-chat-settings">
           <label className="kator-field">
@@ -438,7 +407,11 @@ export function AgentChatPanel({
           <div className="kator-chat-empty">
             {connectionReady ? (
               <>
-                <p>Describe the edit you want. The agent proposes it, and you accept or reject.</p>
+                <h2 className="kator-chat-empty__title">Edit with the agent</h2>
+                <p>
+                  Describe the cut or pacing you want. The agent proposes it, and you accept or
+                  reject.
+                </p>
                 <div className="kator-chat-suggestions">
                   {SUGGESTIONS.map((text) => (
                     <button
@@ -447,7 +420,8 @@ export function AgentChatPanel({
                       className="kator-chat-suggestion"
                       onClick={() => applySuggestion(text)}
                     >
-                      {text}
+                      <span>{text}</span>
+                      <ArrowRightIcon size={12} className="kator-chat-suggestion__arrow" />
                     </button>
                   ))}
                 </div>
@@ -456,7 +430,7 @@ export function AgentChatPanel({
               <>
                 <p>Not connected to a project.</p>
                 {!settingsOpen ? (
-                  <Button size="sm" variant="secondary" onClick={() => setSettingsOpen(true)}>
+                  <Button size="sm" variant="secondary" onClick={() => onSettingsOpenChange(true)}>
                     Connection settings
                   </Button>
                 ) : null}
@@ -527,15 +501,15 @@ export function AgentChatPanel({
       </div>
 
       <div className="kator-chat-composer">
-        {connectionReady && !consentGranted ? (
-          <div className="kator-chat-consent" role="group" aria-label="Agent permission">
-            <p>{CONSENT_TEXT[provider]}</p>
-            <Button size="sm" variant="secondary" onClick={() => onConsentChange(true)}>
-              Allow
-            </Button>
-          </div>
-        ) : null}
         <div className="kator-chat-input">
+          {connectionReady && !consentGranted ? (
+            <div className="kator-chat-input__consent" role="group" aria-label="Agent permission">
+              <p>{CONSENT_TEXT[provider]}</p>
+              <Button size="sm" variant="ghost" onClick={() => onConsentChange(true)}>
+                Allow
+              </Button>
+            </div>
+          ) : null}
           <textarea
             ref={textareaRef}
             className="kator-chat-textarea"
@@ -571,7 +545,7 @@ export function AgentChatPanel({
                 className="kator-chat-send"
                 onClick={onCancelSession}
               >
-                <StopIcon size={14} />
+                <StopIcon size={16} />
               </IconButton>
             ) : (
               <IconButton
@@ -582,7 +556,7 @@ export function AgentChatPanel({
                 disabled={!canSend}
                 onClick={send}
               >
-                <ArrowUpIcon size={14} />
+                <ArrowUpIcon size={16} />
               </IconButton>
             )}
           </div>
