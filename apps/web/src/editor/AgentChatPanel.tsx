@@ -560,6 +560,58 @@ export function AgentChatPanel({
               </IconButton>
             )}
           </div>
+        ) : null}
+        <div className="kator-chat-input">
+          <textarea
+            ref={textareaRef}
+            className="kator-chat-textarea"
+            rows={1}
+            aria-label="Message the agent"
+            placeholder={
+              connectionReady ? 'Describe what to change…' : 'Connect to a project first'
+            }
+            disabled={!connectionReady}
+            value={prompt}
+            onChange={(e) => onPromptChange(e.target.value)}
+            onKeyDown={handleComposerKeyDown}
+          />
+          <div className="kator-chat-input__footer">
+            <Select
+              ariaLabel="Agent provider"
+              size="sm"
+              placement="top"
+              className="kator-chat-provider"
+              value={provider}
+              options={providerOptions}
+              disabled={isRunning}
+              onChange={onProviderChange}
+            />
+            <span className="kator-chat-input__model" title="Model (change in connection settings)">
+              {model}
+            </span>
+            {isRunning ? (
+              <IconButton
+                aria-label="Stop the agent"
+                title="Stop"
+                variant="secondary"
+                className="kator-chat-send"
+                onClick={onCancelSession}
+              >
+                <StopIcon size={14} />
+              </IconButton>
+            ) : (
+              <IconButton
+                aria-label="Send"
+                title="Send (Enter)"
+                variant="primary"
+                className="kator-chat-send"
+                disabled={!canSend}
+                onClick={send}
+              >
+                <ArrowUpIcon size={14} />
+              </IconButton>
+            )}
+          </div>
         </div>
       </div>
     </div>

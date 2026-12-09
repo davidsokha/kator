@@ -296,6 +296,26 @@ export function EditorShell({
     ) => dispatch({ type: 'select_timeline', id, mode, orderedIds }),
     [],
   );
+  const handleTimelineZoomStep = useCallback(
+    (delta: number) => dispatch({ type: 'step_timeline_zoom', delta }),
+    [],
+  );
+  const handleTimelineZoomChange = useCallback(
+    (pxPerSecond: number) => dispatch({ type: 'set_timeline_zoom', pxPerSecond }),
+    [],
+  );
+  const handleTimelineZoomReset = useCallback(
+    () => dispatch({ type: 'set_timeline_zoom', pxPerSecond: LAYOUT_LIMITS.timelineZoom.default }),
+    [],
+  );
+  const handleSelectTimelineClip = useCallback(
+    (
+      id: string | undefined,
+      mode: 'replace' | 'toggle' | 'range' | 'clear',
+      orderedIds: readonly string[],
+    ) => dispatch({ type: 'select_timeline', id, mode, orderedIds }),
+    [],
+  );
   const handleRightTabChange = useCallback(
     (tab: 'inspector' | 'agent' | 'review') => dispatch({ type: 'set_right_tab', tab }),
     [],
