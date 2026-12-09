@@ -12,6 +12,11 @@ export function filmstripFrameCount(sourceSeconds: number): number {
   return Math.max(1, Math.min(MAX_FRAMES, Math.round(sourceSeconds * FRAMES_PER_SECOND)));
 }
 
+/** The sprite URL for `frames` frames; server URLs already carry a grant query. */
+export function filmstripSpriteUrl(filmstripUrl: string, frames: number): string {
+  return `${filmstripUrl}${filmstripUrl.includes('?') ? '&' : '?'}frames=${String(frames)}`;
+}
+
 export interface FilmstripTile {
   readonly width: number;
   readonly frame: number;

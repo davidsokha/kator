@@ -278,6 +278,9 @@ export function App() {
       if (!(target instanceof HTMLMediaElement || target instanceof HTMLImageElement)) return;
       const src = target.currentSrc || target.getAttribute('src') || '';
       if (!src.startsWith(mediaPrefix) || !src.includes('/media/')) return;
+      // A frame that cannot be made (unreadable original) is answered with an error, not an
+      // expired grant; the card keeps its fallback, and retrying would only repeat the work.
+      if (/\/media\/[^/?#]+\/(?:thumbnail|filmstrip)(?:[?#]|$)/.test(src)) return;
       const now = Date.now();
       if (now - lastGrantRetryRef.current < 15_000) return;
       lastGrantRetryRef.current = now;

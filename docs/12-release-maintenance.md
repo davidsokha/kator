@@ -1,6 +1,6 @@
 # 12 — Release, maintenance and upstream governance
 
-Status: proposed operating baseline; no application release or upstream pin is established. The four-package Phase 0 scope remains unchanged.
+Status: operating baseline for the Phase 0 prototype; upstream pins are recorded in the [Gate 1 audit](gate-1-audit.md) and [third-party notices](../THIRD_PARTY_NOTICES.md). No supported application release exists. The four-package Phase 0 scope remains unchanged.
 
 ## 1. Upstream and dependency governance
 

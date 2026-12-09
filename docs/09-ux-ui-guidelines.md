@@ -1,6 +1,6 @@
 # 09 — UX/UI guidelines
 
-**Status:** proposed implementation baseline for owner review, 2026-12-08. Visual measurements below are starting defaults, not validated usability or performance results. Read alongside [brand guidelines](../BRAND.md), [product brief](01-product.md), [architecture](02-architecture.md) and [testing](07-testing-evaluation.md). Brand owns identity; this document owns application UX, styling and interaction policy. If upstream integration requires an exception, record it explicitly rather than creating a competing standard.
+**Status:** implementation guideline incorporating accepted owner decisions through 2026-12-09. Visual measurements below are starting defaults, not validated usability or performance results. Read alongside [brand guidelines](../BRAND.md), [product brief](01-product.md), [architecture](02-architecture.md) and [testing](07-testing-evaluation.md). Brand owns identity; this document owns application UX, styling and interaction policy. If upstream integration requires an exception, record it explicitly rather than creating a competing standard.
 
 ## 1. Product character
 
@@ -53,7 +53,7 @@ Use semantic CSS variables for surface, text, muted text, input, hover, selectio
 | Controls | 28 px compact, 32 px default, 40 px prominent; larger hit targets where needed |
 | Motion | 120–160 ms for appropriate chrome transitions; respect reduced motion |
 
-Follow BRAND.md for Inter/system fallback and Khmer support; verify font licensing before bundling. Use one coherent icon family (selection deferred to upstream audit; avoid mixing icon styles or adding an icon dependency without need). Each icon-only control has an accessible name and a useful tooltip. Use spacing and tonal surfaces before borders. No colored state stripes (border-left/bottom, inset shadow bars or pseudo-element bars); use fill, text, icon or full outline. Timeline playheads, rulers, trim handles, waveforms and markers are functional geometry, not decorative state stripes. Focus rings must remain visible.
+Follow BRAND.md for Inter/system fallback and Khmer support; verify font licensing before bundling. Use the selected Phosphor React icon family (`2.1.10`) in its bold line weight; do not mix icon styles or add redundant icon dependencies. Each icon-only control has an accessible name and a useful tooltip. Use spacing and tonal surfaces before borders. No colored state stripes (border-left/bottom, inset shadow bars or pseudo-element bars); use fill, text, icon or full outline. Timeline playheads, rulers, trim handles, waveforms and markers are functional geometry, not decorative state stripes. Focus rings must remain visible.
 
 ## 4. Components and ownership
 
@@ -112,4 +112,4 @@ For each UI PR:
 - [ ] Provides applicable deterministic screenshot results at compact and standard sizes, or explains why not yet available.
 - [ ] Records exact commit, checks, limitations and intentionally changed baseline cases for review.
 
-Phase 0 Gate 4 establishes a minimal shell and primitive wrappers plus initial visual fixtures; do not wait for an exhaustive design system. Gate 5 adds staged review states and Gate 6 evaluates responsiveness and accessibility. Actual dimensions, palette contrast, icon family, upstream compatibility and native window behavior remain unverified until implementation.
+Phase 0 Gate 4 establishes a minimal shell and primitive wrappers plus initial visual fixtures; do not wait for an exhaustive design system. Gate 5 adds staged review states and Gate 6 evaluates responsiveness and accessibility. The implemented dimensions and icon family are not evidence of approved visual baselines, contrast/accessibility conformance, performance or native-window behavior.

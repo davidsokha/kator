@@ -1,14 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KatorAgentRpcClient } from '../agent-client.js';
 import { DEMO_WORKSPACE_FIXTURE } from './demo-fixture.js';
-import { applyServerMediaUrls, type WorkspaceProjectView } from './workspace-store.js';
+import { filmstripSpriteUrl } from './filmstrip.js';
+import {
+  applyServerMediaUrls,
+  serverMediaRouteUrl,
+  type WorkspaceProjectView,
+} from './workspace-store.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('server preview media', () => {
-  it('uses signed URLs for playable media and image thumbnails only', () => {
+  it('uses signed URLs for playback and the server frame routes for thumbnails', () => {
     const view: WorkspaceProjectView = {
       ...DEMO_WORKSPACE_FIXTURE,
       media: [
@@ -32,18 +37,60 @@ describe('server preview media', () => {
       view,
       new Map([
         ['m1', 'http://127.0.0.1:4173/api/projects/p/media/m1?grant=a'],
+        ['m4', 'http://127.0.0.1:4173/api/projects/p/media/m4?grant=c'],
         ['m5', 'http://127.0.0.1:4173/api/projects/p/media/m5?grant=b'],
       ]),
     );
     const byId = new Map(result.media.map((item) => [item.id, item]));
-    expect(byId.get('m1')?.previewUrl).toContain('/media/m1?grant=a');
-    expect(byId.get('m1')?.thumbnailUrl).toBeUndefined();
+    expect(byId.get('m1')?.previewUrl).toBe(
+      'http://127.0.0.1:4173/api/projects/p/media/m1?grant=a',
+    );
+    expect(byId.get('m1')?.thumbnailUrl).toBe(
+      'http://127.0.0.1:4173/api/projects/p/media/m1/thumbnail?grant=a',
+    );
+    expect(byId.get('m1')?.filmstripUrl).toBe(
+      'http://127.0.0.1:4173/api/projects/p/media/m1/filmstrip?grant=a',
+    );
+    // Photos get the small server thumbnail, not the full-size original, and no filmstrip.
     expect(byId.get('m5')?.previewUrl).toContain('/media/m5?grant=b');
-    expect(byId.get('m5')?.thumbnailUrl).toContain('/media/m5?grant=b');
+    expect(byId.get('m5')?.thumbnailUrl).toBe(
+      'http://127.0.0.1:4173/api/projects/p/media/m5/thumbnail?grant=b',
+    );
+    expect(byId.get('m5')?.filmstripUrl).toBeUndefined();
+    // Audio has neither.
+    expect(byId.get('m4')?.thumbnailUrl).toBeUndefined();
+    expect(byId.get('m4')?.filmstripUrl).toBeUndefined();
     expect(byId.get('m2')).toEqual(view.media.find((item) => item.id === 'm2'));
-    expect(result.clips.find((clip) => clip.id === 'c9')?.thumbnailUrl).toContain('grant=b');
-    expect(result.clips.find((clip) => clip.id === 'c1')?.thumbnailUrl).toBeUndefined();
+    expect(result.clips.find((clip) => clip.id === 'c9')?.thumbnailUrl).toContain(
+      '/media/m5/thumbnail?grant=b',
+    );
+    expect(result.clips.find((clip) => clip.id === 'c1')?.thumbnailUrl).toContain(
+      '/media/m1/thumbnail?grant=a',
+    );
     expect(applyServerMediaUrls(view, new Map())).toBe(view);
+  });
+
+  it('keeps the original as an image thumbnail for URLs without server frame routes', () => {
+    const result = applyServerMediaUrls(
+      DEMO_WORKSPACE_FIXTURE,
+      new Map([['m1', '/__kator-dev-media/files/a.mp4']]),
+    );
+    const m1 = result.media.find((item) => item.id === 'm1');
+    expect(m1?.previewUrl).toBe('/__kator-dev-media/files/a.mp4');
+    expect(m1?.filmstripUrl).toBe(DEMO_WORKSPACE_FIXTURE.media[0]?.filmstripUrl);
+  });
+
+  it('builds sprite URLs that keep the grant', () => {
+    expect(
+      filmstripSpriteUrl('http://127.0.0.1:4173/api/projects/p/media/m1/filmstrip?grant=a', 12),
+    ).toBe('http://127.0.0.1:4173/api/projects/p/media/m1/filmstrip?grant=a&frames=12');
+    expect(filmstripSpriteUrl('/__kator-dev-media/filmstrip/a.mp4.jpg', 3)).toBe(
+      '/__kator-dev-media/filmstrip/a.mp4.jpg?frames=3',
+    );
+    expect(
+      serverMediaRouteUrl('http://127.0.0.1:4173/api/projects/p/media/m1?grant=a', 'thumbnail'),
+    ).toBe('http://127.0.0.1:4173/api/projects/p/media/m1/thumbnail?grant=a');
+    expect(serverMediaRouteUrl('/__kator-dev-media/files/a.mp4', 'thumbnail')).toBeNull();
   });
 
   it('requests grants with the bearer token and never puts the token in a URL', async () => {

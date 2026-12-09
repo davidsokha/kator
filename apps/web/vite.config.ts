@@ -4,6 +4,12 @@ import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { isAllowedDevRequest } from './src/dev-request-guard.js';
+// The same ffmpeg arguments the Kator server uses for its thumbnail and filmstrip route.
+import {
+  filmstripArgs,
+  isValidFilmstripFrameCount,
+  thumbnailArgs,
+} from '../server/src/media-frames-args.js';
 
 const MEDIA_EXT_INFO: Record<string, { kind: 'video' | 'audio' | 'image'; mime: string }> = {
   '.mp4': { kind: 'video', mime: 'video/mp4' },
@@ -48,12 +54,6 @@ function readServerConnection(): {
     token: process.env.KATOR_DEV_TOKEN?.trim(),
   };
 }
-
-/** Thumbnail height for media cards and still clips: sharp at 2x without decoding originals. */
-const THUMB_HEIGHT = 270;
-/** Filmstrip tile height: sharp at 2x for the default video row, and still small to decode. */
-const FILMSTRIP_HEIGHT = 160;
-const FILMSTRIP_MAX_FRAMES = 60;
 
 function devLocalMediaPlugin(): Plugin {
   return {
@@ -210,13 +210,7 @@ function devLocalMediaPlugin(): Plugin {
           }
           const resolved = check.resolved;
           const frames = Number(new URL(req.url, 'http://dev.invalid').searchParams.get('frames'));
-          if (
-            isFilmstrip &&
-            (check.info.kind !== 'video' ||
-              !Number.isInteger(frames) ||
-              frames < 1 ||
-              frames > FILMSTRIP_MAX_FRAMES)
-          ) {
+          if (isFilmstrip && (check.info.kind !== 'video' || !isValidFilmstripFrameCount(frames))) {
             res.statusCode = 400;
             res.end('Invalid filmstrip request');
             return;
@@ -241,18 +235,7 @@ function devLocalMediaPlugin(): Plugin {
           const render = (args: string[], timeout: number) =>
             execFile(
               'ffmpeg',
-              [
-                '-v',
-                'error',
-                ...args,
-                '-q:v',
-                '5',
-                '-f',
-                'image2pipe',
-                '-vcodec',
-                'mjpeg',
-                'pipe:1',
-              ],
+              args,
               { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, timeout },
               (err, stdout) => {
                 if (err || !Buffer.isBuffer(stdout) || stdout.length === 0) {
@@ -265,22 +248,9 @@ function devLocalMediaPlugin(): Plugin {
             );
 
           if (isThumb) {
-            const seek = check.info.kind === 'video' ? ['-ss', '0.5'] : [];
-            render(
-              [
-                ...seek,
-                '-i',
-                resolved,
-                '-frames:v',
-                '1',
-                '-vf',
-                `scale=-2:${String(THUMB_HEIGHT)}`,
-              ],
-              5000,
-            );
+            render(thumbnailArgs(resolved, check.info.kind === 'video' ? 0.5 : null), 5000);
             return;
           }
-          // One sprite of `frames` evenly spaced frames side by side; the timeline picks tiles by time.
           execFile(
             'ffprobe',
             ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', resolved],
@@ -291,19 +261,7 @@ function devLocalMediaPlugin(): Plugin {
                 fail();
                 return;
               }
-              render(
-                [
-                  '-an',
-                  '-sn',
-                  '-i',
-                  resolved,
-                  '-vf',
-                  `fps=${String(frames)}/${duration.toFixed(3)},scale=-2:${String(FILMSTRIP_HEIGHT)},tile=${String(frames)}x1`,
-                  '-frames:v',
-                  '1',
-                ],
-                30000,
-              );
+              render(filmstripArgs(resolved, frames, duration), 30000);
             },
           );
           return;
