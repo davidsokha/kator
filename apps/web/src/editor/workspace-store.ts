@@ -135,9 +135,24 @@ function inferMediaKind(codec: string, aliasPath: string): MediaKind {
   return 'video';
 }
 
+const SERVER_MEDIA_URL = /^(.*\/api\/projects\/[^/?#]+\/media\/[^/?#]+)(\?.*)$/;
+
+/**
+ * A sub-route of one of the Kator server's media URLs (`peaks`, `thumbnail` or `filmstrip`), with
+ * the same grant, or null for media the server does not serve, such as dev files read from Vite.
+ */
+export function serverMediaRouteUrl(
+  previewUrl: string,
+  route: 'peaks' | 'thumbnail' | 'filmstrip',
+): string | null {
+  const match = SERVER_MEDIA_URL.exec(previewUrl);
+  return match?.[1] && match[2] ? `${match[1]}/${route}${match[2]}` : null;
+}
+
 /**
  * Points media at the server's signed preview URLs, keyed by asset ID. Video and audio get a
- * playable source; images also use it as their thumbnail. Assets without a URL are unchanged.
+ * playable source. Videos and images get the server's small thumbnail, and videos its filmstrip
+ * sprite, all under the same per-asset grant. Assets without a URL are unchanged.
  */
 export function applyServerMediaUrls(
   view: WorkspaceProjectView,
@@ -147,15 +162,25 @@ export function applyServerMediaUrls(
   const media = view.media.map((item) => {
     const url = urls.get(item.id);
     if (!url) return item;
-    return item.kind === 'image'
-      ? { ...item, previewUrl: url, thumbnailUrl: url }
-      : { ...item, previewUrl: url };
+    if (item.kind === 'audio') return { ...item, previewUrl: url };
+    // A URL the server does not serve frames for keeps the old image fallback.
+    const thumbnailUrl =
+      serverMediaRouteUrl(url, 'thumbnail') ?? (item.kind === 'image' ? url : undefined);
+    const filmstripUrl = item.kind === 'video' ? serverMediaRouteUrl(url, 'filmstrip') : null;
+    return {
+      ...item,
+      previewUrl: url,
+      ...(thumbnailUrl ? { thumbnailUrl } : {}),
+      ...(filmstripUrl ? { filmstripUrl } : {}),
+    };
   });
-  const imageUrls = new Map(
-    media.filter((item) => item.kind === 'image').map((item) => [item.id, item.thumbnailUrl]),
+  const thumbnails = new Map(
+    media
+      .filter((item) => urls.has(item.id) && item.thumbnailUrl)
+      .map((item) => [item.id, item.thumbnailUrl]),
   );
   const clips = view.clips.map((clip) => {
-    const thumbnailUrl = imageUrls.get(clip.mediaId);
+    const thumbnailUrl = thumbnails.get(clip.mediaId);
     return thumbnailUrl ? { ...clip, thumbnailUrl } : clip;
   });
   return { ...view, media, clips };

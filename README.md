@@ -18,7 +18,7 @@ Experimental Phase 0 source-runnable prototype; no installer or supported releas
 - React editing workspace with media bin, preview, DOM timeline, inspector, agent chat and proposal review.
 - Move, trim, split and nudge clips; revision-aware undo/redo; optimistic manual edits with ordered server validation and rollback on refusal.
 - Change stage dimensions, resize track rows, lock, mute or hide tracks. Mute/hide currently affect preview only; export parity is pending.
-- Server-generated audio waveform peaks; thumbnails and filmstrips are available only through the development media server.
+- Server-generated audio waveform peaks, media thumbnails and timeline filmstrips, under the same per-asset grant as preview media.
 - Server-side proposal staging, review, checkpoint/restore and native Codex/Claude adapters. Both providers passed controlled application-path acceptance using their own sign-in; the normal project launcher does not yet register providers.
 
 The isolated OpenFilm rendering harness demonstrated MP4 export and timing feasibility. Integrated editor export, scoped provider-to-UI routing, reviewed visual baselines, the complete economy workflow, performance/privacy/security exit evidence and desktop packaging are not complete.

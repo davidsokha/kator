@@ -1,4 +1,5 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import path from 'node:path';
 import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
   type EditRequest,
@@ -10,6 +11,7 @@ import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
+import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media-frames.js';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
@@ -47,6 +49,13 @@ export {
   mediaTypeForPath,
   parseByteRange,
 } from './media-access.js';
+export {
+  FRAMES_CACHE_MARKER,
+  MEDIA_FRAMES_ROUTE,
+  MediaFrameService,
+  MediaFramesError,
+  type MediaFrameRequest,
+} from './media-frames.js';
 export { MockProviderAdapter, type MockScenario } from './agent/mock-adapter.js';
 export { CodexCliAdapter } from './agent/codex-adapter.js';
 export { ClaudeCliAdapter } from './agent/claude-adapter.js';
@@ -178,6 +187,24 @@ function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
     mediaSigners.set(runtime, signer);
   }
   return signer;
+}
+
+// One preview-frame service per runtime. Frames are cached under the machine-local runtime
+// directory; if that directory were ever inside the project folder (a Git repository), frames are
+// made without a disk cache rather than written there.
+const mediaFrameServices = new WeakMap<ServerProjectRuntime, MediaFrameService>();
+
+function mediaFramesFor(runtime: ServerProjectRuntime): MediaFrameService {
+  let service = mediaFrameServices.get(runtime);
+  if (!service) {
+    const { projectDir, runtimeDir } = runtime.projectManager;
+    const cacheDir = path.join(runtimeDir, 'derived', 'frames');
+    const relative = path.relative(path.resolve(projectDir), cacheDir);
+    const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
+    service = new MediaFrameService({ cacheDir: insideProject ? null : cacheDir });
+    mediaFrameServices.set(runtime, service);
+  }
+  return service;
 }
 
 function decodeRouteSegment(raw: string): string {
@@ -416,6 +443,25 @@ export function handleLocalRequest(
     return;
   }
 
+  // Thumbnails and filmstrip sprites, also behind the per-asset grant.
+  const framesMatch = runtime ? MEDIA_FRAMES_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && framesMatch?.[1] && framesMatch[2] && framesMatch[3]) {
+    try {
+      serveMediaFrames(req, res, {
+        url: new URL(req.url ?? '/', 'http://kator.invalid'),
+        metadata: runtime.projectManager.readState().metadata,
+        projectId: framesMatch[1],
+        assetId: framesMatch[2],
+        kind: framesMatch[3] === 'thumbnail' ? 'thumbnail' : 'filmstrip',
+        signer: mediaSignerFor(runtime),
+        service: mediaFramesFor(runtime),
+      });
+    } catch {
+      if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+    }
+    return;
+  }
+
   // Media elements cannot send the bearer token; this route checks a per-asset grant instead.
   const mediaMatch = runtime ? MEDIA_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && mediaMatch?.[1] && mediaMatch[2]) {
@@ -515,6 +561,9 @@ export async function startLocalServer(
     url: `http://${formattedHost}:${String(actualPort)}`,
     close: () =>
       new Promise<void>((resolve, reject) => {
+        // Kill running ffmpeg work first, so its pending requests finish and do not hold the
+        // server open.
+        if (runtime) mediaFrameServices.get(runtime)?.close();
         server.close((err) => {
           if (err) reject(err);
           else resolve();
