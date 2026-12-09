@@ -60,20 +60,6 @@ function isAcceptedMutation(
   );
 }
 
-/** The part of an accepted edit or restore response the editor shows immediately. */
-function isAcceptedMutation(
-  value: unknown,
-): value is Pick<Required<ProjectSnapshotResponse>, 'metadata' | 'document'> {
-  if (!value || typeof value !== 'object') return false;
-  const { metadata, document } = value as Record<string, unknown>;
-  return (
-    Boolean(metadata) &&
-    typeof (metadata as Record<string, unknown>)['activeRevision'] === 'string' &&
-    Boolean(document) &&
-    Array.isArray((document as Record<string, unknown>)['tracks'])
-  );
-}
-
 function enrichProjectWithDevMedia(
   view: WorkspaceProjectView,
   entries: readonly DevLocalMediaEntry[],

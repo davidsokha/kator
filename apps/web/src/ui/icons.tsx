@@ -276,12 +276,6 @@ export function ScissorsIcon({ size = 16, className, style }: IconProps) {
   );
 }
 
-export function ScissorsIcon({ size = 16, className, style }: IconProps) {
-  return (
-    <Scissors size={size} weight="fill" className={className} style={style} aria-hidden="true" />
-  );
-}
-
 export function ZoomInIcon({ size = 16, className, style }: IconProps) {
   return (
     <MagnifyingGlassPlus
@@ -479,18 +473,4 @@ export function ArrowRightIcon({ size = 16, className, style }: IconProps) {
       aria-hidden="true"
     />
   );
-}
-
-export function ArrowUpIcon({ size = 16, className, style }: IconProps) {
-  return (
-    <ArrowUp size={size} weight="fill" className={className} style={style} aria-hidden="true" />
-  );
-}
-
-export function PlusIcon({ size = 16, className, style }: IconProps) {
-  return <Plus size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
-}
-
-export function StopIcon({ size = 16, className, style }: IconProps) {
-  return <Stop size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
 }
