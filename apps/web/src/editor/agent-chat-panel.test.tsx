@@ -8,6 +8,7 @@ import {
   AgentChatPanel,
   formatWorkedDuration,
   formatWorkedSummary,
+  turnReply,
   type AgentChatPanelProps,
   type ChatTurnMessage,
 } from './AgentChatPanel.js';
@@ -97,6 +98,48 @@ describe('worked summary', () => {
     expect(formatWorkedDuration(undefined)).toBeNull();
     expect(formatWorkedSummary(undefined, 3)).toBe('Worked · 3 steps');
     expect(formatWorkedSummary(3100, 1)).toBe('Worked 3s · 1 step');
+  });
+});
+
+describe('turn reply', () => {
+  it('shows a failed turn as its error, never as its last progress note', () => {
+    expect(
+      turnReply({
+        status: 'failed',
+        errorMessage: 'Tool "bash" is not allowed',
+        completionText: '',
+        notes: ['Inspected project summary and revision state.'],
+      }),
+    ).toEqual({ text: 'Tool "bash" is not allowed', failed: true });
+    expect(turnReply({ status: 'failed', completionText: '', notes: ['note'] })).toEqual({
+      text: 'Agent turn failed.',
+      failed: true,
+    });
+    expect(turnReply({ status: 'completed', completionText: '', notes: ['a', 'b'] })).toEqual({
+      text: 'b',
+      failed: false,
+    });
+    expect(turnReply({ status: 'cancelled', completionText: '', notes: [] }).text).toBe(
+      'Session cancelled.',
+    );
+  });
+
+  it('renders a failed turn as an error', () => {
+    renderPanel({
+      messages: [
+        { id: 'u1', role: 'user', text: 'Do it', timestamp: '2026-12-09T10:00:00Z' },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: 'Tool "bash" is not allowed',
+          failed: true,
+          thinkingSteps: ['Inspected project summary and revision state.'],
+          timestamp: '2026-12-09T10:00:05Z',
+        },
+      ],
+    });
+    const error = screen.getByText('Tool "bash" is not allowed');
+    expect(error.className).toContain('kator-chat-error');
   });
 });
 
