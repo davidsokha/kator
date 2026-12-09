@@ -2,21 +2,13 @@ import { memo, useState, type MouseEvent } from 'react';
 import {
   AlertTriangleIcon,
   AudioWaveformIcon,
-  ChevronLeftIcon,
   FilmIcon,
   ImageIcon,
   LayoutGridIcon,
   ListIcon,
   SearchIcon,
 } from '../ui/icons.js';
-import {
-  EmptyState,
-  IconButton,
-  Input,
-  PanelHeader,
-  StatusBadge,
-  ToggleButton,
-} from '../ui/primitives.js';
+import { EmptyState, Input, PanelHeader, StatusBadge, ToggleButton } from '../ui/primitives.js';
 import type {
   MediaItemView,
   MediaViewMode,
@@ -37,7 +29,6 @@ export interface MediaPanelProps {
     mode: SelectionMode,
     orderedIds: readonly string[],
   ) => void;
-  readonly onCollapse: () => void;
 }
 
 type MediaKindFilter = 'all' | 'video' | 'image' | 'audio';
@@ -93,7 +84,6 @@ export const MediaPanel = memo(function MediaPanel({
   onSearchChange,
   onViewModeChange,
   onSelectMedia,
-  onCollapse,
 }: MediaPanelProps) {
   const [kindFilter, setKindFilter] = useState<MediaKindFilter>('all');
   const allMedia = project?.media ?? [];
@@ -112,6 +102,8 @@ export const MediaPanel = memo(function MediaPanel({
         actions={
           <>
             <ToggleButton
+              variant="ghost"
+              className="kator-btn--icon"
               pressed={viewMode === 'grid'}
               aria-label="Grid view"
               title="Display media items as grid"
@@ -120,6 +112,8 @@ export const MediaPanel = memo(function MediaPanel({
               <LayoutGridIcon size={16} />
             </ToggleButton>
             <ToggleButton
+              variant="ghost"
+              className="kator-btn--icon"
               pressed={viewMode === 'list'}
               aria-label="List view"
               title="Display media items as list"
@@ -127,13 +121,6 @@ export const MediaPanel = memo(function MediaPanel({
             >
               <ListIcon size={16} />
             </ToggleButton>
-            <IconButton
-              aria-label="Collapse media panel"
-              title="Collapse media panel ([)"
-              onClick={onCollapse}
-            >
-              <ChevronLeftIcon size={16} />
-            </IconButton>
           </>
         }
       />

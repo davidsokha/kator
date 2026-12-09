@@ -372,9 +372,9 @@ describe('UI SDK primitive wrappers and agent bridge (Gate 4)', () => {
 
     const win1 = screen.getByTestId('win-1');
     const win2 = screen.getByTestId('win-2');
-    expect(within(win1).getByText('Playhead: 00:00:03.003')).toBeTruthy();
+    expect(within(win1).getAllByText('00:00:03.003')[0]).toBeTruthy();
     expect(within(win1).getByText('Read-only committed state (rev-0001)')).toBeTruthy();
-    expect(within(win2).getByText('Playhead: 00:00:00.000')).toBeTruthy();
+    expect(within(win2).getAllByText('00:00:00.000')[0]).toBeTruthy();
 
     const wrongProject = registry.dispatchUiTool(
       { clientId: 'client-win-1', projectId: 'proj-b' },

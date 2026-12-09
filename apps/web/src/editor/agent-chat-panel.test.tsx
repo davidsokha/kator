@@ -68,6 +68,8 @@ function renderPanel(overrides: Partial<AgentChatPanelProps> = {}) {
     messages: [],
     liveEvents: [],
     turnStartedAtMs: null,
+    settingsOpen: false,
+    onSettingsOpenChange: vi.fn(),
     rpcError: null,
     onProviderChange: vi.fn(),
     onModelChange: vi.fn(),
@@ -108,8 +110,6 @@ describe('AgentChatPanel', () => {
     expect(screen.getByText('Read the project').closest('li')?.getAttribute('title')).toBe(
       'get_project_summary',
     );
-    // The header names the chat by its first request, not by revision or provider.
-    expect(document.querySelector('.kator-chat-header__title')?.textContent).toBe('Trim the intro');
   });
 
   it('presents a proposal in plain words and accepts or rejects it', () => {

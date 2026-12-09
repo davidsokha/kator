@@ -10,16 +10,15 @@ These rules carry forward lessons from prior desktop application development: pe
 
 ## 2. Workspace and navigation
 
-Use a viewport-bounded shell with persistent project header, workspace and compact status bar. The shell composes independent regions; it is not the owner of the canonical composition or provider processes. An editing surface failure must not remove recovery controls or, after desktop packaging, window controls.
+Use a viewport-bounded shell with a persistent project header and workspace. There is no separate status bar: save and connection state live in the header (owner decision, 2026-12-09). The shell composes independent regions; it is not the owner of the canonical composition or provider processes. An editing surface failure must not remove recovery controls or, after desktop packaging, window controls.
 
 | Region | Purpose and proposed initial geometry |
 | --- | --- |
-| Project header | 40–44 px; project name, save state, essential file/edit actions, export; reserve reliable drag regions only in the desktop shell |
+| Project header | 44 px; project name, an always-visible save and connection state (dot plus words, never colour alone), essential file/edit actions, export; the project name opens a details popover with revision, schema, frame rate and contents; reserve reliable drag regions only in the desktop shell |
 | Media panel | Left, initially 240 px, resizable/collapsible; import, one media search, grid/list selection |
 | Preview | Center, flexible; neutral surround, aspect-preserving fit, explicit zoom, transport and timecode |
 | Timeline | Bottom, initially about 30–40% of workspace height; resizable, independent scroll/zoom, visible track headers and ruler |
-| Inspector / agent / review | Right, initially 320 px; contextual tabs and collapsible panel; preview and timeline remain reachable |
-| Status bar | 24–28 px; actual save, analysis, render and connection status; actionable errors |
+| Inspector / agent / review | Right, initially 320 px; contextual tabs and collapsible panel; the active tab's own actions sit in the tab bar; preview and timeline remain reachable |
 
 Treat dimensions as CSS-pixel defaults; clamp them at usable minimums and make panels collapsible rather than squeezing every region into an unusable strip. Initial test viewports: 1280×800 and 1920×1080; stress at 900×670 with side panels collapsible. These are feasibility fixtures, not a shipped minimum window promise. Test OS scaling and 200% zoom using appropriate reflow or panel collapse; do not hide essential actions. Do not force an entire editor into a mobile layout during Phase 0.
 

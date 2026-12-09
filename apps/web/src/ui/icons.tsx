@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
 import { ArrowClockwise } from '@phosphor-icons/react/dist/ssr/ArrowClockwise';
 import { ArrowCounterClockwise } from '@phosphor-icons/react/dist/ssr/ArrowCounterClockwise';
@@ -315,4 +316,10 @@ export function PlusIcon({ size = 16, className, style }: IconProps) {
 
 export function StopIcon({ size = 16, className, style }: IconProps) {
   return <Stop size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
+}
+
+export function ArrowRightIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowRight size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+  );
 }

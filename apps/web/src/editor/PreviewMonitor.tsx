@@ -421,20 +421,9 @@ export function PreviewMonitor({
 
       <div className="kator-preview-controls">
         <div className="kator-preview-scrub-row">
-          <div className="kator-preview-scrub-row__left">
-            <span className="kator-mono kator-preview-timecode" aria-label="Playhead timecode">
-              {timecode}
-            </span>
-            <Select
-              id="kator-preview-zoom"
-              ariaLabel="Preview zoom"
-              size="sm"
-              placement="top"
-              value={zoom}
-              options={ZOOM_OPTIONS}
-              onChange={onZoomChange}
-            />
-          </div>
+          <span className="kator-mono kator-preview-timecode" aria-label="Playhead timecode">
+            {timecode}
+          </span>
 
           <input
             type="range"
@@ -464,7 +453,16 @@ export function PreviewMonitor({
 
         <div className="kator-preview-transport" role="toolbar" aria-label="Preview transport">
           <div className="kator-preview-transport__spacer">
-            <span className="kator-muted">{fpsLabel}</span>
+            <Select
+              id="kator-preview-zoom"
+              ariaLabel="Preview zoom"
+              size="sm"
+              placement="top"
+              value={zoom}
+              options={ZOOM_OPTIONS}
+              onChange={onZoomChange}
+            />
+            <span className="kator-mono kator-muted">{fpsLabel}</span>
           </div>
 
           <div className="kator-preview-transport__group">
@@ -490,14 +488,15 @@ export function PreviewMonitor({
             </Button>
             <Button
               size="sm"
-              variant={isPlaying ? 'primary' : 'secondary'}
+              variant="secondary"
+              className="kator-preview-play"
               disabled={transportDisabled}
               aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
-              title="Play/Pause (Space)"
+              aria-pressed={isPlaying}
+              title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
               onClick={onTogglePlay}
             >
               {isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
-              <span>{isPlaying ? 'Pause' : 'Play'}</span>
             </Button>
             <Button
               size="sm"

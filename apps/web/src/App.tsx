@@ -37,7 +37,14 @@ import {
   projectSnapshotToWorkspaceView,
   type WorkspaceProjectView,
 } from './editor/workspace-store.js';
-import { EmptyState, StatusBadge, type SelectOption } from './ui/primitives.js';
+import { PlusIcon, SlidersIcon } from './ui/icons.js';
+import {
+  EmptyState,
+  IconButton,
+  StatusBadge,
+  ToggleButton,
+  type SelectOption,
+} from './ui/primitives.js';
 
 /** The part of an accepted edit or restore response the editor shows immediately. */
 function isAcceptedMutation(
@@ -106,6 +113,10 @@ export function App() {
   // Edits shown on screen but not yet confirmed by the server, oldest first.
   const editQueueRef = useRef<QueuedEdit[]>([]);
   const editQueueProcessingRef = useRef(false);
+  // How many edits are waiting, for the "Saving…" indicator.
+  const [pendingEdits, setPendingEdits] = useState(0);
+  // Connection settings start open: nothing is connected yet, and the panel closes them on connect.
+  const [agentSettingsOpen, setAgentSettingsOpen] = useState(true);
   // The server's latest accepted state while edits are queued.
   const confirmedRef = useRef<ProjectState | null>(null);
   // The state on screen, including queued edits; the base for the next edit.
@@ -563,6 +574,7 @@ export function App() {
     }
     if (editQueueRef.current.length === 0) confirmedRef.current = shown;
     editQueueRef.current.push({ commands, label, historyBefore: history });
+    setPendingEdits(editQueueRef.current.length);
     setEditError(null);
     showProjectState(shown.metadata, prediction.document);
     void processEditQueue();
@@ -589,9 +601,11 @@ export function App() {
             commands: job.commands,
           });
           editQueueRef.current.shift();
+          setPendingEdits(editQueueRef.current.length);
           if (!isAcceptedMutation(result)) {
             // Accepted, but without the new state: drop the rest and load the project.
             editQueueRef.current = [];
+            setPendingEdits(0);
             break;
           }
           confirmedRef.current = { metadata: result.metadata, document: result.document };
@@ -606,6 +620,7 @@ export function App() {
           } else {
             updateHistory(waiting[0]!.historyBefore);
             editQueueRef.current = [];
+            setPendingEdits(0);
             showProjectState(result.metadata, result.document);
             setEditError('Some edits could not be applied after the project changed.');
           }
@@ -618,6 +633,7 @@ export function App() {
             updateHistory({ ...before, [job.label]: before[job.label].slice(0, -1) });
           }
           editQueueRef.current = [];
+          setPendingEdits(0);
           showProjectState(confirmed.metadata, confirmed.document);
           setEditError(
             job.label === 'edit'
@@ -773,8 +789,36 @@ export function App() {
     ? sessionSnap.events.filter((e) => e.seq > lastProcessedSeqRef.current)
     : [];
 
+  const agentRunning =
+    sessionSnap?.session.status === 'running' ||
+    sessionSnap?.session.status === 'awaiting_permission';
+  const agentActions = (
+    <>
+      <IconButton
+        aria-label="New chat"
+        title="New chat"
+        disabled={agentRunning || (chatMessages.length === 0 && !sessionSnap)}
+        onClick={handleNewChat}
+      >
+        <PlusIcon size={16} />
+      </IconButton>
+      <ToggleButton
+        variant="ghost"
+        className="kator-btn--icon"
+        pressed={agentSettingsOpen}
+        aria-label="Connection settings"
+        title="Connection settings"
+        onClick={() => setAgentSettingsOpen((prev) => !prev)}
+      >
+        <SlidersIcon size={16} />
+      </ToggleButton>
+    </>
+  );
+
   const agentSlot = (
     <AgentChatPanel
+      settingsOpen={agentSettingsOpen}
+      onSettingsOpenChange={setAgentSettingsOpen}
       providerOptions={PROVIDER_OPTIONS}
       provider={provider}
       model={model}
@@ -957,6 +1001,9 @@ export function App() {
       serverStatusLabel={
         projectSnap ? `Server: connected (${activeRevision})` : 'Server: disconnected'
       }
+      connected={Boolean(projectSnap)}
+      pendingEdits={pendingEdits}
+      agentActions={agentActions}
     />
   );
 }
