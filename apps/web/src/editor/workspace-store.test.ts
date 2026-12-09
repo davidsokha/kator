@@ -192,6 +192,10 @@ describe('workspace selection and reconciliation', () => {
       revision: 'rev-0004',
       clips: project.clips.filter((clip) => clip.id !== 'c2'),
     };
+    // While the selected clip still exists, the same state object comes back, so memoized
+    // panels do not re-render on every playhead frame.
+    expect(reconcileSelection(state, project)).toBe(state);
+
     const reconciled = reconcileSelection(state, updatedProject);
     expect(reconciled.timelineSelection).toEqual([]);
     expect(reconciled.activeSelectionContext).toBeNull();

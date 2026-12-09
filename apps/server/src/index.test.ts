@@ -228,6 +228,20 @@ describe('@kator/server Phase 0 security boundary', () => {
       });
       expect(badOriginRes.status).toBe(403);
 
+      // Allowed origins get a cacheable preflight; others are refused.
+      const preflight = await fetch(`${handle.url}/api/projects/x/commands`, {
+        method: 'OPTIONS',
+        headers: { Origin: `http://127.0.0.1:${String(handle.port)}` },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get('access-control-max-age')).toBe('600');
+      const badPreflight = await fetch(`${handle.url}/api/projects/x/commands`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'http://192.168.1.50:5173' },
+      });
+      expect(badPreflight.status).toBe(403);
+      expect(badPreflight.headers.get('access-control-allow-origin')).toBeNull();
+
       const okRes = await fetch(`${handle.url}/health`, {
         headers: {
           authorization: `Bearer ${config.capabilityToken}`,

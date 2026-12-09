@@ -202,7 +202,16 @@ export function planMove(
     Math.min(prevEnd, f.start),
     Math.max(nextStart - length, f.start),
   );
-  if (newStart === f.start) return noChange();
+  if (newStart === f.start) {
+    if (deltaFrames === 0) return noChange();
+    return {
+      ok: false,
+      reason:
+        deltaFrames < 0
+          ? 'This clip cannot move earlier: it already meets the previous clip or the start.'
+          : 'This clip cannot move later: it already meets the next clip.',
+    };
+  }
   return {
     ok: true,
     commands: [{ kind: 'move', clipId, trackId: clip.trackId, at: fromFrames(newStart, tb) }],

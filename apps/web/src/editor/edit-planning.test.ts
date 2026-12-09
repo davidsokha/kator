@@ -124,7 +124,11 @@ describe('edit planning', () => {
 
     const last = planMove(view(), 'clip-02', 48);
     expect(last.ok && accept(last.commands)['clip-02']?.at).toBe(168);
-    expect(planMove(view(), 'clip-01', -5)).toEqual({ ok: false, reason: 'No change.' });
+    expect(planMove(view(), 'clip-01', -5)).toEqual({
+      ok: false,
+      reason: 'This clip cannot move earlier: it already meets the previous clip or the start.',
+    });
+    expect(planMove(view(), 'clip-01', 0)).toEqual({ ok: false, reason: 'No change.' });
   });
 
   it('splits at a frame strictly inside the clip with a new unique id', () => {

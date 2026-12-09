@@ -445,7 +445,7 @@ const TimelineTracks = memo(function TimelineTracks({
 });
 
 /** Full-width frame-aware timeline delegating rational time math to @kator/core. */
-export function TimelinePanel({
+export const TimelinePanel = memo(function TimelinePanel({
   project,
   height,
   zoomPxPerSecond,
@@ -758,4 +758,4 @@ export function TimelinePanel({
       </div>
     </section>
   );
-}
+});

@@ -354,6 +354,9 @@ export function handleLocalRequest(
             vary: 'Origin',
             'access-control-allow-methods': 'GET, POST, OPTIONS',
             'access-control-allow-headers': 'authorization, content-type',
+            // Without this the browser repeats the preflight every few seconds, adding a round
+            // trip to most editor requests. Origins are still checked on every request.
+            'access-control-max-age': '600',
           }
         : undefined;
     res.writeHead(204, preflightHeaders);

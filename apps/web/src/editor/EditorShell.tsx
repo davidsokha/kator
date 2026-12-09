@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { PHASE_0_PROJECT_SCHEMA_VERSION, type RationalTime } from '@kator/contracts';
 import { createRationalTime, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
 import {
@@ -108,7 +116,7 @@ export function EditorShell({
 
   const fpsNumerator = project?.fpsNumerator ?? 30000;
   const fpsDenominator = project?.fpsDenominator ?? 1001;
-  const projectDuration = getProjectDuration(project);
+  const projectDuration = useMemo(() => getProjectDuration(project), [project]);
   const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(state.playhead));
   const isOnPlayableVideo = hasPlayableVideoAtPlayhead(project, playheadSeconds);
@@ -145,6 +153,26 @@ export function EditorShell({
   );
   const handleCollapseMedia = useCallback(
     () => dispatch({ type: 'toggle_media_collapsed', collapsed: true }),
+    [],
+  );
+  const handleTimelineZoomStep = useCallback(
+    (delta: number) => dispatch({ type: 'step_timeline_zoom', delta }),
+    [],
+  );
+  const handleTimelineZoomChange = useCallback(
+    (pxPerSecond: number) => dispatch({ type: 'set_timeline_zoom', pxPerSecond }),
+    [],
+  );
+  const handleTimelineZoomReset = useCallback(
+    () => dispatch({ type: 'set_timeline_zoom', pxPerSecond: LAYOUT_LIMITS.timelineZoom.default }),
+    [],
+  );
+  const handleSelectTimelineClip = useCallback(
+    (
+      id: string | undefined,
+      mode: 'replace' | 'toggle' | 'range' | 'clear',
+      orderedIds: readonly string[],
+    ) => dispatch({ type: 'select_timeline', id, mode, orderedIds }),
     [],
   );
   const handleRightTabChange = useCallback(
@@ -368,6 +396,10 @@ export function EditorShell({
   };
   const runEditIntentRef = useRef(runEditIntent);
   runEditIntentRef.current = runEditIntent;
+  const handleEditIntent = useCallback(
+    (intent: EditIntent) => runEditIntentRef.current(intent),
+    [],
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -645,21 +677,14 @@ export function EditorShell({
               zoomPxPerSecond={state.timelineZoom}
               playhead={state.playhead}
               selectedClipIds={state.timelineSelection}
-              onZoomStep={(delta) => dispatch({ type: 'step_timeline_zoom', delta })}
-              onZoomChange={(pxPerSecond) => dispatch({ type: 'set_timeline_zoom', pxPerSecond })}
-              onZoomReset={() =>
-                dispatch({
-                  type: 'set_timeline_zoom',
-                  pxPerSecond: LAYOUT_LIMITS.timelineZoom.default,
-                })
-              }
+              onZoomStep={handleTimelineZoomStep}
+              onZoomChange={handleTimelineZoomChange}
+              onZoomReset={handleTimelineZoomReset}
               onSeekTime={handleUserSeek}
-              onSelectClip={(id, mode, orderedIds) =>
-                dispatch({ type: 'select_timeline', id, mode, orderedIds })
-              }
+              onSelectClip={handleSelectTimelineClip}
               onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
               editingDisabled={!canSubmitEdits}
-              onEditIntent={runEditIntent}
+              onEditIntent={handleEditIntent}
               notice={editNotice ?? editError}
             />
             <AudioLevelMeter

@@ -583,14 +583,27 @@ export function reconcileSelection(
     nextContext = nextMedia.length > 0 ? 'media' : null;
   }
 
+  const nextMediaAnchor =
+    state.mediaAnchorId && mediaIds.has(state.mediaAnchorId) ? state.mediaAnchorId : null;
+  const nextTimelineAnchor =
+    state.timelineAnchorId && clipIds.has(state.timelineAnchorId) ? state.timelineAnchorId : null;
+  // Return the same state object when nothing was removed, so memoized panels can skip
+  // re-rendering. A fresh object here on every render made every panel render on every frame.
+  if (
+    nextMedia.length === state.mediaSelection.length &&
+    nextTimeline.length === state.timelineSelection.length &&
+    nextMediaAnchor === state.mediaAnchorId &&
+    nextTimelineAnchor === state.timelineAnchorId &&
+    nextContext === state.activeSelectionContext
+  ) {
+    return state;
+  }
   return {
     ...state,
     mediaSelection: nextMedia,
-    mediaAnchorId:
-      state.mediaAnchorId && mediaIds.has(state.mediaAnchorId) ? state.mediaAnchorId : null,
+    mediaAnchorId: nextMediaAnchor,
     timelineSelection: nextTimeline,
-    timelineAnchorId:
-      state.timelineAnchorId && clipIds.has(state.timelineAnchorId) ? state.timelineAnchorId : null,
+    timelineAnchorId: nextTimelineAnchor,
     activeSelectionContext: nextContext,
   };
 }
