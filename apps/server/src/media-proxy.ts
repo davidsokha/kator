@@ -19,6 +19,7 @@ export const CONTACT_SHEET_ALGORITHM_VERSION = 'kator-sheet-v1';
 export const DEFAULT_PROXY_MAX_HEIGHT = 540;
 export const DEFAULT_GOP_SECONDS = 0.5;
 export const DEFAULT_CACHE_BUDGET_BYTES = 512 * 1024 * 1024; // 512 MiB
+export const DEFAULT_MIN_DISK_HEADROOM_BYTES = 128 * 1024 * 1024; // 128 MiB
 export const DEFAULT_LOW_PROFILE_CONCURRENCY = 1;
 export const DEFAULT_MAX_QUEUED_JOBS = 8;
 
@@ -210,6 +211,7 @@ export async function probeH264Encoder(
     readonly ffmpegBin?: string;
     readonly candidates?: readonly VideoEncoderBackend[];
     readonly timeoutMs?: number;
+    readonly signal?: AbortSignal | undefined;
   } = {},
 ): Promise<EncoderProbeResult> {
   const candidates: readonly VideoEncoderBackend[] =
@@ -220,6 +222,9 @@ export async function probeH264Encoder(
 
   const tested: VideoEncoderBackend[] = [];
   for (const candidate of candidates) {
+    if (options.signal?.aborted) {
+      throw new Error('FFmpeg job aborted');
+    }
     tested.push(candidate);
     try {
       await runFfmpeg(
@@ -241,15 +246,48 @@ export async function probeH264Encoder(
           'null',
           '-',
         ],
-        { ffmpegBin: options.ffmpegBin, timeoutMs: options.timeoutMs ?? 5000 },
+        {
+          ffmpegBin: options.ffmpegBin,
+          timeoutMs: options.timeoutMs ?? 5000,
+          signal: options.signal,
+        },
       );
       return { encoder: candidate, hardware: candidate !== 'libx264', testedCandidates: tested };
-    } catch {
+    } catch (err) {
+      if (options.signal?.aborted) throw err;
       // Candidate unsupported or failed; try next.
     }
   }
 
   return { encoder: 'libx264', hardware: false, testedCandidates: tested };
+}
+
+/** Verifies that `filePath` matches `expectedSha256` (streaming, never buffers whole file). */
+export async function verifyFileSha256(filePath: string, expectedSha256: string): Promise<boolean> {
+  const normalized = expectedSha256.replace(/^sha256:/i, '').toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(normalized)) return true;
+  return new Promise<boolean>((resolve) => {
+    const hash = createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', () => resolve(false));
+    stream.on('end', () => resolve(hash.digest('hex') === normalized));
+  });
+}
+
+/** Checks that `dir` has at least `minBytes` of available disk headroom. */
+export function assertDiskHeadroom(dir: string, minBytes: number): void {
+  if (minBytes <= 0 || typeof fs.statfsSync !== 'function') return;
+  try {
+    const stat = fs.statfsSync(dir);
+    const available = stat.bavail * stat.bsize;
+    if (Number.isFinite(available) && available < minBytes) {
+      throw new Error('INSUFFICIENT_DISK_SPACE');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'INSUFFICIENT_DISK_SPACE') throw err;
+    // Ignore statfs errors on virtual filesystems.
+  }
 }
 
 /**
@@ -301,6 +339,7 @@ export function enforceCacheBudget(
 export class MediaProxyManager {
   readonly #cacheDir: string;
   readonly #maxBudgetBytes: number;
+  readonly #minHeadroomBytes: number;
   readonly #maxConcurrentJobs: number;
   readonly #maxQueuedJobs: number;
   readonly #ffmpegBin: string;
@@ -315,12 +354,14 @@ export class MediaProxyManager {
   constructor(options: {
     readonly cacheDir: string;
     readonly maxBudgetBytes?: number;
+    readonly minHeadroomBytes?: number;
     readonly maxConcurrentJobs?: number;
     readonly maxQueuedJobs?: number;
     readonly ffmpegBin?: string;
   }) {
     this.#cacheDir = options.cacheDir;
     this.#maxBudgetBytes = options.maxBudgetBytes ?? DEFAULT_CACHE_BUDGET_BYTES;
+    this.#minHeadroomBytes = options.minHeadroomBytes ?? DEFAULT_MIN_DISK_HEADROOM_BYTES;
     this.#maxConcurrentJobs = Math.max(
       1,
       options.maxConcurrentJobs ?? DEFAULT_LOW_PROFILE_CONCURRENCY,
@@ -338,8 +379,13 @@ export class MediaProxyManager {
       if (released) return;
       released = true;
       const next = (this.#leaseCounts.get(filePath) ?? 1) - 1;
-      if (next <= 0) this.#leaseCounts.delete(filePath);
-      else this.#leaseCounts.set(filePath, next);
+      if (next <= 0) {
+        this.#leaseCounts.delete(filePath);
+        // Reconcile cache budget once the last lease on a file is released.
+        enforceCacheBudget(this.#cacheDir, this.#maxBudgetBytes, this.#leasedPathSet());
+      } else {
+        this.#leaseCounts.set(filePath, next);
+      }
     };
   }
 
@@ -358,9 +404,12 @@ export class MediaProxyManager {
     }
   }
 
-  getEncoder(): Promise<EncoderProbeResult> {
+  getEncoder(signal?: AbortSignal): Promise<EncoderProbeResult> {
     if (!this.#probePromise) {
-      this.#probePromise = probeH264Encoder({ ffmpegBin: this.#ffmpegBin });
+      this.#probePromise = probeH264Encoder({ ffmpegBin: this.#ffmpegBin, signal }).catch((err) => {
+        this.#probePromise = null;
+        throw err;
+      });
     }
     return this.#probePromise;
   }
@@ -417,9 +466,12 @@ export class MediaProxyManager {
 
     const promise = this.#withSlot(async (jobSignal) => {
       if (fs.existsSync(finalPath)) return finalPath;
+      assertDiskHeadroom(this.#cacheDir, this.#minHeadroomBytes);
+      const intact = await verifyFileSha256(input.sourcePath, input.fingerprint);
+      if (!intact) throw new Error('ORIGINAL_MEDIA_CHANGED');
       const encoder: VideoEncoderBackend = input.forceSoftware
         ? 'libx264'
-        : (await this.getEncoder()).encoder;
+        : (await this.getEncoder(jobSignal)).encoder;
       const tmpPath = path.join(
         this.#cacheDir,
         `kator-proxy-${key}.tmp.${String(process.pid)}.${randomBytes(4).toString('hex')}.mp4`,
@@ -448,6 +500,10 @@ export class MediaProxyManager {
           } else {
             throw err;
           }
+        }
+        const outSize = fs.statSync(tmpPath).size;
+        if (outSize > this.#maxBudgetBytes) {
+          throw new Error('DERIVED_ARTIFACT_TOO_LARGE');
         }
         fs.renameSync(tmpPath, finalPath);
         enforceCacheBudget(this.#cacheDir, this.#maxBudgetBytes, this.#leasedPathSet());

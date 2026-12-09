@@ -669,6 +669,9 @@ export async function startLocalServer(
     url: `http://${formattedHost}:${String(actualPort)}`,
     close: () =>
       new Promise<void>((resolve, reject) => {
+        if (runtime) {
+          mediaProxyManagers.get(runtime)?.cancelAll();
+        }
         server.close((err) => {
           if (err) reject(err);
           else resolve();

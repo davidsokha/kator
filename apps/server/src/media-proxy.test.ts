@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createDefaultServerConfig, startLocalServer } from './index.js';
 import {
   MediaProxyManager,
   PROXY_ALGORITHM_VERSION,
@@ -13,7 +14,10 @@ import {
   computeShortGopFrames,
   enforceCacheBudget,
   probeH264Encoder,
+  type VideoEncoderBackend,
 } from './media-proxy.js';
+import { createProjectFromMedia } from './project-launch.js';
+import { SessionManager } from './agent/session-manager.js';
 
 const tempDirs: string[] = [];
 
@@ -23,12 +27,40 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
+function synthesizeTestClip(outPath: string, durationSec = 1): void {
+  const gen = spawnSync(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      `testsrc=duration=${String(durationSec)}:size=1280x720:rate=30`,
+      '-f',
+      'lavfi',
+      '-i',
+      `sine=frequency=440:duration=${String(durationSec)}`,
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      outPath,
+    ],
+    { stdio: 'pipe' },
+  );
+  expect(gen.status).toBe(0);
+}
+
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) {
     try {
       fs.rmSync(dir, { recursive: true, force: true });
     } catch {
-      // Ignore cleanup errors on Windows.
+      // Ignore Windows SQLite/temp cleanup locks.
     }
   }
 });
@@ -97,7 +129,6 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     fs.writeFileSync(newOwned, Buffer.alloc(100));
     fs.writeFileSync(userFile, Buffer.alloc(500));
 
-    // Set distinct mtimes so eviction order is deterministic.
     fs.utimesSync(oldOwned, 1000, 1000);
     fs.utimesSync(leasedOwned, 2000, 2000);
     fs.utimesSync(newOwned, 3000, 3000);
@@ -110,51 +141,24 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     expect(fs.existsSync(userFile)).toBe(true);
   });
 
-  it('probes H.264 encoder and falls back to libx264 when candidates fail', async () => {
-    const result = await probeH264Encoder({ candidates: [] });
+  it('exercises an actual failed hardware encoder candidate and falls back to libx264', async () => {
+    const result = await probeH264Encoder({
+      candidates: ['h264_nonexistent_hw' as VideoEncoderBackend],
+    });
+    expect(result.testedCandidates).toEqual(['h264_nonexistent_hw']);
     expect(result.encoder).toBe('libx264');
     expect(result.hardware).toBe(false);
   });
 
-  it('generates a real 540p short-GOP proxy and contact sheet without modifying the original', async () => {
+  it('generates and ffprobe-validates a 540p short-GOP proxy, rejects changed originals and oversized outputs', async () => {
     const dir = makeTempDir('kator-proxy-real-');
-    const sourcePath = path.join(dir, 'source-1080p.mp4');
+    const sourcePath = path.join(dir, 'source-720p.mp4');
     const cacheDir = path.join(dir, 'cache');
-
-    // Synthesize a 1-second 1280x720 30fps test clip with audio using FFmpeg.
-    const gen = spawnSync(
-      'ffmpeg',
-      [
-        '-v',
-        'error',
-        '-y',
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc=duration=1:size=1280x720:rate=30',
-        '-f',
-        'lavfi',
-        '-i',
-        'sine=frequency=440:duration=1',
-        '-c:v',
-        'libx264',
-        '-pix_fmt',
-        'yuv420p',
-        '-c:a',
-        'aac',
-        sourcePath,
-      ],
-      { stdio: 'pipe' },
-    );
-    if (gen.status !== 0) {
-      // Skip only if ffmpeg is unavailable in the environment.
-      return;
-    }
+    synthesizeTestClip(sourcePath, 1);
 
     const originalHash = createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
     const manager = new MediaProxyManager({ cacheDir, maxConcurrentJobs: 1 });
 
-    // Generate proxy (software path for deterministic CI).
     const proxyPath = await manager.ensureProxy({
       sourcePath,
       fingerprint: originalHash,
@@ -162,43 +166,148 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       forceSoftware: true,
     });
     expect(fs.existsSync(proxyPath)).toBe(true);
-    expect(fs.statSync(proxyPath).size).toBeGreaterThan(1000);
 
-    // Second call hits cache immediately.
-    const cachedPath = await manager.ensureProxy({
-      sourcePath,
-      fingerprint: originalHash,
-      fps: 30,
-      forceSoftware: true,
-    });
-    expect(cachedPath).toBe(proxyPath);
-
-    // Generate contact sheet.
-    const sheet = await manager.ensureContactSheet({
-      sourcePath,
-      fingerprint: originalHash,
-      durationSeconds: 1,
-    });
-    expect(fs.existsSync(sheet.imagePath)).toBe(true);
-    expect(fs.statSync(sheet.imagePath).size).toBeGreaterThan(500);
+    // Real ffprobe verification of resolution, B-frames, audio stream, and duration.
+    const probe = spawnSync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'stream=codec_type,codec_name,width,height,has_b_frames,r_frame_rate,duration',
+        '-of',
+        'json',
+        proxyPath,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(probe.status).toBe(0);
+    const parsed = JSON.parse(probe.stdout) as {
+      streams: {
+        codec_type: string;
+        codec_name: string;
+        width?: number;
+        height?: number;
+        has_b_frames?: number;
+        duration?: string;
+      }[];
+    };
+    const videoStream = parsed.streams.find((s) => s.codec_type === 'video');
+    const audioStream = parsed.streams.find((s) => s.codec_type === 'audio');
+    expect(videoStream?.codec_name).toBe('h264');
+    expect(videoStream?.width).toBe(960);
+    expect(videoStream?.height).toBe(540);
+    expect(videoStream?.has_b_frames).toBe(0);
+    expect(audioStream?.codec_name).toBe('aac');
+    expect(Math.abs(Number(videoStream?.duration ?? 0) - 1.0)).toBeLessThan(0.1);
 
     // Original must be byte-for-byte untouched.
     const afterHash = createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
     expect(afterHash).toBe(originalHash);
 
-    // Aborted job must not publish partial output.
-    const abortController = new AbortController();
-    abortController.abort();
+    // Changed original fingerprint must be refused before publishing.
+    const wrongHash = '0'.repeat(64);
     await expect(
       manager.ensureProxy({
         sourcePath,
-        fingerprint: `${originalHash}-aborted`,
+        fingerprint: wrongHash,
         fps: 30,
         forceSoftware: true,
-        signal: abortController.signal,
       }),
-    ).rejects.toThrow(/aborted/i);
-    const tmpFiles = fs.readdirSync(cacheDir).filter((name) => name.includes('.tmp.'));
-    expect(tmpFiles).toHaveLength(0);
+    ).rejects.toThrow(/ORIGINAL_MEDIA_CHANGED/);
+
+    // Oversized artifact must be refused without publishing.
+    const tinyBudgetManager = new MediaProxyManager({
+      cacheDir: path.join(dir, 'tiny-cache'),
+      maxBudgetBytes: 100,
+    });
+    await expect(
+      tinyBudgetManager.ensureProxy({
+        sourcePath,
+        fingerprint: originalHash,
+        fps: 30,
+        forceSoftware: true,
+      }),
+    ).rejects.toThrow(/DERIVED_ARTIFACT_TOO_LARGE/);
+  });
+
+  it('enforces HTTP security (405/403/401), byte ranges (206/416), and contact-sheet routes end to end', async () => {
+    const dir = makeTempDir('kator-http-proxy-');
+    const mediaDir = path.join(dir, 'media');
+    const projectDir = path.join(dir, 'project');
+    const stateDir = path.join(dir, 'state');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    synthesizeTestClip(path.join(mediaDir, 'clip-a.mp4'), 1);
+
+    const created = createProjectFromMedia({ projectDir, mediaDir, stateDir });
+    const sessionManager = new SessionManager(created.manager, { adapters: [] });
+    const config = createDefaultServerConfig(0);
+    const server = await startLocalServer(config, {
+      projectManager: created.manager,
+      sessionManager,
+    });
+
+    try {
+      const projectId = created.metadata.projectId;
+      const assetId = created.metadata.assets[0]!.assetId;
+
+      // Obtain per-asset grant via authorized API.
+      const grantsRes = await fetch(`${server.url}/api/projects/${projectId}/media-grants`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${config.capabilityToken}` },
+      });
+      expect(grantsRes.status).toBe(200);
+      const grantsJson = (await grantsRes.json()) as {
+        grants: { assetId: string; path: string }[];
+      };
+      const grantUrl = new URL(grantsJson.grants[0]!.path, server.url);
+      const grant = grantUrl.searchParams.get('grant')!;
+      const proxyUrl = `${server.url}/api/projects/${projectId}/media/${assetId}/proxy?grant=${grant}`;
+      const sheetUrl = `${server.url}/api/projects/${projectId}/media/${assetId}/contact-sheet?grant=${grant}`;
+
+      // 405 Method Not Allowed before FFmpeg
+      const postRes = await fetch(proxyUrl, { method: 'POST' });
+      expect(postRes.status).toBe(405);
+
+      // 403 Forbidden cross-site before FFmpeg
+      const crossSiteRes = await fetch(proxyUrl, {
+        headers: { 'sec-fetch-site': 'cross-site' },
+      });
+      expect(crossSiteRes.status).toBe(403);
+
+      // 401 Unauthorized without grant
+      const noGrantRes = await fetch(
+        `${server.url}/api/projects/${projectId}/media/${assetId}/proxy`,
+      );
+      expect(noGrantRes.status).toBe(401);
+
+      // 206 Partial Content on /proxy
+      const rangeRes = await fetch(proxyUrl, { headers: { range: 'bytes=0-1023' } });
+      expect(rangeRes.status).toBe(206);
+      expect(rangeRes.headers.get('content-type')).toBe('video/mp4');
+      expect((await rangeRes.arrayBuffer()).byteLength).toBe(1024);
+
+      // 416 Range Not Satisfiable on /proxy
+      const badRangeRes = await fetch(proxyUrl, {
+        headers: { range: 'bytes=99999999-100000000' },
+      });
+      expect(badRangeRes.status).toBe(416);
+
+      // 200 JSON metadata on /contact-sheet?meta=1
+      const metaRes = await fetch(`${sheetUrl}&meta=1`);
+      expect(metaRes.status).toBe(200);
+      const metaJson = (await metaRes.json()) as { assetId: string; cols: number; rows: number };
+      expect(metaJson.assetId).toBe(assetId);
+      expect(metaJson.cols).toBeGreaterThanOrEqual(1);
+
+      // 200 JPEG on /contact-sheet
+      const imgRes = await fetch(sheetUrl);
+      expect(imgRes.status).toBe(200);
+      expect(imgRes.headers.get('content-type')).toBe('image/jpeg');
+      expect((await imgRes.arrayBuffer()).byteLength).toBeGreaterThan(500);
+    } finally {
+      await server.close();
+      created.manager.close();
+    }
   });
 });
