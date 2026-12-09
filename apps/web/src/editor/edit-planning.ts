@@ -1,6 +1,11 @@
 import type { EditCommand, RationalTime } from '@kator/contracts';
-import { convertRationalTime, createRationalTime } from '@kator/core';
-import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
+import {
+  convertRationalTime,
+  createRationalTime,
+  STAGE_SIDE_MAX,
+  STAGE_SIDE_MIN,
+} from '@kator/core';
+import { stageOf, type TimelineClipView, type WorkspaceProjectView } from './workspace-store.js';
 
 /**
  * Plans manual timeline edits as server commands. Everything is computed in whole project
@@ -343,4 +348,66 @@ export function describeEditError(message: string): string {
     default:
       return `The edit was not applied. ${detail}`;
   }
+}
+
+/** Plans a stage (output frame) size change; the server checks the same limits again. */
+export function planStageChange(
+  project: WorkspaceProjectView,
+  width: number,
+  height: number,
+): EditPlan {
+  for (const [label, value] of [
+    ['Width', width],
+    ['Height', height],
+  ] as const) {
+    if (!Number.isInteger(value)) return { ok: false, reason: `${label} must be a whole number.` };
+    if (value < STAGE_SIDE_MIN || value > STAGE_SIDE_MAX) {
+      return {
+        ok: false,
+        reason: `${label} must be between ${String(STAGE_SIDE_MIN)} and ${String(STAGE_SIDE_MAX)} pixels.`,
+      };
+    }
+    if (value % 2 !== 0) {
+      return { ok: false, reason: `${label} must be an even number, which MP4 video needs.` };
+    }
+  }
+  const current = stageOf(project);
+  if (current.width === width && current.height === height) {
+    return { ok: false, reason: 'The stage is already that size.' };
+  }
+  return {
+    ok: true,
+    commands: [{ kind: 'setStage', width, height }],
+    preview: { start: 0, length: 0 },
+    summary: `Stage ${String(width)} × ${String(height)}`,
+  };
+}
+
+export type TrackFlag = 'locked' | 'muted' | 'hidden';
+
+const TRACK_FLAG_SUMMARY: Record<TrackFlag, [on: string, off: string]> = {
+  locked: ['Lock', 'Unlock'],
+  muted: ['Mute', 'Unmute'],
+  hidden: ['Hide', 'Show'],
+};
+
+/** Plans turning one track flag on or off; the server records it as a normal, undoable edit. */
+export function planTrackFlag(
+  project: WorkspaceProjectView,
+  trackId: string,
+  flag: TrackFlag,
+  value: boolean,
+): EditPlan {
+  const track = project.tracks.find((t) => t.id === trackId);
+  if (!track) return { ok: false, reason: 'That track no longer exists.' };
+  if (Boolean(track[flag]) === value) {
+    return { ok: false, reason: 'The track is already in that state.' };
+  }
+  const [on, off] = TRACK_FLAG_SUMMARY[flag];
+  return {
+    ok: true,
+    commands: [{ kind: 'setTrack', trackId, [flag]: value }],
+    preview: { start: 0, length: 0 },
+    summary: `${value ? on : off} ${track.label}`,
+  };
 }

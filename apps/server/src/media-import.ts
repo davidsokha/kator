@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ProjectMetadata } from '@kator/contracts';
-import { createRationalTime } from '@kator/core';
+import { createRationalTime, toStageSide } from '@kator/core';
 import { layoutDevTimeline, type DevTimelineSource } from './dev-timeline.js';
 
 export type MediaKind = 'video' | 'audio' | 'image';
@@ -65,6 +65,28 @@ function parseRate(value: unknown): { numerator: number; denominator: number } |
  * Reads duration, dimensions and codec with ffprobe. Returns null when the file cannot be probed,
  * so the caller skips it instead of inventing metadata.
  */
+/**
+ * Rotation in degrees that players apply when showing a stream. Phones often store a vertical
+ * video as a landscape frame plus this flag; the displayed size swaps width and height.
+ */
+export function streamRotation(stream: Record<string, unknown>): number {
+  const sideData = stream['side_data_list'];
+  if (Array.isArray(sideData)) {
+    for (const entry of sideData) {
+      if (entry && typeof entry === 'object' && 'rotation' in entry) {
+        const value = Number((entry as Record<string, unknown>)['rotation']);
+        if (Number.isFinite(value)) return value;
+      }
+    }
+  }
+  const tags = stream['tags'];
+  if (tags && typeof tags === 'object' && 'rotate' in tags) {
+    const value = Number((tags as Record<string, unknown>)['rotate']);
+    if (Number.isFinite(value)) return value;
+  }
+  return 0;
+}
+
 export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | null {
   let report: {
     format?: { duration?: string };
@@ -86,9 +108,12 @@ export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | nul
   const audio = streams.find((stream) => stream['codec_type'] === 'audio');
   const primary = kind === 'audio' ? audio : visual;
   if (!primary || typeof primary['codec_name'] !== 'string') return null;
-  const width = kind === 'audio' ? 0 : Number(primary['width']);
-  const height = kind === 'audio' ? 0 : Number(primary['height']);
-  if (kind !== 'audio' && !(width > 0 && height > 0)) return null;
+  const codedWidth = kind === 'audio' ? 0 : Number(primary['width']);
+  const codedHeight = kind === 'audio' ? 0 : Number(primary['height']);
+  if (kind !== 'audio' && !(codedWidth > 0 && codedHeight > 0)) return null;
+  const quarterTurned = Math.abs(streamRotation(primary)) % 180 === 90;
+  const width = quarterTurned ? codedHeight : codedWidth;
+  const height = quarterTurned ? codedWidth : codedHeight;
 
   if (kind === 'image') {
     return {
@@ -169,6 +194,24 @@ export function scanMediaFolder(mediaDir: string): MediaFolderScan {
   return { assets, skipped };
 }
 
+/** Stage size when no video or still sets one. */
+const DEFAULT_STAGE = { width: 1920, height: 1080 } as const;
+
+/**
+ * The project's starting stage ("Original"): the displayed size of the first video, or of the
+ * first still when there is no video, rounded to even pixels. Falls back to 1920×1080.
+ */
+export function initialStageFor(assets: readonly ImportedAsset[]): {
+  width: number;
+  height: number;
+} {
+  const source =
+    assets.find((asset) => asset.kind === 'video') ??
+    assets.find((asset) => asset.kind === 'image');
+  if (!source || !(source.record.width > 0 && source.record.height > 0)) return DEFAULT_STAGE;
+  return { width: toStageSide(source.record.width), height: toStageSide(source.record.height) };
+}
+
 /** Fallback project rate when no video sets one (stills and audio only). */
 const DEFAULT_TIMEBASE = { rateNumerator: 30, rateDenominator: 1 } as const;
 
@@ -199,6 +242,7 @@ export function buildInitialProject(input: {
     duration: asset.record.duration,
   }));
   const clips = layoutDevTimeline(sources, timebase);
+  const stage = initialStageFor(input.assets);
 
   const metadata: ProjectMetadata = {
     schemaVersion: 1,
@@ -213,7 +257,7 @@ export function buildInitialProject(input: {
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=1920, height=1080">
+<meta name="viewport" content="width=${String(stage.width)}, height=${String(stage.height)}">
 </head>
 <body>
 <section id="v1">

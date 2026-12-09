@@ -86,7 +86,8 @@ describe('EditorShell accessible workspace rendering', () => {
     expect(html).toContain('kator-media-thumb');
     expect(html).toContain('Locked');
     expect(html).toContain('Missing');
-    expect(html).toContain('Muted');
+    // A muted track shows its Mute toggle pressed.
+    expect(html).toMatch(/aria-label="Mute [^"]+" aria-pressed="true"/);
   });
 
   it('mounts optional Gate 3 agentSlot and reviewSlot inside the right panel', () => {

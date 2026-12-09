@@ -99,8 +99,14 @@ function copyTreeSync(srcDir: string, dstDir: string): void {
 
 function nextRevisionId(currentRevision: string): string {
   const m = /^rev-(\d+)$/.exec(currentRevision);
-  const nextNum = m?.[1] ? Number(m[1]) + 1 : 2;
-  return `rev-${String(nextNum).padStart(4, '0')}`;
+  if (m?.[1]) {
+    return `rev-${String(Number(m[1]) + 1).padStart(4, '0')}`;
+  }
+  const suffixMatch = /^(.*)-(\d+)$/.exec(currentRevision);
+  if (suffixMatch?.[1] && suffixMatch[2]) {
+    return `${suffixMatch[1]}-${String(Number(suffixMatch[2]) + 1)}`;
+  }
+  return `${currentRevision}-2`;
 }
 
 /**
@@ -318,6 +324,14 @@ export class ProjectManager {
                 fs.readFileSync(snapMeta, 'utf8'),
               );
             }
+            const shotsDir = resolveContainedPath(this.projectDir, 'shots');
+            const snapShots = path.join(journal.backupPath, 'shots');
+            fs.rmSync(shotsDir, { recursive: true, force: true });
+            if (fs.existsSync(snapShots)) {
+              copyTreeSync(snapShots, shotsDir);
+            } else {
+              fs.mkdirSync(shotsDir, { recursive: true });
+            }
           }
           // Clean up any staged temporary workspace left behind by the interrupted operation.
           if (journal.stagingPath && fs.existsSync(journal.stagingPath)) {
@@ -328,6 +342,17 @@ export class ProjectManager {
           const status = runGit(this.projectDir, ['status', '--porcelain']);
           if (status) {
             runGit(this.projectDir, ['checkout', currentHead, '--', 'film.html', 'project.json']);
+            const trackedShots = runGit(this.projectDir, [
+              'ls-tree',
+              '-r',
+              '--name-only',
+              currentHead,
+              '--',
+              'shots',
+            ]);
+            if (trackedShots) {
+              runGit(this.projectDir, ['checkout', currentHead, '--', 'shots']);
+            }
           }
           this.store.upsertRecoveryJournal({
             ...journal,
@@ -702,10 +727,30 @@ export class ProjectManager {
       };
       parseFilmComposition(restoredHtml, mergedMeta.defaultTimebase);
 
+      const restoredShots: Record<string, string> = {};
+      const shotTreeList = runGit(this.projectDir, [
+        'ls-tree',
+        '-r',
+        '--name-only',
+        targetCp.gitCommitSha,
+        '--',
+        'shots',
+      ]);
+      for (const relPath of shotTreeList
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)) {
+        restoredShots[relPath] = runGit(this.projectDir, [
+          'show',
+          `${targetCp.gitCommitSha}:${relPath}`,
+        ]);
+      }
+
       return this.commitRevision({
         metadata: mergedMeta,
         nextFilmHtml: `${restoredHtml.replace(/\n*$/, '')}\n`,
-        shotFiles: {},
+        shotFiles: restoredShots,
+        replaceShotsDir: true,
         operationType: 'checkpoint_restore',
         authorKind: 'restore',
         sourceId: revisionId,
@@ -746,6 +791,7 @@ export class ProjectManager {
     readonly metadata: ProjectMetadata;
     readonly nextFilmHtml: string;
     readonly shotFiles: Readonly<Record<string, string>>;
+    readonly replaceShotsDir?: boolean;
     readonly operationType: RecoveryJournalRecord['operationType'];
     readonly authorKind: CheckpointRecord['authorKind'];
     readonly sourceId: string;
@@ -815,6 +861,10 @@ export class ProjectManager {
     // Promote staged artifacts atomically into contained canonical paths.
     writeAtomicSync(resolveContainedPath(this.projectDir, 'film.html'), input.nextFilmHtml);
     writeAtomicSync(resolveContainedPath(this.projectDir, 'project.json'), nextMetadataJson);
+    if (input.replaceShotsDir) {
+      fs.rmSync(shotsDir, { recursive: true, force: true });
+      fs.mkdirSync(shotsDir, { recursive: true });
+    }
     const touchedFiles = ['film.html', 'project.json'];
     for (const [relPath, html] of Object.entries(input.shotFiles)) {
       const target = resolveContainedPath(this.projectDir, relPath);
@@ -836,7 +886,11 @@ export class ProjectManager {
       );
     }
 
-    runGit(this.projectDir, ['add', ...touchedFiles]);
+    if (input.replaceShotsDir) {
+      runGit(this.projectDir, ['add', '-A', '--', 'film.html', 'project.json', 'shots']);
+    } else {
+      runGit(this.projectDir, ['add', ...touchedFiles]);
+    }
     runGit(this.projectDir, [
       '-c',
       'user.name=Kator',

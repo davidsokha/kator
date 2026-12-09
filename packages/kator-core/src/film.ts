@@ -85,7 +85,8 @@ export function reconstructRationalSeconds(
   timebase: TimebaseSpec,
   label: string,
 ): RationalTime {
-  const numeric = Number(rawSeconds);
+  const trimmed = rawSeconds.trim();
+  const numeric = trimmed ? Number(trimmed) : Number.NaN;
   if (!Number.isFinite(numeric) || numeric < 0) {
     throw new CoreValidationError(
       'SOURCE_RANGE_OUT_OF_BOUNDS',
@@ -284,7 +285,7 @@ export function serializeFilmComposition(doc: ParsedFilmDocument): string {
     return `<section ${serializeAttributes(ordered)}>\n${inner ? `${inner}\n` : ''}</section>`;
   });
 
-  return `<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="${String(doc.width)}, height=${String(doc.height)}">\n</head>\n<body>\n${sections.join('\n')}\n</body>\n</html>\n`;
+  return `<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=${String(doc.width)}, height=${String(doc.height)}">\n</head>\n<body>\n${sections.join('\n')}\n</body>\n</html>\n`;
 }
 
 /** Computes exact rational timeline duration across all enabled clips. */

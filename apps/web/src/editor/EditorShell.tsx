@@ -24,7 +24,7 @@ import {
   type KatorUiBridgeRegistry,
   type KatorUiToolHandlers,
 } from '../ui/agent-bridge.js';
-import { AudioLevelMeter } from './AudioLevelMeter.js';
+import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
 import { MediaPanel } from './MediaPanel.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import { RightPanel } from './RightPanel.js';
@@ -237,6 +237,7 @@ export function EditorShell({
 
   const [seekVersion, setSeekVersion] = useState(0);
   const [previewVideoEl, setPreviewVideoEl] = useState<HTMLVideoElement | null>(null);
+  const [previewAudioEl, setPreviewAudioEl] = useState<HTMLAudioElement | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
 
   const fpsNumerator = project?.fpsNumerator ?? 30000;
@@ -414,12 +415,15 @@ export function EditorShell({
   }
 
   function handleTogglePlay() {
-    if (!state.isPlaying && durationSeconds > 0 && playheadSeconds >= durationSeconds - 0.001) {
-      dispatch({
-        type: 'set_playhead',
-        time: createRationalTime('0', fpsNumerator, fpsDenominator),
-      });
-      setSeekVersion((prev) => prev + 1);
+    if (!state.isPlaying) {
+      resumeSharedAudioContext();
+      if (durationSeconds > 0 && playheadSeconds >= durationSeconds - 0.001) {
+        dispatch({
+          type: 'set_playhead',
+          time: createRationalTime('0', fpsNumerator, fpsDenominator),
+        });
+        setSeekVersion((prev) => prev + 1);
+      }
     }
     dispatch({ type: 'toggle_playing' });
   }
@@ -481,6 +485,13 @@ export function EditorShell({
     projectDuration,
     durationSeconds,
   ]);
+
+  // Reset raw playback flag when no project is active so a newly opened project never auto-plays.
+  useEffect(() => {
+    if (!project && rawState.isPlaying) {
+      dispatch({ type: 'toggle_playing', playing: false });
+    }
+  }, [project, rawState.isPlaying]);
 
   // Sync document title cleanly without mutating project state.
   useEffect(() => {
@@ -764,6 +775,7 @@ export function EditorShell({
                   }}
                   onPlaybackStop={() => dispatch({ type: 'toggle_playing', playing: false })}
                   onVideoElementChange={setPreviewVideoEl}
+                  onAudioElementChange={setPreviewAudioEl}
                   onMutedChange={setPreviewMuted}
                 />
               </main>
@@ -792,6 +804,8 @@ export function EditorShell({
                     tabActions={agentActions ? { agent: agentActions } : undefined}
                     agentSlot={agentSlot}
                     reviewSlot={reviewSlot}
+                    onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
+                    editingDisabled={!canSubmitEdits}
                   />
                 </ResizablePane>
               </>
@@ -826,6 +840,7 @@ export function EditorShell({
             />
             <AudioLevelMeter
               videoElement={previewVideoEl}
+              audioElement={previewAudioEl}
               isPlaying={state.isPlaying}
               muted={previewMuted}
             />

@@ -73,6 +73,42 @@ function renderPreview(overrides: Partial<PreviewMonitorProps> = {}) {
 }
 
 describe('preview media errors', () => {
+  it('preloads only the next available video without playing it', () => {
+    const project: WorkspaceProjectView = {
+      ...PROJECT,
+      media: [
+        ...PROJECT.media,
+        { ...PROJECT.media[0]!, id: 'm2', previewUrl: '/next.mp4' },
+        { ...PROJECT.media[0]!, id: 'm3', previewUrl: '/later.mp4' },
+      ],
+      clips: [
+        ...PROJECT.clips,
+        {
+          ...PROJECT.clips[0]!,
+          id: 'c2',
+          mediaId: 'm2',
+          startTime: createRationalTime('192', 24, 1),
+        },
+        {
+          ...PROJECT.clips[0]!,
+          id: 'c3',
+          mediaId: 'm3',
+          startTime: createRationalTime('384', 24, 1),
+        },
+      ],
+    };
+    const { view, props } = renderPreview({ project });
+    const preload = view.container.querySelector<HTMLVideoElement>('[data-preview-preload]');
+    expect(preload?.getAttribute('src')).toBe('/next.mp4');
+    expect(preload?.preload).toBe('auto');
+    expect(preload?.muted).toBe(true);
+    expect(preload?.autoplay).toBe(false);
+    expect(view.container.querySelectorAll('[data-preview-preload]')).toHaveLength(1);
+    fireEvent.error(preload!);
+    expect(props.onPlaybackStop).not.toHaveBeenCalled();
+    expect(screen.queryByText('Media unavailable')).toBeNull();
+  });
+
   it('reports unavailable media and stops playback instead of freezing', () => {
     const { props, view } = renderPreview({ isPlaying: true });
     const video = view.container.querySelector('video');

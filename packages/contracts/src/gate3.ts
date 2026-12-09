@@ -55,6 +55,27 @@ export type EditCommand =
       readonly props: Readonly<Record<string, SafeScalar>>;
     }
   | {
+      /**
+       * Sets the composition's stage (output frame) size in pixels. Footage is not reframed:
+       * clips keep their own size and are fitted inside the new frame.
+       */
+      readonly kind: 'setStage';
+      readonly width: number;
+      readonly height: number;
+    }
+  | {
+      /**
+       * Changes a track's state. `locked` blocks clip edits on the track (people only; an agent
+       * can never change a lock). `muted` silences the track and `hidden` removes its picture.
+       * Omitted flags keep their current value.
+       */
+      readonly kind: 'setTrack';
+      readonly trackId: string;
+      readonly locked?: boolean;
+      readonly muted?: boolean;
+      readonly hidden?: boolean;
+    }
+  | {
       readonly kind: 'setOverride';
       readonly clipId: string;
       readonly elementId: string;

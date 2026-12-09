@@ -1,13 +1,15 @@
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
 export interface AudioLevelMeterProps {
   readonly videoElement: HTMLVideoElement | null;
+  readonly audioElement?: HTMLAudioElement | null | undefined;
   readonly isPlaying: boolean;
   readonly muted: boolean;
 }
 
-interface MediaAudioGraph {
+interface SharedAudioBus {
   readonly ctx: AudioContext;
+  readonly splitter: ChannelSplitterNode;
   readonly left: AnalyserNode;
   readonly right: AnalyserNode;
 }
@@ -30,30 +32,19 @@ const SCALE_MARKS = [
   'dB',
 ] as const;
 
-let sharedAudioContext: AudioContext | null = null;
-const connectedMediaMap = new WeakMap<HTMLVideoElement, MediaAudioGraph>();
+let sharedAudioBus: SharedAudioBus | null = null;
+const connectedElements = new WeakSet<HTMLMediaElement>();
 
-function getSharedAudioContext(): AudioContext | null {
+function getOrCreateSharedAudioBus(): SharedAudioBus | null {
+  if (sharedAudioBus) return sharedAudioBus;
   if (typeof window === 'undefined') return null;
   const AudioCtx =
     window.AudioContext ??
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) return null;
-  if (!sharedAudioContext) {
-    sharedAudioContext = new AudioCtx();
-  }
-  return sharedAudioContext;
-}
-
-function getOrCreateMediaAudioGraph(video: HTMLVideoElement): MediaAudioGraph | null {
-  const existing = connectedMediaMap.get(video);
-  if (existing) return existing;
-
-  const ctx = getSharedAudioContext();
-  if (!ctx) return null;
 
   try {
-    const source = ctx.createMediaElementSource(video);
+    const ctx = new AudioCtx();
     const splitter = ctx.createChannelSplitter(2);
     const left = ctx.createAnalyser();
     const right = ctx.createAnalyser();
@@ -61,17 +52,48 @@ function getOrCreateMediaAudioGraph(video: HTMLVideoElement): MediaAudioGraph | 
     right.fftSize = 1024;
     left.smoothingTimeConstant = 0;
     right.smoothingTimeConstant = 0;
-
-    source.connect(splitter);
-    source.connect(ctx.destination);
     splitter.connect(left, 0);
     splitter.connect(right, 1);
-
-    const graph: MediaAudioGraph = { ctx, left, right };
-    connectedMediaMap.set(video, graph);
-    return graph;
+    sharedAudioBus = { ctx, splitter, left, right };
+    return sharedAudioBus;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Starts the shared Web Audio context. Call it from a user gesture: browsers keep a new context
+ * suspended until one, and opening the sound device can take a moment, so doing this on the first
+ * click or key press means it is usually ready before Play is pressed.
+ */
+export function resumeSharedAudioContext(): void {
+  const bus = getOrCreateSharedAudioBus();
+  if (bus && bus.ctx.state === 'suspended') {
+    void bus.ctx.resume().catch(() => {});
+  }
+}
+
+function connectMediaElementToBus(
+  element: HTMLMediaElement | null | undefined,
+): SharedAudioBus | null {
+  if (!element) return sharedAudioBus;
+  const bus = getOrCreateSharedAudioBus();
+  if (!bus) return null;
+  if (connectedElements.has(element)) return bus;
+  // Routing an element into a context that is not running yet silences it and holds its playback
+  // until the context starts (opening the sound device can take seconds). Until then the element
+  // plays through the browser's normal output and the meter waits; the meter connects it once the
+  // context is running.
+  if (bus.ctx.state !== 'running') return null;
+
+  try {
+    const source = bus.ctx.createMediaElementSource(element);
+    source.connect(bus.splitter);
+    source.connect(bus.ctx.destination);
+    connectedElements.add(element);
+    return bus;
+  } catch {
+    return bus;
   }
 }
 
@@ -97,6 +119,7 @@ function dbToNormalized(db: number): number {
  */
 export const AudioLevelMeter = memo(function AudioLevelMeter({
   videoElement,
+  audioElement = null,
   isPlaying,
   muted,
 }: AudioLevelMeterProps) {
@@ -110,6 +133,25 @@ export const AudioLevelMeter = memo(function AudioLevelMeter({
   const rightClipRef = useRef<HTMLDivElement | null>(null);
   const leftMeterRef = useRef<HTMLDivElement | null>(null);
   const rightMeterRef = useRef<HTMLDivElement | null>(null);
+
+  // Re-run the metering effect when the context starts, so waiting elements get connected.
+  const [contextState, setContextState] = useState<AudioContextState | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const warm = () => resumeSharedAudioContext();
+    window.addEventListener('pointerdown', warm, { capture: true, once: true });
+    window.addEventListener('keydown', warm, { capture: true, once: true });
+    const bus = getOrCreateSharedAudioBus();
+    const onStateChange = () => setContextState(bus?.ctx.state ?? null);
+    bus?.ctx.addEventListener('statechange', onStateChange);
+    onStateChange();
+    return () => {
+      window.removeEventListener('pointerdown', warm, { capture: true });
+      window.removeEventListener('keydown', warm, { capture: true });
+      bus?.ctx.removeEventListener('statechange', onStateChange);
+    };
+  }, []);
 
   const stateRef = useRef({
     leftDb: MIN_DB,
@@ -171,16 +213,19 @@ export const AudioLevelMeter = memo(function AudioLevelMeter({
       return undefined;
     }
 
-    const graph = videoElement ? getOrCreateMediaAudioGraph(videoElement) : null;
-    if (graph && isPlaying && graph.ctx.state === 'suspended') {
-      void graph.ctx.resume().catch(() => {});
+    const hasActiveMedia = Boolean(videoElement || audioElement);
+    const videoBus = connectMediaElementToBus(videoElement);
+    const audioBus = connectMediaElementToBus(audioElement);
+    const bus = videoBus ?? audioBus;
+    if (bus && isPlaying && bus.ctx.state === 'suspended') {
+      void bus.ctx.resume().catch(() => {});
     }
 
-    const leftBuffer = graph
-      ? new Float32Array(new ArrayBuffer(graph.left.fftSize * Float32Array.BYTES_PER_ELEMENT))
+    const leftBuffer = bus
+      ? new Float32Array(new ArrayBuffer(bus.left.fftSize * Float32Array.BYTES_PER_ELEMENT))
       : null;
-    const rightBuffer = graph
-      ? new Float32Array(new ArrayBuffer(graph.right.fftSize * Float32Array.BYTES_PER_ELEMENT))
+    const rightBuffer = bus
+      ? new Float32Array(new ArrayBuffer(bus.right.fftSize * Float32Array.BYTES_PER_ELEMENT))
       : null;
 
     let rafId = 0;
@@ -193,9 +238,9 @@ export const AudioLevelMeter = memo(function AudioLevelMeter({
       let targetLeftDb = MIN_DB;
       let targetRightDb = MIN_DB;
 
-      if (graph && leftBuffer && rightBuffer && isPlaying && !muted) {
-        targetLeftDb = readAnalyserDb(graph.left, leftBuffer);
-        targetRightDb = readAnalyserDb(graph.right, rightBuffer);
+      if (bus && hasActiveMedia && leftBuffer && rightBuffer && isPlaying && !muted) {
+        targetLeftDb = readAnalyserDb(bus.left, leftBuffer);
+        targetRightDb = readAnalyserDb(bus.right, rightBuffer);
       }
 
       const s = stateRef.current;
@@ -246,7 +291,7 @@ export const AudioLevelMeter = memo(function AudioLevelMeter({
       );
 
       const isQuiet =
-        (!isPlaying || muted || !graph) &&
+        (!isPlaying || muted || !bus || !hasActiveMedia) &&
         s.leftDb <= MIN_DB + 0.05 &&
         s.rightDb <= MIN_DB + 0.05 &&
         s.leftPeakDb <= MIN_DB + 0.05 &&
@@ -265,7 +310,7 @@ export const AudioLevelMeter = memo(function AudioLevelMeter({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [videoElement, isPlaying, muted]);
+  }, [videoElement, audioElement, isPlaying, muted, contextState]);
 
   return (
     <aside

@@ -12,6 +12,8 @@ import {
   TerminalIcon,
 } from '../ui/icons.js';
 import { EmptyState, NumberInput, StatusBadge, Tabs, type TabItem } from '../ui/primitives.js';
+import type { PlannedEdit } from './edit-planning.js';
+import { StageSettings } from './StageSettings.js';
 import {
   formatTimecode,
   type RightPanelTab,
@@ -34,6 +36,9 @@ export interface RightPanelProps {
   readonly tabActions?: Partial<Record<RightPanelTab, ReactNode>> | undefined;
   readonly agentSlot?: ReactNode | undefined;
   readonly reviewSlot?: ReactNode | undefined;
+  /** Saves a project-level edit, such as the stage size, through the timeline's edit path. */
+  readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  readonly editingDisabled?: boolean | undefined;
 }
 
 const RIGHT_TABS: readonly TabItem<RightPanelTab>[] = [
@@ -83,6 +88,8 @@ function InspectorBody({
   playhead,
   durationSeconds,
   onSeekSeconds,
+  onSubmitEdit,
+  editingDisabled,
 }: Pick<
   RightPanelProps,
   | 'project'
@@ -92,6 +99,8 @@ function InspectorBody({
   | 'playhead'
   | 'durationSeconds'
   | 'onSeekSeconds'
+  | 'onSubmitEdit'
+  | 'editingDisabled'
 >) {
   if (!project) {
     return (
@@ -260,6 +269,7 @@ function InspectorBody({
 
   return (
     <div className="kator-inspector-stack">
+      <StageSettings project={project} onSubmitEdit={onSubmitEdit} disabled={editingDisabled} />
       {transportSection}
       <EmptyState
         title="Nothing selected"
@@ -284,6 +294,8 @@ export const RightPanel = memo(function RightPanel({
   tabActions,
   agentSlot,
   reviewSlot,
+  onSubmitEdit,
+  editingDisabled,
 }: RightPanelProps) {
   return (
     <aside
@@ -318,6 +330,8 @@ export const RightPanel = memo(function RightPanel({
           playhead={playhead}
           durationSeconds={durationSeconds}
           onSeekSeconds={onSeekSeconds}
+          onSubmitEdit={onSubmitEdit}
+          editingDisabled={editingDisabled}
         />
       </div>
 

@@ -235,6 +235,8 @@ describe('@kator/server Phase 0 security boundary', () => {
       });
       expect(preflight.status).toBe(204);
       expect(preflight.headers.get('access-control-max-age')).toBe('600');
+      expect(preflight.headers.get('access-control-allow-headers')).toContain('range');
+      expect(preflight.headers.get('access-control-expose-headers')).toContain('content-range');
       const badPreflight = await fetch(`${handle.url}/api/projects/x/commands`, {
         method: 'OPTIONS',
         headers: { Origin: 'http://192.168.1.50:5173' },

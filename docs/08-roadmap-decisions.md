@@ -155,6 +155,17 @@ No workspace screenshots are committed. The earlier review screenshots showed fi
 - The dev server's mock agent (dev only, no model call) now reads the length asked for ("5 seconds", "3s", "15-second"). If the first clip is too short for that length, it says so in words instead of staging a proposal that could never be applied. With no length named, it picks one that fits. The first chat suggestion is now "Make the intro shorter" rather than assuming a 5-second intro.
 - The master audio meter is narrower (62 px to 44 px), with fixed 8 px channel bars and smaller scale labels (owner request).
 
+**Stage size, track state, waveforms and filmstrips (2026-12-09):** owner requests to set the video's width and height, control tracks and make the timeline readable and quick.
+- Stage size: a new `setStage` edit command (whole, even sizes from 16 to 7680 px) changes the composition's frame. It is validated by the server and can be undone. Footage keeps its framing and is fitted inside the frame; nothing is reframed (vertical reframing stays deferred, see doc 04). The inspector offers Original (the first video's size, with rotation applied), common presets and custom W/H. Saving `film.html` used to drop `width=` from the viewport, so a custom width was lost on reload; fixed. Not offered to agents yet.
+- Preview: Fit plus true-scale zoom (100% = actual stage pixels). The surround uses the panel surface, with no frame outline (owner decision, replacing #141414).
+- Track state: a new `setTrack` command locks, mutes or hides a track, stored as attributes on its `<section>` in `film.html`, validated and undoable like any edit. The server already refuses clip edits on a locked track. An agent can mute or hide but can never lock or unlock. Mute and hide affect the preview only, because there is no export yet; export must honour them when it is built. Hidden tracks keep playing, so timing and their sound continue.
+- Track row height is a per-viewer layout preference kept in the browser. It never creates a revision.
+- Waveforms: the server computes peaks with ffmpeg (audio only, mono, 8 kHz) behind the same per-asset grant as the media, caches them in memory and returns a few KB. The browser used to download and decode whole files, which took several seconds. Files without audio get no waveform; failures are retried and not shown as silence. Waveforms are drawn as a filled shape from the bottom of the clip (owner choice).
+- Filmstrips and thumbnails (dev media server only): video clips use one sprite of evenly spaced frames chosen by time, instead of one frame repeated, and photos use a small thumbnail instead of the full-size original. The Kator server has no thumbnail route yet.
+- Playback: the audio meter connects media to Web Audio only once its context is running, and starts the context on the first click or key press, so a cold sound device no longer holds up the first Play. Only the next clip is preloaded.
+- Dev server: a generated audio bed fills A1 when the media folder has no audio, and loopback CORS now allows range requests.
+- Server fixes: route matching escapes project IDs, revision numbering handles IDs outside `rev-NNNN`, and checkpoint restore and rollback recovery restore and clean `shots/` template files.
+
 **Revisit trigger:**
 - OpenFilm publishes embeddable editor components under compatible terms.
 - A measured DOM timeline bottleneck appears in Gate 6.

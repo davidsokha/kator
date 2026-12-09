@@ -7,6 +7,7 @@ import {
   createRationalTime,
   rationalTimeToSeconds,
   subtractRationalTime,
+  toStageSide,
   type ParsedFilmDocument,
 } from '@kator/core';
 
@@ -21,7 +22,8 @@ export type MediaKind = 'video' | 'audio' | 'image';
 export type MediaStatus = 'ready' | 'missing' | 'unreadable';
 export type RightPanelTab = 'inspector' | 'agent' | 'review';
 export type MediaViewMode = 'grid' | 'list';
-export type PreviewZoomMode = 'fit' | '50%' | '100%' | '200%';
+/** Fit the monitor, or a true scale of the stage's pixels (100% shows it at actual size). */
+export type PreviewZoomMode = 'fit' | '25%' | '50%' | '100%' | '200%';
 export type SelectionContext = 'media' | 'timeline' | null;
 export type SelectionMode = 'replace' | 'toggle' | 'range' | 'clear';
 
@@ -34,6 +36,8 @@ export interface MediaItemView {
   readonly timebaseDenominator: number;
   readonly status: MediaStatus;
   readonly thumbnailUrl?: string | undefined;
+  /** Video only: sprite of evenly spaced frames for the timeline; add `?frames=N`. */
+  readonly filmstripUrl?: string | undefined;
   readonly previewUrl?: string | undefined;
 }
 
@@ -43,6 +47,8 @@ export interface TimelineTrackView {
   readonly kind: 'video' | 'audio' | 'overlay';
   readonly locked: boolean;
   readonly muted: boolean;
+  /** The track's picture is left out of the preview (`hidden` on its `<section>`). */
+  readonly hidden?: boolean | undefined;
 }
 
 export interface TimelineClipView {
@@ -74,6 +80,21 @@ export interface WorkspaceProjectView {
   readonly media: readonly MediaItemView[];
   readonly tracks: readonly TimelineTrackView[];
   readonly clips: readonly TimelineClipView[];
+  /** Stage (output frame) size in pixels from film.html. Absent in older fixtures: 1920×1080. */
+  readonly stage?: StageSize | undefined;
+  /** "Original": the displayed size of the first video, or first still, rounded to even pixels. */
+  readonly originalStage?: StageSize | null | undefined;
+}
+
+export interface StageSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export const DEFAULT_STAGE: StageSize = { width: 1920, height: 1080 };
+
+export function stageOf(project: WorkspaceProjectView | null | undefined): StageSize {
+  return project?.stage ?? DEFAULT_STAGE;
 }
 
 function inferTrackKind(trackId: string, firstTag?: string): 'video' | 'audio' | 'overlay' {
@@ -176,7 +197,8 @@ export function projectSnapshotToWorkspaceView(input: {
         label: track.id,
         kind: inferTrackKind(track.id, firstClip?.tag),
         locked: track.locked,
-        muted: false,
+        muted: track.attrs['muted'] === true,
+        hidden: track.attrs['hidden'] === true,
       });
 
       for (const clip of track.clips) {
@@ -209,6 +231,21 @@ export function projectSnapshotToWorkspaceView(input: {
     }
   }
 
+  const sourceForOriginal =
+    metadata.assets.find(
+      (asset) => inferMediaKind(asset.codec, asset.aliasPath) === 'video' && asset.width > 0,
+    ) ??
+    metadata.assets.find(
+      (asset) => inferMediaKind(asset.codec, asset.aliasPath) === 'image' && asset.width > 0,
+    );
+  const originalStage: StageSize | null =
+    sourceForOriginal && sourceForOriginal.height > 0
+      ? {
+          width: toStageSide(sourceForOriginal.width),
+          height: toStageSide(sourceForOriginal.height),
+        }
+      : null;
+
   return {
     projectId: metadata.projectId,
     projectName: metadata.name,
@@ -218,6 +255,8 @@ export function projectSnapshotToWorkspaceView(input: {
     media,
     tracks,
     clips,
+    stage: document ? { width: document.width, height: document.height } : DEFAULT_STAGE,
+    originalStage,
   };
 }
 

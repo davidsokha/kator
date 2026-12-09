@@ -25,6 +25,7 @@ import {
   assertWithinSourceBounds,
   compareRationalTime,
   createRationalTime,
+  formatMediaFragmentSeconds,
   rationalTimeToSeconds,
   subtractRationalTime,
 } from './timing.js';
@@ -136,6 +137,36 @@ function validateRationalTimeField(value: unknown, label: string): RationalTime 
     value['rateNumerator'] as number,
     value['rateDenominator'] as number,
   );
+}
+
+/** Smallest and largest stage side in pixels. 7680 covers 8K UHD in either orientation. */
+export const STAGE_SIDE_MIN = 16;
+export const STAGE_SIDE_MAX = 7680;
+
+/** Rounds a footage size to the nearest stage side the server accepts (even, within limits). */
+export function toStageSide(pixels: number): number {
+  const even = Math.round(pixels / 2) * 2;
+  return Math.min(STAGE_SIDE_MAX, Math.max(STAGE_SIDE_MIN, even));
+}
+
+function validateStageSide(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      `${label} must be a whole number of pixels`,
+    );
+  }
+  if (value < STAGE_SIDE_MIN || value > STAGE_SIDE_MAX) {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      `${label} must be between ${String(STAGE_SIDE_MIN)} and ${String(STAGE_SIDE_MAX)} pixels`,
+    );
+  }
+  // Common H.264/H.265 MP4 output uses 4:2:0 chroma, which needs even frame sides.
+  if (value % 2 !== 0) {
+    throw new CoreValidationError('UNSUPPORTED_MUTATION', `${label} must be an even number`);
+  }
+  return value;
 }
 
 /** Validates a single discriminated EditCommand at runtime before staging or execution. */
@@ -265,6 +296,48 @@ export function validateEditCommand(raw: unknown): EditCommand {
       props,
     };
   }
+  if (kind === 'setStage') {
+    assertExactKeys(raw, ['kind', 'width', 'height'], 'setStage command');
+    const width = validateStageSide(raw['width'], 'setStage.width');
+    const height = validateStageSide(raw['height'], 'setStage.height');
+    return { kind: 'setStage', width, height };
+  }
+  if (kind === 'setTrack') {
+    for (const key of Object.keys(raw)) {
+      if (!['kind', 'trackId', 'locked', 'muted', 'hidden'].includes(key)) {
+        throw new CoreValidationError(
+          'UNSUPPORTED_MUTATION',
+          `Unexpected property "${key}" in setTrack command`,
+        );
+      }
+    }
+    const trackId = assertBoundedToken(raw['trackId'], 'setTrack.trackId');
+    const out: {
+      kind: 'setTrack';
+      trackId: string;
+      locked?: boolean;
+      muted?: boolean;
+      hidden?: boolean;
+    } = {
+      kind: 'setTrack',
+      trackId,
+    };
+    for (const flag of ['locked', 'muted', 'hidden'] as const) {
+      const value = raw[flag];
+      if (value === undefined) continue;
+      if (typeof value !== 'boolean') {
+        throw new CoreValidationError('UNSUPPORTED_MUTATION', `setTrack.${flag} must be a boolean`);
+      }
+      out[flag] = value;
+    }
+    if (out.locked === undefined && out.muted === undefined && out.hidden === undefined) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'setTrack must change at least one of locked, muted or hidden',
+      );
+    }
+    return out;
+  }
   if (kind === 'setOverride') {
     assertExactKeys(
       raw,
@@ -363,7 +436,7 @@ function assertNotLocked(
   }
   for (const lock of metadata.locks) {
     if (lock.clipId !== clipId) continue;
-    if (lock.elementId && elementId && lock.elementId !== elementId) continue;
+    if (lock.elementId && (!elementId || lock.elementId !== elementId)) continue;
     if (lock.property === '*' || lock.property === property) {
       throw new CoreValidationError(
         'LOCKED_PROPERTY',
@@ -426,7 +499,26 @@ function applySingleCommand(
   cmd: EditCommand,
   shotFiles: Record<string, string>,
   affected: Set<string>,
+  stage: { width: number; height: number },
 ): void {
+  if (cmd.kind === 'setStage') {
+    stage.width = cmd.width;
+    stage.height = cmd.height;
+    return;
+  }
+  if (cmd.kind === 'setTrack') {
+    const track = tracks.find((t) => t.id === cmd.trackId);
+    if (!track) {
+      throw new CoreValidationError('UNSUPPORTED_MUTATION', `Unknown track "${cmd.trackId}"`);
+    }
+    if (cmd.locked !== undefined) track.locked = cmd.locked;
+    for (const flag of ['muted', 'hidden'] as const) {
+      const value = cmd[flag];
+      if (value === true) track.attrs[flag] = true;
+      else if (value === false) delete track.attrs[flag];
+    }
+    return;
+  }
   if (cmd.kind === 'trim') {
     const loc = findClipLocation(tracks, cmd.clipId);
     if (!loc) {
@@ -574,6 +666,14 @@ function applySingleCommand(
     }
     assertNotLocked(metadata, targetTrack, cmd.clipId, 'applyTemplate');
 
+    const existingLoc = findClipLocation(tracks, cmd.clipId);
+    if (existingLoc && existingLoc.track.id !== targetTrack.id) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Clip id "${cmd.clipId}" already exists on track "${existingLoc.track.id}"`,
+      );
+    }
+
     const durSec = rationalTimeToSeconds(cmd.duration);
     if (rationalTimeToSeconds(cmd.at) < 0 || durSec <= 0) {
       throw new CoreValidationError(
@@ -594,7 +694,7 @@ function applySingleCommand(
     const clipRecord: ParsedClip = {
       id: cmd.clipId,
       tag: 'iframe',
-      src: `${shotRelPath}#t=0,${String(Number(durSec.toFixed(3)))}`,
+      src: `${shotRelPath}#t=0,${formatMediaFragmentSeconds(cmd.duration, 3)}`,
       sourcePath: shotRelPath,
       sourceIn: createRationalTime('0', cmd.duration.rateNumerator, cmd.duration.rateDenominator),
       sourceOut: cmd.duration,
@@ -683,8 +783,16 @@ export function validateAndCompileEditBatch(input: {
   const affected = new Set<string>();
   const diagnostics: DiagnosticEntry[] = [];
 
+  if (
+    request.actor === 'agent' &&
+    request.commands.some((cmd) => cmd.kind === 'setTrack' && cmd.locked !== undefined)
+  ) {
+    throw new CoreValidationError('LOCKED_PROPERTY', 'Only a person can lock or unlock a track');
+  }
+
+  const stage = { width: parsed.width, height: parsed.height };
   for (const cmd of request.commands) {
-    applySingleCommand(mutableTracks, metadata, cmd, shotFiles, affected);
+    applySingleCommand(mutableTracks, metadata, cmd, shotFiles, affected, stage);
   }
 
   const nextTracks: ParsedTrack[] = mutableTracks.map((t) => ({
@@ -694,8 +802,8 @@ export function validateAndCompileEditBatch(input: {
     clips: t.clips,
   }));
   const nextDoc: ParsedFilmDocument = {
-    width: parsed.width,
-    height: parsed.height,
+    width: stage.width,
+    height: stage.height,
     timebase: parsed.timebase,
     tracks: nextTracks,
   };

@@ -72,13 +72,15 @@ function enrichProjectWithDevMedia(
     return {
       ...item,
       previewUrl: item.previewUrl ?? matched.url,
-      thumbnailUrl: item.thumbnailUrl ?? matched.thumbnailUrl,
+      // Prefer the small dev thumbnail: a photo's own preview URL is the full-size original.
+      thumbnailUrl: matched.thumbnailUrl ?? item.thumbnailUrl,
+      filmstripUrl: item.filmstripUrl ?? matched.filmstripUrl,
     };
   });
   const thumbByMediaId = new Map(media.map((item) => [item.id, item.thumbnailUrl]));
   const clips = view.clips.map((clip) => ({
     ...clip,
-    thumbnailUrl: clip.thumbnailUrl ?? thumbByMediaId.get(clip.mediaId),
+    thumbnailUrl: thumbByMediaId.get(clip.mediaId) ?? clip.thumbnailUrl,
   }));
   return { ...view, media, clips };
 }

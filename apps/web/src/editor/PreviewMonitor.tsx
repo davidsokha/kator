@@ -13,6 +13,7 @@ import {
   VolumeXIcon,
 } from '../ui/icons.js';
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
+import { resumeSharedAudioContext } from './AudioLevelMeter.js';
 import {
   formatTimebaseLabel,
   formatTimecode,
@@ -21,6 +22,7 @@ import {
   type TimelineClipView,
   type WorkspaceProjectView,
   clipCoversTime,
+  stageOf,
 } from './workspace-store.js';
 
 export interface PreviewMonitorProps {
@@ -39,27 +41,31 @@ export interface PreviewMonitorProps {
   readonly onPlaybackTick?: ((time: RationalTime) => void) | undefined;
   readonly onPlaybackStop?: (() => void) | undefined;
   readonly onVideoElementChange?: ((element: HTMLVideoElement | null) => void) | undefined;
+  readonly onAudioElementChange?: ((element: HTMLAudioElement | null) => void) | undefined;
   readonly onMutedChange?: ((muted: boolean) => void) | undefined;
 }
 
 const ZOOM_OPTIONS: readonly SelectOption<PreviewZoomMode>[] = [
   { value: 'fit', label: 'Fit' },
+  { value: '25%', label: '25%' },
   { value: '50%', label: '50%' },
-  { value: '100%', label: '100%' },
+  { value: '100%', label: '100% (actual size)' },
   { value: '200%', label: '200%' },
 ];
 
-const ZOOM_CLASS_MAP: Record<PreviewZoomMode, string> = {
-  fit: '',
-  '50%': 'kator-preview-stage--50',
-  '100%': 'kator-preview-stage--100',
-  '200%': 'kator-preview-stage--200',
+/** Stage pixels per screen pixel for each fixed zoom; Fit sizes to the monitor instead. */
+const ZOOM_SCALE: Record<Exclude<PreviewZoomMode, 'fit'>, number> = {
+  '25%': 0.25,
+  '50%': 0.5,
+  '100%': 1,
+  '200%': 2,
 };
 
-function findActiveVideoAtPlayhead(
+function findActiveClipOnTrackKind(
   project: WorkspaceProjectView | null,
   playhead: RationalTime,
   playheadSeconds: number,
+  trackKind: 'video' | 'audio',
 ): {
   clip: TimelineClipView;
   media: MediaItemView | undefined;
@@ -71,13 +77,13 @@ function findActiveVideoAtPlayhead(
 } | null {
   if (!project) return null;
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
-  const videoTrackIds = new Set(
-    project.tracks.filter((track) => track.kind === 'video').map((track) => track.id),
+  const trackIds = new Set(
+    project.tracks.filter((track) => track.kind === trackKind).map((track) => track.id),
   );
-  const videoClips = project.clips.filter((clip) => videoTrackIds.has(clip.trackId));
-  if (videoClips.length === 0) return null;
+  const matchingClips = project.clips.filter((clip) => trackIds.has(clip.trackId));
+  if (matchingClips.length === 0) return null;
 
-  for (const clip of videoClips) {
+  for (const clip of matchingClips) {
     const startSec = rationalTimeToSeconds(clip.startTime);
     const durSec = rationalTimeToSeconds(clip.durationTime);
     if (clipCoversTime(clip, playhead)) {
@@ -94,10 +100,10 @@ function findActiveVideoAtPlayhead(
   return null;
 }
 
-function clampVideoOffset(video: HTMLVideoElement, offsetSeconds: number): number {
+function clampMediaOffset(mediaEl: HTMLMediaElement, offsetSeconds: number): number {
   const clamped = Math.max(0, offsetSeconds);
-  if (Number.isFinite(video.duration) && video.duration > 0) {
-    return Math.min(clamped, Math.max(0, video.duration - 0.05));
+  if (Number.isFinite(mediaEl.duration) && mediaEl.duration > 0) {
+    return Math.min(clamped, Math.max(0, mediaEl.duration - 0.05));
   }
   return clamped;
 }
@@ -119,9 +125,11 @@ export function PreviewMonitor({
   onPlaybackTick,
   onPlaybackStop,
   onVideoElementChange,
+  onAudioElementChange,
   onMutedChange,
 }: PreviewMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const [muted, setMuted] = useState(false);
   // The source URL that last failed to load. A new URL (for example a fresh grant) clears it.
@@ -130,6 +138,7 @@ export function PreviewMonitor({
   const durationTimecode = formatTimecode(projectDuration);
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(playhead));
   const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
+  const stage = stageOf(project);
   const fpsNumerator = project?.fpsNumerator ?? 30000;
   const fpsDenominator = project?.fpsDenominator ?? 1001;
   const frameStep = fpsDenominator / fpsNumerator;
@@ -137,7 +146,7 @@ export function PreviewMonitor({
     ? formatTimebaseLabel(project.fpsNumerator, project.fpsDenominator)
     : 'No timebase';
 
-  const active = findActiveVideoAtPlayhead(project, playhead, playheadSeconds);
+  const active = findActiveClipOnTrackKind(project, playhead, playheadSeconds, 'video');
   const activePreviewUrl = active && !active.clip.missing ? active.media?.previewUrl : undefined;
   const mediaFailed = Boolean(activePreviewUrl && failedPreviewUrl === activePreviewUrl);
   const isVideoClip = Boolean(activePreviewUrl && !mediaFailed && active?.media?.kind === 'video');
@@ -147,10 +156,43 @@ export function PreviewMonitor({
   // Position inside the media file, not inside the clip: the media time the video element uses.
   const activeOffset = activeSourceInSec + (active?.offsetSeconds ?? 0);
   const activeClipId = active?.clip.id ?? null;
+  // Warm only the next video, using the same scoped media grant as playback.
+  // Do not fetch the entire project or create another playback/audio source.
+  const nextVideoUrl = project?.clips
+    .filter((clip) => {
+      const track = project.tracks.find((item) => item.id === clip.trackId);
+      return (
+        track?.kind === 'video' &&
+        !clip.missing &&
+        rationalTimeToSeconds(clip.startTime) > activeClipStartSec
+      );
+    })
+    .sort((a, b) => rationalTimeToSeconds(a.startTime) - rationalTimeToSeconds(b.startTime))
+    .map((clip) => project.media.find((media) => media.id === clip.mediaId))
+    .find((media) => media?.kind === 'video' && media.previewUrl !== activePreviewUrl)?.previewUrl;
+
+  const trackOf = (trackId: string | undefined) =>
+    project?.tracks.find((track) => track.id === trackId);
+  const activeTrack = trackOf(active?.clip.trackId);
+  // A hidden track keeps playing, so timing and its sound carry on; only the picture is hidden.
+  const pictureHidden = Boolean(activeTrack?.hidden);
+  const videoMuted = muted || Boolean(activeTrack?.muted);
+
+  const activeAudio = findActiveClipOnTrackKind(project, playhead, playheadSeconds, 'audio');
+  const audioMuted = muted || Boolean(trackOf(activeAudio?.clip.trackId)?.muted);
+  const activeAudioUrl =
+    activeAudio && !activeAudio.clip.missing ? activeAudio.media?.previewUrl : undefined;
+  const isAudioClip = Boolean(
+    activeAudioUrl && failedPreviewUrl !== activeAudioUrl && activeAudio?.media?.kind === 'audio',
+  );
+  const activeAudioOffset = (activeAudio?.sourceInSeconds ?? 0) + (activeAudio?.offsetSeconds ?? 0);
+  const activeAudioId = activeAudio?.clip.id ?? null;
   const transportDisabled = !project || durationSeconds <= 0;
 
   const offsetRef = useRef(activeOffset);
   offsetRef.current = activeOffset;
+  const audioOffsetRef = useRef(activeAudioOffset);
+  audioOffsetRef.current = activeAudioOffset;
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
   const onPlaybackTickRef = useRef(onPlaybackTick);
@@ -166,6 +208,13 @@ export function PreviewMonitor({
   }, [activePreviewUrl, isVideoClip, onVideoElementChange]);
 
   useEffect(() => {
+    onAudioElementChange?.(isAudioClip ? audioRef.current : null);
+    return () => {
+      onAudioElementChange?.(null);
+    };
+  }, [activeAudioUrl, isAudioClip, onAudioElementChange]);
+
+  useEffect(() => {
     onMutedChange?.(muted);
   }, [muted, onMutedChange]);
 
@@ -179,12 +228,13 @@ export function PreviewMonitor({
     if (activePreviewUrl) setFailedPreviewUrl(activePreviewUrl);
   }
 
-  function playVideoElement(video: HTMLVideoElement) {
-    void video.play().catch((err: unknown) => {
+  function playMediaElement(mediaEl: HTMLMediaElement) {
+    resumeSharedAudioContext();
+    void mediaEl.play().catch((err: unknown) => {
       if (err instanceof DOMException && err.name === 'NotAllowedError' && !mutedRef.current) {
-        video.muted = true;
+        mediaEl.muted = true;
         setMuted(true);
-        void video.play().catch(() => {});
+        void mediaEl.play().catch(() => {});
       }
     });
   }
@@ -203,7 +253,7 @@ export function PreviewMonitor({
 
   function requestVideoSeek(video: HTMLVideoElement, rawOffset: number) {
     if (video.readyState < 1) return;
-    const targetOffset = clampVideoOffset(video, rawOffset);
+    const targetOffset = clampMediaOffset(video, rawOffset);
     if (Math.abs(video.currentTime - targetOffset) <= 0.015) return;
     if (video.seeking) {
       pendingSeekRef.current = targetOffset;
@@ -226,13 +276,13 @@ export function PreviewMonitor({
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !activePreviewUrl || !isVideoClip) return;
-    const targetOffset = clampVideoOffset(video, offsetRef.current);
+    const targetOffset = clampMediaOffset(video, offsetRef.current);
     if (isPlaying) {
       if (video.readyState >= 1 && Math.abs(video.currentTime - targetOffset) > 0.1) {
         requestVideoSeek(video, targetOffset);
       }
       if (video.paused) {
-        playVideoElement(video);
+        playMediaElement(video);
       }
     } else {
       video.pause();
@@ -249,12 +299,63 @@ export function PreviewMonitor({
     }
   }, [activeClipId]);
 
+  // 1c. Sync active audio-track clip (<audio>) Play/Pause without depending on activeAudioOffset.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !activeAudioUrl || !isAudioClip) return;
+    const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
+    if (isPlaying) {
+      if (audio.readyState >= 1 && Math.abs(audio.currentTime - targetOffset) > 0.15) {
+        try {
+          audio.currentTime = targetOffset;
+        } catch {
+          // Ignore seek before metadata loads.
+        }
+      }
+      if (audio.paused) {
+        playMediaElement(audio);
+      }
+    } else {
+      audio.pause();
+    }
+  }, [activeAudioUrl, isAudioClip, isPlaying]);
+
+  // 1d. Re-align <audio> when moving between trimmed clips referencing the same audio asset.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !activeAudioUrl || !isAudioClip || !isPlaying) return;
+    const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
+    if (audio.readyState >= 1 && Math.abs(audio.currentTime - targetOffset) > 0.15) {
+      try {
+        audio.currentTime = targetOffset;
+      } catch {
+        // Ignore seek error.
+      }
+    }
+  }, [activeAudioId]);
+
   // 2. Explicit user seek effect (scrub, step, jump, ruler click, keyboard seek).
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !activePreviewUrl || !isVideoClip || seekVersion === 0) return;
     requestVideoSeek(video, offsetRef.current);
   }, [seekVersion, activePreviewUrl, isVideoClip]);
+
+  // 2b. Explicit user seek sync for background <audio> track.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !activeAudioUrl || !isAudioClip || seekVersion === 0) return;
+    if (audio.readyState >= 1) {
+      const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
+      if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
+        try {
+          audio.currentTime = targetOffset;
+        } catch {
+          // Ignore seek error.
+        }
+      }
+    }
+  }, [seekVersion, activeAudioUrl, isAudioClip]);
 
   // 3. Paused scrub sync so timeline stays locked to exact playhead when paused.
   useEffect(() => {
@@ -263,6 +364,23 @@ export function PreviewMonitor({
     if (!video || !activePreviewUrl || !isVideoClip) return;
     requestVideoSeek(video, activeOffset);
   }, [isPlaying, activeOffset, activePreviewUrl, isVideoClip]);
+
+  // 3b. Paused scrub sync for background <audio>.
+  useEffect(() => {
+    if (isPlaying) return;
+    const audio = audioRef.current;
+    if (!audio || !activeAudioUrl || !isAudioClip) return;
+    if (audio.readyState >= 1) {
+      const targetOffset = clampMediaOffset(audio, activeAudioOffset);
+      if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
+        try {
+          audio.currentTime = targetOffset;
+        } catch {
+          // Ignore seek error.
+        }
+      }
+    }
+  }, [isPlaying, activeAudioOffset, activeAudioUrl, isAudioClip]);
 
   // 4. Master-clock rAF loop: while playing a video clip, drive timeline playhead from video.currentTime.
   useEffect(() => {
@@ -314,11 +432,35 @@ export function PreviewMonitor({
 
   return (
     <section className="kator-preview-region" aria-label="Preview monitor">
+      {nextVideoUrl ? (
+        <video
+          key={nextVideoUrl}
+          data-preview-preload="next"
+          src={nextVideoUrl}
+          crossOrigin="anonymous"
+          preload="auto"
+          muted
+          playsInline
+          hidden
+          aria-hidden="true"
+        />
+      ) : null}
       <div
-        className={`kator-preview-viewport ${zoom === '100%' || zoom === '200%' ? 'kator-preview-viewport--scrollable' : ''}`.trim()}
+        className={`kator-preview-viewport ${zoom === 'fit' ? '' : 'kator-preview-viewport--scrollable'}`.trim()}
         tabIndex={-1}
       >
-        <div className={`kator-preview-stage ${ZOOM_CLASS_MAP[zoom]}`.trim()}>
+        <div
+          className={`kator-preview-stage ${zoom === 'fit' ? '' : 'kator-preview-stage--fixed'}`.trim()}
+          style={
+            {
+              '--kator-stage-ratio': String(stage.width / stage.height),
+              '--kator-stage-aspect': `${String(stage.width)} / ${String(stage.height)}`,
+              '--kator-stage-px':
+                zoom === 'fit' ? undefined : `${String(stage.width * ZOOM_SCALE[zoom])}px`,
+            } as CSSProperties
+          }
+          data-stage={`${String(stage.width)}x${String(stage.height)}`}
+        >
           {!project ? (
             <>
               <StatusBadge tone="neutral" label="Inactive" />
@@ -345,6 +487,7 @@ export function PreviewMonitor({
               src={activePreviewUrl}
               alt={active.clip.label}
               className="kator-preview-video"
+              data-hidden={pictureHidden ? 'true' : undefined}
               onError={handleMediaError}
             />
           ) : activePreviewUrl ? (
@@ -352,14 +495,17 @@ export function PreviewMonitor({
               key={activePreviewUrl}
               ref={videoRef}
               src={activePreviewUrl}
+              crossOrigin="anonymous"
               poster={active?.media?.thumbnailUrl}
-              muted={muted}
+              muted={videoMuted}
+              data-hidden={pictureHidden ? 'true' : undefined}
               playsInline
               preload="auto"
               className="kator-preview-video"
+              onPlay={resumeSharedAudioContext}
               onLoadedMetadata={(event) => {
                 const video = event.currentTarget;
-                const targetOffset = clampVideoOffset(video, offsetRef.current);
+                const targetOffset = clampMediaOffset(video, offsetRef.current);
                 if (Math.abs(video.currentTime - targetOffset) > 0.05) {
                   try {
                     video.currentTime = targetOffset;
@@ -368,7 +514,7 @@ export function PreviewMonitor({
                   }
                 }
                 if (isPlaying && video.paused) {
-                  playVideoElement(video);
+                  playMediaElement(video);
                 }
               }}
               onSeeked={(event) => {
@@ -416,6 +562,31 @@ export function PreviewMonitor({
               </span>
             </>
           )}
+          {activeAudioUrl && isAudioClip ? (
+            <audio
+              key={activeAudioUrl}
+              ref={audioRef}
+              src={activeAudioUrl}
+              crossOrigin="anonymous"
+              muted={audioMuted}
+              preload="auto"
+              onPlay={resumeSharedAudioContext}
+              onLoadedMetadata={(event) => {
+                const audio = event.currentTarget;
+                const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
+                if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
+                  try {
+                    audio.currentTime = targetOffset;
+                  } catch {
+                    // Ignore seek error.
+                  }
+                }
+                if (isPlaying && audio.paused) {
+                  playMediaElement(audio);
+                }
+              }}
+            />
+          ) : null}
         </div>
       </div>
 

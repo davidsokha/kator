@@ -16,7 +16,7 @@ Use a viewport-bounded shell with a persistent project header and workspace. The
 | --- | --- |
 | Project header | 44 px; project name, an always-visible save and connection state (dot plus words, never colour alone), essential file/edit actions, export; the project name opens a details popover with revision, schema, frame rate and contents; reserve reliable drag regions only in the desktop shell |
 | Media panel | Left, initially 240 px, resizable/collapsible; import, one media search, grid/list selection |
-| Preview | Center, flexible; neutral surround, aspect-preserving fit, explicit zoom, transport and timecode |
+| Preview | Center, flexible; neutral surround, the project's stage shape without an added border, Fit plus true-scale zoom (100% = actual stage pixels), transport and timecode |
 | Timeline | Bottom, initially about 30–40% of workspace height; resizable, independent scroll/zoom, visible track headers and ruler |
 | Inspector / agent / review | Right, initially 320 px; contextual tabs and collapsible panel; the active tab's own actions sit in the tab bar; preview and timeline remain reachable |
 
@@ -36,7 +36,7 @@ Start with a dark editor. The approved brand colors are working values in the ex
 | Brand graphite | #292D28 |
 | Brand chalk | #F0F2E9 |
 | Primary / selected accent | #D3EF8D with dark on-accent text |
-| Preview surround | Neutral near-black, e.g. #141414 |
+| Preview surround | The panel surface colour (`--kator-surface-elevated`), with no added frame border; the UI never grades footage itself (owner decision 2026-12-09, replacing near-black #141414) |
 | Workspace surfaces | Near-neutral dark layers, differentiated by luminance |
 | Status | Separate success, warning, danger and info tokens; labels/icons in addition to color |
 | Track colors | Separate semantic media-type palette; distinguish type by label/icon too |
