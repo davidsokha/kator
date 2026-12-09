@@ -71,6 +71,7 @@ export {
   type ProviderTurnResult,
 } from './agent/provider-adapter.js';
 export { SessionManager, type SessionContinuitySnapshot } from './agent/session-manager.js';
+export { UiClientHub, parseUiToolCall, type UiClientHubOptions } from './agent/ui-client-hub.js';
 
 export interface ServerRuntimeConfig {
   readonly host: string;
@@ -274,6 +275,7 @@ async function handleProjectApiRequest(
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
       consentGranted: body['consentGranted'] === true,
       ...(typeof body['sessionId'] === 'string' ? { sessionId: body['sessionId'] } : {}),
+      ...(typeof body['uiClientId'] === 'string' ? { uiClientId: body['uiClientId'] } : {}),
     });
     writeJson(res, 201, session);
     return;
@@ -285,6 +287,7 @@ async function handleProjectApiRequest(
     const resumed = sessionManager.resumeSession(decodeRouteSegment(resumeMatch[1]), {
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
       consentGranted: body['consentGranted'] === true,
+      ...(typeof body['uiClientId'] === 'string' ? { uiClientId: body['uiClientId'] } : {}),
     });
     writeJson(res, 200, resumed);
     return;
@@ -306,6 +309,55 @@ async function handleProjectApiRequest(
     const out = await sessionManager.cancelSession(decodeRouteSegment(cancelMatch[1]));
     writeJson(res, 200, out);
     return;
+  }
+
+  // Transient UI transport (ADR-G4-02). The bearer token above is still required; the
+  // client id only names a window, it grants nothing.
+  if (subPath === '/ui-clients' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const clientId = typeof body['clientId'] === 'string' ? body['clientId'] : '';
+    writeJson(
+      res,
+      200,
+      sessionManager.uiClients.register({ projectId: metadata.projectId, clientId }),
+    );
+    return;
+  }
+
+  const uiClientMatch =
+    /^\/ui-clients\/([^/]+)(\/commands|\/disconnect|\/commands\/([^/]+)\/result)$/.exec(subPath);
+  if (uiClientMatch?.[1] && uiClientMatch[2]) {
+    const target = {
+      projectId: metadata.projectId,
+      clientId: decodeRouteSegment(uiClientMatch[1]),
+    };
+    if (uiClientMatch[2] === '/commands' && req.method === 'GET') {
+      const aborter = new AbortController();
+      const onClose = () => aborter.abort();
+      res.once('close', onClose);
+      try {
+        const commands = await sessionManager.uiClients.poll(target, aborter.signal);
+        if (!res.writableEnded && !res.destroyed) writeJson(res, 200, { commands });
+      } finally {
+        res.off('close', onClose);
+      }
+      return;
+    }
+    if (uiClientMatch[2] === '/disconnect' && req.method === 'POST') {
+      sessionManager.uiClients.disconnect(target);
+      writeJson(res, 200, { ok: true });
+      return;
+    }
+    if (uiClientMatch[3] && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      sessionManager.uiClients.submitResult(
+        target,
+        decodeRouteSegment(uiClientMatch[3]),
+        body['result'],
+      );
+      writeJson(res, 200, { ok: true });
+      return;
+    }
   }
 
   const permMatch = /^\/permissions\/([^/]+)$/.exec(subPath);
@@ -515,10 +567,17 @@ export async function startLocalServer(
     url: `http://${formattedHost}:${String(actualPort)}`,
     close: () =>
       new Promise<void>((resolve, reject) => {
+        // End held UI polls first; otherwise their open requests keep the server from closing.
+        runtime?.sessionManager.close();
+        // Their answers are written on a later tick, leaving keep-alive sockets that close()
+        // alone would wait out; drop those as soon as they go idle.
+        const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
         server.close((err) => {
+          clearInterval(sweepIdle);
           if (err) reject(err);
           else resolve();
         });
+        server.closeIdleConnections();
       }),
   };
 }

@@ -58,3 +58,30 @@ export function formatSeconds(seconds: number): string {
   const rounded = Math.round(seconds * 10) / 10;
   return `${Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)}s`;
 }
+
+/** A UI tool call the dev mock agent makes instead of staging an edit. */
+export interface MockUiCall {
+  readonly tool: 'ui_seek' | 'ui_select_clip' | 'ui_open_tab';
+  readonly args: Record<string, unknown>;
+}
+
+const SEEK_PATTERN =
+  /\b(?:seek|go|jump|move)\s+to\s+(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)?\b/;
+const SELECT_CLIP_PATTERN = /\b(?:select|show)\s+(clip-[a-z0-9_-]+)/;
+
+/**
+ * Dev-only: "seek to 3s" or "select clip-02" makes the mock agent drive the editor view
+ * through the UI tools rather than propose an edit. Returns an empty list otherwise.
+ */
+export function planMockUiCalls(prompt: string): readonly MockUiCall[] {
+  const lower = prompt.toLowerCase();
+  const calls: MockUiCall[] = [];
+  const seek = SEEK_PATTERN.exec(lower);
+  if (seek?.[1]) calls.push({ tool: 'ui_seek', args: { seconds: Number(seek[1]) } });
+  const select = SELECT_CLIP_PATTERN.exec(lower);
+  if (select?.[1]) {
+    calls.push({ tool: 'ui_select_clip', args: { clipId: select[1] } });
+    calls.push({ tool: 'ui_open_tab', args: { tab: 'inspector' } });
+  }
+  return calls;
+}

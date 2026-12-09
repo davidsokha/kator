@@ -43,6 +43,7 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | D22 | Proposed | Bounded local diagnostics; no Phase 0 remote analytics/crash reports; separate provider consent | Runtime egress/redaction evidence; explicit approved future policy |
 | D23 | Proposed | Portable versioned projects, explicit relink, backup before migration, owned-cache cleanup | Upstream format and recovery tests |
 | D24 | Proposed | Pin upstream provenance and release evidence; packaging/update channels after Phase 0 | Feasibility and distribution audit |
+| D25 | Baseline | Agent UI commands reach one editor window over authenticated HTTP long-polling, in memory only; no WebSocket or durable queue ([ADR-G4-02](#adr-g4-02--scoped-agent-ui-transport)) | UI command latency or frequency outgrows long-polling; packaging moves the editor into Electron IPC |
 
 ## Risk register and unresolved questions
 
@@ -170,3 +171,34 @@ No workspace screenshots are committed. The earlier review screenshots showed fi
 - OpenFilm publishes embeddable editor components under compatible terms.
 - A measured DOM timeline bottleneck appears in Gate 6.
 - A UI SDK release breaks the wrappers.
+
+### ADR-G4-02 — Scoped agent UI transport
+
+**Status:** Architecture approved by the owner on 2026-12-09 for Gate 4 PR A. Acceptance is pending the combined browser test (PR B) and owner review.
+
+**Finding:** the UI bridge (`apps/web/src/ui/agent-bridge.ts`) was tested in jsdom but not connected. `App.tsx` did not pass a registry to `EditorShell`. The server offered agents no UI tools and had no way to reach a browser window. Each window has its own in-memory registry, so routing between windows has to happen on the server.
+
+**Decision:** agent UI commands travel over Kator's existing loopback HTTP server using long-polling. Commands are low-frequency, and every route already requires the bearer capability token. `EventSource` cannot send that header, and nothing justifies adding WebSockets.
+- **Window identity.** Each page load creates a random window id (`win-<uuid>`). It is held in memory only, never in `localStorage` or `sessionStorage`, so two windows never share one. The id names a window; it grants nothing, and the capability token is still checked on every route.
+- **Routes**, all under `/api/projects/<id>/` and all requiring the bearer token:
+  - `POST ui-clients` registers the window.
+  - `GET ui-clients/<win>/commands` is the long-poll (held for up to 25 s).
+  - `POST ui-clients/<win>/commands/<cmd>/result` returns the window's answer.
+  - `POST ui-clients/<win>/disconnect` is sent on page hide, with `keepalive`.
+- **Session binding.** Starting or resuming a session records the window that made the request. The server routes the session's UI tools only to that window and project. Tool arguments are parsed against exact schemas, so an agent cannot name a different window or project.
+- **Tools.** `ui_seek {seconds}`, `ui_select_clip {clipId|null}`, `ui_select_media {mediaId|null}` and `ui_open_tab {tab}` form a strict allowlist. There is no JavaScript, no DOM selectors and no generic UI SDK `act`/`query`. The server rejects unknown clips and media before delivery. The browser checks the command shape, window, project and expiry again before running anything. The browser handlers only move the playhead, change the selection or open a panel tab, so the transport gives the agent no editing authority.
+- **Lifecycle** (`apps/server/src/agent/ui-client-hub.ts`):
+  - Each command has a unique id, is delivered at most once and has a 5 s deadline.
+  - Each window may have at most 8 commands outstanding, and at most 32 windows may be registered.
+  - A late, duplicate, unknown or cross-window result is refused (`UI_COMMAND_REJECTED`).
+  - A window that has not polled for 35 s expires. Its pending commands resolve as `UNAVAILABLE`.
+  - If the same id registers again for another project, the pending commands for the previous project are invalidated.
+  - Re-registering after expiry starts empty, so nothing is replayed or sent to another window.
+  - Shutdown ends held polls and resolves pending commands as `UNAVAILABLE` before the HTTP server closes.
+- **Persistence.** None: the transport adds no SQLite tables, revisions, proposals or durable queue. The existing session event log still records `tool.called` with the tool name only, as it does for every agent tool.
+
+**Evidence (this PR):** `apps/server/src/ui-transport.test.ts` covers hub lifecycle unit tests and the HTTP path with a real server, the mock provider and two simulated windows. It checks that only the bound window receives commands, that the revision, checkpoints and proposals are unchanged, that a disconnected window returns `UNAVAILABLE`, that retargeting and unknown clips are refused, that every route requires the token, and that shutdown is prompt. `apps/web/src/ui/ui-command-loop.test.tsx` covers the browser loop and two `EditorShell` windows. The real two-browser-window test belongs to the Playwright harness (PR B). Live Codex and Claude runs that use the new tools have not been performed; the tool schemas have only been checked against the hermetic fixtures.
+
+**Not in scope:** `pnpm kator` still registers no provider, so this path is reachable with the dev mock agent ("seek to 3s", "select clip-02") until Gate 5 connects real sessions there.
+
+**Revisit trigger:** UI command latency or frequency outgrows long-polling, Electron packaging replaces HTTP with IPC, or an agent needs a UI capability beyond the four tools above.
