@@ -119,6 +119,8 @@ export function PreviewMonitor({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const [muted, setMuted] = useState(false);
+  // The source URL that last failed to load. A new URL (for example a fresh grant) clears it.
+  const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
   const timecode = formatTimecode(playhead);
   const durationTimecode = formatTimecode(projectDuration);
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(playhead));
@@ -132,7 +134,8 @@ export function PreviewMonitor({
 
   const active = findActiveVideoAtPlayhead(project, playheadSeconds);
   const activePreviewUrl = active && !active.clip.missing ? active.media?.previewUrl : undefined;
-  const isVideoClip = Boolean(activePreviewUrl && active?.media?.kind === 'video');
+  const mediaFailed = Boolean(activePreviewUrl && failedPreviewUrl === activePreviewUrl);
+  const isVideoClip = Boolean(activePreviewUrl && !mediaFailed && active?.media?.kind === 'video');
   const activeOffset = active?.offsetSeconds ?? 0;
   const activeClipStartSec = active?.startSeconds ?? 0;
   const activeClipDurSec = active?.durationSeconds ?? 0;
@@ -157,6 +160,16 @@ export function PreviewMonitor({
   useEffect(() => {
     onMutedChange?.(muted);
   }, [muted, onMutedChange]);
+
+  // Nothing can drive the playhead while the active clip's media is unavailable, so stop
+  // playback rather than leave the transport showing "playing" with a frozen clock.
+  useEffect(() => {
+    if (isPlaying && mediaFailed) onPlaybackStopRef.current?.();
+  }, [isPlaying, mediaFailed]);
+
+  function handleMediaError() {
+    if (activePreviewUrl) setFailedPreviewUrl(activePreviewUrl);
+  }
 
   function playVideoElement(video: HTMLVideoElement) {
     void video.play().catch((err: unknown) => {
@@ -289,8 +302,29 @@ export function PreviewMonitor({
               <StatusBadge tone="neutral" label="Inactive" />
               <span className="kator-muted">Preview inactive — no project loaded.</span>
             </>
+          ) : mediaFailed && active ? (
+            <>
+              <StatusBadge
+                tone="danger"
+                icon={<AlertTriangleIcon size={12} />}
+                label="Media unavailable"
+              />
+              <strong>{active.clip.label}</strong>
+              <span className="kator-muted" role="status">
+                Kator could not load this clip's media. It retries automatically; if this persists,
+                check that the original file is still available.
+              </span>
+              <span className="kator-mono">
+                {timecode} · {fpsLabel}
+              </span>
+            </>
           ) : activePreviewUrl && active?.media?.kind === 'image' ? (
-            <img src={activePreviewUrl} alt={active.clip.label} className="kator-preview-video" />
+            <img
+              src={activePreviewUrl}
+              alt={active.clip.label}
+              className="kator-preview-video"
+              onError={handleMediaError}
+            />
           ) : activePreviewUrl ? (
             <video
               key={activePreviewUrl}
@@ -334,6 +368,7 @@ export function PreviewMonitor({
                   advanceToNextClipOrStop();
                 }
               }}
+              onError={handleMediaError}
             />
           ) : active?.clip.missing ? (
             <>

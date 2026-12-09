@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createRationalTime } from '@kator/core';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { PreviewMonitor, type PreviewMonitorProps } from './PreviewMonitor.js';
+import type { WorkspaceProjectView } from './workspace-store.js';
+
+beforeAll(() => {
+  // jsdom has no media playback.
+  Object.defineProperty(HTMLMediaElement.prototype, 'play', {
+    configurable: true,
+    value: () => Promise.resolve(),
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, 'pause', {
+    configurable: true,
+    value: () => undefined,
+  });
+});
+
+afterEach(() => cleanup());
+
+const PROJECT: WorkspaceProjectView = {
+  projectId: 'proj',
+  projectName: 'Preview errors',
+  revision: 'rev-0001',
+  fpsNumerator: 24,
+  fpsDenominator: 1,
+  media: [
+    {
+      id: 'm1',
+      name: 'clip-a.mp4',
+      kind: 'video',
+      durationSeconds: 8,
+      timebaseNumerator: 24,
+      timebaseDenominator: 1,
+      status: 'ready',
+      previewUrl: 'http://127.0.0.1:4173/api/projects/proj/media/m1?grant=old',
+    },
+  ],
+  tracks: [{ id: 'v1', label: 'V1', kind: 'video', locked: false, muted: false }],
+  clips: [
+    {
+      id: 'c1',
+      mediaId: 'm1',
+      trackId: 'v1',
+      label: 'clip-a',
+      startTime: createRationalTime('0', 24, 1),
+      durationTime: createRationalTime('192', 24, 1),
+      locked: false,
+      missing: false,
+    },
+  ],
+};
+
+function renderPreview(overrides: Partial<PreviewMonitorProps> = {}) {
+  const props: PreviewMonitorProps = {
+    project: PROJECT,
+    playhead: createRationalTime('0', 24, 1),
+    projectDuration: createRationalTime('192', 24, 1),
+    isPlaying: false,
+    zoom: 'fit',
+    onTogglePlay: vi.fn(),
+    onStepFrames: vi.fn(),
+    onSeekTime: vi.fn(),
+    onJumpStart: vi.fn(),
+    onJumpEnd: vi.fn(),
+    onZoomChange: vi.fn(),
+    onPlaybackStop: vi.fn(),
+    ...overrides,
+  };
+  const view = render(<PreviewMonitor {...props} />);
+  return { props, view };
+}
+
+describe('preview media errors', () => {
+  it('reports unavailable media and stops playback instead of freezing', () => {
+    const { props, view } = renderPreview({ isPlaying: true });
+    const video = view.container.querySelector('video');
+    expect(video).not.toBeNull();
+    expect(screen.queryByText('Media unavailable')).toBeNull();
+
+    fireEvent.error(video!);
+
+    expect(screen.getByText('Media unavailable')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('could not load');
+    expect(view.container.querySelector('video')).toBeNull();
+    expect(props.onPlaybackStop).toHaveBeenCalled();
+  });
+
+  it('tries again when the media URL changes, for example after a fresh grant', () => {
+    const { props, view } = renderPreview();
+    fireEvent.error(view.container.querySelector('video')!);
+    expect(screen.getByText('Media unavailable')).toBeTruthy();
+
+    const refreshed: WorkspaceProjectView = {
+      ...PROJECT,
+      media: [{ ...PROJECT.media[0]!, previewUrl: PROJECT.media[0]!.previewUrl + '-new' }],
+    };
+    view.rerender(<PreviewMonitor {...props} project={refreshed} />);
+
+    expect(screen.queryByText('Media unavailable')).toBeNull();
+    expect(view.container.querySelector('video')?.getAttribute('src')).toContain('grant=old-new');
+  });
+});
