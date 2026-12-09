@@ -151,6 +151,7 @@ No workspace screenshots are committed. The earlier review screenshots showed fi
 - Not taken from the mockup: radial gradients, glows, blur, the walkthrough, the accent picker and web fonts.
 - Space plays and pauses wherever focus is, including on buttons, tabs and sliders, and never also presses the focused control (owner request). It still types a space in text fields and does nothing inside modal dialogs. Holding it down toggles once.
 - Icons that read badly in the filled style were swapped: New chat is a pencil (Phosphor's filled Plus is a boxed square that looked like a disabled checkbox), List view uses rows, and undo/redo use U-turn arrows.
+- After further owner feedback, the whole icon set moved from Phosphor's filled weight to its bold line weight. Filled glyphs blurred into blobs at 10–16 px (film strip, magnifier, export box). It is still one family in one weight. Export is text only. A media thumbnail's type icon now sits inside its duration chip, and in list view beside the name. Send is lime only when it can send; when disabled it is a neutral button rather than faded lime.
 
 **Revisit trigger:**
 - OpenFilm publishes embeddable editor components under compatible terms.

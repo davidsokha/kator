@@ -360,28 +360,16 @@
   overflow: hidden;
 }
 
-.kator-media-thumb__kind {
-  position: absolute;
-  top: 4px;
-  left: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 3px;
-  background-color: rgba(17, 18, 17, 0.72);
-  color: var(--kator-text-primary);
-  pointer-events: none;
-}
-
 .kator-media-thumb__duration {
   position: absolute;
   right: 4px;
   bottom: 4px;
-  padding: 1px 4px;
-  border-radius: 2px;
-  background-color: rgba(17, 18, 17, 0.78);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: var(--kator-radius-sm);
+  background-color: rgb(0 0 0 / 60%);
   color: var(--kator-chalk);
   font-size: 10px;
   line-height: 1.2;
@@ -429,8 +417,8 @@
 
 .kator-media-card__row {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
+  justify-content: flex-start;
   gap: var(--kator-space-2);
   width: 100%;
   min-width: 0;
@@ -2072,4 +2060,22 @@
 .kator-timeline-toolbar__zoom {
   min-width: 56px;
   font-size: 11px;
+}
+
+.kator-media-card__kind {
+  flex-shrink: 0;
+  color: var(--kator-text-muted);
+}
+
+/* Send: lime only when it can send; a neutral button while disabled, never faded lime. */
+.kator-chat-send:disabled {
+  border-color: transparent;
+  background-color: var(--kator-surface-control);
+  color: var(--kator-text-muted);
+  opacity: 1;
+}
+
+.kator-media-card__row .kator-media-card__name {
+  flex: 1 1 auto;
+  min-width: 0;
 }

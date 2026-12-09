@@ -9,14 +9,7 @@ import {
 } from 'react';
 import { PHASE_0_PROJECT_SCHEMA_VERSION, type RationalTime } from '@kator/contracts';
 import { createRationalTime, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
-import {
-  DownloadIcon,
-  KatorMark,
-  PanelLeftIcon,
-  PanelRightIcon,
-  RedoIcon,
-  UndoIcon,
-} from '../ui/icons.js';
+import { KatorMark, PanelLeftIcon, PanelRightIcon, RedoIcon, UndoIcon } from '../ui/icons.js';
 import {
   Button,
   ResizableDivider,
@@ -702,8 +695,7 @@ export function EditorShell({
                 : 'Open a project before exporting'
             }
           >
-            <DownloadIcon size={15} />
-            <span>Export</span>
+            Export
           </Button>
         </div>
       </header>

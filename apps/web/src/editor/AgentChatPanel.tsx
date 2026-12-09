@@ -545,7 +545,7 @@ export function AgentChatPanel({
                 className="kator-chat-send"
                 onClick={onCancelSession}
               >
-                <StopIcon size={14} />
+                <StopIcon size={16} />
               </IconButton>
             ) : (
               <IconButton
@@ -556,7 +556,7 @@ export function AgentChatPanel({
                 disabled={!canSend}
                 onClick={send}
               >
-                <ArrowUpIcon size={14} />
+                <ArrowUpIcon size={16} />
               </IconButton>
             )}
           </div>

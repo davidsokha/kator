@@ -236,18 +236,17 @@ export const MediaPanel = memo(function MediaPanel({
                         <MediaThumbIcon item={item} />
                       )}
                       {viewMode === 'grid' && item.status === 'ready' ? (
-                        <>
-                          <span className="kator-media-thumb__kind">
-                            <KindBadgeIcon size={11} />
-                          </span>
-                          <span className="kator-mono kator-media-thumb__duration">
-                            {item.durationSeconds.toFixed(1)}s
-                          </span>
-                        </>
+                        <span className="kator-mono kator-media-thumb__duration">
+                          <KindBadgeIcon size={10} />
+                          {item.durationSeconds.toFixed(1)}s
+                        </span>
                       ) : null}
                     </div>
                     <div className="kator-media-card__info">
                       <div className="kator-media-card__row">
+                        {viewMode === 'list' ? (
+                          <KindBadgeIcon size={12} className="kator-media-card__kind" />
+                        ) : null}
                         <span className="kator-media-card__name" title={item.name}>
                           {item.name}
                         </span>
