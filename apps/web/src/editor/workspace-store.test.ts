@@ -8,6 +8,7 @@ import {
   LAYOUT_LIMITS,
   parseLayoutPrefs,
   reconcileSelection,
+  clipCoversTime,
   serializeLayoutPrefs,
   workspaceReducer,
   type WorkspaceProjectView,
@@ -393,5 +394,27 @@ describe('executeTransientUiTool scoped bridge', () => {
     ).toMatchObject({ ok: false, code: 'OUT_OF_RANGE' });
 
     expect(JSON.stringify(project)).toBe(snapshot);
+  });
+});
+
+describe('exact clip boundaries', () => {
+  it('puts a playhead on a clip boundary in the next clip, as rational times', () => {
+    // From a split project at 29.97 fps: a piece at frames 76-119, then the next clip at 119.
+    const t = (frames: number) => createRationalTime(String(frames), 30000, 1001);
+    const piece = {
+      id: 'clip-05',
+      mediaId: 'm1',
+      trackId: 'v1',
+      label: 'piece',
+      startTime: t(76),
+      durationTime: t(43),
+      locked: false,
+      missing: false,
+    };
+    const next = { ...piece, id: 'clip-02', startTime: t(119), durationTime: t(89) };
+    expect(clipCoversTime(piece, t(118))).toBe(true);
+    expect(clipCoversTime(piece, t(119))).toBe(false);
+    expect(clipCoversTime(next, t(119))).toBe(true);
+    expect(clipCoversTime(next, t(208))).toBe(false);
   });
 });

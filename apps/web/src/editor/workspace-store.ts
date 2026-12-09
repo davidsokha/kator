@@ -934,3 +934,15 @@ export function executeTransientUiTool(
       };
   }
 }
+
+/**
+ * True when the playhead is inside the clip: start <= playhead < end. Compared as exact rational
+ * times, because summing floating-point seconds for adjacent clips (for example the pieces a
+ * split leaves) can put a boundary on the wrong side and leave playback stuck between clips.
+ */
+export function clipCoversTime(clip: TimelineClipView, time: RationalTime): boolean {
+  return (
+    compareRationalTime(time, clip.startTime) >= 0 &&
+    compareRationalTime(time, addRationalTime(clip.startTime, clip.durationTime)) < 0
+  );
+}

@@ -46,6 +46,7 @@ import {
   reconcileSelection,
   workspaceReducer,
   type WorkspaceProjectView,
+  clipCoversTime,
 } from './workspace-store.js';
 
 export interface EditorShellProps {
@@ -69,7 +70,7 @@ export interface EditorShellProps {
 
 function hasPlayableVideoAtPlayhead(
   project: WorkspaceProjectView | null,
-  playheadSeconds: number,
+  playhead: RationalTime,
 ): boolean {
   if (!project) return false;
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
@@ -78,9 +79,7 @@ function hasPlayableVideoAtPlayhead(
   );
   for (const clip of project.clips) {
     if (!videoTrackIds.has(clip.trackId) || clip.missing) continue;
-    const startSec = rationalTimeToSeconds(clip.startTime);
-    const durSec = rationalTimeToSeconds(clip.durationTime);
-    if (playheadSeconds >= startSec && playheadSeconds < startSec + durSec) {
+    if (clipCoversTime(clip, playhead)) {
       const media = mediaById.get(clip.mediaId);
       return Boolean(media && media.kind === 'video' && media.previewUrl);
     }
@@ -119,7 +118,7 @@ export function EditorShell({
   const projectDuration = useMemo(() => getProjectDuration(project), [project]);
   const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(state.playhead));
-  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(project, playheadSeconds);
+  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(project, state.playhead);
   const playheadRef = useRef(state.playhead);
   playheadRef.current = state.playhead;
   const shortcutContextRef = useRef({
