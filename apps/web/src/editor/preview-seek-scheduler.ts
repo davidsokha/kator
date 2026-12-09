@@ -189,9 +189,11 @@ export class PreviewSeekScheduler {
     generation = this.#generation,
   ): boolean {
     if (generation !== this.#generation) return false;
+    const hasPending = this.#pendingTarget !== null;
     const target = this.#pendingTarget ?? fallbackOffsetSeconds;
+    const intent: SeekIntent = hasPending ? this.#pendingIntent : 'commit';
     this.#pendingTarget = null;
-    return this.requestSeek(media, target, { immediate: true });
+    return this.requestSeek(media, target, { intent });
   }
 
   /**

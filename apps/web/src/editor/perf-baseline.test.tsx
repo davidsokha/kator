@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react';
 import { createRationalTime } from '@kator/core';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PreviewMonitor, type PreviewMonitorProps } from './PreviewMonitor.js';
+import { TimelinePanel } from './TimelinePanel.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 /**
@@ -302,6 +303,124 @@ describe('Gate 6 / PERF-01 deterministic preview harness', () => {
     seekingValue = false;
     fireEvent(video2, new Event('seeked'));
     expect(Math.abs(currentTimeValue - 5.0)).toBeLessThan(0.05);
+  });
+
+  it('does not micro-seek <audio> during normal playback ticks after an explicit seek', () => {
+    const audioProject: WorkspaceProjectView = {
+      ...MULTI_CLIP_PROJECT,
+      media: [
+        ...MULTI_CLIP_PROJECT.media,
+        {
+          id: 'a1',
+          name: 'music.wav',
+          kind: 'audio',
+          durationSeconds: 30,
+          timebaseNumerator: 30,
+          timebaseDenominator: 1,
+          status: 'ready',
+          previewUrl: 'http://127.0.0.1:4173/api/projects/perf-proj/media/a1?grant=ga1',
+        },
+      ],
+      tracks: [
+        ...MULTI_CLIP_PROJECT.tracks,
+        { id: 't-a1', label: 'A1', kind: 'audio', locked: false, muted: false },
+      ],
+      clips: [
+        ...MULTI_CLIP_PROJECT.clips,
+        {
+          id: 'ca1',
+          mediaId: 'a1',
+          trackId: 't-a1',
+          label: 'music',
+          startTime: createRationalTime('0', 30, 1),
+          durationTime: createRationalTime('900', 30, 1),
+          locked: false,
+          missing: false,
+        },
+      ],
+    };
+
+    const props = makeProps({ project: audioProject, isPlaying: false, seekVersion: 0 });
+    const { container, rerender } = render(<PreviewMonitor {...props} />);
+    const audio = container.querySelector('audio') as HTMLAudioElement;
+    expect(audio).toBeTruthy();
+
+    let audioTime = 0;
+    let audioWrites = 0;
+    Object.defineProperty(audio, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(audio, 'duration', { configurable: true, value: 30 });
+    Object.defineProperty(audio, 'currentTime', {
+      configurable: true,
+      get: () => audioTime,
+      set: (next: number) => {
+        audioWrites += 1;
+        audioTime = next;
+      },
+    });
+
+    // Perform one explicit user seek while paused.
+    rerender(
+      <PreviewMonitor
+        {...props}
+        playhead={createRationalTime('60', 30, 1)}
+        seekVersion={1}
+        seekIntent="commit"
+      />,
+    );
+    expect(audioWrites).toBe(1);
+
+    // Start playback and advance playhead across 5 playback ticks without changing seekVersion.
+    audioWrites = 0;
+    for (let f = 63; f <= 75; f += 3) {
+      rerender(
+        <PreviewMonitor
+          {...props}
+          isPlaying={true}
+          playhead={createRationalTime(String(f), 30, 1)}
+          seekVersion={1}
+          seekIntent="commit"
+        />,
+      );
+    }
+    expect(audioWrites).toBe(0);
+  });
+
+  it('emits scrub intent during timeline ruler drag and commit intent on pointer release', () => {
+    const onSeekTime = vi.fn();
+    const { container } = render(
+      <TimelinePanel
+        project={MULTI_CLIP_PROJECT}
+        playhead={createRationalTime('0', 30, 1)}
+        selectedClipIds={[]}
+        zoomPxPerSecond={40}
+        onSelectClip={vi.fn()}
+        onSeekTime={onSeekTime}
+        onZoomChange={vi.fn()}
+        onZoomStep={vi.fn()}
+        onZoomReset={vi.fn()}
+      />,
+    );
+
+    const ruler = container.querySelector('.kator-timeline-ruler__lane') as HTMLDivElement;
+    expect(ruler).toBeTruthy();
+    vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1200,
+      bottom: 30,
+      width: 1200,
+      height: 30,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.pointerDown(ruler, { button: 0, clientX: 100, pointerId: 1 });
+    expect(onSeekTime).toHaveBeenLastCalledWith(expect.anything(), 'scrub');
+
+    fireEvent.pointerMove(ruler, { clientX: 220, pointerId: 1 });
+    fireEvent.pointerUp(ruler, { clientX: 220, pointerId: 1 });
+    expect(onSeekTime).toHaveBeenLastCalledWith(expect.anything(), 'commit');
   });
 
   it('survives 10 project open/close cycles without errors', () => {

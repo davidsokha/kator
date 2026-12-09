@@ -141,6 +141,7 @@ export function PreviewMonitor({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const lastSeekVersionRef = useRef(seekVersion);
+  const lastAudioSeekVersionRef = useRef(seekVersion);
   const seekSchedulerRef = useRef<PreviewSeekScheduler | null>(null);
   if (seekSchedulerRef.current === null) {
     seekSchedulerRef.current = new PreviewSeekScheduler();
@@ -373,16 +374,18 @@ export function PreviewMonitor({
   }, [isPlaying, activeOffset, seekVersion, seekIntent, activePreviewUrl, isVideoClip]);
 
   // 2b. Unified audio seek effect: skips direct currentTime writes during 'scrub' drag
-  // and synchronizes on 'commit' or paused settled state.
+  // and during normal playback ticks (only seeks on explicit commit or paused settled state).
   useEffect(() => {
+    const isExplicitSeek = seekVersion !== lastAudioSeekVersionRef.current;
+    lastAudioSeekVersionRef.current = seekVersion;
     const audio = audioRef.current;
     if (!audio || !activeAudioUrl || !isAudioClip) return;
     if (seekIntent === 'scrub') return;
-    if (isPlaying && seekVersion === 0) return;
+    if (isPlaying && !isExplicitSeek) return;
     if (audio.readyState >= 1) {
       const targetOffset = clampMediaOffset(
         audio,
-        isPlaying ? audioOffsetRef.current : activeAudioOffset,
+        isExplicitSeek ? audioOffsetRef.current : activeAudioOffset,
       );
       if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
         try {
