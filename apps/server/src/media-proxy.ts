@@ -155,6 +155,8 @@ function runFfmpeg(
     readonly ffmpegBin?: string | undefined;
     readonly timeoutMs?: number | undefined;
     readonly signal?: AbortSignal | undefined;
+    readonly maxOutputPath?: string | undefined;
+    readonly maxOutputBytes?: number | undefined;
   } = {},
 ): Promise<void> {
   const bin = options.ffmpegBin ?? 'ffmpeg';
@@ -167,34 +169,63 @@ function runFfmpeg(
     const child = spawn(bin, [...args], { stdio: ['ignore', 'ignore', 'pipe'] });
     const stderrChunks: Buffer[] = [];
     let settled = false;
+    let pendingError: Error | null = null;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (sizeMonitor) clearInterval(sizeMonitor);
+      options.signal?.removeEventListener('abort', onAbort);
+    };
 
     const finish = (err?: Error) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      options.signal?.removeEventListener('abort', onAbort);
+      cleanup();
       if (err) reject(err);
       else resolve();
     };
 
-    const onAbort = () => {
-      child.kill('SIGKILL');
-      finish(new Error('FFmpeg job aborted'));
+    const killAndWait = (err: Error) => {
+      if (pendingError) return;
+      pendingError = err;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Process may already have exited.
+      }
+      // Fallback guard if OS never delivers close after SIGKILL.
+      setTimeout(() => finish(err), 2000).unref();
     };
+
+    const onAbort = () => killAndWait(new Error('FFmpeg job aborted'));
     options.signal?.addEventListener('abort', onAbort, { once: true });
 
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      finish(new Error('FFmpeg job timed out'));
-    }, timeoutMs);
+    const timer = setTimeout(() => killAndWait(new Error('FFmpeg job timed out')), timeoutMs);
+
+    const sizeMonitor =
+      options.maxOutputPath && options.maxOutputBytes && options.maxOutputBytes > 0
+        ? setInterval(() => {
+            try {
+              const stat = fs.statSync(options.maxOutputPath!);
+              if (stat.size > options.maxOutputBytes!) {
+                killAndWait(new Error('DERIVED_ARTIFACT_TOO_LARGE'));
+              }
+            } catch {
+              // File may not exist yet.
+            }
+          }, 250)
+        : null;
 
     child.stderr.on('data', (chunk: Buffer) => {
       if (stderrChunks.length < 16) stderrChunks.push(chunk);
     });
-    child.on('error', (err) => finish(err));
+    child.on('error', (err) => finish(pendingError ?? err));
     child.on('close', (code) => {
-      if (code === 0) finish();
-      else {
+      if (pendingError) {
+        finish(pendingError);
+      } else if (code === 0) {
+        finish();
+      } else {
         const msg = Buffer.concat(stderrChunks).toString('utf8').trim();
         finish(new Error(`ffmpeg exited with code ${String(code)}${msg ? `: ${msg}` : ''}`));
       }
@@ -262,16 +293,35 @@ export async function probeH264Encoder(
   return { encoder: 'libx264', hardware: false, testedCandidates: tested };
 }
 
-/** Verifies that `filePath` matches `expectedSha256` (streaming, never buffers whole file). */
-export async function verifyFileSha256(filePath: string, expectedSha256: string): Promise<boolean> {
+/**
+ * Verifies that `filePath` matches `expectedSha256` (streaming, cancellable, fail-closed).
+ * Malformed non-64-hex SHA-256 strings fail closed and return `false`.
+ */
+export async function verifyFileSha256(
+  filePath: string,
+  expectedSha256: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const normalized = expectedSha256.replace(/^sha256:/i, '').toLowerCase();
-  if (!/^[a-f0-9]{64}$/.test(normalized)) return true;
+  if (!/^[a-f0-9]{64}$/.test(normalized)) return false;
+  if (signal?.aborted) return false;
   return new Promise<boolean>((resolve) => {
     const hash = createHash('sha256');
     const stream = fs.createReadStream(filePath);
+    const onAbort = () => {
+      stream.destroy();
+      resolve(false);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('error', () => resolve(false));
-    stream.on('end', () => resolve(hash.digest('hex') === normalized));
+    stream.on('error', () => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(false);
+    });
+    stream.on('end', () => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(hash.digest('hex') === normalized);
+    });
   });
 }
 
@@ -443,71 +493,48 @@ export class MediaProxyManager {
   }
 
   /**
-   * Returns the path to a 540p short-GOP proxy, generating it atomically if not yet cached.
-   * Cancelled or failed jobs clean up their temp file and never publish partial output.
+   * Shared derived-media generation lifecycle for both proxies and contact sheets:
+   * 1. Check disk headroom
+   * 2. Verify original SHA-256 (fail-closed, cancellable)
+   * 3. Run generator into a `.tmp` file with active size monitoring & cancellation
+   * 4. Validate output size <= maxBudgetBytes
+   * 5. Publish atomically via `renameSync` and reconcile cache budget
    */
-  async ensureProxy(input: {
+  async #generateDerivedAtomically(input: {
+    readonly finalPath: string;
+    readonly tmpPrefix: string;
+    readonly ext: string;
     readonly sourcePath: string;
     readonly fingerprint: string;
-    readonly fps?: number;
-    readonly forceSoftware?: boolean;
-    readonly signal?: AbortSignal;
+    readonly signal?: AbortSignal | undefined;
+    readonly produce: (tmpPath: string, jobSignal: AbortSignal) => Promise<void>;
   }): Promise<string> {
-    const key = buildDerivedCacheKey({
-      fingerprint: input.fingerprint,
-      profile: '540p-h264-gop0.5',
-      algorithmVersion: PROXY_ALGORITHM_VERSION,
-    });
-    const finalPath = path.join(this.#cacheDir, `kator-proxy-${key}.mp4`);
-    if (fs.existsSync(finalPath)) return finalPath;
-
-    const existing = this.#inflight.get(finalPath);
+    if (fs.existsSync(input.finalPath)) return input.finalPath;
+    const existing = this.#inflight.get(input.finalPath);
     if (existing) return existing;
 
     const promise = this.#withSlot(async (jobSignal) => {
-      if (fs.existsSync(finalPath)) return finalPath;
+      if (fs.existsSync(input.finalPath)) return input.finalPath;
       assertDiskHeadroom(this.#cacheDir, this.#minHeadroomBytes);
-      const intact = await verifyFileSha256(input.sourcePath, input.fingerprint);
+      const intact = await verifyFileSha256(input.sourcePath, input.fingerprint, jobSignal);
+      if (jobSignal.aborted) throw new Error('FFmpeg job aborted');
       if (!intact) throw new Error('ORIGINAL_MEDIA_CHANGED');
-      const encoder: VideoEncoderBackend = input.forceSoftware
-        ? 'libx264'
-        : (await this.getEncoder(jobSignal)).encoder;
+
       const tmpPath = path.join(
         this.#cacheDir,
-        `kator-proxy-${key}.tmp.${String(process.pid)}.${randomBytes(4).toString('hex')}.mp4`,
+        `${input.tmpPrefix}.tmp.${String(process.pid)}.${randomBytes(4).toString('hex')}.${input.ext}`,
       );
-      const releaseFinal = this.acquireLease(finalPath);
+      const releaseFinal = this.acquireLease(input.finalPath);
       const releaseTmp = this.acquireLease(tmpPath);
       try {
-        const args = buildProxyFfmpegArgs({
-          sourcePath: input.sourcePath,
-          outputPath: tmpPath,
-          encoder,
-          fps: input.fps,
-        });
-        try {
-          await runFfmpeg(args, { ffmpegBin: this.#ffmpegBin, signal: jobSignal });
-        } catch (err) {
-          // If hardware encoder failed on this specific source, fall back once to libx264.
-          if (encoder !== 'libx264' && !jobSignal.aborted) {
-            const swArgs = buildProxyFfmpegArgs({
-              sourcePath: input.sourcePath,
-              outputPath: tmpPath,
-              encoder: 'libx264',
-              fps: input.fps,
-            });
-            await runFfmpeg(swArgs, { ffmpegBin: this.#ffmpegBin, signal: jobSignal });
-          } else {
-            throw err;
-          }
-        }
+        await input.produce(tmpPath, jobSignal);
         const outSize = fs.statSync(tmpPath).size;
         if (outSize > this.#maxBudgetBytes) {
           throw new Error('DERIVED_ARTIFACT_TOO_LARGE');
         }
-        fs.renameSync(tmpPath, finalPath);
+        fs.renameSync(tmpPath, input.finalPath);
         enforceCacheBudget(this.#cacheDir, this.#maxBudgetBytes, this.#leasedPathSet());
-        return finalPath;
+        return input.finalPath;
       } catch (err) {
         try {
           if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
@@ -516,15 +543,79 @@ export class MediaProxyManager {
         }
         throw err;
       } finally {
-        releaseFinal();
         releaseTmp();
+        releaseFinal();
       }
     }, input.signal).finally(() => {
-      this.#inflight.delete(finalPath);
+      this.#inflight.delete(input.finalPath);
     });
 
-    this.#inflight.set(finalPath, promise);
+    this.#inflight.set(input.finalPath, promise);
     return promise;
+  }
+
+  /**
+   * Returns the path to a 540p short-GOP proxy, generating it atomically if not yet cached.
+   * Cancelled or failed jobs wait for FFmpeg termination, clean up temp files, and never publish partial output.
+   */
+  async ensureProxy(input: {
+    readonly sourcePath: string;
+    readonly fingerprint: string;
+    readonly fps?: number;
+    readonly forceSoftware?: boolean;
+    readonly signal?: AbortSignal;
+  }): Promise<string> {
+    const gop = computeShortGopFrames(input.fps ?? 30);
+    const key = buildDerivedCacheKey({
+      fingerprint: input.fingerprint,
+      profile: `540p-h264-g${String(gop)}`,
+      algorithmVersion: PROXY_ALGORITHM_VERSION,
+    });
+    const finalPath = path.join(this.#cacheDir, `kator-proxy-${key}.mp4`);
+    return this.#generateDerivedAtomically({
+      finalPath,
+      tmpPrefix: `kator-proxy-${key}`,
+      ext: 'mp4',
+      sourcePath: input.sourcePath,
+      fingerprint: input.fingerprint,
+      signal: input.signal,
+      produce: async (tmpPath, jobSignal) => {
+        const encoder: VideoEncoderBackend = input.forceSoftware
+          ? 'libx264'
+          : (await this.getEncoder(jobSignal)).encoder;
+        const args = buildProxyFfmpegArgs({
+          sourcePath: input.sourcePath,
+          outputPath: tmpPath,
+          encoder,
+          fps: input.fps,
+        });
+        try {
+          await runFfmpeg(args, {
+            ffmpegBin: this.#ffmpegBin,
+            signal: jobSignal,
+            maxOutputPath: tmpPath,
+            maxOutputBytes: this.#maxBudgetBytes,
+          });
+        } catch (err) {
+          if (encoder !== 'libx264' && !jobSignal.aborted) {
+            const swArgs = buildProxyFfmpegArgs({
+              sourcePath: input.sourcePath,
+              outputPath: tmpPath,
+              encoder: 'libx264',
+              fps: input.fps,
+            });
+            await runFfmpeg(swArgs, {
+              ffmpegBin: this.#ffmpegBin,
+              signal: jobSignal,
+              maxOutputPath: tmpPath,
+              maxOutputBytes: this.#maxBudgetBytes,
+            });
+          } else {
+            throw err;
+          }
+        }
+      },
+    });
   }
 
   /**
@@ -547,56 +638,36 @@ export class MediaProxyManager {
 
     const key = buildDerivedCacheKey({
       fingerprint: input.fingerprint,
-      profile: `sheet-${String(tileWidth)}x${String(tileHeight)}-${String(intervalSeconds)}s`,
+      profile: `sheet-${String(tileWidth)}x${String(tileHeight)}-${String(cols)}x${String(rows)}-${String(intervalSeconds)}s`,
       algorithmVersion: CONTACT_SHEET_ALGORITHM_VERSION,
     });
     const finalPath = path.join(this.#cacheDir, `kator-sheet-${key}.jpg`);
 
-    if (!fs.existsSync(finalPath)) {
-      const existing = this.#inflight.get(finalPath);
-      if (existing) {
-        await existing;
-      } else {
-        const promise = this.#withSlot(async (jobSignal) => {
-          if (fs.existsSync(finalPath)) return finalPath;
-          const tmpPath = path.join(
-            this.#cacheDir,
-            `kator-sheet-${key}.tmp.${String(process.pid)}.${randomBytes(4).toString('hex')}.jpg`,
-          );
-          const releaseFinal = this.acquireLease(finalPath);
-          const releaseTmp = this.acquireLease(tmpPath);
-          try {
-            const args = buildContactSheetFfmpegArgs({
-              sourcePath: input.sourcePath,
-              outputPath: tmpPath,
-              intervalSeconds,
-              cols,
-              rows,
-              tileWidth,
-              tileHeight,
-            });
-            await runFfmpeg(args, { ffmpegBin: this.#ffmpegBin, signal: jobSignal });
-            fs.renameSync(tmpPath, finalPath);
-            enforceCacheBudget(this.#cacheDir, this.#maxBudgetBytes, this.#leasedPathSet());
-            return finalPath;
-          } catch (err) {
-            try {
-              if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-            } catch {
-              // Ignore cleanup errors.
-            }
-            throw err;
-          } finally {
-            releaseFinal();
-            releaseTmp();
-          }
-        }, input.signal).finally(() => {
-          this.#inflight.delete(finalPath);
+    await this.#generateDerivedAtomically({
+      finalPath,
+      tmpPrefix: `kator-sheet-${key}`,
+      ext: 'jpg',
+      sourcePath: input.sourcePath,
+      fingerprint: input.fingerprint,
+      signal: input.signal,
+      produce: async (tmpPath, jobSignal) => {
+        const args = buildContactSheetFfmpegArgs({
+          sourcePath: input.sourcePath,
+          outputPath: tmpPath,
+          intervalSeconds,
+          cols,
+          rows,
+          tileWidth,
+          tileHeight,
         });
-        this.#inflight.set(finalPath, promise);
-        await promise;
-      }
-    }
+        await runFfmpeg(args, {
+          ffmpegBin: this.#ffmpegBin,
+          signal: jobSignal,
+          maxOutputPath: tmpPath,
+          maxOutputBytes: this.#maxBudgetBytes,
+        });
+      },
+    });
 
     return {
       key,

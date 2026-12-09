@@ -52,7 +52,11 @@ function synthesizeTestClip(outPath: string, durationSec = 1): void {
     ],
     { stdio: 'pipe' },
   );
-  expect(gen.status).toBe(0);
+  if (gen.status !== 0) {
+    throw new Error(
+      `ffmpeg fixture synthesis failed (status=${String(gen.status)}, signal=${String(gen.signal)}, error=${String(gen.error?.message ?? 'none')}): ${gen.stderr?.toString('utf8') ?? ''}`,
+    );
+  }
 }
 
 afterEach(() => {
@@ -154,7 +158,7 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     const dir = makeTempDir('kator-proxy-real-');
     const sourcePath = path.join(dir, 'source-720p.mp4');
     const cacheDir = path.join(dir, 'cache');
-    synthesizeTestClip(sourcePath, 1);
+    synthesizeTestClip(sourcePath, 2);
 
     const originalHash = createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
     const manager = new MediaProxyManager({ cacheDir, maxConcurrentJobs: 1 });
@@ -199,7 +203,48 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     expect(videoStream?.height).toBe(540);
     expect(videoStream?.has_b_frames).toBe(0);
     expect(audioStream?.codec_name).toBe('aac');
-    expect(Math.abs(Number(videoStream?.duration ?? 0) - 1.0)).toBeLessThan(0.1);
+    expect(Math.abs(Number(videoStream?.duration ?? 0) - 2.0)).toBeLessThan(0.1);
+    expect(
+      Math.abs(Number(videoStream?.duration ?? 0) - Number(audioStream?.duration ?? 0)),
+    ).toBeLessThan(0.08);
+
+    // Verify actual keyframe intervals (~0.5s at 30fps = every 15 frames) via packet K-flags.
+    const kfProbe = spawnSync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'packet=pts_time,flags',
+        '-of',
+        'csv=p=0',
+        proxyPath,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(kfProbe.status).toBe(0);
+    const keyTimes = kfProbe.stdout
+      .trim()
+      .split(/\r?\n/)
+      .filter((line) => line.includes('K'))
+      .map((line) => Number(line.split(',')[0]))
+      .filter((n) => Number.isFinite(n));
+    expect(keyTimes.length).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < keyTimes.length; i += 1) {
+      expect(keyTimes[i]! - keyTimes[i - 1]!).toBeLessThanOrEqual(0.55);
+    }
+
+    // Malformed fingerprint must fail closed (not return true).
+    await expect(
+      manager.ensureProxy({
+        sourcePath,
+        fingerprint: 'not-a-valid-sha256',
+        fps: 30,
+        forceSoftware: true,
+      }),
+    ).rejects.toThrow(/ORIGINAL_MEDIA_CHANGED/);
 
     // Original must be byte-for-byte untouched.
     const afterHash = createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
@@ -281,11 +326,16 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       );
       expect(noGrantRes.status).toBe(401);
 
-      // 206 Partial Content on /proxy
-      const rangeRes = await fetch(proxyUrl, { headers: { range: 'bytes=0-1023' } });
-      expect(rangeRes.status).toBe(206);
-      expect(rangeRes.headers.get('content-type')).toBe('video/mp4');
-      expect((await rangeRes.arrayBuffer()).byteLength).toBe(1024);
+      // Concurrent subscribers for the same proxy asset both succeed cleanly.
+      const [c1, c2] = await Promise.all([
+        fetch(proxyUrl, { headers: { range: 'bytes=0-1023' } }),
+        fetch(proxyUrl, { headers: { range: 'bytes=0-1023' } }),
+      ]);
+      expect(c1.status).toBe(206);
+      expect(c2.status).toBe(206);
+      expect(c1.headers.get('content-type')).toBe('video/mp4');
+      expect((await c1.arrayBuffer()).byteLength).toBe(1024);
+      expect((await c2.arrayBuffer()).byteLength).toBe(1024);
 
       // 416 Range Not Satisfiable on /proxy
       const badRangeRes = await fetch(proxyUrl, {
