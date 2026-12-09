@@ -1,0 +1,253 @@
+/**
+ * Gate 6 / Track B1 (PERF-02) single-in-flight preview seek scheduler and media teardown.
+ *
+ * Enforces:
+ * - At most one active seek and one replaceable pending target (no unbounded backlog).
+ * - Monotonic source generation IDs so stale callbacks after a source switch are ignored.
+ * - Optional drag-cadence rate limiting (up to ~15 Hz) with immediate flush on release/jump.
+ * - Bounded seek timeout recovery so a wedged decoder cannot permanently block subsequent seeks.
+ * - Explicit HTMLMediaElement teardown (`pause()`, `removeAttribute('src')`, `load()`).
+ */
+
+export const DEFAULT_SEEK_EPSILON_SECONDS = 0.015;
+export const DEFAULT_DRAG_INTERVAL_MS = 66; // ~15 Hz low-profile drag decode cadence
+export const DEFAULT_SEEK_TIMEOUT_MS = 4000;
+
+export function clampMediaOffset(media: HTMLMediaElement, offsetSeconds: number): number {
+  const clamped = Math.max(0, offsetSeconds);
+  if (Number.isFinite(media.duration) && media.duration > 0) {
+    return Math.min(clamped, Math.max(0, media.duration - 0.05));
+  }
+  return clamped;
+}
+
+/**
+ * Releases media decoder and network resources held by an HTMLMediaElement.
+ * Safe to call in both real browsers and jsdom.
+ */
+export function teardownMediaElement(media: HTMLMediaElement | null | undefined): void {
+  if (!media) return;
+  try {
+    media.pause();
+  } catch {
+    // Ignore pause errors on unmounted/mocked elements.
+  }
+  try {
+    media.removeAttribute('src');
+    const sources = media.querySelectorAll?.('source');
+    if (sources) {
+      for (const source of sources) {
+        source.remove();
+      }
+    }
+    media.load();
+  } catch {
+    // Ignore load() errors in environments without full media support (e.g. jsdom).
+  }
+}
+
+export interface PreviewSeekSchedulerOptions {
+  readonly epsilonSeconds?: number;
+  readonly dragIntervalMs?: number;
+  readonly seekTimeoutMs?: number;
+  readonly now?: () => number;
+}
+
+export class PreviewSeekScheduler {
+  readonly #epsilon: number;
+  readonly #dragIntervalMs: number;
+  readonly #seekTimeoutMs: number;
+  readonly #now: () => number;
+
+  #generation = 0;
+  #sourceUrl: string | undefined;
+  #inFlight = false;
+  #pendingTarget: number | null = null;
+  #lastDispatchMs = -Infinity;
+  #rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
+  #timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  #activeMedia: HTMLMediaElement | null = null;
+
+  constructor(options: PreviewSeekSchedulerOptions = {}) {
+    this.#epsilon = options.epsilonSeconds ?? DEFAULT_SEEK_EPSILON_SECONDS;
+    this.#dragIntervalMs = options.dragIntervalMs ?? DEFAULT_DRAG_INTERVAL_MS;
+    this.#seekTimeoutMs = options.seekTimeoutMs ?? DEFAULT_SEEK_TIMEOUT_MS;
+    this.#now = options.now ?? (() => Date.now());
+  }
+
+  get generation(): number {
+    return this.#generation;
+  }
+
+  get inFlight(): boolean {
+    return this.#inFlight;
+  }
+
+  get pendingTarget(): number | null {
+    return this.#pendingTarget;
+  }
+
+  /**
+   * Advances the source generation when the active source URL changes (or is cleared),
+   * cancelling any queued/in-flight work for the previous source.
+   */
+  setSource(url: string | undefined): number {
+    if (url === this.#sourceUrl) return this.#generation;
+    this.#sourceUrl = url;
+    this.invalidate();
+    return this.#generation;
+  }
+
+  /** Invalidates all queued and in-flight work and advances the generation ID. */
+  invalidate(): number {
+    this.#generation += 1;
+    this.#inFlight = false;
+    this.#pendingTarget = null;
+    this.#activeMedia = null;
+    this.#clearTimers();
+    return this.#generation;
+  }
+
+  /**
+   * Submits a seek target for the current source.
+   * When `immediate` is false, dispatches are rate-limited to `dragIntervalMs` (~15 Hz)
+   * while always preserving the latest target.
+   */
+  requestSeek(
+    media: HTMLMediaElement,
+    rawOffsetSeconds: number,
+    options: { readonly immediate?: boolean } = {},
+  ): boolean {
+    if (media.readyState < 1) {
+      // Metadata not yet loaded; remember latest target so onLoadedMetadata can apply it.
+      this.#pendingTarget = Math.max(0, rawOffsetSeconds);
+      this.#activeMedia = media;
+      return false;
+    }
+
+    const target = clampMediaOffset(media, rawOffsetSeconds);
+    this.#activeMedia = media;
+
+    if (!this.#inFlight && !media.seeking && Math.abs(media.currentTime - target) <= this.#epsilon) {
+      this.#pendingTarget = null;
+      this.#clearRateLimitTimer();
+      return false;
+    }
+
+    if (this.#inFlight || media.seeking) {
+      this.#pendingTarget = target;
+      return false;
+    }
+
+    const immediate = options.immediate ?? true;
+    const elapsed = this.#now() - this.#lastDispatchMs;
+    if (!immediate && this.#dragIntervalMs > 0 && elapsed < this.#dragIntervalMs) {
+      this.#pendingTarget = target;
+      if (this.#rateLimitTimer === null) {
+        const delay = Math.max(0, this.#dragIntervalMs - elapsed);
+        const gen = this.#generation;
+        this.#rateLimitTimer = setTimeout(() => {
+          this.#rateLimitTimer = null;
+          if (gen !== this.#generation) return;
+          const next = this.#pendingTarget;
+          const el = this.#activeMedia;
+          if (next !== null && el) {
+            this.#pendingTarget = null;
+            this.#dispatch(el, next, gen);
+          }
+        }, delay);
+      }
+      return false;
+    }
+
+    this.#clearRateLimitTimer();
+    this.#pendingTarget = null;
+    return this.#dispatch(media, target, this.#generation);
+  }
+
+  /**
+   * Handles `loadedmetadata` for `generation`. Ignores stale generations and dispatches
+   * the latest target (either pending or `fallbackOffsetSeconds`).
+   */
+  onLoadedMetadata(
+    media: HTMLMediaElement,
+    fallbackOffsetSeconds: number,
+    generation = this.#generation,
+  ): boolean {
+    if (generation !== this.#generation) return false;
+    const target = this.#pendingTarget ?? fallbackOffsetSeconds;
+    this.#pendingTarget = null;
+    return this.requestSeek(media, target, { immediate: true });
+  }
+
+  /**
+   * Handles `seeked` for `generation`. Ignores stale generations; if a newer target
+   * arrived while seeking, immediately dispatches it.
+   */
+  onSeeked(media: HTMLMediaElement, generation = this.#generation): boolean {
+    if (generation !== this.#generation) return false;
+    this.#inFlight = false;
+    this.#clearTimeoutTimer();
+    const queued = this.#pendingTarget;
+    if (queued === null) return false;
+    this.#pendingTarget = null;
+    const target = clampMediaOffset(media, queued);
+    if (Math.abs(media.currentTime - target) <= this.#epsilon) return false;
+    return this.#dispatch(media, target, generation);
+  }
+
+  /** Handles media error for `generation`, clearing in-flight state. */
+  onError(generation = this.#generation): void {
+    if (generation !== this.#generation) return;
+    this.#inFlight = false;
+    this.#pendingTarget = null;
+    this.#clearTimers();
+  }
+
+  #dispatch(media: HTMLMediaElement, target: number, generation: number): boolean {
+    if (generation !== this.#generation) return false;
+    this.#inFlight = true;
+    this.#lastDispatchMs = this.#now();
+    this.#clearTimeoutTimer();
+    if (this.#seekTimeoutMs > 0) {
+      this.#timeoutTimer = setTimeout(() => {
+        this.#timeoutTimer = null;
+        if (generation !== this.#generation) return;
+        this.#inFlight = false;
+        const queued = this.#pendingTarget;
+        const el = this.#activeMedia;
+        if (queued !== null && el && el.readyState >= 1) {
+          this.#pendingTarget = null;
+          this.#dispatch(el, clampMediaOffset(el, queued), generation);
+        }
+      }, this.#seekTimeoutMs);
+    }
+    try {
+      media.currentTime = target;
+      return true;
+    } catch {
+      this.#inFlight = false;
+      this.#clearTimeoutTimer();
+      return false;
+    }
+  }
+
+  #clearRateLimitTimer(): void {
+    if (this.#rateLimitTimer !== null) {
+      clearTimeout(this.#rateLimitTimer);
+      this.#rateLimitTimer = null;
+    }
+  }
+
+  #clearTimeoutTimer(): void {
+    if (this.#timeoutTimer !== null) {
+      clearTimeout(this.#timeoutTimer);
+      this.#timeoutTimer = null;
+    }
+  }
+
+  #clearTimers(): void {
+    this.#clearRateLimitTimer();
+    this.#clearTimeoutTimer();
+  }
+}

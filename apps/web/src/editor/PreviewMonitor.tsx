@@ -15,6 +15,10 @@ import {
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 import { resumeSharedAudioContext } from './AudioLevelMeter.js';
 import {
+  PreviewSeekScheduler,
+  teardownMediaElement,
+} from './preview-seek-scheduler.js';
+import {
   formatTimebaseLabel,
   formatTimecode,
   type MediaItemView,
@@ -32,6 +36,8 @@ export interface PreviewMonitorProps {
   readonly isPlaying: boolean;
   readonly zoom: PreviewZoomMode;
   readonly seekVersion?: number | undefined;
+  /** Low-spec profile (default true in Phase 0): disables speculative preload and uses metadata preload. */
+  readonly lowSpecProfile?: boolean | undefined;
   readonly onTogglePlay: () => void;
   readonly onStepFrames: (frames: number) => void;
   readonly onSeekTime: (time: RationalTime) => void;
@@ -116,6 +122,7 @@ export function PreviewMonitor({
   isPlaying,
   zoom,
   seekVersion = 0,
+  lowSpecProfile = true,
   onTogglePlay,
   onStepFrames,
   onSeekTime,
@@ -130,7 +137,11 @@ export function PreviewMonitor({
 }: PreviewMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const pendingSeekRef = useRef<number | null>(null);
+  const seekSchedulerRef = useRef<PreviewSeekScheduler | null>(null);
+  if (seekSchedulerRef.current === null) {
+    seekSchedulerRef.current = new PreviewSeekScheduler();
+  }
+  const seekScheduler = seekSchedulerRef.current;
   const [muted, setMuted] = useState(false);
   // The source URL that last failed to load. A new URL (for example a fresh grant) clears it.
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
@@ -156,20 +167,23 @@ export function PreviewMonitor({
   // Position inside the media file, not inside the clip: the media time the video element uses.
   const activeOffset = activeSourceInSec + (active?.offsetSeconds ?? 0);
   const activeClipId = active?.clip.id ?? null;
-  // Warm only the next video, using the same scoped media grant as playback.
-  // Do not fetch the entire project or create another playback/audio source.
-  const nextVideoUrl = project?.clips
-    .filter((clip) => {
-      const track = project.tracks.find((item) => item.id === clip.trackId);
-      return (
-        track?.kind === 'video' &&
-        !clip.missing &&
-        rationalTimeToSeconds(clip.startTime) > activeClipStartSec
-      );
-    })
-    .sort((a, b) => rationalTimeToSeconds(a.startTime) - rationalTimeToSeconds(b.startTime))
-    .map((clip) => project.media.find((media) => media.id === clip.mediaId))
-    .find((media) => media?.kind === 'video' && media.previewUrl !== activePreviewUrl)?.previewUrl;
+  // Warm only the next video when not on the low-spec profile, using the same scoped media grant.
+  // On the low-spec profile (Gate 6 / PERF-02), speculative next-clip preloading is disabled.
+  const nextVideoUrl = lowSpecProfile
+    ? undefined
+    : project?.clips
+        .filter((clip) => {
+          const track = project.tracks.find((item) => item.id === clip.trackId);
+          return (
+            track?.kind === 'video' &&
+            !clip.missing &&
+            rationalTimeToSeconds(clip.startTime) > activeClipStartSec
+          );
+        })
+        .sort((a, b) => rationalTimeToSeconds(a.startTime) - rationalTimeToSeconds(b.startTime))
+        .map((clip) => project.media.find((media) => media.id === clip.mediaId))
+        .find((media) => media?.kind === 'video' && media.previewUrl !== activePreviewUrl)
+        ?.previewUrl;
 
   const trackOf = (trackId: string | undefined) =>
     project?.tracks.find((track) => track.id === trackId);
@@ -225,6 +239,7 @@ export function PreviewMonitor({
   }, [isPlaying, mediaFailed]);
 
   function handleMediaError() {
+    seekScheduler.onError();
     if (activePreviewUrl) setFailedPreviewUrl(activePreviewUrl);
   }
 
@@ -251,26 +266,31 @@ export function PreviewMonitor({
     );
   }
 
-  function requestVideoSeek(video: HTMLVideoElement, rawOffset: number) {
-    if (video.readyState < 1) return;
-    const targetOffset = clampMediaOffset(video, rawOffset);
-    if (Math.abs(video.currentTime - targetOffset) <= 0.015) return;
-    if (video.seeking) {
-      pendingSeekRef.current = targetOffset;
-      return;
-    }
-    pendingSeekRef.current = null;
-    try {
-      video.currentTime = targetOffset;
-    } catch {
-      // Ignore seek before metadata loads.
-    }
+  function requestVideoSeek(
+    video: HTMLVideoElement,
+    rawOffset: number,
+    immediate = true,
+  ) {
+    seekScheduler.requestSeek(video, rawOffset, { immediate });
   }
 
-  // Clear pending queued seek whenever switching source clips.
+  // Advance source generation and explicitly tear down the old video element on source switch or unmount.
+  const sourceGeneration = seekScheduler.setSource(activePreviewUrl);
+
   useEffect(() => {
-    pendingSeekRef.current = null;
-  }, [activePreviewUrl]);
+    const video = videoRef.current;
+    return () => {
+      seekScheduler.invalidate();
+      teardownMediaElement(video);
+    };
+  }, [activePreviewUrl, seekScheduler]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    return () => {
+      teardownMediaElement(audio);
+    };
+  }, [activeAudioUrl]);
 
   // 1. Mount / Play-Pause effect: never depends on activeOffset so playback never micro-seeks.
   useEffect(() => {
@@ -500,36 +520,18 @@ export function PreviewMonitor({
               muted={videoMuted}
               data-hidden={pictureHidden ? 'true' : undefined}
               playsInline
-              preload="auto"
+              preload={lowSpecProfile ? 'metadata' : 'auto'}
               className="kator-preview-video"
               onPlay={resumeSharedAudioContext}
               onLoadedMetadata={(event) => {
                 const video = event.currentTarget;
-                const targetOffset = clampMediaOffset(video, offsetRef.current);
-                if (Math.abs(video.currentTime - targetOffset) > 0.05) {
-                  try {
-                    video.currentTime = targetOffset;
-                  } catch {
-                    // Ignore seek error.
-                  }
-                }
+                seekScheduler.onLoadedMetadata(video, offsetRef.current, sourceGeneration);
                 if (isPlaying && video.paused) {
                   playMediaElement(video);
                 }
               }}
               onSeeked={(event) => {
-                const video = event.currentTarget;
-                const queued = pendingSeekRef.current;
-                if (queued !== null) {
-                  pendingSeekRef.current = null;
-                  if (Math.abs(video.currentTime - queued) > 0.015) {
-                    try {
-                      video.currentTime = queued;
-                    } catch {
-                      // Ignore seek error.
-                    }
-                  }
-                }
+                seekScheduler.onSeeked(event.currentTarget, sourceGeneration);
               }}
               onEnded={() => {
                 if (isPlaying) {
@@ -569,7 +571,7 @@ export function PreviewMonitor({
               src={activeAudioUrl}
               crossOrigin="anonymous"
               muted={audioMuted}
-              preload="auto"
+              preload={lowSpecProfile ? 'metadata' : 'auto'}
               onPlay={resumeSharedAudioContext}
               onLoadedMetadata={(event) => {
                 const audio = event.currentTarget;

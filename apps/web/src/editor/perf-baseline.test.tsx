@@ -187,14 +187,16 @@ describe('Gate 6 / PERF-01 deterministic preview harness', () => {
 
     loadSpy.mockRestore();
 
-    // Baseline invariants on b1defdc:
+    // Track B1 (PERF-02) invariants on low profile:
     // - Completes 500 seeded seeks without throwing.
-    // - Records how many video elements were created (currently remounted on every cross-clip switch).
+    // - At most 1 concurrent <video> element (no speculative next-video preload).
+    // - Zero preload="auto" video elements (uses preload="metadata").
+    // - Explicit teardown (load()) runs on source switches.
     expect(seenVideos.size).toBeGreaterThan(0);
     expect(currentTimeWrites).toBeGreaterThan(0);
-    expect(maxConcurrentVideos).toBeGreaterThanOrEqual(1);
-    expect(maxPreloadAutoVideos).toBeGreaterThanOrEqual(0);
-    expect(loadCalls).toBeGreaterThanOrEqual(0);
+    expect(maxConcurrentVideos).toBe(1);
+    expect(maxPreloadAutoVideos).toBe(0);
+    expect(loadCalls).toBeGreaterThan(0);
   });
 
   it('converges to the latest target after a 200-step continuous drag burst with in-flight seeks', () => {
