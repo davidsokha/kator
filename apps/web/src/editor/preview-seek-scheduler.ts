@@ -16,7 +16,8 @@ export const DEFAULT_SEEK_TIMEOUT_MS = 4000;
 export function clampMediaOffset(media: HTMLMediaElement, offsetSeconds: number): number {
   const clamped = Math.max(0, offsetSeconds);
   if (Number.isFinite(media.duration) && media.duration > 0) {
-    return Math.min(clamped, Math.max(0, media.duration - 0.05));
+    // Keep strictly below EOF without excluding legitimate final frames (e.g. 1/30s = 33.3ms).
+    return Math.min(clamped, Math.max(0, media.duration - 0.001));
   }
   return clamped;
 }

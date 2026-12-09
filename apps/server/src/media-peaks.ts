@@ -23,8 +23,7 @@ const MAX_PEAKS_PER_SECOND = 100;
 const MAX_PEAKS = 30000;
 const MIN_AUDIBLE_PEAK = 0.002;
 const MAX_CACHE_ENTRIES = 64;
-// Gate 6 / Track D (PERF-08): cap concurrent background FFmpeg jobs to 1 on the low profile.
-const MAX_CONCURRENT_DECODES = 1;
+const MAX_CONCURRENT_DECODES = 2;
 const DECODE_TIMEOUT_MS = 120_000;
 
 export interface PeaksResult {

@@ -6,18 +6,10 @@ import {
   type ServerHealth,
 } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
-import os from 'node:os';
-import path from 'node:path';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
-import {
-  MEDIA_CONTACT_SHEET_ROUTE,
-  MEDIA_PROXY_ROUTE,
-  MediaProxyManager,
-  serveDerivedFile,
-} from './media-proxy.js';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
@@ -178,7 +170,6 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 
 // One grant signing key per runtime, created on first use and never persisted.
 const mediaSigners = new WeakMap<ServerProjectRuntime, MediaGrantSigner>();
-const mediaProxyManagers = new WeakMap<ServerProjectRuntime, MediaProxyManager>();
 
 function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
   let signer = mediaSigners.get(runtime);
@@ -187,17 +178,6 @@ function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
     mediaSigners.set(runtime, signer);
   }
   return signer;
-}
-
-function proxyManagerFor(runtime: ServerProjectRuntime, projectId: string): MediaProxyManager {
-  let manager = mediaProxyManagers.get(runtime);
-  if (!manager) {
-    const safeProjectId = projectId.replace(/[^A-Za-z0-9._-]/g, '_');
-    const cacheDir = path.join(os.tmpdir(), 'kator-derived-cache', safeProjectId);
-    manager = new MediaProxyManager({ cacheDir });
-    mediaProxyManagers.set(runtime, manager);
-  }
-  return manager;
 }
 
 function decodeRouteSegment(raw: string): string {
@@ -416,133 +396,6 @@ export function handleLocalRequest(
         : undefined;
     res.writeHead(204, preflightHeaders);
     res.end();
-    return;
-  }
-
-  // 540p short-GOP editing proxy using the same per-asset grant as the media route.
-  const proxyMatch = runtime ? MEDIA_PROXY_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
-  if (runtime && proxyMatch?.[1] && proxyMatch[2]) {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
-      return;
-    }
-    if (req.headers['sec-fetch-site'] === 'cross-site') {
-      writeJson(res, 403, { error: 'FORBIDDEN_ORIGIN' });
-      return;
-    }
-    const url = new URL(req.url ?? '/', 'http://kator.invalid');
-    const metadata = runtime.projectManager.readState().metadata;
-    const projectId = proxyMatch[1];
-    const assetId = proxyMatch[2];
-    const signer = mediaSignerFor(runtime);
-    if (
-      projectId !== metadata.projectId ||
-      !signer.verify(url.searchParams.get('grant'), projectId, assetId)
-    ) {
-      writeJson(res, 401, { error: 'UNAUTHORIZED' });
-      return;
-    }
-    const asset = metadata.assets.find((item) => item.assetId === assetId);
-    if (!asset) {
-      writeJson(res, 404, { error: 'NOT_FOUND' });
-      return;
-    }
-    // Keep job ownership decoupled from individual request lifecycles so normal request-end
-    // or one disconnected subscriber cannot cancel generation for other waiting clients.
-    void (async () => {
-      try {
-        const proxyPath = await proxyManagerFor(runtime, projectId).ensureProxy({
-          sourcePath: asset.locator,
-          fingerprint: asset.sha256,
-        });
-        if (res.destroyed || res.writableEnded) return;
-        serveDerivedFile(req, res, {
-          url,
-          metadata,
-          projectId,
-          assetId,
-          signer,
-          filePath: proxyPath,
-          contentType: 'video/mp4',
-        });
-      } catch {
-        if (!res.headersSent && !res.destroyed) {
-          writeJson(res, 503, { error: 'PROXY_UNAVAILABLE' });
-        }
-      }
-    })();
-    return;
-  }
-
-  // Low-resolution JPEG contact sheet for fast-drag scrubbing.
-  const sheetMatch = runtime ? MEDIA_CONTACT_SHEET_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
-  if (runtime && sheetMatch?.[1] && sheetMatch[2]) {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
-      return;
-    }
-    if (req.headers['sec-fetch-site'] === 'cross-site') {
-      writeJson(res, 403, { error: 'FORBIDDEN_ORIGIN' });
-      return;
-    }
-    const url = new URL(req.url ?? '/', 'http://kator.invalid');
-    const metadata = runtime.projectManager.readState().metadata;
-    const projectId = sheetMatch[1];
-    const assetId = sheetMatch[2];
-    const signer = mediaSignerFor(runtime);
-    if (
-      projectId !== metadata.projectId ||
-      !signer.verify(url.searchParams.get('grant'), projectId, assetId)
-    ) {
-      writeJson(res, 401, { error: 'UNAUTHORIZED' });
-      return;
-    }
-    const asset = metadata.assets.find((item) => item.assetId === assetId);
-    if (!asset) {
-      writeJson(res, 404, { error: 'NOT_FOUND' });
-      return;
-    }
-    const assetDurationSeconds =
-      asset.duration && asset.duration.rateDenominator > 0
-        ? (Number(asset.duration.ticks) * asset.duration.rateDenominator) /
-          asset.duration.rateNumerator
-        : 10;
-    void (async () => {
-      try {
-        const sheet = await proxyManagerFor(runtime, projectId).ensureContactSheet({
-          sourcePath: asset.locator,
-          fingerprint: asset.sha256,
-          durationSeconds: Math.max(0.5, assetDurationSeconds),
-        });
-        if (res.destroyed || res.writableEnded) return;
-        if (url.searchParams.get('meta') === '1') {
-          writeJson(res, 200, {
-            assetId,
-            intervalSeconds: sheet.intervalSeconds,
-            cols: sheet.cols,
-            rows: sheet.rows,
-            tileWidth: sheet.tileWidth,
-            tileHeight: sheet.tileHeight,
-            frameCount: sheet.frameCount,
-            durationSeconds: sheet.durationSeconds,
-          });
-          return;
-        }
-        serveDerivedFile(req, res, {
-          url,
-          metadata,
-          projectId,
-          assetId,
-          signer,
-          filePath: sheet.imagePath,
-          contentType: 'image/jpeg',
-        });
-      } catch {
-        if (!res.headersSent && !res.destroyed) {
-          writeJson(res, 503, { error: 'CONTACT_SHEET_UNAVAILABLE' });
-        }
-      }
-    })();
     return;
   }
 

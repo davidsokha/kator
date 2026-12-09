@@ -134,6 +134,7 @@ export function PreviewMonitor({
 }: PreviewMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const lastSeekVersionRef = useRef(seekVersion);
   const seekSchedulerRef = useRef<PreviewSeekScheduler | null>(null);
   if (seekSchedulerRef.current === null) {
     seekSchedulerRef.current = new PreviewSeekScheduler();
@@ -347,12 +348,19 @@ export function PreviewMonitor({
     }
   }, [activeAudioId]);
 
-  // 2. Explicit user seek effect (scrub, step, jump, ruler click, keyboard seek).
+  // 2. Unified video seek effect (explicit user seeks + paused scrub sync).
+  // Consolidates seekVersion and paused activeOffset into a single scheduler entry point:
+  // - While playing, only explicit seekVersion changes seek (never playback-clock ticks).
+  // - While paused, continuous scrub updates use the 15 Hz drag cadence (immediate=false),
+  //   while explicit jumps/steps/releases (seekVersion change) flush immediately.
   useEffect(() => {
+    const isExplicitSeek = seekVersion !== lastSeekVersionRef.current;
+    lastSeekVersionRef.current = seekVersion;
     const video = videoRef.current;
-    if (!video || !activePreviewUrl || !isVideoClip || seekVersion === 0) return;
-    requestVideoSeek(video, offsetRef.current);
-  }, [seekVersion, activePreviewUrl, isVideoClip]);
+    if (!video || !activePreviewUrl || !isVideoClip) return;
+    if (isPlaying && !isExplicitSeek) return;
+    requestVideoSeek(video, isExplicitSeek ? offsetRef.current : activeOffset, isExplicitSeek);
+  }, [isPlaying, activeOffset, seekVersion, activePreviewUrl, isVideoClip]);
 
   // 2b. Explicit user seek sync for background <audio> track.
   useEffect(() => {
@@ -369,14 +377,6 @@ export function PreviewMonitor({
       }
     }
   }, [seekVersion, activeAudioUrl, isAudioClip]);
-
-  // 3. Paused scrub sync so timeline stays locked to exact playhead when paused.
-  useEffect(() => {
-    if (isPlaying) return;
-    const video = videoRef.current;
-    if (!video || !activePreviewUrl || !isVideoClip) return;
-    requestVideoSeek(video, activeOffset);
-  }, [isPlaying, activeOffset, activePreviewUrl, isVideoClip]);
 
   // 3b. Paused scrub sync for background <audio>.
   useEffect(() => {
