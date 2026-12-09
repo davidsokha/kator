@@ -7,3 +7,4 @@ assets/brand/
 docs/
 .github/ISSUE_TEMPLATE/
 *.md
+apps/web/e2e/.results/
