@@ -20,3 +20,8 @@ analysis-cache/
 Thumbs.db
 tests/gate-2-harness/.out/
 tests/gate-3-harness/.out/
+
+# Browser regression (apps/web/e2e): run output only; baselines live in e2e/__screenshots__
+apps/web/e2e/.results/
+playwright-report/
+test-results/

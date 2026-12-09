@@ -1,0 +1,96 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { MockProviderAdapter } from './agent/mock-adapter.js';
+import { SessionManager } from './agent/session-manager.js';
+import {
+  createDefaultServerConfig,
+  createLoopbackCapabilityToken,
+  startLocalServer,
+} from './index.js';
+import {
+  createProjectFromMedia,
+  isExistingProject,
+  openExistingProject,
+} from './project-launch.js';
+
+/**
+ * Test-only launcher for the browser regression suite (apps/web/e2e).
+ *
+ * It creates or reopens a project through the same functions as the `kator` start command
+ * (`createProjectFromMedia` / `openExistingProject`), so media is imported by the real ffprobe
+ * scan and missing originals are reported by the real reopen check. The only difference from
+ * `kator` is that the deterministic mock agent provider is registered, so sessions run without
+ * a model, network access or credentials. Live providers are never registered here.
+ *
+ * The connection (server URL, project id, capability token) is written to `--connection-file`
+ * with mode 0600 for the Vite dev server to read; nothing secret is printed.
+ */
+async function main(): Promise<void> {
+  const { values } = parseArgs({
+    options: {
+      project: { type: 'string' },
+      media: { type: 'string' },
+      state: { type: 'string' },
+      port: { type: 'string' },
+      'web-port': { type: 'string' },
+      'connection-file': { type: 'string' },
+    },
+  });
+  const projectDir = values.project ? path.resolve(values.project) : '';
+  const stateDir = values.state ? path.resolve(values.state) : '';
+  const connectionFile = values['connection-file'] ? path.resolve(values['connection-file']) : '';
+  const port = Number(values.port);
+  const webPort = Number(values['web-port']);
+  if (!projectDir || !stateDir || !connectionFile || !port || !webPort) {
+    throw new Error(
+      'Usage: e2e-server --project <dir> [--media <dir>] --state <dir> --port <n> --web-port <n> --connection-file <file>',
+    );
+  }
+
+  const opened = isExistingProject(projectDir)
+    ? openExistingProject({ projectDir, stateDir })
+    : createProjectFromMedia({
+        projectDir,
+        mediaDir: path.resolve(values.media ?? ''),
+        stateDir,
+      });
+  const { manager, metadata } = opened;
+
+  const sessionManager = new SessionManager(manager, {
+    adapters: [new MockProviderAdapter()],
+    autoApprovePermissions: true,
+    policy: { allowLiveExecution: false },
+  });
+  const token = createLoopbackCapabilityToken();
+  const handle = await startLocalServer(createDefaultServerConfig(port, token, [port, webPort]), {
+    projectManager: manager,
+    sessionManager,
+  });
+
+  const temp = `${connectionFile}.${String(process.pid)}.tmp`;
+  fs.writeFileSync(
+    temp,
+    `${JSON.stringify({ serverUrl: handle.url, projectId: metadata.projectId, token })}\n`,
+    { mode: 0o600 },
+  );
+  fs.renameSync(temp, connectionFile);
+  process.stdout.write(
+    `${JSON.stringify({ ready: true, projectId: metadata.projectId, assets: metadata.assets.length })}\n`,
+  );
+
+  const shutdown = () => {
+    fs.rmSync(connectionFile, { force: true });
+    void handle.close().finally(() => {
+      manager.close();
+      process.exit(0);
+    });
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+main().catch((err: unknown) => {
+  process.stderr.write(`e2e-server: ${err instanceof Error ? err.message : String(err)}\n`);
+  process.exit(1);
+});

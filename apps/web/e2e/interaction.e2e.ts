@@ -1,0 +1,241 @@
+import type { Locator, Page } from '@playwright/test';
+import { expect, openEditor, revisionNumber, test, type KatorProject } from './harness.js';
+
+/**
+ * Editing behaviour against the real server. The server's active revision is read over the
+ * loopback API, so each assertion checks what was committed, not what the page shows.
+ *
+ * Synthetic project layout at 30 fps (48 px/s default zoom):
+ *   clip-01 "bars a"      0–4 s  (frames   0–120)
+ *   clip-02 "bars b"      4–7 s  (frames 120–210)
+ *   clip-03 "pattern c"   7–10 s (frames 210–300)
+ *   clip-04 "still card" 10–13 s (frames 300–390)
+ */
+const PX_PER_SECOND = 48;
+const LANE_LEAD_PX = 12;
+/** Time for a stray second commit to arrive before asserting there was none. */
+const SETTLE_MS = 750;
+
+function clip(page: Page, label: string): Locator {
+  return page.getByRole('button', { name: new RegExp(`^${label} on v1`, 'i') });
+}
+
+async function center(locator: Locator): Promise<{ x: number; y: number }> {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error('Element is not visible');
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** Waits for the revision to move past `from`, then checks no further revision follows. */
+async function expectExactlyOneRevision(project: KatorProject, from: string): Promise<string> {
+  const start = revisionNumber(from);
+  await expect.poll(async () => revisionNumber(await project.revision())).toBeGreaterThan(start);
+  await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+  const after = await project.revision();
+  expect(revisionNumber(after)).toBe(start + 1);
+  return after;
+}
+
+async function expectNoRevision(project: KatorProject, from: string): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+  expect(await project.revision()).toBe(from);
+}
+
+/** Seeks by clicking the timeline ruler at `seconds`. The ruler has no role, so a class locator is used. */
+async function seek(page: Page, seconds: number): Promise<void> {
+  const ruler = page.locator('.kator-timeline-ruler__lane');
+  const box = await ruler.boundingBox();
+  if (!box) throw new Error('No ruler');
+  await page.mouse.click(box.x + LANE_LEAD_PX + seconds * PX_PER_SECOND, box.y + box.height / 2);
+}
+
+test.describe('timeline gestures', () => {
+  test('drag-move commits exactly one revision', async ({ page, project }) => {
+    await openEditor(page);
+    const before = await project.revision();
+    const start = await center(clip(page, 'still card'));
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    // Many pointer moves, one gesture: +2 s.
+    await page.mouse.move(start.x + 2 * PX_PER_SECOND, start.y, { steps: 12 });
+    await page.mouse.up();
+    await expectExactlyOneRevision(project, before);
+    expect((await project.clip('clip-04')).at.ticks).toBe('360');
+  });
+
+  test('trimming an edge commits exactly one revision', async ({ page, project }) => {
+    await openEditor(page);
+    const before = await project.revision();
+    const handle = clip(page, 'still card').locator('[data-trim-edge="end"]');
+    const start = await center(handle);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x - PX_PER_SECOND, start.y, { steps: 10 });
+    await page.mouse.up();
+    await expectExactlyOneRevision(project, before);
+    const trimmed = await project.clip('clip-04');
+    expect(Number(trimmed.sourceOut.ticks) - Number(trimmed.sourceIn.ticks)).toBe(60);
+  });
+
+  test('Escape during a drag cancels it without a revision', async ({ page, project }) => {
+    await openEditor(page);
+    const before = await project.revision();
+    const target = clip(page, 'still card');
+    const start = await center(target);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 2 * PX_PER_SECOND, start.y, { steps: 10 });
+    await expect(target).toHaveAttribute('data-dragging', 'true');
+    await page.keyboard.press('Escape');
+    await expect(target).not.toHaveAttribute('data-dragging', 'true');
+    await page.mouse.up();
+    await expectNoRevision(project, before);
+    expect((await project.clip('clip-04')).at.ticks).toBe('300');
+    // The cancelled press does not count as a click either.
+    await expect(target).toHaveAttribute('aria-selected', 'false');
+  });
+});
+
+test.describe('keyboard editing', () => {
+  test('split, nudge, undo and redo from the keyboard', async ({ page, project }) => {
+    await openEditor(page);
+    let revision = await project.revision();
+
+    // Split "bars a" at 1 s.
+    await clip(page, 'bars a').click();
+    await seek(page, 1);
+    await page.keyboard.press('s');
+    revision = await expectExactlyOneRevision(project, revision);
+    await expect(page.getByRole('button', { name: /on v1/i })).toHaveCount(5);
+    expect((await project.snapshot()).document.tracks[0]?.clips).toHaveLength(5);
+
+    // Nudge "still card" one frame later with the period key.
+    await clip(page, 'still card').click();
+    await page.keyboard.press('.');
+    revision = await expectExactlyOneRevision(project, revision);
+    expect((await project.clip('clip-04')).at.ticks).toBe('301');
+
+    // Undo and redo are new revisions on the server, not a rewind of history.
+    await page.keyboard.press('Control+z');
+    revision = await expectExactlyOneRevision(project, revision);
+    expect((await project.clip('clip-04')).at.ticks).toBe('300');
+
+    await page.keyboard.press('Control+Shift+z');
+    revision = await expectExactlyOneRevision(project, revision);
+    expect((await project.clip('clip-04')).at.ticks).toBe('301');
+  });
+
+  test('editing shortcuts do not fire while typing in text fields', async ({ page, project }) => {
+    await openEditor(page);
+    const before = await project.revision();
+    await clip(page, 'bars a').click();
+    await seek(page, 1);
+
+    const search = page.getByRole('searchbox', { name: 'Search media' });
+    await search.click();
+    await page.keyboard.type('s.[]');
+    await expect(search).toHaveValue('s.[]');
+    // "[" and "]" would collapse the side panels; "s" would split; "." would nudge.
+    await expect(page.getByRole('complementary', { name: 'Media panel' })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Toggle inspector and agent panel' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await search.fill('');
+
+    await page.getByRole('tab', { name: 'Agent' }).click();
+    const chat = page.getByRole('textbox', { name: 'Message the agent' });
+    await chat.click();
+    await page.keyboard.type('split s, nudge .');
+    await page.keyboard.press('Control+z');
+    await expect(chat).toHaveValue('split s, nudge ');
+
+    await expectNoRevision(project, before);
+    await expect(page.getByRole('button', { name: /on v1/i })).toHaveCount(4);
+  });
+});
+
+test.describe('focus', () => {
+  test('Tab moves a visible focus through the header in reading order', async ({
+    page,
+    project,
+  }) => {
+    await openEditor(page);
+    await page.locator('body').click({ position: { x: 1, y: 1 } });
+    const stops: { name: string; x: number; y: number; visible: boolean }[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      await page.keyboard.press('Tab');
+      stops.push(
+        await page.evaluate(() => {
+          const el = document.activeElement as HTMLElement;
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          const ring =
+            (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) ||
+            style.boxShadow !== 'none';
+          return {
+            name: el.getAttribute('aria-label') ?? el.textContent?.trim() ?? el.tagName,
+            x: rect.x,
+            y: rect.y,
+            visible: el.matches(':focus-visible') && ring,
+          };
+        }),
+      );
+    }
+    for (const stop of stops) {
+      expect(stop.visible, `focus ring on "${stop.name}"`).toBe(true);
+    }
+    // The first stops are the header, read left to right.
+    const header = stops.filter((stop) => stop.y < 44);
+    expect(header.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < header.length; i += 1) {
+      expect(header[i]!.x, `${header[i]!.name} after ${header[i - 1]!.name}`).toBeGreaterThan(
+        header[i - 1]!.x,
+      );
+    }
+    expect(header[0]!.name).toBe('Import');
+    // Moving focus is transient.
+    expect(await project.revision()).toBe('rev-0001');
+  });
+});
+
+test.describe('locks', () => {
+  test('a locked track refuses edits', async ({ page, project }) => {
+    await openEditor(page);
+    let revision = await project.revision();
+    await page.getByRole('button', { name: 'Lock V1' }).click();
+    revision = await expectExactlyOneRevision(project, revision);
+    expect((await project.snapshot()).document.tracks[0]?.locked).toBe(true);
+
+    const still = clip(page, 'still card');
+    await expect(still).toHaveAccessibleName(/, locked$/);
+    // No trim handles, and a drag does nothing.
+    await expect(still.locator('[data-trim-edge]')).toHaveCount(0);
+    const start = await center(still);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 2 * PX_PER_SECOND, start.y, { steps: 10 });
+    await page.mouse.up();
+
+    // Keyboard split and nudge are refused too.
+    await clip(page, 'bars a').click();
+    await seek(page, 1);
+    await page.keyboard.press('s');
+    await still.click();
+    await page.keyboard.press('.');
+    await expectNoRevision(project, revision);
+    expect((await project.clip('clip-04')).at.ticks).toBe('300');
+    expect((await project.snapshot()).document.tracks[0]?.clips).toHaveLength(4);
+
+    // The server is the authority: a direct edit on the locked track is rejected.
+    const status = await project.postEdit(revision, [
+      {
+        kind: 'move',
+        clipId: 'clip-04',
+        trackId: 'v1',
+        at: { ticks: '330', rateNumerator: 30, rateDenominator: 1 },
+      },
+    ]);
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(await project.revision()).toBe(revision);
+  });
+});

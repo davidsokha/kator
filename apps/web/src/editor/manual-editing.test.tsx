@@ -135,6 +135,26 @@ describe('timeline drag editing', () => {
     ]);
   });
 
+  it('cancels a drag on Escape without submitting or selecting', async () => {
+    const { onSubmitEdit, onSelectClip } = renderTimeline();
+    const button = clipButton('two');
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(async () => {
+      fireEvent.pointerDown(button, { button: 0, clientX: 600, pointerId: 7 });
+      fireEvent.pointerMove(button, { clientX: 300, pointerId: 7 });
+      window.dispatchEvent(escape);
+      fireEvent.pointerUp(button, { clientX: 300, pointerId: 7 });
+      fireEvent.click(button);
+    });
+    expect(escape.defaultPrevented).toBe(true);
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+    expect(onSelectClip).not.toHaveBeenCalled();
+    expect(button.getAttribute('data-dragging')).toBeNull();
+    // The next plain click selects again.
+    await act(async () => drag(button, 600, 600));
+    expect(onSelectClip).toHaveBeenCalledWith('clip-02', 'replace', ['clip-01', 'clip-02']);
+  });
+
   it('treats a small movement as a click and sends nothing', async () => {
     const { onSubmitEdit, onSelectClip } = renderTimeline();
     await act(async () => drag(clipButton('two'), 600, 602));
