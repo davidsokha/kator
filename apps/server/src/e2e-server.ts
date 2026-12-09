@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { MockProviderAdapter } from './agent/mock-adapter.js';
+import { planMockUiCalls } from './dev-mock-plan.js';
 import { SessionManager } from './agent/session-manager.js';
 import {
   createDefaultServerConfig,
@@ -58,7 +59,14 @@ async function main(): Promise<void> {
   const { manager, metadata } = opened;
 
   const sessionManager = new SessionManager(manager, {
-    adapters: [new MockProviderAdapter()],
+    // "seek to 5s" / "select clip-03" prompts drive the editor view through the scoped UI
+    // tools (ADR-G4-02); any other prompt keeps the default staged-trim scenario.
+    adapters: [
+      new MockProviderAdapter((ctx) => {
+        const uiCalls = planMockUiCalls(ctx.prompt);
+        return uiCalls.length > 0 ? { mode: 'ui_navigate', uiCalls } : { mode: 'propose_trim' };
+      }),
+    ],
     autoApprovePermissions: true,
     policy: { allowLiveExecution: false },
   });

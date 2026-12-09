@@ -157,6 +157,38 @@ export class KatorProject {
     return res.status;
   }
 
+  /**
+   * Starts a mock-agent session straight over the loopback API, bound to `uiClientId`, and
+   * returns its completion message once it settles. Used to reach a window that is gone.
+   */
+  async runSession(prompt: string, uiClientId: string): Promise<string> {
+    if (!this.conn) throw new Error('Server is not running');
+    const base = `${this.conn.serverUrl}/api/projects/${encodeURIComponent(this.conn.projectId)}`;
+    const headers = {
+      authorization: `Bearer ${this.conn.token}`,
+      'content-type': 'application/json',
+    };
+    const res = await fetch(`${base}/sessions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ provider: 'mock', prompt, consentGranted: true, uiClientId }),
+    });
+    if (res.status !== 201) throw new Error(`Session start failed: ${String(res.status)}`);
+    const { sessionId } = (await res.json()) as { sessionId: string };
+    for (let i = 0; i < 200; i += 1) {
+      const snap = await fetch(`${base}/sessions/${encodeURIComponent(sessionId)}`, { headers });
+      const body = (await snap.json()) as {
+        events: readonly { type: string; payload: Record<string, unknown> }[];
+      };
+      const done = body.events.find((event) => event.type === 'session.completed');
+      if (done) return String(done.payload['message']);
+      const failed = body.events.find((event) => event.type === 'session.failed');
+      if (failed) throw new Error(`Session failed: ${JSON.stringify(failed.payload)}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('Session did not settle');
+  }
+
   async revision(): Promise<string> {
     return (await this.snapshot()).metadata.activeRevision;
   }
