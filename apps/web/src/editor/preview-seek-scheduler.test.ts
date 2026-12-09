@@ -103,6 +103,42 @@ describe('PreviewSeekScheduler', () => {
     expect(writes).toEqual([1.0, 6.0]);
   });
 
+  it('enforces 66 ms scrub cadence even when seeked completes quickly, and flushes immediately on commit', () => {
+    vi.useFakeTimers();
+    let nowMs = 1000;
+    const scheduler = new PreviewSeekScheduler({
+      dragIntervalMs: 66,
+      now: () => nowMs,
+    });
+    const { video, writes, completeSeek } = createMockVideo();
+    const gen = scheduler.setSource('/clip-1.mp4');
+
+    // Initial scrub dispatches immediately at t=1000.
+    expect(scheduler.requestSeek(video, 1.0, { intent: 'scrub' })).toBe(true);
+    expect(writes).toEqual([1.0]);
+
+    // A newer scrub target arrives while in-flight, then seeked finishes quickly at t=1005 (5ms later).
+    nowMs = 1005;
+    scheduler.requestSeek(video, 2.5, { intent: 'scrub' });
+    completeSeek();
+    expect(scheduler.onSeeked(video, gen)).toBe(false);
+    // Must NOT bypass the 66 ms interval!
+    expect(writes).toEqual([1.0]);
+
+    // Advancing past the remaining 61 ms dispatches the pending scrub target.
+    nowMs = 1066;
+    vi.advanceTimersByTime(61);
+    expect(writes).toEqual([1.0, 2.5]);
+
+    // Complete seek at t=1070, then pointer release ('commit') at t=1075 must flush immediately.
+    nowMs = 1070;
+    completeSeek();
+    scheduler.onSeeked(video, gen);
+    nowMs = 1075;
+    expect(scheduler.requestSeek(video, 4.0, { intent: 'commit' })).toBe(true);
+    expect(writes).toEqual([1.0, 2.5, 4.0]);
+  });
+
   it('teardownMediaElement pauses, removes src and child sources, and calls load()', () => {
     const video = document.createElement('video');
     video.setAttribute('src', '/clip-1.mp4');

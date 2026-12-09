@@ -14,7 +14,11 @@ import {
 } from '../ui/icons.js';
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 import { resumeSharedAudioContext } from './AudioLevelMeter.js';
-import { PreviewSeekScheduler, teardownMediaElement } from './preview-seek-scheduler.js';
+import {
+  PreviewSeekScheduler,
+  teardownMediaElement,
+  type SeekIntent,
+} from './preview-seek-scheduler.js';
 import {
   formatTimebaseLabel,
   formatTimecode,
@@ -33,6 +37,7 @@ export interface PreviewMonitorProps {
   readonly isPlaying: boolean;
   readonly zoom: PreviewZoomMode;
   readonly seekVersion?: number | undefined;
+  readonly seekIntent?: SeekIntent | undefined;
   /** Low-spec profile (default true in Phase 0): disables speculative preload and uses metadata preload. */
   readonly lowSpecProfile?: boolean | undefined;
   readonly onTogglePlay: () => void;
@@ -119,6 +124,7 @@ export function PreviewMonitor({
   isPlaying,
   zoom,
   seekVersion = 0,
+  seekIntent = 'commit',
   lowSpecProfile = true,
   onTogglePlay,
   onStepFrames,
@@ -264,8 +270,12 @@ export function PreviewMonitor({
     );
   }
 
-  function requestVideoSeek(video: HTMLVideoElement, rawOffset: number, immediate = true) {
-    seekScheduler.requestSeek(video, rawOffset, { immediate });
+  function requestVideoSeek(
+    video: HTMLVideoElement,
+    rawOffset: number,
+    intent: SeekIntent = 'commit',
+  ) {
+    seekScheduler.requestSeek(video, rawOffset, { intent });
   }
 
   // Coordinate source generation and explicit media teardown strictly inside useEffect
@@ -349,42 +359,31 @@ export function PreviewMonitor({
   }, [activeAudioId]);
 
   // 2. Unified video seek effect (explicit user seeks + paused scrub sync).
-  // Consolidates seekVersion and paused activeOffset into a single scheduler entry point:
+  // Uses explicit SeekIntent ('scrub' vs 'commit') rather than inferring from seekVersion:
   // - While playing, only explicit seekVersion changes seek (never playback-clock ticks).
-  // - While paused, continuous scrub updates use the 15 Hz drag cadence (immediate=false),
-  //   while explicit jumps/steps/releases (seekVersion change) flush immediately.
+  // - While paused, 'scrub' uses the 15 Hz drag cadence; 'commit' flushes immediately.
   useEffect(() => {
     const isExplicitSeek = seekVersion !== lastSeekVersionRef.current;
     lastSeekVersionRef.current = seekVersion;
     const video = videoRef.current;
     if (!video || !activePreviewUrl || !isVideoClip) return;
     if (isPlaying && !isExplicitSeek) return;
-    requestVideoSeek(video, isExplicitSeek ? offsetRef.current : activeOffset, isExplicitSeek);
-  }, [isPlaying, activeOffset, seekVersion, activePreviewUrl, isVideoClip]);
+    const intent: SeekIntent = isExplicitSeek ? seekIntent : 'scrub';
+    requestVideoSeek(video, isExplicitSeek ? offsetRef.current : activeOffset, intent);
+  }, [isPlaying, activeOffset, seekVersion, seekIntent, activePreviewUrl, isVideoClip]);
 
-  // 2b. Explicit user seek sync for background <audio> track.
+  // 2b. Unified audio seek effect: skips direct currentTime writes during 'scrub' drag
+  // and synchronizes on 'commit' or paused settled state.
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio || !activeAudioUrl || !isAudioClip || seekVersion === 0) return;
-    if (audio.readyState >= 1) {
-      const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
-      if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
-        try {
-          audio.currentTime = targetOffset;
-        } catch {
-          // Ignore seek error.
-        }
-      }
-    }
-  }, [seekVersion, activeAudioUrl, isAudioClip]);
-
-  // 3b. Paused scrub sync for background <audio>.
-  useEffect(() => {
-    if (isPlaying) return;
     const audio = audioRef.current;
     if (!audio || !activeAudioUrl || !isAudioClip) return;
+    if (seekIntent === 'scrub') return;
+    if (isPlaying && seekVersion === 0) return;
     if (audio.readyState >= 1) {
-      const targetOffset = clampMediaOffset(audio, activeAudioOffset);
+      const targetOffset = clampMediaOffset(
+        audio,
+        isPlaying ? audioOffsetRef.current : activeAudioOffset,
+      );
       if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
         try {
           audio.currentTime = targetOffset;
@@ -393,7 +392,7 @@ export function PreviewMonitor({
         }
       }
     }
-  }, [isPlaying, activeAudioOffset, activeAudioUrl, isAudioClip]);
+  }, [isPlaying, activeAudioOffset, seekVersion, seekIntent, activeAudioUrl, isAudioClip]);
 
   // 4. Master-clock rAF loop: while playing a video clip, drive timeline playhead from video.currentTime.
   useEffect(() => {

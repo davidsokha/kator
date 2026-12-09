@@ -9,6 +9,8 @@
  * - Explicit HTMLMediaElement teardown (`pause()`, `removeAttribute('src')`, `load()`).
  */
 
+export type SeekIntent = 'scrub' | 'commit';
+
 export const DEFAULT_SEEK_EPSILON_SECONDS = 0.015;
 export const DEFAULT_DRAG_INTERVAL_MS = 66; // ~15 Hz low-profile drag decode cadence
 export const DEFAULT_SEEK_TIMEOUT_MS = 4000;
@@ -64,6 +66,7 @@ export class PreviewSeekScheduler {
   #sourceUrl: string | undefined;
   #inFlight = false;
   #pendingTarget: number | null = null;
+  #pendingIntent: SeekIntent = 'commit';
   #lastDispatchMs = -Infinity;
   #rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
   #timeoutTimer: ReturnType<typeof setTimeout> | null = null;
@@ -104,6 +107,7 @@ export class PreviewSeekScheduler {
     this.#generation += 1;
     this.#inFlight = false;
     this.#pendingTarget = null;
+    this.#pendingIntent = 'commit';
     this.#activeMedia = null;
     this.#clearTimers();
     return this.#generation;
@@ -117,11 +121,15 @@ export class PreviewSeekScheduler {
   requestSeek(
     media: HTMLMediaElement,
     rawOffsetSeconds: number,
-    options: { readonly immediate?: boolean } = {},
+    options: { readonly immediate?: boolean; readonly intent?: SeekIntent } = {},
   ): boolean {
+    const intent: SeekIntent = options.intent ?? (options.immediate === false ? 'scrub' : 'commit');
+    const immediate = intent === 'commit';
+
     if (media.readyState < 1) {
       // Metadata not yet loaded; remember latest target so onLoadedMetadata can apply it.
       this.#pendingTarget = Math.max(0, rawOffsetSeconds);
+      this.#pendingIntent = intent;
       this.#activeMedia = media;
       return false;
     }
@@ -141,13 +149,14 @@ export class PreviewSeekScheduler {
 
     if (this.#inFlight || media.seeking) {
       this.#pendingTarget = target;
+      this.#pendingIntent = intent;
       return false;
     }
 
-    const immediate = options.immediate ?? true;
     const elapsed = this.#now() - this.#lastDispatchMs;
     if (!immediate && this.#dragIntervalMs > 0 && elapsed < this.#dragIntervalMs) {
       this.#pendingTarget = target;
+      this.#pendingIntent = intent;
       if (this.#rateLimitTimer === null) {
         const delay = Math.max(0, this.#dragIntervalMs - elapsed);
         const gen = this.#generation;
@@ -187,7 +196,8 @@ export class PreviewSeekScheduler {
 
   /**
    * Handles `seeked` for `generation`. Ignores stale generations; if a newer target
-   * arrived while seeking, immediately dispatches it.
+   * arrived while seeking, routes it through `requestSeek` with its preserved intent
+   * so fast seek completion still respects the 66 ms scrub cadence.
    */
   onSeeked(media: HTMLMediaElement, generation = this.#generation): boolean {
     if (generation !== this.#generation) return false;
@@ -195,10 +205,9 @@ export class PreviewSeekScheduler {
     this.#clearTimeoutTimer();
     const queued = this.#pendingTarget;
     if (queued === null) return false;
+    const queuedIntent = this.#pendingIntent;
     this.#pendingTarget = null;
-    const target = clampMediaOffset(media, queued);
-    if (Math.abs(media.currentTime - target) <= this.#epsilon) return false;
-    return this.#dispatch(media, target, generation);
+    return this.requestSeek(media, queued, { intent: queuedIntent });
   }
 
   /** Handles media error for `generation`, clearing in-flight state. */
