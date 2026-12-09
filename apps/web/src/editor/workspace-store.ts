@@ -52,6 +52,13 @@ export interface TimelineClipView {
   readonly label: string;
   readonly startTime: RationalTime;
   readonly durationTime: RationalTime;
+  /** Source range used by the clip. Absent in fixtures, where the clip starts at source zero. */
+  readonly sourceIn?: RationalTime | undefined;
+  readonly sourceOut?: RationalTime | undefined;
+  /** Length of the registered source, when known. Trims never extend past it. */
+  readonly sourceDuration?: RationalTime | undefined;
+  /** Locked properties (`trim`, `split`, `move` or `*`). Defaults from `locked` when absent. */
+  readonly lockedProperties?: readonly string[] | undefined;
   readonly locked: boolean;
   readonly missing: boolean;
   readonly thumbnailUrl?: string | undefined;
@@ -140,6 +147,10 @@ export function projectSnapshotToWorkspaceView(input: {
 }): WorkspaceProjectView {
   const { metadata, document } = input;
   const lockedClipIds = new Set(metadata.locks.map((lock) => lock.clipId));
+  const lockedPropertiesFor = (clipId: string, trackLocked: boolean): string[] =>
+    trackLocked
+      ? ['*']
+      : metadata.locks.filter((lock) => lock.clipId === clipId).map((lock) => lock.property);
 
   const media: MediaItemView[] = metadata.assets.map((asset) => {
     const filename = asset.aliasPath.split('/').pop() ?? asset.assetId;
@@ -184,6 +195,10 @@ export function projectSnapshotToWorkspaceView(input: {
           label,
           startTime: clip.at,
           durationTime: subtractRationalTime(clip.sourceOut, clip.sourceIn),
+          sourceIn: clip.sourceIn,
+          sourceOut: clip.sourceOut,
+          sourceDuration: matchedAsset?.duration,
+          lockedProperties: lockedPropertiesFor(clip.id, track.locked),
           locked: track.locked || lockedClipIds.has(clip.id),
           missing:
             clip.tag !== 'iframe' &&
@@ -568,14 +583,27 @@ export function reconcileSelection(
     nextContext = nextMedia.length > 0 ? 'media' : null;
   }
 
+  const nextMediaAnchor =
+    state.mediaAnchorId && mediaIds.has(state.mediaAnchorId) ? state.mediaAnchorId : null;
+  const nextTimelineAnchor =
+    state.timelineAnchorId && clipIds.has(state.timelineAnchorId) ? state.timelineAnchorId : null;
+  // Return the same state object when nothing was removed, so memoized panels can skip
+  // re-rendering. A fresh object here on every render made every panel render on every frame.
+  if (
+    nextMedia.length === state.mediaSelection.length &&
+    nextTimeline.length === state.timelineSelection.length &&
+    nextMediaAnchor === state.mediaAnchorId &&
+    nextTimelineAnchor === state.timelineAnchorId &&
+    nextContext === state.activeSelectionContext
+  ) {
+    return state;
+  }
   return {
     ...state,
     mediaSelection: nextMedia,
-    mediaAnchorId:
-      state.mediaAnchorId && mediaIds.has(state.mediaAnchorId) ? state.mediaAnchorId : null,
+    mediaAnchorId: nextMediaAnchor,
     timelineSelection: nextTimeline,
-    timelineAnchorId:
-      state.timelineAnchorId && clipIds.has(state.timelineAnchorId) ? state.timelineAnchorId : null,
+    timelineAnchorId: nextTimelineAnchor,
     activeSelectionContext: nextContext,
   };
 }
@@ -905,4 +933,16 @@ export function executeTransientUiTool(
         }),
       };
   }
+}
+
+/**
+ * True when the playhead is inside the clip: start <= playhead < end. Compared as exact rational
+ * times, because summing floating-point seconds for adjacent clips (for example the pieces a
+ * split leaves) can put a boundary on the wrong side and leave playback stuck between clips.
+ */
+export function clipCoversTime(clip: TimelineClipView, time: RationalTime): boolean {
+  return (
+    compareRationalTime(time, clip.startTime) >= 0 &&
+    compareRationalTime(time, addRationalTime(clip.startTime, clip.durationTime)) < 0
+  );
 }

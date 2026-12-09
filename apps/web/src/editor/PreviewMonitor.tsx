@@ -20,6 +20,7 @@ import {
   type PreviewZoomMode,
   type TimelineClipView,
   type WorkspaceProjectView,
+  clipCoversTime,
 } from './workspace-store.js';
 
 export interface PreviewMonitorProps {
@@ -57,6 +58,7 @@ const ZOOM_CLASS_MAP: Record<PreviewZoomMode, string> = {
 
 function findActiveVideoAtPlayhead(
   project: WorkspaceProjectView | null,
+  playhead: RationalTime,
   playheadSeconds: number,
 ): {
   clip: TimelineClipView;
@@ -64,6 +66,8 @@ function findActiveVideoAtPlayhead(
   offsetSeconds: number;
   startSeconds: number;
   durationSeconds: number;
+  /** Where the clip starts inside its media file; split and trimmed clips start part way in. */
+  sourceInSeconds: number;
 } | null {
   if (!project) return null;
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
@@ -76,13 +80,14 @@ function findActiveVideoAtPlayhead(
   for (const clip of videoClips) {
     const startSec = rationalTimeToSeconds(clip.startTime);
     const durSec = rationalTimeToSeconds(clip.durationTime);
-    if (playheadSeconds >= startSec && playheadSeconds < startSec + durSec) {
+    if (clipCoversTime(clip, playhead)) {
       return {
         clip,
         media: mediaById.get(clip.mediaId),
         offsetSeconds: Math.max(0, playheadSeconds - startSec),
         startSeconds: startSec,
         durationSeconds: durSec,
+        sourceInSeconds: clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0,
       };
     }
   }
@@ -132,13 +137,16 @@ export function PreviewMonitor({
     ? formatTimebaseLabel(project.fpsNumerator, project.fpsDenominator)
     : 'No timebase';
 
-  const active = findActiveVideoAtPlayhead(project, playheadSeconds);
+  const active = findActiveVideoAtPlayhead(project, playhead, playheadSeconds);
   const activePreviewUrl = active && !active.clip.missing ? active.media?.previewUrl : undefined;
   const mediaFailed = Boolean(activePreviewUrl && failedPreviewUrl === activePreviewUrl);
   const isVideoClip = Boolean(activePreviewUrl && !mediaFailed && active?.media?.kind === 'video');
-  const activeOffset = active?.offsetSeconds ?? 0;
   const activeClipStartSec = active?.startSeconds ?? 0;
   const activeClipDurSec = active?.durationSeconds ?? 0;
+  const activeSourceInSec = active?.sourceInSeconds ?? 0;
+  // Position inside the media file, not inside the clip: the media time the video element uses.
+  const activeOffset = activeSourceInSec + (active?.offsetSeconds ?? 0);
+  const activeClipId = active?.clip.id ?? null;
   const transportDisabled = !project || durationSeconds <= 0;
 
   const offsetRef = useRef(activeOffset);
@@ -231,6 +239,16 @@ export function PreviewMonitor({
     }
   }, [activePreviewUrl, isVideoClip, isPlaying]);
 
+  // 1b. Moving to another clip of the same file keeps the same video element. If that clip does
+  // not continue exactly where the last one stopped (after a trim, or out of order), seek to it.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !activePreviewUrl || !isVideoClip || !isPlaying) return;
+    if (video.readyState >= 1 && Math.abs(video.currentTime - offsetRef.current) > 0.1) {
+      requestVideoSeek(video, offsetRef.current);
+    }
+  }, [activeClipId]);
+
   // 2. Explicit user seek effect (scrub, step, jump, ruler click, keyboard seek).
   useEffect(() => {
     const video = videoRef.current;
@@ -259,7 +277,10 @@ export function PreviewMonitor({
       const video = videoRef.current;
       if (!video) return;
 
-      if (video.ended || (activeClipDurSec > 0 && video.currentTime >= activeClipDurSec - 0.02)) {
+      if (
+        video.ended ||
+        (activeClipDurSec > 0 && video.currentTime >= activeSourceInSec + activeClipDurSec - 0.02)
+      ) {
         advanceToNextClipOrStop();
         return;
       }
@@ -267,7 +288,7 @@ export function PreviewMonitor({
       if (!video.paused && !video.seeking && video.readyState >= 2) {
         const timelineSec = Math.min(
           durationSeconds,
-          Math.max(0, activeClipStartSec + video.currentTime),
+          Math.max(0, activeClipStartSec + (video.currentTime - activeSourceInSec)),
         );
         const nextTime = secondsToRationalTime(timelineSec, fpsNumerator, fpsDenominator, 'round');
         onPlaybackTickRef.current?.(nextTime);
@@ -284,6 +305,7 @@ export function PreviewMonitor({
     isVideoClip,
     activeClipStartSec,
     activeClipDurSec,
+    activeSourceInSec,
     durationSeconds,
     fpsNumerator,
     fpsDenominator,

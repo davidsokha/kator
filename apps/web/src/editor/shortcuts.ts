@@ -22,7 +22,28 @@ export const EDITOR_SHORTCUTS: readonly ShortcutBinding[] = [
   { id: 'toggle_inspector', keys: ']', description: 'Toggle inspector / agent panel' },
   { id: 'zoom_in', keys: '+ / =', description: 'Zoom in timeline' },
   { id: 'zoom_out', keys: '-', description: 'Zoom out timeline' },
+  {
+    id: 'split',
+    keys: 'S',
+    description: 'Split the selected clip (or the clip under the playhead)',
+  },
+  { id: 'trim_start', keys: 'Q', description: 'Trim the clip start to the playhead' },
+  { id: 'trim_end', keys: 'W', description: 'Trim the clip end to the playhead' },
+  { id: 'nudge_back', keys: 'Alt+ArrowLeft', description: 'Move the selected clip back 1 frame' },
+  {
+    id: 'nudge_forward',
+    keys: 'Alt+ArrowRight',
+    description: 'Move the selected clip forward 1 frame',
+  },
+  { id: 'undo', keys: 'Ctrl+Z', description: 'Undo the last accepted edit' },
+  { id: 'redo', keys: 'Ctrl+Shift+Z / Ctrl+Y', description: 'Redo' },
 ];
+
+/** A manual edit requested from the keyboard or toolbar. Planned by `planEditIntent`. */
+export type EditIntent =
+  | { readonly kind: 'split' }
+  | { readonly kind: 'trim_to_playhead'; readonly edge: 'start' | 'end' }
+  | { readonly kind: 'nudge'; readonly frames: number };
 
 export interface ShortcutTargetLike {
   readonly tagName?: string;
@@ -205,5 +226,32 @@ export function resolveEditorShortcut(
     return { type: 'step_timeline_zoom', delta: -12 };
   }
 
+  return null;
+}
+
+/**
+ * Resolves keys that request a manual edit. These create project revisions through the server,
+ * so they are separate from the transient workspace shortcuts above. Alt+Arrow is left to the
+ * browser, where it means back and forward.
+ */
+export function resolveEditShortcut(
+  event: ShortcutKeyEventLike,
+  fpsNumerator: number,
+  fpsDenominator: number,
+): EditIntent | null {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey) return null;
+  if (shouldSuppressShortcut(event.target, event.key)) return null;
+  if (event.altKey) return null;
+  const second = Math.max(1, Math.round(fpsNumerator / fpsDenominator));
+  // Comma and period nudge by a frame; with Shift they arrive as < and > and nudge by a second.
+  if (event.key === ',') return { kind: 'nudge', frames: -1 };
+  if (event.key === '.') return { kind: 'nudge', frames: 1 };
+  if (event.key === '<') return { kind: 'nudge', frames: -second };
+  if (event.key === '>') return { kind: 'nudge', frames: second };
+  if (event.shiftKey) return null;
+  const key = event.key.toLowerCase();
+  if (key === 's') return { kind: 'split' };
+  if (key === 'q') return { kind: 'trim_to_playhead', edge: 'start' };
+  if (key === 'w') return { kind: 'trim_to_playhead', edge: 'end' };
   return null;
 }

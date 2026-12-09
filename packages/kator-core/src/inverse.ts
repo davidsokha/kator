@@ -1,0 +1,78 @@
+import type { EditCommand, RationalTime } from '@kator/contracts';
+import type { ParsedFilmDocument } from './film.js';
+import { addRationalTime, subtractRationalTime } from './timing.js';
+
+interface ClipPlacement {
+  readonly trackId: string;
+  readonly at: RationalTime;
+  readonly sourceIn: RationalTime;
+  readonly sourceOut: RationalTime;
+}
+
+/**
+ * Computes the commands that reverse `commands` when they are applied to `before`. Each reverse
+ * command names a clip by ID, so undoing an edit restores only the clips that edit touched and
+ * keeps any other change made to the project since (for example by an agent).
+ *
+ * Returns null when a command cannot be reversed this way (templates and overrides), or when the
+ * commands name a clip that `before` does not contain. The result is not validated here: the
+ * server checks it like any other edit, and refuses it if the clips changed incompatibly.
+ */
+export function invertEditCommands(
+  before: ParsedFilmDocument,
+  commands: readonly EditCommand[],
+): EditCommand[] | null {
+  const state = new Map<string, ClipPlacement>();
+  for (const track of before.tracks) {
+    for (const clip of track.clips) {
+      state.set(clip.id, {
+        trackId: track.id,
+        at: clip.at,
+        sourceIn: clip.sourceIn,
+        sourceOut: clip.sourceOut,
+      });
+    }
+  }
+
+  const inverse: EditCommand[] = [];
+  for (const cmd of commands) {
+    if (cmd.kind === 'trim') {
+      const s = state.get(cmd.clipId);
+      if (!s) return null;
+      inverse.unshift({
+        kind: 'trim',
+        clipId: cmd.clipId,
+        sourceIn: s.sourceIn,
+        sourceOut: s.sourceOut,
+      });
+      state.set(cmd.clipId, { ...s, sourceIn: cmd.sourceIn, sourceOut: cmd.sourceOut });
+    } else if (cmd.kind === 'move') {
+      const s = state.get(cmd.clipId);
+      if (!s) return null;
+      inverse.unshift({ kind: 'move', clipId: cmd.clipId, trackId: s.trackId, at: s.at });
+      state.set(cmd.clipId, { ...s, trackId: cmd.trackId, at: cmd.at });
+    } else if (cmd.kind === 'split') {
+      const s = state.get(cmd.clipId);
+      if (!s || state.has(cmd.newClipId)) return null;
+      const splitSource = addRationalTime(s.sourceIn, subtractRationalTime(cmd.at, s.at));
+      inverse.unshift({ kind: 'join', clipId: cmd.clipId, nextClipId: cmd.newClipId });
+      state.set(cmd.clipId, { ...s, sourceOut: splitSource });
+      state.set(cmd.newClipId, {
+        trackId: s.trackId,
+        at: cmd.at,
+        sourceIn: splitSource,
+        sourceOut: s.sourceOut,
+      });
+    } else if (cmd.kind === 'join') {
+      const a = state.get(cmd.clipId);
+      const b = state.get(cmd.nextClipId);
+      if (!a || !b) return null;
+      inverse.unshift({ kind: 'split', clipId: cmd.clipId, at: b.at, newClipId: cmd.nextClipId });
+      state.set(cmd.clipId, { ...a, sourceOut: b.sourceOut });
+      state.delete(cmd.nextClipId);
+    } else {
+      return null;
+    }
+  }
+  return inverse;
+}

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { PHASE_0_PROJECT_SCHEMA_VERSION, type RationalTime } from '@kator/contracts';
 import { createRationalTime, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
 import {
@@ -28,7 +36,8 @@ import { MediaPanel } from './MediaPanel.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import { RightPanel } from './RightPanel.js';
 import { TimelinePanel } from './TimelinePanel.js';
-import { resolveEditorShortcut } from './shortcuts.js';
+import { resolveEditShortcut, resolveEditorShortcut, type EditIntent } from './shortcuts.js';
+import { planEditIntent, type PlannedEdit } from './edit-planning.js';
 import {
   createInitialWorkspaceState,
   formatTimecode,
@@ -37,6 +46,7 @@ import {
   reconcileSelection,
   workspaceReducer,
   type WorkspaceProjectView,
+  clipCoversTime,
 } from './workspace-store.js';
 
 export interface EditorShellProps {
@@ -50,11 +60,17 @@ export interface EditorShellProps {
   readonly canRedo?: boolean | undefined;
   readonly onUndo?: (() => void) | undefined;
   readonly onRedo?: (() => void) | undefined;
+  /** Sends a manual edit through the server's command path; resolves after the refresh. */
+  readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  /** True while edits cannot be sent (no connection, an edit pending, recovery needed). */
+  readonly editingDisabled?: boolean | undefined;
+  /** The server's answer to the last refused edit, shown on the timeline. */
+  readonly editError?: string | null | undefined;
 }
 
 function hasPlayableVideoAtPlayhead(
   project: WorkspaceProjectView | null,
-  playheadSeconds: number,
+  playhead: RationalTime,
 ): boolean {
   if (!project) return false;
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
@@ -63,9 +79,7 @@ function hasPlayableVideoAtPlayhead(
   );
   for (const clip of project.clips) {
     if (!videoTrackIds.has(clip.trackId) || clip.missing) continue;
-    const startSec = rationalTimeToSeconds(clip.startTime);
-    const durSec = rationalTimeToSeconds(clip.durationTime);
-    if (playheadSeconds >= startSec && playheadSeconds < startSec + durSec) {
+    if (clipCoversTime(clip, playhead)) {
       const media = mediaById.get(clip.mediaId);
       return Boolean(media && media.kind === 'video' && media.previewUrl);
     }
@@ -85,6 +99,9 @@ export function EditorShell({
   canRedo = false,
   onUndo,
   onRedo,
+  onSubmitEdit,
+  editingDisabled = false,
+  editError = null,
 }: EditorShellProps) {
   const project = initialProject;
   const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) =>
@@ -98,10 +115,10 @@ export function EditorShell({
 
   const fpsNumerator = project?.fpsNumerator ?? 30000;
   const fpsDenominator = project?.fpsDenominator ?? 1001;
-  const projectDuration = getProjectDuration(project);
+  const projectDuration = useMemo(() => getProjectDuration(project), [project]);
   const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(state.playhead));
-  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(project, playheadSeconds);
+  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(project, state.playhead);
   const playheadRef = useRef(state.playhead);
   playheadRef.current = state.playhead;
   const shortcutContextRef = useRef({
@@ -135,6 +152,26 @@ export function EditorShell({
   );
   const handleCollapseMedia = useCallback(
     () => dispatch({ type: 'toggle_media_collapsed', collapsed: true }),
+    [],
+  );
+  const handleTimelineZoomStep = useCallback(
+    (delta: number) => dispatch({ type: 'step_timeline_zoom', delta }),
+    [],
+  );
+  const handleTimelineZoomChange = useCallback(
+    (pxPerSecond: number) => dispatch({ type: 'set_timeline_zoom', pxPerSecond }),
+    [],
+  );
+  const handleTimelineZoomReset = useCallback(
+    () => dispatch({ type: 'set_timeline_zoom', pxPerSecond: LAYOUT_LIMITS.timelineZoom.default }),
+    [],
+  );
+  const handleSelectTimelineClip = useCallback(
+    (
+      id: string | undefined,
+      mode: 'replace' | 'toggle' | 'range' | 'clear',
+      orderedIds: readonly string[],
+    ) => dispatch({ type: 'select_timeline', id, mode, orderedIds }),
     [],
   );
   const handleRightTabChange = useCallback(
@@ -337,6 +374,32 @@ export function EditorShell({
   const historyRef = useRef({ canUndo, canRedo, onUndo, onRedo });
   historyRef.current = { canUndo, canRedo, onUndo, onRedo };
 
+  // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit.
+  const [editNotice, setEditNotice] = useState<string | null>(null);
+  const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled;
+  const submitEdit = useCallback(
+    (plan: PlannedEdit) => {
+      setEditNotice(null);
+      return onSubmitEdit ? onSubmitEdit(plan) : Promise.resolve();
+    },
+    [onSubmitEdit],
+  );
+  const runEditIntent = (intent: EditIntent) => {
+    if (!project || !canSubmitEdits) return;
+    const plan = planEditIntent(project, intent, state.playhead, state.timelineSelection);
+    if (!plan.ok) {
+      setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
+      return;
+    }
+    void submitEdit(plan);
+  };
+  const runEditIntentRef = useRef(runEditIntent);
+  runEditIntentRef.current = runEditIntent;
+  const handleEditIntent = useCallback(
+    (intent: EditIntent) => runEditIntentRef.current(intent),
+    [],
+  );
+
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     function handleWindowKeyDown(event: globalThis.KeyboardEvent) {
@@ -364,6 +427,17 @@ export function EditorShell({
             return;
           }
         }
+      }
+
+      const intent = resolveEditShortcut(
+        event,
+        shortcutContextRef.current.fpsNumerator,
+        shortcutContextRef.current.fpsDenominator,
+      );
+      if (intent) {
+        event.preventDefault();
+        runEditIntentRef.current(intent);
+        return;
       }
 
       const action = resolveEditorShortcut(event, shortcutContextRef.current);
@@ -602,18 +676,15 @@ export function EditorShell({
               zoomPxPerSecond={state.timelineZoom}
               playhead={state.playhead}
               selectedClipIds={state.timelineSelection}
-              onZoomStep={(delta) => dispatch({ type: 'step_timeline_zoom', delta })}
-              onZoomChange={(pxPerSecond) => dispatch({ type: 'set_timeline_zoom', pxPerSecond })}
-              onZoomReset={() =>
-                dispatch({
-                  type: 'set_timeline_zoom',
-                  pxPerSecond: LAYOUT_LIMITS.timelineZoom.default,
-                })
-              }
+              onZoomStep={handleTimelineZoomStep}
+              onZoomChange={handleTimelineZoomChange}
+              onZoomReset={handleTimelineZoomReset}
               onSeekTime={handleUserSeek}
-              onSelectClip={(id, mode, orderedIds) =>
-                dispatch({ type: 'select_timeline', id, mode, orderedIds })
-              }
+              onSelectClip={handleSelectTimelineClip}
+              onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
+              editingDisabled={!canSubmitEdits}
+              onEditIntent={handleEditIntent}
+              notice={editNotice ?? editError}
             />
             <AudioLevelMeter
               videoElement={previewVideoEl}

@@ -1,0 +1,218 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { EditRequest, ProjectMetadata } from '@kator/contracts';
+import {
+  createRationalTime,
+  parseFilmComposition,
+  serializeFilmComposition,
+  validateAndCompileEditBatch,
+} from '@kator/core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../App.js';
+
+const TB = { rateNumerator: 30, rateDenominator: 1 };
+const f = (frames: number) => createRationalTime(String(frames), 30, 1);
+
+const FILM = `<!doctype html><html><head><meta name="viewport" content="width=1920, height=1080"></head><body>
+<section id="v1">
+<video id="clip-01" src="assets/originals/a.mp4#t=0,2" at="0"></video>
+<video id="clip-02" src="assets/originals/a.mp4#t=4,6" at="4"></video>
+</section>
+</body></html>`;
+
+function metadata(revision: string): ProjectMetadata {
+  return {
+    schemaVersion: 1,
+    projectId: 'proj-1',
+    name: 'Optimistic',
+    defaultTimebase: TB,
+    activeRevision: revision,
+    locks: [],
+    assets: [
+      {
+        assetId: 'asset-a',
+        aliasPath: 'assets/originals/a.mp4',
+        locator: '/readonly/a.mp4',
+        sha256: 'a'.repeat(64),
+        duration: f(300),
+        codec: 'h264',
+        width: 1920,
+        height: 1080,
+        readOnly: true,
+      },
+    ],
+  };
+}
+
+/**
+ * A fake local server that compiles edits with the real `@kator/core`, holds each /commands
+ * response until the test releases it, and can refuse the next edit.
+ */
+class FakeServer {
+  html = serializeFilmComposition(parseFilmComposition(FILM, TB));
+  revision = 1;
+  refuseNext: string | null = null;
+  readonly received: EditRequest[] = [];
+  private readonly held: Array<() => void> = [];
+
+  get rev() {
+    return `rev-${String(this.revision).padStart(4, '0')}`;
+  }
+
+  snapshot() {
+    return {
+      metadata: metadata(this.rev),
+      document: parseFilmComposition(this.html, TB),
+      checkpoints: [],
+      proposals: [],
+      sessions: [],
+      unreconciledJournals: [],
+    };
+  }
+
+  /** Lets the oldest held /commands response through. */
+  async release() {
+    await act(async () => {
+      this.held.shift()?.();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+
+  get pending() {
+    return this.held.length;
+  }
+
+  fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    if (url.endsWith('/__kator-dev-server/connection.json')) {
+      return json({ serverUrl: 'http://127.0.0.1:4173', projectId: 'proj-1', token: 't' });
+    }
+    if (url.endsWith('/media-grants')) return json({ grants: [] });
+    if (url.endsWith('/api/projects/proj-1') && (init?.method ?? 'GET') === 'GET') {
+      return json(this.snapshot());
+    }
+    if (url.endsWith('/commands')) {
+      const request = JSON.parse(String(init?.body)) as EditRequest;
+      this.received.push(request);
+      await new Promise<void>((resolve) => this.held.push(resolve));
+      if (this.refuseNext) {
+        const message = this.refuseNext;
+        this.refuseNext = null;
+        return json({ error: 'LOCKED_PROPERTY', message }, 409);
+      }
+      try {
+        const compiled = validateAndCompileEditBatch({
+          html: this.html,
+          metadata: metadata(this.rev),
+          currentRevision: this.rev,
+          request,
+        });
+        this.html = compiled.nextHtml;
+        this.revision += 1;
+        return json({
+          revisionId: this.rev,
+          metadata: metadata(this.rev),
+          document: compiled.document,
+          filmHtml: this.html,
+          deduplicated: false,
+        });
+      } catch (err) {
+        const e = err as { code?: string; message: string };
+        return json({ error: e.code ?? 'RPC_ERROR', message: e.message }, 409);
+      }
+    }
+    return new Response('{}', { status: 404 });
+  };
+}
+
+let server: FakeServer;
+
+beforeEach(() => {
+  server = new FakeServer();
+  vi.stubGlobal('fetch', server.fetch);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const clip = (id: string) => screen.queryByRole('button', { name: new RegExp(`^${id} on v1`) });
+const leftOf = (id: string) => clip(id)?.style.left;
+
+async function openProjectAndSelect(id: string) {
+  render(<App />);
+  await waitFor(() => expect(clip(id)).not.toBeNull());
+  fireEvent.click(clip(id)!);
+}
+
+function press(key: string, init: KeyboardEventInit = {}) {
+  fireEvent.keyDown(window, { key, ...init });
+}
+
+describe('edits show before the server answers', () => {
+  it('shows a nudge at once, queues the next one on the confirmed revision, and keeps both', async () => {
+    await openProjectAndSelect('clip-01');
+    const start = leftOf('clip-01');
+
+    press('.');
+    const afterOne = leftOf('clip-01');
+    expect(afterOne).not.toBe(start);
+    expect(server.pending).toBe(1);
+
+    press('.');
+    const afterTwo = leftOf('clip-01');
+    expect(afterTwo).not.toBe(afterOne);
+    // The second edit waits for the first, so it can be sent against the revision it produces.
+    expect(server.pending).toBe(1);
+
+    await server.release();
+    await waitFor(() => expect(server.pending).toBe(1));
+    expect(server.received.map((r) => r.baseRevision)).toEqual(['rev-0001', 'rev-0002']);
+    expect(leftOf('clip-01')).toBe(afterTwo);
+
+    await server.release();
+    await waitFor(() => expect(server.revision).toBe(3));
+    expect(leftOf('clip-01')).toBe(afterTwo);
+  });
+
+  it('puts the server state back and drops later edits when the server refuses one', async () => {
+    await openProjectAndSelect('clip-01');
+    const start = leftOf('clip-01');
+
+    server.refuseNext = 'Property "move" on clip "clip-01" is manually locked';
+    press('.');
+    press('.');
+    expect(leftOf('clip-01')).not.toBe(start);
+
+    await server.release();
+    await waitFor(() => expect(leftOf('clip-01')).toBe(start));
+    expect(screen.getByRole('status').textContent).toContain('a lock protects it');
+    // The second nudge was dropped, never sent.
+    expect(server.received).toHaveLength(1);
+    expect(server.revision).toBe(1);
+  });
+
+  it('undoes at once by clip, through the same queue', async () => {
+    await openProjectAndSelect('clip-01');
+    const start = leftOf('clip-01');
+
+    press('.');
+    await server.release();
+    await waitFor(() => expect(server.revision).toBe(2));
+
+    press('z', { ctrlKey: true });
+    expect(leftOf('clip-01')).toBe(start);
+    await server.release();
+    await waitFor(() => expect(server.revision).toBe(3));
+    expect(server.received[1]?.commands).toEqual([
+      { kind: 'move', clipId: 'clip-01', trackId: 'v1', at: f(0) },
+    ]);
+    expect(leftOf('clip-01')).toBe(start);
+  });
+});

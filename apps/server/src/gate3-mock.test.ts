@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentSessionRecord, ProjectMetadata } from '@kator/contracts';
-import { createRationalTime, parseFilmComposition } from '@kator/core';
+import { createRationalTime, invertEditCommands, parseFilmComposition } from '@kator/core';
 import {
   MockProviderAdapter,
   ProjectManager,
@@ -357,6 +357,61 @@ describe('@kator/server Gate 3 deterministic mock, approval, and recovery workfl
     } finally {
       reopened.manager.close();
     }
+  });
+
+  it('undoes one edit by clip with reverse commands, keeping a change made in between', async () => {
+    const fixture = createTempProjectFixture();
+    const pm = ProjectManager.initialize({
+      projectDir: fixture.projectDir,
+      runtimeDir: fixture.runtimeDir,
+      metadata: fixture.metadata,
+      initialFilmHtml: fixture.initialHtml,
+    });
+    const t = (ticks: number) => createRationalTime(String(ticks), 30000, 1001);
+    const split = [{ kind: 'split' as const, clipId: 'clip-01', at: t(15), newClipId: 'clip-03' }];
+    const undo = invertEditCommands(pm.readState().document, split);
+    expect(undo).toEqual([{ kind: 'join', clipId: 'clip-01', nextClipId: 'clip-03' }]);
+
+    await pm.applyHumanEdit({
+      projectId: 'proj-g3',
+      baseRevision: 'rev-0001',
+      requestId: 'req-split',
+      actor: 'human',
+      commands: split,
+    });
+    // Another change lands before the undo, as an agent edit would.
+    await pm.applyHumanEdit({
+      projectId: 'proj-g3',
+      baseRevision: 'rev-0002',
+      requestId: 'req-agent-move',
+      actor: 'agent',
+      commands: [{ kind: 'move', clipId: 'clip-02', trackId: 'track-main', at: t(60) }],
+    });
+    const undone = await pm.applyHumanEdit({
+      projectId: 'proj-g3',
+      baseRevision: 'rev-0003',
+      requestId: 'req-undo-split',
+      actor: 'human',
+      commands: undo ?? [],
+    });
+
+    expect(undone.revisionId).toBe('rev-0004');
+    const clips = pm.readState().document.tracks[1]?.clips ?? [];
+    expect(clips.map((c) => c.id)).toEqual(['clip-01', 'clip-02']);
+    expect(clips[0]?.sourceOut).toEqual(t(30));
+    expect(clips[1]?.at).toEqual(t(60));
+
+    // A second undo of the same split no longer fits and is refused without any change.
+    await expect(
+      pm.applyHumanEdit({
+        projectId: 'proj-g3',
+        baseRevision: 'rev-0004',
+        requestId: 'req-undo-again',
+        actor: 'human',
+        commands: undo ?? [],
+      }),
+    ).rejects.toThrow(/Unknown clip "clip-03"/);
+    expect(pm.readState().metadata.activeRevision).toBe('rev-0004');
   });
 
   it('enforces permission blocking, mid-turn cancellation, and fail-closed crash-recovery reconciliation', async () => {
