@@ -21,6 +21,7 @@ import {
 } from '@kator/core';
 import { resolveContainedPath } from '../security.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
+import { sha256FileContents } from '../media-import.js';
 
 export type CrashFaultStage =
   'before_rename' | 'after_rename_before_git' | 'after_git_before_journal_commit';
@@ -401,7 +402,7 @@ export class ProjectManager {
           404,
         );
       }
-      const actualHash = sha256Hex(fs.readFileSync(asset.locator));
+      const actualHash = sha256FileContents(asset.locator);
       if (actualHash !== asset.sha256) {
         throw new ServerOperationError(
           'ASSET_FINGERPRINT_MISMATCH',

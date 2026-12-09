@@ -1,0 +1,167 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { ProjectMetadata } from '@kator/contracts';
+import { ProjectManager } from './project/project-manager.js';
+import {
+  buildInitialProject,
+  checkOriginals,
+  scanMediaFolder,
+  type OriginalsReport,
+} from './media-import.js';
+
+/** A problem with the folders given to the start command, explained in plain terms. */
+export class ProjectLaunchError extends Error {
+  override readonly name = 'ProjectLaunchError';
+}
+
+/**
+ * Machine-local state (runtime database, recovery journals, the connection file) lives outside
+ * the project folder, so the folder stays portable and never carries machine-specific secrets.
+ */
+export function resolveStateDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = os.homedir(),
+): string {
+  const override = env['KATOR_STATE_DIR']?.trim();
+  if (override) return path.resolve(override);
+  if (platform === 'win32') {
+    return path.join(env['LOCALAPPDATA']?.trim() || path.join(home, 'AppData', 'Local'), 'Kator');
+  }
+  if (platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', 'Kator');
+  }
+  return path.join(env['XDG_STATE_HOME']?.trim() || path.join(home, '.local', 'state'), 'kator');
+}
+
+/**
+ * Runtime state is keyed by project identity and folder location together, so a copied project
+ * folder never shares recovery state with the folder it was copied from.
+ */
+export function runtimeDirFor(stateDir: string, projectId: string, projectDir: string): string {
+  const location = crypto
+    .createHash('sha256')
+    .update(fs.realpathSync(projectDir))
+    .digest('hex')
+    .slice(0, 12);
+  return path.join(stateDir, 'projects', `${projectId}-${location}`);
+}
+
+export function isExistingProject(projectDir: string): boolean {
+  return fs.existsSync(path.join(projectDir, 'project.json'));
+}
+
+/** A new project goes into a folder that does not exist yet or is empty; nothing is overwritten. */
+export function assertNewProjectTarget(projectDir: string): void {
+  if (!fs.existsSync(projectDir)) return;
+  if (!fs.statSync(projectDir).isDirectory()) {
+    throw new ProjectLaunchError('The project path is not a folder');
+  }
+  if (fs.readdirSync(projectDir).length > 0) {
+    throw new ProjectLaunchError(
+      'The project folder is not empty and has no project.json. Choose an empty or new folder.',
+    );
+  }
+}
+
+function projectNameFor(projectDir: string): string {
+  const base = path.basename(path.resolve(projectDir)).replace(/\.kator$/i, '');
+  return base || 'Untitled project';
+}
+
+export interface CreatedProject {
+  readonly manager: ProjectManager;
+  readonly metadata: ProjectMetadata;
+  readonly runtimeDir: string;
+  readonly skipped: number;
+}
+
+/** Creates a project from the media directly inside `mediaDir`, linking originals in place. */
+export function createProjectFromMedia(input: {
+  readonly projectDir: string;
+  readonly mediaDir: string;
+  readonly stateDir: string;
+}): CreatedProject {
+  assertNewProjectTarget(input.projectDir);
+  if (!fs.existsSync(input.mediaDir) || !fs.statSync(input.mediaDir).isDirectory()) {
+    throw new ProjectLaunchError('The media folder does not exist');
+  }
+  const scan = scanMediaFolder(input.mediaDir);
+  if (!scan.assets.some((asset) => asset.kind !== 'audio')) {
+    throw new ProjectLaunchError(
+      scan.skipped > 0
+        ? `No readable video or image files were found; ${String(scan.skipped)} file(s) could not be read`
+        : 'No supported video or image files were found in the media folder',
+    );
+  }
+
+  const projectId = `proj-${crypto.randomBytes(6).toString('hex')}`;
+  const { metadata, filmHtml } = buildInitialProject({
+    projectId,
+    name: projectNameFor(input.projectDir),
+    assets: scan.assets,
+  });
+  fs.mkdirSync(input.projectDir, { recursive: true });
+  const runtimeDir = runtimeDirFor(input.stateDir, projectId, input.projectDir);
+  const manager = ProjectManager.initialize({
+    projectDir: input.projectDir,
+    runtimeDir,
+    metadata,
+    initialFilmHtml: filmHtml,
+  });
+  return { manager, metadata, runtimeDir, skipped: scan.skipped };
+}
+
+export interface OpenedProject {
+  readonly manager: ProjectManager;
+  readonly metadata: ProjectMetadata;
+  readonly runtimeDir: string;
+  readonly originals: OriginalsReport;
+  readonly unreconciled: number;
+}
+
+/** Reopens a project folder. Missing or changed originals are reported, never replaced. */
+export function openExistingProject(input: {
+  readonly projectDir: string;
+  readonly stateDir: string;
+}): OpenedProject {
+  const projectJson = JSON.parse(
+    fs.readFileSync(path.join(input.projectDir, 'project.json'), 'utf8'),
+  ) as { projectId?: unknown };
+  if (
+    typeof projectJson.projectId !== 'string' ||
+    !/^[A-Za-z0-9._-]{1,128}$/.test(projectJson.projectId)
+  ) {
+    throw new ProjectLaunchError('project.json has no valid projectId');
+  }
+  const runtimeDir = runtimeDirFor(input.stateDir, projectJson.projectId, input.projectDir);
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  const opened = ProjectManager.open(input.projectDir, runtimeDir);
+  return {
+    manager: opened.manager,
+    metadata: opened.metadata,
+    runtimeDir,
+    originals: checkOriginals(opened.metadata.assets),
+    unreconciled: opened.unreconciledJournals.length,
+  };
+}
+
+export interface ConnectionInfo {
+  readonly serverUrl: string;
+  readonly projectId: string;
+  readonly token: string;
+}
+
+/**
+ * Hands the editor its server connection through a file only this user can read, so the
+ * capability token is never printed to the terminal or passed on a command line.
+ */
+export function writeConnectionFile(runtimeDir: string, info: ConnectionInfo): string {
+  const target = path.join(runtimeDir, 'connection.json');
+  const temp = `${target}.${String(process.pid)}.tmp`;
+  fs.writeFileSync(temp, `${JSON.stringify(info)}\n`, { mode: 0o600 });
+  fs.renameSync(temp, target);
+  return target;
+}

@@ -18,14 +18,45 @@ const MEDIA_EXT_INFO: Record<string, { kind: 'video' | 'audio' | 'image'; mime: 
   '.webp': { kind: 'image', mime: 'image/webp' },
 };
 
+/**
+ * The server connection comes from the file `kator` writes (`KATOR_CONNECTION_FILE`), read on
+ * each request so a server restart is picked up, or else from the dev-server variables.
+ */
+function readServerConnection(): {
+  serverUrl?: string | undefined;
+  projectId?: string | undefined;
+  token?: string | undefined;
+} {
+  const connectionFile = process.env.KATOR_CONNECTION_FILE?.trim();
+  if (connectionFile) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(connectionFile, 'utf8')) as Record<string, unknown>;
+      const text = (value: unknown) =>
+        typeof value === 'string' && value.trim() ? value.trim() : undefined;
+      return {
+        serverUrl: text(parsed['serverUrl']),
+        projectId: text(parsed['projectId']),
+        token: text(parsed['token']),
+      };
+    } catch {
+      return {};
+    }
+  }
+  return {
+    serverUrl: process.env.KATOR_DEV_SERVER_URL?.trim(),
+    projectId: process.env.KATOR_DEV_PROJECT_ID?.trim(),
+    token: process.env.KATOR_DEV_TOKEN?.trim(),
+  };
+}
+
 function devLocalMediaPlugin(): Plugin {
   return {
     name: 'kator-dev-local-media',
     apply: 'serve',
     configureServer(server) {
       const configuredDir = process.env.KATOR_DEV_MEDIA_DIR?.trim();
-      if (!configuredDir) return;
-      const rootDir = path.resolve(configuredDir);
+      // The media routes need a media folder; the connection route works without one.
+      const rootDir = configuredDir ? path.resolve(configuredDir) : '';
       const thumbCache = new Map<string, Buffer>();
 
       function resolveSafeMediaFile(rawEncodedName: string): {
@@ -98,9 +129,7 @@ function devLocalMediaPlugin(): Plugin {
         }
 
         if (requestUrl === '/__kator-dev-server/connection.json') {
-          const serverUrl = process.env.KATOR_DEV_SERVER_URL?.trim();
-          const projectId = process.env.KATOR_DEV_PROJECT_ID?.trim();
-          const token = process.env.KATOR_DEV_TOKEN?.trim();
+          const { serverUrl, projectId, token } = readServerConnection();
           if (!serverUrl || !projectId || !token) {
             res.statusCode = 404;
             res.end('Dev server connection not configured');
@@ -110,6 +139,12 @@ function devLocalMediaPlugin(): Plugin {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.setHeader('Cache-Control', 'no-store');
           res.end(JSON.stringify({ serverUrl, projectId, token }));
+          return;
+        }
+
+        if (!rootDir) {
+          res.statusCode = 404;
+          res.end('Not found');
           return;
         }
 

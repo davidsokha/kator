@@ -58,6 +58,18 @@ If a feasibility gate contradicts a baseline assumption, record evidence and ame
 Import three local clips, ask Codex for a 30-second showcase, inspect and accept a proposed edit, manually adjust a clip or title, then export a playable MP4. A second provider should exercise the same editing contract if adapter reuse is feasible. The prototype must preserve originals, reject stale edits, isolate generated content and report resource usage.
 
 
+### Open a project in the editor
+
+Requires Node.js 22, pnpm, Git and ffmpeg (for `ffprobe`). From the repository root:
+
+```sh
+pnpm install
+pnpm kator "path/to/My Film.kator" --media path/to/footage   # create a project
+pnpm kator "path/to/My Film.kator"                           # reopen it later
+```
+
+The command prints how to start the editor page in a second terminal; open the printed address in a browser. A new project must go into an empty or new folder. Video and image files directly inside the media folder are linked in place, never copied or changed. They are placed end to end on the timeline at the first video's frame rate. Audio files are registered but not placed yet. On reopen, Kator checks each original against its recorded hash; missing or changed media stays in the project and shows as unavailable. Runtime and recovery state is kept outside the project folder (`KATOR_STATE_DIR` overrides the location). Agent sessions are not connected in this mode yet, and importing into an existing project is not supported yet.
+
 ### Gate 3 provider work
 
 The [Gate 3 scope review](docs/gate-3-scope-review.md) records the pinned T3 Code comparison and corrective plan. Prove the smallest local Codex App Server conversation with scoped editing tools first, then validate Claude against the same contract where officially supported. Existing provider-managed sign-in is preferred when it can be used inside the security boundary. API keys are optional. Docker and the gateway serve as test infrastructure. Both providers passed the nine authenticated acceptance checks with their own native sign-in. Claude Code passed first, through the documented CLI and MCP interfaces ([evidence](docs/gate-3-claude-preflight.md)). Codex passed through the App Server ([evidence](docs/gate-3-evidence.md#authenticated-codex-acceptance-2026-12-08)). The application adapters now use these native routes with the providers' own sign-in and pass offline and live ([evidence](docs/evidence/gate-3/native-app-live.json)). Production containment remains pending.
