@@ -149,6 +149,8 @@ No workspace screenshots are committed. The earlier review screenshots showed fi
 - Preview: a round play button in the middle of the transport; zoom and frame rate sit at the left.
 - Timeline: one toolbar with Split and a summary (frame rate, length, clip count) on the left and zoom on the right. The mockup's snap, magnetic, linked, sync, marker, caption and ripple toggles are not added, since none of them work yet, and undo and redo stay only in the header.
 - Not taken from the mockup: radial gradients, glows, blur, the walkthrough, the accent picker and web fonts.
+- Space plays and pauses wherever focus is, including on buttons, tabs and sliders, and never also presses the focused control (owner request). It still types a space in text fields and does nothing inside modal dialogs. Holding it down toggles once.
+- Icons that read badly in the filled style were swapped: New chat is a pencil (Phosphor's filled Plus is a boxed square that looked like a disabled checkbox), List view uses rows, and undo/redo use U-turn arrows.
 
 **Revisit trigger:**
 - OpenFilm publishes embeddable editor components under compatible terms.

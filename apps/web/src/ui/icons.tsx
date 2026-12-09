@@ -1,8 +1,8 @@
 import type { CSSProperties } from 'react';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
-import { ArrowClockwise } from '@phosphor-icons/react/dist/ssr/ArrowClockwise';
-import { ArrowCounterClockwise } from '@phosphor-icons/react/dist/ssr/ArrowCounterClockwise';
+import { ArrowUUpLeft } from '@phosphor-icons/react/dist/ssr/ArrowUUpLeft';
+import { ArrowUUpRight } from '@phosphor-icons/react/dist/ssr/ArrowUUpRight';
 import { CaretDown } from '@phosphor-icons/react/dist/ssr/CaretDown';
 import { CaretLeft } from '@phosphor-icons/react/dist/ssr/CaretLeft';
 import { CaretRight } from '@phosphor-icons/react/dist/ssr/CaretRight';
@@ -12,14 +12,14 @@ import { FastForward } from '@phosphor-icons/react/dist/ssr/FastForward';
 import { FilmStrip } from '@phosphor-icons/react/dist/ssr/FilmStrip';
 import { GitDiff } from '@phosphor-icons/react/dist/ssr/GitDiff';
 import { Image } from '@phosphor-icons/react/dist/ssr/Image';
-import { ListBullets } from '@phosphor-icons/react/dist/ssr/ListBullets';
 import { LockSimple } from '@phosphor-icons/react/dist/ssr/LockSimple';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { MagnifyingGlassMinus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassMinus';
 import { MagnifyingGlassPlus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassPlus';
 import { Pause } from '@phosphor-icons/react/dist/ssr/Pause';
 import { Play } from '@phosphor-icons/react/dist/ssr/Play';
-import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
+import { PencilSimpleLine } from '@phosphor-icons/react/dist/ssr/PencilSimpleLine';
+import { Rows } from '@phosphor-icons/react/dist/ssr/Rows';
 import { Rewind } from '@phosphor-icons/react/dist/ssr/Rewind';
 import { Scissors } from '@phosphor-icons/react/dist/ssr/Scissors';
 import { SidebarSimple } from '@phosphor-icons/react/dist/ssr/SidebarSimple';
@@ -119,9 +119,7 @@ export function LayoutGridIcon({ size = 16, className, style }: IconProps) {
 }
 
 export function ListIcon({ size = 16, className, style }: IconProps) {
-  return (
-    <ListBullets size={size} weight="fill" className={className} style={style} aria-hidden="true" />
-  );
+  return <Rows size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
 }
 
 export function SearchIcon({ size = 16, className, style }: IconProps) {
@@ -282,7 +280,7 @@ export function GitCompareIcon({ size = 16, className, style }: IconProps) {
 
 export function UndoIcon({ size = 16, className, style }: IconProps) {
   return (
-    <ArrowCounterClockwise
+    <ArrowUUpLeft
       size={size}
       weight="fill"
       className={className}
@@ -294,7 +292,7 @@ export function UndoIcon({ size = 16, className, style }: IconProps) {
 
 export function RedoIcon({ size = 16, className, style }: IconProps) {
   return (
-    <ArrowClockwise
+    <ArrowUUpRight
       size={size}
       weight="fill"
       className={className}
@@ -310,8 +308,17 @@ export function ArrowUpIcon({ size = 16, className, style }: IconProps) {
   );
 }
 
-export function PlusIcon({ size = 16, className, style }: IconProps) {
-  return <Plus size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
+/** New chat. Phosphor's filled Plus is a boxed square, which read as a disabled checkbox. */
+export function NewChatIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <PencilSimpleLine
+      size={size}
+      weight="fill"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
 }
 
 export function StopIcon({ size = 16, className, style }: IconProps) {

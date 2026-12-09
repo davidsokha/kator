@@ -36,7 +36,24 @@ import { MediaPanel } from './MediaPanel.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import { RightPanel } from './RightPanel.js';
 import { TimelinePanel } from './TimelinePanel.js';
-import { resolveEditShortcut, resolveEditorShortcut, type EditIntent } from './shortcuts.js';
+import {
+  isPlayPauseKey,
+  resolveEditShortcut,
+  resolveEditorShortcut,
+  type EditIntent,
+} from './shortcuts.js';
+
+function pickKeyFields(event: globalThis.KeyboardEvent) {
+  return {
+    key: event.key,
+    code: event.code,
+    altKey: event.altKey,
+    ctrlKey: event.ctrlKey,
+    metaKey: event.metaKey,
+    shiftKey: event.shiftKey,
+    target: event.target,
+  };
+}
 import { planEditIntent, type PlannedEdit } from './edit-planning.js';
 import {
   createInitialWorkspaceState,
@@ -507,6 +524,38 @@ export function EditorShell({
     (intent: EditIntent) => runEditIntentRef.current(intent),
     [],
   );
+
+  const togglePlayRef = useRef(handleTogglePlay);
+  togglePlayRef.current = handleTogglePlay;
+
+  // Space is caught before any focused control sees it, so a focused button, tab or slider
+  // neither swallows it nor activates as well. Text fields keep their spaces.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    function isPlainSpace(event: globalThis.KeyboardEvent) {
+      if (event.key !== ' ' && event.code !== 'Space') return false;
+      return isPlayPauseKey({ ...pickKeyFields(event), repeat: false });
+    }
+    function handleSpaceCapture(event: globalThis.KeyboardEvent) {
+      if (!isPlainSpace(event)) return;
+      // Stop the focused control's own handling, including the click a button fires on keyup.
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      togglePlayRef.current();
+    }
+    function handleSpaceKeyUp(event: globalThis.KeyboardEvent) {
+      if (!isPlainSpace(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    window.addEventListener('keydown', handleSpaceCapture, true);
+    window.addEventListener('keyup', handleSpaceKeyUp, true);
+    return () => {
+      window.removeEventListener('keydown', handleSpaceCapture, true);
+      window.removeEventListener('keyup', handleSpaceKeyUp, true);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;

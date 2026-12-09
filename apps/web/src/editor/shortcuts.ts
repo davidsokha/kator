@@ -149,6 +149,54 @@ export function shouldSuppressShortcut(
   return false;
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  'range',
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'color',
+  'file',
+]);
+
+/** True when the element takes typed text, so Space must type a space rather than play. */
+export function isTextEntryTarget(target: ShortcutKeyEventLike['target']): boolean {
+  const element = asTargetLike(target);
+  if (!element) return false;
+  const tag = element.tagName?.toUpperCase() ?? '';
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const type = (element.getAttribute?.('type') ?? 'text').toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  if (element.isContentEditable) return true;
+  const editable = element.getAttribute?.('contenteditable');
+  if (editable !== null && editable !== undefined && editable !== 'false') return true;
+  return (
+    typeof element.closest === 'function' &&
+    Boolean(element.closest('[contenteditable=""], [contenteditable="true"]'))
+  );
+}
+
+/**
+ * Space plays and pauses the preview wherever focus is (buttons, tabs, sliders, the timeline),
+ * except in text fields and modal dialogs. Held-down repeats are ignored so it toggles once.
+ */
+export function isPlayPauseKey(
+  event: ShortcutKeyEventLike & { readonly repeat?: boolean },
+): boolean {
+  if (event.key !== ' ' && event.code !== 'Space') return false;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+  if (event.repeat) return false;
+  if (isTextEntryTarget(event.target)) return false;
+  const element = asTargetLike(event.target);
+  if (typeof element?.closest === 'function' && element.closest('[aria-modal="true"]')) {
+    return false;
+  }
+  return true;
+}
+
 /** Resolves a keyboard event into a transient WorkspaceAction without overriding OS shortcuts. */
 export function resolveEditorShortcut(
   event: ShortcutKeyEventLike,

@@ -37,7 +37,7 @@ import {
   projectSnapshotToWorkspaceView,
   type WorkspaceProjectView,
 } from './editor/workspace-store.js';
-import { PlusIcon, SlidersIcon } from './ui/icons.js';
+import { NewChatIcon, SlidersIcon } from './ui/icons.js';
 import {
   EmptyState,
   IconButton,
@@ -800,7 +800,7 @@ export function App() {
         disabled={agentRunning || (chatMessages.length === 0 && !sessionSnap)}
         onClick={handleNewChat}
       >
-        <PlusIcon size={16} />
+        <NewChatIcon size={16} />
       </IconButton>
       <ToggleButton
         variant="ghost"
