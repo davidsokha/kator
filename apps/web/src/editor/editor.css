@@ -1887,7 +1887,8 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 8px;
+  /* Narrow clips keep a middle part to grab for moving. */
+  width: min(8px, 30%);
   z-index: 3;
   cursor: ew-resize;
   touch-action: none;
@@ -1914,4 +1915,14 @@
 .kator-timeline-notice svg {
   flex: none;
   color: var(--kator-status-warning);
+}
+
+/* Clips too narrow for a label: keep the outline, drop the header so text never spills over. */
+.kator-timeline-clip[data-compact='true'] {
+  border-radius: 2px;
+}
+
+.kator-timeline-clip[data-compact='true'] .kator-timeline-clip__header {
+  visibility: hidden;
+  padding: 0;
 }

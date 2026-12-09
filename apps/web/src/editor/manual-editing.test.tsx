@@ -156,6 +156,40 @@ describe('timeline drag editing', () => {
     expect(disabled.onSubmitEdit).not.toHaveBeenCalled();
   });
 
+  it('draws short clips inside their own time span instead of over their neighbours', () => {
+    const base = project();
+    // Split leftovers: 15, 4, 1 and 20 frames, end to end, at a zoom where a frame is ~3 px.
+    const lengths = [15, 4, 1, 20];
+    let at = 0;
+    const clips = lengths.map((length, index) => {
+      const clip = {
+        ...base.clips[0]!,
+        id: `clip-${String(index + 1)}`,
+        label: `part ${String(index + 1)}`,
+        startTime: t(at),
+        durationTime: t(length),
+        sourceIn: t(at),
+        sourceOut: t(at + length),
+      };
+      at += length;
+      return clip;
+    });
+    renderTimeline({ project: { ...base, clips }, zoomPxPerSecond: 80 });
+    const boxes = clips.map((clip) => {
+      const element = screen.getByRole('button', { name: new RegExp(`^${clip.label} on V1`) });
+      return {
+        left: parseFloat(element.style.left),
+        right: parseFloat(element.style.left) + parseFloat(element.style.width),
+        compact: element.getAttribute('data-compact'),
+      };
+    });
+    for (let i = 0; i + 1 < boxes.length; i += 1) {
+      expect(boxes[i]!.right).toBeLessThanOrEqual(boxes[i + 1]!.left);
+    }
+    // The 4- and 1-frame clips are too narrow for a label.
+    expect(boxes.map((box) => box.compact)).toEqual([null, 'true', 'true', null]);
+  });
+
   it('shows a refused edit on the timeline', () => {
     renderTimeline({ notice: 'The edit was not applied because a lock protects it.' });
     expect(screen.getByRole('status').textContent).toContain('a lock protects it');

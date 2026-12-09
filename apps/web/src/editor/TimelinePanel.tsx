@@ -78,6 +78,9 @@ interface ClipDragState {
   plan: EditPlan | null;
 }
 
+/** Below this width a clip shows no label or badges, only its outline and thumbnail. */
+const COMPACT_CLIP_PX = 24;
+
 /** Pointer travel before a press on a clip becomes a drag rather than a click. */
 const DRAG_THRESHOLD_PX = 4;
 
@@ -319,7 +322,12 @@ const TimelineTracks = memo(function TimelineTracks({
                 const leftPx = clipPreview
                   ? framesToPx(clipPreview.start) + LANE_LEAD_PX
                   : startSec * zoomPxPerSecond + LANE_LEAD_PX;
-                const widthPx = Math.max(26, durSec * zoomPxPerSecond - 2);
+                // Draw each clip within its own time span. A minimum width made short clips (for
+                // example a few frames left by a split) look as if they overlapped their
+                // neighbours. A 2 px gap separates adjacent clips when there is room for it.
+                const spanPx = durSec * zoomPxPerSecond;
+                const widthPx = spanPx >= 6 ? spanPx - 2 : Math.max(1, spanPx - 0.5);
+                const compact = widthPx < COMPACT_CLIP_PX;
                 const canTrim = canEdit && !isPropertyLocked(clip, 'trim');
                 const canMove = canEdit && !isPropertyLocked(clip, 'move');
                 const selected = selectedClipIdSet.has(clip.id);
@@ -347,6 +355,8 @@ const TimelineTracks = memo(function TimelineTracks({
                     aria-selected={selected}
                     aria-label={`${clip.label} on ${track.label}${clip.locked ? ', locked' : ''}${clip.missing ? ', missing media' : ''}`}
                     data-movable={canMove ? 'true' : undefined}
+                    data-compact={compact ? 'true' : undefined}
+                    title={compact ? clip.label : undefined}
                     data-dragging={clipPreview ? 'true' : undefined}
                     onPointerDown={(event) => handleClipPointerDown(event, clip)}
                     onPointerMove={handleClipPointerMove}
