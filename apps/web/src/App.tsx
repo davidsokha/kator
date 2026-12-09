@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { EditCommand, ProjectMetadata, ProviderKind } from '@kator/contracts';
+import type { EditCommand, ProjectMetadata, ProposalRecord, ProviderKind } from '@kator/contracts';
 import type { ParsedFilmDocument } from '@kator/core';
 import {
   KatorAgentRpcClient,
@@ -328,10 +328,9 @@ export function App() {
           setSessionSnap(detail);
           if (detail.session.status !== 'running') {
             appendSettledTurnMessage(detail);
-            const refreshed = await client.getProjectSnapshot(activeProjectId);
-            if (!cancelled) {
-              acceptServerSnapshot(refreshed);
-            }
+            // Not tied to this effect: setting the settled session above re-runs the effect and
+            // marks it cancelled, which used to drop this refresh and hide the new proposal.
+            await handleRefreshProject();
           }
         })
         .catch(() => {});
@@ -756,7 +755,14 @@ export function App() {
         : (localFixture ?? devFixture),
     [snapMetadata, snapDocument, serverMediaUrls, devMediaEntries, localFixture, devFixture],
   );
-  const allProposals = projectSnap?.proposals ?? sessionSnap?.proposals ?? [];
+  // The project's list is authoritative; the session's covers a proposal staged since the last
+  // project refresh.
+  const allProposals = useMemo(() => {
+    const byId = new Map<string, ProposalRecord>();
+    for (const p of sessionSnap?.proposals ?? []) byId.set(p.proposalId, p);
+    for (const p of projectSnap?.proposals ?? []) byId.set(p.proposalId, p);
+    return [...byId.values()];
+  }, [projectSnap?.proposals, sessionSnap?.proposals]);
   const activeProposal = sessionSnap?.proposals[0] ?? projectSnap?.proposals[0] ?? null;
   const activeRevision = projectSnap?.metadata.activeRevision ?? 'none';
   const hasUnreconciled = (projectSnap?.unreconciledJournals.length ?? 0) > 0;

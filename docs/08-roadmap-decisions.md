@@ -132,6 +132,15 @@ Keep the canonical composition, server command validation, staged proposals and 
 
 No workspace screenshots are committed. The earlier review screenshots showed fixture media that was removed. Deterministic workspace fixtures, with explicit baseline review, remain open Gate 4 evidence.
 
+**Agent chat panel (2026-12-09):** reworked after owner feedback that the chat was hard to use, taking interaction ideas (not visuals or code) from OpenFilm's chat.
+- The conversation reads as your messages in bubbles and the agent's replies as plain text. The header shows the chat's first request, a new-chat button and connection settings. The revision and provider are no longer shown there.
+- The agent's work folds into one line, "Worked 3s · 2 steps". Opening it shows each step as an action ("Read the project"), with the raw tool name in a tooltip, the agent's notes, and token usage, or "Token usage unavailable". A duration that is unknown is left out rather than shown as 0.
+- A proposal shows as a card in plain words: status, clips changed and length change. An out-of-date or invalid proposal says why it can't be accepted. Accept and Reject still use the existing approve and reject path. The raw proposal ID is no longer shown.
+- Provider consent is still explicit and per provider. The checkbox is replaced by a sentence saying where messages go and an "Allow" button. Changing provider still asks again.
+- The composer grows with its text. It holds the provider picker, the model name and a Send button, which becomes Stop while the agent works. Enter sends and Shift+Enter adds a line. Server, project and token fields stay in connection settings.
+- Fixed an existing bug where a finished turn's project refresh was dropped, so the new proposal never appeared in the chat. The chat now also shows proposals the session knows about before the project refresh arrives.
+- Not changed: the panel's width and placement in the right tab. At the 900×670 stress size, the thread has about 200 px of height.
+
 **Revisit trigger:**
 - OpenFilm publishes embeddable editor components under compatible terms.
 - A measured DOM timeline bottleneck appears in Gate 6.

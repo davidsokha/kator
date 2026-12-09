@@ -1,0 +1,211 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ProposalRecord } from '@kator/contracts';
+import { createRationalTime } from '@kator/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SessionSnapshotResponse } from '../agent-client.js';
+import {
+  AgentChatPanel,
+  formatWorkedDuration,
+  formatWorkedSummary,
+  type AgentChatPanelProps,
+  type ChatTurnMessage,
+} from './AgentChatPanel.js';
+
+afterEach(() => cleanup());
+
+const proposal = (overrides: Partial<ProposalRecord> = {}): ProposalRecord =>
+  ({
+    proposalId: 'prop-1',
+    sessionId: 'sess-1',
+    status: 'reviewable',
+    baseRevision: 'rev-0003',
+    diff: {
+      baseRevision: 'rev-0003',
+      affectedClipIds: ['clip-01', 'clip-02'],
+      beforeDuration: createRationalTime('300', 30, 1),
+      afterDuration: createRationalTime('264', 30, 1),
+      deltaSeconds: -1.2,
+      diagnostics: [],
+    },
+    ...overrides,
+  }) as ProposalRecord;
+
+const MESSAGES: ChatTurnMessage[] = [
+  { id: 'u1', role: 'user', text: 'Trim the intro', timestamp: '2026-12-09T10:00:00Z' },
+  {
+    id: 'a1',
+    role: 'assistant',
+    text: 'I trimmed the intro to 5 seconds.',
+    toolCalls: [
+      { name: 'get_project_summary', seq: 2, timestamp: '2026-12-09T10:00:01Z' },
+      { name: 'propose_revision', seq: 3, timestamp: '2026-12-09T10:00:02Z' },
+    ],
+    durationMs: 3100,
+    proposalId: 'prop-1',
+    timestamp: '2026-12-09T10:00:03Z',
+  },
+];
+
+function renderPanel(overrides: Partial<AgentChatPanelProps> = {}) {
+  const props: AgentChatPanelProps = {
+    providerOptions: [
+      { value: 'mock', label: 'Mock (CI)' },
+      { value: 'claude', label: 'Claude Code CLI' },
+    ],
+    provider: 'mock',
+    model: 'mock-v1',
+    prompt: '',
+    consentGranted: true,
+    serverUrl: 'http://127.0.0.1:4173',
+    projectId: 'proj-1',
+    token: 'secret',
+    connected: true,
+    activeRevision: 'rev-0003',
+    hasUnreconciled: false,
+    sessionSnap: null,
+    proposals: [proposal()],
+    messages: [],
+    liveEvents: [],
+    turnStartedAtMs: null,
+    rpcError: null,
+    onProviderChange: vi.fn(),
+    onModelChange: vi.fn(),
+    onPromptChange: vi.fn(),
+    onConsentChange: vi.fn(),
+    onServerUrlChange: vi.fn(),
+    onProjectIdChange: vi.fn(),
+    onTokenChange: vi.fn(),
+    onRefreshProject: vi.fn(),
+    onSendMessage: vi.fn(),
+    onCancelSession: vi.fn(),
+    onNewChat: vi.fn(),
+    onApproveProposal: vi.fn(),
+    onRejectProposal: vi.fn(),
+    ...overrides,
+  };
+  render(<AgentChatPanel {...props} />);
+  return props;
+}
+
+describe('worked summary', () => {
+  it('formats durations and never invents one', () => {
+    expect(formatWorkedDuration(41_200)).toBe('41s');
+    expect(formatWorkedDuration(186_000)).toBe('3m 06s');
+    expect(formatWorkedDuration(undefined)).toBeNull();
+    expect(formatWorkedSummary(undefined, 3)).toBe('Worked · 3 steps');
+    expect(formatWorkedSummary(3100, 1)).toBe('Worked 3s · 1 step');
+  });
+});
+
+describe('AgentChatPanel', () => {
+  it('shows the conversation as bubbles and replies, with the work folded into one line', () => {
+    renderPanel({ messages: MESSAGES });
+    expect(screen.getByText('Trim the intro', { selector: '.kator-chat-bubble' })).toBeTruthy();
+    expect(screen.getByText('I trimmed the intro to 5 seconds.')).toBeTruthy();
+    expect(screen.getByText('Worked 3s · 2 steps')).toBeTruthy();
+    // Tool steps read as actions; the raw tool name is only a tooltip.
+    expect(screen.getByText('Read the project').closest('li')?.getAttribute('title')).toBe(
+      'get_project_summary',
+    );
+    // The header names the chat by its first request, not by revision or provider.
+    expect(document.querySelector('.kator-chat-header__title')?.textContent).toBe('Trim the intro');
+  });
+
+  it('presents a proposal in plain words and accepts or rejects it', () => {
+    const props = renderPanel({ messages: MESSAGES });
+    const card = screen.getByRole('region', { name: 'Proposed edit' });
+    expect(card.textContent).toContain('Ready to review');
+    expect(card.textContent).toContain('Changes 2 clips · length −1.2s');
+    expect(card.textContent).not.toContain('prop-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    expect(props.onApproveProposal).toHaveBeenCalledWith('prop-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(props.onRejectProposal).toHaveBeenCalledWith('prop-1');
+  });
+
+  it('explains why an out-of-date proposal cannot be accepted', () => {
+    renderPanel({ messages: MESSAGES, activeRevision: 'rev-0004' });
+    const card = screen.getByRole('region', { name: 'Proposed edit' });
+    expect(card.textContent).toContain('Out of date');
+    expect(card.textContent).toContain('The project changed after this was proposed');
+    expect((screen.getByRole('button', { name: 'Accept' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it('says why an invalid proposal cannot be applied instead of counting warnings', () => {
+    renderPanel({
+      messages: MESSAGES,
+      proposals: [
+        proposal({
+          status: 'invalid',
+          diff: {
+            ...proposal().diff,
+            affectedClipIds: [],
+            diagnostics: [{ code: 'SOURCE_RANGE_OUT_OF_BOUNDS', message: 'sourceOut exceeds' }],
+          },
+        }),
+      ],
+    });
+    const card = screen.getByRole('region', { name: 'Proposed edit' });
+    expect(card.textContent).toContain('Not valid');
+    expect(card.textContent).toContain("goes past the end of a clip's source media");
+    expect(card.textContent).not.toContain('warning');
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+  });
+
+  it('asks for permission in plain words before the first message, per provider', () => {
+    const props = renderPanel({ consentGranted: false, provider: 'claude', prompt: 'hi' });
+    expect(
+      screen.getByText(/go to Claude Code CLI, using your own Anthropic account/),
+    ).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    expect(props.onConsentChange).toHaveBeenCalledWith(true);
+  });
+
+  it('sends on Enter, keeps Shift+Enter for a new line', () => {
+    const props = renderPanel({ prompt: 'Cut a 15-second version' });
+    const box = screen.getByRole('textbox', { name: 'Message the agent' });
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(props.onSendMessage).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(props.onSendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows real progress while the agent works and offers Stop instead of Send', () => {
+    const running = {
+      session: { status: 'running', usage: { available: false } },
+    } as unknown as SessionSnapshotResponse;
+    const props = renderPanel({
+      messages: [MESSAGES[0]!],
+      sessionSnap: running,
+      turnStartedAtMs: Date.now() - 2000,
+      liveEvents: [
+        {
+          seq: 1,
+          type: 'tool.called',
+          payload: { toolName: 'find_shots' },
+          timestamp: '2026-12-09T10:00:00Z',
+        } as never,
+      ],
+    });
+    const status = screen.getByRole('status');
+    expect(status.textContent).toMatch(/Working 2s · 1 step/);
+    expect(status.textContent).toContain('Looked through the shots');
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop the agent' }));
+    expect(props.onCancelSession).toHaveBeenCalled();
+  });
+
+  it('offers suggestions only when connected, and fills the composer with one', () => {
+    const props = renderPanel();
+    fireEvent.click(screen.getByRole('button', { name: 'Trim the intro to 5 seconds' }));
+    expect(props.onPromptChange).toHaveBeenCalledWith('Trim the intro to 5 seconds');
+    cleanup();
+    renderPanel({ connected: false, token: '' });
+    expect(screen.getByText('Not connected to a project.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Trim the intro to 5 seconds' })).toBeNull();
+  });
+});
