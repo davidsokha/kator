@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ProviderKind } from '@kator/contracts';
+import type { EditCommand, ProjectMetadata, ProviderKind } from '@kator/contracts';
+import type { ParsedFilmDocument } from '@kator/core';
 import {
   KatorAgentRpcClient,
   alignLoopbackServerUrl,
@@ -10,12 +11,20 @@ import {
 import { AgentChatPanel, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import { EditorShell } from './editor/EditorShell.js';
 import {
+  EMPTY_HISTORY,
   describeHistoryError,
   keepStepAfterRefusal,
   pushHistoryStep,
   reverseStepFor,
-  type HistoryStep,
+  type EditHistory,
 } from './editor/edit-history.js';
+import {
+  MAX_QUEUED_EDITS,
+  predictEdit,
+  replayPendingEdits,
+  type ProjectState,
+  type QueuedEdit,
+} from './editor/optimistic-edit.js';
 import { describeEditError, type PlannedEdit } from './editor/edit-planning.js';
 import {
   buildLocalMediaWorkspaceView,
@@ -85,13 +94,22 @@ export function App() {
   const [sessionSnap, setSessionSnap] = useState<SessionSnapshotResponse | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatTurnMessage[]>([]);
   const [turnStartedAtMs, setTurnStartedAtMs] = useState<number | null>(null);
-  const [undoStack, setUndoStack] = useState<HistoryStep[]>([]);
-  const [redoStack, setRedoStack] = useState<HistoryStep[]>([]);
+  const [history, setHistory] = useState<EditHistory>(EMPTY_HISTORY);
+  // The history as of the latest queued edit; handlers read it between renders.
+  const historyRef = useRef<EditHistory>(EMPTY_HISTORY);
   const [editError, setEditError] = useState<string | null>(null);
   // One project mutation (edit, undo, redo, restore) at a time. A ref rather than state: held
   // keys repeat faster than React re-renders, and flipping a busy flag re-rendered the whole
   // editor before the request was even sent.
   const mutationInFlightRef = useRef(false);
+  const restoreInFlightRef = useRef(false);
+  // Edits shown on screen but not yet confirmed by the server, oldest first.
+  const editQueueRef = useRef<QueuedEdit[]>([]);
+  const editQueueProcessingRef = useRef(false);
+  // The server's latest accepted state while edits are queued.
+  const confirmedRef = useRef<ProjectState | null>(null);
+  // The state on screen, including queued edits; the base for the next edit.
+  const displayRef = useRef<ProjectState | null>(null);
   // Counts locally applied server results, so a slower background refresh cannot replace them.
   const snapVersionRef = useRef(0);
   const [devMediaEntries, setDevMediaEntries] = useState<readonly DevLocalMediaEntry[]>([]);
@@ -312,7 +330,7 @@ export function App() {
             appendSettledTurnMessage(detail);
             const refreshed = await client.getProjectSnapshot(activeProjectId);
             if (!cancelled) {
-              setProjectSnap(refreshed);
+              acceptServerSnapshot(refreshed);
             }
           }
         })
@@ -331,8 +349,9 @@ export function App() {
     const startedAt = snapVersionRef.current;
     try {
       const snap = await client.getProjectSnapshot(projectId.trim());
-      // An edit accepted while this request was in flight is newer than this response.
-      if (snapVersionRef.current !== startedAt) return;
+      // An edit shown or accepted while this request was in flight is newer than this response;
+      // queued edits refresh again once the server has confirmed them.
+      if (snapVersionRef.current !== startedAt || editQueueRef.current.length > 0) return;
       // Keep the current project objects when the refresh brings the same project, so the
       // timeline and preview are not rebuilt for an identical state.
       setProjectSnap((prev) =>
@@ -404,7 +423,7 @@ export function App() {
         if (detail.session.status !== 'running') {
           appendSettledTurnMessage(detail);
           const refreshed = await client.getProjectSnapshot(targetProjectId);
-          setProjectSnap(refreshed);
+          acceptServerSnapshot(refreshed);
         }
       } else {
         lastProcessedSeqRef.current = 0;
@@ -420,7 +439,7 @@ export function App() {
         if (detail.session.status !== 'running') {
           appendSettledTurnMessage(detail);
           const refreshed = await client.getProjectSnapshot(targetProjectId);
-          setProjectSnap(refreshed);
+          acceptServerSnapshot(refreshed);
         }
       }
     } catch (err) {
@@ -456,6 +475,32 @@ export function App() {
     }
   }
 
+  function updateHistory(next: EditHistory) {
+    historyRef.current = next;
+    setHistory(next);
+  }
+
+  /** Records a checkpoint restore or proposal approval; its undo restores `prevRevision`. */
+  function recordRestoreStep(prevRevision: string) {
+    updateHistory({
+      undo: pushHistoryStep(historyRef.current.undo, { kind: 'restore', revisionId: prevRevision }),
+      redo: [],
+    });
+  }
+
+  /** Puts a project state on screen and marks it newer than any refresh already in flight. */
+  function showProjectState(metadata: ProjectMetadata, document: ParsedFilmDocument) {
+    displayRef.current = { metadata, document };
+    snapVersionRef.current += 1;
+    setProjectSnap((prev) => (prev ? { ...prev, metadata, document } : prev));
+  }
+
+  /** Accepts a full snapshot from the server unless edits are still waiting to be confirmed. */
+  function acceptServerSnapshot(snap: ProjectSnapshotResponse) {
+    if (editQueueRef.current.length > 0) return;
+    setProjectSnap(snap);
+  }
+
   /** Restores a checkpoint chosen from the checkpoint list; undo restores the one before it. */
   async function handleRestoreRevision(targetRevisionId: string) {
     if (!client || !projectSnap || mutationInFlightRef.current) return;
@@ -468,8 +513,7 @@ export function App() {
         targetRevisionId,
       );
       const shown = applyAcceptedState(restored);
-      setUndoStack((prev) => pushHistoryStep(prev, { kind: 'restore', revisionId: prevRevision }));
-      setRedoStack([]);
+      recordRestoreStep(prevRevision);
       if (shown) void handleRefreshProject();
       else await handleRefreshProject();
     } catch (e) {
@@ -480,96 +524,172 @@ export function App() {
   }
 
   /**
-   * Applies the top undo (or redo) step. A command step goes through the same revision-checked
-   * command path as any edit, against the current revision, so changes made since the original
-   * edit (including agent edits) are kept. Its own reverse is computed from the project as it is
-   * now and becomes the matching redo (or undo) step.
+   * Shows an edit, undo or redo at once and queues it for the server. The predicted result comes
+   * from the same `@kator/core` compiler the server runs. The server still decides: each queued
+   * edit is sent through the revision-checked command path against the revision the previous one
+   * produced, and a refusal puts the server's state back on screen and drops the edits after it.
+   * Returns false when the edit was refused locally and nothing was queued.
    */
-  async function handleHistoryStep(direction: 'undo' | 'redo') {
-    const stack = direction === 'undo' ? undoStack : redoStack;
-    const step = stack[stack.length - 1];
-    if (!step || !client || !projectSnap || mutationInFlightRef.current) return;
-    const setFrom = direction === 'undo' ? setUndoStack : setRedoStack;
-    const setTo = direction === 'undo' ? setRedoStack : setUndoStack;
-    const { projectId: activeProjectId, activeRevision: baseRevision } = projectSnap.metadata;
-    const before = projectSnap.document;
-    mutationInFlightRef.current = true;
+  function enqueueEdit(commands: readonly EditCommand[], label: QueuedEdit['label']): boolean {
+    const shown = displayRef.current;
+    if (!client || !shown || restoreInFlightRef.current) return false;
+    if (editQueueRef.current.length >= MAX_QUEUED_EDITS) {
+      setEditError('Still saving earlier edits. Try again in a moment.');
+      return false;
+    }
+    const history = historyRef.current;
+    const prediction = predictEdit(shown.metadata, shown.document, commands);
+    if (!prediction.ok) {
+      if (label === 'edit') {
+        setEditError(describeEditError(prediction.message));
+      } else {
+        setEditError(describeHistoryError(label, prediction.message));
+        if (!keepStepAfterRefusal(prediction.message)) {
+          updateHistory({ ...history, [label]: history[label].slice(0, -1) });
+        }
+      }
+      return false;
+    }
+
+    const reverse = reverseStepFor(shown.document, commands, shown.metadata.activeRevision);
+    if (label === 'edit') {
+      updateHistory({ undo: pushHistoryStep(history.undo, reverse), redo: [] });
+    } else {
+      const other = label === 'undo' ? 'redo' : 'undo';
+      updateHistory({
+        ...history,
+        [label]: history[label].slice(0, -1),
+        [other]: pushHistoryStep(history[other], reverse),
+      } as EditHistory);
+    }
+    if (editQueueRef.current.length === 0) confirmedRef.current = shown;
+    editQueueRef.current.push({ commands, label, historyBefore: history });
     setEditError(null);
-    setRpcError(null);
-    let refresh: Promise<void> | null = null;
+    showProjectState(shown.metadata, prediction.document);
+    void processEditQueue();
+    return true;
+  }
+
+  /** Sends queued edits to the server one at a time, in order. */
+  async function processEditQueue() {
+    if (editQueueProcessingRef.current || !client) return;
+    editQueueProcessingRef.current = true;
+    mutationInFlightRef.current = true;
     try {
-      const result =
-        step.kind === 'commands'
-          ? await client.applyHumanEdit(activeProjectId, {
-              projectId: activeProjectId,
-              baseRevision,
-              requestId: `human-${direction}-${crypto.randomUUID()}`,
-              actor: 'human',
-              commands: step.commands,
-            })
-          : await client.restoreCheckpoint(activeProjectId, step.revisionId);
-      const opposite: HistoryStep =
-        step.kind === 'commands'
-          ? reverseStepFor(before, step.commands, baseRevision)
-          : { kind: 'restore', revisionId: baseRevision };
-      setFrom((prev) => prev.slice(0, -1));
-      setTo((prev) => pushHistoryStep(prev, opposite));
-      if (applyAcceptedState(result)) refresh = handleRefreshProject();
-      else await handleRefreshProject();
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (!keepStepAfterRefusal(message)) setFrom((prev) => prev.slice(0, -1));
-      setEditError(describeHistoryError(direction, message));
-      await handleRefreshProject();
+      while (editQueueRef.current.length > 0) {
+        const job = editQueueRef.current[0]!;
+        const confirmed = confirmedRef.current;
+        if (!confirmed) break;
+        const { projectId: activeProjectId, activeRevision } = confirmed.metadata;
+        try {
+          const result = await client.applyHumanEdit(activeProjectId, {
+            projectId: activeProjectId,
+            baseRevision: activeRevision,
+            requestId: `human-${job.label}-${crypto.randomUUID()}`,
+            actor: 'human',
+            commands: job.commands,
+          });
+          editQueueRef.current.shift();
+          if (!isAcceptedMutation(result)) {
+            // Accepted, but without the new state: drop the rest and load the project.
+            editQueueRef.current = [];
+            break;
+          }
+          confirmedRef.current = { metadata: result.metadata, document: result.document };
+          const waiting = editQueueRef.current;
+          const replayed = replayPendingEdits(
+            result.metadata,
+            result.document,
+            waiting.map((w) => w.commands),
+          );
+          if (replayed) {
+            showProjectState(result.metadata, replayed);
+          } else {
+            updateHistory(waiting[0]!.historyBefore);
+            editQueueRef.current = [];
+            showProjectState(result.metadata, result.document);
+            setEditError('Some edits could not be applied after the project changed.');
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          const before = job.historyBefore;
+          if (job.label === 'edit' || keepStepAfterRefusal(message)) {
+            updateHistory(before);
+          } else {
+            updateHistory({ ...before, [job.label]: before[job.label].slice(0, -1) });
+          }
+          editQueueRef.current = [];
+          showProjectState(confirmed.metadata, confirmed.document);
+          setEditError(
+            job.label === 'edit'
+              ? describeEditError(message)
+              : describeHistoryError(job.label, message),
+          );
+        }
+      }
     } finally {
+      editQueueProcessingRef.current = false;
       mutationInFlightRef.current = false;
     }
-    await refresh;
+    // Checkpoints and proposal status, and the project itself if it moved on.
+    await handleRefreshProject();
   }
 
   /**
-   * Sends one manual edit through the server's revision-checked command path. The server
-   * validates it again; a refused edit changes nothing and is reported on the timeline. The
-   * project is refreshed either way, so a stale timeline is replaced by the current one.
+   * Undoes or redoes the top history step. A command step is queued like any edit, so it keeps
+   * changes made to other clips since (including agent edits). A restore step restores its
+   * checkpoint once no edits are waiting.
    */
-  async function handleSubmitEdit(plan: PlannedEdit) {
+  function handleHistoryStep(direction: 'undo' | 'redo') {
+    const step = historyRef.current[direction].at(-1);
+    if (!step) return;
+    if (step.kind === 'commands') {
+      enqueueEdit(step.commands, direction);
+    } else {
+      void restoreHistoryStep(direction, step.revisionId);
+    }
+  }
+
+  async function restoreHistoryStep(direction: 'undo' | 'redo', revisionId: string) {
     if (!client || !projectSnap || mutationInFlightRef.current) return;
-    const { projectId: activeProjectId, activeRevision: baseRevision } = projectSnap.metadata;
-    const before = projectSnap.document;
+    const { projectId: activeProjectId, activeRevision: prevRevision } = projectSnap.metadata;
+    const other = direction === 'undo' ? 'redo' : 'undo';
     mutationInFlightRef.current = true;
+    restoreInFlightRef.current = true;
     setEditError(null);
-    let refresh: Promise<void> | null = null;
+    setRpcError(null);
     try {
-      const result = await client.applyHumanEdit(activeProjectId, {
-        projectId: activeProjectId,
-        baseRevision,
-        requestId: `human-${crypto.randomUUID()}`,
-        actor: 'human',
-        commands: plan.commands,
-      });
-      setUndoStack((prev) =>
-        pushHistoryStep(prev, reverseStepFor(before, plan.commands, baseRevision)),
-      );
-      setRedoStack([]);
-      // The accepted state is on screen now; the rest of the snapshot follows in the background.
-      if (applyAcceptedState(result)) refresh = handleRefreshProject();
-      else await handleRefreshProject();
+      const result = await client.restoreCheckpoint(activeProjectId, revisionId);
+      const history = historyRef.current;
+      updateHistory({
+        ...history,
+        [direction]: history[direction].slice(0, -1),
+        [other]: pushHistoryStep(history[other], { kind: 'restore', revisionId: prevRevision }),
+      } as EditHistory);
+      applyAcceptedState(result);
     } catch (err) {
-      setEditError(describeEditError(err instanceof Error ? err.message : String(err)));
-      // A refused edit may mean the project moved on; load it before the next edit is allowed.
-      await handleRefreshProject();
+      setEditError(
+        describeHistoryError(direction, err instanceof Error ? err.message : String(err)),
+      );
     } finally {
       mutationInFlightRef.current = false;
+      restoreInFlightRef.current = false;
     }
-    await refresh;
+    await handleRefreshProject();
+  }
+
+  /** Queues one manual edit; it shows at once and the server confirms it in the background. */
+  function handleSubmitEdit(plan: PlannedEdit): Promise<void> {
+    enqueueEdit(plan.commands, 'edit');
+    return Promise.resolve();
   }
 
   function handleUndo() {
-    void handleHistoryStep('undo');
+    handleHistoryStep('undo');
   }
 
   function handleRedo() {
-    void handleHistoryStep('redo');
+    handleHistoryStep('redo');
   }
 
   function handleApproveProposalById(proposalId: string) {
@@ -578,8 +698,7 @@ export function App() {
     void client
       .approveProposal(projectSnap.metadata.projectId, proposalId, activeRevision)
       .then(() => {
-        setUndoStack((prev) => pushHistoryStep(prev, { kind: 'restore', revisionId: prevRev }));
-        setRedoStack([]);
+        recordRestoreStep(prevRev);
         return handleRefreshProject();
       })
       .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
@@ -605,6 +724,11 @@ export function App() {
   // re-render every memoized panel below it.
   // Stable identities for the editor's callbacks, so a re-render of this component (for example
   // when the background refresh brings new checkpoints) does not re-render the timeline.
+  if (editQueueRef.current.length === 0) {
+    displayRef.current = projectSnap?.document
+      ? { metadata: projectSnap.metadata, document: projectSnap.document }
+      : null;
+  }
   const latestHandlersRef = useRef({ handleSubmitEdit, handleUndo, handleRedo });
   latestHandlersRef.current = { handleSubmitEdit, handleUndo, handleRedo };
   const stableSubmitEdit = useCallback(
@@ -751,10 +875,7 @@ export function App() {
                     activeRevision,
                   )
                   .then(() => {
-                    setUndoStack((prev) =>
-                      pushHistoryStep(prev, { kind: 'restore', revisionId: prevRev }),
-                    );
-                    setRedoStack([]);
+                    recordRestoreStep(prevRev);
                     return handleRefreshProject();
                   })
                   .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
@@ -817,8 +938,8 @@ export function App() {
       initialProject={workspaceProject}
       agentSlot={agentSlot}
       reviewSlot={reviewSlot}
-      canUndo={Boolean(client && projectSnap && !hasUnreconciled && undoStack.length > 0)}
-      canRedo={Boolean(client && projectSnap && !hasUnreconciled && redoStack.length > 0)}
+      canUndo={Boolean(client && projectSnap && !hasUnreconciled && history.undo.length > 0)}
+      canRedo={Boolean(client && projectSnap && !hasUnreconciled && history.redo.length > 0)}
       onUndo={stableUndo}
       onRedo={stableRedo}
       onSubmitEdit={stableSubmitEdit}

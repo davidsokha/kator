@@ -12,6 +12,13 @@ export type HistoryStep =
   | { readonly kind: 'commands'; readonly commands: readonly EditCommand[] }
   | { readonly kind: 'restore'; readonly revisionId: string };
 
+export interface EditHistory {
+  readonly undo: readonly HistoryStep[];
+  readonly redo: readonly HistoryStep[];
+}
+
+export const EMPTY_HISTORY: EditHistory = { undo: [], redo: [] };
+
 /** Undo history is bounded, like most editors; the oldest steps drop off first. */
 export const MAX_HISTORY_STEPS = 100;
 
