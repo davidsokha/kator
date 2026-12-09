@@ -112,10 +112,7 @@ describe('preview media errors', () => {
   it('disables speculative next-video preload and uses metadata preload by default on low profile', () => {
     const project: WorkspaceProjectView = {
       ...PROJECT,
-      media: [
-        ...PROJECT.media,
-        { ...PROJECT.media[0]!, id: 'm2', previewUrl: '/next.mp4' },
-      ],
+      media: [...PROJECT.media, { ...PROJECT.media[0]!, id: 'm2', previewUrl: '/next.mp4' }],
       clips: [
         ...PROJECT.clips,
         {

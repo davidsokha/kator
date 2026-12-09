@@ -14,10 +14,7 @@ import {
 } from '../ui/icons.js';
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 import { resumeSharedAudioContext } from './AudioLevelMeter.js';
-import {
-  PreviewSeekScheduler,
-  teardownMediaElement,
-} from './preview-seek-scheduler.js';
+import { PreviewSeekScheduler, teardownMediaElement } from './preview-seek-scheduler.js';
 import {
   formatTimebaseLabel,
   formatTimecode,
@@ -266,18 +263,14 @@ export function PreviewMonitor({
     );
   }
 
-  function requestVideoSeek(
-    video: HTMLVideoElement,
-    rawOffset: number,
-    immediate = true,
-  ) {
+  function requestVideoSeek(video: HTMLVideoElement, rawOffset: number, immediate = true) {
     seekScheduler.requestSeek(video, rawOffset, { immediate });
   }
 
-  // Advance source generation and explicitly tear down the old video element on source switch or unmount.
-  const sourceGeneration = seekScheduler.setSource(activePreviewUrl);
-
+  // Coordinate source generation and explicit media teardown strictly inside useEffect
+  // so render-time setSource() is never invalidated by the previous effect's cleanup.
   useEffect(() => {
+    seekScheduler.setSource(activePreviewUrl);
     const video = videoRef.current;
     return () => {
       seekScheduler.invalidate();
@@ -525,13 +518,15 @@ export function PreviewMonitor({
               onPlay={resumeSharedAudioContext}
               onLoadedMetadata={(event) => {
                 const video = event.currentTarget;
-                seekScheduler.onLoadedMetadata(video, offsetRef.current, sourceGeneration);
+                if (video !== videoRef.current) return;
+                seekScheduler.onLoadedMetadata(video, offsetRef.current, seekScheduler.generation);
                 if (isPlaying && video.paused) {
                   playMediaElement(video);
                 }
               }}
               onSeeked={(event) => {
-                seekScheduler.onSeeked(event.currentTarget, sourceGeneration);
+                if (event.currentTarget !== videoRef.current) return;
+                seekScheduler.onSeeked(event.currentTarget, seekScheduler.generation);
               }}
               onEnded={() => {
                 if (isPlaying) {

@@ -422,6 +422,14 @@ export function handleLocalRequest(
   // 540p short-GOP editing proxy using the same per-asset grant as the media route.
   const proxyMatch = runtime ? MEDIA_PROXY_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && proxyMatch?.[1] && proxyMatch[2]) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      writeJson(res, 403, { error: 'FORBIDDEN_ORIGIN' });
+      return;
+    }
     const url = new URL(req.url ?? '/', 'http://kator.invalid');
     const metadata = runtime.projectManager.readState().metadata;
     const projectId = proxyMatch[1];
@@ -439,16 +447,15 @@ export function handleLocalRequest(
       writeJson(res, 404, { error: 'NOT_FOUND' });
       return;
     }
-    const ac = new AbortController();
-    req.once('close', () => ac.abort());
+    // Keep job ownership decoupled from individual request lifecycles so normal request-end
+    // or one disconnected subscriber cannot cancel generation for other waiting clients.
     void (async () => {
       try {
         const proxyPath = await proxyManagerFor(runtime, projectId).ensureProxy({
           sourcePath: asset.locator,
           fingerprint: asset.sha256,
-          signal: ac.signal,
         });
-        if (ac.signal.aborted || res.destroyed) return;
+        if (res.destroyed || res.writableEnded) return;
         serveDerivedFile(req, res, {
           url,
           metadata,
@@ -468,10 +475,16 @@ export function handleLocalRequest(
   }
 
   // Low-resolution JPEG contact sheet for fast-drag scrubbing.
-  const sheetMatch = runtime
-    ? MEDIA_CONTACT_SHEET_ROUTE.exec(req.url?.split('?')[0] ?? '')
-    : null;
+  const sheetMatch = runtime ? MEDIA_CONTACT_SHEET_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && sheetMatch?.[1] && sheetMatch[2]) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      writeJson(res, 403, { error: 'FORBIDDEN_ORIGIN' });
+      return;
+    }
     const url = new URL(req.url ?? '/', 'http://kator.invalid');
     const metadata = runtime.projectManager.readState().metadata;
     const projectId = sheetMatch[1];
@@ -489,17 +502,19 @@ export function handleLocalRequest(
       writeJson(res, 404, { error: 'NOT_FOUND' });
       return;
     }
-    const ac = new AbortController();
-    req.once('close', () => ac.abort());
+    const assetDurationSeconds =
+      asset.duration && asset.duration.rateDenominator > 0
+        ? (Number(asset.duration.ticks) * asset.duration.rateDenominator) /
+          asset.duration.rateNumerator
+        : 10;
     void (async () => {
       try {
         const sheet = await proxyManagerFor(runtime, projectId).ensureContactSheet({
           sourcePath: asset.locator,
           fingerprint: asset.sha256,
-          durationSeconds: 30,
-          signal: ac.signal,
+          durationSeconds: Math.max(0.5, assetDurationSeconds),
         });
-        if (ac.signal.aborted || res.destroyed) return;
+        if (res.destroyed || res.writableEnded) return;
         if (url.searchParams.get('meta') === '1') {
           writeJson(res, 200, {
             assetId,

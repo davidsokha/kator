@@ -27,11 +27,7 @@ export const MEDIA_CONTACT_SHEET_ROUTE =
   /^\/api\/projects\/([A-Za-z0-9._-]{1,128})\/media\/([A-Za-z0-9._-]{1,128})\/contact-sheet$/;
 
 export type VideoEncoderBackend =
-  | 'h264_qsv'
-  | 'h264_amf'
-  | 'h264_nvenc'
-  | 'h264_videotoolbox'
-  | 'libx264';
+  'h264_qsv' | 'h264_amf' | 'h264_nvenc' | 'h264_videotoolbox' | 'libx264';
 
 export interface EncoderProbeResult {
   readonly encoder: VideoEncoderBackend;
@@ -86,18 +82,7 @@ export function buildProxyFfmpegArgs(input: {
 
   const encoderArgs: string[] =
     input.encoder === 'libx264'
-      ? [
-          '-c:v',
-          'libx264',
-          '-preset',
-          'veryfast',
-          '-tune',
-          'fastdecode',
-          '-crf',
-          '23',
-          '-bf',
-          '0',
-        ]
+      ? ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'fastdecode', '-crf', '23', '-bf', '0']
       : ['-c:v', input.encoder, '-bf', '0'];
 
   return [
@@ -219,11 +204,13 @@ function runFfmpeg(
  * Probes hardware H.264 encoders using a real short synthetic encode rather than capability lists.
  * Falls back deterministically to `libx264` when no hardware encoder succeeds.
  */
-export async function probeH264Encoder(options: {
-  readonly ffmpegBin?: string;
-  readonly candidates?: readonly VideoEncoderBackend[];
-  readonly timeoutMs?: number;
-} = {}): Promise<EncoderProbeResult> {
+export async function probeH264Encoder(
+  options: {
+    readonly ffmpegBin?: string;
+    readonly candidates?: readonly VideoEncoderBackend[];
+    readonly timeoutMs?: number;
+  } = {},
+): Promise<EncoderProbeResult> {
   const candidates: readonly VideoEncoderBackend[] =
     options.candidates ??
     (process.platform === 'darwin'

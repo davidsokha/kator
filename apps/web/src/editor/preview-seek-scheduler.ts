@@ -128,7 +128,11 @@ export class PreviewSeekScheduler {
     const target = clampMediaOffset(media, rawOffsetSeconds);
     this.#activeMedia = media;
 
-    if (!this.#inFlight && !media.seeking && Math.abs(media.currentTime - target) <= this.#epsilon) {
+    if (
+      !this.#inFlight &&
+      !media.seeking &&
+      Math.abs(media.currentTime - target) <= this.#epsilon
+    ) {
       this.#pendingTarget = null;
       this.#clearRateLimitTimer();
       return false;

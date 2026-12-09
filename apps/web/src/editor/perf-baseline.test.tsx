@@ -151,7 +151,11 @@ describe('Gate 6 / PERF-01 deterministic preview harness', () => {
         let currentTimeValue = 0;
         Object.defineProperty(video, 'readyState', { configurable: true, value: 4 });
         Object.defineProperty(video, 'duration', { configurable: true, value: 10 });
-        Object.defineProperty(video, 'seeking', { configurable: true, writable: true, value: false });
+        Object.defineProperty(video, 'seeking', {
+          configurable: true,
+          writable: true,
+          value: false,
+        });
         Object.defineProperty(video, 'currentTime', {
           configurable: true,
           get: () => currentTimeValue,
@@ -178,7 +182,10 @@ describe('Gate 6 / PERF-01 deterministic preview harness', () => {
         />,
       );
       instrumentVideos();
-      maxConcurrentVideos = Math.max(maxConcurrentVideos, container.querySelectorAll('video').length);
+      maxConcurrentVideos = Math.max(
+        maxConcurrentVideos,
+        container.querySelectorAll('video').length,
+      );
       maxPreloadAutoVideos = Math.max(
         maxPreloadAutoVideos,
         container.querySelectorAll('video[preload="auto"]').length,
@@ -202,7 +209,9 @@ describe('Gate 6 / PERF-01 deterministic preview harness', () => {
   it('converges to the latest target after a 200-step continuous drag burst with in-flight seeks', () => {
     const props = makeProps();
     const { container, rerender } = render(<PreviewMonitor {...props} />);
-    const video = container.querySelector('video:not([data-preview-preload="next"])') as HTMLVideoElement;
+    const video = container.querySelector(
+      'video:not([data-preview-preload="next"])',
+    ) as HTMLVideoElement;
     expect(video).toBeTruthy();
 
     let currentTimeValue = 0;
@@ -247,6 +256,52 @@ describe('Gate 6 / PERF-01 deterministic preview harness', () => {
     expect(Math.abs(currentTimeValue - expectedFinalSec)).toBeLessThan(0.05);
     // Coalescing should keep actual writes far below 200.
     expect(writes).toBeLessThan(10);
+  });
+
+  it('accepts loadedmetadata and seeked callbacks immediately after switching source URLs', () => {
+    const props = makeProps();
+    const { container, rerender } = render(<PreviewMonitor {...props} />);
+
+    // Switch playhead from clip-1 (m1, frames 0..299) to clip-2 (m2, frames 300..599) at frame 390 (3.0s into clip-2).
+    rerender(
+      <PreviewMonitor {...props} playhead={createRationalTime('390', 30, 1)} seekVersion={1} />,
+    );
+
+    const video2 = container.querySelector('video') as HTMLVideoElement;
+    expect(video2).toBeTruthy();
+    expect(video2.getAttribute('src')).toContain('/media/m2');
+
+    let currentTimeValue = 0;
+    let seekingValue = false;
+    Object.defineProperty(video2, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(video2, 'duration', { configurable: true, value: 10 });
+    Object.defineProperty(video2, 'seeking', {
+      configurable: true,
+      get: () => seekingValue,
+      set: (v: boolean) => {
+        seekingValue = v;
+      },
+    });
+    Object.defineProperty(video2, 'currentTime', {
+      configurable: true,
+      get: () => currentTimeValue,
+      set: (next: number) => {
+        currentTimeValue = next;
+        seekingValue = true;
+      },
+    });
+
+    // loadedmetadata on the newly mounted source must NOT be rejected as stale.
+    fireEvent(video2, new Event('loadedmetadata'));
+    expect(Math.abs(currentTimeValue - 3.0)).toBeLessThan(0.05);
+
+    // Queue a newer target while seeking, then fire seeked; it must also be accepted.
+    rerender(
+      <PreviewMonitor {...props} playhead={createRationalTime('450', 30, 1)} seekVersion={2} />,
+    );
+    seekingValue = false;
+    fireEvent(video2, new Event('seeked'));
+    expect(Math.abs(currentTimeValue - 5.0)).toBeLessThan(0.05);
   });
 
   it('survives 10 project open/close cycles without errors', () => {
