@@ -1,0 +1,261 @@
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { ProjectMetadata } from '@kator/contracts';
+import { createRationalTime } from '@kator/core';
+import { layoutDevTimeline, type DevTimelineSource } from './dev-timeline.js';
+
+export type MediaKind = 'video' | 'audio' | 'image';
+export type AssetRecord = ProjectMetadata['assets'][number];
+
+export const SUPPORTED_MEDIA: Readonly<Record<string, { readonly kind: MediaKind }>> = {
+  '.mp4': { kind: 'video' },
+  '.webm': { kind: 'video' },
+  '.mov': { kind: 'video' },
+  '.mp3': { kind: 'audio' },
+  '.wav': { kind: 'audio' },
+  '.m4a': { kind: 'audio' },
+  '.jpg': { kind: 'image' },
+  '.jpeg': { kind: 'image' },
+  '.png': { kind: 'image' },
+  '.webp': { kind: 'image' },
+};
+
+// Default length for a still image placed on the timeline. This is an editing default, not a
+// property of the file.
+export const STILL_IMAGE_SECONDS = 3;
+
+export interface ProbedMedia {
+  readonly duration: AssetRecord['duration'];
+  readonly codec: string;
+  readonly width: number;
+  readonly height: number;
+}
+
+export function formatClipLabel(filename: string): string {
+  return filename.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
+}
+
+/** Hashes the file's contents in chunks, so large originals are not read into memory at once. */
+export function sha256FileContents(filePath: string): string {
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    let read = 0;
+    while ((read = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(buffer.subarray(0, read));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+function parseRate(value: unknown): { numerator: number; denominator: number } | null {
+  const match = typeof value === 'string' ? /^(\d+)\/(\d+)$/.exec(value) : null;
+  if (!match) return null;
+  const numerator = Number(match[1]);
+  const denominator = Number(match[2]);
+  return numerator > 0 && denominator > 0 ? { numerator, denominator } : null;
+}
+
+/**
+ * Reads duration, dimensions and codec with ffprobe. Returns null when the file cannot be probed,
+ * so the caller skips it instead of inventing metadata.
+ */
+export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | null {
+  let report: {
+    format?: { duration?: string };
+    streams?: Array<Record<string, unknown>>;
+  };
+  try {
+    report = JSON.parse(
+      execFileSync(
+        'ffprobe',
+        ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', filePath],
+        { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] },
+      ),
+    ) as typeof report;
+  } catch {
+    return null;
+  }
+  const streams = report.streams ?? [];
+  const visual = streams.find((stream) => stream['codec_type'] === 'video');
+  const audio = streams.find((stream) => stream['codec_type'] === 'audio');
+  const primary = kind === 'audio' ? audio : visual;
+  if (!primary || typeof primary['codec_name'] !== 'string') return null;
+  const width = kind === 'audio' ? 0 : Number(primary['width']);
+  const height = kind === 'audio' ? 0 : Number(primary['height']);
+  if (kind !== 'audio' && !(width > 0 && height > 0)) return null;
+
+  if (kind === 'image') {
+    return {
+      duration: createRationalTime(String(STILL_IMAGE_SECONDS), 1, 1),
+      codec: primary['codec_name'],
+      width,
+      height,
+    };
+  }
+  const seconds = Number(report.format?.duration);
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  // Video durations are whole frames at the stream's own rate; audio is whole milliseconds.
+  // Both round down so a clip never claims more than the source holds.
+  const rate =
+    kind === 'video'
+      ? (parseRate(primary['avg_frame_rate']) ?? parseRate(primary['r_frame_rate']))
+      : { numerator: 1000, denominator: 1 };
+  if (!rate) return null;
+  const ticks = Math.floor((seconds * rate.numerator) / rate.denominator);
+  if (ticks <= 0) return null;
+  return {
+    duration: createRationalTime(String(ticks), rate.numerator, rate.denominator),
+    codec: primary['codec_name'],
+    width,
+    height,
+  };
+}
+
+export interface ImportedAsset {
+  readonly kind: MediaKind;
+  readonly record: AssetRecord;
+}
+
+export interface MediaFolderScan {
+  readonly assets: readonly ImportedAsset[];
+  /** Supported files that ffprobe could not read. No metadata is invented for them. */
+  readonly skipped: number;
+}
+
+/**
+ * Registers every supported regular file directly inside `mediaDir`, in name order. Originals are
+ * linked in place (never copied or modified); each gets a content hash and probed metadata.
+ * Symbolic links and subfolders are not followed.
+ */
+export function scanMediaFolder(mediaDir: string): MediaFolderScan {
+  const resolvedDir = fs.realpathSync(path.resolve(mediaDir));
+  const entries = fs
+    .readdirSync(resolvedDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const assets: ImportedAsset[] = [];
+  let skipped = 0;
+  for (const entry of entries) {
+    const mediaInfo = SUPPORTED_MEDIA[path.extname(entry.name).toLowerCase()];
+    if (!mediaInfo) continue;
+    const filePath = path.join(resolvedDir, entry.name);
+    const probed = probeMedia(filePath, mediaInfo.kind);
+    if (!probed) {
+      skipped += 1;
+      continue;
+    }
+    assets.push({
+      kind: mediaInfo.kind,
+      record: {
+        assetId: `asset-${String(assets.length + 1).padStart(2, '0')}`,
+        aliasPath: `assets/originals/${entry.name}`,
+        locator: filePath,
+        sha256: sha256FileContents(filePath),
+        duration: probed.duration,
+        codec: probed.codec,
+        width: probed.width,
+        height: probed.height,
+        readOnly: true,
+      },
+    });
+  }
+  return { assets, skipped };
+}
+
+/** Fallback project rate when no video sets one (stills and audio only). */
+const DEFAULT_TIMEBASE = { rateNumerator: 30, rateDenominator: 1 } as const;
+
+/**
+ * Builds the first revision of a project: the project takes the frame rate of its first video,
+ * and every video and still is placed end to end on track v1 in import order. Audio is
+ * registered as an asset but not placed yet.
+ */
+export function buildInitialProject(input: {
+  readonly projectId: string;
+  readonly name: string;
+  readonly assets: readonly ImportedAsset[];
+}): { metadata: ProjectMetadata; filmHtml: string } {
+  const firstVideo = input.assets.find((asset) => asset.kind === 'video');
+  const timebase = firstVideo
+    ? {
+        rateNumerator: firstVideo.record.duration.rateNumerator,
+        rateDenominator: firstVideo.record.duration.rateDenominator,
+      }
+    : DEFAULT_TIMEBASE;
+
+  const placed = input.assets.filter((asset) => asset.kind !== 'audio');
+  const sources: DevTimelineSource[] = placed.map((asset, index) => ({
+    tag: asset.kind === 'image' ? 'img' : 'video',
+    id: `clip-${String(index + 1).padStart(2, '0')}`,
+    label: formatClipLabel(path.posix.basename(asset.record.aliasPath)),
+    aliasPath: asset.record.aliasPath,
+    duration: asset.record.duration,
+  }));
+  const clips = layoutDevTimeline(sources, timebase);
+
+  const metadata: ProjectMetadata = {
+    schemaVersion: 1,
+    projectId: input.projectId,
+    name: input.name,
+    defaultTimebase: timebase,
+    activeRevision: 'rev-0001',
+    locks: [],
+    assets: input.assets.map((asset) => asset.record),
+  };
+  const filmHtml = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+</head>
+<body>
+<section id="v1">
+${clips.join('\n')}
+</section>
+<section id="a1">
+</section>
+</body>
+</html>
+`;
+  return { metadata, filmHtml };
+}
+
+export interface OriginalsReport {
+  readonly available: number;
+  readonly missing: number;
+  readonly changed: number;
+}
+
+/**
+ * Checks each registered original against its recorded hash without modifying anything. Missing
+ * or changed media stays registered; the editor shows it as unavailable until it is relinked.
+ */
+export function checkOriginals(assets: readonly AssetRecord[]): OriginalsReport {
+  let available = 0;
+  let missing = 0;
+  let changed = 0;
+  for (const asset of assets) {
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(asset.locator);
+    } catch {
+      missing += 1;
+      continue;
+    }
+    if (!stat.isFile()) {
+      missing += 1;
+    } else if (sha256FileContents(asset.locator) !== asset.sha256) {
+      changed += 1;
+    } else {
+      available += 1;
+    }
+  }
+  return { available, missing, changed };
+}

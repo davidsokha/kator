@@ -1,5 +1,3 @@
-import { execFileSync } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,116 +16,9 @@ import {
   type ProviderTurnResult,
 } from './index.js';
 import { layoutDevTimeline, type DevTimelineSource } from './dev-timeline.js';
-
-const SUPPORTED_MEDIA: Record<string, { kind: 'video' | 'audio' | 'image' }> = {
-  '.mp4': { kind: 'video' },
-  '.webm': { kind: 'video' },
-  '.mov': { kind: 'video' },
-  '.mp3': { kind: 'audio' },
-  '.wav': { kind: 'audio' },
-  '.m4a': { kind: 'audio' },
-  '.jpg': { kind: 'image' },
-  '.jpeg': { kind: 'image' },
-  '.png': { kind: 'image' },
-  '.webp': { kind: 'image' },
-};
+import { formatClipLabel, scanMediaFolder } from './media-import.js';
 
 type AssetRecord = ProjectMetadata['assets'][number];
-
-function formatClipLabel(filename: string): string {
-  return filename.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
-}
-
-// Default length for a still image placed on the timeline. This is an editing default, not a
-// property of the file.
-const STILL_IMAGE_SECONDS = 3;
-
-interface ProbedMedia {
-  readonly duration: AssetRecord['duration'];
-  readonly codec: string;
-  readonly width: number;
-  readonly height: number;
-}
-
-/** Hashes the file's contents in chunks, so large originals are not read into memory at once. */
-function sha256FileContents(filePath: string): string {
-  const hash = crypto.createHash('sha256');
-  const fd = fs.openSync(filePath, 'r');
-  try {
-    const buffer = Buffer.allocUnsafe(1024 * 1024);
-    let read = 0;
-    while ((read = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
-      hash.update(buffer.subarray(0, read));
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-  return hash.digest('hex');
-}
-
-function parseRate(value: unknown): { numerator: number; denominator: number } | null {
-  const match = typeof value === 'string' ? /^(\d+)\/(\d+)$/.exec(value) : null;
-  if (!match) return null;
-  const numerator = Number(match[1]);
-  const denominator = Number(match[2]);
-  return numerator > 0 && denominator > 0 ? { numerator, denominator } : null;
-}
-
-/**
- * Reads duration, dimensions and codec with ffprobe. Returns null when the file cannot be probed,
- * so the caller skips it instead of inventing metadata.
- */
-function probeMedia(filePath: string, kind: 'video' | 'audio' | 'image'): ProbedMedia | null {
-  let report: {
-    format?: { duration?: string };
-    streams?: Array<Record<string, unknown>>;
-  };
-  try {
-    report = JSON.parse(
-      execFileSync(
-        'ffprobe',
-        ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', filePath],
-        { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] },
-      ),
-    ) as typeof report;
-  } catch {
-    return null;
-  }
-  const streams = report.streams ?? [];
-  const visual = streams.find((stream) => stream['codec_type'] === 'video');
-  const audio = streams.find((stream) => stream['codec_type'] === 'audio');
-  const primary = kind === 'audio' ? audio : visual;
-  if (!primary || typeof primary['codec_name'] !== 'string') return null;
-  const width = kind === 'audio' ? 0 : Number(primary['width']);
-  const height = kind === 'audio' ? 0 : Number(primary['height']);
-  if (kind !== 'audio' && !(width > 0 && height > 0)) return null;
-
-  if (kind === 'image') {
-    return {
-      duration: createRationalTime(String(STILL_IMAGE_SECONDS), 1, 1),
-      codec: primary['codec_name'],
-      width,
-      height,
-    };
-  }
-  const seconds = Number(report.format?.duration);
-  if (!Number.isFinite(seconds) || seconds <= 0) return null;
-  // Video durations are whole frames at the stream's own rate; audio is whole milliseconds.
-  // Both round down so a clip never claims more than the source holds.
-  const rate =
-    kind === 'video'
-      ? (parseRate(primary['avg_frame_rate']) ?? parseRate(primary['r_frame_rate']))
-      : { numerator: 1000, denominator: 1 };
-  if (!rate) return null;
-  const ticks = Math.floor((seconds * rate.numerator) / rate.denominator);
-  if (ticks <= 0) return null;
-  return {
-    duration: createRationalTime(String(ticks), rate.numerator, rate.denominator),
-    codec: primary['codec_name'],
-    width,
-    height,
-  };
-}
 
 function buildDevWorkspace() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-dev-server-'));
@@ -145,42 +36,16 @@ function buildDevWorkspace() {
 
   let skipped = 0;
   if (configuredMediaDir && fs.existsSync(configuredMediaDir)) {
-    const resolvedDir = path.resolve(configuredMediaDir);
-    const dirEntries = fs
-      .readdirSync(resolvedDir, { withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .sort((a, b) => a.name.localeCompare(b.name));
-
-    dirEntries.forEach((entry, index) => {
-      const ext = path.extname(entry.name).toLowerCase();
-      const mediaInfo = SUPPORTED_MEDIA[ext];
-      if (!mediaInfo) return;
-
-      const filePath = path.join(resolvedDir, entry.name);
-      const probed = probeMedia(filePath, mediaInfo.kind);
-      if (!probed) {
-        skipped += 1;
-        return;
-      }
-
-      const record: AssetRecord = {
-        assetId: `asset-${String(index + 1).padStart(2, '0')}`,
-        aliasPath: `assets/originals/${entry.name}`,
-        locator: filePath,
-        sha256: sha256FileContents(filePath),
-        duration: probed.duration,
-        codec: probed.codec,
-        width: probed.width,
-        height: probed.height,
-        readOnly: true,
-      };
+    const scan = scanMediaFolder(configuredMediaDir);
+    skipped = scan.skipped;
+    for (const { kind, record } of scan.assets) {
       assets.push(record);
-      if (mediaInfo.kind === 'video' && videoAssets.length < 4) {
+      if (kind === 'video' && videoAssets.length < 4) {
         videoAssets.push(record);
-      } else if (mediaInfo.kind === 'image' && imageAssets.length < 2) {
+      } else if (kind === 'image' && imageAssets.length < 2) {
         imageAssets.push(record);
       }
-    });
+    }
   }
 
   let fpsNumerator = 24;
