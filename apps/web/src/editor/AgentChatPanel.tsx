@@ -62,7 +62,7 @@ export interface AgentChatPanelProps {
   readonly onRejectProposal: (proposalId: string) => void;
 }
 
-const SUGGESTIONS = ['Trim the intro to 5 seconds', 'Cut a 15-second version'] as const;
+const SUGGESTIONS = ['Make the intro shorter', 'Cut a 15-second version'] as const;
 
 const TOOL_LABELS: Record<string, string> = {
   get_project_summary: 'Read the project',

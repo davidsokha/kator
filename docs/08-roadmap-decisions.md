@@ -152,6 +152,7 @@ No workspace screenshots are committed. The earlier review screenshots showed fi
 - Space plays and pauses wherever focus is, including on buttons, tabs and sliders, and never also presses the focused control (owner request). It still types a space in text fields and does nothing inside modal dialogs. Holding it down toggles once.
 - Icons that read badly in the filled style were swapped: New chat is a pencil (Phosphor's filled Plus is a boxed square that looked like a disabled checkbox), List view uses rows, and undo/redo use U-turn arrows.
 - After further owner feedback, the whole icon set moved from Phosphor's filled weight to its bold line weight. Filled glyphs blurred into blobs at 10–16 px (film strip, magnifier, export box). It is still one family in one weight. Export is text only. A media thumbnail's type icon now sits inside its duration chip, and in list view beside the name. Send is lime only when it can send; when disabled it is a neutral button rather than faded lime.
+- The dev server's mock agent (dev only, no model call) now reads the length asked for ("5 seconds", "3s", "15-second"). If the first clip is too short for that length, it says so in words instead of staging a proposal that could never be applied. With no length named, it picks one that fits. The first chat suggestion is now "Make the intro shorter" rather than assuming a 5-second intro.
 
 **Revisit trigger:**
 - OpenFilm publishes embeddable editor components under compatible terms.

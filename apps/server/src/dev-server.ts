@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { EditCommand, ProjectMetadata, ProposalRecord } from '@kator/contracts';
-import { createRationalTime } from '@kator/core';
+import { createRationalTime, rationalTimeToSeconds } from '@kator/core';
+import { formatSeconds, planMockTrim } from './dev-mock-plan.js';
 import {
   ProjectManager,
   ServerOperationError,
@@ -196,18 +197,34 @@ ${timelineClips.join('\n')}
         );
       }
 
-      const promptLower = ctx.prompt.toLowerCase();
-      let trimOutTicks = fpsNumerator === 24 ? '144' : '90';
-      let targetSec = fpsNumerator === 24 ? 6 : 3;
-      if (fpsNumerator === 24) {
-        if (/\b(reel|short|3s|3 sec|quick)\b/.test(promptLower)) {
-          trimOutTicks = '72';
-          targetSec = 3;
-        } else if (/\b(5s|5 sec|tight)\b/.test(promptLower)) {
-          trimOutTicks = '120';
-          targetSec = 5;
-        }
+      const firstClip = timelineSources[0];
+      const plan = firstClip
+        ? planMockTrim(
+            ctx.prompt,
+            firstClip.label,
+            rationalTimeToSeconds(firstClip.duration),
+            fpsNumerator,
+            fpsDenominator,
+          )
+        : ({ kind: 'explain', message: 'There is no clip to trim yet.' } as const);
+      if (plan.kind === 'explain') {
+        return {
+          threadId: ctx.threadId,
+          message: plan.message,
+          providerResumable: true,
+          providerSessionRef: `mock-ref-${ctx.threadId}`,
+          usage: {
+            available: false,
+            inputTokens: null,
+            outputTokens: null,
+            estimatedCostUsd: null,
+            latencyMs: Date.now() - startMs,
+          },
+          exitCode: 0,
+        };
       }
+      const trimOutTicks = String(plan.frames);
+      const targetText = formatSeconds(plan.targetSeconds);
 
       const commands: readonly EditCommand[] = [
         {
@@ -219,20 +236,20 @@ ${timelineClips.join('\n')}
       ];
 
       ctx.emitEvent('assistant.delta', {
-        text: `Staging trim on clip-01 (0s → ${String(targetSec)}s) against ${ctx.baseRevision}...`,
+        text: `Staging trim on clip-01 (0s → ${targetText}) against ${ctx.baseRevision}...`,
       });
       await sleepAbortable(420, ctx.signal);
 
       const staged = (await ctx.callTool('propose_revision', {
         baseRevision: ctx.baseRevision,
-        summary: `Trim clip-01 to ${String(targetSec)}s (${ctx.prompt.trim() || 'chat edit'})`,
+        summary: `Trim clip-01 to ${targetText} (${ctx.prompt.trim() || 'chat edit'})`,
         requestId: `mock-${ctx.sessionId}-${String(Date.now())}`,
         commands,
       })) as ProposalRecord;
 
       return {
         threadId: ctx.threadId,
-        message: `Staged trim on clip-01 to ${String(targetSec)}s (${staged.proposalId}). Review the diff below or in the Review tab to approve.`,
+        message: `I trimmed "${firstClip?.label ?? 'clip-01'}" to ${targetText}. Accept or reject it below.`,
         stagedProposal: staged,
         providerResumable: true,
         providerSessionRef: `mock-ref-${ctx.threadId}`,
