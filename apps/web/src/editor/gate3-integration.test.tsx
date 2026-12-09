@@ -216,8 +216,8 @@ describe('Gate 3 + Track B integration', () => {
     const html = renderToStaticMarkup(<App />);
     expect(html).toContain('No project open');
     expect(html).toContain('Connect &amp; Refresh');
-    expect(html).toContain('Start Session');
-    expect(html).toContain('Explicit provider consent granted');
+    expect(html).toContain('Not connected to a project.');
+    expect(html).toContain('aria-label="Message the agent"');
     expect(html).toContain('Server: disconnected');
   });
 });

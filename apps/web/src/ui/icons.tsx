@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
 import { ArrowClockwise } from '@phosphor-icons/react/dist/ssr/ArrowClockwise';
 import { ArrowCounterClockwise } from '@phosphor-icons/react/dist/ssr/ArrowCounterClockwise';
 import { CaretDown } from '@phosphor-icons/react/dist/ssr/CaretDown';
@@ -17,6 +18,7 @@ import { MagnifyingGlassMinus } from '@phosphor-icons/react/dist/ssr/MagnifyingG
 import { MagnifyingGlassPlus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassPlus';
 import { Pause } from '@phosphor-icons/react/dist/ssr/Pause';
 import { Play } from '@phosphor-icons/react/dist/ssr/Play';
+import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Rewind } from '@phosphor-icons/react/dist/ssr/Rewind';
 import { Scissors } from '@phosphor-icons/react/dist/ssr/Scissors';
 import { SidebarSimple } from '@phosphor-icons/react/dist/ssr/SidebarSimple';
@@ -26,6 +28,7 @@ import { SlidersHorizontal } from '@phosphor-icons/react/dist/ssr/SlidersHorizon
 import { SpeakerHigh } from '@phosphor-icons/react/dist/ssr/SpeakerHigh';
 import { SpeakerSlash } from '@phosphor-icons/react/dist/ssr/SpeakerSlash';
 import { SquaresFour } from '@phosphor-icons/react/dist/ssr/SquaresFour';
+import { Stop } from '@phosphor-icons/react/dist/ssr/Stop';
 import { TerminalWindow } from '@phosphor-icons/react/dist/ssr/TerminalWindow';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Waveform } from '@phosphor-icons/react/dist/ssr/Waveform';
@@ -105,7 +108,7 @@ export function ChevronDownIcon({ size = 16, className, style }: IconProps) {
 }
 
 export function CheckIcon({ size = 16, className, style }: IconProps) {
-  return <Check size={size} weight="bold" className={className} style={style} aria-hidden="true" />;
+  return <Check size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
 }
 
 export function LayoutGridIcon({ size = 16, className, style }: IconProps) {
@@ -298,4 +301,18 @@ export function RedoIcon({ size = 16, className, style }: IconProps) {
       aria-hidden="true"
     />
   );
+}
+
+export function ArrowUpIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowUp size={size} weight="fill" className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function PlusIcon({ size = 16, className, style }: IconProps) {
+  return <Plus size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
+}
+
+export function StopIcon({ size = 16, className, style }: IconProps) {
+  return <Stop size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
 }

@@ -1,12 +1,20 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { AgentEventRecord, ProposalRecord, ProviderKind } from '@kator/contracts';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import type {
+  AgentEventRecord,
+  AgentUsageMetrics,
+  ProposalRecord,
+  ProviderKind,
+} from '@kator/contracts';
+import type { SessionSnapshotResponse } from '../agent-client.js';
 import {
-  canApproveProposal,
-  formatSessionUsageLabel,
-  type SessionSnapshotResponse,
-} from '../agent-client.js';
-import { CheckIcon, ChevronDownIcon, SlidersIcon, TerminalIcon } from '../ui/icons.js';
-import { Button, Select, StatusBadge, ToggleButton, type SelectOption } from '../ui/primitives.js';
+  ArrowUpIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  PlusIcon,
+  SlidersIcon,
+  StopIcon,
+} from '../ui/icons.js';
+import { Button, IconButton, Select, ToggleButton, type SelectOption } from '../ui/primitives.js';
 
 export interface ChatToolCallSummary {
   readonly name: string;
@@ -58,21 +66,189 @@ export interface AgentChatPanelProps {
   readonly onRejectProposal: (proposalId: string) => void;
 }
 
-const QUICK_PROMPTS = ['Cut a 3s Facebook reel', 'Trim intro to 5s', 'Trim intro to 6s'] as const;
+const SUGGESTIONS = ['Trim the intro to 5 seconds', 'Cut a 15-second version'] as const;
 
 const TOOL_LABELS: Record<string, string> = {
-  get_project_summary: 'Read project summary',
-  find_shots: 'Scan timeline shots',
-  propose_revision: 'Stage revision proposal',
+  get_project_summary: 'Read the project',
+  find_shots: 'Looked through the shots',
+  propose_revision: 'Proposed an edit',
 };
+
+/** What the provider receives once the user allows it; shown before the first message. */
+const CONSENT_TEXT: Record<ProviderKind, string> = {
+  mock: 'The mock agent runs on this computer and sends nothing out.',
+  codex:
+    'Your messages and the project details the agent reads go to Codex CLI, using your own OpenAI account.',
+  claude:
+    'Your messages and the project details the agent reads go to Claude Code CLI, using your own Anthropic account.',
+};
+
+const COMPOSER_MAX_HEIGHT_PX = 160;
 
 function describeToolName(toolName: string): string {
   return TOOL_LABELS[toolName] ?? toolName;
 }
 
-function formatDurationSeconds(ms: number | undefined): string {
-  if (ms === undefined || !Number.isFinite(ms)) return '0.0s';
-  return `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
+/** "41s", "3m 06s"; null when the duration is unknown, so nothing is shown instead of 0. */
+export function formatWorkedDuration(ms: number | undefined): string | null {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return null;
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) return `${String(totalSeconds)}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  return `${String(minutes)}m ${String(totalSeconds % 60).padStart(2, '0')}s`;
+}
+
+function plural(count: number, word: string): string {
+  return `${String(count)} ${word}${count === 1 ? '' : 's'}`;
+}
+
+export function formatWorkedSummary(durationMs: number | undefined, steps: number): string {
+  const duration = formatWorkedDuration(durationMs);
+  const parts = [duration ? `Worked ${duration}` : 'Worked'];
+  if (steps > 0) parts.push(plural(steps, 'step'));
+  return parts.join(' · ');
+}
+
+function formatUsage(usage: AgentUsageMetrics): string {
+  if (!usage.available) return 'Token usage unavailable';
+  const fmt = (n: number | null | undefined) => (typeof n === 'number' ? String(n) : 'unavailable');
+  return `Tokens: ${fmt(usage.inputTokens)} in, ${fmt(usage.outputTokens)} out`;
+}
+
+const PROPOSAL_STATUS_TEXT: Record<ProposalRecord['status'], string> = {
+  draft: 'Being prepared',
+  invalid: 'Not valid',
+  reviewable: 'Ready to review',
+  applied: 'Accepted',
+  rejected: 'Rejected',
+  stale: 'Out of date',
+};
+
+function describeLengthChange(deltaSeconds: number): string {
+  if (!Number.isFinite(deltaSeconds) || deltaSeconds === 0) return 'length unchanged';
+  const sign = deltaSeconds > 0 ? '+' : '−';
+  return `length ${sign}${Math.abs(deltaSeconds).toFixed(1)}s`;
+}
+
+const DIAGNOSTIC_TEXT: Partial<Record<string, string>> = {
+  SOURCE_RANGE_OUT_OF_BOUNDS: "it goes past the end of a clip's source media",
+  LOCKED_PROPERTY: 'a lock protects a clip it changes',
+  STALE_REVISION: 'the project changed first',
+  MISSING_ASSET: 'a clip or media file it refers to is missing',
+};
+
+/** Why an invalid proposal cannot be applied, from its first diagnostic. */
+function invalidReason(proposal: ProposalRecord): string {
+  const first = proposal.diff.diagnostics[0];
+  if (!first) return "This edit can't be applied.";
+  const reason = DIAGNOSTIC_TEXT[first.code] ?? first.message;
+  return `This edit can't be applied: ${reason}.`;
+}
+
+/** Why a proposal cannot be accepted right now, in plain words; null when it can. */
+function blockedReason(
+  proposal: ProposalRecord,
+  activeRevision: string,
+  hasUnreconciled: boolean,
+): string | null {
+  if (proposal.status !== 'reviewable') return null;
+  if (hasUnreconciled) return 'Editing is paused until the interrupted operation is resolved.';
+  if (proposal.baseRevision !== activeRevision) {
+    return 'The project changed after this was proposed, so it can no longer be accepted as is.';
+  }
+  return null;
+}
+
+function ProposalCard({
+  proposal,
+  activeRevision,
+  hasUnreconciled,
+  onAccept,
+  onReject,
+}: {
+  readonly proposal: ProposalRecord;
+  readonly activeRevision: string;
+  readonly hasUnreconciled: boolean;
+  readonly onAccept: () => void;
+  readonly onReject: () => void;
+}) {
+  const clipCount = proposal.diff.affectedClipIds.length;
+  const warnings = proposal.diff.diagnostics.length;
+  const blocked = blockedReason(proposal, activeRevision, hasUnreconciled);
+  const status = proposal.status === 'reviewable' && blocked ? 'stale' : proposal.status;
+
+  return (
+    <section className="kator-chat-proposal" aria-label="Proposed edit">
+      <div className="kator-chat-proposal__head">
+        <strong>Proposed edit</strong>
+        <span className={`kator-chat-proposal__status kator-chat-proposal__status--${status}`}>
+          {status === 'applied' ? <CheckIcon size={12} /> : null}
+          {PROPOSAL_STATUS_TEXT[status]}
+        </span>
+      </div>
+      {proposal.status === 'invalid' ? (
+        <p className="kator-chat-proposal__note">{invalidReason(proposal)}</p>
+      ) : (
+        <p className="kator-chat-proposal__summary">
+          Changes {plural(clipCount, 'clip')} · {describeLengthChange(proposal.diff.deltaSeconds)}
+          {warnings > 0 ? ` · ${plural(warnings, 'warning')}` : ''}
+        </p>
+      )}
+      {blocked ? <p className="kator-chat-proposal__note">{blocked}</p> : null}
+      {proposal.status === 'reviewable' ? (
+        <div className="kator-chat-proposal__actions">
+          <Button size="sm" variant="primary" disabled={blocked !== null} onClick={onAccept}>
+            Accept
+          </Button>
+          <Button size="sm" variant="secondary" onClick={onReject}>
+            Reject
+          </Button>
+        </div>
+      ) : null}
+      <p className="kator-chat-proposal__meta">Based on {proposal.baseRevision}</p>
+    </section>
+  );
+}
+
+function WorkTrace({
+  steps,
+  tools,
+  summary,
+  usage,
+}: {
+  readonly steps: readonly string[];
+  readonly tools: readonly ChatToolCallSummary[];
+  readonly summary: string;
+  readonly usage: string | null;
+}) {
+  return (
+    <details className="kator-chat-trace">
+      <summary className="kator-chat-trace__summary">
+        <span>{summary}</span>
+        <ChevronDownIcon size={12} className="kator-chat-trace__chevron" />
+      </summary>
+      <div className="kator-chat-trace__body">
+        {tools.length > 0 ? (
+          <ul className="kator-chat-trace__list" aria-label="Steps">
+            {tools.map((tool) => (
+              <li key={tool.seq} title={tool.name}>
+                <CheckIcon size={12} className="kator-chat-trace__done" />
+                {describeToolName(tool.name)}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {steps.length > 0 ? (
+          <ul className="kator-chat-trace__notes" aria-label="Agent notes">
+            {steps.map((step, idx) => (
+              <li key={idx}>{step}</li>
+            ))}
+          </ul>
+        ) : null}
+        {usage ? <p className="kator-chat-trace__usage">{usage}</p> : null}
+      </div>
+    </details>
+  );
 }
 
 export function AgentChatPanel({
@@ -110,15 +286,15 @@ export function AgentChatPanel({
   const [settingsOpen, setSettingsOpen] = useState(!connected);
   const [elapsedMs, setElapsedMs] = useState(0);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const isRunning =
     sessionSnap?.session.status === 'running' ||
     sessionSnap?.session.status === 'awaiting_permission';
+  const awaitingPermission = sessionSnap?.session.status === 'awaiting_permission';
 
   useEffect(() => {
-    if (connected) {
-      setSettingsOpen(false);
-    }
+    if (connected) setSettingsOpen(false);
   }, [connected]);
 
   useEffect(() => {
@@ -129,7 +305,7 @@ export function AgentChatPanel({
     setElapsedMs(Math.max(0, Date.now() - turnStartedAtMs));
     const timer = window.setInterval(() => {
       setElapsedMs(Math.max(0, Date.now() - turnStartedAtMs));
-    }, 100);
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [isRunning, turnStartedAtMs]);
 
@@ -137,68 +313,72 @@ export function AgentChatPanel({
     threadEndRef.current?.scrollIntoView?.({ block: 'end' });
   }, [messages.length, liveEvents.length, isRunning]);
 
-  const canSend =
-    connected &&
-    Boolean(token.trim()) &&
-    Boolean(serverUrl.trim()) &&
-    Boolean(projectId.trim()) &&
-    consentGranted &&
-    Boolean(prompt.trim()) &&
-    !isRunning;
+  // The composer grows with its text up to a limit, then scrolls.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${String(Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT_PX))}px`;
+  }, [prompt]);
 
-  const providerLabel = providerOptions.find((opt) => opt.value === provider)?.label ?? provider;
+  const connectionReady =
+    connected && Boolean(token.trim()) && Boolean(serverUrl.trim()) && Boolean(projectId.trim());
+  const canSend = connectionReady && consentGranted && Boolean(prompt.trim()) && !isRunning;
+
   const proposalById = new Map(proposals.map((p) => [p.proposalId, p]));
+  const firstUserText = messages.find((m) => m.role === 'user')?.text;
+  const title = firstUserText ?? 'New chat';
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
+  const usageText = sessionSnap ? formatUsage(sessionSnap.session.usage) : null;
 
-  const liveThinkingSteps = liveEvents
+  const liveNotes = liveEvents
     .filter((evt) => evt.type === 'assistant.delta' && typeof evt.payload['text'] === 'string')
     .map((evt) => String(evt.payload['text']));
-  const liveToolCalls = liveEvents
+  const liveTools = liveEvents
     .filter((evt) => evt.type === 'tool.called' && typeof evt.payload['toolName'] === 'string')
-    .map((evt) => ({
-      seq: evt.seq,
-      name: String(evt.payload['toolName']),
-    }));
+    .map((evt) => ({ seq: evt.seq, name: String(evt.payload['toolName']) }));
+  const latestActivity =
+    liveTools.length > 0
+      ? describeToolName(liveTools[liveTools.length - 1]!.name)
+      : liveNotes[liveNotes.length - 1];
+
+  function send() {
+    if (canSend) onSendMessage();
+  }
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      if (canSend) {
-        onSendMessage();
-      }
+      send();
     }
+  }
+
+  function applySuggestion(text: string) {
+    onPromptChange(text);
+    textareaRef.current?.focus();
   }
 
   return (
     <div className="kator-chat-panel">
       <div className="kator-chat-header">
-        <div className="kator-chat-header__meta">
-          <StatusBadge
-            tone={connected ? 'success' : 'neutral'}
-            icon={connected ? <CheckIcon size={12} /> : undefined}
-            label={connected ? activeRevision : 'Disconnected'}
-          />
-          <span className="kator-muted kator-chat-header__model">
-            {providerLabel} · {model}
-          </span>
-        </div>
-
+        <span className="kator-chat-header__title" title={firstUserText}>
+          {title}
+        </span>
         <div className="kator-chat-header__actions">
-          {messages.length > 0 || sessionSnap ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={isRunning}
-              onClick={onNewChat}
-              title="Start a fresh agent chat thread"
-            >
-              New chat
-            </Button>
-          ) : null}
+          <IconButton
+            aria-label="New chat"
+            title="New chat"
+            disabled={isRunning || (messages.length === 0 && !sessionSnap)}
+            onClick={onNewChat}
+          >
+            <PlusIcon size={16} />
+          </IconButton>
           <ToggleButton
             variant="ghost"
+            className="kator-btn--icon"
             pressed={settingsOpen}
-            aria-label="Toggle agent connection settings"
-            title="Connection and provider settings"
+            aria-label="Connection settings"
+            title="Connection settings"
             onClick={() => setSettingsOpen((prev) => !prev)}
           >
             <SlidersIcon size={16} />
@@ -226,7 +406,7 @@ export function AgentChatPanel({
             />
           </label>
           <label className="kator-field">
-            <span>Capability Token</span>
+            <span>Capability token</span>
             <input
               className="kator-input"
               type="password"
@@ -234,17 +414,6 @@ export function AgentChatPanel({
               onChange={(e) => onTokenChange(e.target.value)}
             />
           </label>
-          <div className="kator-field">
-            <span>Provider</span>
-            <Select
-              ariaLabel="Provider"
-              size="md"
-              placement="bottom"
-              value={provider}
-              options={providerOptions}
-              onChange={onProviderChange}
-            />
-          </div>
           <label className="kator-field">
             <span>Model</span>
             <input
@@ -252,14 +421,6 @@ export function AgentChatPanel({
               value={model}
               onChange={(e) => onModelChange(e.target.value)}
             />
-          </label>
-          <label className="kator-row kator-chat-consent">
-            <input
-              type="checkbox"
-              checked={consentGranted}
-              onChange={(e) => onConsentChange(e.target.checked)}
-            />
-            <span className="kator-muted">Explicit provider consent granted</span>
           </label>
           <Button
             size="sm"
@@ -272,137 +433,70 @@ export function AgentChatPanel({
         </div>
       ) : null}
 
-      <div className="kator-chat-thread" aria-label="Agent chat history">
+      <div className="kator-chat-thread" role="log" aria-label="Agent chat">
         {messages.length === 0 && !isRunning ? (
-          <div className="kator-chat-welcome">
-            <div className="kator-chat-welcome__head">
-              <TerminalIcon size={16} />
-              <strong>Mock Agent Session</strong>
-            </div>
-            <p className="kator-muted">
-              Ask the agent to inspect timeline clips or stage a revision-checked edit proposal.
-            </p>
-            <div className="kator-chat-chips">
-              {QUICK_PROMPTS.map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  className="kator-chat-chip"
-                  onClick={() => onPromptChange(chip)}
-                >
-                  {chip}
-                </button>
-              ))}
-            </div>
+          <div className="kator-chat-empty">
+            {connectionReady ? (
+              <>
+                <p>Describe the edit you want. The agent proposes it, and you accept or reject.</p>
+                <div className="kator-chat-suggestions">
+                  {SUGGESTIONS.map((text) => (
+                    <button
+                      key={text}
+                      type="button"
+                      className="kator-chat-suggestion"
+                      onClick={() => applySuggestion(text)}
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <p>Not connected to a project.</p>
+                {!settingsOpen ? (
+                  <Button size="sm" variant="secondary" onClick={() => setSettingsOpen(true)}>
+                    Connection settings
+                  </Button>
+                ) : null}
+              </>
+            )}
           </div>
         ) : (
           messages.map((msg) => {
-            const linkedProposal = msg.proposalId ? proposalById.get(msg.proposalId) : undefined;
-            const gate = linkedProposal
-              ? canApproveProposal(linkedProposal, activeRevision, hasUnreconciled)
-              : null;
-            const stepCount = msg.thinkingSteps?.length ?? 0;
-            const toolCount = msg.toolCalls?.length ?? 0;
-            const hasTrace = stepCount > 0 || toolCount > 0;
-
-            return (
-              <div key={msg.id} className={`kator-chat-msg kator-chat-msg--${msg.role}`}>
-                <div className="kator-chat-msg__meta">
-                  <span>{msg.role === 'user' ? 'You' : providerLabel}</span>
+            if (msg.role === 'user') {
+              return (
+                <div key={msg.id} className="kator-chat-bubble">
+                  {msg.text}
                 </div>
-
-                {msg.role === 'assistant' && hasTrace ? (
-                  <details className="kator-chat-accordion">
-                    <summary className="kator-chat-accordion__summary">
-                      <span className="kator-chat-accordion__title">
-                        <span>
-                          Thought for {formatDurationSeconds(msg.durationMs)}
-                          {toolCount > 0
-                            ? ` · ${String(toolCount)} tool call${toolCount === 1 ? '' : 's'}`
-                            : ''}
-                        </span>
-                      </span>
-                      <ChevronDownIcon size={12} className="kator-chat-accordion__chevron" />
-                    </summary>
-                    <div className="kator-chat-accordion__body">
-                      {stepCount > 0 ? (
-                        <ul className="kator-chat-steps">
-                          {msg.thinkingSteps!.map((step, idx) => (
-                            <li key={`${msg.id}-step-${String(idx)}`}>{step}</li>
-                          ))}
-                        </ul>
-                      ) : null}
-                      {toolCount > 0 ? (
-                        <div className="kator-chat-tool-list" aria-label="Tools executed">
-                          {msg.toolCalls!.map((tool) => (
-                            <div
-                              key={`${msg.id}-tool-${String(tool.seq)}`}
-                              className="kator-chat-tool-row"
-                            >
-                              <span className="kator-chat-tool-row__icon" aria-hidden="true">
-                                <CheckIcon size={12} />
-                              </span>
-                              <span className="kator-chat-tool-row__label">
-                                {describeToolName(tool.name)}
-                              </span>
-                              <span className="kator-mono kator-chat-tool-row__name">
-                                {tool.name}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  </details>
+              );
+            }
+            const proposal = msg.proposalId ? proposalById.get(msg.proposalId) : undefined;
+            const tools = msg.toolCalls ?? [];
+            const notes = msg.thinkingSteps ?? [];
+            const stepCount = tools.length > 0 ? tools.length : notes.length;
+            const isLast = msg.id === lastAssistantId;
+            const showTrace = stepCount > 0 || (isLast && usageText !== null);
+            return (
+              <div key={msg.id} className="kator-chat-reply">
+                {showTrace ? (
+                  <WorkTrace
+                    steps={notes}
+                    tools={tools}
+                    summary={formatWorkedSummary(msg.durationMs, stepCount)}
+                    usage={isLast ? usageText : null}
+                  />
                 ) : null}
-
-                <div className="kator-chat-msg__body">{msg.text}</div>
-
-                {linkedProposal ? (
-                  <div className="kator-chat-proposal" aria-label="Inline staged proposal">
-                    <div className="kator-chat-proposal__top">
-                      <span className="kator-mono">{linkedProposal.proposalId}</span>
-                      <StatusBadge
-                        tone={
-                          linkedProposal.status === 'applied'
-                            ? 'success'
-                            : linkedProposal.status === 'reviewable'
-                              ? 'info'
-                              : 'neutral'
-                        }
-                        label={linkedProposal.status}
-                      />
-                    </div>
-                    <div className="kator-muted">
-                      Base {linkedProposal.baseRevision} · Delta{' '}
-                      {String(linkedProposal.diff.deltaSeconds)}s
-                    </div>
-                    {gate &&
-                    !gate.allowed &&
-                    gate.reason &&
-                    linkedProposal.status === 'reviewable' ? (
-                      <div className="kator-muted">{gate.reason}</div>
-                    ) : null}
-                    {linkedProposal.status === 'reviewable' ? (
-                      <div className="kator-row">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={!gate?.allowed}
-                          onClick={() => onApproveProposal(linkedProposal.proposalId)}
-                        >
-                          Approve
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => onRejectProposal(linkedProposal.proposalId)}
-                        >
-                          Reject
-                        </Button>
-                      </div>
-                    ) : null}
-                  </div>
+                <div className="kator-chat-reply__text">{msg.text}</div>
+                {proposal ? (
+                  <ProposalCard
+                    proposal={proposal}
+                    activeRevision={activeRevision}
+                    hasUnreconciled={hasUnreconciled}
+                    onAccept={() => onApproveProposal(proposal.proposalId)}
+                    onReject={() => onRejectProposal(proposal.proposalId)}
+                  />
                 ) : null}
               </div>
             );
@@ -410,48 +504,16 @@ export function AgentChatPanel({
         )}
 
         {isRunning ? (
-          <div className="kator-chat-live-card" role="status" aria-live="polite">
-            <div className="kator-thinking-header">
-              <div className="kator-thinking-header__left">
-                <span className="kator-thinking-dots" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </span>
-                <strong>Thinking</strong>
-              </div>
-              <span className="kator-mono kator-muted">{formatDurationSeconds(elapsedMs)}</span>
+          <div className="kator-chat-reply kator-chat-live" role="status">
+            <div className="kator-chat-live__line">
+              <span className="kator-chat-live__dot" aria-hidden="true" />
+              <span>
+                {awaitingPermission ? 'Waiting for permission' : 'Working'}
+                {formatWorkedDuration(elapsedMs) ? ` ${formatWorkedDuration(elapsedMs)!}` : ''}
+                {liveTools.length > 0 ? ` · ${plural(liveTools.length, 'step')}` : ''}
+              </span>
             </div>
-
-            {liveThinkingSteps.length > 0 ? (
-              <ul className="kator-chat-steps">
-                {liveThinkingSteps.map((step, idx) => (
-                  <li key={`live-step-${String(idx)}`}>{step}</li>
-                ))}
-              </ul>
-            ) : null}
-
-            {liveToolCalls.length > 0 ? (
-              <div className="kator-chat-tool-list" aria-label="Live tool calls">
-                {liveToolCalls.map((tool, index) => {
-                  const isLatest = index === liveToolCalls.length - 1;
-                  return (
-                    <div key={`live-tool-${String(tool.seq)}`} className="kator-chat-tool-row">
-                      <span
-                        className={`kator-chat-tool-row__icon ${isLatest ? 'kator-chat-tool-row__icon--active' : ''}`.trim()}
-                        aria-hidden="true"
-                      >
-                        {isLatest ? <span className="kator-tool-pulse" /> : <CheckIcon size={12} />}
-                      </span>
-                      <span className="kator-chat-tool-row__label">
-                        {describeToolName(tool.name)}
-                      </span>
-                      <span className="kator-mono kator-chat-tool-row__name">{tool.name}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
+            {latestActivity ? <p className="kator-chat-live__activity">{latestActivity}</p> : null}
           </div>
         ) : null}
 
@@ -465,49 +527,64 @@ export function AgentChatPanel({
       </div>
 
       <div className="kator-chat-composer">
-        <textarea
-          className="kator-chat-textarea"
-          rows={2}
-          aria-label="Prompt"
-          placeholder={
-            connected
-              ? 'Ask Kator to inspect or propose an edit...'
-              : 'Connect to the local server first...'
-          }
-          value={prompt}
-          onChange={(e) => onPromptChange(e.target.value)}
-          onKeyDown={handleComposerKeyDown}
-        />
-
-        {!consentGranted && !settingsOpen ? (
-          <label className="kator-row kator-chat-consent">
-            <input
-              type="checkbox"
-              checked={consentGranted}
-              onChange={(e) => onConsentChange(e.target.checked)}
-            />
-            <span className="kator-muted">Explicit provider consent granted</span>
-          </label>
-        ) : null}
-
-        <div className="kator-chat-composer__footer">
-          <span className="kator-muted kator-mono">
-            {sessionSnap
-              ? formatSessionUsageLabel(sessionSnap.session.usage)
-              : connected
-                ? 'Ready'
-                : 'Disconnected'}
-          </span>
-
-          <div className="kator-row">
-            {isRunning ? (
-              <Button size="sm" variant="secondary" onClick={onCancelSession}>
-                Cancel
-              </Button>
-            ) : null}
-            <Button size="sm" variant="primary" disabled={!canSend} onClick={() => onSendMessage()}>
-              {messages.length === 0 ? 'Start Session' : 'Send'}
+        {connectionReady && !consentGranted ? (
+          <div className="kator-chat-consent" role="group" aria-label="Agent permission">
+            <p>{CONSENT_TEXT[provider]}</p>
+            <Button size="sm" variant="secondary" onClick={() => onConsentChange(true)}>
+              Allow
             </Button>
+          </div>
+        ) : null}
+        <div className="kator-chat-input">
+          <textarea
+            ref={textareaRef}
+            className="kator-chat-textarea"
+            rows={1}
+            aria-label="Message the agent"
+            placeholder={
+              connectionReady ? 'Describe what to change…' : 'Connect to a project first'
+            }
+            disabled={!connectionReady}
+            value={prompt}
+            onChange={(e) => onPromptChange(e.target.value)}
+            onKeyDown={handleComposerKeyDown}
+          />
+          <div className="kator-chat-input__footer">
+            <Select
+              ariaLabel="Agent provider"
+              size="sm"
+              placement="top"
+              className="kator-chat-provider"
+              value={provider}
+              options={providerOptions}
+              disabled={isRunning}
+              onChange={onProviderChange}
+            />
+            <span className="kator-chat-input__model" title="Model (change in connection settings)">
+              {model}
+            </span>
+            {isRunning ? (
+              <IconButton
+                aria-label="Stop the agent"
+                title="Stop"
+                variant="secondary"
+                className="kator-chat-send"
+                onClick={onCancelSession}
+              >
+                <StopIcon size={14} />
+              </IconButton>
+            ) : (
+              <IconButton
+                aria-label="Send"
+                title="Send (Enter)"
+                variant="primary"
+                className="kator-chat-send"
+                disabled={!canSend}
+                onClick={send}
+              >
+                <ArrowUpIcon size={14} />
+              </IconButton>
+            )}
           </div>
         </div>
       </div>
