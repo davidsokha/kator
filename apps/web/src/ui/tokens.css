@@ -11,6 +11,9 @@
 
   /* Semantic workspace surfaces (docs/09-ux-ui-guidelines.md) */
   --kator-preview-surround: #111211;
+  /* Monitor backdrop: the same surface as the panels, so the monitor reads as part of the
+     workspace; the frame edge line keeps a black frame visible against it. */
+  --kator-preview-backdrop: var(--kator-surface-elevated);
   --kator-surface-base: var(--kator-carbon);
   --kator-surface-elevated: #1c1f1b;
   --kator-surface-control: #252924;
@@ -49,6 +52,16 @@
   --kator-track-video-bg: #1f2b36;
   --kator-track-audio: #7bc79b;
   --kator-track-audio-bg: #1d2e25;
+  --kator-waveform-bg: color-mix(
+    in srgb,
+    var(--kator-track-audio) 30%,
+    var(--kator-track-audio-bg)
+  );
+  --kator-waveform-fill: color-mix(
+    in srgb,
+    var(--kator-track-audio) 55%,
+    var(--kator-text-primary)
+  );
   --kator-track-overlay: #c6a0e6;
   --kator-track-overlay-bg: #292233;
 

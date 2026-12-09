@@ -6,7 +6,7 @@ import {
   parseFilmComposition,
   subtractRationalTime,
 } from '@kator/core';
-import { layoutDevTimeline } from './dev-timeline.js';
+import { buildSyntheticWavBuffer, layoutDevTimeline } from './dev-timeline.js';
 
 const film = (elements: string[]) => `<!doctype html>
 <html>
@@ -105,5 +105,44 @@ describe('dev timeline layout', () => {
       ['a', '0', '150'],
       ['b', '150', '90'],
     ]);
+  });
+
+  it('lays out synthetic audio clips as valid <audio> elements with playable WAV headers', () => {
+    const wav = buildSyntheticWavBuffer(4, 16000);
+    expect(wav.subarray(0, 4).toString('ascii')).toBe('RIFF');
+    expect(wav.subarray(8, 12).toString('ascii')).toBe('WAVE');
+    expect(wav.length).toBe(44 + 4 * 16000 * 2);
+
+    const timebase = { rateNumerator: 30000, rateDenominator: 1001 };
+    const audioEls = layoutDevTimeline(
+      [
+        {
+          tag: 'audio',
+          id: 'clip-a1',
+          label: 'synth bed',
+          aliasPath: 'assets/originals/synth_bed.wav',
+          duration: createRationalTime('6000', 1000, 1),
+        },
+      ],
+      timebase,
+    );
+    expect(audioEls).toHaveLength(1);
+    expect(audioEls[0]).toContain('<audio id="clip-a1"');
+
+    const audioHtml = `<!doctype html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<section id="v1"></section>
+<section id="a1">
+${audioEls.join('\n')}
+</section>
+</body>
+</html>`;
+    const parsed = parseFilmComposition(audioHtml, timebase);
+    expect(parsed.tracks[1]?.id).toBe('a1');
+    expect(parsed.tracks[1]?.clips[0]?.tag).toBe('audio');
+    expect(parsed.tracks[1]?.clips[0]?.id).toBe('clip-a1');
+    expect(parsed.tracks[1]?.clips[0]?.sourceOut.ticks).toBe('179');
   });
 });

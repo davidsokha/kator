@@ -9,6 +9,7 @@ import { createRationalTime } from '@kator/core';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
+import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
@@ -179,6 +180,14 @@ function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
   return signer;
 }
 
+function decodeRouteSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Invalid URL path encoding', 400);
+  }
+}
+
 async function handleProjectApiRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -188,8 +197,20 @@ async function handleProjectApiRequest(
   const { projectManager, sessionManager } = runtime;
   const { metadata } = projectManager.readState();
   const projectPrefix = `/api/projects/${metadata.projectId}`;
+  const encodedPrefix = `/api/projects/${encodeURIComponent(metadata.projectId)}`;
 
-  if (url.pathname === projectPrefix && req.method === 'GET') {
+  let subPath: string | null = null;
+  if (url.pathname === projectPrefix || url.pathname.startsWith(`${projectPrefix}/`)) {
+    subPath = url.pathname.slice(projectPrefix.length);
+  } else if (url.pathname === encodedPrefix || url.pathname.startsWith(`${encodedPrefix}/`)) {
+    subPath = url.pathname.slice(encodedPrefix.length);
+  }
+  if (subPath === null) {
+    writeJson(res, 404, { error: 'NOT_FOUND' });
+    return;
+  }
+
+  if (subPath === '' && req.method === 'GET') {
     const state = projectManager.readState();
     writeJson(res, 200, {
       metadata: state.metadata,
@@ -202,14 +223,14 @@ async function handleProjectApiRequest(
     return;
   }
 
-  if (url.pathname === `${projectPrefix}/media-grants` && req.method === 'POST') {
+  if (subPath === '/media-grants' && req.method === 'POST') {
     // Preview URLs for every registered asset; each grant covers one asset, read-only.
     const signer = mediaSignerFor(runtime);
     const grants = metadata.assets.map((asset) => {
       const { grant, expiresAt } = signer.issue(metadata.projectId, asset.assetId);
       return {
         assetId: asset.assetId,
-        path: `${projectPrefix}/media/${encodeURIComponent(asset.assetId)}?grant=${grant}`,
+        path: `${encodedPrefix}/media/${encodeURIComponent(asset.assetId)}?grant=${grant}`,
         expiresAt: new Date(expiresAt * 1000).toISOString(),
       };
     });
@@ -217,7 +238,7 @@ async function handleProjectApiRequest(
     return;
   }
 
-  if (url.pathname === `${projectPrefix}/reconcile` && req.method === 'POST') {
+  if (subPath === '/reconcile' && req.method === 'POST') {
     const body = await readJsonBody(req);
     const strategy = body['strategy'] === 'complete_commit' ? 'complete_commit' : 'rollback';
     const result = await projectManager.reconcileRecovery(strategy);
@@ -225,26 +246,27 @@ async function handleProjectApiRequest(
     return;
   }
 
-  if (url.pathname === `${projectPrefix}/commands` && req.method === 'POST') {
+  if (subPath === '/commands' && req.method === 'POST') {
     const body = (await readJsonBody(req)) as unknown as EditRequest;
     const result = await projectManager.applyHumanEdit(body);
     writeJson(res, 200, result);
     return;
   }
 
-  if (url.pathname.startsWith(`${projectPrefix}/checkpoints/`) && req.method === 'POST') {
-    const match = new RegExp(`^${projectPrefix}/checkpoints/([^/]+)/restore$`).exec(url.pathname);
-    if (match?.[1]) {
-      const body = await readJsonBody(req);
-      const reqId =
-        typeof body['requestId'] === 'string' ? body['requestId'] : `restore-${Date.now()}`;
-      const restored = await projectManager.restoreCheckpoint(match[1], reqId);
-      writeJson(res, 200, restored);
-      return;
-    }
+  const restoreMatch = /^\/checkpoints\/([^/]+)\/restore$/.exec(subPath);
+  if (restoreMatch?.[1] && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const reqId =
+      typeof body['requestId'] === 'string' ? body['requestId'] : `restore-${Date.now()}`;
+    const restored = await projectManager.restoreCheckpoint(
+      decodeRouteSegment(restoreMatch[1]),
+      reqId,
+    );
+    writeJson(res, 200, restored);
+    return;
   }
 
-  if (url.pathname === `${projectPrefix}/sessions` && req.method === 'POST') {
+  if (subPath === '/sessions' && req.method === 'POST') {
     const body = await readJsonBody(req);
     const session = sessionManager.startSession({
       provider: (body['provider'] as ProviderKind) ?? 'mock',
@@ -257,10 +279,10 @@ async function handleProjectApiRequest(
     return;
   }
 
-  const resumeMatch = new RegExp(`^${projectPrefix}/sessions/([^/]+)/resume$`).exec(url.pathname);
+  const resumeMatch = /^\/sessions\/([^/]+)\/resume$/.exec(subPath);
   if (resumeMatch?.[1] && req.method === 'POST') {
     const body = await readJsonBody(req);
-    const resumed = sessionManager.resumeSession(resumeMatch[1], {
+    const resumed = sessionManager.resumeSession(decodeRouteSegment(resumeMatch[1]), {
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
       consentGranted: body['consentGranted'] === true,
     });
@@ -268,45 +290,56 @@ async function handleProjectApiRequest(
     return;
   }
 
-  const sessionMatch = new RegExp(`^${projectPrefix}/sessions/([^/]+)$`).exec(url.pathname);
+  const sessionMatch = /^\/sessions\/([^/]+)$/.exec(subPath);
   if (sessionMatch?.[1] && req.method === 'GET') {
     const sinceSeq = Number(url.searchParams.get('sinceSeq') ?? '0') || 0;
-    writeJson(res, 200, sessionManager.getSessionSnapshot(sessionMatch[1], sinceSeq));
+    writeJson(
+      res,
+      200,
+      sessionManager.getSessionSnapshot(decodeRouteSegment(sessionMatch[1]), sinceSeq),
+    );
     return;
   }
 
-  const cancelMatch = new RegExp(`^${projectPrefix}/sessions/([^/]+)/cancel$`).exec(url.pathname);
+  const cancelMatch = /^\/sessions\/([^/]+)\/cancel$/.exec(subPath);
   if (cancelMatch?.[1] && req.method === 'POST') {
-    const out = await sessionManager.cancelSession(cancelMatch[1]);
+    const out = await sessionManager.cancelSession(decodeRouteSegment(cancelMatch[1]));
     writeJson(res, 200, out);
     return;
   }
 
-  const permMatch = new RegExp(`^${projectPrefix}/permissions/([^/]+)$`).exec(url.pathname);
+  const permMatch = /^\/permissions\/([^/]+)$/.exec(subPath);
   if (permMatch?.[1] && req.method === 'POST') {
     const body = await readJsonBody(req);
-    const updated = sessionManager.resolvePermission(permMatch[1], body['approved'] === true);
+    const updated = sessionManager.resolvePermission(
+      decodeRouteSegment(permMatch[1]),
+      body['approved'] === true,
+    );
     writeJson(res, 200, updated);
     return;
   }
 
-  const approveMatch = new RegExp(`^${projectPrefix}/proposals/([^/]+)/approve$`).exec(
-    url.pathname,
-  );
+  const approveMatch = /^\/proposals\/([^/]+)\/approve$/.exec(subPath);
   if (approveMatch?.[1] && req.method === 'POST') {
     const body = await readJsonBody(req);
     const expectedBase =
       typeof body['baseRevision'] === 'string' ? body['baseRevision'] : metadata.activeRevision;
-    const applied = await projectManager.approveProposal(approveMatch[1], expectedBase);
+    const applied = await projectManager.approveProposal(
+      decodeRouteSegment(approveMatch[1]),
+      expectedBase,
+    );
     writeJson(res, 200, applied);
     return;
   }
 
-  const rejectMatch = new RegExp(`^${projectPrefix}/proposals/([^/]+)/reject$`).exec(url.pathname);
+  const rejectMatch = /^\/proposals\/([^/]+)\/reject$/.exec(subPath);
   if (rejectMatch?.[1] && req.method === 'POST') {
     const body = await readJsonBody(req);
     const reason = typeof body['reason'] === 'string' ? body['reason'] : 'Rejected by reviewer';
-    const rejected = await projectManager.rejectProposal(rejectMatch[1], reason);
+    const rejected = await projectManager.rejectProposal(
+      decodeRouteSegment(rejectMatch[1]),
+      reason,
+    );
     writeJson(res, 200, rejected);
     return;
   }
@@ -343,7 +376,8 @@ export function handleLocalRequest(
     res.setHeader('access-control-allow-origin', req.headers.origin);
     res.setHeader('vary', 'Origin');
     res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
-    res.setHeader('access-control-allow-headers', 'authorization, content-type');
+    res.setHeader('access-control-allow-headers', 'authorization, content-type, range');
+    res.setHeader('access-control-expose-headers', 'content-range, content-length, accept-ranges');
   }
 
   if (req.method === 'OPTIONS') {
@@ -353,7 +387,8 @@ export function handleLocalRequest(
             'access-control-allow-origin': req.headers.origin,
             vary: 'Origin',
             'access-control-allow-methods': 'GET, POST, OPTIONS',
-            'access-control-allow-headers': 'authorization, content-type',
+            'access-control-allow-headers': 'authorization, content-type, range',
+            'access-control-expose-headers': 'content-range, content-length, accept-ranges',
             // Without this the browser repeats the preflight every few seconds, adding a round
             // trip to most editor requests. Origins are still checked on every request.
             'access-control-max-age': '600',
@@ -361,6 +396,23 @@ export function handleLocalRequest(
         : undefined;
     res.writeHead(204, preflightHeaders);
     res.end();
+    return;
+  }
+
+  // Waveform peaks use the same per-asset grant as the media they describe.
+  const peaksMatch = runtime ? MEDIA_PEAKS_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && peaksMatch?.[1] && peaksMatch[2]) {
+    try {
+      serveMediaPeaks(req, res, {
+        url: new URL(req.url ?? '/', 'http://kator.invalid'),
+        metadata: runtime.projectManager.readState().metadata,
+        projectId: peaksMatch[1],
+        assetId: peaksMatch[2],
+        signer: mediaSignerFor(runtime),
+      });
+    } catch {
+      if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+    }
     return;
   }
 

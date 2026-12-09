@@ -35,8 +35,44 @@ export function invertEditCommands(
   }
 
   const inverse: EditCommand[] = [];
+  let stage = { width: before.width, height: before.height };
+  const trackState = new Map(
+    before.tracks.map((track) => [
+      track.id,
+      {
+        locked: track.locked,
+        muted: track.attrs['muted'] === true,
+        hidden: track.attrs['hidden'] === true,
+      },
+    ]),
+  );
   for (const cmd of commands) {
-    if (cmd.kind === 'trim') {
+    if (cmd.kind === 'setTrack') {
+      const prev = trackState.get(cmd.trackId);
+      if (!prev) return null;
+      const undo: {
+        kind: 'setTrack';
+        trackId: string;
+        locked?: boolean;
+        muted?: boolean;
+        hidden?: boolean;
+      } = {
+        kind: 'setTrack',
+        trackId: cmd.trackId,
+      };
+      const next = { ...prev };
+      for (const flag of ['locked', 'muted', 'hidden'] as const) {
+        const value = cmd[flag];
+        if (value === undefined) continue;
+        undo[flag] = prev[flag];
+        next[flag] = value;
+      }
+      inverse.unshift(undo);
+      trackState.set(cmd.trackId, next);
+    } else if (cmd.kind === 'setStage') {
+      inverse.unshift({ kind: 'setStage', width: stage.width, height: stage.height });
+      stage = { width: cmd.width, height: cmd.height };
+    } else if (cmd.kind === 'trim') {
       const s = state.get(cmd.clipId);
       if (!s) return null;
       inverse.unshift({

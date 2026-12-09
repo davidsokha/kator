@@ -28,6 +28,9 @@ export {
 } from './film.js';
 
 export {
+  STAGE_SIDE_MAX,
+  STAGE_SIDE_MIN,
+  toStageSide,
   canonicalJson,
   validateAndCompileEditBatch,
   validateEditCommand,

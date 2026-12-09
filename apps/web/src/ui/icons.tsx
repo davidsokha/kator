@@ -7,12 +7,15 @@ import { CaretDown } from '@phosphor-icons/react/dist/ssr/CaretDown';
 import { CaretLeft } from '@phosphor-icons/react/dist/ssr/CaretLeft';
 import { CaretRight } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { Check } from '@phosphor-icons/react/dist/ssr/Check';
+import { Eye } from '@phosphor-icons/react/dist/ssr/Eye';
+import { EyeSlash } from '@phosphor-icons/react/dist/ssr/EyeSlash';
 import { Export } from '@phosphor-icons/react/dist/ssr/Export';
 import { FastForward } from '@phosphor-icons/react/dist/ssr/FastForward';
 import { FilmStrip } from '@phosphor-icons/react/dist/ssr/FilmStrip';
 import { GitDiff } from '@phosphor-icons/react/dist/ssr/GitDiff';
 import { Image } from '@phosphor-icons/react/dist/ssr/Image';
 import { LockSimple } from '@phosphor-icons/react/dist/ssr/LockSimple';
+import { LockSimpleOpen } from '@phosphor-icons/react/dist/ssr/LockSimpleOpen';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { MagnifyingGlassMinus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassMinus';
 import { MagnifyingGlassPlus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassPlus';
@@ -291,6 +294,36 @@ export function ZoomInIcon({ size = 16, className, style }: IconProps) {
 export function LockIcon({ size = 16, className, style }: IconProps) {
   return (
     <LockSimple
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function UnlockIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <LockSimpleOpen
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function EyeIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Eye size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function EyeOffIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <EyeSlash
       size={size}
       weight={ICON_WEIGHT}
       className={className}

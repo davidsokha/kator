@@ -16,8 +16,12 @@ import {
   type ProviderTurnContext,
   type ProviderTurnResult,
 } from './index.js';
-import { layoutDevTimeline, type DevTimelineSource } from './dev-timeline.js';
-import { formatClipLabel, scanMediaFolder } from './media-import.js';
+import {
+  buildSyntheticWavBuffer,
+  layoutDevTimeline,
+  type DevTimelineSource,
+} from './dev-timeline.js';
+import { formatClipLabel, initialStageFor, scanMediaFolder } from './media-import.js';
 
 type AssetRecord = ProjectMetadata['assets'][number];
 
@@ -34,17 +38,22 @@ function buildDevWorkspace() {
   const assets: AssetRecord[] = [];
   const videoAssets: AssetRecord[] = [];
   const imageAssets: AssetRecord[] = [];
+  const audioAssets: AssetRecord[] = [];
 
   let skipped = 0;
+  let stage = { width: 1920, height: 1080 };
   if (configuredMediaDir && fs.existsSync(configuredMediaDir)) {
     const scan = scanMediaFolder(configuredMediaDir);
     skipped = scan.skipped;
+    stage = initialStageFor(scan.assets);
     for (const { kind, record } of scan.assets) {
       assets.push(record);
       if (kind === 'video' && videoAssets.length < 4) {
         videoAssets.push(record);
       } else if (kind === 'image' && imageAssets.length < 2) {
         imageAssets.push(record);
+      } else if (kind === 'audio' && audioAssets.length < 2) {
+        audioAssets.push(record);
       }
     }
   }
@@ -106,6 +115,45 @@ function buildDevWorkspace() {
   });
   const clipIndex = timelineClips.length;
 
+  const visualDurationSeconds = timelineSources.reduce(
+    (sum, src) => sum + Math.max(0, rationalTimeToSeconds(src.duration)),
+    0,
+  );
+
+  if (audioAssets.length === 0) {
+    const synthDurationSeconds = Math.max(4, Math.min(12, Math.round(visualDurationSeconds) || 6));
+    const synthPath = path.join(originalsDir, 'synth_bed.wav');
+    const synthBuf = buildSyntheticWavBuffer(synthDurationSeconds);
+    fs.writeFileSync(synthPath, synthBuf);
+    fs.chmodSync(synthPath, 0o444);
+
+    const synthAsset: AssetRecord = {
+      assetId: 'asset-audio-01',
+      aliasPath: 'assets/originals/synth_bed.wav',
+      locator: synthPath,
+      sha256: sha256Hex(synthBuf),
+      duration: createRationalTime(String(synthDurationSeconds * 1000), 1000, 1),
+      codec: 'pcm_s16le',
+      width: 0,
+      height: 0,
+      readOnly: true,
+    };
+    assets.push(synthAsset);
+    audioAssets.push(synthAsset);
+  }
+
+  const audioSources: DevTimelineSource[] = audioAssets.map((asset, index) => ({
+    tag: 'audio',
+    id: `clip-a${String(index + 1)}`,
+    label: formatClipLabel(path.posix.basename(asset.aliasPath)),
+    aliasPath: asset.aliasPath,
+    duration: asset.duration,
+  }));
+  const audioClips = layoutDevTimeline(audioSources, {
+    rateNumerator: fpsNumerator,
+    rateDenominator: fpsDenominator,
+  });
+
   const locks = clipIndex >= 2 ? [{ clipId: 'clip-02', property: 'trim' as const }] : [];
 
   const metadata: ProjectMetadata = {
@@ -122,13 +170,14 @@ function buildDevWorkspace() {
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=1920, height=1080">
+<meta name="viewport" content="width=${String(stage.width)}, height=${String(stage.height)}">
 </head>
 <body>
 <section id="v1">
 ${timelineClips.join('\n')}
 </section>
 <section id="a1">
+${audioClips.join('\n')}
 </section>
 </body>
 </html>
@@ -292,10 +341,17 @@ async function main() {
     );
   }
 
-  const handle = await startLocalServer(createDefaultServerConfig(port, token, [port, 5173]), {
-    projectManager,
-    sessionManager,
-  });
+  const originPort = Number(process.env.KATOR_DEV_ORIGIN_PORT ?? '5173');
+  const allowedOriginPorts = Array.from(new Set([port, 5173, originPort])).filter(
+    (value) => Number.isInteger(value) && value > 0,
+  );
+  const handle = await startLocalServer(
+    createDefaultServerConfig(port, token, allowedOriginPorts),
+    {
+      projectManager,
+      sessionManager,
+    },
+  );
 
   process.stdout.write(
     `Kator dev server listening on ${handle.url} (projectId=${projectId}, assets=${projectManager.readState().metadata.assets.length})\n`,

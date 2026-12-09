@@ -6,6 +6,8 @@ export interface DevLocalMediaEntry {
   readonly kind: 'video' | 'audio' | 'image';
   readonly url: string;
   readonly thumbnailUrl?: string | undefined;
+  /** Video only: sprite of evenly spaced frames; add `?frames=N`. */
+  readonly filmstripUrl?: string | undefined;
   readonly sizeBytes: number;
 }
 
@@ -33,6 +35,7 @@ export function buildLocalMediaWorkspaceView(
       timebaseDenominator: fpsDenominator,
       status: 'ready',
       thumbnailUrl: entry.thumbnailUrl ?? (entry.kind === 'image' ? entry.url : undefined),
+      filmstripUrl: entry.filmstripUrl,
       previewUrl: entry.url,
     };
   });

@@ -49,6 +49,12 @@ function readServerConnection(): {
   };
 }
 
+/** Thumbnail height for media cards and still clips: sharp at 2x without decoding originals. */
+const THUMB_HEIGHT = 270;
+/** Filmstrip tile height: sharp at 2x for the default video row, and still small to decode. */
+const FILMSTRIP_HEIGHT = 160;
+const FILMSTRIP_MAX_FRAMES = 60;
+
 function devLocalMediaPlugin(): Plugin {
   return {
     name: 'kator-dev-local-media',
@@ -160,17 +166,17 @@ function devLocalMediaPlugin(): Plugin {
                 const stat = fs.statSync(path.join(rootDir, entry.name));
                 const encoded = encodeURIComponent(entry.name);
                 const url = `/__kator-dev-media/files/${encoded}`;
+                // Small JPEGs for cards and the timeline; photos are never shown at full size there.
                 const thumbnailUrl =
-                  info.kind === 'video'
-                    ? `/__kator-dev-media/thumbs/${encoded}.jpg`
-                    : info.kind === 'image'
-                      ? url
-                      : undefined;
+                  info.kind === 'audio' ? undefined : `/__kator-dev-media/thumbs/${encoded}.jpg`;
+                const filmstripUrl =
+                  info.kind === 'video' ? `/__kator-dev-media/filmstrip/${encoded}.jpg` : undefined;
                 return {
                   name: entry.name,
                   kind: info.kind,
                   url,
                   ...(thumbnailUrl ? { thumbnailUrl } : {}),
+                  ...(filmstripUrl ? { filmstripUrl } : {}),
                   sizeBytes: stat.size,
                 };
               })
@@ -190,57 +196,114 @@ function devLocalMediaPlugin(): Plugin {
         }
 
         const thumbsPrefix = '/__kator-dev-media/thumbs/';
-        if (requestUrl.startsWith(thumbsPrefix) && requestUrl.endsWith('.jpg')) {
-          const encodedName = requestUrl.slice(thumbsPrefix.length, -'.jpg'.length);
+        const filmstripPrefix = '/__kator-dev-media/filmstrip/';
+        const isThumb = requestUrl.startsWith(thumbsPrefix);
+        const isFilmstrip = requestUrl.startsWith(filmstripPrefix);
+        if ((isThumb || isFilmstrip) && requestUrl.endsWith('.jpg')) {
+          const prefix = isThumb ? thumbsPrefix : filmstripPrefix;
+          const encodedName = requestUrl.slice(prefix.length, -'.jpg'.length);
           const check = resolveSafeMediaFile(encodedName);
-          if (check.errorStatus || !check.resolved || !check.info) {
+          if (check.errorStatus || !check.resolved || !check.info || check.info.kind === 'audio') {
             res.statusCode = check.errorStatus ?? 404;
             res.end(check.errorMessage ?? 'Not found');
             return;
           }
-
-          const cached = thumbCache.get(check.resolved);
-          if (cached) {
+          const resolved = check.resolved;
+          const frames = Number(new URL(req.url, 'http://dev.invalid').searchParams.get('frames'));
+          if (
+            isFilmstrip &&
+            (check.info.kind !== 'video' ||
+              !Number.isInteger(frames) ||
+              frames < 1 ||
+              frames > FILMSTRIP_MAX_FRAMES)
+          ) {
+            res.statusCode = 400;
+            res.end('Invalid filmstrip request');
+            return;
+          }
+          const sendJpeg = (jpeg: Buffer) => {
             res.statusCode = 200;
             res.setHeader('Content-Type', 'image/jpeg');
             res.setHeader('Cache-Control', 'public, max-age=3600');
-            res.setHeader('Content-Length', String(cached.length));
-            res.end(cached);
+            res.setHeader('Content-Length', String(jpeg.length));
+            res.end(jpeg);
+          };
+          const cacheKey = `${isThumb ? 'thumb' : `strip${String(frames)}`}:${resolved}`;
+          const cached = thumbCache.get(cacheKey);
+          if (cached) {
+            sendJpeg(cached);
             return;
           }
+          const fail = () => {
+            res.statusCode = 404;
+            res.end('Thumbnail unavailable');
+          };
+          const render = (args: string[], timeout: number) =>
+            execFile(
+              'ffmpeg',
+              [
+                '-v',
+                'error',
+                ...args,
+                '-q:v',
+                '5',
+                '-f',
+                'image2pipe',
+                '-vcodec',
+                'mjpeg',
+                'pipe:1',
+              ],
+              { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, timeout },
+              (err, stdout) => {
+                if (err || !Buffer.isBuffer(stdout) || stdout.length === 0) {
+                  fail();
+                  return;
+                }
+                thumbCache.set(cacheKey, stdout);
+                sendJpeg(stdout);
+              },
+            );
 
+          if (isThumb) {
+            const seek = check.info.kind === 'video' ? ['-ss', '0.5'] : [];
+            render(
+              [
+                ...seek,
+                '-i',
+                resolved,
+                '-frames:v',
+                '1',
+                '-vf',
+                `scale=-2:${String(THUMB_HEIGHT)}`,
+              ],
+              5000,
+            );
+            return;
+          }
+          // One sprite of `frames` evenly spaced frames side by side; the timeline picks tiles by time.
           execFile(
-            'ffmpeg',
-            [
-              '-ss',
-              '0.5',
-              '-i',
-              check.resolved,
-              '-frames:v',
-              '1',
-              '-vf',
-              'scale=320:-2',
-              '-q:v',
-              '6',
-              '-f',
-              'image2pipe',
-              '-vcodec',
-              'mjpeg',
-              'pipe:1',
-            ],
-            { encoding: 'buffer', maxBuffer: 2 * 1024 * 1024, timeout: 5000 },
+            'ffprobe',
+            ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', resolved],
+            { timeout: 5000 },
             (err, stdout) => {
-              if (err || !Buffer.isBuffer(stdout) || stdout.length === 0) {
-                res.statusCode = 404;
-                res.end('Thumbnail unavailable');
+              const duration = Number(String(stdout).trim());
+              if (err || !Number.isFinite(duration) || duration <= 0) {
+                fail();
                 return;
               }
-              thumbCache.set(check.resolved!, stdout);
-              res.statusCode = 200;
-              res.setHeader('Content-Type', 'image/jpeg');
-              res.setHeader('Cache-Control', 'public, max-age=3600');
-              res.setHeader('Content-Length', String(stdout.length));
-              res.end(stdout);
+              render(
+                [
+                  '-an',
+                  '-sn',
+                  '-i',
+                  resolved,
+                  '-vf',
+                  `fps=${String(frames)}/${duration.toFixed(3)},scale=-2:${String(FILMSTRIP_HEIGHT)},tile=${String(frames)}x1`,
+                  '-frames:v',
+                  '1',
+                ],
+                30000,
+              );
             },
           );
           return;

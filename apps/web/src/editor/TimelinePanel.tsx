@@ -1,19 +1,25 @@
 import {
   memo,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
 } from 'react';
 import type { RationalTime } from '@kator/contracts';
 import { rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
 import {
   AlertTriangleIcon,
+  EyeIcon,
+  EyeOffIcon,
   LockIcon,
   ScissorsIcon,
+  UnlockIcon,
+  VolumeIcon,
   VolumeXIcon,
   ZoomInIcon,
   ZoomOutIcon,
@@ -21,7 +27,6 @@ import {
 import { Button, EmptyState, StatusBadge } from '../ui/primitives.js';
 import {
   formatTimebaseLabel,
-  formatTimecode,
   getProjectDuration,
   LAYOUT_LIMITS,
   type MediaItemView,
@@ -34,10 +39,22 @@ import {
   isPropertyLocked,
   pixelsToFrames,
   planMove,
+  planTrackFlag,
   planTrimEdge,
   type EditPlan,
+  type TrackFlag,
   type PlannedEdit,
 } from './edit-planning.js';
+import { Filmstrip, filmstripFrameCount } from './filmstrip.js';
+import {
+  buildWaveformSvgPath,
+  getCachedMediaWaveformPeaks,
+  loadMediaWaveformPeaks,
+  serverPeaksUrl,
+  sliceWaveformPeaks,
+  WAVEFORM_BAR_PITCH,
+  waveformBarCountForWidth,
+} from './waveform.js';
 
 export interface TimelinePanelProps {
   readonly project: WorkspaceProjectView | null;
@@ -115,25 +132,6 @@ function splitTrackLabel(
   return { code: fallbackId.toUpperCase(), name: label };
 }
 
-function buildWaveformBars(clipId: string, count = 24): number[] {
-  let seed = 2166136261;
-  for (let i = 0; i < clipId.length; i += 1) {
-    seed ^= clipId.charCodeAt(i);
-    seed = Math.imul(seed, 16777619);
-  }
-  const bars: number[] = [];
-  for (let i = 0; i < count; i += 1) {
-    seed ^= seed << 13;
-    seed ^= seed >>> 17;
-    seed ^= seed << 5;
-    const normalized = (seed >>> 0) / 4294967295;
-    const envelope = Math.sin(((i + 0.5) / count) * Math.PI);
-    const height = Math.round(20 + normalized * 52 + envelope * 20);
-    bars.push(Math.min(92, Math.max(18, height)));
-  }
-  return bars;
-}
-
 const TimelineRulerTicks = memo(function TimelineRulerTicks({
   rulerSeconds,
   zoomPxPerSecond,
@@ -170,6 +168,71 @@ const TimelineRulerTicks = memo(function TimelineRulerTicks({
   );
 });
 
+const TRACK_HEIGHT_MIN = 32;
+const TRACK_HEIGHT_MAX = 240;
+const TRACK_HEIGHT_DEFAULT: Record<TimelineTrackView['kind'], number> = {
+  video: 72,
+  audio: 50,
+  overlay: 54,
+};
+const TRACK_HEIGHTS_KEY = 'kator.timeline.trackHeights';
+
+function clampTrackHeight(height: number): number {
+  return Math.round(Math.min(TRACK_HEIGHT_MAX, Math.max(TRACK_HEIGHT_MIN, height)));
+}
+
+function readTrackHeights(): Record<string, number> {
+  try {
+    const raw: unknown = JSON.parse(window.localStorage.getItem(TRACK_HEIGHTS_KEY) ?? '{}');
+    if (!raw || typeof raw !== 'object') return {};
+    const out: Record<string, number> = {};
+    for (const [id, value] of Object.entries(raw)) {
+      if (typeof value === 'number' && Number.isFinite(value)) out[id] = clampTrackHeight(value);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeTrackHeights(heights: Record<string, number>): void {
+  try {
+    window.localStorage.setItem(TRACK_HEIGHTS_KEY, JSON.stringify(heights));
+  } catch {
+    // Storage can be unavailable (private window); the height still applies for this session.
+  }
+}
+
+function TrackToggle({
+  label,
+  pressed,
+  disabled,
+  tone,
+  onPressedChange,
+  children,
+}: {
+  readonly label: string;
+  readonly pressed: boolean;
+  readonly disabled: boolean;
+  readonly tone?: 'warning' | undefined;
+  readonly onPressedChange: (pressed: boolean) => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={`kator-track-toggle${tone ? ` kator-track-toggle--${tone}` : ''}`}
+      aria-label={label}
+      aria-pressed={pressed}
+      title={label}
+      disabled={disabled}
+      onClick={() => onPressedChange(!pressed)}
+    >
+      {children}
+    </button>
+  );
+}
+
 const TimelineTracks = memo(function TimelineTracks({
   tracks,
   clipsByTrackId,
@@ -204,7 +267,89 @@ const TimelineTracks = memo(function TimelineTracks({
     start: number;
     length: number;
   } | null>(null);
+  const [, setWaveformRevision] = useState(0);
   const canEdit = Boolean(onSubmitEdit) && !editingDisabled;
+  const [trackHeights, setTrackHeights] = useState<Record<string, number>>(readTrackHeights);
+
+  // Row height is a per-viewer layout preference: it never touches the project.
+  const setTrackHeight = useCallback((trackId: string, height: number | null) => {
+    setTrackHeights((prev) => {
+      const next = { ...prev };
+      if (height === null) delete next[trackId];
+      else next[trackId] = clampTrackHeight(height);
+      writeTrackHeights(next);
+      return next;
+    });
+  }, []);
+
+  const startRowResize = useCallback(
+    (event: PointerEvent<HTMLDivElement>, trackId: string, startHeight: number) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const handle = event.currentTarget;
+      const startY = event.clientY;
+      handle.setPointerCapture(event.pointerId);
+      const onMove = (move: globalThis.PointerEvent) =>
+        setTrackHeight(trackId, startHeight + move.clientY - startY);
+      const onEnd = () => {
+        handle.removeEventListener('pointermove', onMove);
+        handle.removeEventListener('pointerup', onEnd);
+        handle.removeEventListener('pointercancel', onEnd);
+      };
+      handle.addEventListener('pointermove', onMove);
+      handle.addEventListener('pointerup', onEnd);
+      handle.addEventListener('pointercancel', onEnd);
+    },
+    [setTrackHeight],
+  );
+
+  const toggleTrackFlag = (trackId: string, flag: TrackFlag, value: boolean) => {
+    if (!onSubmitEdit || !canEdit) return;
+    const plan = planTrackFlag(project, trackId, flag, value);
+    if (plan.ok) void onSubmitEdit(plan);
+  };
+
+  const waveformPreviewUrls = useMemo(() => {
+    const urls = new Set<string>();
+    for (const track of tracks) {
+      if (track.kind === 'overlay') continue;
+      for (const clip of clipsByTrackId.get(track.id) ?? []) {
+        if (clip.missing) continue;
+        const media = mediaById.get(clip.mediaId);
+        if (!media || media.kind === 'image' || !media.previewUrl) continue;
+        urls.add(media.previewUrl);
+      }
+    }
+    return Array.from(urls);
+  }, [tracks, clipsByTrackId, mediaById]);
+
+  // Redraw whenever peaks land while the timeline is mounted, even if the URL list changed in
+  // the meantime (grants arriving), or finished loads would wait for an unrelated re-render.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const load = (url: string) => {
+      void loadMediaWaveformPeaks(url).then(() => {
+        if (mountedRef.current) setWaveformRevision((rev) => rev + 1);
+      });
+    };
+    const fallback: string[] = [];
+    for (const url of waveformPreviewUrls) {
+      if (getCachedMediaWaveformPeaks(url) !== undefined) continue;
+      if (serverPeaksUrl(url)) load(url);
+      else fallback.push(url);
+    }
+    // Decoding a whole file in the browser is slow. Media first shown from a local dev URL is
+    // usually replaced by server media within a moment, so wait before falling back to it.
+    const timer = fallback.length > 0 ? window.setTimeout(() => fallback.forEach(load), 1500) : 0;
+    return () => window.clearTimeout(timer);
+  }, [waveformPreviewUrls]);
 
   const planFor = useCallback(
     (drag: ClipDragState, clientX: number): EditPlan => {
@@ -272,37 +417,74 @@ const TimelineTracks = memo(function TimelineTracks({
       {tracks.map((track) => {
         const trackClips = clipsByTrackId.get(track.id) ?? [];
         const parsedLabel = splitTrackLabel(track.label, track.id, track.kind);
+        const rowHeight = trackHeights[track.id] ?? TRACK_HEIGHT_DEFAULT[track.kind];
         return (
           <div
             key={track.id}
             className={`kator-timeline-track-row kator-timeline-track-row--${track.kind}`}
+            style={{ height: `${String(rowHeight)}px` }}
+            data-muted={track.muted ? 'true' : undefined}
+            data-hidden={track.hidden ? 'true' : undefined}
           >
             <div className="kator-timeline-track-header">
-              <div className="kator-timeline-track-header__main">
-                <span className={`kator-track-badge kator-track-badge--${track.kind}`}>
-                  {parsedLabel.code}
-                </span>
-                <div className="kator-timeline-track-header__meta">
-                  <span className="kator-track-name">{parsedLabel.name}</span>
-                  <span className="kator-track-count kator-mono">
-                    {trackClips.length} {trackClips.length === 1 ? 'clip' : 'clips'}
-                  </span>
-                </div>
-              </div>
-              <div className="kator-timeline-track-header__flags">
-                {track.locked ? (
-                  <span className="kator-track-flag kator-track-flag--warning" title="Locked">
-                    <LockIcon size={12} />
-                    <span className="kator-sr-only">Locked</span>
-                  </span>
+              <span
+                className={`kator-track-badge kator-track-badge--${track.kind}`}
+                title={`${parsedLabel.name} · ${String(trackClips.length)} ${trackClips.length === 1 ? 'clip' : 'clips'}`}
+              >
+                {parsedLabel.code}
+              </span>
+              <div className="kator-timeline-track-header__toggles">
+                <TrackToggle
+                  label={`Lock ${parsedLabel.code}`}
+                  pressed={track.locked}
+                  disabled={!canEdit}
+                  tone="warning"
+                  onPressedChange={(next) => toggleTrackFlag(track.id, 'locked', next)}
+                >
+                  {track.locked ? <LockIcon size={13} /> : <UnlockIcon size={13} />}
+                </TrackToggle>
+                {track.kind !== 'audio' ? (
+                  <TrackToggle
+                    label={`Hide ${parsedLabel.code}`}
+                    pressed={Boolean(track.hidden)}
+                    disabled={!canEdit}
+                    onPressedChange={(next) => toggleTrackFlag(track.id, 'hidden', next)}
+                  >
+                    {track.hidden ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
+                  </TrackToggle>
                 ) : null}
-                {track.muted ? (
-                  <span className="kator-track-flag" title="Muted">
-                    <VolumeXIcon size={12} />
-                    <span className="kator-sr-only">Muted</span>
-                  </span>
+                {track.kind !== 'overlay' ? (
+                  <TrackToggle
+                    label={`Mute ${parsedLabel.code}`}
+                    pressed={track.muted}
+                    disabled={!canEdit}
+                    onPressedChange={(next) => toggleTrackFlag(track.id, 'muted', next)}
+                  >
+                    {track.muted ? <VolumeXIcon size={13} /> : <VolumeIcon size={13} />}
+                  </TrackToggle>
                 ) : null}
               </div>
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label={`Resize ${parsedLabel.code} track height`}
+                aria-valuemin={TRACK_HEIGHT_MIN}
+                aria-valuemax={TRACK_HEIGHT_MAX}
+                aria-valuenow={rowHeight}
+                tabIndex={0}
+                title="Drag to resize the track. Double-click to reset."
+                className="kator-timeline-track-resize"
+                onPointerDown={(event) => startRowResize(event, track.id, rowHeight)}
+                onDoubleClick={() => setTrackHeight(track.id, null)}
+                onKeyDown={(event) => {
+                  const step = event.shiftKey ? 24 : 8;
+                  if (event.key === 'ArrowUp') setTrackHeight(track.id, rowHeight - step);
+                  else if (event.key === 'ArrowDown') setTrackHeight(track.id, rowHeight + step);
+                  else if (event.key === 'Home') setTrackHeight(track.id, null);
+                  else return;
+                  event.preventDefault();
+                }}
+              />
             </div>
             <div
               className="kator-timeline-track-lane"
@@ -338,13 +520,47 @@ const TimelineTracks = memo(function TimelineTracks({
                 ]
                   .filter(Boolean)
                   .join(' ');
+                const media = mediaById.get(clip.mediaId);
                 const thumbUrl = !clip.missing
-                  ? (clip.thumbnailUrl ?? mediaById.get(clip.mediaId)?.thumbnailUrl)
+                  ? (clip.thumbnailUrl ?? media?.thumbnailUrl)
                   : undefined;
-                const waveformBars =
-                  track.kind === 'audio' && !clip.missing && !thumbUrl
-                    ? buildWaveformBars(clip.id)
-                    : null;
+                const barCount = waveformBarCountForWidth(widthPx);
+                const sourceDurSec = clip.sourceDuration
+                  ? rationalTimeToSeconds(clip.sourceDuration)
+                  : media?.durationSeconds && media.durationSeconds > 0
+                    ? media.durationSeconds
+                    : durSec;
+                const startRatio =
+                  clip.sourceIn && sourceDurSec > 0
+                    ? Math.max(0, Math.min(1, rationalTimeToSeconds(clip.sourceIn) / sourceDurSec))
+                    : 0;
+                const endRatio =
+                  clip.sourceOut && sourceDurSec > 0
+                    ? Math.max(
+                        startRatio + 0.01,
+                        Math.min(1, rationalTimeToSeconds(clip.sourceOut) / sourceDurSec),
+                      )
+                    : Math.max(
+                        startRatio + 0.01,
+                        Math.min(1, startRatio + (sourceDurSec > 0 ? durSec / sourceDurSec : 1)),
+                      );
+                const decodedPeaks =
+                  !clip.missing && media?.previewUrl && media.kind !== 'image'
+                    ? getCachedMediaWaveformPeaks(media.previewUrl)
+                    : undefined;
+                const audioWaveformPath =
+                  track.kind === 'audio' && !clip.missing && !thumbUrl && decodedPeaks
+                    ? buildWaveformSvgPath(
+                        sliceWaveformPeaks(decodedPeaks, startRatio, endRatio, barCount),
+                      )
+                    : '';
+                const filmstripFrames = filmstripFrameCount(sourceDurSec);
+                const embeddedAudioPath =
+                  track.kind === 'video' && !clip.missing && decodedPeaks
+                    ? buildWaveformSvgPath(
+                        sliceWaveformPeaks(decodedPeaks, startRatio, endRatio, barCount),
+                      )
+                    : '';
 
                 return (
                   <button
@@ -390,52 +606,71 @@ const TimelineTracks = memo(function TimelineTracks({
                     />
                     <span className="kator-timeline-clip__header">
                       <span className="kator-timeline-clip__label">{clip.label}</span>
-                      <span className="kator-timeline-clip__flags">
-                        {widthPx >= 96 ? (
-                          <span className="kator-timeline-clip__duration kator-mono">
-                            {durSec.toFixed(1)}s
-                          </span>
-                        ) : null}
-                        {clip.locked ? (
-                          <span
-                            className="kator-track-flag kator-track-flag--warning"
-                            title="Locked"
-                          >
-                            <LockIcon size={12} />
-                            <span className="kator-sr-only">Locked</span>
-                          </span>
-                        ) : null}
-                        {clip.missing ? (
-                          <StatusBadge
-                            tone="danger"
-                            icon={<AlertTriangleIcon size={12} />}
-                            label="Missing"
-                          />
-                        ) : null}
-                      </span>
+                      {widthPx >= 72 ? (
+                        <span className="kator-timeline-clip__duration kator-mono">
+                          {durSec.toFixed(1)}s
+                        </span>
+                      ) : null}
+                      {clip.locked || clip.missing ? (
+                        <span className="kator-timeline-clip__flags">
+                          {clip.locked ? (
+                            <span
+                              className="kator-track-flag kator-track-flag--warning"
+                              title="Locked"
+                            >
+                              <LockIcon size={11} />
+                              <span className="kator-sr-only">Locked</span>
+                            </span>
+                          ) : null}
+                          {clip.missing ? (
+                            <StatusBadge
+                              tone="danger"
+                              icon={<AlertTriangleIcon size={11} />}
+                              label="Missing"
+                            />
+                          ) : null}
+                        </span>
+                      ) : null}
                     </span>
                     <span className="kator-timeline-clip__body" aria-hidden="true">
                       {thumbUrl ? (
-                        <span
-                          className="kator-timeline-clip__filmstrip"
-                          style={{ backgroundImage: `url("${thumbUrl}")` }}
-                        />
-                      ) : waveformBars ? (
+                        <>
+                          {media?.filmstripUrl && media.kind === 'video' ? (
+                            <Filmstrip
+                              url={`${media.filmstripUrl}?frames=${String(filmstripFrames)}`}
+                              frames={filmstripFrames}
+                              widthPx={widthPx}
+                              // Row minus clip inset (3 + 3), borders (1 + 1), header and audio strip.
+                              heightPx={rowHeight - 8 - 16 - (embeddedAudioPath ? 14 : 0)}
+                              startRatio={startRatio}
+                              endRatio={endRatio}
+                              fallbackUrl={thumbUrl}
+                            />
+                          ) : (
+                            <span
+                              className="kator-timeline-clip__filmstrip"
+                              style={{ backgroundImage: `url("${thumbUrl}")` }}
+                            />
+                          )}
+                          {embeddedAudioPath ? (
+                            <span className="kator-timeline-clip__audio-strip">
+                              <svg
+                                className="kator-timeline-clip__waveform"
+                                viewBox={`0 0 ${String((barCount - 1) * WAVEFORM_BAR_PITCH)} 100`}
+                                preserveAspectRatio="none"
+                              >
+                                <path d={embeddedAudioPath} />
+                              </svg>
+                            </span>
+                          ) : null}
+                        </>
+                      ) : audioWaveformPath ? (
                         <svg
                           className="kator-timeline-clip__waveform"
-                          viewBox="0 0 240 100"
+                          viewBox={`0 0 ${String((barCount - 1) * WAVEFORM_BAR_PITCH)} 100`}
                           preserveAspectRatio="none"
                         >
-                          {waveformBars.map((barHeight, barIndex) => (
-                            <rect
-                              key={barIndex}
-                              x={barIndex * 10 + 2}
-                              y={100 - barHeight}
-                              width={6}
-                              height={barHeight}
-                              rx={1}
-                            />
-                          ))}
+                          <path d={audioWaveformPath} />
                         </svg>
                       ) : null}
                     </span>
@@ -704,9 +939,7 @@ export const TimelinePanel = memo(function TimelinePanel({
         ) : (
           <div className="kator-timeline-canvas">
             <div className="kator-timeline-ruler">
-              <div className="kator-timeline-track-corner kator-mono">
-                {formatTimecode(playhead)}
-              </div>
+              <div className="kator-timeline-track-corner" aria-hidden="true" />
               <div
                 className="kator-timeline-ruler__lane"
                 data-scrubbing={isScrubbing ? 'true' : undefined}
