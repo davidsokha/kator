@@ -27,6 +27,7 @@ import {
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
 import { MediaPanel } from './MediaPanel.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
+import type { SeekIntent } from './preview-seek-scheduler.js';
 import { RightPanel } from './RightPanel.js';
 import { TimelinePanel } from './TimelinePanel.js';
 import {
@@ -236,6 +237,7 @@ export function EditorShell({
   const state = reconcileSelection(rawState, project);
 
   const [seekVersion, setSeekVersion] = useState(0);
+  const [seekIntent, setSeekIntent] = useState<SeekIntent>('commit');
   const [previewVideoEl, setPreviewVideoEl] = useState<HTMLVideoElement | null>(null);
   const [previewAudioEl, setPreviewAudioEl] = useState<HTMLAudioElement | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
@@ -302,8 +304,9 @@ export function EditorShell({
     [],
   );
 
-  const handleUserSeek = useCallback((time: RationalTime) => {
+  const handleUserSeek = useCallback((time: RationalTime, intent: SeekIntent = 'commit') => {
     dispatch({ type: 'set_playhead', time });
+    setSeekIntent(intent);
     setSeekVersion((prev) => prev + 1);
   }, []);
 
@@ -411,6 +414,7 @@ export function EditorShell({
       fpsDenominator,
       maxTime: projectDuration,
     });
+    setSeekIntent('commit');
     setSeekVersion((prev) => prev + 1);
   }
 
@@ -606,6 +610,7 @@ export function EditorShell({
       event.preventDefault();
       dispatch(action);
       if (action.type === 'set_playhead' || action.type === 'step_playhead_frames') {
+        setSeekIntent('commit');
         setSeekVersion((prev) => prev + 1);
       }
     }
@@ -760,6 +765,7 @@ export function EditorShell({
                   isPlaying={state.isPlaying}
                   zoom={state.previewZoom}
                   seekVersion={seekVersion}
+                  seekIntent={seekIntent}
                   onTogglePlay={handleTogglePlay}
                   onStepFrames={handleStepFrames}
                   onSeekTime={handleUserSeek}
