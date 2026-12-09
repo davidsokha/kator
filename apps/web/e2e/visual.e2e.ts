@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
+import type { KatorProject } from './harness.js';
 import {
   connectionFile,
   copyOfSharedMedia,
@@ -127,12 +128,9 @@ for (const viewport of VIEWPORTS.filter((v) => v.name !== 'wide')) {
 
     test('missing media clip', async ({ page }) => {
       // Real behaviour: create the project, remove one linked original, reopen the project.
-      // The media is a private synthetic copy, never a user original.
-      //
-      // Known gap: after reopening, the timeline does not mark the clip "missing media"; that
-      // badge only appears for a clip whose asset is not registered at all, which import cannot
-      // produce. What the editor shows today is the preview's "Media unavailable" state when the
-      // playhead is on the clip, so that is what this fixture captures.
+      // The media is a private synthetic copy, never a user original. The server reports the
+      // original as unavailable, so the media card, the timeline clip and the preview at the
+      // playhead all mark it as missing without trying to play it.
       const mediaDir = copyOfSharedMedia();
       const project = newProject(mediaDir);
       await project.start();
@@ -142,13 +140,75 @@ for (const viewport of VIEWPORTS.filter((v) => v.name !== 'wide')) {
       try {
         await openEditor(page);
         await seekTo(page, 5);
-        await expect(page.getByText('Media unavailable')).toBeVisible();
-        await expect(page.getByRole('button', { name: /^bars b on v1$/i })).toBeVisible();
+        await expect(
+          page.getByRole('button', { name: /^bars b on v1, missing media$/i }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole('option', { name: /bars_b\.mp4/ }).getByText('Missing'),
+        ).toBeVisible();
+        await expect(page.getByText('Missing media', { exact: true }).first()).toBeVisible();
         await waitForMediaSettled(page);
         await expect(page).toHaveScreenshot(`missing-media-${viewport.name}.png`);
       } finally {
         await project.stop();
       }
+    });
+  });
+}
+
+/** Opens the Agent tab; with `prompt`, grants consent and sends it. */
+async function openAgent(page: Page, prompt?: string): Promise<void> {
+  await page.getByRole('tab', { name: 'Agent' }).click();
+  if (prompt === undefined) return;
+  const allow = page.getByRole('group', { name: 'Agent permission' }).getByRole('button', {
+    name: 'Allow',
+  });
+  if (await allow.isVisible()) await allow.click();
+  await page.getByRole('textbox', { name: 'Message the agent' }).fill(prompt);
+  await page.getByRole('button', { name: 'Send' }).click();
+}
+
+async function settleAgent(page: Page, project: KatorProject): Promise<void> {
+  await blur(page);
+  await page.mouse.move(0, 0);
+  await waitForMediaSettled(page);
+  // Agent turns never commit edits on their own.
+  expect(await project.revision()).toBe('rev-0001');
+}
+
+for (const viewport of VIEWPORTS.filter((v) => v.name !== 'wide')) {
+  test.describe(`agent panel ${viewport.name}`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height } });
+    // The running state shows elapsed time; a fixed clock keeps it at zero.
+    test.beforeEach(async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-01-01T00:00:00Z'));
+    });
+
+    test('agent idle', async ({ page, project }) => {
+      await openEditor(page);
+      await openAgent(page);
+      await expect(page.getByRole('textbox', { name: 'Message the agent' })).toBeVisible();
+      await settleAgent(page, project);
+      await expect(page).toHaveScreenshot(`agent-idle-${viewport.name}.png`);
+    });
+
+    test('agent running', async ({ page, project }) => {
+      await openEditor(page);
+      await openAgent(page, 'hold here while I look');
+      // The mock reads the project summary, then holds: one step, still working.
+      await expect(page.getByRole('status').filter({ hasText: 'Working' })).toContainText('1 step');
+      await settleAgent(page, project);
+      await expect(page).toHaveScreenshot(`agent-running-${viewport.name}.png`);
+    });
+
+    test('agent error', async ({ page, project }) => {
+      await openEditor(page);
+      await openAgent(page, 'try something unsafe');
+      await expect(page.getByRole('status').filter({ hasText: 'Working' })).toHaveCount(0, {
+        timeout: 15_000,
+      });
+      await settleAgent(page, project);
+      await expect(page).toHaveScreenshot(`agent-error-${viewport.name}.png`);
     });
   });
 }

@@ -633,7 +633,7 @@ export function PreviewMonitor({
               options={ZOOM_OPTIONS}
               onChange={onZoomChange}
             />
-            <span className="kator-mono kator-muted">{fpsLabel}</span>
+            <span className="kator-mono kator-muted kator-preview-transport__fps">{fpsLabel}</span>
           </div>
 
           <div className="kator-preview-transport__group">
