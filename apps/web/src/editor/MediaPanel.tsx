@@ -74,6 +74,19 @@ function MediaThumbIcon({ item }: { readonly item: MediaItemView }) {
   return <FilmIcon size={18} />;
 }
 
+/**
+ * The card's thumbnail, or its kind icon when there is none or it cannot be loaded (for example
+ * a missing or unreadable original), so a failed frame never shows a broken image.
+ */
+function MediaThumb({ item }: { readonly item: MediaItemView }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const url = item.status === 'ready' ? item.thumbnailUrl : undefined;
+  if (!url || failedUrl === url) return <MediaThumbIcon item={item} />;
+  return (
+    <img src={url} alt="" className="kator-media-thumb__img" onError={() => setFailedUrl(url)} />
+  );
+}
+
 /** Left-docked project media bin supporting search, grid/list layout, and multi-select. */
 export const MediaPanel = memo(function MediaPanel({
   project,
@@ -230,11 +243,7 @@ export const MediaPanel = memo(function MediaPanel({
                     onClick={(event) => onSelectMedia(item.id, getSelectionMode(event), orderedIds)}
                   >
                     <div className={thumbClasses} aria-hidden="true">
-                      {item.status === 'ready' && item.thumbnailUrl ? (
-                        <img src={item.thumbnailUrl} alt="" className="kator-media-thumb__img" />
-                      ) : (
-                        <MediaThumbIcon item={item} />
-                      )}
+                      <MediaThumb item={item} />
                       {viewMode === 'grid' && item.status === 'ready' ? (
                         <span className="kator-mono kator-media-thumb__duration">
                           <KindBadgeIcon size={10} />
