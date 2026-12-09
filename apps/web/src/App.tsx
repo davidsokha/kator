@@ -9,6 +9,13 @@ import {
 } from './agent-client.js';
 import { AgentChatPanel, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import { EditorShell } from './editor/EditorShell.js';
+import {
+  describeHistoryError,
+  keepStepAfterRefusal,
+  pushHistoryStep,
+  reverseStepFor,
+  type HistoryStep,
+} from './editor/edit-history.js';
 import { describeEditError, type PlannedEdit } from './editor/edit-planning.js';
 import {
   buildLocalMediaWorkspaceView,
@@ -78,8 +85,8 @@ export function App() {
   const [sessionSnap, setSessionSnap] = useState<SessionSnapshotResponse | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatTurnMessage[]>([]);
   const [turnStartedAtMs, setTurnStartedAtMs] = useState<number | null>(null);
-  const [undoStack, setUndoStack] = useState<string[]>([]);
-  const [redoStack, setRedoStack] = useState<string[]>([]);
+  const [undoStack, setUndoStack] = useState<HistoryStep[]>([]);
+  const [redoStack, setRedoStack] = useState<HistoryStep[]>([]);
   const [editError, setEditError] = useState<string | null>(null);
   // One project mutation (edit, undo, redo, restore) at a time. A ref rather than state: held
   // keys repeat faster than React re-renders, and flipping a busy flag re-rendered the whole
@@ -449,10 +456,8 @@ export function App() {
     }
   }
 
-  async function handleRestoreRevision(
-    targetRevisionId: string,
-    mode: 'undo' | 'redo' | 'manual' = 'manual',
-  ) {
+  /** Restores a checkpoint chosen from the checkpoint list; undo restores the one before it. */
+  async function handleRestoreRevision(targetRevisionId: string) {
     if (!client || !projectSnap || mutationInFlightRef.current) return;
     const prevRevision = projectSnap.metadata.activeRevision;
     setRpcError(null);
@@ -463,16 +468,8 @@ export function App() {
         targetRevisionId,
       );
       const shown = applyAcceptedState(restored);
-      if (mode === 'undo') {
-        setUndoStack((prev) => prev.slice(0, -1));
-        setRedoStack((prev) => [...prev, prevRevision]);
-      } else if (mode === 'redo') {
-        setRedoStack((prev) => prev.slice(0, -1));
-        setUndoStack((prev) => [...prev, prevRevision]);
-      } else {
-        setUndoStack((prev) => [...prev, prevRevision]);
-        setRedoStack([]);
-      }
+      setUndoStack((prev) => pushHistoryStep(prev, { kind: 'restore', revisionId: prevRevision }));
+      setRedoStack([]);
       if (shown) void handleRefreshProject();
       else await handleRefreshProject();
     } catch (e) {
@@ -483,6 +480,54 @@ export function App() {
   }
 
   /**
+   * Applies the top undo (or redo) step. A command step goes through the same revision-checked
+   * command path as any edit, against the current revision, so changes made since the original
+   * edit (including agent edits) are kept. Its own reverse is computed from the project as it is
+   * now and becomes the matching redo (or undo) step.
+   */
+  async function handleHistoryStep(direction: 'undo' | 'redo') {
+    const stack = direction === 'undo' ? undoStack : redoStack;
+    const step = stack[stack.length - 1];
+    if (!step || !client || !projectSnap || mutationInFlightRef.current) return;
+    const setFrom = direction === 'undo' ? setUndoStack : setRedoStack;
+    const setTo = direction === 'undo' ? setRedoStack : setUndoStack;
+    const { projectId: activeProjectId, activeRevision: baseRevision } = projectSnap.metadata;
+    const before = projectSnap.document;
+    mutationInFlightRef.current = true;
+    setEditError(null);
+    setRpcError(null);
+    let refresh: Promise<void> | null = null;
+    try {
+      const result =
+        step.kind === 'commands'
+          ? await client.applyHumanEdit(activeProjectId, {
+              projectId: activeProjectId,
+              baseRevision,
+              requestId: `human-${direction}-${crypto.randomUUID()}`,
+              actor: 'human',
+              commands: step.commands,
+            })
+          : await client.restoreCheckpoint(activeProjectId, step.revisionId);
+      const opposite: HistoryStep =
+        step.kind === 'commands'
+          ? reverseStepFor(before, step.commands, baseRevision)
+          : { kind: 'restore', revisionId: baseRevision };
+      setFrom((prev) => prev.slice(0, -1));
+      setTo((prev) => pushHistoryStep(prev, opposite));
+      if (applyAcceptedState(result)) refresh = handleRefreshProject();
+      else await handleRefreshProject();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!keepStepAfterRefusal(message)) setFrom((prev) => prev.slice(0, -1));
+      setEditError(describeHistoryError(direction, message));
+      await handleRefreshProject();
+    } finally {
+      mutationInFlightRef.current = false;
+    }
+    await refresh;
+  }
+
+  /**
    * Sends one manual edit through the server's revision-checked command path. The server
    * validates it again; a refused edit changes nothing and is reported on the timeline. The
    * project is refreshed either way, so a stale timeline is replaced by the current one.
@@ -490,6 +535,7 @@ export function App() {
   async function handleSubmitEdit(plan: PlannedEdit) {
     if (!client || !projectSnap || mutationInFlightRef.current) return;
     const { projectId: activeProjectId, activeRevision: baseRevision } = projectSnap.metadata;
+    const before = projectSnap.document;
     mutationInFlightRef.current = true;
     setEditError(null);
     let refresh: Promise<void> | null = null;
@@ -501,7 +547,9 @@ export function App() {
         actor: 'human',
         commands: plan.commands,
       });
-      setUndoStack((prev) => [...prev, baseRevision]);
+      setUndoStack((prev) =>
+        pushHistoryStep(prev, reverseStepFor(before, plan.commands, baseRevision)),
+      );
       setRedoStack([]);
       // The accepted state is on screen now; the rest of the snapshot follows in the background.
       if (applyAcceptedState(result)) refresh = handleRefreshProject();
@@ -517,15 +565,11 @@ export function App() {
   }
 
   function handleUndo() {
-    const targetRev = undoStack[undoStack.length - 1];
-    if (!targetRev) return;
-    void handleRestoreRevision(targetRev, 'undo');
+    void handleHistoryStep('undo');
   }
 
   function handleRedo() {
-    const targetRev = redoStack[redoStack.length - 1];
-    if (!targetRev) return;
-    void handleRestoreRevision(targetRev, 'redo');
+    void handleHistoryStep('redo');
   }
 
   function handleApproveProposalById(proposalId: string) {
@@ -534,7 +578,7 @@ export function App() {
     void client
       .approveProposal(projectSnap.metadata.projectId, proposalId, activeRevision)
       .then(() => {
-        setUndoStack((prev) => [...prev, prevRev]);
+        setUndoStack((prev) => pushHistoryStep(prev, { kind: 'restore', revisionId: prevRev }));
         setRedoStack([]);
         return handleRefreshProject();
       })
@@ -707,7 +751,9 @@ export function App() {
                     activeRevision,
                   )
                   .then(() => {
-                    setUndoStack((prev) => [...prev, prevRev]);
+                    setUndoStack((prev) =>
+                      pushHistoryStep(prev, { kind: 'restore', revisionId: prevRev }),
+                    );
                     setRedoStack([]);
                     return handleRefreshProject();
                   })
@@ -754,7 +800,7 @@ export function App() {
                 className="kator-btn"
                 disabled={!client || hasUnreconciled}
                 onClick={() => {
-                  void handleRestoreRevision(cp.revisionId, 'manual');
+                  void handleRestoreRevision(cp.revisionId);
                 }}
               >
                 Restore

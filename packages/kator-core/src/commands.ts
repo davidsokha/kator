@@ -168,6 +168,18 @@ export function validateEditCommand(raw: unknown): EditCommand {
     }
     return { kind: 'split', clipId, at, newClipId };
   }
+  if (kind === 'join') {
+    assertExactKeys(raw, ['kind', 'clipId', 'nextClipId'], 'join command');
+    const clipId = assertSafeIdentifier(raw['clipId'], 'join.clipId');
+    const nextClipId = assertSafeIdentifier(raw['nextClipId'], 'join.nextClipId');
+    if (nextClipId === clipId) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'join.nextClipId must differ from join.clipId',
+      );
+    }
+    return { kind: 'join', clipId, nextClipId };
+  }
   if (kind === 'move') {
     assertExactKeys(raw, ['kind', 'clipId', 'trackId', 'at'], 'move command');
     const clipId = assertSafeIdentifier(raw['clipId'], 'move.clipId');
@@ -402,6 +414,12 @@ function updateClipRecord(
   };
 }
 
+/** Clip attributes that must match for a join; identity and timing are compared separately. */
+function joinComparableAttrs(clip: ParsedClip): Record<string, string | true> {
+  const { id: _id, src: _src, at: _at, disabled: _disabled, ...rest } = clip.attrs;
+  return rest;
+}
+
 function applySingleCommand(
   tracks: MutableTrack[],
   metadata: ProjectMetadata,
@@ -470,6 +488,50 @@ function applySingleCommand(
     loc.track.clips.splice(loc.clipIndex, 1, firstHalf, secondHalf);
     affected.add(cmd.clipId);
     affected.add(cmd.newClipId);
+    return;
+  }
+
+  if (cmd.kind === 'join') {
+    const first = findClipLocation(tracks, cmd.clipId);
+    const second = findClipLocation(tracks, cmd.nextClipId);
+    if (!first) {
+      throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${cmd.clipId}"`);
+    }
+    if (!second) {
+      throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${cmd.nextClipId}"`);
+    }
+    // Joining undoes a split, so a lock against splitting either piece also blocks it.
+    assertNotLocked(metadata, first.track, cmd.clipId, 'split');
+    assertNotLocked(metadata, second.track, cmd.nextClipId, 'split');
+    // The second clip disappears; a lock that names it would silently stop applying.
+    if (metadata.locks.some((lock) => lock.clipId === cmd.nextClipId)) {
+      throw new CoreValidationError(
+        'LOCKED_PROPERTY',
+        `Clip "${cmd.nextClipId}" has locks and cannot be joined into "${cmd.clipId}"`,
+      );
+    }
+    const a = first.clip;
+    const b = second.clip;
+    const firstEnd = addRationalTime(a.at, subtractRationalTime(a.sourceOut, a.sourceIn));
+    const continuous =
+      first.track.id === second.track.id &&
+      a.tag === b.tag &&
+      a.sourcePath === b.sourcePath &&
+      a.disabled === b.disabled &&
+      compareRationalTime(a.sourceOut, b.sourceIn) === 0 &&
+      compareRationalTime(firstEnd, b.at) === 0 &&
+      canonicalJson(joinComparableAttrs(a)) === canonicalJson(joinComparableAttrs(b));
+    if (!continuous) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Clips "${cmd.clipId}" and "${cmd.nextClipId}" are not continuous pieces of one clip`,
+      );
+    }
+    first.track.clips[first.clipIndex] = updateClipRecord(a, { sourceOut: b.sourceOut });
+    const removeIndex = first.track.clips.findIndex((c) => c.id === cmd.nextClipId);
+    first.track.clips.splice(removeIndex, 1);
+    affected.add(cmd.clipId);
+    affected.add(cmd.nextClipId);
     return;
   }
 

@@ -29,6 +29,16 @@ export type EditCommand =
       readonly newClipId: string;
     }
   | {
+      /**
+       * Rejoins two continuous pieces of one clip (the exact reverse of `split`). The second clip
+       * must directly follow the first on the same track, in time and in source, with identical
+       * attributes; it is removed and the first clip takes over its source range.
+       */
+      readonly kind: 'join';
+      readonly clipId: string;
+      readonly nextClipId: string;
+    }
+  | {
       readonly kind: 'move';
       readonly clipId: string;
       readonly trackId: string;

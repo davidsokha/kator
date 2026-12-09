@@ -34,3 +34,5 @@ export {
   validateEditRequest,
   type CompiledEditResult,
 } from './commands.js';
+
+export { invertEditCommands } from './inverse.js';
