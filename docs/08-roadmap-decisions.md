@@ -2,6 +2,8 @@
 
 ## Roadmap
 
+For current acceptance and blockers, use the [launch checklist](launch-checklist.md). Dated implementation notes under ADRs are historical context, not a second live status register; new routine implementation details belong in the relevant specification or PR history.
+
 Version names are proposed sequencing, not delivery dates or promised capabilities. A later milestone is gated on the earlier evidence.
 
 | Milestone | Scope | Exit |
@@ -22,7 +24,7 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | D02 | Baseline | TypeScript-first, React; maximize upstream reuse | Measured blocker or compelling reuse evidence |
 | D03 | Baseline | Electron for initial packaging after Phase 0 | Packaging/security/performance evidence |
 | D04 | Baseline | Four workspace packages during Phase 0 | Demonstrated extraction boundary |
-| D05 | Baseline | T3 Code orchestration patterns/adapters, OpenFilm editor/runtime, UI SDK interaction behaviors | Gate evidence on extraction, licensing or incompatibility |
+| D05 | Baseline | T3 Code orchestration patterns/adapters, OpenFilm format/rendering, Kator-owned editor (ADR-G4-01), UI SDK interaction behaviors | Gate evidence on extraction, licensing or incompatibility |
 | D06 | Baseline | `film.html` sole canonical composition; no second writable timeline; `@kator/core` owns exact rational `Time` across repeated edits and converts at OpenFilm's `<= 0.5 ms` `toFixed(3)` boundary ([ADR-G2-01](gate-2-evidence.md#4-narrow-architecture-decision-adr-g2-01-openfilm-findings-and-gate-2-acceptance)) | Sub-millisecond single-frame NTSC slip in real multi-clip edits; explicit migration ADR |
 | D07 | Baseline | Human and agent persistent edits share server-validated commands | No bypass; contract may evolve |
 | D08 | Baseline | UI tools transient; editor tools revisioned and headless-capable | No persistent mutation through an unvalidated UI path |
@@ -51,7 +53,7 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | T3 backend tightly coupled to its original app | High | Kator-owned `CodexCliAdapter`, `ClaudeCliAdapter`, `SessionManager`, and `ScopedProjectToolRouter` verified in [Gate 3 evidence](gate-3-evidence.md) without forking upstream server internals |
 | OpenFilm's timing representation or editor hooks insufficient | High | Gate 2 Docker verification (`GO`, [evidence](gate-2-evidence.md)): `1.001s` (`29.97`), `117/117` VFR PTS-matched export, repeated fractional multi-clip round-trip (`<= 0.5 ms` boundary, `0 ms` cumulative), and SHA-256 relink pass (`0.06 ms` sync); enforce `media-links` + rational ticks in `@kator/core` |
 | Browser-based rendering too slow for real footage | High | Benchmark existing engine first; proxies, targeted optimizations or alternate renderer only after evidence |
-| Provider CLI can bypass staged edit permissions | Critical | Offline CLI sandbox/restricted flag verification (`codex-cli 0.174.0`, `2.1.339 (Claude Code)`), scrubbed env, disallowed tool rejection (`PERMISSION_DENIED`), detached `-pgid` kill, and consent gating (`PROVIDER_CONSENT_REQUIRED`) verified in [Gate 3 evidence](gate-3-evidence.md); live network API evaluation remains explicitly opt-in |
+| Provider CLI can bypass staged edit permissions | Critical | Offline CLI sandbox/restricted flag verification (`codex-cli 0.174.0`, `2.1.339 (Claude Code)`), scrubbed env, disallowed tool rejection (`PERMISSION_DENIED`), detached `-pgid` kill, and consent gating (`PROVIDER_CONSENT_REQUIRED`) verified in [Gate 3 evidence](gate-3-evidence.md); native live acceptance subsequently passed for both providers (ADR-G3-02). Live execution remains opt-in; production containment is unresolved |
 | Generated HTML/JS escapes renderer or reads secrets | Critical | Negative tests for host access, network, filesystem and IPC; templates-only fallback |
 | UI SDK beta churn / WebMCP bridge unavailable | Medium | Pin exact release, wrap adapter, fall back to minimal tested React controls/explicit RPC bridge |
 | Git/filesystem/SQLite state diverges on crash | High | Coordinated SQLite WAL journal, backup/rename ordering, fault-injected recovery blocking (`UNRECONCILED_RECOVERY_STATE`), and `rollback`/`complete_commit` reconciliation verified in [Gate 3 evidence](gate-3-evidence.md) |
@@ -64,7 +66,7 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | Dependency/binary/branding restrictions | High | Audit exact pinned refs and distribution artifacts; no public release before review |
 | Project name availability | Low | Trademark/domain/package-name search before public branding; Kator is the selected name; clearance remains pending |
 
-Open decisions for Gate 1: actual upstream commits, package manager and Node version, exact API/adapter reuse, import/link strategy, renderer security boundary and supported codecs, real provider availability. Initial static upstream pins and local toolchain baselines are recorded in [Gate 1 audit](gate-1-audit.md) (`Node >=22.18.0`, `pnpm@11.20.0`, TypeScript `5.9.3`, React `19.3.1`, narrow Kator-owned provider adapter pattern for T3 Code, selective npm evaluation for `openfilm@0.5.4` and `@ui-sdk/react@0.1.0-beta.24`), Gate 2 Docker-isolated runtime feasibility for `openfilm@0.5.4` passed (`GO`) with preserved evidence in [Gate 2 evidence](gate-2-evidence.md) (ADR-G2-01 covering VFR PTS fidelity, repeated fractional multi-clip boundary bounds, `media-links` SHA-256 relink validation, and fail-closed verification), and [Gate 3 evidence](gate-3-evidence.md) documents the verified Phase 0 Gate 3 hermetic vertical slice (`25/25` workspace tests across `@kator/contracts`, `@kator/core`, `@kator/server`, `@kator/web`, SQLite/Git crash-recovery reconciliation, detached `-pgid` cancellation/orphan cleanup, and sandboxed/restricted CLI adapter capability checks; opt-in live Codex/Claude API runs remain consent-gated). Gates 4–6 resolve hardware GPU benchmark deltas, practical template/tool evaluation, and performance thresholds without expanding the four-package workspace baseline.
+Current gate status and outstanding acceptance are maintained in the [launch checklist](launch-checklist.md). Historical results and pinned environments remain in the [Gate 1 audit](gate-1-audit.md), [Gate 2 evidence](gate-2-evidence.md), [Gate 3 evidence](gate-3-evidence.md), and the ADRs below. Gates 4–6 must still establish integration, practical workflow and performance/security evidence within the four-package baseline.
 
 ## Upstream reference index
 

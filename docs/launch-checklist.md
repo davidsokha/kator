@@ -1,4 +1,6 @@
-# Publication and Gate 1 handoff
+# Publication and Phase 0 acceptance checklist
+
+This is the current gate-status index. Historical evidence retains its original commit, environment and scope. Implementation is not a gate pass; an unrun or blocked check remains outstanding.
 
 - [ ] Review documents, MIT copyright notice, [trademark and brand usage policy](../TRADEMARK.md), and supplied logo rights for public distribution.
 - [ ] Check name and logo clearance in intended markets; verify domain and npm scope separately.
@@ -12,4 +14,14 @@
 - [x] Gate 2 isolated runtime feasibility: execute hardened `--network none` Docker matrix (`openfilm@0.5.4`, full `30s` showcase, `29.97` fps, VFR PTS frame verification, repeated fractional multi-clip regression checks, SHA-256 fingerprint relink recovery, fail-closed host orchestration, and ADR-G2-01 preserved in [Gate 2 evidence](gate-2-evidence.md); merged in PR #9, Issue #3 closed).
 - [x] Gate 3 hermetic runtime, persistence, and CLI isolation suite: verified `film.html` rational reopen timing, typed edits, staged proposal review, permission gating, detached `-pgid` cancellation/orphan cleanup, SQLite/Git crash recovery, and offline CLI sandbox/restricted checks (`25/25` workspace tests in [Gate 3 evidence](gate-3-evidence.md); opt-in live Codex/Claude external API runs remain explicitly consent-gated behind `KATOR_LIVE_PROVIDER_CONSENT=1`).
 
-Repository governance, `Phase 0` milestone, branch protection, brand icon exports, merged Gate 1 & Gate 2 baselines (PR #9, `a000209`), and hermetic Gate 3 workspace evidence ([Gate 3 evidence](gate-3-evidence.md)) are in place; legal name/logo/artwork clearance and confidential community contact follow-ups (Issue #8), opt-in live provider evaluation, and Gates 4–6 remain pending.
+- [x] Gate 3 authenticated feasibility accepted by the owner on 2026-12-08: Codex App Server and Claude Code CLI passed their native sign-in acceptance and application-path checks with scoped staged edits, approval and native resume ([ADR-G3-02](08-roadmap-decisions.md#adr-g3-02--first-validated-provider-and-gate-3-feasibility), [live application evidence](evidence/gate-3/native-app-live.json)). Issue [#4](https://github.com/davidsokha/kator/issues/4) closed. This is not production containment or release approval.
+- [ ] Gate 4 ([#5](https://github.com/davidsokha/kator/issues/5)): Kator-owned shell, manual editing, UI SDK wrappers and review UI implemented; finish authenticated client-scoped transient UI routing with two-window/disconnect tests, normal-project thumbnails/filmstrips, and deterministic owner-reviewed visual baselines. See ADR-G4-01.
+- [ ] Gate 5 ([#6](https://github.com/davidsokha/kator/issues/6)): shared command path and proposal/recovery primitives exist; complete compact analysis, templates and semantic rough-cut acceptance, real economy evaluation with consent, and bounded local diagnostics/review fixtures.
+- [ ] Gate 6 ([#7](https://github.com/davidsokha/kator/issues/7)): complete integrated project/agent/manual edit/export demonstration, performance and reference hardware evidence, security/privacy/egress, failure recovery and exit decision.
+
+## Remaining release blockers
+
+- Native provider adapters are validated only in controlled application runs. The normal project launcher registers no live providers. Verify production containment and applicable Anthropic Commercial Terms acceptance/clarification before release.
+- Integrated editor MP4 export and track mute/hide render parity are not established by Gate 2's isolated renderer tests.
+- Legal name/logo/artwork clearance and confidential community contact remain publication follow-ups ([#8](https://github.com/davidsokha/kator/issues/8)).
+- No installer, updater, hosted telemetry, or new runtime architecture in Phase 0. Electron packaging stays post-Phase 0; Rust/Tauri/Canvas changes require measured evidence and an accepted decision.
