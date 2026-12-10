@@ -73,6 +73,11 @@ export interface EditorShellProps {
   /** Actions shown beside the right panel's tabs while the Agent tab is open. */
   readonly agentActions?: ReactNode | undefined;
   readonly uiBridgeRegistry?: KatorUiBridgeRegistry | undefined;
+  /**
+   * This window's identity for agent UI commands; random per page load. Kept apart from
+   * `clientId`, which also names the saved panel layout and must stay stable.
+   */
+  readonly uiClientId?: string | undefined;
   readonly canUndo?: boolean | undefined;
   readonly canRedo?: boolean | undefined;
   readonly onUndo?: (() => void) | undefined;
@@ -222,6 +227,7 @@ export function EditorShell({
   pendingEdits = 0,
   agentActions,
   uiBridgeRegistry,
+  uiClientId,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -321,6 +327,7 @@ export function EditorShell({
     [durationSeconds, fpsNumerator, fpsDenominator, handleUserSeek],
   );
 
+  const bridgeClientId = uiClientId ?? clientId;
   const uiBridgeRef = useRef<KatorUiBridge | null>(null);
   const uiToolHandlersRef = useRef<KatorUiToolHandlers | null>(null);
   uiToolHandlersRef.current = {
@@ -381,7 +388,7 @@ export function EditorShell({
       return undefined;
     }
     const bridge = createKatorUiBridge({
-      clientId,
+      clientId: bridgeClientId,
       projectId: project?.projectId ?? null,
       connected: true,
       tools: {
@@ -400,7 +407,7 @@ export function EditorShell({
         uiBridgeRef.current = null;
       }
     };
-  }, [uiBridgeRegistry, clientId]);
+  }, [uiBridgeRegistry, bridgeClientId]);
 
   useEffect(() => {
     uiBridgeRef.current?.setContext({ projectId: project?.projectId ?? null });

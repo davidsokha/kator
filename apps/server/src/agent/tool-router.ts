@@ -1,13 +1,24 @@
-import type { ProposalRecord } from '@kator/contracts';
+import type { ProposalRecord, UiCommand, UiCommandResult } from '@kator/contracts';
 import { CoreValidationError, validateEditRequest } from '@kator/core';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
 import { resolveContainedPath } from '../security.js';
+import { isUiAgentToolName, parseUiToolCall } from './ui-client-hub.js';
+
+/** Sends a validated UI command to the window bound to the session. */
+export type UiCommandDispatcher = (
+  sessionId: string,
+  command: UiCommand,
+) => Promise<UiCommandResult>;
 
 const ALLOWED_SCOPED_TOOLS = new Set([
   'get_project_summary',
   'get_revision',
   'find_shots',
   'propose_revision',
+  'ui_seek',
+  'ui_select_clip',
+  'ui_select_media',
+  'ui_open_tab',
 ]);
 
 const PROHIBITED_EXEC_FS_TOOLS = new Set([
@@ -47,12 +58,19 @@ const PROHIBITED_EXEC_FS_TOOLS = new Set([
   'task',
 ]);
 
+function notFound(message: string): UiCommandResult {
+  return { ok: false, error: { code: 'NOT_FOUND', message } };
+}
+
 /**
  * Mediates all agent tool invocations against the single canonical project.
  * Raw shell / filesystem write tools are unconditionally denied; mutating tools only stage proposals.
  */
 export class ScopedProjectToolRouter {
-  constructor(private readonly projectManager: ProjectManager) {}
+  constructor(
+    private readonly projectManager: ProjectManager,
+    private readonly uiDispatch?: UiCommandDispatcher,
+  ) {}
 
   async execute(input: {
     readonly sessionId: string;
@@ -81,6 +99,32 @@ export class ScopedProjectToolRouter {
     }
 
     const { metadata, document } = this.projectManager.readState();
+
+    if (isUiAgentToolName(normalizedTool)) {
+      // View-only: validated against a strict allowlist, never touches the project.
+      const command = parseUiToolCall(normalizedTool, args);
+      if (command.tool === 'select_clip' && command.clipId !== null) {
+        const clipId = command.clipId;
+        if (!document.tracks.some((t) => t.clips.some((c) => c.id === clipId))) {
+          return { result: notFound(`Clip "${clipId}" is not in the project`) };
+        }
+      }
+      if (command.tool === 'select_media' && command.mediaId !== null) {
+        const mediaId = command.mediaId;
+        if (!metadata.assets.some((a) => a.assetId === mediaId)) {
+          return { result: notFound(`Media "${mediaId}" is not in the project`) };
+        }
+      }
+      if (!this.uiDispatch) {
+        return {
+          result: {
+            ok: false,
+            error: { code: 'UNAVAILABLE', message: 'No editor window is connected' },
+          } satisfies UiCommandResult,
+        };
+      }
+      return { result: await this.uiDispatch(sessionId, command) };
+    }
 
     if (normalizedTool === 'get_project_summary') {
       return {

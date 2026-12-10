@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planMockTrim, requestedSeconds } from './dev-mock-plan.js';
+import { planMockTrim, planMockUiCalls, requestedSeconds } from './dev-mock-plan.js';
 
 describe('dev mock agent trim planning', () => {
   it('reads the length the prompt asks for', () => {
@@ -34,5 +34,16 @@ describe('dev mock agent trim planning', () => {
     const short = planMockTrim('Make the intro shorter', 'clip one', 1, 24, 1);
     expect(short.kind).toBe('trim');
     if (short.kind === 'trim') expect(short.frames).toBeLessThan(24);
+  });
+});
+
+describe('dev mock agent UI planning', () => {
+  it('turns view requests into UI tool calls and leaves edit requests alone', () => {
+    expect(planMockUiCalls('seek to 3s')).toEqual([{ tool: 'ui_seek', args: { seconds: 3 } }]);
+    expect(planMockUiCalls('Select clip-02 please')).toEqual([
+      { tool: 'ui_select_clip', args: { clipId: 'clip-02' } },
+      { tool: 'ui_open_tab', args: { tab: 'inspector' } },
+    ]);
+    expect(planMockUiCalls('Trim the intro to 5 seconds')).toEqual([]);
   });
 });

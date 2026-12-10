@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { EditCommand, ProjectMetadata, ProposalRecord } from '@kator/contracts';
 import { createRationalTime, rationalTimeToSeconds } from '@kator/core';
-import { formatSeconds, planMockTrim } from './dev-mock-plan.js';
+import { formatSeconds, planMockTrim, planMockUiCalls } from './dev-mock-plan.js';
 import {
   ProjectManager,
   ServerOperationError,
@@ -225,6 +225,37 @@ ${audioClips.join('\n')}
         text: `Reading active project revision (${ctx.baseRevision}) and track locks...`,
       });
       await ctx.callTool('get_project_summary', {});
+
+      const uiCalls = planMockUiCalls(ctx.prompt);
+      if (uiCalls.length > 0) {
+        const outcomes: string[] = [];
+        for (const call of uiCalls) {
+          assertActive();
+          const outcome = (await ctx.callTool(call.tool, call.args)) as {
+            ok?: boolean;
+            error?: { code?: string; message?: string };
+          };
+          outcomes.push(
+            outcome.ok
+              ? `${call.tool}: done`
+              : `${call.tool}: ${outcome.error?.code ?? 'UNAVAILABLE'} (${outcome.error?.message ?? 'no detail'})`,
+          );
+        }
+        return {
+          threadId: ctx.threadId,
+          message: `I changed your view only; the project is unchanged. ${outcomes.join('; ')}.`,
+          providerResumable: true,
+          providerSessionRef: `mock-ref-${ctx.threadId}`,
+          usage: {
+            available: false,
+            inputTokens: null,
+            outputTokens: null,
+            estimatedCostUsd: null,
+            latencyMs: Date.now() - startMs,
+          },
+          exitCode: 0,
+        };
+      }
 
       await sleepAbortable(380, ctx.signal);
       ctx.emitEvent('assistant.delta', {

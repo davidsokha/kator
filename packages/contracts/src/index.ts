@@ -17,6 +17,8 @@ export const KATOR_ERROR_CODES = [
   'IDEMPOTENCY_MISMATCH',
   'SESSION_CANCELLED',
   'PROVIDER_RESUMPTION_UNSUPPORTED',
+  'UI_CLIENT_UNAVAILABLE',
+  'UI_COMMAND_REJECTED',
 ] as const;
 
 export type KatorErrorCode = (typeof KATOR_ERROR_CODES)[number];
@@ -38,3 +40,4 @@ export interface ServerHealth {
 }
 
 export * from './gate3.js';
+export * from './ui-transport.js';
