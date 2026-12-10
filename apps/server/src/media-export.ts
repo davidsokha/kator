@@ -124,7 +124,9 @@ function probeHasAudioStream(
       } catch {
         // Already exited.
       }
-      setTimeout(() => finish(err), 2000).unref();
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(err);
+      }
     };
     const onAbort = () => killAndWait(new Error('EXPORT_CANCELLED'));
     options.signal?.addEventListener('abort', onAbort, { once: true });
@@ -198,7 +200,9 @@ export function validateExportedMp4(
       } catch {
         // Already exited.
       }
-      setTimeout(() => finish(err), 2000).unref();
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(err);
+      }
     };
     const onAbort = () => killAndWait(new Error('EXPORT_CANCELLED'));
     options.signal?.addEventListener('abort', onAbort, { once: true });
@@ -499,7 +503,9 @@ function runExportFfmpeg(
       } catch {
         // Already exited.
       }
-      setTimeout(() => finish(pendingError!), 2000).unref();
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(pendingError);
+      }
     };
     options.signal.addEventListener('abort', onAbort, { once: true });
 
@@ -659,10 +665,20 @@ export class MediaExportManager {
         if (controller.signal.aborted) {
           throw new Error('EXPORT_CANCELLED');
         }
-        if (fs.existsSync(finalPath)) {
-          throw new Error('EXPORT_FILE_EXISTS');
+        // Atomic no-overwrite publication: hard-link fails with EEXIST if finalPath already exists.
+        try {
+          fs.linkSync(tmpPath, finalPath);
+        } catch (linkErr) {
+          if ((linkErr as NodeJS.ErrnoException).code === 'EEXIST') {
+            throw new Error('EXPORT_FILE_EXISTS');
+          }
+          throw linkErr;
         }
-        fs.renameSync(tmpPath, finalPath);
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // Best-effort cleanup of temp link after atomic publish.
+        }
         record.state = {
           ...record.state,
           status: 'completed',

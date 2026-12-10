@@ -12,7 +12,7 @@
    - Honors **stage dimensions**, **trims/source offsets**, **rational timebase**, **track `hidden`** (skips visual overlay while preserving audio), and **track `muted`** (omits audio while preserving picture).
    - **Fails closed** (`UNSUPPORTED_EXPORT_ELEMENT`) on unsupported elements instead of silently omitting them.
 2. **Hardened export lifecycle & editor integration:**
-   - Mandatory `baseRevision` (`400`/`409`), single concurrent export (`409`), no-overwrite check (`409`), pre/post original SHA-256 verification, real FFmpeg `-progress pipe:1`, `cancelAllAndWait()` on server shutdown, `validateExportedMp4()` via `ffprobe`, and full `App.tsx` + `agent-client.ts` + `EditorShell.tsx` integration.
+   - Mandatory `baseRevision` (`400`/`409`), single concurrent export (`409`), **atomic no-overwrite publication** (`fs.linkSync` + `fs.unlinkSync`, rejecting `EEXIST` with `EXPORT_FILE_EXISTS`), pre/post original SHA-256 verification, fail-closed `probeHasAudioStream()`, real FFmpeg `-progress pipe:1`, **confirmed subprocess termination** on cancellation/timeout (no premature settlement fallback; export slot stays occupied until `child` emits `close`/`error`), `cancelAllAndWait()` on server shutdown, frame-aware `validateExportedMp4()` via `ffprobe`, and full `App.tsx` + `agent-client.ts` + `EditorShell.tsx` integration.
 
 ## 2. Real FFmpeg Automated Verification (Zero Mock Renderers)
 
@@ -20,9 +20,15 @@
 | --- | --- |
 | `pnpm typecheck` (all 4 packages) | Passed |
 | `media-export.test.ts` — 3.0 s gapped timeline export (`ffprobe` H.264 + AAC, 640×360, 3.0 s duration, A/V sync, untouched original SHA-256, `400`/`409` HTTP checks) | Passed |
-| `media-export.test.ts` — Decoded `volumedetect` silence on muted track (`< -60 dB`), decoded `signalstats` black pixels on hidden track (`YAVG <= 17`) with audible audio (`> -30 dB`), fail-closed on unsupported `<iframe>`, and `cancelAllAndWait()` `.tmp` cleanup | Passed |
+| `media-export.test.ts` — Decoded `volumedetect` silence on muted track (`< -60 dB`), cross-platform `ffmpeg blackdetect` (`black_duration >= 0.9 s`) on hidden track with audible audio (`> -30 dB`), fail-closed on unsupported `<iframe>`, and `cancelAllAndWait()` `.tmp` cleanup | Passed |
 | `media-export.test.ts` — End-to-end HTTP `/export` + polling on silent 29.97 fps (`30000/1001`) video with `ffprobe` frame-rate verification | Passed |
 
-## 3. Remaining Follow-ups
+## 3. Outstanding Gate 6 Acceptance Requirements
 
-- Gate 5 parameterized template rendering (`editorial title`, `lower third`, `callout`) will be wired into `buildCompositionRenderPlan` once the parallel Gate 5 template contract merges.
+This PR establishes the incremental Kator-owned export foundation. The following items remain mandatory Gate 6 acceptance requirements in follow-up PRs (Issue #7 remains open):
+
+- **Exact frame-count validation** (`nb_frames` / decoded frame-count parity against expected composition frame count, beyond duration tolerance).
+- **Preview/export composition parity** (overlapping video layers, transparent image compositing, independent audio mixing, and marker-based A/V sync verification).
+- **Active-encoding cancellation** (proven termination of an actively encoding FFmpeg subprocess mid-render with zero surviving child processes).
+- **Gate 5 template rendering** (`editorial title`, `lower third`, `callout` wired into `buildCompositionRenderPlan` once the Gate 5 template contract merges).
+- **Canonical 30-second showcase & physical low-end PC acceptance (`PERF-09`).**
