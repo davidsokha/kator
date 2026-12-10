@@ -8,6 +8,7 @@ import type {
   ProviderKind,
   SessionContinuityMode,
 } from '@kator/contracts';
+import { UI_CLIENT_ID_RE } from '@kator/contracts';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
 import { redactSensitiveText } from '../security.js';
 import {
@@ -17,6 +18,7 @@ import {
   type ProviderTurnContext,
 } from './provider-adapter.js';
 import { ScopedProjectToolRouter } from './tool-router.js';
+import { UiClientHub, type UiCommandTarget } from './ui-client-hub.js';
 
 interface RunningTurnHandle {
   readonly controller: AbortController;
@@ -43,6 +45,13 @@ export interface SessionContinuitySnapshot {
 export class SessionManager {
   private readonly adapters = new Map<ProviderKind, ProviderAdapter>();
   private readonly toolRouter: ScopedProjectToolRouter;
+  /** Transient agent-to-window UI routing; in memory only. */
+  readonly uiClients: UiClientHub;
+  /**
+   * The editor window each session drives, fixed by the server from the request that started or
+   * resumed the session. Tool arguments can never change it.
+   */
+  private readonly uiBindings = new Map<string, UiCommandTarget>();
   private readonly activeTurns = new Map<string, RunningTurnHandle>();
   private readonly pendingPermissions = new Map<
     string,
@@ -57,12 +66,23 @@ export class SessionManager {
       readonly adapters: readonly ProviderAdapter[];
       readonly policy?: ProviderRuntimePolicy;
       readonly autoApprovePermissions?: boolean;
+      readonly uiClients?: UiClientHub;
     },
   ) {
     for (const adapter of options.adapters) {
       this.adapters.set(adapter.kind, adapter);
     }
-    this.toolRouter = new ScopedProjectToolRouter(projectManager);
+    this.uiClients = options.uiClients ?? new UiClientHub();
+    this.toolRouter = new ScopedProjectToolRouter(projectManager, (sessionId, command) => {
+      const target = this.uiBindings.get(sessionId);
+      if (!target || target.projectId !== this.projectManager.readState().metadata.projectId) {
+        return Promise.resolve({
+          ok: false,
+          error: { code: 'UNAVAILABLE', message: 'No editor window is bound to this session' },
+        });
+      }
+      return this.uiClients.dispatch(target, command);
+    });
     this.policy = options.policy ?? { allowLiveExecution: false };
     this.autoApprovePermissions = options.autoApprovePermissions ?? false;
     this.recoverInterruptedSessions();
@@ -160,8 +180,11 @@ export class SessionManager {
     readonly consentGranted: boolean;
     readonly sessionId?: string;
     readonly threadId?: string;
+    /** The window that asked for the session; UI tools reach only this window. */
+    readonly uiClientId?: string;
   }): AgentSessionRecord {
     const adapter = this.assertAuthorizedProviderPolicy(input.provider);
+    this.assertUiClientId(input.uiClientId);
     if (!input.consentGranted) {
       throw new ServerOperationError(
         'PROVIDER_CONSENT_REQUIRED',
@@ -217,6 +240,7 @@ export class SessionManager {
       );
     }
 
+    this.bindUiClient(sessionId, metadata.projectId, input.uiClientId);
     this.emit(sessionId, 'session.started', {
       provider: input.provider,
       model: input.model,
@@ -237,8 +261,13 @@ export class SessionManager {
    */
   resumeSession(
     sessionId: string,
-    input: { readonly prompt: string; readonly consentGranted: boolean },
+    input: {
+      readonly prompt: string;
+      readonly consentGranted: boolean;
+      readonly uiClientId?: string;
+    },
   ): AgentSessionRecord {
+    this.assertUiClientId(input.uiClientId);
     const existing = this.projectManager.store.getSession(sessionId);
     if (!existing) {
       throw new ServerOperationError('MISSING_ASSET', `Unknown session "${sessionId}"`, 404);
@@ -285,6 +314,7 @@ export class SessionManager {
       updatedAt: now,
     };
     this.projectManager.store.upsertSession(resumedRecord);
+    this.bindUiClient(sessionId, metadata.projectId, input.uiClientId);
     this.emit(sessionId, 'session.resumed', {
       continuityMode: 'provider_resumed',
       providerSessionRef: existing.providerSessionRef,
@@ -303,6 +333,26 @@ export class SessionManager {
     );
     this.activeTurns.set(sessionId, { controller, pids, promise: turnPromise });
     return this.projectManager.store.getSession(sessionId) ?? resumedRecord;
+  }
+
+  private assertUiClientId(uiClientId: string | undefined): void {
+    if (uiClientId !== undefined && !UI_CLIENT_ID_RE.test(uiClientId)) {
+      throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Invalid UI client id', 400);
+    }
+  }
+
+  private bindUiClient(sessionId: string, projectId: string, uiClientId: string | undefined): void {
+    if (uiClientId === undefined) {
+      this.uiBindings.delete(sessionId);
+      return;
+    }
+    this.uiBindings.set(sessionId, { projectId, clientId: uiClientId });
+  }
+
+  /** Releases transient UI routing: held polls end and pending UI commands become UNAVAILABLE. */
+  close(): void {
+    this.uiClients.close();
+    this.uiBindings.clear();
   }
 
   private sanitizePayload(payload: Record<string, unknown>): Record<string, unknown> {

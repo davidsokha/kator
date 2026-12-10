@@ -451,7 +451,15 @@ await input.next();
       });
       expect(
         (threadStart!['in'].params.dynamicTools as { name: string }[]).map((tool) => tool.name),
-      ).toEqual(['get_project_summary', 'find_shots', 'propose_revision']);
+      ).toEqual([
+        'get_project_summary',
+        'find_shots',
+        'propose_revision',
+        'ui_seek',
+        'ui_select_clip',
+        'ui_select_media',
+        'ui_open_tab',
+      ]);
       const turnStart = codexEntries.find((entry) => entry['in']?.method === 'turn/start');
       expect(turnStart!['in'].params).toMatchObject({ model: 'gpt-test', effort: 'low' });
       const toolReplies = codexEntries.filter(
@@ -504,6 +512,10 @@ await input.next();
         'get_project_summary',
         'find_shots',
         'propose_revision',
+        'ui_seek',
+        'ui_select_clip',
+        'ui_select_media',
+        'ui_open_tab',
       ]);
       const calls = claudeEntries.filter((entry) => entry['call']).map((entry) => entry['call']);
       expect(calls.map((call) => call.result.isError)).toEqual([false, false, true]);

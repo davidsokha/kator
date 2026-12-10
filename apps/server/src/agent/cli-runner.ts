@@ -606,6 +606,50 @@ export const KATOR_NATIVE_TOOLS = [
       'Stage one editing proposal for human review. It never applies edits; the user approves in Kator.',
     inputSchema: PROPOSAL_JSON_SCHEMA as unknown as Record<string, unknown>,
   },
+  {
+    name: 'ui_seek',
+    description:
+      "Move the user's editor playhead to a time in seconds. View only: it never edits the project.",
+    inputSchema: {
+      type: 'object',
+      properties: { seconds: { type: 'number', minimum: 0, maximum: 86400 } },
+      required: ['seconds'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'ui_select_clip',
+    description:
+      "Select a timeline clip by id in the user's editor, or null to clear. View only: it never edits the project.",
+    inputSchema: {
+      type: 'object',
+      properties: { clipId: { type: ['string', 'null'], maxLength: 128 } },
+      required: ['clipId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'ui_select_media',
+    description:
+      "Select a media item by asset id in the user's editor, or null to clear. View only: it never edits the project.",
+    inputSchema: {
+      type: 'object',
+      properties: { mediaId: { type: ['string', 'null'], maxLength: 128 } },
+      required: ['mediaId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'ui_open_tab',
+    description:
+      "Open a side panel tab in the user's editor. View only: it never edits the project.",
+    inputSchema: {
+      type: 'object',
+      properties: { tab: { type: 'string', enum: ['inspector', 'agent', 'review'] } },
+      required: ['tab'],
+      additionalProperties: false,
+    },
+  },
 ] as const;
 
 /**
@@ -633,7 +677,7 @@ export function nativeStatePlan(ctx: ProviderTurnContext): {
 }
 
 export const KATOR_NATIVE_INSTRUCTIONS =
-  'You are editing a Kator video project. Use only the Kator tools. Read the project with get_project_summary before proposing. Stage at most one proposal per turn with propose_revision; the user reviews and approves it in Kator.';
+  'You are editing a Kator video project. Use only the Kator tools. Read the project with get_project_summary before proposing. Stage at most one proposal per turn with propose_revision; the user reviews and approves it in Kator. The ui_ tools only change what the user is looking at (playhead, selection, panel); use them to point at what you are discussing, never to edit.';
 
 /** Per-turn state shared by a native adapter's tool calls. */
 export interface NativeTurnState {
@@ -657,6 +701,12 @@ export async function callNativeKatorTool(
     return { isError: true, text: 'Tool unavailable' };
   }
   try {
+    if (name.startsWith('ui_')) {
+      const outcome = (await ctx.callTool(name, (args ?? {}) as Record<string, unknown>)) as {
+        ok?: unknown;
+      };
+      return { isError: outcome.ok !== true, text: JSON.stringify(outcome) };
+    }
     if (name !== 'propose_revision') {
       return { isError: false, text: JSON.stringify(await ctx.callTool(name, {})) };
     }

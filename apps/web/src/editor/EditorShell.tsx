@@ -27,6 +27,7 @@ import {
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
 import { MediaPanel } from './MediaPanel.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
+import type { SeekIntent } from './preview-seek-scheduler.js';
 import { RightPanel } from './RightPanel.js';
 import { TimelinePanel } from './TimelinePanel.js';
 import {
@@ -72,6 +73,11 @@ export interface EditorShellProps {
   /** Actions shown beside the right panel's tabs while the Agent tab is open. */
   readonly agentActions?: ReactNode | undefined;
   readonly uiBridgeRegistry?: KatorUiBridgeRegistry | undefined;
+  /**
+   * This window's identity for agent UI commands; random per page load. Kept apart from
+   * `clientId`, which also names the saved panel layout and must stay stable.
+   */
+  readonly uiClientId?: string | undefined;
   readonly canUndo?: boolean | undefined;
   readonly canRedo?: boolean | undefined;
   readonly onUndo?: (() => void) | undefined;
@@ -221,6 +227,7 @@ export function EditorShell({
   pendingEdits = 0,
   agentActions,
   uiBridgeRegistry,
+  uiClientId,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -236,6 +243,7 @@ export function EditorShell({
   const state = reconcileSelection(rawState, project);
 
   const [seekVersion, setSeekVersion] = useState(0);
+  const [seekIntent, setSeekIntent] = useState<SeekIntent>('commit');
   const [previewVideoEl, setPreviewVideoEl] = useState<HTMLVideoElement | null>(null);
   const [previewAudioEl, setPreviewAudioEl] = useState<HTMLAudioElement | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
@@ -302,8 +310,9 @@ export function EditorShell({
     [],
   );
 
-  const handleUserSeek = useCallback((time: RationalTime) => {
+  const handleUserSeek = useCallback((time: RationalTime, intent: SeekIntent = 'commit') => {
     dispatch({ type: 'set_playhead', time });
+    setSeekIntent(intent);
     setSeekVersion((prev) => prev + 1);
   }, []);
 
@@ -318,6 +327,7 @@ export function EditorShell({
     [durationSeconds, fpsNumerator, fpsDenominator, handleUserSeek],
   );
 
+  const bridgeClientId = uiClientId ?? clientId;
   const uiBridgeRef = useRef<KatorUiBridge | null>(null);
   const uiToolHandlersRef = useRef<KatorUiToolHandlers | null>(null);
   uiToolHandlersRef.current = {
@@ -378,7 +388,7 @@ export function EditorShell({
       return undefined;
     }
     const bridge = createKatorUiBridge({
-      clientId,
+      clientId: bridgeClientId,
       projectId: project?.projectId ?? null,
       connected: true,
       tools: {
@@ -397,7 +407,7 @@ export function EditorShell({
         uiBridgeRef.current = null;
       }
     };
-  }, [uiBridgeRegistry, clientId]);
+  }, [uiBridgeRegistry, bridgeClientId]);
 
   useEffect(() => {
     uiBridgeRef.current?.setContext({ projectId: project?.projectId ?? null });
@@ -411,6 +421,7 @@ export function EditorShell({
       fpsDenominator,
       maxTime: projectDuration,
     });
+    setSeekIntent('commit');
     setSeekVersion((prev) => prev + 1);
   }
 
@@ -606,6 +617,7 @@ export function EditorShell({
       event.preventDefault();
       dispatch(action);
       if (action.type === 'set_playhead' || action.type === 'step_playhead_frames') {
+        setSeekIntent('commit');
         setSeekVersion((prev) => prev + 1);
       }
     }
@@ -760,6 +772,7 @@ export function EditorShell({
                   isPlaying={state.isPlaying}
                   zoom={state.previewZoom}
                   seekVersion={seekVersion}
+                  seekIntent={seekIntent}
                   onTogglePlay={handleTogglePlay}
                   onStepFrames={handleStepFrames}
                   onSeekTime={handleUserSeek}

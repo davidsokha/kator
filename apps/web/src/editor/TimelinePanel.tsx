@@ -25,6 +25,7 @@ import {
   ZoomOutIcon,
 } from '../ui/icons.js';
 import { Button, EmptyState, StatusBadge } from '../ui/primitives.js';
+import type { SeekIntent } from './preview-seek-scheduler.js';
 import {
   formatTimebaseLabel,
   getProjectDuration,
@@ -65,7 +66,7 @@ export interface TimelinePanelProps {
   readonly onZoomStep: (delta: number) => void;
   readonly onZoomChange: (pxPerSecond: number) => void;
   readonly onZoomReset: () => void;
-  readonly onSeekTime: (time: RationalTime) => void;
+  readonly onSeekTime: (time: RationalTime, intent?: SeekIntent) => void;
   readonly onSelectClip: (
     id: string | undefined,
     mode: SelectionMode,
@@ -762,12 +763,15 @@ export const TimelinePanel = memo(function TimelinePanel({
     onZoomReset();
   }
 
-  function seekFromClientX(clientX: number, rect: DOMRect) {
+  function seekFromClientX(clientX: number, rect: DOMRect, intent: SeekIntent = 'commit') {
     if (!project) return;
     const offsetPx = Math.max(0, clientX - rect.left - LANE_LEAD_PX);
     const rawSeconds = offsetPx / zoomPxPerSecond;
     const clampedSeconds = durationSeconds > 0 ? Math.min(rawSeconds, durationSeconds) : 0;
-    onSeekTime(secondsToRationalTime(clampedSeconds, fpsNumerator, fpsDenominator, 'round'));
+    onSeekTime(
+      secondsToRationalTime(clampedSeconds, fpsNumerator, fpsDenominator, 'round'),
+      intent,
+    );
   }
 
   function handleRulerPointerDown(event: PointerEvent<HTMLDivElement>) {
@@ -782,7 +786,7 @@ export const TimelinePanel = memo(function TimelinePanel({
     }
     setIsScrubbing(true);
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    seekFromClientX(event.clientX, rect);
+    seekFromClientX(event.clientX, rect, 'scrub');
   }
 
   function handleRulerPointerMove(event: PointerEvent<HTMLDivElement>) {
@@ -802,7 +806,7 @@ export const TimelinePanel = memo(function TimelinePanel({
         const rect = scrubRef.current.rect;
         scrubRef.current.pendingX = null;
         if (x !== null && rect) {
-          seekFromClientX(x, rect);
+          seekFromClientX(x, rect, 'scrub');
         }
       });
     }
@@ -820,8 +824,9 @@ export const TimelinePanel = memo(function TimelinePanel({
     scrubRef.current.pendingX = null;
     scrubRef.current.rect = null;
     setIsScrubbing(false);
-    if (pendingX !== null && rect) {
-      seekFromClientX(pendingX, rect);
+    if (rect) {
+      // Always flush the exact final target with 'commit' intent even when no rAF is pending.
+      seekFromClientX(pendingX ?? event.clientX, rect, 'commit');
     }
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);

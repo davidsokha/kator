@@ -18,6 +18,12 @@ jobs:
         with:
           node-version-file: '.node-version'
           cache: pnpm
+      - name: Install FFmpeg and FFprobe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
       - run: pnpm install --frozen-lockfile
       - run: pnpm fmt:check
       - run: pnpm typecheck

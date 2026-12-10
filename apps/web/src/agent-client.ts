@@ -9,6 +9,9 @@ import type {
   ProposalRecord,
   ProviderKind,
   RecoveryJournalRecord,
+  UiClientRegistration,
+  UiCommandEnvelope,
+  UiCommandResult,
 } from '@kator/contracts';
 import type { ParsedFilmDocument } from '@kator/core';
 
@@ -101,11 +104,28 @@ export interface MediaGrant {
   readonly available: boolean;
 }
 
+/** A refused RPC call, keeping the server's error code and HTTP status. */
+export class KatorRpcError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+    message: string,
+  ) {
+    super(`${code}: ${message}`);
+    this.name = 'KatorRpcError';
+  }
+}
+
 /** Typed loopback RPC client for Kator local server agent & proposal actions. */
 export class KatorAgentRpcClient {
   constructor(private readonly conn: RpcConnectionConfig) {}
 
-  private async request<T>(method: string, pathname: string, body?: unknown): Promise<T> {
+  private async request<T>(
+    method: string,
+    pathname: string,
+    body?: unknown,
+    init: { readonly signal?: AbortSignal; readonly keepalive?: boolean } = {},
+  ): Promise<T> {
     const headers: Record<string, string> = {
       authorization: `Bearer ${this.conn.capabilityToken}`,
     };
@@ -116,12 +136,14 @@ export class KatorAgentRpcClient {
       method,
       headers,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(init.signal ? { signal: init.signal } : {}),
+      ...(init.keepalive ? { keepalive: true } : {}),
     });
     const parsed = (await res.json()) as Record<string, unknown>;
     if (!res.ok) {
       const code = typeof parsed['error'] === 'string' ? parsed['error'] : 'RPC_ERROR';
       const msg = typeof parsed['message'] === 'string' ? parsed['message'] : res.statusText;
-      throw new Error(`${code}: ${msg}`);
+      throw new KatorRpcError(code, res.status, msg);
     }
     return parsed as T;
   }
@@ -154,6 +176,8 @@ export class KatorAgentRpcClient {
     readonly prompt: string;
     readonly consentGranted: boolean;
     readonly sessionId?: string;
+    /** This window; the agent's UI tools reach only it. */
+    readonly uiClientId?: string;
   }): Promise<AgentSessionRecord> {
     return this.request('POST', `/api/projects/${encodeURIComponent(input.projectId)}/sessions`, {
       provider: input.provider,
@@ -161,13 +185,18 @@ export class KatorAgentRpcClient {
       prompt: input.prompt,
       consentGranted: input.consentGranted,
       ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+      ...(input.uiClientId !== undefined ? { uiClientId: input.uiClientId } : {}),
     });
   }
 
   resumeSession(
     projectId: string,
     sessionId: string,
-    input: { readonly prompt: string; readonly consentGranted: boolean },
+    input: {
+      readonly prompt: string;
+      readonly consentGranted: boolean;
+      readonly uiClientId?: string;
+    },
   ): Promise<AgentSessionRecord> {
     return this.request(
       'POST',
@@ -204,6 +233,51 @@ export class KatorAgentRpcClient {
       'POST',
       `/api/projects/${encodeURIComponent(projectId)}/permissions/${encodeURIComponent(permissionId)}`,
       { approved },
+    );
+  }
+
+  /** Registers this window for agent UI commands. The bearer token still authorizes the call. */
+  registerUiClient(projectId: string, clientId: string): Promise<UiClientRegistration> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/ui-clients`, {
+      clientId,
+    });
+  }
+
+  /** Long-polls for this window's UI commands; answers with none when the poll times out. */
+  async pollUiCommands(
+    projectId: string,
+    clientId: string,
+    signal: AbortSignal,
+  ): Promise<readonly UiCommandEnvelope[]> {
+    const out = await this.request<{ commands?: unknown }>(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/ui-clients/${encodeURIComponent(clientId)}/commands`,
+      undefined,
+      { signal },
+    );
+    return Array.isArray(out.commands) ? (out.commands as UiCommandEnvelope[]) : [];
+  }
+
+  postUiCommandResult(
+    projectId: string,
+    clientId: string,
+    commandId: string,
+    result: UiCommandResult,
+  ): Promise<unknown> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/ui-clients/${encodeURIComponent(clientId)}/commands/${encodeURIComponent(commandId)}/result`,
+      { result },
+    );
+  }
+
+  /** Tells the server this window is gone; `keepalive` lets it finish while the page unloads. */
+  disconnectUiClient(projectId: string, clientId: string): Promise<unknown> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/ui-clients/${encodeURIComponent(clientId)}/disconnect`,
+      {},
+      { keepalive: true },
     );
   }
 

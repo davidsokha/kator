@@ -8,11 +8,18 @@ import {
   type ServerHealth,
 } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
+import os from 'node:os';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
 import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media-frames.js';
+import {
+  MEDIA_CONTACT_SHEET_ROUTE,
+  MEDIA_PROXY_ROUTE,
+  MediaProxyManager,
+  serveDerivedFile,
+} from './media-proxy.js';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
@@ -81,6 +88,7 @@ export {
   type ProviderTurnResult,
 } from './agent/provider-adapter.js';
 export { SessionManager, type SessionContinuitySnapshot } from './agent/session-manager.js';
+export { UiClientHub, parseUiToolCall, type UiClientHubOptions } from './agent/ui-client-hub.js';
 
 export interface ServerRuntimeConfig {
   readonly host: string;
@@ -180,6 +188,7 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 
 // One grant signing key per runtime, created on first use and never persisted.
 const mediaSigners = new WeakMap<ServerProjectRuntime, MediaGrantSigner>();
+const mediaProxyManagers = new WeakMap<ServerProjectRuntime, MediaProxyManager>();
 
 function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
   let signer = mediaSigners.get(runtime);
@@ -188,6 +197,17 @@ function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
     mediaSigners.set(runtime, signer);
   }
   return signer;
+}
+
+function proxyManagerFor(runtime: ServerProjectRuntime, projectId: string): MediaProxyManager {
+  let manager = mediaProxyManagers.get(runtime);
+  if (!manager) {
+    const safeProjectId = projectId.replace(/[^A-Za-z0-9._-]/g, '_');
+    const cacheDir = path.join(os.tmpdir(), 'kator-derived-cache', safeProjectId);
+    manager = new MediaProxyManager({ cacheDir });
+    mediaProxyManagers.set(runtime, manager);
+  }
+  return manager;
 }
 
 // One preview-frame service per runtime. Frames are cached under the machine-local runtime
@@ -315,6 +335,7 @@ async function handleProjectApiRequest(
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
       consentGranted: body['consentGranted'] === true,
       ...(typeof body['sessionId'] === 'string' ? { sessionId: body['sessionId'] } : {}),
+      ...(typeof body['uiClientId'] === 'string' ? { uiClientId: body['uiClientId'] } : {}),
     });
     writeJson(res, 201, session);
     return;
@@ -326,6 +347,7 @@ async function handleProjectApiRequest(
     const resumed = sessionManager.resumeSession(decodeRouteSegment(resumeMatch[1]), {
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
       consentGranted: body['consentGranted'] === true,
+      ...(typeof body['uiClientId'] === 'string' ? { uiClientId: body['uiClientId'] } : {}),
     });
     writeJson(res, 200, resumed);
     return;
@@ -347,6 +369,55 @@ async function handleProjectApiRequest(
     const out = await sessionManager.cancelSession(decodeRouteSegment(cancelMatch[1]));
     writeJson(res, 200, out);
     return;
+  }
+
+  // Transient UI transport (ADR-G4-02). The bearer token above is still required; the
+  // client id only names a window, it grants nothing.
+  if (subPath === '/ui-clients' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const clientId = typeof body['clientId'] === 'string' ? body['clientId'] : '';
+    writeJson(
+      res,
+      200,
+      sessionManager.uiClients.register({ projectId: metadata.projectId, clientId }),
+    );
+    return;
+  }
+
+  const uiClientMatch =
+    /^\/ui-clients\/([^/]+)(\/commands|\/disconnect|\/commands\/([^/]+)\/result)$/.exec(subPath);
+  if (uiClientMatch?.[1] && uiClientMatch[2]) {
+    const target = {
+      projectId: metadata.projectId,
+      clientId: decodeRouteSegment(uiClientMatch[1]),
+    };
+    if (uiClientMatch[2] === '/commands' && req.method === 'GET') {
+      const aborter = new AbortController();
+      const onClose = () => aborter.abort();
+      res.once('close', onClose);
+      try {
+        const commands = await sessionManager.uiClients.poll(target, aborter.signal);
+        if (!res.writableEnded && !res.destroyed) writeJson(res, 200, { commands });
+      } finally {
+        res.off('close', onClose);
+      }
+      return;
+    }
+    if (uiClientMatch[2] === '/disconnect' && req.method === 'POST') {
+      sessionManager.uiClients.disconnect(target);
+      writeJson(res, 200, { ok: true });
+      return;
+    }
+    if (uiClientMatch[3] && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      sessionManager.uiClients.submitResult(
+        target,
+        decodeRouteSegment(uiClientMatch[3]),
+        body['result'],
+      );
+      writeJson(res, 200, { ok: true });
+      return;
+    }
   }
 
   const permMatch = /^\/permissions\/([^/]+)$/.exec(subPath);
@@ -437,6 +508,140 @@ export function handleLocalRequest(
         : undefined;
     res.writeHead(204, preflightHeaders);
     res.end();
+    return;
+  }
+
+  // 540p short-GOP editing proxy using the same per-asset grant as the media route.
+  const proxyMatch = runtime ? MEDIA_PROXY_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && proxyMatch?.[1] && proxyMatch[2]) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      writeJson(res, 403, { error: 'FORBIDDEN_ORIGIN' });
+      return;
+    }
+    const url = new URL(req.url ?? '/', 'http://kator.invalid');
+    const metadata = runtime.projectManager.readState().metadata;
+    const projectId = proxyMatch[1];
+    const assetId = proxyMatch[2];
+    const signer = mediaSignerFor(runtime);
+    if (
+      projectId !== metadata.projectId ||
+      !signer.verify(url.searchParams.get('grant'), projectId, assetId)
+    ) {
+      writeJson(res, 401, { error: 'UNAUTHORIZED' });
+      return;
+    }
+    const asset = metadata.assets.find((item) => item.assetId === assetId);
+    if (!asset) {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
+    const assetFps =
+      asset.duration && asset.duration.rateDenominator > 0
+        ? asset.duration.rateNumerator / asset.duration.rateDenominator
+        : 30;
+    const manager = proxyManagerFor(runtime, projectId);
+    void (async () => {
+      try {
+        const proxyPath = await manager.ensureProxy({
+          sourcePath: asset.locator,
+          fingerprint: asset.sha256,
+          fps: assetFps,
+        });
+        if (res.destroyed || res.writableEnded) return;
+        serveDerivedFile(req, res, {
+          url,
+          metadata,
+          projectId,
+          assetId,
+          signer,
+          filePath: proxyPath,
+          contentType: 'video/mp4',
+          acquireLease: (p) => manager.acquireLease(p),
+        });
+      } catch {
+        if (!res.headersSent && !res.destroyed) {
+          writeJson(res, 503, { error: 'PROXY_UNAVAILABLE' });
+        }
+      }
+    })();
+    return;
+  }
+
+  // Low-resolution JPEG contact sheet for fast-drag scrubbing.
+  const sheetMatch = runtime ? MEDIA_CONTACT_SHEET_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && sheetMatch?.[1] && sheetMatch[2]) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      writeJson(res, 403, { error: 'FORBIDDEN_ORIGIN' });
+      return;
+    }
+    const url = new URL(req.url ?? '/', 'http://kator.invalid');
+    const metadata = runtime.projectManager.readState().metadata;
+    const projectId = sheetMatch[1];
+    const assetId = sheetMatch[2];
+    const signer = mediaSignerFor(runtime);
+    if (
+      projectId !== metadata.projectId ||
+      !signer.verify(url.searchParams.get('grant'), projectId, assetId)
+    ) {
+      writeJson(res, 401, { error: 'UNAUTHORIZED' });
+      return;
+    }
+    const asset = metadata.assets.find((item) => item.assetId === assetId);
+    if (!asset) {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
+    const assetDurationSeconds =
+      asset.duration && asset.duration.rateDenominator > 0
+        ? (Number(asset.duration.ticks) * asset.duration.rateDenominator) /
+          asset.duration.rateNumerator
+        : 10;
+    const manager = proxyManagerFor(runtime, projectId);
+    void (async () => {
+      try {
+        const sheet = await manager.ensureContactSheet({
+          sourcePath: asset.locator,
+          fingerprint: asset.sha256,
+          durationSeconds: Math.max(0.5, assetDurationSeconds),
+        });
+        if (res.destroyed || res.writableEnded) return;
+        if (url.searchParams.get('meta') === '1') {
+          writeJson(res, 200, {
+            assetId,
+            intervalSeconds: sheet.intervalSeconds,
+            cols: sheet.cols,
+            rows: sheet.rows,
+            tileWidth: sheet.tileWidth,
+            tileHeight: sheet.tileHeight,
+            frameCount: sheet.frameCount,
+            durationSeconds: sheet.durationSeconds,
+          });
+          return;
+        }
+        serveDerivedFile(req, res, {
+          url,
+          metadata,
+          projectId,
+          assetId,
+          signer,
+          filePath: sheet.imagePath,
+          contentType: 'image/jpeg',
+          acquireLease: (p) => manager.acquireLease(p),
+        });
+      } catch {
+        if (!res.headersSent && !res.destroyed) {
+          writeJson(res, 503, { error: 'CONTACT_SHEET_UNAVAILABLE' });
+        }
+      }
+    })();
     return;
   }
 
@@ -575,13 +780,23 @@ export async function startLocalServer(
     url: `http://${formattedHost}:${String(actualPort)}`,
     close: () =>
       new Promise<void>((resolve, reject) => {
+        if (runtime) {
+          mediaProxyManagers.get(runtime)?.cancelAll();
+        }
         // Kill running ffmpeg work first, so its pending requests finish and do not hold the
         // server open.
         if (runtime) mediaFrameServices.get(runtime)?.close();
+        // Then end held UI polls; otherwise their open requests keep the server from closing.
+        runtime?.sessionManager.close();
+        // Their answers are written on a later tick, leaving keep-alive sockets that close()
+        // alone would wait out; drop those as soon as they go idle.
+        const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
         server.close((err) => {
+          clearInterval(sweepIdle);
           if (err) reject(err);
           else resolve();
         });
+        server.closeIdleConnections();
       }),
   };
 }

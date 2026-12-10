@@ -38,7 +38,9 @@ import {
   projectSnapshotToWorkspaceView,
   type WorkspaceProjectView,
 } from './editor/workspace-store.js';
+import { KatorUiBridgeRegistry } from './ui/agent-bridge.js';
 import { NewChatIcon, SlidersIcon } from './ui/icons.js';
+import { createWindowClientId, startUiCommandLoop } from './ui/ui-command-loop.js';
 import {
   EmptyState,
   IconButton,
@@ -203,6 +205,35 @@ export function App() {
         : null,
     [token, serverUrl],
   );
+
+  // Agent UI commands (seek, select, open a tab) reach this window only. The id is new on every
+  // page load and never stored, so two windows never share it.
+  const [uiClientId] = useState(createWindowClientId);
+  const [uiBridgeRegistry] = useState(() => new KatorUiBridgeRegistry());
+  const uiProjectId = projectSnap?.metadata.projectId ?? null;
+  // A page restored from the back/forward cache was disconnected on pagehide; reconnect it.
+  const [uiLoopGeneration, setUiLoopGeneration] = useState(0);
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setUiLoopGeneration((n) => n + 1);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+  useEffect(() => {
+    if (!client || !uiProjectId) return undefined;
+    const stop = startUiCommandLoop({
+      transport: client,
+      registry: uiBridgeRegistry,
+      projectId: uiProjectId,
+      clientId: uiClientId,
+    });
+    window.addEventListener('pagehide', stop);
+    return () => {
+      window.removeEventListener('pagehide', stop);
+      stop();
+    };
+  }, [client, uiProjectId, uiClientId, uiBridgeRegistry, uiLoopGeneration]);
 
   // Signed preview URLs for the open project's originals. Re-requested when the project or its
   // asset list changes, and again before the grants expire.
@@ -438,6 +469,7 @@ export function App() {
         await client.resumeSession(targetProjectId, sessionSnap.session.sessionId, {
           prompt: text,
           consentGranted,
+          uiClientId,
         });
         const detail = await client.getSessionSnapshot(
           targetProjectId,
@@ -458,6 +490,7 @@ export function App() {
           model,
           prompt: text,
           consentGranted,
+          uiClientId,
         });
         const detail = await client.getSessionSnapshot(targetProjectId, sess.sessionId, 0);
         setSessionSnap(detail);
@@ -1030,6 +1063,8 @@ export function App() {
       connected={Boolean(projectSnap)}
       pendingEdits={pendingEdits}
       agentActions={agentActions}
+      uiBridgeRegistry={uiBridgeRegistry}
+      uiClientId={uiClientId}
     />
   );
 }
