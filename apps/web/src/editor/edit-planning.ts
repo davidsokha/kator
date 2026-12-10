@@ -1,6 +1,9 @@
 import type { EditCommand, RationalTime } from '@kator/contracts';
 import {
+  compareRationalTime,
   convertRationalTime,
+  formatMediaFragmentSeconds,
+  reconstructRationalSeconds,
   createRationalTime,
   STAGE_SIDE_MAX,
   STAGE_SIDE_MIN,
@@ -437,11 +440,29 @@ export function planInsertMedia(
   if (!media || media.status !== 'ready') return { ok: false, reason: 'Media is unavailable.' };
   if (!track || track.locked || track.kind !== (media.kind === 'audio' ? 'audio' : 'video'))
     return { ok: false, reason: 'Choose an unlocked compatible track.' };
-  const length = Math.floor(
-    (media.durationSeconds * project.fpsNumerator) / project.fpsDenominator,
-  );
+  const duration = media.durationTime;
+  const timebase = { rateNumerator: project.fpsNumerator, rateDenominator: project.fpsDenominator };
+  const length = duration
+    ? Number(
+        convertRationalTime(duration, project.fpsNumerator, project.fpsDenominator, 'floor').ticks,
+      )
+    : Math.floor((media.durationSeconds * project.fpsNumerator) / project.fpsDenominator);
   if (length < 1 || !Number.isSafeInteger(frame) || frame < 0)
     return { ok: false, reason: 'Invalid media range or position.' };
+  // Use the full range when it fits the persisted format. If rounding would overrun the
+  // source, use the last whole project frame that fits.
+  const sourceOut =
+    duration &&
+    compareRationalTime(
+      reconstructRationalSeconds(
+        formatMediaFragmentSeconds(duration, 3),
+        timebase,
+        'media duration',
+      ),
+      duration,
+    ) <= 0
+      ? duration
+      : fromFrames(length, project);
   return {
     ok: true,
     commands: [
@@ -452,7 +473,7 @@ export function planInsertMedia(
         trackId,
         at: fromFrames(frame, project),
         sourceIn: fromFrames(0, project),
-        sourceOut: media.durationTime ?? fromFrames(length, project),
+        sourceOut,
       },
     ],
     preview: { start: frame, length },

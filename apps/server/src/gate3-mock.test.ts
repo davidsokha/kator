@@ -612,6 +612,28 @@ describe('Gate 5 insert/remove persistence', () => {
       commands,
     });
     try {
+      const badRange = request('collapsed-range', [
+        {
+          kind: 'insertClip',
+          clipId: 'collapsed',
+          mediaId: 'asset-01',
+          trackId: 'v1',
+          at: time('90'),
+          sourceIn: time('0'),
+          sourceOut: createRationalTime('1', 48_000, 1),
+        },
+      ]);
+      await expect(pm.applyHumanEdit(badRange)).rejects.toMatchObject({
+        code: 'SOURCE_RANGE_OUT_OF_BOUNDS',
+      });
+      const invalid = await pm.stageProposal({
+        sessionId: null,
+        summary: 'Collapsed range',
+        request: { ...badRange, actor: 'agent' },
+      });
+      expect(invalid.status).toBe('invalid');
+      expect(pm.readState().metadata.activeRevision).toBe('rev-0001');
+      expect(pm.readState().filmHtml).toBe(original);
       const insert = request('insert-new', [
         {
           kind: 'insertClip',
@@ -669,7 +691,13 @@ describe('Gate 5 insert/remove persistence', () => {
         ),
       ).rejects.toThrow(/lock/);
       expect(pm.readState().filmHtml).toBe(beforeFailed);
-      await pm.restoreCheckpoint(added.revisionId, 'restore-added');
+      const currentRevision = pm.readState().metadata.activeRevision;
+      await expect(
+        pm.restoreCheckpoint('rev-0001', 'stale-restore', added.revisionId),
+      ).rejects.toMatchObject({ code: 'STALE_REVISION' });
+      expect(pm.readState().metadata.activeRevision).toBe(currentRevision);
+      expect(pm.readState().filmHtml).toBe(beforeFailed);
+      await pm.restoreCheckpoint(added.revisionId, 'restore-added', currentRevision);
       expect(pm.readState().filmHtml).toBe(acceptedHtml);
       await pm.restoreCheckpoint('rev-0001', 'restore-original');
       expect(pm.readState().filmHtml).toBe(original);

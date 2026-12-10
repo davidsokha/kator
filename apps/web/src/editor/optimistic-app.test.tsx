@@ -53,6 +53,8 @@ class FakeServer {
   revision = 1;
   refuseNext: string | null = null;
   readonly received: EditRequest[] = [];
+  readonly restores: { target: string; expectedRevision: string }[] = [];
+  private readonly checkpoints = new Map([[this.rev, this.html]]);
   private readonly held: Array<() => void> = [];
 
   get rev() {
@@ -96,6 +98,20 @@ class FakeServer {
     if (url.endsWith('/api/projects/proj-1') && (init?.method ?? 'GET') === 'GET') {
       return json(this.snapshot());
     }
+    const restore = /\/checkpoints\/([^/]+)\/restore$/.exec(url);
+    if (restore?.[1]) {
+      const target = restore[1];
+      const { expectedRevision } = JSON.parse(String(init?.body)) as { expectedRevision: string };
+      this.restores.push({ target, expectedRevision });
+      if (expectedRevision !== this.rev)
+        return json({ error: 'STALE_REVISION', message: 'Changed' }, 409);
+      const checkpoint = this.checkpoints.get(target);
+      if (!checkpoint) return json({ error: 'MISSING_ASSET', message: 'Missing checkpoint' }, 404);
+      this.html = checkpoint;
+      this.revision += 1;
+      this.checkpoints.set(this.rev, this.html);
+      return json(this.snapshot());
+    }
     if (url.endsWith('/commands')) {
       const request = JSON.parse(String(init?.body)) as EditRequest;
       this.received.push(request);
@@ -114,6 +130,7 @@ class FakeServer {
         });
         this.html = compiled.nextHtml;
         this.revision += 1;
+        this.checkpoints.set(this.rev, this.html);
         return json({
           revisionId: this.rev,
           metadata: metadata(this.rev),
@@ -216,5 +233,37 @@ describe('edits show before the server answers', () => {
       { kind: 'move', clipId: 'clip-01', trackId: 'v1', at: f(0) },
     ]);
     expect(leftOf('clip-01')).toBe(start);
+  });
+});
+
+describe('checkpoint-backed deletion undo', () => {
+  async function deleteWhileMoveIsSaving() {
+    await openProjectAndSelect('clip-01');
+    press('.');
+    const moved = leftOf('clip-01');
+    fireEvent.click(clip('clip-02')!);
+    press('Delete');
+    await server.release();
+    await waitFor(() => expect(server.received[1]?.baseRevision).toBe('rev-0002'));
+    await server.release();
+    await waitFor(() => expect(server.rev).toBe('rev-0003'));
+    return moved;
+  }
+
+  it('undoes a queued deletion from its actual base, keeping the earlier move', async () => {
+    const moved = await deleteWhileMoveIsSaving();
+    press('z', { ctrlKey: true });
+    await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+    expect(leftOf('clip-01')).toBe(moved);
+    expect(server.restores).toEqual([{ target: 'rev-0002', expectedRevision: 'rev-0003' }]);
+  });
+
+  it('refuses deletion undo if another writer has advanced the revision', async () => {
+    await deleteWhileMoveIsSaving();
+    server.revision += 1;
+    press('z', { ctrlKey: true });
+    await waitFor(() => expect(screen.getByText(/Later edits are protected/)).toBeTruthy());
+    expect(server.rev).toBe('rev-0004');
+    expect(clip('clip-02')).toBeNull();
   });
 });

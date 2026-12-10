@@ -14,6 +14,7 @@ import {
   computeCompositionDuration,
   parseFilmComposition,
   renderParameterizedTemplate,
+  reconstructRationalSeconds,
   serializeFilmComposition,
   type ParsedClip,
   type ParsedFilmDocument,
@@ -570,6 +571,17 @@ function applySingleCommand(
     const asset = metadata.assets.find((a) => a.assetId === cmd.mediaId);
     if (!asset) throw new CoreValidationError('MISSING_ASSET', 'Unknown registered media ID');
     assertWithinSourceBounds(cmd.sourceIn, cmd.sourceOut, asset.duration);
+    const persistedIn = reconstructRationalSeconds(
+      formatMediaFragmentSeconds(cmd.sourceIn, 3),
+      metadata.defaultTimebase,
+      'insertClip.sourceIn',
+    );
+    const persistedOut = reconstructRationalSeconds(
+      formatMediaFragmentSeconds(cmd.sourceOut, 3),
+      metadata.defaultTimebase,
+      'insertClip.sourceOut',
+    );
+    assertWithinSourceBounds(persistedIn, persistedOut, asset.duration);
     const kind = inferMediaKind(asset.codec, asset.aliasPath);
     const trackKind = inferTrackKind(track.id, track.clips[0]?.tag);
     if ((kind === 'audio' ? 'audio' : 'video') !== trackKind)
@@ -881,13 +893,31 @@ export function validateAndCompileEditBatch(input: {
     tracks: nextTracks,
   };
 
-  const afterDuration = computeCompositionDuration(nextDoc);
   const nextHtml = serializeFilmComposition(nextDoc);
+  let document = nextDoc;
+  const insertedIds = new Set(
+    request.commands.flatMap((cmd) => (cmd.kind === 'insertClip' ? [cmd.clipId] : [])),
+  );
+  if (insertedIds.size) {
+    // Check the exact representation that will be saved. Millisecond rounding can collapse
+    // a positive interval or extend a source range past the registered duration.
+    document = parseFilmComposition(nextHtml, metadata.defaultTimebase);
+    for (const track of document.tracks) {
+      for (const clip of track.clips) {
+        if (!insertedIds.has(clip.id) || clip.tag === 'iframe') continue;
+        const asset = resolveAssetForClip(metadata, clip);
+        if (!asset)
+          throw new CoreValidationError('MISSING_ASSET', 'Insertion media did not round-trip');
+        assertWithinSourceBounds(clip.sourceIn, clip.sourceOut, asset.duration);
+      }
+    }
+  }
+  const afterDuration = computeCompositionDuration(document);
 
   return {
     nextHtml,
     shotFiles,
-    document: nextDoc,
+    document,
     diff: {
       baseRevision: currentRevision,
       affectedClipIds: [...affected],

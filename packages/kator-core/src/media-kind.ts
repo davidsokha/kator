@@ -14,24 +14,27 @@ export function inferTrackKind(trackId: string, firstTag?: string): 'video' | 'a
   return 'video';
 }
 
+export const SUPPORTED_MEDIA = {
+  '.mp4': { kind: 'video' },
+  '.webm': { kind: 'video' },
+  '.mov': { kind: 'video' },
+  '.mp3': { kind: 'audio' },
+  '.wav': { kind: 'audio' },
+  '.m4a': { kind: 'audio' },
+  '.jpg': { kind: 'image' },
+  '.jpeg': { kind: 'image' },
+  '.png': { kind: 'image' },
+  '.webp': { kind: 'image' },
+} as const;
+
 export function inferMediaKind(codec: string, aliasPath: string): 'video' | 'audio' | 'image' {
-  const lower = `${codec} ${aliasPath}`.toLowerCase();
-  if (
-    lower.includes('wav') ||
-    lower.includes('aac') ||
-    lower.includes('mp3') ||
-    lower.includes('pcm') ||
-    lower.includes('flac')
-  ) {
-    return 'audio';
+  const extension = /\.[^.\/]+$/.exec(aliasPath.toLowerCase())?.[0];
+  if (extension && Object.hasOwn(SUPPORTED_MEDIA, extension)) {
+    return SUPPORTED_MEDIA[extension as keyof typeof SUPPORTED_MEDIA].kind;
   }
-  if (
-    lower.includes('png') ||
-    lower.includes('jpg') ||
-    lower.includes('jpeg') ||
-    lower.includes('webp')
-  ) {
-    return 'image';
-  }
+
+  // Older registered aliases may lack a known extension. Match the codec, never the filename.
+  if (/^(?:aac|alac|mp3|flac|opus|vorbis|pcm_.+)$/i.test(codec)) return 'audio';
+  if (/^(?:png|mjpeg|jpeg|webp)$/i.test(codec)) return 'image';
   return 'video';
 }

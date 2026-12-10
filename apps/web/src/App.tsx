@@ -17,6 +17,7 @@ import {
   pushHistoryStep,
   reverseStepFor,
   type EditHistory,
+  type HistoryStep,
 } from './editor/edit-history.js';
 import {
   MAX_QUEUED_EDITS,
@@ -539,9 +540,14 @@ export function App() {
   }
 
   /** Records a checkpoint restore or proposal approval; its undo restores `prevRevision`. */
-  function recordRestoreStep(prevRevision: string) {
+  function recordRestoreStep(prevRevision: string, result: unknown) {
+    if (!isAcceptedMutation(result)) return;
     updateHistory({
-      undo: pushHistoryStep(historyRef.current.undo, { kind: 'restore', revisionId: prevRevision }),
+      undo: pushHistoryStep(historyRef.current.undo, {
+        kind: 'restore',
+        revisionId: prevRevision,
+        expectedRevision: result.metadata.activeRevision,
+      }),
       redo: [],
     });
   }
@@ -569,9 +575,10 @@ export function App() {
       const restored = await client.restoreCheckpoint(
         projectSnap.metadata.projectId,
         targetRevisionId,
+        { expectedRevision: prevRevision },
       );
       const shown = applyAcceptedState(restored);
-      recordRestoreStep(prevRevision);
+      recordRestoreStep(prevRevision, restored);
       if (shown) void handleRefreshProject();
       else await handleRefreshProject();
     } catch (e) {
@@ -591,6 +598,10 @@ export function App() {
   function enqueueEdit(commands: readonly EditCommand[], label: QueuedEdit['label']): boolean {
     const shown = displayRef.current;
     if (!client || !shown || restoreInFlightRef.current) return false;
+    if (editQueueRef.current.some((job) => job.needsCheckpointUndo)) {
+      setEditError('Wait for the previous edit to finish saving before editing again.');
+      return false;
+    }
     if (editQueueRef.current.length >= MAX_QUEUED_EDITS) {
       setEditError('Still saving earlier edits. Try again in a moment.');
       return false;
@@ -609,24 +620,34 @@ export function App() {
       return false;
     }
 
-    const reverse = reverseStepFor(shown.document, commands, shown.metadata.activeRevision);
-    if (label === 'edit') {
-      updateHistory({ undo: pushHistoryStep(history.undo, reverse), redo: [] });
-    } else {
-      const other = label === 'undo' ? 'redo' : 'undo';
-      updateHistory({
-        ...history,
-        [label]: history[label].slice(0, -1),
-        [other]: pushHistoryStep(history[other], reverse),
-      } as EditHistory);
-    }
+    const reverse = reverseStepFor(shown.document, commands);
+    if (reverse) recordReverseStep(label, reverse);
     if (editQueueRef.current.length === 0) confirmedRef.current = shown;
-    editQueueRef.current.push({ commands, label, historyBefore: history });
+    editQueueRef.current.push({
+      commands,
+      label,
+      historyBefore: history,
+      needsCheckpointUndo: !reverse,
+    });
     setPendingEdits(editQueueRef.current.length);
     setEditError(null);
     showProjectState(shown.metadata, prediction.document);
     void processEditQueue();
     return true;
+  }
+
+  function recordReverseStep(label: QueuedEdit['label'], reverse: HistoryStep) {
+    const history = historyRef.current;
+    if (label === 'edit') {
+      updateHistory({ undo: pushHistoryStep(history.undo, reverse), redo: [] });
+      return;
+    }
+    const other = label === 'undo' ? 'redo' : 'undo';
+    updateHistory({
+      ...history,
+      [label]: history[label].slice(0, -1),
+      [other]: pushHistoryStep(history[other], reverse),
+    } as EditHistory);
   }
 
   /** Sends queued edits to the server one at a time, in order. */
@@ -655,6 +676,13 @@ export function App() {
             editQueueRef.current = [];
             setPendingEdits(0);
             break;
+          }
+          if (job.needsCheckpointUndo) {
+            recordReverseStep(job.label, {
+              kind: 'restore',
+              revisionId: activeRevision,
+              expectedRevision: result.metadata.activeRevision,
+            });
           }
           confirmedRef.current = { metadata: result.metadata, document: result.document };
           const waiting = editQueueRef.current;
@@ -709,31 +737,55 @@ export function App() {
     if (step.kind === 'commands') {
       enqueueEdit(step.commands, direction);
     } else {
-      void restoreHistoryStep(direction, step.revisionId);
+      void restoreHistoryStep(direction, step);
     }
   }
 
-  async function restoreHistoryStep(direction: 'undo' | 'redo', revisionId: string) {
+  async function restoreHistoryStep(
+    direction: 'undo' | 'redo',
+    step: Extract<HistoryStep, { kind: 'restore' }>,
+  ) {
     if (!client || !projectSnap || mutationInFlightRef.current) return;
-    const { projectId: activeProjectId, activeRevision: prevRevision } = projectSnap.metadata;
+    const { projectId: activeProjectId } = projectSnap.metadata;
     const other = direction === 'undo' ? 'redo' : 'undo';
     mutationInFlightRef.current = true;
     restoreInFlightRef.current = true;
     setEditError(null);
     setRpcError(null);
     try {
-      const result = await client.restoreCheckpoint(activeProjectId, revisionId);
-      const history = historyRef.current;
-      updateHistory({
-        ...history,
-        [direction]: history[direction].slice(0, -1),
-        [other]: pushHistoryStep(history[other], { kind: 'restore', revisionId: prevRevision }),
-      } as EditHistory);
-      applyAcceptedState(result);
+      const result = await client.restoreCheckpoint(activeProjectId, step.revisionId, {
+        expectedRevision: step.expectedRevision,
+      });
+      if (isAcceptedMutation(result)) {
+        const history = historyRef.current;
+        const newRevision = result.metadata.activeRevision;
+        // A whole checkpoint restore recreates a known state under a new revision ID.
+        const rebindRestoredState = (entry: HistoryStep): HistoryStep =>
+          entry.kind === 'restore' && entry.expectedRevision === step.revisionId
+            ? { ...entry, expectedRevision: newRevision }
+            : entry;
+        updateHistory({
+          ...history,
+          [direction]: history[direction].slice(0, -1).map(rebindRestoredState),
+          [other]: pushHistoryStep(history[other].map(rebindRestoredState), {
+            kind: 'restore',
+            revisionId: step.expectedRevision,
+            expectedRevision: newRevision,
+          }),
+        } as EditHistory);
+        applyAcceptedState(result);
+      }
     } catch (err) {
-      setEditError(
-        describeHistoryError(direction, err instanceof Error ? err.message : String(err)),
-      );
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.startsWith('STALE_REVISION:')) {
+        const history = historyRef.current;
+        updateHistory({ ...history, [direction]: history[direction].slice(0, -1) });
+        setEditError(
+          'Later edits are protected. To replace the current project, choose a checkpoint in Review.',
+        );
+      } else {
+        setEditError(describeHistoryError(direction, message));
+      }
     } finally {
       mutationInFlightRef.current = false;
       restoreInFlightRef.current = false;
@@ -760,8 +812,8 @@ export function App() {
     const prevRev = projectSnap.metadata.activeRevision;
     void client
       .approveProposal(projectSnap.metadata.projectId, proposalId, activeRevision)
-      .then(() => {
-        recordRestoreStep(prevRev);
+      .then((result) => {
+        recordRestoreStep(prevRev, result);
         return handleRefreshProject();
       })
       .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
@@ -983,8 +1035,8 @@ export function App() {
                     activeProposal.proposalId,
                     activeRevision,
                   )
-                  .then(() => {
-                    recordRestoreStep(prevRev);
+                  .then((result) => {
+                    recordRestoreStep(prevRev, result);
                     return handleRefreshProject();
                   })
                   .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));

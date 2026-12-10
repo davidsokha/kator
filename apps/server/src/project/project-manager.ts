@@ -707,11 +707,22 @@ export class ProjectManager {
   }
 
   /** Restores an earlier checkpoint as a new revision + checkpoint without destroying Git history. */
-  async restoreCheckpoint(revisionId: string, requestId: string): Promise<AppliedMutationResult> {
+  async restoreCheckpoint(
+    revisionId: string,
+    requestId: string,
+    expectedRevision?: string,
+  ): Promise<AppliedMutationResult> {
     return this.runSerialized(() => {
       const { metadata } = this.readState();
       this.assertReconciled(metadata.projectId);
 
+      if (expectedRevision !== undefined && expectedRevision !== metadata.activeRevision) {
+        throw new ServerOperationError(
+          'STALE_REVISION',
+          'The project changed before checkpoint restoration',
+          409,
+        );
+      }
       const targetCp = this.store.getCheckpointByRevision(revisionId);
       if (!targetCp) {
         throw new ServerOperationError('MISSING_ASSET', `Unknown checkpoint "${revisionId}"`, 404);
@@ -800,6 +811,7 @@ export class ProjectManager {
     readonly summary: string;
     readonly faultInjection?: CrashFaultStage | undefined;
   }): AppliedMutationResult {
+    const doc = parseFilmComposition(input.nextFilmHtml, input.metadata.defaultTimebase);
     const newRevision = nextRevisionId(input.metadata.activeRevision);
     const nextMetadata: ProjectMetadata = {
       ...input.metadata,
@@ -928,7 +940,6 @@ export class ProjectManager {
     });
     fs.rmSync(stagingPath, { recursive: true, force: true });
 
-    const doc = parseFilmComposition(input.nextFilmHtml, nextMetadata.defaultTimebase);
     const result: AppliedMutationResult = {
       revisionId: newRevision,
       checkpoint,

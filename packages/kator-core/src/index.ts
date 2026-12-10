@@ -40,4 +40,4 @@ export {
 
 export { invertEditCommands } from './inverse.js';
 
-export { inferTrackKind, inferMediaKind } from './media-kind.js';
+export { inferTrackKind, inferMediaKind, SUPPORTED_MEDIA } from './media-kind.js';

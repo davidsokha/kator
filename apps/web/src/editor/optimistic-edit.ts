@@ -18,6 +18,7 @@ export interface ProjectState {
 export interface QueuedEdit {
   readonly commands: readonly EditCommand[];
   readonly label: 'edit' | 'undo' | 'redo';
+  readonly needsCheckpointUndo: boolean;
   /** The undo/redo history before this edit, put back if the server refuses it. */
   readonly historyBefore: EditHistory;
 }

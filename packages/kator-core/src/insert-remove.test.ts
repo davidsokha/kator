@@ -122,6 +122,20 @@ describe('insert/remove contract', () => {
     );
     expect(doc(film).tracks[0]?.clips).toHaveLength(2);
   });
+  it('rejects source ranges that collapse or overrun during millisecond serialization', () => {
+    const precise = (ticks: string) => createRationalTime(ticks, 10_000, 1);
+    expect(() => apply(FILM, [{ ...insert, sourceIn: f(0), sourceOut: precise('1') }])).toThrow(
+      /start < end/,
+    );
+    const meta = metadata();
+    const duration = precise('1016');
+    expect(() =>
+      apply(FILM, [{ ...insert, sourceIn: f(0), sourceOut: duration }], {
+        ...meta,
+        assets: [{ ...meta.assets[0]!, duration }],
+      }),
+    ).toThrow(/sourceOut exceeds/);
+  });
   it('rejects unknown removal and every property/element lock', () => {
     expect(() => apply(FILM, [{ kind: 'removeClip', clipId: 'absent' }])).toThrow(
       CoreValidationError,
@@ -143,15 +157,16 @@ describe('insert/remove contract', () => {
   it('supports registered audio and images only on compatible tracks', () => {
     const film = FILM.replace('</body>', '<section id="a1"></section></body>');
     for (const [codec, suffix, trackId, tag] of [
-      ['aac', 'm4a', 'a1', 'audio'],
-      ['png', 'png', 'v2', 'img'],
+      ['alac', 'music.m4a', 'a1', 'audio'],
+      ['h264', 'wave.mp4', 'v2', 'video'],
+      ['png', 'still.png', 'v2', 'img'],
     ]) {
       const meta = metadata();
       const asset = meta.assets[0]!;
       const result = doc(
         apply(film, [{ ...insert, trackId: trackId! }], {
           ...meta,
-          assets: [{ ...asset, codec: codec!, aliasPath: `assets/a.${suffix}` }],
+          assets: [{ ...asset, codec: codec!, aliasPath: `assets/${suffix}` }],
         }),
       );
       expect(result.tracks.find((t) => t.id === trackId)?.clips[0]?.tag).toBe(tag);

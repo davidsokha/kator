@@ -266,6 +266,36 @@ test.describe('insert and remove', () => {
     await expectNoRevision(project, restored);
   });
 
+  test('Delete undo preserves edits accepted by another client', async ({ page, project }) => {
+    await openEditor(page);
+    await clip(page, 'bars a').click();
+    const before = await project.revision();
+    await page.keyboard.press('Delete');
+    const deletion = await expectExactlyOneRevision(project, before);
+    expect(
+      await project.postEdit(deletion, [
+        {
+          kind: 'move',
+          clipId: 'clip-02',
+          trackId: 'v1',
+          at: { ticks: '150', rateNumerator: 30, rateDenominator: 1 },
+        },
+      ]),
+    ).toBe(200);
+    const newer = await project.revision();
+    await page.keyboard.press('Control+z');
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Later edits are protected' }),
+    ).toBeVisible();
+    expect(await project.revision()).toBe(newer);
+    expect((await project.clip('clip-02')).at.ticks).toBe('150');
+    expect(
+      (await project.snapshot()).document.tracks
+        .flatMap((t) => t.clips)
+        .some((c) => c.id === 'clip-01'),
+    ).toBe(false);
+  });
+
   test('media drag and keyboard insertion each create one accepted revision', async ({
     page,
     project,

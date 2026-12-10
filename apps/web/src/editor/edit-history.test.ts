@@ -24,33 +24,27 @@ describe('edit history', () => {
     const split: EditCommand[] = [
       { kind: 'split', clipId: 'clip-01', at: f(30), newClipId: 'clip-02' },
     ];
-    expect(reverseStepFor(DOC, split, 'rev-7')).toEqual({
+    expect(reverseStepFor(DOC, split)).toEqual({
       kind: 'commands',
       commands: [{ kind: 'join', clipId: 'clip-01', nextClipId: 'clip-02' }],
     });
   });
 
-  it('falls back to restoring the base revision only when the edit cannot be reversed by clip', () => {
-    const override: EditCommand[] = [
-      { kind: 'setOverride', clipId: 'clip-01', elementId: 'e', property: 'color', value: 'red' },
-    ];
-    expect(reverseStepFor(DOC, override, 'rev-7')).toEqual({
-      kind: 'restore',
-      revisionId: 'rev-7',
-    });
-    expect(reverseStepFor(undefined, [], 'rev-7')).toEqual({
-      kind: 'restore',
-      revisionId: 'rev-7',
-    });
+  it('leaves checkpoint history to the server response when no clip inverse exists', () => {
+    expect(reverseStepFor(DOC, [{ kind: 'removeClip', clipId: 'clip-01' }])).toBeNull();
   });
 
   it('keeps at most the newest MAX_HISTORY_STEPS steps', () => {
     let stack: HistoryStep[] = [];
     for (let i = 0; i < MAX_HISTORY_STEPS + 5; i += 1) {
-      stack = pushHistoryStep(stack, { kind: 'restore', revisionId: `rev-${String(i)}` });
+      stack = pushHistoryStep(stack, {
+        kind: 'restore',
+        revisionId: `rev-${String(i)}`,
+        expectedRevision: `rev-${String(i + 1)}`,
+      });
     }
     expect(stack).toHaveLength(MAX_HISTORY_STEPS);
-    expect(stack[0]).toEqual({ kind: 'restore', revisionId: 'rev-5' });
+    expect(stack[0]).toEqual({ kind: 'restore', revisionId: 'rev-5', expectedRevision: 'rev-6' });
   });
 
   it('keeps a step refused only because this window was behind, and drops one that no longer fits', () => {

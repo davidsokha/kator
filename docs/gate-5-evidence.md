@@ -38,9 +38,9 @@ During development, test helper mistakes (wrong reopen signature and treating a 
 
 ## Limits and review gaps
 
-- Deletion undo uses the existing whole-checkpoint restoration fallback, including intervening edits; insertion undo is clip-scoped. This is documented in the README and ADR. Selective restoration of arbitrary attributes/procedural clips is deferred.
+- Deletion undo uses the existing whole-checkpoint restoration fallback, with a check on the active revision. When a later edit changes that revision, the UI refuses automatic restoration and leaves the checkpoint available in Review. Insertion undo is clip-scoped. This is documented in the README and ADR. Selective restoration of arbitrary attributes/procedural clips is deferred.
 - Existing implicit track/media-kind conventions are shared between UI projection and core. Explicit persisted kind metadata is not introduced. Unusual imported codecs/track IDs remain subject to those conventions.
-- Placement uses the full registered duration; users trim afterward. Overlaps are permitted; no snapping or ripple is introduced.
+- Placement uses the full registered duration where it fits the persisted format and a whole-frame endpoint within the source otherwise. Overlaps are permitted; no snapping or ripple is introduced.
 - Existing compact/standard/full-HD fixtures protect the accepted shell. The transient drop outline and new inserted/deleted states have no new owner-approved screenshot baselines; behavioral browser checks cover the interactions. New visual baseline approval is not claimed.
 - Provider registration, actual Codex/Claude execution through `pnpm kator`, context/contact sheets, distinct templates, rough cut/lint/repair, expanded proposal review, diagnostics export and consented economy evaluation remain outstanding.
 - Import into existing projects remains unsupported; integrated editor export remains mandatory Gate 6 work. No production or gate acceptance is implied.

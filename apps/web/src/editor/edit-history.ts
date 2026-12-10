@@ -10,7 +10,11 @@ import { invertEditCommands, type ParsedFilmDocument } from '@kator/core';
  */
 export type HistoryStep =
   | { readonly kind: 'commands'; readonly commands: readonly EditCommand[] }
-  | { readonly kind: 'restore'; readonly revisionId: string };
+  | {
+      readonly kind: 'restore';
+      readonly revisionId: string;
+      readonly expectedRevision: string;
+    };
 
 export interface EditHistory {
   readonly undo: readonly HistoryStep[];
@@ -27,19 +31,13 @@ export function pushHistoryStep(stack: readonly HistoryStep[], step: HistoryStep
   return next.length > MAX_HISTORY_STEPS ? next.slice(next.length - MAX_HISTORY_STEPS) : next;
 }
 
-/**
- * The step that reverses `commands` applied to `before`. Falls back to restoring
- * `baseRevision` only when the commands cannot be reversed by clip.
- */
+/** A null inverse needs a checkpoint pair recorded after the server accepts the edit. */
 export function reverseStepFor(
-  before: ParsedFilmDocument | undefined,
+  before: ParsedFilmDocument,
   commands: readonly EditCommand[],
-  baseRevision: string,
-): HistoryStep {
-  const inverse = before ? invertEditCommands(before, commands) : null;
-  return inverse && inverse.length > 0
-    ? { kind: 'commands', commands: inverse }
-    : { kind: 'restore', revisionId: baseRevision };
+): Extract<HistoryStep, { kind: 'commands' }> | null {
+  const inverse = invertEditCommands(before, commands);
+  return inverse && inverse.length > 0 ? { kind: 'commands', commands: inverse } : null;
 }
 
 function errorCode(message: string): string {
