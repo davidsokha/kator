@@ -24,6 +24,28 @@ export interface ChatTurnMessage {
   readonly durationMs?: number | undefined;
   readonly proposalId?: string;
   readonly timestamp: string;
+  /** The turn failed; `text` is the error, shown as one. */
+  readonly failed?: boolean;
+}
+
+/**
+ * The reply text for a finished turn. A failed turn always shows its error, never its last
+ * progress note, so it cannot be mistaken for a turn that finished.
+ */
+export function turnReply(input: {
+  readonly status: string;
+  readonly errorMessage?: string | null | undefined;
+  readonly completionText: string;
+  readonly notes: readonly string[];
+}): { readonly text: string; readonly failed: boolean } {
+  if (input.status === 'failed') {
+    return { text: input.errorMessage || 'Agent turn failed.', failed: true };
+  }
+  const fallback = input.status === 'cancelled' ? 'Session cancelled.' : 'Turn completed.';
+  return {
+    text: input.completionText || input.notes[input.notes.length - 1] || fallback,
+    failed: false,
+  };
 }
 
 export interface AgentChatPanelProps {
@@ -462,7 +484,11 @@ export function AgentChatPanel({
                     usage={isLast ? usageText : null}
                   />
                 ) : null}
-                <div className="kator-chat-reply__text">{msg.text}</div>
+                {msg.failed ? (
+                  <p className="kator-chat-reply__text kator-chat-error">{msg.text}</p>
+                ) : (
+                  <div className="kator-chat-reply__text">{msg.text}</div>
+                )}
                 {proposal ? (
                   <ProposalCard
                     proposal={proposal}

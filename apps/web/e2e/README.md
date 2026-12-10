@@ -48,13 +48,16 @@ Screenshots wait for fonts, for every image to load and for every video to have 
 
 ## Baseline approval
 
-[`baselines.json`](baselines.json) lists every screenshot with its SHA-256 and a status. Tooling only ever writes `pending-owner-review`. To approve a file, the owner edits its entry to `"status": "approved"` and adds `approvedBy` and `approvedAt`. The check fails if a PNG is unlisted, a listed PNG is missing, or a file no longer matches its recorded hash.
+[`baselines.json`](baselines.json) lists every screenshot with its SHA-256 and a status. Tooling only ever writes `pending-owner-review`. To approve a file, the owner edits its entry (or explicitly instructs the change) to `"status": "approved"` and adds `approvedBy` and `approvedAt`. The check fails if a PNG is unlisted, a listed PNG is missing, or a file no longer matches its recorded hash.
+
+The current 24 baselines were approved by the owner on 2026-12-10 after reviewing the full-resolution candidates generated at commit `314fbfb` (PR A + B + C).
 
 ## Known gaps
 
-- **Missing media.** If you remove an original and reopen the project, the editor shows "Media unavailable" in the preview while the playhead is on that clip. The timeline does not mark the clip "Missing". That badge only appears for a clip whose asset is not registered at all, which import cannot produce. The fixture captures the preview state that actually appears.
+- **Missing media.** The server reports a missing original when the project opens, so the media card, the timeline clip and the preview are marked "Missing". An original that is changed but still present is detected only when the project is reopened, not while it is open.
 - **Clip-level locks.** No editor control sets a per-clip lock, so the locked fixture uses the track lock, which marks every clip on the track as locked.
-- **Video thumbnails and filmstrips.** These come only from the Vite dev media route (`KATOR_DEV_MEDIA_DIR`), which `pnpm kator` does not set. Video cards and clips in these fixtures therefore show no frames; image thumbnails do show.
+- **Video thumbnails and filmstrips.** These come from the server frame routes added in PR C (#27). The approved baselines were captured with PR A, B and C combined, so the visual fixtures fail on PR B without PR C. Merge PR C before PR B.
 - **Timeline ruler.** The ruler has no role or keyboard equivalent, so tests seek by clicking it with a class locator. Trim handles are `aria-hidden`, so the trim test also finds them with `[data-trim-edge]`.
-- **Two-window UI tools.** [two-window.e2e.ts](two-window.e2e.ts) is `fixme` until PR A adds the UI-client registry and the `ui_*` agent tools.
+- **Two-window UI tools.** [two-window.e2e.ts](two-window.e2e.ts) drives the `ui_*` tools through the mock provider only. Real Codex and Claude view commands are not verified here (Gate 5).
+- **Agent states.** The Agent fixtures cover idle, running and error. Proposal and conflict states are not captured (Gate 5).
 - **Server shutdown with an open page.** `startLocalServer().close()` waits for open connections. While an editor page holds a request, for example a media stream, `SIGTERM` does not stop the server. `pnpm kator` has the same behaviour on Ctrl+C. The harness sends `SIGKILL` after 3 s. The server itself is unchanged here; this is a follow-up.

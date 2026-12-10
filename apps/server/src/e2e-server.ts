@@ -60,11 +60,16 @@ async function main(): Promise<void> {
 
   const sessionManager = new SessionManager(manager, {
     // "seek to 5s" / "select clip-03" prompts drive the editor view through the scoped UI
-    // tools (ADR-G4-02); any other prompt keeps the default staged-trim scenario.
+    // tools (ADR-G4-02). For the Agent panel screenshots, a prompt containing "hold" keeps the
+    // turn running for two minutes and one containing "unsafe" asks for a forbidden tool so the
+    // turn fails. Any other prompt keeps the default staged-trim scenario.
     adapters: [
       new MockProviderAdapter((ctx) => {
         const uiCalls = planMockUiCalls(ctx.prompt);
-        return uiCalls.length > 0 ? { mode: 'ui_navigate', uiCalls } : { mode: 'propose_trim' };
+        if (uiCalls.length > 0) return { mode: 'ui_navigate', uiCalls };
+        if (/\bhold\b/i.test(ctx.prompt)) return { mode: 'slow_cancellable', delayMs: 120_000 };
+        if (/\bunsafe\b/i.test(ctx.prompt)) return { mode: 'attempt_unsafe_write' };
+        return { mode: 'propose_trim' };
       }),
     ],
     autoApprovePermissions: true,
