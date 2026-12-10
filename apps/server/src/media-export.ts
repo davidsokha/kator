@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ProjectMetadata } from '@kator/contracts';
 import { parseFilmComposition, rationalTimeToSeconds, type ParsedClip } from '@kator/core';
-import { verifyFileSha256 } from './media-proxy.js';
+import {
+  DEFAULT_MIN_DISK_HEADROOM_BYTES,
+  assertDiskHeadroom,
+  verifyFileSha256,
+} from './media-proxy.js';
 
 /**
  * Gate 6 — Kator authoritative FFmpeg export engine (ADR-G6-01).
@@ -64,13 +68,20 @@ interface ActiveJobRecord {
 }
 
 const MAX_RETAINED_JOBS = 32;
+const DEFAULT_EXPORT_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes hard ceiling
+const DEFAULT_EXPORT_FFMPEG_THREADS = 2;
 
-/** Probes whether a media file contains at least one audio stream via async ffprobe. */
+/** Probes whether a media file contains at least one audio stream via async cancellable ffprobe. */
 function probeHasAudioStream(
   filePath: string,
-  options: { readonly ffprobeBin?: string; readonly signal?: AbortSignal } = {},
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  } = {},
 ): Promise<boolean> {
   const bin = options.ffprobeBin ?? 'ffprobe';
+  const timeoutMs = options.timeoutMs ?? 10_000;
   return new Promise<boolean>((resolve, reject) => {
     if (options.signal?.aborted) {
       reject(new Error('EXPORT_CANCELLED'));
@@ -92,20 +103,52 @@ function probeHasAudioStream(
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const out: Buffer[] = [];
+    let settled = false;
+    const finish = (err?: Error, value = false) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(value);
+    };
+    const onAbort = () => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      finish(new Error('EXPORT_CANCELLED'));
+    };
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      finish(undefined, false);
+    }, timeoutMs);
     child.stdout.on('data', (c: Buffer) => out.push(c));
-    child.on('error', () => resolve(false));
+    child.on('error', () => finish(undefined, false));
     child.on('close', () => {
-      resolve(Buffer.concat(out).toString('utf8').trim().length > 0);
+      finish(undefined, Buffer.concat(out).toString('utf8').trim().length > 0);
     });
   });
 }
 
-/** Validates that `filePath` is a readable MP4 with at least one video stream via ffprobe. */
+/** Validates exported MP4 against the expected render plan (codecs, dimensions, duration). */
 export function validateExportedMp4(
   filePath: string,
-  options: { readonly ffprobeBin?: string; readonly signal?: AbortSignal } = {},
+  expected: Pick<ExportRenderPlan, 'width' | 'height' | 'totalDurationSec'>,
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  } = {},
 ): Promise<{ readonly width: number; readonly height: number; readonly durationSeconds: number }> {
   const bin = options.ffprobeBin ?? 'ffprobe';
+  const timeoutMs = options.timeoutMs ?? 15_000;
   return new Promise((resolve, reject) => {
     if (options.signal?.aborted) {
       reject(new Error('EXPORT_CANCELLED'));
@@ -117,7 +160,7 @@ export function validateExportedMp4(
         '-v',
         'error',
         '-show_entries',
-        'stream=codec_type,width,height,duration',
+        'stream=codec_type,codec_name,width,height,duration',
         '-of',
         'json',
         filePath,
@@ -125,26 +168,69 @@ export function validateExportedMp4(
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const out: Buffer[] = [];
+    let settled = false;
+    const finish = (
+      err?: Error,
+      val?: { readonly width: number; readonly height: number; readonly durationSeconds: number },
+    ) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(val!);
+    };
+    const onAbort = () => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      finish(new Error('EXPORT_CANCELLED'));
+    };
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      finish(new Error('EXPORT_OUTPUT_VALIDATION_TIMEOUT'));
+    }, timeoutMs);
     child.stdout.on('data', (c: Buffer) => out.push(c));
-    child.on('error', () => reject(new Error('EXPORT_OUTPUT_VALIDATION_FAILED')));
+    child.on('error', () => finish(new Error('EXPORT_OUTPUT_VALIDATION_FAILED')));
     child.on('close', (code) => {
       if (code !== 0) {
-        reject(new Error('EXPORT_OUTPUT_VALIDATION_FAILED'));
+        finish(new Error('EXPORT_OUTPUT_VALIDATION_FAILED'));
         return;
       }
       try {
         const parsed = JSON.parse(Buffer.concat(out).toString('utf8')) as {
-          streams?: { codec_type?: string; width?: number; height?: number; duration?: string }[];
+          streams?: {
+            codec_type?: string;
+            codec_name?: string;
+            width?: number;
+            height?: number;
+            duration?: string;
+          }[];
         };
         const video = parsed.streams?.find((s) => s.codec_type === 'video');
+        const audio = parsed.streams?.find((s) => s.codec_type === 'audio');
         const duration = Number(video?.duration ?? 0);
-        if (!video?.width || !video?.height || !Number.isFinite(duration) || duration <= 0) {
-          reject(new Error('EXPORT_OUTPUT_INVALID_MP4'));
+        if (
+          video?.codec_name !== 'h264' ||
+          audio?.codec_name !== 'aac' ||
+          video.width !== expected.width ||
+          video.height !== expected.height ||
+          !Number.isFinite(duration) ||
+          Math.abs(duration - expected.totalDurationSec) > 0.2
+        ) {
+          finish(new Error('EXPORT_OUTPUT_PLAN_MISMATCH'));
           return;
         }
-        resolve({ width: video.width, height: video.height, durationSeconds: duration });
+        finish(undefined, { width: video.width, height: video.height, durationSeconds: duration });
       } catch {
-        reject(new Error('EXPORT_OUTPUT_VALIDATION_FAILED'));
+        finish(new Error('EXPORT_OUTPUT_VALIDATION_FAILED'));
       }
     });
   });
@@ -323,6 +409,8 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
     `[${currentVideoLabel}]`,
     '-map',
     `[${finalAudioLabel}]`,
+    '-threads',
+    String(DEFAULT_EXPORT_FFMPEG_THREADS),
     '-c:v',
     'libx264',
     '-preset',
@@ -503,7 +591,10 @@ export class MediaExportManager {
     const capturedMetadata = input.metadata;
 
     const run = (async (): Promise<ExportJobState> => {
+      const deadlineTimer = setTimeout(() => controller.abort(), DEFAULT_EXPORT_TIMEOUT_MS);
+      deadlineTimer.unref();
       try {
+        assertDiskHeadroom(this.#exportDir, DEFAULT_MIN_DISK_HEADROOM_BYTES);
         const plan = await buildCompositionRenderPlan(capturedFilmHtml, capturedMetadata, {
           signal: controller.signal,
         });
@@ -538,7 +629,10 @@ export class MediaExportManager {
           }
         }
 
-        await validateExportedMp4(tmpPath, { signal: controller.signal });
+        await validateExportedMp4(tmpPath, plan, { signal: controller.signal });
+        if (controller.signal.aborted) {
+          throw new Error('EXPORT_CANCELLED');
+        }
         if (fs.existsSync(finalPath)) {
           throw new Error('EXPORT_FILE_EXISTS');
         }
@@ -567,6 +661,7 @@ export class MediaExportManager {
         };
         return record.state;
       } finally {
+        clearTimeout(deadlineTimer);
         if (this.#activeJobId === jobId) {
           this.#activeJobId = null;
         }

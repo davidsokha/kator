@@ -20,7 +20,8 @@
 | --- | --- |
 | `pnpm typecheck` (all 4 packages) | Passed |
 | `media-export.test.ts` — 3.0 s gapped timeline export (`ffprobe` H.264 + AAC, 640×360, 3.0 s duration, A/V sync, untouched original SHA-256, `400`/`409` HTTP checks) | Passed |
-| `media-export.test.ts` — Decoded `volumedetect` silence on muted track (`< -60 dB`), fail-closed on unsupported `<iframe>`, and `cancelAllAndWait()` `.tmp` cleanup | Passed |
+| `media-export.test.ts` — Decoded `volumedetect` silence on muted track (`< -60 dB`), decoded `signalstats` black pixels on hidden track (`YAVG <= 17`) with audible audio (`> -30 dB`), fail-closed on unsupported `<iframe>`, and `cancelAllAndWait()` `.tmp` cleanup | Passed |
+| `media-export.test.ts` — End-to-end HTTP `/export` + polling on silent 29.97 fps (`30000/1001`) video with `ffprobe` frame-rate verification | Passed |
 
 ## 3. Remaining Follow-ups
 

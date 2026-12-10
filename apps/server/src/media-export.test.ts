@@ -202,6 +202,50 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
     expect(maxVolMatch).toBeTruthy();
     expect(Number(maxVolMatch![1])).toBeLessThan(-60);
 
+    // Verify decoded video frames on hidden track are black (YUV luma YAVG <= 17).
+    const luma = spawnSync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        `movie=${done!.outputPath!.replace(/\\/g, '/').replace(/:/g, '\\:')},signalstats`,
+        '-show_entries',
+        'frame_tags=lavfi.signalstats.YAVG',
+        '-of',
+        'csv=p=0',
+      ],
+      { encoding: 'utf8' },
+    );
+    const yavgs = luma.stdout
+      .trim()
+      .split(/\r?\n/)
+      .map(Number)
+      .filter((n) => Number.isFinite(n));
+    expect(yavgs.length).toBeGreaterThan(0);
+    expect(Math.max(...yavgs)).toBeLessThanOrEqual(17);
+
+    // Verify hidden-only track (not muted) keeps audio audible while picture is black.
+    const hiddenOnlyHtml = filmHtml.replace('<section ', '<section hidden ');
+    const hiddenJob = manager.startExport({
+      filmHtml: hiddenOnlyHtml,
+      metadata,
+      baseRevision: metadata.activeRevision,
+      outputFilename: 'hidden-audible.mp4',
+    });
+    const hiddenDone = await manager.waitForJob(hiddenJob.jobId);
+    expect(hiddenDone?.status).toBe('completed');
+    const hiddenVol = spawnSync(
+      'ffmpeg',
+      ['-i', hiddenDone!.outputPath!, '-af', 'volumedetect', '-f', 'null', '-'],
+      { encoding: 'utf8' },
+    );
+    const hiddenMaxVol = /max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/.exec(hiddenVol.stderr);
+    expect(hiddenMaxVol).toBeTruthy();
+    expect(Number(hiddenMaxVol![1])).toBeGreaterThan(-30);
+
     // Fail-closed on unsupported <iframe> element (never silently omitted).
     const iframeHtml = filmHtml.replace(
       '</section>',
@@ -229,5 +273,89 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
     expect(fs.readdirSync(exportDir).filter((n) => n.includes('.tmp.'))).toHaveLength(0);
 
     created.manager.close();
+  }, 25_000);
+
+  it('exports silent 29.97 fps video end-to-end via HTTP /export and polling', async () => {
+    const dir = makeTempDir('kator-export-ntsc-http-');
+    const mediaDir = path.join(dir, 'media');
+    const projectDir = path.join(dir, 'project');
+    const stateDir = path.join(dir, 'state');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const silentNtsc = path.join(mediaDir, 'silent-ntsc.mp4');
+    const gen = spawnSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=duration=1:size=640x360:rate=30000/1001',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        silentNtsc,
+      ],
+      { stdio: 'pipe' },
+    );
+    expect(gen.status).toBe(0);
+
+    const created = createProjectFromMedia({ projectDir, mediaDir, stateDir });
+    const sessionManager = new SessionManager(created.manager, { adapters: [] });
+    const config = createDefaultServerConfig(0);
+    const server = await startLocalServer(config, {
+      projectManager: created.manager,
+      sessionManager,
+    });
+
+    try {
+      const projectId = created.metadata.projectId;
+      const startRes = await fetch(`${server.url}/api/projects/${projectId}/export`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${config.capabilityToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ baseRevision: created.metadata.activeRevision }),
+      });
+      expect(startRes.status).toBe(202);
+      const started = (await startRes.json()) as { jobId: string };
+
+      let finalJob: { status: string; outputPath?: string } | null = null;
+      for (let i = 0; i < 60; i += 1) {
+        const pollRes = await fetch(
+          `${server.url}/api/projects/${projectId}/export/${started.jobId}`,
+          { headers: { authorization: `Bearer ${config.capabilityToken}` } },
+        );
+        finalJob = (await pollRes.json()) as { status: string; outputPath?: string };
+        if (finalJob.status !== 'running') break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      expect(finalJob?.status).toBe('completed');
+      expect(finalJob?.outputPath && fs.existsSync(finalJob.outputPath)).toBe(true);
+
+      const rateProbe = spawnSync(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-select_streams',
+          'v:0',
+          '-show_entries',
+          'stream=r_frame_rate',
+          '-of',
+          'csv=p=0',
+          finalJob!.outputPath!,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(rateProbe.status).toBe(0);
+      expect(rateProbe.stdout.trim()).toBe('30000/1001');
+    } finally {
+      await server.close();
+      created.manager.close();
+    }
   }, 25_000);
 });
