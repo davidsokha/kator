@@ -15,6 +15,13 @@ import {
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 import { resumeSharedAudioContext } from './AudioLevelMeter.js';
 import {
+  ContactSheetCache,
+  deriveContactSheetUrl,
+  deriveProxyUrl,
+  resolveContactSheetTile,
+  type ContactSheetDescriptor,
+} from './contact-sheet.js';
+import {
   PreviewSeekScheduler,
   teardownMediaElement,
   type SeekIntent,
@@ -147,9 +154,17 @@ export function PreviewMonitor({
     seekSchedulerRef.current = new PreviewSeekScheduler();
   }
   const seekScheduler = seekSchedulerRef.current;
+  const contactSheetCacheRef = useRef<ContactSheetCache | null>(null);
+  if (contactSheetCacheRef.current === null) {
+    contactSheetCacheRef.current = new ContactSheetCache(8);
+  }
+  const contactSheetCache = contactSheetCacheRef.current;
   const [muted, setMuted] = useState(false);
   // The source URL that last failed to load. A new URL (for example a fresh grant) clears it.
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
+  // Track proxy URLs that failed (e.g. unsupported VFR or 503) so we fall back cleanly to original.
+  const [failedProxyUrls, setFailedProxyUrls] = useState<ReadonlySet<string>>(() => new Set());
+  const [activeContactSheet, setActiveContactSheet] = useState<ContactSheetDescriptor | null>(null);
   const timecode = formatTimecode(playhead);
   const durationTimecode = formatTimecode(projectDuration);
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(playhead));
@@ -163,7 +178,13 @@ export function PreviewMonitor({
     : 'No timebase';
 
   const active = findActiveClipOnTrackKind(project, playhead, playheadSeconds, 'video');
-  const activePreviewUrl = active && !active.clip.missing ? active.media?.previewUrl : undefined;
+  const activeOriginalUrl = active && !active.clip.missing ? active.media?.previewUrl : undefined;
+  const candidateProxyUrl =
+    lowSpecProfile && active?.media?.kind === 'video'
+      ? deriveProxyUrl(activeOriginalUrl)
+      : undefined;
+  const usingProxy = Boolean(candidateProxyUrl && !failedProxyUrls.has(candidateProxyUrl));
+  const activePreviewUrl = usingProxy ? candidateProxyUrl : activeOriginalUrl;
   const mediaFailed = Boolean(activePreviewUrl && failedPreviewUrl === activePreviewUrl);
   const isVideoClip = Boolean(activePreviewUrl && !mediaFailed && active?.media?.kind === 'video');
   const activeClipStartSec = active?.startSeconds ?? 0;
@@ -245,6 +266,16 @@ export function PreviewMonitor({
 
   function handleMediaError() {
     seekScheduler.onError();
+    if (usingProxy && candidateProxyUrl) {
+      // Controlled fallback to original media when proxy is unavailable or refused (e.g. VFR).
+      setFailedProxyUrls((prev) => {
+        if (prev.has(candidateProxyUrl)) return prev;
+        const next = new Set(prev);
+        next.add(candidateProxyUrl);
+        return next;
+      });
+      return;
+    }
     if (activePreviewUrl) setFailedPreviewUrl(activePreviewUrl);
   }
 
@@ -278,6 +309,74 @@ export function PreviewMonitor({
   ) {
     seekScheduler.requestSeek(video, rawOffset, { intent });
   }
+
+  // Lazily load bounded contact-sheet metadata for the active video asset on low profile.
+  const activeMediaId = active?.media?.id;
+  useEffect(() => {
+    if (
+      !lowSpecProfile ||
+      !activeMediaId ||
+      !activeOriginalUrl ||
+      active?.media?.kind !== 'video'
+    ) {
+      setActiveContactSheet(null);
+      return undefined;
+    }
+    const cached = contactSheetCache.get(activeMediaId);
+    if (cached) {
+      setActiveContactSheet(cached);
+      return undefined;
+    }
+    const metaUrl = deriveContactSheetUrl(activeOriginalUrl, true);
+    const imageUrl = deriveContactSheetUrl(activeOriginalUrl, false);
+    if (!metaUrl || !imageUrl || typeof fetch !== 'function') {
+      setActiveContactSheet(null);
+      return undefined;
+    }
+    let cancelled = false;
+    void fetch(metaUrl)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json()) as {
+          intervalSeconds?: number;
+          cols?: number;
+          rows?: number;
+          tileWidth?: number;
+          tileHeight?: number;
+          frameCount?: number;
+        };
+      })
+      .then((meta) => {
+        if (cancelled || !meta || !meta.cols || !meta.rows || !meta.tileWidth || !meta.tileHeight) {
+          return;
+        }
+        const descriptor: ContactSheetDescriptor = {
+          assetId: activeMediaId,
+          imageUrl,
+          intervalSeconds: meta.intervalSeconds ?? 1,
+          cols: meta.cols,
+          rows: meta.rows,
+          tileWidth: meta.tileWidth,
+          tileHeight: meta.tileHeight,
+          frameCount: meta.frameCount ?? meta.cols * meta.rows,
+        };
+        contactSheetCache.set(descriptor);
+        setActiveContactSheet(descriptor);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [lowSpecProfile, activeMediaId, activeOriginalUrl, active?.media?.kind, contactSheetCache]);
+
+  const scrubTile =
+    lowSpecProfile &&
+    seekIntent === 'scrub' &&
+    !isPlaying &&
+    activeContactSheet &&
+    activeContactSheet.assetId === activeMediaId
+      ? resolveContactSheetTile(activeContactSheet, activeOffset)
+      : null;
 
   // Coordinate source generation and explicit media teardown strictly inside useEffect
   // so render-time setSource() is never invalidated by the previous effect's cleanup.
@@ -561,6 +660,33 @@ export function PreviewMonitor({
               </span>
             </>
           )}
+          {scrubTile && activeContactSheet ? (
+            <div
+              data-contact-sheet-overlay="true"
+              aria-label="Approximate scrub preview"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: 'rgba(0, 0, 0, 0.85)',
+              }}
+            >
+              <div
+                style={{
+                  width: `${String(scrubTile.tileWidth)}px`,
+                  height: `${String(scrubTile.tileHeight)}px`,
+                  backgroundImage: `url("${activeContactSheet.imageUrl}")`,
+                  backgroundPosition: `-${String(scrubTile.offsetX)}px -${String(scrubTile.offsetY)}px`,
+                  backgroundSize: `${String(scrubTile.sheetWidth)}px ${String(scrubTile.sheetHeight)}px`,
+                  backgroundRepeat: 'no-repeat',
+                  transform: 'scale(2)',
+                }}
+              />
+            </div>
+          ) : null}
           {activeAudioUrl && isAudioClip ? (
             <audio
               key={activeAudioUrl}
