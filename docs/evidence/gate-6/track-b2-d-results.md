@@ -24,7 +24,8 @@
 | **Final-frame accuracy (`currentTime` / `rVFC`)** | `0.000 s` / `3.000 s` (stuck) | `9.333 s` / `9.333 s` | **`9.333 s` / `9.333 s` (exact)** | **`9.333 s` / `9.333 s` (exact)** | **Exact (0.000 s error)** |
 
 *Notes:*
-- **Cold-trial mismatch resolved:** With active-video `rVFC` attribution and a 1.5 s post-release settle window, **both** cold and warm 300-second trials converged to `finalCurrentTime = 9.333 s` and `lastPresentedMediaTime = 9.333 s` (`0.000 s` discrepancy), confirming the earlier `0.533 s` reading was harness measurement timing rather than an application defect.
+- **Instrumentation caveats (provisional multipliers):** Earlier `b1defdc` and `3efd561` trials counted `currentTime` writes across all media elements with a 600 ms settle window, whereas PR #29 trials counted only the active preview video with a 1.5 s settle window and still share a single pending-seek timestamp. Performance multipliers above are therefore provisional until re-measured under unified per-operation attribution.
+- **Cold-trial convergence:** Both cold and warm 300-second trials converged to `finalCurrentTime = 9.333 s` and `lastPresentedMediaTime = 9.333 s` (`0.000 s` discrepancy).
 - `PrivateMemorySize64` measures Windows process private allocated bytes, not physical private working set or GPU VRAM.
 
 ## 2. Raw 300-Second Trial Data
@@ -42,4 +43,5 @@
 ## 3. Remaining Gate 6 Exit Requirements (`PERF-09`)
 
 - Physical Windows 11 / Intel Core i5-8250U / Intel UHD 620 / 8 GB RAM acceptance (10,000 seeks, 5-minute continuous scrub, 2-hour endurance, and 30-second canonical showcase) remains mandatory before closing Gate 6 / Issue #7.
-- Per-frame source-to-proxy PTS validation for non-zero `start_time` / VFR sources remains an explicit follow-up before claiming universal format coverage.
+- Outstanding Gate 6 integration items: active-encoding cancellation, generation-to-stream lease handoff under aggregate disk pressure, and per-operation benchmark attribution.
+- Source-to-proxy timing guard now refuses non-zero `start_time` (>50 ms), heuristic VFR (>2% divergence), and post-encode proxy duration mismatch (>100 ms), falling back safely to original media.

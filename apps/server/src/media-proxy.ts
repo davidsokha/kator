@@ -352,89 +352,111 @@ export function assertSupportedSourceTiming(
     readonly signal?: AbortSignal;
     readonly timeoutMs?: number;
   } = {},
-): Promise<{ readonly fps: number }> {
+): Promise<{ readonly fps: number; readonly durationSeconds: number | null }> {
   const bin = options.ffprobeBin ?? 'ffprobe';
   const timeoutMs = options.timeoutMs ?? 10_000;
-  return new Promise<{ readonly fps: number }>((resolve, reject) => {
-    if (options.signal?.aborted) {
-      reject(new Error('FFprobe job aborted'));
-      return;
-    }
-    const child = spawn(
-      bin,
-      [
-        '-v',
-        'error',
-        '-select_streams',
-        'v:0',
-        '-show_entries',
-        'stream=r_frame_rate,avg_frame_rate',
-        '-of',
-        'json',
-        sourcePath,
-      ],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-    const stdoutChunks: Buffer[] = [];
-    let settled = false;
-    let pendingError: Error | null = null;
-
-    const finish = (err?: Error, value?: { readonly fps: number }) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      options.signal?.removeEventListener('abort', onAbort);
-      if (err) reject(err);
-      else resolve(value!);
-    };
-
-    const killAndWait = (err: Error) => {
-      if (pendingError) return;
-      pendingError = err;
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // Already exited.
-      }
-      setTimeout(() => finish(err), 2000).unref();
-    };
-
-    const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
-    options.signal?.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => killAndWait(new Error('SOURCE_TIMING_PROBE_FAILED')), timeoutMs);
-
-    child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
-    child.on('error', () => finish(pendingError ?? new Error('SOURCE_TIMING_PROBE_FAILED')));
-    child.on('close', (code) => {
-      if (pendingError) {
-        finish(pendingError);
+  return new Promise<{ readonly fps: number; readonly durationSeconds: number | null }>(
+    (resolve, reject) => {
+      if (options.signal?.aborted) {
+        reject(new Error('FFprobe job aborted'));
         return;
       }
-      if (code !== 0) {
-        finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
-        return;
-      }
-      try {
-        const parsed = JSON.parse(Buffer.concat(stdoutChunks).toString('utf8')) as {
-          streams?: { r_frame_rate?: string; avg_frame_rate?: string }[];
-        };
-        const stream = parsed.streams?.[0];
-        const rFps = parseFpsRational(stream?.r_frame_rate);
-        const avgFps = parseFpsRational(stream?.avg_frame_rate);
-        if (!rFps) {
+      const child = spawn(
+        bin,
+        [
+          '-v',
+          'error',
+          '-select_streams',
+          'v:0',
+          '-show_entries',
+          'stream=r_frame_rate,avg_frame_rate,start_time,duration',
+          '-of',
+          'json',
+          sourcePath,
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      const stdoutChunks: Buffer[] = [];
+      let settled = false;
+      let pendingError: Error | null = null;
+
+      const finish = (
+        err?: Error,
+        value?: { readonly fps: number; readonly durationSeconds: number | null },
+      ) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        options.signal?.removeEventListener('abort', onAbort);
+        if (err) reject(err);
+        else resolve(value!);
+      };
+
+      const killAndWait = (err: Error) => {
+        if (pendingError) return;
+        pendingError = err;
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // Already exited.
+        }
+        setTimeout(() => finish(err), 2000).unref();
+      };
+
+      const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+      const timer = setTimeout(
+        () => killAndWait(new Error('SOURCE_TIMING_PROBE_FAILED')),
+        timeoutMs,
+      );
+
+      child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+      child.on('error', () => finish(pendingError ?? new Error('SOURCE_TIMING_PROBE_FAILED')));
+      child.on('close', (code) => {
+        if (pendingError) {
+          finish(pendingError);
+          return;
+        }
+        if (code !== 0) {
           finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
           return;
         }
-        if (avgFps && Math.abs(rFps - avgFps) / rFps > 0.02) {
-          finish(new Error('UNSUPPORTED_VFR_TIMING'));
-          return;
+        try {
+          const parsed = JSON.parse(Buffer.concat(stdoutChunks).toString('utf8')) as {
+            streams?: {
+              r_frame_rate?: string;
+              avg_frame_rate?: string;
+              start_time?: string;
+              duration?: string;
+            }[];
+          };
+          const stream = parsed.streams?.[0];
+          const rFps = parseFpsRational(stream?.r_frame_rate);
+          const avgFps = parseFpsRational(stream?.avg_frame_rate);
+          const startTime = stream?.start_time !== undefined ? Number(stream.start_time) : 0;
+          const duration = stream?.duration !== undefined ? Number(stream.duration) : NaN;
+          if (!rFps) {
+            finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
+            return;
+          }
+          if (Number.isFinite(startTime) && Math.abs(startTime) > 0.05) {
+            finish(new Error('UNSUPPORTED_NONZERO_START_TIME'));
+            return;
+          }
+          if (avgFps && Math.abs(rFps - avgFps) / rFps > 0.02) {
+            finish(new Error('UNSUPPORTED_VFR_TIMING'));
+            return;
+          }
+          finish(undefined, {
+            fps: avgFps ?? rFps,
+            durationSeconds: Number.isFinite(duration) && duration > 0 ? duration : null,
+          });
+        } catch {
+          finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
         }
-        finish(undefined, { fps: avgFps ?? rFps });
-      } catch {
-        finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
-      }
-    });
-  });
+      });
+    },
+  );
 }
 
 /** Checks that `dir` has at least `minBytes` of available disk headroom. */
@@ -751,6 +773,15 @@ export class MediaProxyManager {
           } else {
             throw err;
           }
+        }
+        // Validate output proxy timing equivalence before atomic publication.
+        const proxyTiming = await assertSupportedSourceTiming(tmpPath, { signal: jobSignal });
+        if (
+          timing.durationSeconds !== null &&
+          proxyTiming.durationSeconds !== null &&
+          Math.abs(proxyTiming.durationSeconds - timing.durationSeconds) > 0.1
+        ) {
+          throw new Error('PROXY_TIMING_MISMATCH');
         }
       },
     });
