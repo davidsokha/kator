@@ -18,6 +18,10 @@ The product's advantage is the environment surrounding the model: deterministic 
 
 Initial audience is the project owner and a small test group. Windows is the first desktop target; the Phase 0 browser-based development app precedes packaging. No cloud backend or subscription service is required. Local media stays local by default; external agents may receive selected context if allowed.
 
+## Flagship launch workflows
+
+Short-Drama → Khmer Reel and Informative / Infographic Explainer are the owner-selected flagship workflows for the usable Windows product. Both compose from a shared, declarative P1 vocabulary and the existing editor/review/export engine. See [flagship workflows](flagship-workflows.md) for proposed sequencing, scope and acceptance; Phase 0 remains unchanged.
+
 ## Core experience
 
 1. Create/open a project; import local assets without altering originals.

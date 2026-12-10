@@ -96,7 +96,7 @@ UI tools may seek/select/highlight/open panels for the correct client without al
 
 Keyboard navigation, visible focus, accessible names, no hover-only required actions, sufficient target size/spacing, meaningful status text and restrained announcements are mandatory. Modal focus is contained/restored; Escape cancels only the appropriate scope; critical actions show a clear confirmation or deliberate reversible path. Test reduced motion, long labels, mixed Khmer/Latin text and missing fonts. Screen readers need semantic labels for timeline items and alternatives to pointer-only gestures. Do not claim accessibility conformance without testing.
 
-Electron window chrome is deferred until packaging. When implemented, preserve system close/minimize/maximize, drag regions, resize and Snap behavior; don't copy platform-specific Tauri code. Error boundaries should preserve recovery and window controls.
+Native Tauri window chrome is deferred until packaging under [ADR-D01](adr-d01-native-desktop.md). When implemented, preserve system close/minimize/maximize, drag regions, resize and Snap behavior; keep native integration narrow. Error boundaries should preserve recovery and window controls.
 
 ## 8. Visual regression and PR review
 

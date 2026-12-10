@@ -9,20 +9,22 @@ Version names are proposed sequencing, not delivery dates or promised capabiliti
 | Milestone | Scope | Exit |
 | --- | --- | --- |
 | Phase 0 | Four-package React prototype, upstream audit, local agent, manual + agent edits, minimal analysis/templates/lint, review and MP4 export | Reproducible vertical slice and evidence-backed architecture decision |
-| v0.1 | Initial Electron Windows app, robust local projects and import/relink, editor, persistent Codex/Claude Code support where proven, checkpoints, basic templates and export, CI | Installable, recovery-tested alpha for owner/test group |
+| v0.1 | Initial Tauri 2 Windows app with Rust infrastructure and retained Node.js 22 sidecar, robust local projects and import/relink, editor, persistent Codex/Claude Code support where proven, checkpoints, basic templates and export, CI | Installable, recovery-tested alpha for owner/test group |
 | v0.2 | Mature agent experience, semantic tools, stronger review, model budget controls, practical transcription/captions | Repeatable routine tasks with measurable reliability |
 | v0.3 | Richer media intelligence, beat/B-roll workflows, vertical versions, template/skill library, further proxy optimizations only as needed (initial proxies are Phase 0) | Useful editing workflows validated on real footage |
 | v0.4+ | Parallel proposals/branching, selective merge, advanced creative shots, optional remote review and provider routing | Only features justified by actual usage and benchmark evidence |
 
-Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketplace, cloud sync and AI footage generation are not committed roadmap items. Evaluate individually. Do not add features simply for parity with upstream or a conventional NLE.
+Owner-selected flagship launch workflows: Short-Drama → Khmer Reel and Informative / Infographic Explainer. See [shared P1 primitives and workflow sequencing](flagship-workflows.md). This selects product direction, not a new Phase 0 requirement or commitment to all advanced primitives in the first installable alpha. D12 remains the Phase 0 template set.
+
+Advanced color grading, native NLE, native playback/compositing engines, mobile editor, marketplace, cloud sync and AI footage generation are not committed roadmap items. Evaluate individually. Do not add features simply for parity with upstream or a conventional NLE.
 
 ## Decision register
 
 | ID | Status | Decision and rationale | Revisit trigger |
 | --- | --- | --- | --- |
 | D01 | Baseline | Kator: agent-native, local-first editing IDE; editable output and human control | Product validation disproves target workflow |
-| D02 | Baseline | TypeScript-first, React; maximize upstream reuse | Measured blocker or compelling reuse evidence |
-| D03 | Baseline | Electron for initial packaging after Phase 0 | Packaging/security/performance evidence |
+| D02 | Baseline | TypeScript/React for Phase 0; hybrid Rust infrastructure and TypeScript authority after Phase 0 ([ADR-D01](adr-d01-native-desktop.md)) | Packaging/security/performance evidence |
+| D03 | Baseline | Tauri 2 + Node.js 22 sidecar for initial packaging after Phase 0; supersedes Electron ([ADR-D01](adr-d01-native-desktop.md)) | Packaging/security/performance evidence |
 | D04 | Baseline | Four workspace packages during Phase 0 | Demonstrated extraction boundary |
 | D05 | Baseline | T3 Code orchestration patterns/adapters, OpenFilm-compatible format, Kator-owned editor (ADR-G4-01) and FFmpeg export (ADR-G6-01), UI SDK interaction behaviors | Gate evidence on extraction, licensing or incompatibility |
 | D06 | Baseline | `film.html` sole canonical composition; no second writable timeline; `@kator/core` owns exact rational `Time` across repeated edits and converts at OpenFilm's `<= 0.5 ms` `toFixed(3)` boundary ([ADR-G2-01](gate-2-evidence.md#4-narrow-architecture-decision-adr-g2-01-openfilm-findings-and-gate-2-acceptance)) | Sub-millisecond single-frame NTSC slip in real multi-clip edits; explicit migration ADR |
@@ -33,7 +35,7 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | D11 | Baseline | Local analysis, semantic plans, parameterized templates and deterministic lint enable economy models | Benchmark tunes tools and context, not goal |
 | D12 | Baseline | Three initial templates: editorial title, lower third, callout; owner confirmed the set on 2026-12-10, with visual designs still to review | Gate 5 rendering and parameter fixtures |
 | D13 | Baseline | Explicit model selection, maximum one bounded repair attempt, no automatic escalation in Phase 0; owner direction 2026-12-10 | Live-run consent and budget remain separate decisions |
-| D14 | Deferred | Custom Canvas timeline, native NLE, Rust/Tauri migration | Profiled performance limit and alternative comparison |
+| D14 | Deferred | Custom Canvas timeline, native NLE, custom compositor; playback selection open under [ADR-D02](adr-d02-playback-feasibility.md); Rust infrastructure approved under ADR-D01 | Profiled performance limit and alternative comparison |
 | D15 | Deferred | Parallel delegation/worktrees, remote/Tailscale and mobile editing | Stable v0.1 and clear demand |
 | D16 | Baseline | Generated code and agent writes isolated; no inherited host privileges | No relaxation without threat-model review |
 | D17 | Baseline | Public repository from the documentation baseline; basic CI from first commit | Owner-approved visibility change or disclosure risk |
@@ -45,7 +47,7 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | D22 | Proposed | Bounded local diagnostics; no Phase 0 remote analytics/crash reports; separate provider consent | Runtime egress/redaction evidence; explicit approved future policy |
 | D23 | Proposed | Portable versioned projects, explicit relink, backup before migration, owned-cache cleanup | Upstream format and recovery tests |
 | D24 | Proposed | Pin upstream provenance and release evidence; packaging/update channels after Phase 0 | Feasibility and distribution audit |
-| D25 | Baseline | Agent UI commands reach one editor window over authenticated HTTP long-polling, in memory only; no WebSocket or durable queue ([ADR-G4-02](#adr-g4-02--scoped-agent-ui-transport)) | UI command latency or frequency outgrows long-polling; packaging moves the editor into Electron IPC |
+| D25 | Baseline | Agent UI commands reach one editor window over authenticated HTTP long-polling, in memory only; no WebSocket or durable queue ([ADR-G4-02](#adr-g4-02--scoped-agent-ui-transport)) | UI command latency or frequency outgrows long-polling; packaging justifies a scoped IPC change |
 
 ## Risk register and unresolved questions
 
@@ -85,9 +87,9 @@ These are the upstream links and ideas discussed during planning. They are refer
 | whisper.cpp | https://github.com/ggml-org/whisper.cpp | Local transcription and timestamps |
 | OpenCV | https://opencv.org/ | Optional local visual signals, not needed by default |
 | Playwright | https://playwright.dev/ | Browser integration and deterministic rendering environment |
-| Electron | https://www.electronjs.org/ | Later desktop packaging and security guidance |
+| Tauri 2 | https://v2.tauri.app/ | Approved desktop direction; scoped native infrastructure and sidecar supervision |
 
-Remotion was considered but is not the baseline creative runtime. OpenChatCut and other agentic video editors were discussed as landscape references, not selected dependencies. Svelte, Web Components, WebCodecs and Tauri were considered; React and Electron remain the baseline UI/packaging direction; Kator owns FFmpeg export under ADR-G6-01. Do not treat alternative evaluation as a commitment to implement multiple engines.
+Remotion was considered but is not the baseline creative runtime. OpenChatCut and other agentic video editors were discussed as landscape references, not selected dependencies. Svelte, Web Components, WebCodecs and Electron were considered; React and Tauri 2 are the UI/desktop direction under ADR-D01, with playback selection open under ADR-D02; Kator owns FFmpeg export under ADR-G6-01. Do not treat alternative evaluation as a commitment to implement multiple engines.
 
 ### ADR-G3-01 — Local providers and scoped tools
 
@@ -212,7 +214,7 @@ Keep the canonical composition, server command validation, staged proposals and 
 
 **Not in scope:** `pnpm kator` still registers no provider, so this path is reachable with the dev mock agent ("seek to 3s", "select clip-02") until Gate 5 connects real sessions there.
 
-**Revisit trigger:** UI command latency or frequency outgrows long-polling, Electron packaging replaces HTTP with IPC, or an agent needs a UI capability beyond the four tools above.
+**Revisit trigger:** UI command latency or frequency outgrows long-polling, desktop packaging justifies replacing HTTP with scoped IPC, or an agent needs a UI capability beyond the four tools above.
 
 ## Gate 5 scope direction — 2026-12-10
 

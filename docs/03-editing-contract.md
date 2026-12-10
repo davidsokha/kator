@@ -26,6 +26,8 @@ Asset records should carry stable ID, locator, fingerprint, media kind, stream m
 
 See [project lifecycle](11-project-lifecycle.md) for schema-version refusal, portability, relink, backups and resource ownership requirements.
 
+The [flagship workflows](flagship-workflows.md) propose a later versioned P1 overlay vocabulary and named export ranges. Illustrative custom tags are not accepted by the current parser; any implementation requires typed contract evolution, round-trip tests and a single canonical composition.
+
 ## Timing and editing invariants
 
 - Use integer frame positions for constant-rate output and rational time bases (e.g. 30000/1001 fps). Keep source PTS/time bases for variable-frame-rate assets; do not repeatedly round floating-point milliseconds.
