@@ -31,8 +31,8 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | D09 | Baseline | Shared read-only original media; Git tracks lightweight creative docs | Asset portability or recovery evidence |
 | D10 | Baseline | Staged proposals, explicit review, stale rejection, override/lock protection | Refine merge UX, not integrity invariant |
 | D11 | Baseline | Local analysis, semantic plans, parameterized templates and deterministic lint enable economy models | Benchmark tunes tools and context, not goal |
-| D12 | Proposed | Three initial templates: editorial title, lower third, callout | Gate 5 selects minimal practical set |
-| D13 | Proposed | Explicit model selection, one repair attempt, no automatic escalation in Phase 0 | Agent evaluation and user budget policy |
+| D12 | Baseline | Three initial templates: editorial title, lower third, callout; owner confirmed the set on 2026-12-10, with visual designs still to review | Gate 5 rendering and parameter fixtures |
+| D13 | Baseline | Explicit model selection, maximum one bounded repair attempt, no automatic escalation in Phase 0; owner direction 2026-12-10 | Live-run consent and budget remain separate decisions |
 | D14 | Deferred | Custom Canvas timeline, native NLE, Rust/Tauri migration | Profiled performance limit and alternative comparison |
 | D15 | Deferred | Parallel delegation/worktrees, remote/Tailscale and mobile editing | Stable v0.1 and clear demand |
 | D16 | Baseline | Generated code and agent writes isolated; no inherited host privileges | No relaxation without threat-model review |
@@ -212,6 +212,10 @@ Keep the canonical composition, server command validation, staged proposals and 
 
 **Revisit trigger:** UI command latency or frequency outgrows long-polling, Electron packaging replaces HTTP with IPC, or an agent needs a UI capability beyond the four tools above.
 
+
+## Gate 5 scope direction — 2026-12-10
+
+Owner direction establishes the editing contract first, then normal-entry-point Codex/Claude integration using existing authenticated CLIs, deterministic time sampling and labelled contact sheets, the D12 template set, thin rough-cut orchestration with deterministic lint and at most one repair, revision-derived proposal review, and bounded local diagnostics/economy evidence. Existing authenticated sessions do not constitute live-run consent: model selection and usage budget remain explicit before execution. Import into existing projects is deferred to Phase 1 unless Phase 0 acceptance requires it; editor export remains mandatory Gate 6 work. No scene-detection subsystem, vector database, additional provider/authentication architecture, autonomous multi-agent loop, cloud telemetry, marketplace or ripple engine is implied. Gate 4 baselines stay frozen; Gate 6 preview optimization stays frozen except for previously identified acceptance blockers and correctness fixes.
 
 ## ADR-G5-01 — Insert and remove through the shared editing contract
 

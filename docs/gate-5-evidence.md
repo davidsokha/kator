@@ -17,7 +17,22 @@ Acceptance checks for PR A:
 
 ## Verification record
 
-Implementation commit and final command outcomes will be recorded after verification. Routine tests use synthetic local media and mock providers only; no live provider call, new consent or usage budget is assumed.
+Tested implementation: `29d3340`; final browser-readiness correction and test tree: `8f798f84fc362a933127c3730e85e50ed0ac7bd4`. Environment: Linux x64, Node `22.23.2`, pnpm `11.20.0`; browser/FFmpeg/font checks use the existing pinned Playwright harness. Routine tests use synthetic local media and mock providers only; no live provider call, new consent or usage budget is assumed.
+
+| Command | Outcome |
+| --- | --- |
+| `pnpm check:baseline` | Passed |
+| `pnpm fmt:check` | Passed |
+| `pnpm typecheck` | Passed |
+| `pnpm build` | Passed; existing web bundle-size warning |
+| `pnpm --filter @kator/contracts test` | 1 passed |
+| `pnpm --filter @kator/core test` | 47 passed |
+| `pnpm --filter @kator/server test` | 102 passed, 5 live-provider tests skipped on final rerun |
+| `pnpm --filter @kator/web test` | 132 passed; manifest matches 24 baseline files |
+| `pnpm --filter @kator/web baselines:check` | Passed; 24 approved files unchanged |
+| `pnpm --filter @kator/web test:e2e` | Final full run: 34 passed, 1 failed on Chromium `net::ERR_NETWORK_CHANGED` during compact agent session start; targeted rerun passed (1/1) |
+
+The first browser run passed 30/34 and failed four existing cases: two locked-track assertions read the server revision before optimistic changes committed, and two missing-media screenshots captured different filmstrip geometry before asynchronous media drawing settled. `728fa5f` changes only test readiness: poll the server revision and wait for synthetic video sprites, which load through `Image()` outside `document.images`. The next full run passed 33/35 (including the new foreign-drop/cancel check); locked-track cases passed, but both missing-media cases still differed. Traces showed waveform arrival changes the filmstrip's available height. `8f798f8` also waits for the known audible fixture's waveform; both missing-media cases then passed in a focused rerun (`pnpm --filter @kator/web exec playwright test visual.e2e.ts --grep 'missing media'`). The final full run at `8f798f8` passed 34/35, including all locked/missing-media cases. Its compact agent-error case failed before the intended error state because the session POST returned Chromium `net::ERR_NETWORK_CHANGED`; the trace's network failure is distinct from a model/tool failure. `pnpm --filter @kator/web exec playwright test visual.e2e.ts --grep 'agent panel compact.*agent error'` then passed 1/1. Thus all 35 cases passed across the final full run and this focused rerun; a single uninterrupted 35/35 pass is not claimed. No screenshot pixels, comparison tolerances, production waveform or filmstrip code were changed.
 
 During development, test helper mistakes (wrong reopen signature and treating a keyed fixture result as an array) were fixed. A concurrent server/web run reproduced two five-second `media-proxy.test.ts` timeouts, followed by a cleanup-related ENOENT from its unfinished HTTP request. This is a failed run, not a pass. The previously recorded Gate 6 timeout issue is not fixed here and performance thresholds/timeouts are unchanged.
 
