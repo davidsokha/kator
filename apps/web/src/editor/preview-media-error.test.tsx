@@ -143,14 +143,21 @@ describe('preview media errors', () => {
     expect(activeVideo?.getAttribute('preload')).toBe('metadata');
   });
 
-  it('reports unavailable media and stops playback instead of freezing', () => {
+  it('falls back to original media on proxy error, then reports unavailable if original also fails', () => {
     const { props, view } = renderPreview({ isPlaying: true });
-    const video = view.container.querySelector('video');
-    expect(video).not.toBeNull();
+    const proxyVideo = view.container.querySelector('video');
+    expect(proxyVideo?.getAttribute('src')).toContain('/proxy?grant=old');
     expect(screen.queryByText('Media unavailable')).toBeNull();
 
-    fireEvent.error(video!);
+    // First error on /proxy falls back cleanly to original media without stopping playback.
+    fireEvent.error(proxyVideo!);
+    expect(screen.queryByText('Media unavailable')).toBeNull();
+    const originalVideo = view.container.querySelector('video');
+    expect(originalVideo?.getAttribute('src')).toBe(PROJECT.media[0]!.previewUrl);
+    expect(props.onPlaybackStop).not.toHaveBeenCalled();
 
+    // Second error on original media reports unavailable and stops playback.
+    fireEvent.error(originalVideo!);
     expect(screen.getByText('Media unavailable')).toBeTruthy();
     expect(screen.getByRole('status').textContent).toContain('could not load');
     expect(view.container.querySelector('video')).toBeNull();
@@ -159,6 +166,8 @@ describe('preview media errors', () => {
 
   it('tries again when the media URL changes, for example after a fresh grant', () => {
     const { props, view } = renderPreview();
+    // Fail proxy then original
+    fireEvent.error(view.container.querySelector('video')!);
     fireEvent.error(view.container.querySelector('video')!);
     expect(screen.getByText('Media unavailable')).toBeTruthy();
 

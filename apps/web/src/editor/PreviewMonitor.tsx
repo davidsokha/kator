@@ -15,6 +15,13 @@ import {
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 import { resumeSharedAudioContext } from './AudioLevelMeter.js';
 import {
+  ContactSheetCache,
+  deriveContactSheetUrl,
+  deriveProxyUrl,
+  resolveContactSheetTile,
+  type ContactSheetDescriptor,
+} from './contact-sheet.js';
+import {
   PreviewSeekScheduler,
   teardownMediaElement,
   type SeekIntent,
@@ -147,9 +154,39 @@ export function PreviewMonitor({
     seekSchedulerRef.current = new PreviewSeekScheduler();
   }
   const seekScheduler = seekSchedulerRef.current;
+  const contactSheetCacheRef = useRef<ContactSheetCache | null>(null);
+  if (contactSheetCacheRef.current === null) {
+    contactSheetCacheRef.current = new ContactSheetCache(8);
+  }
+  const contactSheetCache = contactSheetCacheRef.current;
   const [muted, setMuted] = useState(false);
   // The source URL that last failed to load. A new URL (for example a fresh grant) clears it.
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
+  // Track proxy URLs that failed (e.g. unsupported VFR or 503) so we fall back cleanly to original.
+  const [failedProxyUrls, setFailedProxyUrls] = useState<ReadonlySet<string>>(() => new Set());
+  const [activeContactSheet, setActiveContactSheet] = useState<ContactSheetDescriptor | null>(null);
+  const [loadedSheetUrls, setLoadedSheetUrls] = useState<ReadonlySet<string>>(() => new Set());
+  const [awaitingCommittedFrame, setAwaitingCommittedFrame] = useState(false);
+  const latestSeekVersionRef = useRef(seekVersion);
+  latestSeekVersionRef.current = seekVersion;
+  const lastScrubOverlayRef = useRef<{
+    readonly tile: ReturnType<typeof resolveContactSheetTile>;
+    readonly sheet: ContactSheetDescriptor;
+  } | null>(null);
+  const stableVideoUrlRef = useRef<string | undefined>(undefined);
+  const commitClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Reset bounded failed-proxy cache and contact-sheet cache when switching projects.
+  const currentProjectId = project?.projectId ?? null;
+  useEffect(() => {
+    setFailedProxyUrls(new Set());
+    setLoadedSheetUrls(new Set());
+    contactSheetCache.clear();
+    setActiveContactSheet(null);
+    setAwaitingCommittedFrame(false);
+    lastScrubOverlayRef.current = null;
+    stableVideoUrlRef.current = undefined;
+  }, [currentProjectId, contactSheetCache]);
   const timecode = formatTimecode(playhead);
   const durationTimecode = formatTimecode(projectDuration);
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(playhead));
@@ -163,7 +200,13 @@ export function PreviewMonitor({
     : 'No timebase';
 
   const active = findActiveClipOnTrackKind(project, playhead, playheadSeconds, 'video');
-  const activePreviewUrl = active && !active.clip.missing ? active.media?.previewUrl : undefined;
+  const activeOriginalUrl = active && !active.clip.missing ? active.media?.previewUrl : undefined;
+  const candidateProxyUrl =
+    lowSpecProfile && active?.media?.kind === 'video'
+      ? deriveProxyUrl(activeOriginalUrl)
+      : undefined;
+  const usingProxy = Boolean(candidateProxyUrl && !failedProxyUrls.has(candidateProxyUrl));
+  const activePreviewUrl = usingProxy ? candidateProxyUrl : activeOriginalUrl;
   const mediaFailed = Boolean(activePreviewUrl && failedPreviewUrl === activePreviewUrl);
   const isVideoClip = Boolean(activePreviewUrl && !mediaFailed && active?.media?.kind === 'video');
   const activeClipStartSec = active?.startSeconds ?? 0;
@@ -245,6 +288,21 @@ export function PreviewMonitor({
 
   function handleMediaError() {
     seekScheduler.onError();
+    if (usingProxy && candidateProxyUrl) {
+      // Controlled fallback to original media when proxy is unavailable or refused (e.g. VFR).
+      setFailedProxyUrls((prev) => {
+        if (prev.has(candidateProxyUrl)) return prev;
+        const next = new Set(prev);
+        if (next.size >= 64) {
+          const oldest = next.values().next().value;
+          if (oldest !== undefined) next.delete(oldest);
+        }
+        next.add(candidateProxyUrl);
+        return next;
+      });
+      return;
+    }
+    setAwaitingCommittedFrame(false);
     if (activePreviewUrl) setFailedPreviewUrl(activePreviewUrl);
   }
 
@@ -279,16 +337,165 @@ export function PreviewMonitor({
     seekScheduler.requestSeek(video, rawOffset, { intent });
   }
 
-  // Coordinate source generation and explicit media teardown strictly inside useEffect
-  // so render-time setSource() is never invalidated by the previous effect's cleanup.
+  // Lazily load bounded contact-sheet metadata for the active video asset on low profile.
+  // Keyed by activeOriginalUrl (includes projectId, assetId, and grant) and aborted on cleanup.
+  const activeMediaId = active?.media?.id;
   useEffect(() => {
-    seekScheduler.setSource(activePreviewUrl);
+    if (
+      !lowSpecProfile ||
+      !activeMediaId ||
+      !activeOriginalUrl ||
+      active?.media?.kind !== 'video'
+    ) {
+      setActiveContactSheet(null);
+      return undefined;
+    }
+    const cached = contactSheetCache.get(activeOriginalUrl);
+    if (cached) {
+      setActiveContactSheet(cached);
+      return undefined;
+    }
+    const metaUrl = deriveContactSheetUrl(activeOriginalUrl, true);
+    const imageUrl = deriveContactSheetUrl(activeOriginalUrl, false);
+    if (!metaUrl || !imageUrl || typeof fetch !== 'function') {
+      setActiveContactSheet(null);
+      return undefined;
+    }
+    const ac = new AbortController();
+    void fetch(metaUrl, { signal: ac.signal })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json()) as {
+          intervalSeconds?: number;
+          cols?: number;
+          rows?: number;
+          tileWidth?: number;
+          tileHeight?: number;
+          frameCount?: number;
+        };
+      })
+      .then((meta) => {
+        if (
+          ac.signal.aborted ||
+          !meta ||
+          !meta.cols ||
+          !meta.rows ||
+          !meta.tileWidth ||
+          !meta.tileHeight
+        ) {
+          return;
+        }
+        const descriptor: ContactSheetDescriptor = {
+          assetId: activeOriginalUrl,
+          imageUrl,
+          intervalSeconds: meta.intervalSeconds ?? 1,
+          cols: meta.cols,
+          rows: meta.rows,
+          tileWidth: meta.tileWidth,
+          tileHeight: meta.tileHeight,
+          frameCount: meta.frameCount ?? meta.cols * meta.rows,
+        };
+        contactSheetCache.set(descriptor);
+        setActiveContactSheet(descriptor);
+      })
+      .catch(() => {});
+    return () => {
+      ac.abort();
+    };
+  }, [lowSpecProfile, activeMediaId, activeOriginalUrl, active?.media?.kind, contactSheetCache]);
+
+  // Preload contact-sheet image so video decoding is only suppressed once the sheet is actually ready.
+  useEffect(() => {
+    const imageUrl = activeContactSheet?.imageUrl;
+    if (!imageUrl || loadedSheetUrls.has(imageUrl) || typeof Image === 'undefined')
+      return undefined;
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      setLoadedSheetUrls((prev) => {
+        if (prev.has(imageUrl)) return prev;
+        const next = new Set(prev);
+        if (next.size >= 16) {
+          const oldest = next.values().next().value;
+          if (oldest !== undefined) next.delete(oldest);
+        }
+        next.add(imageUrl);
+        return next;
+      });
+    };
+    img.src = imageUrl;
+    return () => {
+      cancelled = true;
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [activeContactSheet?.imageUrl, loadedSheetUrls]);
+
+  const activeScrubTile =
+    lowSpecProfile &&
+    seekIntent === 'scrub' &&
+    !isPlaying &&
+    activeContactSheet &&
+    activeContactSheet.assetId === activeOriginalUrl &&
+    loadedSheetUrls.has(activeContactSheet.imageUrl)
+      ? resolveContactSheetTile(activeContactSheet, activeOffset)
+      : null;
+
+  if (activeScrubTile && activeContactSheet) {
+    lastScrubOverlayRef.current = { tile: activeScrubTile, sheet: activeContactSheet };
+  }
+
+  // Keep the mounted video source URL stable while scrubbing with an active contact-sheet tile
+  // so cross-asset dragging does not remount <video> across every clip boundary.
+  if (!activeScrubTile || !stableVideoUrlRef.current) {
+    stableVideoUrlRef.current = activePreviewUrl;
+  }
+  const mountedVideoUrl = activeScrubTile ? stableVideoUrlRef.current : activePreviewUrl;
+
+  // Keep the approximate overlay visible across the scrub->commit transition until the
+  // committed frame is presented (or a 1.5 s safety timeout expires).
+  useEffect(() => {
+    if (activeScrubTile) {
+      if (commitClearTimerRef.current !== null) {
+        clearTimeout(commitClearTimerRef.current);
+        commitClearTimerRef.current = null;
+      }
+      setAwaitingCommittedFrame(true);
+      return undefined;
+    }
+    if (awaitingCommittedFrame) {
+      commitClearTimerRef.current = setTimeout(() => {
+        commitClearTimerRef.current = null;
+        setAwaitingCommittedFrame(false);
+      }, 1500);
+      return () => {
+        if (commitClearTimerRef.current !== null) {
+          clearTimeout(commitClearTimerRef.current);
+          commitClearTimerRef.current = null;
+        }
+      };
+    }
+    return undefined;
+  }, [activeScrubTile, awaitingCommittedFrame]);
+
+  const displayedScrubOverlay =
+    activeScrubTile && activeContactSheet
+      ? { tile: activeScrubTile, sheet: activeContactSheet }
+      : awaitingCommittedFrame
+        ? lastScrubOverlayRef.current
+        : null;
+
+  // Coordinate source generation and explicit media teardown strictly on the actual mountedVideoUrl
+  // so cross-asset scrubbing with a ready contact sheet never tears down the still-mounted video.
+  useEffect(() => {
+    seekScheduler.setSource(mountedVideoUrl);
     const video = videoRef.current;
     return () => {
       seekScheduler.invalidate();
       teardownMediaElement(video);
     };
-  }, [activePreviewUrl, seekScheduler]);
+  }, [mountedVideoUrl, seekScheduler]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -362,16 +569,26 @@ export function PreviewMonitor({
   // 2. Unified video seek effect (explicit user seeks + paused scrub sync).
   // Uses explicit SeekIntent ('scrub' vs 'commit') rather than inferring from seekVersion:
   // - While playing, only explicit seekVersion changes seek (never playback-clock ticks).
-  // - While paused, 'scrub' uses the 15 Hz drag cadence; 'commit' flushes immediately.
+  // - While paused with an active contact-sheet scrub overlay, suppress video decoding completely;
+  //   on 'commit' (pointer release), flush the exact target immediately.
   useEffect(() => {
     const isExplicitSeek = seekVersion !== lastSeekVersionRef.current;
     lastSeekVersionRef.current = seekVersion;
     const video = videoRef.current;
     if (!video || !activePreviewUrl || !isVideoClip) return;
     if (isPlaying && !isExplicitSeek) return;
+    if (activeScrubTile !== null) return;
     const intent: SeekIntent = isExplicitSeek ? seekIntent : 'scrub';
     requestVideoSeek(video, isExplicitSeek ? offsetRef.current : activeOffset, intent);
-  }, [isPlaying, activeOffset, seekVersion, seekIntent, activePreviewUrl, isVideoClip]);
+  }, [
+    isPlaying,
+    activeOffset,
+    seekVersion,
+    seekIntent,
+    activePreviewUrl,
+    isVideoClip,
+    activeScrubTile,
+  ]);
 
   // 2b. Unified audio seek effect: skips direct currentTime writes during 'scrub' drag
   // and during normal playback ticks (only seeks on explicit commit or paused settled state).
@@ -507,9 +724,9 @@ export function PreviewMonitor({
             />
           ) : activePreviewUrl ? (
             <video
-              key={activePreviewUrl}
+              key={mountedVideoUrl}
               ref={videoRef}
-              src={activePreviewUrl}
+              src={mountedVideoUrl}
               crossOrigin="anonymous"
               // No thumbnail poster: browsers keep a poster up while a paused video sits on its
               // first frame, so the monitor would show a small sample of a later frame instead
@@ -529,8 +746,40 @@ export function PreviewMonitor({
                 }
               }}
               onSeeked={(event) => {
-                if (event.currentTarget !== videoRef.current) return;
-                seekScheduler.onSeeked(event.currentTarget, seekScheduler.generation);
+                const video = event.currentTarget;
+                if (video !== videoRef.current) return;
+                const gen = seekScheduler.generation;
+                const expectedSeekVersion = latestSeekVersionRef.current;
+                seekScheduler.onSeeked(video, gen);
+                if (awaitingCommittedFrame && !activeScrubTile) {
+                  const expectedTarget = clampMediaOffset(video, offsetRef.current);
+                  const frameTolerance = Math.max(0.02, frameStep * 0.6);
+                  const rvfc = (
+                    video as HTMLVideoElement & {
+                      requestVideoFrameCallback?: (
+                        cb: (_now: number, meta?: { mediaTime?: number }) => void,
+                      ) => number;
+                    }
+                  ).requestVideoFrameCallback;
+                  if (typeof rvfc === 'function') {
+                    rvfc.call(video, (_now, meta) => {
+                      if (
+                        seekScheduler.generation !== gen ||
+                        latestSeekVersionRef.current !== expectedSeekVersion
+                      ) {
+                        return;
+                      }
+                      if (
+                        meta?.mediaTime === undefined ||
+                        Math.abs(meta.mediaTime - expectedTarget) <= frameTolerance
+                      ) {
+                        setAwaitingCommittedFrame(false);
+                      }
+                    });
+                  } else {
+                    setAwaitingCommittedFrame(false);
+                  }
+                }
               }}
               onEnded={() => {
                 if (isPlaying) {
@@ -563,6 +812,47 @@ export function PreviewMonitor({
               </span>
             </>
           )}
+          {displayedScrubOverlay ? (
+            <div
+              data-contact-sheet-overlay="true"
+              aria-label="Approximate scrub preview"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: 'rgba(0, 0, 0, 0.85)',
+              }}
+            >
+              <div
+                style={{
+                  width: `${String(displayedScrubOverlay.tile.tileWidth)}px`,
+                  height: `${String(displayedScrubOverlay.tile.tileHeight)}px`,
+                  backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
+                  backgroundPosition: `-${String(displayedScrubOverlay.tile.offsetX)}px -${String(displayedScrubOverlay.tile.offsetY)}px`,
+                  backgroundSize: `${String(displayedScrubOverlay.tile.sheetWidth)}px ${String(displayedScrubOverlay.tile.sheetHeight)}px`,
+                  backgroundRepeat: 'no-repeat',
+                  transform: 'scale(2)',
+                }}
+              />
+              <span
+                style={{
+                  position: 'absolute',
+                  top: '8px',
+                  right: '8px',
+                  padding: '2px 6px',
+                  fontSize: '11px',
+                  borderRadius: '3px',
+                  backgroundColor: 'rgba(0, 0, 0, 0.75)',
+                  color: '#e5e7eb',
+                }}
+              >
+                Scrub preview
+              </span>
+            </div>
+          ) : null}
           {activeAudioUrl && isAudioClip ? (
             <audio
               key={activeAudioUrl}

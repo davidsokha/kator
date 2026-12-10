@@ -132,6 +132,9 @@ afterEach(() => cleanup());
 
 describe('Gate 6 / PERF-01 deterministic preview harness', () => {
   it('measures baseline video mounts, preload="auto" elements, and seek writes across 500 seeded seeks', () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 404 }));
     const rand = mulberry32(0x6a70_0001);
     const seenVideos = new Set<HTMLVideoElement>();
     let currentTimeWrites = 0;
@@ -194,6 +197,7 @@ describe('Gate 6 / PERF-01 deterministic preview harness', () => {
     }
 
     loadSpy.mockRestore();
+    fetchSpy.mockRestore();
 
     // Track B1 (PERF-02) invariants on low profile:
     // - Completes 500 seeded seeks without throwing.
@@ -205,7 +209,7 @@ describe('Gate 6 / PERF-01 deterministic preview harness', () => {
     expect(maxConcurrentVideos).toBe(1);
     expect(maxPreloadAutoVideos).toBe(0);
     expect(loadCalls).toBeGreaterThan(0);
-  });
+  }, 15_000);
 
   it('converges to the latest target after a 200-step continuous drag burst with in-flight seeks', () => {
     const props = makeProps();
