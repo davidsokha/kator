@@ -3,7 +3,9 @@
 - **Branch:** `gate-6/integrated-mp4-export` (PR #34)
 - **Architecture:** Per **ADR-G6-01** (`docs/08-roadmap-decisions.md`), Kator owns its authoritative FFmpeg-based export engine (`apps/server/src/media-export.ts`), consuming canonical `film.html` via `@kator/core` `parseFilmComposition()` with no OpenFilm runtime dependency.
 
-## 1. Implemented Capabilities
+## 1. Implemented Capabilities (not full acceptance)
+
+The following describes code paths merged in PR #34, not proof of complete composition fidelity. The test matrix below defines the verified subset.
 
 1. **Timeline-faithful Composition-to-FFmpeg render planner (`buildCompositionRenderPlan` / `buildCompositionFfmpegArgs`):**
    - Preserves **timeline gaps** via a black base canvas (`color=c=black`) and silent base audio (`anullsrc`).
@@ -19,8 +21,8 @@
 | Test | Result |
 | --- | --- |
 | `pnpm typecheck` (all 4 packages) | Passed |
-| `media-export.test.ts` — 3.0 s gapped timeline export (`ffprobe` H.264 + AAC, 640×360, 3.0 s duration, A/V sync, untouched original SHA-256, `400`/`409` HTTP checks) | Passed |
-| `media-export.test.ts` — Decoded `volumedetect` silence on muted track (`< -60 dB`), cross-platform `ffmpeg blackdetect` (`black_duration >= 0.9 s`) on hidden track with audible audio (`> -30 dB`), fail-closed on unsupported `<iframe>`, and `cancelAllAndWait()` `.tmp` cleanup | Passed |
+| `media-export.test.ts` — 3.0 s gapped timeline export (`ffprobe` H.264 + AAC, 640×360, 3.0 s duration, audio/video stream-duration agreement (not marker-based sync), untouched original SHA-256, `400`/`409` HTTP checks) | Passed |
+| `media-export.test.ts` — Decoded `volumedetect` silence on muted track (`< -60 dB`), cross-platform `ffmpeg blackdetect` (`black_duration >= 0.9 s`) on the muted+hidden fixture; a separate hidden-only fixture verifies audible audio (`> -30 dB`), fail-closed on unsupported `<iframe>`, and `cancelAllAndWait()` `.tmp` cleanup | Passed |
 | `media-export.test.ts` — End-to-end HTTP `/export` + polling on silent 29.97 fps (`30000/1001`) video with `ffprobe` frame-rate verification | Passed |
 
 ## 3. Outstanding Gate 6 Acceptance Requirements
