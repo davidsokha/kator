@@ -243,7 +243,10 @@ function exportManagerFor(runtime: ServerProjectRuntime): MediaExportManager {
   let manager = mediaExportManagers.get(runtime);
   if (!manager) {
     const exportDir = path.join(runtime.projectManager.runtimeDir, 'exports');
-    manager = new MediaExportManager({ exportDir });
+    manager = new MediaExportManager({
+      projectDir: runtime.projectManager.projectDir,
+      exportDir,
+    });
     mediaExportManagers.set(runtime, manager);
   }
   return manager;
@@ -313,26 +316,31 @@ async function handleProjectApiRequest(
 
   if (subPath === '/export' && req.method === 'POST') {
     const body = await readJsonBody(req);
-    const expectedRevision =
-      typeof body['baseRevision'] === 'string' ? body['baseRevision'] : undefined;
+    const baseRevision =
+      typeof body['baseRevision'] === 'string' ? body['baseRevision'].trim() : '';
     const outputFilename =
       typeof body['outputFilename'] === 'string' ? body['outputFilename'] : undefined;
+    if (!baseRevision) {
+      writeJson(res, 400, { error: 'BASE_REVISION_REQUIRED' });
+      return;
+    }
     const { filmHtml, metadata: currentMeta } = projectManager.readState();
     try {
       const job = exportManagerFor(runtime).startExport({
         filmHtml,
         metadata: currentMeta,
-        expectedRevision,
+        baseRevision,
         outputFilename,
       });
       writeJson(res, 202, job);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg === 'STALE_REVISION') {
-        writeJson(res, 409, {
-          error: 'STALE_REVISION',
-          activeRevision: currentMeta.activeRevision,
-        });
+      if (
+        msg === 'STALE_REVISION' ||
+        msg === 'EXPORT_ALREADY_RUNNING' ||
+        msg === 'EXPORT_FILE_EXISTS'
+      ) {
+        writeJson(res, 409, { error: msg, activeRevision: currentMeta.activeRevision });
       } else {
         writeJson(res, 400, { error: msg });
       }
@@ -843,19 +851,17 @@ export async function startLocalServer(
     host: bindHost,
     port: actualPort,
     url: `http://${formattedHost}:${String(actualPort)}`,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        if (runtime) {
-          mediaProxyManagers.get(runtime)?.cancelAll();
-          mediaExportManagers.get(runtime)?.cancelAll();
-        }
-        // Kill running ffmpeg work first, so its pending requests finish and do not hold the
-        // server open.
-        if (runtime) mediaFrameServices.get(runtime)?.close();
-        // Then end held UI polls; otherwise their open requests keep the server from closing.
-        runtime?.sessionManager.close();
-        // Their answers are written on a later tick, leaving keep-alive sockets that close()
-        // alone would wait out; drop those as soon as they go idle.
+    close: async () => {
+      if (runtime) {
+        mediaProxyManagers.get(runtime)?.cancelAll();
+        await mediaExportManagers.get(runtime)?.cancelAllAndWait();
+      }
+      // Kill running ffmpeg work first, so its pending requests finish and do not hold the
+      // server open.
+      if (runtime) mediaFrameServices.get(runtime)?.close();
+      // Then end held UI polls; otherwise their open requests keep the server from closing.
+      runtime?.sessionManager.close();
+      await new Promise<void>((resolve, reject) => {
         const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
         server.close((err) => {
           clearInterval(sweepIdle);
@@ -863,6 +869,7 @@ export async function startLocalServer(
           else resolve();
         });
         server.closeIdleConnections();
-      }),
+      });
+    },
   };
 }
