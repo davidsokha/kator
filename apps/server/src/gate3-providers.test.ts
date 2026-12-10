@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectMetadata } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import {
@@ -15,6 +15,7 @@ import {
   createDefaultServerConfig,
   prepareProviderSandbox,
   sha256Hex,
+  startLocalServer,
 } from './index.js';
 
 const tempDirs: string[] = [];
@@ -354,7 +355,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   else if (message.method === 'turn/start') {
     turn = 'turn-' + (resumed ? 'resumed' : 'first');
     send({ id: message.id, result: { turn: { id: turn } } });
-    plan.push({ id: 'call-1', tool: 'get_project_summary', args: {} });
+    plan.push({ id: 'call-1', tool: 'get_revision', args: {} });
     if (!resumed) plan.push({ id: 'call-2', tool: 'propose_revision', args: { summary: 'Codex trim clip-01 to 21 frames', commands: [${JSON.stringify(trim('21'))}] } });
     next();
   } else if (message.id !== undefined && !message.method) next();
@@ -390,7 +391,7 @@ const user = JSON.parse((await input.next()).value);
 log({ user });
 await rpc('initialize', { protocolVersion: '2025-06-18' });
 log({ tools: (await rpc('tools/list', {})).result.tools.map((tool) => tool.name) });
-log({ call: await rpc('tools/call', { name: 'get_project_summary', arguments: {} }) });
+log({ call: await rpc('tools/call', { name: 'get_revision', arguments: {} }) });
 if (!resumed) {
   log({ call: await rpc('tools/call', { name: 'propose_revision', arguments: { summary: 'Claude trim clip-01 to 24 frames', commands: [${JSON.stringify(trim('24'))}] } }) });
   log({ call: await rpc('tools/call', { name: 'Bash', arguments: { command: 'id' } }) });
@@ -403,6 +404,7 @@ await input.next();
 `,
     );
 
+    let server: Awaited<ReturnType<typeof startLocalServer>> | undefined;
     try {
       const sm = new SessionManager(pm, {
         adapters: [new CodexCliAdapter(), new ClaudeCliAdapter()],
@@ -416,15 +418,44 @@ await input.next();
           osSandboxMode: 'disabled',
           allowHermeticTestExecutables: true,
         },
-        autoApprovePermissions: true,
       });
+      const token = 'offline-provider-test-token';
+      server = await startLocalServer(createDefaultServerConfig(0, token), {
+        projectManager: pm,
+        sessionManager: sm,
+      });
+      const base = `${server.url}/api/projects/proj-cli`;
+      const post = (route: string, body: unknown) =>
+        fetch(`${base}${route}`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      const permit = async (sessionId: string) => {
+        const permission = await vi.waitFor(() => {
+          const pending = pm.store.listPendingPermissionsForSession(sessionId)[0];
+          if (!pending) throw new Error('Provider has not requested edit permission');
+          return pending;
+        });
+        expect(pm.readState().metadata.activeRevision).toBe('rev-0001');
+        expect(
+          (await post(`/permissions/${permission.permissionId}`, { approved: true })).status,
+        ).toBe(200);
+      };
 
-      const codexSess = sm.startSession({
+      const codexRequest = {
         provider: 'codex',
         model: 'gpt-test',
         prompt: 'Trim clip-01',
         consentGranted: true,
-      });
+      };
+      expect((await post('/sessions', { ...codexRequest, consentGranted: false })).status).toBe(
+        403,
+      );
+      const startedCodex = await post('/sessions', codexRequest);
+      expect(startedCodex.status).toBe(201);
+      const codexSess = (await startedCodex.json()) as { sessionId: string };
+      await permit(codexSess.sessionId);
       const codexDone = await sm.waitForSessionSettled(codexSess.sessionId);
       expect(codexDone.status).toBe('completed');
       expect(codexDone.threadId).toBe('codex-thread-99');
@@ -453,6 +484,7 @@ await input.next();
         (threadStart!['in'].params.dynamicTools as { name: string }[]).map((tool) => tool.name),
       ).toEqual([
         'get_project_summary',
+        'get_revision',
         'find_shots',
         'propose_revision',
         'ui_seek',
@@ -466,6 +498,8 @@ await input.next();
         (entry) => entry['in'] && entry['in'].id !== undefined && !entry['in'].method,
       );
       expect(toolReplies.map((entry) => entry['in'].result.success)).toEqual([true, true]);
+      expect(JSON.stringify(toolReplies[0])).toContain('rev-0001');
+      expect(JSON.stringify(toolReplies)).not.toContain('checkpoints');
       expect(JSON.stringify(toolReplies)).not.toContain(pm.projectDir);
 
       // Native resume continues the same thread without staging.
@@ -480,12 +514,15 @@ await input.next();
           .filter((line) => line.includes('"thread/resume"')),
       ).toHaveLength(1);
 
-      const claudeSess = sm.startSession({
+      const startedClaude = await post('/sessions', {
         provider: 'claude',
         model: 'claude-test',
         prompt: 'Trim clip-01',
         consentGranted: true,
       });
+      expect(startedClaude.status).toBe(201);
+      const claudeSess = (await startedClaude.json()) as { sessionId: string };
+      await permit(claudeSess.sessionId);
       const claudeDone = await sm.waitForSessionSettled(claudeSess.sessionId);
       expect(claudeDone.status).toBe('completed');
       expect(claudeDone.threadId).toMatch(/^[0-9a-f-]{36}$/);
@@ -510,6 +547,7 @@ await input.next();
       expect(claudeEntries[0]!['envKeys']).not.toContain('ANTHROPIC_API_KEY');
       expect(claudeEntries.find((entry) => entry['tools'])!['tools']).toEqual([
         'get_project_summary',
+        'get_revision',
         'find_shots',
         'propose_revision',
         'ui_seek',
@@ -519,6 +557,8 @@ await input.next();
       ]);
       const calls = claudeEntries.filter((entry) => entry['call']).map((entry) => entry['call']);
       expect(calls.map((call) => call.result.isError)).toEqual([false, false, true]);
+      expect(JSON.stringify(calls[0])).toContain('rev-0001');
+      expect(JSON.stringify(calls)).not.toContain('checkpoints');
       expect(JSON.stringify(calls)).not.toContain(pm.projectDir);
 
       sm.resumeSession(claudeSess.sessionId, { prompt: 'Continue', consentGranted: true });
@@ -543,10 +583,14 @@ await input.next();
       expect(pm.readState().metadata.activeRevision).toBe('rev-0001');
       const codexProp = proposals.find((p) => p.sessionId === codexSess.sessionId);
       expect(codexProp?.status).toBe('reviewable');
-      const applied = await pm.approveProposal(String(codexProp?.proposalId), 'rev-0001');
-      expect(applied.revisionId).toBe('rev-0002');
+      const applied = await post(`/proposals/${codexProp?.proposalId}/approve`, {
+        baseRevision: 'rev-0001',
+      });
+      expect(applied.status).toBe(200);
+      expect(pm.readState().metadata.activeRevision).toBe('rev-0002');
       expect(pm.verifyOriginalsIntegrity()).toEqual({ ok: true, checkedCount: 1 });
     } finally {
+      await server?.close();
       pm.close();
     }
   });
@@ -636,6 +680,7 @@ console.log(JSON.stringify({ method: 'item/started', params: { item: { type: 'co
 `,
     );
 
+    let server: Awaited<ReturnType<typeof startLocalServer>> | undefined;
     try {
       const sm = new SessionManager(pm, {
         adapters: [new CodexCliAdapter(), new ClaudeCliAdapter()],
@@ -675,7 +720,22 @@ console.log(JSON.stringify({ method: 'item/started', params: { item: { type: 'co
       const gcPid = Number(fs.readFileSync(grandchildPidFile, 'utf8'));
       expect(Number.isInteger(gcPid) && gcPid > 0).toBe(true);
 
-      const cancelOut = await sm.cancelSession(hangSess.sessionId);
+      const token = 'offline-cancel-test-token';
+      server = await startLocalServer(createDefaultServerConfig(0, token), {
+        projectManager: pm,
+        sessionManager: sm,
+      });
+      const cancelled = await fetch(
+        `${server.url}/api/projects/proj-cli/sessions/${hangSess.sessionId}/cancel`,
+        {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}` },
+        },
+      );
+      expect(cancelled.status).toBe(200);
+      const cancelOut = (await cancelled.json()) as Awaited<
+        ReturnType<SessionManager['cancelSession']>
+      >;
       expect(cancelOut.session.status).toBe('cancelled');
       expect(cancelOut.orphanRemaining).toBe(false);
 
@@ -691,6 +751,7 @@ console.log(JSON.stringify({ method: 'item/started', params: { item: { type: 'co
         /UNSUPPORTED_SCHEMA_VERSION|unsupported project schemaVersion/i,
       );
     } finally {
+      await server?.close();
       pm.close();
     }
   });

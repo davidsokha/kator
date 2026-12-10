@@ -619,6 +619,11 @@ export const KATOR_NATIVE_TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'get_revision',
+    description: 'Read the active project revision.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'find_shots',
     description: 'List the project media assets and their durations.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },

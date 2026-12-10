@@ -630,6 +630,16 @@ export class SessionManager {
     return { session: updated, orphanRemaining };
   }
 
+  /** Settle all provider work before the launcher closes its project store. */
+  async cancelActiveSessions(): Promise<void> {
+    const result = await Promise.allSettled(
+      [...this.activeTurns.keys()].map((sessionId) => this.cancelSession(sessionId)),
+    );
+    if (result.some((entry) => entry.status === 'rejected' || entry.value.orphanRemaining)) {
+      throw new Error('Provider shutdown did not settle every process group');
+    }
+  }
+
   /** Read-only event replay for reconnect strictly after sinceSeq (never invokes provider resume). */
   getSessionSnapshot(
     sessionId: string,

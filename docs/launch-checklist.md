@@ -21,7 +21,7 @@ This is the current gate-status index. Historical evidence retains its original 
 
 ## Remaining release blockers
 
-- Native provider adapters are validated only in controlled application runs. The normal project launcher registers no live providers. Verify production containment and applicable Anthropic Commercial Terms acceptance/clarification before release.
+- Native provider adapters are validated only in controlled application runs. The source launcher can register native profiles through the Gate 3 gateway. Verify authenticated runs from the launcher, production containment and applicable Anthropic Commercial Terms acceptance/clarification before release.
 - Integrated editor MP4 export and track mute/hide render parity are not established by Gate 2's isolated renderer tests.
 - Legal name/logo/artwork clearance and confidential community contact remain publication follow-ups ([#8](https://github.com/davidsokha/kator/issues/8)).
 - No installer, updater, hosted telemetry, or new runtime architecture in Phase 0. Electron packaging stays post-Phase 0; Rust/Tauri/Canvas changes require measured evidence and an accepted decision.
