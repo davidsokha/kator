@@ -44,3 +44,11 @@ During development, test helper mistakes (wrong reopen signature and treating a 
 - Existing compact/standard/full-HD fixtures protect the accepted shell. The transient drop outline and new inserted/deleted states have no new owner-approved screenshot baselines; behavioral browser checks cover the interactions. New visual baseline approval is not claimed.
 - Provider registration, actual Codex/Claude execution through `pnpm kator`, context/contact sheets, distinct templates, rough cut/lint/repair, expanded proposal review, diagnostics export and consented economy evaluation remain outstanding.
 - Import into existing projects remains unsupported; integrated editor export remains mandatory Gate 6 work. No production or gate acceptance is implied.
+
+## PR A review fixes
+
+Tested code: `7be5e1da302b20609cb1bf0ba9e8dabb5d089471`. Regression coverage verifies that serialized insertion ranges which collapse or overrun are refused, that invalid insertion leaves canonical state and revision intact, and that media with misleading filenames or ALAC audio goes on the track used by the import policy. App tests hold a prior move while Delete is queued and verify that Undo keeps the accepted move. The real browser and server also verify that Delete undo refuses to roll back a later edit.
+
+- `pnpm check:baseline`, `pnpm fmt:check`, `pnpm typecheck`, and `pnpm build` passed.
+- `pnpm --filter @kator/contracts test`, `pnpm --filter @kator/core test`, `pnpm --filter @kator/server test`, and `pnpm --filter @kator/web test` passed with 285 tests total and five live-provider tests skipped. The web check verified all 24 approved screenshot files.
+- `pnpm --filter @kator/web exec playwright test interaction.e2e.ts --grep 'insert and remove|foreign media'` passed all four cases. This follow-up used the focused interaction suite. The preceding full browser results above remain associated with their original commit.
