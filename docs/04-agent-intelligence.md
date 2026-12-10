@@ -80,7 +80,7 @@ Macro constraints: no implicit overwrite, no removal of locked material, no inve
 
 ## Template library
 
-Start with three templates: editorial title, lower third, and simple callout (proposed selection). Additional templates: Kbach pattern frame, dynamic captions, split-screen, end card and reusable pattern animations. Integrate Kbach geometry only after the core workflow is working.
+Start with three templates: editorial title, lower third, and simple callout (owner-confirmed selection, D12, 2026-12-10; distinct rendering implementation and visual review remain Gate 5 work). Additional templates: Kbach pattern frame, dynamic captions, split-screen, end card and reusable pattern animations. Integrate Kbach geometry only after the core workflow is working.
 
 Each template has ID/version, typed props, defaults, allowed ranges, fonts/assets, supported aspect ratios, deterministic `frame(t)` behavior where applicable, and regression fixtures. Test text length, multilingual typography, missing fonts, contrast, safe zones, duration extremes and overflow. Templates must escape text and validate data; props cannot inject arbitrary code. Human locks bind stable element IDs and properties. Pin template versions in the project so later library updates do not silently change earlier edits.
 

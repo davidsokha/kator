@@ -17,6 +17,16 @@ export type SafeScalar = string | number | boolean;
 
 export type EditCommand =
   | {
+      readonly kind: 'insertClip';
+      readonly clipId: string;
+      readonly mediaId: string;
+      readonly trackId: string;
+      readonly at: RationalTime;
+      readonly sourceIn: RationalTime;
+      readonly sourceOut: RationalTime;
+    }
+  | { readonly kind: 'removeClip'; readonly clipId: string }
+  | {
       readonly kind: 'trim';
       readonly clipId: string;
       readonly sourceIn: RationalTime;

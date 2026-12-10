@@ -9,10 +9,12 @@ import type {
   SafeScalar,
   TemplateId,
 } from '@kator/contracts';
+import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
   computeCompositionDuration,
   parseFilmComposition,
   renderParameterizedTemplate,
+  reconstructRationalSeconds,
   serializeFilmComposition,
   type ParsedClip,
   type ParsedFilmDocument,
@@ -175,6 +177,30 @@ export function validateEditCommand(raw: unknown): EditCommand {
     throw new CoreValidationError('UNSUPPORTED_MUTATION', 'EditCommand must be a plain object');
   }
   const kind = raw['kind'];
+  if (kind === 'removeClip') {
+    assertExactKeys(raw, ['kind', 'clipId'], 'removeClip command');
+    return { kind, clipId: assertSafeIdentifier(raw['clipId'], 'removeClip.clipId') };
+  }
+  if (kind === 'insertClip') {
+    assertExactKeys(
+      raw,
+      ['kind', 'clipId', 'mediaId', 'trackId', 'at', 'sourceIn', 'sourceOut'],
+      'insertClip command',
+    );
+    const clipId = assertSafeIdentifier(raw['clipId'], 'insertClip.clipId');
+    const mediaId = assertBoundedToken(raw['mediaId'], 'insertClip.mediaId');
+    const trackId = assertBoundedToken(raw['trackId'], 'insertClip.trackId');
+    const at = validateRationalTimeField(raw['at'], 'insertClip.at');
+    const sourceIn = validateRationalTimeField(raw['sourceIn'], 'insertClip.sourceIn');
+    const sourceOut = validateRationalTimeField(raw['sourceOut'], 'insertClip.sourceOut');
+    assertHalfOpenInterval(sourceIn, sourceOut);
+    if (rationalTimeToSeconds(at) < 0)
+      throw new CoreValidationError(
+        'SOURCE_RANGE_OUT_OF_BOUNDS',
+        'Insertion position cannot be negative',
+      );
+    return { kind, clipId, mediaId, trackId, at, sourceIn, sourceOut };
+  }
   if (kind === 'trim') {
     assertExactKeys(raw, ['kind', 'clipId', 'sourceIn', 'sourceOut'], 'trim command');
     const clipId = assertSafeIdentifier(raw['clipId'], 'trim.clipId');
@@ -519,6 +545,65 @@ function applySingleCommand(
     }
     return;
   }
+  if (cmd.kind === 'removeClip') {
+    const loc = findClipLocation(tracks, cmd.clipId);
+    if (!loc) throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${cmd.clipId}"`);
+    assertNotLocked(metadata, loc.track, cmd.clipId, 'removeClip');
+    if (metadata.locks.some((lock) => lock.clipId === cmd.clipId)) {
+      throw new CoreValidationError(
+        'LOCKED_PROPERTY',
+        'A clip with property locks cannot be removed',
+      );
+    }
+    loc.track.clips.splice(loc.clipIndex, 1);
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'insertClip') {
+    if (findClipLocation(tracks, cmd.clipId))
+      throw new CoreValidationError('UNSUPPORTED_MUTATION', 'Insertion clip ID already exists');
+    const track = tracks.find((t) => t.id === cmd.trackId);
+    if (!track) throw new CoreValidationError('UNSUPPORTED_MUTATION', 'Unknown insertion track');
+    assertNotLocked(metadata, track, cmd.clipId, 'insertClip');
+    // Never resurrect an identity whose locks would be silently reattached.
+    if (metadata.locks.some((lock) => lock.clipId === cmd.clipId))
+      throw new CoreValidationError('LOCKED_PROPERTY', 'Insertion identity has property locks');
+    const asset = metadata.assets.find((a) => a.assetId === cmd.mediaId);
+    if (!asset) throw new CoreValidationError('MISSING_ASSET', 'Unknown registered media ID');
+    assertWithinSourceBounds(cmd.sourceIn, cmd.sourceOut, asset.duration);
+    const persistedIn = reconstructRationalSeconds(
+      formatMediaFragmentSeconds(cmd.sourceIn, 3),
+      metadata.defaultTimebase,
+      'insertClip.sourceIn',
+    );
+    const persistedOut = reconstructRationalSeconds(
+      formatMediaFragmentSeconds(cmd.sourceOut, 3),
+      metadata.defaultTimebase,
+      'insertClip.sourceOut',
+    );
+    assertWithinSourceBounds(persistedIn, persistedOut, asset.duration);
+    const kind = inferMediaKind(asset.codec, asset.aliasPath);
+    const trackKind = inferTrackKind(track.id, track.clips[0]?.tag);
+    if ((kind === 'audio' ? 'audio' : 'video') !== trackKind)
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'Media is incompatible with the target track',
+      );
+    const tag = kind === 'image' ? 'img' : kind;
+    track.clips.push({
+      id: cmd.clipId,
+      tag,
+      sourcePath: asset.aliasPath,
+      src: asset.aliasPath,
+      sourceIn: cmd.sourceIn,
+      sourceOut: cmd.sourceOut,
+      at: cmd.at,
+      disabled: false,
+      attrs: {},
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
   if (cmd.kind === 'trim') {
     const loc = findClipLocation(tracks, cmd.clipId);
     if (!loc) {
@@ -808,13 +893,31 @@ export function validateAndCompileEditBatch(input: {
     tracks: nextTracks,
   };
 
-  const afterDuration = computeCompositionDuration(nextDoc);
   const nextHtml = serializeFilmComposition(nextDoc);
+  let document = nextDoc;
+  const insertedIds = new Set(
+    request.commands.flatMap((cmd) => (cmd.kind === 'insertClip' ? [cmd.clipId] : [])),
+  );
+  if (insertedIds.size) {
+    // Check the exact representation that will be saved. Millisecond rounding can collapse
+    // a positive interval or extend a source range past the registered duration.
+    document = parseFilmComposition(nextHtml, metadata.defaultTimebase);
+    for (const track of document.tracks) {
+      for (const clip of track.clips) {
+        if (!insertedIds.has(clip.id) || clip.tag === 'iframe') continue;
+        const asset = resolveAssetForClip(metadata, clip);
+        if (!asset)
+          throw new CoreValidationError('MISSING_ASSET', 'Insertion media did not round-trip');
+        assertWithinSourceBounds(clip.sourceIn, clip.sourceOut, asset.duration);
+      }
+    }
+  }
+  const afterDuration = computeCompositionDuration(document);
 
   return {
     nextHtml,
     shotFiles,
-    document: nextDoc,
+    document,
     diff: {
       baseRevision: currentRevision,
       affectedClipIds: [...affected],
