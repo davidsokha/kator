@@ -94,6 +94,8 @@ interface ClipDragState {
   readonly pointerId: number;
   moved: boolean;
   plan: EditPlan | null;
+  /** Removes the Escape listener that cancels this drag. */
+  stopListening: () => void;
 }
 
 /** Below this width a clip shows no label or badges, only its outline and thumbnail. */
@@ -262,6 +264,7 @@ const TimelineTracks = memo(function TimelineTracks({
   const laneStyle = useMemo(() => ({ minWidth: `${laneMinWidth}px` }), [laneMinWidth]);
   const dragRef = useRef<ClipDragState | null>(null);
   const suppressClickRef = useRef(false);
+  useEffect(() => () => dragRef.current?.stopListening(), []);
   // Where the dragged clip is drawn: during the drag, and until the server has answered.
   const [preview, setPreview] = useState<{
     clipId: string;
@@ -363,20 +366,39 @@ const TimelineTracks = memo(function TimelineTracks({
   );
 
   function handleClipPointerDown(event: PointerEvent<HTMLButtonElement>, clip: TimelineClipView) {
+    // A new press starts fresh; a cancelled drag must not swallow this click.
+    suppressClickRef.current = false;
     if (!canEdit || event.button !== 0 || preview) return;
     const handle = (event.target as HTMLElement).closest('[data-trim-edge]');
     const edge = handle?.getAttribute('data-trim-edge');
     const mode: DragMode = edge === 'start' || edge === 'end' ? edge : 'move';
     if (mode === 'move' ? isPropertyLocked(clip, 'move') : isPropertyLocked(clip, 'trim')) return;
+    const element = event.currentTarget;
+    const pointerId = event.pointerId;
+    // Escape cancels a drag in progress: the clip returns to its accepted position and nothing
+    // is submitted. Before the pointer moves, Escape keeps its usual meaning.
+    const onKeyDown = (key: globalThis.KeyboardEvent) => {
+      const drag = dragRef.current;
+      if (key.key !== 'Escape' || drag?.pointerId !== pointerId || !drag.moved) return;
+      key.preventDefault();
+      key.stopImmediatePropagation();
+      drag.stopListening();
+      dragRef.current = null;
+      suppressClickRef.current = true;
+      if (element.hasPointerCapture?.(pointerId)) element.releasePointerCapture(pointerId);
+      setPreview(null);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
     dragRef.current = {
       clipId: clip.id,
       mode,
       originX: event.clientX,
-      pointerId: event.pointerId,
+      pointerId,
       moved: false,
       plan: null,
+      stopListening: () => window.removeEventListener('keydown', onKeyDown, true),
     };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    element.setPointerCapture?.(pointerId);
   }
 
   function handleClipPointerMove(event: PointerEvent<HTMLButtonElement>) {
@@ -395,6 +417,7 @@ const TimelineTracks = memo(function TimelineTracks({
   function endDrag(event: PointerEvent<HTMLButtonElement>, commit: boolean) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    drag.stopListening();
     dragRef.current = null;
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);

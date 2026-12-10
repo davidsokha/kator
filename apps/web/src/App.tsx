@@ -8,7 +8,7 @@ import {
   type ProjectSnapshotResponse,
   type SessionSnapshotResponse,
 } from './agent-client.js';
-import { AgentChatPanel, type ChatTurnMessage } from './editor/AgentChatPanel.js';
+import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import { EditorShell } from './editor/EditorShell.js';
 import {
   EMPTY_HISTORY,
@@ -347,20 +347,20 @@ export function App() {
       }
     }
 
-    const fallbackText =
-      detail.session.status === 'failed'
-        ? (detail.session.errorMessage ?? 'Agent turn failed.')
-        : detail.session.status === 'cancelled'
-          ? 'Session cancelled.'
-          : 'Turn completed.';
-    const bodyText = completionText || thinkingSteps[thinkingSteps.length - 1] || fallbackText;
+    const reply = turnReply({
+      status: detail.session.status,
+      errorMessage: detail.session.errorMessage,
+      completionText,
+      notes: thinkingSteps,
+    });
 
     setChatMessages((prev) => [
       ...prev,
       {
         id: `msg-assistant-${detail.session.sessionId}-${String(detail.session.lastSeq)}`,
         role: 'assistant',
-        text: bodyText,
+        text: reply.text,
+        ...(reply.failed ? { failed: true } : {}),
         ...(thinkingSteps.length > 0 ? { thinkingSteps } : {}),
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
         ...(elapsedMs !== undefined ? { durationMs: elapsedMs } : {}),

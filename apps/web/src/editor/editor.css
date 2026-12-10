@@ -2070,6 +2070,26 @@
   justify-content: flex-end;
 }
 
+/* The zoom select keeps its label; the frame rate never wraps. On a narrow transport the frame
+   rate is dropped (the timeline header still shows it) rather than squeezing the controls. */
+.kator-preview-transport {
+  container-type: inline-size;
+}
+
+.kator-preview-transport__spacer > .kator-select-root {
+  flex: none;
+}
+
+.kator-preview-transport__fps {
+  white-space: nowrap;
+}
+
+@container (max-width: 480px) {
+  .kator-preview-transport__fps {
+    display: none;
+  }
+}
+
 .kator-preview-transport__group {
   gap: var(--kator-space-1);
 }
