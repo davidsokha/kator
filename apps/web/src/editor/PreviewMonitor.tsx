@@ -166,7 +166,11 @@ export function PreviewMonitor({
   const [failedProxyUrls, setFailedProxyUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [activeContactSheet, setActiveContactSheet] = useState<ContactSheetDescriptor | null>(null);
   const [awaitingCommittedFrame, setAwaitingCommittedFrame] = useState(false);
-  const lastScrubTileRef = useRef<ReturnType<typeof resolveContactSheetTile> | null>(null);
+  const lastScrubOverlayRef = useRef<{
+    readonly tile: ReturnType<typeof resolveContactSheetTile>;
+    readonly sheet: ContactSheetDescriptor;
+  } | null>(null);
+  const stableVideoUrlRef = useRef<string | undefined>(undefined);
   const commitClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Reset bounded failed-proxy cache and contact-sheet cache when switching projects.
@@ -176,7 +180,8 @@ export function PreviewMonitor({
     contactSheetCache.clear();
     setActiveContactSheet(null);
     setAwaitingCommittedFrame(false);
-    lastScrubTileRef.current = null;
+    lastScrubOverlayRef.current = null;
+    stableVideoUrlRef.current = undefined;
   }, [currentProjectId, contactSheetCache]);
   const timecode = formatTimecode(playhead);
   const durationTimecode = formatTimecode(projectDuration);
@@ -404,9 +409,16 @@ export function PreviewMonitor({
       ? resolveContactSheetTile(activeContactSheet, activeOffset)
       : null;
 
-  if (activeScrubTile) {
-    lastScrubTileRef.current = activeScrubTile;
+  if (activeScrubTile && activeContactSheet) {
+    lastScrubOverlayRef.current = { tile: activeScrubTile, sheet: activeContactSheet };
   }
+
+  // Keep the mounted video source URL stable while scrubbing with an active contact-sheet tile
+  // so cross-asset dragging does not remount <video> across every clip boundary.
+  if (!activeScrubTile || !stableVideoUrlRef.current) {
+    stableVideoUrlRef.current = activePreviewUrl;
+  }
+  const mountedVideoUrl = activeScrubTile ? stableVideoUrlRef.current : activePreviewUrl;
 
   // Keep the approximate overlay visible across the scrub->commit transition until the
   // committed frame is presented (or a 1.5 s safety timeout expires).
@@ -434,8 +446,12 @@ export function PreviewMonitor({
     return undefined;
   }, [activeScrubTile, awaitingCommittedFrame]);
 
-  const displayedScrubTile =
-    activeScrubTile ?? (awaitingCommittedFrame ? lastScrubTileRef.current : null);
+  const displayedScrubOverlay =
+    activeScrubTile && activeContactSheet
+      ? { tile: activeScrubTile, sheet: activeContactSheet }
+      : awaitingCommittedFrame
+        ? lastScrubOverlayRef.current
+        : null;
 
   // Coordinate source generation and explicit media teardown strictly inside useEffect
   // so render-time setSource() is never invalidated by the previous effect's cleanup.
@@ -675,9 +691,9 @@ export function PreviewMonitor({
             />
           ) : activePreviewUrl ? (
             <video
-              key={activePreviewUrl}
+              key={mountedVideoUrl}
               ref={videoRef}
-              src={activePreviewUrl}
+              src={mountedVideoUrl}
               crossOrigin="anonymous"
               poster={active?.media?.thumbnailUrl}
               muted={videoMuted}
@@ -697,15 +713,27 @@ export function PreviewMonitor({
               onSeeked={(event) => {
                 const video = event.currentTarget;
                 if (video !== videoRef.current) return;
-                seekScheduler.onSeeked(video, seekScheduler.generation);
+                const gen = seekScheduler.generation;
+                seekScheduler.onSeeked(video, gen);
                 if (awaitingCommittedFrame && !activeScrubTile) {
+                  const expectedTarget = clampMediaOffset(video, offsetRef.current);
                   const rvfc = (
                     video as HTMLVideoElement & {
-                      requestVideoFrameCallback?: (cb: () => void) => number;
+                      requestVideoFrameCallback?: (
+                        cb: (_now: number, meta?: { mediaTime?: number }) => void,
+                      ) => number;
                     }
                   ).requestVideoFrameCallback;
                   if (typeof rvfc === 'function') {
-                    rvfc.call(video, () => setAwaitingCommittedFrame(false));
+                    rvfc.call(video, (_now, meta) => {
+                      if (seekScheduler.generation !== gen) return;
+                      if (
+                        meta?.mediaTime === undefined ||
+                        Math.abs(meta.mediaTime - expectedTarget) <= 0.1
+                      ) {
+                        setAwaitingCommittedFrame(false);
+                      }
+                    });
                   } else {
                     setAwaitingCommittedFrame(false);
                   }
@@ -742,7 +770,7 @@ export function PreviewMonitor({
               </span>
             </>
           )}
-          {displayedScrubTile && activeContactSheet ? (
+          {displayedScrubOverlay ? (
             <div
               data-contact-sheet-overlay="true"
               aria-label="Approximate scrub preview"
@@ -758,11 +786,11 @@ export function PreviewMonitor({
             >
               <div
                 style={{
-                  width: `${String(displayedScrubTile.tileWidth)}px`,
-                  height: `${String(displayedScrubTile.tileHeight)}px`,
-                  backgroundImage: `url("${activeContactSheet.imageUrl}")`,
-                  backgroundPosition: `-${String(displayedScrubTile.offsetX)}px -${String(displayedScrubTile.offsetY)}px`,
-                  backgroundSize: `${String(displayedScrubTile.sheetWidth)}px ${String(displayedScrubTile.sheetHeight)}px`,
+                  width: `${String(displayedScrubOverlay.tile.tileWidth)}px`,
+                  height: `${String(displayedScrubOverlay.tile.tileHeight)}px`,
+                  backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
+                  backgroundPosition: `-${String(displayedScrubOverlay.tile.offsetX)}px -${String(displayedScrubOverlay.tile.offsetY)}px`,
+                  backgroundSize: `${String(displayedScrubOverlay.tile.sheetWidth)}px ${String(displayedScrubOverlay.tile.sheetHeight)}px`,
                   backgroundRepeat: 'no-repeat',
                   transform: 'scale(2)',
                 }}

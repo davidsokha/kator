@@ -3,6 +3,7 @@
  *
  * Enforces a single concurrent FFmpeg background job across waveform peaks, 540p proxies,
  * and contact-sheet generation so background media work never starves interactive preview.
+ * Uses atomic FIFO slot handoff and exact queue-entry removal on cancellation.
  */
 
 export const SHARED_LOW_PROFILE_MAX_CONCURRENT_JOBS = 1;
@@ -11,6 +12,7 @@ export const SHARED_LOW_PROFILE_MAX_QUEUED_JOBS = 16;
 interface QueuedWaiter {
   readonly resolve: () => void;
   readonly reject: (err: Error) => void;
+  readonly cleanup: () => void;
 }
 
 let running = 0;
@@ -28,39 +30,48 @@ export async function withSharedMediaJobSlot<T>(
     throw new Error('FFmpeg job aborted');
   }
   const maxQueued = options.maxQueued ?? SHARED_LOW_PROFILE_MAX_QUEUED_JOBS;
+
   if (running >= SHARED_LOW_PROFILE_MAX_CONCURRENT_JOBS) {
     if (waiting.length >= maxQueued) {
       throw new Error('MEDIA_JOB_QUEUE_FULL');
     }
     await new Promise<void>((resolve, reject) => {
-      const entry: QueuedWaiter = { resolve, reject };
       const onAbort = () => {
         const idx = waiting.indexOf(entry);
         if (idx >= 0) waiting.splice(idx, 1);
+        entry.cleanup();
         reject(new Error('FFmpeg job aborted'));
       };
-      if (options.signal) {
-        options.signal.addEventListener('abort', onAbort, { once: true });
-        waiting.push({
-          resolve: () => {
-            options.signal?.removeEventListener('abort', onAbort);
-            resolve();
-          },
-          reject: (err) => {
-            options.signal?.removeEventListener('abort', onAbort);
-            reject(err);
-          },
-        });
-      } else {
-        waiting.push(entry);
-      }
+      const entry: QueuedWaiter = {
+        resolve: () => {
+          entry.cleanup();
+          resolve();
+        },
+        reject: (err) => {
+          entry.cleanup();
+          reject(err);
+        },
+        cleanup: () => {
+          options.signal?.removeEventListener('abort', onAbort);
+        },
+      };
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+      waiting.push(entry);
     });
+  } else {
+    running += 1;
   }
-  running += 1;
+
   try {
     return await task();
   } finally {
-    running -= 1;
-    waiting.shift()?.resolve();
+    // Atomic FIFO handoff: transfer the running slot directly to the next queued waiter
+    // without decrementing `running`, preventing newly arriving callers from overtaking it.
+    const next = waiting.shift();
+    if (next) {
+      next.resolve();
+    } else {
+      running -= 1;
+    }
   }
 }
