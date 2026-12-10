@@ -276,6 +276,11 @@ export async function waitForMediaSettled(page: Page): Promise<void> {
             videoClips.every((clip) =>
               clip.querySelector('.kator-timeline-clip__filmstrip--tiles'),
             ) &&
+            videoClips.every(
+              (clip) =>
+                !(clip.getAttribute('aria-label') ?? '').startsWith('bars a on ') ||
+                clip.querySelector('.kator-timeline-clip__audio-strip'),
+            ) &&
             images.every((img) => img.complete) &&
             videos.every((video) => !video.currentSrc || video.readyState >= 2)
           );
