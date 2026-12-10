@@ -212,7 +212,6 @@ Keep the canonical composition, server command validation, staged proposals and 
 
 **Revisit trigger:** UI command latency or frequency outgrows long-polling, Electron packaging replaces HTTP with IPC, or an agent needs a UI capability beyond the four tools above.
 
-
 ## Gate 5 scope direction — 2026-12-10
 
 Owner direction establishes the editing contract first, then normal-entry-point Codex/Claude integration using existing authenticated CLIs, deterministic time sampling and labelled contact sheets, the D12 template set, thin rough-cut orchestration with deterministic lint and at most one repair, revision-derived proposal review, and bounded local diagnostics/economy evidence. Existing authenticated sessions do not constitute live-run consent: model selection and usage budget remain explicit before execution. Import into existing projects is deferred to Phase 1 unless Phase 0 acceptance requires it; editor export remains mandatory Gate 6 work. No scene-detection subsystem, vector database, additional provider/authentication architecture, autonomous multi-agent loop, cloud telemetry, marketplace or ripple engine is implied. Gate 4 baselines stay frozen; Gate 6 preview optimization stays frozen except for previously identified acceptance blockers and correctness fixes.
@@ -236,3 +235,9 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 **Scope:** PR A only. Import into existing projects stays deferred; integrated editor export belongs to Gate 6. Provider registration, compact context, templates, rough cut/lint/repair, proposal review and diagnostics/economy remain subsequent Gate 5 slices. No live model execution is authorized by this ADR.
 
 **Revisit:** need for explicit track/media-kind metadata, selective deletion undo, ripple editing or clip restoration across intervening edits. These require a separately tested contract decision.
+
+## ADR-G6-01 — Kator-owned FFmpeg authoritative export engine (2026-12-10)
+
+- **Status:** Accepted by owner (supersedes the rendering portion of D05 and ADR-G4-01; preserves historical Gate 2 feasibility evidence and `film.html` format compatibility).
+- **Decision:** Kator owns its authoritative export engine built directly on FFmpeg (`apps/server/src/media-export.ts`), consuming canonical `film.html` and `@kator/core` rational timing/composition semantics. OpenFilm is removed as a planned runtime dependency.
+- **Scope (Phase 0):** Video, image, and independent audio tracks; trims, splits, source offsets, timeline gaps, overlapping layers, track mute/hide, stage dimensions, the three approved Gate 5 templates, H.264/AAC MP4 output, rational timing, A/V synchronization, and original-media SHA-256 verification. Unsupported composition elements fail closed rather than being silently omitted.
