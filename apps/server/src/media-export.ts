@@ -3,16 +3,21 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ProjectMetadata } from '@kator/contracts';
-import { parseFilmComposition } from '@kator/core';
+import { parseFilmComposition, rationalTimeToSeconds, type ParsedClip } from '@kator/core';
 import { verifyFileSha256 } from './media-proxy.js';
 
 /**
- * Gate 6 — Integrated authoritative MP4 export pipeline via OpenFilm (`openfilm film render`).
+ * Gate 6 — Kator authoritative FFmpeg export engine (ADR-G6-01).
  *
- * Per D05 and ADR-G4-01, OpenFilm is the sole authoritative composition renderer so timeline
- * gaps, overlapping tracks, independent audio, images, and Gate 5 procedural templates are
- * rendered faithfully from the immutable `film.html` revision using registered original media
- * (never editing proxies).
+ * Consumes canonical `film.html` via `@kator/core` `parseFilmComposition()` and compiles a
+ * deterministic FFmpeg filter_complex graph that preserves:
+ * - Timeline gaps (black base canvas + silent base audio)
+ * - Overlapping video & image layers (track z-order via `overlay=enable='between(t,...)'`)
+ * - Independent audio tracks + video-embedded audio (via `adelay` + `amix`, handling silent videos)
+ * - Trims, source offsets, stage dimensions, rational timebase, and track mute/hide semantics
+ * - Fail-closed refusal of unsupported composition elements (never silently omitted)
+ * - Mandatory `baseRevision`, single-concurrency, no-overwrite, pre/post original SHA-256 checks,
+ *   real FFmpeg progress, cancellation, atomic `.tmp` publication, and `ffprobe` MP4 validation.
  */
 
 export type ExportJobStatus = 'running' | 'completed' | 'cancelled' | 'failed';
@@ -29,16 +34,28 @@ export interface ExportJobState {
   readonly finishedAt?: string | undefined;
 }
 
-export interface OpenFilmRenderInvocation {
-  readonly projectDir: string;
-  readonly filmHtmlPath: string;
-  readonly outputPath: string;
-  readonly fps: string;
-  readonly signal: AbortSignal;
-  readonly onProgress: (progress: number) => void;
+export interface PlannedExportClip {
+  readonly clip: ParsedClip;
+  readonly kind: 'video' | 'image' | 'audio';
+  readonly sourcePath: string;
+  readonly sha256: string;
+  readonly atSec: number;
+  readonly sourceInSec: number;
+  readonly sourceOutSec: number;
+  readonly durationSec: number;
+  readonly muted: boolean;
+  readonly hidden: boolean;
+  readonly hasAudio: boolean;
 }
 
-export type OpenFilmRendererFn = (invocation: OpenFilmRenderInvocation) => Promise<void>;
+export interface ExportRenderPlan {
+  readonly width: number;
+  readonly height: number;
+  readonly fpsNumerator: number;
+  readonly fpsDenominator: number;
+  readonly totalDurationSec: number;
+  readonly clips: readonly PlannedExportClip[];
+}
 
 interface ActiveJobRecord {
   state: ExportJobState;
@@ -48,32 +65,39 @@ interface ActiveJobRecord {
 
 const MAX_RETAINED_JOBS = 32;
 
-/** Builds a scrubbed environment for OpenFilm, stripping provider credentials and tokens. */
-export function buildScrubbedRendererEnv(): NodeJS.ProcessEnv {
-  const allowlist = [
-    'PATH',
-    'Path',
-    'PATHEXT',
-    'SYSTEMROOT',
-    'SystemRoot',
-    'WINDIR',
-    'TEMP',
-    'TMP',
-    'HOME',
-    'USERPROFILE',
-    'LOCALAPPDATA',
-    'APPDATA',
-    'LANG',
-    'LC_ALL',
-    'NODE_ENV',
-  ];
-  const env: NodeJS.ProcessEnv = {};
-  for (const key of allowlist) {
-    if (process.env[key] !== undefined) {
-      env[key] = process.env[key];
+/** Probes whether a media file contains at least one audio stream via async ffprobe. */
+function probeHasAudioStream(
+  filePath: string,
+  options: { readonly ffprobeBin?: string; readonly signal?: AbortSignal } = {},
+): Promise<boolean> {
+  const bin = options.ffprobeBin ?? 'ffprobe';
+  return new Promise<boolean>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new Error('EXPORT_CANCELLED'));
+      return;
     }
-  }
-  return env;
+    const child = spawn(
+      bin,
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'a',
+        '-show_entries',
+        'stream=codec_type',
+        '-of',
+        'csv=p=0',
+        filePath,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const out: Buffer[] = [];
+    child.stdout.on('data', (c: Buffer) => out.push(c));
+    child.on('error', () => resolve(false));
+    child.on('close', () => {
+      resolve(Buffer.concat(out).toString('utf8').trim().length > 0);
+    });
+  });
 }
 
 /** Validates that `filePath` is a readable MP4 with at least one video stream via ffprobe. */
@@ -127,28 +151,219 @@ export function validateExportedMp4(
 }
 
 /**
- * Runs the verified Gate 2 OpenFilm CLI render path:
- * `openfilm film render --out <outputPath> --fps <fps>`
- * inside an immutable revision-bound stage directory with a scrubbed environment.
+ * Compiles canonical `film.html` + `ProjectMetadata` into a timeline-faithful render plan.
+ * Fails closed on unsupported elements (never silently discards accepted composition content).
  */
-export function runOpenFilmCliRender(
-  invocation: OpenFilmRenderInvocation,
-  openfilmBin = process.env.KATOR_OPENFILM_BIN ?? 'openfilm',
+export async function buildCompositionRenderPlan(
+  filmHtml: string,
+  metadata: ProjectMetadata,
+  options: { readonly ffprobeBin?: string; readonly signal?: AbortSignal } = {},
+): Promise<ExportRenderPlan> {
+  const doc = parseFilmComposition(filmHtml, {
+    rateNumerator: metadata.defaultTimebase.rateNumerator,
+    rateDenominator: metadata.defaultTimebase.rateDenominator,
+  });
+
+  const assetByAlias = new Map(metadata.assets.map((a) => [a.aliasPath, a]));
+  const assetByLocator = new Map(metadata.assets.map((a) => [a.locator, a]));
+  const audioStreamCache = new Map<string, boolean>();
+  const clips: PlannedExportClip[] = [];
+  let maxEndSec = 0;
+
+  for (const track of doc.tracks) {
+    const muted = track.attrs['muted'] === true || track.attrs['muted'] === 'true';
+    const hidden = track.attrs['hidden'] === true || track.attrs['hidden'] === 'true';
+    for (const clip of track.clips) {
+      if (clip.disabled) continue;
+      if (clip.tag !== 'video' && clip.tag !== 'img' && clip.tag !== 'audio') {
+        throw new Error(`UNSUPPORTED_EXPORT_ELEMENT:${clip.tag}`);
+      }
+      const asset = assetByAlias.get(clip.sourcePath) ?? assetByLocator.get(clip.sourcePath);
+      if (!asset) {
+        throw new Error(`MISSING_ORIGINAL_ASSET:${clip.sourcePath}`);
+      }
+      const atSec = Math.max(0, rationalTimeToSeconds(clip.at));
+      const sourceInSec = Math.max(0, rationalTimeToSeconds(clip.sourceIn));
+      const sourceOutSec = Math.max(sourceInSec, rationalTimeToSeconds(clip.sourceOut));
+      const durationSec = sourceOutSec - sourceInSec;
+      if (durationSec <= 0) continue;
+
+      let hasAudio = false;
+      if (clip.tag === 'audio') {
+        hasAudio = true;
+      } else if (clip.tag === 'video') {
+        const cached = audioStreamCache.get(asset.locator);
+        if (cached !== undefined) {
+          hasAudio = cached;
+        } else {
+          hasAudio = await probeHasAudioStream(asset.locator, options);
+          audioStreamCache.set(asset.locator, hasAudio);
+        }
+      }
+
+      const endSec = atSec + durationSec;
+      if (endSec > maxEndSec) maxEndSec = endSec;
+
+      clips.push({
+        clip,
+        kind: clip.tag === 'img' ? 'image' : clip.tag,
+        sourcePath: asset.locator,
+        sha256: asset.sha256,
+        atSec,
+        sourceInSec,
+        sourceOutSec,
+        durationSec,
+        muted,
+        hidden,
+        hasAudio,
+      });
+    }
+  }
+
+  if (clips.length === 0 || maxEndSec <= 0) {
+    throw new Error('NO_EXPORTABLE_CLIPS');
+  }
+
+  return {
+    width: doc.width,
+    height: doc.height,
+    fpsNumerator: doc.timebase.rateNumerator,
+    fpsDenominator: doc.timebase.rateDenominator,
+    totalDurationSec: maxEndSec,
+    clips,
+  };
+}
+
+/**
+ * Compiles an `ExportRenderPlan` into deterministic FFmpeg filter_complex arguments:
+ * - Black base canvas of `totalDurationSec` (preserves all timeline gaps)
+ * - Track-ordered visual overlays (`overlay=enable='between(t,at,end)'`)
+ * - Silent base audio + delayed clip audio mixed via `amix`
+ */
+export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: string): string[] {
+  const args: string[] = ['-v', 'error', '-nostdin', '-y', '-progress', 'pipe:1'];
+  const fpsExpr = `${String(plan.fpsNumerator)}/${String(plan.fpsDenominator)}`;
+  const totalDur = plan.totalDurationSec.toFixed(6);
+
+  for (const item of plan.clips) {
+    if (item.kind === 'image') {
+      args.push('-loop', '1', '-t', item.durationSec.toFixed(6), '-i', item.sourcePath);
+    } else {
+      args.push('-i', item.sourcePath);
+    }
+  }
+
+  const filters: string[] = [];
+  // 1. Base black video canvas for full timeline duration (preserves gaps).
+  filters.push(
+    `color=c=black:s=${String(plan.width)}x${String(plan.height)}:r=${fpsExpr}:d=${totalDur},format=yuv420p[vbase]`,
+  );
+
+  let currentVideoLabel = 'vbase';
+  let overlayIdx = 0;
+
+  for (let i = 0; i < plan.clips.length; i += 1) {
+    const item = plan.clips[i]!;
+    if (item.kind === 'audio' || item.hidden) continue;
+
+    const prepared = `vprep${String(i)}`;
+    const nextComposite = `vcomp${String(overlayIdx++)}`;
+    const startStr = item.sourceInSec.toFixed(6);
+    const endStr = item.sourceOutSec.toFixed(6);
+    const atStr = item.atSec.toFixed(6);
+    const atEndStr = (item.atSec + item.durationSec).toFixed(6);
+
+    if (item.kind === 'video') {
+      filters.push(
+        `[${String(i)}:v]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atStr}/TB,fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setsar=1[${prepared}]`,
+      );
+    } else {
+      filters.push(
+        `[${String(i)}:v]setpts=PTS-STARTPTS+${atStr}/TB,fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setsar=1[${prepared}]`,
+      );
+    }
+
+    filters.push(
+      `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='between(t,${atStr},${atEndStr})':eof_action=pass[${nextComposite}]`,
+    );
+    currentVideoLabel = nextComposite;
+  }
+
+  // 2. Base silence audio + delayed active audio streams mixed via amix.
+  filters.push(
+    `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=${totalDur},asetpts=PTS-STARTPTS[abase]`,
+  );
+  const audioLabels: string[] = ['[abase]'];
+  for (let i = 0; i < plan.clips.length; i += 1) {
+    const item = plan.clips[i]!;
+    if (item.muted || !item.hasAudio) continue;
+    const aLabel = `a${String(i)}`;
+    const startStr = item.sourceInSec.toFixed(6);
+    const endStr = item.sourceOutSec.toFixed(6);
+    const delayMs = Math.max(0, Math.round(item.atSec * 1000));
+    const delayFilter = delayMs > 0 ? `,adelay=${String(delayMs)}|${String(delayMs)}` : '';
+    filters.push(
+      `[${String(i)}:a]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${delayFilter}[${aLabel}]`,
+    );
+    audioLabels.push(`[${aLabel}]`);
+  }
+
+  let finalAudioLabel = 'abase';
+  if (audioLabels.length > 1) {
+    filters.push(
+      `${audioLabels.join('')}amix=inputs=${String(audioLabels.length)}:duration=first:normalize=0[aout]`,
+    );
+    finalAudioLabel = 'aout';
+  }
+
+  args.push(
+    '-filter_complex',
+    filters.join(';'),
+    '-map',
+    `[${currentVideoLabel}]`,
+    '-map',
+    `[${finalAudioLabel}]`,
+    '-c:v',
+    'libx264',
+    '-preset',
+    'medium',
+    '-crf',
+    '18',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '192k',
+    '-ar',
+    '48000',
+    '-ac',
+    '2',
+    '-movflags',
+    '+faststart',
+    '-f',
+    'mp4',
+    outputPath,
+  );
+  return args;
+}
+
+function runExportFfmpeg(
+  args: readonly string[],
+  totalDurationSec: number,
+  options: {
+    readonly ffmpegBin?: string;
+    readonly signal: AbortSignal;
+    readonly onProgress: (progress: number) => void;
+  },
 ): Promise<void> {
+  const bin = options.ffmpegBin ?? 'ffmpeg';
   return new Promise<void>((resolve, reject) => {
-    if (invocation.signal.aborted) {
+    if (options.signal.aborted) {
       reject(new Error('EXPORT_CANCELLED'));
       return;
     }
-    const child = spawn(
-      openfilmBin,
-      ['film', 'render', '--out', invocation.outputPath, '--fps', invocation.fps],
-      {
-        cwd: invocation.projectDir,
-        env: buildScrubbedRendererEnv(),
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    );
+    const child = spawn(bin, [...args], { stdio: ['ignore', 'pipe', 'pipe'] });
     const stderrChunks: Buffer[] = [];
     let stdoutBuf = '';
     let settled = false;
@@ -157,7 +372,7 @@ export function runOpenFilmCliRender(
     const finish = (err?: Error) => {
       if (settled) return;
       settled = true;
-      invocation.signal.removeEventListener('abort', onAbort);
+      options.signal.removeEventListener('abort', onAbort);
       if (err) reject(err);
       else resolve();
     };
@@ -166,101 +381,60 @@ export function runOpenFilmCliRender(
       if (pendingError) return;
       pendingError = new Error('EXPORT_CANCELLED');
       try {
-        child.kill('SIGTERM');
+        child.kill('SIGKILL');
       } catch {
         // Already exited.
       }
-      setTimeout(() => {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // Already exited.
-        }
-        finish(pendingError!);
-      }, 2000).unref();
+      setTimeout(() => finish(pendingError!), 2000).unref();
     };
-    invocation.signal.addEventListener('abort', onAbort, { once: true });
+    options.signal.addEventListener('abort', onAbort, { once: true });
 
     child.stdout.on('data', (chunk: Buffer) => {
       stdoutBuf += chunk.toString('utf8');
       const lines = stdoutBuf.split(/\r?\n/);
       stdoutBuf = lines.pop() ?? '';
       for (const line of lines) {
-        const pctMatch = /(\d{1,3}(?:\.\d+)?)%/.exec(line);
-        if (pctMatch?.[1]) {
-          const ratio = Math.min(0.99, Math.max(0, Number(pctMatch[1]) / 100));
-          invocation.onProgress(Number(ratio.toFixed(3)));
+        if (line.startsWith('out_time_us=')) {
+          const us = Number(line.slice('out_time_us='.length));
+          if (Number.isFinite(us) && totalDurationSec > 0) {
+            const ratio = Math.min(0.99, Math.max(0, us / 1_000_000 / totalDurationSec));
+            options.onProgress(Number(ratio.toFixed(3)));
+          }
         }
       }
     });
     child.stderr.on('data', (chunk: Buffer) => {
       if (stderrChunks.length < 16) stderrChunks.push(chunk);
     });
-    child.on('error', (err: NodeJS.ErrnoException) => {
-      if (err.code === 'ENOENT') {
-        finish(new Error('OPENFILM_UNAVAILABLE'));
-      } else {
-        finish(pendingError ?? err);
-      }
-    });
+    child.on('error', (err) => finish(pendingError ?? err));
     child.on('close', (code) => {
       if (pendingError) {
         finish(pendingError);
       } else if (code === 0) {
-        invocation.onProgress(1);
+        options.onProgress(1);
         finish();
       } else {
         const msg = Buffer.concat(stderrChunks).toString('utf8').trim();
-        finish(new Error(`OPENFILM_RENDER_FAILED (${String(code)})${msg ? `: ${msg}` : ''}`));
+        finish(new Error(`EXPORT_FFMPEG_FAILED (${String(code)})${msg ? `: ${msg}` : ''}`));
       }
     });
   });
 }
 
-/** Collects all registered original assets referenced by `film.html` for integrity verification. */
-export function collectReferencedOriginals(
-  filmHtml: string,
-  metadata: ProjectMetadata,
-): Map<string, string> {
-  const doc = parseFilmComposition(filmHtml, {
-    rateNumerator: metadata.defaultTimebase.rateNumerator,
-    rateDenominator: metadata.defaultTimebase.rateDenominator,
-  });
-  const assetByAlias = new Map(metadata.assets.map((a) => [a.aliasPath, a]));
-  const assetByLocator = new Map(metadata.assets.map((a) => [a.locator, a]));
-  const originals = new Map<string, string>();
-
-  for (const track of doc.tracks) {
-    for (const clip of track.clips) {
-      if (clip.disabled || clip.tag === 'iframe') continue;
-      const asset = assetByAlias.get(clip.sourcePath) ?? assetByLocator.get(clip.sourcePath);
-      if (!asset) {
-        throw new Error(`MISSING_ORIGINAL_ASSET:${clip.sourcePath}`);
-      }
-      originals.set(asset.locator, asset.sha256);
-    }
-  }
-  return originals;
-}
-
 export class MediaExportManager {
   readonly #exportDir: string;
-  readonly #renderer: OpenFilmRendererFn;
-  readonly #validateOutput: boolean;
+  readonly #ffmpegBin: string;
   readonly #jobs = new Map<string, ActiveJobRecord>();
   #activeJobId: string | null = null;
 
   constructor(options: {
-    readonly projectDir: string;
+    readonly projectDir?: string;
     readonly exportDir: string;
-    readonly openfilmBin?: string;
-    readonly renderer?: OpenFilmRendererFn;
-    readonly validateOutput?: boolean;
+    readonly ffmpegBin?: string;
   }) {
     void options.projectDir;
     this.#exportDir = options.exportDir;
-    this.#renderer = options.renderer ?? ((inv) => runOpenFilmCliRender(inv, options.openfilmBin));
-    this.#validateOutput = options.validateOutput ?? !options.renderer;
+    this.#ffmpegBin = options.ffmpegBin ?? 'ffmpeg';
     fs.mkdirSync(this.#exportDir, { recursive: true });
   }
 
@@ -294,7 +468,6 @@ export class MediaExportManager {
       throw new Error('EXPORT_ALREADY_RUNNING');
     }
 
-    const referencedOriginals = collectReferencedOriginals(input.filmHtml, input.metadata);
     const jobId = `exp-${randomUUID().slice(0, 8)}`;
     const safeName = (
       input.outputFilename ?? `kator-export-${input.metadata.activeRevision}-${jobId}.mp4`
@@ -308,7 +481,6 @@ export class MediaExportManager {
       this.#exportDir,
       `${safeName}.tmp.${String(process.pid)}.${randomBytes(4).toString('hex')}.mp4`,
     );
-    const fps = `${String(input.metadata.defaultTimebase.rateNumerator)}/${String(input.metadata.defaultTimebase.rateDenominator)}`;
 
     const controller = new AbortController();
     const initialState: ExportJobState = {
@@ -327,41 +499,29 @@ export class MediaExportManager {
     };
 
     this.#activeJobId = jobId;
-    const stageDir = path.join(this.#exportDir, `.render-stage-${jobId}`);
+    const capturedFilmHtml = input.filmHtml;
+    const capturedMetadata = input.metadata;
+
     const run = (async (): Promise<ExportJobState> => {
       try {
+        const plan = await buildCompositionRenderPlan(capturedFilmHtml, capturedMetadata, {
+          signal: controller.signal,
+        });
+
         // Pre-export original-media SHA-256 verification (originals only, never proxies).
-        for (const [srcPath, expectedSha] of referencedOriginals) {
+        const uniqueOriginals = new Map<string, string>();
+        for (const item of plan.clips) {
+          uniqueOriginals.set(item.sourcePath, item.sha256);
+        }
+        for (const [srcPath, expectedSha] of uniqueOriginals) {
           const ok = await verifyFileSha256(srcPath, expectedSha, controller.signal);
           if (controller.signal.aborted) throw new Error('EXPORT_CANCELLED');
           if (!ok) throw new Error(`ORIGINAL_MEDIA_CHANGED:${path.basename(srcPath)}`);
         }
 
-        // Create an immutable revision-bound render workspace so concurrent edits to the live
-        // project directory cannot mutate the composition being rendered.
-        fs.mkdirSync(path.join(stageDir, '.openfilm'), { recursive: true });
-        fs.writeFileSync(path.join(stageDir, '.openfilm', 'opened'), '');
-        const stageFilmHtmlPath = path.join(stageDir, 'film.html');
-        fs.writeFileSync(stageFilmHtmlPath, input.filmHtml, 'utf8');
-
-        // Link referenced originals via Gate 2 media-links without copying original media.
-        const mediaLinks: Record<string, string> = {};
-        for (const asset of input.metadata.assets) {
-          if (referencedOriginals.has(asset.locator)) {
-            mediaLinks[asset.aliasPath] = asset.locator;
-          }
-        }
-        fs.writeFileSync(
-          path.join(stageDir, '.openfilm', 'media-links.json'),
-          JSON.stringify(mediaLinks, null, 2),
-          'utf8',
-        );
-
-        await this.#renderer({
-          projectDir: stageDir,
-          filmHtmlPath: stageFilmHtmlPath,
-          outputPath: tmpPath,
-          fps,
+        const args = buildCompositionFfmpegArgs(plan, tmpPath);
+        await runExportFfmpeg(args, plan.totalDurationSec, {
+          ffmpegBin: this.#ffmpegBin,
           signal: controller.signal,
           onProgress: (progress) => {
             if (record.state.status === 'running') {
@@ -371,19 +531,14 @@ export class MediaExportManager {
         });
 
         // Post-export original-media SHA-256 verification.
-        for (const [srcPath, expectedSha] of referencedOriginals) {
+        for (const [srcPath, expectedSha] of uniqueOriginals) {
           const ok = await verifyFileSha256(srcPath, expectedSha, controller.signal);
           if (!ok) {
             throw new Error(`ORIGINAL_MEDIA_MODIFIED_DURING_EXPORT:${path.basename(srcPath)}`);
           }
         }
 
-        if (!fs.existsSync(tmpPath)) {
-          throw new Error('OPENFILM_OUTPUT_MISSING');
-        }
-        if (this.#validateOutput) {
-          await validateExportedMp4(tmpPath, { signal: controller.signal });
-        }
+        await validateExportedMp4(tmpPath, { signal: controller.signal });
         if (fs.existsSync(finalPath)) {
           throw new Error('EXPORT_FILE_EXISTS');
         }
@@ -412,11 +567,6 @@ export class MediaExportManager {
         };
         return record.state;
       } finally {
-        try {
-          fs.rmSync(stageDir, { recursive: true, force: true });
-        } catch {
-          // Ignore stage cleanup errors.
-        }
         if (this.#activeJobId === jobId) {
           this.#activeJobId = null;
         }

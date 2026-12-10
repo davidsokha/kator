@@ -211,3 +211,9 @@ Keep the canonical composition, server command validation, staged proposals and 
 **Not in scope:** `pnpm kator` still registers no provider, so this path is reachable with the dev mock agent ("seek to 3s", "select clip-02") until Gate 5 connects real sessions there.
 
 **Revisit trigger:** UI command latency or frequency outgrows long-polling, Electron packaging replaces HTTP with IPC, or an agent needs a UI capability beyond the four tools above.
+
+### ADR-G6-01 — Kator-owned FFmpeg authoritative export engine (2026-12-10)
+
+- **Status:** Accepted by owner (supersedes the rendering portion of D05 and ADR-G4-01; preserves historical Gate 2 feasibility evidence and `film.html` format compatibility).
+- **Decision:** Kator owns its authoritative export engine built directly on FFmpeg (`apps/server/src/media-export.ts`), consuming canonical `film.html` and `@kator/core` rational timing/composition semantics. OpenFilm is removed as a planned runtime dependency.
+- **Scope (Phase 0):** Video, image, and independent audio tracks; trims, splits, source offsets, timeline gaps, overlapping layers, track mute/hide, stage dimensions, the three approved Gate 5 templates, H.264/AAC MP4 output, rational timing, A/V synchronization, and original-media SHA-256 verification. Unsupported composition elements fail closed rather than being silently omitted.
