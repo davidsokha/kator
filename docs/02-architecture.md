@@ -2,7 +2,7 @@
 
 ## Baseline decisions
 
-TypeScript-first, React for initial reuse, Electron for the initial desktop packaging after Phase 0. Adopt T3 Code's local provider orchestration selectively, OpenFilm's video editor/composition/rendering path initially, and UI SDK as a headless interaction layer. Do not start a Rust rewrite, Tauri migration or new NLE engine. Native workers, a custom Canvas timeline and other frameworks require evidence of a bottleneck or a material reuse advantage.
+TypeScript-first, React for initial reuse, Electron for the initial desktop packaging after Phase 0. Adopt T3 Code's local provider orchestration selectively, OpenFilm's composition/rendering path initially (Kator owns the editor UI per ADR-G4-01), and UI SDK as a headless interaction layer. Do not start a Rust rewrite, Tauri migration or new NLE engine. Native workers, a custom Canvas timeline and other frameworks require evidence of a bottleneck or a material reuse advantage.
 
 The execution environment that owns the project files owns project mutations, provider processes and render jobs. Browser/desktop clients are thin clients of a typed local server. Persistent editing does not depend on the UI being open.
 
@@ -56,7 +56,7 @@ Core should be testable without an agent, browser or database; rendering-depende
 | OpenFilm | `film.html` project model, overrides, deterministic procedural frame contract, preview/export; the editor UI is Kator-owned ([ADR-G4-01](08-roadmap-decisions.md#adr-g4-01--kator-owned-editor-workspace-instead-of-openfilms-editor-ui)) | Format semantics and time precision, edit hooks, audio/video support, renderer isolation and practical performance |
 | UI SDK | Resizing, multi-select, focus/keyboard, inspector interactions and agent UI tools | Pinned beta API, React adapter, browser/runtime support and license |
 
-Prefer a supported upstream API or package when available; otherwise use a narrow vendored adapter with recorded upstream commit and license. A permanent fork is a gate outcome, not a starting assumption. Keep upstream patches small, independently tested and documented. Do not copy unrelated T3 features or replace OpenFilm's entire UI to achieve theoretical architectural purity.
+Prefer a supported upstream API or package when available; otherwise use a narrow vendored adapter with recorded upstream commit and license. A permanent fork is a gate outcome, not a starting assumption. Keep upstream patches small, independently tested and documented. Do not copy unrelated T3 features. The Kator-owned editor is an accepted narrow response to OpenFilm's non-embeddable studio UI, not a new rendering engine.
 
 ## UX/UI ownership
 

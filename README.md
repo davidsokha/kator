@@ -6,15 +6,47 @@
 
 **The agent-native video editing IDE.** Local-first. Human-controlled. Agent-powered.
 
-**Documentation baseline:** 2026-12-08 · v0.2-draft · Phase 0 Gate 1 readiness
-
-Kator is a desktop-oriented video editing workspace where people and locally authenticated AI agents share an editable, non-destructive project. It combines the agent orchestration patterns of T3 Code, OpenFilm's creative runtime and project format, and UI SDK's interaction behaviors. Kator Core supplies deterministic editing commands, compact media context, validation, and reviewable revisions so routine work does not depend on expensive models.
-
-This repository currently holds the baseline specifications, static Gate 1 upstream audit, and a minimal four-package Phase 0 TypeScript/React workspace skeleton. No application runtime, benchmark, or upstream runtime integration has passed Phase 0 gates yet.
+Kator is a desktop-oriented video editing workspace where people and locally authenticated AI agents share an editable, non-destructive project. Deterministic editing commands, compact context and reviewable revisions let the model focus on creative intent rather than frame arithmetic.
 
 ## Project status
 
-Experimental, pre-implementation. Intended public GitHub repository: `davidsokha/kator`. No binaries or application are available yet. See [Gate 1 audit](docs/gate-1-audit.md), [launch checklist](docs/launch-checklist.md), [brand guidelines](BRAND.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md), and [third-party notices](THIRD_PARTY_NOTICES.md).
+Experimental Phase 0 source-runnable prototype; no installer or supported release. See the [current gate status and evidence](docs/launch-checklist.md) for acceptance and outstanding blockers. The first milestone is an integrated import, agent proposal, manual refinement and verified MP4 export workflow; that complete editor workflow is not yet accepted.
+
+## What works today
+
+- Create and reopen local projects; link original video, image and audio files without copying or modifying them. Detect missing or changed originals on reopen.
+- React editing workspace with media bin, preview, DOM timeline, inspector, agent chat and proposal review.
+- Move, trim, split and nudge clips; revision-aware undo/redo; optimistic manual edits with ordered server validation and rollback on refusal.
+- Change stage dimensions, resize track rows, lock, mute or hide tracks. Mute/hide currently affect preview only; export parity is pending.
+- Server-generated audio waveform peaks, media thumbnails and timeline filmstrips, under the same per-asset grant as preview media.
+- Server-side proposal staging, review, checkpoint/restore and native Codex/Claude adapters. Both providers passed controlled application-path acceptance using their own sign-in; the normal project launcher does not yet register providers.
+
+The isolated OpenFilm rendering harness demonstrated MP4 export and timing feasibility. Integrated editor export, scoped provider-to-UI routing, reviewed visual baselines, the complete economy workflow, performance/privacy/security exit evidence and desktop packaging are not complete.
+
+## Run from source
+
+Requires Node.js 22 (at least 22.18.0), pnpm 11.20.0, Git, and FFmpeg with ffprobe on PATH. From the repository root:
+
+```sh
+pnpm install
+pnpm kator "path/to/My Film.kator" --media path/to/footage
+```
+
+Use a new or empty project folder. Run the editor command printed by the server in a second terminal, using the same shell/environment variable syntax appropriate to your OS, and open the printed browser address. Keep both processes running. To reopen later:
+
+```sh
+pnpm kator "path/to/My Film.kator"
+```
+
+Files directly inside the media folder are linked in place. Video and image clips are placed end to end at the first video's frame rate; audio files are registered but not placed automatically. Import into an existing project is not supported. Runtime and recovery state live outside the project folder (`KATOR_STATE_DIR` overrides the location). The launcher refuses live agent requests rather than silently using a mock or paid API.
+
+Drag clips or their edges to move or trim. Use S to split, Q/W to trim to the playhead, comma/period to nudge, Space to play/pause and Ctrl/Cmd+Z to undo. Manual undo reverses the affected edit; checkpoint restore and proposal-approval undo use checkpoint restoration. The server owns accepted creative revisions.
+
+## Architecture
+
+Four TypeScript workspace packages: `apps/web` (React workspace), `apps/server` (local authority and provider sessions), `packages/contracts` (typed contracts), and `packages/kator-core` (deterministic editing). `film.html` is the canonical composition; Git tracks lightweight creative history and SQLite holds runtime/recovery state.
+
+Kator owns its editor UI, using pinned UI SDK wrappers and Phosphor icons. OpenFilm supplies the format and isolated rendering feasibility path; T3 Code informs the native provider adapters. Existing provider-managed sign-in is preferred, API keys are optional, and Docker/gateway controls are test infrastructure rather than a production prerequisite. Production containment and applicable provider terms remain release requirements. See [architecture](docs/02-architecture.md), [Gate 3 scope review](docs/gate-3-scope-review.md), and [native application evidence](docs/evidence/gate-3/native-app-live.json).
 
 ## Read in this order
 
@@ -34,9 +66,21 @@ Experimental, pre-implementation. Intended public GitHub repository: `davidsokha
 | [12 — Release and maintenance](docs/12-release-maintenance.md) | Upstream governance, packaging, updates and support |
 | [AGENTS.md](AGENTS.md) | Working rules for coding agents implementing this specification |
 
+## Development checks
+
+```sh
+pnpm check:baseline
+pnpm fmt:check
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+The baseline check requires Python 3. Routine CI uses mock providers; real model calls are separately consent-gated. See [contributing](CONTRIBUTING.md) and [testing and evaluation](docs/07-testing-evaluation.md).
+
 ## Privacy and community
 
-Local editing and rendering must not require a Kator account or telemetry service. Phase 0 uses bounded local diagnostics and no remote product analytics or automatic crash reporting. Remote AI providers may receive explicitly approved context. See [privacy commitments](PRIVACY.md) and [community code of conduct](CODE_OF_CONDUCT.md). These are pre-implementation requirements, not verified application behavior.
+Local editing and rendering must not require a Kator account or analytics service. Phase 0 prohibits remote product analytics and automatic crash reporting. Remote AI providers may receive explicitly approved context; local authentication does not mean local inference. These are requirements, not a claim that the prototype has passed all privacy/security tests. See [privacy commitments](PRIVACY.md), [security](SECURITY.md), and [community code of conduct](CODE_OF_CONDUCT.md).
 
 ## License and branding
 
@@ -52,24 +96,3 @@ The Kator name, logo and wordmark identify the official project. See [trademark 
 - **Deferred:** deliberately outside the Phase 0 scope.
 
 If a feasibility gate contradicts a baseline assumption, record evidence and amend the decision before expanding implementation. Favor a smaller working integration over a new abstraction or a permanent upstream fork.
-
-## First milestone
-
-Import three local clips, ask Codex for a 30-second showcase, inspect and accept a proposed edit, manually adjust a clip or title, then export a playable MP4. A second provider should exercise the same editing contract if adapter reuse is feasible. The prototype must preserve originals, reject stale edits, isolate generated content and report resource usage.
-
-
-### Open a project in the editor
-
-Requires Node.js 22, pnpm, Git and ffmpeg (for `ffprobe`). From the repository root:
-
-```sh
-pnpm install
-pnpm kator "path/to/My Film.kator" --media path/to/footage   # create a project
-pnpm kator "path/to/My Film.kator"                           # reopen it later
-```
-
-The command prints how to start the editor page in a second terminal; open the printed address in a browser. A new project must go into an empty or new folder. Video and image files directly inside the media folder are linked in place, never copied or changed. They are placed end to end on the timeline at the first video's frame rate. Audio files are registered but not placed yet. On reopen, Kator checks each original against its recorded hash; missing or changed media stays in the project and shows as unavailable. Runtime and recovery state is kept outside the project folder (`KATOR_STATE_DIR` overrides the location). Agent sessions are not connected in this mode yet, and importing into an existing project is not supported yet. In the editor, drag clips to move them, drag their edges to trim, and press `S` to split at the playhead; Ctrl/Cmd+Z undoes the last edit on the clips it changed, keeping other changes made since. Every edit, undo and redo is a new project revision checked by the server.
-
-### Gate 3 provider work
-
-The [Gate 3 scope review](docs/gate-3-scope-review.md) records the pinned T3 Code comparison and corrective plan. Prove the smallest local Codex App Server conversation with scoped editing tools first, then validate Claude against the same contract where officially supported. Existing provider-managed sign-in is preferred when it can be used inside the security boundary. API keys are optional. Docker and the gateway serve as test infrastructure. Both providers passed the nine authenticated acceptance checks with their own native sign-in. Claude Code passed first, through the documented CLI and MCP interfaces ([evidence](docs/gate-3-claude-preflight.md)). Codex passed through the App Server ([evidence](docs/gate-3-evidence.md#authenticated-codex-acceptance-2026-12-08)). The application adapters now use these native routes with the providers' own sign-in and pass offline and live ([evidence](docs/evidence/gate-3/native-app-live.json)). Production containment remains pending.

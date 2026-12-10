@@ -1,0 +1,924 @@
+import { spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ProjectMetadata } from '@kator/contracts';
+import { type MediaGrantSigner, parseByteRange } from './media-access.js';
+
+/**
+ * Gate 6 / Track C (PERF-03 / PERF-04) — Lightweight 540p short-GOP H.264 proxy & contact-sheet
+ * pipeline with verified hardware-encoder probing, atomic publication, and bounded disk cache.
+ *
+ * All derived files live inside an explicit Kator-owned cache directory and are keyed by
+ * `fingerprint + profile + algorithmVersion`. Originals are strictly read-only and never modified.
+ */
+
+export const PROXY_ALGORITHM_VERSION = 'kator-proxy-v1';
+export const CONTACT_SHEET_ALGORITHM_VERSION = 'kator-sheet-v1';
+export const DEFAULT_PROXY_MAX_HEIGHT = 540;
+export const DEFAULT_GOP_SECONDS = 0.5;
+export const DEFAULT_CACHE_BUDGET_BYTES = 512 * 1024 * 1024; // 512 MiB
+export const DEFAULT_MIN_DISK_HEADROOM_BYTES = 128 * 1024 * 1024; // 128 MiB
+export const DEFAULT_LOW_PROFILE_CONCURRENCY = 1;
+export const DEFAULT_MAX_QUEUED_JOBS = 8;
+
+export const MEDIA_PROXY_ROUTE =
+  /^\/api\/projects\/([A-Za-z0-9._-]{1,128})\/media\/([A-Za-z0-9._-]{1,128})\/proxy$/;
+export const MEDIA_CONTACT_SHEET_ROUTE =
+  /^\/api\/projects\/([A-Za-z0-9._-]{1,128})\/media\/([A-Za-z0-9._-]{1,128})\/contact-sheet$/;
+
+export type VideoEncoderBackend =
+  'h264_qsv' | 'h264_amf' | 'h264_nvenc' | 'h264_videotoolbox' | 'libx264';
+
+export interface EncoderProbeResult {
+  readonly encoder: VideoEncoderBackend;
+  readonly hardware: boolean;
+  readonly testedCandidates: readonly VideoEncoderBackend[];
+}
+
+export interface ProxyCacheKeyInput {
+  readonly fingerprint: string;
+  readonly profile: string;
+  readonly algorithmVersion: string;
+}
+
+export interface ContactSheetMetadata {
+  readonly key: string;
+  readonly fingerprint: string;
+  readonly intervalSeconds: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly tileWidth: number;
+  readonly tileHeight: number;
+  readonly frameCount: number;
+  readonly durationSeconds: number;
+  readonly imagePath: string;
+}
+
+/** Deterministic hex cache key from asset fingerprint, profile, and algorithm version. */
+export function buildDerivedCacheKey(input: ProxyCacheKeyInput): string {
+  return createHash('sha256')
+    .update(`${input.algorithmVersion}\0${input.profile}\0${input.fingerprint}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+/** Computes a ~0.5s GOP length in frames for the given frame rate (minimum 1). */
+export function computeShortGopFrames(fps: number, gopSeconds = DEFAULT_GOP_SECONDS): number {
+  const safeFps = Number.isFinite(fps) && fps > 0 ? fps : 30;
+  return Math.max(1, Math.round(safeFps * gopSeconds));
+}
+
+/** Builds FFmpeg arguments for a 540p short-GOP H.264 editing proxy. */
+export function buildProxyFfmpegArgs(input: {
+  readonly sourcePath: string;
+  readonly outputPath: string;
+  readonly encoder: VideoEncoderBackend;
+  readonly fps?: number | undefined;
+  readonly maxHeight?: number | undefined;
+}): string[] {
+  const gop = computeShortGopFrames(input.fps ?? 30);
+  const maxHeight = input.maxHeight ?? DEFAULT_PROXY_MAX_HEIGHT;
+  const scaleFilter = `scale=-2:'min(${String(maxHeight)},ih)'`;
+
+  const encoderArgs: string[] =
+    input.encoder === 'libx264'
+      ? ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'fastdecode', '-crf', '23', '-bf', '0']
+      : ['-c:v', input.encoder, '-bf', '0'];
+
+  return [
+    '-v',
+    'error',
+    '-nostdin',
+    '-y',
+    '-i',
+    input.sourcePath,
+    '-vf',
+    scaleFilter,
+    '-pix_fmt',
+    'yuv420p',
+    ...encoderArgs,
+    '-g',
+    String(gop),
+    '-keyint_min',
+    String(gop),
+    '-sc_threshold',
+    '0',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '128k',
+    '-movflags',
+    '+faststart',
+    '-f',
+    'mp4',
+    input.outputPath,
+  ];
+}
+
+/** Builds FFmpeg arguments for a low-resolution JPEG contact sheet. */
+export function buildContactSheetFfmpegArgs(input: {
+  readonly sourcePath: string;
+  readonly outputPath: string;
+  readonly intervalSeconds: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly tileWidth?: number;
+  readonly tileHeight?: number;
+}): string[] {
+  const tileWidth = input.tileWidth ?? 160;
+  const tileHeight = input.tileHeight ?? 90;
+  const fpsExpr = `1/${String(Math.max(0.25, input.intervalSeconds))}`;
+  const filter = `fps=${fpsExpr},scale=${String(tileWidth)}:${String(tileHeight)}:force_original_aspect_ratio=decrease,pad=${String(tileWidth)}:${String(tileHeight)}:(ow-iw)/2:(oh-ih)/2,tile=${String(input.cols)}x${String(input.rows)}`;
+
+  return [
+    '-v',
+    'error',
+    '-nostdin',
+    '-y',
+    '-i',
+    input.sourcePath,
+    '-vf',
+    filter,
+    '-frames:v',
+    '1',
+    '-q:v',
+    '6',
+    input.outputPath,
+  ];
+}
+
+function runFfmpeg(
+  args: readonly string[],
+  options: {
+    readonly ffmpegBin?: string | undefined;
+    readonly timeoutMs?: number | undefined;
+    readonly signal?: AbortSignal | undefined;
+    readonly maxOutputPath?: string | undefined;
+    readonly maxOutputBytes?: number | undefined;
+  } = {},
+): Promise<void> {
+  const bin = options.ffmpegBin ?? 'ffmpeg';
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  return new Promise<void>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new Error('FFmpeg job aborted'));
+      return;
+    }
+    const child = spawn(bin, [...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const stderrChunks: Buffer[] = [];
+    let settled = false;
+    let pendingError: Error | null = null;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (sizeMonitor) clearInterval(sizeMonitor);
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (err) reject(err);
+      else resolve();
+    };
+
+    const killAndWait = (err: Error) => {
+      if (pendingError) return;
+      pendingError = err;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Process may already have exited.
+      }
+      // Fallback guard if OS never delivers close after SIGKILL.
+      setTimeout(() => finish(err), 2000).unref();
+    };
+
+    const onAbort = () => killAndWait(new Error('FFmpeg job aborted'));
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+
+    const timer = setTimeout(() => killAndWait(new Error('FFmpeg job timed out')), timeoutMs);
+
+    const sizeMonitor =
+      options.maxOutputPath && options.maxOutputBytes && options.maxOutputBytes > 0
+        ? setInterval(() => {
+            try {
+              const stat = fs.statSync(options.maxOutputPath!);
+              if (stat.size > options.maxOutputBytes!) {
+                killAndWait(new Error('DERIVED_ARTIFACT_TOO_LARGE'));
+              }
+            } catch {
+              // File may not exist yet.
+            }
+          }, 250)
+        : null;
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderrChunks.length < 16) stderrChunks.push(chunk);
+    });
+    child.on('error', (err) => finish(pendingError ?? err));
+    child.on('close', (code) => {
+      if (pendingError) {
+        finish(pendingError);
+      } else if (code === 0) {
+        finish();
+      } else {
+        const msg = Buffer.concat(stderrChunks).toString('utf8').trim();
+        finish(new Error(`ffmpeg exited with code ${String(code)}${msg ? `: ${msg}` : ''}`));
+      }
+    });
+  });
+}
+
+/**
+ * Probes hardware H.264 encoders using a real short synthetic encode rather than capability lists.
+ * Falls back deterministically to `libx264` when no hardware encoder succeeds.
+ */
+export async function probeH264Encoder(
+  options: {
+    readonly ffmpegBin?: string;
+    readonly candidates?: readonly VideoEncoderBackend[];
+    readonly timeoutMs?: number;
+    readonly signal?: AbortSignal | undefined;
+  } = {},
+): Promise<EncoderProbeResult> {
+  const candidates: readonly VideoEncoderBackend[] =
+    options.candidates ??
+    (process.platform === 'darwin'
+      ? ['h264_videotoolbox']
+      : ['h264_qsv', 'h264_amf', 'h264_nvenc']);
+
+  const tested: VideoEncoderBackend[] = [];
+  for (const candidate of candidates) {
+    if (options.signal?.aborted) {
+      throw new Error('FFmpeg job aborted');
+    }
+    tested.push(candidate);
+    try {
+      await runFfmpeg(
+        [
+          '-v',
+          'error',
+          '-nostdin',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc=duration=0.2:size=320x180:rate=30',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:v',
+          candidate,
+          '-bf',
+          '0',
+          '-f',
+          'null',
+          '-',
+        ],
+        {
+          ffmpegBin: options.ffmpegBin,
+          timeoutMs: options.timeoutMs ?? 5000,
+          signal: options.signal,
+        },
+      );
+      return { encoder: candidate, hardware: candidate !== 'libx264', testedCandidates: tested };
+    } catch (err) {
+      if (options.signal?.aborted) throw err;
+      // Candidate unsupported or failed; try next.
+    }
+  }
+
+  return { encoder: 'libx264', hardware: false, testedCandidates: tested };
+}
+
+/**
+ * Verifies that `filePath` matches `expectedSha256` (streaming, cancellable, fail-closed).
+ * Malformed non-64-hex SHA-256 strings fail closed and return `false`.
+ */
+export async function verifyFileSha256(
+  filePath: string,
+  expectedSha256: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const normalized = expectedSha256.replace(/^sha256:/i, '').toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(normalized)) return false;
+  if (signal?.aborted) return false;
+  return new Promise<boolean>((resolve) => {
+    const hash = createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    const onAbort = () => {
+      stream.destroy();
+      resolve(false);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', () => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(false);
+    });
+    stream.on('end', () => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(hash.digest('hex') === normalized);
+    });
+  });
+}
+
+/** Parses an ffprobe rational string like `"30000/1001"` into a positive number, or `null`. */
+export function parseFpsRational(value: string | undefined): number | null {
+  if (!value) return null;
+  const parts = value.split('/');
+  if (parts.length === 2) {
+    const num = Number(parts[0]);
+    const den = Number(parts[1]);
+    if (Number.isFinite(num) && Number.isFinite(den) && num > 0 && den > 0) return num / den;
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * Asynchronously probes source video timing via ffprobe and applies an initial Phase 0
+ * CFR screening heuristic (refuses >2% divergence between `r_frame_rate` and `avg_frame_rate`).
+ * Cancellable via `signal` so it never blocks the Node.js event loop or server shutdown.
+ */
+export function assertSupportedSourceTiming(
+  sourcePath: string,
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  } = {},
+): Promise<{ readonly fps: number }> {
+  const bin = options.ffprobeBin ?? 'ffprobe';
+  const timeoutMs = options.timeoutMs ?? 10_000;
+  return new Promise<{ readonly fps: number }>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new Error('FFprobe job aborted'));
+      return;
+    }
+    const child = spawn(
+      bin,
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'stream=r_frame_rate,avg_frame_rate',
+        '-of',
+        'json',
+        sourcePath,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const stdoutChunks: Buffer[] = [];
+    let settled = false;
+    let pendingError: Error | null = null;
+
+    const finish = (err?: Error, value?: { readonly fps: number }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(value!);
+    };
+
+    const killAndWait = (err: Error) => {
+      if (pendingError) return;
+      pendingError = err;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      setTimeout(() => finish(err), 2000).unref();
+    };
+
+    const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => killAndWait(new Error('SOURCE_TIMING_PROBE_FAILED')), timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+    child.on('error', () => finish(pendingError ?? new Error('SOURCE_TIMING_PROBE_FAILED')));
+    child.on('close', (code) => {
+      if (pendingError) {
+        finish(pendingError);
+        return;
+      }
+      if (code !== 0) {
+        finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(Buffer.concat(stdoutChunks).toString('utf8')) as {
+          streams?: { r_frame_rate?: string; avg_frame_rate?: string }[];
+        };
+        const stream = parsed.streams?.[0];
+        const rFps = parseFpsRational(stream?.r_frame_rate);
+        const avgFps = parseFpsRational(stream?.avg_frame_rate);
+        if (!rFps) {
+          finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
+          return;
+        }
+        if (avgFps && Math.abs(rFps - avgFps) / rFps > 0.02) {
+          finish(new Error('UNSUPPORTED_VFR_TIMING'));
+          return;
+        }
+        finish(undefined, { fps: avgFps ?? rFps });
+      } catch {
+        finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
+      }
+    });
+  });
+}
+
+/** Checks that `dir` has at least `minBytes` of available disk headroom. */
+export function assertDiskHeadroom(dir: string, minBytes: number): void {
+  if (minBytes <= 0 || typeof fs.statfsSync !== 'function') return;
+  try {
+    const stat = fs.statfsSync(dir);
+    const available = stat.bavail * stat.bsize;
+    if (Number.isFinite(available) && available < minBytes) {
+      throw new Error('INSUFFICIENT_DISK_SPACE');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'INSUFFICIENT_DISK_SPACE') throw err;
+    // Ignore statfs errors on virtual filesystems.
+  }
+}
+
+/**
+ * Enforces a bounded disk budget inside an owned derived-media directory.
+ * Deletes oldest files (by mtime) not in `activePaths` until total size <= `maxBytes`.
+ */
+export function enforceCacheBudget(
+  cacheDir: string,
+  maxBytes: number,
+  activePaths: ReadonlySet<string> = new Set(),
+): { readonly removedFiles: number; readonly remainingBytes: number } {
+  if (!fs.existsSync(cacheDir)) return { removedFiles: 0, remainingBytes: 0 };
+  const entries: { fullPath: string; size: number; mtimeMs: number }[] = [];
+  let totalBytes = 0;
+
+  for (const name of fs.readdirSync(cacheDir)) {
+    // Only manage Kator-owned derived artifacts; skip subdirectories.
+    if (!name.startsWith('kator-')) continue;
+    const fullPath = path.join(cacheDir, name);
+    try {
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile()) continue;
+      totalBytes += stat.size;
+      entries.push({ fullPath, size: stat.size, mtimeMs: stat.mtimeMs });
+    } catch {
+      // Ignore vanished files.
+    }
+  }
+
+  if (totalBytes <= maxBytes) return { removedFiles: 0, remainingBytes: totalBytes };
+
+  entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let removedFiles = 0;
+  for (const entry of entries) {
+    if (totalBytes <= maxBytes) break;
+    if (activePaths.has(entry.fullPath)) continue;
+    try {
+      fs.unlinkSync(entry.fullPath);
+      totalBytes -= entry.size;
+      removedFiles += 1;
+    } catch {
+      // Ignore locked files.
+    }
+  }
+
+  return { removedFiles, remainingBytes: totalBytes };
+}
+
+export class MediaProxyManager {
+  readonly #cacheDir: string;
+  readonly #maxBudgetBytes: number;
+  readonly #minHeadroomBytes: number;
+  readonly #maxConcurrentJobs: number;
+  readonly #maxQueuedJobs: number;
+  readonly #ffmpegBin: string;
+
+  #running = 0;
+  readonly #waiting: { readonly resolve: () => void; readonly reject: (err: Error) => void }[] = [];
+  readonly #inflight = new Map<string, Promise<string>>();
+  readonly #leaseCounts = new Map<string, number>();
+  readonly #activeControllers = new Set<AbortController>();
+  #probePromise: Promise<EncoderProbeResult> | null = null;
+
+  constructor(options: {
+    readonly cacheDir: string;
+    readonly maxBudgetBytes?: number;
+    readonly minHeadroomBytes?: number;
+    readonly maxConcurrentJobs?: number;
+    readonly maxQueuedJobs?: number;
+    readonly ffmpegBin?: string;
+  }) {
+    this.#cacheDir = options.cacheDir;
+    this.#maxBudgetBytes = options.maxBudgetBytes ?? DEFAULT_CACHE_BUDGET_BYTES;
+    this.#minHeadroomBytes = options.minHeadroomBytes ?? DEFAULT_MIN_DISK_HEADROOM_BYTES;
+    this.#maxConcurrentJobs = Math.max(
+      1,
+      options.maxConcurrentJobs ?? DEFAULT_LOW_PROFILE_CONCURRENCY,
+    );
+    this.#maxQueuedJobs = Math.max(1, options.maxQueuedJobs ?? DEFAULT_MAX_QUEUED_JOBS);
+    this.#ffmpegBin = options.ffmpegBin ?? 'ffmpeg';
+    fs.mkdirSync(this.#cacheDir, { recursive: true });
+  }
+
+  /** Acquires a reference-counted lease protecting an in-use derived file from cache eviction. */
+  acquireLease(filePath: string): () => void {
+    this.#leaseCounts.set(filePath, (this.#leaseCounts.get(filePath) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.#leaseCounts.get(filePath) ?? 1) - 1;
+      if (next <= 0) {
+        this.#leaseCounts.delete(filePath);
+        // Reconcile cache budget once the last lease on a file is released.
+        enforceCacheBudget(this.#cacheDir, this.#maxBudgetBytes, this.#leasedPathSet());
+      } else {
+        this.#leaseCounts.set(filePath, next);
+      }
+    };
+  }
+
+  #leasedPathSet(): ReadonlySet<string> {
+    return new Set(this.#leaseCounts.keys());
+  }
+
+  /** Cancels all active and queued background media jobs (e.g. on server shutdown). */
+  cancelAll(): void {
+    for (const ac of this.#activeControllers) {
+      ac.abort();
+    }
+    this.#activeControllers.clear();
+    while (this.#waiting.length > 0) {
+      this.#waiting.shift()?.reject(new Error('FFmpeg job cancelled'));
+    }
+  }
+
+  getEncoder(signal?: AbortSignal): Promise<EncoderProbeResult> {
+    if (!this.#probePromise) {
+      this.#probePromise = probeH264Encoder({ ffmpegBin: this.#ffmpegBin, signal }).catch((err) => {
+        this.#probePromise = null;
+        throw err;
+      });
+    }
+    return this.#probePromise;
+  }
+
+  async #withSlot<T>(
+    task: (signal: AbortSignal) => Promise<T>,
+    externalSignal?: AbortSignal,
+  ): Promise<T> {
+    if (this.#running >= this.#maxConcurrentJobs) {
+      if (this.#waiting.length >= this.#maxQueuedJobs) {
+        throw new Error('MEDIA_JOB_QUEUE_FULL');
+      }
+      await new Promise<void>((resolve, reject) => this.#waiting.push({ resolve, reject }));
+    }
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    this.#activeControllers.add(controller);
+    this.#running += 1;
+    try {
+      return await task(controller.signal);
+    } finally {
+      this.#activeControllers.delete(controller);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+      this.#running -= 1;
+      this.#waiting.shift()?.resolve();
+    }
+  }
+
+  #leasedBytes(): number {
+    let total = 0;
+    for (const filePath of this.#leaseCounts.keys()) {
+      try {
+        const stat = fs.statSync(filePath);
+        if (stat.isFile()) total += stat.size;
+      } catch {
+        // Ignore non-existent leased target paths.
+      }
+    }
+    return total;
+  }
+
+  /**
+   * Shared derived-media generation lifecycle for both proxies and contact sheets:
+   * 1. Check disk headroom and remaining aggregate cache budget (after leased files)
+   * 2. Verify original SHA-256 (fail-closed, cancellable)
+   * 3. Run generator into a `.tmp` file with active size monitoring & cancellation
+   * 4. Validate output size <= remaining aggregate capacity
+   * 5. Publish atomically via `renameSync` and reconcile cache budget
+   */
+  async #generateDerivedAtomically(input: {
+    readonly finalPath: string;
+    readonly tmpPrefix: string;
+    readonly ext: string;
+    readonly sourcePath: string;
+    readonly fingerprint: string;
+    readonly signal?: AbortSignal | undefined;
+    readonly produce: (
+      tmpPath: string,
+      jobSignal: AbortSignal,
+      remainingCapacityBytes: number,
+    ) => Promise<void>;
+  }): Promise<string> {
+    if (fs.existsSync(input.finalPath)) return input.finalPath;
+    const existing = this.#inflight.get(input.finalPath);
+    if (existing) return existing;
+
+    const promise = this.#withSlot(async (jobSignal) => {
+      if (fs.existsSync(input.finalPath)) return input.finalPath;
+      assertDiskHeadroom(this.#cacheDir, this.#minHeadroomBytes);
+      const remainingCapacity = this.#maxBudgetBytes - this.#leasedBytes();
+      if (remainingCapacity <= 0) {
+        throw new Error('INSUFFICIENT_CACHE_BUDGET');
+      }
+      const intact = await verifyFileSha256(input.sourcePath, input.fingerprint, jobSignal);
+      if (jobSignal.aborted) throw new Error('FFmpeg job aborted');
+      if (!intact) throw new Error('ORIGINAL_MEDIA_CHANGED');
+
+      const tmpPath = path.join(
+        this.#cacheDir,
+        `${input.tmpPrefix}.tmp.${String(process.pid)}.${randomBytes(4).toString('hex')}.${input.ext}`,
+      );
+      const releaseFinal = this.acquireLease(input.finalPath);
+      const releaseTmp = this.acquireLease(tmpPath);
+      try {
+        await input.produce(tmpPath, jobSignal, remainingCapacity);
+        const outSize = fs.statSync(tmpPath).size;
+        if (outSize > remainingCapacity) {
+          throw new Error('DERIVED_ARTIFACT_TOO_LARGE');
+        }
+        fs.renameSync(tmpPath, input.finalPath);
+        enforceCacheBudget(this.#cacheDir, this.#maxBudgetBytes, this.#leasedPathSet());
+        return input.finalPath;
+      } catch (err) {
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {
+          // Ignore cleanup errors.
+        }
+        throw err;
+      } finally {
+        releaseTmp();
+        releaseFinal();
+      }
+    }, input.signal).finally(() => {
+      this.#inflight.delete(input.finalPath);
+    });
+
+    this.#inflight.set(input.finalPath, promise);
+    return promise;
+  }
+
+  /**
+   * Returns the path to a 540p short-GOP proxy, generating it atomically if not yet cached.
+   * Cancelled or failed jobs wait for FFmpeg termination, clean up temp files, and never publish partial output.
+   */
+  async ensureProxy(input: {
+    readonly sourcePath: string;
+    readonly fingerprint: string;
+    readonly fps?: number;
+    readonly forceSoftware?: boolean;
+    readonly signal?: AbortSignal;
+  }): Promise<string> {
+    const gop = computeShortGopFrames(input.fps ?? 30);
+    const key = buildDerivedCacheKey({
+      fingerprint: input.fingerprint,
+      profile: `540p-h264-g${String(gop)}`,
+      algorithmVersion: PROXY_ALGORITHM_VERSION,
+    });
+    const finalPath = path.join(this.#cacheDir, `kator-proxy-${key}.mp4`);
+    return this.#generateDerivedAtomically({
+      finalPath,
+      tmpPrefix: `kator-proxy-${key}`,
+      ext: 'mp4',
+      sourcePath: input.sourcePath,
+      fingerprint: input.fingerprint,
+      signal: input.signal,
+      produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
+        const timing = await assertSupportedSourceTiming(input.sourcePath, { signal: jobSignal });
+        const effectiveFps = input.fps ?? timing.fps;
+        const encoder: VideoEncoderBackend = input.forceSoftware
+          ? 'libx264'
+          : (await this.getEncoder(jobSignal)).encoder;
+        const args = buildProxyFfmpegArgs({
+          sourcePath: input.sourcePath,
+          outputPath: tmpPath,
+          encoder,
+          fps: effectiveFps,
+        });
+        try {
+          await runFfmpeg(args, {
+            ffmpegBin: this.#ffmpegBin,
+            signal: jobSignal,
+            maxOutputPath: tmpPath,
+            maxOutputBytes: remainingCapacityBytes,
+          });
+        } catch (err) {
+          if (encoder !== 'libx264' && !jobSignal.aborted) {
+            const swArgs = buildProxyFfmpegArgs({
+              sourcePath: input.sourcePath,
+              outputPath: tmpPath,
+              encoder: 'libx264',
+              fps: effectiveFps,
+            });
+            await runFfmpeg(swArgs, {
+              ffmpegBin: this.#ffmpegBin,
+              signal: jobSignal,
+              maxOutputPath: tmpPath,
+              maxOutputBytes: remainingCapacityBytes,
+            });
+          } else {
+            throw err;
+          }
+        }
+      },
+    });
+  }
+
+  /**
+   * Generates or returns a cached low-resolution JPEG contact sheet for fast-drag scrubbing.
+   */
+  async ensureContactSheet(input: {
+    readonly sourcePath: string;
+    readonly fingerprint: string;
+    readonly durationSeconds: number;
+    readonly signal?: AbortSignal;
+  }): Promise<ContactSheetMetadata> {
+    const duration = Math.max(0.5, input.durationSeconds);
+    const maxFrames = 60;
+    const intervalSeconds = Math.max(0.5, Math.ceil((duration / maxFrames) * 2) / 2);
+    const frameCount = Math.min(maxFrames, Math.max(1, Math.ceil(duration / intervalSeconds)));
+    const cols = Math.min(10, frameCount);
+    const rows = Math.ceil(frameCount / cols);
+    const tileWidth = 160;
+    const tileHeight = 90;
+
+    const key = buildDerivedCacheKey({
+      fingerprint: input.fingerprint,
+      profile: `sheet-${String(tileWidth)}x${String(tileHeight)}-${String(cols)}x${String(rows)}-${String(intervalSeconds)}s`,
+      algorithmVersion: CONTACT_SHEET_ALGORITHM_VERSION,
+    });
+    const finalPath = path.join(this.#cacheDir, `kator-sheet-${key}.jpg`);
+
+    await this.#generateDerivedAtomically({
+      finalPath,
+      tmpPrefix: `kator-sheet-${key}`,
+      ext: 'jpg',
+      sourcePath: input.sourcePath,
+      fingerprint: input.fingerprint,
+      signal: input.signal,
+      produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
+        const args = buildContactSheetFfmpegArgs({
+          sourcePath: input.sourcePath,
+          outputPath: tmpPath,
+          intervalSeconds,
+          cols,
+          rows,
+          tileWidth,
+          tileHeight,
+        });
+        await runFfmpeg(args, {
+          ffmpegBin: this.#ffmpegBin,
+          signal: jobSignal,
+          maxOutputPath: tmpPath,
+          maxOutputBytes: remainingCapacityBytes,
+        });
+      },
+    });
+
+    return {
+      key,
+      fingerprint: input.fingerprint,
+      intervalSeconds,
+      cols,
+      rows,
+      tileWidth,
+      tileHeight,
+      frameCount,
+      durationSeconds: duration,
+      imagePath: finalPath,
+    };
+  }
+}
+
+function rejectJson(res: ServerResponse, status: number, code: string): void {
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(JSON.stringify({ error: code }));
+}
+
+/**
+ * Streams an already-generated proxy file through the same per-asset grant and byte-range
+ * path as `serveProjectMedia`. Never modifies originals.
+ */
+export function serveDerivedFile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  input: {
+    readonly url: URL;
+    readonly metadata: ProjectMetadata;
+    readonly projectId: string;
+    readonly assetId: string;
+    readonly signer: MediaGrantSigner;
+    readonly filePath: string;
+    readonly contentType: string;
+    readonly acquireLease?: ((filePath: string) => () => void) | undefined;
+  },
+): void {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    rejectJson(res, 405, 'METHOD_NOT_ALLOWED');
+    return;
+  }
+  if (req.headers['sec-fetch-site'] === 'cross-site') {
+    rejectJson(res, 403, 'FORBIDDEN_ORIGIN');
+    return;
+  }
+  if (
+    input.projectId !== input.metadata.projectId ||
+    !input.signer.verify(input.url.searchParams.get('grant'), input.projectId, input.assetId)
+  ) {
+    rejectJson(res, 401, 'UNAUTHORIZED');
+    return;
+  }
+
+  let fd: number;
+  try {
+    fd = fs.openSync(input.filePath, fs.constants.O_RDONLY);
+  } catch {
+    rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
+    return;
+  }
+  let size: number;
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw new Error('not a regular file');
+    size = stat.size;
+  } catch {
+    fs.closeSync(fd);
+    rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
+    return;
+  }
+
+  const headers: Record<string, string> = {
+    'content-type': input.contentType,
+    'accept-ranges': 'bytes',
+    'cache-control': 'private, no-store',
+    'x-content-type-options': 'nosniff',
+    'cross-origin-resource-policy': 'cross-origin',
+  };
+  const range = parseByteRange(
+    typeof req.headers.range === 'string' ? req.headers.range : undefined,
+    size,
+  );
+  if (range === 'unsatisfiable') {
+    fs.closeSync(fd);
+    res.writeHead(416, { ...headers, 'content-range': `bytes */${String(size)}` });
+    res.end();
+    return;
+  }
+  const start = range?.start ?? 0;
+  const end = range?.end ?? size - 1;
+  res.writeHead(range ? 206 : 200, {
+    ...headers,
+    'content-length': String(size === 0 ? 0 : end - start + 1),
+    ...(range ? { 'content-range': `bytes ${String(start)}-${String(end)}/${String(size)}` } : {}),
+  });
+  if (req.method === 'HEAD' || size === 0) {
+    fs.closeSync(fd);
+    res.end();
+    return;
+  }
+  const releaseLease = input.acquireLease?.(input.filePath);
+  const stream = fs.createReadStream('', { fd, start, end, autoClose: true });
+  const releaseOnce = () => releaseLease?.();
+  stream.on('error', () => {
+    releaseOnce();
+    res.destroy();
+  });
+  stream.on('close', releaseOnce);
+  res.on('close', () => {
+    releaseOnce();
+    stream.destroy();
+  });
+  stream.pipe(res);
+}

@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import path from 'node:path';
 import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
   type EditRequest,
@@ -6,10 +8,18 @@ import {
   type ServerHealth,
 } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
+import os from 'node:os';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
+import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media-frames.js';
+import {
+  MEDIA_CONTACT_SHEET_ROUTE,
+  MEDIA_PROXY_ROUTE,
+  MediaProxyManager,
+  serveDerivedFile,
+} from './media-proxy.js';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
@@ -47,6 +57,13 @@ export {
   mediaTypeForPath,
   parseByteRange,
 } from './media-access.js';
+export {
+  FRAMES_CACHE_MARKER,
+  MEDIA_FRAMES_ROUTE,
+  MediaFrameService,
+  MediaFramesError,
+  type MediaFrameRequest,
+} from './media-frames.js';
 export { MockProviderAdapter, type MockScenario } from './agent/mock-adapter.js';
 export { CodexCliAdapter } from './agent/codex-adapter.js';
 export { ClaudeCliAdapter } from './agent/claude-adapter.js';
@@ -171,6 +188,7 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 
 // One grant signing key per runtime, created on first use and never persisted.
 const mediaSigners = new WeakMap<ServerProjectRuntime, MediaGrantSigner>();
+const mediaProxyManagers = new WeakMap<ServerProjectRuntime, MediaProxyManager>();
 
 function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
   let signer = mediaSigners.get(runtime);
@@ -179,6 +197,44 @@ function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
     mediaSigners.set(runtime, signer);
   }
   return signer;
+}
+
+function proxyManagerFor(runtime: ServerProjectRuntime, projectId: string): MediaProxyManager {
+  let manager = mediaProxyManagers.get(runtime);
+  if (!manager) {
+    const safeProjectId = projectId.replace(/[^A-Za-z0-9._-]/g, '_');
+    const cacheDir = path.join(os.tmpdir(), 'kator-derived-cache', safeProjectId);
+    manager = new MediaProxyManager({ cacheDir });
+    mediaProxyManagers.set(runtime, manager);
+  }
+  return manager;
+}
+
+// One preview-frame service per runtime. Frames are cached under the machine-local runtime
+// directory; if that directory were ever inside the project folder (a Git repository), frames are
+// made without a disk cache rather than written there.
+const mediaFrameServices = new WeakMap<ServerProjectRuntime, MediaFrameService>();
+
+/** True when the original is a regular file on disk; never reads or changes it. */
+function originalIsPresent(locator: string): boolean {
+  try {
+    return fs.statSync(locator).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function mediaFramesFor(runtime: ServerProjectRuntime): MediaFrameService {
+  let service = mediaFrameServices.get(runtime);
+  if (!service) {
+    const { projectDir, runtimeDir } = runtime.projectManager;
+    const cacheDir = path.join(runtimeDir, 'derived', 'frames');
+    const relative = path.relative(path.resolve(projectDir), cacheDir);
+    const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
+    service = new MediaFrameService({ cacheDir: insideProject ? null : cacheDir });
+    mediaFrameServices.set(runtime, service);
+  }
+  return service;
 }
 
 function decodeRouteSegment(raw: string): string {
@@ -226,6 +282,9 @@ async function handleProjectApiRequest(
 
   if (subPath === '/media-grants' && req.method === 'POST') {
     // Preview URLs for every registered asset; each grant covers one asset, read-only.
+    // `available` says whether the original is on disk now, so the editor can mark missing
+    // media without trying to play it. It is a stat, not a hash: changed contents are reported
+    // when the project is reopened.
     const signer = mediaSignerFor(runtime);
     const grants = metadata.assets.map((asset) => {
       const { grant, expiresAt } = signer.issue(metadata.projectId, asset.assetId);
@@ -233,6 +292,7 @@ async function handleProjectApiRequest(
         assetId: asset.assetId,
         path: `${encodedPrefix}/media/${encodeURIComponent(asset.assetId)}?grant=${grant}`,
         expiresAt: new Date(expiresAt * 1000).toISOString(),
+        available: originalIsPresent(asset.locator),
       };
     });
     writeJson(res, 200, { grants });
@@ -451,6 +511,140 @@ export function handleLocalRequest(
     return;
   }
 
+  // 540p short-GOP editing proxy using the same per-asset grant as the media route.
+  const proxyMatch = runtime ? MEDIA_PROXY_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && proxyMatch?.[1] && proxyMatch[2]) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      writeJson(res, 403, { error: 'FORBIDDEN_ORIGIN' });
+      return;
+    }
+    const url = new URL(req.url ?? '/', 'http://kator.invalid');
+    const metadata = runtime.projectManager.readState().metadata;
+    const projectId = proxyMatch[1];
+    const assetId = proxyMatch[2];
+    const signer = mediaSignerFor(runtime);
+    if (
+      projectId !== metadata.projectId ||
+      !signer.verify(url.searchParams.get('grant'), projectId, assetId)
+    ) {
+      writeJson(res, 401, { error: 'UNAUTHORIZED' });
+      return;
+    }
+    const asset = metadata.assets.find((item) => item.assetId === assetId);
+    if (!asset) {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
+    const assetFps =
+      asset.duration && asset.duration.rateDenominator > 0
+        ? asset.duration.rateNumerator / asset.duration.rateDenominator
+        : 30;
+    const manager = proxyManagerFor(runtime, projectId);
+    void (async () => {
+      try {
+        const proxyPath = await manager.ensureProxy({
+          sourcePath: asset.locator,
+          fingerprint: asset.sha256,
+          fps: assetFps,
+        });
+        if (res.destroyed || res.writableEnded) return;
+        serveDerivedFile(req, res, {
+          url,
+          metadata,
+          projectId,
+          assetId,
+          signer,
+          filePath: proxyPath,
+          contentType: 'video/mp4',
+          acquireLease: (p) => manager.acquireLease(p),
+        });
+      } catch {
+        if (!res.headersSent && !res.destroyed) {
+          writeJson(res, 503, { error: 'PROXY_UNAVAILABLE' });
+        }
+      }
+    })();
+    return;
+  }
+
+  // Low-resolution JPEG contact sheet for fast-drag scrubbing.
+  const sheetMatch = runtime ? MEDIA_CONTACT_SHEET_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && sheetMatch?.[1] && sheetMatch[2]) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      writeJson(res, 403, { error: 'FORBIDDEN_ORIGIN' });
+      return;
+    }
+    const url = new URL(req.url ?? '/', 'http://kator.invalid');
+    const metadata = runtime.projectManager.readState().metadata;
+    const projectId = sheetMatch[1];
+    const assetId = sheetMatch[2];
+    const signer = mediaSignerFor(runtime);
+    if (
+      projectId !== metadata.projectId ||
+      !signer.verify(url.searchParams.get('grant'), projectId, assetId)
+    ) {
+      writeJson(res, 401, { error: 'UNAUTHORIZED' });
+      return;
+    }
+    const asset = metadata.assets.find((item) => item.assetId === assetId);
+    if (!asset) {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
+    const assetDurationSeconds =
+      asset.duration && asset.duration.rateDenominator > 0
+        ? (Number(asset.duration.ticks) * asset.duration.rateDenominator) /
+          asset.duration.rateNumerator
+        : 10;
+    const manager = proxyManagerFor(runtime, projectId);
+    void (async () => {
+      try {
+        const sheet = await manager.ensureContactSheet({
+          sourcePath: asset.locator,
+          fingerprint: asset.sha256,
+          durationSeconds: Math.max(0.5, assetDurationSeconds),
+        });
+        if (res.destroyed || res.writableEnded) return;
+        if (url.searchParams.get('meta') === '1') {
+          writeJson(res, 200, {
+            assetId,
+            intervalSeconds: sheet.intervalSeconds,
+            cols: sheet.cols,
+            rows: sheet.rows,
+            tileWidth: sheet.tileWidth,
+            tileHeight: sheet.tileHeight,
+            frameCount: sheet.frameCount,
+            durationSeconds: sheet.durationSeconds,
+          });
+          return;
+        }
+        serveDerivedFile(req, res, {
+          url,
+          metadata,
+          projectId,
+          assetId,
+          signer,
+          filePath: sheet.imagePath,
+          contentType: 'image/jpeg',
+          acquireLease: (p) => manager.acquireLease(p),
+        });
+      } catch {
+        if (!res.headersSent && !res.destroyed) {
+          writeJson(res, 503, { error: 'CONTACT_SHEET_UNAVAILABLE' });
+        }
+      }
+    })();
+    return;
+  }
+
   // Waveform peaks use the same per-asset grant as the media they describe.
   const peaksMatch = runtime ? MEDIA_PEAKS_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && peaksMatch?.[1] && peaksMatch[2]) {
@@ -461,6 +655,25 @@ export function handleLocalRequest(
         projectId: peaksMatch[1],
         assetId: peaksMatch[2],
         signer: mediaSignerFor(runtime),
+      });
+    } catch {
+      if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+    }
+    return;
+  }
+
+  // Thumbnails and filmstrip sprites, also behind the per-asset grant.
+  const framesMatch = runtime ? MEDIA_FRAMES_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && framesMatch?.[1] && framesMatch[2] && framesMatch[3]) {
+    try {
+      serveMediaFrames(req, res, {
+        url: new URL(req.url ?? '/', 'http://kator.invalid'),
+        metadata: runtime.projectManager.readState().metadata,
+        projectId: framesMatch[1],
+        assetId: framesMatch[2],
+        kind: framesMatch[3] === 'thumbnail' ? 'thumbnail' : 'filmstrip',
+        signer: mediaSignerFor(runtime),
+        service: mediaFramesFor(runtime),
       });
     } catch {
       if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
@@ -567,7 +780,13 @@ export async function startLocalServer(
     url: `http://${formattedHost}:${String(actualPort)}`,
     close: () =>
       new Promise<void>((resolve, reject) => {
-        // End held UI polls first; otherwise their open requests keep the server from closing.
+        if (runtime) {
+          mediaProxyManagers.get(runtime)?.cancelAll();
+        }
+        // Kill running ffmpeg work first, so its pending requests finish and do not hold the
+        // server open.
+        if (runtime) mediaFrameServices.get(runtime)?.close();
+        // Then end held UI polls; otherwise their open requests keep the server from closing.
         runtime?.sessionManager.close();
         // Their answers are written on a later tick, leaving keep-alive sockets that close()
         // alone would wait out; drop those as soon as they go idle.
