@@ -46,7 +46,7 @@ import {
   type TrackFlag,
   type PlannedEdit,
 } from './edit-planning.js';
-import { Filmstrip, filmstripFrameCount } from './filmstrip.js';
+import { Filmstrip, filmstripFrameCount, filmstripSpriteUrl } from './filmstrip.js';
 import {
   buildWaveformSvgPath,
   getCachedMediaWaveformPeaks,
@@ -638,7 +638,7 @@ const TimelineTracks = memo(function TimelineTracks({
                         <>
                           {media?.filmstripUrl && media.kind === 'video' ? (
                             <Filmstrip
-                              url={`${media.filmstripUrl}?frames=${String(filmstripFrames)}`}
+                              url={filmstripSpriteUrl(media.filmstripUrl, filmstripFrames)}
                               frames={filmstripFrames}
                               widthPx={widthPx}
                               // Row minus clip inset (3 + 3), borders (1 + 1), header and audio strip.

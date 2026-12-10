@@ -73,6 +73,20 @@ function renderPreview(overrides: Partial<PreviewMonitorProps> = {}) {
 }
 
 describe('preview media errors', () => {
+  it('shows the video frame at the playhead, never the media thumbnail as a poster', () => {
+    const project: WorkspaceProjectView = {
+      ...PROJECT,
+      media: PROJECT.media.map((item) => ({
+        ...item,
+        thumbnailUrl: 'http://127.0.0.1:4173/api/projects/proj/media/m1/thumbnail?grant=old',
+      })),
+    };
+    const { view } = renderPreview({ project });
+    const video = view.container.querySelector('video.kator-preview-video');
+    expect(video).not.toBeNull();
+    expect(video?.getAttribute('poster')).toBeNull();
+  });
+
   it('preloads only the next available video without playing it', () => {
     const project: WorkspaceProjectView = {
       ...PROJECT,

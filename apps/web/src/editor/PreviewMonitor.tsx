@@ -511,7 +511,9 @@ export function PreviewMonitor({
               ref={videoRef}
               src={activePreviewUrl}
               crossOrigin="anonymous"
-              poster={active?.media?.thumbnailUrl}
+              // No thumbnail poster: browsers keep a poster up while a paused video sits on its
+              // first frame, so the monitor would show a small sample of a later frame instead
+              // of the frame at the playhead.
               muted={videoMuted}
               data-hidden={pictureHidden ? 'true' : undefined}
               playsInline
