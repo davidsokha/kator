@@ -14,6 +14,7 @@ import {
   computeShortGopFrames,
   enforceCacheBudget,
   probeH264Encoder,
+  verifyFramePtsEquivalence,
   type VideoEncoderBackend,
 } from './media-proxy.js';
 import { createProjectFromMedia } from './project-launch.js';
@@ -454,4 +455,96 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     const tmpFiles = fs.readdirSync(shutdownDir).filter((n) => n.includes('.tmp.'));
     expect(tmpFiles).toHaveLength(0);
   });
+
+  it('refuses non-zero start_time, validates per-frame PTS, cancels active FFmpeg mid-encode, and hands off lease under disk pressure', async () => {
+    const dir = makeTempDir('kator-hardening-');
+
+    // 1. Non-zero start_time (>50ms) must be explicitly refused.
+    const offsetClip = path.join(dir, 'nonzero-start.mp4');
+    const offsetGen = spawnSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=duration=1:size=640x360:rate=30',
+        '-output_ts_offset',
+        '2.0',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        offsetClip,
+      ],
+      { stdio: 'pipe' },
+    );
+    expect(offsetGen.status).toBe(0);
+    const offsetHash = createHash('sha256').update(fs.readFileSync(offsetClip)).digest('hex');
+    const timingMgr = new MediaProxyManager({ cacheDir: path.join(dir, 'timing-cache') });
+    await expect(
+      timingMgr.ensureProxy({
+        sourcePath: offsetClip,
+        fingerprint: offsetHash,
+        fps: 30,
+        forceSoftware: true,
+      }),
+    ).rejects.toThrow(/UNSUPPORTED_NONZERO_START_TIME/);
+
+    // 2. Per-frame PTS equivalence + generation-to-stream lease handoff under tight cache budget.
+    const cfrClip = path.join(dir, 'cfr-1s.mp4');
+    synthesizeTestClip(cfrClip, 1);
+    const cfrHash = createHash('sha256').update(fs.readFileSync(cfrClip)).digest('hex');
+    const pressureDir = path.join(dir, 'pressure-cache');
+    fs.mkdirSync(pressureDir, { recursive: true });
+    const oldUnleased = path.join(pressureDir, 'kator-proxy-stale-old.mp4');
+    fs.writeFileSync(oldUnleased, Buffer.alloc(60_000));
+    fs.utimesSync(oldUnleased, 1000, 1000);
+
+    const pressureMgr = new MediaProxyManager({
+      cacheDir: pressureDir,
+      maxBudgetBytes: 500_000,
+    });
+    const { filePath: leasedProxy, releaseLease } = await pressureMgr.ensureProxyWithLease({
+      sourcePath: cfrClip,
+      fingerprint: cfrHash,
+      fps: 30,
+      forceSoftware: true,
+    });
+    try {
+      expect(fs.existsSync(leasedProxy)).toBe(true);
+      const ptsCheck = await verifyFramePtsEquivalence(cfrClip, leasedProxy);
+      expect(ptsCheck.frameCount).toBeGreaterThanOrEqual(29);
+      expect(ptsCheck.maxDriftSeconds).toBeLessThanOrEqual(0.025);
+    } finally {
+      releaseLease();
+    }
+
+    // 3. Active mid-encode cancellation: wait until .tmp file appears, then cancelAll().
+    const longClip = path.join(dir, 'long-4s.mp4');
+    synthesizeTestClip(longClip, 4);
+    const longHash = createHash('sha256').update(fs.readFileSync(longClip)).digest('hex');
+    const cancelDir = path.join(dir, 'active-cancel-cache');
+    const cancelMgr = new MediaProxyManager({ cacheDir: cancelDir });
+    const activeJob = cancelMgr.ensureProxy({
+      sourcePath: longClip,
+      fingerprint: longHash,
+      fps: 30,
+      forceSoftware: true,
+    });
+
+    // Wait up to 3s for FFmpeg to create its .tmp output file before cancelling.
+    const startWait = Date.now();
+    while (Date.now() - startWait < 3000) {
+      if (fs.existsSync(cancelDir) && fs.readdirSync(cancelDir).some((n) => n.includes('.tmp.'))) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    cancelMgr.cancelAll();
+    await expect(activeJob).rejects.toThrow();
+    expect(fs.readdirSync(cancelDir).filter((n) => n.includes('.tmp.'))).toHaveLength(0);
+  }, 20_000);
 });

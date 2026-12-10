@@ -459,6 +459,135 @@ export function assertSupportedSourceTiming(
   );
 }
 
+/**
+ * Extracts video packet presentation timestamps (`pts_time`) asynchronously via ffprobe.
+ */
+function probeVideoPacketPts(
+  filePath: string,
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  } = {},
+): Promise<number[]> {
+  const bin = options.ffprobeBin ?? 'ffprobe';
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  return new Promise<number[]>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new Error('FFprobe job aborted'));
+      return;
+    }
+    const child = spawn(
+      bin,
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'packet=pts_time',
+        '-of',
+        'csv=p=0',
+        filePath,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const stdoutChunks: Buffer[] = [];
+    let settled = false;
+    let pendingError: Error | null = null;
+
+    const finish = (err?: Error, values?: number[]) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(values!);
+    };
+
+    const killAndWait = (err: Error) => {
+      if (pendingError) return;
+      pendingError = err;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      setTimeout(() => finish(err), 2000).unref();
+    };
+
+    const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => killAndWait(new Error('PROXY_PTS_PROBE_FAILED')), timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+    child.on('error', () => finish(pendingError ?? new Error('PROXY_PTS_PROBE_FAILED')));
+    child.on('close', (code) => {
+      if (pendingError) {
+        finish(pendingError);
+        return;
+      }
+      if (code !== 0) {
+        finish(new Error('PROXY_PTS_PROBE_FAILED'));
+        return;
+      }
+      const pts = Buffer.concat(stdoutChunks)
+        .toString('utf8')
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => Number(line.trim()))
+        .filter((n) => Number.isFinite(n))
+        .sort((a, b) => a - b);
+      finish(undefined, pts);
+    });
+  });
+}
+
+/**
+ * Validates per-frame source-to-proxy presentation timestamp (PTS) equivalence.
+ * Compares frame counts (within ±1 frame) and per-frame PTS drift across the clip
+ * (must be <= `maxDriftSeconds`, default 0.025 s) before publishing a proxy.
+ */
+export async function verifyFramePtsEquivalence(
+  sourcePath: string,
+  proxyPath: string,
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly maxDriftSeconds?: number;
+  } = {},
+): Promise<{ readonly frameCount: number; readonly maxDriftSeconds: number }> {
+  const maxAllowed = options.maxDriftSeconds ?? 0.025;
+  const [sourcePts, proxyPts] = await Promise.all([
+    probeVideoPacketPts(sourcePath, options),
+    probeVideoPacketPts(proxyPath, options),
+  ]);
+  if (sourcePts.length === 0 || proxyPts.length === 0) {
+    throw new Error('PROXY_PTS_PROBE_FAILED');
+  }
+  if (Math.abs(sourcePts.length - proxyPts.length) > 1) {
+    throw new Error('PROXY_PTS_FRAME_COUNT_MISMATCH');
+  }
+  const count = Math.min(sourcePts.length, proxyPts.length);
+  // Sample evenly up to 300 frames (all frames for clips <= 10s at 30fps) so long clips stay fast.
+  const step = Math.max(1, Math.floor(count / 300));
+  let maxDrift = 0;
+  for (let i = 0; i < count; i += step) {
+    const drift = Math.abs(proxyPts[i]! - sourcePts[i]!);
+    if (drift > maxDrift) maxDrift = drift;
+    if (drift > maxAllowed) {
+      throw new Error('PROXY_PTS_DRIFT');
+    }
+  }
+  // Always check the final frame as well.
+  const lastDrift = Math.abs(proxyPts[count - 1]! - sourcePts[count - 1]!);
+  if (lastDrift > maxDrift) maxDrift = lastDrift;
+  if (lastDrift > maxAllowed) {
+    throw new Error('PROXY_PTS_DRIFT');
+  }
+  return { frameCount: count, maxDriftSeconds: maxDrift };
+}
+
 /** Checks that `dir` has at least `minBytes` of available disk headroom. */
 export function assertDiskHeadroom(dir: string, minBytes: number): void {
   if (minBytes <= 0 || typeof fs.statfsSync !== 'function') return;
@@ -774,7 +903,7 @@ export class MediaProxyManager {
             throw err;
           }
         }
-        // Validate output proxy timing equivalence before atomic publication.
+        // Validate output proxy timing and per-frame PTS equivalence before atomic publication.
         const proxyTiming = await assertSupportedSourceTiming(tmpPath, { signal: jobSignal });
         if (
           timing.durationSeconds !== null &&
@@ -783,8 +912,38 @@ export class MediaProxyManager {
         ) {
           throw new Error('PROXY_TIMING_MISMATCH');
         }
+        await verifyFramePtsEquivalence(input.sourcePath, tmpPath, { signal: jobSignal });
       },
     });
+  }
+
+  /**
+   * Generates or reuses a 540p proxy and atomically transfers a caller lease before the
+   * generation lease is released, preventing cache eviction before HTTP streaming starts.
+   */
+  async ensureProxyWithLease(input: {
+    readonly sourcePath: string;
+    readonly fingerprint: string;
+    readonly fps?: number;
+    readonly forceSoftware?: boolean;
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly filePath: string; readonly releaseLease: () => void }> {
+    const gop = computeShortGopFrames(input.fps ?? 30);
+    const key = buildDerivedCacheKey({
+      fingerprint: input.fingerprint,
+      profile: `540p-h264-g${String(gop)}`,
+      algorithmVersion: PROXY_ALGORITHM_VERSION,
+    });
+    const expectedPath = path.join(this.#cacheDir, `kator-proxy-${key}.mp4`);
+    // Acquire caller lease BEFORE generation finishes so there is zero eviction window.
+    const releaseLease = this.acquireLease(expectedPath);
+    try {
+      const filePath = await this.ensureProxy(input);
+      return { filePath, releaseLease };
+    } catch (err) {
+      releaseLease();
+      throw err;
+    }
   }
 
   /**

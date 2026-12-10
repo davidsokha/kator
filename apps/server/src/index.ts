@@ -545,24 +545,32 @@ export function handleLocalRequest(
         : 30;
     const manager = proxyManagerFor(runtime, projectId);
     void (async () => {
+      let releaseLease: (() => void) | undefined;
       try {
-        const proxyPath = await manager.ensureProxy({
+        const result = await manager.ensureProxyWithLease({
           sourcePath: asset.locator,
           fingerprint: asset.sha256,
           fps: assetFps,
         });
-        if (res.destroyed || res.writableEnded) return;
+        releaseLease = result.releaseLease;
+        if (res.destroyed || res.writableEnded) {
+          releaseLease();
+          return;
+        }
+        const handedOffLease = releaseLease;
+        releaseLease = undefined;
         serveDerivedFile(req, res, {
           url,
           metadata,
           projectId,
           assetId,
           signer,
-          filePath: proxyPath,
+          filePath: result.filePath,
           contentType: 'video/mp4',
-          acquireLease: (p) => manager.acquireLease(p),
+          acquireLease: () => handedOffLease,
         });
       } catch {
+        releaseLease?.();
         if (!res.headersSent && !res.destroyed) {
           writeJson(res, 503, { error: 'PROXY_UNAVAILABLE' });
         }
