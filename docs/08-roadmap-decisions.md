@@ -14,6 +14,8 @@ Version names are proposed sequencing, not delivery dates or promised capabiliti
 | v0.3 | Richer media intelligence, beat/B-roll workflows, vertical versions, template/skill library, further proxy optimizations only as needed (initial proxies are Phase 0) | Useful editing workflows validated on real footage |
 | v0.4+ | Parallel proposals/branching, selective merge, advanced creative shots, optional remote review and provider routing | Only features justified by actual usage and benchmark evidence |
 
+Owner-selected flagship launch workflows: Short-Drama → Khmer Reel and Informative / Infographic Explainer. See [shared P1 primitives and workflow sequencing](flagship-workflows.md). This selects product direction, not a new Phase 0 requirement or commitment to all advanced primitives in the first installable alpha. D12 remains the Phase 0 template set.
+
 Advanced color grading, native NLE, native playback/compositing engines, mobile editor, marketplace, cloud sync and AI footage generation are not committed roadmap items. Evaluate individually. Do not add features simply for parity with upstream or a conventional NLE.
 
 ## Decision register
