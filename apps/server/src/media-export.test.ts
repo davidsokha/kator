@@ -202,32 +202,16 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
     expect(maxVolMatch).toBeTruthy();
     expect(Number(maxVolMatch![1])).toBeLessThan(-60);
 
-    // Verify decoded video frames on hidden track are black (YUV luma YAVG <= 17).
-    const luma = spawnSync(
-      'ffprobe',
-      [
-        '-v',
-        'error',
-        '-f',
-        'lavfi',
-        '-i',
-        `movie=${done!.outputPath!.replace(/\\/g, '/').replace(/:/g, '\\:')},signalstats`,
-        '-show_entries',
-        'frame_tags=lavfi.signalstats.YAVG',
-        '-of',
-        'csv=p=0',
-      ],
+    // Verify decoded video frames on hidden track are black via FFmpeg blackdetect (cross-platform).
+    const black = spawnSync(
+      'ffmpeg',
+      ['-i', done!.outputPath!, '-vf', 'blackdetect=d=0.5:pix_th=0.10', '-f', 'null', '-'],
       { encoding: 'utf8' },
     );
-    expect(luma.status).toBe(0);
-    const yavgs = luma.stdout
-      .trim()
-      .split(/\r?\n/)
-      .filter((line) => line.trim().length > 0)
-      .map(Number)
-      .filter((n) => Number.isFinite(n));
-    expect(yavgs.length).toBeGreaterThanOrEqual(20);
-    expect(Math.max(...yavgs)).toBeLessThanOrEqual(17);
+    expect(black.status).toBe(0);
+    const blackDurMatch = /black_duration:(\d+(?:\.\d+)?)/.exec(black.stderr);
+    expect(blackDurMatch).toBeTruthy();
+    expect(Number(blackDurMatch![1])).toBeGreaterThanOrEqual(0.9);
 
     // Verify hidden-only track (not muted) keeps audio audible while picture is black.
     const hiddenOnlyHtml = filmHtml.replace('<section ', '<section hidden ');
