@@ -205,7 +205,7 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
     // Fail-closed on unsupported <iframe> element (never silently omitted).
     const iframeHtml = filmHtml.replace(
       '</section>',
-      '<iframe id="t1" src="title.html" at="0" dur="1"></iframe></section>',
+      '<iframe id="t1" src="title.html#t=0,1" at="0"></iframe></section>',
     );
     const badJob = manager.startExport({
       filmHtml: iframeHtml,
