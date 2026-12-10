@@ -165,7 +165,10 @@ export function PreviewMonitor({
   // Track proxy URLs that failed (e.g. unsupported VFR or 503) so we fall back cleanly to original.
   const [failedProxyUrls, setFailedProxyUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [activeContactSheet, setActiveContactSheet] = useState<ContactSheetDescriptor | null>(null);
+  const [loadedSheetUrls, setLoadedSheetUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [awaitingCommittedFrame, setAwaitingCommittedFrame] = useState(false);
+  const latestSeekVersionRef = useRef(seekVersion);
+  latestSeekVersionRef.current = seekVersion;
   const lastScrubOverlayRef = useRef<{
     readonly tile: ReturnType<typeof resolveContactSheetTile>;
     readonly sheet: ContactSheetDescriptor;
@@ -177,6 +180,7 @@ export function PreviewMonitor({
   const currentProjectId = project?.projectId ?? null;
   useEffect(() => {
     setFailedProxyUrls(new Set());
+    setLoadedSheetUrls(new Set());
     contactSheetCache.clear();
     setActiveContactSheet(null);
     setAwaitingCommittedFrame(false);
@@ -400,12 +404,41 @@ export function PreviewMonitor({
     };
   }, [lowSpecProfile, activeMediaId, activeOriginalUrl, active?.media?.kind, contactSheetCache]);
 
+  // Preload contact-sheet image so video decoding is only suppressed once the sheet is actually ready.
+  useEffect(() => {
+    const imageUrl = activeContactSheet?.imageUrl;
+    if (!imageUrl || loadedSheetUrls.has(imageUrl) || typeof Image === 'undefined')
+      return undefined;
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      setLoadedSheetUrls((prev) => {
+        if (prev.has(imageUrl)) return prev;
+        const next = new Set(prev);
+        if (next.size >= 16) {
+          const oldest = next.values().next().value;
+          if (oldest !== undefined) next.delete(oldest);
+        }
+        next.add(imageUrl);
+        return next;
+      });
+    };
+    img.src = imageUrl;
+    return () => {
+      cancelled = true;
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [activeContactSheet?.imageUrl, loadedSheetUrls]);
+
   const activeScrubTile =
     lowSpecProfile &&
     seekIntent === 'scrub' &&
     !isPlaying &&
     activeContactSheet &&
-    activeContactSheet.assetId === activeOriginalUrl
+    activeContactSheet.assetId === activeOriginalUrl &&
+    loadedSheetUrls.has(activeContactSheet.imageUrl)
       ? resolveContactSheetTile(activeContactSheet, activeOffset)
       : null;
 
@@ -453,16 +486,16 @@ export function PreviewMonitor({
         ? lastScrubOverlayRef.current
         : null;
 
-  // Coordinate source generation and explicit media teardown strictly inside useEffect
-  // so render-time setSource() is never invalidated by the previous effect's cleanup.
+  // Coordinate source generation and explicit media teardown strictly on the actual mountedVideoUrl
+  // so cross-asset scrubbing with a ready contact sheet never tears down the still-mounted video.
   useEffect(() => {
-    seekScheduler.setSource(activePreviewUrl);
+    seekScheduler.setSource(mountedVideoUrl);
     const video = videoRef.current;
     return () => {
       seekScheduler.invalidate();
       teardownMediaElement(video);
     };
-  }, [activePreviewUrl, seekScheduler]);
+  }, [mountedVideoUrl, seekScheduler]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -714,9 +747,11 @@ export function PreviewMonitor({
                 const video = event.currentTarget;
                 if (video !== videoRef.current) return;
                 const gen = seekScheduler.generation;
+                const expectedSeekVersion = latestSeekVersionRef.current;
                 seekScheduler.onSeeked(video, gen);
                 if (awaitingCommittedFrame && !activeScrubTile) {
                   const expectedTarget = clampMediaOffset(video, offsetRef.current);
+                  const frameTolerance = Math.max(0.02, frameStep * 0.6);
                   const rvfc = (
                     video as HTMLVideoElement & {
                       requestVideoFrameCallback?: (
@@ -726,10 +761,15 @@ export function PreviewMonitor({
                   ).requestVideoFrameCallback;
                   if (typeof rvfc === 'function') {
                     rvfc.call(video, (_now, meta) => {
-                      if (seekScheduler.generation !== gen) return;
+                      if (
+                        seekScheduler.generation !== gen ||
+                        latestSeekVersionRef.current !== expectedSeekVersion
+                      ) {
+                        return;
+                      }
                       if (
                         meta?.mediaTime === undefined ||
-                        Math.abs(meta.mediaTime - expectedTarget) <= 0.1
+                        Math.abs(meta.mediaTime - expectedTarget) <= frameTolerance
                       ) {
                         setAwaitingCommittedFrame(false);
                       }
