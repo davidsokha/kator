@@ -144,3 +144,36 @@ The Codex and Claude native-protocol fixtures (`gate3-providers.test.ts`) list t
 - Paging, confidence scores, transcripts and levels 3–4 of the context table.
 - Frame accuracy for variable-frame-rate sources.
 
+### PR C review fixes
+
+Tested implementation: `3a2fcd95c157318b6de287e75e9bf112a076e550`. The owner's review of `5450f7f` asked for four changes, and each is fixed below. No new dependency, analysis subsystem or provider call was added, and Gate 6 tests and thresholds are unchanged.
+
+- **P1 — frames and their times.**
+  - A video sheet is now made only after three checks:
+    - The source passes the existing proxy timing screen (`assertSupportedSourceTiming`: constant frame rate, zero start).
+    - The stream rate equals the registered rate.
+    - Every requested frame index is inside the video stream's own duration.
+  - Otherwise `get_contact_sheet` fails with `INVALID_TIME_BASE` and nothing is cached; candidate ranges are still listed.
+  - New real-FFmpeg fixtures cover variable frame rate, 8 s of audio over a 4 s video, and a mismatched registered rate. A direct probe of the generator on equivalent files returned `UNSUPPORTED_VFR_TIMING`, `FRAME_OUTSIDE_VIDEO_STREAM` and `FRAME_RATE_MISMATCH`.
+- **P2 — still detection.** Stills, video and audio are classified with `inferMediaKind`. A real 1 fps MP4 (`1/1` timebase) gets two 4 s candidates and a two-tile sheet with frames at 2 s and 6 s.
+- **P2 — asset discovery.** `find_shots` returns pages of at most 32 assets and 64 candidates and never splits an asset, with a numeric `nextCursor`. A 200-asset fixture is fully reachable in 7 pages, each under the 32 KiB text bound. Invalid cursors are refused.
+- **P2 — wording and consent.**
+  - The Codex and Claude consent text now discloses that contact sheets of still frames sampled from the footage may be sent. A web test checks this.
+  - README, spec and ADR-G5-02 state that labels are in a text legend, list the refused sources, and record model-level visual understanding as unverified. That check is a Gate 5 exit requirement, deferred to the final economy evaluation.
+
+| Check | Outcome |
+| --- | --- |
+| `pnpm check:baseline`, `pnpm fmt:check`, `pnpm typecheck`, `pnpm build` | Passed |
+| `pnpm --filter @kator/contracts test` / `@kator/core test` | 1 / 48 passed |
+| `pnpm --filter @kator/web test` | 140 passed; manifest matches 24 baseline files |
+| `pnpm --filter @kator/server test` | 123 passed, 5 live tests skipped, in each of three runs (load average 6–9) |
+| `pnpm --filter @kator/web test:e2e` | 37 passed (3.1 min) against the 24 approved baselines |
+
+`apps/server/src/agent/media-context.test.ts` now has 10 cases. The Gate 6 `media-proxy.test.ts` timing issue remains a separate follow-up; it did not recur in these three runs on a less loaded machine.
+
+**Not established:**
+
+- Whether either provider's model correctly uses the sheet.
+- Sheets for WebM or Matroska sources without a video stream duration (refused).
+- Frame-accurate sampling for variable-frame-rate sources (refused).
+
