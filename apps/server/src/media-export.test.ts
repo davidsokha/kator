@@ -219,12 +219,14 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
       ],
       { encoding: 'utf8' },
     );
+    expect(luma.status).toBe(0);
     const yavgs = luma.stdout
       .trim()
       .split(/\r?\n/)
+      .filter((line) => line.trim().length > 0)
       .map(Number)
       .filter((n) => Number.isFinite(n));
-    expect(yavgs.length).toBeGreaterThan(0);
+    expect(yavgs.length).toBeGreaterThanOrEqual(20);
     expect(Math.max(...yavgs)).toBeLessThanOrEqual(17);
 
     // Verify hidden-only track (not muted) keeps audio audible while picture is black.

@@ -71,7 +71,10 @@ const MAX_RETAINED_JOBS = 32;
 const DEFAULT_EXPORT_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes hard ceiling
 const DEFAULT_EXPORT_FFMPEG_THREADS = 2;
 
-/** Probes whether a media file contains at least one audio stream via async cancellable ffprobe. */
+/**
+ * Probes whether a media file contains at least one audio stream via async cancellable ffprobe.
+ * Fails closed (rejects) on launch error, non-zero exit, or timeout so audio is never silently dropped.
+ */
 function probeHasAudioStream(
   filePath: string,
   options: {
@@ -104,6 +107,7 @@ function probeHasAudioStream(
     );
     const out: Buffer[] = [];
     let settled = false;
+    let pendingError: Error | null = null;
     const finish = (err?: Error, value = false) => {
       if (settled) return;
       settled = true;
@@ -112,35 +116,40 @@ function probeHasAudioStream(
       if (err) reject(err);
       else resolve(value);
     };
-    const onAbort = () => {
+    const killAndWait = (err: Error) => {
+      if (pendingError) return;
+      pendingError = err;
       try {
         child.kill('SIGKILL');
       } catch {
         // Already exited.
       }
-      finish(new Error('EXPORT_CANCELLED'));
+      setTimeout(() => finish(err), 2000).unref();
     };
+    const onAbort = () => killAndWait(new Error('EXPORT_CANCELLED'));
     options.signal?.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => {
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // Already exited.
-      }
-      finish(undefined, false);
-    }, timeoutMs);
+    const timer = setTimeout(() => killAndWait(new Error('AUDIO_PROBE_TIMEOUT')), timeoutMs);
     child.stdout.on('data', (c: Buffer) => out.push(c));
-    child.on('error', () => finish(undefined, false));
-    child.on('close', () => {
-      finish(undefined, Buffer.concat(out).toString('utf8').trim().length > 0);
+    child.on('error', () => finish(pendingError ?? new Error('AUDIO_PROBE_FAILED')));
+    child.on('close', (code) => {
+      if (pendingError) {
+        finish(pendingError);
+      } else if (code !== 0) {
+        finish(new Error('AUDIO_PROBE_FAILED'));
+      } else {
+        finish(undefined, Buffer.concat(out).toString('utf8').trim().length > 0);
+      }
     });
   });
 }
 
-/** Validates exported MP4 against the expected render plan (codecs, dimensions, duration). */
+/** Validates exported MP4 against the expected render plan (codecs, dimensions, fps, frame-aware duration). */
 export function validateExportedMp4(
   filePath: string,
-  expected: Pick<ExportRenderPlan, 'width' | 'height' | 'totalDurationSec'>,
+  expected: Pick<
+    ExportRenderPlan,
+    'width' | 'height' | 'fpsNumerator' | 'fpsDenominator' | 'totalDurationSec'
+  >,
   options: {
     readonly ffprobeBin?: string;
     readonly signal?: AbortSignal;
@@ -160,7 +169,7 @@ export function validateExportedMp4(
         '-v',
         'error',
         '-show_entries',
-        'stream=codec_type,codec_name,width,height,duration',
+        'stream=codec_type,codec_name,width,height,r_frame_rate,duration',
         '-of',
         'json',
         filePath,
@@ -169,6 +178,7 @@ export function validateExportedMp4(
     );
     const out: Buffer[] = [];
     let settled = false;
+    let pendingError: Error | null = null;
     const finish = (
       err?: Error,
       val?: { readonly width: number; readonly height: number; readonly durationSeconds: number },
@@ -180,26 +190,29 @@ export function validateExportedMp4(
       if (err) reject(err);
       else resolve(val!);
     };
-    const onAbort = () => {
+    const killAndWait = (err: Error) => {
+      if (pendingError) return;
+      pendingError = err;
       try {
         child.kill('SIGKILL');
       } catch {
         // Already exited.
       }
-      finish(new Error('EXPORT_CANCELLED'));
+      setTimeout(() => finish(err), 2000).unref();
     };
+    const onAbort = () => killAndWait(new Error('EXPORT_CANCELLED'));
     options.signal?.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => {
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // Already exited.
-      }
-      finish(new Error('EXPORT_OUTPUT_VALIDATION_TIMEOUT'));
-    }, timeoutMs);
+    const timer = setTimeout(
+      () => killAndWait(new Error('EXPORT_OUTPUT_VALIDATION_TIMEOUT')),
+      timeoutMs,
+    );
     child.stdout.on('data', (c: Buffer) => out.push(c));
-    child.on('error', () => finish(new Error('EXPORT_OUTPUT_VALIDATION_FAILED')));
+    child.on('error', () => finish(pendingError ?? new Error('EXPORT_OUTPUT_VALIDATION_FAILED')));
     child.on('close', (code) => {
+      if (pendingError) {
+        finish(pendingError);
+        return;
+      }
       if (code !== 0) {
         finish(new Error('EXPORT_OUTPUT_VALIDATION_FAILED'));
         return;
@@ -211,24 +224,37 @@ export function validateExportedMp4(
             codec_name?: string;
             width?: number;
             height?: number;
+            r_frame_rate?: string;
             duration?: string;
           }[];
         };
         const video = parsed.streams?.find((s) => s.codec_type === 'video');
         const audio = parsed.streams?.find((s) => s.codec_type === 'audio');
-        const duration = Number(video?.duration ?? 0);
+        const vDur = Number(video?.duration ?? 0);
+        const aDur = Number(audio?.duration ?? 0);
+        const expectedFps = expected.fpsNumerator / expected.fpsDenominator;
+        const rateParts = (video?.r_frame_rate ?? '').split('/');
+        const actualFps =
+          rateParts.length === 2
+            ? Number(rateParts[0]) / Number(rateParts[1])
+            : Number(video?.r_frame_rate ?? 0);
+        const videoTol = Math.max(0.05, (1.5 * expected.fpsDenominator) / expected.fpsNumerator);
         if (
           video?.codec_name !== 'h264' ||
           audio?.codec_name !== 'aac' ||
           video.width !== expected.width ||
           video.height !== expected.height ||
-          !Number.isFinite(duration) ||
-          Math.abs(duration - expected.totalDurationSec) > 0.2
+          !Number.isFinite(actualFps) ||
+          Math.abs(actualFps - expectedFps) > 0.05 ||
+          !Number.isFinite(vDur) ||
+          Math.abs(vDur - expected.totalDurationSec) > videoTol ||
+          !Number.isFinite(aDur) ||
+          Math.abs(aDur - expected.totalDurationSec) > 0.12
         ) {
           finish(new Error('EXPORT_OUTPUT_PLAN_MISMATCH'));
           return;
         }
-        finish(undefined, { width: video.width, height: video.height, durationSeconds: duration });
+        finish(undefined, { width: video.width, height: video.height, durationSeconds: vDur });
       } catch {
         finish(new Error('EXPORT_OUTPUT_VALIDATION_FAILED'));
       }
