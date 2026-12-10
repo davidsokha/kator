@@ -11,7 +11,7 @@ Version names are proposed sequencing, not delivery dates or promised capabiliti
 | Phase 0 | Four-package React prototype, upstream audit, local agent, manual + agent edits, minimal analysis/templates/lint, review and MP4 export | Reproducible vertical slice and evidence-backed architecture decision |
 | v0.1 | Initial Electron Windows app, robust local projects and import/relink, editor, persistent Codex/Claude Code support where proven, checkpoints, basic templates and export, CI | Installable, recovery-tested alpha for owner/test group |
 | v0.2 | Mature agent experience, semantic tools, stronger review, model budget controls, practical transcription/captions | Repeatable routine tasks with measurable reliability |
-| v0.3 | Richer media intelligence, beat/B-roll workflows, vertical versions, template/skill library, proxy optimizations as needed | Useful editing workflows validated on real footage |
+| v0.3 | Richer media intelligence, beat/B-roll workflows, vertical versions, template/skill library, further proxy optimizations only as needed (initial proxies are Phase 0) | Useful editing workflows validated on real footage |
 | v0.4+ | Parallel proposals/branching, selective merge, advanced creative shots, optional remote review and provider routing | Only features justified by actual usage and benchmark evidence |
 
 Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketplace, cloud sync and AI footage generation are not committed roadmap items. Evaluate individually. Do not add features simply for parity with upstream or a conventional NLE.
@@ -24,7 +24,7 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | D02 | Baseline | TypeScript-first, React; maximize upstream reuse | Measured blocker or compelling reuse evidence |
 | D03 | Baseline | Electron for initial packaging after Phase 0 | Packaging/security/performance evidence |
 | D04 | Baseline | Four workspace packages during Phase 0 | Demonstrated extraction boundary |
-| D05 | Baseline | T3 Code orchestration patterns/adapters, OpenFilm format/rendering, Kator-owned editor (ADR-G4-01), UI SDK interaction behaviors | Gate evidence on extraction, licensing or incompatibility |
+| D05 | Baseline | T3 Code orchestration patterns/adapters, OpenFilm-compatible format, Kator-owned editor (ADR-G4-01) and FFmpeg export (ADR-G6-01), UI SDK interaction behaviors | Gate evidence on extraction, licensing or incompatibility |
 | D06 | Baseline | `film.html` sole canonical composition; no second writable timeline; `@kator/core` owns exact rational `Time` across repeated edits and converts at OpenFilm's `<= 0.5 ms` `toFixed(3)` boundary ([ADR-G2-01](gate-2-evidence.md#4-narrow-architecture-decision-adr-g2-01-openfilm-findings-and-gate-2-acceptance)) | Sub-millisecond single-frame NTSC slip in real multi-clip edits; explicit migration ADR |
 | D07 | Baseline | Human and agent persistent edits share server-validated commands | No bypass; contract may evolve |
 | D08 | Baseline | UI tools transient; editor tools revisioned and headless-capable | No persistent mutation through an unvalidated UI path |
@@ -52,8 +52,8 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | Risk / question | Impact | Mitigation / evidence needed |
 | --- | --- | --- |
 | T3 backend tightly coupled to its original app | High | Kator-owned `CodexCliAdapter`, `ClaudeCliAdapter`, `SessionManager`, and `ScopedProjectToolRouter` verified in [Gate 3 evidence](gate-3-evidence.md) without forking upstream server internals |
-| OpenFilm's timing representation or editor hooks insufficient | High | Gate 2 Docker verification (`GO`, [evidence](gate-2-evidence.md)): `1.001s` (`29.97`), `117/117` VFR PTS-matched export, repeated fractional multi-clip round-trip (`<= 0.5 ms` boundary, `0 ms` cumulative), and SHA-256 relink pass (`0.06 ms` sync); enforce `media-links` + rational ticks in `@kator/core` |
-| Browser-based rendering too slow for real footage | High | Benchmark existing engine first; proxies, targeted optimizations or alternate renderer only after evidence |
+| Composition timing or render parity insufficient | High | Gate 2 Docker verification is historical ([evidence](gate-2-evidence.md)); retain rational ticks and verified original-media resolution in Kator. Re-establish fractional/VFR frame and A/V sync evidence through the Kator exporter (ADR-G6-01). |
+| Preview or export too slow for real footage | High | Initial proxies and FFmpeg export adopted; physical reference-hardware acceptance and measured evidence before additional optimizations |
 | Provider CLI can bypass staged edit permissions | Critical | Offline CLI sandbox/restricted flag verification (`codex-cli 0.174.0`, `2.1.339 (Claude Code)`), scrubbed env, disallowed tool rejection (`PERMISSION_DENIED`), detached `-pgid` kill, and consent gating (`PROVIDER_CONSENT_REQUIRED`) verified in [Gate 3 evidence](gate-3-evidence.md); native live acceptance subsequently passed for both providers (ADR-G3-02). Live execution remains opt-in; production containment is unresolved |
 | Generated HTML/JS escapes renderer or reads secrets | Critical | Negative tests for host access, network, filesystem and IPC; templates-only fallback |
 | UI SDK beta churn / WebMCP bridge unavailable | Medium | Pin exact release, wrap adapter, fall back to minimal tested React controls/explicit RPC bridge |
@@ -67,7 +67,7 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | Dependency/binary/branding restrictions | High | Audit exact pinned refs and distribution artifacts; no public release before review |
 | Project name availability | Low | Trademark/domain/package-name search before public branding; Kator is the selected name; clearance remains pending |
 
-Current gate status and outstanding acceptance are maintained in the [launch checklist](launch-checklist.md). Historical results and pinned environments remain in the [Gate 1 audit](gate-1-audit.md), [Gate 2 evidence](gate-2-evidence.md), [Gate 3 evidence](gate-3-evidence.md), and the ADRs below. Gates 4–6 must still establish integration, practical workflow and performance/security evidence within the four-package baseline.
+Current gate status and outstanding acceptance are maintained in the [launch checklist](launch-checklist.md). Historical results and pinned environments remain in the [Gate 1 audit](gate-1-audit.md), [Gate 2 evidence](gate-2-evidence.md), [Gate 3 evidence](gate-3-evidence.md), and the ADRs below. Gate 4 is accepted; Gates 5–6 still require practical workflow and performance/security evidence within the four-package baseline.
 
 ## Upstream reference index
 
@@ -77,7 +77,7 @@ These are the upstream links and ideas discussed during planning. They are refer
 | --- | --- | --- |
 | T3 Code | https://github.com/pingdotgg/t3code | Provider adapters, server/client contract, process lifecycle, sessions, checkpointing, branding |
 | T3 architecture | https://github.com/pingdotgg/t3code/blob/main/docs/internals/01_architecture.md | Execution environment ownership and RPC boundaries; verify path at pin |
-| OpenFilm | https://github.com/openfilm/openfilm | `film.html`, overrides, editor, CLI, plugins, renderer and verification |
+| OpenFilm | https://github.com/openfilm/openfilm | Format and override reference; historical editor/CLI/renderer feasibility, not a runtime dependency |
 | UI SDK | https://github.com/vercel-labs/ui and https://ui-sdk.dev/ | Framework-neutral behaviors, React adapter, agent tools, beta stability |
 | FFmpeg | https://ffmpeg.org/ | Probing, media processing, encoding, binary licensing |
 | whisper.cpp | https://github.com/ggml-org/whisper.cpp | Local transcription and timestamps |
@@ -85,7 +85,7 @@ These are the upstream links and ideas discussed during planning. They are refer
 | Playwright | https://playwright.dev/ | Browser integration and deterministic rendering environment |
 | Electron | https://www.electronjs.org/ | Later desktop packaging and security guidance |
 
-Remotion was considered but is not the baseline creative runtime. OpenChatCut and other agentic video editors were discussed as landscape references, not selected dependencies. Svelte, Web Components, WebCodecs and Tauri were considered; React/Electron/OpenFilm are preferred initially for direct reuse. Do not treat alternative evaluation as a commitment to implement multiple engines.
+Remotion was considered but is not the baseline creative runtime. OpenChatCut and other agentic video editors were discussed as landscape references, not selected dependencies. Svelte, Web Components, WebCodecs and Tauri were considered; React and Electron remain the baseline UI/packaging direction; Kator owns FFmpeg export under ADR-G6-01. Do not treat alternative evaluation as a commitment to implement multiple engines.
 
 ### ADR-G3-01 — Local providers and scoped tools
 
@@ -116,7 +116,7 @@ Keep the canonical composition, server command validation, staged proposals and 
 
 **Unchanged:**
 - `film.html` remains the only canonical composition, parsed and serialized through `@kator/core`. OpenFilm's format semantics apply.
-- The Gate 2 render and export path through OpenFilm is retained.
+- At the time of this ADR, the Gate 2 render and export path through OpenFilm was retained. This portion is superseded by ADR-G6-01.
 - The server remains the only write authority. Editor and agent edits go through the same revision-aware `/commands` path, and the browser keeps only transient workspace state.
 
 **Development shortcuts, not production paths:**
@@ -176,8 +176,8 @@ Keep the canonical composition, server command validation, staged proposals and 
 - Bounds: two ffmpeg processes at once, a queue of 32 (then `503 BUSY`), 15 s per thumbnail and 60 s per filmstrip, and 16 MiB of output. Closing the server kills running ffmpeg processes first. Originals are only read. Nothing is logged, nothing leaves the machine, and making frames never creates a revision.
 - Not done: no proxies, no background pre-generation, and no cache-size setting in the UI.
 
-**Revisit trigger:**
-- OpenFilm publishes embeddable editor components under compatible terms.
+**Revisit trigger (historical):**
+- OpenFilm publishes embeddable editor components under compatible terms; this is not a planned reintegration under ADR-G6-01.
 - A measured DOM timeline bottleneck appears in Gate 6.
 - A UI SDK release breaks the wrappers.
 
@@ -239,5 +239,5 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 ## ADR-G6-01 — Kator-owned FFmpeg authoritative export engine (2026-12-10)
 
 - **Status:** Accepted by owner (supersedes the rendering portion of D05 and ADR-G4-01; preserves historical Gate 2 feasibility evidence and `film.html` format compatibility).
-- **Decision:** Kator owns its authoritative export engine built directly on FFmpeg (`apps/server/src/media-export.ts`), consuming canonical `film.html` and `@kator/core` rational timing/composition semantics. OpenFilm is removed as a planned runtime dependency.
+- **Decision:** Kator owns its authoritative export engine built directly on FFmpeg (`apps/server/src/media-export.ts`), consuming canonical `film.html` and `@kator/core` rational timing/composition semantics. OpenFilm is removed as a planned runtime dependency. Use the software FFmpeg path as the correctness baseline; hardware export acceleration, stream copy and additional optimization require measured evidence. Do not add a generic compositor, another writable timeline or arbitrary HTML/JS runtime in Phase 0. See the launch checklist for acceptance.
 - **Scope (Phase 0):** Video, image, and independent audio tracks; trims, splits, source offsets, timeline gaps, overlapping layers, track mute/hide, stage dimensions, the three approved Gate 5 templates, H.264/AAC MP4 output, rational timing, A/V synchronization, and original-media SHA-256 verification. Unsupported composition elements fail closed rather than being silently omitted.
