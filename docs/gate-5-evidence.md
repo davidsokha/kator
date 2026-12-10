@@ -70,3 +70,13 @@ Tested implementation: `3f48b73dd90a5736e3fb327d1c37a9fa2dcf9d11`, based on `55d
 - `pnpm --filter @kator/server test` passed 110 tests with five live-provider tests skipped. Hermetic provider fixtures used the application HTTP routes for consent, permission, proposal approval and cancellation, and verified discovery and successful revision reads in both native tool protocols. Startup policy tests cover provider selection, unconfigured startup, separate profiles and gateway refusal.
 - A local smoke using `node apps/server/dist/kator.js` and FFmpeg-generated synthetic media opened a new project, refused both provider sessions with no profiles configured, and removed the connection file on shutdown. Opt-in without profile configuration failed before project creation.
 - The Docker gateway image was absent on this machine. The configured gateway-to-launcher path was not exercised end to end, and no authentication, network containment or live inference result is claimed for this commit. A live run still needs consent and a bounded usage decision. Existing Gate 3 evidence covers the earlier isolated acceptance harness.
+
+### PR B review follow-up
+
+Tested implementation: `25dbec44807aca845aaf4046d91c1bd2e444970d`. The controlled source launcher limits each provider to two Kator turns per launch, including resume, and restores the 25-second execution timeout. The authenticated project snapshot supplies the provider list. Normal manual editing exposes no agent provider, while the test launcher can still advertise its registered mock.
+
+- `pnpm check:baseline`, `pnpm fmt:check`, `pnpm typecheck` and `pnpm build` passed.
+- `pnpm --filter @kator/server test` passed 110 tests with five live tests skipped. Both hermetic native protocol fixtures delivered a seek to the bound editor client, kept the project revision unchanged through staging, and rejected a third turn via both start and resume.
+- `pnpm --filter @kator/web test` passed 140 tests. The built default launcher smoke also verified an empty provider list in the authenticated snapshot of a synthetic project.
+- The bounded authenticated acceptance uses the previously selected models and efforts. The harness checks UI command delivery through an authenticated HTTP editor client, exact proposal approval, native resume, turn-limit refusal, source hash and shutdown. The interactive launcher checklist covers the real browser playhead. Neither authenticated path was run in this follow-up.
+- `pnpm --filter @kator/web test:e2e` passed all 37 Chromium cases against the 24 approved baselines. The provider selection change required no screenshot or tolerance updates.
