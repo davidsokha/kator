@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import path from 'node:path';
 import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
   type EditRequest,
@@ -7,11 +9,11 @@ import {
 } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import os from 'node:os';
-import path from 'node:path';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
+import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media-frames.js';
 import {
   MEDIA_CONTACT_SHEET_ROUTE,
   MEDIA_PROXY_ROUTE,
@@ -55,6 +57,13 @@ export {
   mediaTypeForPath,
   parseByteRange,
 } from './media-access.js';
+export {
+  FRAMES_CACHE_MARKER,
+  MEDIA_FRAMES_ROUTE,
+  MediaFrameService,
+  MediaFramesError,
+  type MediaFrameRequest,
+} from './media-frames.js';
 export { MockProviderAdapter, type MockScenario } from './agent/mock-adapter.js';
 export { CodexCliAdapter } from './agent/codex-adapter.js';
 export { ClaudeCliAdapter } from './agent/claude-adapter.js';
@@ -79,6 +88,7 @@ export {
   type ProviderTurnResult,
 } from './agent/provider-adapter.js';
 export { SessionManager, type SessionContinuitySnapshot } from './agent/session-manager.js';
+export { UiClientHub, parseUiToolCall, type UiClientHubOptions } from './agent/ui-client-hub.js';
 
 export interface ServerRuntimeConfig {
   readonly host: string;
@@ -200,6 +210,33 @@ function proxyManagerFor(runtime: ServerProjectRuntime, projectId: string): Medi
   return manager;
 }
 
+// One preview-frame service per runtime. Frames are cached under the machine-local runtime
+// directory; if that directory were ever inside the project folder (a Git repository), frames are
+// made without a disk cache rather than written there.
+const mediaFrameServices = new WeakMap<ServerProjectRuntime, MediaFrameService>();
+
+/** True when the original is a regular file on disk; never reads or changes it. */
+function originalIsPresent(locator: string): boolean {
+  try {
+    return fs.statSync(locator).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function mediaFramesFor(runtime: ServerProjectRuntime): MediaFrameService {
+  let service = mediaFrameServices.get(runtime);
+  if (!service) {
+    const { projectDir, runtimeDir } = runtime.projectManager;
+    const cacheDir = path.join(runtimeDir, 'derived', 'frames');
+    const relative = path.relative(path.resolve(projectDir), cacheDir);
+    const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
+    service = new MediaFrameService({ cacheDir: insideProject ? null : cacheDir });
+    mediaFrameServices.set(runtime, service);
+  }
+  return service;
+}
+
 function decodeRouteSegment(raw: string): string {
   try {
     return decodeURIComponent(raw);
@@ -245,6 +282,9 @@ async function handleProjectApiRequest(
 
   if (subPath === '/media-grants' && req.method === 'POST') {
     // Preview URLs for every registered asset; each grant covers one asset, read-only.
+    // `available` says whether the original is on disk now, so the editor can mark missing
+    // media without trying to play it. It is a stat, not a hash: changed contents are reported
+    // when the project is reopened.
     const signer = mediaSignerFor(runtime);
     const grants = metadata.assets.map((asset) => {
       const { grant, expiresAt } = signer.issue(metadata.projectId, asset.assetId);
@@ -252,6 +292,7 @@ async function handleProjectApiRequest(
         assetId: asset.assetId,
         path: `${encodedPrefix}/media/${encodeURIComponent(asset.assetId)}?grant=${grant}`,
         expiresAt: new Date(expiresAt * 1000).toISOString(),
+        available: originalIsPresent(asset.locator),
       };
     });
     writeJson(res, 200, { grants });
@@ -294,6 +335,7 @@ async function handleProjectApiRequest(
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
       consentGranted: body['consentGranted'] === true,
       ...(typeof body['sessionId'] === 'string' ? { sessionId: body['sessionId'] } : {}),
+      ...(typeof body['uiClientId'] === 'string' ? { uiClientId: body['uiClientId'] } : {}),
     });
     writeJson(res, 201, session);
     return;
@@ -305,6 +347,7 @@ async function handleProjectApiRequest(
     const resumed = sessionManager.resumeSession(decodeRouteSegment(resumeMatch[1]), {
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
       consentGranted: body['consentGranted'] === true,
+      ...(typeof body['uiClientId'] === 'string' ? { uiClientId: body['uiClientId'] } : {}),
     });
     writeJson(res, 200, resumed);
     return;
@@ -326,6 +369,55 @@ async function handleProjectApiRequest(
     const out = await sessionManager.cancelSession(decodeRouteSegment(cancelMatch[1]));
     writeJson(res, 200, out);
     return;
+  }
+
+  // Transient UI transport (ADR-G4-02). The bearer token above is still required; the
+  // client id only names a window, it grants nothing.
+  if (subPath === '/ui-clients' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const clientId = typeof body['clientId'] === 'string' ? body['clientId'] : '';
+    writeJson(
+      res,
+      200,
+      sessionManager.uiClients.register({ projectId: metadata.projectId, clientId }),
+    );
+    return;
+  }
+
+  const uiClientMatch =
+    /^\/ui-clients\/([^/]+)(\/commands|\/disconnect|\/commands\/([^/]+)\/result)$/.exec(subPath);
+  if (uiClientMatch?.[1] && uiClientMatch[2]) {
+    const target = {
+      projectId: metadata.projectId,
+      clientId: decodeRouteSegment(uiClientMatch[1]),
+    };
+    if (uiClientMatch[2] === '/commands' && req.method === 'GET') {
+      const aborter = new AbortController();
+      const onClose = () => aborter.abort();
+      res.once('close', onClose);
+      try {
+        const commands = await sessionManager.uiClients.poll(target, aborter.signal);
+        if (!res.writableEnded && !res.destroyed) writeJson(res, 200, { commands });
+      } finally {
+        res.off('close', onClose);
+      }
+      return;
+    }
+    if (uiClientMatch[2] === '/disconnect' && req.method === 'POST') {
+      sessionManager.uiClients.disconnect(target);
+      writeJson(res, 200, { ok: true });
+      return;
+    }
+    if (uiClientMatch[3] && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      sessionManager.uiClients.submitResult(
+        target,
+        decodeRouteSegment(uiClientMatch[3]),
+        body['result'],
+      );
+      writeJson(res, 200, { ok: true });
+      return;
+    }
   }
 
   const permMatch = /^\/permissions\/([^/]+)$/.exec(subPath);
@@ -570,6 +662,25 @@ export function handleLocalRequest(
     return;
   }
 
+  // Thumbnails and filmstrip sprites, also behind the per-asset grant.
+  const framesMatch = runtime ? MEDIA_FRAMES_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && framesMatch?.[1] && framesMatch[2] && framesMatch[3]) {
+    try {
+      serveMediaFrames(req, res, {
+        url: new URL(req.url ?? '/', 'http://kator.invalid'),
+        metadata: runtime.projectManager.readState().metadata,
+        projectId: framesMatch[1],
+        assetId: framesMatch[2],
+        kind: framesMatch[3] === 'thumbnail' ? 'thumbnail' : 'filmstrip',
+        signer: mediaSignerFor(runtime),
+        service: mediaFramesFor(runtime),
+      });
+    } catch {
+      if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+    }
+    return;
+  }
+
   // Media elements cannot send the bearer token; this route checks a per-asset grant instead.
   const mediaMatch = runtime ? MEDIA_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && mediaMatch?.[1] && mediaMatch[2]) {
@@ -672,10 +783,20 @@ export async function startLocalServer(
         if (runtime) {
           mediaProxyManagers.get(runtime)?.cancelAll();
         }
+        // Kill running ffmpeg work first, so its pending requests finish and do not hold the
+        // server open.
+        if (runtime) mediaFrameServices.get(runtime)?.close();
+        // Then end held UI polls; otherwise their open requests keep the server from closing.
+        runtime?.sessionManager.close();
+        // Their answers are written on a later tick, leaving keep-alive sockets that close()
+        // alone would wait out; drop those as soon as they go idle.
+        const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
         server.close((err) => {
+          clearInterval(sweepIdle);
           if (err) reject(err);
           else resolve();
         });
+        server.closeIdleConnections();
       }),
   };
 }

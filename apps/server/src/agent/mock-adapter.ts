@@ -1,4 +1,4 @@
-import type { EditCommand, ProposalRecord } from '@kator/contracts';
+import type { EditCommand, ProposalRecord, UiAgentToolName } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { ServerOperationError } from '../project/project-manager.js';
 import type {
@@ -13,10 +13,16 @@ export interface MockScenario {
     | 'slow_cancellable'
     | 'attempt_unsafe_write'
     | 'attempt_traversal'
-    | 'propose_stale_or_invalid';
+    | 'propose_stale_or_invalid'
+    | 'ui_navigate';
   readonly commands?: readonly EditCommand[];
   readonly delayMs?: number;
   readonly resumable?: boolean;
+  /** UI tool calls made before any proposal; with `ui_navigate`, the turn stops after them. */
+  readonly uiCalls?: readonly {
+    readonly tool: UiAgentToolName;
+    readonly args: Record<string, unknown>;
+  }[];
 }
 
 /**
@@ -47,6 +53,28 @@ export class MockProviderAdapter implements ProviderAdapter {
     checkAborted();
     await ctx.callTool('get_project_summary', {});
     ctx.emitEvent('assistant.delta', { text: 'Inspected project summary and revision state.' });
+
+    const uiResults: unknown[] = [];
+    for (const call of scenario.uiCalls ?? []) {
+      checkAborted();
+      uiResults.push(await ctx.callTool(call.tool, call.args));
+    }
+    if (scenario.mode === 'ui_navigate') {
+      return {
+        threadId: ctx.threadId,
+        message: `UI results: ${JSON.stringify(uiResults)}`,
+        providerResumable: Boolean(scenario.resumable),
+        providerSessionRef: scenario.resumable ? `mock-ref-${ctx.threadId}` : null,
+        usage: {
+          available: false,
+          inputTokens: null,
+          outputTokens: null,
+          estimatedCostUsd: null,
+          latencyMs: Date.now() - startMs,
+        },
+        exitCode: 0,
+      };
+    }
 
     if (scenario.mode === 'attempt_unsafe_write') {
       await ctx.callTool('bash', { command: 'rm -rf originals' });

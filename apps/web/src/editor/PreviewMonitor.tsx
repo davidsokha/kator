@@ -728,7 +728,9 @@ export function PreviewMonitor({
               ref={videoRef}
               src={mountedVideoUrl}
               crossOrigin="anonymous"
-              poster={active?.media?.thumbnailUrl}
+              // No thumbnail poster: browsers keep a poster up while a paused video sits on its
+              // first frame, so the monitor would show a small sample of a later frame instead
+              // of the frame at the playhead.
               muted={videoMuted}
               data-hidden={pictureHidden ? 'true' : undefined}
               playsInline
@@ -922,7 +924,7 @@ export function PreviewMonitor({
               options={ZOOM_OPTIONS}
               onChange={onZoomChange}
             />
-            <span className="kator-mono kator-muted">{fpsLabel}</span>
+            <span className="kator-mono kator-muted kator-preview-transport__fps">{fpsLabel}</span>
           </div>
 
           <div className="kator-preview-transport__group">

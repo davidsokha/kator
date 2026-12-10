@@ -8,7 +8,7 @@ import {
   type ProjectSnapshotResponse,
   type SessionSnapshotResponse,
 } from './agent-client.js';
-import { AgentChatPanel, type ChatTurnMessage } from './editor/AgentChatPanel.js';
+import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import { EditorShell } from './editor/EditorShell.js';
 import {
   EMPTY_HISTORY,
@@ -34,10 +34,13 @@ import {
 } from './editor/demo-fixture.js';
 import {
   applyServerMediaUrls,
+  markUnavailableMedia,
   projectSnapshotToWorkspaceView,
   type WorkspaceProjectView,
 } from './editor/workspace-store.js';
+import { KatorUiBridgeRegistry } from './ui/agent-bridge.js';
 import { NewChatIcon, SlidersIcon } from './ui/icons.js';
+import { createWindowClientId, startUiCommandLoop } from './ui/ui-command-loop.js';
 import {
   EmptyState,
   IconButton,
@@ -131,6 +134,10 @@ export function App() {
   const [serverMediaUrls, setServerMediaUrls] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
+  // Assets whose original the server could not find; their clips are shown as missing.
+  const [unavailableMediaIds, setUnavailableMediaIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [mediaGrantError, setMediaGrantError] = useState<string | null>(null);
   // Bumped to re-request grants, e.g. after a server restart invalidated the previous ones.
   const [mediaGrantNonce, setMediaGrantNonce] = useState(0);
@@ -199,6 +206,35 @@ export function App() {
     [token, serverUrl],
   );
 
+  // Agent UI commands (seek, select, open a tab) reach this window only. The id is new on every
+  // page load and never stored, so two windows never share it.
+  const [uiClientId] = useState(createWindowClientId);
+  const [uiBridgeRegistry] = useState(() => new KatorUiBridgeRegistry());
+  const uiProjectId = projectSnap?.metadata.projectId ?? null;
+  // A page restored from the back/forward cache was disconnected on pagehide; reconnect it.
+  const [uiLoopGeneration, setUiLoopGeneration] = useState(0);
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setUiLoopGeneration((n) => n + 1);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+  useEffect(() => {
+    if (!client || !uiProjectId) return undefined;
+    const stop = startUiCommandLoop({
+      transport: client,
+      registry: uiBridgeRegistry,
+      projectId: uiProjectId,
+      clientId: uiClientId,
+    });
+    window.addEventListener('pagehide', stop);
+    return () => {
+      window.removeEventListener('pagehide', stop);
+      stop();
+    };
+  }, [client, uiProjectId, uiClientId, uiBridgeRegistry, uiLoopGeneration]);
+
   // Signed preview URLs for the open project's originals. Re-requested when the project or its
   // asset list changes, and again before the grants expire.
   const mediaProjectId = projectSnap?.metadata.projectId ?? null;
@@ -206,6 +242,7 @@ export function App() {
   useEffect(() => {
     if (!client || !mediaProjectId) {
       setServerMediaUrls(new Map());
+      setUnavailableMediaIds(new Set());
       return undefined;
     }
     let cancelled = false;
@@ -216,6 +253,9 @@ export function App() {
         .then((grants) => {
           if (cancelled) return;
           setServerMediaUrls(new Map(grants.map((grant) => [grant.assetId, grant.url])));
+          setUnavailableMediaIds(
+            new Set(grants.filter((grant) => !grant.available).map((grant) => grant.assetId)),
+          );
           setMediaGrantError(null);
           const earliest = Math.min(...grants.map((grant) => Date.parse(grant.expiresAt)));
           if (Number.isFinite(earliest)) {
@@ -226,6 +266,7 @@ export function App() {
         .catch((err: unknown) => {
           if (cancelled) return;
           setServerMediaUrls(new Map());
+          setUnavailableMediaIds(new Set());
           setMediaGrantError(err instanceof Error ? err.message : String(err));
         });
     };
@@ -247,6 +288,9 @@ export function App() {
       if (!(target instanceof HTMLMediaElement || target instanceof HTMLImageElement)) return;
       const src = target.currentSrc || target.getAttribute('src') || '';
       if (!src.startsWith(mediaPrefix) || !src.includes('/media/')) return;
+      // A frame that cannot be made (unreadable original) is answered with an error, not an
+      // expired grant; the card keeps its fallback, and retrying would only repeat the work.
+      if (/\/media\/[^/?#]+\/(?:thumbnail|filmstrip)(?:[?#]|$)/.test(src)) return;
       const now = Date.now();
       if (now - lastGrantRetryRef.current < 15_000) return;
       lastGrantRetryRef.current = now;
@@ -303,20 +347,20 @@ export function App() {
       }
     }
 
-    const fallbackText =
-      detail.session.status === 'failed'
-        ? (detail.session.errorMessage ?? 'Agent turn failed.')
-        : detail.session.status === 'cancelled'
-          ? 'Session cancelled.'
-          : 'Turn completed.';
-    const bodyText = completionText || thinkingSteps[thinkingSteps.length - 1] || fallbackText;
+    const reply = turnReply({
+      status: detail.session.status,
+      errorMessage: detail.session.errorMessage,
+      completionText,
+      notes: thinkingSteps,
+    });
 
     setChatMessages((prev) => [
       ...prev,
       {
         id: `msg-assistant-${detail.session.sessionId}-${String(detail.session.lastSeq)}`,
         role: 'assistant',
-        text: bodyText,
+        text: reply.text,
+        ...(reply.failed ? { failed: true } : {}),
         ...(thinkingSteps.length > 0 ? { thinkingSteps } : {}),
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
         ...(elapsedMs !== undefined ? { durationMs: elapsedMs } : {}),
@@ -425,6 +469,7 @@ export function App() {
         await client.resumeSession(targetProjectId, sessionSnap.session.sessionId, {
           prompt: text,
           consentGranted,
+          uiClientId,
         });
         const detail = await client.getSessionSnapshot(
           targetProjectId,
@@ -445,6 +490,7 @@ export function App() {
           model,
           prompt: text,
           consentGranted,
+          uiClientId,
         });
         const detail = await client.getSessionSnapshot(targetProjectId, sess.sessionId, 0);
         setSessionSnap(detail);
@@ -760,18 +806,29 @@ export function App() {
   const workspaceProject = useMemo(
     () =>
       snapMetadata
-        ? enrichProjectWithDevMedia(
-            applyServerMediaUrls(
-              projectSnapshotToWorkspaceView({
-                metadata: snapMetadata,
-                ...(snapDocument ? { document: snapDocument } : {}),
-              }),
-              serverMediaUrls,
+        ? markUnavailableMedia(
+            enrichProjectWithDevMedia(
+              applyServerMediaUrls(
+                projectSnapshotToWorkspaceView({
+                  metadata: snapMetadata,
+                  ...(snapDocument ? { document: snapDocument } : {}),
+                }),
+                serverMediaUrls,
+              ),
+              devMediaEntries,
             ),
-            devMediaEntries,
+            unavailableMediaIds,
           )
         : (localFixture ?? devFixture),
-    [snapMetadata, snapDocument, serverMediaUrls, devMediaEntries, localFixture, devFixture],
+    [
+      snapMetadata,
+      snapDocument,
+      serverMediaUrls,
+      unavailableMediaIds,
+      devMediaEntries,
+      localFixture,
+      devFixture,
+    ],
   );
   // The project's list is authoritative; the session's covers a proposal staged since the last
   // project refresh.
@@ -1006,6 +1063,8 @@ export function App() {
       connected={Boolean(projectSnap)}
       pendingEdits={pendingEdits}
       agentActions={agentActions}
+      uiBridgeRegistry={uiBridgeRegistry}
+      uiClientId={uiClientId}
     />
   );
 }

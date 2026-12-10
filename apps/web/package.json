@@ -14,6 +14,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
@@ -24,7 +25,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --config ../../vitest.config.ts --root ."
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p e2e/tsconfig.json --noEmit",
+    "test": "vitest run --config ../../vitest.config.ts --root . && node e2e/check-baselines.mjs",
+    "test:e2e": "playwright test && node e2e/check-baselines.mjs",
+    "test:e2e:update-baselines": "playwright test visual.e2e.ts --update-snapshots=all && node e2e/check-baselines.mjs --record-pending",
+    "baselines:check": "node e2e/check-baselines.mjs"
   }
 }

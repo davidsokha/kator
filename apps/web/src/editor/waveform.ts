@@ -1,3 +1,5 @@
+import { serverMediaRouteUrl } from './workspace-store.js';
+
 const SOURCE_PEAK_BUCKETS = 480;
 /** Source peak resolution: 100 buckets per second, bounded so long files stay cheap. */
 const PEAKS_PER_SECOND = 100;
@@ -90,15 +92,12 @@ export function extractAudioBufferPeaks(
   return normalized;
 }
 
-const SERVER_MEDIA_URL = /^(.*\/api\/projects\/[^/?#]+\/media\/[^/?#]+)(\?.*)$/;
-
 /**
  * The Kator server's peaks URL for one of its media URLs (same grant), or null for media it does
  * not serve, such as dev files read straight from Vite.
  */
 export function serverPeaksUrl(previewUrl: string): string | null {
-  const match = SERVER_MEDIA_URL.exec(previewUrl);
-  return match?.[1] && match[2] ? `${match[1]}/peaks${match[2]}` : null;
+  return serverMediaRouteUrl(previewUrl, 'peaks');
 }
 
 /** Cache key that ignores the grant, so a refreshed grant reuses the same peaks. */
