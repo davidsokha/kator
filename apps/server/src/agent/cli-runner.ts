@@ -627,10 +627,13 @@ export const KATOR_NATIVE_TOOLS = [
   {
     name: 'find_shots',
     description:
-      'List project media with shot candidates: equal time slices of each asset with stable shot ids, labels and exact source ranges usable in edit commands. Optionally for one assetId.',
+      'List project media with shot candidates: equal time slices of each asset with stable shot ids, labels and exact source ranges usable in edit commands. Results come in pages; pass nextCursor as cursor for the next page, or assetId for one asset.',
     inputSchema: {
       type: 'object',
-      properties: { assetId: { type: 'string', maxLength: 128 } },
+      properties: {
+        assetId: { type: 'string', maxLength: 128 },
+        cursor: { type: 'string', maxLength: 8 },
+      },
       additionalProperties: false,
     },
   },

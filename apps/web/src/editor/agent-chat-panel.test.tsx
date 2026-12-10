@@ -203,6 +203,8 @@ describe('AgentChatPanel', () => {
     expect(
       screen.getByText(/go to Claude Code CLI, using your own Anthropic account/),
     ).toBeTruthy();
+    // Sampled frames can leave the computer, so the consent says so.
+    expect(screen.getByText(/still frames sampled from your footage/)).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
     expect(props.onConsentChange).toHaveBeenCalledWith(true);

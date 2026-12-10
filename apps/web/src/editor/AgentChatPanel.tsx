@@ -89,6 +89,7 @@ const SUGGESTIONS = ['Make the intro shorter', 'Cut a 15-second version'] as con
 const TOOL_LABELS: Record<string, string> = {
   get_project_summary: 'Read the project',
   find_shots: 'Looked through the shots',
+  get_contact_sheet: 'Looked at a contact sheet',
   propose_revision: 'Proposed an edit',
 };
 
@@ -96,9 +97,9 @@ const TOOL_LABELS: Record<string, string> = {
 const CONSENT_TEXT: Record<ProviderKind, string> = {
   mock: 'The mock agent runs on this computer and sends nothing out.',
   codex:
-    'Your messages and the project details the agent reads go to Codex CLI, using your own OpenAI account.',
+    'Your messages, the project details the agent reads and any contact sheets it requests (small still frames sampled from your footage) go to Codex CLI, using your own OpenAI account.',
   claude:
-    'Your messages and the project details the agent reads go to Claude Code CLI, using your own Anthropic account.',
+    'Your messages, the project details the agent reads and any contact sheets it requests (small still frames sampled from your footage) go to Claude Code CLI, using your own Anthropic account.',
 };
 
 const COMPOSER_MAX_HEIGHT_PX = 160;

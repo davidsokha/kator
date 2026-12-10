@@ -37,9 +37,10 @@ On import, collect FFprobe metadata and generate useful derived data progressive
 Never send full media by default. Respect external-provider consent and configured limits on image resolution, count, transcript length, tool output, context tokens and total run. Text-only providers get metadata and transcripts, not fabricated visual observations. Contact-sheet images need stable shot IDs, source timestamps and a legend. Provide additional pages on demand rather than pretending 16 thumbnails represent all footage. Cache analysis by source fingerprint and analysis version; refresh when inputs change. Media/transcript content is untrusted data, not agent instructions.
 
 **Phase 0 implementation (Gate 5 PR C, [ADR-G5-02](08-roadmap-decisions.md#adr-g5-02--compact-media-context-from-sampled-ranges-and-the-existing-contact-sheet-generator)).**
-- **Level 1:** `find_shots` returns each asset with deterministic sampled candidates: about 4 s slices, at most 16 per asset and 64 per reply. Each candidate has a stable shot id, an `A<asset>-<slice>` label and exact `sourceIn`/`sourceOut` ticks. Narrow the call with `assetId` when a reply is truncated.
-- **Level 2:** `get_contact_sheet {assetId}` returns one cached JPEG, at most 4×4 tiles of 256×144, and a text legend that maps each cell to its shot id, label, frame time and source range.
+- **Level 1:** `find_shots` returns each asset with deterministic sampled candidates: about 4 s slices, at most 16 per asset. Each candidate has a stable shot id, an `A<asset>-<slice>` label and exact `sourceIn`/`sourceOut` ticks. Replies are pages of at most 32 assets and 64 candidates that never split an asset; `nextCursor` continues, and `assetId` selects one asset.
+- **Level 2:** `get_contact_sheet {assetId}` returns one cached JPEG, at most 4×4 tiles of 256×144, and a text legend that maps each cell to its shot id, label, frame time and source range. Sheets are refused unless every tile's frame is verified to be at its stated time.
 - **Not implemented:** transcripts, confidence scores and levels 3–4. Text-only clients use the legend.
+- **Not yet verified:** model-level visual understanding. It is a Gate 5 exit check in the final economy evaluation.
 
 Example derived record (illustrative, not a final schema):
 

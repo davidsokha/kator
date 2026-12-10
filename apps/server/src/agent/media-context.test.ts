@@ -13,6 +13,7 @@ import { KATOR_NATIVE_TOOLS, MAX_TEXT_RESULT_BYTES, callNativeKatorTool } from '
 import { codexToolResult } from './codex-adapter.js';
 import {
   MAX_CANDIDATES_PER_ASSET,
+  MAX_LISTED_ASSETS,
   MAX_LISTED_CANDIDATES,
   MAX_SHEET_BYTES,
   findShots,
@@ -101,34 +102,92 @@ describe('shot candidates', () => {
       MAX_CANDIDATES_PER_ASSET,
     );
 
-    const still = asset({ duration: { ticks: '5', rateNumerator: 1, rateDenominator: 1 } });
+    const still = asset({
+      aliasPath: 'media/still.png',
+      codec: 'png',
+      duration: { ticks: '5', rateNumerator: 1, rateDenominator: 1 },
+    });
     expect(
       findShots(project([still]), {}, present).assets[0]!.candidates.map((c) => [
         c.sourceIn.ticks,
         c.sourceOut.ticks,
       ]),
     ).toEqual([['0', '5']]);
+    // A 1 fps video shares the still's 1/1 timebase but is sampled as a video.
+    const oneFps = asset({ duration: { ticks: '8', rateNumerator: 1, rateDenominator: 1 } });
+    expect(
+      findShots(project([oneFps]), {}, present).assets[0]!.candidates.map((c) => [
+        c.sourceIn.ticks,
+        c.sourceOut.ticks,
+        c.frameSeconds,
+      ]),
+    ).toEqual([
+      ['0', '4', 2],
+      ['4', '8', 6],
+    ]);
 
     const audio = asset({
+      aliasPath: 'media/music.wav',
+      codec: 'pcm_s16le',
       width: 0,
       height: 0,
       duration: { ticks: '3000', rateNumerator: 1000, rateDenominator: 1 },
     });
-    expect(findShots(project([audio]), {}, present).assets[0]).toMatchObject({ visual: false });
+    expect(findShots(project([audio]), {}, present).assets[0]).toMatchObject({ kind: 'audio' });
 
     const twoFrames = asset({ duration: { ticks: '2', rateNumerator: 60, rateDenominator: 1 } });
     expect(findShots(project([twoFrames]), {}, present).assets[0]!.candidates).toHaveLength(1);
+  });
 
-    const many = Array.from({ length: 6 }, (_, i) =>
+  it('pages large projects without splitting an asset and without needing asset ids', () => {
+    const hour = asset({ duration: { ticks: '108000', rateNumerator: 30, rateDenominator: 1 } });
+    const long = Array.from({ length: 6 }, (_, i) =>
       asset({ ...hour, assetId: `asset-${String(i)}`, sha256: String(i).repeat(64) }),
     );
-    const capped = findShots(project(many), {}, present) as Shots & { truncated?: boolean };
-    expect(capped.truncated).toBe(true);
-    expect(capped.assets.flatMap((a) => a.candidates)).toHaveLength(MAX_LISTED_CANDIDATES);
-    expect(Buffer.byteLength(JSON.stringify(capped))).toBeLessThan(MAX_TEXT_RESULT_BYTES);
+    const first = findShots(project(long), {}, present);
+    expect(first.assets.map((a) => a.assetId)).toEqual([
+      'asset-0',
+      'asset-1',
+      'asset-2',
+      'asset-3',
+    ]);
+    expect(first.assets.flatMap((a) => a.candidates)).toHaveLength(MAX_LISTED_CANDIDATES);
+    expect(first).toMatchObject({ totalAssets: 6, nextCursor: '4' });
+    const second = findShots(project(long), { cursor: first.nextCursor }, present);
+    expect(second.assets.map((a) => a.assetId)).toEqual(['asset-4', 'asset-5']);
+    expect(second.nextCursor).toBeUndefined();
+
+    // Many short assets: at most 32 per page, every page under the text bound, all reachable.
+    const many = Array.from({ length: 200 }, (_, i) =>
+      asset({
+        assetId: `asset-${String(i).padStart(3, '0')}`,
+        aliasPath: `media/a-rather-long-folder-name/clip-${String(i).padStart(3, '0')}.mp4`,
+        sha256: (i % 16).toString(16).repeat(64),
+        duration: { ticks: '30', rateNumerator: 30, rateDenominator: 1 },
+      }),
+    );
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = findShots(project(many), cursor === undefined ? {} : { cursor }, present);
+      expect(page.assets.length).toBeLessThanOrEqual(MAX_LISTED_ASSETS);
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(MAX_TEXT_RESULT_BYTES);
+      seen.push(...page.assets.map((a) => a.assetId));
+      cursor = page.nextCursor;
+      pages += 1;
+    } while (cursor !== undefined);
+    expect(pages).toBe(Math.ceil(200 / MAX_LISTED_ASSETS));
+    expect(seen).toEqual(many.map((a) => a.assetId));
+
+    expect(() => findShots(project(many), { cursor: '200' }, present)).toThrow(
+      ServerOperationError,
+    );
+    expect(() => findShots(project(many), { cursor: '-1' }, present)).toThrow(ServerOperationError);
+    expect(() => findShots(project(many), { cursor: 3 }, present)).toThrow(ServerOperationError);
 
     // One asset at a time stays within the bound.
-    const one = findShots(project(many), { assetId: 'asset-5' }, present);
+    const one = findShots(project(long), { assetId: 'asset-5' }, present);
     expect(one.assets.map((a) => [a.assetId, a.candidates.length])).toEqual([
       ['asset-5', MAX_CANDIDATES_PER_ASSET],
     ]);
@@ -240,7 +299,7 @@ describe('contact sheet guards', () => {
       ensureFrameSheet: () => Promise.resolve({ key: 'k', imagePath: big }),
       acquireLease: () => () => {},
     } as unknown as MediaProxyManager;
-    const audio = asset({ width: 0, height: 0 });
+    const audio = asset({ aliasPath: 'media/music.wav', codec: 'aac', width: 0, height: 0 });
 
     await expect(
       getContactSheet(project([audio]), { assetId: 'asset-a' }, manager, present),
@@ -280,6 +339,45 @@ describe.skipIf(!hasFfmpeg())('contact sheets from real synthetic media', () => 
     clip('testsrc2', path.join(fixtures, 'clip.mp4'));
     clip('testsrc', path.join(fixtures, 'other.mp4'));
     ffmpeg(['-f', 'lavfi', '-i', 'sine=d=1', path.join(fixtures, 'music.wav')]);
+    // Timing fixtures: variable frame rate, audio outlasting video, and a real 1 fps video.
+    const tiny = 'testsrc2=size=160x90:rate=30:duration=4';
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      tiny,
+      '-vf',
+      "setpts='if(lt(N,60),N,60+(N-60)*3)/(30*TB)'",
+      '-fps_mode',
+      'vfr',
+      '-pix_fmt',
+      'yuv420p',
+      path.join(fixtures, 'vfr.mp4'),
+    ]);
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      tiny,
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=d=8',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      path.join(fixtures, 'long-audio.mp4'),
+    ]);
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=160x90:rate=1:duration=8',
+      '-pix_fmt',
+      'yuv420p',
+      path.join(fixtures, 'one-fps.mp4'),
+    ]);
   });
   afterAll(() => {
     fs.rmSync(fixtures, { recursive: true, force: true });
@@ -324,7 +422,7 @@ describe.skipIf(!hasFfmpeg())('contact sheets from real synthetic media', () => 
       const candidates = shots.assets.find((a) => a.assetId === video.assetId)!.candidates;
       expect(candidates).toHaveLength(3);
       expect(shots.assets.find((a) => a.assetId !== video.assetId)).toMatchObject({
-        visual: false,
+        kind: 'audio',
       });
 
       const { legend, image } = (await run('get_contact_sheet', { assetId: video.assetId }))
@@ -425,6 +523,61 @@ describe.skipIf(!hasFfmpeg())('contact sheets from real synthetic media', () => 
     } finally {
       one.manager.close();
       two.manager.close();
+    }
+  }, 30_000);
+
+  it('refuses sheets whose frames cannot match their times, and samples 1 fps video normally', async () => {
+    const mediaDir = path.join(scratch, 'timing-media');
+    fs.mkdirSync(mediaDir);
+    for (const name of ['vfr.mp4', 'long-audio.mp4', 'one-fps.mp4']) {
+      fs.copyFileSync(path.join(fixtures, name), path.join(mediaDir, name));
+    }
+    const { manager, metadata } = createProjectFromMedia({
+      projectDir: path.join(scratch, 'timing.kator'),
+      mediaDir,
+      stateDir: path.join(scratch, 'state'),
+    });
+    const cacheDir = path.join(os.tmpdir(), 'kator-derived-cache', metadata.projectId);
+    cacheDirs.push(cacheDir);
+    try {
+      const media = projectMediaManager(manager, metadata.projectId);
+      const byName = (name: string) => metadata.assets.find((a) => a.aliasPath.endsWith(name))!;
+
+      // Variable frame rate, and a container (8 s of audio) longer than its 4 s video stream:
+      // the middle frame of the last candidate does not exist.
+      for (const name of ['vfr.mp4', 'long-audio.mp4']) {
+        expect(
+          findShots(metadata, { assetId: byName(name).assetId }).assets[0]!.candidates.length,
+        ).toBeGreaterThan(0);
+        await expect(
+          getContactSheet(metadata, { assetId: byName(name).assetId }, media),
+        ).rejects.toMatchObject({ code: 'INVALID_TIME_BASE' });
+      }
+      // A registered rate that differs from the stream's is refused too.
+      const oneFps = byName('one-fps.mp4');
+      const wrongRate = {
+        ...metadata,
+        assets: metadata.assets.map((a) =>
+          a === oneFps
+            ? { ...a, duration: { ticks: '16', rateNumerator: 2, rateDenominator: 1 } }
+            : a,
+        ),
+      };
+      await expect(
+        getContactSheet(wrongRate, { assetId: oneFps.assetId }, media),
+      ).rejects.toMatchObject({ code: 'INVALID_TIME_BASE' });
+      expect(sheetsIn(cacheDir)).toEqual([]);
+
+      // 1 fps video shares the still timebase but gets one tile per 4 s candidate.
+      expect(oneFps.duration).toMatchObject({ ticks: '8', rateNumerator: 1, rateDenominator: 1 });
+      const sheet = await getContactSheet(metadata, { assetId: oneFps.assetId }, media);
+      expect(sheet.legend).toMatchObject({ grid: { cols: 2, rows: 1 } });
+      expect(
+        (sheet.legend['tiles'] as { frameSeconds: number }[]).map((t) => t.frameSeconds),
+      ).toEqual([2, 6]);
+      expect(sheetsIn(cacheDir)).toHaveLength(1);
+    } finally {
+      manager.close();
     }
   }, 30_000);
 });

@@ -841,6 +841,12 @@ export class MediaProxyManager {
    * Generates or returns a cached JPEG sheet of exactly `frameNumbers` (source frame indices),
    * tiled in row-major order. Same cache, verification and atomic publication as the
    * scrubbing sheet; the frame list is part of the cache key.
+   *
+   * With `videoRate`, frame index `n` is meant to show source time `n / rate`. Before a sheet is
+   * made, the source must pass the proxy timing screen (constant rate, zero start), its frame
+   * rate must equal `videoRate`, and every index must lie inside the video stream's own
+   * duration, which can be shorter than the container's. Otherwise it fails with the screen's
+   * error, `FRAME_RATE_MISMATCH` or `FRAME_OUTSIDE_VIDEO_STREAM`, and nothing is published.
    */
   ensureFrameSheet(input: {
     readonly sourcePath: string;
@@ -849,16 +855,36 @@ export class MediaProxyManager {
     readonly cols: number;
     readonly tileWidth: number;
     readonly tileHeight: number;
+    readonly videoRate?: { readonly rateNumerator: number; readonly rateDenominator: number };
     readonly signal?: AbortSignal;
   }): Promise<{ readonly key: string; readonly imagePath: string }> {
     const cols = Math.max(1, Math.min(input.cols, input.frameNumbers.length));
     const rows = Math.max(1, Math.ceil(input.frameNumbers.length / cols));
+    const rate = input.videoRate;
     return this.#ensureSheet({
       ...input,
-      profile: `frames-${String(input.tileWidth)}x${String(input.tileHeight)}-${String(cols)}x${String(rows)}-${input.frameNumbers.join('.')}`,
+      profile: `frames-${String(input.tileWidth)}x${String(input.tileHeight)}-${String(cols)}x${String(rows)}-${input.frameNumbers.join('.')}${rate ? `-r${String(rate.rateNumerator)}/${String(rate.rateDenominator)}` : ''}`,
       sampling: { frameNumbers: input.frameNumbers },
       cols,
       rows,
+      ...(rate
+        ? {
+            verify: async (signal: AbortSignal) => {
+              const timing = await assertSupportedSourceTiming(input.sourcePath, { signal });
+              const expected = rate.rateNumerator / rate.rateDenominator;
+              if (Math.abs(timing.fps - expected) / expected > 0.001) {
+                throw new Error('FRAME_RATE_MISMATCH');
+              }
+              const streamFrames =
+                timing.durationSeconds === null
+                  ? 0
+                  : Math.floor(timing.durationSeconds * expected + 1e-6);
+              if (input.frameNumbers.some((n) => n < 0 || n >= streamFrames)) {
+                throw new Error('FRAME_OUTSIDE_VIDEO_STREAM');
+              }
+            },
+          }
+        : {}),
     });
   }
 
@@ -872,6 +898,8 @@ export class MediaProxyManager {
     readonly rows: number;
     readonly tileWidth: number;
     readonly tileHeight: number;
+    /** Checks run before generation, inside the job slot; a cached sheet passed them already. */
+    readonly verify?: (signal: AbortSignal) => Promise<void>;
     readonly signal?: AbortSignal | undefined;
   }): Promise<{ readonly key: string; readonly imagePath: string }> {
     const key = buildDerivedCacheKey({
@@ -889,6 +917,7 @@ export class MediaProxyManager {
       fingerprint: input.fingerprint,
       signal: input.signal,
       produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
+        await input.verify?.(jobSignal);
         const args = buildContactSheetFfmpegArgs({
           sourcePath: input.sourcePath,
           outputPath: tmpPath,

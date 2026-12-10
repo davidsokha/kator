@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import type { MediaAssetRecord, ProjectMetadata, RationalTime } from '@kator/contracts';
+import { inferMediaKind } from '@kator/core';
 import type { MediaProxyManager } from '../media-proxy.js';
 import { ServerOperationError } from '../project/project-manager.js';
 
@@ -13,8 +14,9 @@ import { ServerOperationError } from '../project/project-manager.js';
 export const SHOT_SAMPLING_VERSION = 'kator-shots-v1';
 export const TARGET_CANDIDATE_SECONDS = 4;
 export const MAX_CANDIDATES_PER_ASSET = 16;
-/** Upper bound on candidates in one `find_shots` reply; narrow with `assetId` beyond it. */
+/** Upper bounds on one `find_shots` page; `nextCursor` continues it. */
 export const MAX_LISTED_CANDIDATES = 64;
+export const MAX_LISTED_ASSETS = 32;
 export const SHEET_COLUMNS = 4;
 export const SHEET_TILE_WIDTH = 256;
 export const SHEET_TILE_HEIGHT = 144;
@@ -39,11 +41,11 @@ export interface ShotCandidate {
 const seconds = (ticks: number, rate: RationalTime) =>
   Math.round(((ticks * rate.rateDenominator) / rate.rateNumerator) * 1000) / 1000;
 
-/** Audio assets have no picture (import records them at 0×0). */
-const isVisual = (asset: MediaAssetRecord) => asset.width > 0 && asset.height > 0;
-/** Still images are imported with a whole-second (1/1) timebase and a single frame. */
-const isStill = (asset: MediaAssetRecord) =>
-  asset.duration.rateNumerator === 1 && asset.duration.rateDenominator === 1;
+/** The shared import/editor classification, never the timebase (a 1 fps video is a video). */
+const kindOf = (asset: MediaAssetRecord) => inferMediaKind(asset.codec, asset.aliasPath);
+const isVisual = (asset: MediaAssetRecord) =>
+  kindOf(asset) !== 'audio' && asset.width > 0 && asset.height > 0;
+const isStill = (asset: MediaAssetRecord) => kindOf(asset) === 'image';
 
 interface SampledCandidate extends ShotCandidate {
   /** Decoded frame index shown on the sheet; video ticks are frames at the stream rate. */
@@ -110,51 +112,79 @@ function assetOrThrow(metadata: ProjectMetadata, assetId: unknown) {
   return { asset: metadata.assets[index]!, index };
 }
 
+const pageCursor = (value: unknown, assetCount: number): number => {
+  if (value === undefined) return 0;
+  const start = typeof value === 'string' && /^[0-9]{1,6}$/.test(value) ? Number(value) : -1;
+  if (start < 0 || start >= assetCount) {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Invalid find_shots cursor', 400);
+  }
+  return start;
+};
+
 /**
- * `find_shots`: project assets with their candidates. Missing originals are listed as
- * unavailable without candidates, so an agent never plans around media it cannot use.
+ * `find_shots`: project assets with their candidates, one page at a time. A page holds at most
+ * 32 assets and 64 candidates and never splits an asset; `nextCursor` asks for the next page.
+ * Missing originals are listed as unavailable without candidates, so an agent never plans
+ * around media it cannot use.
  */
 export function findShots(
   metadata: ProjectMetadata,
   args: Readonly<Record<string, unknown>>,
   isPresent: (locator: string) => boolean = originalIsPresent,
 ) {
-  const selected =
-    args['assetId'] === undefined
-      ? metadata.assets.map((asset, index) => ({ asset, index }))
-      : [assetOrThrow(metadata, args['assetId'])];
-  let listed = 0;
-  let truncated = false;
-  const assets = selected.map(({ asset, index }) => {
+  const describe = (asset: MediaAssetRecord, index: number) => {
     const available = isPresent(asset.locator);
-    const all = available ? sample(asset, index) : [];
-    const room = Math.max(0, MAX_LISTED_CANDIDATES - listed);
-    const candidates = all.slice(0, room).map(({ frameIndex: _frame, ...rest }) => rest);
-    listed += candidates.length;
-    if (candidates.length < all.length) truncated = true;
     return {
       assetId: asset.assetId,
       label: `A${String(index + 1)}`,
       aliasPath: asset.aliasPath,
+      kind: kindOf(asset),
       duration: asset.duration,
       durationSeconds: seconds(Number(asset.duration.ticks), asset.duration),
-      codec: asset.codec,
       width: asset.width,
       height: asset.height,
-      visual: isVisual(asset),
       available,
-      candidates,
+      candidates: available
+        ? sample(asset, index).map(({ frameIndex: _frame, ...rest }) => rest)
+        : [],
     };
-  });
-  return {
+  };
+  const base = {
     sampling: SHOT_SAMPLING_VERSION,
     note: 'Candidates are equal time slices of each asset, not detected shots. Source times are exact and can be used in edit commands. Call get_contact_sheet with an assetId to see one frame per candidate.',
-    ...(truncated
-      ? { truncated: true, hint: 'Too many candidates; call find_shots with one assetId.' }
-      : {}),
+  };
+  if (args['assetId'] !== undefined) {
+    const { asset, index } = assetOrThrow(metadata, args['assetId']);
+    return { ...base, totalAssets: metadata.assets.length, assets: [describe(asset, index)] };
+  }
+  const start = pageCursor(args['cursor'], metadata.assets.length);
+  const assets: ReturnType<typeof describe>[] = [];
+  let listed = 0;
+  let next = start;
+  while (next < metadata.assets.length && assets.length < MAX_LISTED_ASSETS) {
+    const entry = describe(metadata.assets[next]!, next);
+    // Always at least one asset per page; an asset has at most 16 candidates.
+    if (assets.length > 0 && listed + entry.candidates.length > MAX_LISTED_CANDIDATES) break;
+    assets.push(entry);
+    listed += entry.candidates.length;
+    next += 1;
+  }
+  return {
+    ...base,
+    totalAssets: metadata.assets.length,
     assets,
+    ...(next < metadata.assets.length ? { nextCursor: String(next) } : {}),
   };
 }
+
+/** Source timing the sheet generator refuses rather than tiling frames at the wrong times. */
+const UNSUPPORTED_TIMING = new Set([
+  'SOURCE_TIMING_PROBE_FAILED',
+  'UNSUPPORTED_VFR_TIMING',
+  'UNSUPPORTED_NONZERO_START_TIME',
+  'FRAME_RATE_MISMATCH',
+  'FRAME_OUTSIDE_VIDEO_STREAM',
+]);
 
 export interface ContactSheetResult {
   readonly legend: Record<string, unknown>;
@@ -191,6 +221,8 @@ export async function getContactSheet(
       cols: SHEET_COLUMNS,
       tileWidth: SHEET_TILE_WIDTH,
       tileHeight: SHEET_TILE_HEIGHT,
+      // Frame indices equal source ticks only for verified constant-rate video.
+      ...(isStill(asset) ? {} : { videoRate: asset.duration }),
     }));
   } catch (err) {
     if (err instanceof Error && err.message === 'ORIGINAL_MEDIA_CHANGED') {
@@ -198,6 +230,13 @@ export async function getContactSheet(
         'ASSET_FINGERPRINT_MISMATCH',
         'The original media changed since import',
         409,
+      );
+    }
+    if (err instanceof Error && UNSUPPORTED_TIMING.has(err.message)) {
+      throw new ServerOperationError(
+        'INVALID_TIME_BASE',
+        'Frames of this source cannot be matched to exact times; no contact sheet is available',
+        422,
       );
     }
     throw new ServerOperationError('MISSING_ASSET', 'The contact sheet could not be made', 503);
