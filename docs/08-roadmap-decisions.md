@@ -71,6 +71,8 @@ Current gate status and outstanding acceptance are maintained in the [launch che
 
 ## Upstream reference index
 
+Post-baseline reference research: [OpenCut reuse audit](opencut-reuse-audit.md) pins OpenCut Classic for conventional import, project and resource workflows and the new OpenCut rewrite for research only. This is a proposed post-Phase 0 reference, not a new runtime dependency or accepted architecture change.
+
 These are the upstream links and ideas discussed during planning. They are reference pointers, not a newly verified source audit in this documentation deliverable. Gate 1 must confirm current repository contents, licenses, exact versions and API names, and record immutable commit URLs.
 
 | Project/resource | Reference | Expected area to inspect |
