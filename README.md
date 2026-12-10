@@ -19,6 +19,7 @@ Experimental Phase 0 source-runnable prototype; no installer or supported releas
 - Insert registered media, remove selected clips without ripple, move, trim, split and nudge clips; revision-aware undo/redo; optimistic manual edits with ordered server validation and rollback on refusal.
 - Change stage dimensions, resize track rows, lock, mute or hide tracks. The MP4 export foundation implements mute/hide; full preview/export composition parity remains under acceptance.
 - Server-generated waveform peaks, thumbnails, filmstrips, 540p editing proxies and contact-sheet scrub previews, using per-asset media grants. Unsupported proxy timing falls back to originals. Physical low-end hardware acceptance is pending.
+- Agent media context: `find_shots` lists deterministic, sampled shot candidates with stable IDs and exact source ranges, and `get_contact_sheet` returns a cached, labelled contact-sheet image of one asset to Codex or Claude. These are time samples, not scene detection.
 - Server-side proposal staging, review, checkpoint/restore and native Codex/Claude adapters. Both providers passed controlled application-path acceptance using their own sign-in. The source launcher can register them through the optional, restricted Gate 3 gateway, and a bounded authenticated run through it passed (see [Gate 5 evidence](docs/gate-5-evidence.md)).
 
 - Scoped provider-to-UI routing and 24 owner-approved visual baselines (Gate 4 accepted).

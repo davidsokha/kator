@@ -238,6 +238,25 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 
 **Revisit:** need for explicit track/media-kind metadata, selective deletion undo, ripple editing or clip restoration across intervening edits. These require a separately tested contract decision.
 
+## ADR-G5-02 — Compact media context from sampled ranges and the existing contact-sheet generator
+
+**Status:** implemented in Gate 5 PR C (2026-12-11), under the owner's 2026-12-10 direction (deterministic time sampling and labelled contact sheets). Evidence is in the [Gate 5 evidence](gate-5-evidence.md#pr-c--compact-media-context).
+
+**Problem:** agents could list assets but had no way to choose footage: no candidate ranges, no stable references and no visual context.
+
+**Decision:**
+
+- **Candidates are sampled ranges, not shots.** Each visual or audio asset is cut into equal slices of about 4 s (`ceil(duration / 4 s)`), with at most 16 per asset and never more than its tick count. Stills give one candidate. Boundaries are whole source ticks (`floor(i × total / n)`), so `sourceIn`/`sourceOut` can be copied into `insertClip` or `trim` unchanged. Each candidate has a stable id (`shot_` plus 12 hex characters of SHA-256 over the sampling version, asset fingerprint, range and rate), a legend label (`A<asset>-<slice>`, which follows asset order) and rounded seconds for reading.
+- **One sheet per asset, made by the existing generator.** `get_contact_sheet` reuses `MediaProxyManager`: the same cache directory, fingerprint-and-version cache key, SHA-256 verification before generation, job slot, budget and atomic publication as the editor's scrubbing sheet. The only change is that the generator can tile an explicit list of frame indices (the middle frame of each candidate) as well as a fixed interval. Tiles are 256×144 in a grid up to 4×4, so the image is at most 1024×576. Larger than 384 KiB is refused rather than sent. One manager per open project now serves both the editor routes and the agent tool.
+- **Labels go in a text legend.** Each tile's cell, row, column, shot id, label, frame time and source range go in the legend that accompanies the image. They are not drawn into the picture, which would need font files and `drawtext` on every machine.
+- **Providers get the picture itself.** Claude receives an MCP `image` content block. Codex receives an App Server `inputImage` item with a `data:` URL. Text replies stay as before. Missing originals are listed as unavailable without candidates; changed originals, audio, unknown ids and oversized sheets are refused.
+
+**Not added:** scene detection, embeddings, new dependencies, background workers, extra provider calls, persistent analysis records or a separate media-analysis subsystem.
+
+**Known limits:** frame indices equal source ticks only for constant-frame-rate video, which is what proxies already require. Long assets are covered by 16 evenly spaced samples, and there is no paging yet. For `gpt-6.2-sol` in Codex code mode, the tool reply reaches the model's script as one string (legend, then `data:` URL). The model sees the image only if the script passes it to `image(...)`, as the tool description says. Live behaviour with either provider is unverified.
+
+**Revisit:** PR E needs a different candidate rule, longer assets need paging, or a live run shows a provider is not receiving the image.
+
 ## ADR-G6-01 — Kator-owned FFmpeg authoritative export engine (2026-12-10)
 
 - **Status:** Accepted by owner (supersedes the rendering portion of D05 and ADR-G4-01; preserves historical Gate 2 feasibility evidence and `film.html` format compatibility).

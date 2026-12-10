@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ProjectMetadata } from '@kator/contracts';
@@ -118,11 +119,16 @@ export function buildProxyFfmpegArgs(input: {
   ];
 }
 
-/** Builds FFmpeg arguments for a low-resolution JPEG contact sheet. */
+/**
+ * Builds FFmpeg arguments for a low-resolution JPEG contact sheet. Tiles are either one frame
+ * every `intervalSeconds` (editor scrubbing) or exactly the listed frame indices, in order
+ * (agent shot candidates).
+ */
 export function buildContactSheetFfmpegArgs(input: {
   readonly sourcePath: string;
   readonly outputPath: string;
-  readonly intervalSeconds: number;
+  readonly intervalSeconds?: number;
+  readonly frameNumbers?: readonly number[];
   readonly cols: number;
   readonly rows: number;
   readonly tileWidth?: number;
@@ -130,8 +136,10 @@ export function buildContactSheetFfmpegArgs(input: {
 }): string[] {
   const tileWidth = input.tileWidth ?? 160;
   const tileHeight = input.tileHeight ?? 90;
-  const fpsExpr = `1/${String(Math.max(0.25, input.intervalSeconds))}`;
-  const filter = `fps=${fpsExpr},scale=${String(tileWidth)}:${String(tileHeight)}:force_original_aspect_ratio=decrease,pad=${String(tileWidth)}:${String(tileHeight)}:(ow-iw)/2:(oh-ih)/2,tile=${String(input.cols)}x${String(input.rows)}`;
+  const sample = input.frameNumbers
+    ? `select=${input.frameNumbers.map((n) => `eq(n\\,${String(Math.trunc(n))})`).join('+')}`
+    : `fps=1/${String(Math.max(0.25, input.intervalSeconds ?? 1))}`;
+  const filter = `${sample},scale=${String(tileWidth)}:${String(tileHeight)}:force_original_aspect_ratio=decrease,pad=${String(tileWidth)}:${String(tileHeight)}:(ow-iw)/2:(oh-ih)/2,tile=${String(input.cols)}x${String(input.rows)}`;
 
   return [
     '-v',
@@ -142,6 +150,8 @@ export function buildContactSheetFfmpegArgs(input: {
     input.sourcePath,
     '-vf',
     filter,
+    // Selected frames keep their own timestamps instead of being duplicated to a constant rate.
+    ...(input.frameNumbers ? ['-fps_mode', 'passthrough'] : []),
     '-frames:v',
     '1',
     '-q:v',
@@ -804,10 +814,69 @@ export class MediaProxyManager {
     const rows = Math.ceil(frameCount / cols);
     const tileWidth = 160;
     const tileHeight = 90;
+    const { key, imagePath } = await this.#ensureSheet({
+      ...input,
+      profile: `sheet-${String(tileWidth)}x${String(tileHeight)}-${String(cols)}x${String(rows)}-${String(intervalSeconds)}s`,
+      sampling: { intervalSeconds },
+      cols,
+      rows,
+      tileWidth,
+      tileHeight,
+    });
+    return {
+      key,
+      fingerprint: input.fingerprint,
+      intervalSeconds,
+      cols,
+      rows,
+      tileWidth,
+      tileHeight,
+      frameCount,
+      durationSeconds: duration,
+      imagePath,
+    };
+  }
 
+  /**
+   * Generates or returns a cached JPEG sheet of exactly `frameNumbers` (source frame indices),
+   * tiled in row-major order. Same cache, verification and atomic publication as the
+   * scrubbing sheet; the frame list is part of the cache key.
+   */
+  ensureFrameSheet(input: {
+    readonly sourcePath: string;
+    readonly fingerprint: string;
+    readonly frameNumbers: readonly number[];
+    readonly cols: number;
+    readonly tileWidth: number;
+    readonly tileHeight: number;
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly key: string; readonly imagePath: string }> {
+    const cols = Math.max(1, Math.min(input.cols, input.frameNumbers.length));
+    const rows = Math.max(1, Math.ceil(input.frameNumbers.length / cols));
+    return this.#ensureSheet({
+      ...input,
+      profile: `frames-${String(input.tileWidth)}x${String(input.tileHeight)}-${String(cols)}x${String(rows)}-${input.frameNumbers.join('.')}`,
+      sampling: { frameNumbers: input.frameNumbers },
+      cols,
+      rows,
+    });
+  }
+
+  async #ensureSheet(input: {
+    readonly sourcePath: string;
+    readonly fingerprint: string;
+    readonly profile: string;
+    readonly sampling:
+      { readonly intervalSeconds: number } | { readonly frameNumbers: readonly number[] };
+    readonly cols: number;
+    readonly rows: number;
+    readonly tileWidth: number;
+    readonly tileHeight: number;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<{ readonly key: string; readonly imagePath: string }> {
     const key = buildDerivedCacheKey({
       fingerprint: input.fingerprint,
-      profile: `sheet-${String(tileWidth)}x${String(tileHeight)}-${String(cols)}x${String(rows)}-${String(intervalSeconds)}s`,
+      profile: input.profile,
       algorithmVersion: CONTACT_SHEET_ALGORITHM_VERSION,
     });
     const finalPath = path.join(this.#cacheDir, `kator-sheet-${key}.jpg`);
@@ -823,11 +892,11 @@ export class MediaProxyManager {
         const args = buildContactSheetFfmpegArgs({
           sourcePath: input.sourcePath,
           outputPath: tmpPath,
-          intervalSeconds,
-          cols,
-          rows,
-          tileWidth,
-          tileHeight,
+          ...input.sampling,
+          cols: input.cols,
+          rows: input.rows,
+          tileWidth: input.tileWidth,
+          tileHeight: input.tileHeight,
         });
         await runFfmpeg(args, {
           ffmpegBin: this.#ffmpegBin,
@@ -837,20 +906,31 @@ export class MediaProxyManager {
         });
       },
     });
-
-    return {
-      key,
-      fingerprint: input.fingerprint,
-      intervalSeconds,
-      cols,
-      rows,
-      tileWidth,
-      tileHeight,
-      frameCount,
-      durationSeconds: duration,
-      imagePath: finalPath,
-    };
+    return { key, imagePath: finalPath };
   }
+}
+
+/**
+ * One derived-media manager per open project, shared by the editor's media routes and the
+ * agent's read-only media tools so both use one cache, one job queue and one shutdown.
+ */
+const projectMediaManagers = new WeakMap<object, MediaProxyManager>();
+
+export function projectMediaManager(owner: object, projectId: string): MediaProxyManager {
+  let manager = projectMediaManagers.get(owner);
+  if (!manager) {
+    const safeProjectId = projectId.replace(/[^A-Za-z0-9._-]/g, '_');
+    manager = new MediaProxyManager({
+      cacheDir: path.join(os.tmpdir(), 'kator-derived-cache', safeProjectId),
+    });
+    projectMediaManagers.set(owner, manager);
+  }
+  return manager;
+}
+
+/** Cancels the project's running and queued derived-media jobs, if it has a manager. */
+export function cancelProjectMediaJobs(owner: object): void {
+  projectMediaManagers.get(owner)?.cancelAll();
 }
 
 function rejectJson(res: ServerResponse, status: number, code: string): void {

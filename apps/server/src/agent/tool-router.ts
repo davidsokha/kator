@@ -1,7 +1,9 @@
 import type { ProposalRecord, UiCommand, UiCommandResult } from '@kator/contracts';
 import { CoreValidationError, validateEditRequest } from '@kator/core';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
+import { projectMediaManager } from '../media-proxy.js';
 import { resolveContainedPath } from '../security.js';
+import { findShots, getContactSheet } from './media-context.js';
 import { isUiAgentToolName, parseUiToolCall } from './ui-client-hub.js';
 
 /** Sends a validated UI command to the window bound to the session. */
@@ -14,6 +16,7 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'get_project_summary',
   'get_revision',
   'find_shots',
+  'get_contact_sheet',
   'propose_revision',
   'ui_seek',
   'ui_select_clip',
@@ -158,19 +161,16 @@ export class ScopedProjectToolRouter {
         // Validate any caller-supplied path against contained project root to block traversal attempts.
         resolveContainedPath(this.projectManager.projectDir, aliasFilter);
       }
+      return { result: findShots(metadata, args) };
+    }
+
+    if (normalizedTool === 'get_contact_sheet') {
       return {
-        result: {
-          assets: metadata.assets.map((a) => ({
-            assetId: a.assetId,
-            aliasPath: a.aliasPath,
-            duration: a.duration,
-            codec: a.codec,
-            width: a.width,
-            height: a.height,
-            sha256: a.sha256,
-            readOnly: a.readOnly,
-          })),
-        },
+        result: await getContactSheet(
+          metadata,
+          args,
+          projectMediaManager(this.projectManager, metadata.projectId),
+        ),
       };
     }
 
