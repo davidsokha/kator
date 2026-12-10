@@ -265,7 +265,17 @@ export async function waitForMediaSettled(page: Page): Promise<void> {
         page.evaluate(() => {
           const images = Array.from(document.images);
           const videos = Array.from(document.querySelectorAll('video'));
+          // The synthetic video clips must finish loading their CSS sprite. Image() loads
+          // are outside document.images; accepting their thumbnail fallback races screenshots.
+          const videoClips = Array.from(document.querySelectorAll('.kator-timeline-clip')).filter(
+            (clip) =>
+              /^(bars a|bars b|pattern c) on /.test(clip.getAttribute('aria-label') ?? '') &&
+              !clip.classList.contains('kator-timeline-clip--missing'),
+          );
           return (
+            videoClips.every((clip) =>
+              clip.querySelector('.kator-timeline-clip__filmstrip--tiles'),
+            ) &&
             images.every((img) => img.complete) &&
             videos.every((video) => !video.currentSrc || video.readyState >= 2)
           );
