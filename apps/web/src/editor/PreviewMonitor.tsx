@@ -165,6 +165,19 @@ export function PreviewMonitor({
   // Track proxy URLs that failed (e.g. unsupported VFR or 503) so we fall back cleanly to original.
   const [failedProxyUrls, setFailedProxyUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [activeContactSheet, setActiveContactSheet] = useState<ContactSheetDescriptor | null>(null);
+  const [awaitingCommittedFrame, setAwaitingCommittedFrame] = useState(false);
+  const lastScrubTileRef = useRef<ReturnType<typeof resolveContactSheetTile> | null>(null);
+  const commitClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Reset bounded failed-proxy cache and contact-sheet cache when switching projects.
+  const currentProjectId = project?.projectId ?? null;
+  useEffect(() => {
+    setFailedProxyUrls(new Set());
+    contactSheetCache.clear();
+    setActiveContactSheet(null);
+    setAwaitingCommittedFrame(false);
+    lastScrubTileRef.current = null;
+  }, [currentProjectId, contactSheetCache]);
   const timecode = formatTimecode(playhead);
   const durationTimecode = formatTimecode(projectDuration);
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(playhead));
@@ -271,11 +284,16 @@ export function PreviewMonitor({
       setFailedProxyUrls((prev) => {
         if (prev.has(candidateProxyUrl)) return prev;
         const next = new Set(prev);
+        if (next.size >= 64) {
+          const oldest = next.values().next().value;
+          if (oldest !== undefined) next.delete(oldest);
+        }
         next.add(candidateProxyUrl);
         return next;
       });
       return;
     }
+    setAwaitingCommittedFrame(false);
     if (activePreviewUrl) setFailedPreviewUrl(activePreviewUrl);
   }
 
@@ -311,6 +329,7 @@ export function PreviewMonitor({
   }
 
   // Lazily load bounded contact-sheet metadata for the active video asset on low profile.
+  // Keyed by activeOriginalUrl (includes projectId, assetId, and grant) and aborted on cleanup.
   const activeMediaId = active?.media?.id;
   useEffect(() => {
     if (
@@ -322,7 +341,7 @@ export function PreviewMonitor({
       setActiveContactSheet(null);
       return undefined;
     }
-    const cached = contactSheetCache.get(activeMediaId);
+    const cached = contactSheetCache.get(activeOriginalUrl);
     if (cached) {
       setActiveContactSheet(cached);
       return undefined;
@@ -333,8 +352,8 @@ export function PreviewMonitor({
       setActiveContactSheet(null);
       return undefined;
     }
-    let cancelled = false;
-    void fetch(metaUrl)
+    const ac = new AbortController();
+    void fetch(metaUrl, { signal: ac.signal })
       .then(async (res) => {
         if (!res.ok) return null;
         return (await res.json()) as {
@@ -347,11 +366,18 @@ export function PreviewMonitor({
         };
       })
       .then((meta) => {
-        if (cancelled || !meta || !meta.cols || !meta.rows || !meta.tileWidth || !meta.tileHeight) {
+        if (
+          ac.signal.aborted ||
+          !meta ||
+          !meta.cols ||
+          !meta.rows ||
+          !meta.tileWidth ||
+          !meta.tileHeight
+        ) {
           return;
         }
         const descriptor: ContactSheetDescriptor = {
-          assetId: activeMediaId,
+          assetId: activeOriginalUrl,
           imageUrl,
           intervalSeconds: meta.intervalSeconds ?? 1,
           cols: meta.cols,
@@ -365,18 +391,51 @@ export function PreviewMonitor({
       })
       .catch(() => {});
     return () => {
-      cancelled = true;
+      ac.abort();
     };
   }, [lowSpecProfile, activeMediaId, activeOriginalUrl, active?.media?.kind, contactSheetCache]);
 
-  const scrubTile =
+  const activeScrubTile =
     lowSpecProfile &&
     seekIntent === 'scrub' &&
     !isPlaying &&
     activeContactSheet &&
-    activeContactSheet.assetId === activeMediaId
+    activeContactSheet.assetId === activeOriginalUrl
       ? resolveContactSheetTile(activeContactSheet, activeOffset)
       : null;
+
+  if (activeScrubTile) {
+    lastScrubTileRef.current = activeScrubTile;
+  }
+
+  // Keep the approximate overlay visible across the scrub->commit transition until the
+  // committed frame is presented (or a 1.5 s safety timeout expires).
+  useEffect(() => {
+    if (activeScrubTile) {
+      if (commitClearTimerRef.current !== null) {
+        clearTimeout(commitClearTimerRef.current);
+        commitClearTimerRef.current = null;
+      }
+      setAwaitingCommittedFrame(true);
+      return undefined;
+    }
+    if (awaitingCommittedFrame) {
+      commitClearTimerRef.current = setTimeout(() => {
+        commitClearTimerRef.current = null;
+        setAwaitingCommittedFrame(false);
+      }, 1500);
+      return () => {
+        if (commitClearTimerRef.current !== null) {
+          clearTimeout(commitClearTimerRef.current);
+          commitClearTimerRef.current = null;
+        }
+      };
+    }
+    return undefined;
+  }, [activeScrubTile, awaitingCommittedFrame]);
+
+  const displayedScrubTile =
+    activeScrubTile ?? (awaitingCommittedFrame ? lastScrubTileRef.current : null);
 
   // Coordinate source generation and explicit media teardown strictly inside useEffect
   // so render-time setSource() is never invalidated by the previous effect's cleanup.
@@ -461,16 +520,26 @@ export function PreviewMonitor({
   // 2. Unified video seek effect (explicit user seeks + paused scrub sync).
   // Uses explicit SeekIntent ('scrub' vs 'commit') rather than inferring from seekVersion:
   // - While playing, only explicit seekVersion changes seek (never playback-clock ticks).
-  // - While paused, 'scrub' uses the 15 Hz drag cadence; 'commit' flushes immediately.
+  // - While paused with an active contact-sheet scrub overlay, suppress video decoding completely;
+  //   on 'commit' (pointer release), flush the exact target immediately.
   useEffect(() => {
     const isExplicitSeek = seekVersion !== lastSeekVersionRef.current;
     lastSeekVersionRef.current = seekVersion;
     const video = videoRef.current;
     if (!video || !activePreviewUrl || !isVideoClip) return;
     if (isPlaying && !isExplicitSeek) return;
+    if (activeScrubTile !== null) return;
     const intent: SeekIntent = isExplicitSeek ? seekIntent : 'scrub';
     requestVideoSeek(video, isExplicitSeek ? offsetRef.current : activeOffset, intent);
-  }, [isPlaying, activeOffset, seekVersion, seekIntent, activePreviewUrl, isVideoClip]);
+  }, [
+    isPlaying,
+    activeOffset,
+    seekVersion,
+    seekIntent,
+    activePreviewUrl,
+    isVideoClip,
+    activeScrubTile,
+  ]);
 
   // 2b. Unified audio seek effect: skips direct currentTime writes during 'scrub' drag
   // and during normal playback ticks (only seeks on explicit commit or paused settled state).
@@ -626,8 +695,21 @@ export function PreviewMonitor({
                 }
               }}
               onSeeked={(event) => {
-                if (event.currentTarget !== videoRef.current) return;
-                seekScheduler.onSeeked(event.currentTarget, seekScheduler.generation);
+                const video = event.currentTarget;
+                if (video !== videoRef.current) return;
+                seekScheduler.onSeeked(video, seekScheduler.generation);
+                if (awaitingCommittedFrame && !activeScrubTile) {
+                  const rvfc = (
+                    video as HTMLVideoElement & {
+                      requestVideoFrameCallback?: (cb: () => void) => number;
+                    }
+                  ).requestVideoFrameCallback;
+                  if (typeof rvfc === 'function') {
+                    rvfc.call(video, () => setAwaitingCommittedFrame(false));
+                  } else {
+                    setAwaitingCommittedFrame(false);
+                  }
+                }
               }}
               onEnded={() => {
                 if (isPlaying) {
@@ -660,7 +742,7 @@ export function PreviewMonitor({
               </span>
             </>
           )}
-          {scrubTile && activeContactSheet ? (
+          {displayedScrubTile && activeContactSheet ? (
             <div
               data-contact-sheet-overlay="true"
               aria-label="Approximate scrub preview"
@@ -676,15 +758,29 @@ export function PreviewMonitor({
             >
               <div
                 style={{
-                  width: `${String(scrubTile.tileWidth)}px`,
-                  height: `${String(scrubTile.tileHeight)}px`,
+                  width: `${String(displayedScrubTile.tileWidth)}px`,
+                  height: `${String(displayedScrubTile.tileHeight)}px`,
                   backgroundImage: `url("${activeContactSheet.imageUrl}")`,
-                  backgroundPosition: `-${String(scrubTile.offsetX)}px -${String(scrubTile.offsetY)}px`,
-                  backgroundSize: `${String(scrubTile.sheetWidth)}px ${String(scrubTile.sheetHeight)}px`,
+                  backgroundPosition: `-${String(displayedScrubTile.offsetX)}px -${String(displayedScrubTile.offsetY)}px`,
+                  backgroundSize: `${String(displayedScrubTile.sheetWidth)}px ${String(displayedScrubTile.sheetHeight)}px`,
                   backgroundRepeat: 'no-repeat',
                   transform: 'scale(2)',
                 }}
               />
+              <span
+                style={{
+                  position: 'absolute',
+                  top: '8px',
+                  right: '8px',
+                  padding: '2px 6px',
+                  fontSize: '11px',
+                  borderRadius: '3px',
+                  backgroundColor: 'rgba(0, 0, 0, 0.75)',
+                  color: '#e5e7eb',
+                }}
+              >
+                Scrub preview
+              </span>
             </div>
           ) : null}
           {activeAudioUrl && isAudioClip ? (

@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ProjectMetadata } from '@kator/contracts';
 import { type MediaGrantSigner, parseByteRange } from './media-access.js';
+import { withSharedMediaJobSlot } from './media-job-slot.js';
 
 /**
  * Gate 6 / Track C (PERF-03 / PERF-04) — Lightweight 540p short-GOP H.264 proxy & contact-sheet
@@ -594,7 +595,10 @@ export class MediaProxyManager {
     this.#activeControllers.add(controller);
     this.#running += 1;
     try {
-      return await task(controller.signal);
+      return await withSharedMediaJobSlot(() => task(controller.signal), {
+        maxQueued: this.#maxQueuedJobs,
+        signal: controller.signal,
+      });
     } finally {
       this.#activeControllers.delete(controller);
       externalSignal?.removeEventListener('abort', onExternalAbort);

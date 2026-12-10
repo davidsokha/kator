@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ProjectMetadata } from '@kator/contracts';
 import { rationalTimeToSeconds } from '@kator/core';
 import { type MediaGrantSigner, mediaTypeForPath } from './media-access.js';
+import { withSharedMediaJobSlot } from './media-job-slot.js';
 
 /**
  * Waveform peaks for a project asset, computed once on the server.
@@ -23,8 +24,6 @@ const MAX_PEAKS_PER_SECOND = 100;
 const MAX_PEAKS = 30000;
 const MIN_AUDIBLE_PEAK = 0.002;
 const MAX_CACHE_ENTRIES = 64;
-// Gate 6 / Track D (PERF-08): cap concurrent background FFmpeg jobs to 1 on the low profile.
-const MAX_CONCURRENT_DECODES = 1;
 const DECODE_TIMEOUT_MS = 120_000;
 
 export interface PeaksResult {
@@ -77,20 +76,9 @@ export class PeakAccumulator {
 
 const cache = new Map<string, PeaksResult>();
 const inflight = new Map<string, Promise<PeaksResult>>();
-let running = 0;
-const waiting: (() => void)[] = [];
 
-async function withDecodeSlot<T>(task: () => Promise<T>): Promise<T> {
-  if (running >= MAX_CONCURRENT_DECODES) {
-    await new Promise<void>((resolve) => waiting.push(resolve));
-  }
-  running += 1;
-  try {
-    return await task();
-  } finally {
-    running -= 1;
-    waiting.shift()?.();
-  }
+function withDecodeSlot<T>(task: () => Promise<T>): Promise<T> {
+  return withSharedMediaJobSlot(task);
 }
 
 function decodePeaks(locator: string, durationSeconds: number): Promise<PeaksResult> {
