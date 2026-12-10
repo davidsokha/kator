@@ -20,6 +20,7 @@ import {
   MediaProxyManager,
   serveDerivedFile,
 } from './media-proxy.js';
+import { MediaExportManager } from './media-export.js';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
@@ -189,6 +190,7 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 // One grant signing key per runtime, created on first use and never persisted.
 const mediaSigners = new WeakMap<ServerProjectRuntime, MediaGrantSigner>();
 const mediaProxyManagers = new WeakMap<ServerProjectRuntime, MediaProxyManager>();
+const mediaExportManagers = new WeakMap<ServerProjectRuntime, MediaExportManager>();
 
 function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
   let signer = mediaSigners.get(runtime);
@@ -235,6 +237,16 @@ function mediaFramesFor(runtime: ServerProjectRuntime): MediaFrameService {
     mediaFrameServices.set(runtime, service);
   }
   return service;
+}
+
+function exportManagerFor(runtime: ServerProjectRuntime): MediaExportManager {
+  let manager = mediaExportManagers.get(runtime);
+  if (!manager) {
+    const exportDir = path.join(runtime.projectManager.runtimeDir, 'exports');
+    manager = new MediaExportManager({ exportDir });
+    mediaExportManagers.set(runtime, manager);
+  }
+  return manager;
 }
 
 function decodeRouteSegment(raw: string): string {
@@ -296,6 +308,59 @@ async function handleProjectApiRequest(
       };
     });
     writeJson(res, 200, { grants });
+    return;
+  }
+
+  if (subPath === '/export' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const expectedRevision =
+      typeof body['baseRevision'] === 'string' ? body['baseRevision'] : undefined;
+    const outputFilename =
+      typeof body['outputFilename'] === 'string' ? body['outputFilename'] : undefined;
+    const { filmHtml, metadata: currentMeta } = projectManager.readState();
+    try {
+      const job = exportManagerFor(runtime).startExport({
+        filmHtml,
+        metadata: currentMeta,
+        expectedRevision,
+        outputFilename,
+      });
+      writeJson(res, 202, job);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === 'STALE_REVISION') {
+        writeJson(res, 409, {
+          error: 'STALE_REVISION',
+          activeRevision: currentMeta.activeRevision,
+        });
+      } else {
+        writeJson(res, 400, { error: msg });
+      }
+    }
+    return;
+  }
+
+  const exportCancelMatch = /^\/export\/([A-Za-z0-9._-]{1,64})\/cancel$/.exec(subPath);
+  if (exportCancelMatch?.[1] && req.method === 'POST') {
+    const manager = exportManagerFor(runtime);
+    const cancelled = manager.cancel(exportCancelMatch[1]);
+    const job = manager.getJob(exportCancelMatch[1]);
+    if (!job) {
+      writeJson(res, 404, { error: 'EXPORT_JOB_NOT_FOUND' });
+      return;
+    }
+    writeJson(res, 200, { cancelled, job });
+    return;
+  }
+
+  const exportStatusMatch = /^\/export\/([A-Za-z0-9._-]{1,64})$/.exec(subPath);
+  if (exportStatusMatch?.[1] && req.method === 'GET') {
+    const job = exportManagerFor(runtime).getJob(exportStatusMatch[1]);
+    if (!job) {
+      writeJson(res, 404, { error: 'EXPORT_JOB_NOT_FOUND' });
+      return;
+    }
+    writeJson(res, 200, job);
     return;
   }
 
@@ -782,6 +847,7 @@ export async function startLocalServer(
       new Promise<void>((resolve, reject) => {
         if (runtime) {
           mediaProxyManagers.get(runtime)?.cancelAll();
+          mediaExportManagers.get(runtime)?.cancelAll();
         }
         // Kill running ffmpeg work first, so its pending requests finish and do not hold the
         // server open.

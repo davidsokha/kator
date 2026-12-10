@@ -88,6 +88,16 @@ export interface EditorShellProps {
   readonly editingDisabled?: boolean | undefined;
   /** The server's answer to the last refused edit, shown on the timeline. */
   readonly editError?: string | null | undefined;
+  readonly exportState?:
+    | {
+        readonly status: 'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
+        readonly progress: number;
+        readonly outputPath?: string | undefined;
+        readonly error?: string | undefined;
+      }
+    | undefined;
+  readonly onExport?: (() => void) | undefined;
+  readonly onCancelExport?: (() => void) | undefined;
 }
 
 function hasPlayableVideoAtPlayhead(
@@ -235,6 +245,9 @@ export function EditorShell({
   onSubmitEdit,
   editingDisabled = false,
   editError = null,
+  exportState,
+  onExport,
+  onCancelExport,
 }: EditorShellProps) {
   const project = initialProject;
   const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) =>
@@ -711,14 +724,29 @@ export function EditorShell({
             variant="secondary"
             size="sm"
             className="kator-header-export-btn"
-            disabled={!project}
+            disabled={!project || (!onExport && !onCancelExport)}
+            onClick={() => {
+              if (exportState?.status === 'running') {
+                onCancelExport?.();
+              } else {
+                onExport?.();
+              }
+            }}
             title={
-              project
-                ? 'Export requires server render integration'
-                : 'Open a project before exporting'
+              !project
+                ? 'Open a project before exporting'
+                : exportState?.status === 'running'
+                  ? 'Cancel active MP4 export'
+                  : exportState?.status === 'completed' && exportState.outputPath
+                    ? `Last export: ${exportState.outputPath}`
+                    : exportState?.status === 'failed' && exportState.error
+                      ? `Export failed: ${exportState.error}`
+                      : 'Export authoritative MP4 from original media'
             }
           >
-            Export
+            {exportState?.status === 'running'
+              ? `Cancel (${String(Math.round(exportState.progress * 100))}%)`
+              : 'Export'}
           </Button>
         </div>
       </header>
