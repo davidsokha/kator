@@ -48,9 +48,88 @@ interface ActiveJobRecord {
 
 const MAX_RETAINED_JOBS = 32;
 
+/** Builds a scrubbed environment for OpenFilm, stripping provider credentials and tokens. */
+export function buildScrubbedRendererEnv(): NodeJS.ProcessEnv {
+  const allowlist = [
+    'PATH',
+    'Path',
+    'PATHEXT',
+    'SYSTEMROOT',
+    'SystemRoot',
+    'WINDIR',
+    'TEMP',
+    'TMP',
+    'HOME',
+    'USERPROFILE',
+    'LOCALAPPDATA',
+    'APPDATA',
+    'LANG',
+    'LC_ALL',
+    'NODE_ENV',
+  ];
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of allowlist) {
+    if (process.env[key] !== undefined) {
+      env[key] = process.env[key];
+    }
+  }
+  return env;
+}
+
+/** Validates that `filePath` is a readable MP4 with at least one video stream via ffprobe. */
+export function validateExportedMp4(
+  filePath: string,
+  options: { readonly ffprobeBin?: string; readonly signal?: AbortSignal } = {},
+): Promise<{ readonly width: number; readonly height: number; readonly durationSeconds: number }> {
+  const bin = options.ffprobeBin ?? 'ffprobe';
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new Error('EXPORT_CANCELLED'));
+      return;
+    }
+    const child = spawn(
+      bin,
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'stream=codec_type,width,height,duration',
+        '-of',
+        'json',
+        filePath,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const out: Buffer[] = [];
+    child.stdout.on('data', (c: Buffer) => out.push(c));
+    child.on('error', () => reject(new Error('EXPORT_OUTPUT_VALIDATION_FAILED')));
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error('EXPORT_OUTPUT_VALIDATION_FAILED'));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(Buffer.concat(out).toString('utf8')) as {
+          streams?: { codec_type?: string; width?: number; height?: number; duration?: string }[];
+        };
+        const video = parsed.streams?.find((s) => s.codec_type === 'video');
+        const duration = Number(video?.duration ?? 0);
+        if (!video?.width || !video?.height || !Number.isFinite(duration) || duration <= 0) {
+          reject(new Error('EXPORT_OUTPUT_INVALID_MP4'));
+          return;
+        }
+        resolve({ width: video.width, height: video.height, durationSeconds: duration });
+      } catch {
+        reject(new Error('EXPORT_OUTPUT_VALIDATION_FAILED'));
+      }
+    });
+  });
+}
+
 /**
  * Runs the verified Gate 2 OpenFilm CLI render path:
  * `openfilm film render --out <outputPath> --fps <fps>`
+ * inside an immutable revision-bound stage directory with a scrubbed environment.
  */
 export function runOpenFilmCliRender(
   invocation: OpenFilmRenderInvocation,
@@ -64,7 +143,11 @@ export function runOpenFilmCliRender(
     const child = spawn(
       openfilmBin,
       ['film', 'render', '--out', invocation.outputPath, '--fps', invocation.fps],
-      { cwd: invocation.projectDir, stdio: ['ignore', 'pipe', 'pipe'] },
+      {
+        cwd: invocation.projectDir,
+        env: buildScrubbedRendererEnv(),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
     );
     const stderrChunks: Buffer[] = [];
     let stdoutBuf = '';
@@ -161,9 +244,9 @@ export function collectReferencedOriginals(
 }
 
 export class MediaExportManager {
-  readonly #projectDir: string;
   readonly #exportDir: string;
   readonly #renderer: OpenFilmRendererFn;
+  readonly #validateOutput: boolean;
   readonly #jobs = new Map<string, ActiveJobRecord>();
   #activeJobId: string | null = null;
 
@@ -172,10 +255,12 @@ export class MediaExportManager {
     readonly exportDir: string;
     readonly openfilmBin?: string;
     readonly renderer?: OpenFilmRendererFn;
+    readonly validateOutput?: boolean;
   }) {
-    this.#projectDir = options.projectDir;
+    void options.projectDir;
     this.#exportDir = options.exportDir;
     this.#renderer = options.renderer ?? ((inv) => runOpenFilmCliRender(inv, options.openfilmBin));
+    this.#validateOutput = options.validateOutput ?? !options.renderer;
     fs.mkdirSync(this.#exportDir, { recursive: true });
   }
 
@@ -242,6 +327,7 @@ export class MediaExportManager {
     };
 
     this.#activeJobId = jobId;
+    const stageDir = path.join(this.#exportDir, `.render-stage-${jobId}`);
     const run = (async (): Promise<ExportJobState> => {
       try {
         // Pre-export original-media SHA-256 verification (originals only, never proxies).
@@ -251,9 +337,29 @@ export class MediaExportManager {
           if (!ok) throw new Error(`ORIGINAL_MEDIA_CHANGED:${path.basename(srcPath)}`);
         }
 
+        // Create an immutable revision-bound render workspace so concurrent edits to the live
+        // project directory cannot mutate the composition being rendered.
+        fs.mkdirSync(path.join(stageDir, '.openfilm'), { recursive: true });
+        fs.writeFileSync(path.join(stageDir, '.openfilm', 'opened'), '');
+        const stageFilmHtmlPath = path.join(stageDir, 'film.html');
+        fs.writeFileSync(stageFilmHtmlPath, input.filmHtml, 'utf8');
+
+        // Link referenced originals via Gate 2 media-links without copying original media.
+        const mediaLinks: Record<string, string> = {};
+        for (const asset of input.metadata.assets) {
+          if (referencedOriginals.has(asset.locator)) {
+            mediaLinks[asset.aliasPath] = asset.locator;
+          }
+        }
+        fs.writeFileSync(
+          path.join(stageDir, '.openfilm', 'media-links.json'),
+          JSON.stringify(mediaLinks, null, 2),
+          'utf8',
+        );
+
         await this.#renderer({
-          projectDir: this.#projectDir,
-          filmHtmlPath: path.join(this.#projectDir, 'film.html'),
+          projectDir: stageDir,
+          filmHtmlPath: stageFilmHtmlPath,
           outputPath: tmpPath,
           fps,
           signal: controller.signal,
@@ -274,6 +380,12 @@ export class MediaExportManager {
 
         if (!fs.existsSync(tmpPath)) {
           throw new Error('OPENFILM_OUTPUT_MISSING');
+        }
+        if (this.#validateOutput) {
+          await validateExportedMp4(tmpPath, { signal: controller.signal });
+        }
+        if (fs.existsSync(finalPath)) {
+          throw new Error('EXPORT_FILE_EXISTS');
         }
         fs.renameSync(tmpPath, finalPath);
         record.state = {
@@ -300,6 +412,11 @@ export class MediaExportManager {
         };
         return record.state;
       } finally {
+        try {
+          fs.rmSync(stageDir, { recursive: true, force: true });
+        } catch {
+          // Ignore stage cleanup errors.
+        }
         if (this.#activeJobId === jobId) {
           this.#activeJobId = null;
         }

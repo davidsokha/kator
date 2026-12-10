@@ -126,7 +126,11 @@ describe('Gate 6 — Integrated OpenFilm MP4 export', () => {
     expect(completed?.progress).toBe(1);
     expect(completed?.outputPath).toBe(path.join(exportDir, 'final.mp4'));
     expect(invocations).toHaveLength(1);
-    expect(invocations[0]?.projectDir).toBe(projectDir);
+    // Must render inside an isolated immutable stage directory (not the live projectDir)
+    expect(invocations[0]?.projectDir).not.toBe(projectDir);
+    expect(invocations[0]?.projectDir).toContain('.render-stage-');
+    // Stage directory must be cleaned up after completion
+    expect(fs.existsSync(invocations[0]!.projectDir)).toBe(false);
     expect(invocations[0]?.fps).toBe('30/1');
 
     // Duplicate filename must not overwrite existing output

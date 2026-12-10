@@ -390,7 +390,15 @@ export function App() {
             await handleRefreshProject();
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (cancelled) return;
+          setExportJobId(null);
+          setExportState({
+            status: 'failed',
+            progress: 0,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
     }, 180);
 
     return () => {
@@ -1070,7 +1078,15 @@ export function App() {
             setExportJobId(null);
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (cancelled) return;
+          setExportJobId(null);
+          setExportState({
+            status: 'failed',
+            progress: 0,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
     }, 400);
     return () => {
       cancelled = true;
@@ -1106,11 +1122,26 @@ export function App() {
     if (!client || !projectSnap || !exportJobId) return;
     void client
       .cancelExport(projectSnap.metadata.projectId, exportJobId)
-      .then(() => {
-        setExportJobId(null);
-        setExportState({ status: 'cancelled', progress: 0 });
+      .then((res) => {
+        if (res.job.status !== 'running') {
+          setExportJobId(null);
+          setExportState({
+            status:
+              res.job.status === 'completed' ||
+              res.job.status === 'cancelled' ||
+              res.job.status === 'failed'
+                ? res.job.status
+                : 'cancelled',
+            progress: 0,
+          });
+        }
       })
-      .catch(() => {});
+      .catch((err) => {
+        setExportState((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+      });
   }, [client, projectSnap, exportJobId]);
 
   return (
