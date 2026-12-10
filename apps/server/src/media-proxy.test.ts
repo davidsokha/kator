@@ -326,8 +326,15 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       );
       expect(noGrantRes.status).toBe(401);
 
-      // Concurrent subscribers for the same proxy asset both succeed cleanly.
-      const [c1, c2] = await Promise.all([
+      // Concurrent subscribers: one disconnects mid-flight while the second still succeeds with 206.
+      const abortSub = new AbortController();
+      const sub1 = fetch(proxyUrl, {
+        headers: { range: 'bytes=0-1023' },
+        signal: abortSub.signal,
+      }).catch(() => null);
+      abortSub.abort();
+      const [_, c1, c2] = await Promise.all([
+        sub1,
         fetch(proxyUrl, { headers: { range: 'bytes=0-1023' } }),
         fetch(proxyUrl, { headers: { range: 'bytes=0-1023' } }),
       ]);
@@ -359,5 +366,92 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       await server.close();
       created.manager.close();
     }
+  });
+
+  it('preserves 29.97 fps fractional CFR, enforces aggregate leased cache capacity, and cleans up on cancelAll()', async () => {
+    const dir = makeTempDir('kator-cfr-budget-');
+    const ntscPath = path.join(dir, 'ntsc-2997.mp4');
+    const gen = spawnSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=duration=1:size=1280x720:rate=30000/1001',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        ntscPath,
+      ],
+      { stdio: 'pipe' },
+    );
+    expect(gen.status).toBe(0);
+    const hash = createHash('sha256').update(fs.readFileSync(ntscPath)).digest('hex');
+
+    const cacheDir = path.join(dir, 'cache');
+    const manager = new MediaProxyManager({ cacheDir, maxConcurrentJobs: 1 });
+    const proxyPath = await manager.ensureProxy({
+      sourcePath: ntscPath,
+      fingerprint: hash,
+      fps: 30000 / 1001,
+      forceSoftware: true,
+    });
+    const probe = spawnSync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'stream=r_frame_rate',
+        '-of',
+        'csv=p=0',
+        proxyPath,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(probe.status).toBe(0);
+    expect(probe.stdout.trim()).toBe('30000/1001');
+
+    // Aggregate budget: leasing a file that consumes the entire budget refuses new generation.
+    const leasedCacheDir = path.join(dir, 'leased-cache');
+    const leasedManager = new MediaProxyManager({
+      cacheDir: leasedCacheDir,
+      maxBudgetBytes: 500,
+    });
+    const existingLeased = path.join(leasedCacheDir, 'kator-proxy-existing.mp4');
+    fs.writeFileSync(existingLeased, Buffer.alloc(600));
+    const release = leasedManager.acquireLease(existingLeased);
+    try {
+      await expect(
+        leasedManager.ensureProxy({
+          sourcePath: ntscPath,
+          fingerprint: hash,
+          fps: 30000 / 1001,
+          forceSoftware: true,
+        }),
+      ).rejects.toThrow(/INSUFFICIENT_CACHE_BUDGET/);
+    } finally {
+      release();
+    }
+
+    // Shutdown cancellation cleans up cleanly and leaves zero .tmp files.
+    const shutdownDir = path.join(dir, 'shutdown-cache');
+    const shutdownManager = new MediaProxyManager({ cacheDir: shutdownDir });
+    const job = shutdownManager.ensureProxy({
+      sourcePath: ntscPath,
+      fingerprint: hash,
+      fps: 30000 / 1001,
+      forceSoftware: true,
+    });
+    shutdownManager.cancelAll();
+    await expect(job).rejects.toThrow();
+    const tmpFiles = fs.readdirSync(shutdownDir).filter((n) => n.includes('.tmp.'));
+    expect(tmpFiles).toHaveLength(0);
   });
 });

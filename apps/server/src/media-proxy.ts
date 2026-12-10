@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -325,6 +325,60 @@ export async function verifyFileSha256(
   });
 }
 
+/** Parses an ffprobe rational string like `"30000/1001"` into a positive number, or `null`. */
+export function parseFpsRational(value: string | undefined): number | null {
+  if (!value) return null;
+  const parts = value.split('/');
+  if (parts.length === 2) {
+    const num = Number(parts[0]);
+    const den = Number(parts[1]);
+    if (Number.isFinite(num) && Number.isFinite(den) && num > 0 && den > 0) return num / den;
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * Probes source video timing via ffprobe and enforces the initial Phase 0 CFR proxy profile.
+ * Refuses variable-frame-rate (VFR) sources where `avg_frame_rate` diverges from `r_frame_rate`
+ * by > 2% so Kator falls back safely to original-media playback instead of silently shifting edits.
+ */
+export function assertSupportedSourceTiming(
+  sourcePath: string,
+  ffprobeBin = 'ffprobe',
+): { readonly fps: number } {
+  const probe = spawnSync(
+    ffprobeBin,
+    [
+      '-v',
+      'error',
+      '-select_streams',
+      'v:0',
+      '-show_entries',
+      'stream=r_frame_rate,avg_frame_rate',
+      '-of',
+      'json',
+      sourcePath,
+    ],
+    { encoding: 'utf8', timeout: 10_000 },
+  );
+  if (probe.status !== 0) {
+    throw new Error('SOURCE_TIMING_PROBE_FAILED');
+  }
+  const parsed = JSON.parse(probe.stdout) as {
+    streams?: { r_frame_rate?: string; avg_frame_rate?: string }[];
+  };
+  const stream = parsed.streams?.[0];
+  const rFps = parseFpsRational(stream?.r_frame_rate);
+  const avgFps = parseFpsRational(stream?.avg_frame_rate);
+  if (!rFps) throw new Error('SOURCE_TIMING_PROBE_FAILED');
+  if (avgFps && Math.abs(rFps - avgFps) / rFps > 0.02) {
+    throw new Error('UNSUPPORTED_VFR_TIMING');
+  }
+  return { fps: avgFps ?? rFps };
+}
+
 /** Checks that `dir` has at least `minBytes` of available disk headroom. */
 export function assertDiskHeadroom(dir: string, minBytes: number): void {
   if (minBytes <= 0 || typeof fs.statfsSync !== 'function') return;
@@ -492,12 +546,25 @@ export class MediaProxyManager {
     }
   }
 
+  #leasedBytes(): number {
+    let total = 0;
+    for (const filePath of this.#leaseCounts.keys()) {
+      try {
+        const stat = fs.statSync(filePath);
+        if (stat.isFile()) total += stat.size;
+      } catch {
+        // Ignore non-existent leased target paths.
+      }
+    }
+    return total;
+  }
+
   /**
    * Shared derived-media generation lifecycle for both proxies and contact sheets:
-   * 1. Check disk headroom
+   * 1. Check disk headroom and remaining aggregate cache budget (after leased files)
    * 2. Verify original SHA-256 (fail-closed, cancellable)
    * 3. Run generator into a `.tmp` file with active size monitoring & cancellation
-   * 4. Validate output size <= maxBudgetBytes
+   * 4. Validate output size <= remaining aggregate capacity
    * 5. Publish atomically via `renameSync` and reconcile cache budget
    */
   async #generateDerivedAtomically(input: {
@@ -507,7 +574,11 @@ export class MediaProxyManager {
     readonly sourcePath: string;
     readonly fingerprint: string;
     readonly signal?: AbortSignal | undefined;
-    readonly produce: (tmpPath: string, jobSignal: AbortSignal) => Promise<void>;
+    readonly produce: (
+      tmpPath: string,
+      jobSignal: AbortSignal,
+      remainingCapacityBytes: number,
+    ) => Promise<void>;
   }): Promise<string> {
     if (fs.existsSync(input.finalPath)) return input.finalPath;
     const existing = this.#inflight.get(input.finalPath);
@@ -516,6 +587,10 @@ export class MediaProxyManager {
     const promise = this.#withSlot(async (jobSignal) => {
       if (fs.existsSync(input.finalPath)) return input.finalPath;
       assertDiskHeadroom(this.#cacheDir, this.#minHeadroomBytes);
+      const remainingCapacity = this.#maxBudgetBytes - this.#leasedBytes();
+      if (remainingCapacity <= 0) {
+        throw new Error('INSUFFICIENT_CACHE_BUDGET');
+      }
       const intact = await verifyFileSha256(input.sourcePath, input.fingerprint, jobSignal);
       if (jobSignal.aborted) throw new Error('FFmpeg job aborted');
       if (!intact) throw new Error('ORIGINAL_MEDIA_CHANGED');
@@ -527,9 +602,9 @@ export class MediaProxyManager {
       const releaseFinal = this.acquireLease(input.finalPath);
       const releaseTmp = this.acquireLease(tmpPath);
       try {
-        await input.produce(tmpPath, jobSignal);
+        await input.produce(tmpPath, jobSignal, remainingCapacity);
         const outSize = fs.statSync(tmpPath).size;
-        if (outSize > this.#maxBudgetBytes) {
+        if (outSize > remainingCapacity) {
           throw new Error('DERIVED_ARTIFACT_TOO_LARGE');
         }
         fs.renameSync(tmpPath, input.finalPath);
@@ -579,7 +654,9 @@ export class MediaProxyManager {
       sourcePath: input.sourcePath,
       fingerprint: input.fingerprint,
       signal: input.signal,
-      produce: async (tmpPath, jobSignal) => {
+      produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
+        const timing = assertSupportedSourceTiming(input.sourcePath);
+        const effectiveFps = input.fps ?? timing.fps;
         const encoder: VideoEncoderBackend = input.forceSoftware
           ? 'libx264'
           : (await this.getEncoder(jobSignal)).encoder;
@@ -587,14 +664,14 @@ export class MediaProxyManager {
           sourcePath: input.sourcePath,
           outputPath: tmpPath,
           encoder,
-          fps: input.fps,
+          fps: effectiveFps,
         });
         try {
           await runFfmpeg(args, {
             ffmpegBin: this.#ffmpegBin,
             signal: jobSignal,
             maxOutputPath: tmpPath,
-            maxOutputBytes: this.#maxBudgetBytes,
+            maxOutputBytes: remainingCapacityBytes,
           });
         } catch (err) {
           if (encoder !== 'libx264' && !jobSignal.aborted) {
@@ -602,13 +679,13 @@ export class MediaProxyManager {
               sourcePath: input.sourcePath,
               outputPath: tmpPath,
               encoder: 'libx264',
-              fps: input.fps,
+              fps: effectiveFps,
             });
             await runFfmpeg(swArgs, {
               ffmpegBin: this.#ffmpegBin,
               signal: jobSignal,
               maxOutputPath: tmpPath,
-              maxOutputBytes: this.#maxBudgetBytes,
+              maxOutputBytes: remainingCapacityBytes,
             });
           } else {
             throw err;
@@ -650,7 +727,7 @@ export class MediaProxyManager {
       sourcePath: input.sourcePath,
       fingerprint: input.fingerprint,
       signal: input.signal,
-      produce: async (tmpPath, jobSignal) => {
+      produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
         const args = buildContactSheetFfmpegArgs({
           sourcePath: input.sourcePath,
           outputPath: tmpPath,
@@ -664,7 +741,7 @@ export class MediaProxyManager {
           ffmpegBin: this.#ffmpegBin,
           signal: jobSignal,
           maxOutputPath: tmpPath,
-          maxOutputBytes: this.#maxBudgetBytes,
+          maxOutputBytes: remainingCapacityBytes,
         });
       },
     });
