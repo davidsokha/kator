@@ -177,3 +177,31 @@ Tested implementation: `3a2fcd95c157318b6de287e75e9bf112a076e550`. The owner's r
 - Sheets for WebM or Matroska sources without a video stream duration (refused).
 - Frame-accurate sampling for variable-frame-rate sources (refused).
 
+### PR C re-review fix — decoded frame timestamps
+
+Tested implementation: `dbfe9e627f7a2a90b4f53c9214618486463c90ba`. The owner's re-review of `0f10b22` found that the timing screen is only a heuristic.
+
+**Reproduction.** An 8 s, 30 fps synthetic video with frame 45 dropped and its original timestamps kept reports `r_frame_rate=30/1` and `avg_frame_rate=239/8`. That is inside the 2% screen, and import registers it at 239/8. Under FFmpeg 8.0.1 the selected frames 59 and 179 decode at 2.000 s and 6.000 s. The legend states 1.975 s and 5.992 s.
+
+**Fix, all inside the existing generator.**
+- **Logging:** for video sheets, FFmpeg's built-in `showinfo` filter runs after `select` in the same command and logs each selected frame's decoded timestamp before tiling. Kator keeps at most 256 KiB of that output.
+- **Check:** `assertSelectedFrameTimes` publishes the sheet only if exactly the requested frames arrive, in order, and each is less than half a frame period from `index / registered rate`. Otherwise it throws `FRAME_TIME_MISMATCH`, which the tool reports as `INVALID_TIME_BASE`.
+- **Cache:** agent sheets move to the `frames-v2` cache profile, so older sheets are never reused.
+- **Unchanged:** the proxy timing screen, the editor scrubbing sheet and Gate 6 tests.
+
+**Regression coverage**
+- A unit test of the parser and tolerance covers exact, within-rounding, the dropped-frame case, offsets beyond tolerance, and missing, extra and absent log lines.
+- A real-FFmpeg fixture of the dropped-frame video:
+  - passes `assertSupportedSourceTiming` and is registered at 239/8;
+  - is refused with `INVALID_TIME_BASE`;
+  - leaves a planted sheet at its previous `frames-v1` key unread and unchanged.
+- A direct generator probe returned `FRAME_TIME_MISMATCH` for this video, while a 30 fps video and a 1 fps video still produced sheets.
+
+| Check | Outcome |
+| --- | --- |
+| `pnpm check:baseline`, `pnpm fmt:check`, `pnpm typecheck`, `pnpm build` | Passed |
+| `pnpm --filter @kator/contracts test` / `@kator/core test` | 1 / 48 passed |
+| `pnpm --filter @kator/web test` | 140 passed; manifest matches 24 baseline files |
+| `pnpm --filter @kator/server test` | 124 passed, 5 live tests skipped, in each of three runs |
+| `pnpm --filter @kator/web test:e2e` | 37 passed (3.4 min) against the 24 approved baselines |
+
