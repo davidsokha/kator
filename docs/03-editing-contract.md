@@ -2,7 +2,7 @@
 
 ## Canonical project
 
-`film.html` is the initial canonical composition, interpreted using the pinned OpenFilm format. A typed in-memory representation and serialized editing plans are derived views/instructions, not a parallel `timeline.json`. If the upstream format cannot meet timing or round-trip requirements, stop and record an explicit migration decision; do not introduce two writable timelines.
+`film.html` is the initial canonical composition, interpreted by Kator Core using the evaluated OpenFilm-compatible format; OpenFilm is not a runtime dependency (ADR-G6-01). A typed in-memory representation and serialized editing plans are derived views/instructions, not a parallel `timeline.json`. If the upstream format cannot meet timing or round-trip requirements, stop and record an explicit migration decision; do not introduce two writable timelines.
 
 ```text
 Example.kator/
@@ -71,7 +71,7 @@ type SafeScalar = string | number | boolean;
 type Time = { ticks: string; rateNumerator: number; rateDenominator: number };
 ```
 
-Define Time as `ticks × rateDenominator / rateNumerator` seconds, with positive rational rate, validated integer tick string and explicit conversion functions. Command schemas evolve only through validated contract changes. `join` is the bounded inverse of a split, not arbitrary deletion; `setStage` accepts even whole-pixel sides from 16 to 7680 without reframing footage. `setTrack` preserves omitted flags; agents cannot change locks. Mute/hide preview behavior does not yet establish export parity. Not every manual command is exposed in provider tool schemas. No arbitrary shell command, path or executable code is accepted through editing DTOs. Template props are schema-validated per template/version.
+Define Time as `ticks × rateDenominator / rateNumerator` seconds, with positive rational rate, validated integer tick string and explicit conversion functions. Command schemas evolve only through validated contract changes. `join` is the bounded inverse of a split, not arbitrary deletion; `setStage` accepts even whole-pixel sides from 16 to 7680 without reframing footage. `setTrack` preserves omitted flags; agents cannot change locks. Mute/hide applies to preview and the merged FFmpeg export foundation; complete composition parity remains an acceptance requirement. Not every manual command is exposed in provider tool schemas. No arbitrary shell command, path or executable code is accepted through editing DTOs. Template props are schema-validated per template/version.
 
 `insertClip` resolves registered media IDs only, validates source bounds before and after timing serialization, checks track compatibility, and refuses existing clip IDs or locked targets. `removeClip` refuses any property/element lock and leaves gaps; neither command ripples other clips or modifies originals. See [ADR-G5-01](08-roadmap-decisions.md#adr-g5-01--insert-and-remove-through-the-shared-editing-contract).
 
@@ -105,4 +105,4 @@ Agents should prefer validated editing tools. If an advanced agent writes raw HT
 
 ## Review model
 
-Show base and proposed revision, duration delta, added/removed/moved/trimmed clips, changed template parameters, lock conflicts, lint diagnostics and preview. Preview uses the same resolved assets and pinned renderer as export where feasible. Before/after time mapping is explicit when duration changes. A review is not evidence that every frame is correct; distinguish sampled checks from whole-sequence verification.
+Show base and proposed revision, duration delta, added/removed/moved/trimmed clips, changed template parameters, lock conflicts, lint diagnostics and preview. Preview and export must share composition semantics and rational timing. Preview may use derived proxies and approximate scrub imagery; export uses the captured authoritative composition and verified originals. Unsupported export semantics must be refused rather than silently omitted. Before/after time mapping is explicit when duration changes. A review is not evidence that every frame is correct; distinguish sampled checks from whole-sequence verification.

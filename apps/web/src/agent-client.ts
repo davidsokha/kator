@@ -237,6 +237,57 @@ export class KatorAgentRpcClient {
     );
   }
 
+  /** Starts an authoritative MP4 export for `baseRevision`. */
+  startExport(
+    projectId: string,
+    baseRevision: string,
+    outputFilename?: string,
+  ): Promise<{
+    jobId: string;
+    projectId: string;
+    revision: string;
+    status: 'running' | 'completed' | 'cancelled' | 'failed';
+    progress: number;
+    outputPath?: string;
+    error?: string;
+  }> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/export`, {
+      baseRevision,
+      ...(outputFilename ? { outputFilename } : {}),
+    });
+  }
+
+  /** Polls live status and progress for an export job. */
+  getExportStatus(
+    projectId: string,
+    jobId: string,
+  ): Promise<{
+    jobId: string;
+    projectId: string;
+    revision: string;
+    status: 'running' | 'completed' | 'cancelled' | 'failed';
+    progress: number;
+    outputPath?: string;
+    error?: string;
+  }> {
+    return this.request(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/export/${encodeURIComponent(jobId)}`,
+    );
+  }
+
+  /** Cancels an active export job. */
+  cancelExport(
+    projectId: string,
+    jobId: string,
+  ): Promise<{ cancelled: boolean; job: { jobId: string; status: string } }> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/export/${encodeURIComponent(jobId)}/cancel`,
+      {},
+    );
+  }
+
   /** Registers this window for agent UI commands. The bearer token still authorizes the call. */
   registerUiClient(projectId: string, clientId: string): Promise<UiClientRegistration> {
     return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/ui-clients`, {

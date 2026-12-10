@@ -414,7 +414,15 @@ export function App() {
             await handleRefreshProject();
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (cancelled) return;
+          setExportJobId(null);
+          setExportState({
+            status: 'failed',
+            progress: 0,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
     }, 180);
 
     return () => {
@@ -1163,6 +1171,100 @@ export function App() {
     </div>
   );
 
+  const [exportJobId, setExportJobId] = useState<string | null>(null);
+  const [exportState, setExportState] = useState<{
+    readonly status: 'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
+    readonly progress: number;
+    readonly outputPath?: string | undefined;
+    readonly error?: string | undefined;
+  }>({ status: 'idle', progress: 0 });
+
+  useEffect(() => {
+    if (!client || !projectSnap || !exportJobId || exportState.status !== 'running') {
+      return undefined;
+    }
+    let cancelled = false;
+    const poll = setInterval(() => {
+      void client
+        .getExportStatus(projectSnap.metadata.projectId, exportJobId)
+        .then((job) => {
+          if (cancelled) return;
+          setExportState({
+            status: job.status,
+            progress: job.progress,
+            outputPath: job.outputPath,
+            error: job.error,
+          });
+          if (job.status !== 'running') {
+            setExportJobId(null);
+          }
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setExportJobId(null);
+          setExportState({
+            status: 'failed',
+            progress: 0,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+    };
+  }, [client, projectSnap, exportJobId, exportState.status]);
+
+  const handleStartExport = useCallback(() => {
+    if (!client || !projectSnap || pendingEdits > 0 || hasUnreconciled) return;
+    setExportState({ status: 'running', progress: 0 });
+    void client
+      .startExport(projectSnap.metadata.projectId, projectSnap.metadata.activeRevision)
+      .then((job) => {
+        setExportJobId(job.jobId);
+        setExportState({
+          status: job.status,
+          progress: job.progress,
+          outputPath: job.outputPath,
+          error: job.error,
+        });
+      })
+      .catch((err) => {
+        setExportJobId(null);
+        setExportState({
+          status: 'failed',
+          progress: 0,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+  }, [client, projectSnap, pendingEdits, hasUnreconciled]);
+
+  const handleCancelExport = useCallback(() => {
+    if (!client || !projectSnap || !exportJobId) return;
+    void client
+      .cancelExport(projectSnap.metadata.projectId, exportJobId)
+      .then((res) => {
+        if (res.job.status !== 'running') {
+          setExportJobId(null);
+          setExportState({
+            status:
+              res.job.status === 'completed' ||
+              res.job.status === 'cancelled' ||
+              res.job.status === 'failed'
+                ? res.job.status
+                : 'cancelled',
+            progress: 0,
+          });
+        }
+      })
+      .catch((err) => {
+        setExportState((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+      });
+  }, [client, projectSnap, exportJobId]);
+
   return (
     <EditorShell
       initialProject={workspaceProject}
@@ -1186,6 +1288,13 @@ export function App() {
       agentActions={agentActions}
       uiBridgeRegistry={uiBridgeRegistry}
       uiClientId={uiClientId}
+      exportState={exportState}
+      onExport={
+        client && projectSnap && pendingEdits === 0 && !hasUnreconciled
+          ? handleStartExport
+          : undefined
+      }
+      onCancelExport={exportJobId ? handleCancelExport : undefined}
     />
   );
 }

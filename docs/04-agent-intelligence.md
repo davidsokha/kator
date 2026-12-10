@@ -84,7 +84,7 @@ Start with three templates: editorial title, lower third, and simple callout (ow
 
 Each template has ID/version, typed props, defaults, allowed ranges, fonts/assets, supported aspect ratios, deterministic `frame(t)` behavior where applicable, and regression fixtures. Test text length, multilingual typography, missing fonts, contrast, safe zones, duration extremes and overflow. Templates must escape text and validate data; props cannot inject arbitrary code. Human locks bind stable element IDs and properties. Pin template versions in the project so later library updates do not silently change earlier edits.
 
-Economy models select templates and parameters. Arbitrary procedural HTML/JS/Three.js/GSAP generation is optional, reviewed and sandboxed; reserve stronger models for tasks where the benchmark shows benefit, not as a blanket prerequisite.
+Economy models select templates and parameters. Under ADR-G6-01, Phase 0 renders only the three approved declarative templates; arbitrary procedural HTML/JS/Three.js/GSAP generation is deferred and would require separate review and verified sandboxing. Reserve stronger models for tasks where the benchmark shows benefit, not as a blanket prerequisite.
 
 ## Model routing and budgets
 
