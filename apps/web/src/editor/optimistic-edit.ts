@@ -6,7 +6,7 @@ import {
   type ParsedFilmDocument,
 } from '@kator/core';
 
-import type { EditHistory } from './edit-history.js';
+import type { EditHistory, HistoryStep } from './edit-history.js';
 
 /** A project's metadata and timeline as shown or as last accepted by the server. */
 export interface ProjectState {
@@ -18,7 +18,8 @@ export interface ProjectState {
 export interface QueuedEdit {
   readonly commands: readonly EditCommand[];
   readonly label: 'edit' | 'undo' | 'redo';
-  readonly needsCheckpointUndo: boolean;
+  readonly reverse: Extract<HistoryStep, { kind: 'commands' }> | null;
+  readonly reversing: Extract<HistoryStep, { kind: 'commands' }> | undefined;
   /** The undo/redo history before this edit, put back if the server refuses it. */
   readonly historyBefore: EditHistory;
 }

@@ -134,7 +134,7 @@ class FakeServer {
         return json({
           revisionId: this.rev,
           metadata: metadata(this.rev),
-          document: compiled.document,
+          document: parseFilmComposition(this.html, TB),
           filmHtml: this.html,
           deduplicated: false,
         });
@@ -256,6 +256,69 @@ describe('checkpoint-backed deletion undo', () => {
     await waitFor(() => expect(clip('clip-02')).not.toBeNull());
     expect(leftOf('clip-01')).toBe(moved);
     expect(server.restores).toEqual([{ target: 'rev-0002', expectedRevision: 'rev-0003' }]);
+  });
+
+  async function deleteThenEdit(edit: '.' | 'w') {
+    await openProjectAndSelect('clip-02');
+    press('Delete');
+    await server.release();
+    expect(server.rev).toBe('rev-0002');
+    fireEvent.click(clip('clip-01')!);
+    if (edit === 'w') press('ArrowRight', { shiftKey: true });
+    press(edit);
+    await server.release();
+    expect(server.rev).toBe('rev-0003');
+  }
+
+  it.each(['.', 'w'] as const)(
+    'undoes deletion after reversing the following %s edit',
+    async (edit) => {
+      await deleteThenEdit(edit);
+      press('z', { ctrlKey: true });
+      await server.release();
+      expect(server.rev).toBe('rev-0004');
+      press('z', { ctrlKey: true });
+      await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+      expect(server.restores).toEqual([{ target: 'rev-0001', expectedRevision: 'rev-0004' }]);
+    },
+  );
+
+  it('repeatedly traverses mixed command and checkpoint history in both directions', async () => {
+    await deleteThenEdit('.');
+    const moved = leftOf('clip-01');
+    for (let cycle = 0; cycle < 2; cycle += 1) {
+      press('z', { ctrlKey: true });
+      await server.release();
+      expect(leftOf('clip-01')).not.toBe(moved);
+      const inverseRevision = server.rev;
+      press('z', { ctrlKey: true });
+      await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+      expect(server.restores.at(-1)?.expectedRevision).toBe(inverseRevision);
+      press('z', { ctrlKey: true, shiftKey: true });
+      await waitFor(() => expect(clip('clip-02')).toBeNull());
+      press('z', { ctrlKey: true, shiftKey: true });
+      await server.release();
+      expect(leftOf('clip-01')).toBe(moved);
+    }
+    expect(server.restores).toHaveLength(4);
+  });
+
+  it('refuses checkpoint undo after a local inverse on a base changed by another writer', async () => {
+    await deleteThenEdit('.');
+    server.revision += 1;
+    server.html = server.html.replace('id="v1"', 'id="v1" muted');
+    // The first undo observes the stale base and refreshes. Retrying reverses the move while
+    // keeping the other writer's mute flag.
+    press('z', { ctrlKey: true });
+    await server.release();
+    await waitFor(() => expect(screen.getByText(/project changed first/)).toBeTruthy());
+    press('z', { ctrlKey: true });
+    await server.release();
+    expect(server.rev).toBe('rev-0005');
+    press('z', { ctrlKey: true });
+    await waitFor(() => expect(screen.getByText(/Later edits are protected/)).toBeTruthy());
+    expect(server.html).toContain('muted');
+    expect(clip('clip-02')).toBeNull();
   });
 
   it('refuses deletion undo if another writer has advanced the revision', async () => {

@@ -1,5 +1,6 @@
 import type { EditCommand } from '@kator/contracts';
-import { invertEditCommands, type ParsedFilmDocument } from '@kator/core';
+import { canonicalJson, invertEditCommands, type ParsedFilmDocument } from '@kator/core';
+import type { ProjectState } from './optimistic-edit.js';
 
 /**
  * One undo or redo step for this browser session. A `commands` step is sent through the normal
@@ -14,6 +15,8 @@ export type HistoryStep =
       readonly kind: 'restore';
       readonly revisionId: string;
       readonly expectedRevision: string;
+      readonly expectedStateId: string;
+      readonly restoredStateId: string;
     };
 
 export interface EditHistory {
@@ -38,6 +41,28 @@ export function reverseStepFor(
 ): Extract<HistoryStep, { kind: 'commands' }> | null {
   const inverse = invertEditCommands(before, commands);
   return inverse && inverse.length > 0 ? { kind: 'commands', commands: inverse } : null;
+}
+
+/**
+ * Compare accepted composition and metadata after a local inverse. Raw element formatting and
+ * the revision ID can change when the same edit is serialized again. Parsed attributes, timing,
+ * clip order, media registrations and locks all remain part of the comparison.
+ */
+export function sameHistoryContent(before: ProjectState, after: ProjectState): boolean {
+  const content = ({ metadata, document }: ProjectState) => ({
+    metadata: { ...metadata, activeRevision: undefined },
+    document: {
+      ...document,
+      tracks: document.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map(({ rawElement: _raw, src: _src, attrs, ...clip }) => {
+          const { id: _id, src: _source, at: _at, disabled: _disabled, ...otherAttrs } = attrs;
+          return { ...clip, attrs: otherAttrs };
+        }),
+      })),
+    },
+  });
+  return canonicalJson(content(before)) === canonicalJson(content(after));
 }
 
 function errorCode(message: string): string {

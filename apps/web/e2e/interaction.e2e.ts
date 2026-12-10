@@ -296,6 +296,41 @@ test.describe('insert and remove', () => {
     ).toBe(false);
   });
 
+  test('undo and redo cross deletion, move, and trim checkpoints', async ({ page, project }) => {
+    await openEditor(page);
+    let revision = await project.revision();
+    const edit = async (key: string) => {
+      await page.keyboard.press(key);
+      revision = await expectExactlyOneRevision(project, revision);
+    };
+    await clip(page, 'bars a').click();
+    await edit('Delete');
+    await clip(page, 'bars b').click();
+    await edit('.');
+    await seek(page, 5);
+    await edit('w');
+    const edited = await project.clip('clip-02');
+    expect(edited.at.ticks).toBe('121');
+    expect(edited.sourceOut.ticks).toBe('29');
+
+    await edit('Control+z');
+    expect((await project.clip('clip-02')).sourceOut.ticks).toBe('90');
+    await edit('Control+z');
+    expect((await project.clip('clip-02')).at.ticks).toBe('120');
+    await edit('Control+z');
+    expect((await project.clip('clip-01')).at.ticks).toBe('0');
+
+    await edit('Control+Shift+z');
+    expect(
+      (await project.snapshot()).document.tracks
+        .flatMap((track) => track.clips)
+        .some((clip) => clip.id === 'clip-01'),
+    ).toBe(false);
+    await edit('Control+Shift+z');
+    await edit('Control+Shift+z');
+    expect(await project.clip('clip-02')).toEqual(edited);
+  });
+
   test('media drag and keyboard insertion each create one accepted revision', async ({
     page,
     project,

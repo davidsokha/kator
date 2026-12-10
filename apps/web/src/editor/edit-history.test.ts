@@ -41,10 +41,12 @@ describe('edit history', () => {
         kind: 'restore',
         revisionId: `rev-${String(i)}`,
         expectedRevision: `rev-${String(i + 1)}`,
+        expectedStateId: `rev-${String(i + 1)}`,
+        restoredStateId: `rev-${String(i)}`,
       });
     }
     expect(stack).toHaveLength(MAX_HISTORY_STEPS);
-    expect(stack[0]).toEqual({ kind: 'restore', revisionId: 'rev-5', expectedRevision: 'rev-6' });
+    expect(stack[0]).toMatchObject({ revisionId: 'rev-5', expectedStateId: 'rev-6' });
   });
 
   it('keeps a step refused only because this window was behind, and drops one that no longer fits', () => {
