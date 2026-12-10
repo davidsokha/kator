@@ -34,6 +34,7 @@ import {
 } from './editor/demo-fixture.js';
 import {
   applyServerMediaUrls,
+  markUnavailableMedia,
   projectSnapshotToWorkspaceView,
   type WorkspaceProjectView,
 } from './editor/workspace-store.js';
@@ -132,6 +133,10 @@ export function App() {
   const [rpcError, setRpcError] = useState<string | null>(null);
   const [serverMediaUrls, setServerMediaUrls] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
+  );
+  // Assets whose original the server could not find; their clips are shown as missing.
+  const [unavailableMediaIds, setUnavailableMediaIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
   );
   const [mediaGrantError, setMediaGrantError] = useState<string | null>(null);
   // Bumped to re-request grants, e.g. after a server restart invalidated the previous ones.
@@ -237,6 +242,7 @@ export function App() {
   useEffect(() => {
     if (!client || !mediaProjectId) {
       setServerMediaUrls(new Map());
+      setUnavailableMediaIds(new Set());
       return undefined;
     }
     let cancelled = false;
@@ -247,6 +253,9 @@ export function App() {
         .then((grants) => {
           if (cancelled) return;
           setServerMediaUrls(new Map(grants.map((grant) => [grant.assetId, grant.url])));
+          setUnavailableMediaIds(
+            new Set(grants.filter((grant) => !grant.available).map((grant) => grant.assetId)),
+          );
           setMediaGrantError(null);
           const earliest = Math.min(...grants.map((grant) => Date.parse(grant.expiresAt)));
           if (Number.isFinite(earliest)) {
@@ -257,6 +266,7 @@ export function App() {
         .catch((err: unknown) => {
           if (cancelled) return;
           setServerMediaUrls(new Map());
+          setUnavailableMediaIds(new Set());
           setMediaGrantError(err instanceof Error ? err.message : String(err));
         });
     };
@@ -278,6 +288,9 @@ export function App() {
       if (!(target instanceof HTMLMediaElement || target instanceof HTMLImageElement)) return;
       const src = target.currentSrc || target.getAttribute('src') || '';
       if (!src.startsWith(mediaPrefix) || !src.includes('/media/')) return;
+      // A frame that cannot be made (unreadable original) is answered with an error, not an
+      // expired grant; the card keeps its fallback, and retrying would only repeat the work.
+      if (/\/media\/[^/?#]+\/(?:thumbnail|filmstrip)(?:[?#]|$)/.test(src)) return;
       const now = Date.now();
       if (now - lastGrantRetryRef.current < 15_000) return;
       lastGrantRetryRef.current = now;
@@ -793,18 +806,29 @@ export function App() {
   const workspaceProject = useMemo(
     () =>
       snapMetadata
-        ? enrichProjectWithDevMedia(
-            applyServerMediaUrls(
-              projectSnapshotToWorkspaceView({
-                metadata: snapMetadata,
-                ...(snapDocument ? { document: snapDocument } : {}),
-              }),
-              serverMediaUrls,
+        ? markUnavailableMedia(
+            enrichProjectWithDevMedia(
+              applyServerMediaUrls(
+                projectSnapshotToWorkspaceView({
+                  metadata: snapMetadata,
+                  ...(snapDocument ? { document: snapDocument } : {}),
+                }),
+                serverMediaUrls,
+              ),
+              devMediaEntries,
             ),
-            devMediaEntries,
+            unavailableMediaIds,
           )
         : (localFixture ?? devFixture),
-    [snapMetadata, snapDocument, serverMediaUrls, devMediaEntries, localFixture, devFixture],
+    [
+      snapMetadata,
+      snapDocument,
+      serverMediaUrls,
+      unavailableMediaIds,
+      devMediaEntries,
+      localFixture,
+      devFixture,
+    ],
   );
   // The project's list is authoritative; the session's covers a proposal staged since the last
   // project refresh.

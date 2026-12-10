@@ -20,7 +20,7 @@ External workspace/
   runtime.sqlite         # sessions, jobs, proposals and indexes
 ```
 
-Layout is a proposed convention; Gate 1 must verify OpenFilm-relative paths and supported asset resolution. Original media can be referenced in place or copied once by explicit import policy. A stable asset ID resolves through the registry to an approved file; persist relative/logical references where possible. Relinking requires fingerprint/metadata checks and an explicit decision for mismatched content. Never silently overwrite source files. Worktrees, when later enabled, reference the shared read-only asset pool rather than copying large files. Hard links alone do not enforce read-only behavior; enforce access permissions and use brokered reads or immutable copies where needed.
+The layout above is illustrative. Current project creation links originals in place with content hashes, uses machine-local runtime/recovery state outside the project folder, and refuses import into an existing project. See [project launch behavior](../README.md#run-from-source) and [Gate 2 evidence](gate-2-evidence.md). Original media can be referenced in place or copied once by explicit import policy. A stable asset ID resolves through the registry to an approved file; persist relative/logical references where possible. Relinking requires fingerprint/metadata checks and an explicit decision for mismatched content. Never silently overwrite source files. Worktrees, when later enabled, reference the shared read-only asset pool rather than copying large files. Hard links alone do not enforce read-only behavior; enforce access permissions and use brokered reads or immutable copies where needed.
 
 Asset records should carry stable ID, locator, fingerprint, media kind, stream metadata, source duration/time base, rotation, and derived-cache references. Hashing strategy is proposed: strong content fingerprint for verified identity; size/mtime may be a quick invalidation hint, not proof. Cache keys include asset fingerprint, algorithm/configuration and version. Analysis and proxy generation never change original media.
 
@@ -35,27 +35,41 @@ See [project lifecycle](11-project-lifecycle.md) for schema-version refusal, por
 - Stable track, clip and element IDs survive reorder/trim; splitting creates a new ID for the new segment. Unknown upstream attributes must survive a round trip or be rejected explicitly.
 - Missing media, invalid references, invalid durations, unsupported mutations and stale revisions fail clearly, not through silent fallback.
 
-## Command API (proposed contract)
+## Command API
 
-Illustrative types, not confirmed upstream API:
+The authoritative Kator DTOs are in [packages/contracts/src/gate3.ts](../packages/contracts/src/gate3.ts), with validation and compilation in [packages/kator-core/src/commands.ts](../packages/kator-core/src/commands.ts). The following summary mirrors the current command shapes; it is not an upstream API or a second schema:
 
 ```ts
 type EditRequest = {
   projectId: string;
   baseRevision: string;
   requestId: string;
-  commands: EditCommand[];
+  actor: 'human' | 'agent';
+  commands: readonly EditCommand[];
 };
 type EditCommand =
   | { kind: 'trim'; clipId: string; sourceIn: Time; sourceOut: Time }
-  | { kind: 'split'; clipId: string; at: Time }
+  | { kind: 'split'; clipId: string; at: Time; newClipId: string }
+  | { kind: 'join'; clipId: string; nextClipId: string }
   | { kind: 'move'; clipId: string; trackId: string; at: Time }
-  | { kind: 'applyTemplate'; templateId: string; props: unknown }
-  | { kind: 'setOverride'; clipId: string; elementId: string; property: string; value: unknown };
+  | {
+      kind: 'applyTemplate';
+      clipId: string;
+      trackId: string;
+      at: Time;
+      duration: Time;
+      templateId: 'editorial_title' | 'lower_third' | 'callout';
+      version: number;
+      props: Readonly<Record<string, SafeScalar>>;
+    }
+  | { kind: 'setStage'; width: number; height: number }
+  | { kind: 'setTrack'; trackId: string; locked?: boolean; muted?: boolean; hidden?: boolean }
+  | { kind: 'setOverride'; clipId: string; elementId: string; property: string; value: SafeScalar };
+type SafeScalar = string | number | boolean;
 type Time = { ticks: string; rateNumerator: number; rateDenominator: number };
 ```
 
-Define Time as `ticks × rateDenominator / rateNumerator` seconds, with positive rational rate, validated integer tick string and explicit conversion functions. Command schemas may be amended after upstream inspection. No arbitrary shell command, path or executable code is accepted through editing DTOs. Template props are schema-validated per template/version.
+Define Time as `ticks × rateDenominator / rateNumerator` seconds, with positive rational rate, validated integer tick string and explicit conversion functions. Command schemas evolve only through validated contract changes. `join` is the bounded inverse of a split, not arbitrary deletion; `setStage` accepts even whole-pixel sides from 16 to 7680 without reframing footage. `setTrack` preserves omitted flags; agents cannot change locks. Mute/hide preview behavior does not yet establish export parity. Not every manual command is exposed in provider tool schemas. No arbitrary shell command, path or executable code is accepted through editing DTOs. Template props are schema-validated per template/version.
 
 Both manual changes and semantic tools lower to these validated primitives. Server checks project permission, base revision, target IDs, locks, asset bounds and structural lint. Commands in a batch succeed together or leave the canonical composition unchanged. Drag/scrub interaction may preview continuously; commit one meaningful transaction on completion.
 

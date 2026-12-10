@@ -73,6 +73,20 @@ function renderPreview(overrides: Partial<PreviewMonitorProps> = {}) {
 }
 
 describe('preview media errors', () => {
+  it('shows the video frame at the playhead, never the media thumbnail as a poster', () => {
+    const project: WorkspaceProjectView = {
+      ...PROJECT,
+      media: PROJECT.media.map((item) => ({
+        ...item,
+        thumbnailUrl: 'http://127.0.0.1:4173/api/projects/proj/media/m1/thumbnail?grant=old',
+      })),
+    };
+    const { view } = renderPreview({ project });
+    const video = view.container.querySelector('video.kator-preview-video');
+    expect(video).not.toBeNull();
+    expect(video?.getAttribute('poster')).toBeNull();
+  });
+
   it('preloads only the next available video without playing it', () => {
     const project: WorkspaceProjectView = {
       ...PROJECT,
@@ -97,7 +111,7 @@ describe('preview media errors', () => {
         },
       ],
     };
-    const { view, props } = renderPreview({ project });
+    const { view, props } = renderPreview({ project, lowSpecProfile: false });
     const preload = view.container.querySelector<HTMLVideoElement>('[data-preview-preload]');
     expect(preload?.getAttribute('src')).toBe('/next.mp4');
     expect(preload?.preload).toBe('auto');
@@ -107,6 +121,26 @@ describe('preview media errors', () => {
     fireEvent.error(preload!);
     expect(props.onPlaybackStop).not.toHaveBeenCalled();
     expect(screen.queryByText('Media unavailable')).toBeNull();
+  });
+
+  it('disables speculative next-video preload and uses metadata preload by default on low profile', () => {
+    const project: WorkspaceProjectView = {
+      ...PROJECT,
+      media: [...PROJECT.media, { ...PROJECT.media[0]!, id: 'm2', previewUrl: '/next.mp4' }],
+      clips: [
+        ...PROJECT.clips,
+        {
+          ...PROJECT.clips[0]!,
+          id: 'c2',
+          mediaId: 'm2',
+          startTime: createRationalTime('192', 24, 1),
+        },
+      ],
+    };
+    const { view } = renderPreview({ project });
+    expect(view.container.querySelectorAll('[data-preview-preload]')).toHaveLength(0);
+    const activeVideo = view.container.querySelector<HTMLVideoElement>('video');
+    expect(activeVideo?.getAttribute('preload')).toBe('metadata');
   });
 
   it('reports unavailable media and stops playback instead of freezing', () => {

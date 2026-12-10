@@ -1,14 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KatorAgentRpcClient } from '../agent-client.js';
 import { DEMO_WORKSPACE_FIXTURE } from './demo-fixture.js';
-import { applyServerMediaUrls, type WorkspaceProjectView } from './workspace-store.js';
+import { filmstripSpriteUrl } from './filmstrip.js';
+import {
+  applyServerMediaUrls,
+  markUnavailableMedia,
+  serverMediaRouteUrl,
+  type WorkspaceProjectView,
+} from './workspace-store.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('server preview media', () => {
-  it('uses signed URLs for playable media and image thumbnails only', () => {
+  it('uses signed URLs for playback and the server frame routes for thumbnails', () => {
     const view: WorkspaceProjectView = {
       ...DEMO_WORKSPACE_FIXTURE,
       media: [
@@ -32,18 +38,88 @@ describe('server preview media', () => {
       view,
       new Map([
         ['m1', 'http://127.0.0.1:4173/api/projects/p/media/m1?grant=a'],
+        ['m4', 'http://127.0.0.1:4173/api/projects/p/media/m4?grant=c'],
         ['m5', 'http://127.0.0.1:4173/api/projects/p/media/m5?grant=b'],
       ]),
     );
     const byId = new Map(result.media.map((item) => [item.id, item]));
-    expect(byId.get('m1')?.previewUrl).toContain('/media/m1?grant=a');
-    expect(byId.get('m1')?.thumbnailUrl).toBeUndefined();
+    expect(byId.get('m1')?.previewUrl).toBe(
+      'http://127.0.0.1:4173/api/projects/p/media/m1?grant=a',
+    );
+    expect(byId.get('m1')?.thumbnailUrl).toBe(
+      'http://127.0.0.1:4173/api/projects/p/media/m1/thumbnail?grant=a',
+    );
+    expect(byId.get('m1')?.filmstripUrl).toBe(
+      'http://127.0.0.1:4173/api/projects/p/media/m1/filmstrip?grant=a',
+    );
+    // Photos get the small server thumbnail, not the full-size original, and no filmstrip.
     expect(byId.get('m5')?.previewUrl).toContain('/media/m5?grant=b');
-    expect(byId.get('m5')?.thumbnailUrl).toContain('/media/m5?grant=b');
+    expect(byId.get('m5')?.thumbnailUrl).toBe(
+      'http://127.0.0.1:4173/api/projects/p/media/m5/thumbnail?grant=b',
+    );
+    expect(byId.get('m5')?.filmstripUrl).toBeUndefined();
+    // Audio has neither.
+    expect(byId.get('m4')?.thumbnailUrl).toBeUndefined();
+    expect(byId.get('m4')?.filmstripUrl).toBeUndefined();
     expect(byId.get('m2')).toEqual(view.media.find((item) => item.id === 'm2'));
-    expect(result.clips.find((clip) => clip.id === 'c9')?.thumbnailUrl).toContain('grant=b');
-    expect(result.clips.find((clip) => clip.id === 'c1')?.thumbnailUrl).toBeUndefined();
+    expect(result.clips.find((clip) => clip.id === 'c9')?.thumbnailUrl).toContain(
+      '/media/m5/thumbnail?grant=b',
+    );
+    expect(result.clips.find((clip) => clip.id === 'c1')?.thumbnailUrl).toContain(
+      '/media/m1/thumbnail?grant=a',
+    );
     expect(applyServerMediaUrls(view, new Map())).toBe(view);
+  });
+
+  it('marks media the server cannot find, and every clip using it, as missing', () => {
+    const served = applyServerMediaUrls(
+      DEMO_WORKSPACE_FIXTURE,
+      new Map([
+        ['m1', 'http://127.0.0.1:4173/api/projects/p/media/m1?grant=a'],
+        ['m2', 'http://127.0.0.1:4173/api/projects/p/media/m2?grant=b'],
+      ]),
+    );
+    const result = markUnavailableMedia(served, new Set(['m1']));
+    const m1 = result.media.find((item) => item.id === 'm1');
+    expect(m1?.status).toBe('missing');
+    expect(m1?.thumbnailUrl).toBeUndefined();
+    expect(m1?.filmstripUrl).toBeUndefined();
+    expect(result.media.find((item) => item.id === 'm2')).toEqual(
+      served.media.find((item) => item.id === 'm2'),
+    );
+    const m1Clips = result.clips.filter((clip) => clip.mediaId === 'm1');
+    expect(m1Clips.length).toBeGreaterThan(0);
+    for (const clip of m1Clips) {
+      expect(clip.missing).toBe(true);
+      expect(clip.thumbnailUrl).toBeUndefined();
+    }
+    for (const clip of result.clips.filter((c) => c.mediaId !== 'm1')) {
+      expect(clip.missing).toBe(served.clips.find((c) => c.id === clip.id)?.missing);
+    }
+    expect(markUnavailableMedia(served, new Set())).toBe(served);
+  });
+
+  it('keeps the original as an image thumbnail for URLs without server frame routes', () => {
+    const result = applyServerMediaUrls(
+      DEMO_WORKSPACE_FIXTURE,
+      new Map([['m1', '/__kator-dev-media/files/a.mp4']]),
+    );
+    const m1 = result.media.find((item) => item.id === 'm1');
+    expect(m1?.previewUrl).toBe('/__kator-dev-media/files/a.mp4');
+    expect(m1?.filmstripUrl).toBe(DEMO_WORKSPACE_FIXTURE.media[0]?.filmstripUrl);
+  });
+
+  it('builds sprite URLs that keep the grant', () => {
+    expect(
+      filmstripSpriteUrl('http://127.0.0.1:4173/api/projects/p/media/m1/filmstrip?grant=a', 12),
+    ).toBe('http://127.0.0.1:4173/api/projects/p/media/m1/filmstrip?grant=a&frames=12');
+    expect(filmstripSpriteUrl('/__kator-dev-media/filmstrip/a.mp4.jpg', 3)).toBe(
+      '/__kator-dev-media/filmstrip/a.mp4.jpg?frames=3',
+    );
+    expect(
+      serverMediaRouteUrl('http://127.0.0.1:4173/api/projects/p/media/m1?grant=a', 'thumbnail'),
+    ).toBe('http://127.0.0.1:4173/api/projects/p/media/m1/thumbnail?grant=a');
+    expect(serverMediaRouteUrl('/__kator-dev-media/files/a.mp4', 'thumbnail')).toBeNull();
   });
 
   it('requests grants with the bearer token and never puts the token in a URL', async () => {
@@ -53,6 +129,19 @@ describe('server preview media', () => {
           {
             assetId: 'asset-01',
             path: '/api/projects/proj/media/asset-01?grant=123.abc',
+            expiresAt: '2026-12-09T00:00:00.000Z',
+            available: true,
+          },
+          {
+            assetId: 'asset-02',
+            path: '/api/projects/proj/media/asset-02?grant=456.def',
+            expiresAt: '2026-12-09T00:00:00.000Z',
+            available: false,
+          },
+          // A server that does not report availability.
+          {
+            assetId: 'asset-03',
+            path: '/api/projects/proj/media/asset-03?grant=789.abc',
             expiresAt: '2026-12-09T00:00:00.000Z',
           },
         ],
@@ -76,6 +165,19 @@ describe('server preview media', () => {
         assetId: 'asset-01',
         url: 'http://127.0.0.1:4173/api/projects/proj/media/asset-01?grant=123.abc',
         expiresAt: '2026-12-09T00:00:00.000Z',
+        available: true,
+      },
+      {
+        assetId: 'asset-02',
+        url: 'http://127.0.0.1:4173/api/projects/proj/media/asset-02?grant=456.def',
+        expiresAt: '2026-12-09T00:00:00.000Z',
+        available: false,
+      },
+      {
+        assetId: 'asset-03',
+        url: 'http://127.0.0.1:4173/api/projects/proj/media/asset-03?grant=789.abc',
+        expiresAt: '2026-12-09T00:00:00.000Z',
+        available: true,
       },
     ]);
     expect(grants[0]!.url).not.toContain('secret-token');

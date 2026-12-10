@@ -100,6 +100,8 @@ export interface MediaGrant {
   readonly assetId: string;
   readonly url: string;
   readonly expiresAt: string;
+  /** False when the server found no original on disk for this asset. */
+  readonly available: boolean;
 }
 
 /** A refused RPC call, keeping the server's error code and HTTP status. */
@@ -156,12 +158,14 @@ export class KatorAgentRpcClient {
    */
   async createMediaGrants(projectId: string): Promise<readonly MediaGrant[]> {
     const response = await this.request<{
-      grants: Array<Omit<MediaGrant, 'url'> & { path: string }>;
+      grants: Array<Omit<MediaGrant, 'url' | 'available'> & { path: string; available?: boolean }>;
     }>('POST', `/api/projects/${encodeURIComponent(projectId)}/media-grants`);
     return response.grants.map((grant) => ({
       assetId: grant.assetId,
       url: `${this.conn.baseUrl}${grant.path}`,
       expiresAt: grant.expiresAt,
+      // Older servers do not report availability; treat their media as present.
+      available: grant.available !== false,
     }));
   }
 

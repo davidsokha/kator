@@ -1,0 +1,41 @@
+{
+  "gate": "Gate 6 — Low-Spec Performance & Stability (PERF-01 Provenance Gate)",
+  "recordedAt": "2026-12-09T16:36:00+07:00",
+  "specPath": "docs/gate-6-performance-spec.md",
+  "specRevision": "1.1",
+  "git": {
+    "branch": "vivid_zenith_leaps_16h26",
+    "baseSha": "b1defdc722367a54288b1330a9ce1140bbfe33b1",
+    "originMainSha": "b1defdc722367a54288b1330a9ce1140bbfe33b1",
+    "workingTreeStatus": "clean prior to adopting docs/gate-6-performance-spec.md",
+    "lockfile": "pnpm-lock.yaml"
+  },
+  "toolchain": {
+    "node": "v22.21.1",
+    "pnpm": "11.20.0",
+    "ffmpeg": "8.1.1-full_build-www.gyan.dev"
+  },
+  "hostMachine": {
+    "note": "Development workstation — higher spec than PERF-09 reference hardware (i5-8250U / Intel UHD 620 / 8 GB RAM). Runs here are diagnostic/harness baselines only and do not substitute for physical reference-hardware acceptance.",
+    "os": "Microsoft Windows 11 Home 10.0.26300 (Build 26300)",
+    "cpu": "AMD Ryzen 9 5900HS with Radeon Graphics (8 cores / 16 logical)",
+    "ramGb": 15.4,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+        "driverVersion": "32.0.16.2101"
+      },
+      {
+        "name": "AMD Radeon(TM) Graphics",
+        "driverVersion": "31.0.21923.11000"
+      }
+    ]
+  },
+  "verifiedPathsAtBaseSha": [
+    "apps/web/src/editor/PreviewMonitor.tsx",
+    "apps/web/src/editor/TimelinePanel.tsx",
+    "apps/web/src/editor/EditorShell.tsx",
+    "apps/server/src/media-access.ts",
+    "apps/server/src/media-peaks.ts"
+  ]
+}

@@ -153,9 +153,11 @@ describe('server media route', () => {
       });
       expect(issued.status).toBe(200);
       const { grants } = JSON.parse(issued.body.toString('utf8')) as {
-        grants: Array<{ assetId: string; path: string; expiresAt: string }>;
+        grants: Array<{ assetId: string; path: string; expiresAt: string; available: boolean }>;
       };
       expect(grants.map((grant) => grant.assetId)).toEqual(['asset-01', 'asset-02']);
+      // The second original was never written: the editor is told it is missing.
+      expect(grants.map((grant) => grant.available)).toEqual([true, false]);
       const clipUrl = `${server.url}${grants[0]!.path}`;
       expect(grants[0]!.path).not.toContain(config.capabilityToken);
 

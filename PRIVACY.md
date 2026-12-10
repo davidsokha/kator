@@ -1,6 +1,6 @@
 # Kator privacy commitments
 
-Status: pre-implementation policy for maintainer review. No Kator application or telemetry service is currently released. These are design requirements, not a claim that the prototype has passed privacy tests.
+Status: policy for the experimental Phase 0 prototype. No supported packaged application or telemetry service is released. These are design requirements; complete privacy/security acceptance remains pending. See [gate status](docs/launch-checklist.md).
 
 ## Local by default
 
