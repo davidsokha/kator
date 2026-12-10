@@ -17,11 +17,14 @@ Experimental Phase 0 source-runnable prototype; no installer or supported releas
 - Create and reopen local projects; link original video, image and audio files without copying or modifying them. Detect missing or changed originals on reopen.
 - React editing workspace with media bin, preview, DOM timeline, inspector, agent chat and proposal review.
 - Insert registered media, remove selected clips without ripple, move, trim, split and nudge clips; revision-aware undo/redo; optimistic manual edits with ordered server validation and rollback on refusal.
-- Change stage dimensions, resize track rows, lock, mute or hide tracks. Mute/hide currently affect preview only; export parity is pending.
-- Server-generated audio waveform peaks, media thumbnails and timeline filmstrips, under the same per-asset grant as preview media.
+- Change stage dimensions, resize track rows, lock, mute or hide tracks. The MP4 export foundation implements mute/hide; full preview/export composition parity remains under acceptance.
+- Server-generated waveform peaks, thumbnails, filmstrips, 540p editing proxies and contact-sheet scrub previews, using per-asset media grants. Unsupported proxy timing falls back to originals. Physical low-end hardware acceptance is pending.
 - Server-side proposal staging, review, checkpoint/restore and native Codex/Claude adapters. Both providers passed controlled application-path acceptance using their own sign-in; the normal project launcher does not yet register providers.
 
-The isolated OpenFilm rendering harness demonstrated MP4 export and timing feasibility. Integrated editor export, scoped provider-to-UI routing, reviewed visual baselines, the complete economy workflow, performance/privacy/security exit evidence and desktop packaging are not complete.
+- Scoped provider-to-UI routing and 24 owner-approved visual baselines (Gate 4 accepted).
+- Kator-owned, revision-bound FFmpeg MP4 export from registered originals, with progress, cancellation and no-overwrite publication. Basic real-media export tests pass; exact frame counts, composition parity, template export and full integrated acceptance remain outstanding.
+
+The isolated OpenFilm harness is historical feasibility evidence, not the active exporter. The complete economy workflow, normal-launcher live provider integration, physical hardware and security/privacy/recovery acceptance remain open. See the [launch checklist](docs/launch-checklist.md). Desktop packaging follows Phase 0.
 
 ## Run from source
 
@@ -46,7 +49,7 @@ Drag clips or their edges to move or trim. Drag a media item onto a compatible u
 
 Four TypeScript workspace packages: `apps/web` (React workspace), `apps/server` (local authority and provider sessions), `packages/contracts` (typed contracts), and `packages/kator-core` (deterministic editing). `film.html` is the canonical composition; Git tracks lightweight creative history and SQLite holds runtime/recovery state.
 
-Kator owns its editor UI, using pinned UI SDK wrappers and Phosphor icons. OpenFilm supplies the format and isolated rendering feasibility path; T3 Code informs the native provider adapters. Existing provider-managed sign-in is preferred, API keys are optional, and Docker/gateway controls are test infrastructure rather than a production prerequisite. Production containment and applicable provider terms remain release requirements. See [architecture](docs/02-architecture.md), [Gate 3 scope review](docs/gate-3-scope-review.md), and [native application evidence](docs/evidence/gate-3/native-app-live.json).
+Kator owns its editor UI, using pinned UI SDK wrappers and Phosphor icons. Kator owns composition interpretation and FFmpeg export under ADR-G6-01; OpenFilm remains a format reference and historical feasibility study, not a runtime dependency. T3 Code informs the native provider adapters. Existing provider-managed sign-in is preferred, API keys are optional, and Docker/gateway controls are test infrastructure rather than a production prerequisite. Production containment and applicable provider terms remain release requirements. See [architecture](docs/02-architecture.md), [Gate 3 scope review](docs/gate-3-scope-review.md), and [native application evidence](docs/evidence/gate-3/native-app-live.json).
 
 ## Read in this order
 

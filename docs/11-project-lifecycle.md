@@ -4,7 +4,7 @@ Status: proposed operational baseline. Extends [editing contracts](03-editing-co
 
 ## 1. Ownership and format
 
-The user owns their content and controls the project folder. Kator-managed metadata declares a project identity, explicit schema version and compatible composition/template versions; verify actual format fields with OpenFilm before finalizing them. Keep accepted creative state in film.html and related lightweight project files; Git is history, SQLite is runtime/recovery state. Keep provider credentials and machine-local preferences outside portable project files. Do not embed absolute paths in portable references where logical/relative IDs suffice.
+The user owns their content and controls the project folder. Kator-managed metadata declares a project identity, explicit schema version and compatible composition/template versions; validate actual fields and supported format versions through Kator Core, using historical OpenFilm format research as reference (ADR-G6-01). Keep accepted creative state in film.html and related lightweight project files; Git is history, SQLite is runtime/recovery state. Keep provider credentials and machine-local preferences outside portable project files. Do not embed absolute paths in portable references where logical/relative IDs suffice.
 
 Opening an unknown newer schema must refuse writes with actionable explanation, or use a genuinely safe read-only mode. Never silently downgrade, drop unknown attributes or overwrite an unreadable project with an empty one.
 
