@@ -4,10 +4,10 @@
 | --- | --- |
 | Revision | 1.1 — review amendments |
 | Date | 2026-12-09 |
-| Status | Proposed for adoption; no acceptance tests have passed under this revision |
+| Status | Adopted implementation specification; PRs #22, #28 and #29 merged, physical PERF-09 and remaining Gate 6 acceptance open. See [launch checklist](launch-checklist.md) |
 | Tracking | [Gate 6 / issue #7](https://github.com/davidsokha/kator/issues/7) |
 | Intended repository path | `docs/gate-6-performance-spec.md` |
-| Candidate integration base | `main` at `b1defdc722367a54288b1330a9ce1140bbfe33b1`, pending local reconciliation |
+| Historical candidate integration base | `main` at `b1defdc722367a54288b1330a9ce1140bbfe33b1` (original proposal; pin actual acceptance SHA anew) |
 
 ## 1. Decision and scope
 
@@ -15,7 +15,7 @@ A user-reported browser crash during scrubbing is a P0 release blocker. Make rel
 
 Eliminate work before accelerating it: isolate transient playhead feedback, bound preview requests, use lightweight short-GOP proxies, reuse existing derived media, initialize optional services on demand and use hardware acceleration when measured to help. A 100× gain is an aspiration for individual operations, not a whole-application target or measured result.
 
-Retain TypeScript, the current HTML video preview, FFmpeg, OpenFilm, existing project/revision contracts and existing Codex/Claude sign-in. Preserve original files, rational timing, A/V alignment, permissions, provider containment, recovery and local-only diagnostics. Do not introduce a native NLE, a general backend rewrite, hosted telemetry or another framework.
+Retain TypeScript, the current HTML video preview, FFmpeg, the Kator-owned exporter (ADR-G6-01), existing project/revision contracts and existing Codex/Claude sign-in. Preserve original files, rational timing, A/V alignment, permissions, provider containment, recovery and local-only diagnostics. Do not introduce a native NLE, a general backend rewrite, hosted telemetry or another framework.
 
 Reference hardware: Windows 11, Intel Core i5-8250U-class four-core processor, Intel UHD 620-class integrated GPU, 8 GB RAM, SSD. Record actual hardware, drivers, OS and browser versions. No dedicated GPU is required.
 
@@ -80,7 +80,7 @@ D's lazy-startup and resource-budget work may proceed in parallel after A if it 
 
 ### Procedural preview — conditional integration constraint, not new Phase 0 feature scope
 
-The inspected candidate main has no procedural iframe in `PreviewMonitor.tsx`. Track B does not implement a new OpenFilm preview engine merely to satisfy this performance specification. When the planned procedural preview is wired into the web editor by the owning integration track, apply these rules before enabling it on the low profile:
+The historical candidate main had no procedural iframe in `PreviewMonitor.tsx`. Under ADR-G6-01, the three approved declarative templates are the Phase 0 scope; do not introduce an OpenFilm or arbitrary procedural runtime. The following conditional safeguards remain applicable if an approved template implementation needs a procedural host; otherwise verify equivalent deterministic rendering, resource bounds and cleanup in the chosen implementation.
 
 - One sandboxed host at a time; safely replace shot execution context when required. Do not mount one iframe per clip. Stop timers, animations, workers and WebGL resources on switch/unmount; preserve isolation and permission boundaries.
 - Cap actual backing-buffer size to the low-profile 540p-equivalent pixel budget (preserve aspect ratio) and effective DPR ≤ 1; CSS scaling alone is insufficient. Lazy-load Three.js/GSAP or other optional runtime only for shots that need it. No offscreen evaluation.
@@ -157,7 +157,7 @@ The performance harness is a subset of Gate 6: all existing security, privacy, r
 | WebGL/WebGPU expansion | Existing compositing cannot meet validated editing requirements |
 | Rust native media services | A measured I/O or compute bottleneck persists after simpler optimizations |
 | Desktop packaging | Browser performance acceptance passes; packaging evaluated separately |
-| Custom media engine | Existing OpenFilm/FFmpeg pipeline proven insufficient |
+| Custom media engine | Existing Kator preview/FFmpeg pipeline proven insufficient |
 
 **GO:** Track A baseline is pinned, mandatory performance tests pass on exact candidate head, original quality and security are preserved, and the real low-end machine completes the canonical showcase. Procedural checks are required when the feature is present or required by the canonical demonstration. Gate 6 itself cannot pass until its other mandatory requirements pass.
 
@@ -170,4 +170,4 @@ Update issue #7 with before/after results, commit IDs, unresolved blockers and n
 - Existing policy documents: `docs/02-architecture.md`, `docs/06-phase-0.md`, `docs/07-testing-evaluation.md`, `docs/08-roadmap-decisions.md`, `docs/10-telemetry-diagnostics.md`, `docs/11-project-lifecycle.md`.
 - Revision 1.1 resolves reviewer findings: unverified historical source baseline; Track B/C contact-sheet dependency; conditional procedural integration; separate seek cohorts and startup/memory definitions; canonical 30-second duration; explicit client/server media teardown.
 - New decisions proposed in this revision: 500 ms cross-asset warm seek target, startup/idle statistics and endurance threshold, disabling speculative next-video preload in low profile pending measurements. These are engineering proposals, not prior owner-approved targets.
-- No repository change, local checkout, benchmark execution or acceptance is implied by this draft. The integration owner must reconcile the candidate SHA and pin the canonical fixture before adoption and execution.
+- The original draft did not imply repository changes or acceptance. PRs #22, #28 and #29 subsequently implemented the performance foundations; PR #34 introduced Kator-owned export under ADR-G6-01. This documentation reconciliation changes no thresholds, acceptance workloads or historical measurements. Pin the actual candidate SHA and canonical fixture before acceptance execution.
