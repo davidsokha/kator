@@ -4,7 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { MediaAssetRecord, ProjectMetadata } from '@kator/contracts';
-import { MediaProxyManager, projectMediaManager } from '../media-proxy.js';
+import {
+  CONTACT_SHEET_ALGORITHM_VERSION,
+  MediaProxyManager,
+  assertSelectedFrameTimes,
+  assertSupportedSourceTiming,
+  buildDerivedCacheKey,
+  projectMediaManager,
+} from '../media-proxy.js';
 import { sha256FileContents } from '../media-import.js';
 import { ServerOperationError } from '../project/project-manager.js';
 import { createProjectFromMedia } from '../project-launch.js';
@@ -292,6 +299,32 @@ describe('contact sheet guards', () => {
     fs.rmSync(scratch, { recursive: true, force: true });
   });
 
+  it('accepts only the requested frames at their stated times, within half a frame', () => {
+    const line = (n: number, time: number) =>
+      `[Parsed_showinfo_1 @ 0x7e2d3c004000] n:${String(n).padStart(4)} pts:${String(Math.round(time * 15360)).padStart(7)} pts_time:${String(time)} duration:512`;
+    const rate = { rateNumerator: 30, rateDenominator: 1 };
+    const log = (times: number[]) =>
+      ['Input #0, mov', ...times.map((t, i) => line(i, t)), 'done'].join('\n');
+    expect(() => assertSelectedFrameTimes(log([2, 6]), [60, 180], rate)).not.toThrow();
+    // Within rounding: under half a frame (1/60 s) away.
+    expect(() => assertSelectedFrameTimes(log([2.016, 5.99]), [60, 180], rate)).not.toThrow();
+    // The dropped-frame case: frame 59 at 239/8 fps should be 1.975 s but decodes at 2 s.
+    expect(() =>
+      assertSelectedFrameTimes(log([2, 6]), [59, 179], { rateNumerator: 239, rateDenominator: 8 }),
+    ).toThrow('FRAME_TIME_MISMATCH');
+    expect(() => assertSelectedFrameTimes(log([2, 6.02]), [60, 180], rate)).toThrow(
+      'FRAME_TIME_MISMATCH',
+    );
+    // Missing, extra and unlogged frames.
+    expect(() => assertSelectedFrameTimes(log([2]), [60, 180], rate)).toThrow(
+      'FRAME_TIME_MISMATCH',
+    );
+    expect(() => assertSelectedFrameTimes(log([2, 6, 8]), [60, 180], rate)).toThrow(
+      'FRAME_TIME_MISMATCH',
+    );
+    expect(() => assertSelectedFrameTimes('', [60], rate)).toThrow('FRAME_TIME_MISMATCH');
+  });
+
   it('refuses audio, missing originals and oversized sheets without sending anything', async () => {
     const big = path.join(scratch, 'big.jpg');
     fs.writeFileSync(big, Buffer.alloc(MAX_SHEET_BYTES + 1));
@@ -377,6 +410,21 @@ describe.skipIf(!hasFfmpeg())('contact sheets from real synthetic media', () => 
       '-pix_fmt',
       'yuv420p',
       path.join(fixtures, 'one-fps.mp4'),
+    ]);
+    // Near-constant rate: one frame dropped with original timestamps kept (avg 239/8 vs 30 fps,
+    // inside the 2% screen), so later frame indices no longer equal their times.
+    ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=160x90:rate=30:duration=8',
+      '-vf',
+      "select='not(eq(n\\,45))'",
+      '-fps_mode',
+      'passthrough',
+      '-pix_fmt',
+      'yuv420p',
+      path.join(fixtures, 'dropped-frame.mp4'),
     ]);
   });
   afterAll(() => {
@@ -529,7 +577,7 @@ describe.skipIf(!hasFfmpeg())('contact sheets from real synthetic media', () => 
   it('refuses sheets whose frames cannot match their times, and samples 1 fps video normally', async () => {
     const mediaDir = path.join(scratch, 'timing-media');
     fs.mkdirSync(mediaDir);
-    for (const name of ['vfr.mp4', 'long-audio.mp4', 'one-fps.mp4']) {
+    for (const name of ['vfr.mp4', 'long-audio.mp4', 'one-fps.mp4', 'dropped-frame.mp4']) {
       fs.copyFileSync(path.join(fixtures, name), path.join(mediaDir, name));
     }
     const { manager, metadata } = createProjectFromMedia({
@@ -553,6 +601,32 @@ describe.skipIf(!hasFfmpeg())('contact sheets from real synthetic media', () => 
           getContactSheet(metadata, { assetId: byName(name).assetId }, media),
         ).rejects.toMatchObject({ code: 'INVALID_TIME_BASE' });
       }
+      // A dropped frame passes the cheap timing screen, but the decoded timestamps of the
+      // selected frames do not match the legend, so the sheet is refused.
+      const dropped = byName('dropped-frame.mp4');
+      expect(dropped.duration).toMatchObject({ rateNumerator: 239, rateDenominator: 8 });
+      await expect(assertSupportedSourceTiming(dropped.locator)).resolves.toMatchObject({
+        fps: 239 / 8,
+      });
+      // A sheet cached under the previous, unverified version is never reused.
+      const frames = [59, 179];
+      const v1Key = buildDerivedCacheKey({
+        fingerprint: dropped.sha256,
+        profile: `frames-256x144-2x1-${frames.join('.')}-r239/8`,
+        algorithmVersion: CONTACT_SHEET_ALGORITHM_VERSION,
+      });
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, `kator-sheet-${v1Key}.jpg`), 'stale unverified sheet');
+      const candidates = findShots(metadata, { assetId: dropped.assetId }).assets[0]!.candidates;
+      expect(candidates.map((c) => c.frameSeconds)).toEqual(
+        frames.map((n) => Math.round((n * 8000) / 239) / 1000),
+      );
+      await expect(
+        getContactSheet(metadata, { assetId: dropped.assetId }, media),
+      ).rejects.toMatchObject({ code: 'INVALID_TIME_BASE' });
+      expect(sheetsIn(cacheDir)).toEqual([`kator-sheet-${v1Key}.jpg`]);
+      fs.rmSync(path.join(cacheDir, `kator-sheet-${v1Key}.jpg`));
+
       // A registered rate that differs from the stream's is refused too.
       const oneFps = byName('one-fps.mp4');
       const wrongRate = {

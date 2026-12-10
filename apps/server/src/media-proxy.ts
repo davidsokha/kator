@@ -18,6 +18,8 @@ import { withSharedMediaJobSlot } from './media-job-slot.js';
 
 export const PROXY_ALGORITHM_VERSION = 'kator-proxy-v1';
 export const CONTACT_SHEET_ALGORITHM_VERSION = 'kator-sheet-v1';
+/** Agent frame sheets; v2 verifies decoded frame timestamps, so v1 sheets are never reused. */
+export const FRAME_SHEET_VERSION = 'frames-v2';
 export const DEFAULT_PROXY_MAX_HEIGHT = 540;
 export const DEFAULT_GOP_SECONDS = 0.5;
 export const DEFAULT_CACHE_BUDGET_BYTES = 512 * 1024 * 1024; // 512 MiB
@@ -129,6 +131,8 @@ export function buildContactSheetFfmpegArgs(input: {
   readonly outputPath: string;
   readonly intervalSeconds?: number;
   readonly frameNumbers?: readonly number[];
+  /** Log each selected frame's timestamp (FFmpeg `showinfo`) before it is scaled and tiled. */
+  readonly logSelectedFrames?: boolean;
   readonly cols: number;
   readonly rows: number;
   readonly tileWidth?: number;
@@ -139,11 +143,11 @@ export function buildContactSheetFfmpegArgs(input: {
   const sample = input.frameNumbers
     ? `select=${input.frameNumbers.map((n) => `eq(n\\,${String(Math.trunc(n))})`).join('+')}`
     : `fps=1/${String(Math.max(0.25, input.intervalSeconds ?? 1))}`;
-  const filter = `${sample},scale=${String(tileWidth)}:${String(tileHeight)}:force_original_aspect_ratio=decrease,pad=${String(tileWidth)}:${String(tileHeight)}:(ow-iw)/2:(oh-ih)/2,tile=${String(input.cols)}x${String(input.rows)}`;
+  const filter = `${sample}${input.logSelectedFrames ? ',showinfo' : ''},scale=${String(tileWidth)}:${String(tileHeight)}:force_original_aspect_ratio=decrease,pad=${String(tileWidth)}:${String(tileHeight)}:(ow-iw)/2:(oh-ih)/2,tile=${String(input.cols)}x${String(input.rows)}`;
 
   return [
-    '-v',
-    'error',
+    // `showinfo` logs at info level; the banner and progress lines are left out.
+    ...(input.logSelectedFrames ? ['-hide_banner', '-nostats', '-v', 'info'] : ['-v', 'error']),
     '-nostdin',
     '-y',
     '-i',
@@ -160,6 +164,33 @@ export function buildContactSheetFfmpegArgs(input: {
   ];
 }
 
+const SHOWINFO_FRAME_RE =
+  /\[Parsed_showinfo_\d+ @ [^\]]+\] n:\s*\d+ pts:\s*-?\d+ pts_time:(-?[0-9.]+(?:e[-+]?\d+)?)/g;
+
+/**
+ * Checks FFmpeg `showinfo` output for a frame sheet: exactly one logged frame per requested
+ * index, in order, each decoded within half a frame period of `index / rate`. Half a frame is
+ * the rounding tolerance: any larger offset means a different frame than the legend states.
+ * Throws `FRAME_TIME_MISMATCH` otherwise.
+ */
+export function assertSelectedFrameTimes(
+  stderr: string,
+  frameNumbers: readonly number[],
+  rate: { readonly rateNumerator: number; readonly rateDenominator: number },
+): void {
+  const times = [...stderr.matchAll(SHOWINFO_FRAME_RE)].map((match) => Number(match[1]));
+  const period = rate.rateDenominator / rate.rateNumerator;
+  if (
+    times.length !== frameNumbers.length ||
+    times.some(
+      (time, i) =>
+        !Number.isFinite(time) || Math.abs(time - frameNumbers[i]! * period) >= period / 2,
+    )
+  ) {
+    throw new Error('FRAME_TIME_MISMATCH');
+  }
+}
+
 function runFfmpeg(
   args: readonly string[],
   options: {
@@ -168,17 +199,21 @@ function runFfmpeg(
     readonly signal?: AbortSignal | undefined;
     readonly maxOutputPath?: string | undefined;
     readonly maxOutputBytes?: number | undefined;
+    /** Keep up to this many bytes of stderr and resolve with them (for `showinfo` output). */
+    readonly captureStderrBytes?: number | undefined;
   } = {},
-): Promise<void> {
+): Promise<string> {
   const bin = options.ffmpegBin ?? 'ffmpeg';
   const timeoutMs = options.timeoutMs ?? 120_000;
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     if (options.signal?.aborted) {
       reject(new Error('FFmpeg job aborted'));
       return;
     }
     const child = spawn(bin, [...args], { stdio: ['ignore', 'ignore', 'pipe'] });
     const stderrChunks: Buffer[] = [];
+    const captured: Buffer[] = [];
+    let capturedBytes = 0;
     let settled = false;
     let pendingError: Error | null = null;
 
@@ -193,7 +228,7 @@ function runFfmpeg(
       settled = true;
       cleanup();
       if (err) reject(err);
-      else resolve();
+      else resolve(Buffer.concat(captured).toString('utf8'));
     };
 
     const killAndWait = (err: Error) => {
@@ -229,6 +264,12 @@ function runFfmpeg(
 
     child.stderr.on('data', (chunk: Buffer) => {
       if (stderrChunks.length < 16) stderrChunks.push(chunk);
+      const room = (options.captureStderrBytes ?? 0) - capturedBytes;
+      if (room > 0) {
+        const kept = chunk.subarray(0, room);
+        captured.push(kept);
+        capturedBytes += kept.length;
+      }
     });
     child.on('error', (err) => finish(pendingError ?? err));
     child.on('close', (code) => {
@@ -845,8 +886,12 @@ export class MediaProxyManager {
    * With `videoRate`, frame index `n` is meant to show source time `n / rate`. Before a sheet is
    * made, the source must pass the proxy timing screen (constant rate, zero start), its frame
    * rate must equal `videoRate`, and every index must lie inside the video stream's own
-   * duration, which can be shorter than the container's. Otherwise it fails with the screen's
-   * error, `FRAME_RATE_MISMATCH` or `FRAME_OUTSIDE_VIDEO_STREAM`, and nothing is published.
+   * duration, which can be shorter than the container's. That screen is only a cheap first
+   * check: the same FFmpeg run then logs every selected frame's decoded timestamp, and the sheet
+   * is published only if exactly the requested frames arrived, each within half a frame of its
+   * stated time (`assertSelectedFrameTimes`). Otherwise it fails with the screen's error,
+   * `FRAME_RATE_MISMATCH`, `FRAME_OUTSIDE_VIDEO_STREAM` or `FRAME_TIME_MISMATCH`, and nothing
+   * is published.
    */
   ensureFrameSheet(input: {
     readonly sourcePath: string;
@@ -863,12 +908,14 @@ export class MediaProxyManager {
     const rate = input.videoRate;
     return this.#ensureSheet({
       ...input,
-      profile: `frames-${String(input.tileWidth)}x${String(input.tileHeight)}-${String(cols)}x${String(rows)}-${input.frameNumbers.join('.')}${rate ? `-r${String(rate.rateNumerator)}/${String(rate.rateDenominator)}` : ''}`,
-      sampling: { frameNumbers: input.frameNumbers },
+      profile: `${FRAME_SHEET_VERSION}-${String(input.tileWidth)}x${String(input.tileHeight)}-${String(cols)}x${String(rows)}-${input.frameNumbers.join('.')}${rate ? `-r${String(rate.rateNumerator)}/${String(rate.rateDenominator)}` : ''}`,
+      sampling: { frameNumbers: input.frameNumbers, logSelectedFrames: Boolean(rate) },
       cols,
       rows,
       ...(rate
         ? {
+            checkFrames: (stderr: string) =>
+              assertSelectedFrameTimes(stderr, input.frameNumbers, rate),
             verify: async (signal: AbortSignal) => {
               const timing = await assertSupportedSourceTiming(input.sourcePath, { signal });
               const expected = rate.rateNumerator / rate.rateDenominator;
@@ -893,13 +940,16 @@ export class MediaProxyManager {
     readonly fingerprint: string;
     readonly profile: string;
     readonly sampling:
-      { readonly intervalSeconds: number } | { readonly frameNumbers: readonly number[] };
+      | { readonly intervalSeconds: number }
+      | { readonly frameNumbers: readonly number[]; readonly logSelectedFrames: boolean };
     readonly cols: number;
     readonly rows: number;
     readonly tileWidth: number;
     readonly tileHeight: number;
     /** Checks run before generation, inside the job slot; a cached sheet passed them already. */
     readonly verify?: (signal: AbortSignal) => Promise<void>;
+    /** Checks FFmpeg's logged output before the sheet is published. */
+    readonly checkFrames?: (stderr: string) => void;
     readonly signal?: AbortSignal | undefined;
   }): Promise<{ readonly key: string; readonly imagePath: string }> {
     const key = buildDerivedCacheKey({
@@ -927,12 +977,14 @@ export class MediaProxyManager {
           tileWidth: input.tileWidth,
           tileHeight: input.tileHeight,
         });
-        await runFfmpeg(args, {
+        const stderr = await runFfmpeg(args, {
           ffmpegBin: this.#ffmpegBin,
           signal: jobSignal,
           maxOutputPath: tmpPath,
           maxOutputBytes: remainingCapacityBytes,
+          captureStderrBytes: input.checkFrames ? 256 * 1024 : 0,
         });
+        input.checkFrames?.(stderr);
       },
     });
     return { key, imagePath: finalPath };
