@@ -15,6 +15,11 @@ import {
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 import { resumeSharedAudioContext } from './AudioLevelMeter.js';
 import {
+  PreviewSeekScheduler,
+  teardownMediaElement,
+  type SeekIntent,
+} from './preview-seek-scheduler.js';
+import {
   formatTimebaseLabel,
   formatTimecode,
   type MediaItemView,
@@ -32,6 +37,9 @@ export interface PreviewMonitorProps {
   readonly isPlaying: boolean;
   readonly zoom: PreviewZoomMode;
   readonly seekVersion?: number | undefined;
+  readonly seekIntent?: SeekIntent | undefined;
+  /** Low-spec profile (default true in Phase 0): disables speculative preload and uses metadata preload. */
+  readonly lowSpecProfile?: boolean | undefined;
   readonly onTogglePlay: () => void;
   readonly onStepFrames: (frames: number) => void;
   readonly onSeekTime: (time: RationalTime) => void;
@@ -116,6 +124,8 @@ export function PreviewMonitor({
   isPlaying,
   zoom,
   seekVersion = 0,
+  seekIntent = 'commit',
+  lowSpecProfile = true,
   onTogglePlay,
   onStepFrames,
   onSeekTime,
@@ -130,7 +140,13 @@ export function PreviewMonitor({
 }: PreviewMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const pendingSeekRef = useRef<number | null>(null);
+  const lastSeekVersionRef = useRef(seekVersion);
+  const lastAudioSeekVersionRef = useRef(seekVersion);
+  const seekSchedulerRef = useRef<PreviewSeekScheduler | null>(null);
+  if (seekSchedulerRef.current === null) {
+    seekSchedulerRef.current = new PreviewSeekScheduler();
+  }
+  const seekScheduler = seekSchedulerRef.current;
   const [muted, setMuted] = useState(false);
   // The source URL that last failed to load. A new URL (for example a fresh grant) clears it.
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
@@ -156,20 +172,23 @@ export function PreviewMonitor({
   // Position inside the media file, not inside the clip: the media time the video element uses.
   const activeOffset = activeSourceInSec + (active?.offsetSeconds ?? 0);
   const activeClipId = active?.clip.id ?? null;
-  // Warm only the next video, using the same scoped media grant as playback.
-  // Do not fetch the entire project or create another playback/audio source.
-  const nextVideoUrl = project?.clips
-    .filter((clip) => {
-      const track = project.tracks.find((item) => item.id === clip.trackId);
-      return (
-        track?.kind === 'video' &&
-        !clip.missing &&
-        rationalTimeToSeconds(clip.startTime) > activeClipStartSec
-      );
-    })
-    .sort((a, b) => rationalTimeToSeconds(a.startTime) - rationalTimeToSeconds(b.startTime))
-    .map((clip) => project.media.find((media) => media.id === clip.mediaId))
-    .find((media) => media?.kind === 'video' && media.previewUrl !== activePreviewUrl)?.previewUrl;
+  // Warm only the next video when not on the low-spec profile, using the same scoped media grant.
+  // On the low-spec profile (Gate 6 / PERF-02), speculative next-clip preloading is disabled.
+  const nextVideoUrl = lowSpecProfile
+    ? undefined
+    : project?.clips
+        .filter((clip) => {
+          const track = project.tracks.find((item) => item.id === clip.trackId);
+          return (
+            track?.kind === 'video' &&
+            !clip.missing &&
+            rationalTimeToSeconds(clip.startTime) > activeClipStartSec
+          );
+        })
+        .sort((a, b) => rationalTimeToSeconds(a.startTime) - rationalTimeToSeconds(b.startTime))
+        .map((clip) => project.media.find((media) => media.id === clip.mediaId))
+        .find((media) => media?.kind === 'video' && media.previewUrl !== activePreviewUrl)
+        ?.previewUrl;
 
   const trackOf = (trackId: string | undefined) =>
     project?.tracks.find((track) => track.id === trackId);
@@ -225,6 +244,7 @@ export function PreviewMonitor({
   }, [isPlaying, mediaFailed]);
 
   function handleMediaError() {
+    seekScheduler.onError();
     if (activePreviewUrl) setFailedPreviewUrl(activePreviewUrl);
   }
 
@@ -251,26 +271,31 @@ export function PreviewMonitor({
     );
   }
 
-  function requestVideoSeek(video: HTMLVideoElement, rawOffset: number) {
-    if (video.readyState < 1) return;
-    const targetOffset = clampMediaOffset(video, rawOffset);
-    if (Math.abs(video.currentTime - targetOffset) <= 0.015) return;
-    if (video.seeking) {
-      pendingSeekRef.current = targetOffset;
-      return;
-    }
-    pendingSeekRef.current = null;
-    try {
-      video.currentTime = targetOffset;
-    } catch {
-      // Ignore seek before metadata loads.
-    }
+  function requestVideoSeek(
+    video: HTMLVideoElement,
+    rawOffset: number,
+    intent: SeekIntent = 'commit',
+  ) {
+    seekScheduler.requestSeek(video, rawOffset, { intent });
   }
 
-  // Clear pending queued seek whenever switching source clips.
+  // Coordinate source generation and explicit media teardown strictly inside useEffect
+  // so render-time setSource() is never invalidated by the previous effect's cleanup.
   useEffect(() => {
-    pendingSeekRef.current = null;
-  }, [activePreviewUrl]);
+    seekScheduler.setSource(activePreviewUrl);
+    const video = videoRef.current;
+    return () => {
+      seekScheduler.invalidate();
+      teardownMediaElement(video);
+    };
+  }, [activePreviewUrl, seekScheduler]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    return () => {
+      teardownMediaElement(audio);
+    };
+  }, [activeAudioUrl]);
 
   // 1. Mount / Play-Pause effect: never depends on activeOffset so playback never micro-seeks.
   useEffect(() => {
@@ -334,44 +359,34 @@ export function PreviewMonitor({
     }
   }, [activeAudioId]);
 
-  // 2. Explicit user seek effect (scrub, step, jump, ruler click, keyboard seek).
+  // 2. Unified video seek effect (explicit user seeks + paused scrub sync).
+  // Uses explicit SeekIntent ('scrub' vs 'commit') rather than inferring from seekVersion:
+  // - While playing, only explicit seekVersion changes seek (never playback-clock ticks).
+  // - While paused, 'scrub' uses the 15 Hz drag cadence; 'commit' flushes immediately.
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !activePreviewUrl || !isVideoClip || seekVersion === 0) return;
-    requestVideoSeek(video, offsetRef.current);
-  }, [seekVersion, activePreviewUrl, isVideoClip]);
-
-  // 2b. Explicit user seek sync for background <audio> track.
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio || !activeAudioUrl || !isAudioClip || seekVersion === 0) return;
-    if (audio.readyState >= 1) {
-      const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
-      if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
-        try {
-          audio.currentTime = targetOffset;
-        } catch {
-          // Ignore seek error.
-        }
-      }
-    }
-  }, [seekVersion, activeAudioUrl, isAudioClip]);
-
-  // 3. Paused scrub sync so timeline stays locked to exact playhead when paused.
-  useEffect(() => {
-    if (isPlaying) return;
+    const isExplicitSeek = seekVersion !== lastSeekVersionRef.current;
+    lastSeekVersionRef.current = seekVersion;
     const video = videoRef.current;
     if (!video || !activePreviewUrl || !isVideoClip) return;
-    requestVideoSeek(video, activeOffset);
-  }, [isPlaying, activeOffset, activePreviewUrl, isVideoClip]);
+    if (isPlaying && !isExplicitSeek) return;
+    const intent: SeekIntent = isExplicitSeek ? seekIntent : 'scrub';
+    requestVideoSeek(video, isExplicitSeek ? offsetRef.current : activeOffset, intent);
+  }, [isPlaying, activeOffset, seekVersion, seekIntent, activePreviewUrl, isVideoClip]);
 
-  // 3b. Paused scrub sync for background <audio>.
+  // 2b. Unified audio seek effect: skips direct currentTime writes during 'scrub' drag
+  // and during normal playback ticks (only seeks on explicit commit or paused settled state).
   useEffect(() => {
-    if (isPlaying) return;
+    const isExplicitSeek = seekVersion !== lastAudioSeekVersionRef.current;
+    lastAudioSeekVersionRef.current = seekVersion;
     const audio = audioRef.current;
     if (!audio || !activeAudioUrl || !isAudioClip) return;
+    if (seekIntent === 'scrub') return;
+    if (isPlaying && !isExplicitSeek) return;
     if (audio.readyState >= 1) {
-      const targetOffset = clampMediaOffset(audio, activeAudioOffset);
+      const targetOffset = clampMediaOffset(
+        audio,
+        isExplicitSeek ? audioOffsetRef.current : activeAudioOffset,
+      );
       if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
         try {
           audio.currentTime = targetOffset;
@@ -380,7 +395,7 @@ export function PreviewMonitor({
         }
       }
     }
-  }, [isPlaying, activeAudioOffset, activeAudioUrl, isAudioClip]);
+  }, [isPlaying, activeAudioOffset, seekVersion, seekIntent, activeAudioUrl, isAudioClip]);
 
   // 4. Master-clock rAF loop: while playing a video clip, drive timeline playhead from video.currentTime.
   useEffect(() => {
@@ -500,36 +515,20 @@ export function PreviewMonitor({
               muted={videoMuted}
               data-hidden={pictureHidden ? 'true' : undefined}
               playsInline
-              preload="auto"
+              preload={lowSpecProfile ? 'metadata' : 'auto'}
               className="kator-preview-video"
               onPlay={resumeSharedAudioContext}
               onLoadedMetadata={(event) => {
                 const video = event.currentTarget;
-                const targetOffset = clampMediaOffset(video, offsetRef.current);
-                if (Math.abs(video.currentTime - targetOffset) > 0.05) {
-                  try {
-                    video.currentTime = targetOffset;
-                  } catch {
-                    // Ignore seek error.
-                  }
-                }
+                if (video !== videoRef.current) return;
+                seekScheduler.onLoadedMetadata(video, offsetRef.current, seekScheduler.generation);
                 if (isPlaying && video.paused) {
                   playMediaElement(video);
                 }
               }}
               onSeeked={(event) => {
-                const video = event.currentTarget;
-                const queued = pendingSeekRef.current;
-                if (queued !== null) {
-                  pendingSeekRef.current = null;
-                  if (Math.abs(video.currentTime - queued) > 0.015) {
-                    try {
-                      video.currentTime = queued;
-                    } catch {
-                      // Ignore seek error.
-                    }
-                  }
-                }
+                if (event.currentTarget !== videoRef.current) return;
+                seekScheduler.onSeeked(event.currentTarget, seekScheduler.generation);
               }}
               onEnded={() => {
                 if (isPlaying) {
@@ -569,7 +568,7 @@ export function PreviewMonitor({
               src={activeAudioUrl}
               crossOrigin="anonymous"
               muted={audioMuted}
-              preload="auto"
+              preload={lowSpecProfile ? 'metadata' : 'auto'}
               onPlay={resumeSharedAudioContext}
               onLoadedMetadata={(event) => {
                 const audio = event.currentTarget;
