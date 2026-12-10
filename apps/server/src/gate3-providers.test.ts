@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ProjectMetadata } from '@kator/contracts';
+import type { ProjectMetadata, UiCommandEnvelope } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import {
   detectBubblewrapSupport,
@@ -356,6 +356,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     turn = 'turn-' + (resumed ? 'resumed' : 'first');
     send({ id: message.id, result: { turn: { id: turn } } });
     plan.push({ id: 'call-1', tool: 'get_revision', args: {} });
+    if (!resumed) plan.push({ id: 'call-ui', tool: 'ui_seek', args: { seconds: 1 } });
     if (!resumed) plan.push({ id: 'call-2', tool: 'propose_revision', args: { summary: 'Codex trim clip-01 to 21 frames', commands: [${JSON.stringify(trim('21'))}] } });
     next();
   } else if (message.id !== undefined && !message.method) next();
@@ -393,6 +394,7 @@ await rpc('initialize', { protocolVersion: '2025-06-18' });
 log({ tools: (await rpc('tools/list', {})).result.tools.map((tool) => tool.name) });
 log({ call: await rpc('tools/call', { name: 'get_revision', arguments: {} }) });
 if (!resumed) {
+  log({ call: await rpc('tools/call', { name: 'ui_seek', arguments: { seconds: 1 } }) });
   log({ call: await rpc('tools/call', { name: 'propose_revision', arguments: { summary: 'Claude trim clip-01 to 24 frames', commands: [${JSON.stringify(trim('24'))}] } }) });
   log({ call: await rpc('tools/call', { name: 'Bash', arguments: { command: 'id' } }) });
 }
@@ -417,6 +419,7 @@ await input.next();
           passProviderAuthEnv: false,
           osSandboxMode: 'disabled',
           allowHermeticTestExecutables: true,
+          maxTurnsPerProvider: 2,
         },
       });
       const token = 'offline-provider-test-token';
@@ -431,6 +434,31 @@ await input.next();
           headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
           body: JSON.stringify(body),
         });
+      const clientId = 'fixture-editor-window';
+      const get = (route: string) =>
+        fetch(`${base}${route}`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(2000),
+        });
+      expect(await (await get('')).json()).toMatchObject({
+        availableProviders: ['codex', 'claude'],
+      });
+      expect((await post('/ui-clients', { clientId })).ok).toBe(true);
+      const seek = async () => {
+        const response = await get(`/ui-clients/${clientId}/commands`);
+        expect(response.ok).toBe(true);
+        const { commands } = (await response.json()) as { commands: UiCommandEnvelope[] };
+        expect(commands).toHaveLength(1);
+        const command = commands[0]!;
+        expect(command).toMatchObject({ clientId, command: { tool: 'seek', seconds: 1 } });
+        expect(
+          (
+            await post(`/ui-clients/${clientId}/commands/${command.commandId}/result`, {
+              result: { ok: true, state: { seconds: 1 } },
+            })
+          ).ok,
+        ).toBe(true);
+      };
       const permit = async (sessionId: string) => {
         const permission = await vi.waitFor(() => {
           const pending = pm.store.listPendingPermissionsForSession(sessionId)[0];
@@ -447,6 +475,7 @@ await input.next();
         provider: 'codex',
         model: 'gpt-test',
         prompt: 'Trim clip-01',
+        uiClientId: clientId,
         consentGranted: true,
       };
       expect((await post('/sessions', { ...codexRequest, consentGranted: false })).status).toBe(
@@ -455,6 +484,7 @@ await input.next();
       const startedCodex = await post('/sessions', codexRequest);
       expect(startedCodex.status).toBe(201);
       const codexSess = (await startedCodex.json()) as { sessionId: string };
+      await seek();
       await permit(codexSess.sessionId);
       const codexDone = await sm.waitForSessionSettled(codexSess.sessionId);
       expect(codexDone.status).toBe('completed');
@@ -497,7 +527,7 @@ await input.next();
       const toolReplies = codexEntries.filter(
         (entry) => entry['in'] && entry['in'].id !== undefined && !entry['in'].method,
       );
-      expect(toolReplies.map((entry) => entry['in'].result.success)).toEqual([true, true]);
+      expect(toolReplies.map((entry) => entry['in'].result.success)).toEqual([true, true, true]);
       expect(JSON.stringify(toolReplies[0])).toContain('rev-0001');
       expect(JSON.stringify(toolReplies)).not.toContain('checkpoints');
       expect(JSON.stringify(toolReplies)).not.toContain(pm.projectDir);
@@ -518,10 +548,12 @@ await input.next();
         provider: 'claude',
         model: 'claude-test',
         prompt: 'Trim clip-01',
+        uiClientId: clientId,
         consentGranted: true,
       });
       expect(startedClaude.status).toBe(201);
       const claudeSess = (await startedClaude.json()) as { sessionId: string };
+      await seek();
       await permit(claudeSess.sessionId);
       const claudeDone = await sm.waitForSessionSettled(claudeSess.sessionId);
       expect(claudeDone.status).toBe('completed');
@@ -556,7 +588,7 @@ await input.next();
         'ui_open_tab',
       ]);
       const calls = claudeEntries.filter((entry) => entry['call']).map((entry) => entry['call']);
-      expect(calls.map((call) => call.result.isError)).toEqual([false, false, true]);
+      expect(calls.map((call) => call.result.isError)).toEqual([false, false, false, true]);
       expect(JSON.stringify(calls[0])).toContain('rev-0001');
       expect(JSON.stringify(calls)).not.toContain('checkpoints');
       expect(JSON.stringify(calls)).not.toContain(pm.projectDir);
@@ -577,6 +609,19 @@ await input.next();
         .at(-1)!['argv'] as string[];
       expect(resumedArgv[resumedArgv.indexOf('--resume') + 1]).toBe(claudeDone.threadId);
 
+      for (const [provider, sessionId] of [
+        ['codex', codexSess.sessionId],
+        ['claude', claudeSess.sessionId],
+      ]) {
+        const fresh = await post('/sessions', { ...codexRequest, provider });
+        expect(fresh.status).toBe(403);
+        expect(await fresh.json()).toMatchObject({ error: 'PERMISSION_DENIED' });
+        const resume = await post(`/sessions/${sessionId}/resume`, {
+          prompt: 'Again',
+          consentGranted: true,
+        });
+        expect(resume.status).toBe(403);
+      }
       // Each new conversation staged exactly one proposal; nothing applied before approval.
       const proposals = pm.store.listProposals('proj-cli');
       expect(proposals.length).toBe(2);

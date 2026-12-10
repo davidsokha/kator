@@ -4,6 +4,9 @@ import { CodexCliAdapter } from './codex-adapter.js';
 import { assertProviderDockerRuntime, type ProviderDockerRuntime } from './docker-provider.js';
 import type { ProviderAdapter, ProviderRuntimePolicy } from './provider-adapter.js';
 
+export const NATIVE_ACCEPTANCE_TIMEOUT_MS = 25_000;
+export const NATIVE_ACCEPTANCE_MAX_TURNS = 2;
+
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name];
   if (!value) throw new Error(`Live providers require ${name}`);
@@ -58,6 +61,8 @@ export function launcherProviderOptions(env: NodeJS.ProcessEnv = process.env): {
     osSandboxMode: 'required',
     dockerRuntime,
     passProviderAuthEnv: false,
+    executionTimeoutMs: NATIVE_ACCEPTANCE_TIMEOUT_MS,
+    maxTurnsPerProvider: NATIVE_ACCEPTANCE_MAX_TURNS,
     ...(profileVolumes.codex
       ? {
           codexExecutablePath: readBinary(env, 'KATOR_CODEX_BINARY'),

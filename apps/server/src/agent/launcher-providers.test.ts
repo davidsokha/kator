@@ -41,6 +41,8 @@ describe('provider settings used by pnpm kator', () => {
       allowLiveExecution: true,
       osSandboxMode: 'required',
       passProviderAuthEnv: false,
+      executionTimeoutMs: 25_000,
+      maxTurnsPerProvider: 2,
       codexReasoningEffort: 'low',
       claudeReasoningEffort: 'medium',
     });
