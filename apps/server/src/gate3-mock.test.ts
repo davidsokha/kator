@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AgentSessionRecord, ProjectMetadata } from '@kator/contracts';
+import type { EditCommand, AgentSessionRecord, ProjectMetadata } from '@kator/contracts';
 import { createRationalTime, invertEditCommands, parseFilmComposition } from '@kator/core';
 import {
   MockProviderAdapter,
@@ -589,6 +589,101 @@ describe('@kator/server Gate 3 deterministic mock, approval, and recovery workfl
       expect(reopenedCrashed.manager.store.getCheckpointByRevision('rev-0003')).not.toBeNull();
     } finally {
       reopenedCrashed.manager.close();
+    }
+  });
+});
+
+describe('Gate 5 insert/remove persistence', () => {
+  it('deduplicates, stages, rejects, approves, refuses stale edits and restores without changing originals', async () => {
+    const fixture = createTempProjectFixture();
+    const pm = ProjectManager.initialize({
+      projectDir: fixture.projectDir,
+      runtimeDir: fixture.runtimeDir,
+      metadata: fixture.metadata,
+      initialFilmHtml: fixture.initialHtml.replace('id="track-main"', 'id="v1"'),
+    });
+    const original = pm.readState().filmHtml;
+    const time = (ticks: string) => createRationalTime(ticks, 30000, 1001);
+    const request = (id: string, commands: readonly EditCommand[]) => ({
+      projectId: fixture.metadata.projectId,
+      baseRevision: pm.readState().metadata.activeRevision,
+      requestId: id,
+      actor: 'human' as const,
+      commands,
+    });
+    try {
+      const insert = request('insert-new', [
+        {
+          kind: 'insertClip',
+          clipId: 'inserted',
+          mediaId: 'asset-01',
+          trackId: 'v1',
+          at: time('90'),
+          sourceIn: time('30'),
+          sourceOut: time('60'),
+        },
+      ]);
+      const added = await pm.applyHumanEdit(insert);
+      expect((await pm.applyHumanEdit(insert)).deduplicated).toBe(true);
+      await expect(
+        pm.applyHumanEdit({ ...insert, commands: [{ kind: 'removeClip', clipId: 'inserted' }] }),
+      ).rejects.toThrow(/different payload/);
+      const acceptedHtml = pm.readState().filmHtml;
+      const proposal = await pm.stageProposal({
+        sessionId: null,
+        summary: 'Remove inserted clip',
+        request: {
+          ...request('proposal-delete', [{ kind: 'removeClip', clipId: 'inserted' }]),
+          actor: 'agent',
+        },
+      });
+      expect(proposal.status).toBe('reviewable');
+      expect(pm.readState().filmHtml).toBe(acceptedHtml);
+      await pm.rejectProposal(proposal.proposalId);
+      expect(pm.readState().filmHtml).toBe(acceptedHtml);
+      const second = await pm.stageProposal({
+        sessionId: null,
+        summary: 'Remove inserted clip',
+        request: {
+          ...request('proposal-delete-2', [{ kind: 'removeClip', clipId: 'inserted' }]),
+          actor: 'agent',
+        },
+      });
+      await pm.approveProposal(second.proposalId, added.revisionId);
+      expect(
+        pm
+          .readState()
+          .document.tracks.flatMap((t) => t.clips)
+          .some((c) => c.id === 'inserted'),
+      ).toBe(false);
+      await expect(pm.applyHumanEdit({ ...insert, requestId: 'stale-insert' })).rejects.toThrow(
+        /stale/,
+      );
+      const beforeFailed = pm.readState().filmHtml;
+      await expect(
+        pm.applyHumanEdit(
+          request('atomic-failure', [
+            { kind: 'removeClip', clipId: 'clip-01' },
+            { kind: 'removeClip', clipId: 'clip-02' },
+          ]),
+        ),
+      ).rejects.toThrow(/lock/);
+      expect(pm.readState().filmHtml).toBe(beforeFailed);
+      await pm.restoreCheckpoint(added.revisionId, 'restore-added');
+      expect(pm.readState().filmHtml).toBe(acceptedHtml);
+      await pm.restoreCheckpoint('rev-0001', 'restore-original');
+      expect(pm.readState().filmHtml).toBe(original);
+      expect(sha256Hex(fs.readFileSync(fixture.metadata.assets[0]!.locator))).toBe(
+        fixture.originalBytesHash,
+      );
+    } finally {
+      pm.close();
+    }
+    const reopened = ProjectManager.open(fixture.projectDir, fixture.runtimeDir).manager;
+    try {
+      expect(reopened.readState().filmHtml).toBe(original);
+    } finally {
+      reopened.close();
     }
   });
 });

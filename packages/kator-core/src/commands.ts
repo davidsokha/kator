@@ -9,6 +9,7 @@ import type {
   SafeScalar,
   TemplateId,
 } from '@kator/contracts';
+import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
   computeCompositionDuration,
   parseFilmComposition,
@@ -175,6 +176,30 @@ export function validateEditCommand(raw: unknown): EditCommand {
     throw new CoreValidationError('UNSUPPORTED_MUTATION', 'EditCommand must be a plain object');
   }
   const kind = raw['kind'];
+  if (kind === 'removeClip') {
+    assertExactKeys(raw, ['kind', 'clipId'], 'removeClip command');
+    return { kind, clipId: assertSafeIdentifier(raw['clipId'], 'removeClip.clipId') };
+  }
+  if (kind === 'insertClip') {
+    assertExactKeys(
+      raw,
+      ['kind', 'clipId', 'mediaId', 'trackId', 'at', 'sourceIn', 'sourceOut'],
+      'insertClip command',
+    );
+    const clipId = assertSafeIdentifier(raw['clipId'], 'insertClip.clipId');
+    const mediaId = assertBoundedToken(raw['mediaId'], 'insertClip.mediaId');
+    const trackId = assertBoundedToken(raw['trackId'], 'insertClip.trackId');
+    const at = validateRationalTimeField(raw['at'], 'insertClip.at');
+    const sourceIn = validateRationalTimeField(raw['sourceIn'], 'insertClip.sourceIn');
+    const sourceOut = validateRationalTimeField(raw['sourceOut'], 'insertClip.sourceOut');
+    assertHalfOpenInterval(sourceIn, sourceOut);
+    if (rationalTimeToSeconds(at) < 0)
+      throw new CoreValidationError(
+        'SOURCE_RANGE_OUT_OF_BOUNDS',
+        'Insertion position cannot be negative',
+      );
+    return { kind, clipId, mediaId, trackId, at, sourceIn, sourceOut };
+  }
   if (kind === 'trim') {
     assertExactKeys(raw, ['kind', 'clipId', 'sourceIn', 'sourceOut'], 'trim command');
     const clipId = assertSafeIdentifier(raw['clipId'], 'trim.clipId');
@@ -517,6 +542,54 @@ function applySingleCommand(
       if (value === true) track.attrs[flag] = true;
       else if (value === false) delete track.attrs[flag];
     }
+    return;
+  }
+  if (cmd.kind === 'removeClip') {
+    const loc = findClipLocation(tracks, cmd.clipId);
+    if (!loc) throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${cmd.clipId}"`);
+    assertNotLocked(metadata, loc.track, cmd.clipId, 'removeClip');
+    if (metadata.locks.some((lock) => lock.clipId === cmd.clipId)) {
+      throw new CoreValidationError(
+        'LOCKED_PROPERTY',
+        'A clip with property locks cannot be removed',
+      );
+    }
+    loc.track.clips.splice(loc.clipIndex, 1);
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'insertClip') {
+    if (findClipLocation(tracks, cmd.clipId))
+      throw new CoreValidationError('UNSUPPORTED_MUTATION', 'Insertion clip ID already exists');
+    const track = tracks.find((t) => t.id === cmd.trackId);
+    if (!track) throw new CoreValidationError('UNSUPPORTED_MUTATION', 'Unknown insertion track');
+    assertNotLocked(metadata, track, cmd.clipId, 'insertClip');
+    // Never resurrect an identity whose locks would be silently reattached.
+    if (metadata.locks.some((lock) => lock.clipId === cmd.clipId))
+      throw new CoreValidationError('LOCKED_PROPERTY', 'Insertion identity has property locks');
+    const asset = metadata.assets.find((a) => a.assetId === cmd.mediaId);
+    if (!asset) throw new CoreValidationError('MISSING_ASSET', 'Unknown registered media ID');
+    assertWithinSourceBounds(cmd.sourceIn, cmd.sourceOut, asset.duration);
+    const kind = inferMediaKind(asset.codec, asset.aliasPath);
+    const trackKind = inferTrackKind(track.id, track.clips[0]?.tag);
+    if ((kind === 'audio' ? 'audio' : 'video') !== trackKind)
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'Media is incompatible with the target track',
+      );
+    const tag = kind === 'image' ? 'img' : kind;
+    track.clips.push({
+      id: cmd.clipId,
+      tag,
+      sourcePath: asset.aliasPath,
+      src: asset.aliasPath,
+      sourceIn: cmd.sourceIn,
+      sourceOut: cmd.sourceOut,
+      at: cmd.at,
+      disabled: false,
+      attrs: {},
+    });
+    affected.add(cmd.clipId);
     return;
   }
   if (cmd.kind === 'trim') {

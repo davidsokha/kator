@@ -1,0 +1,31 @@
+# Gate 5 — Shared editing and economy workflow evidence
+
+Status: **not accepted**. PR A implements the editing-contract slice; the remaining Gate 5 work and live economy evaluation are outstanding. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
+
+## Scope and decision
+
+Base: `81ba6fd` (accepted Gate 4 documentation closure). [ADR-G5-01](08-roadmap-decisions.md#adr-g5-01--insert-and-remove-through-the-shared-editing-contract) records the owner's 2026-12-10 direction. Insert/remove extend the existing compiler, human-edit queue and agent proposal schema. They add no package, persistent timeline, provider SDK or network request.
+
+Acceptance checks for PR A:
+
+- Registered media insertion with explicit ID, track, placement and source range; video/still and audio track restrictions.
+- Non-ripple removal, unchanged other clip positions, refusal of all property/element and track locks.
+- Shared human/agent validation, whole-batch refusal, stale revision and duplicate-request safety.
+- Staging/rejection leave accepted state unchanged; approval, restart and checkpoint restore retain stable IDs and original bytes.
+- Delete, media drag/drop and keyboard insertion use the existing revision-aware editor queue.
+- Existing visual baselines remain unchanged; new visual baselines are not approved by this work.
+
+## Verification record
+
+Implementation commit and final command outcomes will be recorded after verification. Routine tests use synthetic local media and mock providers only; no live provider call, new consent or usage budget is assumed.
+
+During development, test helper mistakes (wrong reopen signature and treating a keyed fixture result as an array) were fixed. A concurrent server/web run reproduced two five-second `media-proxy.test.ts` timeouts, followed by a cleanup-related ENOENT from its unfinished HTTP request. This is a failed run, not a pass. The previously recorded Gate 6 timeout issue is not fixed here and performance thresholds/timeouts are unchanged.
+
+## Limits and review gaps
+
+- Deletion undo uses the existing whole-checkpoint restoration fallback, including intervening edits; insertion undo is clip-scoped. This is documented in the README and ADR. Selective restoration of arbitrary attributes/procedural clips is deferred.
+- Existing implicit track/media-kind conventions are shared between UI projection and core. Explicit persisted kind metadata is not introduced. Unusual imported codecs/track IDs remain subject to those conventions.
+- Placement uses the full registered duration; users trim afterward. Overlaps are permitted; no snapping or ripple is introduced.
+- Existing compact/standard/full-HD fixtures protect the accepted shell. The transient drop outline and new inserted/deleted states have no new owner-approved screenshot baselines; behavioral browser checks cover the interactions. New visual baseline approval is not claimed.
+- Provider registration, actual Codex/Claude execution through `pnpm kator`, context/contact sheets, distinct templates, rough cut/lint/repair, expanded proposal review, diagnostics export and consented economy evaluation remain outstanding.
+- Import into existing projects remains unsupported; integrated editor export remains mandatory Gate 6 work. No production or gate acceptance is implied.

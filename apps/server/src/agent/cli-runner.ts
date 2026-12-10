@@ -38,6 +38,29 @@ export const PROPOSAL_JSON_SCHEMA = {
           {
             type: 'object',
             additionalProperties: false,
+            required: ['kind', 'clipId'],
+            properties: {
+              kind: { type: 'string', enum: ['removeClip'] },
+              clipId: { type: 'string' },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['kind', 'clipId', 'mediaId', 'trackId', 'at', 'sourceIn', 'sourceOut'],
+            properties: {
+              kind: { type: 'string', enum: ['insertClip'] },
+              clipId: { type: 'string' },
+              mediaId: { type: 'string' },
+              trackId: { type: 'string' },
+              at: RATIONAL_TIME_JSON_SCHEMA,
+              sourceIn: RATIONAL_TIME_JSON_SCHEMA,
+              sourceOut: RATIONAL_TIME_JSON_SCHEMA,
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
             required: ['kind', 'clipId', 'sourceIn', 'sourceOut'],
             properties: {
               kind: { type: 'string', enum: ['trim'] },

@@ -292,6 +292,7 @@ export function planTrimToFrame(
 
 export type EditIntentLike =
   | { readonly kind: 'split' }
+  | { readonly kind: 'remove' }
   | { readonly kind: 'trim_to_playhead'; readonly edge: 'start' | 'end' }
   | { readonly kind: 'nudge'; readonly frames: number };
 
@@ -306,6 +307,18 @@ export function planEditIntent(
   playhead: RationalTime,
   selectedClipIds: readonly string[],
 ): EditPlan {
+  if (intent.kind === 'remove') {
+    const clips = project.clips.filter((clip) => selectedClipIds.includes(clip.id));
+    if (!clips.length) return { ok: false, reason: 'Select timeline clips to remove.' };
+    if (clips.some((clip) => clip.locked || (clip.lockedProperties?.length ?? 0) > 0))
+      return { ok: false, reason: 'Unlock the selected clips before removing them.' };
+    return {
+      ok: true,
+      commands: clips.map((clip) => ({ kind: 'removeClip', clipId: clip.id })),
+      preview: { start: 0, length: 0 },
+      summary: 'Remove selected clips (leave gaps)',
+    };
+  }
   if (intent.kind === 'nudge') {
     if (selectedClipIds.length !== 1 || !selectedClipIds[0]) {
       return { ok: false, reason: 'Select one clip to move it.' };
@@ -409,5 +422,40 @@ export function planTrackFlag(
     commands: [{ kind: 'setTrack', trackId, [flag]: value }],
     preview: { start: 0, length: 0 },
     summary: `${value ? on : off} ${track.label}`,
+  };
+}
+
+/** Places a registered media item at an explicit whole-frame position without ripple. */
+export function planInsertMedia(
+  project: WorkspaceProjectView,
+  mediaId: string,
+  trackId: string,
+  frame: number,
+): EditPlan {
+  const media = project.media.find((item) => item.id === mediaId);
+  const track = project.tracks.find((item) => item.id === trackId);
+  if (!media || media.status !== 'ready') return { ok: false, reason: 'Media is unavailable.' };
+  if (!track || track.locked || track.kind !== (media.kind === 'audio' ? 'audio' : 'video'))
+    return { ok: false, reason: 'Choose an unlocked compatible track.' };
+  const length = Math.floor(
+    (media.durationSeconds * project.fpsNumerator) / project.fpsDenominator,
+  );
+  if (length < 1 || !Number.isSafeInteger(frame) || frame < 0)
+    return { ok: false, reason: 'Invalid media range or position.' };
+  return {
+    ok: true,
+    commands: [
+      {
+        kind: 'insertClip',
+        clipId: `clip-${crypto.randomUUID()}`,
+        mediaId,
+        trackId,
+        at: fromFrames(frame, project),
+        sourceIn: fromFrames(0, project),
+        sourceOut: media.durationTime ?? fromFrames(length, project),
+      },
+    ],
+    preview: { start: frame, length },
+    summary: `Insert ${media.name}`,
   };
 }

@@ -39,3 +39,5 @@ export {
 } from './commands.js';
 
 export { invertEditCommands } from './inverse.js';
+
+export { inferTrackKind, inferMediaKind } from './media-kind.js';

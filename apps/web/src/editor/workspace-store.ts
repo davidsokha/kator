@@ -1,5 +1,7 @@
 import type { ProjectMetadata, RationalTime } from '@kator/contracts';
 import {
+  inferTrackKind,
+  inferMediaKind,
   addRationalTime,
   compareRationalTime,
   convertRationalTime,
@@ -32,6 +34,7 @@ export interface MediaItemView {
   readonly name: string;
   readonly kind: MediaKind;
   readonly durationSeconds: number;
+  readonly durationTime?: RationalTime;
   readonly timebaseNumerator: number;
   readonly timebaseDenominator: number;
   readonly status: MediaStatus;
@@ -95,44 +98,6 @@ export const DEFAULT_STAGE: StageSize = { width: 1920, height: 1080 };
 
 export function stageOf(project: WorkspaceProjectView | null | undefined): StageSize {
   return project?.stage ?? DEFAULT_STAGE;
-}
-
-function inferTrackKind(trackId: string, firstTag?: string): 'video' | 'audio' | 'overlay' {
-  const lower = trackId.toLowerCase();
-  if (lower.startsWith('a') || lower.includes('audio') || firstTag === 'audio') {
-    return 'audio';
-  }
-  if (
-    lower.startsWith('t') ||
-    lower.includes('title') ||
-    lower.includes('overlay') ||
-    firstTag === 'iframe'
-  ) {
-    return 'overlay';
-  }
-  return 'video';
-}
-
-function inferMediaKind(codec: string, aliasPath: string): MediaKind {
-  const lower = `${codec} ${aliasPath}`.toLowerCase();
-  if (
-    lower.includes('wav') ||
-    lower.includes('aac') ||
-    lower.includes('mp3') ||
-    lower.includes('pcm') ||
-    lower.includes('flac')
-  ) {
-    return 'audio';
-  }
-  if (
-    lower.includes('png') ||
-    lower.includes('jpg') ||
-    lower.includes('jpeg') ||
-    lower.includes('webp')
-  ) {
-    return 'image';
-  }
-  return 'video';
 }
 
 const SERVER_MEDIA_URL = /^(.*\/api\/projects\/[^/?#]+\/media\/[^/?#]+)(\?.*)$/;
@@ -231,6 +196,7 @@ export function projectSnapshotToWorkspaceView(input: {
       name: filename,
       kind: inferMediaKind(asset.codec, asset.aliasPath),
       durationSeconds: rationalTimeToSeconds(asset.duration),
+      durationTime: asset.duration,
       timebaseNumerator: asset.duration.rateNumerator,
       timebaseDenominator: asset.duration.rateDenominator,
       status: 'ready',

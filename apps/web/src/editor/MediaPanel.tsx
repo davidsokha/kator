@@ -240,6 +240,15 @@ export const MediaPanel = memo(function MediaPanel({
                     role="option"
                     aria-selected={selected}
                     className="kator-media-card"
+                    title="Drag to a compatible timeline track, or select and press I to insert at the playhead."
+                    draggable={item.status === 'ready'}
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData(
+                        'application/x-kator-media',
+                        JSON.stringify({ projectId: project.projectId, mediaId: item.id }),
+                      );
+                      event.dataTransfer.effectAllowed = 'copy';
+                    }}
                     onClick={(event) => onSelectMedia(item.id, getSelectionMode(event), orderedIds)}
                   >
                     <div className={thumbClasses} aria-hidden="true">

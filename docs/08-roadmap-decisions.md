@@ -211,3 +211,24 @@ Keep the canonical composition, server command validation, staged proposals and 
 **Not in scope:** `pnpm kator` still registers no provider, so this path is reachable with the dev mock agent ("seek to 3s", "select clip-02") until Gate 5 connects real sessions there.
 
 **Revisit trigger:** UI command latency or frequency outgrows long-polling, Electron packaging replaces HTTP with IPC, or an agent needs a UI capability beyond the four tools above.
+
+
+## ADR-G5-01 — Insert and remove through the shared editing contract
+
+**Status:** accepted owner direction, 2026-12-10. Implementation and acceptance evidence remain separate in the [Gate 5 evidence](gate-5-evidence.md).
+
+**Problem:** trim/move/split/join cannot place registered media or remove a clip. Manual deletion, media placement and downstream rough-cut assembly need these primitives.
+
+**Decision:** add `insertClip {clipId, mediaId, trackId, at, sourceIn, sourceOut}` and `removeClip {clipId}` to the existing runtime-validated command union. Both human edits and agent proposals use the same compiler, revision checks, atomic commit, idempotency and recovery paths. No new engine, timeline store, package or provider dependency.
+
+Insertion uses only an approved registry media ID; the compiler resolves the alias and tag. It requires a fresh clip ID, existing unlocked compatible track, nonnegative position and a positive half-open source interval inside the registered duration. Existing Phase 0 track/media classification is shared between projection and core: audio goes on audio tracks, video/stills on video tracks; procedural overlays remain template-only. Overlaps and gaps are allowed without moving other clips.
+
+Removal leaves a gap and does not modify media, shot files, other clip positions, the asset registry or history. Any track, clip, property or element lock blocks removal; locks must never silently lose their target. Insertion cannot reuse an identity with outstanding locks. The server owns request deduplication; duplicate clip IDs inside a batch are refused.
+
+Delete/Backspace acts only on timeline selection outside form/modal contexts. Media drag/drop commits once; Escape/native drag cancellation commits nothing. `I` inserts one selected media item at the playhead on the first compatible unlocked track. Gestures and highlighting are transient. Placement uses the full registered source range; the user can trim afterward.
+
+Insertion undo uses `removeClip`. Removal uses the existing checkpoint-restore undo fallback, preserving arbitrary clip attributes and procedural documents exactly; as with proposal undo, it restores the complete earlier revision. Selective inverse restoration of arbitrary removed clips is deferred rather than introducing a privileged raw-HTML edit command. Checkpoint restoration creates a new revision.
+
+**Scope:** PR A only. Import into existing projects stays deferred; integrated editor export belongs to Gate 6. Provider registration, compact context, templates, rough cut/lint/repair, proposal review and diagnostics/economy remain subsequent Gate 5 slices. No live model execution is authorized by this ADR.
+
+**Revisit:** need for explicit track/media-kind metadata, selective deletion undo, ripple editing or clip restoration across intervening edits. These require a separately tested contract decision.
