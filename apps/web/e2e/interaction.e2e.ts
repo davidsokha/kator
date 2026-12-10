@@ -306,12 +306,12 @@ test.describe('insert and remove', () => {
     await clip(page, 'bars a').click();
     await edit('Delete');
     await clip(page, 'bars b').click();
-    await edit('.');
+    await edit(',');
     await seek(page, 5);
     await edit('w');
     const edited = await project.clip('clip-02');
-    expect(edited.at.ticks).toBe('121');
-    expect(edited.sourceOut.ticks).toBe('29');
+    expect(edited.at.ticks).toBe('119');
+    expect(edited.sourceOut.ticks).toBe('31');
 
     await edit('Control+z');
     expect((await project.clip('clip-02')).sourceOut.ticks).toBe('90');
