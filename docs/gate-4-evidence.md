@@ -1,6 +1,6 @@
 # Gate 4 — Interaction evidence
 
-**Status: Gate 4 is open pending the owner's GO.** The owner approved all 24 screenshot baselines on 2026-12-10. PRs #24, #27 and #25 are merged into `main`, and the full suite passes on the merged commit (section 2). Nothing in this document closes the gate or issue #5.
+**Status: GO — accepted by the owner on 2026-12-10.** The owner approved all 24 screenshot baselines and accepted this evidence. The acceptance relies on the results recorded here and the owner's visual approval, not on an independent test run. PRs #24, #27 and #25 are merged into `main`; the tested code is `210fa53`, and the evidence was merged as `f93fc74` (#26). Issue #5 is closed. This is a Phase 0 milestone acceptance, not production release approval. The limitations in section 6 still apply.
 
 **Merged result on `main`: `210fa53`.** The merges were squash merges, in this order:
 
@@ -174,4 +174,6 @@ Other observations recorded, not blocking: the collapsed fixtures may capture a 
 | PR #25 (browser and visual regression) | Merged as `210fa53` |
 | Full suite on merged `main` | Pass at `210fa53` (section 2), with the Gate 6 timing caveat |
 | Baseline approval | Approved by the owner, 24 of 24, 2026-12-10 |
-| Gate 4 | **Open.** Owner GO and closure of issue #5 required after this evidence is merged |
+| Evidence | Merged as `f93fc74` (#26) |
+| Gate 4 | **GO — accepted by the owner on 2026-12-10.** Issue #5 closed. Gate 4 is frozen; further changes only for a genuine regression |
+| Gate 6 follow-up | Make `media-proxy.test.ts` and `perf-baseline.test.tsx` reliable: investigate resource contention and set a justified timeout for the proxy test, and separate functional test timeouts from performance thresholds in the perf test. Do not weaken performance assertions to make CI pass |
