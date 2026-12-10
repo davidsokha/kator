@@ -38,7 +38,7 @@ During development, test helper mistakes (wrong reopen signature and treating a 
 
 ## Limits and review gaps
 
-- Deletion undo uses the existing whole-checkpoint restoration fallback, with a check on the active revision. When a later edit changes that revision, the UI refuses automatic restoration and leaves the checkpoint available in Review. Insertion undo is clip-scoped. This is documented in the README and ADR. Selective restoration of arbitrary attributes/procedural clips is deferred.
+- Deletion undo uses the existing whole-checkpoint restoration fallback, with a check on the active revision. When a later edit still changes the project state, the UI refuses automatic restoration and leaves the checkpoint available in Review. A verified local inverse can return the project to the expected state under a new revision. Insertion undo is clip-scoped. This is documented in the README and ADR. Selective restoration of arbitrary attributes/procedural clips is deferred.
 - Existing implicit track/media-kind conventions are shared between UI projection and core. Explicit persisted kind metadata is not introduced. Unusual imported codecs/track IDs remain subject to those conventions.
 - Placement uses the full registered duration where it fits the persisted format and a whole-frame endpoint within the source otherwise. Overlaps are permitted; no snapping or ripple is introduced.
 - Existing compact/standard/full-HD fixtures protect the accepted shell. The transient drop outline and new inserted/deleted states have no new owner-approved screenshot baselines; behavioral browser checks cover the interactions. New visual baseline approval is not claimed.
@@ -52,3 +52,12 @@ Tested code: `7be5e1da302b20609cb1bf0ba9e8dabb5d089471`. Regression coverage ver
 - `pnpm check:baseline`, `pnpm fmt:check`, `pnpm typecheck`, and `pnpm build` passed.
 - `pnpm --filter @kator/contracts test`, `pnpm --filter @kator/core test`, `pnpm --filter @kator/server test`, and `pnpm --filter @kator/web test` passed with 285 tests total and five live-provider tests skipped. The web check verified all 24 approved screenshot files.
 - `pnpm --filter @kator/web exec playwright test interaction.e2e.ts --grep 'insert and remove|foreign media'` passed all four cases. This follow-up used the focused interaction suite. The preceding full browser results above remain associated with their original commit.
+
+## Sequential undo and redo review
+
+Tested tree: `1920eec65d89ed4df1e91f6b12e2eae2d8b7842b`. A confirmed local command inverse can establish that a new revision represents an earlier history state. The inverse must start from the recorded state and reproduce the accepted composition and project metadata, including locks and media references. The checkpoint restore still uses the actual active revision for the server's compare-and-restore guard. An external revision breaks the chain.
+
+- Formatting, type checking, build and the documentation baseline passed for the implementation at `93a78df`. The follow-up changes only the browser fixture's nudge direction.
+- `pnpm --filter @kator/web test` passed 138 tests and verified all 24 baseline files. Tests cover Delete followed by a move or trim, repeated undo and redo, and an external edit followed by local command undo.
+- The first browser run was stopped after the new test tried to move into an adjacent clip and the editor correctly refused. The corrected test moves into the gap and passed `pnpm --filter @kator/web exec playwright test interaction.e2e.ts --grep 'undo and redo cross'`.
+- The final full run of `pnpm --filter @kator/web test:e2e` passed all 37 Chromium cases in 3.0 minutes, including undo and redo across deletion, move, and trim and rejection after another client edits. The manifest matched all 24 approved baselines. No screenshot or comparison tolerance changed.
