@@ -24,7 +24,7 @@ Experimental Phase 0 source-runnable prototype; no installer or supported releas
 - Scoped provider-to-UI routing and 24 owner-approved visual baselines (Gate 4 accepted).
 - Kator-owned, revision-bound FFmpeg MP4 export from registered originals, with progress, cancellation and no-overwrite publication. Basic real-media export tests pass; exact frame counts, composition parity, template export and full integrated acceptance remain outstanding.
 
-The isolated OpenFilm harness is historical feasibility evidence, not the active exporter. The complete economy workflow, provider use outside the restricted test gateway, physical hardware and security/privacy/recovery acceptance remain open. See the [launch checklist](docs/launch-checklist.md). Desktop packaging follows Phase 0.
+The isolated OpenFilm harness is historical feasibility evidence, not the active exporter. The complete economy workflow, provider use outside the restricted test gateway, physical hardware and security/privacy/recovery acceptance remain open. See the [launch checklist](docs/launch-checklist.md). Desktop packaging follows Phase 0: Tauri 2 with Rust infrastructure and a Node.js 22 sidecar is the target ([desktop ADR](docs/adr-d01-native-desktop.md)); [playback feasibility](docs/adr-d02-playback-feasibility.md) remains open.
 
 ## Run from source
 

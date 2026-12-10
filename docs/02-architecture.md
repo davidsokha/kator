@@ -2,7 +2,7 @@
 
 ## Baseline decisions
 
-TypeScript-first, React for initial reuse, Electron for the initial desktop packaging after Phase 0. Adopt T3 Code's local provider orchestration selectively, `film.html` composition format compatibility with a Kator-owned editor UI (ADR-G4-01) and Kator-owned FFmpeg authoritative export engine (ADR-G6-01), and UI SDK as a headless interaction layer. Do not start a Rust rewrite, Tauri migration or new NLE engine. Native workers, a custom Canvas timeline and other frameworks require evidence of a bottleneck or a material reuse advantage.
+TypeScript and React for Phase 0; Tauri 2 with Rust native infrastructure and a Node.js 22 TypeScript sidecar is the approved post-Phase 0 desktop direction ([ADR-D01](adr-d01-native-desktop.md)). Adopt T3 Code's local provider orchestration selectively, `film.html` composition format compatibility with a Kator-owned editor UI (ADR-G4-01) and Kator-owned FFmpeg authoritative export engine (ADR-G6-01), and UI SDK as a headless interaction layer. Do not change the Phase 0 production runtime or start a full Rust rewrite or new NLE engine. Playback/compositing remains an open two-candidate benchmark ([ADR-D02](adr-d02-playback-feasibility.md)); custom Canvas and new media engines require measured evidence.
 
 The execution environment that owns the project files owns project mutations, provider processes and render jobs. Browser/desktop clients are thin clients of a typed local server. Persistent editing does not depend on the UI being open.
 
@@ -70,7 +70,7 @@ Persistent composition and source definitions live in the canonical project. SQL
 
 ## Future architecture (not initial scaffold)
 
-If justified, extract `kator-ui`, `kator-timeline`, `kator-agent`, `kator-media`, `kator-render`, `kator-review`, and `kator-mcp` from existing modules; add `apps/desktop`, workers for Chromium/FFmpeg/transcription and optional skills/test harness directories. Keep the same project contract. Optional Rust workers must have a measured workload, clear protocol and parity test. Remote execution requires authentication, authorization, transport and media-access review; never expose the local daemon merely because it is headless-capable.
+If justified, extract `kator-ui`, `kator-timeline`, `kator-agent`, `kator-media`, `kator-render`, `kator-review`, and `kator-mcp` from existing modules; add `apps/desktop`, workers for Chromium/FFmpeg/transcription and optional skills/test harness directories. Keep the same project contract. Post-Phase 0 Rust infrastructure follows ADR-D01, with clear protocols, single ownership and parity tests; additional native decoding/compositing requires ADR-D02 evidence. Remote execution requires authentication, authorization, transport and media-access review; never expose the local daemon merely because it is headless-capable.
 
 ## Package identity
 

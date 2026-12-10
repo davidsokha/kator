@@ -4,7 +4,7 @@ Read `README.md` and the twelve specifications in `docs/` before proposing imple
 
 ## Non-negotiable rules
 
-- Phase 0 has four workspace packages: `apps/server`, `apps/web`, `packages/contracts`, `packages/kator-core`. Use React and TypeScript. Do not scaffold the future package tree.
+- Phase 0 has four workspace packages: `apps/server`, `apps/web`, `packages/contracts`, `packages/kator-core`. Use React and TypeScript. Do not scaffold the future package tree. Follow [ADR-D01](docs/adr-d01-native-desktop.md) for post-Phase 0 native infrastructure and [ADR-D02](docs/adr-d02-playback-feasibility.md) for isolated, timeboxed playback research; do not integrate a new renderer or runtime into Phase 0.
 - Preserve one canonical composition (`film.html` initially); no independent writable timeline database or JSON timeline. Derived analysis and plans are allowed.
 - All persistent edits pass through the same revision-aware validated command path. Transient UI tools do not create project revisions. Do not allow silent stale writes, locked-property overwrites or partial accepted mutations.
 - Preserve originals; use approved media IDs, read-only access and scoped staging. Never copy large media into Git worktrees. Never change/delete user originals as cleanup.
