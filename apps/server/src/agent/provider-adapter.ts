@@ -27,6 +27,8 @@ export interface ProviderRuntimePolicy {
   readonly osSandboxMode?: OsSandboxMode;
   /** Subprocess execution timeout bound in milliseconds. */
   readonly executionTimeoutMs?: number;
+  /** Optional launch-wide limit per provider, including first turns and resumes. */
+  readonly maxTurnsPerProvider?: number;
   /** Upper bound on total buffered/streamed stdout bytes from a provider subprocess. */
   readonly maxStdoutBytes?: number;
   /** Upper bound on retained stderr bytes from a provider subprocess. */

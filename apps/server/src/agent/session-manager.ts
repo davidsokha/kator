@@ -59,6 +59,7 @@ export class SessionManager {
   >();
   private readonly autoApprovePermissions: boolean;
   private readonly policy: ProviderRuntimePolicy;
+  private readonly usedTurns = new Map<ProviderKind, number>();
 
   constructor(
     private readonly projectManager: ProjectManager,
@@ -86,6 +87,31 @@ export class SessionManager {
     this.policy = options.policy ?? { allowLiveExecution: false };
     this.autoApprovePermissions = options.autoApprovePermissions ?? false;
     this.recoverInterruptedSessions();
+  }
+
+  availableProviders(): readonly ProviderKind[] {
+    return [...this.adapters.keys()].filter((provider) => {
+      try {
+        this.assertAuthorizedProviderPolicy(provider);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  private reserveTurn(provider: ProviderKind): void {
+    const limit = this.policy.maxTurnsPerProvider;
+    if (provider === 'mock' || limit === undefined) return;
+    const used = this.usedTurns.get(provider) ?? 0;
+    if (used >= limit) {
+      throw new ServerOperationError(
+        'PERMISSION_DENIED',
+        `The ${provider} turn limit for this run has been reached`,
+        403,
+      );
+    }
+    this.usedTurns.set(provider, used + 1);
   }
 
   private assertAuthorizedProviderPolicy(provider: ProviderKind): ProviderAdapter {
@@ -231,6 +257,7 @@ export class SessionManager {
       updatedAt: now,
     };
 
+    this.reserveTurn(input.provider);
     const inserted = this.projectManager.store.createSession(record);
     if (!inserted) {
       throw new ServerOperationError(
@@ -313,6 +340,7 @@ export class SessionManager {
       status: 'running',
       updatedAt: now,
     };
+    this.reserveTurn(existing.provider);
     this.projectManager.store.upsertSession(resumedRecord);
     this.bindUiClient(sessionId, metadata.projectId, input.uiClientId);
     this.emit(sessionId, 'session.resumed', {
@@ -628,6 +656,16 @@ export class SessionManager {
     }
     const updated = this.projectManager.store.getSession(sessionId) ?? existing;
     return { session: updated, orphanRemaining };
+  }
+
+  /** Settle all provider work before the launcher closes its project store. */
+  async cancelActiveSessions(): Promise<void> {
+    const result = await Promise.allSettled(
+      [...this.activeTurns.keys()].map((sessionId) => this.cancelSession(sessionId)),
+    );
+    if (result.some((entry) => entry.status === 'rejected' || entry.value.orphanRemaining)) {
+      throw new Error('Provider shutdown did not settle every process group');
+    }
   }
 
   /** Read-only event replay for reconnect strictly after sinceSeq (never invokes provider resume). */

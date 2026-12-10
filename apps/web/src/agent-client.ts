@@ -21,6 +21,7 @@ export interface ProjectSnapshotResponse {
   readonly checkpoints: readonly CheckpointRecord[];
   readonly proposals: readonly ProposalRecord[];
   readonly sessions: readonly AgentSessionRecord[];
+  readonly availableProviders?: readonly ProviderKind[];
   readonly unreconciledJournals: readonly RecoveryJournalRecord[];
 }
 

@@ -19,12 +19,12 @@ Experimental Phase 0 source-runnable prototype; no installer or supported releas
 - Insert registered media, remove selected clips without ripple, move, trim, split and nudge clips; revision-aware undo/redo; optimistic manual edits with ordered server validation and rollback on refusal.
 - Change stage dimensions, resize track rows, lock, mute or hide tracks. The MP4 export foundation implements mute/hide; full preview/export composition parity remains under acceptance.
 - Server-generated waveform peaks, thumbnails, filmstrips, 540p editing proxies and contact-sheet scrub previews, using per-asset media grants. Unsupported proxy timing falls back to originals. Physical low-end hardware acceptance is pending.
-- Server-side proposal staging, review, checkpoint/restore and native Codex/Claude adapters. Both providers passed controlled application-path acceptance using their own sign-in; the normal project launcher does not yet register providers.
+- Server-side proposal staging, review, checkpoint/restore and native Codex/Claude adapters. Both providers passed controlled application-path acceptance using their own sign-in. The source launcher can register them through the optional, restricted Gate 3 gateway, and a bounded authenticated run through it passed (see [Gate 5 evidence](docs/gate-5-evidence.md)).
 
 - Scoped provider-to-UI routing and 24 owner-approved visual baselines (Gate 4 accepted).
 - Kator-owned, revision-bound FFmpeg MP4 export from registered originals, with progress, cancellation and no-overwrite publication. Basic real-media export tests pass; exact frame counts, composition parity, template export and full integrated acceptance remain outstanding.
 
-The isolated OpenFilm harness is historical feasibility evidence, not the active exporter. The complete economy workflow, normal-launcher live provider integration, physical hardware and security/privacy/recovery acceptance remain open. See the [launch checklist](docs/launch-checklist.md). Desktop packaging follows Phase 0.
+The isolated OpenFilm harness is historical feasibility evidence, not the active exporter. The complete economy workflow, provider use outside the restricted test gateway, physical hardware and security/privacy/recovery acceptance remain open. See the [launch checklist](docs/launch-checklist.md). Desktop packaging follows Phase 0.
 
 ## Run from source
 
@@ -41,7 +41,7 @@ Use a new or empty project folder. Run the editor command printed by the server 
 pnpm kator "path/to/My Film.kator"
 ```
 
-Files directly inside the media folder are linked in place. Video and image clips are placed end to end at the first video's frame rate; audio files are registered but not placed automatically. Import into an existing project is not supported. Runtime and recovery state live outside the project folder (`KATOR_STATE_DIR` overrides the location). The launcher refuses live agent requests rather than silently using a mock or paid API.
+Files directly inside the media folder are linked in place. Video and image clips are placed end to end at the first video's frame rate; audio files are registered but not placed automatically. Import into an existing project is not supported. Runtime and recovery state live outside the project folder (`KATOR_STATE_DIR` overrides the location). The launcher defaults to manual editing. To enable Codex or Claude for a controlled source run, use the [native provider launcher instructions](tests/gate-3-harness/README.md#launch-kator-with-native-provider-profiles). The editor lists the providers configured by the connected server. The controlled launcher allows two turns per provider per launch, including resume, with a 25-second timeout per turn. Sending a prompt still requires consent in the editor.
 
 Drag clips or their edges to move or trim. Drag a media item onto a compatible unlocked timeline track to place its source range, or select one media item and press I to insert it at the playhead on the first compatible unlocked track. Delete/Backspace removes selected timeline clips and leaves gaps; originals stay registered and unchanged. Use S to split, Q/W to trim to the playhead, comma/period to nudge, Space to play/pause and Ctrl/Cmd+Z to undo. Insertion undo removes the inserted clip. Deletion undo restores the checkpoint immediately before the deletion when the active revision matches the expected state, including after a verified local undo returns to that state. If a newer edit still changes the state, Undo refuses and explicit checkpoint restoration remains available in Review. Other manual undo reverses the affected edit; checkpoint restore and proposal-approval undo use checkpoint restoration. The server owns accepted creative revisions.
 

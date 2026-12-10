@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -106,27 +107,39 @@ function resolveNativeCodex() {
 
 // Application path with native sign-in: Kator's SessionManager and adapters launch the
 // unmodified CLIs behind this gateway with each provider's existing profile volume.
-const nativeAppArg = process.argv.find((arg) => arg.startsWith('--native-app='));
+const separator = process.argv.indexOf('--');
+const harnessArgs = separator === -1 ? process.argv.slice(2) : process.argv.slice(2, separator);
+const launcherArgs = separator === -1 ? [] : process.argv.slice(separator + 1);
+const launchKator = harnessArgs.includes('--launch-kator');
+const nativeAppArg = harnessArgs.find((arg) => arg.startsWith('--native-app='));
 const nativeAppProviders = nativeAppArg?.slice('--native-app='.length).split(',') ?? [];
 assert(
   nativeAppProviders.every((provider) => provider === 'codex' || provider === 'claude'),
   'Use --native-app=codex, --native-app=claude or --native-app=codex,claude',
 );
-const codexLogin = process.argv.includes('--codex-native-login');
-const codexStatus = process.argv.includes('--codex-native-status');
-const codexHistory = process.argv.includes('--codex-native-history');
-const codexRead = process.argv.includes('--codex-native-read');
-const codexCancel = process.argv.includes('--codex-native-cancel');
+assert(
+  !launchKator || (nativeAppProviders.length && launcherArgs.length),
+  'Use --native-app=codex,claude --launch-kator -- <project-folder> [--media <folder>]',
+);
+assert(
+  !launchKator || process.env.KATOR_LIVE_PROVIDER_CONSENT === '1',
+  'Starting Kator with live provider capability requires KATOR_LIVE_PROVIDER_CONSENT=1',
+);
+const codexLogin = harnessArgs.includes('--codex-native-login');
+const codexStatus = harnessArgs.includes('--codex-native-status');
+const codexHistory = harnessArgs.includes('--codex-native-history');
+const codexRead = harnessArgs.includes('--codex-native-read');
+const codexCancel = harnessArgs.includes('--codex-native-cancel');
 const codexEdit =
-  process.argv.includes('--codex-native-edit') || codexHistory || codexRead || codexCancel;
+  harnessArgs.includes('--codex-native-edit') || codexHistory || codexRead || codexCancel;
 const codexProfileProbe = codexLogin || codexStatus || codexEdit;
-const claudeLogin = process.argv.includes('--claude-native-login');
-const claudeStatus = process.argv.includes('--claude-native-status');
-const claudeRead = process.argv.includes('--claude-native-read');
-const claudeEdit = process.argv.includes('--claude-native-edit') || claudeRead;
+const claudeLogin = harnessArgs.includes('--claude-native-login');
+const claudeStatus = harnessArgs.includes('--claude-native-status');
+const claudeRead = harnessArgs.includes('--claude-native-read');
+const claudeEdit = harnessArgs.includes('--claude-native-edit') || claudeRead;
 const claudeProfileProbe = claudeLogin || claudeStatus || claudeEdit;
 const subscriptionNetworkCheck =
-  process.argv.includes('--subscription-network-check') ||
+  harnessArgs.includes('--subscription-network-check') ||
   codexProfileProbe ||
   claudeProfileProbe ||
   nativeAppProviders.length > 0;
@@ -135,7 +148,7 @@ let claudeBinary;
 if (claudeProfileProbe) {
   assert(
     !codexProfileProbe &&
-      [claudeLogin, claudeStatus, claudeRead, process.argv.includes('--claude-native-edit')].filter(
+      [claudeLogin, claudeStatus, claudeRead, harnessArgs.includes('--claude-native-edit')].filter(
         Boolean,
       ).length === 1,
     'Select only one Claude native profile operation',
@@ -162,7 +175,7 @@ if (codexProfileProbe) {
       codexHistory,
       codexRead,
       codexCancel,
-      process.argv.includes('--codex-native-edit'),
+      harnessArgs.includes('--codex-native-edit'),
     ].filter(Boolean).length === 1,
     'Select only one Codex native profile operation',
   );
@@ -572,35 +585,51 @@ try {
       docker(['volume', 'inspect', volumeName], { stdio: 'ignore' });
       profileVolumes[provider] = volumeName;
     }
-    execFileSync(
-      'pnpm',
-      [
-        '--filter',
-        '@kator/server',
-        'exec',
-        'vitest',
-        'run',
-        'src/live-provider-acceptance.test.ts',
-        '--config',
-        '../../vitest.config.ts',
-      ],
-      {
-        cwd: path.resolve(here, '../..'),
-        timeout: 300_000,
+    const cwd = path.resolve(here, '../..');
+    const env = {
+      ...process.env,
+      KATOR_LIVE_PROVIDER_CONSENT: '1',
+      KATOR_PROVIDER_FIXTURE: '0',
+      KATOR_PROVIDERS: nativeAppProviders.join(','),
+      KATOR_PROVIDER_PROFILE_VOLUMES: JSON.stringify(profileVolumes),
+      KATOR_PROVIDER_NETWORK_ID: networkInfo.Id,
+      KATOR_PROVIDER_GATEWAY_IPV4: gatewayAddress,
+      KATOR_PROVIDER_IMAGE_ID: docker(['image', 'inspect', image, '--format', '{{.Id}}']),
+      KATOR_LIVE_PROVIDER_EVIDENCE_PATH: path.join(evidenceDir, 'native-app-acceptance.json'),
+    };
+    if (launchKator) {
+      execFileSync('pnpm', ['--filter', '@kator/server...', 'build'], { cwd, stdio: 'inherit' });
+      const child = spawn(process.execPath, ['apps/server/dist/kator.js', ...launcherArgs], {
+        cwd,
+        env,
         stdio: 'inherit',
-        env: {
-          ...process.env,
-          KATOR_LIVE_PROVIDER_CONSENT: '1',
-          KATOR_PROVIDER_FIXTURE: '0',
-          KATOR_PROVIDERS: nativeAppProviders.join(','),
-          KATOR_PROVIDER_PROFILE_VOLUMES: JSON.stringify(profileVolumes),
-          KATOR_PROVIDER_NETWORK_ID: networkInfo.Id,
-          KATOR_PROVIDER_GATEWAY_IPV4: gatewayAddress,
-          KATOR_PROVIDER_IMAGE_ID: docker(['image', 'inspect', image, '--format', '{{.Id}}']),
-          KATOR_LIVE_PROVIDER_EVIDENCE_PATH: path.join(evidenceDir, 'native-app-acceptance.json'),
-        },
-      },
-    );
+      });
+      const forward = () => child.kill('SIGTERM');
+      process.on('SIGINT', forward);
+      process.on('SIGTERM', forward);
+      try {
+        const [code, signal] = await once(child, 'exit');
+        if (code !== 0) throw new Error(`Kator launcher exited with ${code ?? signal}`);
+      } finally {
+        process.off('SIGINT', forward);
+        process.off('SIGTERM', forward);
+      }
+    } else {
+      execFileSync(
+        'pnpm',
+        [
+          '--filter',
+          '@kator/server',
+          'exec',
+          'vitest',
+          'run',
+          'src/live-provider-acceptance.test.ts',
+          '--config',
+          '../../vitest.config.ts',
+        ],
+        { cwd, timeout: 300_000, stdio: 'inherit', env },
+      );
+    }
   }
 } finally {
   if (profileClientAttempted) {

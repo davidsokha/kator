@@ -290,6 +290,7 @@ async function handleProjectApiRequest(
       checkpoints: projectManager.store.listCheckpoints(),
       proposals: projectManager.store.listProposals(metadata.projectId),
       sessions: projectManager.store.listSessions(metadata.projectId),
+      availableProviders: sessionManager.availableProviders(),
       unreconciledJournals: projectManager.store.getOpenRecoveryJournals(metadata.projectId),
     });
     return;

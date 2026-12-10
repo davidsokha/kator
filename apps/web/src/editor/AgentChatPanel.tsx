@@ -53,7 +53,7 @@ export interface AgentChatPanelProps {
   readonly settingsOpen: boolean;
   readonly onSettingsOpenChange: (open: boolean) => void;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
-  readonly provider: ProviderKind;
+  readonly provider: ProviderKind | null;
   readonly model: string;
   readonly prompt: string;
   readonly consentGranted: boolean;
@@ -342,7 +342,13 @@ export function AgentChatPanel({
 
   const connectionReady =
     connected && Boolean(token.trim()) && Boolean(serverUrl.trim()) && Boolean(projectId.trim());
-  const canSend = connectionReady && consentGranted && Boolean(prompt.trim()) && !isRunning;
+  const canSend =
+    connectionReady &&
+    provider !== null &&
+    Boolean(model.trim()) &&
+    consentGranted &&
+    Boolean(prompt.trim()) &&
+    !isRunning;
 
   const proposalById = new Map(proposals.map((p) => [p.proposalId, p]));
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
@@ -429,24 +435,32 @@ export function AgentChatPanel({
           <div className="kator-chat-empty">
             {connectionReady ? (
               <>
-                <h2 className="kator-chat-empty__title">Edit with the agent</h2>
-                <p>
-                  Describe the cut or pacing you want. The agent proposes it, and you accept or
-                  reject.
-                </p>
-                <div className="kator-chat-suggestions">
-                  {SUGGESTIONS.map((text) => (
-                    <button
-                      key={text}
-                      type="button"
-                      className="kator-chat-suggestion"
-                      onClick={() => applySuggestion(text)}
-                    >
-                      <span>{text}</span>
-                      <ArrowRightIcon size={12} className="kator-chat-suggestion__arrow" />
-                    </button>
-                  ))}
-                </div>
+                <h2 className="kator-chat-empty__title">
+                  {provider ? 'Edit with the agent' : 'No agent providers available'}
+                </h2>
+                {provider ? (
+                  <>
+                    <p>
+                      Describe the cut or pacing you want. The agent proposes it, and you accept or
+                      reject.
+                    </p>
+                    <div className="kator-chat-suggestions">
+                      {SUGGESTIONS.map((text) => (
+                        <button
+                          key={text}
+                          type="button"
+                          className="kator-chat-suggestion"
+                          onClick={() => applySuggestion(text)}
+                        >
+                          <span>{text}</span>
+                          <ArrowRightIcon size={12} className="kator-chat-suggestion__arrow" />
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <p>You can keep editing manually.</p>
+                )}
               </>
             ) : (
               <>
@@ -528,7 +542,7 @@ export function AgentChatPanel({
 
       <div className="kator-chat-composer">
         <div className="kator-chat-input">
-          {connectionReady && !consentGranted ? (
+          {connectionReady && provider && !consentGranted ? (
             <div className="kator-chat-input__consent" role="group" aria-label="Agent permission">
               <p>{CONSENT_TEXT[provider]}</p>
               <Button size="sm" variant="ghost" onClick={() => onConsentChange(true)}>
@@ -542,26 +556,32 @@ export function AgentChatPanel({
             rows={1}
             aria-label="Message the agent"
             placeholder={
-              connectionReady ? 'Describe what to change…' : 'Connect to a project first'
+              !connectionReady
+                ? 'Connect to a project first'
+                : provider
+                  ? 'Describe what to change…'
+                  : 'No agent providers available'
             }
-            disabled={!connectionReady}
+            disabled={!connectionReady || !provider}
             value={prompt}
             onChange={(e) => onPromptChange(e.target.value)}
             onKeyDown={handleComposerKeyDown}
           />
           <div className="kator-chat-input__footer">
-            <Select
-              ariaLabel="Agent provider"
-              size="sm"
-              placement="top"
-              className="kator-chat-provider"
-              value={provider}
-              options={providerOptions}
-              disabled={isRunning}
-              onChange={onProviderChange}
-            />
+            {provider ? (
+              <Select
+                ariaLabel="Agent provider"
+                size="sm"
+                placement="top"
+                className="kator-chat-provider"
+                value={provider}
+                options={providerOptions}
+                disabled={isRunning}
+                onChange={onProviderChange}
+              />
+            ) : null}
             <span className="kator-chat-input__model" title="Model (change in connection settings)">
-              {model}
+              {provider ? model || 'Set a model in connection settings' : ''}
             </span>
             {isRunning ? (
               <IconButton

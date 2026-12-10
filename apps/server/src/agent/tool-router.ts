@@ -148,7 +148,6 @@ export class ScopedProjectToolRouter {
         result: {
           projectId: metadata.projectId,
           activeRevision: metadata.activeRevision,
-          checkpoints: this.projectManager.store.listCheckpoints(),
         },
       };
     }

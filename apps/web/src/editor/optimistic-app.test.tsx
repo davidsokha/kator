@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { EditRequest, ProjectMetadata } from '@kator/contracts';
+import type { EditRequest, ProjectMetadata, ProviderKind } from '@kator/contracts';
 import {
   createRationalTime,
   parseFilmComposition,
@@ -52,6 +52,7 @@ class FakeServer {
   html = serializeFilmComposition(parseFilmComposition(FILM, TB));
   revision = 1;
   refuseNext: string | null = null;
+  availableProviders: ProviderKind[] = [];
   readonly received: EditRequest[] = [];
   readonly restores: { target: string; expectedRevision: string }[] = [];
   private readonly checkpoints = new Map([[this.rev, this.html]]);
@@ -68,6 +69,7 @@ class FakeServer {
       checkpoints: [],
       proposals: [],
       sessions: [],
+      availableProviders: this.availableProviders,
       unreconciledJournals: [],
     };
   }
@@ -328,5 +330,28 @@ describe('checkpoint-backed deletion undo', () => {
     await waitFor(() => expect(screen.getByText(/Later edits are protected/)).toBeTruthy());
     expect(server.rev).toBe('rev-0004');
     expect(clip('clip-02')).toBeNull();
+  });
+});
+
+describe('provider availability from the connected server', () => {
+  it('disables agent messaging when the normal project has no providers', async () => {
+    await openProjectAndSelect('clip-01');
+    fireEvent.click(screen.getByRole('tab', { name: 'Agent' }));
+    expect(screen.getByRole('heading', { name: 'No agent providers available' })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: 'Agent provider' })).toBeNull();
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' }).disabled,
+    ).toBe(true);
+  });
+
+  it('shows the configured provider without a mock or a preselected model', async () => {
+    server.availableProviders = ['claude'];
+    await openProjectAndSelect('clip-01');
+    fireEvent.click(screen.getByRole('tab', { name: 'Agent' }));
+    expect(screen.getByRole('combobox', { name: 'Agent provider' }).textContent).toContain(
+      'Claude Code CLI',
+    );
+    expect(screen.queryByText('Mock (CI)')).toBeNull();
+    expect(screen.getByText('Set a model in connection settings')).toBeTruthy();
   });
 });

@@ -72,3 +72,24 @@ docker run --rm --network none --read-only --user 10001:10001 \
 To run the acceptance test offline against a real synthetic composition, run this from `apps/server`: `KATOR_CLAUDE_OFFLINE=1 KATOR_CLAUDE_BINARY="$(readlink -f "$(command -v claude)")" pnpm exec vitest run src/claude-native-acceptance.test.ts --config ../../vitest.config.ts`. Add `KATOR_CLAUDE_READ_ONLY=1` for the read-only turn.
 
 The contained native profile uses `--claude-native-login`, `--claude-native-status`, `--claude-native-read` and `--claude-native-edit` on `verify-restricted-egress.mjs`. It uses no `--bare` and no API-key variables. See [the preflight](../../docs/gate-3-claude-preflight.md).
+
+### Launch Kator with native provider profiles
+
+This controlled Linux source run uses the same internal bridge and gateway as the Gate 3 acceptance tests. First create and sign in to the desired provider's dedicated profile using the native login procedure above. Set the chosen provider's `KATOR_CODEX_BINARY` or `KATOR_CLAUDE_BINARY` to the absolute native Linux binary and set its corresponding `KATOR_*_EFFORT` to an explicit value.
+
+```sh
+KATOR_LIVE_PROVIDER_CONSENT=1 node tests/gate-3-harness/verify-restricted-egress.mjs \
+  --native-app=codex,claude --launch-kator -- "path/to/My Film.kator" --media "path/to/footage"
+```
+
+Use `--native-app=codex` or `--native-app=claude` to configure one provider. Omit `--media` for an existing project and keep the harness terminal running. Follow the printed editor launch command, select a configured provider and model, and review the consent message before sending a prompt. The selected provider can receive the prompt and project tool results, including project metadata and media names. Keep prompts and project contents within the access and usage you are prepared to authorize.
+
+The harness supplies the verified bridge, gateway, image and provider volume names to the same application entry point as `pnpm kator`. If you already manage a verified Gate 3 gateway, the launcher also accepts `KATOR_PROVIDER_NETWORK_ID`, `KATOR_PROVIDER_GATEWAY_IPV4`, `KATOR_PROVIDER_IMAGE_ID` and `KATOR_PROVIDER_PROFILE_VOLUMES` (a JSON object keyed by `codex` and/or `claude`) alongside the same consent, binary and effort settings. It verifies the gateway and volumes before enabling the providers and again when a turn starts. The normal launcher uses no provider API-key fallback. This path does not establish production containment or provider terms acceptance.
+
+### Bounded authenticated acceptance
+
+Live acceptance requires separate authorization. Use synthetic media only and select `gpt-6.2-sol` with low effort for Codex, and `claude-opus-5-5` with medium effort for Claude. The launcher permits two Kator-initiated turns per provider per process, including native resume, with a 25-second execution timeout per turn. Kator makes zero automatic retries or model fallbacks. The turn budget resets when the launcher restarts and does not cap vendor billing or internal requests.
+
+For the interactive launcher run, bind the session to the editor and start with a prompt that requests `get_revision`, `ui_seek` to 1 second, then stages a trim of the synthetic clip. Check that the playhead moves and the project revision stays the same through staging. Inspect and explicitly approve the trim, then send one read-only follow-up in the same native conversation. Check the original file hash, reject a third turn, and close the launcher cleanly.
+
+The `--native-app` acceptance test uses the same launcher policy with a synthetic HTTP editor client. It verifies delivery and acknowledgement of the seek without a revision, checks the exact trim before approval, confirms native resume and turn-limit refusal, and checks original bytes and clean shutdown. Use the interactive launcher run to verify the browser playhead itself. Offline fixture tests do not count as authenticated acceptance.

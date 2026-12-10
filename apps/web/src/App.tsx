@@ -97,14 +97,25 @@ const PROVIDER_OPTIONS: readonly SelectOption<ProviderKind>[] = [
 ];
 
 export function App() {
-  const [provider, setProvider] = useState<ProviderKind>('mock');
-  const [model, setModel] = useState('mock-v1');
+  const [selection, setSelection] = useState<{ provider: ProviderKind; model: string } | null>(
+    null,
+  );
   const [prompt, setPrompt] = useState('');
-  const [consentGranted, setConsentGranted] = useState(false);
+  const [consentedProvider, setConsentedProvider] = useState<ProviderKind | null>(null);
   const [serverUrl, setServerUrl] = useState('http://127.0.0.1:4173');
   const [token, setToken] = useState('');
   const [projectId, setProjectId] = useState('');
   const [projectSnap, setProjectSnap] = useState<ProjectSnapshotResponse | null>(null);
+  const providerOptions = PROVIDER_OPTIONS.filter((option) =>
+    projectSnap?.availableProviders?.includes(option.value),
+  );
+  const provider =
+    providerOptions.find((option) => option.value === selection?.provider)?.value ??
+    providerOptions[0]?.value ??
+    null;
+  const model =
+    selection?.provider === provider ? selection.model : provider === 'mock' ? 'mock-v1' : '';
+  const consentGranted = provider !== null && consentedProvider === provider;
   const [sessionSnap, setSessionSnap] = useState<SessionSnapshotResponse | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatTurnMessage[]>([]);
   const [turnStartedAtMs, setTurnStartedAtMs] = useState<number | null>(null);
@@ -458,7 +469,8 @@ export function App() {
 
   async function handleSendMessage(overridePrompt?: string) {
     const text = (overridePrompt ?? prompt).trim();
-    if (!client || !projectId.trim() || !consentGranted || !text) return;
+    if (!client || !projectId.trim() || !provider || !model.trim() || !consentGranted || !text)
+      return;
     setRpcError(null);
     setPrompt('');
     const startedAt = Date.now();
@@ -984,7 +996,7 @@ export function App() {
     <AgentChatPanel
       settingsOpen={agentSettingsOpen}
       onSettingsOpenChange={setAgentSettingsOpen}
-      providerOptions={PROVIDER_OPTIONS}
+      providerOptions={providerOptions}
       provider={provider}
       model={model}
       prompt={prompt}
@@ -1004,15 +1016,26 @@ export function App() {
         rpcError ?? (mediaGrantError ? `Preview media unavailable: ${mediaGrantError}` : null)
       }
       onProviderChange={(nextProvider) => {
-        setProvider(nextProvider);
-        setConsentGranted(false);
+        setSelection({ provider: nextProvider, model: nextProvider === 'mock' ? 'mock-v1' : '' });
+        setConsentedProvider(null);
       }}
-      onModelChange={setModel}
+      onModelChange={(model) => {
+        if (provider) setSelection({ provider, model });
+      }}
       onPromptChange={setPrompt}
-      onConsentChange={setConsentGranted}
-      onServerUrlChange={setServerUrl}
-      onProjectIdChange={setProjectId}
-      onTokenChange={setToken}
+      onConsentChange={(allowed) => setConsentedProvider(allowed ? provider : null)}
+      onServerUrlChange={(value) => {
+        setServerUrl(value);
+        setConsentedProvider(null);
+      }}
+      onProjectIdChange={(value) => {
+        setProjectId(value);
+        setConsentedProvider(null);
+      }}
+      onTokenChange={(value) => {
+        setToken(value);
+        setConsentedProvider(null);
+      }}
       onRefreshProject={() => void handleRefreshProject()}
       onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
       onCancelSession={() => void handleCancelSession()}
