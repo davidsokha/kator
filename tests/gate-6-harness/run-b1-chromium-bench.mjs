@@ -325,17 +325,21 @@ async function runTrial(trialIndex, connectionPayload) {
         mediaErrors: 0,
         seekedCount: 0,
         presentedFrames: 0,
+        overlayAppearances: 0,
         presentedLatenciesMs: [],
         seekedLatenciesMs: [],
         pendingSeekStart: 0,
         lastPresentedMediaTime: null,
       };
+      const getActiveVideo = () =>
+        document.querySelector('video:not([data-preview-preload="next"])');
       const origDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
       if (origDesc && origDesc.set) {
         Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
           configurable: true,
           get: origDesc.get,
           set(val) {
+            if (this !== getActiveVideo()) return origDesc.set.call(this, val);
             const prev = origDesc.get.call(this);
             window.__katorBench.currentTimeWrites += 1;
             if (Math.abs(val - prev) <= 0.015) {
@@ -354,8 +358,11 @@ async function runTrial(trialIndex, connectionPayload) {
       const hookVideo = (v) => {
         if (v.__benchHooked) return;
         v.__benchHooked = true;
-        v.addEventListener('error', () => { window.__katorBench.mediaErrors += 1; });
+        v.addEventListener('error', () => {
+          if (v === getActiveVideo()) window.__katorBench.mediaErrors += 1;
+        });
         v.addEventListener('seeked', () => {
+          if (v !== getActiveVideo()) return;
           window.__katorBench.seekedCount += 1;
           const start = window.__katorBench.pendingSeekStart;
           if (start > 0) {
@@ -363,7 +370,8 @@ async function runTrial(trialIndex, connectionPayload) {
             if (dt >= 0 && dt < 10000) window.__katorBench.seekedLatenciesMs.push(dt);
           }
           if (typeof v.requestVideoFrameCallback === 'function') {
-            v.requestVideoFrameCallback((now, meta) => {
+            v.requestVideoFrameCallback((_now, meta) => {
+              if (v !== getActiveVideo()) return;
               window.__katorBench.presentedFrames += 1;
               window.__katorBench.lastPresentedMediaTime = Number(meta.mediaTime.toFixed(3));
               if (start > 0) {
@@ -385,6 +393,9 @@ async function runTrial(trialIndex, connectionPayload) {
               window.__katorBench.videoMounts += 1;
               hookVideo(n);
             } else if (n.querySelectorAll) {
+              if (n.getAttribute?.('data-contact-sheet-overlay') === 'true') {
+                window.__katorBench.overlayAppearances += 1;
+              }
               n.querySelectorAll('video').forEach((v) => {
                 window.__katorBench.videoMounts += 1;
                 hookVideo(v);
@@ -462,14 +473,15 @@ async function runTrial(trialIndex, connectionPayload) {
       button: 'left',
       clickCount: 1,
     });
-    await sleep(600);
+    await sleep(1500);
 
     const stats = await cdp.eval(`(() => {
-      const v = document.querySelector('video');
+      const v = document.querySelector('video:not([data-preview-preload="next"])');
       return {
         ...window.__katorBench,
         liveVideoCount: document.querySelectorAll('video').length,
         preloadAttr: v ? v.getAttribute('preload') : null,
+        usingProxySrc: v ? String(v.getAttribute('src') || '').includes('/proxy?') : false,
         finalCurrentTime: v ? Number(v.currentTime.toFixed(3)) : null,
         finalReadyState: v ? v.readyState : null,
       };
@@ -487,6 +499,8 @@ async function runTrial(trialIndex, connectionPayload) {
       videoMounts: stats.videoMounts,
       liveVideoCount: stats.liveVideoCount,
       preloadAttr: stats.preloadAttr,
+      usingProxySrc: stats.usingProxySrc,
+      overlayAppearances: stats.overlayAppearances,
       currentTimeWrites: stats.currentTimeWrites,
       nonNoOpSeeks: stats.nonNoOpSeeks,
       noOpWrites: stats.noOpWrites,
