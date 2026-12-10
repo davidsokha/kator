@@ -2235,3 +2235,8 @@
 .kator-preview-video[data-hidden='true'] {
   visibility: hidden;
 }
+
+.kator-timeline-track-lane[data-drop-target='true'] {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: -2px;
+}

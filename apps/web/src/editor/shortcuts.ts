@@ -35,6 +35,16 @@ export const EDITOR_SHORTCUTS: readonly ShortcutBinding[] = [
     keys: 'Alt+ArrowRight',
     description: 'Move the selected clip forward 1 frame',
   },
+  {
+    id: 'insert_media',
+    keys: 'I',
+    description: 'Insert selected media at the playhead on the first compatible unlocked track',
+  },
+  {
+    id: 'remove',
+    keys: 'Delete / Backspace',
+    description: 'Remove selected timeline clips, leaving gaps',
+  },
   { id: 'undo', keys: 'Ctrl+Z', description: 'Undo the last accepted edit' },
   { id: 'redo', keys: 'Ctrl+Shift+Z / Ctrl+Y', description: 'Redo' },
 ];
@@ -42,6 +52,8 @@ export const EDITOR_SHORTCUTS: readonly ShortcutBinding[] = [
 /** A manual edit requested from the keyboard or toolbar. Planned by `planEditIntent`. */
 export type EditIntent =
   | { readonly kind: 'split' }
+  | { readonly kind: 'remove' }
+  | { readonly kind: 'insert_media' }
   | { readonly kind: 'trim_to_playhead'; readonly edge: 'start' | 'end' }
   | { readonly kind: 'nudge'; readonly frames: number };
 
@@ -60,6 +72,7 @@ export interface ShortcutKeyEventLike {
   readonly metaKey?: boolean;
   readonly altKey?: boolean;
   readonly defaultPrevented?: boolean;
+  readonly repeat?: boolean;
   readonly target?: EventTarget | ShortcutTargetLike | null;
 }
 
@@ -290,6 +303,8 @@ export function resolveEditShortcut(
   if (event.defaultPrevented || event.ctrlKey || event.metaKey) return null;
   if (shouldSuppressShortcut(event.target, event.key)) return null;
   if (event.altKey) return null;
+  if (event.key === 'Delete' || event.key === 'Backspace')
+    return event.repeat ? null : { kind: 'remove' };
   const second = Math.max(1, Math.round(fpsNumerator / fpsDenominator));
   // Comma and period nudge by a frame; with Shift they arrive as < and > and nudge by a second.
   if (event.key === ',') return { kind: 'nudge', frames: -1 };
@@ -298,6 +313,7 @@ export function resolveEditShortcut(
   if (event.key === '>') return { kind: 'nudge', frames: second };
   if (event.shiftKey) return null;
   const key = event.key.toLowerCase();
+  if (key === 'i') return { kind: 'insert_media' };
   if (key === 's') return { kind: 'split' };
   if (key === 'q') return { kind: 'trim_to_playhead', edge: 'start' };
   if (key === 'w') return { kind: 'trim_to_playhead', edge: 'end' };

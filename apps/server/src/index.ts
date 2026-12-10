@@ -392,9 +392,21 @@ async function handleProjectApiRequest(
     const body = await readJsonBody(req);
     const reqId =
       typeof body['requestId'] === 'string' ? body['requestId'] : `restore-${Date.now()}`;
+    const expectedRevision = body['expectedRevision'];
+    if (
+      expectedRevision !== undefined &&
+      (typeof expectedRevision !== 'string' || !expectedRevision)
+    ) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'Invalid expected restore revision',
+        400,
+      );
+    }
     const restored = await projectManager.restoreCheckpoint(
       decodeRouteSegment(restoreMatch[1]),
       reqId,
+      expectedRevision,
     );
     writeJson(res, 200, restored);
     return;

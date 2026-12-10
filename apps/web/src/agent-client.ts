@@ -356,11 +356,15 @@ export class KatorAgentRpcClient {
     );
   }
 
-  restoreCheckpoint(projectId: string, checkpointId: string, requestId?: string): Promise<unknown> {
+  restoreCheckpoint(
+    projectId: string,
+    checkpointId: string,
+    options: { expectedRevision: string },
+  ): Promise<unknown> {
     return this.request(
       'POST',
       `/api/projects/${encodeURIComponent(projectId)}/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
-      requestId ? { requestId } : {},
+      options,
     );
   }
 

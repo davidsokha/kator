@@ -16,7 +16,7 @@ Experimental Phase 0 source-runnable prototype; no installer or supported releas
 
 - Create and reopen local projects; link original video, image and audio files without copying or modifying them. Detect missing or changed originals on reopen.
 - React editing workspace with media bin, preview, DOM timeline, inspector, agent chat and proposal review.
-- Move, trim, split and nudge clips; revision-aware undo/redo; optimistic manual edits with ordered server validation and rollback on refusal.
+- Insert registered media, remove selected clips without ripple, move, trim, split and nudge clips; revision-aware undo/redo; optimistic manual edits with ordered server validation and rollback on refusal.
 - Change stage dimensions, resize track rows, lock, mute or hide tracks. Mute/hide currently affect preview only; export parity is pending.
 - Server-generated audio waveform peaks, media thumbnails and timeline filmstrips, under the same per-asset grant as preview media.
 - Server-side proposal staging, review, checkpoint/restore and native Codex/Claude adapters. Both providers passed controlled application-path acceptance using their own sign-in; the normal project launcher does not yet register providers.
@@ -40,7 +40,7 @@ pnpm kator "path/to/My Film.kator"
 
 Files directly inside the media folder are linked in place. Video and image clips are placed end to end at the first video's frame rate; audio files are registered but not placed automatically. Import into an existing project is not supported. Runtime and recovery state live outside the project folder (`KATOR_STATE_DIR` overrides the location). The launcher refuses live agent requests rather than silently using a mock or paid API.
 
-Drag clips or their edges to move or trim. Use S to split, Q/W to trim to the playhead, comma/period to nudge, Space to play/pause and Ctrl/Cmd+Z to undo. Manual undo reverses the affected edit; checkpoint restore and proposal-approval undo use checkpoint restoration. The server owns accepted creative revisions.
+Drag clips or their edges to move or trim. Drag a media item onto a compatible unlocked timeline track to place its source range, or select one media item and press I to insert it at the playhead on the first compatible unlocked track. Delete/Backspace removes selected timeline clips and leaves gaps; originals stay registered and unchanged. Use S to split, Q/W to trim to the playhead, comma/period to nudge, Space to play/pause and Ctrl/Cmd+Z to undo. Insertion undo removes the inserted clip. Deletion undo restores the checkpoint immediately before the deletion when the active revision matches the expected state, including after a verified local undo returns to that state. If a newer edit still changes the state, Undo refuses and explicit checkpoint restoration remains available in Review. Other manual undo reverses the affected edit; checkpoint restore and proposal-approval undo use checkpoint restoration. The server owns accepted creative revisions.
 
 ## Architecture
 

@@ -1,5 +1,6 @@
 import type { EditCommand } from '@kator/contracts';
-import { invertEditCommands, type ParsedFilmDocument } from '@kator/core';
+import { canonicalJson, invertEditCommands, type ParsedFilmDocument } from '@kator/core';
+import type { ProjectState } from './optimistic-edit.js';
 
 /**
  * One undo or redo step for this browser session. A `commands` step is sent through the normal
@@ -10,7 +11,13 @@ import { invertEditCommands, type ParsedFilmDocument } from '@kator/core';
  */
 export type HistoryStep =
   | { readonly kind: 'commands'; readonly commands: readonly EditCommand[] }
-  | { readonly kind: 'restore'; readonly revisionId: string };
+  | {
+      readonly kind: 'restore';
+      readonly revisionId: string;
+      readonly expectedRevision: string;
+      readonly expectedStateId: string;
+      readonly restoredStateId: string;
+    };
 
 export interface EditHistory {
   readonly undo: readonly HistoryStep[];
@@ -27,19 +34,35 @@ export function pushHistoryStep(stack: readonly HistoryStep[], step: HistoryStep
   return next.length > MAX_HISTORY_STEPS ? next.slice(next.length - MAX_HISTORY_STEPS) : next;
 }
 
-/**
- * The step that reverses `commands` applied to `before`. Falls back to restoring
- * `baseRevision` only when the commands cannot be reversed by clip.
- */
+/** A null inverse needs a checkpoint pair recorded after the server accepts the edit. */
 export function reverseStepFor(
-  before: ParsedFilmDocument | undefined,
+  before: ParsedFilmDocument,
   commands: readonly EditCommand[],
-  baseRevision: string,
-): HistoryStep {
-  const inverse = before ? invertEditCommands(before, commands) : null;
-  return inverse && inverse.length > 0
-    ? { kind: 'commands', commands: inverse }
-    : { kind: 'restore', revisionId: baseRevision };
+): Extract<HistoryStep, { kind: 'commands' }> | null {
+  const inverse = invertEditCommands(before, commands);
+  return inverse && inverse.length > 0 ? { kind: 'commands', commands: inverse } : null;
+}
+
+/**
+ * Compare accepted composition and metadata after a local inverse. Raw element formatting and
+ * the revision ID can change when the same edit is serialized again. Parsed attributes, timing,
+ * clip order, media registrations and locks all remain part of the comparison.
+ */
+export function sameHistoryContent(before: ProjectState, after: ProjectState): boolean {
+  const content = ({ metadata, document }: ProjectState) => ({
+    metadata: { ...metadata, activeRevision: undefined },
+    document: {
+      ...document,
+      tracks: document.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map(({ rawElement: _raw, src: _src, attrs, ...clip }) => {
+          const { id: _id, src: _source, at: _at, disabled: _disabled, ...otherAttrs } = attrs;
+          return { ...clip, attrs: otherAttrs };
+        }),
+      })),
+    },
+  });
+  return canonicalJson(content(before)) === canonicalJson(content(after));
 }
 
 function errorCode(message: string): string {

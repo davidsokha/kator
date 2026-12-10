@@ -1,0 +1,63 @@
+# Gate 5 — Shared editing and economy workflow evidence
+
+Status: **not accepted**. PR A implements the editing-contract slice; the remaining Gate 5 work and live economy evaluation are outstanding. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
+
+## Scope and decision
+
+Base: `81ba6fd` (accepted Gate 4 documentation closure). [ADR-G5-01](08-roadmap-decisions.md#adr-g5-01--insert-and-remove-through-the-shared-editing-contract) records the owner's 2026-12-10 direction. Insert/remove extend the existing compiler, human-edit queue and agent proposal schema. They add no package, persistent timeline, provider SDK or network request.
+
+Acceptance checks for PR A:
+
+- Registered media insertion with explicit ID, track, placement and source range; video/still and audio track restrictions.
+- Non-ripple removal, unchanged other clip positions, refusal of all property/element and track locks.
+- Shared human/agent validation, whole-batch refusal, stale revision and duplicate-request safety.
+- Staging/rejection leave accepted state unchanged; approval, restart and checkpoint restore retain stable IDs and original bytes.
+- Delete, media drag/drop and keyboard insertion use the existing revision-aware editor queue.
+- Existing visual baselines remain unchanged; new visual baselines are not approved by this work.
+
+## Verification record
+
+Tested implementation: `29d3340`; final browser-readiness correction and test tree: `8f798f84fc362a933127c3730e85e50ed0ac7bd4`. Environment: Linux x64, Node `22.23.2`, pnpm `11.20.0`; browser/FFmpeg/font checks use the existing pinned Playwright harness. Routine tests use synthetic local media and mock providers only; no live provider call, new consent or usage budget is assumed.
+
+| Command | Outcome |
+| --- | --- |
+| `pnpm check:baseline` | Passed |
+| `pnpm fmt:check` | Passed |
+| `pnpm typecheck` | Passed |
+| `pnpm build` | Passed; existing web bundle-size warning |
+| `pnpm --filter @kator/contracts test` | 1 passed |
+| `pnpm --filter @kator/core test` | 47 passed |
+| `pnpm --filter @kator/server test` | 102 passed, 5 live-provider tests skipped on final rerun |
+| `pnpm --filter @kator/web test` | 132 passed; manifest matches 24 baseline files |
+| `pnpm --filter @kator/web baselines:check` | Passed; 24 approved files unchanged |
+| `pnpm --filter @kator/web test:e2e` | Final full run: 34 passed, 1 failed on Chromium `net::ERR_NETWORK_CHANGED` during compact agent session start; targeted rerun passed (1/1) |
+
+The first browser run passed 30/34 and failed four existing cases: two locked-track assertions read the server revision before optimistic changes committed, and two missing-media screenshots captured different filmstrip geometry before asynchronous media drawing settled. `728fa5f` changes only test readiness: poll the server revision and wait for synthetic video sprites, which load through `Image()` outside `document.images`. The next full run passed 33/35 (including the new foreign-drop/cancel check); locked-track cases passed, but both missing-media cases still differed. Traces showed waveform arrival changes the filmstrip's available height. `8f798f8` also waits for the known audible fixture's waveform; both missing-media cases then passed in a focused rerun (`pnpm --filter @kator/web exec playwright test visual.e2e.ts --grep 'missing media'`). The final full run at `8f798f8` passed 34/35, including all locked/missing-media cases. Its compact agent-error case failed before the intended error state because the session POST returned Chromium `net::ERR_NETWORK_CHANGED`; the trace's network failure is distinct from a model/tool failure. `pnpm --filter @kator/web exec playwright test visual.e2e.ts --grep 'agent panel compact.*agent error'` then passed 1/1. Thus all 35 cases passed across the final full run and this focused rerun; a single uninterrupted 35/35 pass is not claimed. No screenshot pixels, comparison tolerances, production waveform or filmstrip code were changed.
+
+During development, test helper mistakes (wrong reopen signature and treating a keyed fixture result as an array) were fixed. A concurrent server/web run reproduced two five-second `media-proxy.test.ts` timeouts, followed by a cleanup-related ENOENT from its unfinished HTTP request. This is a failed run, not a pass. The previously recorded Gate 6 timeout issue is not fixed here and performance thresholds/timeouts are unchanged.
+
+## Limits and review gaps
+
+- Deletion undo uses the existing whole-checkpoint restoration fallback, with a check on the active revision. When a later edit still changes the project state, the UI refuses automatic restoration and leaves the checkpoint available in Review. A verified local inverse can return the project to the expected state under a new revision. Insertion undo is clip-scoped. This is documented in the README and ADR. Selective restoration of arbitrary attributes/procedural clips is deferred.
+- Existing implicit track/media-kind conventions are shared between UI projection and core. Explicit persisted kind metadata is not introduced. Unusual imported codecs/track IDs remain subject to those conventions.
+- Placement uses the full registered duration where it fits the persisted format and a whole-frame endpoint within the source otherwise. Overlaps are permitted; no snapping or ripple is introduced.
+- Existing compact/standard/full-HD fixtures protect the accepted shell. The transient drop outline and new inserted/deleted states have no new owner-approved screenshot baselines; behavioral browser checks cover the interactions. New visual baseline approval is not claimed.
+- Provider registration, actual Codex/Claude execution through `pnpm kator`, context/contact sheets, distinct templates, rough cut/lint/repair, expanded proposal review, diagnostics export and consented economy evaluation remain outstanding.
+- Import into existing projects remains unsupported; integrated editor export remains mandatory Gate 6 work. No production or gate acceptance is implied.
+
+## PR A review fixes
+
+Tested code: `7be5e1da302b20609cb1bf0ba9e8dabb5d089471`. Regression coverage verifies that serialized insertion ranges which collapse or overrun are refused, that invalid insertion leaves canonical state and revision intact, and that media with misleading filenames or ALAC audio goes on the track used by the import policy. App tests hold a prior move while Delete is queued and verify that Undo keeps the accepted move. The real browser and server also verify that Delete undo refuses to roll back a later edit.
+
+- `pnpm check:baseline`, `pnpm fmt:check`, `pnpm typecheck`, and `pnpm build` passed.
+- `pnpm --filter @kator/contracts test`, `pnpm --filter @kator/core test`, `pnpm --filter @kator/server test`, and `pnpm --filter @kator/web test` passed with 285 tests total and five live-provider tests skipped. The web check verified all 24 approved screenshot files.
+- `pnpm --filter @kator/web exec playwright test interaction.e2e.ts --grep 'insert and remove|foreign media'` passed all four cases. This follow-up used the focused interaction suite. The preceding full browser results above remain associated with their original commit.
+
+## Sequential undo and redo review
+
+Tested tree: `1920eec65d89ed4df1e91f6b12e2eae2d8b7842b`. A confirmed local command inverse can establish that a new revision represents an earlier history state. The inverse must start from the recorded state and reproduce the accepted composition and project metadata, including locks and media references. The checkpoint restore still uses the actual active revision for the server's compare-and-restore guard. An external revision breaks the chain.
+
+- Formatting, type checking, build and the documentation baseline passed for the implementation at `93a78df`. The follow-up changes only the browser fixture's nudge direction.
+- `pnpm --filter @kator/web test` passed 138 tests and verified all 24 baseline files. Tests cover Delete followed by a move or trim, repeated undo and redo, and an external edit followed by local command undo.
+- The first browser run was stopped after the new test tried to move into an adjacent clip and the editor correctly refused. The corrected test moves into the gap and passed `pnpm --filter @kator/web exec playwright test interaction.e2e.ts --grep 'undo and redo cross'`.
+- The final full run of `pnpm --filter @kator/web test:e2e` passed all 37 Chromium cases in 3.0 minutes, including undo and redo across deletion, move, and trim and rejection after another client edits. The manifest matched all 24 approved baselines. No screenshot or comparison tolerance changed.

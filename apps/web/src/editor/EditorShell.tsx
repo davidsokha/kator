@@ -48,7 +48,7 @@ function pickKeyFields(event: globalThis.KeyboardEvent) {
     target: event.target,
   };
 }
-import { planEditIntent, type PlannedEdit } from './edit-planning.js';
+import { planInsertMedia, toFrames, planEditIntent, type PlannedEdit } from './edit-planning.js';
 import {
   createInitialWorkspaceState,
   formatTimecode,
@@ -539,7 +539,27 @@ export function EditorShell({
   );
   const runEditIntent = (intent: EditIntent) => {
     if (!project || !canSubmitEdits) return;
-    const plan = planEditIntent(project, intent, state.playhead, state.timelineSelection);
+    if (intent.kind === 'remove' && state.activeSelectionContext !== 'timeline') return;
+    const media =
+      intent.kind === 'insert_media' &&
+      state.activeSelectionContext === 'media' &&
+      state.mediaSelection.length === 1
+        ? project.media.find((item) => item.id === state.mediaSelection[0])
+        : undefined;
+    const track = media
+      ? project.tracks.find(
+          (item) => !item.locked && item.kind === (media.kind === 'audio' ? 'audio' : 'video'),
+        )
+      : undefined;
+    const plan =
+      intent.kind === 'insert_media'
+        ? media && track
+          ? planInsertMedia(project, media.id, track.id, toFrames(state.playhead, project))
+          : {
+              ok: false as const,
+              reason: 'Select one media item and an unlocked compatible track must exist.',
+            }
+        : planEditIntent(project, intent, state.playhead, state.timelineSelection);
     if (!plan.ok) {
       setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
       return;

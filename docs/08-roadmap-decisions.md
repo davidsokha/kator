@@ -31,8 +31,8 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | D09 | Baseline | Shared read-only original media; Git tracks lightweight creative docs | Asset portability or recovery evidence |
 | D10 | Baseline | Staged proposals, explicit review, stale rejection, override/lock protection | Refine merge UX, not integrity invariant |
 | D11 | Baseline | Local analysis, semantic plans, parameterized templates and deterministic lint enable economy models | Benchmark tunes tools and context, not goal |
-| D12 | Proposed | Three initial templates: editorial title, lower third, callout | Gate 5 selects minimal practical set |
-| D13 | Proposed | Explicit model selection, one repair attempt, no automatic escalation in Phase 0 | Agent evaluation and user budget policy |
+| D12 | Baseline | Three initial templates: editorial title, lower third, callout; owner confirmed the set on 2026-12-10, with visual designs still to review | Gate 5 rendering and parameter fixtures |
+| D13 | Baseline | Explicit model selection, maximum one bounded repair attempt, no automatic escalation in Phase 0; owner direction 2026-12-10 | Live-run consent and budget remain separate decisions |
 | D14 | Deferred | Custom Canvas timeline, native NLE, Rust/Tauri migration | Profiled performance limit and alternative comparison |
 | D15 | Deferred | Parallel delegation/worktrees, remote/Tailscale and mobile editing | Stable v0.1 and clear demand |
 | D16 | Baseline | Generated code and agent writes isolated; no inherited host privileges | No relaxation without threat-model review |
@@ -212,7 +212,31 @@ Keep the canonical composition, server command validation, staged proposals and 
 
 **Revisit trigger:** UI command latency or frequency outgrows long-polling, Electron packaging replaces HTTP with IPC, or an agent needs a UI capability beyond the four tools above.
 
-### ADR-G6-01 — Kator-owned FFmpeg authoritative export engine (2026-12-10)
+## Gate 5 scope direction — 2026-12-10
+
+Owner direction establishes the editing contract first, then normal-entry-point Codex/Claude integration using existing authenticated CLIs, deterministic time sampling and labelled contact sheets, the D12 template set, thin rough-cut orchestration with deterministic lint and at most one repair, revision-derived proposal review, and bounded local diagnostics/economy evidence. Existing authenticated sessions do not constitute live-run consent: model selection and usage budget remain explicit before execution. Import into existing projects is deferred to Phase 1 unless Phase 0 acceptance requires it; editor export remains mandatory Gate 6 work. No scene-detection subsystem, vector database, additional provider/authentication architecture, autonomous multi-agent loop, cloud telemetry, marketplace or ripple engine is implied. Gate 4 baselines stay frozen; Gate 6 preview optimization stays frozen except for previously identified acceptance blockers and correctness fixes.
+
+## ADR-G5-01 — Insert and remove through the shared editing contract
+
+**Status:** accepted owner direction, 2026-12-10. Implementation and acceptance evidence remain separate in the [Gate 5 evidence](gate-5-evidence.md).
+
+**Problem:** trim/move/split/join cannot place registered media or remove a clip. Manual deletion, media placement and downstream rough-cut assembly need these primitives.
+
+**Decision:** add `insertClip {clipId, mediaId, trackId, at, sourceIn, sourceOut}` and `removeClip {clipId}` to the existing runtime-validated command union. Both human edits and agent proposals use the same compiler, revision checks, atomic commit, idempotency and recovery paths. No new engine, timeline store, package or provider dependency.
+
+Insertion uses only an approved registry media ID; the compiler resolves the alias and tag. It requires a fresh clip ID, existing unlocked compatible track, nonnegative position and a positive half-open source interval inside the registered duration. Import, editor projection and insertion share the supported media extensions. Phase 0 track classification determines compatibility: audio goes on audio tracks, video/stills on video tracks; procedural overlays remain template-only. Overlaps and gaps are allowed without moving other clips.
+
+Removal leaves a gap and does not modify media, shot files, other clip positions, the asset registry or history. Any track, clip, property or element lock blocks removal; locks must never silently lose their target. Insertion cannot reuse an identity with outstanding locks. The server owns request deduplication; duplicate clip IDs inside a batch are refused.
+
+Delete/Backspace acts only on timeline selection outside form/modal contexts. Media drag/drop commits once; Escape/native drag cancellation commits nothing. `I` inserts one selected media item at the playhead on the first compatible unlocked track. Gestures and highlighting are transient. Placement uses the full registered source range where it fits the persisted time format. If rounding would extend the clip past the source, placement uses the last whole project frame within bounds.
+
+Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback to preserve arbitrary clip attributes and procedural documents. Undo records the confirmed revision immediately before and after the edit. The server compares the expected active revision inside the mutation lock. An accepted local command undo or redo can establish an equivalent state when it starts from a verified local history state and reproduces the earlier composition and metadata. Checkpoint undo still submits the current revision for the server guard. Users can explicitly choose an older checkpoint in Review. Selective inverse restoration of arbitrary removed clips is deferred rather than introducing a privileged raw-HTML edit command. Checkpoint restoration creates a new revision.
+
+**Scope:** PR A only. Import into existing projects stays deferred; integrated editor export belongs to Gate 6. Provider registration, compact context, templates, rough cut/lint/repair, proposal review and diagnostics/economy remain subsequent Gate 5 slices. No live model execution is authorized by this ADR.
+
+**Revisit:** need for explicit track/media-kind metadata, selective deletion undo, ripple editing or clip restoration across intervening edits. These require a separately tested contract decision.
+
+## ADR-G6-01 — Kator-owned FFmpeg authoritative export engine (2026-12-10)
 
 - **Status:** Accepted by owner (supersedes the rendering portion of D05 and ADR-G4-01; preserves historical Gate 2 feasibility evidence and `film.html` format compatibility).
 - **Decision:** Kator owns its authoritative export engine built directly on FFmpeg (`apps/server/src/media-export.ts`), consuming canonical `film.html` and `@kator/core` rational timing/composition semantics. OpenFilm is removed as a planned runtime dependency.
