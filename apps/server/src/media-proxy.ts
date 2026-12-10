@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -340,43 +340,100 @@ export function parseFpsRational(value: string | undefined): number | null {
 }
 
 /**
- * Probes source video timing via ffprobe and enforces the initial Phase 0 CFR proxy profile.
- * Refuses variable-frame-rate (VFR) sources where `avg_frame_rate` diverges from `r_frame_rate`
- * by > 2% so Kator falls back safely to original-media playback instead of silently shifting edits.
+ * Asynchronously probes source video timing via ffprobe and applies an initial Phase 0
+ * CFR screening heuristic (refuses >2% divergence between `r_frame_rate` and `avg_frame_rate`).
+ * Cancellable via `signal` so it never blocks the Node.js event loop or server shutdown.
  */
 export function assertSupportedSourceTiming(
   sourcePath: string,
-  ffprobeBin = 'ffprobe',
-): { readonly fps: number } {
-  const probe = spawnSync(
-    ffprobeBin,
-    [
-      '-v',
-      'error',
-      '-select_streams',
-      'v:0',
-      '-show_entries',
-      'stream=r_frame_rate,avg_frame_rate',
-      '-of',
-      'json',
-      sourcePath,
-    ],
-    { encoding: 'utf8', timeout: 10_000 },
-  );
-  if (probe.status !== 0) {
-    throw new Error('SOURCE_TIMING_PROBE_FAILED');
-  }
-  const parsed = JSON.parse(probe.stdout) as {
-    streams?: { r_frame_rate?: string; avg_frame_rate?: string }[];
-  };
-  const stream = parsed.streams?.[0];
-  const rFps = parseFpsRational(stream?.r_frame_rate);
-  const avgFps = parseFpsRational(stream?.avg_frame_rate);
-  if (!rFps) throw new Error('SOURCE_TIMING_PROBE_FAILED');
-  if (avgFps && Math.abs(rFps - avgFps) / rFps > 0.02) {
-    throw new Error('UNSUPPORTED_VFR_TIMING');
-  }
-  return { fps: avgFps ?? rFps };
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  } = {},
+): Promise<{ readonly fps: number }> {
+  const bin = options.ffprobeBin ?? 'ffprobe';
+  const timeoutMs = options.timeoutMs ?? 10_000;
+  return new Promise<{ readonly fps: number }>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new Error('FFprobe job aborted'));
+      return;
+    }
+    const child = spawn(
+      bin,
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'stream=r_frame_rate,avg_frame_rate',
+        '-of',
+        'json',
+        sourcePath,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const stdoutChunks: Buffer[] = [];
+    let settled = false;
+    let pendingError: Error | null = null;
+
+    const finish = (err?: Error, value?: { readonly fps: number }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(value!);
+    };
+
+    const killAndWait = (err: Error) => {
+      if (pendingError) return;
+      pendingError = err;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      setTimeout(() => finish(err), 2000).unref();
+    };
+
+    const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => killAndWait(new Error('SOURCE_TIMING_PROBE_FAILED')), timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+    child.on('error', () => finish(pendingError ?? new Error('SOURCE_TIMING_PROBE_FAILED')));
+    child.on('close', (code) => {
+      if (pendingError) {
+        finish(pendingError);
+        return;
+      }
+      if (code !== 0) {
+        finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(Buffer.concat(stdoutChunks).toString('utf8')) as {
+          streams?: { r_frame_rate?: string; avg_frame_rate?: string }[];
+        };
+        const stream = parsed.streams?.[0];
+        const rFps = parseFpsRational(stream?.r_frame_rate);
+        const avgFps = parseFpsRational(stream?.avg_frame_rate);
+        if (!rFps) {
+          finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
+          return;
+        }
+        if (avgFps && Math.abs(rFps - avgFps) / rFps > 0.02) {
+          finish(new Error('UNSUPPORTED_VFR_TIMING'));
+          return;
+        }
+        finish(undefined, { fps: avgFps ?? rFps });
+      } catch {
+        finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
+      }
+    });
+  });
 }
 
 /** Checks that `dir` has at least `minBytes` of available disk headroom. */
@@ -655,7 +712,7 @@ export class MediaProxyManager {
       fingerprint: input.fingerprint,
       signal: input.signal,
       produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
-        const timing = assertSupportedSourceTiming(input.sourcePath);
+        const timing = await assertSupportedSourceTiming(input.sourcePath, { signal: jobSignal });
         const effectiveFps = input.fps ?? timing.fps;
         const encoder: VideoEncoderBackend = input.forceSoftware
           ? 'libx264'
