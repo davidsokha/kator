@@ -13,7 +13,7 @@ import type {
   UiCommandEnvelope,
   UiCommandResult,
 } from '@kator/contracts';
-import type { ParsedFilmDocument } from '@kator/core';
+import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 
 export interface ProjectSnapshotResponse {
   readonly metadata: ProjectMetadata;
@@ -170,20 +170,14 @@ export class KatorAgentRpcClient {
     }));
   }
 
-  /** A template clip's PNG for the preview, as drawn for `revision` (refused if not active). */
-  async getTemplateImage(
-    projectId: string,
-    clipId: string,
-    revision: string,
+  private async fetchTemplatePng(
+    endpoint: string,
     signal?: AbortSignal,
   ): Promise<{ image: Blob; durationSeconds: number }> {
-    const res = await fetch(
-      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/templates/${encodeURIComponent(clipId)}?revision=${encodeURIComponent(revision)}`,
-      {
-        headers: { authorization: `Bearer ${this.conn.capabilityToken}` },
-        ...(signal ? { signal } : {}),
-      },
-    );
+    const res = await fetch(endpoint, {
+      headers: { authorization: `Bearer ${this.conn.capabilityToken}` },
+      ...(signal ? { signal } : {}),
+    });
     if (!res.ok) {
       let code = 'TEMPLATE_RENDER_FAILED';
       let message = res.statusText;
@@ -196,12 +190,48 @@ export class KatorAgentRpcClient {
       }
       throw new KatorRpcError(code, res.status, message);
     }
-    // The template's own duration, which the preview's fade uses, as export does.
     const durationSeconds = Number(res.headers.get('x-kator-template-duration'));
     if (!(durationSeconds > 0)) {
       throw new KatorRpcError('TEMPLATE_RENDER_FAILED', res.status, 'No template duration');
     }
     return { image: await res.blob(), durationSeconds };
+  }
+
+  /** A template clip's PNG for the preview, as drawn for `revision` (refused if not active). */
+  async getTemplateImage(
+    projectId: string,
+    clipId: string,
+    revision: string,
+    signal?: AbortSignal,
+  ): Promise<{ image: Blob; durationSeconds: number }> {
+    return this.fetchTemplatePng(
+      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/templates/${encodeURIComponent(clipId)}?revision=${encodeURIComponent(revision)}`,
+      signal,
+    );
+  }
+
+  /** Non-destructive template PNG for a staged proposal's "After" preview. */
+  async getProposalTemplateImage(
+    projectId: string,
+    proposalId: string,
+    clipId: string,
+    baseRevision: string,
+    signal?: AbortSignal,
+  ): Promise<{ image: Blob; durationSeconds: number }> {
+    return this.fetchTemplatePng(
+      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/proposals/${encodeURIComponent(proposalId)}/templates/${encodeURIComponent(clipId)}?baseRevision=${encodeURIComponent(baseRevision)}`,
+      signal,
+    );
+  }
+
+  async getProposalReview(
+    projectId: string,
+    proposalId: string,
+  ): Promise<{ readonly proposal: ProposalRecord; readonly comparison: ProposalComparison }> {
+    return this.request(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/proposals/${encodeURIComponent(proposalId)}/review`,
+    );
   }
 
   startSession(input: {

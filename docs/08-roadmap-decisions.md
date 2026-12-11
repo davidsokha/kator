@@ -314,6 +314,20 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 
 **Revisit:** when multi-track audio assembly or PR F proposal review UI needs richer structured diagnostics.
 
+## ADR-G5-05 — Revision-derived proposal review and non-destructive before/after preview
+
+**Status:** implemented in Gate 5 PR F (2026-12-11) on `main` (`954c497`). Ready for review; not a Gate 5 pass.
+
+**Problem:** `AgentChatPanel` and the right-panel Review tab previously showed only clip counts, total delta seconds, and diagnostic counts without explaining added/removed/moved/trimmed clips, template changes, lock conflicts, persisted lint warnings/repairs, or letting the reviewer preview the proposed result non-destructively before approving.
+
+**Decision:**
+
+- **Revision-derived comparison in Core.** `buildProposalComparison` (`packages/kator-core/src/proposal-diff.ts`) compiles `proposal.commands` against the current canonical `film.html` via `validateAndCompileEditBatch` and diffs the base and compiled `ParsedFilmDocument`s—never trusting the agent's summary text. It reports added, removed, moved, and trimmed clips, template changes, stage changes, duration delta, lock conflicts, and stale-revision status.
+- **Read-only server review and template preview endpoints.** `GET /api/projects/:id/proposals/:proposalId/review` returns `{ proposal, comparison }`, and `GET /api/projects/:id/proposals/:proposalId/templates/:clipId?baseRevision=...` rasterizes proposed templates in memory via the existing `MediaProxyManager.ensureTemplateRaster` cache without writing to `film.html`, `shots/`, or `activeRevision`.
+- **Non-destructive Before/After preview in the existing editor.** `ProposalReviewPanel` (`apps/web/src/editor/ProposalReviewPanel.tsx`) renders inside `RightPanel`'s `#panel-review` using existing UI primitives. Toggling `After` passes the compiled `proposedDocument` as a transient `previewProject` to `PreviewMonitor` (clamping the preview playhead to the proposed duration without creating revisions or altering the canonical timeline). Whole-proposal approval/rejection, hash verification, and stale-revision refusal remain unchanged.
+
+**Revisit:** when multi-proposal queuing or richer visual diff overlays on the timeline are needed post-Phase 0.
+
 ## ADR-G6-01 — Kator-owned FFmpeg authoritative export engine (2026-12-10)
 
 - **Status:** Accepted by owner (supersedes the rendering portion of D05 and ADR-G4-01; preserves historical Gate 2 feasibility evidence and `film.html` format compatibility).

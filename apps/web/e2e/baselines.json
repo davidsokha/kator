@@ -1,6 +1,12 @@
 {
   "policy": "Screenshot baselines for apps/web/e2e. Every file is a candidate ('pending-owner-review') until the owner reviews it and sets status 'approved' with approvedBy and approvedAt. Tooling never writes 'approved'. See apps/web/e2e/README.md.",
   "baselines": {
+    "__screenshots__/proposal-review.e2e.ts/proposal-review-standard-chromium-linux.png": {
+      "sha256": "46cbfabb1d5418babcd944b6c6b4bcc572b4d472a1d0aaaeeee520d62dc8d0fa",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-11"
+    },
     "__screenshots__/template-visual.e2e.ts/callout-01-landscape-chromium-linux.png": {
       "sha256": "58d13241c72d6e550344b5523c0bbb130d09ecb18f799de25e2ac67895d76f0d",
       "status": "approved",

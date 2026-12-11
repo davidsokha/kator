@@ -50,6 +50,18 @@ export {
   type RoughCutSegmentPlan,
 } from './rough-cut.js';
 
+export {
+  buildProposalComparison,
+  type ProposalClipSummary,
+  type ProposalComparison,
+  type ProposalLockConflict,
+  type ProposalMovedClip,
+  type ProposalOverrideChange,
+  type ProposalTemplateChange,
+  type ProposalTrackChange,
+  type ProposalTrimmedClip,
+} from './proposal-diff.js';
+
 export { inferTrackKind, inferMediaKind, SUPPORTED_MEDIA } from './media-kind.js';
 
 export { TEMPLATE_FONT } from './template-font.js';

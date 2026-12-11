@@ -8,7 +8,12 @@ import {
   type ReactNode,
 } from 'react';
 import { PHASE_0_PROJECT_SCHEMA_VERSION, type RationalTime } from '@kator/contracts';
-import { createRationalTime, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
+import {
+  compareRationalTime,
+  createRationalTime,
+  rationalTimeToSeconds,
+  secondsToRationalTime,
+} from '@kator/core';
 import { KatorMark, PanelLeftIcon, PanelRightIcon, RedoIcon, UndoIcon } from '../ui/icons.js';
 import {
   Button,
@@ -99,6 +104,11 @@ export interface EditorShellProps {
     | undefined;
   readonly onExport?: (() => void) | undefined;
   readonly onCancelExport?: (() => void) | undefined;
+  /** Non-destructive override project shown in PreviewMonitor (e.g. proposal "After" preview). */
+  readonly previewProject?: WorkspaceProjectView | null | undefined;
+  readonly onRightTabChange?: ((tab: 'inspector' | 'agent' | 'review') => void) | undefined;
+  readonly requestedRightTab?:
+    { readonly tab: 'inspector' | 'agent' | 'review'; readonly seq: number } | undefined;
   /** Fetches a template clip's PNG for the preview. */
   readonly loadTemplateImage?: TemplateImageLoader | undefined;
 }
@@ -251,13 +261,17 @@ export function EditorShell({
   exportState,
   onExport,
   onCancelExport,
+  previewProject,
+  onRightTabChange,
+  requestedRightTab,
   loadTemplateImage,
 }: EditorShellProps) {
   const project = initialProject;
+  const activePreviewProject = previewProject ?? project;
   const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) =>
     createInitialWorkspaceState(id),
   );
-  const state = reconcileSelection(rawState, project);
+  const state = reconcileSelection(rawState, activePreviewProject);
 
   const [seekVersion, setSeekVersion] = useState(0);
   const [seekIntent, setSeekIntent] = useState<SeekIntent>('commit');
@@ -265,25 +279,35 @@ export function EditorShell({
   const [previewAudioEl, setPreviewAudioEl] = useState<HTMLAudioElement | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
 
-  const fpsNumerator = project?.fpsNumerator ?? 30000;
-  const fpsDenominator = project?.fpsDenominator ?? 1001;
+  const fpsNumerator = activePreviewProject?.fpsNumerator ?? 30000;
+  const fpsDenominator = activePreviewProject?.fpsDenominator ?? 1001;
   const projectDuration = useMemo(() => getProjectDuration(project), [project]);
-  const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
-  const playheadSeconds = Math.max(0, rationalTimeToSeconds(state.playhead));
-  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(project, state.playhead);
-  const playheadRef = useRef(state.playhead);
-  playheadRef.current = state.playhead;
+  const activePreviewDuration = useMemo(
+    () => (previewProject ? getProjectDuration(previewProject) : projectDuration),
+    [previewProject, projectDuration],
+  );
+  const previewPlayhead = useMemo(() => {
+    if (!previewProject) return state.playhead;
+    return compareRationalTime(state.playhead, activePreviewDuration) > 0
+      ? activePreviewDuration
+      : state.playhead;
+  }, [previewProject, state.playhead, activePreviewDuration]);
+  const durationSeconds = Math.max(0, rationalTimeToSeconds(activePreviewDuration));
+  const playheadSeconds = Math.max(0, rationalTimeToSeconds(previewPlayhead));
+  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(activePreviewProject, previewPlayhead);
+  const playheadRef = useRef(previewPlayhead);
+  playheadRef.current = previewPlayhead;
   const shortcutContextRef = useRef({
     state,
     fpsNumerator,
     fpsDenominator,
-    projectDuration,
+    projectDuration: activePreviewDuration,
   });
   shortcutContextRef.current = {
     state,
     fpsNumerator,
     fpsDenominator,
-    projectDuration,
+    projectDuration: activePreviewDuration,
   };
 
   const handleMediaSearchChange = useCallback(
@@ -322,10 +346,19 @@ export function EditorShell({
     ) => dispatch({ type: 'select_timeline', id, mode, orderedIds }),
     [],
   );
-  const handleRightTabChange = useCallback(
-    (tab: 'inspector' | 'agent' | 'review') => dispatch({ type: 'set_right_tab', tab }),
-    [],
-  );
+  const handleRightTabChange = useCallback((tab: 'inspector' | 'agent' | 'review') => {
+    dispatch({ type: 'set_right_tab', tab });
+  }, []);
+
+  useEffect(() => {
+    onRightTabChange?.(state.activeRightTab);
+  }, [state.activeRightTab, onRightTabChange]);
+
+  useEffect(() => {
+    if (!requestedRightTab) return;
+    dispatch({ type: 'toggle_inspector_collapsed', collapsed: false });
+    dispatch({ type: 'set_right_tab', tab: requestedRightTab.tab });
+  }, [requestedRightTab]);
 
   const handleUserSeek = useCallback((time: RationalTime, intent: SeekIntent = 'commit') => {
     dispatch({ type: 'set_playhead', time });
@@ -436,7 +469,7 @@ export function EditorShell({
       frames,
       fpsNumerator,
       fpsDenominator,
-      maxTime: projectDuration,
+      maxTime: activePreviewDuration,
     });
     setSeekIntent('commit');
     setSeekVersion((prev) => prev + 1);
@@ -490,7 +523,7 @@ export function EditorShell({
       currentSec += deltaSec;
 
       if (currentSec >= durationSeconds) {
-        dispatch({ type: 'set_playhead', time: projectDuration });
+        dispatch({ type: 'set_playhead', time: activePreviewDuration });
         dispatch({ type: 'toggle_playing', playing: false });
         return;
       }
@@ -510,7 +543,7 @@ export function EditorShell({
     project,
     fpsNumerator,
     fpsDenominator,
-    projectDuration,
+    activePreviewDuration,
     durationSeconds,
   ]);
 
@@ -528,12 +561,24 @@ export function EditorShell({
     }
   }, [project]);
 
-  const historyRef = useRef({ canUndo, canRedo, onUndo, onRedo });
-  historyRef.current = { canUndo, canRedo, onUndo, onRedo };
+  const effectiveCanUndo = canUndo && !previewProject;
+  const effectiveCanRedo = canRedo && !previewProject;
+  const historyRef = useRef({
+    canUndo: effectiveCanUndo,
+    canRedo: effectiveCanRedo,
+    onUndo,
+    onRedo,
+  });
+  historyRef.current = {
+    canUndo: effectiveCanUndo,
+    canRedo: effectiveCanRedo,
+    onUndo,
+    onRedo,
+  };
 
   // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit.
   const [editNotice, setEditNotice] = useState<string | null>(null);
-  const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled;
+  const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled && !previewProject;
   const submitEdit = useCallback(
     (plan: PlannedEdit) => {
       setEditNotice(null);
@@ -704,7 +749,7 @@ export function EditorShell({
             variant="ghost"
             size="sm"
             className="kator-header-icon-toggle"
-            disabled={!canUndo}
+            disabled={!effectiveCanUndo}
             aria-label="Undo"
             title="Undo (Ctrl+Z)"
             onClick={onUndo}
@@ -715,7 +760,7 @@ export function EditorShell({
             variant="ghost"
             size="sm"
             className="kator-header-icon-toggle"
-            disabled={!canRedo}
+            disabled={!effectiveCanRedo}
             aria-label="Redo"
             title="Redo (Ctrl+Shift+Z)"
             onClick={onRedo}
@@ -818,9 +863,9 @@ export function EditorShell({
             >
               <main className="kator-center-column" aria-label="Editor workspace">
                 <PreviewMonitor
-                  project={project}
-                  playhead={state.playhead}
-                  projectDuration={projectDuration}
+                  project={activePreviewProject}
+                  playhead={previewPlayhead}
+                  projectDuration={activePreviewDuration}
                   isPlaying={state.isPlaying}
                   zoom={state.previewZoom}
                   seekVersion={seekVersion}
@@ -831,7 +876,7 @@ export function EditorShell({
                   onJumpStart={() =>
                     handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
                   }
-                  onJumpEnd={() => handleUserSeek(projectDuration)}
+                  onJumpEnd={() => handleUserSeek(activePreviewDuration)}
                   onZoomChange={(zoom) => dispatch({ type: 'set_preview_zoom', zoom })}
                   onPlaybackTick={(time) => {
                     if (time.ticks !== playheadRef.current.ticks) {
@@ -863,7 +908,7 @@ export function EditorShell({
                     activeSelectionContext={state.activeSelectionContext}
                     mediaSelection={state.mediaSelection}
                     timelineSelection={state.timelineSelection}
-                    playhead={state.playhead}
+                    playhead={previewPlayhead}
                     durationSeconds={durationSeconds}
                     onSeekSeconds={handleSeekSeconds}
                     onTabChange={handleRightTabChange}
@@ -890,9 +935,9 @@ export function EditorShell({
         >
           <div className="kator-timeline-row">
             <TimelinePanel
-              project={project}
+              project={activePreviewProject}
               zoomPxPerSecond={state.timelineZoom}
-              playhead={state.playhead}
+              playhead={previewPlayhead}
               selectedClipIds={state.timelineSelection}
               onZoomStep={handleTimelineZoomStep}
               onZoomChange={handleTimelineZoomChange}

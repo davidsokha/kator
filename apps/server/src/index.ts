@@ -7,7 +7,13 @@ import {
   type ProviderKind,
   type ServerHealth,
 } from '@kator/contracts';
-import { CoreValidationError, createRationalTime } from '@kator/core';
+import {
+  CoreValidationError,
+  buildProposalComparison,
+  createRationalTime,
+  parseTemplateShot,
+  type TemplateShot,
+} from '@kator/core';
 import { originalIsPresent } from './agent/media-context.js';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
@@ -251,6 +257,49 @@ function decodeRouteSegment(raw: string): string {
   }
 }
 
+async function serveTemplatePng(
+  res: ServerResponse,
+  manager: MediaProxyManager,
+  shot: TemplateShot,
+  durationSec: number,
+  width: number,
+  height: number,
+): Promise<void> {
+  let imagePath: string;
+  try {
+    ({ imagePath } = await manager.ensureTemplateRaster({
+      templateId: shot.templateId,
+      version: shot.version,
+      props: shot.props,
+      width,
+      height,
+    }));
+  } catch (err) {
+    if (err instanceof CoreValidationError) {
+      writeJson(res, 422, { error: err.code, message: err.message });
+    } else {
+      const code = err instanceof Error ? err.message : '';
+      writeJson(res, code === 'TEMPLATE_SHOT_MISSING' ? 404 : 503, {
+        error: /^[A-Z_]{1,64}$/.test(code) ? code : 'TEMPLATE_RENDER_FAILED',
+      });
+    }
+    return;
+  }
+  const release = manager.acquireLease(imagePath);
+  try {
+    const body = fs.readFileSync(imagePath);
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      'content-length': String(body.length),
+      'cache-control': 'no-store',
+      'x-kator-template-duration': String(durationSec),
+    });
+    res.end(body);
+  } finally {
+    release();
+  }
+}
+
 async function handleProjectApiRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -398,19 +447,17 @@ async function handleProjectApiRequest(
       return;
     }
     const manager = proxyManagerFor(runtime, metadata.projectId);
-    let imagePath: string;
-    let durationSec: number;
     try {
       const shot = readTemplateShot(projectManager.projectDir, clip);
-      // The template's own duration, as export uses it; the preview fades with it.
-      durationSec = templateClipTiming(clip, shot).templateDurationSec;
-      ({ imagePath } = await manager.ensureTemplateRaster({
-        templateId: shot.templateId,
-        version: shot.version,
-        props: shot.props,
-        width: state.document.width,
-        height: state.document.height,
-      }));
+      const durationSec = templateClipTiming(clip, shot).templateDurationSec;
+      await serveTemplatePng(
+        res,
+        manager,
+        shot,
+        durationSec,
+        state.document.width,
+        state.document.height,
+      );
     } catch (err) {
       if (err instanceof CoreValidationError) {
         writeJson(res, 422, { error: err.code, message: err.message });
@@ -420,20 +467,6 @@ async function handleProjectApiRequest(
           error: /^[A-Z_]{1,64}$/.test(code) ? code : 'TEMPLATE_RENDER_FAILED',
         });
       }
-      return;
-    }
-    const release = manager.acquireLease(imagePath);
-    try {
-      const body = fs.readFileSync(imagePath);
-      res.writeHead(200, {
-        'content-type': 'image/png',
-        'content-length': String(body.length),
-        'cache-control': 'no-store',
-        'x-kator-template-duration': String(durationSec),
-      });
-      res.end(body);
-    } finally {
-      release();
     }
     return;
   }
@@ -564,6 +597,103 @@ async function handleProjectApiRequest(
       body['approved'] === true,
     );
     writeJson(res, 200, updated);
+    return;
+  }
+
+  const reviewMatch = /^\/proposals\/([^/]+)\/review$/.exec(subPath);
+  if (reviewMatch?.[1] && req.method === 'GET') {
+    const proposalId = decodeRouteSegment(reviewMatch[1]);
+    const proposal = projectManager.store.getProposal(proposalId);
+    if (!proposal) {
+      writeJson(res, 404, { error: 'MISSING_ASSET', message: `Unknown proposal "${proposalId}"` });
+      return;
+    }
+    const state = projectManager.readState();
+    const baseShotFiles: Record<string, string> = {};
+    for (const track of state.document.tracks) {
+      for (const clip of track.clips) {
+        if (clip.tag !== 'iframe') continue;
+        try {
+          const shotPath = resolveContainedPath(projectManager.projectDir, clip.sourcePath);
+          if (fs.existsSync(shotPath)) {
+            baseShotFiles[clip.sourcePath] = fs.readFileSync(shotPath, 'utf8');
+          }
+        } catch {
+          // Ignore missing/uncontained shot files; baseProps will simply be omitted.
+        }
+      }
+    }
+    const { comparison } = buildProposalComparison({
+      baseHtml: state.filmHtml,
+      metadata: state.metadata,
+      currentRevision: state.metadata.activeRevision,
+      proposal,
+      baseShotFiles,
+    });
+    writeJson(res, 200, { proposal, comparison });
+    return;
+  }
+
+  const proposalTemplateMatch = /^\/proposals\/([^/]+)\/templates\/([A-Za-z0-9._-]{1,128})$/.exec(
+    subPath,
+  );
+  if (proposalTemplateMatch?.[1] && proposalTemplateMatch?.[2] && req.method === 'GET') {
+    const proposalId = decodeRouteSegment(proposalTemplateMatch[1]);
+    const clipId = proposalTemplateMatch[2];
+    const proposal = projectManager.store.getProposal(proposalId);
+    if (!proposal) {
+      writeJson(res, 404, { error: 'MISSING_ASSET', message: `Unknown proposal "${proposalId}"` });
+      return;
+    }
+    const state = projectManager.readState();
+    const baseRevision = url.searchParams.get('baseRevision');
+    if (
+      (baseRevision !== null && baseRevision !== state.metadata.activeRevision) ||
+      proposal.baseRevision !== state.metadata.activeRevision
+    ) {
+      writeJson(res, 409, {
+        error: 'STALE_REVISION',
+        activeRevision: state.metadata.activeRevision,
+      });
+      return;
+    }
+    const { comparison, shotFiles } = buildProposalComparison({
+      baseHtml: state.filmHtml,
+      metadata: state.metadata,
+      currentRevision: state.metadata.activeRevision,
+      proposal,
+    });
+    const proposedDoc = comparison.proposedDocument;
+    const clip = proposedDoc ? findTemplateClip(proposedDoc, clipId) : null;
+    if (!clip || !proposedDoc) {
+      writeJson(res, 404, { error: 'TEMPLATE_NOT_FOUND' });
+      return;
+    }
+    const manager = proxyManagerFor(runtime, metadata.projectId);
+    try {
+      const stagedShotHtml = shotFiles[clip.sourcePath];
+      const shot = stagedShotHtml
+        ? parseTemplateShot(stagedShotHtml)
+        : readTemplateShot(projectManager.projectDir, clip);
+      const durationSec = templateClipTiming(clip, shot).templateDurationSec;
+      await serveTemplatePng(
+        res,
+        manager,
+        shot,
+        durationSec,
+        proposedDoc.width,
+        proposedDoc.height,
+      );
+    } catch (err) {
+      if (err instanceof CoreValidationError) {
+        writeJson(res, 422, { error: err.code, message: err.message });
+      } else {
+        const code = err instanceof Error ? err.message : '';
+        writeJson(res, code === 'TEMPLATE_SHOT_MISSING' ? 404 : 503, {
+          error: /^[A-Z_]{1,64}$/.test(code) ? code : 'TEMPLATE_RENDER_FAILED',
+        });
+      }
+    }
     return;
   }
 
