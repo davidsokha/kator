@@ -24,7 +24,7 @@ import {
   MEDIA_CONTACT_SHEET_ROUTE,
   MEDIA_PROXY_ROUTE,
   type MediaProxyManager,
-  cancelProjectMediaJobs,
+  cancelProjectMediaJobsAndWait,
   projectMediaManager,
   serveDerivedFile,
 } from './media-proxy.js';
@@ -1123,7 +1123,7 @@ export async function startLocalServer(
     url: `http://${formattedHost}:${String(actualPort)}`,
     close: async () => {
       if (runtime) {
-        cancelProjectMediaJobs(runtime.projectManager);
+        await cancelProjectMediaJobsAndWait(runtime.projectManager);
         await mediaExportManagers.get(runtime)?.cancelAllAndWait();
       }
       // Kill running ffmpeg work first, so its pending requests finish and do not hold the

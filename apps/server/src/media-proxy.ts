@@ -30,8 +30,9 @@ import {
  * `fingerprint + profile + algorithmVersion`. Originals are strictly read-only and never modified.
  */
 
-export const PROXY_ALGORITHM_VERSION = 'kator-proxy-v1';
+export const PROXY_ALGORITHM_VERSION = 'kator-proxy-v2';
 export const CONTACT_SHEET_ALGORITHM_VERSION = 'kator-sheet-v1';
+const MAX_PROBE_OUTPUT_BYTES = 16 * 1024 * 1024;
 /** Agent frame sheets; v2 verifies decoded frame timestamps, so v1 sheets are never reused. */
 export const FRAME_SHEET_VERSION = 'frames-v2';
 export const DEFAULT_PROXY_MAX_HEIGHT = 540;
@@ -258,8 +259,9 @@ function runFfmpeg(
       } catch {
         // Process may already have exited.
       }
-      // Fallback guard if OS never delivers close after SIGKILL.
-      setTimeout(() => finish(err), 2000).unref();
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(err);
+      }
     };
 
     const onAbort = () => killAndWait(new Error('FFmpeg job aborted'));
@@ -447,6 +449,7 @@ export function assertSupportedSourceTiming(
         { stdio: ['ignore', 'pipe', 'pipe'] },
       );
       const stdoutChunks: Buffer[] = [];
+      let stdoutBytes = 0;
       let settled = false;
       let pendingError: Error | null = null;
 
@@ -470,7 +473,9 @@ export function assertSupportedSourceTiming(
         } catch {
           // Already exited.
         }
-        setTimeout(() => finish(err), 2000).unref();
+        if (child.exitCode !== null || child.signalCode !== null) {
+          finish(err);
+        }
       };
 
       const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
@@ -480,7 +485,14 @@ export function assertSupportedSourceTiming(
         timeoutMs,
       );
 
-      child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdoutBytes += chunk.length;
+        if (stdoutBytes > MAX_PROBE_OUTPUT_BYTES) {
+          killAndWait(new Error('SOURCE_TIMING_PROBE_FAILED'));
+          return;
+        }
+        stdoutChunks.push(chunk);
+      });
       child.on('error', () => finish(pendingError ?? new Error('SOURCE_TIMING_PROBE_FAILED')));
       child.on('close', (code) => {
         if (pendingError) {
@@ -530,9 +542,9 @@ export function assertSupportedSourceTiming(
 }
 
 /**
- * Extracts video packet presentation timestamps (`pts_time`) asynchronously via ffprobe.
+ * Extracts decoded video frame presentation timestamps (`pts_time`) asynchronously via ffprobe.
  */
-function probeVideoPacketPts(
+function probeVideoFramePts(
   filePath: string,
   options: {
     readonly ffprobeBin?: string;
@@ -555,14 +567,15 @@ function probeVideoPacketPts(
         '-select_streams',
         'v:0',
         '-show_entries',
-        'packet=pts_time',
+        'frame=pts_time',
         '-of',
-        'csv=p=0',
+        'default=noprint_wrappers=1:nokey=1',
         filePath,
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
     let settled = false;
     let pendingError: Error | null = null;
 
@@ -583,14 +596,23 @@ function probeVideoPacketPts(
       } catch {
         // Already exited.
       }
-      setTimeout(() => finish(err), 2000).unref();
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(err);
+      }
     };
 
     const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
     options.signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => killAndWait(new Error('PROXY_PTS_PROBE_FAILED')), timeoutMs);
 
-    child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > MAX_PROBE_OUTPUT_BYTES) {
+        killAndWait(new Error('PROXY_PTS_PROBE_FAILED'));
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
     child.on('error', () => finish(pendingError ?? new Error('PROXY_PTS_PROBE_FAILED')));
     child.on('close', (code) => {
       if (pendingError) {
@@ -606,16 +628,15 @@ function probeVideoPacketPts(
         .trim()
         .split(/\r?\n/)
         .map((line) => Number(line.trim()))
-        .filter((n) => Number.isFinite(n))
-        .sort((a, b) => a - b);
+        .filter((n) => Number.isFinite(n));
       finish(undefined, pts);
     });
   });
 }
 
 /**
- * Validates per-frame source-to-proxy presentation timestamp (PTS) equivalence.
- * Compares frame counts (within ±1 frame) and per-frame PTS drift across the clip
+ * Validates exact per-frame source-to-proxy presentation timestamp (PTS) equivalence.
+ * Requires exact frame-count equality and checks every frame's PTS drift
  * (must be <= `maxDriftSeconds`, default 0.025 s) before publishing a proxy.
  */
 export async function verifyFramePtsEquivalence(
@@ -629,33 +650,24 @@ export async function verifyFramePtsEquivalence(
 ): Promise<{ readonly frameCount: number; readonly maxDriftSeconds: number }> {
   const maxAllowed = options.maxDriftSeconds ?? 0.025;
   const [sourcePts, proxyPts] = await Promise.all([
-    probeVideoPacketPts(sourcePath, options),
-    probeVideoPacketPts(proxyPath, options),
+    probeVideoFramePts(sourcePath, options),
+    probeVideoFramePts(proxyPath, options),
   ]);
   if (sourcePts.length === 0 || proxyPts.length === 0) {
     throw new Error('PROXY_PTS_PROBE_FAILED');
   }
-  if (Math.abs(sourcePts.length - proxyPts.length) > 1) {
+  if (sourcePts.length !== proxyPts.length) {
     throw new Error('PROXY_PTS_FRAME_COUNT_MISMATCH');
   }
-  const count = Math.min(sourcePts.length, proxyPts.length);
-  // Sample evenly up to 300 frames (all frames for clips <= 10s at 30fps) so long clips stay fast.
-  const step = Math.max(1, Math.floor(count / 300));
   let maxDrift = 0;
-  for (let i = 0; i < count; i += step) {
+  for (let i = 0; i < sourcePts.length; i += 1) {
     const drift = Math.abs(proxyPts[i]! - sourcePts[i]!);
     if (drift > maxDrift) maxDrift = drift;
     if (drift > maxAllowed) {
       throw new Error('PROXY_PTS_DRIFT');
     }
   }
-  // Always check the final frame as well.
-  const lastDrift = Math.abs(proxyPts[count - 1]! - sourcePts[count - 1]!);
-  if (lastDrift > maxDrift) maxDrift = lastDrift;
-  if (lastDrift > maxAllowed) {
-    throw new Error('PROXY_PTS_DRIFT');
-  }
-  return { frameCount: count, maxDriftSeconds: maxDrift };
+  return { frameCount: sourcePts.length, maxDriftSeconds: maxDrift };
 }
 
 /** Checks that `dir` has at least `minBytes` of available disk headroom. */
@@ -732,6 +744,7 @@ export class MediaProxyManager {
   readonly #inflight = new Map<string, Promise<string>>();
   readonly #leaseCounts = new Map<string, number>();
   readonly #activeControllers = new Set<AbortController>();
+  readonly #activeJobPromises = new Set<Promise<unknown>>();
   #probePromise: Promise<EncoderProbeResult> | null = null;
 
   constructor(options: {
@@ -787,6 +800,15 @@ export class MediaProxyManager {
     }
   }
 
+  /** Cancels all active/queued jobs and awaits confirmed subprocess termination. */
+  async cancelAllAndWait(): Promise<void> {
+    const pending = [...this.#activeJobPromises];
+    this.cancelAll();
+    if (pending.length > 0) {
+      await Promise.allSettled(pending);
+    }
+  }
+
   getEncoder(signal?: AbortSignal): Promise<EncoderProbeResult> {
     if (!this.#probePromise) {
       this.#probePromise = probeH264Encoder({ ffmpegBin: this.#ffmpegBin, signal }).catch((err) => {
@@ -815,12 +837,15 @@ export class MediaProxyManager {
     }
     this.#activeControllers.add(controller);
     this.#running += 1;
+    const jobPromise = withSharedMediaJobSlot(() => task(controller.signal), {
+      maxQueued: this.#maxQueuedJobs,
+      signal: controller.signal,
+    });
+    this.#activeJobPromises.add(jobPromise);
     try {
-      return await withSharedMediaJobSlot(() => task(controller.signal), {
-        maxQueued: this.#maxQueuedJobs,
-        signal: controller.signal,
-      });
+      return await jobPromise;
     } finally {
+      this.#activeJobPromises.delete(jobPromise);
       this.#activeControllers.delete(controller);
       externalSignal?.removeEventListener('abort', onExternalAbort);
       this.#running -= 1;
@@ -1247,6 +1272,11 @@ export function projectMediaManager(owner: object, projectId: string): MediaProx
 /** Cancels the project's running and queued derived-media jobs, if it has a manager. */
 export function cancelProjectMediaJobs(owner: object): void {
   projectMediaManagers.get(owner)?.cancelAll();
+}
+
+/** Cancels the project's media jobs and awaits confirmed subprocess termination. */
+export async function cancelProjectMediaJobsAndWait(owner: object): Promise<void> {
+  await projectMediaManagers.get(owner)?.cancelAllAndWait();
 }
 
 function rejectJson(res: ServerResponse, status: number, code: string): void {

@@ -493,12 +493,21 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       }),
     ).rejects.toThrow(/UNSUPPORTED_NONZERO_START_TIME/);
 
-    // 2. Per-frame PTS equivalence + generation-to-stream lease handoff under tight cache budget.
+    // 2. Cache version invalidation (v1 artifact must not be reused by v2) + exact 30/30 frame PTS +
+    //    concurrent lease handoff under disk pressure.
+    expect(PROXY_ALGORITHM_VERSION).toBe('kator-proxy-v2');
     const cfrClip = path.join(dir, 'cfr-1s.mp4');
     synthesizeTestClip(cfrClip, 1);
     const cfrHash = createHash('sha256').update(fs.readFileSync(cfrClip)).digest('hex');
     const pressureDir = path.join(dir, 'pressure-cache');
     fs.mkdirSync(pressureDir, { recursive: true });
+    const v1Key = buildDerivedCacheKey({
+      fingerprint: cfrHash,
+      profile: '540p-h264-g15',
+      algorithmVersion: 'kator-proxy-v1',
+    });
+    const staleV1Proxy = path.join(pressureDir, `kator-proxy-${v1Key}.mp4`);
+    fs.writeFileSync(staleV1Proxy, Buffer.from('stale-v1-proxy'));
     const oldUnleased = path.join(pressureDir, 'kator-proxy-stale-old.mp4');
     fs.writeFileSync(oldUnleased, Buffer.alloc(60_000));
     fs.utimesSync(oldUnleased, 1000, 1000);
@@ -507,22 +516,89 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       cacheDir: pressureDir,
       maxBudgetBytes: 500_000,
     });
-    const { filePath: leasedProxy, releaseLease } = await pressureMgr.ensureProxyWithLease({
-      sourcePath: cfrClip,
-      fingerprint: cfrHash,
-      fps: 30,
-      forceSoftware: true,
-    });
+    const [leaseA, leaseB] = await Promise.all([
+      pressureMgr.ensureProxyWithLease({
+        sourcePath: cfrClip,
+        fingerprint: cfrHash,
+        fps: 30,
+        forceSoftware: true,
+      }),
+      pressureMgr.ensureProxyWithLease({
+        sourcePath: cfrClip,
+        fingerprint: cfrHash,
+        fps: 30,
+        forceSoftware: true,
+      }),
+    ]);
     try {
-      expect(fs.existsSync(leasedProxy)).toBe(true);
-      const ptsCheck = await verifyFramePtsEquivalence(cfrClip, leasedProxy);
-      expect(ptsCheck.frameCount).toBeGreaterThanOrEqual(29);
+      expect(leaseA.filePath).not.toBe(staleV1Proxy);
+      expect(leaseA.filePath).toBe(leaseB.filePath);
+      expect(fs.existsSync(leaseA.filePath)).toBe(true);
+      const ptsCheck = await verifyFramePtsEquivalence(cfrClip, leaseA.filePath);
+      expect(ptsCheck.frameCount).toBe(30);
       expect(ptsCheck.maxDriftSeconds).toBeLessThanOrEqual(0.025);
+
+      // Exact frame-count check: 29-frame clip vs 30-frame clip must fail (even +/-1 frame).
+      const clip29 = path.join(dir, 'cfr-29frames.mp4');
+      const gen29 = spawnSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc=duration=1:size=640x360:rate=30',
+          '-frames:v',
+          '29',
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          clip29,
+        ],
+        { stdio: 'pipe' },
+      );
+      expect(gen29.status).toBe(0);
+      await expect(verifyFramePtsEquivalence(cfrClip, clip29)).rejects.toThrow(
+        /PROXY_PTS_FRAME_COUNT_MISMATCH/,
+      );
+
+      // Intermediate-frame PTS drift check: same frame count (30) and matching start/end,
+      // but intermediate frames shifted -> must fail without sampling gaps.
+      const shiftedClip = path.join(dir, 'shifted-mid.mp4');
+      const genShift = spawnSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc=duration=1:size=640x360:rate=30',
+          '-vf',
+          'setpts=if(eq(N\\,0)+eq(N\\,29)\\,PTS\\,PTS+0.05/TB)',
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          shiftedClip,
+        ],
+        { stdio: 'pipe' },
+      );
+      expect(genShift.status).toBe(0);
+      await expect(verifyFramePtsEquivalence(cfrClip, shiftedClip)).rejects.toThrow(
+        /PROXY_PTS_DRIFT/,
+      );
     } finally {
-      releaseLease();
+      leaseA.releaseLease();
+      leaseB.releaseLease();
     }
 
-    // 3. Active mid-encode cancellation: wait until .tmp file appears, then cancelAll().
+    // 3. Active mid-encode cancellation: wait until .tmp file appears AND grows (>0 bytes),
+    //    then cancelAllAndWait() and confirm subprocess exit, zero .tmp/.mp4 artifacts, and slot reuse.
     const longClip = path.join(dir, 'long-4s.mp4');
     synthesizeTestClip(longClip, 4);
     const longHash = createHash('sha256').update(fs.readFileSync(longClip)).digest('hex');
@@ -535,16 +611,31 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       forceSoftware: true,
     });
 
-    // Wait up to 3s for FFmpeg to create its .tmp output file before cancelling.
     const startWait = Date.now();
+    let sawActiveWrite = false;
     while (Date.now() - startWait < 3000) {
-      if (fs.existsSync(cancelDir) && fs.readdirSync(cancelDir).some((n) => n.includes('.tmp.'))) {
-        break;
+      if (fs.existsSync(cancelDir)) {
+        const tmpName = fs.readdirSync(cancelDir).find((n) => n.includes('.tmp.'));
+        if (tmpName && fs.statSync(path.join(cancelDir, tmpName)).size > 0) {
+          sawActiveWrite = true;
+          break;
+        }
       }
-      await new Promise((r) => setTimeout(r, 25));
+      await new Promise((r) => setTimeout(r, 20));
     }
-    cancelMgr.cancelAll();
+    expect(sawActiveWrite).toBe(true);
+    await cancelMgr.cancelAllAndWait();
     await expect(activeJob).rejects.toThrow();
     expect(fs.readdirSync(cancelDir).filter((n) => n.includes('.tmp.'))).toHaveLength(0);
-  }, 20_000);
+    expect(fs.readdirSync(cancelDir).filter((n) => n.endsWith('.mp4'))).toHaveLength(0);
+
+    // Slot is cleanly released after cancellation.
+    const postCancelProxy = await cancelMgr.ensureProxy({
+      sourcePath: cfrClip,
+      fingerprint: cfrHash,
+      fps: 30,
+      forceSoftware: true,
+    });
+    expect(fs.existsSync(postCancelProxy)).toBe(true);
+  }, 25_000);
 });
