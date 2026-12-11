@@ -8,6 +8,7 @@ import {
   callNativeKatorTool,
   nativeStatePlan,
   runContainedNdjsonCli,
+  type NativeToolOutcome,
   type NativeTurnState,
 } from './cli-runner.js';
 import type {
@@ -27,6 +28,28 @@ const BLOCKED_CODEX_ITEM_TYPES = new Set([
 ]);
 const THREAD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const MAX_DELTA_EVENTS = 400;
+
+/**
+ * Maps a Kator tool outcome to an App Server dynamic tool reply. Visual context is sent as an
+ * `inputImage` data URL, so the model receives the picture itself, not a path to it.
+ */
+export function codexToolResult(outcome: NativeToolOutcome): Record<string, unknown> {
+  if (outcome.isError) return { success: false, errorMessage: outcome.text };
+  return {
+    success: true,
+    contentItems: [
+      { type: 'inputText', text: outcome.text },
+      ...(outcome.image
+        ? [
+            {
+              type: 'inputImage',
+              imageUrl: `data:${outcome.image.mimeType};base64,${outcome.image.base64}`,
+            },
+          ]
+        : []),
+    ],
+  };
+}
 
 /**
  * Kator-owned adapter for the Codex App Server (`codex app-server --stdio`, JSON-RPC). Shell,
@@ -270,17 +293,7 @@ export class CodexCliAdapter implements ProviderAdapter {
               // A tool request can arrive before the turn/start response.
               turnId = params['turnId'];
               void callNativeKatorTool(ctx, state, String(params['tool']), params['arguments'])
-                .then((outcome) =>
-                  io.write({
-                    id,
-                    result: outcome.isError
-                      ? { success: false, errorMessage: outcome.text }
-                      : {
-                          success: true,
-                          contentItems: [{ type: 'inputText', text: outcome.text }],
-                        },
-                  }),
-                )
+                .then((outcome) => io.write({ id, result: codexToolResult(outcome) }))
                 .catch((error: unknown) => io.fail(error));
               return;
             }

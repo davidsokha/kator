@@ -2,7 +2,7 @@
 
 ## Canonical project
 
-`film.html` is the initial canonical composition, interpreted using the pinned OpenFilm format. A typed in-memory representation and serialized editing plans are derived views/instructions, not a parallel `timeline.json`. If the upstream format cannot meet timing or round-trip requirements, stop and record an explicit migration decision; do not introduce two writable timelines.
+`film.html` is the initial canonical composition, interpreted by Kator Core using the evaluated OpenFilm-compatible format; OpenFilm is not a runtime dependency (ADR-G6-01). A typed in-memory representation and serialized editing plans are derived views/instructions, not a parallel `timeline.json`. If the upstream format cannot meet timing or round-trip requirements, stop and record an explicit migration decision; do not introduce two writable timelines.
 
 ```text
 Example.kator/
@@ -26,6 +26,8 @@ Asset records should carry stable ID, locator, fingerprint, media kind, stream m
 
 See [project lifecycle](11-project-lifecycle.md) for schema-version refusal, portability, relink, backups and resource ownership requirements.
 
+The [flagship workflows](flagship-workflows.md) propose a later versioned P1 overlay vocabulary and named export ranges. Illustrative custom tags are not accepted by the current parser; any implementation requires typed contract evolution, round-trip tests and a single canonical composition.
+
 ## Timing and editing invariants
 
 - Use integer frame positions for constant-rate output and rational time bases (e.g. 30000/1001 fps). Keep source PTS/time bases for variable-frame-rate assets; do not repeatedly round floating-point milliseconds.
@@ -48,6 +50,8 @@ type EditRequest = {
   commands: readonly EditCommand[];
 };
 type EditCommand =
+  | { kind: 'insertClip'; clipId: string; mediaId: string; trackId: string; at: Time; sourceIn: Time; sourceOut: Time }
+  | { kind: 'removeClip'; clipId: string }
   | { kind: 'trim'; clipId: string; sourceIn: Time; sourceOut: Time }
   | { kind: 'split'; clipId: string; at: Time; newClipId: string }
   | { kind: 'join'; clipId: string; nextClipId: string }
@@ -69,7 +73,9 @@ type SafeScalar = string | number | boolean;
 type Time = { ticks: string; rateNumerator: number; rateDenominator: number };
 ```
 
-Define Time as `ticks × rateDenominator / rateNumerator` seconds, with positive rational rate, validated integer tick string and explicit conversion functions. Command schemas evolve only through validated contract changes. `join` is the bounded inverse of a split, not arbitrary deletion; `setStage` accepts even whole-pixel sides from 16 to 7680 without reframing footage. `setTrack` preserves omitted flags; agents cannot change locks. Mute/hide preview behavior does not yet establish export parity. Not every manual command is exposed in provider tool schemas. No arbitrary shell command, path or executable code is accepted through editing DTOs. Template props are schema-validated per template/version.
+Define Time as `ticks × rateDenominator / rateNumerator` seconds, with positive rational rate, validated integer tick string and explicit conversion functions. Command schemas evolve only through validated contract changes. `join` is the bounded inverse of a split, not arbitrary deletion; `setStage` accepts even whole-pixel sides from 16 to 7680 without reframing footage. `setTrack` preserves omitted flags; agents cannot change locks. Mute/hide applies to preview and the merged FFmpeg export foundation; complete composition parity remains an acceptance requirement. Not every manual command is exposed in provider tool schemas. No arbitrary shell command, path or executable code is accepted through editing DTOs. Template props are schema-validated per template/version. In v1, `text` (required) and `subtitle` apply to all three templates and `anchor` to the callout only. Unknown keys, characters the template font cannot draw, and text that does not fit the stage are refused ([ADR-G5-03](08-roadmap-decisions.md#adr-g5-03--three-templates-drawn-once-by-ffmpeg-shown-by-preview-and-export)).
+
+`insertClip` resolves registered media IDs only, validates source bounds before and after timing serialization, checks track compatibility, and refuses existing clip IDs or locked targets. `removeClip` refuses any property/element lock and leaves gaps; neither command ripples other clips or modifies originals. See [ADR-G5-01](08-roadmap-decisions.md#adr-g5-01--insert-and-remove-through-the-shared-editing-contract).
 
 Both manual changes and semantic tools lower to these validated primitives. Server checks project permission, base revision, target IDs, locks, asset bounds and structural lint. Commands in a batch succeed together or leave the canonical composition unchanged. Drag/scrub interaction may preview continuously; commit one meaningful transaction on completion.
 
@@ -101,4 +107,4 @@ Agents should prefer validated editing tools. If an advanced agent writes raw HT
 
 ## Review model
 
-Show base and proposed revision, duration delta, added/removed/moved/trimmed clips, changed template parameters, lock conflicts, lint diagnostics and preview. Preview uses the same resolved assets and pinned renderer as export where feasible. Before/after time mapping is explicit when duration changes. A review is not evidence that every frame is correct; distinguish sampled checks from whole-sequence verification.
+Show base and proposed revision, duration delta, added/removed/moved/trimmed clips, changed template parameters, lock conflicts, lint diagnostics and preview. Preview and export must share composition semantics and rational timing. Preview may use derived proxies and approximate scrub imagery; export uses the captured authoritative composition and verified originals. Unsupported export semantics must be refused rather than silently omitted. Before/after time mapping is explicit when duration changes. A review is not evidence that every frame is correct; distinguish sampled checks from whole-sequence verification.

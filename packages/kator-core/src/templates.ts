@@ -1,0 +1,535 @@
+import type { SafeScalar, TemplateId } from '@kator/contracts';
+import { TEMPLATE_FONT } from './template-font.js';
+import { CoreValidationError } from './timing.js';
+
+/**
+ * The three Phase 0 templates (D12): one schema, one layout and one fade per template. Core
+ * owns the authoritative layout: every box and text line, in stage pixels, is computed here
+ * from the stage size and the pinned font's metrics. The server only rasterizes that layout
+ * (FFmpeg `drawbox`/`drawtext` into a transparent PNG), and preview and export both show that
+ * PNG. Nothing here runs a browser, a script or a system font.
+ */
+export const TEMPLATE_RENDERER_VERSION = 'kator-templates-v1';
+
+/** Longest fade, in seconds, at the start and end of a template. */
+export const TEMPLATE_FADE_SECONDS = 0.25;
+
+/** Templates need room for legible text: the stage's short side must be at least this. */
+export const TEMPLATE_MIN_STAGE_SIDE = 144;
+
+export const TEMPLATE_ANCHORS = [
+  'top_left',
+  'top_right',
+  'bottom_left',
+  'bottom_right',
+  'center',
+] as const;
+export type TemplateAnchor = (typeof TEMPLATE_ANCHORS)[number];
+
+export interface TemplateProps {
+  readonly text: string;
+  readonly subtitle?: string;
+  /** Callout only. */
+  readonly anchor?: TemplateAnchor;
+}
+
+interface TemplateSchema {
+  readonly textMaxChars: number;
+  readonly subtitleMaxChars: number;
+  readonly anchor: boolean;
+}
+
+/** v1 keeps the existing `text` and `subtitle` props; the callout adds an optional `anchor`. */
+const SCHEMAS: Readonly<Record<TemplateId, TemplateSchema>> = {
+  editorial_title: { textMaxChars: 80, subtitleMaxChars: 120, anchor: false },
+  lower_third: { textMaxChars: 60, subtitleMaxChars: 80, anchor: false },
+  callout: { textMaxChars: 60, subtitleMaxChars: 80, anchor: true },
+};
+
+export const DEFAULT_CALLOUT_ANCHOR: TemplateAnchor = 'top_right';
+
+// Kept from the first template implementation: these never reach a renderer, but a prop that
+// looks like markup or script is refused rather than drawn as text.
+const UNSAFE_TEMPLATE_VALUE_RE = /<script\b|javascript:|on[a-z]+\s*=|<iframe\b|<object\b/i;
+
+const ADVANCES: ReadonlyMap<number, number> = (() => {
+  const map = new Map<number, number>();
+  const pairs = TEMPLATE_FONT.advances;
+  for (let i = 0; i + 1 < pairs.length; i += 2) map.set(pairs[i]!, pairs[i + 1]!);
+  return map;
+})();
+
+/** True when the pinned font draws this code point and templates accept it. */
+export function templateFontCovers(codePoint: number): boolean {
+  return ADVANCES.has(codePoint);
+}
+
+function invalid(message: string): never {
+  throw new CoreValidationError('TEMPLATE_PROPS_INVALID', message);
+}
+
+function textProp(
+  templateId: TemplateId,
+  key: string,
+  value: SafeScalar | undefined,
+  maxChars: number,
+  required: boolean,
+): string | undefined {
+  if (value === undefined) {
+    if (required) invalid(`Template "${templateId}" requires non-empty string prop "${key}"`);
+    return undefined;
+  }
+  if (typeof value !== 'string') invalid(`Template prop "${key}" must be a string`);
+  if (UNSAFE_TEMPLATE_VALUE_RE.test(value)) {
+    invalid(`Rejected unsafe markup or script expression in template prop "${key}"`);
+  }
+  // Whitespace runs become one space, as HTML displayed the first template version.
+  const text = value.replace(/\s+/g, ' ').trim();
+  if (!text) {
+    if (required) invalid(`Template "${templateId}" requires non-empty string prop "${key}"`);
+    return undefined;
+  }
+  const codePoints = [...text];
+  if (codePoints.length > maxChars) {
+    invalid(`Template prop "${key}" is longer than ${String(maxChars)} characters`);
+  }
+  for (const char of codePoints) {
+    const codePoint = char.codePointAt(0)!;
+    if (!templateFontCovers(codePoint)) {
+      invalid(
+        `Template prop "${key}" contains U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}, which the template font cannot draw`,
+      );
+    }
+  }
+  return text;
+}
+
+/**
+ * Validates and normalizes template props. Unknown keys are refused, never dropped: the first
+ * version accepted any scalar key and silently ignored all but `text` and `subtitle`.
+ */
+export function normalizeTemplateProps(
+  templateId: TemplateId,
+  version: number,
+  props: Readonly<Record<string, SafeScalar>>,
+): TemplateProps {
+  const schema = SCHEMAS[templateId] as TemplateSchema | undefined;
+  if (!schema) invalid(`Unsupported templateId "${String(templateId)}"`);
+  if (version !== 1) {
+    invalid(`Unsupported version ${String(version)} for template "${templateId}"`);
+  }
+  const allowed = schema.anchor ? ['text', 'subtitle', 'anchor'] : ['text', 'subtitle'];
+  for (const key of Object.keys(props)) {
+    if (!allowed.includes(key)) {
+      invalid(
+        `Template "${templateId}" has no prop "${key}"; it accepts ${allowed.map((k) => `"${k}"`).join(', ')}`,
+      );
+    }
+  }
+  const text = textProp(templateId, 'text', props['text'], schema.textMaxChars, true)!;
+  const subtitle = textProp(
+    templateId,
+    'subtitle',
+    props['subtitle'],
+    schema.subtitleMaxChars,
+    false,
+  );
+  let anchor: TemplateAnchor | undefined;
+  if (schema.anchor) {
+    const raw = props['anchor'];
+    if (raw === undefined) {
+      anchor = DEFAULT_CALLOUT_ANCHOR;
+    } else if (typeof raw === 'string' && (TEMPLATE_ANCHORS as readonly string[]).includes(raw)) {
+      anchor = raw as TemplateAnchor;
+    } else {
+      invalid(`Template prop "anchor" must be one of ${TEMPLATE_ANCHORS.join(', ')}`);
+    }
+  }
+  return {
+    text,
+    ...(subtitle !== undefined ? { subtitle } : {}),
+    ...(anchor !== undefined ? { anchor } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Layout
+
+/** Brand palette (BRAND.md). */
+const CARBON = '171916';
+const GRAPHITE = '292D28';
+const LIME = 'D3EF8D';
+const CHALK = 'F0F2E9';
+
+export interface TemplateBox {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  /** RRGGBB */
+  readonly color: string;
+  readonly opacity: number;
+}
+
+export interface TemplateTextLine {
+  readonly text: string;
+  /** Left edge, or the centre line when `align` is `center`. */
+  readonly x: number;
+  readonly align: 'left' | 'center';
+  readonly baseline: number;
+  readonly size: number;
+  /** RRGGBB */
+  readonly color: string;
+}
+
+export interface TemplateLayout {
+  readonly width: number;
+  readonly height: number;
+  readonly boxes: readonly TemplateBox[];
+  readonly lines: readonly TemplateTextLine[];
+}
+
+/** Advance width of `text` at `size` px. Kerning is not applied; Inter's kerning only tightens. */
+export function measureTemplateText(text: string, size: number): number {
+  let units = 0;
+  for (const char of text) units += ADVANCES.get(char.codePointAt(0)!) ?? TEMPLATE_FONT.unitsPerEm;
+  return (units * size) / TEMPLATE_FONT.unitsPerEm;
+}
+
+/** Greedy word wrap; null when a word is wider than the line or more than `maxLines` result. */
+function wrap(text: string, size: number, maxWidth: number, maxLines: number): string[] | null {
+  const lines: string[] = [];
+  let current = '';
+  for (const word of text.split(' ')) {
+    if (measureTemplateText(word, size) > maxWidth) return null;
+    const candidate = current ? `${current} ${word}` : word;
+    if (measureTemplateText(candidate, size) <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length <= maxLines ? lines : null;
+}
+
+interface FittedBlock {
+  readonly lines: readonly string[];
+  readonly size: number;
+  readonly lineHeight: number;
+  readonly width: number;
+}
+
+/**
+ * Wraps text at its design size, shrinking in 5% steps to at most 75% of it before refusing.
+ * The design size, not the text, sets the step, so equal input always gives equal output.
+ */
+function fit(
+  key: string,
+  text: string,
+  designSize: number,
+  lineHeightEm: number,
+  maxWidth: number,
+  maxLines: number,
+): FittedBlock {
+  for (let step = 0; step <= 5; step += 1) {
+    const size = Math.max(1, Math.round(designSize * (1 - step * 0.05)));
+    const lines = wrap(text, size, maxWidth, maxLines);
+    if (lines) {
+      return {
+        lines,
+        size,
+        lineHeight: Math.round(size * lineHeightEm),
+        width: Math.ceil(Math.max(...lines.map((line) => measureTemplateText(line, size)))),
+      };
+    }
+  }
+  return invalid(
+    `Template prop "${key}" does not fit in ${String(maxLines)} line${maxLines === 1 ? '' : 's'} at this stage size`,
+  );
+}
+
+/** Baseline that centres capital letters inside a line box starting at `top`. */
+function baselineIn(top: number, lineHeight: number, size: number): number {
+  const capHeight = (TEMPLATE_FONT.capHeight * size) / TEMPLATE_FONT.unitsPerEm;
+  return Math.round(top + (lineHeight + capHeight) / 2);
+}
+
+function textLines(
+  block: FittedBlock,
+  x: number,
+  top: number,
+  align: 'left' | 'center',
+  color: string,
+): TemplateTextLine[] {
+  return block.lines.map((text, index) => ({
+    text,
+    x,
+    align,
+    baseline: baselineIn(top + index * block.lineHeight, block.lineHeight, block.size),
+    size: block.size,
+    color,
+  }));
+}
+
+/**
+ * Computes the template's boxes and lines for a stage. Sizes scale with the stage's short
+ * side; margins keep everything inside a 6% safe area. Refuses text that cannot fit.
+ */
+export function layoutTemplate(
+  templateId: TemplateId,
+  props: TemplateProps,
+  stage: { readonly width: number; readonly height: number },
+): TemplateLayout {
+  const { width: W, height: H } = stage;
+  if (Math.min(W, H) < TEMPLATE_MIN_STAGE_SIDE) {
+    throw new CoreValidationError(
+      'TEMPLATE_PROPS_INVALID',
+      `Templates need a stage at least ${String(TEMPLATE_MIN_STAGE_SIDE)} px on its short side`,
+    );
+  }
+  const unit = Math.min(W, H) / 1080;
+  const px = (value: number) => Math.max(1, Math.round(value * unit));
+  const mx = Math.round(W * 0.06);
+  const my = Math.round(H * 0.06);
+  const portrait = H > W;
+  const boxes: TemplateBox[] = [];
+  const lines: TemplateTextLine[] = [];
+
+  if (templateId === 'editorial_title') {
+    const maxWidth = Math.round(portrait ? W - 2 * mx : W * 0.76);
+    const heading = fit('text', props.text, px(88), 1.12, maxWidth, 3);
+    const sub = props.subtitle ? fit('subtitle', props.subtitle, px(40), 1.3, maxWidth, 2) : null;
+    const rule = { w: px(96), h: Math.max(2, px(6)), gap: px(28) };
+    const pad = px(56);
+    const blockHeight =
+      heading.lines.length * heading.lineHeight +
+      (sub ? rule.gap * 2 + rule.h + sub.lines.length * sub.lineHeight : 0);
+    const top = Math.round((H - blockHeight) / 2);
+    const cx = Math.round(W / 2);
+    boxes.push({ x: 0, y: top - pad, w: W, h: blockHeight + 2 * pad, color: CARBON, opacity: 0.6 });
+    lines.push(...textLines(heading, cx, top, 'center', CHALK));
+    if (sub) {
+      const ruleTop = top + heading.lines.length * heading.lineHeight + rule.gap;
+      boxes.push({
+        x: cx - Math.round(rule.w / 2),
+        y: ruleTop,
+        w: rule.w,
+        h: rule.h,
+        color: LIME,
+        opacity: 1,
+      });
+      lines.push(...textLines(sub, cx, ruleTop + rule.h + rule.gap, 'center', CHALK));
+    }
+  } else if (templateId === 'lower_third') {
+    const padX = px(28);
+    const maxWidth = Math.round(portrait ? W - 2 * mx - 2 * padX : W * 0.5);
+    const name = fit('text', props.text, px(52), 1.2, maxWidth, 2);
+    const role = props.subtitle ? fit('subtitle', props.subtitle, px(32), 1.25, maxWidth, 2) : null;
+    const namePadY = px(16);
+    const rolePadY = px(10);
+    const nameHeight = name.lines.length * name.lineHeight + 2 * namePadY;
+    const roleHeight = role ? role.lines.length * role.lineHeight + 2 * rolePadY : 0;
+    const top = H - my - nameHeight - roleHeight;
+    boxes.push({
+      x: mx,
+      y: top,
+      w: name.width + 2 * padX,
+      h: nameHeight,
+      color: CARBON,
+      opacity: 0.92,
+    });
+    lines.push(...textLines(name, mx + padX, top + namePadY, 'left', CHALK));
+    if (role) {
+      const roleTop = top + nameHeight;
+      boxes.push({
+        x: mx,
+        y: roleTop,
+        w: role.width + 2 * padX,
+        h: roleHeight,
+        color: LIME,
+        opacity: 1,
+      });
+      lines.push(...textLines(role, mx + padX, roleTop + rolePadY, 'left', CARBON));
+    }
+  } else {
+    const padX = px(24);
+    const padY = px(18);
+    const marker = px(14);
+    const indent = marker + px(16);
+    const maxWidth = Math.round(portrait ? W * 0.62 : W * 0.32);
+    const label = fit('text', props.text, px(40), 1.2, maxWidth, 2);
+    const sub = props.subtitle ? fit('subtitle', props.subtitle, px(28), 1.3, maxWidth, 2) : null;
+    const gap = sub ? px(6) : 0;
+    const contentHeight =
+      label.lines.length * label.lineHeight + (sub ? gap + sub.lines.length * sub.lineHeight : 0);
+    const w = indent + Math.max(label.width, sub?.width ?? 0) + 2 * padX;
+    const h = contentHeight + 2 * padY;
+    const anchor = props.anchor ?? DEFAULT_CALLOUT_ANCHOR;
+    const x =
+      anchor === 'center' ? Math.round((W - w) / 2) : anchor.endsWith('_left') ? mx : W - mx - w;
+    const y =
+      anchor === 'center' ? Math.round((H - h) / 2) : anchor.startsWith('top_') ? my : H - my - h;
+    boxes.push({ x, y, w, h, color: GRAPHITE, opacity: 0.94 });
+    const firstLineTop = y + padY;
+    boxes.push({
+      x: x + padX,
+      y: Math.round(firstLineTop + (label.lineHeight - marker) / 2),
+      w: marker,
+      h: marker,
+      color: LIME,
+      opacity: 1,
+    });
+    lines.push(...textLines(label, x + padX + indent, firstLineTop, 'left', CHALK));
+    if (sub) {
+      const subTop = firstLineTop + label.lines.length * label.lineHeight + gap;
+      lines.push(...textLines(sub, x + padX + indent, subTop, 'left', LIME));
+    }
+  }
+
+  for (const box of boxes) {
+    if (box.x < 0 || box.y < 0 || box.x + box.w > W || box.y + box.h > H) {
+      invalid(`Template "${templateId}" does not fit this ${String(W)}x${String(H)} stage`);
+    }
+  }
+  return { width: W, height: H, boxes, lines };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Timing
+
+/**
+ * Opacity of a template `localSeconds` into its own duration: a linear fade in over the first
+ * `TEMPLATE_FADE_SECONDS` (at most half the duration) and out over the last, zero outside
+ * [0, duration). Preview and export both use this; export implements it with FFmpeg `fade`.
+ */
+export function templateOpacity(localSeconds: number, durationSeconds: number): number {
+  if (!(durationSeconds > 0) || localSeconds < 0 || localSeconds >= durationSeconds) return 0;
+  const fade = templateFadeSeconds(durationSeconds);
+  return Math.min(1, localSeconds / fade, (durationSeconds - localSeconds) / fade);
+}
+
+export function templateFadeSeconds(durationSeconds: number): number {
+  return Math.min(TEMPLATE_FADE_SECONDS, durationSeconds / 2);
+}
+
+/** Clip attribute recording the template's own duration, so split parts fade as one. */
+export const TEMPLATE_DURATION_ATTR = 'data-kator-template-duration';
+
+/**
+ * The duration recorded on a template clip, or null for clips made by the first template
+ * version, which did not record it. The clip's own source range is no substitute: those clips
+ * could already be split or trimmed. Their duration is in their shot file instead.
+ */
+export function templateDurationSeconds(
+  attrs: Readonly<Record<string, string | true>>,
+): number | null {
+  const raw = attrs[TEMPLATE_DURATION_ATTR];
+  const parsed = typeof raw === 'string' ? Number(raw) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * A template clip's own duration: the recorded attribute, else the duration a first-version
+ * shot file stated (to the millisecond). With neither, the template is refused rather than
+ * given an invented timing.
+ */
+export function resolveTemplateDurationSeconds(
+  attrs: Readonly<Record<string, string | true>>,
+  shot: TemplateShot,
+): number {
+  const recorded = templateDurationSeconds(attrs);
+  if (recorded !== null) return recorded;
+  if (shot.legacyDurationSeconds !== undefined) return shot.legacyDurationSeconds;
+  return invalid('Template clip has no recorded duration; apply the template again');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shot file
+
+function escapeText(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function unescapeText(value: string): string {
+  return value
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&amp;', '&');
+}
+
+/**
+ * The persisted form of a template clip (`shots/<clipId>.html`): declarative data, no styles
+ * or script. Element IDs `headline` and `subtitle` are those of the first version.
+ */
+export function renderTemplateShot(
+  templateId: TemplateId,
+  version: number,
+  props: TemplateProps,
+): string {
+  const anchor = props.anchor ? ` data-anchor="${props.anchor}"` : '';
+  const subtitle = props.subtitle
+    ? `\n    <div id="subtitle" data-frame-id="subtitle">${escapeText(props.subtitle)}</div>`
+    : '';
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+</head>
+<body data-template-id="${templateId}" data-template-version="${String(version)}"${anchor}>
+  <div id="primary" data-frame-id="primary">
+    <div id="headline" data-frame-id="headline">${escapeText(props.text)}</div>${subtitle}
+  </div>
+</body>
+</html>
+`;
+}
+
+export interface TemplateShot {
+  readonly templateId: TemplateId;
+  readonly version: number;
+  readonly props: TemplateProps;
+  /** First-version shot files only: the duration their script stated. */
+  readonly legacyDurationSeconds?: number;
+}
+
+/**
+ * Reads a template shot file, current or first version (which also carried styles and an
+ * unused script), and revalidates its props. Anything else is refused.
+ */
+export function parseTemplateShot(html: string): TemplateShot {
+  const body = /<body\b([^>]*)>/i.exec(html)?.[1] ?? '';
+  const attr = (name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(body)?.[1];
+  const templateId = attr('data-template-id');
+  const version = Number(attr('data-template-version'));
+  if (!templateId || !(templateId in SCHEMAS)) invalid('Not a Kator template shot');
+  const element = (id: string) => {
+    const match = new RegExp(`<div id="${id}"[^>]*>([^<]*)</div>`).exec(html);
+    return match ? unescapeText(match[1]!) : undefined;
+  };
+  const raw: Record<string, SafeScalar> = {};
+  const text = element('headline');
+  const subtitle = element('subtitle');
+  const anchor = attr('data-anchor');
+  if (text !== undefined) raw['text'] = text;
+  if (subtitle !== undefined) raw['subtitle'] = subtitle;
+  if (anchor !== undefined) raw['anchor'] = anchor;
+  const id = templateId as TemplateId;
+  // The first renderer wrote `duration: <seconds>,` into its unused script.
+  const legacy = /<script>[\s\S]*?\bduration:\s*([0-9]+(?:\.[0-9]+)?),/.exec(html);
+  const legacyDuration = legacy ? Number(legacy[1]) : NaN;
+  return {
+    templateId: id,
+    version,
+    props: normalizeTemplateProps(id, version, raw),
+    ...(legacyDuration > 0 ? { legacyDurationSeconds: legacyDuration } : {}),
+  };
+}

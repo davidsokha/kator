@@ -1,0 +1,207 @@
+{
+  "schemaVersion": "kator.gate5-eval.v1",
+  "mode": "live",
+  "provider": "claude",
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "automaticRetries": 0,
+  "budget": {
+    "maxTurnsPerRepetition": 1,
+    "maxTotalTurns": 3,
+    "timeoutMs": 25000,
+    "requestedRepetitions": 3,
+    "totalTurnsReserved": 3,
+    "totalTurnsObserved": 3,
+    "budgetExhausted": false,
+    "stopReason": null
+  },
+  "summary": {
+    "passed": true,
+    "repetitionsAttempted": 3,
+    "repetitionsCompleted": 3,
+    "repetitionsPassed": 3,
+    "allOriginalsIntact": true
+  },
+  "repetitions": [
+    {
+      "repetition": 1,
+      "status": "completed",
+      "passed": true,
+      "errorCode": null,
+      "visualSelection": {
+        "passed": true,
+        "orderMatches": true,
+        "usedContactSheets": true,
+        "allSelectedSheetsDeliveredBeforeAssembly": true,
+        "shotIdsAndRangesValid": true,
+        "deliveredSheetAssetIds": [
+          "asset-01",
+          "asset-02",
+          "asset-03"
+        ],
+        "actualAssetOrder": [
+          "asset-03",
+          "asset-01",
+          "asset-02"
+        ],
+        "expectedAssetOrder": [
+          "asset-03",
+          "asset-01",
+          "asset-02"
+        ],
+        "permutation": [
+          "blue",
+          "green",
+          "red"
+        ]
+      },
+      "editingCorrectness": {
+        "compiledRoughCutValid": true,
+        "noMutationBeforeApproval": true,
+        "proposalApproved": true,
+        "editorialTitleRequested": true,
+        "templateRendered": true,
+        "originalsIntact": true,
+        "repairAttempts": 0,
+        "repairSuccesses": 0,
+        "repairUnknownCount": 0
+      },
+      "economy": {
+        "turnsReserved": 1,
+        "turnsObserved": 1,
+        "toolAttempts": 7,
+        "toolSuccesses": 6,
+        "toolFailures": 1,
+        "contactSheetCount": 3,
+        "contactSheetBytes": 1319,
+        "providerTokensAvailable": true,
+        "inputTokens": 50875,
+        "outputTokens": 1116,
+        "estimatedCostUsd": 0.121742,
+        "costProvenance": "provider_reported",
+        "totalTurnElapsedMs": 15059,
+        "avgTurnDurationMs": 15059
+      }
+    },
+    {
+      "repetition": 2,
+      "status": "completed",
+      "passed": true,
+      "errorCode": null,
+      "visualSelection": {
+        "passed": true,
+        "orderMatches": true,
+        "usedContactSheets": true,
+        "allSelectedSheetsDeliveredBeforeAssembly": true,
+        "shotIdsAndRangesValid": true,
+        "deliveredSheetAssetIds": [
+          "asset-01",
+          "asset-02",
+          "asset-03"
+        ],
+        "actualAssetOrder": [
+          "asset-02",
+          "asset-03",
+          "asset-01"
+        ],
+        "expectedAssetOrder": [
+          "asset-02",
+          "asset-03",
+          "asset-01"
+        ],
+        "permutation": [
+          "green",
+          "red",
+          "blue"
+        ]
+      },
+      "editingCorrectness": {
+        "compiledRoughCutValid": true,
+        "noMutationBeforeApproval": true,
+        "proposalApproved": true,
+        "editorialTitleRequested": true,
+        "templateRendered": true,
+        "originalsIntact": true,
+        "repairAttempts": 0,
+        "repairSuccesses": 0,
+        "repairUnknownCount": 0
+      },
+      "economy": {
+        "turnsReserved": 1,
+        "turnsObserved": 1,
+        "toolAttempts": 7,
+        "toolSuccesses": 6,
+        "toolFailures": 1,
+        "contactSheetCount": 3,
+        "contactSheetBytes": 1319,
+        "providerTokensAvailable": true,
+        "inputTokens": 50800,
+        "outputTokens": 1102,
+        "estimatedCostUsd": 0.058079,
+        "costProvenance": "provider_reported",
+        "totalTurnElapsedMs": 15109,
+        "avgTurnDurationMs": 15109
+      }
+    },
+    {
+      "repetition": 3,
+      "status": "completed",
+      "passed": true,
+      "errorCode": null,
+      "visualSelection": {
+        "passed": true,
+        "orderMatches": true,
+        "usedContactSheets": true,
+        "allSelectedSheetsDeliveredBeforeAssembly": true,
+        "shotIdsAndRangesValid": true,
+        "deliveredSheetAssetIds": [
+          "asset-01",
+          "asset-02",
+          "asset-03"
+        ],
+        "actualAssetOrder": [
+          "asset-01",
+          "asset-03",
+          "asset-02"
+        ],
+        "expectedAssetOrder": [
+          "asset-01",
+          "asset-03",
+          "asset-02"
+        ],
+        "permutation": [
+          "red",
+          "green",
+          "blue"
+        ]
+      },
+      "editingCorrectness": {
+        "compiledRoughCutValid": true,
+        "noMutationBeforeApproval": true,
+        "proposalApproved": true,
+        "editorialTitleRequested": true,
+        "templateRendered": true,
+        "originalsIntact": true,
+        "repairAttempts": 0,
+        "repairSuccesses": 0,
+        "repairUnknownCount": 0
+      },
+      "economy": {
+        "turnsReserved": 1,
+        "turnsObserved": 1,
+        "toolAttempts": 7,
+        "toolSuccesses": 6,
+        "toolFailures": 1,
+        "contactSheetCount": 3,
+        "contactSheetBytes": 1319,
+        "providerTokensAvailable": true,
+        "inputTokens": 50853,
+        "outputTokens": 1103,
+        "estimatedCostUsd": 0.058297,
+        "costProvenance": "provider_reported",
+        "totalTurnElapsedMs": 15550,
+        "avgTurnDurationMs": 15550
+      }
+    }
+  ]
+}

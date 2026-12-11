@@ -14,6 +14,7 @@ import {
 } from '../ui/icons.js';
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 import { resumeSharedAudioContext } from './AudioLevelMeter.js';
+import { TemplateOverlays, activeTemplates, type TemplateImageLoader } from './template-overlay.js';
 import {
   ContactSheetCache,
   deriveContactSheetUrl,
@@ -58,6 +59,8 @@ export interface PreviewMonitorProps {
   readonly onVideoElementChange?: ((element: HTMLVideoElement | null) => void) | undefined;
   readonly onAudioElementChange?: ((element: HTMLAudioElement | null) => void) | undefined;
   readonly onMutedChange?: ((muted: boolean) => void) | undefined;
+  /** Fetches template PNGs; without it templates show as pending. */
+  readonly loadTemplateImage?: TemplateImageLoader | undefined;
 }
 
 const ZOOM_OPTIONS: readonly SelectOption<PreviewZoomMode>[] = [
@@ -95,7 +98,10 @@ function findActiveClipOnTrackKind(
   const trackIds = new Set(
     project.tracks.filter((track) => track.kind === trackKind).map((track) => track.id),
   );
-  const matchingClips = project.clips.filter((clip) => trackIds.has(clip.trackId));
+  // Template clips are drawn by the template layer, never played as media.
+  const matchingClips = project.clips.filter(
+    (clip) => trackIds.has(clip.trackId) && !clip.template,
+  );
   if (matchingClips.length === 0) return null;
 
   for (const clip of matchingClips) {
@@ -144,6 +150,7 @@ export function PreviewMonitor({
   onVideoElementChange,
   onAudioElementChange,
   onMutedChange,
+  loadTemplateImage,
 }: PreviewMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -188,6 +195,9 @@ export function PreviewMonitor({
     stableVideoUrlRef.current = undefined;
   }, [currentProjectId, contactSheetCache]);
   const timecode = formatTimecode(playhead);
+  // Export draws only the template over an empty stage, so the monitor's placeholder text
+  // is left out while one is on screen; it would show through translucent plates.
+  const templateOnScreen = project ? activeTemplates(project, playhead).length > 0 : false;
   const durationTimecode = formatTimecode(projectDuration);
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(playhead));
   const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
@@ -800,7 +810,7 @@ export function PreviewMonitor({
                 {timecode} · {fpsLabel}
               </span>
             </>
-          ) : (
+          ) : templateOnScreen ? null : (
             <>
               <StatusBadge
                 tone={isPlaying ? 'success' : 'neutral'}
@@ -852,6 +862,9 @@ export function PreviewMonitor({
                 Scrub preview
               </span>
             </div>
+          ) : null}
+          {project ? (
+            <TemplateOverlays project={project} playhead={playhead} loadImage={loadTemplateImage} />
           ) : null}
           {activeAudioUrl && isAudioClip ? (
             <audio

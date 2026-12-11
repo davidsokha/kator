@@ -119,7 +119,7 @@ for (const viewport of VIEWPORTS.filter((v) => v.name !== 'wide')) {
         'true',
       );
       await expect(page.getByRole('button', { name: /^bars a on v1.*, locked$/i })).toBeVisible();
-      expect(await project.revision()).toBe('rev-0002');
+      await expect.poll(() => project.revision()).toBe('rev-0002');
       await blur(page);
       await page.mouse.move(0, 0);
       await waitForMediaSettled(page);

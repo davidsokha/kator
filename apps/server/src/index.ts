@@ -7,8 +7,14 @@ import {
   type ProviderKind,
   type ServerHealth,
 } from '@kator/contracts';
-import { createRationalTime } from '@kator/core';
-import os from 'node:os';
+import {
+  CoreValidationError,
+  buildProposalComparison,
+  createRationalTime,
+  parseTemplateShot,
+  type TemplateShot,
+} from '@kator/core';
+import { originalIsPresent } from './agent/media-context.js';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
@@ -17,9 +23,17 @@ import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media
 import {
   MEDIA_CONTACT_SHEET_ROUTE,
   MEDIA_PROXY_ROUTE,
-  MediaProxyManager,
+  type MediaProxyManager,
+  cancelProjectMediaJobs,
+  projectMediaManager,
   serveDerivedFile,
 } from './media-proxy.js';
+import { MediaExportManager } from './media-export.js';
+import {
+  findTemplateClip,
+  readTemplateShot,
+  templateClipTiming,
+} from './templates/template-clips.js';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
@@ -67,6 +81,7 @@ export {
 export { MockProviderAdapter, type MockScenario } from './agent/mock-adapter.js';
 export { CodexCliAdapter } from './agent/codex-adapter.js';
 export { ClaudeCliAdapter } from './agent/claude-adapter.js';
+export { launcherProviderOptions } from './agent/launcher-providers.js';
 export {
   prepareProviderSandbox,
   detectBubblewrapSupport,
@@ -89,6 +104,13 @@ export {
 } from './agent/provider-adapter.js';
 export { SessionManager, type SessionContinuitySnapshot } from './agent/session-manager.js';
 export { UiClientHub, parseUiToolCall, type UiClientHubOptions } from './agent/ui-client-hub.js';
+export {
+  DiagnosticsStore,
+  projectDiagnosticRecord,
+  summarizeDiagnosticRecords,
+  type DiagnosticEventInput,
+  type DiagnosticsStoreOptions,
+} from './diagnostics/diagnostics-store.js';
 
 export interface ServerRuntimeConfig {
   readonly host: string;
@@ -188,7 +210,7 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 
 // One grant signing key per runtime, created on first use and never persisted.
 const mediaSigners = new WeakMap<ServerProjectRuntime, MediaGrantSigner>();
-const mediaProxyManagers = new WeakMap<ServerProjectRuntime, MediaProxyManager>();
+const mediaExportManagers = new WeakMap<ServerProjectRuntime, MediaExportManager>();
 
 function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
   let signer = mediaSigners.get(runtime);
@@ -200,29 +222,13 @@ function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
 }
 
 function proxyManagerFor(runtime: ServerProjectRuntime, projectId: string): MediaProxyManager {
-  let manager = mediaProxyManagers.get(runtime);
-  if (!manager) {
-    const safeProjectId = projectId.replace(/[^A-Za-z0-9._-]/g, '_');
-    const cacheDir = path.join(os.tmpdir(), 'kator-derived-cache', safeProjectId);
-    manager = new MediaProxyManager({ cacheDir });
-    mediaProxyManagers.set(runtime, manager);
-  }
-  return manager;
+  return projectMediaManager(runtime.projectManager, projectId);
 }
 
 // One preview-frame service per runtime. Frames are cached under the machine-local runtime
 // directory; if that directory were ever inside the project folder (a Git repository), frames are
 // made without a disk cache rather than written there.
 const mediaFrameServices = new WeakMap<ServerProjectRuntime, MediaFrameService>();
-
-/** True when the original is a regular file on disk; never reads or changes it. */
-function originalIsPresent(locator: string): boolean {
-  try {
-    return fs.statSync(locator).isFile();
-  } catch {
-    return false;
-  }
-}
 
 function mediaFramesFor(runtime: ServerProjectRuntime): MediaFrameService {
   let service = mediaFrameServices.get(runtime);
@@ -237,11 +243,68 @@ function mediaFramesFor(runtime: ServerProjectRuntime): MediaFrameService {
   return service;
 }
 
+function exportManagerFor(runtime: ServerProjectRuntime): MediaExportManager {
+  let manager = mediaExportManagers.get(runtime);
+  if (!manager) {
+    const exportDir = path.join(runtime.projectManager.runtimeDir, 'exports');
+    manager = new MediaExportManager({
+      projectDir: runtime.projectManager.projectDir,
+      exportDir,
+      media: proxyManagerFor(runtime, runtime.projectManager.readState().metadata.projectId),
+    });
+    mediaExportManagers.set(runtime, manager);
+  }
+  return manager;
+}
+
 function decodeRouteSegment(raw: string): string {
   try {
     return decodeURIComponent(raw);
   } catch {
     throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Invalid URL path encoding', 400);
+  }
+}
+
+async function serveTemplatePng(
+  res: ServerResponse,
+  manager: MediaProxyManager,
+  shot: TemplateShot,
+  durationSec: number,
+  width: number,
+  height: number,
+): Promise<void> {
+  let imagePath: string;
+  try {
+    ({ imagePath } = await manager.ensureTemplateRaster({
+      templateId: shot.templateId,
+      version: shot.version,
+      props: shot.props,
+      width,
+      height,
+    }));
+  } catch (err) {
+    if (err instanceof CoreValidationError) {
+      writeJson(res, 422, { error: err.code, message: err.message });
+    } else {
+      const code = err instanceof Error ? err.message : '';
+      writeJson(res, code === 'TEMPLATE_SHOT_MISSING' ? 404 : 503, {
+        error: /^[A-Z_]{1,64}$/.test(code) ? code : 'TEMPLATE_RENDER_FAILED',
+      });
+    }
+    return;
+  }
+  const release = manager.acquireLease(imagePath);
+  try {
+    const body = fs.readFileSync(imagePath);
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      'content-length': String(body.length),
+      'cache-control': 'no-store',
+      'x-kator-template-duration': String(durationSec),
+    });
+    res.end(body);
+  } finally {
+    release();
   }
 }
 
@@ -275,6 +338,7 @@ async function handleProjectApiRequest(
       checkpoints: projectManager.store.listCheckpoints(),
       proposals: projectManager.store.listProposals(metadata.projectId),
       sessions: projectManager.store.listSessions(metadata.projectId),
+      availableProviders: sessionManager.availableProviders(),
       unreconciledJournals: projectManager.store.getOpenRecoveryJournals(metadata.projectId),
     });
     return;
@@ -299,6 +363,64 @@ async function handleProjectApiRequest(
     return;
   }
 
+  if (subPath === '/export' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const baseRevision =
+      typeof body['baseRevision'] === 'string' ? body['baseRevision'].trim() : '';
+    const outputFilename =
+      typeof body['outputFilename'] === 'string' ? body['outputFilename'] : undefined;
+    if (!baseRevision) {
+      writeJson(res, 400, { error: 'BASE_REVISION_REQUIRED' });
+      return;
+    }
+    const { filmHtml, metadata: currentMeta } = projectManager.readState();
+    try {
+      const job = exportManagerFor(runtime).startExport({
+        filmHtml,
+        metadata: currentMeta,
+        baseRevision,
+        outputFilename,
+      });
+      writeJson(res, 202, job);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg === 'STALE_REVISION' ||
+        msg === 'EXPORT_ALREADY_RUNNING' ||
+        msg === 'EXPORT_FILE_EXISTS'
+      ) {
+        writeJson(res, 409, { error: msg, activeRevision: currentMeta.activeRevision });
+      } else {
+        writeJson(res, 400, { error: msg });
+      }
+    }
+    return;
+  }
+
+  const exportCancelMatch = /^\/export\/([A-Za-z0-9._-]{1,64})\/cancel$/.exec(subPath);
+  if (exportCancelMatch?.[1] && req.method === 'POST') {
+    const manager = exportManagerFor(runtime);
+    const cancelled = manager.cancel(exportCancelMatch[1]);
+    const job = manager.getJob(exportCancelMatch[1]);
+    if (!job) {
+      writeJson(res, 404, { error: 'EXPORT_JOB_NOT_FOUND' });
+      return;
+    }
+    writeJson(res, 200, { cancelled, job });
+    return;
+  }
+
+  const exportStatusMatch = /^\/export\/([A-Za-z0-9._-]{1,64})$/.exec(subPath);
+  if (exportStatusMatch?.[1] && req.method === 'GET') {
+    const job = exportManagerFor(runtime).getJob(exportStatusMatch[1]);
+    if (!job) {
+      writeJson(res, 404, { error: 'EXPORT_JOB_NOT_FOUND' });
+      return;
+    }
+    writeJson(res, 200, job);
+    return;
+  }
+
   if (subPath === '/reconcile' && req.method === 'POST') {
     const body = await readJsonBody(req);
     const strategy = body['strategy'] === 'complete_commit' ? 'complete_commit' : 'rollback';
@@ -314,14 +436,69 @@ async function handleProjectApiRequest(
     return;
   }
 
+  // Template PNG for the preview, drawn by the same renderer and cache as export. The editor
+  // names the revision it shows; a different active revision is refused rather than served.
+  const templateMatch = /^\/templates\/([A-Za-z0-9._-]{1,128})$/.exec(subPath);
+  if (templateMatch?.[1] && req.method === 'GET') {
+    const state = projectManager.readState();
+    const revision = url.searchParams.get('revision');
+    if (revision !== null && revision !== state.metadata.activeRevision) {
+      writeJson(res, 409, {
+        error: 'STALE_REVISION',
+        activeRevision: state.metadata.activeRevision,
+      });
+      return;
+    }
+    const clip = state.document ? findTemplateClip(state.document, templateMatch[1]) : null;
+    if (!clip || !state.document) {
+      writeJson(res, 404, { error: 'TEMPLATE_NOT_FOUND' });
+      return;
+    }
+    const manager = proxyManagerFor(runtime, metadata.projectId);
+    try {
+      const shot = readTemplateShot(projectManager.projectDir, clip);
+      const durationSec = templateClipTiming(clip, shot).templateDurationSec;
+      await serveTemplatePng(
+        res,
+        manager,
+        shot,
+        durationSec,
+        state.document.width,
+        state.document.height,
+      );
+    } catch (err) {
+      if (err instanceof CoreValidationError) {
+        writeJson(res, 422, { error: err.code, message: err.message });
+      } else {
+        const code = err instanceof Error ? err.message : '';
+        writeJson(res, code === 'TEMPLATE_SHOT_MISSING' ? 404 : 503, {
+          error: /^[A-Z_]{1,64}$/.test(code) ? code : 'TEMPLATE_RENDER_FAILED',
+        });
+      }
+    }
+    return;
+  }
+
   const restoreMatch = /^\/checkpoints\/([^/]+)\/restore$/.exec(subPath);
   if (restoreMatch?.[1] && req.method === 'POST') {
     const body = await readJsonBody(req);
     const reqId =
       typeof body['requestId'] === 'string' ? body['requestId'] : `restore-${Date.now()}`;
+    const expectedRevision = body['expectedRevision'];
+    if (
+      expectedRevision !== undefined &&
+      (typeof expectedRevision !== 'string' || !expectedRevision)
+    ) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'Invalid expected restore revision',
+        400,
+      );
+    }
     const restored = await projectManager.restoreCheckpoint(
       decodeRouteSegment(restoreMatch[1]),
       reqId,
+      expectedRevision,
     );
     writeJson(res, 200, restored);
     return;
@@ -431,6 +608,103 @@ async function handleProjectApiRequest(
     return;
   }
 
+  const reviewMatch = /^\/proposals\/([^/]+)\/review$/.exec(subPath);
+  if (reviewMatch?.[1] && req.method === 'GET') {
+    const proposalId = decodeRouteSegment(reviewMatch[1]);
+    const proposal = projectManager.store.getProposal(proposalId);
+    if (!proposal) {
+      writeJson(res, 404, { error: 'MISSING_ASSET', message: `Unknown proposal "${proposalId}"` });
+      return;
+    }
+    const state = projectManager.readState();
+    const baseShotFiles: Record<string, string> = {};
+    for (const track of state.document.tracks) {
+      for (const clip of track.clips) {
+        if (clip.tag !== 'iframe') continue;
+        try {
+          const shotPath = resolveContainedPath(projectManager.projectDir, clip.sourcePath);
+          if (fs.existsSync(shotPath)) {
+            baseShotFiles[clip.sourcePath] = fs.readFileSync(shotPath, 'utf8');
+          }
+        } catch {
+          // Ignore missing/uncontained shot files; baseProps will simply be omitted.
+        }
+      }
+    }
+    const { comparison } = buildProposalComparison({
+      baseHtml: state.filmHtml,
+      metadata: state.metadata,
+      currentRevision: state.metadata.activeRevision,
+      proposal,
+      baseShotFiles,
+    });
+    writeJson(res, 200, { proposal, comparison });
+    return;
+  }
+
+  const proposalTemplateMatch = /^\/proposals\/([^/]+)\/templates\/([A-Za-z0-9._-]{1,128})$/.exec(
+    subPath,
+  );
+  if (proposalTemplateMatch?.[1] && proposalTemplateMatch?.[2] && req.method === 'GET') {
+    const proposalId = decodeRouteSegment(proposalTemplateMatch[1]);
+    const clipId = proposalTemplateMatch[2];
+    const proposal = projectManager.store.getProposal(proposalId);
+    if (!proposal) {
+      writeJson(res, 404, { error: 'MISSING_ASSET', message: `Unknown proposal "${proposalId}"` });
+      return;
+    }
+    const state = projectManager.readState();
+    const baseRevision = url.searchParams.get('baseRevision');
+    if (
+      (baseRevision !== null && baseRevision !== state.metadata.activeRevision) ||
+      proposal.baseRevision !== state.metadata.activeRevision
+    ) {
+      writeJson(res, 409, {
+        error: 'STALE_REVISION',
+        activeRevision: state.metadata.activeRevision,
+      });
+      return;
+    }
+    const { comparison, shotFiles } = buildProposalComparison({
+      baseHtml: state.filmHtml,
+      metadata: state.metadata,
+      currentRevision: state.metadata.activeRevision,
+      proposal,
+    });
+    const proposedDoc = comparison.proposedDocument;
+    const clip = proposedDoc ? findTemplateClip(proposedDoc, clipId) : null;
+    if (!clip || !proposedDoc) {
+      writeJson(res, 404, { error: 'TEMPLATE_NOT_FOUND' });
+      return;
+    }
+    const manager = proxyManagerFor(runtime, metadata.projectId);
+    try {
+      const stagedShotHtml = shotFiles[clip.sourcePath];
+      const shot = stagedShotHtml
+        ? parseTemplateShot(stagedShotHtml)
+        : readTemplateShot(projectManager.projectDir, clip);
+      const durationSec = templateClipTiming(clip, shot).templateDurationSec;
+      await serveTemplatePng(
+        res,
+        manager,
+        shot,
+        durationSec,
+        proposedDoc.width,
+        proposedDoc.height,
+      );
+    } catch (err) {
+      if (err instanceof CoreValidationError) {
+        writeJson(res, 422, { error: err.code, message: err.message });
+      } else {
+        const code = err instanceof Error ? err.message : '';
+        writeJson(res, code === 'TEMPLATE_SHOT_MISSING' ? 404 : 503, {
+          error: /^[A-Z_]{1,64}$/.test(code) ? code : 'TEMPLATE_RENDER_FAILED',
+        });
+      }
+    }
+    return;
+  }
+
   const approveMatch = /^\/proposals\/([^/]+)\/approve$/.exec(subPath);
   if (approveMatch?.[1] && req.method === 'POST') {
     const body = await readJsonBody(req);
@@ -489,7 +763,10 @@ export function handleLocalRequest(
     res.setHeader('vary', 'Origin');
     res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
     res.setHeader('access-control-allow-headers', 'authorization, content-type, range');
-    res.setHeader('access-control-expose-headers', 'content-range, content-length, accept-ranges');
+    res.setHeader(
+      'access-control-expose-headers',
+      'content-range, content-length, accept-ranges, x-kator-template-duration',
+    );
   }
 
   if (req.method === 'OPTIONS') {
@@ -500,7 +777,8 @@ export function handleLocalRequest(
             vary: 'Origin',
             'access-control-allow-methods': 'GET, POST, OPTIONS',
             'access-control-allow-headers': 'authorization, content-type, range',
-            'access-control-expose-headers': 'content-range, content-length, accept-ranges',
+            'access-control-expose-headers':
+              'content-range, content-length, accept-ranges, x-kator-template-duration',
             // Without this the browser repeats the preflight every few seconds, adding a round
             // trip to most editor requests. Origins are still checked on every request.
             'access-control-max-age': '600',
@@ -740,6 +1018,62 @@ export function handleLocalRequest(
     return;
   }
 
+  if (runtime && url.pathname === '/api/diagnostics') {
+    if (req.method === 'GET') {
+      void runtime.sessionManager.diagnostics
+        .exportBundle()
+        .then((bundle) => writeJson(res, 200, bundle))
+        .catch((err: unknown) => {
+          const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+          writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+        });
+      return;
+    }
+    writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+    return;
+  }
+
+  if (runtime && url.pathname === '/api/diagnostics/clear' && req.method === 'POST') {
+    void runtime.sessionManager.diagnostics
+      .clear()
+      .then(async (clearResult) => {
+        const bundle = await runtime.sessionManager.diagnostics.exportBundle();
+        writeJson(res, clearResult.cleared ? 200 : 500, {
+          ...clearResult,
+          bundle,
+        });
+      })
+      .catch((err: unknown) => {
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      });
+    return;
+  }
+
+  if (runtime && url.pathname === '/api/diagnostics/settings' && req.method === 'POST') {
+    void readJsonBody(req)
+      .then((body) => {
+        if (typeof body['enabled'] !== 'boolean') {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'diagnostics settings require boolean enabled',
+            400,
+          );
+        }
+        const updated = runtime.sessionManager.diagnostics.setEnabled(body['enabled']);
+        writeJson(res, updated.persisted ? 200 : 500, updated);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof ServerOperationError) {
+          writeJson(res, err.statusCode, { error: err.code, message: err.message });
+          return;
+        }
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      });
+    return;
+  }
+
   if (runtime && url.pathname.startsWith('/api/projects/')) {
     void handleProjectApiRequest(req, res, url, runtime).catch((err: unknown) => {
       if (err instanceof ServerOperationError) {
@@ -777,6 +1111,7 @@ export async function startLocalServer(
         return;
       }
       actualPort = address.port;
+      runtime?.sessionManager.diagnostics.startIdleRetention();
       resolve();
     });
   });
@@ -786,18 +1121,18 @@ export async function startLocalServer(
     host: bindHost,
     port: actualPort,
     url: `http://${formattedHost}:${String(actualPort)}`,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        if (runtime) {
-          mediaProxyManagers.get(runtime)?.cancelAll();
-        }
-        // Kill running ffmpeg work first, so its pending requests finish and do not hold the
-        // server open.
-        if (runtime) mediaFrameServices.get(runtime)?.close();
-        // Then end held UI polls; otherwise their open requests keep the server from closing.
-        runtime?.sessionManager.close();
-        // Their answers are written on a later tick, leaving keep-alive sockets that close()
-        // alone would wait out; drop those as soon as they go idle.
+    close: async () => {
+      if (runtime) {
+        cancelProjectMediaJobs(runtime.projectManager);
+        await mediaExportManagers.get(runtime)?.cancelAllAndWait();
+      }
+      // Kill running ffmpeg work first, so its pending requests finish and do not hold the
+      // server open.
+      if (runtime) mediaFrameServices.get(runtime)?.close();
+      // Then end held UI polls; otherwise their open requests keep the server from closing.
+      runtime?.sessionManager.diagnostics.stopIdleRetention();
+      runtime?.sessionManager.close();
+      await new Promise<void>((resolve, reject) => {
         const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
         server.close((err) => {
           clearInterval(sweepIdle);
@@ -805,6 +1140,7 @@ export async function startLocalServer(
           else resolve();
         });
         server.closeIdleConnections();
-      }),
+      });
+    },
   };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createRationalTime } from '@kator/core';
-import { resolveEditorShortcut, shouldSuppressShortcut } from './shortcuts.js';
+import { resolveEditShortcut, resolveEditorShortcut, shouldSuppressShortcut } from './shortcuts.js';
 import { createInitialWorkspaceState, workspaceReducer } from './workspace-store.js';
 
 function createContext() {
@@ -118,4 +118,15 @@ describe('editor keyboard shortcuts', () => {
       expect(shouldSuppressShortcut(target, '[')).toBe(false);
     }
   });
+});
+
+it('scopes insert/remove shortcuts to editable workspace contexts and ignores held Delete', () => {
+  expect(resolveEditShortcut({ key: 'Delete' }, 30, 1)).toEqual({ kind: 'remove' });
+  expect(resolveEditShortcut({ key: 'Delete', repeat: true }, 30, 1)).toBeNull();
+  expect(resolveEditShortcut({ key: 'i' }, 30, 1)).toEqual({ kind: 'insert_media' });
+  for (const key of ['Delete', 'Backspace', 'i']) {
+    expect(resolveEditShortcut({ key, target: { tagName: 'INPUT' } }, 30, 1)).toBeNull();
+    expect(resolveEditShortcut({ key, target: { closest: () => ({}) } }, 30, 1)).toBeNull();
+    expect(resolveEditShortcut({ key, ctrlKey: true }, 30, 1)).toBeNull();
+  }
 });

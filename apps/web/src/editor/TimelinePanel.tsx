@@ -39,6 +39,7 @@ import {
 import {
   isPropertyLocked,
   pixelsToFrames,
+  planInsertMedia,
   planMove,
   planTrackFlag,
   planTrimEdge,
@@ -248,7 +249,9 @@ const TimelineTracks = memo(function TimelineTracks({
   project,
   onSubmitEdit,
   editingDisabled,
+  onNotice,
 }: {
+  readonly onNotice: (message: string | null) => void;
   readonly project: WorkspaceProjectView;
   readonly onSubmitEdit: TimelinePanelProps['onSubmitEdit'];
   readonly editingDisabled: boolean;
@@ -272,6 +275,12 @@ const TimelineTracks = memo(function TimelineTracks({
     length: number;
   } | null>(null);
   const [, setWaveformRevision] = useState(0);
+  const [dropTrack, setDropTrack] = useState<string | null>(null);
+  useEffect(() => {
+    const clear = () => setDropTrack(null);
+    window.addEventListener('dragend', clear);
+    return () => window.removeEventListener('dragend', clear);
+  }, []);
   const canEdit = Boolean(onSubmitEdit) && !editingDisabled;
   const [trackHeights, setTrackHeights] = useState<Record<string, number>>(readTrackHeights);
 
@@ -513,6 +522,57 @@ const TimelineTracks = memo(function TimelineTracks({
             <div
               className="kator-timeline-track-lane"
               style={laneStyle}
+              data-drop-target={dropTrack === track.id ? 'true' : undefined}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                  setDropTrack(null);
+              }}
+              onDragOver={(event) => {
+                if (
+                  canEdit &&
+                  !track.locked &&
+                  event.dataTransfer.types.includes('application/x-kator-media')
+                ) {
+                  event.preventDefault();
+                  setDropTrack(track.id);
+                  event.dataTransfer.dropEffect = 'copy';
+                }
+              }}
+              onDrop={(event) => {
+                setDropTrack(null);
+                if (!canEdit || !onSubmitEdit) return;
+                onNotice(null);
+                event.preventDefault();
+                try {
+                  const data: unknown = JSON.parse(
+                    event.dataTransfer.getData('application/x-kator-media'),
+                  );
+                  if (
+                    !data ||
+                    typeof data !== 'object' ||
+                    !('projectId' in data) ||
+                    data.projectId !== project.projectId ||
+                    !('mediaId' in data) ||
+                    typeof data.mediaId !== 'string'
+                  )
+                    return;
+                  const frame = Math.max(
+                    0,
+                    pixelsToFrames(
+                      event.clientX -
+                        event.currentTarget.getBoundingClientRect().left -
+                        LANE_LEAD_PX,
+                      zoomPxPerSecond,
+                      project,
+                    ),
+                  );
+                  const plan = planInsertMedia(project, data.mediaId, track.id, frame);
+                  if (plan.ok) void onSubmitEdit(plan);
+                  else onNotice(plan.reason);
+                } catch {
+                  /* Foreign or malformed drag data never becomes an edit. */
+                }
+              }}
               onClick={(event) => {
                 if (event.target === event.currentTarget) {
                   onSelectClip(undefined, 'clear', orderedClipIds);
@@ -730,6 +790,7 @@ export const TimelinePanel = memo(function TimelinePanel({
   onEditIntent,
   notice = null,
 }: TimelinePanelProps) {
+  const [dropNotice, setDropNotice] = useState<string | null>(null);
   const orderedClipIds = useMemo(() => project?.clips.map((clip) => clip.id) ?? [], [project]);
   const mediaById = useMemo(
     () => new Map((project?.media ?? []).map((item) => [item.id, item])),
@@ -942,10 +1003,10 @@ export const TimelinePanel = memo(function TimelinePanel({
         </div>
       </div>
 
-      {notice ? (
+      {notice || dropNotice ? (
         <div className="kator-timeline-notice" role="status">
           <AlertTriangleIcon size={14} />
-          <span>{notice}</span>
+          <span>{notice || dropNotice}</span>
         </div>
       ) : null}
       <div
@@ -1007,6 +1068,7 @@ export const TimelinePanel = memo(function TimelinePanel({
             </div>
 
             <TimelineTracks
+              onNotice={setDropNotice}
               project={project}
               onSubmitEdit={onSubmitEdit}
               editingDisabled={editingDisabled}

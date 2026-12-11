@@ -14,7 +14,7 @@ interface ClipPlacement {
  * command names a clip by ID, so undoing an edit restores only the clips that edit touched and
  * keeps any other change made to the project since (for example by an agent).
  *
- * Returns null when a command cannot be reversed this way (templates and overrides), or when the
+ * Returns null when a command cannot be reversed this way (removal, templates and overrides), or when the
  * commands name a clip that `before` does not contain. The result is not validated here: the
  * server checks it like any other edit, and refuses it if the clips changed incompatibly.
  */
@@ -47,7 +47,16 @@ export function invertEditCommands(
     ]),
   );
   for (const cmd of commands) {
-    if (cmd.kind === 'setTrack') {
+    if (cmd.kind === 'insertClip') {
+      if (state.has(cmd.clipId)) return null;
+      inverse.unshift({ kind: 'removeClip', clipId: cmd.clipId });
+      state.set(cmd.clipId, {
+        trackId: cmd.trackId,
+        at: cmd.at,
+        sourceIn: cmd.sourceIn,
+        sourceOut: cmd.sourceOut,
+      });
+    } else if (cmd.kind === 'setTrack') {
       const prev = trackState.get(cmd.trackId);
       if (!prev) return null;
       const undo: {

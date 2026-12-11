@@ -27,7 +27,10 @@ const textOf = (content) =>
 function plan(prompt, used, declared) {
   const want = (tool, input) =>
     declared(tool) ? { tool, input } : { text: `${tool} unavailable` };
-  if (!used.includes('get_project_summary')) return want('get_project_summary', {});
+  const testUi = /KATOR_FIXTURE_UI/.test(prompt);
+  const read = testUi ? 'get_revision' : 'get_project_summary';
+  if (!used.includes(read)) return want(read, {});
+  if (testUi && !used.includes('ui_seek')) return want('ui_seek', { seconds: 1 });
   if (!/KATOR_FIXTURE_READ/.test(prompt) && !used.includes('propose_revision')) {
     return want('propose_revision', trim);
   }

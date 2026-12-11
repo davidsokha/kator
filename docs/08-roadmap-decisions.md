@@ -9,31 +9,33 @@ Version names are proposed sequencing, not delivery dates or promised capabiliti
 | Milestone | Scope | Exit |
 | --- | --- | --- |
 | Phase 0 | Four-package React prototype, upstream audit, local agent, manual + agent edits, minimal analysis/templates/lint, review and MP4 export | Reproducible vertical slice and evidence-backed architecture decision |
-| v0.1 | Initial Electron Windows app, robust local projects and import/relink, editor, persistent Codex/Claude Code support where proven, checkpoints, basic templates and export, CI | Installable, recovery-tested alpha for owner/test group |
+| v0.1 | Initial Tauri 2 Windows app with Rust infrastructure and retained Node.js 22 sidecar, robust local projects and import/relink, editor, persistent Codex/Claude Code support where proven, checkpoints, basic templates and export, CI | Installable, recovery-tested alpha for owner/test group |
 | v0.2 | Mature agent experience, semantic tools, stronger review, model budget controls, practical transcription/captions | Repeatable routine tasks with measurable reliability |
-| v0.3 | Richer media intelligence, beat/B-roll workflows, vertical versions, template/skill library, proxy optimizations as needed | Useful editing workflows validated on real footage |
+| v0.3 | Richer media intelligence, beat/B-roll workflows, vertical versions, template/skill library, further proxy optimizations only as needed (initial proxies are Phase 0) | Useful editing workflows validated on real footage |
 | v0.4+ | Parallel proposals/branching, selective merge, advanced creative shots, optional remote review and provider routing | Only features justified by actual usage and benchmark evidence |
 
-Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketplace, cloud sync and AI footage generation are not committed roadmap items. Evaluate individually. Do not add features simply for parity with upstream or a conventional NLE.
+Owner-selected flagship launch workflows: Short-Drama → Khmer Reel and Informative / Infographic Explainer. See [shared P1 primitives and workflow sequencing](flagship-workflows.md). This selects product direction, not a new Phase 0 requirement or commitment to all advanced primitives in the first installable alpha. D12 remains the Phase 0 template set.
+
+Advanced color grading, native NLE, native playback/compositing engines, mobile editor, marketplace, cloud sync and AI footage generation are not committed roadmap items. Evaluate individually. Do not add features simply for parity with upstream or a conventional NLE.
 
 ## Decision register
 
 | ID | Status | Decision and rationale | Revisit trigger |
 | --- | --- | --- | --- |
 | D01 | Baseline | Kator: agent-native, local-first editing IDE; editable output and human control | Product validation disproves target workflow |
-| D02 | Baseline | TypeScript-first, React; maximize upstream reuse | Measured blocker or compelling reuse evidence |
-| D03 | Baseline | Electron for initial packaging after Phase 0 | Packaging/security/performance evidence |
+| D02 | Baseline | TypeScript/React for Phase 0; hybrid Rust infrastructure and TypeScript authority after Phase 0 ([ADR-D01](adr-d01-native-desktop.md)) | Packaging/security/performance evidence |
+| D03 | Baseline | Tauri 2 + Node.js 22 sidecar for initial packaging after Phase 0; supersedes Electron ([ADR-D01](adr-d01-native-desktop.md)) | Packaging/security/performance evidence |
 | D04 | Baseline | Four workspace packages during Phase 0 | Demonstrated extraction boundary |
-| D05 | Baseline | T3 Code orchestration patterns/adapters, OpenFilm format/rendering, Kator-owned editor (ADR-G4-01), UI SDK interaction behaviors | Gate evidence on extraction, licensing or incompatibility |
+| D05 | Baseline | T3 Code orchestration patterns/adapters, OpenFilm-compatible format, Kator-owned editor (ADR-G4-01) and FFmpeg export (ADR-G6-01), UI SDK interaction behaviors | Gate evidence on extraction, licensing or incompatibility |
 | D06 | Baseline | `film.html` sole canonical composition; no second writable timeline; `@kator/core` owns exact rational `Time` across repeated edits and converts at OpenFilm's `<= 0.5 ms` `toFixed(3)` boundary ([ADR-G2-01](gate-2-evidence.md#4-narrow-architecture-decision-adr-g2-01-openfilm-findings-and-gate-2-acceptance)) | Sub-millisecond single-frame NTSC slip in real multi-clip edits; explicit migration ADR |
 | D07 | Baseline | Human and agent persistent edits share server-validated commands | No bypass; contract may evolve |
 | D08 | Baseline | UI tools transient; editor tools revisioned and headless-capable | No persistent mutation through an unvalidated UI path |
 | D09 | Baseline | Shared read-only original media; Git tracks lightweight creative docs | Asset portability or recovery evidence |
 | D10 | Baseline | Staged proposals, explicit review, stale rejection, override/lock protection | Refine merge UX, not integrity invariant |
 | D11 | Baseline | Local analysis, semantic plans, parameterized templates and deterministic lint enable economy models | Benchmark tunes tools and context, not goal |
-| D12 | Proposed | Three initial templates: editorial title, lower third, callout | Gate 5 selects minimal practical set |
-| D13 | Proposed | Explicit model selection, one repair attempt, no automatic escalation in Phase 0 | Agent evaluation and user budget policy |
-| D14 | Deferred | Custom Canvas timeline, native NLE, Rust/Tauri migration | Profiled performance limit and alternative comparison |
+| D12 | Baseline | Three initial templates: editorial title, lower third, callout; owner confirmed the set on 2026-12-10 and approved the single-renderer design and one bundled font on 2026-12-11 ([ADR-G5-03](#adr-g5-03--three-templates-drawn-once-by-ffmpeg-shown-by-preview-and-export)); owner approved the six template screenshot baselines on 2026-12-11 | Gate 5 rendering and parameter fixtures |
+| D13 | Baseline | Explicit model selection, maximum one bounded repair attempt, no automatic escalation in Phase 0; owner direction 2026-12-10 | Live-run consent and budget remain separate decisions |
+| D14 | Deferred | Custom Canvas timeline, native NLE, custom compositor; playback selection open under [ADR-D02](adr-d02-playback-feasibility.md); Rust infrastructure approved under ADR-D01 | Profiled performance limit and alternative comparison |
 | D15 | Deferred | Parallel delegation/worktrees, remote/Tailscale and mobile editing | Stable v0.1 and clear demand |
 | D16 | Baseline | Generated code and agent writes isolated; no inherited host privileges | No relaxation without threat-model review |
 | D17 | Baseline | Public repository from the documentation baseline; basic CI from first commit | Owner-approved visibility change or disclosure risk |
@@ -45,15 +47,15 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | D22 | Proposed | Bounded local diagnostics; no Phase 0 remote analytics/crash reports; separate provider consent | Runtime egress/redaction evidence; explicit approved future policy |
 | D23 | Proposed | Portable versioned projects, explicit relink, backup before migration, owned-cache cleanup | Upstream format and recovery tests |
 | D24 | Proposed | Pin upstream provenance and release evidence; packaging/update channels after Phase 0 | Feasibility and distribution audit |
-| D25 | Baseline | Agent UI commands reach one editor window over authenticated HTTP long-polling, in memory only; no WebSocket or durable queue ([ADR-G4-02](#adr-g4-02--scoped-agent-ui-transport)) | UI command latency or frequency outgrows long-polling; packaging moves the editor into Electron IPC |
+| D25 | Baseline | Agent UI commands reach one editor window over authenticated HTTP long-polling, in memory only; no WebSocket or durable queue ([ADR-G4-02](#adr-g4-02--scoped-agent-ui-transport)) | UI command latency or frequency outgrows long-polling; packaging justifies a scoped IPC change |
 
 ## Risk register and unresolved questions
 
 | Risk / question | Impact | Mitigation / evidence needed |
 | --- | --- | --- |
 | T3 backend tightly coupled to its original app | High | Kator-owned `CodexCliAdapter`, `ClaudeCliAdapter`, `SessionManager`, and `ScopedProjectToolRouter` verified in [Gate 3 evidence](gate-3-evidence.md) without forking upstream server internals |
-| OpenFilm's timing representation or editor hooks insufficient | High | Gate 2 Docker verification (`GO`, [evidence](gate-2-evidence.md)): `1.001s` (`29.97`), `117/117` VFR PTS-matched export, repeated fractional multi-clip round-trip (`<= 0.5 ms` boundary, `0 ms` cumulative), and SHA-256 relink pass (`0.06 ms` sync); enforce `media-links` + rational ticks in `@kator/core` |
-| Browser-based rendering too slow for real footage | High | Benchmark existing engine first; proxies, targeted optimizations or alternate renderer only after evidence |
+| Composition timing or render parity insufficient | High | Gate 2 Docker verification is historical ([evidence](gate-2-evidence.md)); retain rational ticks and verified original-media resolution in Kator. Re-establish fractional/VFR frame and A/V sync evidence through the Kator exporter (ADR-G6-01). |
+| Preview or export too slow for real footage | High | Initial proxies and FFmpeg export adopted; physical reference-hardware acceptance and measured evidence before additional optimizations |
 | Provider CLI can bypass staged edit permissions | Critical | Offline CLI sandbox/restricted flag verification (`codex-cli 0.174.0`, `2.1.339 (Claude Code)`), scrubbed env, disallowed tool rejection (`PERMISSION_DENIED`), detached `-pgid` kill, and consent gating (`PROVIDER_CONSENT_REQUIRED`) verified in [Gate 3 evidence](gate-3-evidence.md); native live acceptance subsequently passed for both providers (ADR-G3-02). Live execution remains opt-in; production containment is unresolved |
 | Generated HTML/JS escapes renderer or reads secrets | Critical | Negative tests for host access, network, filesystem and IPC; templates-only fallback |
 | UI SDK beta churn / WebMCP bridge unavailable | Medium | Pin exact release, wrap adapter, fall back to minimal tested React controls/explicit RPC bridge |
@@ -67,9 +69,11 @@ Advanced color grading, native NLE, Rust workers, Tauri, mobile editor, marketpl
 | Dependency/binary/branding restrictions | High | Audit exact pinned refs and distribution artifacts; no public release before review |
 | Project name availability | Low | Trademark/domain/package-name search before public branding; Kator is the selected name; clearance remains pending |
 
-Current gate status and outstanding acceptance are maintained in the [launch checklist](launch-checklist.md). Historical results and pinned environments remain in the [Gate 1 audit](gate-1-audit.md), [Gate 2 evidence](gate-2-evidence.md), [Gate 3 evidence](gate-3-evidence.md), and the ADRs below. Gates 4–6 must still establish integration, practical workflow and performance/security evidence within the four-package baseline.
+Current gate status and outstanding acceptance are maintained in the [launch checklist](launch-checklist.md). Historical results and pinned environments remain in the [Gate 1 audit](gate-1-audit.md), [Gate 2 evidence](gate-2-evidence.md), [Gate 3 evidence](gate-3-evidence.md), and the ADRs below. Gate 4 is accepted; Gates 5–6 still require practical workflow and performance/security evidence within the four-package baseline.
 
 ## Upstream reference index
+
+Post-baseline reference research: [OpenCut reuse audit](opencut-reuse-audit.md) pins OpenCut Classic for conventional import, project and resource workflows and the new OpenCut rewrite for research only. This is a proposed post-Phase 0 reference, not a new runtime dependency or accepted architecture change.
 
 These are the upstream links and ideas discussed during planning. They are reference pointers, not a newly verified source audit in this documentation deliverable. Gate 1 must confirm current repository contents, licenses, exact versions and API names, and record immutable commit URLs.
 
@@ -77,15 +81,15 @@ These are the upstream links and ideas discussed during planning. They are refer
 | --- | --- | --- |
 | T3 Code | https://github.com/pingdotgg/t3code | Provider adapters, server/client contract, process lifecycle, sessions, checkpointing, branding |
 | T3 architecture | https://github.com/pingdotgg/t3code/blob/main/docs/internals/01_architecture.md | Execution environment ownership and RPC boundaries; verify path at pin |
-| OpenFilm | https://github.com/openfilm/openfilm | `film.html`, overrides, editor, CLI, plugins, renderer and verification |
+| OpenFilm | https://github.com/openfilm/openfilm | Format and override reference; historical editor/CLI/renderer feasibility, not a runtime dependency |
 | UI SDK | https://github.com/vercel-labs/ui and https://ui-sdk.dev/ | Framework-neutral behaviors, React adapter, agent tools, beta stability |
 | FFmpeg | https://ffmpeg.org/ | Probing, media processing, encoding, binary licensing |
 | whisper.cpp | https://github.com/ggml-org/whisper.cpp | Local transcription and timestamps |
 | OpenCV | https://opencv.org/ | Optional local visual signals, not needed by default |
 | Playwright | https://playwright.dev/ | Browser integration and deterministic rendering environment |
-| Electron | https://www.electronjs.org/ | Later desktop packaging and security guidance |
+| Tauri 2 | https://v2.tauri.app/ | Approved desktop direction; scoped native infrastructure and sidecar supervision |
 
-Remotion was considered but is not the baseline creative runtime. OpenChatCut and other agentic video editors were discussed as landscape references, not selected dependencies. Svelte, Web Components, WebCodecs and Tauri were considered; React/Electron/OpenFilm are preferred initially for direct reuse. Do not treat alternative evaluation as a commitment to implement multiple engines.
+Remotion was considered but is not the baseline creative runtime. OpenChatCut and other agentic video editors were discussed as landscape references, not selected dependencies. Svelte, Web Components, WebCodecs and Electron were considered; React and Tauri 2 are the UI/desktop direction under ADR-D01, with playback selection open under ADR-D02; Kator owns FFmpeg export under ADR-G6-01. Do not treat alternative evaluation as a commitment to implement multiple engines.
 
 ### ADR-G3-01 — Local providers and scoped tools
 
@@ -116,7 +120,7 @@ Keep the canonical composition, server command validation, staged proposals and 
 
 **Unchanged:**
 - `film.html` remains the only canonical composition, parsed and serialized through `@kator/core`. OpenFilm's format semantics apply.
-- The Gate 2 render and export path through OpenFilm is retained.
+- At the time of this ADR, the Gate 2 render and export path through OpenFilm was retained. This portion is superseded by ADR-G6-01.
 - The server remains the only write authority. Editor and agent edits go through the same revision-aware `/commands` path, and the browser keeps only transient workspace state.
 
 **Development shortcuts, not production paths:**
@@ -176,8 +180,8 @@ Keep the canonical composition, server command validation, staged proposals and 
 - Bounds: two ffmpeg processes at once, a queue of 32 (then `503 BUSY`), 15 s per thumbnail and 60 s per filmstrip, and 16 MiB of output. Closing the server kills running ffmpeg processes first. Originals are only read. Nothing is logged, nothing leaves the machine, and making frames never creates a revision.
 - Not done: no proxies, no background pre-generation, and no cache-size setting in the UI.
 
-**Revisit trigger:**
-- OpenFilm publishes embeddable editor components under compatible terms.
+**Revisit trigger (historical):**
+- OpenFilm publishes embeddable editor components under compatible terms; this is not a planned reintegration under ADR-G6-01.
 - A measured DOM timeline bottleneck appears in Gate 6.
 - A UI SDK release breaks the wrappers.
 
@@ -210,4 +214,133 @@ Keep the canonical composition, server command validation, staged proposals and 
 
 **Not in scope:** `pnpm kator` still registers no provider, so this path is reachable with the dev mock agent ("seek to 3s", "select clip-02") until Gate 5 connects real sessions there.
 
-**Revisit trigger:** UI command latency or frequency outgrows long-polling, Electron packaging replaces HTTP with IPC, or an agent needs a UI capability beyond the four tools above.
+**Revisit trigger:** UI command latency or frequency outgrows long-polling, desktop packaging justifies replacing HTTP with scoped IPC, or an agent needs a UI capability beyond the four tools above.
+
+## Gate 5 scope direction — 2026-12-10
+
+Owner direction establishes the editing contract first, then normal-entry-point Codex/Claude integration using existing authenticated CLIs, deterministic time sampling and labelled contact sheets, the D12 template set, thin rough-cut orchestration with deterministic lint and at most one repair, revision-derived proposal review, and bounded local diagnostics/economy evidence. Existing authenticated sessions do not constitute live-run consent: model selection and usage budget remain explicit before execution. Import into existing projects is deferred to Phase 1 unless Phase 0 acceptance requires it; editor export remains mandatory Gate 6 work. No scene-detection subsystem, vector database, additional provider/authentication architecture, autonomous multi-agent loop, cloud telemetry, marketplace or ripple engine is implied. Gate 4 baselines stay frozen; Gate 6 preview optimization stays frozen except for previously identified acceptance blockers and correctness fixes.
+
+## ADR-G5-01 — Insert and remove through the shared editing contract
+
+**Status:** accepted owner direction, 2026-12-10. Implementation and acceptance evidence remain separate in the [Gate 5 evidence](gate-5-evidence.md).
+
+**Problem:** trim/move/split/join cannot place registered media or remove a clip. Manual deletion, media placement and downstream rough-cut assembly need these primitives.
+
+**Decision:** add `insertClip {clipId, mediaId, trackId, at, sourceIn, sourceOut}` and `removeClip {clipId}` to the existing runtime-validated command union. Both human edits and agent proposals use the same compiler, revision checks, atomic commit, idempotency and recovery paths. No new engine, timeline store, package or provider dependency.
+
+Insertion uses only an approved registry media ID; the compiler resolves the alias and tag. It requires a fresh clip ID, existing unlocked compatible track, nonnegative position and a positive half-open source interval inside the registered duration. Import, editor projection and insertion share the supported media extensions. Phase 0 track classification determines compatibility: audio goes on audio tracks, video/stills on video tracks; procedural overlays remain template-only. Overlaps and gaps are allowed without moving other clips.
+
+Removal leaves a gap and does not modify media, shot files, other clip positions, the asset registry or history. Any track, clip, property or element lock blocks removal; locks must never silently lose their target. Insertion cannot reuse an identity with outstanding locks. The server owns request deduplication; duplicate clip IDs inside a batch are refused.
+
+Delete/Backspace acts only on timeline selection outside form/modal contexts. Media drag/drop commits once; Escape/native drag cancellation commits nothing. `I` inserts one selected media item at the playhead on the first compatible unlocked track. Gestures and highlighting are transient. Placement uses the full registered source range where it fits the persisted time format. If rounding would extend the clip past the source, placement uses the last whole project frame within bounds.
+
+Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback to preserve arbitrary clip attributes and procedural documents. Undo records the confirmed revision immediately before and after the edit. The server compares the expected active revision inside the mutation lock. An accepted local command undo or redo can establish an equivalent state when it starts from a verified local history state and reproduces the earlier composition and metadata. Checkpoint undo still submits the current revision for the server guard. Users can explicitly choose an older checkpoint in Review. Selective inverse restoration of arbitrary removed clips is deferred rather than introducing a privileged raw-HTML edit command. Checkpoint restoration creates a new revision.
+
+**Scope:** PR A only. Import into existing projects stays deferred; integrated editor export belongs to Gate 6. Provider registration, compact context, templates, rough cut/lint/repair, proposal review and diagnostics/economy remain subsequent Gate 5 slices. No live model execution is authorized by this ADR.
+
+**Revisit:** need for explicit track/media-kind metadata, selective deletion undo, ripple editing or clip restoration across intervening edits. These require a separately tested contract decision.
+
+## ADR-G5-02 — Compact media context from sampled ranges and the existing contact-sheet generator
+
+**Status:** implemented in Gate 5 PR C (2026-12-11), under the owner's 2026-12-10 direction (deterministic time sampling and labelled contact sheets). Evidence is in the [Gate 5 evidence](gate-5-evidence.md#pr-c--compact-media-context).
+
+**Problem:** agents could list assets but had no way to choose footage: no candidate ranges, no stable references and no visual context.
+
+**Decision:**
+
+- **Candidates are sampled ranges, not shots.** Each visual or audio asset is cut into equal slices of about 4 s (`ceil(duration / 4 s)`), with at most 16 per asset and never more than its tick count. Stills give one candidate. Stills, video and audio are told apart by the shared `inferMediaKind` classifier, not by timebase, so a 1 fps video is sampled as a video. `find_shots` replies are pages of at most 32 assets and 64 candidates that never split an asset. A numeric `nextCursor` continues the listing, so agents need no asset id to discover media. Boundaries are whole source ticks (`floor(i × total / n)`), so `sourceIn`/`sourceOut` can be copied into `insertClip` or `trim` unchanged. Each candidate has a stable id (`shot_` plus 12 hex characters of SHA-256 over the sampling version, asset fingerprint, range and rate), a legend label (`A<asset>-<slice>`, which follows asset order) and rounded seconds for reading.
+- **One sheet per asset, made by the existing generator.** `get_contact_sheet` reuses `MediaProxyManager`: the same cache directory, fingerprint-and-version cache key, SHA-256 verification before generation, job slot, budget and atomic publication as the editor's scrubbing sheet. The only change is that the generator can tile an explicit list of frame indices (the middle frame of each candidate) as well as a fixed interval. Tiles are 256×144 in a grid up to 4×4, so the image is at most 1024×576. Larger than 384 KiB is refused rather than sent. One manager per open project now serves both the editor routes and the agent tool.
+- **Frames must match their times, or there is no sheet.** Before a video sheet is made, the generator checks the source with the existing proxy timing screen (`assertSupportedSourceTiming`: constant frame rate, zero start). The stream rate must also equal the registered rate, and every requested frame index must be inside the video stream's own duration, which can be shorter than the file's container duration. These checks are only a cheap screen. The proxy screen allows up to 2% between the nominal and average frame rate, so a source with one dropped frame passes it.
+
+  The decisive check is in the same FFmpeg run. FFmpeg's built-in `showinfo` filter logs every selected frame's decoded timestamp before tiling. The sheet is published only if exactly the requested frames arrive, in order, and each is less than half a frame period from its legend time (`index / registered rate`). Half a frame is the rounding tolerance: any larger offset means a different frame. Otherwise the tool fails with `INVALID_TIME_BASE` and nothing is cached; candidate ranges are still listed.
+
+  Agent sheets use a versioned cache profile (`frames-v2`), so sheets made before this check are never reused.
+- **Labels go in a text legend.** Each tile's cell, row, column, shot id, label, frame time and source range go in the legend that accompanies the image. They are not drawn into the picture, which would need font files and `drawtext` on every machine.
+- **Providers get the picture itself.** Claude receives an MCP `image` content block. Codex receives an App Server `inputImage` item with a `data:` URL. Text replies stay as before. Missing originals are listed as unavailable without candidates; changed originals, audio, unknown ids and oversized sheets are refused.
+
+**Not added:** scene detection, embeddings, new dependencies, background workers, extra provider calls, persistent analysis records or a separate media-analysis subsystem.
+
+**Known limits:**
+
+- **Refused sources.** Variable-frame-rate video, nonzero-start sources, sources whose video stream is shorter than the registered duration, and containers that report no video stream duration (often WebM) get no sheet.
+- **Long assets.** They are covered by 16 evenly spaced samples. Listing is paged, but candidates within one asset are not refined.
+- **Labels and consent.** Labels are in the text legend, not on the image. The provider consent text says sampled frames may be sent.
+- **Codex code mode.** For `gpt-6.2-sol` in Codex code mode, the tool reply reaches the model's script as one string (legend, then `data:` URL). The model sees the image only if the script passes it to `image(...)`, as the tool description says.
+- **Live behaviour is unverified.** Model-level visual understanding is not established. It is a Gate 5 exit requirement and will be tested in the final economy evaluation: synthetic footage with distinguishable content and ground-truth candidate ids, where the model must select the correct footage.
+
+**Revisit:** PR E needs a different candidate rule, long assets need finer candidates, or the economy evaluation shows a provider not using the image.
+
+## ADR-G5-03 — Three templates drawn once by FFmpeg, shown by preview and export
+
+**Status:** implemented in Gate 5 PR D (#41, 2026-12-11); passed owner re-review and approved for merge on 2026-12-11, with the six template screenshot baselines approved. The owner approved the shared PNG renderer, one bundled font and narrow template-only changes to the frozen preview and exporter on 2026-12-11. Evidence is in the [Gate 5 evidence](gate-5-evidence.md#pr-d--three-templates-in-preview-and-export).
+
+**Problem:** all three template IDs produced the same 1920×1080 HTML card in the system font. Neither the preview nor the exporter drew templates; export refused any project containing one.
+
+**Decision:**
+
+- **One layout in Core.** `@kator/core` (`templates.ts`) owns each template's schema, stage-adaptive layout and fade. Sizes scale with the stage's short side, and boxes stay inside a 6% safe area. Text wraps greedily to at most 2–3 lines and shrinks by at most 25%; text that still does not fit is refused. Widths come from the pinned font's own advance table, generated into Core and checked against the font file by a test. Kerning is not applied, so measured widths are never narrower than drawn text.
+- **One rasterizer on the server.** `MediaProxyManager.ensureTemplateRaster` draws the layout with FFmpeg `drawbox` and `drawtext` into a transparent PNG of the stage size. It uses the existing derived-media cache, job slot, budget, cancellation and atomic publication. The cache key covers template, version, normalized props, stage, font hash and renderer version. Text reaches FFmpeg only as files (`textfile`, `expansion=none`), and the font, text files and filter refer to each other by fixed names inside a private scratch directory. FFmpeg's `drawtext` and its options are checked before the first run, and every PNG's size and RGBA format are checked before publication.
+- **Preview and export show that PNG.** The editor fetches the PNG for its current revision over the authenticated API (`GET /templates/<clipId>?revision=`; another revision is refused). It shows it over the stage at an opacity computed from the playhead on every render. The exporter overlays the same PNG and implements the same fade with FFmpeg `fade` filters on the template's own time. Both use the half-open clip interval, skip hidden tracks and stack in composition order (track, then clip). The preview covers a template that lies beneath the topmost visible picture clip at the playhead, as export does, even when the monitor plays a lower clip. The fade uses the template duration the server reports with the PNG, so both sides read it from one place. The preview loads at most 12 templates, two at a time, the ones on screen first. It retries while the server's job queue is full (after 0.25–4 s back-off); then it shows an explicit busy state and keeps retrying every 10 s, so a template is never left at "Preparing template". While a template is on screen, the monitor leaves out its empty-stage placeholder text, which export does not draw.
+- **One pinned font.** Inter 4.1 SemiBold (`apps/server/assets/fonts/Inter-SemiBold.ttf`, SHA-256 `78a843fa…bafcde3`), unmodified from the official release, with its OFL-1.1 license beside it. The rasterizer hashes it before each run and has no system-font fallback. Templates accept only characters the font maps (printable Latin, Latin-1 Supplement, Latin Extended-A and common punctuation).
+- **Declarative shot files, compatible props.** `shots/<clipId>.html` now holds data only (template ID, version, text, subtitle, anchor), with no styles or script. Shot files from the first version are still read. v1 keeps `text` and `subtitle`; the callout adds `anchor`. Unknown keys are refused instead of being silently dropped, as the first version did; they were never persisted. Clips record the template's own duration (`data-kator-template-duration`), so split parts fade as one template. First-version clips have no such attribute; their duration is read from the first-version shot file's own `duration`, and a clip whose duration cannot be recovered is refused with a request to apply the template again (no timing is invented). Trims of a template clip stay within `[0, duration)`; a first-version clip without a recorded duration can only be shortened. Applying a template to one split part is refused, because the parts share one shot file.
+
+**Templates:** editorial title (centred heading and optional subtitle on a full-width band, with a lime rule between them); lower third (name plate and lime role plate, bottom left); callout (compact plate with a lime marker and optional note, at one of five anchors).
+
+**Not added:** a browser or HTML/JS runtime for templates, motion beyond the linear fades, more templates, Khmer shaping or fonts, CSS animation, new dependencies or a second cache.
+
+**Known limits:**
+
+- **Stage changes.** A stage change that a template no longer fits is accepted. The preview then shows "Template unavailable" and export fails with the same reason. Hidden templates are not checked.
+- **Element overrides.** As for other clips, element overrides recorded on a template clip are not drawn.
+- **Track placement.** New projects have one picture track (`v1`), so templates share it with footage and stack by clip order.
+- **Preview load limit.** Beyond 12 templates overlapping at one time, the preview draws the top 12 and says so; export draws all.
+- **Parity.** Preview and export show the same PNG with the same opacity function, but scaling, alpha compositing and H.264 encoding mean the pixels are not identical.
+
+**Revisit:** Khmer or another script is needed, a template needs motion or per-element overrides, or measured preview cost requires preloading changes.
+
+## ADR-G5-04 — Rough cut, deterministic lint and bounded repair
+
+**Status:** implemented in Gate 5 PR E (2026-12-11) on `main` (`0143cff`), following owner scope review.
+
+**Problem:** agents could inspect projects (`get_project_summary`), sample shot candidates (`find_shots`), view contact sheets (`get_contact_sheet`), and stage raw `EditCommand[]` (`propose_revision`), but had no semantic rough-cut workflow that turns editorial intent into validated, linted, reviewable proposals without agent-side frame arithmetic or a second timeline engine.
+
+**Decision:**
+
+- **Thin orchestration over existing primitives.** `assemble_rough_cut` is a semantic convenience tool in `ScopedProjectToolRouter` and `KATOR_NATIVE_TOOLS` (`'propose'` permission scope) that compiles ordered visual segments and optional D12 template overlays (`editorial_title`, `lower_third`, `callout` v1) into existing `EditCommand[]` (`removeClip`, `insertClip`, `applyTemplate`) through `validateAndCompileEditBatch` in `@kator/core` (`rough-cut.ts`). No second editing engine, separate timeline store, or new persistence table is introduced.
+- **Simplified single-track placement contract.** One primary picture track per rough cut (`trackId` optional, defaulting to the first video track); `mode` is `'append'` (default, preserving existing clips) or `'replace_track'` (explicit opt-in, refusing if any targeted clip or track is locked). Per-segment track selection and independent audio assembly remain deferred. Generated clip IDs are server-owned. Overlay `atSeconds` is relative to the assembled sequence's start, including in `append` mode.
+- **Explicit base revision and unambiguous candidate resolution.** `assemble_rough_cut` uses the session's captured `ctx.baseRevision` (refusing any mismatch without silent fallback to latest active revision) and resolves shot candidates unambiguously by `(assetId, shotId)` via `resolveShotCandidate`, verifying original media presence on disk.
+- **Deterministic round-trip lint and at most one bounded repair.** `lintRoughCutComposition` inspects the round-tripped compiled `ParsedFilmDocument` using exact rational intervals (never rounding clip spans), verifies every persisted segment remains inside its originally selected source interval, allows intentional D12 template overlays (`iframe`) and preserves pre-existing overlaps while catching accidental overlaps on newly assembled sequential picture segments. `append` placement uses `'ceil'` quantization so appended footage cannot overlap existing clips, and `targetDurationSeconds` is measured against the newly assembled sequence rather than unrelated existing material. Editorial warnings (`DURATION_MISMATCH`, `TIMELINE_GAP`, `VERY_SHORT_CLIP`, `DUPLICATE_SHOT_USE`, `TEMPLATE_OUTSIDE_COMPOSITION`) and repair disclosures (`REPAIR_APPLIED`) are persisted in `ProposalDiffSummary.diagnostics` so they remain available across project reopen. At most one deterministic repair pass is permitted: clamping requested `durationSeconds` to the selected candidate/source bound, quantizing out-of-bounds persisted source ranges inward (or refusing if no positive interval remains), and shifting quantization-induced overlaps on new sequential segments. Existing human clips, locks, stale revisions, missing assets, and invalid template text/layout are never modified or bypassed and always refuse.
+- **No proposal persistence on refusal and concurrency-safe turn guard.** `ProjectManager.stageRoughCut` runs revision validation, compilation, lint, bounded repair, and reviewable proposal persistence inside `runSerialized`, throwing on refusal without writing an `invalid` proposal row. `ScopedProjectToolRouter` enforces the advertised schema bounds and mutually exclusive segment selection, returning the full `ProposalRecord` internally while `callNativeKatorTool` returns a compact summary to the model. `NativeTurnState` uses a shared synchronous `proposalInFlight` reservation across `propose_revision` and `assemble_rough_cut` so concurrent calls cannot stage twice in one turn.
+
+**Revisit:** when multi-track audio assembly or PR F proposal review UI needs richer structured diagnostics.
+
+## ADR-G5-05 — Revision-derived proposal review and non-destructive before/after preview
+
+**Status:** implemented in Gate 5 PR F (2026-12-11) on `main` (`954c497`). Ready for review; not a Gate 5 pass.
+
+**Problem:** `AgentChatPanel` and the right-panel Review tab previously showed only clip counts, total delta seconds, and diagnostic counts without explaining added/removed/moved/trimmed clips, template changes, lock conflicts, persisted lint warnings/repairs, or letting the reviewer preview the proposed result non-destructively before approving.
+
+**Decision:**
+
+- **Revision-derived comparison in Core.** `buildProposalComparison` (`packages/kator-core/src/proposal-diff.ts`) compiles `proposal.commands` against the current canonical `film.html` via `validateAndCompileEditBatch` and diffs the base and compiled `ParsedFilmDocument`s—never trusting the agent's summary text. It reports added, removed, moved, and trimmed clips, template changes, stage changes, duration delta, lock conflicts, and stale-revision status.
+- **Read-only server review and template preview endpoints.** `GET /api/projects/:id/proposals/:proposalId/review` returns `{ proposal, comparison }`, and `GET /api/projects/:id/proposals/:proposalId/templates/:clipId?baseRevision=...` rasterizes proposed templates in memory via the existing `MediaProxyManager.ensureTemplateRaster` cache without writing to `film.html`, `shots/`, or `activeRevision`.
+- **Non-destructive Before/After preview in the existing editor.** `ProposalReviewPanel` (`apps/web/src/editor/ProposalReviewPanel.tsx`) renders inside `RightPanel`'s `#panel-review` using existing UI primitives. Toggling `After` passes the compiled `proposedDocument` as a transient `previewProject` to `PreviewMonitor` (clamping the preview playhead to the proposed duration without creating revisions or altering the canonical timeline). Whole-proposal approval/rejection, hash verification, and stale-revision refusal remain unchanged.
+
+**Revisit:** when multi-proposal queuing or richer visual diff overlays on the timeline are needed post-Phase 0.
+
+## ADR-G6-01 — Kator-owned FFmpeg authoritative export engine (2026-12-10)
+
+- **Status:** Accepted by owner (supersedes the rendering portion of D05 and ADR-G4-01; preserves historical Gate 2 feasibility evidence and `film.html` format compatibility).
+- **Decision:** Kator owns its authoritative export engine built directly on FFmpeg (`apps/server/src/media-export.ts`), consuming canonical `film.html` and `@kator/core` rational timing/composition semantics. OpenFilm is removed as a planned runtime dependency. Use the software FFmpeg path as the correctness baseline; hardware export acceleration, stream copy and additional optimization require measured evidence. Do not add a generic compositor, another writable timeline or arbitrary HTML/JS runtime in Phase 0. See the launch checklist for acceptance.
+- **Scope (Phase 0):** Video, image, and independent audio tracks; trims, splits, source offsets, timeline gaps, overlapping layers, track mute/hide, stage dimensions, the three approved Gate 5 templates, H.264/AAC MP4 output, rational timing, A/V synchronization, and original-media SHA-256 verification. Unsupported composition elements fail closed rather than being silently omitted.
+
+
+## ADR-G5-06 — Bounded local diagnostics, metrics, and separated offline/live economy evaluation (PR G)
+
+**Status:** Accepted for Gate 5 PR G implementation (`20658fa`).
+
+- **Allowlist-first, redact-second diagnostics:** The server owns a bounded append-based local diagnostic store (`<runtimeDir>/diagnostics/`, separate from project files, SQLite recovery state, and checkpoints) that accepts only a closed, typed `DiagnosticRecord` schema (`kator.diagnostics.v1`) with strict ISO-8601 UTC timestamp normalization. Raw prompts, responses, media, frames, transcripts, credentials, session tokens, absolute filesystem paths, raw exception messages, raw tool arguments, project names, asset fingerprints, and stable user/device identifiers are excluded by explicit field projection at the source.
+- **Retention and failure isolation:** Diagnostic storage is bounded to **30 days** and **50 MiB** (whichever is reached first) via append-based NDJSON writes with async rotation/pruning, single-pass linear byte eviction, startup/clear `.tmp` reconciliation, and physical removal of expired records. All filesystem operations (append, prune, export, and clear) are serialized through a single async operation chain (`opChain`) so in-flight writes or rotations cannot resurrect cleared records. Writes are queued and non-blocking: unwritable storage, exhausted capacity, backpressure, or malformed events never block editing, approval, export, or recovery. Disabling or clearing diagnostics touches only `<runtimeDir>/diagnostics/` and accurately reports persistence/deletion status.
+- **Precise metric definitions:** Tool attempts/successes/failures are recorded at the final native-tool boundary (`callNativeKatorTool`, including non-throwing `ui_*` `ok: false` and post-router `find_shots` result-size refusals) and at the router boundary for direct offline adapters without double-counting; repair attempts/success rate record actual `repair.attempted`/`repair.applied` from rough-cut assembly and expose `repairUnknownCount` for failed assemblies whose repair status is unobservable (`repairSuccessRate` applies to known attempts only); proposal outcomes (`staged`, `applied`, `rejected`, `stale`) are recorded from committed state transitions in `ProjectManager` (never button clicks or idempotent retries); turn elapsed time uses monotonic `performance.now()` distinguishing resumed turns and cancellations; contact-sheet usage records count and decoded bytes actually returned; unavailable provider usage/cost stays `null` (`available: false`, `costProvenance: 'unavailable'`), never fabricated as `0`.
+- **Offline vs live evaluation:** Reproducible offline evaluation (`apps/server/src/gate5-offline-eval.test.ts`) runs in routine CI with synthetic media and mock providers. The live economy evaluation preflight validator (`tests/gate-5-harness/run-live-economy-eval.mjs`) validates explicit owner authorization (provider, model, effort, turn/timeout budget, native sign-in profile volumes, and repetitions) without executing live sessions; full live evaluation execution and evidence collection remain a separate authorized Gate 5 exit task.
+- **Minimal UI:** Defer dedicated diagnostics dashboards and settings UI in Phase 0; reuse existing agent usage display and expose authenticated loopback export (`GET /api/diagnostics`), clear (`POST /api/diagnostics/clear`), and enable/disable (`POST /api/diagnostics/settings`) endpoints.

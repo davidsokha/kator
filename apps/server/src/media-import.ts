@@ -3,24 +3,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ProjectMetadata } from '@kator/contracts';
-import { createRationalTime, toStageSide } from '@kator/core';
+import { createRationalTime, SUPPORTED_MEDIA, toStageSide } from '@kator/core';
 import { layoutDevTimeline, type DevTimelineSource } from './dev-timeline.js';
 
 export type MediaKind = 'video' | 'audio' | 'image';
 export type AssetRecord = ProjectMetadata['assets'][number];
-
-export const SUPPORTED_MEDIA: Readonly<Record<string, { readonly kind: MediaKind }>> = {
-  '.mp4': { kind: 'video' },
-  '.webm': { kind: 'video' },
-  '.mov': { kind: 'video' },
-  '.mp3': { kind: 'audio' },
-  '.wav': { kind: 'audio' },
-  '.m4a': { kind: 'audio' },
-  '.jpg': { kind: 'image' },
-  '.jpeg': { kind: 'image' },
-  '.png': { kind: 'image' },
-  '.webp': { kind: 'image' },
-};
 
 // Default length for a still image placed on the timeline. This is an editing default, not a
 // property of the file.
@@ -168,8 +155,9 @@ export function scanMediaFolder(mediaDir: string): MediaFolderScan {
   const assets: ImportedAsset[] = [];
   let skipped = 0;
   for (const entry of entries) {
-    const mediaInfo = SUPPORTED_MEDIA[path.extname(entry.name).toLowerCase()];
-    if (!mediaInfo) continue;
+    const extension = path.extname(entry.name).toLowerCase();
+    if (!Object.hasOwn(SUPPORTED_MEDIA, extension)) continue;
+    const mediaInfo = SUPPORTED_MEDIA[extension as keyof typeof SUPPORTED_MEDIA];
     const filePath = path.join(resolvedDir, entry.name);
     const probed = probeMedia(filePath, mediaInfo.kind);
     if (!probed) {

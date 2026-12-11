@@ -5,6 +5,8 @@ import path from 'node:path';
 import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
   type CheckpointRecord,
+  type DiagnosticEntry,
+  type EditCommand,
   type EditRequest,
   type KatorErrorCode,
   type ProjectMetadata,
@@ -14,10 +16,14 @@ import {
 import {
   CoreValidationError,
   canonicalJson,
+  compileAndLintRoughCut,
   parseFilmComposition,
   validateAndCompileEditBatch,
   validateEditRequest,
+  type AssembleRoughCutPlan,
+  type CompiledEditResult,
   type ParsedFilmDocument,
+  type RoughCutRepairSummary,
 } from '@kator/core';
 import { resolveContainedPath } from '../security.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
@@ -118,6 +124,14 @@ export class ProjectManager {
   readonly runtimeDir: string;
   readonly store: KatorSqliteStore;
   private mutationQueue: Promise<unknown> = Promise.resolve();
+  private proposalTransitionListener:
+    ((outcome: 'staged' | 'applied' | 'rejected' | 'stale') => void) | undefined;
+
+  setProposalTransitionListener(
+    listener: ((outcome: 'staged' | 'applied' | 'rejected' | 'stale') => void) | undefined,
+  ): void {
+    this.proposalTransitionListener = listener;
+  }
 
   private constructor(projectDir: string, runtimeDir: string, store: KatorSqliteStore) {
     this.projectDir = fs.realpathSync(path.resolve(projectDir));
@@ -491,6 +505,42 @@ export class ProjectManager {
     });
   }
 
+  private saveReviewableProposal(input: {
+    readonly proposalId: string;
+    readonly sessionId: string | null;
+    readonly metadata: ProjectMetadata;
+    readonly requestId: string;
+    readonly summary: string;
+    readonly commands: readonly EditCommand[];
+    readonly compiled: CompiledEditResult;
+    readonly now: string;
+  }): ProposalRecord {
+    const proposalHash = sha256Hex(
+      canonicalJson({
+        baseRevision: input.metadata.activeRevision,
+        commands: input.commands,
+        nextHtml: input.compiled.nextHtml,
+      }),
+    );
+    const record: ProposalRecord = {
+      proposalId: input.proposalId,
+      sessionId: input.sessionId,
+      projectId: input.metadata.projectId,
+      requestId: input.requestId,
+      baseRevision: input.metadata.activeRevision,
+      proposalHash,
+      status: 'reviewable',
+      summary: input.summary,
+      commands: input.commands,
+      diff: input.compiled.diff,
+      createdAt: input.now,
+      updatedAt: input.now,
+    };
+    this.store.saveProposal(record);
+    this.proposalTransitionListener?.('staged');
+    return record;
+  }
+
   /** Stages an agent proposal without mutating canonical film.html or project revision. */
   async stageProposal(input: {
     readonly sessionId: string | null;
@@ -509,29 +559,16 @@ export class ProjectManager {
           currentRevision: metadata.activeRevision,
           request: input.request,
         });
-        const proposalHash = sha256Hex(
-          canonicalJson({
-            baseRevision: metadata.activeRevision,
-            commands: input.request.commands,
-            nextHtml: compiled.nextHtml,
-          }),
-        );
-        const record: ProposalRecord = {
+        return this.saveReviewableProposal({
           proposalId,
           sessionId: input.sessionId,
-          projectId: metadata.projectId,
+          metadata,
           requestId: input.request.requestId,
-          baseRevision: metadata.activeRevision,
-          proposalHash,
-          status: 'reviewable',
           summary: input.summary,
           commands: input.request.commands,
-          diff: compiled.diff,
-          createdAt: now,
-          updatedAt: now,
-        };
-        this.store.saveProposal(record);
-        return record;
+          compiled,
+          now,
+        });
       } catch (err) {
         const code = err instanceof CoreValidationError ? err.code : 'UNSUPPORTED_MUTATION';
         const message = err instanceof Error ? err.message : String(err);
@@ -565,6 +602,61 @@ export class ProjectManager {
         this.store.saveProposal(record);
         return record;
       }
+    });
+  }
+
+  /**
+   * Compiles, lints (with at most one bounded repair), and stages a rough-cut proposal inside
+   * the serialized project boundary. Refusals throw without persisting any proposal row.
+   */
+  async stageRoughCut(input: {
+    readonly sessionId: string | null;
+    readonly summary: string;
+    readonly plan: AssembleRoughCutPlan;
+  }): Promise<{
+    readonly proposal: ProposalRecord;
+    readonly warnings: readonly DiagnosticEntry[];
+    readonly repair: RoughCutRepairSummary;
+  }> {
+    return this.runSerialized(() => {
+      const { metadata, filmHtml } = this.readState();
+      const now = new Date().toISOString();
+      const proposalId = `prop-${randomUUID().slice(0, 8)}`;
+
+      let assembly;
+      try {
+        assembly = compileAndLintRoughCut({
+          html: filmHtml,
+          metadata,
+          currentRevision: metadata.activeRevision,
+          plan: input.plan,
+        });
+      } catch (err) {
+        if (err instanceof CoreValidationError) {
+          const status =
+            err.code === 'STALE_REVISION'
+              ? 409
+              : err.code === 'LOCKED_PROPERTY'
+                ? 403
+                : err.code === 'MISSING_ASSET'
+                  ? 404
+                  : 400;
+          throw new ServerOperationError(err.code, err.message, status);
+        }
+        throw err;
+      }
+
+      const proposal = this.saveReviewableProposal({
+        proposalId,
+        sessionId: input.sessionId,
+        metadata,
+        requestId: input.plan.requestId,
+        summary: input.summary,
+        commands: assembly.commands,
+        compiled: assembly.compiled,
+        now,
+      });
+      return { proposal, warnings: assembly.warnings, repair: assembly.repair };
     });
   }
 
@@ -619,12 +711,15 @@ export class ProjectManager {
         expectedBaseRevision !== metadata.activeRevision
       ) {
         const now = new Date().toISOString();
-        this.store.saveProposal({
-          ...proposal,
-          status: 'stale',
-          updatedAt: now,
-          rejectionReason: `Base moved to ${metadata.activeRevision}`,
-        });
+        if (proposal.status !== 'stale') {
+          this.store.saveProposal({
+            ...proposal,
+            status: 'stale',
+            updatedAt: now,
+            rejectionReason: `Base moved to ${metadata.activeRevision}`,
+          });
+          this.proposalTransitionListener?.('stale');
+        }
         throw new ServerOperationError(
           'STALE_REVISION',
           `Proposal "${proposalId}" targeted "${proposal.baseRevision}" but active revision is "${metadata.activeRevision}"`,
@@ -673,6 +768,7 @@ export class ProjectManager {
         status: 'applied',
         updatedAt: new Date().toISOString(),
       });
+      this.proposalTransitionListener?.('applied');
 
       return result;
     });
@@ -695,6 +791,7 @@ export class ProjectManager {
           409,
         );
       }
+      const wasRejected = proposal.status === 'rejected';
       const next: ProposalRecord = {
         ...proposal,
         status: 'rejected',
@@ -702,16 +799,30 @@ export class ProjectManager {
         updatedAt: new Date().toISOString(),
       };
       this.store.saveProposal(next);
+      if (!wasRejected) {
+        this.proposalTransitionListener?.('rejected');
+      }
       return next;
     });
   }
 
   /** Restores an earlier checkpoint as a new revision + checkpoint without destroying Git history. */
-  async restoreCheckpoint(revisionId: string, requestId: string): Promise<AppliedMutationResult> {
+  async restoreCheckpoint(
+    revisionId: string,
+    requestId: string,
+    expectedRevision?: string,
+  ): Promise<AppliedMutationResult> {
     return this.runSerialized(() => {
       const { metadata } = this.readState();
       this.assertReconciled(metadata.projectId);
 
+      if (expectedRevision !== undefined && expectedRevision !== metadata.activeRevision) {
+        throw new ServerOperationError(
+          'STALE_REVISION',
+          'The project changed before checkpoint restoration',
+          409,
+        );
+      }
       const targetCp = this.store.getCheckpointByRevision(revisionId);
       if (!targetCp) {
         throw new ServerOperationError('MISSING_ASSET', `Unknown checkpoint "${revisionId}"`, 404);
@@ -800,6 +911,7 @@ export class ProjectManager {
     readonly summary: string;
     readonly faultInjection?: CrashFaultStage | undefined;
   }): AppliedMutationResult {
+    const doc = parseFilmComposition(input.nextFilmHtml, input.metadata.defaultTimebase);
     const newRevision = nextRevisionId(input.metadata.activeRevision);
     const nextMetadata: ProjectMetadata = {
       ...input.metadata,
@@ -928,7 +1040,6 @@ export class ProjectManager {
     });
     fs.rmSync(stagingPath, { recursive: true, force: true });
 
-    const doc = parseFilmComposition(input.nextFilmHtml, nextMetadata.defaultTimebase);
     const result: AppliedMutationResult = {
       revisionId: newRevision,
       checkpoint,

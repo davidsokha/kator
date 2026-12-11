@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EditCommand, ProjectMetadata, ProposalRecord, ProviderKind } from '@kator/contracts';
-import type { ParsedFilmDocument } from '@kator/core';
+import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 import {
   KatorAgentRpcClient,
   alignLoopbackServerUrl,
@@ -10,13 +10,17 @@ import {
 } from './agent-client.js';
 import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import { EditorShell } from './editor/EditorShell.js';
+import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
+import type { TemplateImageLoader } from './editor/template-overlay.js';
 import {
   EMPTY_HISTORY,
   describeHistoryError,
   keepStepAfterRefusal,
   pushHistoryStep,
   reverseStepFor,
+  sameHistoryContent,
   type EditHistory,
+  type HistoryStep,
 } from './editor/edit-history.js';
 import {
   MAX_QUEUED_EDITS,
@@ -95,20 +99,42 @@ const PROVIDER_OPTIONS: readonly SelectOption<ProviderKind>[] = [
 ];
 
 export function App() {
-  const [provider, setProvider] = useState<ProviderKind>('mock');
-  const [model, setModel] = useState('mock-v1');
+  const [selection, setSelection] = useState<{ provider: ProviderKind; model: string } | null>(
+    null,
+  );
   const [prompt, setPrompt] = useState('');
-  const [consentGranted, setConsentGranted] = useState(false);
+  const [consentedProvider, setConsentedProvider] = useState<ProviderKind | null>(null);
   const [serverUrl, setServerUrl] = useState('http://127.0.0.1:4173');
   const [token, setToken] = useState('');
   const [projectId, setProjectId] = useState('');
   const [projectSnap, setProjectSnap] = useState<ProjectSnapshotResponse | null>(null);
+  const providerOptions = PROVIDER_OPTIONS.filter((option) =>
+    projectSnap?.availableProviders?.includes(option.value),
+  );
+  const provider =
+    providerOptions.find((option) => option.value === selection?.provider)?.value ??
+    providerOptions[0]?.value ??
+    null;
+  const model =
+    selection?.provider === provider ? selection.model : provider === 'mock' ? 'mock-v1' : '';
+  const consentGranted = provider !== null && consentedProvider === provider;
   const [sessionSnap, setSessionSnap] = useState<SessionSnapshotResponse | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatTurnMessage[]>([]);
   const [turnStartedAtMs, setTurnStartedAtMs] = useState<number | null>(null);
   const [history, setHistory] = useState<EditHistory>(EMPTY_HISTORY);
   // The history as of the latest queued edit; handlers read it between renders.
   const historyRef = useRef<EditHistory>(EMPTY_HISTORY);
+  const acceptedHistoryState = useRef<{ revision: string; stateId: string } | null>(null);
+  const commandHistory = useRef(
+    new WeakMap<
+      HistoryStep,
+      {
+        before: ProjectState;
+        beforeStateId: string;
+        afterStateId: string;
+      }
+    >(),
+  );
   const [editError, setEditError] = useState<string | null>(null);
   // One project mutation (edit, undo, redo, restore) at a time. A ref rather than state: held
   // keys repeat faster than React re-renders, and flipping a busy flag re-rendered the whole
@@ -390,7 +416,15 @@ export function App() {
             await handleRefreshProject();
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (cancelled) return;
+          setExportJobId(null);
+          setExportState({
+            status: 'failed',
+            progress: 0,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
     }, 180);
 
     return () => {
@@ -437,7 +471,8 @@ export function App() {
 
   async function handleSendMessage(overridePrompt?: string) {
     const text = (overridePrompt ?? prompt).trim();
-    if (!client || !projectId.trim() || !consentGranted || !text) return;
+    if (!client || !projectId.trim() || !provider || !model.trim() || !consentGranted || !text)
+      return;
     setRpcError(null);
     setPrompt('');
     const startedAt = Date.now();
@@ -533,15 +568,27 @@ export function App() {
     }
   }
 
+  function historyStateId(revision: string): string {
+    const known = acceptedHistoryState.current;
+    return known?.revision === revision ? known.stateId : revision;
+  }
+
   function updateHistory(next: EditHistory) {
     historyRef.current = next;
     setHistory(next);
   }
 
   /** Records a checkpoint restore or proposal approval; its undo restores `prevRevision`. */
-  function recordRestoreStep(prevRevision: string) {
+  function recordRestoreStep(prevRevision: string, result: unknown) {
+    if (!isAcceptedMutation(result)) return;
     updateHistory({
-      undo: pushHistoryStep(historyRef.current.undo, { kind: 'restore', revisionId: prevRevision }),
+      undo: pushHistoryStep(historyRef.current.undo, {
+        kind: 'restore',
+        revisionId: prevRevision,
+        expectedRevision: result.metadata.activeRevision,
+        expectedStateId: result.metadata.activeRevision,
+        restoredStateId: historyStateId(prevRevision),
+      }),
       redo: [],
     });
   }
@@ -569,9 +616,10 @@ export function App() {
       const restored = await client.restoreCheckpoint(
         projectSnap.metadata.projectId,
         targetRevisionId,
+        { expectedRevision: prevRevision },
       );
       const shown = applyAcceptedState(restored);
-      recordRestoreStep(prevRevision);
+      recordRestoreStep(prevRevision, restored);
       if (shown) void handleRefreshProject();
       else await handleRefreshProject();
     } catch (e) {
@@ -588,9 +636,17 @@ export function App() {
    * produced, and a refusal puts the server's state back on screen and drops the edits after it.
    * Returns false when the edit was refused locally and nothing was queued.
    */
-  function enqueueEdit(commands: readonly EditCommand[], label: QueuedEdit['label']): boolean {
+  function enqueueEdit(
+    commands: readonly EditCommand[],
+    label: QueuedEdit['label'],
+    reversing?: QueuedEdit['reversing'],
+  ): boolean {
     const shown = displayRef.current;
     if (!client || !shown || restoreInFlightRef.current) return false;
+    if (editQueueRef.current.some((job) => !job.reverse)) {
+      setEditError('Wait for the previous edit to finish saving before editing again.');
+      return false;
+    }
     if (editQueueRef.current.length >= MAX_QUEUED_EDITS) {
       setEditError('Still saving earlier edits. Try again in a moment.');
       return false;
@@ -609,24 +665,35 @@ export function App() {
       return false;
     }
 
-    const reverse = reverseStepFor(shown.document, commands, shown.metadata.activeRevision);
-    if (label === 'edit') {
-      updateHistory({ undo: pushHistoryStep(history.undo, reverse), redo: [] });
-    } else {
-      const other = label === 'undo' ? 'redo' : 'undo';
-      updateHistory({
-        ...history,
-        [label]: history[label].slice(0, -1),
-        [other]: pushHistoryStep(history[other], reverse),
-      } as EditHistory);
-    }
+    const reverse = reverseStepFor(shown.document, commands);
+    if (reverse) recordReverseStep(label, reverse);
     if (editQueueRef.current.length === 0) confirmedRef.current = shown;
-    editQueueRef.current.push({ commands, label, historyBefore: history });
+    editQueueRef.current.push({
+      commands,
+      label,
+      historyBefore: history,
+      reverse,
+      reversing,
+    });
     setPendingEdits(editQueueRef.current.length);
     setEditError(null);
     showProjectState(shown.metadata, prediction.document);
     void processEditQueue();
     return true;
+  }
+
+  function recordReverseStep(label: QueuedEdit['label'], reverse: HistoryStep) {
+    const history = historyRef.current;
+    if (label === 'edit') {
+      updateHistory({ undo: pushHistoryStep(history.undo, reverse), redo: [] });
+      return;
+    }
+    const other = label === 'undo' ? 'redo' : 'undo';
+    updateHistory({
+      ...history,
+      [label]: history[label].slice(0, -1),
+      [other]: pushHistoryStep(history[other], reverse),
+    } as EditHistory);
   }
 
   /** Sends queued edits to the server one at a time, in order. */
@@ -655,6 +722,32 @@ export function App() {
             editQueueRef.current = [];
             setPendingEdits(0);
             break;
+          }
+          const beforeStateId = historyStateId(activeRevision);
+          const newRevision = result.metadata.activeRevision;
+          const previous = job.reversing ? commandHistory.current.get(job.reversing) : undefined;
+          // Only a server-confirmed inverse on a locally verified state can recreate the
+          // earlier state. Command inverses never write shot files. The guarded base rules
+          // out intervening writes to those files before we compare the accepted composition.
+          const afterStateId =
+            previous?.afterStateId === beforeStateId && sameHistoryContent(previous.before, result)
+              ? previous.beforeStateId
+              : newRevision;
+          acceptedHistoryState.current = { revision: newRevision, stateId: afterStateId };
+          if (job.reverse) {
+            commandHistory.current.set(job.reverse, {
+              before: confirmed,
+              beforeStateId,
+              afterStateId,
+            });
+          } else {
+            recordReverseStep(job.label, {
+              kind: 'restore',
+              revisionId: activeRevision,
+              expectedRevision: newRevision,
+              expectedStateId: afterStateId,
+              restoredStateId: beforeStateId,
+            });
           }
           confirmedRef.current = { metadata: result.metadata, document: result.document };
           const waiting = editQueueRef.current;
@@ -707,33 +800,60 @@ export function App() {
     const step = historyRef.current[direction].at(-1);
     if (!step) return;
     if (step.kind === 'commands') {
-      enqueueEdit(step.commands, direction);
+      enqueueEdit(step.commands, direction, step);
     } else {
-      void restoreHistoryStep(direction, step.revisionId);
+      void restoreHistoryStep(direction, step);
     }
   }
 
-  async function restoreHistoryStep(direction: 'undo' | 'redo', revisionId: string) {
+  async function restoreHistoryStep(
+    direction: 'undo' | 'redo',
+    step: Extract<HistoryStep, { kind: 'restore' }>,
+  ) {
     if (!client || !projectSnap || mutationInFlightRef.current) return;
-    const { projectId: activeProjectId, activeRevision: prevRevision } = projectSnap.metadata;
+    const { projectId: activeProjectId } = projectSnap.metadata;
     const other = direction === 'undo' ? 'redo' : 'undo';
     mutationInFlightRef.current = true;
     restoreInFlightRef.current = true;
     setEditError(null);
     setRpcError(null);
     try {
-      const result = await client.restoreCheckpoint(activeProjectId, revisionId);
-      const history = historyRef.current;
-      updateHistory({
-        ...history,
-        [direction]: history[direction].slice(0, -1),
-        [other]: pushHistoryStep(history[other], { kind: 'restore', revisionId: prevRevision }),
-      } as EditHistory);
-      applyAcceptedState(result);
+      const currentRevision = projectSnap.metadata.activeRevision;
+      const expectedRevision =
+        historyStateId(currentRevision) === step.expectedStateId
+          ? currentRevision
+          : step.expectedRevision;
+      const result = await client.restoreCheckpoint(activeProjectId, step.revisionId, {
+        expectedRevision,
+      });
+      if (isAcceptedMutation(result)) {
+        const history = historyRef.current;
+        const newRevision = result.metadata.activeRevision;
+        acceptedHistoryState.current = { revision: newRevision, stateId: step.restoredStateId };
+        updateHistory({
+          ...history,
+          [direction]: history[direction].slice(0, -1),
+          [other]: pushHistoryStep(history[other], {
+            kind: 'restore',
+            revisionId: expectedRevision,
+            expectedRevision: newRevision,
+            expectedStateId: step.restoredStateId,
+            restoredStateId: step.expectedStateId,
+          }),
+        } as EditHistory);
+        applyAcceptedState(result);
+      }
     } catch (err) {
-      setEditError(
-        describeHistoryError(direction, err instanceof Error ? err.message : String(err)),
-      );
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.startsWith('STALE_REVISION:')) {
+        const history = historyRef.current;
+        updateHistory({ ...history, [direction]: history[direction].slice(0, -1) });
+        setEditError(
+          'Later edits are protected. To replace the current project, choose a checkpoint in Review.',
+        );
+      } else {
+        setEditError(describeHistoryError(direction, message));
+      }
     } finally {
       mutationInFlightRef.current = false;
       restoreInFlightRef.current = false;
@@ -753,18 +873,6 @@ export function App() {
 
   function handleRedo() {
     handleHistoryStep('redo');
-  }
-
-  function handleApproveProposalById(proposalId: string) {
-    if (!client || !projectSnap) return;
-    const prevRev = projectSnap.metadata.activeRevision;
-    void client
-      .approveProposal(projectSnap.metadata.projectId, proposalId, activeRevision)
-      .then(() => {
-        recordRestoreStep(prevRev);
-        return handleRefreshProject();
-      })
-      .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
   }
 
   function handleRejectProposalById(proposalId: string) {
@@ -838,9 +946,109 @@ export function App() {
     for (const p of projectSnap?.proposals ?? []) byId.set(p.proposalId, p);
     return [...byId.values()];
   }, [projectSnap?.proposals, sessionSnap?.proposals]);
-  const activeProposal = sessionSnap?.proposals[0] ?? projectSnap?.proposals[0] ?? null;
+  const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null);
+  const [requestedRightTab, setRequestedRightTab] = useState<
+    { readonly tab: 'inspector' | 'agent' | 'review'; readonly seq: number } | undefined
+  >(undefined);
+  const activeProposal =
+    (selectedProposalId
+      ? allProposals.find((p) => p.proposalId === selectedProposalId)
+      : undefined) ??
+    sessionSnap?.proposals[0] ??
+    projectSnap?.proposals[0] ??
+    null;
   const activeRevision = projectSnap?.metadata.activeRevision ?? 'none';
   const hasUnreconciled = (projectSnap?.unreconciledJournals.length ?? 0) > 0;
+  const [reviewPreviewMode, setReviewPreviewMode] = useState<'before' | 'after'>('before');
+  const [reviewLoadState, setReviewLoadState] = useState<ReviewLoadState>('idle');
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewRetryToken, setReviewRetryToken] = useState(0);
+  const [proposalReview, setProposalReview] = useState<{
+    readonly key: string;
+    readonly comparison: ProposalComparison;
+  } | null>(null);
+  const reviewKey = activeProposal ? `${activeProposal.proposalId}:${activeRevision}` : '';
+  const activeComparison =
+    proposalReview && proposalReview.key === reviewKey ? proposalReview.comparison : null;
+
+  useEffect(() => {
+    setReviewPreviewMode('before');
+  }, [reviewKey]);
+
+  useEffect(() => {
+    if (!client || !snapMetadata || !activeProposal) {
+      setProposalReview(null);
+      setReviewLoadState('idle');
+      setReviewError(null);
+      return;
+    }
+    let cancelled = false;
+    setReviewLoadState('loading');
+    setReviewError(null);
+    void client
+      .getProposalReview(snapMetadata.projectId, activeProposal.proposalId)
+      .then((res) => {
+        if (!cancelled) {
+          setProposalReview({
+            key: `${activeProposal.proposalId}:${activeRevision}`,
+            comparison: res.comparison,
+          });
+          setReviewLoadState('loaded');
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setProposalReview(null);
+          setReviewLoadState('error');
+          setReviewError(err instanceof Error ? err.message : String(err));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, snapMetadata, activeProposal, activeRevision, reviewRetryToken]);
+
+  const proposedWorkspaceProject = useMemo(() => {
+    if (
+      reviewPreviewMode !== 'after' ||
+      !snapMetadata ||
+      !activeProposal ||
+      !activeComparison?.proposedDocument ||
+      activeComparison.stale
+    ) {
+      return null;
+    }
+    const baseView = markUnavailableMedia(
+      enrichProjectWithDevMedia(
+        applyServerMediaUrls(
+          projectSnapshotToWorkspaceView({
+            metadata: snapMetadata,
+            document: activeComparison.proposedDocument,
+          }),
+          serverMediaUrls,
+        ),
+        devMediaEntries,
+      ),
+      unavailableMediaIds,
+    );
+    return {
+      ...baseView,
+      // Distinct cache identity so Before and After never collide on clipId@revision in TemplateOverlays.
+      revision: `${snapMetadata.activeRevision}#proposal-${activeProposal.proposalId}`,
+    };
+  }, [
+    reviewPreviewMode,
+    snapMetadata,
+    activeProposal,
+    activeComparison,
+    serverMediaUrls,
+    devMediaEntries,
+    unavailableMediaIds,
+  ]);
+
+  const handleRightTabChange = useCallback((tab: 'inspector' | 'agent' | 'review') => {
+    if (tab !== 'review') setReviewPreviewMode('before');
+  }, []);
   const approveGate = activeProposal
     ? canApproveProposal(activeProposal, activeRevision, hasUnreconciled)
     : null;
@@ -878,7 +1086,7 @@ export function App() {
     <AgentChatPanel
       settingsOpen={agentSettingsOpen}
       onSettingsOpenChange={setAgentSettingsOpen}
-      providerOptions={PROVIDER_OPTIONS}
+      providerOptions={providerOptions}
       provider={provider}
       model={model}
       prompt={prompt}
@@ -898,20 +1106,34 @@ export function App() {
         rpcError ?? (mediaGrantError ? `Preview media unavailable: ${mediaGrantError}` : null)
       }
       onProviderChange={(nextProvider) => {
-        setProvider(nextProvider);
-        setConsentGranted(false);
+        setSelection({ provider: nextProvider, model: nextProvider === 'mock' ? 'mock-v1' : '' });
+        setConsentedProvider(null);
       }}
-      onModelChange={setModel}
+      onModelChange={(model) => {
+        if (provider) setSelection({ provider, model });
+      }}
       onPromptChange={setPrompt}
-      onConsentChange={setConsentGranted}
-      onServerUrlChange={setServerUrl}
-      onProjectIdChange={setProjectId}
-      onTokenChange={setToken}
+      onConsentChange={(allowed) => setConsentedProvider(allowed ? provider : null)}
+      onServerUrlChange={(value) => {
+        setServerUrl(value);
+        setConsentedProvider(null);
+      }}
+      onProjectIdChange={(value) => {
+        setProjectId(value);
+        setConsentedProvider(null);
+      }}
+      onTokenChange={(value) => {
+        setToken(value);
+        setConsentedProvider(null);
+      }}
       onRefreshProject={() => void handleRefreshProject()}
       onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
       onCancelSession={() => void handleCancelSession()}
       onNewChat={handleNewChat}
-      onApproveProposal={handleApproveProposalById}
+      onReviewProposal={(proposalId) => {
+        setSelectedProposalId(proposalId);
+        setRequestedRightTab((prev) => ({ tab: 'review', seq: (prev?.seq ?? 0) + 1 }));
+      }}
       onRejectProposal={handleRejectProposalById}
     />
   );
@@ -958,66 +1180,40 @@ export function App() {
         </div>
       ) : null}
 
-      {activeProposal ? (
-        <div className="kator-surface-box kator-stack" aria-label="Staged proposal review">
-          <div className="kator-mono">
-            {activeProposal.proposalId} · {activeProposal.status}
-          </div>
-          <div className="kator-muted">
-            Base {activeProposal.baseRevision} · Delta {String(activeProposal.diff.deltaSeconds)}s
-          </div>
-          {approveGate && !approveGate.allowed && approveGate.reason ? (
-            <div className="kator-muted">{approveGate.reason}</div>
-          ) : null}
-          <div className="kator-row">
-            <button
-              type="button"
-              className="kator-btn kator-btn--primary"
-              disabled={!client || !projectSnap || !approveGate?.allowed}
-              onClick={() => {
-                if (!client || !projectSnap) return;
-                const prevRev = projectSnap.metadata.activeRevision;
-                void client
-                  .approveProposal(
-                    projectSnap.metadata.projectId,
-                    activeProposal.proposalId,
-                    activeRevision,
-                  )
-                  .then(() => {
-                    recordRestoreStep(prevRev);
-                    return handleRefreshProject();
-                  })
-                  .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
-              }}
-            >
-              Approve Proposal
-            </button>
-            <button
-              type="button"
-              className="kator-btn"
-              disabled={!client || !projectSnap || activeProposal.status !== 'reviewable'}
-              onClick={() => {
-                if (!client || !projectSnap) return;
-                void client
-                  .rejectProposal(
-                    projectSnap.metadata.projectId,
-                    activeProposal.proposalId,
-                    'Rejected in review panel',
-                  )
-                  .then(() => handleRefreshProject())
-                  .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
-              }}
-            >
-              Reject
-            </button>
-          </div>
-        </div>
-      ) : (
-        <EmptyState
-          title="No pending proposals"
-          description="Staged agent proposals will appear here with base revision, clip diffs, and lock conflicts before apply."
-        />
-      )}
+      <ProposalReviewPanel
+        proposal={activeProposal}
+        comparison={activeComparison}
+        reviewLoadState={reviewLoadState}
+        reviewError={reviewError}
+        onRetryReview={() => setReviewRetryToken((n) => n + 1)}
+        activeRevision={activeRevision}
+        hasUnreconciled={hasUnreconciled}
+        previewMode={reviewPreviewMode}
+        onPreviewModeChange={setReviewPreviewMode}
+        disabled={!client || !projectSnap}
+        onApprove={() => {
+          if (!client || !projectSnap || !activeProposal) return;
+          const prevRev = projectSnap.metadata.activeRevision;
+          void client
+            .approveProposal(
+              projectSnap.metadata.projectId,
+              activeProposal.proposalId,
+              activeRevision,
+            )
+            .then((result) => {
+              recordRestoreStep(prevRev, result);
+              return handleRefreshProject();
+            })
+            .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
+        }}
+        onReject={(reason) => {
+          if (!client || !projectSnap || !activeProposal) return;
+          void client
+            .rejectProposal(projectSnap.metadata.projectId, activeProposal.proposalId, reason)
+            .then(() => handleRefreshProject())
+            .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
+        }}
+      />
 
       {projectSnap && projectSnap.checkpoints.length > 0 ? (
         <div className="kator-surface-box kator-stack" aria-label="Checkpoints">
@@ -1028,7 +1224,7 @@ export function App() {
               <button
                 type="button"
                 className="kator-btn"
-                disabled={!client || hasUnreconciled}
+                disabled={!client || hasUnreconciled || reviewPreviewMode === 'after'}
                 onClick={() => {
                   void handleRestoreRevision(cp.revisionId);
                 }}
@@ -1042,13 +1238,140 @@ export function App() {
     </div>
   );
 
+  const [exportJobId, setExportJobId] = useState<string | null>(null);
+  const [exportState, setExportState] = useState<{
+    readonly status: 'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
+    readonly progress: number;
+    readonly outputPath?: string | undefined;
+    readonly error?: string | undefined;
+  }>({ status: 'idle', progress: 0 });
+
+  useEffect(() => {
+    if (!client || !projectSnap || !exportJobId || exportState.status !== 'running') {
+      return undefined;
+    }
+    let cancelled = false;
+    const poll = setInterval(() => {
+      void client
+        .getExportStatus(projectSnap.metadata.projectId, exportJobId)
+        .then((job) => {
+          if (cancelled) return;
+          setExportState({
+            status: job.status,
+            progress: job.progress,
+            outputPath: job.outputPath,
+            error: job.error,
+          });
+          if (job.status !== 'running') {
+            setExportJobId(null);
+          }
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setExportJobId(null);
+          setExportState({
+            status: 'failed',
+            progress: 0,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+    };
+  }, [client, projectSnap, exportJobId, exportState.status]);
+
+  const handleStartExport = useCallback(() => {
+    if (!client || !projectSnap || pendingEdits > 0 || hasUnreconciled) return;
+    setExportState({ status: 'running', progress: 0 });
+    void client
+      .startExport(projectSnap.metadata.projectId, projectSnap.metadata.activeRevision)
+      .then((job) => {
+        setExportJobId(job.jobId);
+        setExportState({
+          status: job.status,
+          progress: job.progress,
+          outputPath: job.outputPath,
+          error: job.error,
+        });
+      })
+      .catch((err) => {
+        setExportJobId(null);
+        setExportState({
+          status: 'failed',
+          progress: 0,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+  }, [client, projectSnap, pendingEdits, hasUnreconciled]);
+
+  const handleCancelExport = useCallback(() => {
+    if (!client || !projectSnap || !exportJobId) return;
+    void client
+      .cancelExport(projectSnap.metadata.projectId, exportJobId)
+      .then((res) => {
+        if (res.job.status !== 'running') {
+          setExportJobId(null);
+          setExportState({
+            status:
+              res.job.status === 'completed' ||
+              res.job.status === 'cancelled' ||
+              res.job.status === 'failed'
+                ? res.job.status
+                : 'cancelled',
+            progress: 0,
+          });
+        }
+      })
+      .catch((err) => {
+        setExportState((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+      });
+  }, [client, projectSnap, exportJobId]);
+
+  const templateProjectId = projectSnap?.metadata.projectId ?? null;
+  const loadTemplateImage = useMemo<TemplateImageLoader | undefined>(
+    () =>
+      client && templateProjectId
+        ? (clipId, revision, signal) =>
+            revision.includes('#proposal-') && activeProposal && !activeComparison?.stale
+              ? client.getProposalTemplateImage(
+                  templateProjectId,
+                  activeProposal.proposalId,
+                  clipId,
+                  activeProposal.baseRevision,
+                  signal,
+                )
+              : client.getTemplateImage(templateProjectId, clipId, revision, signal)
+        : undefined,
+    [client, templateProjectId, activeProposal, activeComparison?.stale],
+  );
+
   return (
     <EditorShell
       initialProject={workspaceProject}
+      previewProject={proposedWorkspaceProject}
+      onRightTabChange={handleRightTabChange}
+      requestedRightTab={requestedRightTab}
       agentSlot={agentSlot}
       reviewSlot={reviewSlot}
-      canUndo={Boolean(client && projectSnap && !hasUnreconciled && history.undo.length > 0)}
-      canRedo={Boolean(client && projectSnap && !hasUnreconciled && history.redo.length > 0)}
+      canUndo={Boolean(
+        client &&
+        projectSnap &&
+        !hasUnreconciled &&
+        reviewPreviewMode !== 'after' &&
+        history.undo.length > 0,
+      )}
+      canRedo={Boolean(
+        client &&
+        projectSnap &&
+        !hasUnreconciled &&
+        reviewPreviewMode !== 'after' &&
+        history.redo.length > 0,
+      )}
       onUndo={stableUndo}
       onRedo={stableRedo}
       onSubmitEdit={stableSubmitEdit}
@@ -1065,6 +1388,18 @@ export function App() {
       agentActions={agentActions}
       uiBridgeRegistry={uiBridgeRegistry}
       uiClientId={uiClientId}
+      exportState={exportState}
+      onExport={
+        client &&
+        projectSnap &&
+        pendingEdits === 0 &&
+        !hasUnreconciled &&
+        reviewPreviewMode !== 'after'
+          ? handleStartExport
+          : undefined
+      }
+      onCancelExport={exportJobId ? handleCancelExport : undefined}
+      loadTemplateImage={loadTemplateImage}
     />
   );
 }

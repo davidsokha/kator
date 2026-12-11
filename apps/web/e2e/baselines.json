@@ -1,6 +1,48 @@
 {
   "policy": "Screenshot baselines for apps/web/e2e. Every file is a candidate ('pending-owner-review') until the owner reviews it and sets status 'approved' with approvedBy and approvedAt. Tooling never writes 'approved'. See apps/web/e2e/README.md.",
   "baselines": {
+    "__screenshots__/proposal-review.e2e.ts/proposal-review-standard-chromium-linux.png": {
+      "sha256": "46cbfabb1d5418babcd944b6c6b4bcc572b4d472a1d0aaaeeee520d62dc8d0fa",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-11"
+    },
+    "__screenshots__/template-visual.e2e.ts/callout-01-landscape-chromium-linux.png": {
+      "sha256": "58d13241c72d6e550344b5523c0bbb130d09ecb18f799de25e2ac67895d76f0d",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-11"
+    },
+    "__screenshots__/template-visual.e2e.ts/callout-01-portrait-chromium-linux.png": {
+      "sha256": "8dc43c48bddbaf4075b67556230af65a52619e3895ccbaebe382837bdfcbb3ec",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-11"
+    },
+    "__screenshots__/template-visual.e2e.ts/lower-01-landscape-chromium-linux.png": {
+      "sha256": "6cf04468fd1ee0c20fb7ddce1ecc166d79e261cf0f6f25188e0050af3c904eaf",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-11"
+    },
+    "__screenshots__/template-visual.e2e.ts/lower-01-portrait-chromium-linux.png": {
+      "sha256": "c06b2d8b2fd57c80b6037e54d66b0d79b194b22e7bbbccb4034b94e485fe5cd9",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-11"
+    },
+    "__screenshots__/template-visual.e2e.ts/title-01-landscape-chromium-linux.png": {
+      "sha256": "54ed6b61361050cd4cedeb30a7a976f65d0ae0f9cd5e8afe3360a5b17766ddfe",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-11"
+    },
+    "__screenshots__/template-visual.e2e.ts/title-01-portrait-chromium-linux.png": {
+      "sha256": "7675759534a50b53ce7ec65fb416b6d056c18adfb3428f137c8bf3b4f0fe4ede",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-11"
+    },
     "__screenshots__/visual.e2e.ts/agent-error-compact-chromium-linux.png": {
       "sha256": "e1ea54c2c26f62730d9fe22777957ae5ba2effdaacdc980e126195231e86a448",
       "status": "approved",

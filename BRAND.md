@@ -17,7 +17,7 @@ The approved user-supplied concept has an off-white K and a separate lime chevro
 | Lime | `#D3EF8D` | Brand emphasis; not the sole state cue |
 | Chalk | `#F0F2E9` | Foreground on dark |
 
-These are adopted working values from the earlier palette proposal, not sampled colors. Use Inter for Latin UI (system fallback), Noto Sans Khmer for Khmer text if appropriately licensed. The wordmark uses outlined Inter Display Bold where available. No font binaries are bundled. Verify font licenses before distributing them. Verify actual text/background contrast and focus indicators in the application. Avoid decorative AI motifs, excessive borders and gradients.
+These are adopted working values from the earlier palette proposal, not sampled colors. Use Inter for Latin UI (system fallback), Noto Sans Khmer for Khmer text if appropriately licensed. The wordmark uses outlined Inter Display Bold where available. One font binary is bundled, for the Phase 0 video templates only: Inter 4.1 SemiBold, unmodified, with its SIL Open Font License 1.1 (`apps/server/assets/fonts/`, approved by the owner on 2026-12-11; see [third-party notices](THIRD_PARTY_NOTICES.md)). The UI still uses system fonts. Bundle no other font without review. Verify font licenses before distributing them. Verify actual text/background contrast and focus indicators in the application. Avoid decorative AI motifs, excessive borders and gradients.
 
 ## Brand usage and naming clearance
 
