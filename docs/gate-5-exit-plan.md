@@ -1,6 +1,6 @@
 # Gate 5 Exit Evaluation Plan
 
-Status: **Prepared for owner authorization**. All seven Gate 5 implementation workstreams (PRs A–G: `#33`, `#35`, `#40`, `#41`, `#42`, `#43`, `#44`) are merged on `main` (`ba4bac3`). Gate 5 remains **open** until bounded live economy evaluation, blind contact-sheet visual understanding verification, and final evidence reconciliation are completed and accepted by the owner.
+Status: **Executed (`6/6` passed at `f3f8347`); awaiting final owner acceptance**. All seven Gate 5 implementation workstreams (PRs A–G: `#33`, `#35`, `#40`, `#41`, `#42`, `#43`, `#44`) and the frozen evaluation harness (`#45`, `#46`) are merged on `main`. The owner-authorized six-turn live economy evaluation passed `6/6` (`0` retries, `<= 25 s` per turn) and is recorded in [gate-5-evidence.md](gate-5-evidence.md) ([codex-live-eval.json](evidence/gate-5/codex-live-eval.json), [claude-live-eval.json](evidence/gate-5/claude-live-eval.json)). Gate 5 and [#6](https://github.com/davidsokha/kator/issues/6) remain **open** until final owner acceptance.
 
 ## 1. Executable Evaluation Harness & Budget Controls
 
