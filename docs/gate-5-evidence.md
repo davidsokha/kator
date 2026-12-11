@@ -1,6 +1,6 @@
 # Gate 5 — Shared editing and economy workflow evidence
 
-Status: **not accepted**. PR A (#33), PR B (#35), PR C (#40), PR D (#41), and PR E (#42) are merged; PR F (#43, proposal review) passed final owner review and visual baseline approval on 2026-12-11 and is approved for merge. PR G (diagnostics and economy) and live economy evaluation are outstanding. Gate 4 remains frozen and its 24 approved baseline files are unchanged; PR D adds six owner-approved template baselines and PR F adds one owner-approved proposal-review baseline (31 approved in total).
+Status: **not accepted**. PR A (#33), PR B (#35), PR C (#40), PR D (#41), PR E (#42), and PR F (#43, 31 approved baselines) are merged. PR G (diagnostics and offline economy evaluation) is implemented under ADR-G5-06 and pending review. Authorized live economy evaluation (including model-level contact-sheet visual understanding) and final evidence reconciliation remain outstanding before Gate 5 acceptance. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
 
 ## Scope and decision
 
@@ -315,3 +315,21 @@ The template fixtures also found a preview defect. Over an empty stage, the moni
 - `apps/server/src/proposal-review.test.ts` (1 test): revision-derived comparison, non-destructive proposed template PNG rasterization without writing `shots/`, and `409 STALE_REVISION` refusal after a mid-review human edit.
 - `apps/web/src/editor/proposal-review.test.tsx` (5 tests): `ProposalReviewPanel` rendering, diagnostics grouping, Before/After toggle, stale/lock approval blocking, comparison loading/error/retry gate, Before → After → Before template image cache key isolation, and longer proposed composition on the read-only timeline with edits disabled.
 - `apps/web/e2e/proposal-review.e2e.ts` (1 test): browser E2E Before/After toggle (zero revision, matching After timeline), mid-review human edit causing `Out of date` + disabled approve + clean reject, fresh proposal approval, and 1 regenerated visual baseline (`proposal-review-standard-chromium-linux.png`, blob `50df1b0`, SHA-256 `46cbfabb1d5418babcd944b6c6b4bcc572b4d472a1d0aaaeeee520d62dc8d0fa`) inspected and approved by owner on 2026-12-11 (all 30 earlier approved baselines preserved; 31 approved in total; `node e2e/check-baselines.mjs --require-approved` passes).
+
+## PR G — Bounded local diagnostics and offline economy evaluation
+
+**Status:** implemented under [ADR-G5-06](08-roadmap-decisions.md#adr-g5-06--bounded-local-diagnostics-metrics-and-separated-offlinelive-economy-evaluation-pr-g) from `20658fa`. Ready for review; not a Gate 5 pass (authorized live economy evaluation remains separate).
+
+**Implementation:**
+
+- `@kator/contracts` (`src/diagnostics.ts`, `src/index.ts`): closed, typed allowlist schema (`kator.diagnostics.v1`), 30-day / 50 MiB retention constants, `DiagnosticMetricsSummary`, and `DiagnosticBundle`.
+- `@kator/server`:
+  - `src/diagnostics/diagnostics-store.ts`: `DiagnosticsStore`, `projectDiagnosticRecord`, and `summarizeDiagnosticRecords` implementing allowlist-first projection, defense-in-depth secret/path rejection, 30-day / 50 MiB bounded local NDJSON storage separate from project/recovery state, failure-isolated writes, and safe clear/disable.
+  - `src/agent/session-manager.ts` & `src/project/project-manager.ts`: wired server-measured turn duration (distinguishing resumed turns), tool attempts/successes/failures, contact-sheet count & bytes, rough-cut repair attempts/successes, unavailable provider tokens/cost (`null` / `costProvenance: 'unavailable'`), and committed proposal state transitions (`staged`, `applied`, `rejected`, `stale` without double-counting idempotent retries).
+  - `src/index.ts`: added authenticated loopback endpoints `GET /api/diagnostics`, `POST /api/diagnostics/clear`, and `POST /api/diagnostics/settings`.
+- `tests/gate-5-harness/run-live-economy-eval.mjs`: prepared consent-gated live exit evaluation runner (reusing existing native Codex/Claude sign-in paths and restricted gateway; fails closed unless `KATOR_LIVE_ECONOMY_CONSENT=1` and explicit provider/model/effort/budget/repetitions are provided; never executed in PR G).
+
+**Verification (synthetic media and offline fixtures only; no live provider calls):**
+
+- `apps/server/src/diagnostics/diagnostics-store.test.ts` (5 tests): allowlist projection, secret/path rejection, 30-day / byte-cap pruning, failure isolation (unwritable storage, exhausted capacity, malformed NDJSON), precise metrics with unavailable usage as `null`, and authenticated loopback endpoints.
+- `apps/server/src/gate5-offline-eval.test.ts` (2 tests): full 11-scenario offline evaluation matrix covering shot selection, contact-sheet metrics, template rough cut, bounded repair, unrepairable & locked refusals, human approval (idempotent) & rejection, unavailable provider metrics, secret-canary redaction, and safe clear/disable without project/recovery mutation.

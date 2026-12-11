@@ -103,6 +103,13 @@ export {
 } from './agent/provider-adapter.js';
 export { SessionManager, type SessionContinuitySnapshot } from './agent/session-manager.js';
 export { UiClientHub, parseUiToolCall, type UiClientHubOptions } from './agent/ui-client-hub.js';
+export {
+  DiagnosticsStore,
+  projectDiagnosticRecord,
+  summarizeDiagnosticRecords,
+  type DiagnosticEventInput,
+  type DiagnosticsStoreOptions,
+} from './diagnostics/diagnostics-store.js';
 
 export interface ServerRuntimeConfig {
   readonly host: string;
@@ -999,6 +1006,48 @@ export function handleLocalRequest(
 
   if (req.method === 'GET' && url.pathname === '/health') {
     writeJson(res, 200, createServerHealthPayload(config));
+    return;
+  }
+
+  if (runtime && url.pathname === '/api/diagnostics') {
+    if (req.method === 'GET') {
+      writeJson(res, 200, runtime.sessionManager.diagnostics.exportBundle());
+      return;
+    }
+    writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+    return;
+  }
+
+  if (runtime && url.pathname === '/api/diagnostics/clear' && req.method === 'POST') {
+    runtime.sessionManager.diagnostics.clear();
+    writeJson(res, 200, {
+      cleared: true,
+      bundle: runtime.sessionManager.diagnostics.exportBundle(),
+    });
+    return;
+  }
+
+  if (runtime && url.pathname === '/api/diagnostics/settings' && req.method === 'POST') {
+    void readJsonBody(req)
+      .then((body) => {
+        if (typeof body['enabled'] !== 'boolean') {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'diagnostics settings require boolean enabled',
+            400,
+          );
+        }
+        const enabled = runtime.sessionManager.diagnostics.setEnabled(body['enabled']);
+        writeJson(res, 200, { enabled });
+      })
+      .catch((err: unknown) => {
+        if (err instanceof ServerOperationError) {
+          writeJson(res, err.statusCode, { error: err.code, message: err.message });
+          return;
+        }
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      });
     return;
   }
 

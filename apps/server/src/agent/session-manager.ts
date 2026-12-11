@@ -1,14 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  AgentEventRecord,
-  AgentEventType,
-  AgentSessionRecord,
-  PermissionRequestRecord,
-  ProposalRecord,
-  ProviderKind,
-  SessionContinuityMode,
+import path from 'node:path';
+import {
+  DIAGNOSTIC_ALLOWED_TOOL_NAMES,
+  UI_CLIENT_ID_RE,
+  type AgentEventRecord,
+  type AgentEventType,
+  type AgentSessionRecord,
+  type DiagnosticAllowedToolName,
+  type KatorErrorCode,
+  type PermissionRequestRecord,
+  type ProposalRecord,
+  type ProviderKind,
+  type SessionContinuityMode,
 } from '@kator/contracts';
-import { UI_CLIENT_ID_RE } from '@kator/contracts';
+import { DiagnosticsStore } from '../diagnostics/diagnostics-store.js';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
 import { redactSensitiveText } from '../security.js';
 import {
@@ -60,6 +65,7 @@ export class SessionManager {
   private readonly autoApprovePermissions: boolean;
   private readonly policy: ProviderRuntimePolicy;
   private readonly usedTurns = new Map<ProviderKind, number>();
+  readonly diagnostics: DiagnosticsStore;
 
   constructor(
     private readonly projectManager: ProjectManager,
@@ -68,11 +74,20 @@ export class SessionManager {
       readonly policy?: ProviderRuntimePolicy;
       readonly autoApprovePermissions?: boolean;
       readonly uiClients?: UiClientHub;
+      readonly diagnostics?: DiagnosticsStore;
     },
   ) {
     for (const adapter of options.adapters) {
       this.adapters.set(adapter.kind, adapter);
     }
+    this.diagnostics =
+      options.diagnostics ??
+      new DiagnosticsStore({
+        diagnosticsDir: path.join(projectManager.runtimeDir, 'diagnostics'),
+      });
+    this.projectManager.setProposalTransitionListener((outcome) => {
+      this.diagnostics.record({ type: 'proposal.committed', outcome });
+    });
     this.uiClients = options.uiClients ?? new UiClientHub();
     this.toolRouter = new ScopedProjectToolRouter(projectManager, (sessionId, command) => {
       const target = this.uiBindings.get(sessionId);
@@ -421,6 +436,9 @@ export class SessionManager {
     resumeProviderSessionRef?: string,
   ): Promise<void> {
     const approvedPermissions = new Set<string>();
+    const turnStartedAt = Date.now();
+    const isResumedTurn = Boolean(resumeProviderSessionRef);
+    const allowedToolSet = new Set<string>(DIAGNOSTIC_ALLOWED_TOOL_NAMES);
     try {
       const providerContext: ProviderTurnContext = {
         sessionId: session.sessionId,
@@ -444,12 +462,81 @@ export class SessionManager {
         emitEvent: (type, payload) => this.emit(session.sessionId, type, payload),
         callTool: async (toolName, args) => {
           this.emit(session.sessionId, 'tool.called', { toolName });
-          const out = await this.toolRouter.execute({
-            sessionId: session.sessionId,
-            toolName,
-            args,
-            permissionApproved: approvedPermissions.has(toolName),
+          const toolStartedAt = Date.now();
+          const diagToolName = allowedToolSet.has(toolName)
+            ? (toolName as DiagnosticAllowedToolName)
+            : undefined;
+          let out;
+          try {
+            out = await this.toolRouter.execute({
+              sessionId: session.sessionId,
+              toolName,
+              args,
+              permissionApproved: approvedPermissions.has(toolName),
+            });
+          } catch (toolErr) {
+            const errorCode: KatorErrorCode =
+              toolErr instanceof ServerOperationError ? toolErr.code : 'UNSUPPORTED_MUTATION';
+            this.diagnostics.record({
+              type: 'tool.failed',
+              provider: session.provider,
+              ...(diagToolName ? { toolName: diagToolName } : {}),
+              outcome: 'failure',
+              errorCode,
+              durationMs: Math.max(0, Date.now() - toolStartedAt),
+            });
+            if (toolName === 'assemble_rough_cut') {
+              const repairAttempted =
+                errorCode === 'TIMELINE_OVERLAP' || errorCode === 'SOURCE_RANGE_OUT_OF_BOUNDS';
+              this.diagnostics.record({
+                type: 'rough_cut.assembled',
+                provider: session.provider,
+                outcome: 'failure',
+                errorCode,
+                repairAttempted,
+                repairSucceeded: false,
+                repairCount: 0,
+              });
+            }
+            throw toolErr;
+          }
+          this.diagnostics.record({
+            type: 'tool.completed',
+            provider: session.provider,
+            ...(diagToolName ? { toolName: diagToolName } : {}),
+            outcome: 'success',
+            durationMs: Math.max(0, Date.now() - toolStartedAt),
           });
+          if (toolName === 'get_contact_sheet' && out.result && typeof out.result === 'object') {
+            const image = (out.result as { image?: { base64?: unknown } }).image;
+            const base64 = typeof image?.base64 === 'string' ? image.base64 : null;
+            if (base64) {
+              this.diagnostics.record({
+                type: 'contact_sheet.served',
+                provider: session.provider,
+                contactSheetCount: 1,
+                contactSheetBytes: Buffer.byteLength(base64, 'base64'),
+              });
+            }
+          }
+          if (toolName === 'assemble_rough_cut' && out.result && typeof out.result === 'object') {
+            const repair = (out.result as { repair?: { applied?: boolean; notes?: unknown[] } })
+              .repair;
+            const applied = Boolean(repair?.applied);
+            const repairCount = Array.isArray(repair?.notes)
+              ? repair.notes.length
+              : applied
+                ? 1
+                : 0;
+            this.diagnostics.record({
+              type: 'rough_cut.assembled',
+              provider: session.provider,
+              outcome: 'staged',
+              repairAttempted: applied,
+              repairSucceeded: applied,
+              repairCount,
+            });
+          }
           if (out.stagedProposal) {
             this.emit(session.sessionId, 'proposal.staged', {
               proposalId: out.stagedProposal.proposalId,
@@ -545,6 +632,24 @@ export class SessionManager {
           message: result.message,
           proposalId: result.stagedProposal?.proposalId ?? null,
         });
+        const costProvenance =
+          result.usage.available && result.usage.estimatedCostUsd !== null
+            ? 'provider_reported'
+            : 'unavailable';
+        this.diagnostics.record({
+          type: 'turn.completed',
+          provider: session.provider,
+          outcome: 'success',
+          durationMs: Math.max(0, Date.now() - turnStartedAt),
+          usage: {
+            available: result.usage.available,
+            inputTokens: result.usage.inputTokens,
+            outputTokens: result.usage.outputTokens,
+            estimatedCostUsd: result.usage.estimatedCostUsd,
+            costProvenance,
+            isResumedTurn,
+          },
+        });
         const refreshed = this.projectManager.store.getSession(session.sessionId);
         if (refreshed) {
           this.projectManager.store.upsertSession({
@@ -567,6 +672,12 @@ export class SessionManager {
       if (isCancelled) {
         if (current && current.status !== 'cancelled') {
           this.emit(session.sessionId, 'session.cancelled', { reason: 'Cancelled in progress' });
+          this.diagnostics.record({
+            type: 'turn.cancelled',
+            provider: session.provider,
+            outcome: 'cancelled',
+            durationMs: Math.max(0, Date.now() - turnStartedAt),
+          });
           const afterEmit = this.projectManager.store.getSession(session.sessionId);
           if (afterEmit) {
             this.projectManager.store.upsertSession({
@@ -584,6 +695,13 @@ export class SessionManager {
           [this.projectManager.projectDir, this.projectManager.runtimeDir],
         );
         this.emit(session.sessionId, 'session.failed', { code, message });
+        this.diagnostics.record({
+          type: 'turn.failed',
+          provider: session.provider,
+          outcome: 'failure',
+          errorCode: code,
+          durationMs: Math.max(0, Date.now() - turnStartedAt),
+        });
         const afterEmit = this.projectManager.store.getSession(session.sessionId);
         if (afterEmit) {
           this.projectManager.store.upsertSession({

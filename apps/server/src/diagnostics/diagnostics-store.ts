@@ -1,0 +1,563 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  DIAGNOSTIC_ALLOWED_TOOL_NAMES,
+  DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
+  DIAGNOSTIC_EVENT_TYPES,
+  DIAGNOSTIC_MAX_RETENTION_DAYS,
+  DIAGNOSTIC_MAX_STORAGE_BYTES,
+  DIAGNOSTIC_OUTCOMES,
+  KATOR_ERROR_CODES,
+  type DiagnosticAllowedToolName,
+  type DiagnosticBundle,
+  type DiagnosticCostProvenance,
+  type DiagnosticEventType,
+  type DiagnosticMetricsSummary,
+  type DiagnosticOutcome,
+  type DiagnosticRecord,
+  type DiagnosticUsageSummary,
+  type KatorErrorCode,
+  type ProviderKind,
+} from '@kator/contracts';
+
+const ALLOWED_PROVIDERS = new Set<ProviderKind>(['codex', 'claude', 'mock']);
+const ALLOWED_EVENT_TYPES = new Set<DiagnosticEventType>(DIAGNOSTIC_EVENT_TYPES);
+const ALLOWED_OUTCOMES = new Set<DiagnosticOutcome>(DIAGNOSTIC_OUTCOMES);
+const ALLOWED_TOOL_NAMES = new Set<DiagnosticAllowedToolName>(DIAGNOSTIC_ALLOWED_TOOL_NAMES);
+const ALLOWED_ERROR_CODES = new Set<KatorErrorCode>(KATOR_ERROR_CODES);
+
+const ALLOWED_RECORD_KEYS = new Set<string>([
+  'seq',
+  'timestamp',
+  'type',
+  'provider',
+  'toolName',
+  'outcome',
+  'errorCode',
+  'durationMs',
+  'repairAttempted',
+  'repairSucceeded',
+  'repairCount',
+  'contactSheetCount',
+  'contactSheetBytes',
+  'usage',
+]);
+
+const ALLOWED_USAGE_KEYS = new Set<string>([
+  'available',
+  'inputTokens',
+  'outputTokens',
+  'estimatedCostUsd',
+  'costProvenance',
+  'isResumedTurn',
+]);
+
+// Defense-in-depth check in case an enum/string check is ever bypassed.
+const SECRET_OR_PATH_PATTERN = /(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+|\/Users\/|\/home\/|[A-Za-z]:\\)/;
+
+export interface DiagnosticEventInput {
+  readonly timestamp?: string;
+  readonly type: DiagnosticEventType;
+  readonly provider?: ProviderKind;
+  readonly toolName?: DiagnosticAllowedToolName;
+  readonly outcome?: DiagnosticOutcome;
+  readonly errorCode?: KatorErrorCode;
+  readonly durationMs?: number;
+  readonly repairAttempted?: boolean;
+  readonly repairSucceeded?: boolean;
+  readonly repairCount?: number;
+  readonly contactSheetCount?: number;
+  readonly contactSheetBytes?: number;
+  readonly usage?: DiagnosticUsageSummary;
+}
+
+export interface DiagnosticsStoreOptions {
+  readonly diagnosticsDir: string;
+  readonly maxRetentionDays?: number;
+  readonly maxStorageBytes?: number;
+  readonly now?: () => number;
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function isNonNegativeFiniteOrNull(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0);
+}
+
+function containsSensitivePattern(value: string): boolean {
+  return SECRET_OR_PATH_PATTERN.test(value);
+}
+
+function projectUsage(raw: unknown): DiagnosticUsageSummary | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (!ALLOWED_USAGE_KEYS.has(key)) {
+      return null;
+    }
+  }
+  if (
+    typeof obj['available'] !== 'boolean' ||
+    !isNonNegativeFiniteOrNull(obj['inputTokens']) ||
+    !isNonNegativeFiniteOrNull(obj['outputTokens']) ||
+    !isNonNegativeFiniteOrNull(obj['estimatedCostUsd']) ||
+    (obj['costProvenance'] !== 'provider_reported' && obj['costProvenance'] !== 'unavailable') ||
+    typeof obj['isResumedTurn'] !== 'boolean'
+  ) {
+    return null;
+  }
+  // Never present unavailable cost as $0 or available when provenance is unavailable.
+  const estimatedCostUsd =
+    obj['costProvenance'] === 'provider_reported' ? obj['estimatedCostUsd'] : null;
+  return {
+    available: obj['available'],
+    inputTokens: obj['available'] ? obj['inputTokens'] : null,
+    outputTokens: obj['available'] ? obj['outputTokens'] : null,
+    estimatedCostUsd: obj['available'] ? estimatedCostUsd : null,
+    costProvenance:
+      obj['available'] && estimatedCostUsd !== null ? 'provider_reported' : 'unavailable',
+    isResumedTurn: obj['isResumedTurn'],
+  };
+}
+
+/**
+ * Strictly projects an input onto the closed, allowlisted DiagnosticRecord schema.
+ * Returns null if any unknown key, invalid type, or sensitive pattern is present.
+ */
+export function projectDiagnosticRecord(
+  raw: unknown,
+  fallbackSeq: number,
+  fallbackTimestamp: string,
+): DiagnosticRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (!ALLOWED_RECORD_KEYS.has(key)) {
+      return null;
+    }
+  }
+
+  const type = obj['type'];
+  if (typeof type !== 'string' || !ALLOWED_EVENT_TYPES.has(type as DiagnosticEventType)) {
+    return null;
+  }
+
+  const timestamp =
+    typeof obj['timestamp'] === 'string' && !Number.isNaN(Date.parse(obj['timestamp']))
+      ? obj['timestamp']
+      : obj['timestamp'] === undefined
+        ? fallbackTimestamp
+        : null;
+  if (!timestamp || containsSensitivePattern(timestamp)) {
+    return null;
+  }
+
+  const seq = obj['seq'] === undefined ? fallbackSeq : obj['seq'];
+  if (!isNonNegativeInt(seq)) {
+    return null;
+  }
+
+  const record: {
+    seq: number;
+    timestamp: string;
+    type: DiagnosticEventType;
+    provider?: ProviderKind;
+    toolName?: DiagnosticAllowedToolName;
+    outcome?: DiagnosticOutcome;
+    errorCode?: KatorErrorCode;
+    durationMs?: number;
+    repairAttempted?: boolean;
+    repairSucceeded?: boolean;
+    repairCount?: number;
+    contactSheetCount?: number;
+    contactSheetBytes?: number;
+    usage?: DiagnosticUsageSummary;
+  } = {
+    seq,
+    timestamp,
+    type: type as DiagnosticEventType,
+  };
+
+  if (obj['provider'] !== undefined) {
+    if (
+      typeof obj['provider'] !== 'string' ||
+      !ALLOWED_PROVIDERS.has(obj['provider'] as ProviderKind)
+    ) {
+      return null;
+    }
+    record.provider = obj['provider'] as ProviderKind;
+  }
+
+  if (obj['toolName'] !== undefined) {
+    if (
+      typeof obj['toolName'] !== 'string' ||
+      !ALLOWED_TOOL_NAMES.has(obj['toolName'] as DiagnosticAllowedToolName)
+    ) {
+      return null;
+    }
+    record.toolName = obj['toolName'] as DiagnosticAllowedToolName;
+  }
+
+  if (obj['outcome'] !== undefined) {
+    if (
+      typeof obj['outcome'] !== 'string' ||
+      !ALLOWED_OUTCOMES.has(obj['outcome'] as DiagnosticOutcome)
+    ) {
+      return null;
+    }
+    record.outcome = obj['outcome'] as DiagnosticOutcome;
+  }
+
+  if (obj['errorCode'] !== undefined) {
+    if (
+      typeof obj['errorCode'] !== 'string' ||
+      !ALLOWED_ERROR_CODES.has(obj['errorCode'] as KatorErrorCode)
+    ) {
+      return null;
+    }
+    record.errorCode = obj['errorCode'] as KatorErrorCode;
+  }
+
+  if (obj['durationMs'] !== undefined) {
+    if (!isNonNegativeInt(obj['durationMs'])) return null;
+    record.durationMs = obj['durationMs'];
+  }
+  if (obj['repairAttempted'] !== undefined) {
+    if (typeof obj['repairAttempted'] !== 'boolean') return null;
+    record.repairAttempted = obj['repairAttempted'];
+  }
+  if (obj['repairSucceeded'] !== undefined) {
+    if (typeof obj['repairSucceeded'] !== 'boolean') return null;
+    record.repairSucceeded = obj['repairSucceeded'];
+  }
+  if (obj['repairCount'] !== undefined) {
+    if (!isNonNegativeInt(obj['repairCount'])) return null;
+    record.repairCount = obj['repairCount'];
+  }
+  if (obj['contactSheetCount'] !== undefined) {
+    if (!isNonNegativeInt(obj['contactSheetCount'])) return null;
+    record.contactSheetCount = obj['contactSheetCount'];
+  }
+  if (obj['contactSheetBytes'] !== undefined) {
+    if (!isNonNegativeInt(obj['contactSheetBytes'])) return null;
+    record.contactSheetBytes = obj['contactSheetBytes'];
+  }
+  if (obj['usage'] !== undefined) {
+    const usage = projectUsage(obj['usage']);
+    if (!usage) return null;
+    record.usage = usage;
+  }
+
+  return record;
+}
+
+export function summarizeDiagnosticRecords(
+  records: readonly DiagnosticRecord[],
+): DiagnosticMetricsSummary {
+  let turnCount = 0;
+  let totalTurnElapsedMs = 0;
+  let toolAttempts = 0;
+  let toolSuccesses = 0;
+  let toolFailures = 0;
+  let repairAttempts = 0;
+  let repairSuccesses = 0;
+  let proposalsStaged = 0;
+  let proposalsApplied = 0;
+  let proposalsRejected = 0;
+  let proposalsStale = 0;
+  let contactSheetCount = 0;
+  let contactSheetBytes = 0;
+
+  let providerTokensAvailable = false;
+  let inputTokensSum = 0;
+  let hasInputTokens = false;
+  let outputTokensSum = 0;
+  let hasOutputTokens = false;
+  let estimatedCostSum = 0;
+  let hasEstimatedCost = false;
+
+  for (const record of records) {
+    if (
+      record.type === 'turn.completed' ||
+      record.type === 'turn.failed' ||
+      record.type === 'turn.cancelled'
+    ) {
+      turnCount += 1;
+      if (record.durationMs !== undefined) {
+        totalTurnElapsedMs += record.durationMs;
+      }
+      if (record.usage?.available) {
+        if (record.usage.inputTokens !== null) {
+          providerTokensAvailable = true;
+          hasInputTokens = true;
+          inputTokensSum += record.usage.inputTokens;
+        }
+        if (record.usage.outputTokens !== null) {
+          providerTokensAvailable = true;
+          hasOutputTokens = true;
+          outputTokensSum += record.usage.outputTokens;
+        }
+        if (
+          record.usage.costProvenance === 'provider_reported' &&
+          record.usage.estimatedCostUsd !== null
+        ) {
+          hasEstimatedCost = true;
+          estimatedCostSum += record.usage.estimatedCostUsd;
+        }
+      }
+      continue;
+    }
+
+    if (record.type === 'tool.completed') {
+      toolAttempts += 1;
+      toolSuccesses += 1;
+      continue;
+    }
+
+    if (record.type === 'tool.failed') {
+      toolAttempts += 1;
+      toolFailures += 1;
+      continue;
+    }
+
+    if (record.type === 'contact_sheet.served') {
+      contactSheetCount += record.contactSheetCount ?? 0;
+      contactSheetBytes += record.contactSheetBytes ?? 0;
+      continue;
+    }
+
+    if (record.type === 'rough_cut.assembled') {
+      if (record.repairAttempted) {
+        repairAttempts += 1;
+        if (record.repairSucceeded) {
+          repairSuccesses += 1;
+        }
+      }
+      continue;
+    }
+
+    if (record.type === 'proposal.committed') {
+      if (record.outcome === 'staged') proposalsStaged += 1;
+      else if (record.outcome === 'applied') proposalsApplied += 1;
+      else if (record.outcome === 'rejected') proposalsRejected += 1;
+      else if (record.outcome === 'stale') proposalsStale += 1;
+    }
+  }
+
+  const resolvedProposals = proposalsApplied + proposalsRejected;
+  const costProvenance: DiagnosticCostProvenance = hasEstimatedCost
+    ? 'provider_reported'
+    : 'unavailable';
+
+  return {
+    turnCount,
+    totalTurnElapsedMs,
+    toolAttempts,
+    toolSuccesses,
+    toolFailures,
+    repairAttempts,
+    repairSuccesses,
+    repairSuccessRate: repairAttempts > 0 ? repairSuccesses / repairAttempts : null,
+    proposalsStaged,
+    proposalsApplied,
+    proposalsRejected,
+    proposalsStale,
+    proposalAcceptanceRate: resolvedProposals > 0 ? proposalsApplied / resolvedProposals : null,
+    contactSheetCount,
+    contactSheetBytes,
+    providerTokensAvailable,
+    inputTokens: hasInputTokens ? inputTokensSum : null,
+    outputTokens: hasOutputTokens ? outputTokensSum : null,
+    estimatedCostUsd: hasEstimatedCost ? Number(estimatedCostSum.toFixed(6)) : null,
+    costProvenance,
+  };
+}
+
+/**
+ * Server-owned, bounded local diagnostic store kept separate from project
+ * and recovery state. Writes never throw or block editorial workflows.
+ */
+export class DiagnosticsStore {
+  private readonly diagnosticsDir: string;
+  private readonly eventsFilePath: string;
+  private readonly configFilePath: string;
+  private readonly maxRetentionMs: number;
+  private readonly maxStorageBytes: number;
+  private readonly now: () => number;
+  private enabled: boolean;
+  private nextSeq = 1;
+  private droppedMalformedCount = 0;
+  private writeErrorCount = 0;
+
+  constructor(options: DiagnosticsStoreOptions) {
+    this.diagnosticsDir = options.diagnosticsDir;
+    this.eventsFilePath = path.join(this.diagnosticsDir, 'events.ndjson');
+    this.configFilePath = path.join(this.diagnosticsDir, 'config.json');
+    const maxDays = options.maxRetentionDays ?? DIAGNOSTIC_MAX_RETENTION_DAYS;
+    this.maxRetentionMs = maxDays * 24 * 60 * 60 * 1000;
+    this.maxStorageBytes = options.maxStorageBytes ?? DIAGNOSTIC_MAX_STORAGE_BYTES;
+    this.now = options.now ?? (() => Date.now());
+    this.enabled = this.readEnabledFromDisk();
+    const existing = this.readPrunedRecords().records;
+    if (existing.length > 0) {
+      this.nextSeq = existing[existing.length - 1]!.seq + 1;
+    }
+  }
+
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  setEnabled(enabled: boolean): boolean {
+    this.enabled = enabled;
+    try {
+      fs.mkdirSync(this.diagnosticsDir, { recursive: true });
+      fs.writeFileSync(this.configFilePath, JSON.stringify({ enabled }, null, 2), 'utf8');
+    } catch {
+      this.writeErrorCount += 1;
+    }
+    return this.enabled;
+  }
+
+  /**
+   * Records a strictly projected diagnostic event. Never throws, and never
+   * blocks editing, approval, export, or recovery if storage fails.
+   */
+  record(input: DiagnosticEventInput): DiagnosticRecord | null {
+    if (!this.enabled) {
+      return null;
+    }
+    const nowMs = this.now();
+    const projected = projectDiagnosticRecord(input, this.nextSeq, new Date(nowMs).toISOString());
+    if (!projected) {
+      this.droppedMalformedCount += 1;
+      return null;
+    }
+    this.nextSeq = Math.max(this.nextSeq + 1, projected.seq + 1);
+
+    try {
+      const singleLineBytes = Buffer.byteLength(`${JSON.stringify(projected)}\n`, 'utf8');
+      if (singleLineBytes > this.maxStorageBytes) {
+        this.writeErrorCount += 1;
+        return null;
+      }
+      const { records } = this.readPrunedRecords(nowMs);
+      const nextRecords = this.enforceBounds([...records, projected], nowMs);
+      const serialized = this.serializeNdjson(nextRecords);
+      fs.mkdirSync(this.diagnosticsDir, { recursive: true });
+      fs.writeFileSync(this.eventsFilePath, serialized, 'utf8');
+      return projected;
+    } catch {
+      this.writeErrorCount += 1;
+      return null;
+    }
+  }
+
+  clear(): void {
+    this.droppedMalformedCount = 0;
+    this.writeErrorCount = 0;
+    this.nextSeq = 1;
+    try {
+      if (fs.existsSync(this.eventsFilePath)) {
+        fs.rmSync(this.eventsFilePath, { force: true });
+      }
+    } catch {
+      this.writeErrorCount += 1;
+    }
+  }
+
+  exportBundle(): DiagnosticBundle {
+    const nowMs = this.now();
+    const { records, storageBytes } = this.readPrunedRecords(nowMs);
+    return {
+      schemaVersion: DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
+      generatedAt: new Date(nowMs).toISOString(),
+      enabled: this.enabled,
+      retentionPolicy: {
+        maxDays: DIAGNOSTIC_MAX_RETENTION_DAYS,
+        maxBytes: DIAGNOSTIC_MAX_STORAGE_BYTES,
+      },
+      storageBytes,
+      droppedMalformedCount: this.droppedMalformedCount,
+      writeErrorCount: this.writeErrorCount,
+      summary: summarizeDiagnosticRecords(records),
+      events: records,
+    };
+  }
+
+  private readEnabledFromDisk(): boolean {
+    try {
+      if (!fs.existsSync(this.configFilePath)) {
+        return true;
+      }
+      const parsed = JSON.parse(fs.readFileSync(this.configFilePath, 'utf8')) as {
+        enabled?: unknown;
+      };
+      return typeof parsed.enabled === 'boolean' ? parsed.enabled : true;
+    } catch {
+      return true;
+    }
+  }
+
+  private readPrunedRecords(nowMs = this.now()): {
+    records: DiagnosticRecord[];
+    storageBytes: number;
+  } {
+    try {
+      if (!fs.existsSync(this.eventsFilePath)) {
+        return { records: [], storageBytes: 0 };
+      }
+      const raw = fs.readFileSync(this.eventsFilePath, 'utf8');
+      const lines = raw.split('\n').filter((line) => line.trim().length > 0);
+      const parsed: DiagnosticRecord[] = [];
+      for (let i = 0; i < lines.length; i += 1) {
+        try {
+          const item = JSON.parse(lines[i]!) as unknown;
+          const projected = projectDiagnosticRecord(item, i + 1, new Date(nowMs).toISOString());
+          if (projected) {
+            parsed.push(projected);
+          } else {
+            this.droppedMalformedCount += 1;
+          }
+        } catch {
+          this.droppedMalformedCount += 1;
+        }
+      }
+      const bounded = this.enforceBounds(parsed, nowMs);
+      const serialized = this.serializeNdjson(bounded);
+      return {
+        records: bounded,
+        storageBytes: Buffer.byteLength(serialized, 'utf8'),
+      };
+    } catch {
+      return { records: [], storageBytes: 0 };
+    }
+  }
+
+  private enforceBounds(records: readonly DiagnosticRecord[], nowMs: number): DiagnosticRecord[] {
+    const cutoffMs = nowMs - this.maxRetentionMs;
+    const retained = records.filter((record) => {
+      const ts = Date.parse(record.timestamp);
+      return !Number.isNaN(ts) && ts >= cutoffMs;
+    });
+    while (retained.length > 0) {
+      const bytes = Buffer.byteLength(this.serializeNdjson(retained), 'utf8');
+      if (bytes <= this.maxStorageBytes) {
+        break;
+      }
+      retained.shift();
+    }
+    return retained;
+  }
+
+  private serializeNdjson(records: readonly DiagnosticRecord[]): string {
+    if (records.length === 0) return '';
+    return `${records.map((record) => JSON.stringify(record)).join('\n')}\n`;
+  }
+}
