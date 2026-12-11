@@ -188,7 +188,12 @@ export function validateExportedMp4(
     readonly signal?: AbortSignal;
     readonly timeoutMs?: number;
   } = {},
-): Promise<{ readonly width: number; readonly height: number; readonly durationSeconds: number }> {
+): Promise<{
+  readonly width: number;
+  readonly height: number;
+  readonly durationSeconds: number;
+  readonly frameCount: number;
+}> {
   const bin = options.ffprobeBin ?? 'ffprobe';
   const timeoutMs = options.timeoutMs ?? 15_000;
   return new Promise((resolve, reject) => {
@@ -201,8 +206,9 @@ export function validateExportedMp4(
       [
         '-v',
         'error',
+        '-count_frames',
         '-show_entries',
-        'stream=codec_type,codec_name,width,height,r_frame_rate,duration',
+        'stream=codec_type,codec_name,width,height,r_frame_rate,duration,nb_read_frames',
         '-of',
         'json',
         filePath,
@@ -214,7 +220,12 @@ export function validateExportedMp4(
     let pendingError: Error | null = null;
     const finish = (
       err?: Error,
-      val?: { readonly width: number; readonly height: number; readonly durationSeconds: number },
+      val?: {
+        readonly width: number;
+        readonly height: number;
+        readonly durationSeconds: number;
+        readonly frameCount: number;
+      },
     ) => {
       if (settled) return;
       settled = true;
@@ -261,12 +272,17 @@ export function validateExportedMp4(
             height?: number;
             r_frame_rate?: string;
             duration?: string;
+            nb_read_frames?: string;
           }[];
         };
         const video = parsed.streams?.find((s) => s.codec_type === 'video');
         const audio = parsed.streams?.find((s) => s.codec_type === 'audio');
         const vDur = Number(video?.duration ?? 0);
         const aDur = Number(audio?.duration ?? 0);
+        const nbFrames = Number(video?.nb_read_frames ?? 0);
+        const expectedFrames = Math.round(
+          (expected.totalDurationSec * expected.fpsNumerator) / expected.fpsDenominator,
+        );
         const expectedFps = expected.fpsNumerator / expected.fpsDenominator;
         const rateParts = (video?.r_frame_rate ?? '').split('/');
         const actualFps =
@@ -281,6 +297,9 @@ export function validateExportedMp4(
           video.height !== expected.height ||
           !Number.isFinite(actualFps) ||
           Math.abs(actualFps - expectedFps) > 0.05 ||
+          !Number.isInteger(nbFrames) ||
+          nbFrames <= 0 ||
+          nbFrames !== expectedFrames ||
           !Number.isFinite(vDur) ||
           Math.abs(vDur - expected.totalDurationSec) > videoTol ||
           !Number.isFinite(aDur) ||
@@ -289,7 +308,12 @@ export function validateExportedMp4(
           finish(new Error('EXPORT_OUTPUT_PLAN_MISMATCH'));
           return;
         }
-        finish(undefined, { width: video.width, height: video.height, durationSeconds: vDur });
+        finish(undefined, {
+          width: video.width,
+          height: video.height,
+          durationSeconds: vDur,
+          frameCount: nbFrames,
+        });
       } catch {
         finish(new Error('EXPORT_OUTPUT_VALIDATION_FAILED'));
       }
@@ -434,7 +458,16 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
 
   for (const item of plan.clips) {
     if (item.kind === 'image') {
-      args.push('-loop', '1', '-t', item.durationSec.toFixed(6), '-i', item.sourcePath);
+      args.push(
+        '-loop',
+        '1',
+        '-framerate',
+        fpsExpr,
+        '-t',
+        item.durationSec.toFixed(6),
+        '-i',
+        item.sourcePath,
+      );
     } else if (item.kind === 'template') {
       // Frames on the project grid in the template's own time, from 0 to the clip's end.
       const length = Math.max(item.templateDurationSec ?? 0, item.sourceOutSec);
@@ -468,10 +501,17 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
 
     const prepared = `vprep${String(i)}`;
     const nextComposite = `vcomp${String(overlayIdx++)}`;
-    const startStr = item.sourceInSec.toFixed(6);
-    const endStr = item.sourceOutSec.toFixed(6);
-    const atStr = item.atSec.toFixed(6);
-    const atEndStr = (item.atSec + item.durationSec).toFixed(6);
+    // 1 us epsilon prevents 6-decimal rounding (e.g. 2/30 -> 0.066667) from excluding the
+    // intended first frame or retaining an unintended final frame on half-open [at, end).
+    const bound = (sec: number) => Math.max(0, sec - 1e-6).toFixed(6);
+    const startStr = bound(item.sourceInSec);
+    const endStr = bound(item.sourceOutSec);
+    const at = item.clip.at;
+    // Express placement in exact rational seconds / TB and round to integer ticks so
+    // decimal truncation (e.g. 1/30 -> 0.033333) never shifts placement back by one frame.
+    const atOffsetExpr = `round((${at.ticks}*${String(at.rateDenominator)}/${String(at.rateNumerator)})/TB)`;
+    const atBoundStr = bound(item.atSec);
+    const atEndStr = bound(item.atSec + item.durationSec);
 
     if (item.kind === 'template') {
       // Same opacity as `templateOpacity` in core: fade in from the template's start, out to
@@ -479,10 +519,10 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
       const fade = (item.fadeSec ?? 0).toFixed(6);
       const fadeOutStart = ((item.templateDurationSec ?? 0) - (item.fadeSec ?? 0)).toFixed(6);
       filters.push(
-        `[${String(i)}:v]format=rgba,fade=t=in:st=0:d=${fade}:alpha=1,fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atStr}/TB[${prepared}]`,
+        `[${String(i)}:v]format=rgba,fade=t=in:st=0:d=${fade}:alpha=1,fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atOffsetExpr}[${prepared}]`,
       );
       filters.push(
-        `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
+        `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
       );
       currentVideoLabel = nextComposite;
       continue;
@@ -490,16 +530,16 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
 
     if (item.kind === 'video') {
       filters.push(
-        `[${String(i)}:v]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atStr}/TB,fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setsar=1[${prepared}]`,
+        `[${String(i)}:v]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS,fps=${fpsExpr},setpts=PTS-STARTPTS+${atOffsetExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setsar=1[${prepared}]`,
       );
     } else {
       filters.push(
-        `[${String(i)}:v]setpts=PTS-STARTPTS+${atStr}/TB,fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setsar=1[${prepared}]`,
+        `[${String(i)}:v]format=rgba,setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1[${prepared}]`,
       );
     }
 
     filters.push(
-      `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='between(t,${atStr},${atEndStr})':eof_action=pass[${nextComposite}]`,
+      `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
     );
     currentVideoLabel = nextComposite;
   }

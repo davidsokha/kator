@@ -25,12 +25,27 @@ The following describes code paths merged in PR #34, not proof of complete compo
 | `media-export.test.ts` — Decoded `volumedetect` silence on muted track (`< -60 dB`), cross-platform `ffmpeg blackdetect` (`black_duration >= 0.9 s`) on the muted+hidden fixture; a separate hidden-only fixture verifies audible audio (`> -30 dB`), fail-closed on unsupported `<iframe>`, and `cancelAllAndWait()` `.tmp` cleanup | Passed |
 | `media-export.test.ts` — End-to-end HTTP `/export` + polling on silent 29.97 fps (`30000/1001`) video with `ffprobe` frame-rate verification | Passed |
 
-## 3. Outstanding Gate 6 Acceptance Requirements
+## 3. Historical Outstanding Gate 6 Acceptance Requirements (at PR #34)
 
-This PR establishes the incremental Kator-owned export foundation. The following items remain mandatory Gate 6 acceptance requirements in follow-up PRs (Issue #7 remains open):
+PR #34 established the incremental Kator-owned export foundation. At that time, the following items remained mandatory Gate 6 acceptance requirements in follow-up PRs (subsequent progress is recorded in Section 4):
 
 - **Exact frame-count validation** (`nb_frames` / decoded frame-count parity against expected composition frame count, beyond duration tolerance).
 - **Preview/export composition parity** (overlapping video layers, transparent image compositing, independent audio mixing, and marker-based A/V sync verification).
 - **Active-encoding cancellation** (proven termination of an actively encoding FFmpeg subprocess mid-render with zero surviving child processes).
 - **Gate 5 template rendering** (`editorial title`, `lower third`, `callout` wired into `buildCompositionRenderPlan` once the Gate 5 template contract merges).
 - **Canonical 30-second showcase & physical low-end PC acceptance (`PERF-09`).**
+
+## 4. Gate 6 Hardening and Export Correctness (G6-B)
+
+- **PR #31 merged (`8f5ac4f` on `main`):** Reconciled proxy acceptance hardening (`kator-proxy-v2`, sequential full-frame `frame=pts_time` verification, exact frame-count equality, strict `parseFramePtsOutput`, confirmed subprocess termination, and atomic lease handoff with zero-leak HTTP early-return cleanup).
+- **Exporter fixes (`apps/server/src/media-export.ts`):**
+  - `validateExportedMp4` verifies exact decoded `nb_read_frames` (`-count_frames`) against expected rational composition frame count.
+  - `buildCompositionFfmpegArgs` preserves alpha transparency on `<img>` overlays (`format=rgba`, `pad=...:color=black@0`), sets `-framerate` to the project frame rate on looped `<img>` inputs, normalizes `<video>` streams with `fps=${fpsExpr}` before `setpts` placement so all placement rounding happens on the project frame grid (`round((at.ticks * at.rateDenominator / at.rateNumerator) / TB)`), uses half-open `gte(t,at)*lt(t,end)` overlay intervals, and applies a `1e-6` boundary epsilon (`bound`) on `trim` and `overlay` expressions.
+- **Automated G6-B verification (`apps/server/src/gate6-export-parity.test.ts`, 6 tests; `apps/server/src/templates/template-export.test.ts`, 5 tests):**
+  - Fractional frame rates (`24000/1001` 48 frames, `30000/1001` 90 frames) and VFR (`15` + `30` fps, pre-verified `45` VFR frames with varying PTS deltas) -> CFR `30/1` (`60` frames) export with exact decoded frame counts and pixel-verified transition boundaries (expected `fps=30/1` `round=near` selection at frame `29`, the `0.9667s` midpoint between `14/15s` and `1.0s`).
+  - Non-integer-second clip boundaries (`[2, 5)` frames at `30`, `23.976` (`24000/1001`), and `29.97` (`30000/1001`) fps) verified frame-by-frame across frames `1`, `2`, `4`, and `5`.
+  - Time-varying source-frame identity (`[2, 5)` placed at `at=1/30s`) and fractional `lower_third` template placement (`at=1/30s`) confirming exact source-frame mapping and `templateOpacity` fade alignment.
+  - Project-grid placement for still images (`<img>`) and mixed-rate `25` fps `<video>` at `at=3/30s` on a `30` fps project.
+  - Marker-based A/V synchronization (`<= 33.4 ms`, within one `30` fps output frame) measured with 2 ms RMS windows between visual flash and 1 kHz audio burst onsets across `at=0.5s` timeline placement.
+  - Exporter-side overlapping video layers (`v1` + `v2`), transparent RGBA PNG composition (`v3`), independent audio mixing (`a1` 440 Hz + `a2` 880 Hz verified via direct FFmpeg bandpass probe), and all three approved templates (`editorial_title`, `lower_third`, `callout`).
+- **Remaining Gate 6 workstreams:** G6-C (browser preview/export parity — updating `PreviewMonitor.tsx` from single-clip `findActiveClipOnTrackKind()` to composite overlapping layers/transparent images and mix independent audio tracks matching export, plus browser comparison tests), G6-D (integrated reliability & security, including active export cancellation, genuine grant expiry, confirmed active-stream disconnect, exceptional stream-setup cleanup, resource exhaustion, and recovery), G6-E (physical `PERF-09` on reference hardware, PR #32), and G6-F (canonical 30-second demonstration).
