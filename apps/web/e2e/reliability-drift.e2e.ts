@@ -32,6 +32,28 @@ function decodePngToRgb(pngBuffer: Buffer, targetWidth: number, targetHeight: nu
   );
 }
 
+function decodeMp4FrameToRgb(mp4Path: string, frameIndex: number): Buffer {
+  return execFileSync(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-i',
+      mp4Path,
+      '-vf',
+      `select=eq(n\\,${String(frameIndex)})`,
+      '-frames:v',
+      '1',
+      '-f',
+      'rawvideo',
+      '-pix_fmt',
+      'rgb24',
+      'pipe:1',
+    ],
+    { maxBuffer: 16 * 1024 * 1024 },
+  );
+}
+
 function readRgb(
   buf: Buffer,
   width: number,
@@ -47,8 +69,8 @@ test.use({
   launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] },
 });
 
-test.describe('Gate 6 G6-D: single-frame identity and sustained playback drift', () => {
-  test('verifies exact single-frame white flash identity and measures sustained multi-track playback drift (< 60 ms)', async ({
+test.describe('Gate 6 G6-D: single-frame identity and short multi-track synchronization', () => {
+  test('verifies exact single-frame white flash identity in browser and MP4 and measures short multi-track playback synchronization (< 60 ms)', async ({
     page,
   }) => {
     const mediaDir = fs.mkdtempSync(path.join(runDir(), 'g6d-drift-media-'));
@@ -217,7 +239,19 @@ test.describe('Gate 6 G6-D: single-frame identity and sustained playback drift',
       const rgb5 = await captureFrameRgb(5);
       expect(Math.max(...readRgb(rgb5, 640, 320, 180))).toBeLessThan(25);
 
-      // Part 2: Quantitative sustained playback drift measurement across v1 + v2 + a1 + a2 for 1.2s.
+      const flashMp4 = await project.exportMp4('g6d-single-frame-flash.mp4');
+      const exp3 = decodeMp4FrameToRgb(flashMp4, 3);
+      const exp4 = decodeMp4FrameToRgb(flashMp4, 4);
+      const exp5 = decodeMp4FrameToRgb(flashMp4, 5);
+      expect(Math.max(...readRgb(exp3, 640, 320, 180))).toBeLessThan(25);
+      const [er4, eg4, eb4] = readRgb(exp4, 640, 320, 180);
+      expect(er4).toBeGreaterThan(220);
+      expect(eg4).toBeGreaterThan(220);
+      expect(eb4).toBeGreaterThan(220);
+      expect(Math.max(...readRgb(exp5, 640, 320, 180))).toBeLessThan(25);
+
+      // Part 2: Short multi-track playback synchronization measurement across v1 + v2 + a1 + a2
+      // (settling within 0.6s and sampled over 0.6s..1.8s; long-duration drift is reserved for PERF-09).
       expect(
         await project.postEdit(await project.revision(), [
           { kind: 'removeClip', clipId: 'c-flash' },
@@ -283,15 +317,26 @@ test.describe('Gate 6 G6-D: single-frame identity and sustained playback drift',
           if (!master || master.paused || master.readyState < 2) continue;
           const t = master.currentTime;
           if (t < 0.6) continue;
+          if (videos.length < 2 || audios.length < 2) {
+            throw new Error(
+              `EXPECTED_FOLLOWERS_MISSING: videos=${String(videos.length)} audios=${String(audios.length)}`,
+            );
+          }
           videos.slice(1).forEach((v, idx) => {
-            if (!v.paused && v.readyState >= 2) {
-              samples.push({ t, kind: `v${String(idx + 2)}`, drift: v.currentTime - t });
+            if (v.paused || v.readyState < 2) {
+              throw new Error(
+                `FOLLOWER_UNAVAILABLE: v${String(idx + 2)} paused=${String(v.paused)} readyState=${String(v.readyState)}`,
+              );
             }
+            samples.push({ t, kind: `v${String(idx + 2)}`, drift: v.currentTime - t });
           });
           audios.forEach((a, idx) => {
-            if (!a.paused && a.readyState >= 2) {
-              samples.push({ t, kind: `a${String(idx + 1)}`, drift: a.currentTime - t });
+            if (a.paused || a.readyState < 2) {
+              throw new Error(
+                `FOLLOWER_UNAVAILABLE: a${String(idx + 1)} paused=${String(a.paused)} readyState=${String(a.readyState)}`,
+              );
             }
+            samples.push({ t, kind: `a${String(idx + 1)}`, drift: a.currentTime - t });
           });
         }
         if (samples.length === 0) throw new Error('NO_PLAYBACK_DRIFT_SAMPLES');

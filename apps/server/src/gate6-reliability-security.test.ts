@@ -324,8 +324,27 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
           outputFilename: 'cancelled-out.mp4',
         });
 
-        // Wait briefly for FFmpeg to start encoding, then cancel mid-render.
-        await new Promise((r) => setTimeout(r, 150));
+        // Poll until FFmpeg -progress pipe:1 reports active encoding (progress > 0)
+        // and the temporary output file exists on disk before cancelling.
+        const deadline = Date.now() + 10_000;
+        let observedProgress = 0;
+        while (Date.now() < deadline) {
+          const current = exp.getJob(job.jobId);
+          const dirFiles = fs.existsSync(exportDir) ? fs.readdirSync(exportDir) : [];
+          if (
+            current &&
+            current.status === 'running' &&
+            current.progress > 0 &&
+            dirFiles.some((f) => f.includes('.tmp'))
+          ) {
+            observedProgress = current.progress;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        expect(observedProgress).toBeGreaterThan(0);
+        expect(observedProgress).toBeLessThan(1);
+
         expect(exp.cancel(job.jobId)).toBe(true);
         const done = await exp.waitForJob(job.jobId);
         expect(done?.status).toBe('cancelled');
@@ -344,6 +363,21 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
         const done2 = await exp.waitForJob(job2.jobId);
         expect(done2?.status, done2?.error).toBe('completed');
         expect(fs.existsSync(done2!.outputPath!)).toBe(true);
+
+        // Atomic no-overwrite publication: existing file must reject with EXPORT_FILE_EXISTS
+        // and preserve the existing file untouched.
+        const existingPath = path.join(exportDir, 'existing-out.mp4');
+        const sentinel = Buffer.from('existing-export-sentinel-bytes');
+        fs.writeFileSync(existingPath, sentinel);
+        expect(() =>
+          exp.startExport({
+            filmHtml: state.filmHtml,
+            metadata: state.metadata,
+            baseRevision: state.metadata.activeRevision,
+            outputFilename: 'existing-out.mp4',
+          }),
+        ).toThrow('EXPORT_FILE_EXISTS');
+        expect(fs.readFileSync(existingPath)).toEqual(sentinel);
 
         // Original tamper check: modifying original fails closed without writing output.
         fs.appendFileSync(srcVid, Buffer.from([0xde, 0xad, 0xbe, 0xef]));
