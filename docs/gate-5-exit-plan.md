@@ -1,6 +1,6 @@
 # Gate 5 Exit Evaluation Plan
 
-Status: **Executed (`6/6` passed at `f3f8347`); awaiting final owner acceptance**. All seven Gate 5 implementation workstreams (PRs A–G: `#33`, `#35`, `#40`, `#41`, `#42`, `#43`, `#44`) and the frozen evaluation harness (`#45`, `#46`) are merged on `main`. The owner-authorized six-turn live economy evaluation passed `6/6` (`0` retries, `<= 25 s` per turn) and is recorded in [gate-5-evidence.md](gate-5-evidence.md) ([codex-live-eval.json](evidence/gate-5/codex-live-eval.json), [claude-live-eval.json](evidence/gate-5/claude-live-eval.json)). Gate 5 and [#6](https://github.com/davidsokha/kator/issues/6) remain **open** until final owner acceptance.
+Status: **Accepted by the owner on 2026-12-11 (`6/6` passed at `f3f8347`)**. All seven Gate 5 implementation workstreams (PRs A–G: `#33`, `#35`, `#40`, `#41`, `#42`, `#43`, `#44`) and the frozen evaluation harness (`#45`, `#46`) are merged on `main`. The owner-authorized six-turn live economy evaluation passed `6/6` (`0` retries, `<= 25 s` per turn) and is recorded in [gate-5-evidence.md](gate-5-evidence.md) ([codex-live-eval.json](evidence/gate-5/codex-live-eval.json), [claude-live-eval.json](evidence/gate-5/claude-live-eval.json)). David Sokha explicitly accepted PR #47 at `52e8ff8`; closure evidence merged at `eec5f10`. Gate 5 is accepted; the six-turn budget is exhausted and no additional live calls are authorized. Gate 6 and production release acceptance remain open.
 
 ## 1. Executable Evaluation Harness & Budget Controls
 
@@ -40,9 +40,9 @@ Each repetition records three distinct measurement groups and passes **only** wh
 - End-to-end 3-repetition blind permutation evaluation confirming zero color leakage in asset metadata, distinct permutations per repetition, `visualSelection.passed`, `editingCorrectness.templateRendered`, `noMutationBeforeApproval`, and `originalsIntact`.
 - Negative tests proving wrong visual selections (`asset-01 -> asset-02 -> asset-03`), skipped contact-sheet inspection (`usedContactSheets: false`), exhausted turn budgets (`TOTAL_TURN_BUDGET_EXHAUSTED`), and failed/throwing trials all yield `summary.passed === false`.
 
-## 4. Proposed Bounded Live Evaluation Budget (Requires Owner Authorization)
+## 4. Historical Authorized Live Evaluation Budget (Consumed)
 
-Do **not** execute live provider calls without explicit owner approval of the budget below:
+The owner authorized the budget below for the completed run only. Do **not** execute any additional live calls without fresh explicit authorization.
 
 | Parameter | Codex | Claude |
 | --- | --- | --- |
@@ -54,9 +54,9 @@ Do **not** execute live provider calls without explicit owner approval of the bu
 | Automatic retries | `0` | `0` |
 | Authentication | Existing native sign-in | Existing native sign-in |
 
-Total proposed Kator-initiated turns across both providers: **6** (3 per provider). Do not restart the launcher to reset an exhausted turn budget.
+Total authorized and consumed Kator-initiated turns across both providers: **6** (3 per provider). Do not restart the launcher to reset an exhausted turn budget.
 
-### Preflight & Authorized Execution Commands
+### Historical preflight & execution commands (do not rerun)
 
 1. **Preflight check (safe, no provider calls):**
    ```bash
