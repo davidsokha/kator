@@ -1,10 +1,15 @@
-import type { DiagnosticEntry, ProposalRecord, RationalTime } from '@kator/contracts';
+import type { DiagnosticEntry, ProposalRecord, RationalTime, SafeScalar } from '@kator/contracts';
 import { rationalTimeToSeconds, type ProposalComparison } from '@kator/core';
 import { Button, EmptyState, StatusBadge } from '../ui/primitives.js';
+
+export type ReviewLoadState = 'idle' | 'loading' | 'loaded' | 'error';
 
 export interface ProposalReviewPanelProps {
   readonly proposal: ProposalRecord | null;
   readonly comparison: ProposalComparison | null;
+  readonly reviewLoadState?: ReviewLoadState | undefined;
+  readonly reviewError?: string | null | undefined;
+  readonly onRetryReview?: (() => void) | undefined;
   readonly activeRevision: string;
   readonly hasUnreconciled: boolean;
   readonly previewMode: 'before' | 'after';
@@ -36,6 +41,15 @@ function fmtDelta(deltaSeconds: number): string {
   return `${sign}${Math.abs(deltaSeconds).toFixed(2)}s`;
 }
 
+function fmtTemplateProps(props?: Readonly<Record<string, SafeScalar>>): string {
+  if (!props) return '';
+  const parts: string[] = [];
+  if (typeof props['text'] === 'string') parts.push(`text="${props['text']}"`);
+  if (typeof props['subtitle'] === 'string') parts.push(`subtitle="${props['subtitle']}"`);
+  if (typeof props['anchor'] === 'string') parts.push(`anchor=${props['anchor']}`);
+  return parts.join(', ');
+}
+
 function splitDiagnostics(diagnostics: readonly DiagnosticEntry[]) {
   const errors: DiagnosticEntry[] = [];
   const warnings: DiagnosticEntry[] = [];
@@ -51,6 +65,9 @@ function splitDiagnostics(diagnostics: readonly DiagnosticEntry[]) {
 export function ProposalReviewPanel({
   proposal,
   comparison,
+  reviewLoadState = comparison ? 'loaded' : 'idle',
+  reviewError = null,
+  onRetryReview,
   activeRevision,
   hasUnreconciled,
   previewMode,
@@ -76,23 +93,40 @@ export function ProposalReviewPanel({
     proposal.status === 'reviewable' && isStale ? 'stale' : proposal.status;
   const badge = STATUS_BADGE[displayStatus];
   const lockConflicts = comparison?.lockConflicts ?? [];
+  const validationErrors = comparison?.validationErrors ?? [];
+  const comparisonReady = reviewLoadState === 'loaded' && comparison !== null;
   const canPreviewAfter =
+    comparisonReady &&
     !isStale &&
     proposal.status === 'reviewable' &&
-    Boolean(comparison?.proposedDocument) &&
-    lockConflicts.length === 0;
+    Boolean(comparison.proposedDocument) &&
+    lockConflicts.length === 0 &&
+    validationErrors.length === 0;
   const canApprove =
     !disabled &&
+    comparisonReady &&
     !hasUnreconciled &&
     !isStale &&
     proposal.status === 'reviewable' &&
-    lockConflicts.length === 0;
+    lockConflicts.length === 0 &&
+    validationErrors.length === 0;
   const canReject = !disabled && proposal.status === 'reviewable';
 
   const beforeDur = comparison?.beforeDuration ?? proposal.diff.beforeDuration;
   const afterDur = comparison?.afterDuration ?? proposal.diff.afterDuration;
   const deltaSec = comparison?.deltaSeconds ?? proposal.diff.deltaSeconds;
   const { errors, warnings, repairs } = splitDiagnostics(proposal.diff.diagnostics);
+
+  const hasAnyChanges =
+    comparison !== null &&
+    (comparison.addedClips.length > 0 ||
+      comparison.removedClips.length > 0 ||
+      comparison.movedClips.length > 0 ||
+      comparison.trimmedClips.length > 0 ||
+      comparison.templateChanges.length > 0 ||
+      comparison.trackChanges.length > 0 ||
+      comparison.overrideChanges.length > 0 ||
+      comparison.stageChange !== null);
 
   return (
     <section className="kator-surface-box kator-stack" aria-label="Staged proposal review">
@@ -146,6 +180,28 @@ export function ProposalReviewPanel({
         </div>
       ) : null}
 
+      {reviewLoadState === 'loading' ? (
+        <div className="kator-muted" role="status">
+          Loading revision comparison…
+        </div>
+      ) : null}
+
+      {reviewLoadState === 'error' ? (
+        <div className="kator-stack" role="alert">
+          <div className="kator-muted">
+            Comparison unavailable{reviewError ? `: ${reviewError}` : '.'} Approval is disabled
+            until the comparison loads.
+          </div>
+          {onRetryReview ? (
+            <div>
+              <Button size="sm" variant="secondary" onClick={onRetryReview}>
+                Retry comparison
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {isStale ? (
         <div className="kator-muted" role="status">
           Project advanced to {activeRevision} after this proposal was staged on{' '}
@@ -166,15 +222,26 @@ export function ProposalReviewPanel({
         </div>
       ) : null}
 
-      {comparison && !isStale ? (
+      {validationErrors.length > 0 ? (
+        <div className="kator-stack" aria-label="Validation errors">
+          <strong>Validation errors ({validationErrors.length})</strong>
+          <ul className="kator-stack" style={{ margin: 0, paddingLeft: '1.1rem' }}>
+            {validationErrors.map((msg, idx) => (
+              <li key={`verr-${String(idx)}`} className="kator-muted">
+                {msg}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {comparisonReady &&
+      !isStale &&
+      lockConflicts.length === 0 &&
+      validationErrors.length === 0 ? (
         <div className="kator-stack" aria-label="Proposal changes">
           <strong>Changes</strong>
-          {comparison.addedClips.length === 0 &&
-          comparison.removedClips.length === 0 &&
-          comparison.movedClips.length === 0 &&
-          comparison.trimmedClips.length === 0 &&
-          comparison.templateChanges.length === 0 &&
-          !comparison.stageChange ? (
+          {!hasAnyChanges ? (
             <div className="kator-muted">No composition changes.</div>
           ) : (
             <ul className="kator-stack" style={{ margin: 0, paddingLeft: '1.1rem' }}>
@@ -205,9 +272,24 @@ export function ProposalReviewPanel({
               {comparison.templateChanges.map((tc) => (
                 <li key={`tpl-${tc.clipId}-${tc.kind}`} className="kator-mono">
                   Template {tc.kind}: {tc.templateId} ({tc.clipId})
-                  {tc.afterProps && typeof tc.afterProps['text'] === 'string'
-                    ? ` "${tc.afterProps['text']}"`
-                    : ''}
+                  {tc.kind === 'updated' && tc.beforeProps
+                    ? ` [${fmtTemplateProps(tc.beforeProps)}] → [${fmtTemplateProps(tc.afterProps)}]`
+                    : tc.afterProps
+                      ? ` [${fmtTemplateProps(tc.afterProps)}]`
+                      : tc.beforeProps
+                        ? ` [${fmtTemplateProps(tc.beforeProps)}]`
+                        : ''}
+                </li>
+              ))}
+              {comparison.trackChanges.map((tr) => (
+                <li key={`trk-${tr.trackId}-${tr.kind}`} className="kator-mono">
+                  Track {tr.trackId}: {tr.kind} {String(tr.before)} → {String(tr.after)}
+                </li>
+              ))}
+              {comparison.overrideChanges.map((ov) => (
+                <li key={`ovr-${ov.clipId}-${ov.elementId}-${ov.property}`} className="kator-mono">
+                  Override {ov.clipId}.{ov.elementId}.{ov.property}: {ov.beforeValue ?? '(unset)'} →{' '}
+                  {ov.afterValue}
                 </li>
               ))}
               {comparison.stageChange ? (

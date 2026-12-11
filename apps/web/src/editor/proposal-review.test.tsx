@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProposalRecord } from '@kator/contracts';
 import { createRationalTime, type ProposalComparison } from '@kator/core';
 import { ProposalReviewPanel } from './ProposalReviewPanel.js';
+import { EditorShell } from './EditorShell.js';
+import { TemplateOverlays, type TemplateImageLoader } from './template-overlay.js';
+import type { WorkspaceProjectView } from './workspace-store.js';
 
 afterEach(cleanup);
 
@@ -101,7 +104,10 @@ const BASE_COMPARISON: ProposalComparison = {
       afterProps: { text: 'Highlight Reel' },
     },
   ],
+  trackChanges: [],
+  overrideChanges: [],
   lockConflicts: [],
+  validationErrors: [],
   proposedDocument: {
     width: 1920,
     height: 1080,
@@ -182,5 +188,190 @@ describe('ProposalReviewPanel', () => {
     expect((screen.getByRole('button', { name: 'Reject' }) as HTMLButtonElement).disabled).toBe(
       false,
     );
+  });
+
+  it('blocks approval while comparison is loading or failed, and supports retry', () => {
+    const onRetry = vi.fn();
+    const { rerender } = render(
+      <ProposalReviewPanel
+        proposal={BASE_PROPOSAL}
+        comparison={null}
+        reviewLoadState="loading"
+        activeRevision="rev-1"
+        hasUnreconciled={false}
+        previewMode="before"
+        onPreviewModeChange={vi.fn()}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Loading revision comparison/)).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Approve changes' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    rerender(
+      <ProposalReviewPanel
+        proposal={BASE_PROPOSAL}
+        comparison={null}
+        reviewLoadState="error"
+        reviewError="Network timeout"
+        onRetryReview={onRetry}
+        activeRevision="rev-1"
+        hasUnreconciled={false}
+        previewMode="before"
+        onPreviewModeChange={vi.fn()}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Comparison unavailable: Network timeout/)).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Approve changes' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry comparison' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('isolates Before and After template image cache keys when switching Before -> After -> Before', async () => {
+    const makeProject = (revision: string): WorkspaceProjectView => ({
+      projectId: 'proj-1',
+      projectName: 'Test',
+      revision,
+      fpsNumerator: 30,
+      fpsDenominator: 1,
+      stage: { width: 1920, height: 1080 },
+      tracks: [
+        { id: 'v1', label: 'V1 Video', kind: 'video', locked: false, muted: false, hidden: false },
+      ],
+      media: [],
+      clips: [
+        {
+          id: 'tpl-1',
+          trackId: 'v1',
+          mediaId: 'shots/tpl-1.html',
+          label: 'Title',
+          startTime: f(0),
+          durationTime: f(60),
+          template: { templateId: 'editorial_title' },
+          locked: false,
+          missing: false,
+        },
+      ],
+    });
+
+    const loader = vi.fn<TemplateImageLoader>(async (_clipId, _revision) => ({
+      image: new Blob(['png'], { type: 'image/png' }),
+      durationSeconds: 2,
+    }));
+
+    const { rerender } = render(
+      <TemplateOverlays project={makeProject('rev-1')} playhead={f(15)} loadImage={loader} />,
+    );
+    await waitFor(() => expect(loader).toHaveBeenCalledTimes(1));
+    expect(loader).toHaveBeenLastCalledWith('tpl-1', 'rev-1', expect.any(AbortSignal));
+
+    rerender(
+      <TemplateOverlays
+        project={makeProject('rev-1#proposal-prop-1')}
+        playhead={f(15)}
+        loadImage={loader}
+      />,
+    );
+    await waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
+    expect(loader).toHaveBeenLastCalledWith(
+      'tpl-1',
+      'rev-1#proposal-prop-1',
+      expect.any(AbortSignal),
+    );
+
+    // Switching back to Before fetches canonical Before rather than reusing After.
+    rerender(
+      <TemplateOverlays project={makeProject('rev-1')} playhead={f(15)} loadImage={loader} />,
+    );
+    await waitFor(() => expect(loader).toHaveBeenCalledTimes(3));
+    expect(loader).toHaveBeenLastCalledWith('tpl-1', 'rev-1', expect.any(AbortSignal));
+  });
+
+  it('projects a longer proposed composition onto the read-only timeline and disables mutations during After review', () => {
+    const canonical: WorkspaceProjectView = {
+      projectId: 'proj-1',
+      projectName: 'Test',
+      revision: 'rev-1',
+      fpsNumerator: 30,
+      fpsDenominator: 1,
+      stage: { width: 1920, height: 1080 },
+      tracks: [
+        { id: 'v1', label: 'V1 Video', kind: 'video', locked: false, muted: false, hidden: false },
+      ],
+      media: [
+        {
+          id: 'm1',
+          name: 'clip.mp4',
+          kind: 'video',
+          durationSeconds: 20,
+          durationTime: f(600),
+          timebaseNumerator: 30,
+          timebaseDenominator: 1,
+          status: 'ready',
+        },
+      ],
+      clips: [
+        {
+          id: 'clip-1',
+          trackId: 'v1',
+          mediaId: 'm1',
+          label: 'clip.mp4',
+          startTime: f(0),
+          durationTime: f(120), // 4s
+          sourceIn: f(0),
+          sourceOut: f(120),
+          locked: false,
+          missing: false,
+        },
+      ],
+    };
+    const proposed: WorkspaceProjectView = {
+      ...canonical,
+      revision: 'rev-1#proposal-prop-1',
+      clips: [
+        {
+          ...canonical.clips[0]!,
+          durationTime: f(300), // 10s (longer than canonical 4s)
+          sourceOut: f(300),
+        },
+        {
+          id: 'clip-2',
+          trackId: 'v1',
+          mediaId: 'm1',
+          label: 'added.mp4',
+          startTime: f(300),
+          durationTime: f(150), // total 15s
+          sourceIn: f(0),
+          sourceOut: f(150),
+          locked: false,
+          missing: false,
+        },
+      ],
+    };
+
+    const onSubmitEdit = vi.fn();
+    render(
+      <EditorShell
+        initialProject={canonical}
+        previewProject={proposed}
+        onSubmitEdit={onSubmitEdit}
+      />,
+    );
+
+    // Timeline shows the proposed clip (added.mp4) and reflects the longer 15s duration.
+    const addedClip = screen.getByRole('button', { name: /added\.mp4 on v1/i });
+    expect(addedClip).toBeTruthy();
+    // Timeline edits are disabled while inspecting After (e.g. Delete does not submit).
+    fireEvent.click(addedClip);
+    fireEvent.keyDown(window, { key: 'Delete' });
+    expect(onSubmitEdit).not.toHaveBeenCalled();
   });
 });

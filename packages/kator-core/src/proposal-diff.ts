@@ -52,7 +52,23 @@ export interface ProposalTemplateChange {
   readonly clipId: string;
   readonly kind: 'added' | 'removed' | 'updated';
   readonly templateId: TemplateId | string;
+  readonly beforeProps?: Readonly<Record<string, SafeScalar>> | undefined;
   readonly afterProps?: Readonly<Record<string, SafeScalar>> | undefined;
+}
+
+export interface ProposalTrackChange {
+  readonly trackId: string;
+  readonly kind: 'muted' | 'hidden' | 'locked';
+  readonly before: boolean;
+  readonly after: boolean;
+}
+
+export interface ProposalOverrideChange {
+  readonly clipId: string;
+  readonly elementId: string;
+  readonly property: string;
+  readonly beforeValue?: string | undefined;
+  readonly afterValue: string;
 }
 
 export interface ProposalLockConflict {
@@ -81,7 +97,10 @@ export interface ProposalComparison {
   readonly movedClips: readonly ProposalMovedClip[];
   readonly trimmedClips: readonly ProposalTrimmedClip[];
   readonly templateChanges: readonly ProposalTemplateChange[];
+  readonly trackChanges: readonly ProposalTrackChange[];
+  readonly overrideChanges: readonly ProposalOverrideChange[];
   readonly lockConflicts: readonly ProposalLockConflict[];
+  readonly validationErrors: readonly string[];
   readonly proposedDocument: ParsedFilmDocument | null;
 }
 
@@ -106,6 +125,32 @@ function toClipSummary(trackId: string, clip: ParsedClip): ProposalClipSummary {
     duration: subtractRationalTime(clip.sourceOut, clip.sourceIn),
     ...(typeof tpl === 'string' ? { templateId: tpl as TemplateId } : {}),
   };
+}
+
+function extractOverrideChanges(
+  clipId: string,
+  beforeAttrs: Readonly<Record<string, string | true>>,
+  afterAttrs: Readonly<Record<string, string | true>>,
+): ProposalOverrideChange[] {
+  const changes: ProposalOverrideChange[] = [];
+  const prefix = 'data-override-';
+  for (const [key, val] of Object.entries(afterAttrs)) {
+    if (!key.startsWith(prefix) || typeof val !== 'string') continue;
+    const prev = typeof beforeAttrs[key] === 'string' ? (beforeAttrs[key] as string) : undefined;
+    if (prev === val) continue;
+    const rest = key.slice(prefix.length);
+    const dashIdx = rest.indexOf('-');
+    const elementId = dashIdx > 0 ? rest.slice(0, dashIdx) : rest;
+    const property = dashIdx > 0 ? rest.slice(dashIdx + 1) : 'value';
+    changes.push({
+      clipId,
+      elementId,
+      property,
+      ...(prev !== undefined ? { beforeValue: prev } : {}),
+      afterValue: val,
+    });
+  }
+  return changes;
 }
 
 function findLockConflicts(
@@ -190,40 +235,53 @@ export function buildProposalComparison(input: {
   readonly metadata: ProjectMetadata;
   readonly currentRevision: string;
   readonly proposal: ProposalRecord;
+  readonly baseShotFiles?: Readonly<Record<string, string>> | undefined;
 }): {
   readonly comparison: ProposalComparison;
   readonly shotFiles: Readonly<Record<string, string>>;
 } {
-  const { baseHtml, metadata, currentRevision, proposal } = input;
+  const { baseHtml, metadata, currentRevision, proposal, baseShotFiles = {} } = input;
   const baseDoc = parseFilmComposition(baseHtml, metadata.defaultTimebase);
   const beforeDuration = computeCompositionDuration(baseDoc);
   const beforeClipCount = baseDoc.tracks.reduce((sum, t) => sum + t.clips.length, 0);
   const stale = proposal.baseRevision !== currentRevision;
   const lockConflicts = findLockConflicts(baseDoc, metadata, proposal.commands);
 
+  const emptyResult = (
+    validationErrors: readonly string[] = [],
+  ): {
+    readonly comparison: ProposalComparison;
+    readonly shotFiles: Readonly<Record<string, string>>;
+  } => ({
+    shotFiles: {},
+    comparison: {
+      proposalId: proposal.proposalId,
+      baseRevision: proposal.baseRevision,
+      currentRevision,
+      stale,
+      beforeDuration,
+      afterDuration: proposal.diff.afterDuration,
+      deltaSeconds: proposal.diff.deltaSeconds,
+      beforeClipCount,
+      afterClipCount: beforeClipCount,
+      stageChange: null,
+      addedClips: [],
+      removedClips: [],
+      movedClips: [],
+      trimmedClips: [],
+      templateChanges: [],
+      trackChanges: [],
+      overrideChanges: [],
+      lockConflicts,
+      validationErrors,
+      proposedDocument: null,
+    },
+  });
+
   if (stale || proposal.status === 'invalid') {
-    return {
-      shotFiles: {},
-      comparison: {
-        proposalId: proposal.proposalId,
-        baseRevision: proposal.baseRevision,
-        currentRevision,
-        stale,
-        beforeDuration,
-        afterDuration: proposal.diff.afterDuration,
-        deltaSeconds: proposal.diff.deltaSeconds,
-        beforeClipCount,
-        afterClipCount: beforeClipCount,
-        stageChange: null,
-        addedClips: [],
-        removedClips: [],
-        movedClips: [],
-        trimmedClips: [],
-        templateChanges: [],
-        lockConflicts,
-        proposedDocument: null,
-      },
-    };
+    return emptyResult(
+      proposal.status === 'invalid' ? proposal.diff.diagnostics.map((d) => d.message) : [],
+    );
   }
 
   let compiled;
@@ -242,29 +300,7 @@ export function buildProposalComparison(input: {
     });
   } catch (err) {
     const reason = err instanceof CoreValidationError ? err.message : String(err);
-    return {
-      shotFiles: {},
-      comparison: {
-        proposalId: proposal.proposalId,
-        baseRevision: proposal.baseRevision,
-        currentRevision,
-        stale: false,
-        beforeDuration,
-        afterDuration: proposal.diff.afterDuration,
-        deltaSeconds: proposal.diff.deltaSeconds,
-        beforeClipCount,
-        afterClipCount: beforeClipCount,
-        stageChange: null,
-        addedClips: [],
-        removedClips: [],
-        movedClips: [],
-        trimmedClips: [],
-        templateChanges: [],
-        lockConflicts:
-          lockConflicts.length > 0 ? lockConflicts : [{ clipId: proposal.proposalId, reason }],
-        proposedDocument: null,
-      },
-    };
+    return emptyResult(lockConflicts.length > 0 ? [] : [reason]);
   }
 
   const proposedDoc = parseFilmComposition(compiled.nextHtml, metadata.defaultTimebase);
@@ -282,6 +318,41 @@ export function buildProposalComparison(input: {
         }
       : null;
 
+  const trackChanges: ProposalTrackChange[] = [];
+  const baseTracksById = new Map(baseDoc.tracks.map((t) => [t.id, t]));
+  for (const nextTrack of proposedDoc.tracks) {
+    const prevTrack = baseTracksById.get(nextTrack.id);
+    if (!prevTrack) continue;
+    if (prevTrack.locked !== nextTrack.locked) {
+      trackChanges.push({
+        trackId: nextTrack.id,
+        kind: 'locked',
+        before: prevTrack.locked,
+        after: nextTrack.locked,
+      });
+    }
+    const prevMuted = Boolean(prevTrack.attrs['muted']);
+    const nextMuted = Boolean(nextTrack.attrs['muted']);
+    if (prevMuted !== nextMuted) {
+      trackChanges.push({
+        trackId: nextTrack.id,
+        kind: 'muted',
+        before: prevMuted,
+        after: nextMuted,
+      });
+    }
+    const prevHidden = Boolean(prevTrack.attrs['hidden']);
+    const nextHidden = Boolean(nextTrack.attrs['hidden']);
+    if (prevHidden !== nextHidden) {
+      trackChanges.push({
+        trackId: nextTrack.id,
+        kind: 'hidden',
+        before: prevHidden,
+        after: nextHidden,
+      });
+    }
+  }
+
   const baseMap = indexClips(baseDoc);
   const nextMap = indexClips(proposedDoc);
 
@@ -290,6 +361,7 @@ export function buildProposalComparison(input: {
   const movedClips: ProposalMovedClip[] = [];
   const trimmedClips: ProposalTrimmedClip[] = [];
   const templateChanges: ProposalTemplateChange[] = [];
+  const overrideChanges: ProposalOverrideChange[] = [];
 
   for (const [clipId, nextEntry] of nextMap) {
     const baseEntry = baseMap.get(clipId);
@@ -338,23 +410,26 @@ export function buildProposalComparison(input: {
       });
     }
 
+    overrideChanges.push(
+      ...extractOverrideChanges(clipId, baseEntry.clip.attrs, nextEntry.clip.attrs),
+    );
+
     if (nextEntry.clip.tag === 'iframe') {
       const shotHtml = compiled.shotFiles[nextEntry.clip.sourcePath];
-      const overrideChanged = proposal.commands.some(
-        (c) => c.kind === 'setOverride' && c.clipId === clipId,
-      );
-      if (shotHtml || overrideChanged) {
-        const parsedShot = shotHtml ? parseTemplateShot(shotHtml) : null;
+      if (shotHtml) {
+        const parsedAfter = parseTemplateShot(shotHtml);
+        const beforeHtml = baseShotFiles[baseEntry.clip.sourcePath];
+        const parsedBefore = beforeHtml ? parseTemplateShot(beforeHtml) : null;
         templateChanges.push({
           clipId,
           kind: 'updated',
           templateId:
             (nextEntry.clip.attrs['data-kator-template'] as string | undefined) ??
-            parsedShot?.templateId ??
-            'template',
-          ...(parsedShot
-            ? { afterProps: parsedShot.props as unknown as Record<string, SafeScalar> }
+            parsedAfter.templateId,
+          ...(parsedBefore
+            ? { beforeProps: parsedBefore.props as unknown as Record<string, SafeScalar> }
             : {}),
+          afterProps: parsedAfter.props as unknown as Record<string, SafeScalar>,
         });
       }
     }
@@ -365,10 +440,15 @@ export function buildProposalComparison(input: {
     const summary = toClipSummary(baseEntry.trackId, baseEntry.clip);
     removedClips.push(summary);
     if (baseEntry.clip.tag === 'iframe') {
+      const beforeHtml = baseShotFiles[baseEntry.clip.sourcePath];
+      const parsedBefore = beforeHtml ? parseTemplateShot(beforeHtml) : null;
       templateChanges.push({
         clipId,
         kind: 'removed',
         templateId: summary.templateId ?? 'template',
+        ...(parsedBefore
+          ? { beforeProps: parsedBefore.props as unknown as Record<string, SafeScalar> }
+          : {}),
       });
     }
   }
@@ -391,7 +471,10 @@ export function buildProposalComparison(input: {
       movedClips,
       trimmedClips,
       templateChanges,
+      trackChanges,
+      overrideChanges,
       lockConflicts,
+      validationErrors: [],
       proposedDocument: proposedDoc,
     },
   };

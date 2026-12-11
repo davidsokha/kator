@@ -264,10 +264,11 @@ export function EditorShell({
   loadTemplateImage,
 }: EditorShellProps) {
   const project = initialProject;
+  const activePreviewProject = previewProject ?? project;
   const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) =>
     createInitialWorkspaceState(id),
   );
-  const state = reconcileSelection(rawState, project);
+  const state = reconcileSelection(rawState, activePreviewProject);
 
   const [seekVersion, setSeekVersion] = useState(0);
   const [seekIntent, setSeekIntent] = useState<SeekIntent>('commit');
@@ -275,10 +276,9 @@ export function EditorShell({
   const [previewAudioEl, setPreviewAudioEl] = useState<HTMLAudioElement | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
 
-  const fpsNumerator = project?.fpsNumerator ?? 30000;
-  const fpsDenominator = project?.fpsDenominator ?? 1001;
+  const fpsNumerator = activePreviewProject?.fpsNumerator ?? 30000;
+  const fpsDenominator = activePreviewProject?.fpsDenominator ?? 1001;
   const projectDuration = useMemo(() => getProjectDuration(project), [project]);
-  const activePreviewProject = previewProject ?? project;
   const activePreviewDuration = useMemo(
     () => (previewProject ? getProjectDuration(previewProject) : projectDuration),
     [previewProject, projectDuration],
@@ -289,22 +289,22 @@ export function EditorShell({
       ? activePreviewDuration
       : state.playhead;
   }, [previewProject, state.playhead, activePreviewDuration]);
-  const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
-  const playheadSeconds = Math.max(0, rationalTimeToSeconds(state.playhead));
-  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(project, state.playhead);
-  const playheadRef = useRef(state.playhead);
-  playheadRef.current = state.playhead;
+  const durationSeconds = Math.max(0, rationalTimeToSeconds(activePreviewDuration));
+  const playheadSeconds = Math.max(0, rationalTimeToSeconds(previewPlayhead));
+  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(activePreviewProject, previewPlayhead);
+  const playheadRef = useRef(previewPlayhead);
+  playheadRef.current = previewPlayhead;
   const shortcutContextRef = useRef({
     state,
     fpsNumerator,
     fpsDenominator,
-    projectDuration,
+    projectDuration: activePreviewDuration,
   });
   shortcutContextRef.current = {
     state,
     fpsNumerator,
     fpsDenominator,
-    projectDuration,
+    projectDuration: activePreviewDuration,
   };
 
   const handleMediaSearchChange = useCallback(
@@ -557,7 +557,7 @@ export function EditorShell({
 
   // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit.
   const [editNotice, setEditNotice] = useState<string | null>(null);
-  const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled;
+  const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled && !previewProject;
   const submitEdit = useCallback(
     (plan: PlannedEdit) => {
       setEditNotice(null);
@@ -887,7 +887,7 @@ export function EditorShell({
                     activeSelectionContext={state.activeSelectionContext}
                     mediaSelection={state.mediaSelection}
                     timelineSelection={state.timelineSelection}
-                    playhead={state.playhead}
+                    playhead={previewPlayhead}
                     durationSeconds={durationSeconds}
                     onSeekSeconds={handleSeekSeconds}
                     onTabChange={handleRightTabChange}
@@ -914,9 +914,9 @@ export function EditorShell({
         >
           <div className="kator-timeline-row">
             <TimelinePanel
-              project={project}
+              project={activePreviewProject}
               zoomPxPerSecond={state.timelineZoom}
-              playhead={state.playhead}
+              playhead={previewPlayhead}
               selectedClipIds={state.timelineSelection}
               onZoomStep={handleTimelineZoomStep}
               onZoomChange={handleTimelineZoomChange}

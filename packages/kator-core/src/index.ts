@@ -56,7 +56,9 @@ export {
   type ProposalComparison,
   type ProposalLockConflict,
   type ProposalMovedClip,
+  type ProposalOverrideChange,
   type ProposalTemplateChange,
+  type ProposalTrackChange,
   type ProposalTrimmedClip,
 } from './proposal-diff.js';
 

@@ -10,7 +10,7 @@ import {
 } from './agent-client.js';
 import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import { EditorShell } from './editor/EditorShell.js';
-import { ProposalReviewPanel } from './editor/ProposalReviewPanel.js';
+import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
 import {
   EMPTY_HISTORY,
@@ -962,6 +962,9 @@ export function App() {
   const activeRevision = projectSnap?.metadata.activeRevision ?? 'none';
   const hasUnreconciled = (projectSnap?.unreconciledJournals.length ?? 0) > 0;
   const [reviewPreviewMode, setReviewPreviewMode] = useState<'before' | 'after'>('before');
+  const [reviewLoadState, setReviewLoadState] = useState<ReviewLoadState>('idle');
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewRetryToken, setReviewRetryToken] = useState(0);
   const [proposalReview, setProposalReview] = useState<{
     readonly key: string;
     readonly comparison: ProposalComparison;
@@ -977,9 +980,13 @@ export function App() {
   useEffect(() => {
     if (!client || !snapMetadata || !activeProposal) {
       setProposalReview(null);
+      setReviewLoadState('idle');
+      setReviewError(null);
       return;
     }
     let cancelled = false;
+    setReviewLoadState('loading');
+    setReviewError(null);
     void client
       .getProposalReview(snapMetadata.projectId, activeProposal.proposalId)
       .then((res) => {
@@ -988,26 +995,32 @@ export function App() {
             key: `${activeProposal.proposalId}:${activeRevision}`,
             comparison: res.comparison,
           });
+          setReviewLoadState('loaded');
         }
       })
-      .catch(() => {
-        if (!cancelled) setProposalReview(null);
+      .catch((err) => {
+        if (!cancelled) {
+          setProposalReview(null);
+          setReviewLoadState('error');
+          setReviewError(err instanceof Error ? err.message : String(err));
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [client, snapMetadata, activeProposal, activeRevision]);
+  }, [client, snapMetadata, activeProposal, activeRevision, reviewRetryToken]);
 
   const proposedWorkspaceProject = useMemo(() => {
     if (
       reviewPreviewMode !== 'after' ||
       !snapMetadata ||
+      !activeProposal ||
       !activeComparison?.proposedDocument ||
       activeComparison.stale
     ) {
       return null;
     }
-    return markUnavailableMedia(
+    const baseView = markUnavailableMedia(
       enrichProjectWithDevMedia(
         applyServerMediaUrls(
           projectSnapshotToWorkspaceView({
@@ -1020,9 +1033,15 @@ export function App() {
       ),
       unavailableMediaIds,
     );
+    return {
+      ...baseView,
+      // Distinct cache identity so Before and After never collide on clipId@revision in TemplateOverlays.
+      revision: `${snapMetadata.activeRevision}#proposal-${activeProposal.proposalId}`,
+    };
   }, [
     reviewPreviewMode,
     snapMetadata,
+    activeProposal,
     activeComparison,
     serverMediaUrls,
     devMediaEntries,
@@ -1163,6 +1182,9 @@ export function App() {
       <ProposalReviewPanel
         proposal={activeProposal}
         comparison={activeComparison}
+        reviewLoadState={reviewLoadState}
+        reviewError={reviewError}
+        onRetryReview={() => setReviewRetryToken((n) => n + 1)}
         activeRevision={activeRevision}
         hasUnreconciled={hasUnreconciled}
         previewMode={reviewPreviewMode}
@@ -1314,7 +1336,7 @@ export function App() {
     () =>
       client && templateProjectId
         ? (clipId, revision, signal) =>
-            reviewPreviewMode === 'after' && activeProposal && !activeComparison?.stale
+            revision.includes('#proposal-') && activeProposal && !activeComparison?.stale
               ? client.getProposalTemplateImage(
                   templateProjectId,
                   activeProposal.proposalId,
@@ -1324,7 +1346,7 @@ export function App() {
                 )
               : client.getTemplateImage(templateProjectId, clipId, revision, signal)
         : undefined,
-    [client, templateProjectId, reviewPreviewMode, activeProposal, activeComparison?.stale],
+    [client, templateProjectId, activeProposal, activeComparison?.stale],
   );
 
   return (

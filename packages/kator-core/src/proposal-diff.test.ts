@@ -1,6 +1,6 @@
 import type { ProjectMetadata, ProposalRecord } from '@kator/contracts';
 import { describe, expect, it } from 'vitest';
-import { buildProposalComparison, createRationalTime } from './index.js';
+import { buildProposalComparison, createRationalTime, renderTemplateShot } from './index.js';
 
 const TB = { rateNumerator: 30, rateDenominator: 1 };
 const f = (frames: number) => createRationalTime(String(frames), 30, 1);
@@ -168,5 +168,81 @@ describe('buildProposalComparison', () => {
     });
     expect(staleRes.comparison.stale).toBe(true);
     expect(staleRes.comparison.proposedDocument).toBeNull();
+  });
+
+  it('discloses track state, property overrides, before/after template props, and separates validation errors from lock conflicts', () => {
+    const htmlWithTpl = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head>
+<body>
+<section id="v1">
+  <video id="clip-keep" src="assets/originals/a.mp4#t=0,4" at="0"></video>
+  <iframe id="tpl-1" src="shots/tpl-1.html#t=0,2" at="0" data-kator-template="callout" data-kator-template-version="1" data-kator-template-duration="2"></iframe>
+</section>
+</body>
+</html>`;
+    const baseShotFiles = {
+      'shots/tpl-1.html': renderTemplateShot('callout', 1, {
+        text: 'Old Heading',
+        subtitle: 'Old Sub',
+        anchor: 'top_left',
+      }),
+    };
+    const proposal = makeProposal([
+      { kind: 'setTrack', trackId: 'v1', muted: true, hidden: true },
+      {
+        kind: 'setOverride',
+        clipId: 'clip-keep',
+        elementId: 'box',
+        property: 'opacity',
+        value: 0.5,
+      },
+      {
+        kind: 'applyTemplate',
+        clipId: 'tpl-1',
+        trackId: 'v1',
+        at: f(0),
+        duration: f(60),
+        templateId: 'callout',
+        version: 1,
+        props: { text: 'New Heading', subtitle: 'New Sub', anchor: 'bottom_right' },
+      },
+    ]);
+
+    const res = buildProposalComparison({
+      baseHtml: htmlWithTpl,
+      metadata: META,
+      currentRevision: 'rev-1',
+      proposal,
+      baseShotFiles,
+    });
+
+    expect(res.comparison.trackChanges).toEqual([
+      { trackId: 'v1', kind: 'muted', before: false, after: true },
+      { trackId: 'v1', kind: 'hidden', before: false, after: true },
+    ]);
+    expect(res.comparison.overrideChanges).toEqual([
+      { clipId: 'clip-keep', elementId: 'box', property: 'opacity', afterValue: '0.5' },
+    ]);
+    expect(res.comparison.templateChanges).toEqual([
+      {
+        clipId: 'tpl-1',
+        kind: 'updated',
+        templateId: 'callout',
+        beforeProps: { text: 'Old Heading', subtitle: 'Old Sub', anchor: 'top_left' },
+        afterProps: { text: 'New Heading', subtitle: 'New Sub', anchor: 'bottom_right' },
+      },
+    ]);
+
+    // Missing asset triggers a validation error, NOT a lock conflict.
+    const invalidProp = makeProposal([{ kind: 'removeClip', clipId: 'missing-clip' }]);
+    const invalidRes = buildProposalComparison({
+      baseHtml: htmlWithTpl,
+      metadata: META,
+      currentRevision: 'rev-1',
+      proposal: invalidProp,
+    });
+    expect(invalidRes.comparison.lockConflicts).toEqual([]);
+    expect(invalidRes.comparison.validationErrors.length).toBeGreaterThan(0);
   });
 });

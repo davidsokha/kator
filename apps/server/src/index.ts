@@ -609,11 +609,26 @@ async function handleProjectApiRequest(
       return;
     }
     const state = projectManager.readState();
+    const baseShotFiles: Record<string, string> = {};
+    for (const track of state.document.tracks) {
+      for (const clip of track.clips) {
+        if (clip.tag !== 'iframe') continue;
+        try {
+          const shotPath = resolveContainedPath(projectManager.projectDir, clip.sourcePath);
+          if (fs.existsSync(shotPath)) {
+            baseShotFiles[clip.sourcePath] = fs.readFileSync(shotPath, 'utf8');
+          }
+        } catch {
+          // Ignore missing/uncontained shot files; baseProps will simply be omitted.
+        }
+      }
+    }
     const { comparison } = buildProposalComparison({
       baseHtml: state.filmHtml,
       metadata: state.metadata,
       currentRevision: state.metadata.activeRevision,
       proposal,
+      baseShotFiles,
     });
     writeJson(res, 200, { proposal, comparison });
     return;
