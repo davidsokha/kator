@@ -1,0 +1,440 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRationalTime } from '@kator/core';
+import { PreviewMonitor } from './PreviewMonitor.js';
+import type {
+  MediaItemView,
+  MediaKind,
+  TimelineClipView,
+  TimelineTrackView,
+  WorkspaceProjectView,
+} from './workspace-store.js';
+
+afterEach(cleanup);
+
+const t = (frames: number) => createRationalTime(String(frames), 30, 1);
+
+function makeMedia(id: string, name: string, kind: MediaKind, previewUrl: string): MediaItemView {
+  return {
+    id,
+    name,
+    kind,
+    durationSeconds: 2,
+    timebaseNumerator: 30,
+    timebaseDenominator: 1,
+    status: 'ready',
+    previewUrl,
+  };
+}
+
+function makeTrack(
+  id: string,
+  label: string,
+  kind: 'video' | 'audio',
+  muted = false,
+  hidden = false,
+): TimelineTrackView {
+  return { id, label, kind, locked: false, muted, hidden };
+}
+
+function makeClip(
+  id: string,
+  trackId: string,
+  mediaId: string,
+  label: string,
+  startFrames: number,
+  durationFrames: number,
+): TimelineClipView {
+  return {
+    id,
+    trackId,
+    mediaId,
+    label,
+    startTime: t(startFrames),
+    durationTime: t(durationFrames),
+    sourceIn: t(0),
+    sourceOut: t(durationFrames),
+    locked: false,
+    missing: false,
+  };
+}
+
+function baseProject(overrides: Partial<WorkspaceProjectView> = {}): WorkspaceProjectView {
+  return {
+    projectId: 'proj-parity',
+    projectName: 'Parity',
+    revision: 'rev-1',
+    fpsNumerator: 30,
+    fpsDenominator: 1,
+    stage: { width: 640, height: 360 },
+    media: [
+      makeMedia('m-v1', 'v1.mp4', 'video', '/media/v1.mp4'),
+      makeMedia('m-v2', 'v2.mp4', 'video', '/media/v2.mp4'),
+      makeMedia('m-img', 'overlay.png', 'image', '/media/overlay.png'),
+      makeMedia('m-a1', 'a1.wav', 'audio', '/media/a1.wav'),
+      makeMedia('m-a2', 'a2.wav', 'audio', '/media/a2.wav'),
+    ],
+    tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('a1', 'A1', 'audio')],
+    clips: [
+      makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+      makeClip('c-a1', 'a1', 'm-a1', 'a1', 0, 60),
+    ],
+    ...overrides,
+  };
+}
+
+function renderMonitor(project: WorkspaceProjectView, playhead = t(15)) {
+  return render(
+    <PreviewMonitor
+      project={project}
+      playhead={playhead}
+      projectDuration={t(60)}
+      isPlaying={false}
+      zoom="fit"
+      onTogglePlay={() => undefined}
+      onStepFrames={() => undefined}
+      onSeekTime={() => undefined}
+      onJumpStart={() => undefined}
+      onJumpEnd={() => undefined}
+      onZoomChange={() => undefined}
+    />,
+  );
+}
+
+describe('G6-C PreviewMonitor composition parity', () => {
+  it('preserves the single-track fast path with zero extra overlay or audio elements', () => {
+    const { container } = renderMonitor(baseProject());
+    expect(container.querySelectorAll('video')).toHaveLength(1);
+    expect(container.querySelectorAll('audio')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-preview-layer="overlay"]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-preview-audio-layer="extra"]')).toHaveLength(0);
+  });
+
+  it('stacks overlapping video and transparent image layers in track order and mixes independent audio tracks', () => {
+    const project = baseProject({
+      tracks: [
+        makeTrack('v1', 'V1', 'video'),
+        makeTrack('v2', 'V2', 'video'),
+        makeTrack('v3', 'V3', 'video'),
+        makeTrack('a1', 'A1', 'audio', true),
+        makeTrack('a2', 'A2', 'audio', false),
+      ],
+      clips: [
+        // Intentionally out of track order to verify composition-order sorting.
+        makeClip('c-img', 'v3', 'm-img', 'overlay', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 15, 30),
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-a1', 'a1', 'm-a1', 'a1', 0, 60),
+        makeClip('c-a2', 'a2', 'm-a2', 'a2', 15, 30),
+      ],
+    });
+
+    const { container, rerender } = renderMonitor(project, t(20));
+
+    // Visual layers in track order: primary v1 (<video>), then overlay v2 (<video>, zIndex=1), then v3 (<img>, zIndex=2).
+    const videos = Array.from(container.querySelectorAll('video'));
+    const overlays = Array.from(container.querySelectorAll('[data-preview-layer="overlay"]'));
+    expect(videos).toHaveLength(2);
+    expect(overlays).toHaveLength(2);
+    expect(overlays[0]!.getAttribute('data-clip-id')).toBe('c-v2');
+    expect(overlays[0]!.tagName).toBe('VIDEO');
+    expect((overlays[0] as HTMLElement).style.zIndex).toBe('1');
+    expect(overlays[1]!.getAttribute('data-clip-id')).toBe('c-img');
+    expect(overlays[1]!.tagName).toBe('IMG');
+    expect(overlays[1]!.classList.contains('kator-preview-layer--image')).toBe(true);
+    expect((overlays[1] as HTMLElement).style.zIndex).toBe('2');
+
+    // Audio tracks: a1 is muted, a2 is active and unmuted.
+    const audios = Array.from(container.querySelectorAll('audio'));
+    expect(audios).toHaveLength(2);
+    expect(audios[0]!.muted).toBe(true);
+    expect(audios[1]!.getAttribute('data-clip-id')).toBe('c-a2');
+    expect(audios[1]!.muted).toBe(false);
+
+    // At half-open end boundary t(45) of c-v2 and c-a2: overlays/extra audio drop back to 1 video + 1 audio.
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(45)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(container.querySelectorAll('video')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-preview-layer="overlay"]')).toHaveLength(1);
+    expect(
+      container.querySelectorAll('[data-preview-layer="overlay"]')[0]!.getAttribute('data-clip-id'),
+    ).toBe('c-img');
+    expect(container.querySelectorAll('audio')).toHaveLength(1);
+  });
+
+  it('applies hidden track semantics per layer so a visible upper track shows above a hidden lower track', () => {
+    const project = baseProject({
+      tracks: [
+        makeTrack('v1', 'V1', 'video', false, true),
+        makeTrack('v2', 'V2', 'video', true, false),
+      ],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+
+    const { container } = renderMonitor(project, t(10));
+    const videos = Array.from(container.querySelectorAll('video'));
+    expect(videos).toHaveLength(2);
+    expect(videos[0]!.getAttribute('data-hidden')).toBe('true');
+    expect(videos[0]!.muted).toBe(false);
+    expect(videos[1]!.getAttribute('data-hidden')).toBeNull();
+    expect(videos[1]!.muted).toBe(true);
+  });
+
+  it('orders templates above video overlays and preserves templates beneath transparent images', () => {
+    const project = baseProject({
+      tracks: [
+        makeTrack('v1', 'V1', 'video'),
+        makeTrack('v2', 'V2', 'video'),
+        makeTrack('v3', 'V3', 'video'),
+      ],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        {
+          id: 'tpl-under-img',
+          trackId: 'v2',
+          mediaId: '',
+          label: 'title',
+          startTime: t(0),
+          durationTime: t(60),
+          sourceIn: t(0),
+          sourceOut: t(60),
+          locked: false,
+          missing: false,
+          template: { templateId: 'lower_third' },
+        },
+        makeClip('c-img', 'v3', 'm-img', 'overlay', 0, 60),
+      ],
+    });
+
+    const loadTemplateImage = vi.fn(
+      async () =>
+        ({
+          image: new Blob(['png'], { type: 'image/png' }),
+          durationSeconds: 2,
+        }) as const,
+    );
+    const prevCreateObjectUrl = URL.createObjectURL;
+    const prevRevokeObjectUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:tpl-1');
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      const { container } = render(
+        <PreviewMonitor
+          project={project}
+          playhead={t(15)}
+          projectDuration={t(60)}
+          isPlaying={false}
+          zoom="fit"
+          loadTemplateImage={loadTemplateImage}
+          onTogglePlay={() => undefined}
+          onStepFrames={() => undefined}
+          onSeekTime={() => undefined}
+          onJumpStart={() => undefined}
+          onJumpEnd={() => undefined}
+          onZoomChange={() => undefined}
+        />,
+      );
+      const imgOverlay = container.querySelector(
+        '[data-preview-layer="overlay"][data-clip-id="c-img"]',
+      ) as HTMLElement;
+      expect(imgOverlay).toBeTruthy();
+      // c-v1 (0) -> tpl-under-img (1) -> c-img (2); transparent image does not suppress tpl-under-img.
+      expect(imgOverlay.style.zIndex).toBe('2');
+      expect(loadTemplateImage).toHaveBeenCalled();
+    } finally {
+      URL.createObjectURL = prevCreateObjectUrl;
+      URL.revokeObjectURL = prevRevokeObjectUrl;
+    }
+  });
+
+  it('seeks secondary video on a single 30fps frame step (<50ms) and tears down media on unmount', () => {
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+
+    const { container, rerender, unmount } = renderMonitor(project, t(15));
+    const secondaryVideo = container.querySelector(
+      'video[data-preview-layer="overlay"][data-clip-id="c-v2"]',
+    ) as HTMLVideoElement;
+    expect(secondaryVideo).toBeTruthy();
+
+    let secTime = 0.5;
+    let secWrites = 0;
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(secondaryVideo, 'duration', { configurable: true, value: 2 });
+    Object.defineProperty(secondaryVideo, 'currentTime', {
+      configurable: true,
+      get: () => secTime,
+      set: (next: number) => {
+        secWrites += 1;
+        secTime = next;
+      },
+    });
+    const removeAttrSpy = vi.spyOn(secondaryVideo, 'removeAttribute');
+
+    // Step by 1 frame at 30 fps (33.33ms < 50ms): secondary video must still seek.
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(16)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        seekVersion={1}
+        seekIntent="commit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(secWrites).toBe(1);
+    expect(Math.abs(secTime - 16 / 30)).toBeLessThan(0.001);
+
+    // Unmount (or layer removal) must run teardownMediaElement.
+    unmount();
+    expect(removeAttrSpy).toHaveBeenCalledWith('src');
+  });
+
+  it('applies unified composition z-order to a primary transparent image above a template', () => {
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        {
+          id: 'tpl-below',
+          trackId: 'v1',
+          mediaId: '',
+          label: 'title',
+          startTime: t(0),
+          durationTime: t(60),
+          sourceIn: t(0),
+          sourceOut: t(60),
+          locked: false,
+          missing: false,
+          template: { templateId: 'lower_third' },
+        },
+        makeClip('c-img-primary', 'v2', 'm-img', 'primary-png', 0, 60),
+      ],
+    });
+
+    const loadTemplateImage = vi.fn(
+      async () =>
+        ({
+          image: new Blob(['png'], { type: 'image/png' }),
+          durationSeconds: 2,
+        }) as const,
+    );
+    const prevCreateObjectUrl = URL.createObjectURL;
+    const prevRevokeObjectUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:tpl-primary');
+    URL.revokeObjectURL = vi.fn();
+    try {
+      const { container } = render(
+        <PreviewMonitor
+          project={project}
+          playhead={t(15)}
+          projectDuration={t(60)}
+          isPlaying={false}
+          zoom="fit"
+          loadTemplateImage={loadTemplateImage}
+          onTogglePlay={() => undefined}
+          onStepFrames={() => undefined}
+          onSeekTime={() => undefined}
+          onJumpStart={() => undefined}
+          onJumpEnd={() => undefined}
+          onZoomChange={() => undefined}
+        />,
+      );
+      const primaryImg = container.querySelector('img.kator-preview-video--image') as HTMLElement;
+      expect(primaryImg).toBeTruthy();
+      expect(primaryImg.style.zIndex).toBe('1');
+    } finally {
+      URL.createObjectURL = prevCreateObjectUrl;
+      URL.revokeObjectURL = prevRevokeObjectUrl;
+    }
+  });
+
+  it('pauses secondary followers when the primary video clock is buffering', () => {
+    const project = baseProject({
+      tracks: [
+        makeTrack('v1', 'V1', 'video'),
+        makeTrack('v2', 'V2', 'video'),
+        makeTrack('a1', 'A1', 'audio'),
+      ],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+        makeClip('c-a1', 'a1', 'm-a1', 'a1', 0, 60),
+      ],
+    });
+
+    const { container } = render(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const primaryVideo = container.querySelector('video.kator-preview-video') as HTMLVideoElement;
+    const secondaryVideo = container.querySelector(
+      'video[data-preview-layer="overlay"]',
+    ) as HTMLVideoElement;
+    const primaryAudio = container.querySelector('audio') as HTMLAudioElement;
+    const pauseSpy = vi.spyOn(secondaryVideo, 'pause');
+    const secPlaySpy = vi.spyOn(secondaryVideo, 'play').mockResolvedValue();
+    const audioPlaySpy = vi.spyOn(primaryAudio, 'play').mockResolvedValue();
+
+    fireEvent.waiting(primaryVideo);
+    expect(pauseSpy).toHaveBeenCalled();
+
+    // Primary audio metadata arriving while primary video is buffering must NOT start audio.
+    audioPlaySpy.mockClear();
+    fireEvent.loadedMetadata(primaryAudio);
+    expect(audioPlaySpy).not.toHaveBeenCalled();
+
+    // While primary video still has seeking=true, canPlay must NOT resume followers prematurely.
+    secPlaySpy.mockClear();
+    Object.defineProperty(primaryVideo, 'seeking', { configurable: true, value: true });
+    fireEvent.canPlay(primaryVideo);
+    expect(secPlaySpy).not.toHaveBeenCalled();
+    expect(audioPlaySpy).not.toHaveBeenCalled();
+
+    // Once seeking completes and seeked fires, followers resume cleanly.
+    Object.defineProperty(primaryVideo, 'seeking', { configurable: true, value: false });
+    fireEvent.seeked(primaryVideo);
+    expect(secPlaySpy).toHaveBeenCalled();
+    expect(audioPlaySpy).toHaveBeenCalled();
+  });
+});

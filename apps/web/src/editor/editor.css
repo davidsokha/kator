@@ -528,6 +528,10 @@
   background-color: #000000;
 }
 
+.kator-preview-video--image {
+  background-color: transparent;
+}
+
 /* Fixed zooms are true scales of the stage's pixels; the monitor scrolls when they overflow. */
 .kator-preview-stage--fixed {
   width: var(--kator-stage-px);
@@ -2232,8 +2236,27 @@
   color: var(--kator-status-danger);
 }
 
-.kator-preview-video[data-hidden='true'] {
+.kator-preview-video[data-hidden='true'],
+.kator-preview-layer[data-hidden='true'] {
   visibility: hidden;
+}
+
+.kator-preview-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+.kator-preview-layer--video {
+  background-color: #000000;
+}
+
+.kator-preview-layer--image {
+  background-color: transparent;
 }
 
 .kator-timeline-track-lane[data-drop-target='true'] {
