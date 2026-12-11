@@ -1,6 +1,6 @@
 # Gate 5 — Shared editing and economy workflow evidence
 
-Status: **not accepted**. PR A (#33), PR B (#35), PR C (#40), PR D (#41), PR E (#42), PR F (#43, 31 approved baselines), PR G (#44, bounded local diagnostics and offline economy evaluation under ADR-G5-06), and PR #45 (frozen Gate 5 exit evaluation harness and plan, merged at `5f5b1d0`) are merged. Execution preflight is verified for the proposed six-turn authorization matrix ([Gate 5 exit plan](gate-5-exit-plan.md)). Authorized live economy evaluation (including model-level contact-sheet visual understanding) and final evidence reconciliation remain outstanding before Gate 5 acceptance. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
+Status: **ready for final owner acceptance** (Gate 5 and [#6](https://github.com/davidsokha/kator/issues/6) remain open until owner approval). PR A (#33), PR B (#35), PR C (#40), PR D (#41), PR E (#42), PR F (#43, 31 approved baselines), PR G (#44, bounded local diagnostics and offline economy evaluation under ADR-G5-06), and PR #45/#46 (frozen Gate 5 exit evaluation harness and plan) are merged. The owner-authorized six-turn live economy evaluation passed `6/6` at `f3f8347` ([codex-live-eval.json](evidence/gate-5/codex-live-eval.json), [claude-live-eval.json](evidence/gate-5/claude-live-eval.json)). Gate 4 remains frozen and its 24 approved baseline files are unchanged.
 
 ## Scope and decision
 
@@ -342,3 +342,31 @@ The template fixtures also found a preview defect. Over an empty stage, the moni
 - **Final execution preflight (zero live provider calls):**
   - Codex (`gpt-6.2-sol`, `low` effort, `maxTurns: 1`, `maxTotalTurns: 3`, `timeoutMs: 25000`, `repetitions: 3`, `automaticRetries: 0`, volume `kator-gate3-codex-native`, output `docs/evidence/gate-5/codex-live-eval.json`): `preflight_config_valid`.
   - Claude (`claude-opus-5-5`, `medium` effort, `maxTurns: 1`, `maxTotalTurns: 3`, `timeoutMs: 25000`, `repetitions: 3`, `automaticRetries: 0`, volume `kator-gate3-claude-native`, output `docs/evidence/gate-5/claude-live-eval.json`): `preflight_config_valid`.
+
+## Authorized live economy evaluation (`f3f8347`)
+
+Executed on 2026-12-11 from `main` at `f3f8347` under explicit owner authorization for six Kator-initiated turns (`3` Codex `gpt-6.2-sol` at `low` effort, `3` Claude `claude-opus-5-5` at `medium` effort, `25000` ms timeout per turn, `0` automatic retries, existing native sign-in volumes `kator-gate3-codex-native` and `kator-gate3-claude-native`). Both runs executed behind freshly verified Gate 3 restricted gateway instances (`allowedOpenAI: HTTP/1.1 401`, `allowedAnthropic: HTTP/1.1 401`, `deniedUnlistedProxy: HTTP/1.1 403`, `deniedDirectPublic: connection_refused`, `deniedDirectPublicIpv6: connection_refused`, `deniedHostGateway: timeout`, subscription TLS certificates verified) with zero leftover `kator-g5-*` containers or networks after teardown.
+
+- **Atomic evidence reports:** [codex-live-eval.json](evidence/gate-5/codex-live-eval.json) · [claude-live-eval.json](evidence/gate-5/claude-live-eval.json)
+
+| Measurement | Codex (`gpt-6.2-sol`, `low`) | Claude (`claude-opus-5-5`, `medium`) |
+| --- | --- | --- |
+| Trials passed | `3/3` | `3/3` |
+| Turns reserved / observed | `3` / `3` (`budgetExhausted: false`) | `3` / `3` (`budgetExhausted: false`) |
+| Blind visual selection | `3/3` exact (`[asset-03,01,02]`, `[02,03,01]`, `[01,03,02]`) | `3/3` exact (`[asset-03,01,02]`, `[02,03,01]`, `[01,03,02]`) |
+| Pre-assembly contact sheets | `3/3` all 3 assets (`1319` B/rep, `3957` B total) | `3/3` all 3 assets (`1319` B/rep, `3957` B total) |
+| Shot IDs & `RationalTime` ranges | `3/3` valid | `3/3` valid |
+| `editorial_title` PNG rendered | `3/3` (`200 image/png`) | `3/3` (`200 image/png`) |
+| Canonical pre-approval integrity | `3/3` unchanged (`film.html`, metadata, `HEAD`, `shots/`) | `3/3` unchanged (`film.html`, metadata, `HEAD`, `shots/`) |
+| Original media SHA-256 intact | `3/3` (`100%`) | `3/3` (`100%`) |
+| Repairs attempted / unknown | `0` / `0` | `0` / `0` |
+| Turn durations (ms) | `22124`, `20502`, `20281` (avg `20969`, total `62907`) | `15059`, `15109`, `15550` (avg `15239`, total `45718`) |
+| Tool attempts / successes / failures | `21` / `18` / `3` (`7`/`6`/`1` per rep) | `21` / `18` / `3` (`7`/`6`/`1` per rep) |
+| Input / output tokens | `218183` in (`72728` avg) / `1376` out | `152528` in (`50843` avg) / `3321` out |
+| Provider-reported cost | `null` (`unavailable`) | `$0.238118` (`$0.121742`, `$0.058079`, `$0.058297`, `provider_reported`) |
+
+### Observations & diagnostic investigation (no provider rerun)
+
+- **Repeated single tool failure per trial (`85.7%` tool success rate):** Read-only inspection of the local diagnostic NDJSON logs from all six trials (`/tmp/kator-gate5-live-eval-*/rep-*/runtime/diagnostics/events.ndjson`) shows that every repetition recorded exactly one `tool.failed` event: `{"type":"tool.failed","toolName":"ui_open_tab","outcome":"failure","errorCode":"UI_COMMAND_REJECTED","durationMs":1..2}`. In headless evaluation mode, `SessionManager` runs without a bound browser `UiClientHub` window, so when each provider called `ui_open_tab` to present the staged proposal after `assemble_rough_cut`, `UiClientHub` rejected it as expected. This is an expected headless-environment refusal, not a schema misunderstanding or editorial defect.
+- **Context & economy baseline:** Contact-sheet payloads were compact (`1319` B per repetition, `7914` B across all six trials), while total input-token consumption was `218,183` (Codex) and `152,528` (Claude). These measurements are recorded as the initial Gate 5 economy baseline without claiming unmeasured context savings relative to alternative context strategies.
+- **Baselines & freezes preserved:** All 31 owner-approved visual baselines, the D12 template freeze, the frozen evaluation harness (`5f5b1d0`), and Gate 6 thresholds remain unchanged.
