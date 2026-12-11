@@ -1,6 +1,6 @@
 # Gate 5 — Shared editing and economy workflow evidence
 
-Status: **not accepted**. PR A (#33) and PR B (#35) are merged; PR C (compact media context) is in review. The remaining Gate 5 work and live economy evaluation are outstanding. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
+Status: **not accepted**. PR A (#33), PR B (#35) and PR C (#40) are merged; PR D (templates) is in review. The remaining Gate 5 work and live economy evaluation are outstanding. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
 
 ## Scope and decision
 
@@ -205,3 +205,40 @@ Tested implementation: `dbfe9e627f7a2a90b4f53c9214618486463c90ba`. The owner's r
 | `pnpm --filter @kator/server test` | 124 passed, 5 live tests skipped, in each of three runs |
 | `pnpm --filter @kator/web test:e2e` | 37 passed (3.4 min) against the 24 approved baselines |
 
+## PR D — Three templates in preview and export
+
+Tested implementation: `09c24eb`, on `main` at `6c4be64`. Owner approvals (2026-12-11): one shared PNG renderer, one bundled pinned Inter font, and template-only changes to the frozen preview and exporter. Decision: [ADR-G5-03](08-roadmap-decisions.md#adr-g5-03--three-templates-drawn-once-by-ffmpeg-shown-by-preview-and-export).
+
+**What changed**
+- **Core:** per-template v1 schemas, stage-adaptive layouts, font coverage, the fade and declarative shot files (`templates.ts`), plus the generated width table of the pinned font (`template-font.ts`). `applyTemplate` validates props and fits the layout to the current stage before it is accepted.
+- **Server:** `MediaProxyManager.ensureTemplateRaster` (existing cache, slot, budget, cancellation and atomic publication), the FFmpeg job builder and `drawtext` check (`templates/template-raster.ts`), the shot reader (`templates/template-clips.ts`), the authenticated preview route and template layers in the exporter.
+- **Web:** the template layer of the preview monitor (`template-overlay.tsx`). Template clips are excluded from media playback.
+- **Font:** `apps/server/assets/fonts/Inter-SemiBold.ttf` from the official Inter 4.1 release, unmodified. The file's SHA-256 is `78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3`; the release archive's is `9883fdd4…756b11e`. Its OFL-1.1 text is bundled.
+
+**Acceptance checks (all automated, offline)**
+
+| Requirement | Evidence |
+| --- | --- |
+| Three distinct templates, validated parameters | Core tests: distinct placement and hierarchy; refusal of unknown keys, wrong types, unsafe markup, overlong text, Khmer, emoji, control characters and version 2; old first-version shot files still read |
+| Real transparent PNGs at 1920×1080, 1080×1920 and 640×360 | Real FFmpeg: 9 RGBA PNGs of the stage size, transparent outside the layout, opaque plates, opaque chalk glyphs over a 60% plate |
+| Text only as data | The job test puts `%{pts}`, quotes, backslashes and filter syntax in props; the filter contains only `textfile=lineN.txt:expansion=none` and fixed names |
+| Pinned font, no fallback | The font's hash equals the pinned release hash; a missing or different file is refused; Core's coverage and width table equals the font's own `cmap`/`hmtx` |
+| Cache reuse, invalidation, cancellation | A second call returns the same file with an unchanged mtime; text, stage and template each give a new key; an aborted call or a template that does not fit publishes nothing |
+| Export timing and fade | A 1 s lower third at 25 fps from frame 10: measured plate opacity matches `templateOpacity` within 0.025 at frames 9, 10, 11, 13, 20, 32, 34, 35 and 36 (0, 0, 0.16, 0.48, 1, 0.48, 0.16, 0, 0). The interval is half-open |
+| Split, hidden track | Split parts fade as one template with no dip at the split; a hidden track exports no template |
+| Fail closed | A missing shot file refuses export; a stage too small for templates gives HTTP 422 for the preview and a failed export with the same reason |
+| Preview | jsdom tests cover opacity from the playhead (including backwards scrubbing), split parts, hidden tracks, templates beneath the shown clip, no image from another revision, explicit pending and error states, and no extra element when a project has no templates. Two Playwright tests show each template above the video at full opacity, none outside its interval, a 360×640 stage and a track hidden through the editor control |
+| Originals | The export test's original video hash is unchanged |
+| Baselines | All 24 approved baselines unchanged; no baseline added |
+
+**Owner review images (not baselines).** Exported MP4 frames over `testsrc2` footage show each template mid-interval. Raster PNGs cover all nine template and stage combinations. Preview screenshots come from the Playwright run. In the headless Chromium build, the synthetic H.264 footage under the template appears black in those screenshots. The images were sent to the owner with the PR and are not committed.
+
+| Check at `09c24eb` | Outcome |
+| --- | --- |
+| `pnpm fmt:check`, `pnpm check:baseline`, `pnpm typecheck`, `pnpm build` | Passed |
+| `pnpm --filter @kator/contracts test` / `@kator/core test` | 1 / 59 passed |
+| `pnpm --filter @kator/web test` | 147 passed; manifest matches 24 baseline files |
+| `pnpm --filter @kator/server test` | 137 passed, 5 live tests skipped |
+| `pnpm --filter @kator/web test:e2e` | 39 passed (3.1 min), including the 2 new template tests, against the 24 approved baselines |
+
+**Known limits:** see ADR-G5-03. A stage change that a template no longer fits is accepted, then reported by the preview and export. Element overrides on template clips are not drawn. Templates share `v1` with footage and stack by clip order. Latin script only. No live provider calls were made.
