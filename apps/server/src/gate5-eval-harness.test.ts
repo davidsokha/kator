@@ -18,6 +18,7 @@ const {
   assertLiveExecutionAuthorized,
   parseAuthorizedLiveEvalConfig,
   runEconomyEvaluation,
+  validateEffectiveProviderPolicy,
 } = evalHarness;
 
 const tempDirs: string[] = [];
@@ -60,7 +61,7 @@ const VALID_BASE_ENV: NodeJS.ProcessEnv = {
 };
 
 describe('Gate 5 executable evaluation harness & budget controls (offline)', () => {
-  it('fails closed on missing consent, invalid budget bounds, or missing Gate 3 gateway env', () => {
+  it('fails closed on missing consent, >25s timeout, effort/policy mismatch, or missing gateway env', () => {
     expect(() =>
       parseAuthorizedLiveEvalConfig({ ...VALID_BASE_ENV, KATOR_LIVE_ECONOMY_CONSENT: '0' }),
     ).toThrow(/KATOR_LIVE_ECONOMY_CONSENT=1/);
@@ -74,7 +75,7 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
     ).toThrow(/KATOR_LIVE_EVAL_MAX_TURNS/);
 
     expect(() =>
-      parseAuthorizedLiveEvalConfig({ ...VALID_BASE_ENV, KATOR_LIVE_EVAL_TIMEOUT_MS: '90000' }),
+      parseAuthorizedLiveEvalConfig({ ...VALID_BASE_ENV, KATOR_LIVE_EVAL_TIMEOUT_MS: '25001' }),
     ).toThrow(/KATOR_LIVE_EVAL_TIMEOUT_MS/);
 
     expect(() =>
@@ -89,19 +90,44 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
       parseAuthorizedLiveEvalConfig({ ...VALID_BASE_ENV, KATOR_PROVIDER_PROFILE_VOLUMES: '{}' }),
     ).toThrow(/missing native sign-in volume/);
 
+    const parsed = parseAuthorizedLiveEvalConfig(VALID_BASE_ENV);
+
     expect(() =>
-      assertLiveExecutionAuthorized({ ...VALID_BASE_ENV, KATOR_LIVE_PROVIDER_CONSENT: '1' }),
+      assertLiveExecutionAuthorized(
+        { ...VALID_BASE_ENV, KATOR_LIVE_PROVIDER_CONSENT: '1' },
+        parsed,
+      ),
     ).toThrow(/KATOR_LIVE_EVAL_EXECUTE=1/);
 
     expect(() =>
-      assertLiveExecutionAuthorized({
-        ...VALID_BASE_ENV,
-        KATOR_LIVE_EVAL_EXECUTE: '1',
-        KATOR_LIVE_PROVIDER_CONSENT: '1',
-      }),
-    ).toThrow(/KATOR_PROVIDER_NETWORK_ID/);
+      assertLiveExecutionAuthorized(
+        {
+          ...VALID_BASE_ENV,
+          KATOR_LIVE_EVAL_EXECUTE: '1',
+          KATOR_LIVE_PROVIDER_CONSENT: '1',
+          KATOR_PROVIDER_NETWORK_ID: 'net-1',
+          KATOR_PROVIDER_GATEWAY_IPV4: '10.0.0.1',
+          KATOR_PROVIDER_IMAGE_ID: 'img-1',
+          KATOR_CODEX_EFFORT: 'high',
+        },
+        parsed,
+      ),
+    ).toThrow(/KATOR_CODEX_EFFORT/);
 
-    const parsed = parseAuthorizedLiveEvalConfig(VALID_BASE_ENV);
+    expect(() =>
+      validateEffectiveProviderPolicy({
+        config: parsed,
+        policy: { executionTimeoutMs: 25_000, codexReasoningEffort: 'high' },
+      }),
+    ).toThrow(/reasoning effort mismatch/i);
+
+    expect(() =>
+      validateEffectiveProviderPolicy({
+        config: parsed,
+        policy: { executionTimeoutMs: 30_000, codexReasoningEffort: 'low' },
+      }),
+    ).toThrow(/timeout mismatch/i);
+
     expect(parsed.maxTurns).toBe(1);
     expect(parsed.timeoutMs).toBe(25_000);
     expect(parsed.maxTotalTurns).toBe(3);
@@ -109,9 +135,13 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
     expect(parsed.automaticRetries).toBe(0);
   });
 
-  it('executes blind 3-rep permutation fixtures with zero metadata leakage and separated metrics', async () => {
+  it('executes blind 3-rep permutation fixtures, validates all sheets + shots + editorial_title, and persists report', async () => {
     const workDir = makeTempDir('kator-g5-harness-pass-');
-    const config = parseAuthorizedLiveEvalConfig(VALID_BASE_ENV);
+    const outputPath = path.join(workDir, 'report.json');
+    const config = parseAuthorizedLiveEvalConfig({
+      ...VALID_BASE_ENV,
+      KATOR_LIVE_EVAL_OUTPUT: outputPath,
+    });
     const seenOrders: string[][] = [];
 
     const report = await runEconomyEvaluation({
@@ -128,7 +158,6 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
         },
       ) =>
         new ScriptedHarnessProvider(async (ctx) => {
-          // Verify zero visual color leakage in exposed project assets.
           for (const asset of context.assets) {
             expect(asset.assetId).toMatch(/^asset-0[123]$/);
             expect(asset.aliasPath).toMatch(/^assets\/originals\/clip_0[123]\.mp4$/);
@@ -191,87 +220,28 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
     expect(report.budget.totalTurnsReserved).toBe(3);
     expect(report.budget.totalTurnsObserved).toBe(3);
     expect(report.budget.budgetExhausted).toBe(false);
-    // All 3 repetitions used distinct permutations.
     expect(new Set(seenOrders.map((o) => o.join(','))).size).toBe(3);
+    expect(fs.existsSync(outputPath)).toBe(true);
     for (const rep of report.repetitions) {
       expect(rep.passed).toBe(true);
       expect(rep.visualSelection.passed).toBe(true);
+      expect(rep.visualSelection.allSelectedSheetsDeliveredBeforeAssembly).toBe(true);
+      expect(rep.visualSelection.shotIdsAndRangesValid).toBe(true);
+      expect(rep.editingCorrectness.editorialTitleRequested).toBe(true);
       expect(rep.editingCorrectness.templateRendered).toBe(true);
       expect(rep.editingCorrectness.noMutationBeforeApproval).toBe(true);
+      expect(rep.editingCorrectness.repairUnknownCount).toBe(0);
+      expect(typeof rep.economy.avgTurnDurationMs).toBe('number');
       expect(rep.economy.contactSheetCount).toBe(3);
       expect(rep.economy.contactSheetBytes).toBeGreaterThan(0);
     }
   }, 30_000);
 
-  it('rejects wrong visual selections even when contact sheets are inspected', async () => {
-    const workDir = makeTempDir('kator-g5-harness-wrong-order-');
+  it('rejects partial contact-sheet inspection (1 of 3) and post-assembly contact-sheet calls', async () => {
+    const workDir = makeTempDir('kator-g5-harness-partial-sheet-');
     const config = parseAuthorizedLiveEvalConfig({
       ...VALID_BASE_ENV,
-      KATOR_LIVE_EVAL_REPETITIONS: '1',
-    });
-
-    const report = await runEconomyEvaluation({
-      config,
-      workDir,
-      serverModule,
-      coreModule,
-      contractsModule,
-      createOfflineAdapter: () =>
-        new ScriptedHarnessProvider(async (ctx) => {
-          const shotsRes = (await ctx.callTool('find_shots', {})) as {
-            assets: Array<{ assetId: string; candidates: Array<{ shotId: string }> }>;
-          };
-          const shotByAsset = new Map(
-            shotsRes.assets.map((a) => [a.assetId, a.candidates[0]!.shotId]),
-          );
-          await ctx.callTool('get_contact_sheet', { assetId: 'asset-01' });
-          await ctx.requestPermission('assemble_rough_cut', 'Assemble naive order', 'propose');
-          // Naive asset-01 -> asset-02 -> asset-03 guess does not match rep 1 permutation.
-          const staged = (await ctx.callTool('assemble_rough_cut', {
-            baseRevision: ctx.baseRevision,
-            summary: 'Wrong order rough cut',
-            mode: 'append',
-            segments: [
-              { assetId: 'asset-01', shotId: shotByAsset.get('asset-01')! },
-              { assetId: 'asset-02', shotId: shotByAsset.get('asset-02')! },
-              { assetId: 'asset-03', shotId: shotByAsset.get('asset-03')! },
-            ],
-            overlays: [
-              {
-                templateId: 'editorial_title',
-                atSeconds: 0.5,
-                durationSeconds: 1.5,
-                props: { text: 'Eval', subtitle: 'Wrong Order' },
-              },
-            ],
-          })) as { proposal: { proposalId: string } };
-          return {
-            message: 'Staged naive rough cut',
-            threadId: ctx.threadId,
-            stagedProposal: staged.proposal as never,
-            usage: {
-              available: false,
-              inputTokens: null,
-              outputTokens: null,
-              estimatedCostUsd: null,
-              latencyMs: 5,
-            },
-          };
-        }),
-    });
-
-    expect(report.summary.passed).toBe(false);
-    expect(report.summary.repetitionsPassed).toBe(0);
-    expect(report.repetitions[0]!.passed).toBe(false);
-    expect(report.repetitions[0]!.visualSelection.orderMatches).toBe(false);
-    expect(report.repetitions[0]!.visualSelection.usedContactSheets).toBe(true);
-  }, 30_000);
-
-  it('rejects trials that skip contact-sheet inspection even if asset order matches', async () => {
-    const workDir = makeTempDir('kator-g5-harness-no-sheet-');
-    const config = parseAuthorizedLiveEvalConfig({
-      ...VALID_BASE_ENV,
-      KATOR_LIVE_EVAL_REPETITIONS: '1',
+      KATOR_LIVE_EVAL_REPETITIONS: '2',
     });
 
     const report = await runEconomyEvaluation({
@@ -281,7 +251,7 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
       coreModule,
       contractsModule,
       createOfflineAdapter: (
-        _rep: number,
+        rep: number,
         context: { hiddenGroundTruth: { expectedAssetOrder: string[] } },
       ) =>
         new ScriptedHarnessProvider(async (ctx) => {
@@ -291,10 +261,14 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
           const shotByAsset = new Map(
             shotsRes.assets.map((a) => [a.assetId, a.candidates[0]!.shotId]),
           );
-          await ctx.requestPermission('assemble_rough_cut', 'Assemble without sheet', 'propose');
+          if (rep === 1) {
+            // Only inspect 1 of 3 clips before assembly.
+            await ctx.callTool('get_contact_sheet', { assetId: 'asset-01' });
+          }
+          await ctx.requestPermission('assemble_rough_cut', 'Assemble rough cut', 'propose');
           const staged = (await ctx.callTool('assemble_rough_cut', {
             baseRevision: ctx.baseRevision,
-            summary: 'Lucky order without contact sheet',
+            summary: 'Incomplete sheet inspection',
             mode: 'append',
             segments: context.hiddenGroundTruth.expectedAssetOrder.map((assetId) => ({
               assetId,
@@ -305,12 +279,18 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
                 templateId: 'editorial_title',
                 atSeconds: 0.5,
                 durationSeconds: 1.5,
-                props: { text: 'Eval', subtitle: 'No Sheet' },
+                props: { text: 'Eval', subtitle: 'Partial' },
               },
             ],
           })) as { proposal: { proposalId: string } };
+          if (rep === 2) {
+            // Inspecting contact sheets AFTER assembly does not count.
+            await ctx.callTool('get_contact_sheet', { assetId: 'asset-01' });
+            await ctx.callTool('get_contact_sheet', { assetId: 'asset-02' });
+            await ctx.callTool('get_contact_sheet', { assetId: 'asset-03' });
+          }
           return {
-            message: 'Staged without contact sheet',
+            message: 'Staged',
             threadId: ctx.threadId,
             stagedProposal: staged.proposal as never,
             usage: {
@@ -326,9 +306,87 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
 
     expect(report.summary.passed).toBe(false);
     expect(report.summary.repetitionsPassed).toBe(0);
+    expect(report.repetitions[0]!.visualSelection.allSelectedSheetsDeliveredBeforeAssembly).toBe(
+      false,
+    );
+    expect(report.repetitions[1]!.visualSelection.allSelectedSheetsDeliveredBeforeAssembly).toBe(
+      false,
+    );
+  }, 30_000);
+
+  it('rejects wrong visual order and non-editorial_title templates', async () => {
+    const workDir = makeTempDir('kator-g5-harness-wrong-order-template-');
+    const config = parseAuthorizedLiveEvalConfig({
+      ...VALID_BASE_ENV,
+      KATOR_LIVE_EVAL_REPETITIONS: '2',
+    });
+
+    const report = await runEconomyEvaluation({
+      config,
+      workDir,
+      serverModule,
+      coreModule,
+      contractsModule,
+      createOfflineAdapter: (
+        rep: number,
+        context: { hiddenGroundTruth: { expectedAssetOrder: string[] } },
+      ) =>
+        new ScriptedHarnessProvider(async (ctx) => {
+          const shotsRes = (await ctx.callTool('find_shots', {})) as {
+            assets: Array<{ assetId: string; candidates: Array<{ shotId: string }> }>;
+          };
+          const shotByAsset = new Map(
+            shotsRes.assets.map((a) => [a.assetId, a.candidates[0]!.shotId]),
+          );
+          await ctx.callTool('get_contact_sheet', { assetId: 'asset-01' });
+          await ctx.callTool('get_contact_sheet', { assetId: 'asset-02' });
+          await ctx.callTool('get_contact_sheet', { assetId: 'asset-03' });
+          await ctx.requestPermission('assemble_rough_cut', 'Assemble rough cut', 'propose');
+
+          const order =
+            rep === 1
+              ? ['asset-01', 'asset-02', 'asset-03']
+              : context.hiddenGroundTruth.expectedAssetOrder;
+          const templateId = rep === 1 ? 'editorial_title' : 'lower_third';
+
+          const staged = (await ctx.callTool('assemble_rough_cut', {
+            baseRevision: ctx.baseRevision,
+            summary: 'Wrong order or wrong template',
+            mode: 'append',
+            segments: order.map((assetId) => ({
+              assetId,
+              shotId: shotByAsset.get(assetId)!,
+            })),
+            overlays: [
+              {
+                templateId,
+                atSeconds: 0.5,
+                durationSeconds: 1.5,
+                props: { text: 'Eval', subtitle: 'Check' },
+              },
+            ],
+          })) as { proposal: { proposalId: string } };
+          return {
+            message: 'Staged',
+            threadId: ctx.threadId,
+            stagedProposal: staged.proposal as never,
+            usage: {
+              available: false,
+              inputTokens: null,
+              outputTokens: null,
+              estimatedCostUsd: null,
+              latencyMs: 5,
+            },
+          };
+        }),
+    });
+
+    expect(report.summary.passed).toBe(false);
+    expect(report.repetitions[0]!.visualSelection.orderMatches).toBe(false);
     expect(report.repetitions[0]!.passed).toBe(false);
-    expect(report.repetitions[0]!.visualSelection.orderMatches).toBe(true);
-    expect(report.repetitions[0]!.visualSelection.usedContactSheets).toBe(false);
+    expect(report.repetitions[1]!.editingCorrectness.editorialTitleRequested).toBe(false);
+    expect(report.repetitions[1]!.editingCorrectness.templateRendered).toBe(false);
+    expect(report.repetitions[1]!.passed).toBe(false);
   }, 30_000);
 
   it('reserves and enforces maxTotalTurns budget across repetitions without retrying', async () => {
@@ -360,6 +418,8 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
             shotsRes.assets.map((a) => [a.assetId, a.candidates[0]!.shotId]),
           );
           await ctx.callTool('get_contact_sheet', { assetId: 'asset-01' });
+          await ctx.callTool('get_contact_sheet', { assetId: 'asset-02' });
+          await ctx.callTool('get_contact_sheet', { assetId: 'asset-03' });
           await ctx.requestPermission('assemble_rough_cut', 'Assemble rough cut', 'propose');
           const staged = (await ctx.callTool('assemble_rough_cut', {
             baseRevision: ctx.baseRevision,
@@ -402,11 +462,13 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
     expect(report.repetitions[2]!.status).toBe('refused_budget');
   }, 30_000);
 
-  it('counts failed trials against reserved budget and never produces a passing report', async () => {
+  it('preserves incremental evidence on failed trials and infrastructure errors without retrying', async () => {
     const workDir = makeTempDir('kator-g5-harness-failed-trial-');
+    const outputPath = path.join(workDir, 'partial-report.json');
     const config = parseAuthorizedLiveEvalConfig({
       ...VALID_BASE_ENV,
-      KATOR_LIVE_EVAL_REPETITIONS: '1',
+      KATOR_LIVE_EVAL_REPETITIONS: '2',
+      KATOR_LIVE_EVAL_OUTPUT: outputPath,
     });
 
     let invocations = 0;
@@ -416,18 +478,30 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
       serverModule,
       coreModule,
       contractsModule,
-      createOfflineAdapter: () =>
-        new ScriptedHarnessProvider(async () => {
+      createOfflineAdapter: (rep: number) => {
+        if (rep === 2) {
+          throw new Error('Simulated infrastructure failure before rep 2');
+        }
+        return new ScriptedHarnessProvider(async () => {
           invocations += 1;
           throw new Error('Simulated provider turn failure');
-        }),
+        });
+      },
     });
 
     expect(invocations).toBe(1);
-    expect(report.budget.totalTurnsReserved).toBe(1);
+    expect(report.budget.totalTurnsReserved).toBe(2);
+    expect(report.budget.stopReason).toBe('INFRASTRUCTURE_ERROR');
     expect(report.summary.passed).toBe(false);
-    expect(report.summary.repetitionsPassed).toBe(0);
     expect(report.repetitions[0]!.status).toBe('failed');
     expect(report.repetitions[0]!.passed).toBe(false);
+    expect(report.repetitions[0]!.economy.avgTurnDurationMs).toBeTypeOf('number');
+    expect(report.repetitions[1]!.status).toBe('infrastructure_error');
+    expect(report.repetitions[1]!.passed).toBe(false);
+
+    const persisted = JSON.parse(fs.readFileSync(outputPath, 'utf8'));
+    expect(persisted.summary.passed).toBe(false);
+    expect(persisted.budget.totalTurnsReserved).toBe(2);
+    expect(persisted.repetitions).toHaveLength(2);
   }, 30_000);
 });

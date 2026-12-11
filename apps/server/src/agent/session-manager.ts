@@ -65,6 +65,14 @@ export class SessionManager {
   private readonly autoApprovePermissions: boolean;
   private readonly policy: ProviderRuntimePolicy;
   private readonly usedTurns = new Map<ProviderKind, number>();
+  private readonly onToolExecution?:
+    | ((event: {
+        readonly toolName: string;
+        readonly args: Record<string, unknown>;
+        readonly ok: boolean;
+        readonly result?: unknown;
+      }) => void)
+    | undefined;
   readonly diagnostics: DiagnosticsStore;
 
   constructor(
@@ -75,11 +83,18 @@ export class SessionManager {
       readonly autoApprovePermissions?: boolean;
       readonly uiClients?: UiClientHub;
       readonly diagnostics?: DiagnosticsStore;
+      readonly onToolExecution?: (event: {
+        readonly toolName: string;
+        readonly args: Record<string, unknown>;
+        readonly ok: boolean;
+        readonly result?: unknown;
+      }) => void;
     },
   ) {
     for (const adapter of options.adapters) {
       this.adapters.set(adapter.kind, adapter);
     }
+    this.onToolExecution = options.onToolExecution;
     this.diagnostics =
       options.diagnostics ??
       new DiagnosticsStore({
@@ -479,6 +494,11 @@ export class SessionManager {
             errorCode,
           });
         }
+        try {
+          this.onToolExecution?.({ toolName, args, ok: false });
+        } catch {
+          // Observer errors never interrupt tool execution.
+        }
         throw toolErr;
       }
 
@@ -530,6 +550,11 @@ export class SessionManager {
           status: out.stagedProposal.status,
           baseRevision: out.stagedProposal.baseRevision,
         });
+      }
+      try {
+        this.onToolExecution?.({ toolName, args, ok: true, result: out.result });
+      } catch {
+        // Observer errors never interrupt tool execution.
       }
       return out.result;
     };

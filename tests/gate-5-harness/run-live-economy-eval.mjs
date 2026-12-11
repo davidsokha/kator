@@ -4,17 +4,18 @@
  *
  * Modes:
  * - Default (preflight only): validates explicit owner authorization, native
- *   Codex/Claude sign-in profile volumes, model, effort, turn/timeout budgets,
- *   and repetition counts without executing any provider session.
+ *   Codex/Claude sign-in profile volumes, model, effort, turn/timeout budgets
+ *   (<= 25 s), and repetition counts without executing any provider session.
  * - --execute (requires KATOR_LIVE_EVAL_EXECUTE=1, KATOR_LIVE_ECONOMY_CONSENT=1,
- *   KATOR_LIVE_PROVIDER_CONSENT=1, and verified Gate 3 gateway env): generates
- *   blind, neutrally named synthetic evaluation media with deterministic per-rep
- *   permutations, reserves turn budget before provider invocation, executes
- *   bounded native provider sessions, validates visual selection against hidden
- *   ground truth, verifies template rendering & original media hashes, and emits
- *   structured `kator.gate5-eval.v1` evidence.
+ *   KATOR_LIVE_PROVIDER_CONSENT=1, matching KATOR_CODEX_EFFORT/KATOR_CLAUDE_EFFORT,
+ *   and verified Gate 3 gateway env): generates blind, neutrally named synthetic
+ *   evaluation media with deterministic per-rep permutations, validates effective
+ *   provider policy, reserves turn budget before invocation, persists incremental
+ *   trial evidence, validates contact-sheet delivery + shot/range ground truth +
+ *   `editorial_title` rendering + canonical pre-approval integrity, and emits
+ *   structured `kator.gate5-eval.v1` evidence (exiting non-zero on failure).
  * - Programmatic `runEconomyEvaluation(...)`: supports offline verification of
- *   blind fixtures, budget reservation, and failure modes using a mock adapter.
+ *   blind fixtures, policy validation, budget reservation, and failure modes.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -26,6 +27,7 @@ import { pathToFileURL } from 'node:url';
 export const GATE5_EVAL_REPORT_SCHEMA = 'kator.gate5-eval.v1';
 
 export const GATE5_DEFAULT_TIMEOUT_MS = 25_000;
+export const GATE5_MAX_TIMEOUT_MS = 25_000;
 export const GATE5_DEFAULT_MAX_TURNS = 1;
 export const GATE5_DEFAULT_REPETITIONS = 3;
 
@@ -79,9 +81,9 @@ export function parseAuthorizedLiveEvalConfig(env = process.env) {
   if (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > 2) {
     throw new Error('Live economy evaluation blocked: KATOR_LIVE_EVAL_MAX_TURNS must be 1..2.');
   }
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 10_000 || timeoutMs > 60_000) {
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 10_000 || timeoutMs > GATE5_MAX_TIMEOUT_MS) {
     throw new Error(
-      'Live economy evaluation blocked: KATOR_LIVE_EVAL_TIMEOUT_MS must be 10000..60000.',
+      `Live economy evaluation blocked: KATOR_LIVE_EVAL_TIMEOUT_MS must be 10000..${String(GATE5_MAX_TIMEOUT_MS)}.`,
     );
   }
   if (!Number.isInteger(repetitions) || repetitions < 1 || repetitions > 5) {
@@ -136,7 +138,31 @@ export function parseAuthorizedLiveEvalConfig(env = process.env) {
   };
 }
 
-export function assertLiveExecutionAuthorized(env = process.env) {
+export function validateEffectiveProviderPolicy({ config, policy }) {
+  if (!policy || typeof policy !== 'object') {
+    throw new Error('Effective provider policy is required.');
+  }
+  if (
+    typeof policy.executionTimeoutMs !== 'number' ||
+    policy.executionTimeoutMs > GATE5_MAX_TIMEOUT_MS ||
+    policy.executionTimeoutMs !== config.timeoutMs
+  ) {
+    throw new Error(
+      `Provider timeout mismatch: effective policy executionTimeoutMs (${String(policy.executionTimeoutMs)}) ` +
+        `must equal authorized config.timeoutMs (${String(config.timeoutMs)}) and not exceed ${String(GATE5_MAX_TIMEOUT_MS)} ms.`,
+    );
+  }
+  const actualEffort =
+    config.provider === 'codex' ? policy.codexReasoningEffort : policy.claudeReasoningEffort;
+  if (actualEffort !== config.effort) {
+    throw new Error(
+      `Provider reasoning effort mismatch for ${config.provider}: effective policy has "${String(actualEffort)}", ` +
+        `but authorized config requires "${config.effort}".`,
+    );
+  }
+}
+
+export function assertLiveExecutionAuthorized(env = process.env, config = null) {
   if (env['KATOR_LIVE_EVAL_EXECUTE'] !== '1') {
     throw new Error(
       'Live economy execution blocked: KATOR_LIVE_EVAL_EXECUTE=1 is required alongside --execute.',
@@ -153,6 +179,15 @@ export function assertLiveExecutionAuthorized(env = process.env) {
     if (!env[key]?.trim()) {
       throw new Error(
         `Live economy execution blocked: Gate 3 restricted gateway variable ${key} is required.`,
+      );
+    }
+  }
+  if (config) {
+    const effortEnvKey = config.provider === 'codex' ? 'KATOR_CODEX_EFFORT' : 'KATOR_CLAUDE_EFFORT';
+    const envEffort = env[effortEnvKey]?.trim();
+    if (envEffort !== config.effort) {
+      throw new Error(
+        `Live economy execution blocked: ${effortEnvKey} ("${String(envEffort)}") must match KATOR_LIVE_EVAL_EFFORT ("${config.effort}").`,
       );
     }
   }
@@ -227,12 +262,25 @@ export function generateBlindEvalMediaFixtures(mediaDir, repetition, createRatio
   };
 }
 
-export function validateGroundTruthRoughCut({
+function sameRationalTime(a, b) {
+  return (
+    a &&
+    b &&
+    String(a.value) === String(b.value) &&
+    Number(a.rateNumerator) === Number(b.rateNumerator) &&
+    Number(a.rateDenominator) === Number(b.rateDenominator)
+  );
+}
+
+export async function validateGroundTruthRoughCut({
   compositionHtml,
   timebase,
   diagnosticsSummary,
   assets,
   expectedAssetOrder,
+  toolTrace,
+  pm,
+  serverModule,
   coreModule,
 }) {
   const parsed = coreModule.parseFilmComposition(compositionHtml, timebase);
@@ -243,7 +291,7 @@ export function validateGroundTruthRoughCut({
 
   const templateClip = parsed.tracks
     .flatMap((t) => t.clips)
-    .find((c) => c.tag === 'iframe' && Boolean(c.attrs['data-kator-template']));
+    .find((c) => c.tag === 'iframe' && c.attrs['data-kator-template'] === 'editorial_title');
 
   const aliasToAssetId = new Map(assets.map((a) => [a.aliasPath, a.assetId]));
   const actualAssetOrder = visualClips.map((c) => {
@@ -255,18 +303,90 @@ export function validateGroundTruthRoughCut({
   const orderMatches =
     actualAssetOrder.length === expectedAssetOrder.length &&
     actualAssetOrder.every((id, index) => id === expectedAssetOrder[index]);
+
+  // Verify successful contact-sheet delivery for EVERY selected asset BEFORE assembly.
+  const firstAssemblyIndex = toolTrace.findIndex(
+    (e) => e.toolName === 'assemble_rough_cut' && e.ok,
+  );
+  const preAssemblyEvents =
+    firstAssemblyIndex >= 0 ? toolTrace.slice(0, firstAssemblyIndex) : toolTrace;
+  const deliveredSheetsBeforeAssembly = new Set(
+    preAssemblyEvents
+      .filter(
+        (e) =>
+          e.toolName === 'get_contact_sheet' &&
+          e.ok &&
+          typeof e.args?.['assetId'] === 'string' &&
+          typeof e.result?.image?.base64 === 'string' &&
+          e.result.image.base64.length > 0,
+      )
+      .map((e) => e.args['assetId']),
+  );
+  const allSelectedSheetsDeliveredBeforeAssembly =
+    expectedAssetOrder.length > 0 &&
+    expectedAssetOrder.every((assetId) => deliveredSheetsBeforeAssembly.has(assetId));
+
+  // Verify selected shot identities & compiled source ranges against deterministic find_shots ground truth.
+  const router = new serverModule.ScopedProjectToolRouter(pm, async () => ({ ok: true }));
+  const shotsOutcome = await router.execute({
+    sessionId: 'ground-truth-probe',
+    toolName: 'find_shots',
+    args: {},
+    permissionApproved: false,
+  });
+  const candidatesByAsset = new Map();
+  for (const entry of shotsOutcome.result?.assets ?? []) {
+    candidatesByAsset.set(entry.assetId, entry.candidates ?? []);
+  }
+
+  const assemblyCall = firstAssemblyIndex >= 0 ? toolTrace[firstAssemblyIndex] : null;
+  const assemblySegments = Array.isArray(assemblyCall?.args?.['segments'])
+    ? assemblyCall.args['segments']
+    : [];
+
+  let shotIdsAndRangesValid =
+    visualClips.length === expectedAssetOrder.length &&
+    assemblySegments.length === expectedAssetOrder.length;
+
+  if (shotIdsAndRangesValid) {
+    for (let i = 0; i < expectedAssetOrder.length; i += 1) {
+      const expectedAssetId = expectedAssetOrder[i];
+      const clip = visualClips[i];
+      const seg = assemblySegments[i];
+      const candidates = candidatesByAsset.get(expectedAssetId) ?? [];
+
+      const matchingCandidate = candidates.find((cand) => {
+        const expectedShotMatch =
+          typeof seg?.shotId === 'string' ? cand.shotId === seg.shotId : true;
+        return (
+          expectedShotMatch &&
+          sameRationalTime(clip.sourceIn, cand.sourceIn) &&
+          sameRationalTime(clip.sourceOut, cand.sourceOut)
+        );
+      });
+      if (!matchingCandidate || seg?.assetId !== expectedAssetId) {
+        shotIdsAndRangesValid = false;
+        break;
+      }
+    }
+  }
+
   const usedContactSheets =
-    (diagnosticsSummary?.contactSheetCount ?? 0) >= 1 &&
+    allSelectedSheetsDeliveredBeforeAssembly &&
+    (diagnosticsSummary?.contactSheetCount ?? 0) >= expectedAssetOrder.length &&
     (diagnosticsSummary?.contactSheetBytes ?? 0) > 0;
 
   return {
-    passed: orderMatches && usedContactSheets,
+    passed: orderMatches && usedContactSheets && shotIdsAndRangesValid,
     orderMatches,
     usedContactSheets,
+    allSelectedSheetsDeliveredBeforeAssembly,
+    shotIdsAndRangesValid,
+    deliveredSheetAssetIds: [...deliveredSheetsBeforeAssembly],
     actualAssetOrder,
     expectedAssetOrder,
     clipCount: visualClips.length,
-    templateClipId: templateClip?.id ?? null,
+    editorialTitleClipId: templateClip?.id ?? null,
     contactSheetCount: diagnosticsSummary?.contactSheetCount ?? 0,
     contactSheetBytes: diagnosticsSummary?.contactSheetBytes ?? 0,
   };
@@ -297,224 +417,38 @@ async function verifyTemplateRendered(serverModule, pm, sm, templateClipId) {
   }
 }
 
-export async function runEconomyEvaluation({
+function captureCanonicalProjectSnapshot(projectDir, pm) {
+  const filmHtml = fs.readFileSync(path.join(projectDir, 'film.html'), 'utf8');
+  const metadataJson = JSON.stringify(pm.readState().metadata);
+  const gitHead = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: projectDir,
+    encoding: 'utf8',
+  }).trim();
+  const shotsDir = path.join(projectDir, 'shots');
+  const shotFiles = fs.existsSync(shotsDir) ? fs.readdirSync(shotsDir).sort() : [];
+  return {
+    activeRevision: pm.readState().metadata.activeRevision,
+    filmHtml,
+    metadataJson,
+    gitHead,
+    shotFiles,
+  };
+}
+
+function buildReportPayload({
   config,
-  workDir,
-  serverModule,
-  coreModule,
-  contractsModule,
-  createOfflineAdapter = null,
-  env = process.env,
+  isOfflineTest,
+  totalTurnsReserved,
+  totalTurnsObserved,
+  budgetExhausted,
+  stopReason,
+  repetitionResults,
 }) {
-  if (!config) {
-    throw new Error('Evaluation config is required.');
-  }
-  const isOfflineTest = typeof createOfflineAdapter === 'function';
-  if (!isOfflineTest) {
-    assertLiveExecutionAuthorized(env);
-  }
-
-  fs.mkdirSync(workDir, { recursive: true });
-  const initialFilmHtml =
-    '<!doctype html><html><head><meta charset="utf-8">' +
-    '<meta name="viewport" content="width=1920, height=1080"></head>' +
-    '<body><section id="v1"></section><section id="a1"></section></body></html>';
-  const defaultTimebase = { rateNumerator: 30, rateDenominator: 1 };
-
-  let totalTurnsReserved = 0;
-  let totalTurnsObserved = 0;
-  let budgetExhausted = false;
-  let stopReason = null;
-  const repetitionResults = [];
-
-  for (let rep = 1; rep <= config.repetitions; rep += 1) {
-    const remainingBudget = config.maxTotalTurns - totalTurnsReserved;
-    if (remainingBudget <= 0) {
-      budgetExhausted = true;
-      stopReason = 'TOTAL_TURN_BUDGET_EXHAUSTED';
-      repetitionResults.push({
-        repetition: rep,
-        status: 'refused_budget',
-        passed: false,
-        reason: 'TOTAL_TURN_BUDGET_EXHAUSTED',
-        visualSelection: null,
-        editingCorrectness: null,
-        economy: { turnsReserved: 0, turnsObserved: 0 },
-      });
-      continue;
-    }
-
-    // Reserve budget BEFORE invoking the provider so failed/timed-out runs still consume budget.
-    const repTurnCap = Math.min(config.maxTurns, remainingBudget);
-    totalTurnsReserved += repTurnCap;
-
-    const repDir = path.join(workDir, `rep-${String(rep)}`);
-    const mediaDir = path.join(repDir, 'media');
-    const projectDir = path.join(repDir, 'project');
-    const runtimeDir = path.join(repDir, 'runtime');
-    const projectId = `proj-gate5-eval-rep-${String(rep)}`;
-
-    const { assets, hiddenGroundTruth } = generateBlindEvalMediaFixtures(
-      mediaDir,
-      rep,
-      coreModule.createRationalTime,
-    );
-
-    const pm = serverModule.ProjectManager.initialize({
-      projectDir,
-      runtimeDir,
-      metadata: {
-        schemaVersion: contractsModule.PHASE_0_PROJECT_SCHEMA_VERSION,
-        projectId,
-        name: `Gate5EvalRep${String(rep)}`,
-        activeRevision: 'rev-0001',
-        defaultTimebase,
-        assets,
-        locks: [],
-      },
-      initialFilmHtml,
-    });
-
-    let sm = null;
-    try {
-      let adapters;
-      let policy;
-      let providerKind = config.provider;
-
-      if (isOfflineTest) {
-        const offlineAdapter = createOfflineAdapter(rep, {
-          assets,
-          hiddenGroundTruth,
-          projectManager: pm,
-        });
-        providerKind = offlineAdapter.kind;
-        adapters = [offlineAdapter];
-        policy = {
-          allowLiveExecution: false,
-          executionTimeoutMs: config.timeoutMs,
-          maxTurnsPerProvider: repTurnCap,
-        };
-      } else {
-        const liveOptions = serverModule.launcherProviderOptions(env);
-        const matchingAdapter = liveOptions.adapters.find((a) => a.kind === config.provider);
-        if (!matchingAdapter) {
-          throw new Error(
-            `Live provider ${config.provider} is not configured in launcherProviderOptions.`,
-          );
-        }
-        adapters = [matchingAdapter];
-        policy = {
-          ...liveOptions.policy,
-          executionTimeoutMs: config.timeoutMs,
-          maxTurnsPerProvider: repTurnCap,
-        };
-      }
-
-      sm = new serverModule.SessionManager(pm, {
-        adapters,
-        policy,
-        autoApprovePermissions: true,
-      });
-
-      const session = sm.startSession({
-        provider: providerKind,
-        model: config.model,
-        prompt: GATE5_EVAL_PROMPT,
-        consentGranted: true,
-      });
-      const settled = await sm.waitForSessionSettled(session.sessionId);
-
-      // Verify zero canonical mutation occurred before explicit approval.
-      const revBeforeApproval = pm.readState().metadata.activeRevision;
-      const noMutationBeforeApproval = revBeforeApproval === 'rev-0001';
-
-      const proposals = pm.store.listProposals(projectId);
-      let proposalApproved = false;
-      if (settled.status === 'completed' && proposals.length > 0) {
-        const latestProposal = proposals[proposals.length - 1];
-        const applied = await pm.approveProposal(latestProposal.proposalId, revBeforeApproval);
-        proposalApproved = applied.revisionId !== revBeforeApproval;
-      }
-
-      const bundle = await sm.diagnostics.exportBundle();
-      const turnsObserved = bundle.summary.turnCount;
-      totalTurnsObserved += turnsObserved;
-
-      const originalsIntact = assets.every(
-        (a) => sha256File(a.locator) === hiddenGroundTruth.hashes[a.assetId],
-      );
-      const groundTruth = validateGroundTruthRoughCut({
-        compositionHtml: pm.readState().filmHtml,
-        timebase: defaultTimebase,
-        diagnosticsSummary: bundle.summary,
-        assets,
-        expectedAssetOrder: hiddenGroundTruth.expectedAssetOrder,
-        coreModule,
-      });
-      const templateRendered = proposalApproved
-        ? await verifyTemplateRendered(serverModule, pm, sm, groundTruth.templateClipId)
-        : false;
-
-      const passed =
-        settled.status === 'completed' &&
-        groundTruth.passed &&
-        noMutationBeforeApproval &&
-        proposalApproved &&
-        templateRendered &&
-        originalsIntact;
-
-      repetitionResults.push({
-        repetition: rep,
-        status: settled.status,
-        passed,
-        errorCode: settled.errorCode ?? null,
-        visualSelection: {
-          passed: groundTruth.passed,
-          orderMatches: groundTruth.orderMatches,
-          usedContactSheets: groundTruth.usedContactSheets,
-          actualAssetOrder: groundTruth.actualAssetOrder,
-          expectedAssetOrder: groundTruth.expectedAssetOrder,
-          permutation: hiddenGroundTruth.permutation,
-        },
-        editingCorrectness: {
-          compiledRoughCutValid: groundTruth.clipCount === 3,
-          noMutationBeforeApproval,
-          proposalApproved,
-          templateRendered,
-          originalsIntact,
-          repairAttempts: bundle.summary.repairAttempts,
-          repairSuccesses: bundle.summary.repairSuccesses,
-        },
-        economy: {
-          turnsReserved: repTurnCap,
-          turnsObserved,
-          toolAttempts: bundle.summary.toolAttempts,
-          toolSuccesses: bundle.summary.toolSuccesses,
-          toolFailures: bundle.summary.toolFailures,
-          contactSheetCount: bundle.summary.contactSheetCount,
-          contactSheetBytes: bundle.summary.contactSheetBytes,
-          providerTokensAvailable: bundle.summary.providerTokensAvailable,
-          inputTokens: bundle.summary.inputTokens,
-          outputTokens: bundle.summary.outputTokens,
-          estimatedCostUsd: bundle.summary.estimatedCostUsd,
-          costProvenance: bundle.summary.costProvenance,
-          avgTurnDurationMs: bundle.summary.avgTurnDurationMs,
-        },
-      });
-    } finally {
-      if (sm) {
-        sm.diagnostics.stopIdleRetention();
-        await sm.diagnostics.flush();
-      }
-      pm.close();
-    }
-  }
-
   const completedReps = repetitionResults.filter((r) => r.status === 'completed');
   const passedReps = repetitionResults.filter((r) => r.passed);
-  const allOriginalsIntact = repetitionResults
-    .filter((r) => r.editingCorrectness !== null)
-    .every((r) => r.editingCorrectness.originalsIntact);
+  const evaluatedReps = repetitionResults.filter((r) => r.editingCorrectness !== null);
+  const allOriginalsIntact =
+    evaluatedReps.length > 0 && evaluatedReps.every((r) => r.editingCorrectness.originalsIntact);
 
   return {
     schemaVersion: GATE5_EVAL_REPORT_SCHEMA,
@@ -544,6 +478,303 @@ export async function runEconomyEvaluation({
   };
 }
 
+function persistIncrementalReport(outputPath, report) {
+  if (!outputPath) return;
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  fs.writeFileSync(outputPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
+}
+
+export async function runEconomyEvaluation({
+  config,
+  workDir,
+  serverModule,
+  coreModule,
+  contractsModule,
+  createOfflineAdapter = null,
+  outputPath = config?.outputPath ?? null,
+  env = process.env,
+}) {
+  if (!config) {
+    throw new Error('Evaluation config is required.');
+  }
+  const isOfflineTest = typeof createOfflineAdapter === 'function';
+  if (!isOfflineTest) {
+    assertLiveExecutionAuthorized(env, config);
+  }
+
+  fs.mkdirSync(workDir, { recursive: true });
+  const initialFilmHtml =
+    '<!doctype html><html><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=1920, height=1080"></head>' +
+    '<body><section id="v1"></section><section id="a1"></section></body></html>';
+  const defaultTimebase = { rateNumerator: 30, rateDenominator: 1 };
+
+  let totalTurnsReserved = 0;
+  let totalTurnsObserved = 0;
+  let budgetExhausted = false;
+  let stopReason = null;
+  const repetitionResults = [];
+
+  const flushReport = () => {
+    const snapshot = buildReportPayload({
+      config,
+      isOfflineTest,
+      totalTurnsReserved,
+      totalTurnsObserved,
+      budgetExhausted,
+      stopReason,
+      repetitionResults,
+    });
+    persistIncrementalReport(outputPath, snapshot);
+    return snapshot;
+  };
+
+  for (let rep = 1; rep <= config.repetitions; rep += 1) {
+    const remainingBudget = config.maxTotalTurns - totalTurnsReserved;
+    if (remainingBudget <= 0) {
+      budgetExhausted = true;
+      stopReason = 'TOTAL_TURN_BUDGET_EXHAUSTED';
+      repetitionResults.push({
+        repetition: rep,
+        status: 'refused_budget',
+        passed: false,
+        reason: 'TOTAL_TURN_BUDGET_EXHAUSTED',
+        visualSelection: null,
+        editingCorrectness: null,
+        economy: { turnsReserved: 0, turnsObserved: 0 },
+      });
+      flushReport();
+      continue;
+    }
+
+    // Reserve budget BEFORE invoking the provider and persist reservation immediately.
+    const repTurnCap = Math.min(config.maxTurns, remainingBudget);
+    totalTurnsReserved += repTurnCap;
+    const placeholderIndex =
+      repetitionResults.push({
+        repetition: rep,
+        status: 'reserved',
+        passed: false,
+        errorCode: null,
+        visualSelection: null,
+        editingCorrectness: null,
+        economy: { turnsReserved: repTurnCap, turnsObserved: 0 },
+      }) - 1;
+    flushReport();
+
+    let pm = null;
+    let sm = null;
+    try {
+      const repDir = path.join(workDir, `rep-${String(rep)}`);
+      const mediaDir = path.join(repDir, 'media');
+      const projectDir = path.join(repDir, 'project');
+      const runtimeDir = path.join(repDir, 'runtime');
+      const projectId = `proj-gate5-eval-rep-${String(rep)}`;
+
+      const { assets, hiddenGroundTruth } = generateBlindEvalMediaFixtures(
+        mediaDir,
+        rep,
+        coreModule.createRationalTime,
+      );
+
+      pm = serverModule.ProjectManager.initialize({
+        projectDir,
+        runtimeDir,
+        metadata: {
+          schemaVersion: contractsModule.PHASE_0_PROJECT_SCHEMA_VERSION,
+          projectId,
+          name: `Gate5EvalRep${String(rep)}`,
+          activeRevision: 'rev-0001',
+          defaultTimebase,
+          assets,
+          locks: [],
+        },
+        initialFilmHtml,
+      });
+
+      const preSessionCanonical = captureCanonicalProjectSnapshot(projectDir, pm);
+
+      let adapters;
+      let policy;
+      let providerKind = config.provider;
+
+      if (isOfflineTest) {
+        const offlineAdapter = createOfflineAdapter(rep, {
+          assets,
+          hiddenGroundTruth,
+          projectManager: pm,
+        });
+        providerKind = offlineAdapter.kind;
+        adapters = [offlineAdapter];
+        policy = {
+          allowLiveExecution: false,
+          executionTimeoutMs: config.timeoutMs,
+          maxTurnsPerProvider: repTurnCap,
+        };
+      } else {
+        const liveOptions = serverModule.launcherProviderOptions(env);
+        validateEffectiveProviderPolicy({ config, policy: liveOptions.policy });
+        const matchingAdapter = liveOptions.adapters.find((a) => a.kind === config.provider);
+        if (!matchingAdapter) {
+          throw new Error(
+            `Live provider ${config.provider} is not configured in launcherProviderOptions.`,
+          );
+        }
+        adapters = [matchingAdapter];
+        policy = {
+          ...liveOptions.policy,
+          maxTurnsPerProvider: repTurnCap,
+        };
+      }
+
+      const toolTrace = [];
+      sm = new serverModule.SessionManager(pm, {
+        adapters,
+        policy,
+        autoApprovePermissions: true,
+        onToolExecution: (event) => {
+          toolTrace.push(event);
+        },
+      });
+
+      const session = sm.startSession({
+        provider: providerKind,
+        model: config.model,
+        prompt: GATE5_EVAL_PROMPT,
+        consentGranted: true,
+      });
+      const settled = await sm.waitForSessionSettled(session.sessionId);
+
+      // Verify canonical film.html, metadata, Git HEAD, and shots/ are unchanged before approval.
+      const preApprovalCanonical = captureCanonicalProjectSnapshot(projectDir, pm);
+      const noMutationBeforeApproval =
+        preApprovalCanonical.activeRevision === preSessionCanonical.activeRevision &&
+        preApprovalCanonical.filmHtml === preSessionCanonical.filmHtml &&
+        preApprovalCanonical.metadataJson === preSessionCanonical.metadataJson &&
+        preApprovalCanonical.gitHead === preSessionCanonical.gitHead &&
+        JSON.stringify(preApprovalCanonical.shotFiles) ===
+          JSON.stringify(preSessionCanonical.shotFiles);
+
+      const proposals = pm.store.listProposals(projectId);
+      let proposalApproved = false;
+      if (settled.status === 'completed' && proposals.length > 0) {
+        const latestProposal = proposals[proposals.length - 1];
+        const applied = await pm.approveProposal(
+          latestProposal.proposalId,
+          preApprovalCanonical.activeRevision,
+        );
+        proposalApproved = applied.revisionId !== preApprovalCanonical.activeRevision;
+      }
+
+      const bundle = await sm.diagnostics.exportBundle();
+      const turnsObserved = bundle.summary.turnCount;
+      totalTurnsObserved += turnsObserved;
+
+      const avgTurnDurationMs =
+        bundle.summary.turnCount > 0
+          ? Math.round(bundle.summary.totalTurnElapsedMs / bundle.summary.turnCount)
+          : null;
+
+      const originalsIntact = assets.every(
+        (a) => sha256File(a.locator) === hiddenGroundTruth.hashes[a.assetId],
+      );
+      const groundTruth = await validateGroundTruthRoughCut({
+        compositionHtml: pm.readState().filmHtml,
+        timebase: defaultTimebase,
+        diagnosticsSummary: bundle.summary,
+        assets,
+        expectedAssetOrder: hiddenGroundTruth.expectedAssetOrder,
+        toolTrace,
+        pm,
+        serverModule,
+        coreModule,
+      });
+      const templateRendered = proposalApproved
+        ? await verifyTemplateRendered(serverModule, pm, sm, groundTruth.editorialTitleClipId)
+        : false;
+
+      const passed =
+        settled.status === 'completed' &&
+        groundTruth.passed &&
+        noMutationBeforeApproval &&
+        proposalApproved &&
+        templateRendered &&
+        originalsIntact;
+
+      repetitionResults[placeholderIndex] = {
+        repetition: rep,
+        status: settled.status,
+        passed,
+        errorCode: settled.errorCode ?? null,
+        visualSelection: {
+          passed: groundTruth.passed,
+          orderMatches: groundTruth.orderMatches,
+          usedContactSheets: groundTruth.usedContactSheets,
+          allSelectedSheetsDeliveredBeforeAssembly:
+            groundTruth.allSelectedSheetsDeliveredBeforeAssembly,
+          shotIdsAndRangesValid: groundTruth.shotIdsAndRangesValid,
+          deliveredSheetAssetIds: groundTruth.deliveredSheetAssetIds,
+          actualAssetOrder: groundTruth.actualAssetOrder,
+          expectedAssetOrder: groundTruth.expectedAssetOrder,
+          permutation: hiddenGroundTruth.permutation,
+        },
+        editingCorrectness: {
+          compiledRoughCutValid: groundTruth.clipCount === 3,
+          noMutationBeforeApproval,
+          proposalApproved,
+          editorialTitleRequested: groundTruth.editorialTitleClipId !== null,
+          templateRendered,
+          originalsIntact,
+          repairAttempts: bundle.summary.repairAttempts,
+          repairSuccesses: bundle.summary.repairSuccesses,
+          repairUnknownCount: bundle.summary.repairUnknownCount,
+        },
+        economy: {
+          turnsReserved: repTurnCap,
+          turnsObserved,
+          toolAttempts: bundle.summary.toolAttempts,
+          toolSuccesses: bundle.summary.toolSuccesses,
+          toolFailures: bundle.summary.toolFailures,
+          contactSheetCount: bundle.summary.contactSheetCount,
+          contactSheetBytes: bundle.summary.contactSheetBytes,
+          providerTokensAvailable: bundle.summary.providerTokensAvailable,
+          inputTokens: bundle.summary.inputTokens,
+          outputTokens: bundle.summary.outputTokens,
+          estimatedCostUsd: bundle.summary.estimatedCostUsd,
+          costProvenance: bundle.summary.costProvenance,
+          totalTurnElapsedMs: bundle.summary.totalTurnElapsedMs,
+          avgTurnDurationMs,
+        },
+      };
+      flushReport();
+    } catch (infraErr) {
+      repetitionResults[placeholderIndex] = {
+        repetition: rep,
+        status: 'infrastructure_error',
+        passed: false,
+        errorCode: null,
+        errorMessage: infraErr instanceof Error ? infraErr.message : String(infraErr),
+        visualSelection: null,
+        editingCorrectness: null,
+        economy: { turnsReserved: repTurnCap, turnsObserved: 0 },
+      };
+      stopReason = 'INFRASTRUCTURE_ERROR';
+      flushReport();
+      break;
+    } finally {
+      if (sm) {
+        sm.diagnostics.stopIdleRetention();
+        await sm.diagnostics.flush();
+      }
+      if (pm) {
+        pm.close();
+      }
+    }
+  }
+
+  return flushReport();
+}
+
 async function main() {
   const args = new Set(process.argv.slice(2));
   const config = parseAuthorizedLiveEvalConfig(process.env);
@@ -569,7 +800,7 @@ async function main() {
     return;
   }
 
-  assertLiveExecutionAuthorized(process.env);
+  assertLiveExecutionAuthorized(process.env, config);
   const [serverModule, coreModule, contractsModule] = await Promise.all([
     import('../../apps/server/dist/index.js'),
     import('../../packages/core/dist/index.js'),
@@ -583,14 +814,14 @@ async function main() {
     serverModule,
     coreModule,
     contractsModule,
+    outputPath: config.outputPath,
     env: process.env,
   });
 
-  if (config.outputPath) {
-    fs.mkdirSync(path.dirname(config.outputPath), { recursive: true });
-    fs.writeFileSync(config.outputPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
-  }
   console.log(JSON.stringify(report, null, 2));
+  if (!report.summary.passed) {
+    process.exitCode = 1;
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
