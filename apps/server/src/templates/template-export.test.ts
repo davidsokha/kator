@@ -210,6 +210,99 @@ describe.skipIf(!hasFfmpeg())('template export', () => {
     media.cancelAll();
   }, 120_000);
 
+  it('fades a split first-version template by the duration in its shot file', async () => {
+    const { manager, exporter, media } = await setup();
+    const { metadata } = manager.readState();
+    const applied = await manager.applyHumanEdit({
+      projectId: metadata.projectId,
+      baseRevision: metadata.activeRevision,
+      requestId: 'tpl-legacy-1',
+      actor: 'human',
+      commands: [
+        {
+          kind: 'applyTemplate',
+          clipId: 'lower-01',
+          trackId: 'v1',
+          at: createRationalTime('10', FPS, 1),
+          duration: createRationalTime('25', FPS, 1),
+          templateId: 'lower_third',
+          version: 1,
+          props: PROPS,
+        },
+        {
+          kind: 'split',
+          clipId: 'lower-01',
+          at: createRationalTime('21', FPS, 1),
+          newClipId: 'lower-01-b',
+        },
+      ],
+    });
+    // Recreate what the first template version left behind: no duration on the clips, and
+    // a shot file whose script states the 1 s duration.
+    const state = manager.readState();
+    const legacyHtml = state.filmHtml.replaceAll(/ data-kator-template-duration="[^"]*"/g, '');
+    expect(legacyHtml).not.toContain('data-kator-template-duration');
+    const shotPath = path.join(manager.projectDir, 'shots', 'lower-01.html');
+    const legacyShot = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  .kator-card { position: absolute; }
+</style>
+</head>
+<body data-template-id="lower_third" data-template-version="1">
+  <div id="primary" data-frame-id="primary" class="kator-card">
+    <div id="headline" data-frame-id="headline" style="font-size:48px;font-weight:600">${PROPS.text}</div>
+    <div id="subtitle" data-frame-id="subtitle" class="kator-sub">${PROPS.subtitle}</div>
+  </div>
+  <script>
+    window.film = {
+      width: 1920,
+      height: 1080,
+      duration: 1,
+      frame(t) {},
+    };
+  </script>
+</body>
+</html>
+`;
+    fs.writeFileSync(shotPath, legacyShot);
+    const job = exporter.startExport({
+      filmHtml: legacyHtml,
+      metadata: state.metadata,
+      baseRevision: applied.revisionId,
+    });
+    const done = await exporter.waitForJob(job.jobId);
+    expect(done?.error).toBeUndefined();
+    const out = done!.outputPath!;
+    const plate = layoutTemplate('lower_third', normalizeTemplateProps('lower_third', 1, PROPS), {
+      width: 640,
+      height: 360,
+    }).boxes[1]!;
+    const x = plate.x + Math.round(plate.w / 2);
+    const y = plate.y + 2;
+    const black = luma(out, 0, x, y);
+    const full = luma(out, 16, x, y);
+    // Frame 20 is 0.4 s into the template. Taking the first part's own 0.44 s range as the
+    // duration would put it in a fade-out (0.16); the shot file's 1 s keeps it at full.
+    expect(Math.abs((luma(out, 20, x, y) - black) / (full - black) - 1)).toBeLessThan(0.06);
+    const fadeOut = (luma(out, 32, x, y) - black) / (full - black);
+    expect(Math.abs(fadeOut - templateOpacity(22 / FPS, 1))).toBeLessThan(0.06);
+
+    // With neither a recorded nor a stated duration, the template is refused, not guessed.
+    fs.writeFileSync(shotPath, legacyShot.replace('duration: 1,', ''));
+    const refused = exporter.startExport({
+      filmHtml: legacyHtml,
+      metadata: state.metadata,
+      baseRevision: applied.revisionId,
+    });
+    const failed = await exporter.waitForJob(refused.jobId);
+    expect(failed?.status).toBe('failed');
+    expect(failed?.error).toMatch(/no recorded duration/);
+    media.cancelAll();
+  }, 120_000);
+
   it('refuses export when a template shot file is missing', async () => {
     const { manager, exporter } = await setup();
     const { metadata } = manager.readState();
@@ -273,6 +366,7 @@ describe.skipIf(!hasFfmpeg())('template export', () => {
       const ok = await fetch(route('title-01', applied.revisionId), { headers: auth });
       expect(ok.status).toBe(200);
       expect(ok.headers.get('content-type')).toBe('image/png');
+      expect(ok.headers.get('x-kator-template-duration')).toBe('1');
       const png = Buffer.from(await ok.arrayBuffer());
       expect(png.readUInt32BE(16)).toBe(640);
       expect(png.readUInt32BE(20)).toBe(360);

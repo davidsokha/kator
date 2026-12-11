@@ -23,7 +23,11 @@ import {
   serveDerivedFile,
 } from './media-proxy.js';
 import { MediaExportManager } from './media-export.js';
-import { findTemplateClip, readTemplateShot } from './templates/template-clips.js';
+import {
+  findTemplateClip,
+  readTemplateShot,
+  templateClipTiming,
+} from './templates/template-clips.js';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
@@ -395,8 +399,11 @@ async function handleProjectApiRequest(
     }
     const manager = proxyManagerFor(runtime, metadata.projectId);
     let imagePath: string;
+    let durationSec: number;
     try {
       const shot = readTemplateShot(projectManager.projectDir, clip);
+      // The template's own duration, as export uses it; the preview fades with it.
+      durationSec = templateClipTiming(clip, shot).templateDurationSec;
       ({ imagePath } = await manager.ensureTemplateRaster({
         templateId: shot.templateId,
         version: shot.version,
@@ -422,6 +429,7 @@ async function handleProjectApiRequest(
         'content-type': 'image/png',
         'content-length': String(body.length),
         'cache-control': 'no-store',
+        'x-kator-template-duration': String(durationSec),
       });
       res.end(body);
     } finally {
@@ -617,7 +625,10 @@ export function handleLocalRequest(
     res.setHeader('vary', 'Origin');
     res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
     res.setHeader('access-control-allow-headers', 'authorization, content-type, range');
-    res.setHeader('access-control-expose-headers', 'content-range, content-length, accept-ranges');
+    res.setHeader(
+      'access-control-expose-headers',
+      'content-range, content-length, accept-ranges, x-kator-template-duration',
+    );
   }
 
   if (req.method === 'OPTIONS') {
@@ -628,7 +639,8 @@ export function handleLocalRequest(
             vary: 'Origin',
             'access-control-allow-methods': 'GET, POST, OPTIONS',
             'access-control-allow-headers': 'authorization, content-type, range',
-            'access-control-expose-headers': 'content-range, content-length, accept-ranges',
+            'access-control-expose-headers':
+              'content-range, content-length, accept-ranges, x-kator-template-duration',
             // Without this the browser repeats the preflight every few seconds, adding a round
             // trip to most editor requests. Origins are still checked on every request.
             'access-control-max-age': '600',

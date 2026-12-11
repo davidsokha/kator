@@ -327,14 +327,16 @@ export async function buildCompositionRenderPlan(
     for (const clip of track.clips) {
       if (clip.disabled) continue;
       if (isTemplateClip(clip)) {
-        const timing = templateClipTiming(clip);
-        const durationSec = timing.sourceOutSec - timing.sourceInSec;
+        const atSec = rationalTimeToSeconds(clip.at);
+        const durationSec =
+          rationalTimeToSeconds(clip.sourceOut) - rationalTimeToSeconds(clip.sourceIn);
         if (durationSec <= 0) continue;
-        maxEndSec = Math.max(maxEndSec, Math.max(0, timing.atSec) + durationSec);
+        maxEndSec = Math.max(maxEndSec, Math.max(0, atSec) + durationSec);
         // A hidden track draws nothing, so its templates are neither drawn nor required.
         if (hidden) continue;
         const shot = options.templates?.shots.get(clip.sourcePath);
         if (!shot) throw new Error('TEMPLATE_SHOT_MISSING');
+        const timing = templateClipTiming(clip, shot);
         const { imagePath } = await options.templates!.ensureRaster({
           templateId: shot.templateId,
           version: shot.version,

@@ -54,6 +54,7 @@ export {
   normalizeTemplateProps,
   parseTemplateShot,
   renderTemplateShot,
+  resolveTemplateDurationSeconds,
   templateDurationSeconds,
   templateFadeSeconds,
   templateFontCovers,

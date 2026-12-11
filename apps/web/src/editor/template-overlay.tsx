@@ -9,6 +9,12 @@ import {
   type WorkspaceProjectView,
 } from './workspace-store.js';
 
+/** A template PNG and the template's own duration, both as the server uses them for export. */
+export interface TemplateImage {
+  readonly image: Blob;
+  readonly durationSeconds: number;
+}
+
 /**
  * Fetches a template's PNG for one revision. The server draws it with the same renderer and
  * cache as export; a refusal carries the server's error code.
@@ -17,105 +23,137 @@ export type TemplateImageLoader = (
   clipId: string,
   revision: string,
   signal: AbortSignal,
-) => Promise<Blob>;
+) => Promise<TemplateImage>;
 
-/** At most this many template PNGs are fetched and held per revision, nearest first. */
+/** At most this many template PNGs are held per revision: those on screen first, then nearest. */
 export const MAX_LOADED_TEMPLATES = 12;
+/** Requests in flight at once, so a burst of templates cannot fill the server's job queue. */
+export const MAX_CONCURRENT_TEMPLATE_LOADS = 2;
+/** Back-off before retrying when the server's media queue is full or the request failed. */
+export const TEMPLATE_RETRY_DELAYS_MS: readonly number[] = [250, 500, 1000, 2000, 4000];
+/** After those, the busy state is shown and the load is retried at this slower interval. */
+export const TEMPLATE_BUSY_RETRY_MS = 10_000;
 
-export interface VisibleTemplate {
+export interface ActiveTemplate {
   readonly clip: TimelineClipView;
-  readonly opacity: number;
+  /** Seconds into the template's own time. */
+  readonly localSeconds: number;
 }
 
 /**
- * Templates drawn at `playhead`, bottom to top, with their opacity. Same rules as export:
- * the half-open clip interval, the core fade on the template's own time, hidden tracks left
- * out, and composition order (track, then clip) for stacking. A template below the clip the
- * monitor is showing is covered by it, as in export, and is left out.
+ * Templates drawn at `playhead`, bottom to top, by the export's rules: the half-open clip
+ * interval, hidden tracks left out, and composition order (track, then clip) for stacking. A
+ * picture clip covers the whole stage in export, so a template below the topmost picture at
+ * the playhead is covered, whichever picture the monitor itself happens to show.
  */
-export function visibleTemplates(
+export function activeTemplates(
   project: WorkspaceProjectView,
   playhead: RationalTime,
-  coveringClipId: string | null,
-): VisibleTemplate[] {
-  const hiddenTracks = new Set(project.tracks.filter((t) => t.hidden).map((t) => t.id));
-  const coverIndex = coveringClipId
-    ? project.clips.findIndex((clip) => clip.id === coveringClipId)
-    : -1;
-  const out: VisibleTemplate[] = [];
+): ActiveTemplate[] {
+  const tracks = new Map(project.tracks.map((track) => [track.id, track]));
+  const shown = (clip: TimelineClipView) => {
+    const track = tracks.get(clip.trackId);
+    return (
+      Boolean(track && track.kind !== 'audio' && !track.hidden) && clipCoversTime(clip, playhead)
+    );
+  };
+  let topPicture = -1;
   project.clips.forEach((clip, index) => {
-    if (!clip.template || index < coverIndex || hiddenTracks.has(clip.trackId)) return;
-    if (!clipCoversTime(clip, playhead)) return;
+    if (!clip.template && shown(clip)) topPicture = index;
+  });
+  const out: ActiveTemplate[] = [];
+  project.clips.forEach((clip, index) => {
+    if (!clip.template || index < topPicture || !shown(clip)) return;
     const sourceIn = clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0;
-    const local = sourceIn + rationalTimeToSeconds(subtractRationalTime(playhead, clip.startTime));
-    const opacity = templateOpacity(local, clip.template.durationSeconds);
-    out.push({ clip, opacity });
+    const localSeconds =
+      sourceIn + rationalTimeToSeconds(subtractRationalTime(playhead, clip.startTime));
+    out.push({ clip, localSeconds });
   });
   return out;
 }
 
 type ImageEntry =
   | { readonly status: 'loading' }
-  | { readonly status: 'ready'; readonly url: string }
+  | { readonly status: 'ready'; readonly url: string; readonly durationSeconds: number }
   | { readonly status: 'error'; readonly message: string };
 
 function errorCode(err: unknown): string {
   if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
     return err.code;
   }
-  return 'TEMPLATE_RENDER_FAILED';
+  // fetch rejects with a TypeError when the request itself failed.
+  return err instanceof TypeError ? 'NETWORK_ERROR' : 'TEMPLATE_RENDER_FAILED';
+}
+
+const TRANSIENT_CODES = new Set(['MEDIA_JOB_QUEUE_FULL', 'NETWORK_ERROR']);
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
 }
 
 /**
- * Template layer of the preview monitor: one `<img>` per visible template over the stage, its
- * opacity derived from the playhead on every render (never a CSS transition or timer), so
- * scrubbing backwards and forwards shows the same frame as export. Images are keyed by clip
- * and revision; an image from another revision is never shown.
+ * Template layer of the preview monitor: one `<img>` per template on screen, its opacity
+ * computed from the playhead on every render (never a CSS transition or timer), so scrubbing
+ * either way shows what export draws. Images are keyed by clip and revision; an image from
+ * another revision is never shown. Loads are prioritized, bounded and retried while the
+ * server is busy; nothing waits without a visible state.
  */
 export function TemplateOverlays({
   project,
   playhead,
-  coveringClipId,
   loadImage,
 }: {
   readonly project: WorkspaceProjectView;
   readonly playhead: RationalTime;
-  readonly coveringClipId: string | null;
   readonly loadImage?: TemplateImageLoader | undefined;
 }) {
   const [images, setImages] = useState<ReadonlyMap<string, ImageEntry>>(() => new Map());
   const imagesRef = useRef(images);
   imagesRef.current = images;
   const revision = project.revision;
+  const active = activeTemplates(project, playhead);
+  // The topmost templates are drawn when more overlap than can be held.
+  const drawn = active.slice(-MAX_LOADED_TEMPLATES);
+  const activeKey = drawn.map((entry) => entry.clip.id).join('\n');
   const playheadSeconds = rationalTimeToSeconds(playhead);
   // Coarse playhead buckets keep the nearest set current without refetching every frame.
   const playheadBucket = Math.floor(playheadSeconds / 5);
 
-  // Which templates to hold: the nearest to the playhead, as a stable string so the effect
-  // below only reruns when that set or the revision changes, not on every frame.
+  // Load order: templates on screen, then the nearest others, up to the limit.
   const wanted = useMemo(() => {
-    const ids = project.clips
-      .filter((clip) => clip.template)
+    const onScreen = activeKey ? activeKey.split('\n') : [];
+    const taken = new Set(onScreen);
+    const bucketStart = playheadBucket * 5;
+    const others = project.clips
+      .filter((clip) => clip.template && !taken.has(clip.id))
       .map((clip) => {
         const start = rationalTimeToSeconds(clip.startTime);
         const end = start + rationalTimeToSeconds(clip.durationTime);
-        const distance =
-          playheadSeconds < start ? start - playheadSeconds : Math.max(0, playheadSeconds - end);
+        const distance = bucketStart < start ? start - bucketStart : Math.max(0, bucketStart - end);
         return { id: clip.id, distance };
       })
       .sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id))
-      .slice(0, MAX_LOADED_TEMPLATES)
-      .map((entry) => entry.id)
-      .sort();
-    return ids.join('\n');
-    // The bucket, not the exact playhead, is the intended dependency.
-  }, [project.clips, playheadBucket]);
+      .map((entry) => entry.id);
+    return [...onScreen, ...others].slice(0, MAX_LOADED_TEMPLATES).join('\n');
+  }, [project.clips, activeKey, playheadBucket]);
 
   useEffect(() => {
     if (!loadImage) return;
     const ids = wanted ? wanted.split('\n') : [];
     const controller = new AbortController();
-    const keep = new Set(ids.map((id) => `${id}@${revision}`));
+    const { signal } = controller;
+    const keyOf = (id: string) => `${id}@${revision}`;
+    const keep = new Set(ids.map(keyOf));
     setImages((prev) => {
       const next = new Map<string, ImageEntry>();
       for (const [key, entry] of prev) {
@@ -125,38 +163,64 @@ export function TemplateOverlays({
       for (const key of keep) if (!next.has(key)) next.set(key, { status: 'loading' });
       return next;
     });
-    for (const id of ids) {
-      const key = `${id}@${revision}`;
-      loadImage(id, revision, controller.signal).then(
-        (blob) => {
-          if (controller.signal.aborted) return;
-          const url = URL.createObjectURL(blob);
-          setImages((prev) => {
-            if (!prev.has(key)) {
-              URL.revokeObjectURL(url);
-              return prev;
-            }
-            const current = prev.get(key);
-            if (current?.status === 'ready') {
-              URL.revokeObjectURL(url);
-              return prev;
-            }
-            return new Map(prev).set(key, { status: 'ready', url });
+    const set = (key: string, entry: ImageEntry) =>
+      setImages((prev) => {
+        if (!prev.has(key) || prev.get(key)?.status === 'ready') {
+          if (entry.status === 'ready') URL.revokeObjectURL(entry.url);
+          return prev;
+        }
+        return new Map(prev).set(key, entry);
+      });
+
+    // Already loaded or failed for this revision: not fetched again by this pass.
+    const queue = ids.filter((id) => imagesRef.current.get(keyOf(id))?.status !== 'ready');
+    const load = async (id: string) => {
+      const key = keyOf(id);
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          const result = await loadImage(id, revision, signal);
+          if (signal.aborted) return;
+          set(key, {
+            status: 'ready',
+            url: URL.createObjectURL(result.image),
+            durationSeconds: result.durationSeconds,
           });
-        },
-        (err: unknown) => {
-          if (controller.signal.aborted) return;
+          return;
+        } catch (err) {
+          if (signal.aborted) return;
           const code = errorCode(err);
           // The editor is about to receive the newer revision; it will ask again then.
           if (code === 'STALE_REVISION') return;
-          const message =
-            err instanceof Error && err.message ? err.message : 'The template could not be drawn.';
-          setImages((prev) =>
-            prev.has(key) ? new Map(prev).set(key, { status: 'error', message }) : prev,
-          );
-        },
-      );
-    }
+          if (TRANSIENT_CODES.has(code)) {
+            const delay = TEMPLATE_RETRY_DELAYS_MS[attempt];
+            if (delay === undefined) {
+              // Shown, not silent: the badge stays until the server has room.
+              set(key, {
+                status: 'error',
+                message: 'Kator is busy preparing other media; the preview keeps trying.',
+              });
+            }
+            await wait(delay ?? TEMPLATE_BUSY_RETRY_MS, signal);
+            if (signal.aborted) return;
+            continue;
+          }
+          set(key, {
+            status: 'error',
+            message:
+              err instanceof Error && err.message
+                ? err.message
+                : 'The template could not be drawn.',
+          });
+          return;
+        }
+      }
+    };
+    const worker = async () => {
+      for (let id = queue.shift(); id !== undefined && !signal.aborted; id = queue.shift()) {
+        await load(id);
+      }
+    };
+    for (let i = 0; i < MAX_CONCURRENT_TEMPLATE_LOADS; i += 1) void worker();
     return () => controller.abort();
   }, [loadImage, revision, wanted]);
 
@@ -170,11 +234,10 @@ export function TemplateOverlays({
     [],
   );
 
-  const visible = visibleTemplates(project, playhead, coveringClipId);
-  if (visible.length === 0) return null;
+  if (active.length === 0) return null;
   let pending = false;
   let failure: { label: string; message: string } | null = null;
-  const layers = visible.map(({ clip, opacity }) => {
+  const layers = drawn.map(({ clip, localSeconds }) => {
     const entry = images.get(`${clip.id}@${revision}`);
     if (!entry || entry.status === 'loading') {
       pending = true;
@@ -192,11 +255,12 @@ export function TemplateOverlays({
         aria-hidden="true"
         className="kator-preview-template"
         data-template-clip={clip.id}
-        style={{ opacity }}
+        style={{ opacity: templateOpacity(localSeconds, entry.durationSeconds) }}
       />
     );
   });
   const status = failure as { label: string; message: string } | null;
+  const omitted = active.length - drawn.length;
   return (
     <>
       {layers}
@@ -206,6 +270,13 @@ export function TemplateOverlays({
             tone="danger"
             icon={<AlertTriangleIcon size={12} />}
             label={`Template unavailable: ${status.label}`}
+          />
+        </div>
+      ) : omitted > 0 ? (
+        <div className="kator-preview-template-status" role="status">
+          <StatusBadge
+            tone="warning"
+            label={`Preview shows the top ${String(MAX_LOADED_TEMPLATES)} of ${String(active.length)} overlapping templates; export draws all`}
           />
         </div>
       ) : pending ? (

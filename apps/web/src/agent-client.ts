@@ -176,7 +176,7 @@ export class KatorAgentRpcClient {
     clipId: string,
     revision: string,
     signal?: AbortSignal,
-  ): Promise<Blob> {
+  ): Promise<{ image: Blob; durationSeconds: number }> {
     const res = await fetch(
       `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/templates/${encodeURIComponent(clipId)}?revision=${encodeURIComponent(revision)}`,
       {
@@ -196,7 +196,12 @@ export class KatorAgentRpcClient {
       }
       throw new KatorRpcError(code, res.status, message);
     }
-    return res.blob();
+    // The template's own duration, which the preview's fade uses, as export does.
+    const durationSeconds = Number(res.headers.get('x-kator-template-duration'));
+    if (!(durationSeconds > 0)) {
+      throw new KatorRpcError('TEMPLATE_RENDER_FAILED', res.status, 'No template duration');
+    }
+    return { image: await res.blob(), durationSeconds };
   }
 
   startSession(input: {

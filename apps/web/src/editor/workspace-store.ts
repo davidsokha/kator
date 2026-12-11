@@ -10,7 +10,6 @@ import {
   rationalTimeToSeconds,
   subtractRationalTime,
   toStageSide,
-  templateDurationSeconds,
   type ParsedFilmDocument,
 } from '@kator/core';
 
@@ -73,13 +72,7 @@ export interface TimelineClipView {
   readonly missing: boolean;
   readonly thumbnailUrl?: string | undefined;
   /** Set for template clips: drawn over the picture, not played as media. */
-  readonly template?:
-    | {
-        readonly templateId: string;
-        /** The template's own duration; split parts share it so they fade as one. */
-        readonly durationSeconds: number;
-      }
-    | undefined;
+  readonly template?: { readonly templateId: string } | undefined;
 }
 
 /** Read-only view projection derived from server/project state. Never a writable timeline. */
@@ -253,15 +246,7 @@ export function projectSnapshotToWorkspaceView(input: {
             matchedAsset === undefined &&
             !clip.sourcePath.startsWith('template:'),
           ...(clip.tag === 'iframe' && typeof clip.attrs['data-kator-template'] === 'string'
-            ? {
-                template: {
-                  templateId: clip.attrs['data-kator-template'],
-                  durationSeconds: templateDurationSeconds(
-                    clip.attrs,
-                    rationalTimeToSeconds(clip.sourceOut),
-                  ),
-                },
-              }
+            ? { template: { templateId: clip.attrs['data-kator-template'] } }
             : {}),
         });
       }

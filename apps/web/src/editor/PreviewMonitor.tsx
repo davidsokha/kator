@@ -14,7 +14,7 @@ import {
 } from '../ui/icons.js';
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 import { resumeSharedAudioContext } from './AudioLevelMeter.js';
-import { TemplateOverlays, type TemplateImageLoader } from './template-overlay.js';
+import { TemplateOverlays, activeTemplates, type TemplateImageLoader } from './template-overlay.js';
 import {
   ContactSheetCache,
   deriveContactSheetUrl,
@@ -195,6 +195,9 @@ export function PreviewMonitor({
     stableVideoUrlRef.current = undefined;
   }, [currentProjectId, contactSheetCache]);
   const timecode = formatTimecode(playhead);
+  // Export draws only the template over an empty stage, so the monitor's placeholder text
+  // is left out while one is on screen; it would show through translucent plates.
+  const templateOnScreen = project ? activeTemplates(project, playhead).length > 0 : false;
   const durationTimecode = formatTimecode(projectDuration);
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(playhead));
   const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
@@ -807,7 +810,7 @@ export function PreviewMonitor({
                 {timecode} · {fpsLabel}
               </span>
             </>
-          ) : (
+          ) : templateOnScreen ? null : (
             <>
               <StatusBadge
                 tone={isPlaying ? 'success' : 'neutral'}
@@ -861,12 +864,7 @@ export function PreviewMonitor({
             </div>
           ) : null}
           {project ? (
-            <TemplateOverlays
-              project={project}
-              playhead={playhead}
-              coveringClipId={active && !pictureHidden ? active.clip.id : null}
-              loadImage={loadTemplateImage}
-            />
+            <TemplateOverlays project={project} playhead={playhead} loadImage={loadTemplateImage} />
           ) : null}
           {activeAudioUrl && isAudioClip ? (
             <audio

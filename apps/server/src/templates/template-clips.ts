@@ -3,7 +3,7 @@ import type { TemplateId } from '@kator/contracts';
 import {
   parseTemplateShot,
   rationalTimeToSeconds,
-  templateDurationSeconds,
+  resolveTemplateDurationSeconds,
   templateFadeSeconds,
   type ParsedClip,
   type ParsedFilmDocument,
@@ -41,20 +41,25 @@ export function readTemplateShot(projectDir: string, clip: ParsedClip): Template
   return shot;
 }
 
-/** Times of a template clip in seconds: placement, its slice of the template, and fades. */
-export function templateClipTiming(clip: ParsedClip): {
+/**
+ * Times of a template clip in seconds: placement, its slice of the template, and the
+ * template's own duration and fade (recorded on the clip, or stated by a first-version shot).
+ */
+export function templateClipTiming(
+  clip: ParsedClip,
+  shot: TemplateShot,
+): {
   readonly atSec: number;
   readonly sourceInSec: number;
   readonly sourceOutSec: number;
   readonly templateDurationSec: number;
   readonly fadeSec: number;
 } {
-  const sourceOutSec = rationalTimeToSeconds(clip.sourceOut);
-  const templateDurationSec = templateDurationSeconds(clip.attrs, sourceOutSec);
+  const templateDurationSec = resolveTemplateDurationSeconds(clip.attrs, shot);
   return {
     atSec: rationalTimeToSeconds(clip.at),
     sourceInSec: rationalTimeToSeconds(clip.sourceIn),
-    sourceOutSec,
+    sourceOutSec: rationalTimeToSeconds(clip.sourceOut),
     templateDurationSec,
     fadeSec: templateFadeSeconds(templateDurationSec),
   };

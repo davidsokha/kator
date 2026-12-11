@@ -418,16 +418,31 @@ export function templateFadeSeconds(durationSeconds: number): number {
 export const TEMPLATE_DURATION_ATTR = 'data-kator-template-duration';
 
 /**
- * A template clip's own duration in seconds. Clips made before the attribute existed were
- * never split or trimmed by the template code, so their source out point is the duration.
+ * The duration recorded on a template clip, or null for clips made by the first template
+ * version, which did not record it. The clip's own source range is no substitute: those clips
+ * could already be split or trimmed. Their duration is in their shot file instead.
  */
 export function templateDurationSeconds(
   attrs: Readonly<Record<string, string | true>>,
-  sourceOutSeconds: number,
-): number {
+): number | null {
   const raw = attrs[TEMPLATE_DURATION_ATTR];
   const parsed = typeof raw === 'string' ? Number(raw) : NaN;
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : sourceOutSeconds;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * A template clip's own duration: the recorded attribute, else the duration a first-version
+ * shot file stated (to the millisecond). With neither, the template is refused rather than
+ * given an invented timing.
+ */
+export function resolveTemplateDurationSeconds(
+  attrs: Readonly<Record<string, string | true>>,
+  shot: TemplateShot,
+): number {
+  const recorded = templateDurationSeconds(attrs);
+  if (recorded !== null) return recorded;
+  if (shot.legacyDurationSeconds !== undefined) return shot.legacyDurationSeconds;
+  return invalid('Template clip has no recorded duration; apply the template again');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -482,6 +497,8 @@ export interface TemplateShot {
   readonly templateId: TemplateId;
   readonly version: number;
   readonly props: TemplateProps;
+  /** First-version shot files only: the duration their script stated. */
+  readonly legacyDurationSeconds?: number;
 }
 
 /**
@@ -506,5 +523,13 @@ export function parseTemplateShot(html: string): TemplateShot {
   if (subtitle !== undefined) raw['subtitle'] = subtitle;
   if (anchor !== undefined) raw['anchor'] = anchor;
   const id = templateId as TemplateId;
-  return { templateId: id, version, props: normalizeTemplateProps(id, version, raw) };
+  // The first renderer wrote `duration: <seconds>,` into its unused script.
+  const legacy = /<script>[\s\S]*?\bduration:\s*([0-9]+(?:\.[0-9]+)?),/.exec(html);
+  const legacyDuration = legacy ? Number(legacy[1]) : NaN;
+  return {
+    templateId: id,
+    version,
+    props: normalizeTemplateProps(id, version, raw),
+    ...(legacyDuration > 0 ? { legacyDurationSeconds: legacyDuration } : {}),
+  };
 }

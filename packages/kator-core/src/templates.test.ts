@@ -1,5 +1,8 @@
 import type { TemplateId } from '@kator/contracts';
 import { describe, expect, it } from 'vitest';
+import type { EditCommand } from '@kator/contracts';
+import { validateAndCompileEditBatch } from './commands.js';
+import { createRationalTime } from './timing.js';
 import {
   TEMPLATE_DURATION_ATTR,
   layoutTemplate,
@@ -7,6 +10,7 @@ import {
   normalizeTemplateProps,
   parseTemplateShot,
   renderTemplateShot,
+  resolveTemplateDurationSeconds,
   templateDurationSeconds,
   templateOpacity,
   type TemplateLayout,
@@ -178,10 +182,15 @@ describe('template timing', () => {
     expect(templateOpacity(0.2, 0.4)).toBe(1);
   });
 
-  it('reads the recorded duration, falling back to the source out point', () => {
-    expect(templateDurationSeconds({ [TEMPLATE_DURATION_ATTR]: '2.5' }, 1.25)).toBe(2.5);
-    expect(templateDurationSeconds({}, 2)).toBe(2);
-    expect(templateDurationSeconds({ [TEMPLATE_DURATION_ATTR]: 'x' }, 2)).toBe(2);
+  it('reads the recorded duration, else the first-version shot, else refuses', () => {
+    const shot = { templateId: 'callout' as const, version: 1, props: { text: 'A' } };
+    expect(templateDurationSeconds({ [TEMPLATE_DURATION_ATTR]: '2.5' })).toBe(2.5);
+    expect(templateDurationSeconds({})).toBeNull();
+    expect(templateDurationSeconds({ [TEMPLATE_DURATION_ATTR]: 'x' })).toBeNull();
+    expect(resolveTemplateDurationSeconds({ [TEMPLATE_DURATION_ATTR]: '2.5' }, shot)).toBe(2.5);
+    // A legacy clip split at 2 s: its own source range says 2 s, its shot file says 4 s.
+    expect(resolveTemplateDurationSeconds({}, { ...shot, legacyDurationSeconds: 4 })).toBe(4);
+    expect(() => resolveTemplateDurationSeconds({}, shot)).toThrow(/no recorded duration/);
   });
 });
 
@@ -222,7 +231,87 @@ describe('template shot files', () => {
       templateId: 'lower_third',
       version: 1,
       props: { text: 'Kator <Architecture>', subtitle: 'Phase 0' },
+      legacyDurationSeconds: 2,
     });
     expect(() => parseTemplateShot('<html><body></body></html>')).toThrow(/Not a Kator template/);
+  });
+});
+
+describe('editing template clips', () => {
+  const timebase = { rateNumerator: 25, rateDenominator: 1 };
+  const metadata = {
+    schemaVersion: 1 as const,
+    projectId: 'proj',
+    name: 'Templates',
+    defaultTimebase: timebase,
+    activeRevision: 'rev-0001',
+    locks: [],
+    assets: [],
+  };
+  const t = (frames: number) => createRationalTime(String(frames), 25, 1);
+  const page = (clips: string) => `<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080"></head><body>
+<section id="v1">
+${clips}
+</section>
+</body></html>
+`;
+  const run = (html: string, commands: readonly EditCommand[]) =>
+    validateAndCompileEditBatch({
+      html,
+      metadata,
+      currentRevision: 'rev-0001',
+      request: {
+        projectId: 'proj',
+        baseRevision: 'rev-0001',
+        requestId: 'tpl',
+        actor: 'human',
+        commands,
+      },
+    });
+  const apply = (clipId: string, frames = 100): EditCommand => ({
+    kind: 'applyTemplate',
+    clipId,
+    trackId: 'v1',
+    at: t(0),
+    duration: t(frames),
+    templateId: 'lower_third',
+    version: 1,
+    props: { text: 'Sokha Chan' },
+  });
+
+  it('keeps trims inside the recorded template duration', () => {
+    const made = run(page(''), [apply('lt')]).nextHtml;
+    expect(() =>
+      run(made, [{ kind: 'trim', clipId: 'lt', sourceIn: t(0), sourceOut: t(150) }]),
+    ).toThrow(/cannot extend past its 4 s template/);
+    expect(
+      run(made, [{ kind: 'trim', clipId: 'lt', sourceIn: t(10), sourceOut: t(100) }]).nextHtml,
+    ).toContain('#t=0.4,4');
+  });
+
+  it('lets first-version template clips only shrink', () => {
+    // A first-version clip already split: no recorded duration on the clip.
+    const legacy = page(
+      '<iframe id="lt" src="shots/lt.html#t=0,2" at="0" data-kator-template="lower_third" data-kator-template-version="1"></iframe>',
+    );
+    expect(() =>
+      run(legacy, [{ kind: 'trim', clipId: 'lt', sourceIn: t(0), sourceOut: t(100) }]),
+    ).toThrow(/can only be shortened/);
+    expect(
+      run(legacy, [{ kind: 'trim', clipId: 'lt', sourceIn: t(0), sourceOut: t(25) }]).nextHtml,
+    ).toContain('#t=0,1');
+  });
+
+  it('refuses to rewrite a template shared by split parts', () => {
+    const split = run(page(''), [
+      apply('lt'),
+      { kind: 'split', clipId: 'lt', at: t(50), newClipId: 'lt-b' },
+    ]).nextHtml;
+    expect(() => run(split, [apply('lt')])).toThrow(/"lt-b" shares the template of "lt"/);
+    // A new clip id gets its own shot file and leaves the parts alone.
+    const separate = run(split, [apply('lt-c')]);
+    expect(Object.keys(separate.shotFiles)).toEqual(['shots/lt-c.html']);
   });
 });
