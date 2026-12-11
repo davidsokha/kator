@@ -1,6 +1,6 @@
 # Gate 5 — Shared editing and economy workflow evidence
 
-Status: **not accepted**. PR A (#33), PR B (#35), PR C (#40), PR D (#41), PR E (#42), and PR F (#43, 31 approved baselines) are merged. PR G (diagnostics and offline economy evaluation) is implemented under ADR-G5-06 and pending review. Authorized live economy evaluation (including model-level contact-sheet visual understanding) and final evidence reconciliation remain outstanding before Gate 5 acceptance. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
+Status: **not accepted**. PR A (#33), PR B (#35), PR C (#40), PR D (#41), PR E (#42), PR F (#43, 31 approved baselines), and PR G (#44, bounded local diagnostics and offline economy evaluation under ADR-G5-06) are merged. The executable Gate 5 exit evaluation harness and offline budget-control verification are prepared ([Gate 5 exit plan](gate-5-exit-plan.md)). Authorized live economy evaluation (including model-level contact-sheet visual understanding) and final evidence reconciliation remain outstanding before Gate 5 acceptance. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
 
 ## Scope and decision
 
@@ -318,7 +318,7 @@ The template fixtures also found a preview defect. Over an empty stage, the moni
 
 ## PR G — Bounded local diagnostics and offline economy evaluation
 
-**Status:** implemented under [ADR-G5-06](08-roadmap-decisions.md#adr-g5-06--bounded-local-diagnostics-metrics-and-separated-offlinelive-economy-evaluation-pr-g) from `20658fa`. Ready for review; not a Gate 5 pass (authorized live economy evaluation remains separate).
+**Status:** merged in `#44` under [ADR-G5-06](08-roadmap-decisions.md#adr-g5-06--bounded-local-diagnostics-metrics-and-separated-offlinelive-economy-evaluation-pr-g) (`ba4bac3`). Not a Gate 5 pass (authorized live economy evaluation remains separate; see [gate-5-exit-plan.md](gate-5-exit-plan.md)).
 
 **Implementation:**
 
@@ -327,7 +327,8 @@ The template fixtures also found a preview defect. Over an empty stage, the moni
   - `src/diagnostics/diagnostics-store.ts`: `DiagnosticsStore`, `projectDiagnosticRecord`, and `summarizeDiagnosticRecords` implementing allowlist-first projection, strict ISO-8601 UTC timestamp normalization, single-chain (`opChain`) serialization across append/prune/export/clear, single-pass linear byte eviction, steady-state half-cap (`25 MiB`) bounding total physical storage (`50 MiB` including atomic `.tmp` rotation), startup/clear `.tmp` reconciliation, periodic idle retention tied to the server lifecycle, failure-isolated writes, and accurate clear/settings persistence status.
   - `src/agent/session-manager.ts`, `src/agent/cli-runner.ts`, `src/agent/provider-adapter.ts` & `src/project/project-manager.ts`: wired monotonic (`performance.now()`) turn duration (distinguishing resumed turns and cancellations), final native-tool outcome recording (`ui_*` `ok: false` and `find_shots` result-size refusals without double-counting), contact-sheet count & bytes, actual `repair.attempted`/`repair.applied` counts + `repairUnknownCount` without guessing on failures, unavailable provider tokens/cost (`null` / `costProvenance: 'unavailable'`), and committed proposal state transitions (`staged`, `applied`, `rejected`, `stale` without double-counting idempotent retries).
   - `src/index.ts`: added authenticated loopback endpoints `GET /api/diagnostics`, `POST /api/diagnostics/clear`, and `POST /api/diagnostics/settings` awaiting serialized store operations, reporting actual deletion/persistence status, and starting/stopping idle diagnostic retention with the server lifecycle.
-- `tests/gate-5-harness/run-live-economy-eval.mjs`: prepared consent-gated live evaluation preflight validator (validates `KATOR_LIVE_ECONOMY_CONSENT=1`, native Codex/Claude profile volumes, model, effort, and turn/timeout/repetition budgets; fails closed without authorization and does not execute live sessions).
+- `tests/gate-5-harness/run-live-economy-eval.mjs`: executable Gate 5 exit evaluation harness and consent-gated preflight validator (preflight mode validates `KATOR_LIVE_ECONOMY_CONSENT=1`, native Codex/Claude profile volumes, model, effort, and turn/timeout/repetition budgets without executing live sessions; `--execute` additionally requires `KATOR_LIVE_EVAL_EXECUTE=1`, `KATOR_LIVE_PROVIDER_CONSENT=1`, and verified Gate 3 gateway env, generates blind neutrally named `clip_01.mp4`..`clip_03.mp4` / `asset-01`..`asset-03` media with deterministic per-repetition permutations, reserves turn budget before provider invocation with zero automatic retries, validates hidden ground-truth clip order + contact-sheet usage + template PNG rendering + original SHA-256 integrity, and emits `kator.gate5-eval.v1` evidence).
+- `apps/server/src/gate5-eval-harness.test.ts` (6 tests): offline verification of fail-closed authorization/budget bounds, 3-repetition blind permutation evaluation with separated `visualSelection`/`editingCorrectness`/`economy` metrics, wrong-order rejection, skipped contact-sheet rejection, `maxTotalTurns` budget reservation/enforcement (`TOTAL_TURN_BUDGET_EXHAUSTED`), and failed-trial budget consumption using scripted offline providers (zero live provider calls).
 
 **Verification (synthetic media and offline fixtures only; no live provider calls):**
 

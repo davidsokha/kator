@@ -81,6 +81,7 @@ export {
 export { MockProviderAdapter, type MockScenario } from './agent/mock-adapter.js';
 export { CodexCliAdapter } from './agent/codex-adapter.js';
 export { ClaudeCliAdapter } from './agent/claude-adapter.js';
+export { launcherProviderOptions } from './agent/launcher-providers.js';
 export {
   prepareProviderSandbox,
   detectBubblewrapSupport,
