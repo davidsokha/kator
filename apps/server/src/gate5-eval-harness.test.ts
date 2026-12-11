@@ -609,6 +609,21 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
 
     // Built-artifact CLI smoke test: verify dynamic imports in run-live-economy-eval.mjs resolve.
     const repoRoot = path.resolve(import.meta.dirname, '../../..');
+    if (!fs.existsSync(path.join(repoRoot, 'apps/server/dist/index.js'))) {
+      execFileSync(
+        'pnpm',
+        [
+          '--filter',
+          '@kator/contracts',
+          '--filter',
+          '@kator/core',
+          '--filter',
+          '@kator/server',
+          'build',
+        ],
+        { cwd: repoRoot, stdio: 'ignore' },
+      );
+    }
     const stdout = execFileSync(
       'node',
       ['tests/gate-5-harness/run-live-economy-eval.mjs', '--verify-imports'],
