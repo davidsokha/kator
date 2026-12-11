@@ -1,6 +1,6 @@
 # Gate 5 — Shared editing and economy workflow evidence
 
-Status: **not accepted**. PR A implements the editing-contract slice; the remaining Gate 5 work and live economy evaluation are outstanding. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
+Status: **not accepted**. PR A (#33) and PR B (#35) are merged; PR C (compact media context) is in review. The remaining Gate 5 work and live economy evaluation are outstanding. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
 
 ## Scope and decision
 
@@ -102,3 +102,106 @@ Tested implementation: `5f1510e79329e266bd4b3d23570013f23552a84b`, run on 2026-1
 **Interruption.** The first launch ended part-way through. The agent running the acceptance hit its own usage limit, which killed the launcher during the Claude turn-2 setup. No project or media damage followed: the project was clean at `rev-0002`, the recovery journal was committed and the original matched its hash. The killed run left its connection file, its gateway and client containers and two Docker networks behind; these were removed by hand. The owner then authorized one relaunch to send only the fourth and final turn. Because the turn budget is held in memory, the relaunch reset the per-process count. So the third-turn refusal was verified live for Codex only. For Claude it is covered by the offline fixtures. No turn beyond the four authorized was sent.
 
 **Not established here:** production containment, a vendor billing cap (the turn limit resets on launcher restart), economy-model task success, and UI tools other than `ui_seek` with real providers.
+
+## PR C — Compact media context
+
+Tested implementation: `696521ab53c193a853cf91bb70c6beb73628874f`, based on `4117954` (PR B merge). Decision and limits: [ADR-G5-02](08-roadmap-decisions.md#adr-g5-02--compact-media-context-from-sampled-ranges-and-the-existing-contact-sheet-generator). Environment: Linux x64, Node `22.23.2`, pnpm `11.20.0`, FFmpeg `8.0.1`. All tests use synthetic lavfi media and fixtures; no provider was called and no new dependency, worker or persistent record was added.
+
+**What changed**
+
+- `find_shots` returns deterministic sampled candidates per asset: shot id, label, `sourceIn`/`sourceOut` ticks, seconds and the frame shown. It takes an optional `assetId`. It no longer returns the asset hash or `readOnly`.
+- `get_contact_sheet {assetId}` is new and read only. Like every Kator tool, it is on the router allowlist and offered to both providers.
+- `MediaProxyManager` can tile explicit frame indices as well as fixed intervals. One manager per open project serves both the editor routes and the agent tool. The editor's scrubbing sheet keeps its cache key and output.
+- Claude receives an MCP `image` block; Codex receives an `inputImage` `data:` URL.
+
+**Codex reply format.** The installed Codex `0.175.0` App Server schema (`codex app-server generate-json-schema`) lists `inputImage {imageUrl}` as a dynamic tool content item. Upstream `rust-v0.175.0` `codex-rs/tools/src/tool_output.rs` (`content_items_to_code_mode_result`) shows how code mode handles it. Code mode applies to `gpt-6.2-sol`: text and image items reach the model's script as one newline-joined string. The tool description therefore tells the model to pass the `data:` line to `image(...)`.
+
+| Check | Outcome |
+| --- | --- |
+| `pnpm check:baseline`, `pnpm fmt:check`, `pnpm typecheck`, `pnpm build` | Passed |
+| `pnpm --filter @kator/contracts test` / `@kator/core test` | 1 / 48 passed |
+| `pnpm --filter @kator/web test` | 140 passed; manifest matches 24 baseline files |
+| `pnpm --filter @kator/server test` | 121 passed, 5 live tests skipped, in two of three runs. The third timed out one existing Gate 6 test (see below). |
+| `pnpm --filter @kator/web test:e2e` | 37 passed (3.6 min) against the 24 approved baselines |
+
+**New tests (`apps/server/src/agent/media-context.test.ts`, 8 cases)**
+
+- **Determinism and stable ids.** The same input gives the same reply. Ranges are contiguous whole ticks. A new fingerprint gives new ids, and asset order changes only labels.
+- **Bounds.** At most 16 candidates per asset and 64 per reply, with truncation and an `assetId` hint; the text reply is under 32 KiB. Stills, audio and two-frame assets are handled.
+- **Missing media.** Missing originals are listed as unavailable with no candidates. Unknown ids, audio, missing originals and sheets over 384 KiB are refused.
+- **Provider delivery.** The Codex `inputImage` reply and the Claude MCP `image` reply carry the image itself; tool arguments pass through; the image stays out of the text; oversized `find_shots` text is refused.
+- **Real FFmpeg through the scoped router.** A JPEG of 768×144 for three candidates, with legend ids matching `find_shots` and no file paths. The second call is served from the cache: same single file, unchanged mtime. The original's SHA-256 is unchanged.
+- **Cache invalidation and isolation.** An original changed on disk before any sheet exists is refused with `ASSET_FINGERPRINT_MISMATCH` and nothing is published. A re-import fingerprint gets its own sheet and ids. Each project has its own manager and cache. A deleted original is reported unavailable and refused.
+
+The Codex and Claude native-protocol fixtures (`gate3-providers.test.ts`) list the new tool in both catalogs.
+
+**Gate 6 timing.** This machine was shared with other work (load average 10–15 on 12 cores). `media-proxy.test.ts > generates and ffprobe-validates a 540p short-GOP proxy…` took 3.7–4.2 s against its 5 s default on `4117954`, and 4.3–4.8 s with this branch's extra real-FFmpeg file running in parallel. It timed out in one of three server runs. Running the full workspace `pnpm test` concurrently, the base commit itself failed 1–3 of these Gate 6 tests in each of four runs, and this branch failed 2–3 in each of four runs. These are recorded as failed runs, not passes. The new FFmpeg tests encode their media once and use 320×180 sources to limit contention. Gate 6 tests, timeouts and thresholds are unchanged.
+
+**Not established**
+
+- Live behaviour: whether Claude Code and Codex, including `gpt-6.2-sol` code mode, show the sheet to the model, and what it costs in tokens. This needs a separately authorized live run.
+- Burned-in labels: the legend carries them instead.
+- Paging, confidence scores, transcripts and levels 3–4 of the context table.
+- Frame accuracy for variable-frame-rate sources.
+
+### PR C review fixes
+
+Tested implementation: `3a2fcd95c157318b6de287e75e9bf112a076e550`. The owner's review of `5450f7f` asked for four changes, and each is fixed below. No new dependency, analysis subsystem or provider call was added, and Gate 6 tests and thresholds are unchanged.
+
+- **P1 — frames and their times.**
+  - A video sheet is now made only after three checks:
+    - The source passes the existing proxy timing screen (`assertSupportedSourceTiming`: constant frame rate, zero start).
+    - The stream rate equals the registered rate.
+    - Every requested frame index is inside the video stream's own duration.
+  - Otherwise `get_contact_sheet` fails with `INVALID_TIME_BASE` and nothing is cached; candidate ranges are still listed.
+  - New real-FFmpeg fixtures cover variable frame rate, 8 s of audio over a 4 s video, and a mismatched registered rate. A direct probe of the generator on equivalent files returned `UNSUPPORTED_VFR_TIMING`, `FRAME_OUTSIDE_VIDEO_STREAM` and `FRAME_RATE_MISMATCH`.
+- **P2 — still detection.** Stills, video and audio are classified with `inferMediaKind`. A real 1 fps MP4 (`1/1` timebase) gets two 4 s candidates and a two-tile sheet with frames at 2 s and 6 s.
+- **P2 — asset discovery.** `find_shots` returns pages of at most 32 assets and 64 candidates and never splits an asset, with a numeric `nextCursor`. A 200-asset fixture is fully reachable in 7 pages, each under the 32 KiB text bound. Invalid cursors are refused.
+- **P2 — wording and consent.**
+  - The Codex and Claude consent text now discloses that contact sheets of still frames sampled from the footage may be sent. A web test checks this.
+  - README, spec and ADR-G5-02 state that labels are in a text legend, list the refused sources, and record model-level visual understanding as unverified. That check is a Gate 5 exit requirement, deferred to the final economy evaluation.
+
+| Check | Outcome |
+| --- | --- |
+| `pnpm check:baseline`, `pnpm fmt:check`, `pnpm typecheck`, `pnpm build` | Passed |
+| `pnpm --filter @kator/contracts test` / `@kator/core test` | 1 / 48 passed |
+| `pnpm --filter @kator/web test` | 140 passed; manifest matches 24 baseline files |
+| `pnpm --filter @kator/server test` | 123 passed, 5 live tests skipped, in each of three runs (load average 6–9) |
+| `pnpm --filter @kator/web test:e2e` | 37 passed (3.1 min) against the 24 approved baselines |
+
+`apps/server/src/agent/media-context.test.ts` now has 10 cases. The Gate 6 `media-proxy.test.ts` timing issue remains a separate follow-up; it did not recur in these three runs on a less loaded machine.
+
+**Not established:**
+
+- Whether either provider's model correctly uses the sheet.
+- Sheets for WebM or Matroska sources without a video stream duration (refused).
+- Frame-accurate sampling for variable-frame-rate sources (refused).
+
+### PR C re-review fix — decoded frame timestamps
+
+Tested implementation: `dbfe9e627f7a2a90b4f53c9214618486463c90ba`. The owner's re-review of `0f10b22` found that the timing screen is only a heuristic.
+
+**Reproduction.** An 8 s, 30 fps synthetic video with frame 45 dropped and its original timestamps kept reports `r_frame_rate=30/1` and `avg_frame_rate=239/8`. That is inside the 2% screen, and import registers it at 239/8. Under FFmpeg 8.0.1 the selected frames 59 and 179 decode at 2.000 s and 6.000 s. The legend states 1.975 s and 5.992 s.
+
+**Fix, all inside the existing generator.**
+- **Logging:** for video sheets, FFmpeg's built-in `showinfo` filter runs after `select` in the same command and logs each selected frame's decoded timestamp before tiling. Kator keeps at most 256 KiB of that output.
+- **Check:** `assertSelectedFrameTimes` publishes the sheet only if exactly the requested frames arrive, in order, and each is less than half a frame period from `index / registered rate`. Otherwise it throws `FRAME_TIME_MISMATCH`, which the tool reports as `INVALID_TIME_BASE`.
+- **Cache:** agent sheets move to the `frames-v2` cache profile, so older sheets are never reused.
+- **Unchanged:** the proxy timing screen, the editor scrubbing sheet and Gate 6 tests.
+
+**Regression coverage**
+- A unit test of the parser and tolerance covers exact, within-rounding, the dropped-frame case, offsets beyond tolerance, and missing, extra and absent log lines.
+- A real-FFmpeg fixture of the dropped-frame video:
+  - passes `assertSupportedSourceTiming` and is registered at 239/8;
+  - is refused with `INVALID_TIME_BASE`;
+  - leaves a planted sheet at its previous `frames-v1` key unread and unchanged.
+- A direct generator probe returned `FRAME_TIME_MISMATCH` for this video, while a 30 fps video and a 1 fps video still produced sheets.
+
+| Check | Outcome |
+| --- | --- |
+| `pnpm check:baseline`, `pnpm fmt:check`, `pnpm typecheck`, `pnpm build` | Passed |
+| `pnpm --filter @kator/contracts test` / `@kator/core test` | 1 / 48 passed |
+| `pnpm --filter @kator/web test` | 140 passed; manifest matches 24 baseline files |
+| `pnpm --filter @kator/server test` | 124 passed, 5 live tests skipped, in each of three runs |
+| `pnpm --filter @kator/web test:e2e` | 37 passed (3.4 min) against the 24 approved baselines |
+

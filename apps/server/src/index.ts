@@ -8,7 +8,7 @@ import {
   type ServerHealth,
 } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
-import os from 'node:os';
+import { originalIsPresent } from './agent/media-context.js';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
@@ -17,7 +17,9 @@ import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media
 import {
   MEDIA_CONTACT_SHEET_ROUTE,
   MEDIA_PROXY_ROUTE,
-  MediaProxyManager,
+  type MediaProxyManager,
+  cancelProjectMediaJobs,
+  projectMediaManager,
   serveDerivedFile,
 } from './media-proxy.js';
 import { MediaExportManager } from './media-export.js';
@@ -189,7 +191,6 @@ function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 
 // One grant signing key per runtime, created on first use and never persisted.
 const mediaSigners = new WeakMap<ServerProjectRuntime, MediaGrantSigner>();
-const mediaProxyManagers = new WeakMap<ServerProjectRuntime, MediaProxyManager>();
 const mediaExportManagers = new WeakMap<ServerProjectRuntime, MediaExportManager>();
 
 function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
@@ -202,29 +203,13 @@ function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
 }
 
 function proxyManagerFor(runtime: ServerProjectRuntime, projectId: string): MediaProxyManager {
-  let manager = mediaProxyManagers.get(runtime);
-  if (!manager) {
-    const safeProjectId = projectId.replace(/[^A-Za-z0-9._-]/g, '_');
-    const cacheDir = path.join(os.tmpdir(), 'kator-derived-cache', safeProjectId);
-    manager = new MediaProxyManager({ cacheDir });
-    mediaProxyManagers.set(runtime, manager);
-  }
-  return manager;
+  return projectMediaManager(runtime.projectManager, projectId);
 }
 
 // One preview-frame service per runtime. Frames are cached under the machine-local runtime
 // directory; if that directory were ever inside the project folder (a Git repository), frames are
 // made without a disk cache rather than written there.
 const mediaFrameServices = new WeakMap<ServerProjectRuntime, MediaFrameService>();
-
-/** True when the original is a regular file on disk; never reads or changes it. */
-function originalIsPresent(locator: string): boolean {
-  try {
-    return fs.statSync(locator).isFile();
-  } catch {
-    return false;
-  }
-}
 
 function mediaFramesFor(runtime: ServerProjectRuntime): MediaFrameService {
   let service = mediaFrameServices.get(runtime);
@@ -866,7 +851,7 @@ export async function startLocalServer(
     url: `http://${formattedHost}:${String(actualPort)}`,
     close: async () => {
       if (runtime) {
-        mediaProxyManagers.get(runtime)?.cancelAll();
+        cancelProjectMediaJobs(runtime.projectManager);
         await mediaExportManagers.get(runtime)?.cancelAllAndWait();
       }
       // Kill running ffmpeg work first, so its pending requests finish and do not hold the

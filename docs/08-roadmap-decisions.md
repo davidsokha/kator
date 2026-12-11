@@ -240,6 +240,36 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 
 **Revisit:** need for explicit track/media-kind metadata, selective deletion undo, ripple editing or clip restoration across intervening edits. These require a separately tested contract decision.
 
+## ADR-G5-02 — Compact media context from sampled ranges and the existing contact-sheet generator
+
+**Status:** implemented in Gate 5 PR C (2026-12-11), under the owner's 2026-12-10 direction (deterministic time sampling and labelled contact sheets). Evidence is in the [Gate 5 evidence](gate-5-evidence.md#pr-c--compact-media-context).
+
+**Problem:** agents could list assets but had no way to choose footage: no candidate ranges, no stable references and no visual context.
+
+**Decision:**
+
+- **Candidates are sampled ranges, not shots.** Each visual or audio asset is cut into equal slices of about 4 s (`ceil(duration / 4 s)`), with at most 16 per asset and never more than its tick count. Stills give one candidate. Stills, video and audio are told apart by the shared `inferMediaKind` classifier, not by timebase, so a 1 fps video is sampled as a video. `find_shots` replies are pages of at most 32 assets and 64 candidates that never split an asset. A numeric `nextCursor` continues the listing, so agents need no asset id to discover media. Boundaries are whole source ticks (`floor(i × total / n)`), so `sourceIn`/`sourceOut` can be copied into `insertClip` or `trim` unchanged. Each candidate has a stable id (`shot_` plus 12 hex characters of SHA-256 over the sampling version, asset fingerprint, range and rate), a legend label (`A<asset>-<slice>`, which follows asset order) and rounded seconds for reading.
+- **One sheet per asset, made by the existing generator.** `get_contact_sheet` reuses `MediaProxyManager`: the same cache directory, fingerprint-and-version cache key, SHA-256 verification before generation, job slot, budget and atomic publication as the editor's scrubbing sheet. The only change is that the generator can tile an explicit list of frame indices (the middle frame of each candidate) as well as a fixed interval. Tiles are 256×144 in a grid up to 4×4, so the image is at most 1024×576. Larger than 384 KiB is refused rather than sent. One manager per open project now serves both the editor routes and the agent tool.
+- **Frames must match their times, or there is no sheet.** Before a video sheet is made, the generator checks the source with the existing proxy timing screen (`assertSupportedSourceTiming`: constant frame rate, zero start). The stream rate must also equal the registered rate, and every requested frame index must be inside the video stream's own duration, which can be shorter than the file's container duration. These checks are only a cheap screen. The proxy screen allows up to 2% between the nominal and average frame rate, so a source with one dropped frame passes it.
+
+  The decisive check is in the same FFmpeg run. FFmpeg's built-in `showinfo` filter logs every selected frame's decoded timestamp before tiling. The sheet is published only if exactly the requested frames arrive, in order, and each is less than half a frame period from its legend time (`index / registered rate`). Half a frame is the rounding tolerance: any larger offset means a different frame. Otherwise the tool fails with `INVALID_TIME_BASE` and nothing is cached; candidate ranges are still listed.
+
+  Agent sheets use a versioned cache profile (`frames-v2`), so sheets made before this check are never reused.
+- **Labels go in a text legend.** Each tile's cell, row, column, shot id, label, frame time and source range go in the legend that accompanies the image. They are not drawn into the picture, which would need font files and `drawtext` on every machine.
+- **Providers get the picture itself.** Claude receives an MCP `image` content block. Codex receives an App Server `inputImage` item with a `data:` URL. Text replies stay as before. Missing originals are listed as unavailable without candidates; changed originals, audio, unknown ids and oversized sheets are refused.
+
+**Not added:** scene detection, embeddings, new dependencies, background workers, extra provider calls, persistent analysis records or a separate media-analysis subsystem.
+
+**Known limits:**
+
+- **Refused sources.** Variable-frame-rate video, nonzero-start sources, sources whose video stream is shorter than the registered duration, and containers that report no video stream duration (often WebM) get no sheet.
+- **Long assets.** They are covered by 16 evenly spaced samples. Listing is paged, but candidates within one asset are not refined.
+- **Labels and consent.** Labels are in the text legend, not on the image. The provider consent text says sampled frames may be sent.
+- **Codex code mode.** For `gpt-6.2-sol` in Codex code mode, the tool reply reaches the model's script as one string (legend, then `data:` URL). The model sees the image only if the script passes it to `image(...)`, as the tool description says.
+- **Live behaviour is unverified.** Model-level visual understanding is not established. It is a Gate 5 exit requirement and will be tested in the final economy evaluation: synthetic footage with distinguishable content and ground-truth candidate ids, where the model must select the correct footage.
+
+**Revisit:** PR E needs a different candidate rule, long assets need finer candidates, or the economy evaluation shows a provider not using the image.
+
 ## ADR-G6-01 — Kator-owned FFmpeg authoritative export engine (2026-12-10)
 
 - **Status:** Accepted by owner (supersedes the rendering portion of D05 and ADR-G4-01; preserves historical Gate 2 feasibility evidence and `film.html` format compatibility).
