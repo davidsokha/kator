@@ -623,21 +623,51 @@ function probeVideoFramePts(
         finish(new Error('PROXY_PTS_PROBE_FAILED'));
         return;
       }
-      const pts = Buffer.concat(stdoutChunks)
-        .toString('utf8')
-        .trim()
-        .split(/\r?\n/)
-        .map((line) => Number(line.trim()))
-        .filter((n) => Number.isFinite(n));
-      finish(undefined, pts);
+      const raw = Buffer.concat(stdoutChunks).toString('utf8').trim();
+      if (!raw) {
+        finish(new Error('PROXY_PTS_PROBE_FAILED'));
+        return;
+      }
+      try {
+        const pts = parseFramePtsOutput(raw);
+        finish(undefined, pts);
+      } catch (parseErr) {
+        finish(parseErr instanceof Error ? parseErr : new Error('PROXY_PTS_PROBE_FAILED'));
+      }
     });
   });
 }
 
 /**
+ * Parses `ffprobe -show_entries frame=pts_time` output strictly, rejecting empty,
+ * missing (`N/A`), or non-finite timestamps rather than silently filtering them.
+ */
+export function parseFramePtsOutput(raw: string): number[] {
+  const trimmedRaw = raw.trim();
+  if (!trimmedRaw) {
+    throw new Error('PROXY_PTS_PROBE_FAILED');
+  }
+  const lines = trimmedRaw.split(/\r?\n/);
+  const pts: number[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed === 'N/A') {
+      throw new Error('PROXY_PTS_PROBE_FAILED');
+    }
+    const value = Number(trimmed);
+    if (!Number.isFinite(value)) {
+      throw new Error('PROXY_PTS_PROBE_FAILED');
+    }
+    pts.push(value);
+  }
+  return pts;
+}
+
+/**
  * Validates exact per-frame source-to-proxy presentation timestamp (PTS) equivalence.
- * Requires exact frame-count equality and checks every frame's PTS drift
- * (must be <= `maxDriftSeconds`, default 0.025 s) before publishing a proxy.
+ * Probes source and proxy sequentially (so no subprocess outlives a failure), requires
+ * exact frame-count equality, and checks every frame's PTS drift (<= `maxDriftSeconds`,
+ * default 0.025 s) before publishing a proxy.
  */
 export async function verifyFramePtsEquivalence(
   sourcePath: string,
@@ -649,10 +679,8 @@ export async function verifyFramePtsEquivalence(
   } = {},
 ): Promise<{ readonly frameCount: number; readonly maxDriftSeconds: number }> {
   const maxAllowed = options.maxDriftSeconds ?? 0.025;
-  const [sourcePts, proxyPts] = await Promise.all([
-    probeVideoFramePts(sourcePath, options),
-    probeVideoFramePts(proxyPath, options),
-  ]);
+  const sourcePts = await probeVideoFramePts(sourcePath, options);
+  const proxyPts = await probeVideoFramePts(proxyPath, options);
   if (sourcePts.length === 0 || proxyPts.length === 0) {
     throw new Error('PROXY_PTS_PROBE_FAILED');
   }
@@ -787,6 +815,11 @@ export class MediaProxyManager {
 
   #leasedPathSet(): ReadonlySet<string> {
     return new Set(this.#leaseCounts.keys());
+  }
+
+  /** Returns the current active lease count for `filePath` (used by lifecycle/eviction tests). */
+  activeLeaseCount(filePath: string): number {
+    return this.#leaseCounts.get(filePath) ?? 0;
   }
 
   /** Cancels all active and queued background media jobs (e.g. on server shutdown). */
@@ -1306,80 +1339,90 @@ export function serveDerivedFile(
     readonly acquireLease?: ((filePath: string) => () => void) | undefined;
   },
 ): void {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    rejectJson(res, 405, 'METHOD_NOT_ALLOWED');
-    return;
-  }
-  if (req.headers['sec-fetch-site'] === 'cross-site') {
-    rejectJson(res, 403, 'FORBIDDEN_ORIGIN');
-    return;
-  }
-  if (
-    input.projectId !== input.metadata.projectId ||
-    !input.signer.verify(input.url.searchParams.get('grant'), input.projectId, input.assetId)
-  ) {
-    rejectJson(res, 401, 'UNAUTHORIZED');
-    return;
-  }
-
-  let fd: number;
-  try {
-    fd = fs.openSync(input.filePath, fs.constants.O_RDONLY);
-  } catch {
-    rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
-    return;
-  }
-  let size: number;
-  try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) throw new Error('not a regular file');
-    size = stat.size;
-  } catch {
-    fs.closeSync(fd);
-    rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
-    return;
-  }
-
-  const headers: Record<string, string> = {
-    'content-type': input.contentType,
-    'accept-ranges': 'bytes',
-    'cache-control': 'private, no-store',
-    'x-content-type-options': 'nosniff',
-    'cross-origin-resource-policy': 'cross-origin',
-  };
-  const range = parseByteRange(
-    typeof req.headers.range === 'string' ? req.headers.range : undefined,
-    size,
-  );
-  if (range === 'unsatisfiable') {
-    fs.closeSync(fd);
-    res.writeHead(416, { ...headers, 'content-range': `bytes */${String(size)}` });
-    res.end();
-    return;
-  }
-  const start = range?.start ?? 0;
-  const end = range?.end ?? size - 1;
-  res.writeHead(range ? 206 : 200, {
-    ...headers,
-    'content-length': String(size === 0 ? 0 : end - start + 1),
-    ...(range ? { 'content-range': `bytes ${String(start)}-${String(end)}/${String(size)}` } : {}),
-  });
-  if (req.method === 'HEAD' || size === 0) {
-    fs.closeSync(fd);
-    res.end();
-    return;
-  }
   const releaseLease = input.acquireLease?.(input.filePath);
-  const stream = fs.createReadStream('', { fd, start, end, autoClose: true });
   const releaseOnce = () => releaseLease?.();
-  stream.on('error', () => {
-    releaseOnce();
-    res.destroy();
-  });
-  stream.on('close', releaseOnce);
-  res.on('close', () => {
-    releaseOnce();
-    stream.destroy();
-  });
-  stream.pipe(res);
+  let streamStarted = false;
+  try {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      rejectJson(res, 405, 'METHOD_NOT_ALLOWED');
+      return;
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      rejectJson(res, 403, 'FORBIDDEN_ORIGIN');
+      return;
+    }
+    if (
+      input.projectId !== input.metadata.projectId ||
+      !input.signer.verify(input.url.searchParams.get('grant'), input.projectId, input.assetId)
+    ) {
+      rejectJson(res, 401, 'UNAUTHORIZED');
+      return;
+    }
+
+    let fd: number;
+    try {
+      fd = fs.openSync(input.filePath, fs.constants.O_RDONLY);
+    } catch {
+      rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
+      return;
+    }
+    let size: number;
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) throw new Error('not a regular file');
+      size = stat.size;
+    } catch {
+      fs.closeSync(fd);
+      rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
+      return;
+    }
+
+    const headers: Record<string, string> = {
+      'content-type': input.contentType,
+      'accept-ranges': 'bytes',
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+      'cross-origin-resource-policy': 'cross-origin',
+    };
+    const range = parseByteRange(
+      typeof req.headers.range === 'string' ? req.headers.range : undefined,
+      size,
+    );
+    if (range === 'unsatisfiable') {
+      fs.closeSync(fd);
+      res.writeHead(416, { ...headers, 'content-range': `bytes */${String(size)}` });
+      res.end();
+      return;
+    }
+    const start = range?.start ?? 0;
+    const end = range?.end ?? size - 1;
+    res.writeHead(range ? 206 : 200, {
+      ...headers,
+      'content-length': String(size === 0 ? 0 : end - start + 1),
+      ...(range
+        ? { 'content-range': `bytes ${String(start)}-${String(end)}/${String(size)}` }
+        : {}),
+    });
+    if (req.method === 'HEAD' || size === 0) {
+      fs.closeSync(fd);
+      res.end();
+      return;
+    }
+    streamStarted = true;
+    const stream = fs.createReadStream('', { fd, start, end, autoClose: true });
+    stream.on('error', () => {
+      releaseOnce();
+      res.destroy();
+    });
+    stream.on('close', releaseOnce);
+    res.on('close', () => {
+      releaseOnce();
+      stream.destroy();
+    });
+    stream.pipe(res);
+  } finally {
+    if (!streamStarted) {
+      releaseOnce();
+    }
+  }
 }

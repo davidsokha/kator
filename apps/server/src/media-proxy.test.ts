@@ -13,10 +13,14 @@ import {
   buildProxyFfmpegArgs,
   computeShortGopFrames,
   enforceCacheBudget,
+  parseFramePtsOutput,
   probeH264Encoder,
+  projectMediaManager,
+  serveDerivedFile,
   verifyFramePtsEquivalence,
   type VideoEncoderBackend,
 } from './media-proxy.js';
+import { MediaGrantSigner } from './media-access.js';
 import { createProjectFromMedia } from './project-launch.js';
 import { SessionManager } from './agent/session-manager.js';
 
@@ -351,6 +355,29 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       });
       expect(badRangeRes.status).toBe(416);
 
+      // HEAD on /proxy
+      const headRes = await fetch(proxyUrl, { method: 'HEAD' });
+      expect(headRes.status).toBe(200);
+
+      // Expired grant on /proxy (401)
+      const expiredSigner = new MediaGrantSigner(Buffer.from('other-secret-key-for-expired-test'));
+      const expiredGrant = expiredSigner.issue(projectId, assetId);
+      const expiredUrl = new URL(proxyUrl.toString());
+      expiredUrl.searchParams.set('grant', expiredGrant.grant);
+      const expiredRes = await fetch(expiredUrl);
+      expect(expiredRes.status).toBe(401);
+
+      // Verify zero leaked leases remain on the project's MediaProxyManager after HEAD, 416, 401,
+      // and aborted concurrent requests.
+      const pmgr = projectMediaManager(created.manager, projectId);
+      const proxyPath = await pmgr.ensureProxy({
+        sourcePath: created.metadata.assets[0]!.locator,
+        fingerprint: created.metadata.assets[0]!.sha256,
+        fps: 30,
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(pmgr.activeLeaseCount(proxyPath)).toBe(0);
+
       // 200 JSON metadata on /contact-sheet?meta=1
       const metaRes = await fetch(`${sheetUrl}&meta=1`);
       expect(metaRes.status).toBe(200);
@@ -637,5 +664,41 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       forceSoftware: true,
     });
     expect(fs.existsSync(postCancelProxy)).toBe(true);
+
+    // 4. Reject missing, empty, N/A, or malformed frame timestamps rather than filtering them out.
+    expect(() => parseFramePtsOutput('')).toThrow(/PROXY_PTS_PROBE_FAILED/);
+    expect(() => parseFramePtsOutput('0.000000\nN/A\n0.066667')).toThrow(/PROXY_PTS_PROBE_FAILED/);
+    expect(() => parseFramePtsOutput('0.000000\n\n0.066667')).toThrow(/PROXY_PTS_PROBE_FAILED/);
+    expect(() => parseFramePtsOutput('0.000000\nabc\n0.066667')).toThrow(/PROXY_PTS_PROBE_FAILED/);
+
+    // 5. serveDerivedFile releases pre-acquired lease on missing file (404) and empty file (size 0).
+    const emptyFile = path.join(dir, 'empty.mp4');
+    fs.writeFileSync(emptyFile, Buffer.alloc(0));
+    const missingFile = path.join(dir, 'does-not-exist.mp4');
+    const signer = new MediaGrantSigner(Buffer.from('test-secret-0123456789abcdef0123'));
+    const issued = signer.issue('proj-lease-test', 'asset-1');
+    for (const targetPath of [missingFile, emptyFile]) {
+      let released = 0;
+      const fakeReq = { method: 'GET', headers: {} } as never;
+      const fakeRes = {
+        writeHead: () => fakeRes,
+        end: () => fakeRes,
+        on: () => fakeRes,
+        destroy: () => fakeRes,
+      } as never;
+      serveDerivedFile(fakeReq, fakeRes, {
+        url: new URL(`http://127.0.0.1/proxy?grant=${issued.grant}`),
+        metadata: { projectId: 'proj-lease-test' } as never,
+        projectId: 'proj-lease-test',
+        assetId: 'asset-1',
+        signer,
+        filePath: targetPath,
+        contentType: 'video/mp4',
+        acquireLease: () => () => {
+          released += 1;
+        },
+      });
+      expect(released).toBe(1);
+    }
   }, 25_000);
 });

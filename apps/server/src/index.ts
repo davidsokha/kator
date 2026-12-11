@@ -837,16 +837,25 @@ export function handleLocalRequest(
         }
         const handedOffLease = releaseLease;
         releaseLease = undefined;
-        serveDerivedFile(req, res, {
-          url,
-          metadata,
-          projectId,
-          assetId,
-          signer,
-          filePath: result.filePath,
-          contentType: 'video/mp4',
-          acquireLease: () => handedOffLease,
-        });
+        let leaseTransferred = false;
+        try {
+          serveDerivedFile(req, res, {
+            url,
+            metadata,
+            projectId,
+            assetId,
+            signer,
+            filePath: result.filePath,
+            contentType: 'video/mp4',
+            acquireLease: () => {
+              leaseTransferred = true;
+              return handedOffLease;
+            },
+          });
+        } catch (serveErr) {
+          if (!leaseTransferred) handedOffLease();
+          throw serveErr;
+        }
       } catch {
         releaseLease?.();
         if (!res.headersSent && !res.destroyed) {
