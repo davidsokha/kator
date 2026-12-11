@@ -28,7 +28,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p e2e/tsconfig.json --noEmit",
     "test": "vitest run --config ../../vitest.config.ts --root . && node e2e/check-baselines.mjs",
     "test:e2e": "playwright test && node e2e/check-baselines.mjs",
-    "test:e2e:update-baselines": "playwright test visual.e2e.ts --update-snapshots=all && node e2e/check-baselines.mjs --record-pending",
+    "test:e2e:update-baselines": "playwright test visual.e2e.ts template-visual.e2e.ts --update-snapshots=all && node e2e/check-baselines.mjs --record-pending",
     "baselines:check": "node e2e/check-baselines.mjs"
   }
 }

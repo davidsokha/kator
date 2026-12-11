@@ -14,7 +14,7 @@ Gate 4 workspace fixtures and browser interaction tests. They run in Chromium th
 | Command | What it does |
 | --- | --- |
 | `pnpm --filter @kator/web test:e2e` | Runs every spec, then checks the baseline manifest. It never writes a baseline, because `updateSnapshots: 'none'` makes a missing or changed baseline fail. |
-| `pnpm --filter @kator/web test:e2e:update-baselines` | Regenerates screenshot candidates for `visual.e2e.ts` and records new or changed files in `baselines.json` as `pending-owner-review`. Run it only for an intended UI change, then ask the owner to review. |
+| `pnpm --filter @kator/web test:e2e:update-baselines` | Regenerates screenshot candidates for `visual.e2e.ts` and `template-visual.e2e.ts` and records new or changed files in `baselines.json` as `pending-owner-review`. Run it only for an intended UI change, then ask the owner to review. |
 | `pnpm --filter @kator/web baselines:check` | Checks the manifest without a browser. `pnpm test` runs the same check. |
 | `node e2e/check-baselines.mjs --require-approved` | Also fails while any baseline is still pending review. |
 
@@ -51,6 +51,8 @@ Screenshots wait for fonts, for every image to load and for every video to have 
 [`baselines.json`](baselines.json) lists every screenshot with its SHA-256 and a status. Tooling only ever writes `pending-owner-review`. To approve a file, the owner edits its entry (or explicitly instructs the change) to `"status": "approved"` and adds `approvedBy` and `approvedAt`. The check fails if a PNG is unlisted, a listed PNG is missing, or a file no longer matches its recorded hash.
 
 The current 24 baselines were approved by the owner on 2026-12-10 after reviewing the full-resolution candidates generated at commit `314fbfb` (PR A + B + C).
+
+[`template-visual.e2e.ts`](template-visual.e2e.ts) adds six template baselines (Gate 5 PR D): the editorial title, lower third and callout as the preview monitor shows them on a 1920×1080 and a 1080×1920 stage. The templates are placed after the footage, so the capture shows the template layer alone and does not depend on video decoding. The owner approved all six on 2026-12-11 after reviewing the files at `c964f0a`; with the 24 above, 30 baselines are approved.
 
 ## Known gaps
 

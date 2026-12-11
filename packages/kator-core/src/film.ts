@@ -1,4 +1,4 @@
-import type { RationalTime, SafeScalar, TemplateId } from '@kator/contracts';
+import type { RationalTime } from '@kator/contracts';
 import {
   CoreValidationError,
   addRationalTime,
@@ -48,7 +48,6 @@ const CLIP_ELEMENT_RE = /<(video|iframe|img|audio)\b([^>]*)>(?:<\/\1>)?/gi;
 const ATTR_RE = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*"([^"]*)")?/g;
 const VIEWPORT_RE = /<meta\b[^>]*name=["']viewport["'][^>]*content=["']([^"']+)["'][^>]*>/i;
 const FRAGMENT_RE = /^(.*)#t=([^,#]+),([^,#]+)$/;
-const UNSAFE_TEMPLATE_VALUE_RE = /<script\b|javascript:|on[a-z]+\s*=|<iframe\b|<object\b/i;
 
 function parseAttributes(attrText: string): Record<string, string | true> {
   const attrs: Record<string, string | true> = {};
@@ -68,15 +67,6 @@ function escapeHtmlAttr(value: string): string {
     .replaceAll('"', '&quot;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
-}
-
-function escapeHtmlText(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 }
 
 /** Reconstructs exact rational time from persisted 1 ms film.html decimal seconds when within 0.501 ms. */
@@ -302,78 +292,4 @@ export function computeCompositionDuration(doc: ParsedFilmDocument): RationalTim
     }
   }
   return maxEnd;
-}
-
-/** Validates template schema and generates deterministic escaped HTML for Phase 0 templates. */
-export function renderParameterizedTemplate(
-  templateId: TemplateId,
-  version: number,
-  durationSeconds: number,
-  props: Readonly<Record<string, SafeScalar>>,
-): string {
-  if (version !== 1) {
-    throw new CoreValidationError(
-      'TEMPLATE_PROPS_INVALID',
-      `Unsupported version ${String(version)} for template "${templateId}"`,
-    );
-  }
-  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
-    throw new CoreValidationError(
-      'TEMPLATE_PROPS_INVALID',
-      `Template duration must be positive, got ${String(durationSeconds)}`,
-    );
-  }
-
-  for (const [key, rawVal] of Object.entries(props)) {
-    if (typeof rawVal === 'string' && UNSAFE_TEMPLATE_VALUE_RE.test(rawVal)) {
-      throw new CoreValidationError(
-        'TEMPLATE_PROPS_INVALID',
-        `Rejected unsafe markup or script expression in template prop "${key}"`,
-      );
-    }
-  }
-
-  const title = typeof props['text'] === 'string' ? props['text'].trim() : '';
-  const subtitle = typeof props['subtitle'] === 'string' ? props['subtitle'].trim() : '';
-  if (!title) {
-    throw new CoreValidationError(
-      'TEMPLATE_PROPS_INVALID',
-      `Template "${templateId}" requires non-empty string prop "text"`,
-    );
-  }
-
-  const durLiteral = Number(durationSeconds.toFixed(3));
-  return `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<style>
-  html, body { margin: 0; width: 1920px; height: 1080px; background: transparent; overflow: hidden; font-family: Inter, system-ui, sans-serif; }
-  .kator-card { position: absolute; left: 96px; top: 88px; padding: 20px 28px; background: #171916; color: #f0f2e9; border: 1px solid #d3ef8d; }
-  .kator-sub { margin-top: 8px; font-size: 24px; color: #b5bab0; }
-</style>
-</head>
-<body data-template-id="${escapeHtmlAttr(templateId)}" data-template-version="1">
-  <div id="primary" data-frame-id="primary" class="kator-card">
-    <div id="headline" data-frame-id="headline" style="font-size:48px;font-weight:600">${escapeHtmlText(title)}</div>${
-      subtitle
-        ? `\n    <div id="subtitle" data-frame-id="subtitle" class="kator-sub">${escapeHtmlText(subtitle)}</div>`
-        : ''
-    }
-  </div>
-  <script>
-    window.film = {
-      width: 1920,
-      height: 1080,
-      duration: ${String(durLiteral)},
-      frame(t) {
-        const clamped = Math.max(0, Math.min(${String(durLiteral)}, Number(t) || 0));
-        const el = document.getElementById('primary');
-        if (el) el.style.opacity = clamped < 0.25 ? String(clamped / 0.25) : '1';
-      },
-    };
-  </script>
-</body>
-</html>
-`;
 }

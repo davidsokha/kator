@@ -11,9 +11,15 @@ import type {
 } from '@kator/contracts';
 import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
+  TEMPLATE_DURATION_ATTR,
+  templateDurationSeconds,
+  layoutTemplate,
+  normalizeTemplateProps,
+  renderTemplateShot,
+} from './templates.js';
+import {
   computeCompositionDuration,
   parseFilmComposition,
-  renderParameterizedTemplate,
   reconstructRationalSeconds,
   serializeFilmComposition,
   type ParsedClip,
@@ -305,12 +311,8 @@ export function validateEditCommand(raw: unknown): EditCommand {
         'TEMPLATE_PROPS_INVALID',
       );
     }
-    if (typeof props['text'] !== 'string' || !props['text'].trim()) {
-      throw new CoreValidationError(
-        'TEMPLATE_PROPS_INVALID',
-        `Template "${rawTemplateId}" requires non-empty string prop "text"`,
-      );
-    }
+    // Per-template schema: known keys, lengths and characters the template font can draw.
+    normalizeTemplateProps(rawTemplateId as TemplateId, version, props);
     return {
       kind: 'applyTemplate',
       clipId,
@@ -472,6 +474,30 @@ function assertNotLocked(
   }
 }
 
+/**
+ * A template clip's source range stays inside the template: [0, recorded duration]. Clips
+ * from the first template version have no recorded duration, so they may only shrink within
+ * their current range, which is known to lie inside it.
+ */
+function assertTemplateTrim(clip: ParsedClip, sourceIn: RationalTime, sourceOut: RationalTime) {
+  const inSec = rationalTimeToSeconds(sourceIn);
+  const outSec = rationalTimeToSeconds(sourceOut);
+  const duration = templateDurationSeconds(clip.attrs);
+  const fits =
+    duration !== null
+      ? inSec >= 0 && outSec <= duration + 1e-6
+      : compareRationalTime(sourceIn, clip.sourceIn) >= 0 &&
+        compareRationalTime(sourceOut, clip.sourceOut) <= 0;
+  if (!fits) {
+    throw new CoreValidationError(
+      'SOURCE_RANGE_OUT_OF_BOUNDS',
+      duration !== null
+        ? `Template clip "${clip.id}" cannot extend past its ${String(duration)} s template`
+        : `Template clip "${clip.id}" has no recorded duration and can only be shortened`,
+    );
+  }
+}
+
 function resolveAssetForClip(
   metadata: ProjectMetadata,
   clip: ParsedClip,
@@ -620,6 +646,8 @@ function applySingleCommand(
         );
       }
       assertWithinSourceBounds(cmd.sourceIn, cmd.sourceOut, asset.duration);
+    } else {
+      assertTemplateTrim(loc.clip, cmd.sourceIn, cmd.sourceOut);
     }
     loc.track.clips[loc.clipIndex] = updateClipRecord(loc.clip, {
       sourceIn: cmd.sourceIn,
@@ -767,13 +795,22 @@ function applySingleCommand(
       );
     }
 
+    // The layout is checked against the stage this batch leaves in place so far; a later
+    // stage change that no longer fits is reported when the template is drawn.
+    const props = normalizeTemplateProps(cmd.templateId, cmd.version, cmd.props);
+    layoutTemplate(cmd.templateId, props, stage);
     const shotRelPath = `shots/${cmd.clipId}.html`;
-    shotFiles[shotRelPath] = renderParameterizedTemplate(
-      cmd.templateId,
-      cmd.version,
-      durSec,
-      cmd.props,
-    );
+    // Split parts share their template's shot file. Rewriting it would change those parts too.
+    for (const track of tracks) {
+      const sharing = track.clips.find((c) => c.id !== cmd.clipId && c.sourcePath === shotRelPath);
+      if (sharing) {
+        throw new CoreValidationError(
+          'UNSUPPORTED_MUTATION',
+          `Clip "${sharing.id}" shares the template of "${cmd.clipId}"; join the parts or use a new clip id`,
+        );
+      }
+    }
+    shotFiles[shotRelPath] = renderTemplateShot(cmd.templateId, cmd.version, props);
 
     const existingIdx = targetTrack.clips.findIndex((c) => c.id === cmd.clipId);
     const clipRecord: ParsedClip = {
@@ -788,6 +825,7 @@ function applySingleCommand(
       attrs: {
         'data-kator-template': cmd.templateId,
         'data-kator-template-version': String(cmd.version),
+        [TEMPLATE_DURATION_ATTR]: formatMediaFragmentSeconds(cmd.duration, 6),
       },
     };
     if (existingIdx >= 0) {
