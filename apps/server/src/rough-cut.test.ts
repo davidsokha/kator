@@ -410,9 +410,13 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
     expect(resultObj.repair.applied).toBe(true);
     expect(resultObj.warnings.some((w) => w.code === 'DURATION_MISMATCH')).toBe(true);
 
-    // Rejecting leaves canonical state untouched.
+    // Rejecting a repaired proposal leaves canonical state (revision, film.html, locks) unchanged.
+    const beforeReject = pm.readState();
     await pm.rejectProposal(resultObj.proposal.proposalId, 'Not quite');
-    expect(pm.readState().metadata.activeRevision).toBe(rev);
+    const afterReject = pm.readState();
+    expect(afterReject.metadata.activeRevision).toBe(rev);
+    expect(afterReject.filmHtml).toBe(beforeReject.filmHtml);
+    expect(afterReject.metadata.locks).toEqual(beforeReject.metadata.locks);
 
     // Reopen project from disk and verify warnings + repair disclosures are still persisted.
     const reopened = ProjectManager.open(projectDir, runtimeDir).manager;
@@ -653,5 +657,66 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
       rateDenominator: 1,
     });
     expect(doc.tracks[0]!.clips).toHaveLength(2);
+  });
+
+  it('persists zero proposal rows when inward-quantization repair leaves no positive interval', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-rc-fail-'));
+    tempDirs.push(root);
+    const projectDir = path.join(root, 'MixedFail.kator');
+    const runtimeDir = path.join(root, 'runtime');
+    const originalsDir = path.join(root, 'originals');
+    fs.mkdirSync(originalsDir, { recursive: true });
+    const mediaPath = path.join(originalsDir, 'c24.mp4');
+    const buf = Buffer.from('synthetic-24fps');
+    fs.writeFileSync(mediaPath, buf);
+
+    const metadata: ProjectMetadata = {
+      schemaVersion: 1,
+      projectId: 'proj-rc-fail',
+      name: 'Mixed Fail',
+      defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+      activeRevision: 'rev-0001',
+      locks: [],
+      assets: [
+        {
+          assetId: 'asset-24',
+          aliasPath: 'assets/originals/c24.mp4',
+          locator: mediaPath,
+          sha256: sha256Hex(buf),
+          duration: createRationalTime('240', 24, 1),
+          codec: 'h264',
+          width: 1920,
+          height: 1080,
+          readOnly: true,
+        },
+      ],
+    };
+    const initialFilmHtml = `<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head>
+<body><section id="v1"></section></body></html>`;
+    const pm = ProjectManager.initialize({ projectDir, runtimeDir, metadata, initialFilmHtml });
+    const router = new ScopedProjectToolRouter(pm);
+
+    await expect(
+      router.execute({
+        sessionId: 'sess-fail-repair',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: 'rev-0001',
+          summary: 'Unrepairable tiny 24fps interval',
+          segments: [
+            {
+              mediaId: 'asset-24',
+              sourceIn: createRationalTime('2', 24, 1),
+              sourceOut: createRationalTime('3', 24, 1),
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'SOURCE_RANGE_OUT_OF_BOUNDS' });
+
+    expect(pm.store.listProposals('proj-rc-fail')).toHaveLength(0);
+    expect(pm.readState().metadata.activeRevision).toBe('rev-0001');
   });
 });

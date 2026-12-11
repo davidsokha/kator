@@ -459,7 +459,8 @@ describe('compileAndLintRoughCut', () => {
     });
     expect(appended.warnings.some((w) => w.code === 'DURATION_MISMATCH')).toBe(false);
 
-    // Exact rational overlap: clip A ends at 10/30, clip B starts at 7/24 (< 10/30).
+    // Exact rational overlap that 30fps rounding would miss:
+    // Clip A ends at 10/30s (333.333ms -> frame 10), Clip B starts at 13/40s (325ms -> round(9.75)=frame 10).
     const doc = parseFilmComposition(EMPTY_FILM, TB);
     const v1 = doc.tracks[0]!;
     const overlappingDoc = {
@@ -486,7 +487,7 @@ describe('compileAndLintRoughCut', () => {
               sourcePath: 'assets/originals/b.mp4',
               sourceIn: f(0),
               sourceOut: f(30),
-              at: createRationalTime('7', 24, 1),
+              at: createRationalTime('13', 40, 1),
               disabled: false,
               attrs: {},
             },
