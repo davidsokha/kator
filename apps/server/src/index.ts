@@ -24,7 +24,7 @@ import {
   MEDIA_CONTACT_SHEET_ROUTE,
   MEDIA_PROXY_ROUTE,
   type MediaProxyManager,
-  cancelProjectMediaJobs,
+  cancelProjectMediaJobsAndWait,
   projectMediaManager,
   serveDerivedFile,
 } from './media-proxy.js';
@@ -823,24 +823,41 @@ export function handleLocalRequest(
         : 30;
     const manager = proxyManagerFor(runtime, projectId);
     void (async () => {
+      let releaseLease: (() => void) | undefined;
       try {
-        const proxyPath = await manager.ensureProxy({
+        const result = await manager.ensureProxyWithLease({
           sourcePath: asset.locator,
           fingerprint: asset.sha256,
           fps: assetFps,
         });
-        if (res.destroyed || res.writableEnded) return;
-        serveDerivedFile(req, res, {
-          url,
-          metadata,
-          projectId,
-          assetId,
-          signer,
-          filePath: proxyPath,
-          contentType: 'video/mp4',
-          acquireLease: (p) => manager.acquireLease(p),
-        });
+        releaseLease = result.releaseLease;
+        if (res.destroyed || res.writableEnded) {
+          releaseLease();
+          return;
+        }
+        const handedOffLease = releaseLease;
+        releaseLease = undefined;
+        let leaseTransferred = false;
+        try {
+          serveDerivedFile(req, res, {
+            url,
+            metadata,
+            projectId,
+            assetId,
+            signer,
+            filePath: result.filePath,
+            contentType: 'video/mp4',
+            acquireLease: () => {
+              leaseTransferred = true;
+              return handedOffLease;
+            },
+          });
+        } catch (serveErr) {
+          if (!leaseTransferred) handedOffLease();
+          throw serveErr;
+        }
       } catch {
+        releaseLease?.();
         if (!res.headersSent && !res.destroyed) {
           writeJson(res, 503, { error: 'PROXY_UNAVAILABLE' });
         }
@@ -1115,7 +1132,7 @@ export async function startLocalServer(
     url: `http://${formattedHost}:${String(actualPort)}`,
     close: async () => {
       if (runtime) {
-        cancelProjectMediaJobs(runtime.projectManager);
+        await cancelProjectMediaJobsAndWait(runtime.projectManager);
         await mediaExportManagers.get(runtime)?.cancelAllAndWait();
       }
       // Kill running ffmpeg work first, so its pending requests finish and do not hold the

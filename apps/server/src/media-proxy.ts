@@ -30,8 +30,9 @@ import {
  * `fingerprint + profile + algorithmVersion`. Originals are strictly read-only and never modified.
  */
 
-export const PROXY_ALGORITHM_VERSION = 'kator-proxy-v1';
+export const PROXY_ALGORITHM_VERSION = 'kator-proxy-v2';
 export const CONTACT_SHEET_ALGORITHM_VERSION = 'kator-sheet-v1';
+const MAX_PROBE_OUTPUT_BYTES = 16 * 1024 * 1024;
 /** Agent frame sheets; v2 verifies decoded frame timestamps, so v1 sheets are never reused. */
 export const FRAME_SHEET_VERSION = 'frames-v2';
 export const DEFAULT_PROXY_MAX_HEIGHT = 540;
@@ -258,8 +259,9 @@ function runFfmpeg(
       } catch {
         // Process may already have exited.
       }
-      // Fallback guard if OS never delivers close after SIGKILL.
-      setTimeout(() => finish(err), 2000).unref();
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(err);
+      }
     };
 
     const onAbort = () => killAndWait(new Error('FFmpeg job aborted'));
@@ -447,6 +449,7 @@ export function assertSupportedSourceTiming(
         { stdio: ['ignore', 'pipe', 'pipe'] },
       );
       const stdoutChunks: Buffer[] = [];
+      let stdoutBytes = 0;
       let settled = false;
       let pendingError: Error | null = null;
 
@@ -470,7 +473,9 @@ export function assertSupportedSourceTiming(
         } catch {
           // Already exited.
         }
-        setTimeout(() => finish(err), 2000).unref();
+        if (child.exitCode !== null || child.signalCode !== null) {
+          finish(err);
+        }
       };
 
       const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
@@ -480,7 +485,14 @@ export function assertSupportedSourceTiming(
         timeoutMs,
       );
 
-      child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdoutBytes += chunk.length;
+        if (stdoutBytes > MAX_PROBE_OUTPUT_BYTES) {
+          killAndWait(new Error('SOURCE_TIMING_PROBE_FAILED'));
+          return;
+        }
+        stdoutChunks.push(chunk);
+      });
       child.on('error', () => finish(pendingError ?? new Error('SOURCE_TIMING_PROBE_FAILED')));
       child.on('close', (code) => {
         if (pendingError) {
@@ -527,6 +539,163 @@ export function assertSupportedSourceTiming(
       });
     },
   );
+}
+
+/**
+ * Extracts decoded video frame presentation timestamps (`pts_time`) asynchronously via ffprobe.
+ */
+function probeVideoFramePts(
+  filePath: string,
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  } = {},
+): Promise<number[]> {
+  const bin = options.ffprobeBin ?? 'ffprobe';
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  return new Promise<number[]>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new Error('FFprobe job aborted'));
+      return;
+    }
+    const child = spawn(
+      bin,
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'frame=pts_time',
+        '-of',
+        'default=noprint_wrappers=1:nokey=1',
+        filePath,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let settled = false;
+    let pendingError: Error | null = null;
+
+    const finish = (err?: Error, values?: number[]) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(values!);
+    };
+
+    const killAndWait = (err: Error) => {
+      if (pendingError) return;
+      pendingError = err;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(err);
+      }
+    };
+
+    const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => killAndWait(new Error('PROXY_PTS_PROBE_FAILED')), timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > MAX_PROBE_OUTPUT_BYTES) {
+        killAndWait(new Error('PROXY_PTS_PROBE_FAILED'));
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+    child.on('error', () => finish(pendingError ?? new Error('PROXY_PTS_PROBE_FAILED')));
+    child.on('close', (code) => {
+      if (pendingError) {
+        finish(pendingError);
+        return;
+      }
+      if (code !== 0) {
+        finish(new Error('PROXY_PTS_PROBE_FAILED'));
+        return;
+      }
+      const raw = Buffer.concat(stdoutChunks).toString('utf8').trim();
+      if (!raw) {
+        finish(new Error('PROXY_PTS_PROBE_FAILED'));
+        return;
+      }
+      try {
+        const pts = parseFramePtsOutput(raw);
+        finish(undefined, pts);
+      } catch (parseErr) {
+        finish(parseErr instanceof Error ? parseErr : new Error('PROXY_PTS_PROBE_FAILED'));
+      }
+    });
+  });
+}
+
+/**
+ * Parses `ffprobe -show_entries frame=pts_time` output strictly, rejecting empty,
+ * missing (`N/A`), or non-finite timestamps rather than silently filtering them.
+ */
+export function parseFramePtsOutput(raw: string): number[] {
+  const trimmedRaw = raw.trim();
+  if (!trimmedRaw) {
+    throw new Error('PROXY_PTS_PROBE_FAILED');
+  }
+  const lines = trimmedRaw.split(/\r?\n/);
+  const pts: number[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed === 'N/A') {
+      throw new Error('PROXY_PTS_PROBE_FAILED');
+    }
+    const value = Number(trimmed);
+    if (!Number.isFinite(value)) {
+      throw new Error('PROXY_PTS_PROBE_FAILED');
+    }
+    pts.push(value);
+  }
+  return pts;
+}
+
+/**
+ * Validates exact per-frame source-to-proxy presentation timestamp (PTS) equivalence.
+ * Probes source and proxy sequentially (so no subprocess outlives a failure), requires
+ * exact frame-count equality, and checks every frame's PTS drift (<= `maxDriftSeconds`,
+ * default 0.025 s) before publishing a proxy.
+ */
+export async function verifyFramePtsEquivalence(
+  sourcePath: string,
+  proxyPath: string,
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly maxDriftSeconds?: number;
+  } = {},
+): Promise<{ readonly frameCount: number; readonly maxDriftSeconds: number }> {
+  const maxAllowed = options.maxDriftSeconds ?? 0.025;
+  const sourcePts = await probeVideoFramePts(sourcePath, options);
+  const proxyPts = await probeVideoFramePts(proxyPath, options);
+  if (sourcePts.length === 0 || proxyPts.length === 0) {
+    throw new Error('PROXY_PTS_PROBE_FAILED');
+  }
+  if (sourcePts.length !== proxyPts.length) {
+    throw new Error('PROXY_PTS_FRAME_COUNT_MISMATCH');
+  }
+  let maxDrift = 0;
+  for (let i = 0; i < sourcePts.length; i += 1) {
+    const drift = Math.abs(proxyPts[i]! - sourcePts[i]!);
+    if (drift > maxDrift) maxDrift = drift;
+    if (drift > maxAllowed) {
+      throw new Error('PROXY_PTS_DRIFT');
+    }
+  }
+  return { frameCount: sourcePts.length, maxDriftSeconds: maxDrift };
 }
 
 /** Checks that `dir` has at least `minBytes` of available disk headroom. */
@@ -603,6 +772,7 @@ export class MediaProxyManager {
   readonly #inflight = new Map<string, Promise<string>>();
   readonly #leaseCounts = new Map<string, number>();
   readonly #activeControllers = new Set<AbortController>();
+  readonly #activeJobPromises = new Set<Promise<unknown>>();
   #probePromise: Promise<EncoderProbeResult> | null = null;
 
   constructor(options: {
@@ -647,6 +817,11 @@ export class MediaProxyManager {
     return new Set(this.#leaseCounts.keys());
   }
 
+  /** Returns the current active lease count for `filePath` (used by lifecycle/eviction tests). */
+  activeLeaseCount(filePath: string): number {
+    return this.#leaseCounts.get(filePath) ?? 0;
+  }
+
   /** Cancels all active and queued background media jobs (e.g. on server shutdown). */
   cancelAll(): void {
     for (const ac of this.#activeControllers) {
@@ -655,6 +830,15 @@ export class MediaProxyManager {
     this.#activeControllers.clear();
     while (this.#waiting.length > 0) {
       this.#waiting.shift()?.reject(new Error('FFmpeg job cancelled'));
+    }
+  }
+
+  /** Cancels all active/queued jobs and awaits confirmed subprocess termination. */
+  async cancelAllAndWait(): Promise<void> {
+    const pending = [...this.#activeJobPromises];
+    this.cancelAll();
+    if (pending.length > 0) {
+      await Promise.allSettled(pending);
     }
   }
 
@@ -686,12 +870,15 @@ export class MediaProxyManager {
     }
     this.#activeControllers.add(controller);
     this.#running += 1;
+    const jobPromise = withSharedMediaJobSlot(() => task(controller.signal), {
+      maxQueued: this.#maxQueuedJobs,
+      signal: controller.signal,
+    });
+    this.#activeJobPromises.add(jobPromise);
     try {
-      return await withSharedMediaJobSlot(() => task(controller.signal), {
-        maxQueued: this.#maxQueuedJobs,
-        signal: controller.signal,
-      });
+      return await jobPromise;
     } finally {
+      this.#activeJobPromises.delete(jobPromise);
       this.#activeControllers.delete(controller);
       externalSignal?.removeEventListener('abort', onExternalAbort);
       this.#running -= 1;
@@ -844,7 +1031,7 @@ export class MediaProxyManager {
             throw err;
           }
         }
-        // Validate output proxy timing equivalence before atomic publication.
+        // Validate output proxy timing and per-frame PTS equivalence before atomic publication.
         const proxyTiming = await assertSupportedSourceTiming(tmpPath, { signal: jobSignal });
         if (
           timing.durationSeconds !== null &&
@@ -853,8 +1040,38 @@ export class MediaProxyManager {
         ) {
           throw new Error('PROXY_TIMING_MISMATCH');
         }
+        await verifyFramePtsEquivalence(input.sourcePath, tmpPath, { signal: jobSignal });
       },
     });
+  }
+
+  /**
+   * Generates or reuses a 540p proxy and atomically transfers a caller lease before the
+   * generation lease is released, preventing cache eviction before HTTP streaming starts.
+   */
+  async ensureProxyWithLease(input: {
+    readonly sourcePath: string;
+    readonly fingerprint: string;
+    readonly fps?: number;
+    readonly forceSoftware?: boolean;
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly filePath: string; readonly releaseLease: () => void }> {
+    const gop = computeShortGopFrames(input.fps ?? 30);
+    const key = buildDerivedCacheKey({
+      fingerprint: input.fingerprint,
+      profile: `540p-h264-g${String(gop)}`,
+      algorithmVersion: PROXY_ALGORITHM_VERSION,
+    });
+    const expectedPath = path.join(this.#cacheDir, `kator-proxy-${key}.mp4`);
+    // Acquire caller lease BEFORE generation finishes so there is zero eviction window.
+    const releaseLease = this.acquireLease(expectedPath);
+    try {
+      const filePath = await this.ensureProxy(input);
+      return { filePath, releaseLease };
+    } catch (err) {
+      releaseLease();
+      throw err;
+    }
   }
 
   /**
@@ -1090,6 +1307,11 @@ export function cancelProjectMediaJobs(owner: object): void {
   projectMediaManagers.get(owner)?.cancelAll();
 }
 
+/** Cancels the project's media jobs and awaits confirmed subprocess termination. */
+export async function cancelProjectMediaJobsAndWait(owner: object): Promise<void> {
+  await projectMediaManagers.get(owner)?.cancelAllAndWait();
+}
+
 function rejectJson(res: ServerResponse, status: number, code: string): void {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
@@ -1117,80 +1339,90 @@ export function serveDerivedFile(
     readonly acquireLease?: ((filePath: string) => () => void) | undefined;
   },
 ): void {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    rejectJson(res, 405, 'METHOD_NOT_ALLOWED');
-    return;
-  }
-  if (req.headers['sec-fetch-site'] === 'cross-site') {
-    rejectJson(res, 403, 'FORBIDDEN_ORIGIN');
-    return;
-  }
-  if (
-    input.projectId !== input.metadata.projectId ||
-    !input.signer.verify(input.url.searchParams.get('grant'), input.projectId, input.assetId)
-  ) {
-    rejectJson(res, 401, 'UNAUTHORIZED');
-    return;
-  }
-
-  let fd: number;
-  try {
-    fd = fs.openSync(input.filePath, fs.constants.O_RDONLY);
-  } catch {
-    rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
-    return;
-  }
-  let size: number;
-  try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) throw new Error('not a regular file');
-    size = stat.size;
-  } catch {
-    fs.closeSync(fd);
-    rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
-    return;
-  }
-
-  const headers: Record<string, string> = {
-    'content-type': input.contentType,
-    'accept-ranges': 'bytes',
-    'cache-control': 'private, no-store',
-    'x-content-type-options': 'nosniff',
-    'cross-origin-resource-policy': 'cross-origin',
-  };
-  const range = parseByteRange(
-    typeof req.headers.range === 'string' ? req.headers.range : undefined,
-    size,
-  );
-  if (range === 'unsatisfiable') {
-    fs.closeSync(fd);
-    res.writeHead(416, { ...headers, 'content-range': `bytes */${String(size)}` });
-    res.end();
-    return;
-  }
-  const start = range?.start ?? 0;
-  const end = range?.end ?? size - 1;
-  res.writeHead(range ? 206 : 200, {
-    ...headers,
-    'content-length': String(size === 0 ? 0 : end - start + 1),
-    ...(range ? { 'content-range': `bytes ${String(start)}-${String(end)}/${String(size)}` } : {}),
-  });
-  if (req.method === 'HEAD' || size === 0) {
-    fs.closeSync(fd);
-    res.end();
-    return;
-  }
   const releaseLease = input.acquireLease?.(input.filePath);
-  const stream = fs.createReadStream('', { fd, start, end, autoClose: true });
   const releaseOnce = () => releaseLease?.();
-  stream.on('error', () => {
-    releaseOnce();
-    res.destroy();
-  });
-  stream.on('close', releaseOnce);
-  res.on('close', () => {
-    releaseOnce();
-    stream.destroy();
-  });
-  stream.pipe(res);
+  let streamStarted = false;
+  try {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      rejectJson(res, 405, 'METHOD_NOT_ALLOWED');
+      return;
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      rejectJson(res, 403, 'FORBIDDEN_ORIGIN');
+      return;
+    }
+    if (
+      input.projectId !== input.metadata.projectId ||
+      !input.signer.verify(input.url.searchParams.get('grant'), input.projectId, input.assetId)
+    ) {
+      rejectJson(res, 401, 'UNAUTHORIZED');
+      return;
+    }
+
+    let fd: number;
+    try {
+      fd = fs.openSync(input.filePath, fs.constants.O_RDONLY);
+    } catch {
+      rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
+      return;
+    }
+    let size: number;
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) throw new Error('not a regular file');
+      size = stat.size;
+    } catch {
+      fs.closeSync(fd);
+      rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
+      return;
+    }
+
+    const headers: Record<string, string> = {
+      'content-type': input.contentType,
+      'accept-ranges': 'bytes',
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+      'cross-origin-resource-policy': 'cross-origin',
+    };
+    const range = parseByteRange(
+      typeof req.headers.range === 'string' ? req.headers.range : undefined,
+      size,
+    );
+    if (range === 'unsatisfiable') {
+      fs.closeSync(fd);
+      res.writeHead(416, { ...headers, 'content-range': `bytes */${String(size)}` });
+      res.end();
+      return;
+    }
+    const start = range?.start ?? 0;
+    const end = range?.end ?? size - 1;
+    res.writeHead(range ? 206 : 200, {
+      ...headers,
+      'content-length': String(size === 0 ? 0 : end - start + 1),
+      ...(range
+        ? { 'content-range': `bytes ${String(start)}-${String(end)}/${String(size)}` }
+        : {}),
+    });
+    if (req.method === 'HEAD' || size === 0) {
+      fs.closeSync(fd);
+      res.end();
+      return;
+    }
+    streamStarted = true;
+    const stream = fs.createReadStream('', { fd, start, end, autoClose: true });
+    stream.on('error', () => {
+      releaseOnce();
+      res.destroy();
+    });
+    stream.on('close', releaseOnce);
+    res.on('close', () => {
+      releaseOnce();
+      stream.destroy();
+    });
+    stream.pipe(res);
+  } finally {
+    if (!streamStarted) {
+      releaseOnce();
+    }
+  }
 }
