@@ -229,7 +229,7 @@ Tested implementation: `09c24eb`, on `main` at `6c4be64`. Owner approvals (2026-
 | Fail closed | A missing shot file refuses export; a stage too small for templates gives HTTP 422 for the preview and a failed export with the same reason |
 | Preview | jsdom tests cover opacity from the playhead (including backwards scrubbing), split parts, hidden tracks, templates beneath the shown clip, no image from another revision, explicit pending and error states, and no extra element when a project has no templates. Two Playwright tests show each template above the video at full opacity, none outside its interval, a 360×640 stage and a track hidden through the editor control |
 | Originals | The export test's original video hash is unchanged |
-| Baselines | All 24 approved baselines unchanged; no baseline added |
+| Baselines | All 24 approved baselines unchanged. Six template candidates were added after review (see below), pending owner approval |
 
 **Owner review images (not baselines).** Exported MP4 frames over `testsrc2` footage show each template mid-interval. Raster PNGs cover all nine template and stage combinations. Preview screenshots come from the Playwright run. In the headless Chromium build, the synthetic H.264 footage under the template appears black in those screenshots. The images were sent to the owner with the PR and are not committed.
 
@@ -241,4 +241,27 @@ Tested implementation: `09c24eb`, on `main` at `6c4be64`. Owner approvals (2026-
 | `pnpm --filter @kator/server test` | 137 passed, 5 live tests skipped |
 | `pnpm --filter @kator/web test:e2e` | 39 passed (3.1 min), including the 2 new template tests, against the 24 approved baselines |
 
-**Known limits:** see ADR-G5-03. A stage change that a template no longer fits is accepted, then reported by the preview and export. Element overrides on template clips are not drawn. Templates share `v1` with footage and stack by clip order. Latin script only. No live provider calls were made.
+### Review fixes (changes requested on `f41962d`)
+
+The owner kept the architecture (shared FFmpeg PNG renderer, pinned font, existing cache) and asked for four targeted fixes, regression tests and viewable screenshots. No renderer, dependency, template or live provider call was added.
+
+| Finding | Fix | Regression test |
+| --- | --- | --- |
+| P1: legacy template duration lost through trim and split | `resolveTemplateDurationSeconds`: the recorded attribute, else the first-version shot file's own `duration`, else an explicit refusal ("apply the template again"); no timing is invented. The server sends the duration with the preview PNG (`x-kator-template-duration`), so preview and export read it from one place | Core: resolution order and refusal. Server: an already-split legacy clip fades by the shot's 1 s duration in export; a legacy shot without a duration fails export with the reason. Web: the preview fades by the server-reported duration, not the clip range |
+| P1: preview and export stacking disagree when pictures overlap | `activeTemplates` covers a template below the topmost visible picture at the playhead, in composition order, whichever clip the monitor plays | Web: picture A, title, picture B overlapping → title covered; uncovered once B ends; a later-track picture covers; a hidden picture does not |
+| P2: preview load cap vs. server queue | On-screen templates load first, then the nearest others, at most 12 and 2 in flight. `MEDIA_JOB_QUEUE_FULL` and network failures retry with back-off, then show an explicit busy badge and keep retrying every 10 s. Beyond 12 overlapping templates a warning says export draws all | Web: on-screen first, concurrency 2, 12 loaded; retry then success; busy badge then recovery; over-limit warning |
+| P2: trims bypass template validation; split parts share a shot | Trim of a template clip must stay within `[0, duration]` (in-point ≥ 0, out-point ≤ duration); a legacy clip without a duration can only shorten. `applyTemplate` on a clip whose shot file another clip shares is refused | Core: trim past the template's end refused, shortening accepted; legacy extend refused; rewriting one split part refused, and a new clip ID writes only its own shot file |
+
+The template fixtures also found a preview defect. Over an empty stage, the monitor's placeholder text ("Paused", project name and timecode) showed through the translucent title band, which export does not draw. The placeholder is now omitted while a template is on screen, with a web regression test.
+
+**Template baselines for owner approval.** `apps/web/e2e/template-visual.e2e.ts` captures the three templates in the preview at 1920×1080 and 1080×1920 (six files under `apps/web/e2e/__screenshots__/template-visual.e2e.ts/`). The templates sit after the footage, so the files show the template layer without depending on video decoding. They are recorded in `baselines.json` as `pending-owner-review`. The 24 approved files and their hashes are unchanged. Exported MP4 frames over real footage at both stages were produced for review and are not committed.
+
+| Check at `0b159a0` | Outcome |
+| --- | --- |
+| `pnpm fmt:check`, `pnpm check:baseline`, `pnpm typecheck`, `pnpm build` | Passed |
+| `pnpm --filter @kator/contracts test` / `@kator/core test` | 1 / 62 passed |
+| `pnpm --filter @kator/web test` | 152 passed; manifest matches 30 files (24 approved, 6 pending owner review) |
+| `pnpm --filter @kator/server test` | 138 passed, 5 live tests skipped when `media-proxy.test.ts` runs alone. In four whole-suite local runs with the host's load average at 14–21 on 12 cores (unrelated builds), its 540p proxy case hit the 5 s test timeout; it also did so with the template tests excluded. The timeout was not changed; CI gives the clean-runner result |
+| `pnpm --filter @kator/web test:e2e` | 41 passed (3.9 min), including the 2 template fixtures. An earlier run under the same host load failed 2 tests at the 10 s expect timeout; both passed on rerun alone and in the full rerun |
+
+**Known limits:** see ADR-G5-03. A stage change that a template no longer fits is accepted, then reported by the preview and export. Element overrides on template clips are not drawn. Templates share `v1` with footage and stack by clip order. First-version clips whose duration cannot be recovered must be applied again. Latin script only. No live provider calls were made.
