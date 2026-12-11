@@ -889,23 +889,16 @@ export async function callNativeKatorTool(
           baseRevision: ctx.baseRevision,
           requestId: `${ctx.provider}-rc-${ctx.sessionId}-${randomUUID().slice(0, 8)}`,
         })) as {
-          readonly proposalId: string;
-          readonly status: ProposalRecord['status'];
-          readonly summary: string;
+          readonly proposal: ProposalRecord;
           readonly warnings?: readonly unknown[];
           readonly repair?: unknown;
         };
-        // Mark turn as having staged a proposal once the router succeeds.
-        state.stagedProposal = {
-          proposalId: stagedResult.proposalId,
-          status: stagedResult.status,
-          summary: stagedResult.summary,
-        } as ProposalRecord;
+        state.stagedProposal = stagedResult.proposal;
         return {
           isError: false,
           text: JSON.stringify({
-            proposalId: stagedResult.proposalId,
-            status: stagedResult.status,
+            proposalId: stagedResult.proposal.proposalId,
+            status: stagedResult.proposal.status,
             warnings: stagedResult.warnings ?? [],
             repair: stagedResult.repair ?? { attempted: false, applied: false, notes: [] },
             note: 'Staged for review. Kator applies it only after the user approves.',

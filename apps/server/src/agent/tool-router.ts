@@ -89,8 +89,58 @@ function notFound(message: string): UiCommandResult {
   return { ok: false, error: { code: 'NOT_FOUND', message } };
 }
 
+const MAX_ROUGH_CUT_SECONDS = 86400;
+const ROUGH_CUT_TOP_KEYS = new Set([
+  'baseRevision',
+  'summary',
+  'requestId',
+  'mode',
+  'trackId',
+  'targetDurationSeconds',
+  'segments',
+  'overlays',
+]);
+const ROUGH_CUT_SEGMENT_KEYS = new Set([
+  'assetId',
+  'shotId',
+  'mediaId',
+  'sourceIn',
+  'sourceOut',
+  'durationSeconds',
+]);
+const ROUGH_CUT_OVERLAY_KEYS = new Set(['templateId', 'props', 'atSeconds', 'durationSeconds']);
+
+function assertAllowedKeys(
+  record: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
+  label: string,
+): void {
+  for (const key of Object.keys(record)) {
+    if (!allowed.has(key) || key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        `Unexpected property "${key}" in ${label}`,
+        400,
+      );
+    }
+  }
+}
+
+function assertBoundedString(value: unknown, label: string, maxLength: number): string {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > maxLength) {
+    throw new ServerOperationError(
+      'UNSUPPORTED_MUTATION',
+      `${label} must be a non-empty string of at most ${String(maxLength)} characters`,
+      400,
+    );
+  }
+  return value.trim();
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
 }
 
 function parseRationalArg(value: unknown, label: string): RationalTime {
@@ -281,8 +331,11 @@ export class ScopedProjectToolRouter {
           403,
         );
       }
+      assertAllowedKeys(args as Record<string, unknown>, ROUGH_CUT_TOP_KEYS, 'assemble_rough_cut');
       const baseRevision =
-        typeof args['baseRevision'] === 'string' && args['baseRevision'].trim()
+        typeof args['baseRevision'] === 'string' &&
+        args['baseRevision'].trim() &&
+        args['baseRevision'].trim().length <= 128
           ? args['baseRevision'].trim()
           : '';
       if (!baseRevision) {
@@ -292,10 +345,7 @@ export class ScopedProjectToolRouter {
           409,
         );
       }
-      const summary =
-        typeof args['summary'] === 'string' && args['summary'].trim()
-          ? args['summary'].trim().slice(0, 240)
-          : 'Rough cut assembly';
+      const summary = assertBoundedString(args['summary'], 'assemble_rough_cut.summary', 240);
       const requestId =
         typeof args['requestId'] === 'string' && args['requestId'].trim()
           ? args['requestId'].trim()
@@ -315,8 +365,8 @@ export class ScopedProjectToolRouter {
       }
 
       const trackId =
-        typeof args['trackId'] === 'string' && args['trackId'].trim()
-          ? args['trackId'].trim()
+        args['trackId'] !== undefined
+          ? assertBoundedString(args['trackId'], 'assemble_rough_cut.trackId', 128)
           : undefined;
 
       const rawTargetDuration = args['targetDurationSeconds'];
@@ -325,11 +375,12 @@ export class ScopedProjectToolRouter {
         if (
           typeof rawTargetDuration !== 'number' ||
           !Number.isFinite(rawTargetDuration) ||
-          rawTargetDuration <= 0
+          rawTargetDuration <= 0 ||
+          rawTargetDuration > MAX_ROUGH_CUT_SECONDS
         ) {
           throw new ServerOperationError(
             'SOURCE_RANGE_OUT_OF_BOUNDS',
-            'targetDurationSeconds must be a positive finite number',
+            `targetDurationSeconds must be in (0, ${String(MAX_ROUGH_CUT_SECONDS)}]`,
             400,
           );
         }
@@ -354,22 +405,57 @@ export class ScopedProjectToolRouter {
             400,
           );
         }
+        assertAllowedKeys(rawSeg, ROUGH_CUT_SEGMENT_KEYS, `segments[${String(index)}]`);
         const clipId = `rc-seg-${String(index + 1).padStart(2, '0')}-${batchTag}`;
         const rawDur = rawSeg['durationSeconds'];
         let durationSeconds: number | undefined;
         if (rawDur !== undefined) {
-          if (typeof rawDur !== 'number' || !Number.isFinite(rawDur) || rawDur <= 0) {
+          if (
+            typeof rawDur !== 'number' ||
+            !Number.isFinite(rawDur) ||
+            rawDur <= 0 ||
+            rawDur > MAX_ROUGH_CUT_SECONDS
+          ) {
             throw new ServerOperationError(
               'SOURCE_RANGE_OUT_OF_BOUNDS',
-              `Segment ${String(index + 1)} durationSeconds must be a positive finite number`,
+              `Segment ${String(index + 1)} durationSeconds must be in (0, ${String(MAX_ROUGH_CUT_SECONDS)}]`,
               400,
             );
           }
           durationSeconds = rawDur;
         }
 
-        if (rawSeg['shotId'] !== undefined) {
-          if (typeof rawSeg['assetId'] !== 'string' || !rawSeg['assetId'].trim()) {
+        const hasCandidateFields =
+          rawSeg['shotId'] !== undefined || rawSeg['assetId'] !== undefined;
+        const hasExplicitFields =
+          rawSeg['mediaId'] !== undefined ||
+          rawSeg['sourceIn'] !== undefined ||
+          rawSeg['sourceOut'] !== undefined;
+
+        if (hasCandidateFields && hasExplicitFields) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            `Segment ${String(index + 1)} must specify either (assetId, shotId) or (mediaId, sourceIn, sourceOut), not both`,
+            400,
+          );
+        }
+        if (!hasCandidateFields && !hasExplicitFields) {
+          throw new ServerOperationError(
+            'MISSING_ASSET',
+            `Segment ${String(index + 1)} requires (assetId, shotId) or (mediaId, sourceIn, sourceOut)`,
+            400,
+          );
+        }
+
+        if (hasCandidateFields) {
+          if (
+            typeof rawSeg['assetId'] !== 'string' ||
+            !rawSeg['assetId'].trim() ||
+            rawSeg['assetId'].trim().length > 128 ||
+            typeof rawSeg['shotId'] !== 'string' ||
+            !rawSeg['shotId'].trim() ||
+            rawSeg['shotId'].trim().length > 128
+          ) {
             throw new ServerOperationError(
               'MISSING_ASSET',
               `Segment ${String(index + 1)} must include both assetId and shotId`,
@@ -378,8 +464,8 @@ export class ScopedProjectToolRouter {
           }
           const { asset, candidate } = resolveShotCandidate(
             metadata,
-            rawSeg['assetId'],
-            rawSeg['shotId'],
+            rawSeg['assetId'].trim(),
+            rawSeg['shotId'].trim(),
           );
           return {
             clipId,
@@ -392,14 +478,14 @@ export class ScopedProjectToolRouter {
         }
 
         const mediaId = rawSeg['mediaId'];
-        if (typeof mediaId !== 'string' || !mediaId.trim()) {
+        if (typeof mediaId !== 'string' || !mediaId.trim() || mediaId.trim().length > 128) {
           throw new ServerOperationError(
             'MISSING_ASSET',
-            `Segment ${String(index + 1)} requires (assetId, shotId) or (mediaId, sourceIn, sourceOut)`,
+            `Segment ${String(index + 1)} requires a valid mediaId`,
             400,
           );
         }
-        const asset = metadata.assets.find((a) => a.assetId === mediaId);
+        const asset = metadata.assets.find((a) => a.assetId === mediaId.trim());
         if (!asset) {
           throw new ServerOperationError('MISSING_ASSET', `Unknown mediaId "${mediaId}"`, 404);
         }
@@ -455,6 +541,7 @@ export class ScopedProjectToolRouter {
               400,
             );
           }
+          assertAllowedKeys(rawOvl, ROUGH_CUT_OVERLAY_KEYS, `overlays[${String(index)}]`);
           const templateId = rawOvl['templateId'] as TemplateId;
           const props = rawOvl['props'];
           const atSeconds = rawOvl['atSeconds'];
@@ -470,13 +557,15 @@ export class ScopedProjectToolRouter {
             typeof atSeconds !== 'number' ||
             !Number.isFinite(atSeconds) ||
             atSeconds < 0 ||
+            atSeconds > MAX_ROUGH_CUT_SECONDS ||
             typeof durationSeconds !== 'number' ||
             !Number.isFinite(durationSeconds) ||
-            durationSeconds <= 0
+            durationSeconds <= 0 ||
+            durationSeconds > MAX_ROUGH_CUT_SECONDS
           ) {
             throw new ServerOperationError(
               'SOURCE_RANGE_OUT_OF_BOUNDS',
-              `Overlay ${String(index + 1)} requires non-negative atSeconds and positive durationSeconds`,
+              `Overlay ${String(index + 1)} requires atSeconds in [0, ${String(MAX_ROUGH_CUT_SECONDS)}] and durationSeconds in (0, ${String(MAX_ROUGH_CUT_SECONDS)}]`,
               400,
             );
           }
@@ -509,10 +598,7 @@ export class ScopedProjectToolRouter {
 
       return {
         result: {
-          proposalId: staged.proposal.proposalId,
-          status: staged.proposal.status,
-          summary: staged.proposal.summary,
-          diff: staged.proposal.diff,
+          proposal: staged.proposal,
           warnings: staged.warnings,
           repair: staged.repair,
         },

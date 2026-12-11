@@ -402,7 +402,7 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
     });
 
     const resultObj = out.result as {
-      proposalId: string;
+      proposal: { proposalId: string };
       warnings: Array<{ code: string }>;
       repair: { attempted: boolean; applied: boolean };
     };
@@ -411,12 +411,12 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
     expect(resultObj.warnings.some((w) => w.code === 'DURATION_MISMATCH')).toBe(true);
 
     // Rejecting leaves canonical state untouched.
-    await pm.rejectProposal(resultObj.proposalId, 'Not quite');
+    await pm.rejectProposal(resultObj.proposal.proposalId, 'Not quite');
     expect(pm.readState().metadata.activeRevision).toBe(rev);
 
     // Reopen project from disk and verify warnings + repair disclosures are still persisted.
     const reopened = ProjectManager.open(projectDir, runtimeDir).manager;
-    const persisted = reopened.store.getProposal(resultObj.proposalId);
+    const persisted = reopened.store.getProposal(resultObj.proposal.proposalId);
     expect(persisted).not.toBeNull();
     expect(persisted!.diff.diagnostics.some((d) => d.code === 'REPAIR_APPLIED')).toBe(true);
     expect(persisted!.diff.diagnostics.some((d) => d.code === 'DURATION_MISMATCH')).toBe(true);
@@ -558,5 +558,100 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
     expect(out.isError).toBe(true);
     expect(out.text).toContain('STALE_REVISION');
     expect(pm.store.listProposals('proj-rc')).toHaveLength(0);
+  });
+
+  it('enforces advertised bounds and mutually exclusive segment selection, and returns full ProposalRecord internally', async () => {
+    const { pm, router } = createRoughCutFixture();
+    const rev = pm.readState().metadata.activeRevision;
+
+    // Both candidate and explicit fields -> refused with zero proposal persistence.
+    await expect(
+      router.execute({
+        sessionId: 'sess-val',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: rev,
+          summary: 'Mixed selection',
+          segments: [
+            {
+              assetId: 'asset-a',
+              shotId: 'shot_000000000000',
+              mediaId: 'asset-a',
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('30', 30, 1),
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION' });
+
+    // Exceeds advertised 86400s max -> refused.
+    await expect(
+      router.execute({
+        sessionId: 'sess-val',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: rev,
+          summary: 'Too long',
+          targetDurationSeconds: 86401,
+          segments: [
+            {
+              mediaId: 'asset-a',
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('60', 30, 1),
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'SOURCE_RANGE_OUT_OF_BOUNDS' });
+
+    expect(pm.store.listProposals('proj-rc')).toHaveLength(0);
+
+    // Native tool call populates full ProposalRecord on state.stagedProposal and approval applies exact commands.
+    const ctx: ProviderTurnContext = {
+      sessionId: 'sess-full',
+      projectId: 'proj-rc',
+      provider: 'codex',
+      model: 'mock',
+      threadId: 'thread-full',
+      prompt: 'Assemble',
+      baseRevision: rev,
+      consentGranted: false,
+      canonicalProjectDir: os.tmpdir(),
+      sandboxRuntimeDir: os.tmpdir(),
+      policy: { allowLiveExecution: false },
+      signal: new AbortController().signal,
+      emitEvent: () => {},
+      callTool: (toolName, args) =>
+        router
+          .execute({ sessionId: 'sess-full', toolName, args, permissionApproved: true })
+          .then((r) => r.result),
+      requestPermission: async () => true,
+    };
+    const state: NativeTurnState = { toolCalls: 0 };
+    const nativeOut = await callNativeKatorTool(ctx, state, 'assemble_rough_cut', {
+      baseRevision: rev,
+      summary: 'Full proposal check',
+      segments: [
+        {
+          mediaId: 'asset-a',
+          sourceIn: createRationalTime('0', 30, 1),
+          sourceOut: createRationalTime('60', 30, 1),
+        },
+      ],
+    });
+    expect(nativeOut.isError).toBe(false);
+    expect(state.stagedProposal?.proposalHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(state.stagedProposal?.commands).toHaveLength(1);
+    expect(state.stagedProposal?.diff.affectedClipIds).toHaveLength(1);
+
+    await pm.approveProposal(state.stagedProposal!.proposalId, rev);
+    const doc = parseFilmComposition(pm.readState().filmHtml, {
+      rateNumerator: 30,
+      rateDenominator: 1,
+    });
+    expect(doc.tracks[0]!.clips).toHaveLength(2);
   });
 });

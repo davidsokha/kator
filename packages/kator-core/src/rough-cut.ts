@@ -8,12 +8,7 @@ import type {
   TemplateId,
 } from '@kator/contracts';
 import { validateAndCompileEditBatch, type CompiledEditResult } from './commands.js';
-import {
-  computeCompositionDuration,
-  parseFilmComposition,
-  type ParsedClip,
-  type ParsedFilmDocument,
-} from './film.js';
+import { parseFilmComposition, type ParsedClip, type ParsedFilmDocument } from './film.js';
 import { inferTrackKind } from './media-kind.js';
 import {
   CoreValidationError,
@@ -75,38 +70,11 @@ interface LintResult {
   readonly warnings: readonly DiagnosticEntry[];
 }
 
-function clipEndInTimebase(
-  clip: ParsedClip,
-  timebase: ParsedFilmDocument['timebase'],
-): RationalTime {
-  const dur = subtractRationalTime(clip.sourceOut, clip.sourceIn);
-  const start = convertRationalTime(
-    clip.at,
-    timebase.rateNumerator,
-    timebase.rateDenominator,
-    'round',
-  );
-  const durInBase = convertRationalTime(
-    dur,
-    timebase.rateNumerator,
-    timebase.rateDenominator,
-    'round',
-  );
-  return addRationalTime(start, durInBase);
-}
-
-function clipSpanInTimebase(
-  clip: ParsedClip,
-  timebase: ParsedFilmDocument['timebase'],
-): { start: RationalTime; end: RationalTime } {
-  const start = convertRationalTime(
-    clip.at,
-    timebase.rateNumerator,
-    timebase.rateDenominator,
-    'round',
-  );
-  const end = clipEndInTimebase(clip, timebase);
-  return { start, end };
+function exactClipSpan(clip: ParsedClip): { start: RationalTime; end: RationalTime } {
+  return {
+    start: clip.at,
+    end: addRationalTime(clip.at, subtractRationalTime(clip.sourceOut, clip.sourceIn)),
+  };
 }
 
 function resolveTargetTrack(doc: ParsedFilmDocument, requestedTrackId?: string) {
@@ -133,7 +101,7 @@ function resolveTargetTrack(doc: ParsedFilmDocument, requestedTrackId?: string) 
   return primary;
 }
 
-/** Deterministic local lint over the round-tripped compiled composition. */
+/** Deterministic local lint over the round-tripped compiled composition using exact rational intervals. */
 export function lintRoughCutComposition(
   document: ParsedFilmDocument,
   options: {
@@ -142,6 +110,10 @@ export function lintRoughCutComposition(
     readonly newOverlayClipIds: ReadonlySet<string>;
     readonly targetDurationSeconds?: number | undefined;
     readonly sourceKeys: readonly string[];
+    readonly selectedBounds?: ReadonlyMap<
+      string,
+      { readonly sourceIn: RationalTime; readonly sourceOut: RationalTime }
+    >;
   },
 ): LintResult {
   const hardErrors: DiagnosticEntry[] = [];
@@ -157,12 +129,32 @@ export function lintRoughCutComposition(
     return { hardErrors, warnings };
   }
 
+  // Verify every round-tripped segment remains inside its selected source interval.
+  if (options.selectedBounds) {
+    for (const clip of targetTrack.clips) {
+      const bound = options.selectedBounds.get(clip.id);
+      if (!bound) continue;
+      if (
+        compareRationalTime(clip.sourceIn, bound.sourceIn) < 0 ||
+        compareRationalTime(clip.sourceOut, bound.sourceOut) > 0 ||
+        compareRationalTime(clip.sourceIn, clip.sourceOut) >= 0
+      ) {
+        hardErrors.push({
+          code: 'SOURCE_RANGE_OUT_OF_BOUNDS',
+          clipId: clip.id,
+          message: `Persisted source range for "${clip.id}" extends outside selected interval`,
+          severity: 'error',
+        });
+      }
+    }
+  }
+
   // Intentional template overlays (`iframe`) may overlap footage on the same track.
-  // Only non-template picture clips are checked for sequential footage overlap, and only
-  // when at least one clip in the colliding pair is a newly assembled segment.
+  // Only non-template picture clips are checked for sequential footage overlap using exact
+  // rational intervals, and only when at least one clip in the pair is a newly assembled segment.
   const pictureClips = targetTrack.clips
     .filter((c) => c.tag !== 'iframe')
-    .map((clip) => ({ clip, ...clipSpanInTimebase(clip, document.timebase) }))
+    .map((clip) => ({ clip, ...exactClipSpan(clip) }))
     .sort((a, b) => compareRationalTime(a.start, b.start));
 
   for (let i = 0; i < pictureClips.length; i += 1) {
@@ -207,7 +199,7 @@ export function lintRoughCutComposition(
     ) {
       continue;
     }
-    const gapSec = rationalTimeToSeconds(curr.start) - rationalTimeToSeconds(prev.end);
+    const gapSec = rationalTimeToSeconds(subtractRationalTime(curr.start, prev.end));
     if (gapSec > 0.05) {
       warnings.push({
         code: 'TIMELINE_GAP',
@@ -233,13 +225,19 @@ export function lintRoughCutComposition(
   }
 
   if (options.targetDurationSeconds !== undefined) {
-    const actualSec = rationalTimeToSeconds(computeCompositionDuration(document));
-    const diff = Math.abs(actualSec - options.targetDurationSeconds);
+    const assembled = pictureClips.filter((item) => options.newSegmentClipIds.has(item.clip.id));
+    const assembledSec =
+      assembled.length === 0
+        ? 0
+        : rationalTimeToSeconds(
+            subtractRationalTime(assembled[assembled.length - 1]!.end, assembled[0]!.start),
+          );
+    const diff = Math.abs(assembledSec - options.targetDurationSeconds);
     const tolerance = Math.max(2, options.targetDurationSeconds * 0.15);
     if (diff > tolerance) {
       warnings.push({
         code: 'DURATION_MISMATCH',
-        message: `Assembled duration (${actualSec.toFixed(2)}s) differs from target (${options.targetDurationSeconds.toFixed(2)}s)`,
+        message: `Assembled rough-cut duration (${assembledSec.toFixed(2)}s) differs from target (${options.targetDurationSeconds.toFixed(2)}s)`,
         severity: 'warning',
       });
     }
@@ -251,7 +249,7 @@ export function lintRoughCutComposition(
   );
   for (const clip of targetTrack.clips) {
     if (!options.newOverlayClipIds.has(clip.id)) continue;
-    const span = clipSpanInTimebase(clip, document.timebase);
+    const span = exactClipSpan(clip);
     const endSec = rationalTimeToSeconds(span.end);
     if (pictureEndSec > 0 && endSec > pictureEndSec + 0.05) {
       warnings.push({
@@ -264,6 +262,39 @@ export function lintRoughCutComposition(
   }
 
   return { hardErrors, warnings };
+}
+
+/** Quantizes [sourceIn, sourceOut] inward onto project ticks; steps inward by 1 tick if needed after 3-decimal serialization. */
+function quantizeInward(
+  sourceIn: RationalTime,
+  sourceOut: RationalTime,
+  timebase: ParsedFilmDocument['timebase'],
+  nudgeIn = false,
+  nudgeOut = false,
+): { sourceIn: RationalTime; sourceOut: RationalTime } {
+  const baseIn = convertRationalTime(
+    sourceIn,
+    timebase.rateNumerator,
+    timebase.rateDenominator,
+    'ceil',
+  );
+  const baseOut = convertRationalTime(
+    sourceOut,
+    timebase.rateNumerator,
+    timebase.rateDenominator,
+    'floor',
+  );
+  const inTicks = BigInt(baseIn.ticks) + (nudgeIn ? 1n : 0n);
+  const outTicks = BigInt(baseOut.ticks) - (nudgeOut ? 1n : 0n);
+  const nextIn = createRationalTime(inTicks, timebase.rateNumerator, timebase.rateDenominator);
+  const nextOut = createRationalTime(outTicks, timebase.rateNumerator, timebase.rateDenominator);
+  if (compareRationalTime(nextIn, nextOut) >= 0) {
+    throw new CoreValidationError(
+      'SOURCE_RANGE_OUT_OF_BOUNDS',
+      'No positive source interval remains within the selected range after quantization',
+    );
+  }
+  return { sourceIn: nextIn, sourceOut: nextOut };
 }
 
 /**
@@ -319,12 +350,19 @@ export function compileAndLintRoughCut(input: {
       removeCommands.push({ kind: 'removeClip', clipId: existing.id });
     }
   } else {
+    let maxEnd = sequenceStart;
     for (const existing of targetTrack.clips) {
-      const end = clipEndInTimebase(existing, timebase);
-      if (compareRationalTime(end, sequenceStart) > 0) {
-        sequenceStart = end;
+      const { end } = exactClipSpan(existing);
+      if (compareRationalTime(end, maxEnd) > 0) {
+        maxEnd = end;
       }
     }
+    sequenceStart = convertRationalTime(
+      maxEnd,
+      timebase.rateNumerator,
+      timebase.rateDenominator,
+      'ceil',
+    );
   }
 
   const repairNotes: string[] = [];
@@ -332,6 +370,7 @@ export function compileAndLintRoughCut(input: {
   let repairApplied = false;
 
   const insertCommands: Extract<EditCommand, { kind: 'insertClip' }>[] = [];
+  const selectedBounds = new Map<string, { sourceIn: RationalTime; sourceOut: RationalTime }>();
   let cursor = sequenceStart;
 
   for (let i = 0; i < plan.segments.length; i += 1) {
@@ -367,7 +406,6 @@ export function compileAndLintRoughCut(input: {
       }
       const requestedOut = addRationalTime(seg.selectedIn, requestedDur);
       if (compareRationalTime(requestedOut, seg.selectedOut) > 0) {
-        // Bounded repair: clamp to selected candidate/range end, never beyond it.
         sourceOut = seg.selectedOut;
         repairAttempted = true;
         repairApplied = true;
@@ -379,6 +417,7 @@ export function compileAndLintRoughCut(input: {
       }
     }
 
+    selectedBounds.set(seg.clipId, { sourceIn: seg.selectedIn, sourceOut });
     insertCommands.push({
       kind: 'insertClip',
       clipId: seg.clipId,
@@ -389,14 +428,13 @@ export function compileAndLintRoughCut(input: {
       sourceOut,
     });
 
-    const segDurSec = rationalTimeToSeconds(sourceOut) - rationalTimeToSeconds(seg.selectedIn);
-    const segDurProject = secondsToRationalTime(
-      segDurSec,
+    const segDurCeil = convertRationalTime(
+      subtractRationalTime(sourceOut, seg.selectedIn),
       timebase.rateNumerator,
       timebase.rateDenominator,
-      'round',
+      'ceil',
     );
-    cursor = addRationalTime(cursor, segDurProject);
+    cursor = addRationalTime(cursor, segDurCeil);
   }
 
   const overlayCommands: Extract<EditCommand, { kind: 'applyTemplate' }>[] = [];
@@ -464,6 +502,7 @@ export function compileAndLintRoughCut(input: {
       newOverlayClipIds,
       targetDurationSeconds: plan.targetDurationSeconds,
       sourceKeys,
+      selectedBounds,
     });
     return { compiled, roundTripped, lint };
   };
@@ -472,41 +511,76 @@ export function compileAndLintRoughCut(input: {
   let attempt = compileAndLint(commands);
 
   if (attempt.lint.hardErrors.length > 0) {
-    const onlyOverlap = attempt.lint.hardErrors.every(
-      (e) => e.code === 'TIMELINE_OVERLAP' && e.clipId && newSegmentClipIds.has(e.clipId),
+    const repairable = attempt.lint.hardErrors.every(
+      (e) =>
+        (e.code === 'TIMELINE_OVERLAP' || e.code === 'SOURCE_RANGE_OUT_OF_BOUNDS') &&
+        e.clipId &&
+        newSegmentClipIds.has(e.clipId),
     );
-    if (!onlyOverlap) {
+    if (!repairable) {
       throw new CoreValidationError(
         attempt.lint.hardErrors[0]!.code,
         attempt.lint.hardErrors.map((e) => e.message).join('; '),
       );
     }
 
-    // At most one bounded placement repair pass for quantization-induced sequential overlap.
+    // At most one bounded repair pass: quantize out-of-bounds persisted source ranges inward
+    // and shift sequential placement using exact round-tripped end times.
     repairAttempted = true;
     const rtTrack = attempt.roundTripped.tracks.find((t) => t.id === targetTrack.id);
     let repairedCursor = sequenceStart;
     if (rtTrack) {
       for (const existing of rtTrack.clips) {
         if (existing.tag === 'iframe' || newSegmentClipIds.has(existing.id)) continue;
-        const end = clipEndInTimebase(existing, timebase);
-        if (compareRationalTime(end, repairedCursor) > 0) {
-          repairedCursor = end;
+        const { end } = exactClipSpan(existing);
+        const endCeil = convertRationalTime(
+          end,
+          timebase.rateNumerator,
+          timebase.rateDenominator,
+          'ceil',
+        );
+        if (compareRationalTime(endCeil, repairedCursor) > 0) {
+          repairedCursor = endCeil;
         }
       }
     }
 
+    let repairedBounds = false;
+    let repairedPlacement = false;
     const repairedInserts = insertCommands.map((cmd) => {
       const rtClip = rtTrack?.clips.find((c) => c.id === cmd.clipId);
+      const bound = selectedBounds.get(cmd.clipId)!;
+      let nextIn = cmd.sourceIn;
+      let nextOut = cmd.sourceOut;
+
+      if (rtClip) {
+        const inViolated = compareRationalTime(rtClip.sourceIn, bound.sourceIn) < 0;
+        const outViolated = compareRationalTime(rtClip.sourceOut, bound.sourceOut) > 0;
+        if (inViolated || outViolated) {
+          const inward = quantizeInward(
+            bound.sourceIn,
+            bound.sourceOut,
+            timebase,
+            inViolated,
+            outViolated,
+          );
+          nextIn = inward.sourceIn;
+          nextOut = inward.sourceOut;
+          repairedBounds = true;
+        }
+      }
+
+      if (compareRationalTime(repairedCursor, cmd.at) !== 0) {
+        repairedPlacement = true;
+      }
       const nextCmd: Extract<EditCommand, { kind: 'insertClip' }> = {
         ...cmd,
         at: repairedCursor,
+        sourceIn: nextIn,
+        sourceOut: nextOut,
       };
-      const dur = rtClip
-        ? subtractRationalTime(rtClip.sourceOut, rtClip.sourceIn)
-        : subtractRationalTime(cmd.sourceOut, cmd.sourceIn);
       const durBase = convertRationalTime(
-        dur,
+        subtractRationalTime(nextOut, nextIn),
         timebase.rateNumerator,
         timebase.rateDenominator,
         'ceil',
@@ -525,9 +599,14 @@ export function compileAndLintRoughCut(input: {
       );
     }
     repairApplied = true;
-    repairNotes.push(
-      'Adjusted sequential segment placement once to eliminate quantization overlap',
-    );
+    if (repairedBounds) {
+      repairNotes.push('Quantized segment source range inward to remain inside selected bounds');
+    }
+    if (repairedPlacement) {
+      repairNotes.push(
+        'Adjusted sequential segment placement once to eliminate quantization overlap',
+      );
+    }
   }
 
   const repairDiagnostics: DiagnosticEntry[] = repairApplied

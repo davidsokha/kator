@@ -84,6 +84,8 @@ Compile plans into atomic commands against a base revision. Define duration tole
 
 Macro constraints: no implicit overwrite, no removal of locked material, no invented media, no out-of-range timing, no unsupported features claimed as complete. Vertical reframing is not just resize: respect safe areas, crop bounds, subject visibility and user overrides. Only introduce tracking if validated.
 
+**Phase 0 `assemble_rough_cut` implementation ([ADR-G5-04](08-roadmap-decisions.md#adr-g5-04--rough-cut-deterministic-lint-and-bounded-repair), pending Gate 5 review/acceptance):** operates on one primary picture track (`append` or explicit `replace_track` mode), resolves candidates unambiguously by `(assetId, shotId)` (or mutually exclusive explicit `(mediaId, sourceIn, sourceOut)`), places optional D12 template overlays relative to the assembled sequence start, and enforces the session's captured `baseRevision`. Server-side lint inspects the round-tripped composition using exact rational intervals, measures `targetDurationSeconds` against the newly assembled sequence, performs at most one bounded repair pass (inward source quantization within selected bounds or quantization-overlap placement adjustment), and refuses without persisting a proposal row if any hard error remains.
+
 ## Template library
 
 Post-Phase 0 flagship workflows share five proposed P1 primitives (caption, mask, callout, chart, map), with versioned typed props, deterministic time binding and explicit approval. See [flagship workflows](flagship-workflows.md); the Phase 0 three-template contract below is unchanged.
