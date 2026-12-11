@@ -808,13 +808,29 @@ export function PreviewMonitor({
               preload={lowSpecProfile ? 'metadata' : 'auto'}
               className="kator-preview-video"
               style={{ zIndex: primaryZIndex }}
-              onPlay={() => {
-                setPrimaryBuffering(false);
+              onPlay={(event) => {
+                const video = event.currentTarget;
+                if (
+                  !video.seeking &&
+                  !seekScheduler.inFlight &&
+                  seekScheduler.pendingTarget === null
+                ) {
+                  setPrimaryBuffering(false);
+                }
                 resumeSharedAudioContext();
               }}
               onWaiting={() => setPrimaryBuffering(true)}
               onSeeking={() => setPrimaryBuffering(true)}
-              onCanPlay={() => setPrimaryBuffering(false)}
+              onCanPlay={(event) => {
+                const video = event.currentTarget;
+                if (
+                  !video.seeking &&
+                  !seekScheduler.inFlight &&
+                  seekScheduler.pendingTarget === null
+                ) {
+                  setPrimaryBuffering(false);
+                }
+              }}
               onLoadedMetadata={(event) => {
                 const video = event.currentTarget;
                 if (video !== videoRef.current) return;
@@ -828,8 +844,14 @@ export function PreviewMonitor({
                 if (video !== videoRef.current) return;
                 const gen = seekScheduler.generation;
                 const expectedSeekVersion = latestSeekVersionRef.current;
-                setPrimaryBuffering(false);
                 seekScheduler.onSeeked(video, gen);
+                if (
+                  !video.seeking &&
+                  !seekScheduler.inFlight &&
+                  seekScheduler.pendingTarget === null
+                ) {
+                  setPrimaryBuffering(false);
+                }
                 if (awaitingCommittedFrame && !activeScrubTile) {
                   const expectedTarget = clampMediaOffset(video, offsetRef.current);
                   const frameTolerance = Math.max(0.02, frameStep * 0.6);
@@ -988,14 +1010,14 @@ export function PreviewMonitor({
               onLoadedMetadata={(event) => {
                 const audio = event.currentTarget;
                 const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
-                if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
+                if (Math.abs(audio.currentTime - targetOffset) > 0.001) {
                   try {
                     audio.currentTime = targetOffset;
                   } catch {
                     // Ignore seek error.
                   }
                 }
-                if (isPlaying && audio.paused) {
+                if (followersPlaying && audio.paused) {
                   playMediaElement(audio);
                 }
               }}

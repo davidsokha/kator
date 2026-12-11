@@ -411,13 +411,30 @@ describe('G6-C PreviewMonitor composition parity', () => {
     const secondaryVideo = container.querySelector(
       'video[data-preview-layer="overlay"]',
     ) as HTMLVideoElement;
+    const primaryAudio = container.querySelector('audio') as HTMLAudioElement;
     const pauseSpy = vi.spyOn(secondaryVideo, 'pause');
-    const playSpy = vi.spyOn(secondaryVideo, 'play').mockResolvedValue();
+    const secPlaySpy = vi.spyOn(secondaryVideo, 'play').mockResolvedValue();
+    const audioPlaySpy = vi.spyOn(primaryAudio, 'play').mockResolvedValue();
 
     fireEvent.waiting(primaryVideo);
     expect(pauseSpy).toHaveBeenCalled();
 
+    // Primary audio metadata arriving while primary video is buffering must NOT start audio.
+    audioPlaySpy.mockClear();
+    fireEvent.loadedMetadata(primaryAudio);
+    expect(audioPlaySpy).not.toHaveBeenCalled();
+
+    // While primary video still has seeking=true, canPlay must NOT resume followers prematurely.
+    secPlaySpy.mockClear();
+    Object.defineProperty(primaryVideo, 'seeking', { configurable: true, value: true });
     fireEvent.canPlay(primaryVideo);
-    expect(playSpy).toHaveBeenCalled();
+    expect(secPlaySpy).not.toHaveBeenCalled();
+    expect(audioPlaySpy).not.toHaveBeenCalled();
+
+    // Once seeking completes and seeked fires, followers resume cleanly.
+    Object.defineProperty(primaryVideo, 'seeking', { configurable: true, value: false });
+    fireEvent.seeked(primaryVideo);
+    expect(secPlaySpy).toHaveBeenCalled();
+    expect(audioPlaySpy).toHaveBeenCalled();
   });
 });
