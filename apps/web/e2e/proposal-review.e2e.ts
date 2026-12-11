@@ -26,12 +26,14 @@ test.describe('proposal review', () => {
     await expect(reviewRegion.getByText('Ready to review')).toBeVisible();
     await expect(reviewRegion.getByText('Changes', { exact: true })).toBeVisible();
 
-    // Non-destructive Before/After toggle creates no revision.
+    // Non-destructive Before/After toggle creates no revision and disables canonical actions.
     await reviewRegion.getByRole('button', { name: 'After' }).click();
     await expect(reviewRegion.getByRole('button', { name: 'After' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
+    await expect(page.getByRole('button', { name: 'Export' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Restore' }).first()).toBeDisabled();
     expect(await project.revision()).toBe(initialRev);
 
     await blur(page);

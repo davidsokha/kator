@@ -875,18 +875,6 @@ export function App() {
     handleHistoryStep('redo');
   }
 
-  function handleApproveProposalById(proposalId: string) {
-    if (!client || !projectSnap) return;
-    const prevRev = projectSnap.metadata.activeRevision;
-    void client
-      .approveProposal(projectSnap.metadata.projectId, proposalId, activeRevision)
-      .then((result) => {
-        recordRestoreStep(prevRev, result);
-        return handleRefreshProject();
-      })
-      .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
-  }
-
   function handleRejectProposalById(proposalId: string) {
     if (!client || !projectSnap) return;
     void client
@@ -958,7 +946,17 @@ export function App() {
     for (const p of projectSnap?.proposals ?? []) byId.set(p.proposalId, p);
     return [...byId.values()];
   }, [projectSnap?.proposals, sessionSnap?.proposals]);
-  const activeProposal = sessionSnap?.proposals[0] ?? projectSnap?.proposals[0] ?? null;
+  const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null);
+  const [requestedRightTab, setRequestedRightTab] = useState<
+    { readonly tab: 'inspector' | 'agent' | 'review'; readonly seq: number } | undefined
+  >(undefined);
+  const activeProposal =
+    (selectedProposalId
+      ? allProposals.find((p) => p.proposalId === selectedProposalId)
+      : undefined) ??
+    sessionSnap?.proposals[0] ??
+    projectSnap?.proposals[0] ??
+    null;
   const activeRevision = projectSnap?.metadata.activeRevision ?? 'none';
   const hasUnreconciled = (projectSnap?.unreconciledJournals.length ?? 0) > 0;
   const [reviewPreviewMode, setReviewPreviewMode] = useState<'before' | 'after'>('before');
@@ -1132,7 +1130,10 @@ export function App() {
       onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
       onCancelSession={() => void handleCancelSession()}
       onNewChat={handleNewChat}
-      onApproveProposal={handleApproveProposalById}
+      onReviewProposal={(proposalId) => {
+        setSelectedProposalId(proposalId);
+        setRequestedRightTab((prev) => ({ tab: 'review', seq: (prev?.seq ?? 0) + 1 }));
+      }}
       onRejectProposal={handleRejectProposalById}
     />
   );
@@ -1223,7 +1224,7 @@ export function App() {
               <button
                 type="button"
                 className="kator-btn"
-                disabled={!client || hasUnreconciled}
+                disabled={!client || hasUnreconciled || reviewPreviewMode === 'after'}
                 onClick={() => {
                   void handleRestoreRevision(cp.revisionId);
                 }}
@@ -1354,10 +1355,23 @@ export function App() {
       initialProject={workspaceProject}
       previewProject={proposedWorkspaceProject}
       onRightTabChange={handleRightTabChange}
+      requestedRightTab={requestedRightTab}
       agentSlot={agentSlot}
       reviewSlot={reviewSlot}
-      canUndo={Boolean(client && projectSnap && !hasUnreconciled && history.undo.length > 0)}
-      canRedo={Boolean(client && projectSnap && !hasUnreconciled && history.redo.length > 0)}
+      canUndo={Boolean(
+        client &&
+        projectSnap &&
+        !hasUnreconciled &&
+        reviewPreviewMode !== 'after' &&
+        history.undo.length > 0,
+      )}
+      canRedo={Boolean(
+        client &&
+        projectSnap &&
+        !hasUnreconciled &&
+        reviewPreviewMode !== 'after' &&
+        history.redo.length > 0,
+      )}
       onUndo={stableUndo}
       onRedo={stableRedo}
       onSubmitEdit={stableSubmitEdit}
@@ -1376,7 +1390,11 @@ export function App() {
       uiClientId={uiClientId}
       exportState={exportState}
       onExport={
-        client && projectSnap && pendingEdits === 0 && !hasUnreconciled
+        client &&
+        projectSnap &&
+        pendingEdits === 0 &&
+        !hasUnreconciled &&
+        reviewPreviewMode !== 'after'
           ? handleStartExport
           : undefined
       }

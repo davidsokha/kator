@@ -306,8 +306,8 @@ The template fixtures also found a preview defect. Over an empty stage, the moni
 - `@kator/web`:
   - `src/agent-client.ts`: added `getProposalReview` and `getProposalTemplateImage` sharing `fetchTemplatePng`.
   - `src/editor/ProposalReviewPanel.tsx`: added proposal review panel with Before/Proposed duration & clip counts, Before/After preview toggle, changes breakdown (including track state, overrides, and before/after template props), lock conflicts vs validation errors, grouped diagnostics (errors, warnings, `REPAIR_APPLIED`), explicit loading/unavailable/retry comparison gate before enabling approval, and whole-proposal Approve/Reject actions.
-  - `src/editor/EditorShell.tsx` & `src/App.tsx`: wired `previewProject` (with distinct `#proposal-<id>` template cache identity) to both `PreviewMonitor` and the read-only `TimelinePanel` with playhead clamping and edit-disabled guard during `After` review; canonical project state remains untouched.
-  - `src/editor/AgentChatPanel.tsx`: distinguished warnings vs automatic repairs in `ProposalCard`.
+  - `src/editor/EditorShell.tsx` & `src/App.tsx`: wired `previewProject` (with distinct `#proposal-<id>` template cache identity) to both `PreviewMonitor` and the read-only `TimelinePanel` with playhead clamping, `activePreviewDuration` for frame stepping and playback completion, and disabled Undo/Redo (buttons + shortcuts), checkpoint `Restore`, and starting new exports during `After` review (leaving export cancellation available and exiting `After` on any tab change including `ui_open_tab`).
+  - `src/editor/AgentChatPanel.tsx`: distinguished warnings vs automatic repairs in `ProposalCard` and replaced direct `Accept` with `Review changes` so all UI approvals go through `ProposalReviewPanel`'s comparison gate.
 
 **Verification (synthetic media and offline fixtures only; no live provider calls):**
 

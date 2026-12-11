@@ -107,6 +107,8 @@ export interface EditorShellProps {
   /** Non-destructive override project shown in PreviewMonitor (e.g. proposal "After" preview). */
   readonly previewProject?: WorkspaceProjectView | null | undefined;
   readonly onRightTabChange?: ((tab: 'inspector' | 'agent' | 'review') => void) | undefined;
+  readonly requestedRightTab?:
+    { readonly tab: 'inspector' | 'agent' | 'review'; readonly seq: number } | undefined;
   /** Fetches a template clip's PNG for the preview. */
   readonly loadTemplateImage?: TemplateImageLoader | undefined;
 }
@@ -261,6 +263,7 @@ export function EditorShell({
   onCancelExport,
   previewProject,
   onRightTabChange,
+  requestedRightTab,
   loadTemplateImage,
 }: EditorShellProps) {
   const project = initialProject;
@@ -343,13 +346,19 @@ export function EditorShell({
     ) => dispatch({ type: 'select_timeline', id, mode, orderedIds }),
     [],
   );
-  const handleRightTabChange = useCallback(
-    (tab: 'inspector' | 'agent' | 'review') => {
-      dispatch({ type: 'set_right_tab', tab });
-      onRightTabChange?.(tab);
-    },
-    [onRightTabChange],
-  );
+  const handleRightTabChange = useCallback((tab: 'inspector' | 'agent' | 'review') => {
+    dispatch({ type: 'set_right_tab', tab });
+  }, []);
+
+  useEffect(() => {
+    onRightTabChange?.(state.activeRightTab);
+  }, [state.activeRightTab, onRightTabChange]);
+
+  useEffect(() => {
+    if (!requestedRightTab) return;
+    dispatch({ type: 'toggle_inspector_collapsed', collapsed: false });
+    dispatch({ type: 'set_right_tab', tab: requestedRightTab.tab });
+  }, [requestedRightTab]);
 
   const handleUserSeek = useCallback((time: RationalTime, intent: SeekIntent = 'commit') => {
     dispatch({ type: 'set_playhead', time });
@@ -460,7 +469,7 @@ export function EditorShell({
       frames,
       fpsNumerator,
       fpsDenominator,
-      maxTime: projectDuration,
+      maxTime: activePreviewDuration,
     });
     setSeekIntent('commit');
     setSeekVersion((prev) => prev + 1);
@@ -514,7 +523,7 @@ export function EditorShell({
       currentSec += deltaSec;
 
       if (currentSec >= durationSeconds) {
-        dispatch({ type: 'set_playhead', time: projectDuration });
+        dispatch({ type: 'set_playhead', time: activePreviewDuration });
         dispatch({ type: 'toggle_playing', playing: false });
         return;
       }
@@ -534,7 +543,7 @@ export function EditorShell({
     project,
     fpsNumerator,
     fpsDenominator,
-    projectDuration,
+    activePreviewDuration,
     durationSeconds,
   ]);
 
@@ -552,8 +561,20 @@ export function EditorShell({
     }
   }, [project]);
 
-  const historyRef = useRef({ canUndo, canRedo, onUndo, onRedo });
-  historyRef.current = { canUndo, canRedo, onUndo, onRedo };
+  const effectiveCanUndo = canUndo && !previewProject;
+  const effectiveCanRedo = canRedo && !previewProject;
+  const historyRef = useRef({
+    canUndo: effectiveCanUndo,
+    canRedo: effectiveCanRedo,
+    onUndo,
+    onRedo,
+  });
+  historyRef.current = {
+    canUndo: effectiveCanUndo,
+    canRedo: effectiveCanRedo,
+    onUndo,
+    onRedo,
+  };
 
   // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit.
   const [editNotice, setEditNotice] = useState<string | null>(null);
@@ -728,7 +749,7 @@ export function EditorShell({
             variant="ghost"
             size="sm"
             className="kator-header-icon-toggle"
-            disabled={!canUndo}
+            disabled={!effectiveCanUndo}
             aria-label="Undo"
             title="Undo (Ctrl+Z)"
             onClick={onUndo}
@@ -739,7 +760,7 @@ export function EditorShell({
             variant="ghost"
             size="sm"
             className="kator-header-icon-toggle"
-            disabled={!canRedo}
+            disabled={!effectiveCanRedo}
             aria-label="Redo"
             title="Redo (Ctrl+Shift+Z)"
             onClick={onRedo}

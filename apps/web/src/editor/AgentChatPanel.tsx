@@ -80,7 +80,8 @@ export interface AgentChatPanelProps {
   readonly onSendMessage: (overridePrompt?: string) => void;
   readonly onCancelSession: () => void;
   readonly onNewChat: () => void;
-  readonly onApproveProposal: (proposalId: string) => void;
+  readonly onApproveProposal?: ((proposalId: string) => void) | undefined;
+  readonly onReviewProposal: (proposalId: string) => void;
   readonly onRejectProposal: (proposalId: string) => void;
 }
 
@@ -91,6 +92,7 @@ const TOOL_LABELS: Record<string, string> = {
   find_shots: 'Looked through the shots',
   get_contact_sheet: 'Looked at a contact sheet',
   propose_revision: 'Proposed an edit',
+  assemble_rough_cut: 'Assembled a rough cut',
 };
 
 /** What the provider receives once the user allows it; shown before the first message. */
@@ -182,13 +184,13 @@ function ProposalCard({
   proposal,
   activeRevision,
   hasUnreconciled,
-  onAccept,
+  onReview,
   onReject,
 }: {
   readonly proposal: ProposalRecord;
   readonly activeRevision: string;
   readonly hasUnreconciled: boolean;
-  readonly onAccept: () => void;
+  readonly onReview: () => void;
   readonly onReject: () => void;
 }) {
   const clipCount = proposal.diff.affectedClipIds.length;
@@ -220,8 +222,8 @@ function ProposalCard({
       {blocked ? <p className="kator-chat-proposal__note">{blocked}</p> : null}
       {proposal.status === 'reviewable' ? (
         <div className="kator-chat-proposal__actions">
-          <Button size="sm" variant="primary" disabled={blocked !== null} onClick={onAccept}>
-            Accept
+          <Button size="sm" variant="primary" onClick={onReview}>
+            Review changes
           </Button>
           <Button size="sm" variant="secondary" onClick={onReject}>
             Reject
@@ -305,7 +307,7 @@ export function AgentChatPanel({
   onSendMessage,
   onCancelSession,
   onNewChat,
-  onApproveProposal,
+  onReviewProposal,
   onRejectProposal,
 }: AgentChatPanelProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -513,7 +515,7 @@ export function AgentChatPanel({
                     proposal={proposal}
                     activeRevision={activeRevision}
                     hasUnreconciled={hasUnreconciled}
-                    onAccept={() => onApproveProposal(proposal.proposalId)}
+                    onReview={() => onReviewProposal(proposal.proposalId)}
                     onReject={() => onRejectProposal(proposal.proposalId)}
                   />
                 ) : null}

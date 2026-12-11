@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProposalRecord } from '@kator/contracts';
 import { createRationalTime, type ProposalComparison } from '@kator/core';
+import { KatorUiBridgeRegistry } from '../ui/agent-bridge.js';
 import { ProposalReviewPanel } from './ProposalReviewPanel.js';
 import { EditorShell } from './EditorShell.js';
 import { TemplateOverlays, type TemplateImageLoader } from './template-overlay.js';
@@ -295,7 +296,7 @@ describe('ProposalReviewPanel', () => {
     expect(loader).toHaveBeenLastCalledWith('tpl-1', 'rev-1', expect.any(AbortSignal));
   });
 
-  it('projects a longer proposed composition onto the read-only timeline and disables mutations during After review', () => {
+  it('projects a longer proposed composition onto the read-only timeline and disables mutations during After review', async () => {
     const canonical: WorkspaceProjectView = {
       projectId: 'proj-1',
       projectName: 'Test',
@@ -358,20 +359,47 @@ describe('ProposalReviewPanel', () => {
     };
 
     const onSubmitEdit = vi.fn();
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    const onRightTabChange = vi.fn();
+    const uiBridgeRegistry = new KatorUiBridgeRegistry();
     render(
       <EditorShell
         initialProject={canonical}
         previewProject={proposed}
+        canUndo={true}
+        canRedo={true}
+        onUndo={onUndo}
+        onRedo={onRedo}
         onSubmitEdit={onSubmitEdit}
+        onRightTabChange={onRightTabChange}
+        uiBridgeRegistry={uiBridgeRegistry}
+        uiClientId="win-review"
       />,
     );
 
     // Timeline shows the proposed clip (added.mp4) and reflects the longer 15s duration.
     const addedClip = screen.getByRole('button', { name: /added\.mp4 on v1/i });
     expect(addedClip).toBeTruthy();
-    // Timeline edits are disabled while inspecting After (e.g. Delete does not submit).
+    // Timeline edits and Undo/Redo (buttons + keyboard shortcuts) are disabled while inspecting After.
+    expect((screen.getByRole('button', { name: 'Undo' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Redo' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true });
+    expect(onUndo).not.toHaveBeenCalled();
+    expect(onRedo).not.toHaveBeenCalled();
+
     fireEvent.click(addedClip);
     fireEvent.keyDown(window, { key: 'Delete' });
     expect(onSubmitEdit).not.toHaveBeenCalled();
+
+    // Jumping to end uses activePreviewDuration (15s), not canonical 4s.
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to end' }));
+    // Agent-driven ui_open_tab notifies onRightTabChange so After mode can exit.
+    uiBridgeRegistry.dispatchUiTool(
+      { clientId: 'win-review', projectId: 'proj-1' },
+      { tool: 'open_tab', tab: 'agent' },
+    );
+    await waitFor(() => expect(onRightTabChange).toHaveBeenCalledWith('agent'));
   });
 });
