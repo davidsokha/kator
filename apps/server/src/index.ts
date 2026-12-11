@@ -167,6 +167,7 @@ function writeJson(res: ServerResponse, statusCode: number, body: unknown): void
 export interface ServerProjectRuntime {
   readonly projectManager: ProjectManager;
   readonly sessionManager: SessionManager;
+  readonly mediaGrantSigner?: MediaGrantSigner | undefined;
 }
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -215,7 +216,7 @@ const mediaExportManagers = new WeakMap<ServerProjectRuntime, MediaExportManager
 function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
   let signer = mediaSigners.get(runtime);
   if (!signer) {
-    signer = new MediaGrantSigner();
+    signer = runtime.mediaGrantSigner ?? new MediaGrantSigner();
     mediaSigners.set(runtime, signer);
   }
   return signer;

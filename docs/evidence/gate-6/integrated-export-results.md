@@ -63,4 +63,19 @@ PR #34 established the incremental Kator-owned export foundation. At that time, 
 - **Evidence limitations carried into G6-D / `PERF-09`:**
   - `ramp.mp4` changes by `4` RGB levels per frame while `expectRgbMatch` allows `35` RGB units (proving time-varying content agreement across `t=0.25s` and `t=1.75s`, not single-frame offset detection).
   - `PLAYBACK_DRIFT_RESYNC_SEC = 0.06` (`400 ms` cooldown) is enforced by implementation; quantitative sustained playback drift measurement and stricter single-frame identity assertions are carried into G6-D and physical `PERF-09` acceptance.
-- **Remaining Gate 6 workstreams:** G6-D (integrated reliability & security, including active export cancellation, genuine grant expiry, confirmed active-stream disconnect, exceptional stream-setup cleanup, resource exhaustion, sustained playback drift, and recovery), G6-E (physical `PERF-09` on reference hardware, PR #32), and G6-F (canonical 30-second demonstration).
+- **PR #50 merged (`c39aa55` on `main`):** G6-C browser preview/export composition parity complete.
+
+## 6. Integrated Reliability, Security, and Sustained Playback Drift (G6-D)
+
+- **Server reliability & security hardening (`apps/server/src/index.ts`, `apps/server/src/gate6-reliability-security.test.ts`, 4 tests):**
+  - `ServerProjectRuntime` accepts an optional `mediaGrantSigner` for deterministic short-TTL grant verification without modifying production TTL defaults (`MEDIA_GRANT_TTL_SECONDS`).
+  - **Genuine grant expiry (`401`):** Short-lived signed media grants (`1 s` TTL) serve `200` while valid and fail closed with HTTP `401` once genuinely expired.
+  - **Confirmed active-stream mid-flight disconnect:** Aborting an active HTTP stream mid-transfer triggers `res.on('close')` cleanup, destroying the underlying read stream and releasing the active proxy lease so subsequent requests succeed without slot exhaustion.
+  - **Exceptional stream-setup cleanup:** When `serveDerivedFile` encounters an exception during stream creation after acquiring a lease, the `streamStarted` finally guard releases the lease so concurrent proxy slots remain available.
+  - **Active FFmpeg export cancellation, tamper detection, and proxy shutdown:** Canceling an actively encoding FFmpeg export (`progress.frame >= 1`) terminates the child process cleanly, leaves zero `.tmp` artifacts in the output directory, frees the export slot for an immediate follow-up export, rejects tampered original media (`ORIGINAL_MEDIA_CHANGED`), and completes bounded `MediaProxyManager.cancelAllAndWait()` shutdown.
+- **Audio drift stabilization (`apps/web/src/editor/PreviewLayers.tsx`, `apps/web/src/editor/PreviewMonitor.tsx`):**
+  - `syncPlayingAudioDrift` replaces buffer-flushing `currentTime` seeks with bounded `playbackRate` nudging (`1.25x` / `0.8x` with `0.015s` hysteresis settle) for moderate follower audio drift (`<= 0.25s`), reserving hard `currentTime` seeks for jumps `> 0.25s` and writing zero properties when already within `PLAYBACK_DRIFT_RESYNC_SEC = 0.04`.
+- **Single-frame identity and sustained playback drift (`apps/web/e2e/reliability-drift.e2e.ts`, 1 Chromium E2E test):**
+  - **Single-frame identity (`25 fps`):** Steps across frame `3` (black, RGB `< 25`), frame `4` (single-frame white flash, RGB `> 220`), and frame `5` (black, RGB `< 25`) in both the live `.kator-preview-stage` canvas and the server-exported MP4, confirming exact single-frame parity.
+  - **Quantitative sustained multi-track playback drift (`< 60 ms`):** Measures live `v2`, `a1`, and `a2` (`ExtraAudioLayer`) drift relative to the master `v1` video across `t >= 0.6s` during continuous multi-track playback, verifying `maxAbs < 0.06s`.
+- **Remaining Gate 6 workstreams:** G6-E (physical `PERF-09` on reference hardware, PR #32) and G6-F (canonical 30-second demonstration).

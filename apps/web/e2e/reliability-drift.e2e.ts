@@ -1,0 +1,308 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, newProject, openEditor, runDir, test, waitForMediaSettled } from './harness.js';
+
+const FPS = 25;
+const at = (frames: number) => ({
+  ticks: String(frames),
+  rateNumerator: FPS,
+  rateDenominator: 1,
+});
+
+function decodePngToRgb(pngBuffer: Buffer, targetWidth: number, targetHeight: number): Buffer {
+  return execFileSync(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-f',
+      'png_pipe',
+      '-i',
+      'pipe:0',
+      '-vf',
+      `scale=${String(targetWidth)}:${String(targetHeight)}:flags=bilinear`,
+      '-f',
+      'rawvideo',
+      '-pix_fmt',
+      'rgb24',
+      'pipe:1',
+    ],
+    { input: pngBuffer, maxBuffer: 32 * 1024 * 1024 },
+  );
+}
+
+function readRgb(
+  buf: Buffer,
+  width: number,
+  x: number,
+  y: number,
+): readonly [number, number, number] {
+  const offset = (y * width + x) * 3;
+  return [buf[offset]!, buf[offset + 1]!, buf[offset + 2]!];
+}
+
+test.use({
+  viewport: { width: 1280, height: 800 },
+  launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] },
+});
+
+test.describe('Gate 6 G6-D: single-frame identity and sustained playback drift', () => {
+  test('verifies exact single-frame white flash identity and measures sustained multi-track playback drift (< 60 ms)', async ({
+    page,
+  }) => {
+    const mediaDir = fs.mkdtempSync(path.join(runDir(), 'g6d-drift-media-'));
+    const flashVid = path.join(mediaDir, 'flash.mp4');
+    const greenVid = path.join(mediaDir, 'green_2s.mp4');
+    const blueVid = path.join(mediaDir, 'blue_2s.mp4');
+    const tone440 = path.join(mediaDir, 'tone_440.wav');
+    const tone880 = path.join(mediaDir, 'tone_880.wav');
+
+    // 10-frame 25fps video (exact 40ms/frame boundaries) where ONLY frame 4 is white (frames 3 and 5 are black).
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=black:s=640x360:r=25:d=0.4',
+      '-vf',
+      "geq=r='if(eq(N,4),255,0)':g='if(eq(N,4),255,0)':b='if(eq(N,4),255,0)'",
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      flashVid,
+    ]);
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=0x00FF00:s=640x360:r=25:d=2',
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      greenVid,
+    ]);
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=0x0000FF:s=640x360:r=25:d=2',
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      blueVid,
+    ]);
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:sample_rate=48000:duration=2',
+      '-c:a',
+      'pcm_s16le',
+      tone440,
+    ]);
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=880:sample_rate=48000:duration=2',
+      '-c:a',
+      'pcm_s16le',
+      tone880,
+    ]);
+
+    const project = newProject(mediaDir);
+    await project.start();
+    await project.stop();
+    const filmPath = path.join(project.projectDir, 'film.html');
+    const filmHtml = fs.readFileSync(filmPath, 'utf8');
+    fs.writeFileSync(
+      filmPath,
+      filmHtml.replace('</body>', '<section id="v2"></section><section id="a2"></section></body>'),
+      'utf8',
+    );
+    await project.start();
+
+    try {
+      const snap = await project.snapshot();
+      const assets = (
+        snap.metadata as { assets?: readonly { assetId: string; aliasPath: string }[] }
+      ).assets!;
+      const flashAsset = assets.find((a) => a.aliasPath.endsWith('flash.mp4'))!;
+      const greenAsset = assets.find((a) => a.aliasPath.endsWith('green_2s.mp4'))!;
+      const blueAsset = assets.find((a) => a.aliasPath.endsWith('blue_2s.mp4'))!;
+      const a440Asset = assets.find((a) => a.aliasPath.endsWith('tone_440.wav'))!;
+      const a880Asset = assets.find((a) => a.aliasPath.endsWith('tone_880.wav'))!;
+
+      const removeCommands = snap.document.tracks.flatMap((tr) =>
+        tr.clips.map((c) => ({ kind: 'removeClip', clipId: c.id })),
+      );
+
+      // Part 1: Exact single-frame white flash identity on flash.mp4 (frame 3 black, frame 4 white, frame 5 black).
+      expect(
+        await project.postEdit(await project.revision(), [
+          ...removeCommands,
+          { kind: 'setStage', width: 640, height: 360 },
+          {
+            kind: 'insertClip',
+            clipId: 'c-flash',
+            mediaId: flashAsset.assetId,
+            trackId: 'v1',
+            at: at(0),
+            sourceIn: at(0),
+            sourceOut: at(10),
+          },
+        ]),
+      ).toBe(200);
+
+      await openEditor(page, { expectProject: false });
+      const stage = page.locator('.kator-preview-stage');
+      await expect(page.getByRole('button', { name: /^c-flash on /i })).toBeVisible();
+      const stepForward = page.getByRole('button', { name: 'Step forward one frame' });
+      const primaryVideo = stage.locator('video').first();
+
+      const captureFrameRgb = async (expectedFrame: number) => {
+        const expectedSec = expectedFrame / FPS;
+        await expect
+          .poll(() =>
+            primaryVideo.evaluate(
+              (el: HTMLVideoElement, target: number) =>
+                Boolean(el.currentSrc) &&
+                el.readyState >= 2 &&
+                !el.seeking &&
+                Math.abs(el.currentTime - target) < 0.015,
+              expectedSec,
+            ),
+          )
+          .toBe(true);
+        await waitForMediaSettled(page);
+        await expect(page.locator('[data-contact-sheet-overlay="true"]')).toHaveCount(0);
+        await page.evaluate(
+          () =>
+            new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+        );
+        return decodePngToRgb(await stage.screenshot(), 640, 360);
+      };
+
+      // Step to frame 3 (black), frame 4 (white), frame 5 (black).
+      for (let i = 0; i < 3; i += 1) await stepForward.click();
+      const rgb3 = await captureFrameRgb(3);
+      expect(Math.max(...readRgb(rgb3, 640, 320, 180))).toBeLessThan(25);
+
+      await stepForward.click();
+      const rgb4 = await captureFrameRgb(4);
+      const [r4, g4, b4] = readRgb(rgb4, 640, 320, 180);
+      expect(r4).toBeGreaterThan(220);
+      expect(g4).toBeGreaterThan(220);
+      expect(b4).toBeGreaterThan(220);
+
+      await stepForward.click();
+      const rgb5 = await captureFrameRgb(5);
+      expect(Math.max(...readRgb(rgb5, 640, 320, 180))).toBeLessThan(25);
+
+      // Part 2: Quantitative sustained playback drift measurement across v1 + v2 + a1 + a2 for 1.2s.
+      expect(
+        await project.postEdit(await project.revision(), [
+          { kind: 'removeClip', clipId: 'c-flash' },
+          {
+            kind: 'insertClip',
+            clipId: 'c-v1',
+            mediaId: greenAsset.assetId,
+            trackId: 'v1',
+            at: at(0),
+            sourceIn: at(0),
+            sourceOut: at(50),
+          },
+          {
+            kind: 'insertClip',
+            clipId: 'c-v2',
+            mediaId: blueAsset.assetId,
+            trackId: 'v2',
+            at: at(0),
+            sourceIn: at(0),
+            sourceOut: at(50),
+          },
+          {
+            kind: 'insertClip',
+            clipId: 'c-a1',
+            mediaId: a440Asset.assetId,
+            trackId: 'a1',
+            at: at(0),
+            sourceIn: at(0),
+            sourceOut: at(50),
+          },
+          {
+            kind: 'insertClip',
+            clipId: 'c-a2',
+            mediaId: a880Asset.assetId,
+            trackId: 'a2',
+            at: at(0),
+            sourceIn: at(0),
+            sourceOut: at(50),
+          },
+        ]),
+      ).toBe(200);
+
+      await page.reload();
+      await expect(page.getByRole('button', { name: /^c-v1 on /i })).toBeVisible();
+      await page.getByRole('button', { name: 'Jump to start' }).click();
+      await expect(page.locator('video[data-preview-layer="overlay"]')).toHaveCount(1);
+      await expect(page.locator('audio[data-preview-audio-layer="extra"]')).toHaveCount(1);
+      await waitForMediaSettled(page);
+
+      await page.getByRole('button', { name: 'Play preview' }).click();
+      const driftReport = await page.evaluate(async () => {
+        const samples: Array<{ t: number; kind: string; drift: number }> = [];
+        const start = performance.now();
+        while (performance.now() - start < 1200) {
+          await new Promise((r) => setTimeout(r, 100));
+          const videos = Array.from(
+            document.querySelectorAll('.kator-preview-stage video'),
+          ) as HTMLVideoElement[];
+          const audios = Array.from(
+            document.querySelectorAll('.kator-preview-stage audio'),
+          ) as HTMLAudioElement[];
+          const master = videos[0];
+          if (!master || master.paused || master.readyState < 2) continue;
+          const t = master.currentTime;
+          if (t < 0.6) continue;
+          videos.slice(1).forEach((v, idx) => {
+            if (!v.paused && v.readyState >= 2) {
+              samples.push({ t, kind: `v${String(idx + 2)}`, drift: v.currentTime - t });
+            }
+          });
+          audios.forEach((a, idx) => {
+            if (!a.paused && a.readyState >= 2) {
+              samples.push({ t, kind: `a${String(idx + 1)}`, drift: a.currentTime - t });
+            }
+          });
+        }
+        if (samples.length === 0) throw new Error('NO_PLAYBACK_DRIFT_SAMPLES');
+        const maxAbs = Math.max(...samples.map((s) => Math.abs(s.drift)));
+        return { maxAbs, worst: samples.filter((s) => Math.abs(s.drift) >= 0.05) };
+      });
+      await page.getByRole('button', { name: 'Pause preview' }).click();
+      expect(driftReport.maxAbs, JSON.stringify(driftReport.worst)).toBeLessThan(0.06);
+    } finally {
+      await project.stop();
+      fs.rmSync(mediaDir, { recursive: true, force: true });
+    }
+  });
+});

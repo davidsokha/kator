@@ -18,9 +18,9 @@ import {
   ExtraAudioLayer,
   OverlayVisualLayer,
   PLAYBACK_DRIFT_RESYNC_SEC,
-  PLAYBACK_RESYNC_COOLDOWN_MS,
   clampMediaOffset,
   playMediaWithAutoplayFallback,
+  syncPlayingAudioDrift,
   type ActivePreviewClip,
 } from './PreviewLayers.js';
 import {
@@ -600,6 +600,9 @@ export function PreviewMonitor({
         playMediaElement(audio);
       }
     } else {
+      if (audio.playbackRate !== 1) {
+        audio.playbackRate = 1;
+      }
       audio.pause();
     }
   }, [activeAudioUrl, isAudioClip, followersPlaying]);
@@ -653,17 +656,7 @@ export function PreviewMonitor({
       if (!audio.paused && audio.readyState >= 2) {
         const targetOffset = clampMediaOffset(audio, activeAudioOffset);
         const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        if (
-          Math.abs(audio.currentTime - targetOffset) > PLAYBACK_DRIFT_RESYNC_SEC &&
-          nowMs - lastAudioResyncMsRef.current >= PLAYBACK_RESYNC_COOLDOWN_MS
-        ) {
-          lastAudioResyncMsRef.current = nowMs;
-          try {
-            audio.currentTime = targetOffset;
-          } catch {
-            // Ignore drift-correction seek error.
-          }
-        }
+        syncPlayingAudioDrift(audio, targetOffset, nowMs, lastAudioResyncMsRef);
       }
       return;
     }

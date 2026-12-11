@@ -41,8 +41,52 @@ export function playMediaWithAutoplayFallback(
   });
 }
 
-export const PLAYBACK_DRIFT_RESYNC_SEC = 0.06;
+export const PLAYBACK_DRIFT_RESYNC_SEC = 0.04;
 export const PLAYBACK_RESYNC_COOLDOWN_MS = 400;
+const AUDIO_DRIFT_SETTLE_SEC = 0.015;
+const AUDIO_DRIFT_HARD_SEEK_SEC = 0.25;
+
+/**
+ * Corrects playback drift on a playing `<audio>` follower without flushing its
+ * audio buffer for moderate drift (`<= 250 ms`), reserving hard `currentTime`
+ * seeks for large jumps (`> 250 ms`).
+ */
+export function syncPlayingAudioDrift(
+  audio: HTMLAudioElement,
+  targetOffset: number,
+  nowMs: number,
+  lastResyncMsRef: { current: number },
+): void {
+  const drift = audio.currentTime - targetOffset;
+  const absDrift = Math.abs(drift);
+  if (absDrift <= AUDIO_DRIFT_SETTLE_SEC) {
+    if (audio.playbackRate !== 1) {
+      audio.playbackRate = 1;
+    }
+    return;
+  }
+  if (absDrift <= PLAYBACK_DRIFT_RESYNC_SEC) {
+    return;
+  }
+  if (absDrift <= AUDIO_DRIFT_HARD_SEEK_SEC) {
+    const desiredRate = drift < 0 ? 1.25 : 0.8;
+    if (audio.playbackRate !== desiredRate) {
+      audio.playbackRate = desiredRate;
+    }
+    return;
+  }
+  if (audio.playbackRate !== 1) {
+    audio.playbackRate = 1;
+  }
+  if (nowMs - lastResyncMsRef.current >= PLAYBACK_RESYNC_COOLDOWN_MS) {
+    lastResyncMsRef.current = nowMs;
+    try {
+      audio.currentTime = targetOffset;
+    } catch {
+      // Ignore drift-correction seek error.
+    }
+  }
+}
 
 /**
  * Shared lifecycle hook for secondary <video> and <audio> composition layers:
@@ -119,6 +163,9 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
         playMediaWithAutoplayFallback(el);
       }
     } else {
+      if (!isVideo && el.playbackRate !== 1) {
+        el.playbackRate = 1;
+      }
       el.pause();
     }
   }, [enabled, isVideo, previewUrl, isPlaying, seekScheduler]);
@@ -134,22 +181,18 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
       if (!el.paused && el.readyState >= 2) {
         const target = clampMediaOffset(el, mediaOffset);
         const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        if (
-          Math.abs(el.currentTime - target) > PLAYBACK_DRIFT_RESYNC_SEC &&
-          nowMs - lastResyncMsRef.current >= PLAYBACK_RESYNC_COOLDOWN_MS
-        ) {
-          lastResyncMsRef.current = nowMs;
-          if (isVideo && seekScheduler) {
+        if (isVideo && seekScheduler) {
+          if (
+            Math.abs(el.currentTime - target) > PLAYBACK_DRIFT_RESYNC_SEC &&
+            nowMs - lastResyncMsRef.current >= PLAYBACK_RESYNC_COOLDOWN_MS
+          ) {
+            lastResyncMsRef.current = nowMs;
             seekScheduler.requestSeek(el as unknown as HTMLVideoElement, target, {
               intent: 'commit',
             });
-          } else {
-            try {
-              el.currentTime = target;
-            } catch {
-              // Ignore drift-correction seek error.
-            }
           }
+        } else {
+          syncPlayingAudioDrift(el, target, nowMs, lastResyncMsRef);
         }
       }
       return;
