@@ -1,6 +1,6 @@
 # Gate 5 — Shared editing and economy workflow evidence
 
-Status: **not accepted**. PR A (#33), PR B (#35), PR C (#40), PR D (#41), PR E (#42), PR F (#43, 31 approved baselines), and PR G (#44, bounded local diagnostics and offline economy evaluation under ADR-G5-06) are merged. The executable Gate 5 exit evaluation harness and offline budget-control verification are prepared ([Gate 5 exit plan](gate-5-exit-plan.md)). Authorized live economy evaluation (including model-level contact-sheet visual understanding) and final evidence reconciliation remain outstanding before Gate 5 acceptance. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
+Status: **not accepted**. PR A (#33), PR B (#35), PR C (#40), PR D (#41), PR E (#42), PR F (#43, 31 approved baselines), PR G (#44, bounded local diagnostics and offline economy evaluation under ADR-G5-06), and PR #45 (frozen Gate 5 exit evaluation harness and plan, merged at `5f5b1d0`) are merged. Execution preflight is verified for the proposed six-turn authorization matrix ([Gate 5 exit plan](gate-5-exit-plan.md)). Authorized live economy evaluation (including model-level contact-sheet visual understanding) and final evidence reconciliation remain outstanding before Gate 5 acceptance. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
 
 ## Scope and decision
 
@@ -334,3 +334,11 @@ The template fixtures also found a preview defect. Over an empty stage, the moni
 
 - `apps/server/src/diagnostics/diagnostics-store.test.ts` (7 tests): allowlist projection (`ui_select_media` included), strict ISO timestamp rejection, physical 30-day / linear byte-cap pruning (including idle retention), failure isolation (unwritable storage, exhausted capacity, malformed NDJSON, failed settings persistence), deterministic append-vs-clear and seeded-expired-prune-vs-clear race tests, non-throwing UI & `find_shots` result-size refusal metrics, `repairUnknownCount` & cancellation/resume metrics with unavailable usage as `null`, and authenticated loopback endpoints.
 - `apps/server/src/gate5-offline-eval.test.ts` (2 tests): offline evaluation matrix covering shot selection, contact-sheet metrics, template rough cut + HTTP PNG rasterization, bounded repair, valid-contract `(mediaId, sourceIn, sourceOut)` invalid-range refusal (`SOURCE_RANGE_OUT_OF_BOUNDS`), genuine stale-revision refusal (`STALE_REVISION`), locked-track refusal (`LOCKED_PROPERTY`), human approval (idempotent) & rejection, unavailable provider metrics, secret-canary redaction, and safe clear/disable without project/recovery mutation.
+
+## Gate 5 exit evaluation harness freeze & preflight (`5f5b1d0`)
+
+- **Merged commit:** `5f5b1d070bc48a554ea343adaaa7ae893362619c` (`5f5b1d0`, PR #45 squash-merged on `main`).
+- **Harness status:** Frozen; no further implementation or architecture changes.
+- **Final execution preflight (zero live provider calls):**
+  - Codex (`gpt-6.2-sol`, `low` effort, `maxTurns: 1`, `maxTotalTurns: 3`, `timeoutMs: 25000`, `repetitions: 3`, `automaticRetries: 0`, volume `kator-gate3-codex-native`, output `docs/evidence/gate-5/codex-live-eval.json`): `preflight_config_valid`.
+  - Claude (`claude-opus-5-5`, `medium` effort, `maxTurns: 1`, `maxTotalTurns: 3`, `timeoutMs: 25000`, `repetitions: 3`, `automaticRetries: 0`, volume `kator-gate3-claude-native`, output `docs/evidence/gate-5/claude-live-eval.json`): `preflight_config_valid`.
