@@ -6,7 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PHASE_0_PROJECT_SCHEMA_VERSION } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { SessionManager } from './agent/session-manager.js';
@@ -223,6 +223,13 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
     };
 
     let activeLeases = 0;
+    const openedFds: number[] = [];
+    const realOpenSync = fs.openSync.bind(fs);
+    const openSpy = vi.spyOn(fs, 'openSync').mockImplementation((...args) => {
+      const fd = realOpenSync(...args);
+      openedFds.push(fd);
+      return fd;
+    });
     const fakeReq = {
       method: 'GET',
       headers: {},
@@ -238,24 +245,65 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
       destroy: () => undefined,
     }) as unknown as ServerResponse;
 
-    expect(() =>
-      serveDerivedFile(fakeReq, fakeRes, {
-        url: new URL(`http://127.0.0.1/derived?grant=${encodeURIComponent(grant)}`),
-        metadata,
-        projectId: 'proj-setup',
-        assetId: 'asset-1',
-        signer,
-        filePath: derivedFile,
-        contentType: 'video/mp4',
-        acquireLease: () => {
-          activeLeases += 1;
-          return () => {
-            activeLeases -= 1;
-          };
-        },
-      }),
-    ).toThrow('SIMULATED_WRITE_HEAD_FAILURE');
-    expect(activeLeases).toBe(0);
+    try {
+      expect(() =>
+        serveDerivedFile(fakeReq, fakeRes, {
+          url: new URL(`http://127.0.0.1/derived?grant=${encodeURIComponent(grant)}`),
+          metadata,
+          projectId: 'proj-setup',
+          assetId: 'asset-1',
+          signer,
+          filePath: derivedFile,
+          contentType: 'video/mp4',
+          acquireLease: () => {
+            activeLeases += 1;
+            return () => {
+              activeLeases -= 1;
+            };
+          },
+        }),
+      ).toThrow('SIMULATED_WRITE_HEAD_FAILURE');
+      expect(activeLeases).toBe(0);
+      expect(openedFds.length).toBe(1);
+      expect(() => fs.fstatSync(openedFds[0]!)).toThrow();
+
+      // Case 2: createReadStream throws after writeHead succeeds -> must still close fd and release lease.
+      const fakeRes2 = Object.assign(new EventEmitter(), {
+        headersSent: false,
+        destroyed: false,
+        writableEnded: false,
+        writeHead: () => fakeRes2,
+        end: () => undefined,
+        destroy: () => undefined,
+      }) as unknown as ServerResponse;
+      vi.spyOn(fs, 'createReadStream').mockImplementationOnce(() => {
+        throw new Error('SIMULATED_STREAM_CREATE_FAILURE');
+      });
+
+      expect(() =>
+        serveDerivedFile(fakeReq, fakeRes2, {
+          url: new URL(`http://127.0.0.1/derived?grant=${encodeURIComponent(grant)}`),
+          metadata,
+          projectId: 'proj-setup',
+          assetId: 'asset-1',
+          signer,
+          filePath: derivedFile,
+          contentType: 'video/mp4',
+          acquireLease: () => {
+            activeLeases += 1;
+            return () => {
+              activeLeases -= 1;
+            };
+          },
+        }),
+      ).toThrow('SIMULATED_STREAM_CREATE_FAILURE');
+      expect(activeLeases).toBe(0);
+      expect(openedFds.length).toBe(2);
+      expect(() => fs.fstatSync(openedFds[1]!)).toThrow();
+    } finally {
+      openSpy.mockRestore();
+      vi.restoreAllMocks();
+    }
   });
 
   it.skipIf(!hasFfmpeg())(
@@ -364,8 +412,8 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
         expect(done2?.status, done2?.error).toBe('completed');
         expect(fs.existsSync(done2!.outputPath!)).toBe(true);
 
-        // Atomic no-overwrite publication: existing file must reject with EXPORT_FILE_EXISTS
-        // and preserve the existing file untouched.
+        // Atomic no-overwrite publication: pre-existing destination rejects at startExport()
+        // and racing destination creation mid-render rejects at fs.linkSync() with zero .tmp artifacts.
         const existingPath = path.join(exportDir, 'existing-out.mp4');
         const sentinel = Buffer.from('existing-export-sentinel-bytes');
         fs.writeFileSync(existingPath, sentinel);
@@ -378,6 +426,30 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
           }),
         ).toThrow('EXPORT_FILE_EXISTS');
         expect(fs.readFileSync(existingPath)).toEqual(sentinel);
+
+        const racePath = path.join(exportDir, 'race-out.mp4');
+        const raceSentinel = Buffer.from('race-export-sentinel-bytes');
+        const raceJob = exp.startExport({
+          filmHtml: state.filmHtml,
+          metadata: state.metadata,
+          baseRevision: state.metadata.activeRevision,
+          outputFilename: 'race-out.mp4',
+        });
+        const raceDeadline = Date.now() + 10_000;
+        while (Date.now() < raceDeadline) {
+          const dirFiles = fs.existsSync(exportDir) ? fs.readdirSync(exportDir) : [];
+          if (dirFiles.some((f) => f.includes('.tmp'))) {
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        fs.writeFileSync(racePath, raceSentinel);
+        const doneRace = await exp.waitForJob(raceJob.jobId);
+        expect(doneRace?.status).toBe('failed');
+        expect(doneRace?.error).toContain('EXPORT_FILE_EXISTS');
+        expect(fs.readFileSync(racePath)).toEqual(raceSentinel);
+        const leftoverTmp = fs.readdirSync(exportDir).filter((f) => f.includes('.tmp'));
+        expect(leftoverTmp).toEqual([]);
 
         // Original tamper check: modifying original fails closed without writing output.
         fs.appendFileSync(srcVid, Buffer.from([0xde, 0xad, 0xbe, 0xef]));

@@ -304,8 +304,12 @@ test.describe('Gate 6 G6-D: single-frame identity and short multi-track synchron
       await page.getByRole('button', { name: 'Play preview' }).click();
       const driftReport = await page.evaluate(async () => {
         const samples: Array<{ t: number; kind: string; drift: number }> = [];
+        const perFollowerCounts: Record<string, number> = { v2: 0, a1: 0, a2: 0 };
+        let skippedMasterBeforeSettle = 0;
+        let skippedMasterAfterSettle = 0;
+        let settled = false;
         const start = performance.now();
-        while (performance.now() - start < 1200) {
+        while (performance.now() - start < 1400) {
           await new Promise((r) => setTimeout(r, 100));
           const videos = Array.from(
             document.querySelectorAll('.kator-preview-stage video'),
@@ -314,37 +318,73 @@ test.describe('Gate 6 G6-D: single-frame identity and short multi-track synchron
             document.querySelectorAll('.kator-preview-stage audio'),
           ) as HTMLAudioElement[];
           const master = videos[0];
-          if (!master || master.paused || master.readyState < 2) continue;
+          if (!master || master.paused || master.readyState < 2) {
+            if (settled) {
+              skippedMasterAfterSettle += 1;
+            } else {
+              skippedMasterBeforeSettle += 1;
+            }
+            continue;
+          }
           const t = master.currentTime;
           if (t < 0.6) continue;
+          settled = true;
           if (videos.length < 2 || audios.length < 2) {
             throw new Error(
               `EXPECTED_FOLLOWERS_MISSING: videos=${String(videos.length)} audios=${String(audios.length)}`,
             );
           }
           videos.slice(1).forEach((v, idx) => {
+            const kind = `v${String(idx + 2)}`;
             if (v.paused || v.readyState < 2) {
               throw new Error(
-                `FOLLOWER_UNAVAILABLE: v${String(idx + 2)} paused=${String(v.paused)} readyState=${String(v.readyState)}`,
+                `FOLLOWER_UNAVAILABLE: ${kind} paused=${String(v.paused)} readyState=${String(v.readyState)}`,
               );
             }
-            samples.push({ t, kind: `v${String(idx + 2)}`, drift: v.currentTime - t });
+            perFollowerCounts[kind] = (perFollowerCounts[kind] ?? 0) + 1;
+            samples.push({ t, kind, drift: v.currentTime - t });
           });
           audios.forEach((a, idx) => {
+            const kind = `a${String(idx + 1)}`;
             if (a.paused || a.readyState < 2) {
               throw new Error(
-                `FOLLOWER_UNAVAILABLE: a${String(idx + 1)} paused=${String(a.paused)} readyState=${String(a.readyState)}`,
+                `FOLLOWER_UNAVAILABLE: ${kind} paused=${String(a.paused)} readyState=${String(a.readyState)}`,
               );
             }
-            samples.push({ t, kind: `a${String(idx + 1)}`, drift: a.currentTime - t });
+            perFollowerCounts[kind] = (perFollowerCounts[kind] ?? 0) + 1;
+            samples.push({ t, kind, drift: a.currentTime - t });
           });
         }
         if (samples.length === 0) throw new Error('NO_PLAYBACK_DRIFT_SAMPLES');
+        const firstT = samples[0]!.t;
+        const lastT = samples[samples.length - 1]!.t;
         const maxAbs = Math.max(...samples.map((s) => Math.abs(s.drift)));
-        return { maxAbs, worst: samples.filter((s) => Math.abs(s.drift) >= 0.05) };
+        return {
+          firstT,
+          lastT,
+          perFollowerCounts,
+          skippedMasterBeforeSettle,
+          skippedMasterAfterSettle,
+          maxAbs,
+          worst: samples.filter((s) => Math.abs(s.drift) >= 0.05),
+        };
       });
       await page.getByRole('button', { name: 'Pause preview' }).click();
-      expect(driftReport.maxAbs, JSON.stringify(driftReport.worst)).toBeLessThan(0.06);
+      expect(driftReport.skippedMasterAfterSettle, JSON.stringify(driftReport)).toBe(0);
+      expect(
+        driftReport.lastT - driftReport.firstT,
+        JSON.stringify(driftReport),
+      ).toBeGreaterThanOrEqual(0.5);
+      expect(driftReport.perFollowerCounts.v2, JSON.stringify(driftReport)).toBeGreaterThanOrEqual(
+        5,
+      );
+      expect(driftReport.perFollowerCounts.a1, JSON.stringify(driftReport)).toBeGreaterThanOrEqual(
+        5,
+      );
+      expect(driftReport.perFollowerCounts.a2, JSON.stringify(driftReport)).toBeGreaterThanOrEqual(
+        5,
+      );
+      expect(driftReport.maxAbs, JSON.stringify(driftReport)).toBeLessThan(0.06);
     } finally {
       await project.stop();
       fs.rmSync(mediaDir, { recursive: true, force: true });

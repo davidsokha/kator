@@ -1342,6 +1342,7 @@ export function serveDerivedFile(
   const releaseLease = input.acquireLease?.(input.filePath);
   const releaseOnce = () => releaseLease?.();
   let streamStarted = false;
+  let fd: number | undefined;
   try {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       rejectJson(res, 405, 'METHOD_NOT_ALLOWED');
@@ -1359,7 +1360,6 @@ export function serveDerivedFile(
       return;
     }
 
-    let fd: number;
     try {
       fd = fs.openSync(input.filePath, fs.constants.O_RDONLY);
     } catch {
@@ -1373,6 +1373,7 @@ export function serveDerivedFile(
       size = stat.size;
     } catch {
       fs.closeSync(fd);
+      fd = undefined;
       rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
       return;
     }
@@ -1390,6 +1391,7 @@ export function serveDerivedFile(
     );
     if (range === 'unsatisfiable') {
       fs.closeSync(fd);
+      fd = undefined;
       res.writeHead(416, { ...headers, 'content-range': `bytes */${String(size)}` });
       res.end();
       return;
@@ -1405,11 +1407,13 @@ export function serveDerivedFile(
     });
     if (req.method === 'HEAD' || size === 0) {
       fs.closeSync(fd);
+      fd = undefined;
       res.end();
       return;
     }
-    streamStarted = true;
     const stream = fs.createReadStream('', { fd, start, end, autoClose: true });
+    fd = undefined;
+    streamStarted = true;
     stream.on('error', () => {
       releaseOnce();
       res.destroy();
@@ -1421,6 +1425,13 @@ export function serveDerivedFile(
     });
     stream.pipe(res);
   } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore best-effort descriptor cleanup on exceptional exit.
+      }
+    }
     if (!streamStarted) {
       releaseOnce();
     }
