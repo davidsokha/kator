@@ -124,6 +124,14 @@ export class ProjectManager {
   readonly runtimeDir: string;
   readonly store: KatorSqliteStore;
   private mutationQueue: Promise<unknown> = Promise.resolve();
+  private proposalTransitionListener:
+    ((outcome: 'staged' | 'applied' | 'rejected' | 'stale') => void) | undefined;
+
+  setProposalTransitionListener(
+    listener: ((outcome: 'staged' | 'applied' | 'rejected' | 'stale') => void) | undefined,
+  ): void {
+    this.proposalTransitionListener = listener;
+  }
 
   private constructor(projectDir: string, runtimeDir: string, store: KatorSqliteStore) {
     this.projectDir = fs.realpathSync(path.resolve(projectDir));
@@ -529,6 +537,7 @@ export class ProjectManager {
       updatedAt: input.now,
     };
     this.store.saveProposal(record);
+    this.proposalTransitionListener?.('staged');
     return record;
   }
 
@@ -702,12 +711,15 @@ export class ProjectManager {
         expectedBaseRevision !== metadata.activeRevision
       ) {
         const now = new Date().toISOString();
-        this.store.saveProposal({
-          ...proposal,
-          status: 'stale',
-          updatedAt: now,
-          rejectionReason: `Base moved to ${metadata.activeRevision}`,
-        });
+        if (proposal.status !== 'stale') {
+          this.store.saveProposal({
+            ...proposal,
+            status: 'stale',
+            updatedAt: now,
+            rejectionReason: `Base moved to ${metadata.activeRevision}`,
+          });
+          this.proposalTransitionListener?.('stale');
+        }
         throw new ServerOperationError(
           'STALE_REVISION',
           `Proposal "${proposalId}" targeted "${proposal.baseRevision}" but active revision is "${metadata.activeRevision}"`,
@@ -756,6 +768,7 @@ export class ProjectManager {
         status: 'applied',
         updatedAt: new Date().toISOString(),
       });
+      this.proposalTransitionListener?.('applied');
 
       return result;
     });
@@ -778,6 +791,7 @@ export class ProjectManager {
           409,
         );
       }
+      const wasRejected = proposal.status === 'rejected';
       const next: ProposalRecord = {
         ...proposal,
         status: 'rejected',
@@ -785,6 +799,9 @@ export class ProjectManager {
         updatedAt: new Date().toISOString(),
       };
       this.store.saveProposal(next);
+      if (!wasRejected) {
+        this.proposalTransitionListener?.('rejected');
+      }
       return next;
     });
   }

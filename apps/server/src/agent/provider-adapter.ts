@@ -2,6 +2,7 @@ import type { ProviderDockerRuntime } from './docker-provider.js';
 import type {
   AgentEventType,
   AgentUsageMetrics,
+  KatorErrorCode,
   PermissionRequestRecord,
   ProposalRecord,
   ProviderKind,
@@ -52,6 +53,8 @@ export interface ProviderTurnContext {
   readonly signal: AbortSignal;
   readonly emitEvent: (type: AgentEventType, payload: Record<string, unknown>) => void;
   readonly callTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** Internal router call without tool-metric recording, used by callNativeKatorTool so final native outcome is recorded once. */
+  readonly callToolRaw?: (name: string, args: Record<string, unknown>) => Promise<unknown>;
   readonly requestPermission: (
     toolName: string,
     summary: string,
@@ -59,6 +62,13 @@ export interface ProviderTurnContext {
   ) => Promise<boolean>;
   readonly registerProcessGroup?: (pid: number) => void;
   readonly unregisterProcessGroup?: (pid: number) => void;
+  /** Optional diagnostic hook for native tool refusals that occur before ctx.callTool(). */
+  readonly recordToolAttempt?: (entry: {
+    readonly toolName?: string;
+    readonly ok: boolean;
+    readonly errorCode?: KatorErrorCode;
+    readonly durationMs: number;
+  }) => void;
 }
 
 export interface ProviderTurnResult {

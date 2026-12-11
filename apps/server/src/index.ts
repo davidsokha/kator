@@ -103,6 +103,13 @@ export {
 } from './agent/provider-adapter.js';
 export { SessionManager, type SessionContinuitySnapshot } from './agent/session-manager.js';
 export { UiClientHub, parseUiToolCall, type UiClientHubOptions } from './agent/ui-client-hub.js';
+export {
+  DiagnosticsStore,
+  projectDiagnosticRecord,
+  summarizeDiagnosticRecords,
+  type DiagnosticEventInput,
+  type DiagnosticsStoreOptions,
+} from './diagnostics/diagnostics-store.js';
 
 export interface ServerRuntimeConfig {
   readonly host: string;
@@ -1002,6 +1009,62 @@ export function handleLocalRequest(
     return;
   }
 
+  if (runtime && url.pathname === '/api/diagnostics') {
+    if (req.method === 'GET') {
+      void runtime.sessionManager.diagnostics
+        .exportBundle()
+        .then((bundle) => writeJson(res, 200, bundle))
+        .catch((err: unknown) => {
+          const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+          writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+        });
+      return;
+    }
+    writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+    return;
+  }
+
+  if (runtime && url.pathname === '/api/diagnostics/clear' && req.method === 'POST') {
+    void runtime.sessionManager.diagnostics
+      .clear()
+      .then(async (clearResult) => {
+        const bundle = await runtime.sessionManager.diagnostics.exportBundle();
+        writeJson(res, clearResult.cleared ? 200 : 500, {
+          ...clearResult,
+          bundle,
+        });
+      })
+      .catch((err: unknown) => {
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      });
+    return;
+  }
+
+  if (runtime && url.pathname === '/api/diagnostics/settings' && req.method === 'POST') {
+    void readJsonBody(req)
+      .then((body) => {
+        if (typeof body['enabled'] !== 'boolean') {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'diagnostics settings require boolean enabled',
+            400,
+          );
+        }
+        const updated = runtime.sessionManager.diagnostics.setEnabled(body['enabled']);
+        writeJson(res, updated.persisted ? 200 : 500, updated);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof ServerOperationError) {
+          writeJson(res, err.statusCode, { error: err.code, message: err.message });
+          return;
+        }
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      });
+    return;
+  }
+
   if (runtime && url.pathname.startsWith('/api/projects/')) {
     void handleProjectApiRequest(req, res, url, runtime).catch((err: unknown) => {
       if (err instanceof ServerOperationError) {
@@ -1039,6 +1102,7 @@ export async function startLocalServer(
         return;
       }
       actualPort = address.port;
+      runtime?.sessionManager.diagnostics.startIdleRetention();
       resolve();
     });
   });
@@ -1057,6 +1121,7 @@ export async function startLocalServer(
       // server open.
       if (runtime) mediaFrameServices.get(runtime)?.close();
       // Then end held UI polls; otherwise their open requests keep the server from closing.
+      runtime?.sessionManager.diagnostics.stopIdleRetention();
       runtime?.sessionManager.close();
       await new Promise<void>((resolve, reject) => {
         const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);

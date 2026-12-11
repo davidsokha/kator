@@ -16,7 +16,7 @@ Future update checks, downloads and optional analytics are separate purposes. Di
 
 ## Diagnostics and sharing
 
-Diagnostic logs exclude raw prompts, media, thumbnails, transcripts, paths, credentials and other sensitive payloads by default. Support reports are generated locally, sanitized, previewable and shared only by a separate deliberate action. Proposed local retention is 30 days with a storage cap; actual values and controls must be verified before release. Clearing diagnostics must not delete projects, creative history or required recovery records.
+Diagnostic logs use a closed allowlist (`kator.diagnostics.v1`) and exclude raw prompts, responses, media, thumbnails, transcripts, paths, credentials, raw exception messages, tool arguments, project names, asset fingerprints, and stable user/device identifiers. Support bundles are generated locally (`GET /api/diagnostics`), sanitized, inspectable, and shared only by a separate deliberate action. Local diagnostic retention is bounded to 30 days and 50 MiB (`POST /api/diagnostics/clear`, `POST /api/diagnostics/settings`). Clearing or disabling diagnostics does not delete projects, creative history, or required recovery records.
 
 Any later remote analytics or automatic crash reporting requires a separate approved design, explicit opt-in (off by default), documented fields/destination/retention, revocation, deletion procedures and tested redaction. Do not describe data as anonymous unless re-identification risks are evaluated, including transport metadata such as IP addresses.
 
