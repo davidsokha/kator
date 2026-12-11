@@ -19,7 +19,6 @@ export {
   computeCompositionDuration,
   parseFilmComposition,
   reconstructRationalSeconds,
-  renderParameterizedTemplate,
   serializeFilmComposition,
   type ParsedClip,
   type ParsedFilmDocument,
@@ -41,3 +40,28 @@ export {
 export { invertEditCommands } from './inverse.js';
 
 export { inferTrackKind, inferMediaKind, SUPPORTED_MEDIA } from './media-kind.js';
+
+export { TEMPLATE_FONT } from './template-font.js';
+export {
+  DEFAULT_CALLOUT_ANCHOR,
+  TEMPLATE_ANCHORS,
+  TEMPLATE_DURATION_ATTR,
+  TEMPLATE_FADE_SECONDS,
+  TEMPLATE_MIN_STAGE_SIDE,
+  TEMPLATE_RENDERER_VERSION,
+  layoutTemplate,
+  measureTemplateText,
+  normalizeTemplateProps,
+  parseTemplateShot,
+  renderTemplateShot,
+  templateDurationSeconds,
+  templateFadeSeconds,
+  templateFontCovers,
+  templateOpacity,
+  type TemplateAnchor,
+  type TemplateBox,
+  type TemplateLayout,
+  type TemplateProps,
+  type TemplateShot,
+  type TemplateTextLine,
+} from './templates.js';

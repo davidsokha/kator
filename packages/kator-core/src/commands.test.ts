@@ -307,7 +307,7 @@ describe('@kator/core composition & command compiler', () => {
             duration: createRationalTime('60', 30000, 1001),
             templateId: 'lower_third',
             version: 1,
-            props: { text: 'Host Title', accent: true, lineWidth: 2 },
+            props: { text: 'Host Title', subtitle: 'Producer' },
           },
           {
             kind: 'setOverride',
@@ -321,6 +321,20 @@ describe('@kator/core composition & command compiler', () => {
     ).toHaveLength(5);
 
     const invalidCases: Array<{ payload: unknown; expectedPattern: RegExp }> = [
+      {
+        // The first template version accepted and silently dropped unknown keys; now refused.
+        payload: {
+          kind: 'applyTemplate',
+          clipId: 'title-03',
+          trackId: 'track-overlay',
+          at: createRationalTime('0', 30000, 1001),
+          duration: createRationalTime('60', 30000, 1001),
+          templateId: 'lower_third',
+          version: 1,
+          props: { text: 'Host Title', accent: true },
+        },
+        expectedPattern: /has no prop "accent"/,
+      },
       {
         payload: { kind: 'shell', clipId: 'clip-01' },
         expectedPattern: /Unsupported EditCommand kind/,

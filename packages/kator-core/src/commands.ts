@@ -11,9 +11,14 @@ import type {
 } from '@kator/contracts';
 import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
+  TEMPLATE_DURATION_ATTR,
+  layoutTemplate,
+  normalizeTemplateProps,
+  renderTemplateShot,
+} from './templates.js';
+import {
   computeCompositionDuration,
   parseFilmComposition,
-  renderParameterizedTemplate,
   reconstructRationalSeconds,
   serializeFilmComposition,
   type ParsedClip,
@@ -305,12 +310,8 @@ export function validateEditCommand(raw: unknown): EditCommand {
         'TEMPLATE_PROPS_INVALID',
       );
     }
-    if (typeof props['text'] !== 'string' || !props['text'].trim()) {
-      throw new CoreValidationError(
-        'TEMPLATE_PROPS_INVALID',
-        `Template "${rawTemplateId}" requires non-empty string prop "text"`,
-      );
-    }
+    // Per-template schema: known keys, lengths and characters the template font can draw.
+    normalizeTemplateProps(rawTemplateId as TemplateId, version, props);
     return {
       kind: 'applyTemplate',
       clipId,
@@ -767,13 +768,12 @@ function applySingleCommand(
       );
     }
 
+    // The layout is checked against the stage this batch leaves in place so far; a later
+    // stage change that no longer fits is reported when the template is drawn.
+    const props = normalizeTemplateProps(cmd.templateId, cmd.version, cmd.props);
+    layoutTemplate(cmd.templateId, props, stage);
     const shotRelPath = `shots/${cmd.clipId}.html`;
-    shotFiles[shotRelPath] = renderParameterizedTemplate(
-      cmd.templateId,
-      cmd.version,
-      durSec,
-      cmd.props,
-    );
+    shotFiles[shotRelPath] = renderTemplateShot(cmd.templateId, cmd.version, props);
 
     const existingIdx = targetTrack.clips.findIndex((c) => c.id === cmd.clipId);
     const clipRecord: ParsedClip = {
@@ -788,6 +788,7 @@ function applySingleCommand(
       attrs: {
         'data-kator-template': cmd.templateId,
         'data-kator-template-version': String(cmd.version),
+        [TEMPLATE_DURATION_ATTR]: formatMediaFragmentSeconds(cmd.duration, 6),
       },
     };
     if (existingIdx >= 0) {

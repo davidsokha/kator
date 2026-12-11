@@ -10,6 +10,7 @@ import {
 } from './agent-client.js';
 import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import { EditorShell } from './editor/EditorShell.js';
+import type { TemplateImageLoader } from './editor/template-overlay.js';
 import {
   EMPTY_HISTORY,
   describeHistoryError,
@@ -1265,6 +1266,16 @@ export function App() {
       });
   }, [client, projectSnap, exportJobId]);
 
+  const templateProjectId = projectSnap?.metadata.projectId ?? null;
+  const loadTemplateImage = useMemo<TemplateImageLoader | undefined>(
+    () =>
+      client && templateProjectId
+        ? (clipId, revision, signal) =>
+            client.getTemplateImage(templateProjectId, clipId, revision, signal)
+        : undefined,
+    [client, templateProjectId],
+  );
+
   return (
     <EditorShell
       initialProject={workspaceProject}
@@ -1295,6 +1306,7 @@ export function App() {
           : undefined
       }
       onCancelExport={exportJobId ? handleCancelExport : undefined}
+      loadTemplateImage={loadTemplateImage}
     />
   );
 }

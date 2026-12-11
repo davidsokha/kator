@@ -27,6 +27,7 @@ import {
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
 import { MediaPanel } from './MediaPanel.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
+import type { TemplateImageLoader } from './template-overlay.js';
 import type { SeekIntent } from './preview-seek-scheduler.js';
 import { RightPanel } from './RightPanel.js';
 import { TimelinePanel } from './TimelinePanel.js';
@@ -98,6 +99,8 @@ export interface EditorShellProps {
     | undefined;
   readonly onExport?: (() => void) | undefined;
   readonly onCancelExport?: (() => void) | undefined;
+  /** Fetches a template clip's PNG for the preview. */
+  readonly loadTemplateImage?: TemplateImageLoader | undefined;
 }
 
 function hasPlayableVideoAtPlayhead(
@@ -110,7 +113,7 @@ function hasPlayableVideoAtPlayhead(
     project.tracks.filter((track) => track.kind === 'video').map((track) => track.id),
   );
   for (const clip of project.clips) {
-    if (!videoTrackIds.has(clip.trackId) || clip.missing) continue;
+    if (!videoTrackIds.has(clip.trackId) || clip.missing || clip.template) continue;
     if (clipCoversTime(clip, playhead)) {
       const media = mediaById.get(clip.mediaId);
       return Boolean(media && media.kind === 'video' && media.previewUrl);
@@ -248,6 +251,7 @@ export function EditorShell({
   exportState,
   onExport,
   onCancelExport,
+  loadTemplateImage,
 }: EditorShellProps) {
   const project = initialProject;
   const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) =>
@@ -838,6 +842,7 @@ export function EditorShell({
                   onVideoElementChange={setPreviewVideoEl}
                   onAudioElementChange={setPreviewAudioEl}
                   onMutedChange={setPreviewMuted}
+                  loadTemplateImage={loadTemplateImage}
                 />
               </main>
             </ResizablePane>

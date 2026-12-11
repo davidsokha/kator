@@ -115,12 +115,18 @@ export const PROPOSAL_JSON_SCHEMA = {
               version: { type: 'integer', enum: [1] },
               props: {
                 type: 'object',
+                description:
+                  'editorial_title: centred title (text up to 80 characters, optional subtitle up to 120). lower_third: name (text up to 60) and optional role (subtitle up to 80), bottom left. callout: label (text up to 60), optional note (subtitle up to 80) and anchor (default top_right). Latin script only; text that does not fit the stage is refused.',
                 required: ['text'],
                 properties: {
-                  text: { type: 'string', minLength: 1, maxLength: 512 },
-                  subtitle: { type: 'string', maxLength: 512 },
+                  text: { type: 'string', minLength: 1, maxLength: 80 },
+                  subtitle: { type: 'string', maxLength: 120 },
+                  anchor: {
+                    type: 'string',
+                    enum: ['top_left', 'top_right', 'bottom_left', 'bottom_right', 'center'],
+                  },
                 },
-                additionalProperties: { type: ['string', 'number', 'boolean'] },
+                additionalProperties: false,
               },
             },
           },

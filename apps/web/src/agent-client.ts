@@ -170,6 +170,35 @@ export class KatorAgentRpcClient {
     }));
   }
 
+  /** A template clip's PNG for the preview, as drawn for `revision` (refused if not active). */
+  async getTemplateImage(
+    projectId: string,
+    clipId: string,
+    revision: string,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const res = await fetch(
+      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/templates/${encodeURIComponent(clipId)}?revision=${encodeURIComponent(revision)}`,
+      {
+        headers: { authorization: `Bearer ${this.conn.capabilityToken}` },
+        ...(signal ? { signal } : {}),
+      },
+    );
+    if (!res.ok) {
+      let code = 'TEMPLATE_RENDER_FAILED';
+      let message = res.statusText;
+      try {
+        const parsed = (await res.json()) as Record<string, unknown>;
+        if (typeof parsed['error'] === 'string') code = parsed['error'];
+        if (typeof parsed['message'] === 'string') message = parsed['message'];
+      } catch {
+        // Not JSON; keep the status text.
+      }
+      throw new KatorRpcError(code, res.status, message);
+    }
+    return res.blob();
+  }
+
   startSession(input: {
     readonly projectId: string;
     readonly provider: ProviderKind;

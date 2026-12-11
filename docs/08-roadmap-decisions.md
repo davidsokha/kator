@@ -33,7 +33,7 @@ Advanced color grading, native NLE, native playback/compositing engines, mobile 
 | D09 | Baseline | Shared read-only original media; Git tracks lightweight creative docs | Asset portability or recovery evidence |
 | D10 | Baseline | Staged proposals, explicit review, stale rejection, override/lock protection | Refine merge UX, not integrity invariant |
 | D11 | Baseline | Local analysis, semantic plans, parameterized templates and deterministic lint enable economy models | Benchmark tunes tools and context, not goal |
-| D12 | Baseline | Three initial templates: editorial title, lower third, callout; owner confirmed the set on 2026-12-10, with visual designs still to review | Gate 5 rendering and parameter fixtures |
+| D12 | Baseline | Three initial templates: editorial title, lower third, callout; owner confirmed the set on 2026-12-10 and approved the single-renderer design and one bundled font on 2026-12-11 ([ADR-G5-03](#adr-g5-03--three-templates-drawn-once-by-ffmpeg-shown-by-preview-and-export)); screenshots await owner review | Gate 5 rendering and parameter fixtures |
 | D13 | Baseline | Explicit model selection, maximum one bounded repair attempt, no automatic escalation in Phase 0; owner direction 2026-12-10 | Live-run consent and budget remain separate decisions |
 | D14 | Deferred | Custom Canvas timeline, native NLE, custom compositor; playback selection open under [ADR-D02](adr-d02-playback-feasibility.md); Rust infrastructure approved under ADR-D01 | Profiled performance limit and alternative comparison |
 | D15 | Deferred | Parallel delegation/worktrees, remote/Tailscale and mobile editing | Stable v0.1 and clear demand |
@@ -269,6 +269,33 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 - **Live behaviour is unverified.** Model-level visual understanding is not established. It is a Gate 5 exit requirement and will be tested in the final economy evaluation: synthetic footage with distinguishable content and ground-truth candidate ids, where the model must select the correct footage.
 
 **Revisit:** PR E needs a different candidate rule, long assets need finer candidates, or the economy evaluation shows a provider not using the image.
+
+## ADR-G5-03 — Three templates drawn once by FFmpeg, shown by preview and export
+
+**Status:** implemented in Gate 5 PR D (2026-12-11). The owner approved the shared PNG renderer, one bundled font and narrow template-only changes to the frozen preview and exporter on 2026-12-11. Evidence is in the [Gate 5 evidence](gate-5-evidence.md#pr-d--three-templates-in-preview-and-export).
+
+**Problem:** all three template IDs produced the same 1920×1080 HTML card in the system font. Neither the preview nor the exporter drew templates; export refused any project containing one.
+
+**Decision:**
+
+- **One layout in Core.** `@kator/core` (`templates.ts`) owns each template's schema, stage-adaptive layout and fade. Sizes scale with the stage's short side, and boxes stay inside a 6% safe area. Text wraps greedily to at most 2–3 lines and shrinks by at most 25%; text that still does not fit is refused. Widths come from the pinned font's own advance table, generated into Core and checked against the font file by a test. Kerning is not applied, so measured widths are never narrower than drawn text.
+- **One rasterizer on the server.** `MediaProxyManager.ensureTemplateRaster` draws the layout with FFmpeg `drawbox` and `drawtext` into a transparent PNG of the stage size. It uses the existing derived-media cache, job slot, budget, cancellation and atomic publication. The cache key covers template, version, normalized props, stage, font hash and renderer version. Text reaches FFmpeg only as files (`textfile`, `expansion=none`), and the font, text files and filter refer to each other by fixed names inside a private scratch directory. FFmpeg's `drawtext` and its options are checked before the first run, and every PNG's size and RGBA format are checked before publication.
+- **Preview and export show that PNG.** The editor fetches the PNG for its current revision over the authenticated API (`GET /templates/<clipId>?revision=`; another revision is refused). It shows it over the stage at an opacity computed from the playhead on every render. The exporter overlays the same PNG and implements the same fade with FFmpeg `fade` filters on the template's own time. Both use the half-open clip interval, skip hidden tracks and stack in composition order (track, then clip). A template below the clip the monitor shows is covered, as in export.
+- **One pinned font.** Inter 4.1 SemiBold (`apps/server/assets/fonts/Inter-SemiBold.ttf`, SHA-256 `78a843fa…bafcde3`), unmodified from the official release, with its OFL-1.1 license beside it. The rasterizer hashes it before each run and has no system-font fallback. Templates accept only characters the font maps (printable Latin, Latin-1 Supplement, Latin Extended-A and common punctuation).
+- **Declarative shot files, compatible props.** `shots/<clipId>.html` now holds data only (template ID, version, text, subtitle, anchor), with no styles or script. Shot files from the first version are still read. v1 keeps `text` and `subtitle`; the callout adds `anchor`. Unknown keys are refused instead of being silently dropped, as the first version did; they were never persisted. Clips record the template's own duration (`data-kator-template-duration`), so split parts fade as one template.
+
+**Templates:** editorial title (centred heading and optional subtitle on a full-width band, with a lime rule between them); lower third (name plate and lime role plate, bottom left); callout (compact plate with a lime marker and optional note, at one of five anchors).
+
+**Not added:** a browser or HTML/JS runtime for templates, motion beyond the linear fades, more templates, Khmer shaping or fonts, CSS animation, new dependencies or a second cache.
+
+**Known limits:**
+
+- **Stage changes.** A stage change that a template no longer fits is accepted. The preview then shows "Template unavailable" and export fails with the same reason. Hidden templates are not checked.
+- **Element overrides.** As for other clips, element overrides recorded on a template clip are not drawn.
+- **Track placement.** New projects have one picture track (`v1`), so templates share it with footage and stack by clip order.
+- **Parity.** Preview and export show the same PNG with the same opacity function, but scaling, alpha compositing and H.264 encoding mean the pixels are not identical.
+
+**Revisit:** Khmer or another script is needed, a template needs motion or per-element overrides, or measured preview cost requires preloading changes.
 
 ## ADR-G6-01 — Kator-owned FFmpeg authoritative export engine (2026-12-10)
 

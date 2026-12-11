@@ -2,13 +2,25 @@ import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ProjectMetadata } from '@kator/contracts';
-import { parseFilmComposition, rationalTimeToSeconds, type ParsedClip } from '@kator/core';
+import type { ProjectMetadata, TemplateId } from '@kator/contracts';
+import {
+  parseFilmComposition,
+  rationalTimeToSeconds,
+  type ParsedClip,
+  type TemplateProps,
+  type TemplateShot,
+} from '@kator/core';
 import {
   DEFAULT_MIN_DISK_HEADROOM_BYTES,
   assertDiskHeadroom,
   verifyFileSha256,
+  type MediaProxyManager,
 } from './media-proxy.js';
+import {
+  isTemplateClip,
+  readTemplateShot,
+  templateClipTiming,
+} from './templates/template-clips.js';
 
 /**
  * Gate 6 — Kator authoritative FFmpeg export engine (ADR-G6-01).
@@ -40,8 +52,10 @@ export interface ExportJobState {
 
 export interface PlannedExportClip {
   readonly clip: ParsedClip;
-  readonly kind: 'video' | 'image' | 'audio';
+  readonly kind: 'video' | 'image' | 'audio' | 'template';
+  /** For templates, the derived PNG; the font is verified when it is drawn. */
   readonly sourcePath: string;
+  /** Original-media SHA-256; empty for templates, which have no original. */
   readonly sha256: string;
   readonly atSec: number;
   readonly sourceInSec: number;
@@ -50,6 +64,23 @@ export interface PlannedExportClip {
   readonly muted: boolean;
   readonly hidden: boolean;
   readonly hasAudio: boolean;
+  /** Templates: the template's own duration and fade, so split parts fade as one. */
+  readonly templateDurationSec?: number;
+  readonly fadeSec?: number;
+}
+
+/** How the exporter gets template PNGs: shots captured with the revision, drawn on demand. */
+export interface ExportTemplateSource {
+  /** Shot files of the exported revision, by clip `sourcePath`. */
+  readonly shots: ReadonlyMap<string, TemplateShot>;
+  readonly ensureRaster: (input: {
+    readonly templateId: TemplateId;
+    readonly version: number;
+    readonly props: TemplateProps;
+    readonly width: number;
+    readonly height: number;
+    readonly signal?: AbortSignal;
+  }) => Promise<{ readonly imagePath: string }>;
 }
 
 export interface ExportRenderPlan {
@@ -273,7 +304,11 @@ export function validateExportedMp4(
 export async function buildCompositionRenderPlan(
   filmHtml: string,
   metadata: ProjectMetadata,
-  options: { readonly ffprobeBin?: string; readonly signal?: AbortSignal } = {},
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly templates?: ExportTemplateSource;
+  } = {},
 ): Promise<ExportRenderPlan> {
   const doc = parseFilmComposition(filmHtml, {
     rateNumerator: metadata.defaultTimebase.rateNumerator,
@@ -291,6 +326,40 @@ export async function buildCompositionRenderPlan(
     const hidden = track.attrs['hidden'] === true || track.attrs['hidden'] === 'true';
     for (const clip of track.clips) {
       if (clip.disabled) continue;
+      if (isTemplateClip(clip)) {
+        const timing = templateClipTiming(clip);
+        const durationSec = timing.sourceOutSec - timing.sourceInSec;
+        if (durationSec <= 0) continue;
+        maxEndSec = Math.max(maxEndSec, Math.max(0, timing.atSec) + durationSec);
+        // A hidden track draws nothing, so its templates are neither drawn nor required.
+        if (hidden) continue;
+        const shot = options.templates?.shots.get(clip.sourcePath);
+        if (!shot) throw new Error('TEMPLATE_SHOT_MISSING');
+        const { imagePath } = await options.templates!.ensureRaster({
+          templateId: shot.templateId,
+          version: shot.version,
+          props: shot.props,
+          width: doc.width,
+          height: doc.height,
+          ...(options.signal ? { signal: options.signal } : {}),
+        });
+        clips.push({
+          clip,
+          kind: 'template',
+          sourcePath: imagePath,
+          sha256: '',
+          atSec: Math.max(0, timing.atSec),
+          sourceInSec: Math.max(0, timing.sourceInSec),
+          sourceOutSec: timing.sourceOutSec,
+          durationSec,
+          muted,
+          hidden,
+          hasAudio: false,
+          templateDurationSec: timing.templateDurationSec,
+          fadeSec: timing.fadeSec,
+        });
+        continue;
+      }
       if (clip.tag !== 'video' && clip.tag !== 'img' && clip.tag !== 'audio') {
         throw new Error(`UNSUPPORTED_EXPORT_ELEMENT:${clip.tag}`);
       }
@@ -364,6 +433,19 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
   for (const item of plan.clips) {
     if (item.kind === 'image') {
       args.push('-loop', '1', '-t', item.durationSec.toFixed(6), '-i', item.sourcePath);
+    } else if (item.kind === 'template') {
+      // Frames on the project grid in the template's own time, from 0 to the clip's end.
+      const length = Math.max(item.templateDurationSec ?? 0, item.sourceOutSec);
+      args.push(
+        '-loop',
+        '1',
+        '-framerate',
+        fpsExpr,
+        '-t',
+        length.toFixed(6),
+        '-i',
+        item.sourcePath,
+      );
     } else {
       args.push('-i', item.sourcePath);
     }
@@ -388,6 +470,21 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
     const endStr = item.sourceOutSec.toFixed(6);
     const atStr = item.atSec.toFixed(6);
     const atEndStr = (item.atSec + item.durationSec).toFixed(6);
+
+    if (item.kind === 'template') {
+      // Same opacity as `templateOpacity` in core: fade in from the template's start, out to
+      // its end, then cut this clip's slice and place it. Shown on the half-open [at, end).
+      const fade = (item.fadeSec ?? 0).toFixed(6);
+      const fadeOutStart = ((item.templateDurationSec ?? 0) - (item.fadeSec ?? 0)).toFixed(6);
+      filters.push(
+        `[${String(i)}:v]format=rgba,fade=t=in:st=0:d=${fade}:alpha=1,fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atStr}/TB[${prepared}]`,
+      );
+      filters.push(
+        `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
+      );
+      currentVideoLabel = nextComposite;
+      continue;
+    }
 
     if (item.kind === 'video') {
       filters.push(
@@ -545,14 +642,19 @@ export class MediaExportManager {
   readonly #exportDir: string;
   readonly #ffmpegBin: string;
   readonly #jobs = new Map<string, ActiveJobRecord>();
+  readonly #projectDir: string | undefined;
+  readonly #media: MediaProxyManager | undefined;
   #activeJobId: string | null = null;
 
   constructor(options: {
     readonly projectDir?: string;
     readonly exportDir: string;
     readonly ffmpegBin?: string;
+    /** Derived-media manager that draws template PNGs; without it templates are refused. */
+    readonly media?: MediaProxyManager;
   }) {
-    void options.projectDir;
+    this.#projectDir = options.projectDir;
+    this.#media = options.media;
     this.#exportDir = options.exportDir;
     this.#ffmpegBin = options.ffmpegBin ?? 'ffmpeg';
     fs.mkdirSync(this.#exportDir, { recursive: true });
@@ -588,6 +690,9 @@ export class MediaExportManager {
       throw new Error('EXPORT_ALREADY_RUNNING');
     }
 
+    // Template shot files are read now, with the revision being exported, not later.
+    const shots = this.#captureTemplateShots(input.filmHtml, input.metadata);
+
     const jobId = `exp-${randomUUID().slice(0, 8)}`;
     const safeName = (
       input.outputFilename ?? `kator-export-${input.metadata.activeRevision}-${jobId}.mp4`
@@ -622,6 +727,21 @@ export class MediaExportManager {
     const capturedFilmHtml = input.filmHtml;
     const capturedMetadata = input.metadata;
 
+    const leases: (() => void)[] = [];
+    const media = this.#media;
+    const templates: ExportTemplateSource | undefined =
+      media && shots.size
+        ? {
+            shots,
+            ensureRaster: async (raster) => {
+              const result = await media.ensureTemplateRaster(raster);
+              // Hold the PNG for the rest of the export so the cache cannot evict it.
+              leases.push(media.acquireLease(result.imagePath));
+              return result;
+            },
+          }
+        : undefined;
+
     const run = (async (): Promise<ExportJobState> => {
       const deadlineTimer = setTimeout(() => controller.abort(), DEFAULT_EXPORT_TIMEOUT_MS);
       deadlineTimer.unref();
@@ -629,12 +749,13 @@ export class MediaExportManager {
         assertDiskHeadroom(this.#exportDir, DEFAULT_MIN_DISK_HEADROOM_BYTES);
         const plan = await buildCompositionRenderPlan(capturedFilmHtml, capturedMetadata, {
           signal: controller.signal,
+          ...(templates ? { templates } : {}),
         });
 
         // Pre-export original-media SHA-256 verification (originals only, never proxies).
         const uniqueOriginals = new Map<string, string>();
         for (const item of plan.clips) {
-          uniqueOriginals.set(item.sourcePath, item.sha256);
+          if (item.kind !== 'template') uniqueOriginals.set(item.sourcePath, item.sha256);
         }
         for (const [srcPath, expectedSha] of uniqueOriginals) {
           const ok = await verifyFileSha256(srcPath, expectedSha, controller.signal);
@@ -704,6 +825,7 @@ export class MediaExportManager {
         return record.state;
       } finally {
         clearTimeout(deadlineTimer);
+        for (const release of leases) release();
         if (this.#activeJobId === jobId) {
           this.#activeJobId = null;
         }
@@ -714,6 +836,20 @@ export class MediaExportManager {
     record.promise = run;
     this.#jobs.set(jobId, record);
     return initialState;
+  }
+
+  #captureTemplateShots(filmHtml: string, metadata: ProjectMetadata): Map<string, TemplateShot> {
+    const shots = new Map<string, TemplateShot>();
+    const doc = parseFilmComposition(filmHtml, metadata.defaultTimebase);
+    for (const track of doc.tracks) {
+      if (track.attrs['hidden'] === true || track.attrs['hidden'] === 'true') continue;
+      for (const clip of track.clips) {
+        if (clip.disabled || !isTemplateClip(clip) || shots.has(clip.sourcePath)) continue;
+        if (!this.#projectDir || !this.#media) throw new Error('TEMPLATE_RENDERER_UNAVAILABLE');
+        shots.set(clip.sourcePath, readTemplateShot(this.#projectDir, clip));
+      }
+    }
+    return shots;
   }
 
   async waitForJob(jobId: string): Promise<ExportJobState | undefined> {

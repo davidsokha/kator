@@ -7,7 +7,7 @@ import {
   type ProviderKind,
   type ServerHealth,
 } from '@kator/contracts';
-import { createRationalTime } from '@kator/core';
+import { CoreValidationError, createRationalTime } from '@kator/core';
 import { originalIsPresent } from './agent/media-context.js';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
@@ -23,6 +23,7 @@ import {
   serveDerivedFile,
 } from './media-proxy.js';
 import { MediaExportManager } from './media-export.js';
+import { findTemplateClip, readTemplateShot } from './templates/template-clips.js';
 import {
   assertLoopbackHost,
   createLoopbackCapabilityToken,
@@ -231,6 +232,7 @@ function exportManagerFor(runtime: ServerProjectRuntime): MediaExportManager {
     manager = new MediaExportManager({
       projectDir: runtime.projectManager.projectDir,
       exportDir,
+      media: proxyManagerFor(runtime, runtime.projectManager.readState().metadata.projectId),
     });
     mediaExportManagers.set(runtime, manager);
   }
@@ -370,6 +372,61 @@ async function handleProjectApiRequest(
     const body = (await readJsonBody(req)) as unknown as EditRequest;
     const result = await projectManager.applyHumanEdit(body);
     writeJson(res, 200, result);
+    return;
+  }
+
+  // Template PNG for the preview, drawn by the same renderer and cache as export. The editor
+  // names the revision it shows; a different active revision is refused rather than served.
+  const templateMatch = /^\/templates\/([A-Za-z0-9._-]{1,128})$/.exec(subPath);
+  if (templateMatch?.[1] && req.method === 'GET') {
+    const state = projectManager.readState();
+    const revision = url.searchParams.get('revision');
+    if (revision !== null && revision !== state.metadata.activeRevision) {
+      writeJson(res, 409, {
+        error: 'STALE_REVISION',
+        activeRevision: state.metadata.activeRevision,
+      });
+      return;
+    }
+    const clip = state.document ? findTemplateClip(state.document, templateMatch[1]) : null;
+    if (!clip || !state.document) {
+      writeJson(res, 404, { error: 'TEMPLATE_NOT_FOUND' });
+      return;
+    }
+    const manager = proxyManagerFor(runtime, metadata.projectId);
+    let imagePath: string;
+    try {
+      const shot = readTemplateShot(projectManager.projectDir, clip);
+      ({ imagePath } = await manager.ensureTemplateRaster({
+        templateId: shot.templateId,
+        version: shot.version,
+        props: shot.props,
+        width: state.document.width,
+        height: state.document.height,
+      }));
+    } catch (err) {
+      if (err instanceof CoreValidationError) {
+        writeJson(res, 422, { error: err.code, message: err.message });
+      } else {
+        const code = err instanceof Error ? err.message : '';
+        writeJson(res, code === 'TEMPLATE_SHOT_MISSING' ? 404 : 503, {
+          error: /^[A-Z_]{1,64}$/.test(code) ? code : 'TEMPLATE_RENDER_FAILED',
+        });
+      }
+      return;
+    }
+    const release = manager.acquireLease(imagePath);
+    try {
+      const body = fs.readFileSync(imagePath);
+      res.writeHead(200, {
+        'content-type': 'image/png',
+        'content-length': String(body.length),
+        'cache-control': 'no-store',
+      });
+      res.end(body);
+    } finally {
+      release();
+    }
     return;
   }
 

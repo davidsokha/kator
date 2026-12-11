@@ -4,9 +4,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { ProjectMetadata } from '@kator/contracts';
+import type { ProjectMetadata, TemplateId } from '@kator/contracts';
+import {
+  TEMPLATE_FONT,
+  TEMPLATE_RENDERER_VERSION,
+  layoutTemplate,
+  type TemplateProps,
+} from '@kator/core';
 import { type MediaGrantSigner, parseByteRange } from './media-access.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
+import { TEMPLATE_FONT_PATH, verifyTemplateFont } from './templates/font-file.js';
+import {
+  assertDrawtextAvailable,
+  buildTemplateRasterJob,
+  readPngHeader,
+  templateRasterFingerprint,
+  writeTemplateScratch,
+} from './templates/template-raster.js';
 
 /**
  * Gate 6 / Track C (PERF-03 / PERF-04) — Lightweight 540p short-GOP H.264 proxy & contact-sheet
@@ -201,6 +215,8 @@ function runFfmpeg(
     readonly maxOutputBytes?: number | undefined;
     /** Keep up to this many bytes of stderr and resolve with them (for `showinfo` output). */
     readonly captureStderrBytes?: number | undefined;
+    /** Working directory, so filter arguments can name scratch files by relative name. */
+    readonly cwd?: string | undefined;
   } = {},
 ): Promise<string> {
   const bin = options.ffmpegBin ?? 'ffmpeg';
@@ -210,7 +226,10 @@ function runFfmpeg(
       reject(new Error('FFmpeg job aborted'));
       return;
     }
-    const child = spawn(bin, [...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(bin, [...args], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+    });
     const stderrChunks: Buffer[] = [];
     const captured: Buffer[] = [];
     let capturedBytes = 0;
@@ -933,6 +952,63 @@ export class MediaProxyManager {
           }
         : {}),
     });
+  }
+
+  /**
+   * Draws a template for a stage into a transparent PNG of the stage size, or returns the
+   * cached one. Layout comes from `@kator/core`; FFmpeg only rasterizes it. Generation goes
+   * through the same job slot, budget, cancellation and atomic publication as other derived
+   * media; the "original" verified before each run is the bundled font, against its pinned
+   * SHA-256. The key covers template, version, normalized props, stage, font and renderer.
+   */
+  async ensureTemplateRaster(input: {
+    readonly templateId: TemplateId;
+    readonly version: number;
+    readonly props: TemplateProps;
+    readonly width: number;
+    readonly height: number;
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly key: string; readonly imagePath: string }> {
+    // Throws TEMPLATE_PROPS_INVALID before any process starts if the text no longer fits.
+    const layout = layoutTemplate(input.templateId, input.props, input);
+    const key = buildDerivedCacheKey({
+      fingerprint: templateRasterFingerprint(input),
+      profile: `template-${String(input.width)}x${String(input.height)}`,
+      algorithmVersion: TEMPLATE_RENDERER_VERSION,
+    });
+    const finalPath = path.join(this.#cacheDir, `kator-template-${key}.png`);
+    await this.#generateDerivedAtomically({
+      finalPath,
+      tmpPrefix: `kator-template-${key}`,
+      ext: 'png',
+      sourcePath: TEMPLATE_FONT_PATH,
+      fingerprint: TEMPLATE_FONT.sha256,
+      signal: input.signal,
+      produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
+        await assertDrawtextAvailable(this.#ffmpegBin);
+        const font = verifyTemplateFont();
+        const job = buildTemplateRasterJob(layout, tmpPath);
+        const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-template-'));
+        try {
+          writeTemplateScratch(scratch, job, font);
+          await runFfmpeg(job.args, {
+            ffmpegBin: this.#ffmpegBin,
+            signal: jobSignal,
+            timeoutMs: 30_000,
+            maxOutputPath: tmpPath,
+            maxOutputBytes: remainingCapacityBytes,
+            cwd: scratch,
+          });
+        } finally {
+          fs.rmSync(scratch, { recursive: true, force: true });
+        }
+        const png = readPngHeader(tmpPath);
+        if (!png || !png.rgba || png.width !== input.width || png.height !== input.height) {
+          throw new Error('TEMPLATE_RASTER_INVALID');
+        }
+      },
+    });
+    return { key, imagePath: finalPath };
   }
 
   async #ensureSheet(input: {
