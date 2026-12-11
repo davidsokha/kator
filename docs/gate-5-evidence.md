@@ -1,6 +1,6 @@
 # Gate 5 — Shared editing and economy workflow evidence
 
-Status: **not accepted**. PR A (#33), PR B (#35) and PR C (#40) are merged; PR D (#41, templates) passed owner re-review on 2026-12-11 and is approved for merge. The remaining Gate 5 work and live economy evaluation are outstanding. Gate 4 remains frozen and its 24 approved baseline files are unchanged; PR D adds six owner-approved template baselines (30 approved in total).
+Status: **not accepted**. PR A (#33), PR B (#35), PR C (#40), PR D (#41), and PR E (#42) are merged; PR F (#43, proposal review) passed final owner review and visual baseline approval on 2026-12-11 and is approved for merge. PR G (diagnostics and economy) and live economy evaluation are outstanding. Gate 4 remains frozen and its 24 approved baseline files are unchanged; PR D adds six owner-approved template baselines and PR F adds one owner-approved proposal-review baseline (31 approved in total).
 
 ## Scope and decision
 
@@ -297,7 +297,7 @@ The template fixtures also found a preview defect. Over an empty stage, the moni
 
 ## PR F — Proposal review
 
-**Status:** implemented under [ADR-G5-05](08-roadmap-decisions.md#adr-g5-05--revision-derived-proposal-review-and-non-destructive-beforeafter-preview) from `954c497`. Ready for review; not a Gate 5 pass.
+**Status:** implemented under [ADR-G5-05](08-roadmap-decisions.md#adr-g5-05--revision-derived-proposal-review-and-non-destructive-beforeafter-preview) from `954c497`. Final implementation and visual baseline (`proposal-review-standard-chromium-linux.png`, blob `50df1b0` at `c145d07`) approved by owner on 2026-12-11 for merge; not a Gate 5 pass (PR G remaining).
 
 **Implementation:**
 
@@ -314,4 +314,4 @@ The template fixtures also found a preview defect. Over an empty stage, the moni
 - `packages/kator-core/src/proposal-diff.test.ts` (3 tests): added/removed/moved/trimmed clips, template additions & updates (`beforeProps` → `afterProps`), track state changes, property overrides, duration delta, lock conflicts vs validation errors, and stale revisions.
 - `apps/server/src/proposal-review.test.ts` (1 test): revision-derived comparison, non-destructive proposed template PNG rasterization without writing `shots/`, and `409 STALE_REVISION` refusal after a mid-review human edit.
 - `apps/web/src/editor/proposal-review.test.tsx` (5 tests): `ProposalReviewPanel` rendering, diagnostics grouping, Before/After toggle, stale/lock approval blocking, comparison loading/error/retry gate, Before → After → Before template image cache key isolation, and longer proposed composition on the read-only timeline with edits disabled.
-- `apps/web/e2e/proposal-review.e2e.ts` (1 test): browser E2E Before/After toggle (zero revision, matching After timeline), mid-review human edit causing `Out of date` + disabled approve + clean reject, fresh proposal approval, and 1 regenerated visual candidate (`proposal-review-standard-chromium-linux.png`) recorded as `pending-owner-review` (all 30 existing approved baselines preserved).
+- `apps/web/e2e/proposal-review.e2e.ts` (1 test): browser E2E Before/After toggle (zero revision, matching After timeline), mid-review human edit causing `Out of date` + disabled approve + clean reject, fresh proposal approval, and 1 regenerated visual baseline (`proposal-review-standard-chromium-linux.png`, blob `50df1b0`, SHA-256 `46cbfabb1d5418babcd944b6c6b4bcc572b4d472a1d0aaaeeee520d62dc8d0fa`) inspected and approved by owner on 2026-12-11 (all 30 earlier approved baselines preserved; 31 approved in total; `node e2e/check-baselines.mjs --require-approved` passes).
