@@ -177,6 +177,36 @@ export function findShots(
   };
 }
 
+/** Resolves a `(assetId, shotId)` pair unambiguously and verifies the original is on disk. */
+export function resolveShotCandidate(
+  metadata: ProjectMetadata,
+  assetId: unknown,
+  shotId: unknown,
+  isPresent: (locator: string) => boolean = originalIsPresent,
+): { readonly asset: MediaAssetRecord; readonly candidate: ShotCandidate } {
+  const { asset, index } = assetOrThrow(metadata, assetId);
+  if (!isPresent(asset.locator)) {
+    throw new ServerOperationError(
+      'MISSING_ASSET',
+      `Original media for asset "${asset.assetId}" is unavailable on disk`,
+      404,
+    );
+  }
+  if (typeof shotId !== 'string' || !shotId.trim()) {
+    throw new ServerOperationError('MISSING_ASSET', 'shotId must be a non-empty string', 400);
+  }
+  const candidate = sample(asset, index).find((c) => c.shotId === shotId);
+  if (!candidate) {
+    throw new ServerOperationError(
+      'MISSING_ASSET',
+      `Unknown shotId "${shotId}" for asset "${asset.assetId}"`,
+      404,
+    );
+  }
+  const { frameIndex: _frame, ...rest } = candidate;
+  return { asset, candidate: rest };
+}
+
 /** Source timing the sheet generator refuses rather than tiling frames at the wrong times. */
 const UNSUPPORTED_TIMING = new Set([
   'SOURCE_TIMING_PROBE_FAILED',

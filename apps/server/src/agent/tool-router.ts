@@ -1,9 +1,32 @@
-import type { ProposalRecord, UiCommand, UiCommandResult } from '@kator/contracts';
-import { CoreValidationError, validateEditRequest } from '@kator/core';
+import { randomUUID } from 'node:crypto';
+import type {
+  ProposalRecord,
+  RationalTime,
+  SafeScalar,
+  TemplateId,
+  UiCommand,
+  UiCommandResult,
+} from '@kator/contracts';
+import {
+  CoreValidationError,
+  assertHalfOpenInterval,
+  assertWithinSourceBounds,
+  createRationalTime,
+  validateEditRequest,
+  type AssembleRoughCutPlan,
+  type RoughCutMode,
+  type RoughCutOverlayPlan,
+  type RoughCutSegmentPlan,
+} from '@kator/core';
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
 import { projectMediaManager } from '../media-proxy.js';
 import { resolveContainedPath } from '../security.js';
-import { findShots, getContactSheet } from './media-context.js';
+import {
+  findShots,
+  getContactSheet,
+  originalIsPresent,
+  resolveShotCandidate,
+} from './media-context.js';
 import { isUiAgentToolName, parseUiToolCall } from './ui-client-hub.js';
 
 /** Sends a validated UI command to the window bound to the session. */
@@ -18,6 +41,7 @@ const ALLOWED_SCOPED_TOOLS = new Set([
   'find_shots',
   'get_contact_sheet',
   'propose_revision',
+  'assemble_rough_cut',
   'ui_seek',
   'ui_select_clip',
   'ui_select_media',
@@ -63,6 +87,38 @@ const PROHIBITED_EXEC_FS_TOOLS = new Set([
 
 function notFound(message: string): UiCommandResult {
   return { ok: false, error: { code: 'NOT_FOUND', message } };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseRationalArg(value: unknown, label: string): RationalTime {
+  if (!isPlainObject(value)) {
+    throw new ServerOperationError(
+      'INVALID_TIME_BASE',
+      `${label} must be a RationalTime object`,
+      400,
+    );
+  }
+  const ticks = value['ticks'];
+  const rateNumerator = value['rateNumerator'];
+  const rateDenominator = value['rateDenominator'];
+  if (typeof ticks !== 'string' || !/^-?\d{1,40}$/.test(ticks) || ticks === '-0') {
+    throw new ServerOperationError(
+      'INVALID_TIME_BASE',
+      `${label}.ticks must be an integer string`,
+      400,
+    );
+  }
+  try {
+    return createRationalTime(ticks, rateNumerator as number, rateDenominator as number);
+  } catch (err) {
+    if (err instanceof CoreValidationError) {
+      throw new ServerOperationError(err.code, err.message, 400);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -215,6 +271,253 @@ export class ScopedProjectToolRouter {
         request: validatedRequest,
       });
       return { result: proposal, stagedProposal: proposal };
+    }
+
+    if (normalizedTool === 'assemble_rough_cut') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "assemble_rough_cut" requires explicit session permission grant',
+          403,
+        );
+      }
+      const baseRevision =
+        typeof args['baseRevision'] === 'string' && args['baseRevision'].trim()
+          ? args['baseRevision'].trim()
+          : '';
+      if (!baseRevision) {
+        throw new ServerOperationError(
+          'STALE_REVISION',
+          'assemble_rough_cut requires an explicit baseRevision',
+          409,
+        );
+      }
+      const summary =
+        typeof args['summary'] === 'string' && args['summary'].trim()
+          ? args['summary'].trim().slice(0, 240)
+          : 'Rough cut assembly';
+      const requestId =
+        typeof args['requestId'] === 'string' && args['requestId'].trim()
+          ? args['requestId'].trim()
+          : `rc-${sessionId}-${randomUUID().slice(0, 8)}`;
+
+      const rawMode = args['mode'];
+      let mode: RoughCutMode = 'append';
+      if (rawMode !== undefined) {
+        if (rawMode !== 'append' && rawMode !== 'replace_track') {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            `Invalid rough-cut mode "${String(rawMode)}"`,
+            400,
+          );
+        }
+        mode = rawMode;
+      }
+
+      const trackId =
+        typeof args['trackId'] === 'string' && args['trackId'].trim()
+          ? args['trackId'].trim()
+          : undefined;
+
+      const rawTargetDuration = args['targetDurationSeconds'];
+      let targetDurationSeconds: number | undefined;
+      if (rawTargetDuration !== undefined) {
+        if (
+          typeof rawTargetDuration !== 'number' ||
+          !Number.isFinite(rawTargetDuration) ||
+          rawTargetDuration <= 0
+        ) {
+          throw new ServerOperationError(
+            'SOURCE_RANGE_OUT_OF_BOUNDS',
+            'targetDurationSeconds must be a positive finite number',
+            400,
+          );
+        }
+        targetDurationSeconds = rawTargetDuration;
+      }
+
+      const rawSegments = args['segments'];
+      if (!Array.isArray(rawSegments) || rawSegments.length === 0 || rawSegments.length > 32) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'assemble_rough_cut.segments must contain between 1 and 32 segments',
+          400,
+        );
+      }
+
+      const batchTag = randomUUID().slice(0, 6);
+      const segments: RoughCutSegmentPlan[] = rawSegments.map((rawSeg, index) => {
+        if (!isPlainObject(rawSeg)) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            `Segment ${String(index + 1)} must be an object`,
+            400,
+          );
+        }
+        const clipId = `rc-seg-${String(index + 1).padStart(2, '0')}-${batchTag}`;
+        const rawDur = rawSeg['durationSeconds'];
+        let durationSeconds: number | undefined;
+        if (rawDur !== undefined) {
+          if (typeof rawDur !== 'number' || !Number.isFinite(rawDur) || rawDur <= 0) {
+            throw new ServerOperationError(
+              'SOURCE_RANGE_OUT_OF_BOUNDS',
+              `Segment ${String(index + 1)} durationSeconds must be a positive finite number`,
+              400,
+            );
+          }
+          durationSeconds = rawDur;
+        }
+
+        if (rawSeg['shotId'] !== undefined) {
+          if (typeof rawSeg['assetId'] !== 'string' || !rawSeg['assetId'].trim()) {
+            throw new ServerOperationError(
+              'MISSING_ASSET',
+              `Segment ${String(index + 1)} must include both assetId and shotId`,
+              400,
+            );
+          }
+          const { asset, candidate } = resolveShotCandidate(
+            metadata,
+            rawSeg['assetId'],
+            rawSeg['shotId'],
+          );
+          return {
+            clipId,
+            mediaId: asset.assetId,
+            selectedIn: candidate.sourceIn,
+            selectedOut: candidate.sourceOut,
+            durationSeconds,
+            sourceKey: `${asset.assetId}:${candidate.shotId}`,
+          };
+        }
+
+        const mediaId = rawSeg['mediaId'];
+        if (typeof mediaId !== 'string' || !mediaId.trim()) {
+          throw new ServerOperationError(
+            'MISSING_ASSET',
+            `Segment ${String(index + 1)} requires (assetId, shotId) or (mediaId, sourceIn, sourceOut)`,
+            400,
+          );
+        }
+        const asset = metadata.assets.find((a) => a.assetId === mediaId);
+        if (!asset) {
+          throw new ServerOperationError('MISSING_ASSET', `Unknown mediaId "${mediaId}"`, 404);
+        }
+        if (!originalIsPresent(asset.locator)) {
+          throw new ServerOperationError(
+            'MISSING_ASSET',
+            `Original media for asset "${asset.assetId}" is unavailable on disk`,
+            404,
+          );
+        }
+        const sourceIn = parseRationalArg(
+          rawSeg['sourceIn'],
+          `segments[${String(index)}].sourceIn`,
+        );
+        const sourceOut = parseRationalArg(
+          rawSeg['sourceOut'],
+          `segments[${String(index)}].sourceOut`,
+        );
+        try {
+          assertHalfOpenInterval(sourceIn, sourceOut);
+          assertWithinSourceBounds(sourceIn, sourceOut, asset.duration);
+        } catch (err) {
+          if (err instanceof CoreValidationError) {
+            throw new ServerOperationError(err.code, err.message, 400);
+          }
+          throw err;
+        }
+        return {
+          clipId,
+          mediaId: asset.assetId,
+          selectedIn: sourceIn,
+          selectedOut: sourceOut,
+          durationSeconds,
+          sourceKey: `${asset.assetId}:${sourceIn.ticks}-${sourceOut.ticks}`,
+        };
+      });
+
+      const rawOverlays = args['overlays'];
+      let overlays: RoughCutOverlayPlan[] | undefined;
+      if (rawOverlays !== undefined) {
+        if (!Array.isArray(rawOverlays) || rawOverlays.length > 8) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'assemble_rough_cut.overlays must be an array of at most 8 overlays',
+            400,
+          );
+        }
+        overlays = rawOverlays.map((rawOvl, index) => {
+          if (!isPlainObject(rawOvl)) {
+            throw new ServerOperationError(
+              'TEMPLATE_PROPS_INVALID',
+              `Overlay ${String(index + 1)} must be an object`,
+              400,
+            );
+          }
+          const templateId = rawOvl['templateId'] as TemplateId;
+          const props = rawOvl['props'];
+          const atSeconds = rawOvl['atSeconds'];
+          const durationSeconds = rawOvl['durationSeconds'];
+          if (!isPlainObject(props)) {
+            throw new ServerOperationError(
+              'TEMPLATE_PROPS_INVALID',
+              `Overlay ${String(index + 1)} props must be an object`,
+              400,
+            );
+          }
+          if (
+            typeof atSeconds !== 'number' ||
+            !Number.isFinite(atSeconds) ||
+            atSeconds < 0 ||
+            typeof durationSeconds !== 'number' ||
+            !Number.isFinite(durationSeconds) ||
+            durationSeconds <= 0
+          ) {
+            throw new ServerOperationError(
+              'SOURCE_RANGE_OUT_OF_BOUNDS',
+              `Overlay ${String(index + 1)} requires non-negative atSeconds and positive durationSeconds`,
+              400,
+            );
+          }
+          return {
+            clipId: `rc-ovl-${String(index + 1).padStart(2, '0')}-${batchTag}`,
+            templateId,
+            props: props as Readonly<Record<string, SafeScalar>>,
+            atSeconds,
+            durationSeconds,
+          };
+        });
+      }
+
+      const plan: AssembleRoughCutPlan = {
+        projectId: metadata.projectId,
+        baseRevision,
+        requestId,
+        mode,
+        trackId,
+        targetDurationSeconds,
+        segments,
+        overlays,
+      };
+
+      const staged = await this.projectManager.stageRoughCut({
+        sessionId,
+        summary,
+        plan,
+      });
+
+      return {
+        result: {
+          proposalId: staged.proposal.proposalId,
+          status: staged.proposal.status,
+          summary: staged.proposal.summary,
+          diff: staged.proposal.diff,
+          warnings: staged.warnings,
+          repair: staged.repair,
+        },
+        stagedProposal: staged.proposal,
+      };
     }
 
     throw new ServerOperationError(

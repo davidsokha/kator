@@ -298,6 +298,22 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 
 **Revisit:** Khmer or another script is needed, a template needs motion or per-element overrides, or measured preview cost requires preloading changes.
 
+## ADR-G5-04 — Rough cut, deterministic lint and bounded repair
+
+**Status:** implemented in Gate 5 PR E (2026-12-11) on `main` (`0143cff`), following owner scope review.
+
+**Problem:** agents could inspect projects (`get_project_summary`), sample shot candidates (`find_shots`), view contact sheets (`get_contact_sheet`), and stage raw `EditCommand[]` (`propose_revision`), but had no semantic rough-cut workflow that turns editorial intent into validated, linted, reviewable proposals without agent-side frame arithmetic or a second timeline engine.
+
+**Decision:**
+
+- **Thin orchestration over existing primitives.** `assemble_rough_cut` is a semantic convenience tool in `ScopedProjectToolRouter` and `KATOR_NATIVE_TOOLS` (`'propose'` permission scope) that compiles ordered visual segments and optional D12 template overlays (`editorial_title`, `lower_third`, `callout` v1) into existing `EditCommand[]` (`removeClip`, `insertClip`, `applyTemplate`) through `validateAndCompileEditBatch` in `@kator/core` (`rough-cut.ts`). No second editing engine, separate timeline store, or new persistence table is introduced.
+- **Simplified single-track placement contract.** One primary picture track per rough cut (`trackId` optional, defaulting to the first video track); `mode` is `'append'` (default, preserving existing clips) or `'replace_track'` (explicit opt-in, refusing if any targeted clip or track is locked). Per-segment track selection and independent audio assembly remain deferred. Generated clip IDs are server-owned. Overlay `atSeconds` is relative to the assembled sequence's start, including in `append` mode.
+- **Explicit base revision and unambiguous candidate resolution.** `assemble_rough_cut` uses the session's captured `ctx.baseRevision` (refusing any mismatch without silent fallback to latest active revision) and resolves shot candidates unambiguously by `(assetId, shotId)` via `resolveShotCandidate`, verifying original media presence on disk.
+- **Deterministic round-trip lint and at most one bounded repair.** `lintRoughCutComposition` inspects the round-tripped compiled `ParsedFilmDocument`, distinguishing intentional D12 template overlays (`iframe`) and pre-existing overlaps from accidental overlaps on newly assembled sequential picture segments. Editorial warnings (`DURATION_MISMATCH`, `TIMELINE_GAP`, `VERY_SHORT_CLIP`, `DUPLICATE_SHOT_USE`, `TEMPLATE_OUTSIDE_COMPOSITION`) and repair disclosures (`REPAIR_APPLIED`) are persisted in `ProposalDiffSummary.diagnostics` so they remain available across project reopen. At most one deterministic repair pass is permitted: clamping requested `durationSeconds` to the selected candidate/source bound (never extending beyond it) and shifting quantization-induced overlaps on new sequential segments. Existing human clips, locks, stale revisions, missing assets, and invalid template text/layout are never modified or bypassed and always refuse.
+- **No proposal persistence on refusal and concurrency-safe turn guard.** `ProjectManager.stageRoughCut` runs revision validation, compilation, lint, bounded repair, and reviewable proposal persistence inside `runSerialized`, throwing on refusal without writing an `invalid` proposal row. `NativeTurnState` uses a shared synchronous `proposalInFlight` reservation across `propose_revision` and `assemble_rough_cut` so concurrent calls cannot stage twice in one turn.
+
+**Revisit:** when multi-track audio assembly or PR F proposal review UI needs richer structured diagnostics.
+
 ## ADR-G6-01 — Kator-owned FFmpeg authoritative export engine (2026-12-10)
 
 - **Status:** Accepted by owner (supersedes the rendering portion of D05 and ADR-G4-01; preserves historical Gate 2 feasibility evidence and `film.html` format compatibility).

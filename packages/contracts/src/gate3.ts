@@ -132,10 +132,13 @@ export interface ProjectMetadata {
   readonly assets: readonly MediaAssetRecord[];
 }
 
+export type DiagnosticSeverity = 'error' | 'warning' | 'info';
+
 export interface DiagnosticEntry {
   readonly code: KatorErrorCode;
   readonly message: string;
   readonly clipId?: string;
+  readonly severity?: DiagnosticSeverity;
 }
 
 export interface ProposalDiffSummary {
