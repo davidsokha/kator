@@ -39,6 +39,17 @@ export {
 
 export { invertEditCommands } from './inverse.js';
 
+export {
+  compileAndLintRoughCut,
+  lintRoughCutComposition,
+  type AssembleRoughCutPlan,
+  type RoughCutAssemblyResult,
+  type RoughCutMode,
+  type RoughCutOverlayPlan,
+  type RoughCutRepairSummary,
+  type RoughCutSegmentPlan,
+} from './rough-cut.js';
+
 export { inferTrackKind, inferMediaKind, SUPPORTED_MEDIA } from './media-kind.js';
 
 export { TEMPLATE_FONT } from './template-font.js';

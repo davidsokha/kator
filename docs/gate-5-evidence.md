@@ -265,3 +265,32 @@ The template fixtures also found a preview defect. Over an empty stage, the moni
 | `pnpm --filter @kator/web test:e2e` | 41 passed (3.9 min), including the 2 template fixtures. An earlier run under the same host load failed 2 tests at the 10 s expect timeout; both passed on rerun alone and in the full rerun |
 
 **Known limits:** see ADR-G5-03. A stage change that a template no longer fits is accepted, then reported by the preview and export. Element overrides on template clips are not drawn. Templates share `v1` with footage and stack by clip order. First-version clips whose duration cannot be recovered must be applied again. Latin script only. No live provider calls were made.
+
+## PR E — Rough cut, lint and repair
+
+**Status:** implemented under [ADR-G5-04](08-roadmap-decisions.md#adr-g5-04--rough-cut-deterministic-lint-and-bounded-repair) from `0143cff`. Ready for review; not a Gate 5 pass.
+
+**Implementation:**
+
+- `@kator/contracts` (`src/index.ts`, `src/gate3.ts`): added rough-cut lint/repair diagnostic codes (`TIMELINE_OVERLAP`, `DURATION_MISMATCH`, `TIMELINE_GAP`, `VERY_SHORT_CLIP`, `DUPLICATE_SHOT_USE`, `TEMPLATE_OUTSIDE_COMPOSITION`, `REPAIR_APPLIED`) and optional `severity` on `DiagnosticEntry`.
+- `@kator/core` (`src/rough-cut.ts`, `src/index.ts`): added `compileAndLintRoughCut` and `lintRoughCutComposition` compiling ordered visual segments and D12 overlays into `EditCommand[]` via `validateAndCompileEditBatch`, linting the round-tripped composition, and performing at most one bounded deterministic repair pass.
+- `@kator/server`:
+  - `src/agent/media-context.ts`: added `resolveShotCandidate` to resolve `(assetId, shotId)` unambiguously and verify original media presence on disk.
+  - `src/project/project-manager.ts`: extracted shared `saveReviewableProposal` helper and added `stageRoughCut` inside `runSerialized` so failed rough cuts refuse without persisting any proposal row.
+  - `src/agent/tool-router.ts`: added `assemble_rough_cut` to `ALLOWED_SCOPED_TOOLS` with explicit `baseRevision` enforcement and server-owned clip IDs.
+  - `src/agent/cli-runner.ts`: added `assemble_rough_cut` to `KATOR_NATIVE_TOOLS`, updated `KATOR_NATIVE_INSTRUCTIONS`, and added a shared synchronous `proposalInFlight` reservation in `NativeTurnState` across `propose_revision` and `assemble_rough_cut`.
+
+**Verification (synthetic media and offline fixtures only; no live provider calls):**
+
+- `packages/kator-core/src/rough-cut.test.ts` (9 tests): sequential assembly with intentional template overlap, `append` mode offset, `replace_track` with lock refusal, candidate-bounded duration clamping, preservation of existing unrelated overlaps, editorial warnings, stale/invalid refusals, mixed-timebase persisted source containment (and refusal when no positive interval remains), exact rational overlap detection without rounding concealment (`10/30` vs `13/40` which both round to frame 10 at 30 fps), and append-relative `targetDurationSeconds`.
+- `apps/server/src/rough-cut.test.ts` (9 tests): end-to-end `find_shots` → `assemble_rough_cut` → `approveProposal` with unchanged canonical state before approval; refusal without proposal row on missing `assetId`, unknown `shotId`, locked clip, stale revision, missing original, invalid template, and mid-flight human edit; unambiguous `(assetId, shotId)` resolution across identical-content assets; candidate-bounded repair and persisted warnings/repair disclosures across `ProjectManager.open`, plus unchanged canonical state (`film.html`, `activeRevision`, `locks`) after rejecting a repaired proposal; permission gating and concurrent `assemble_rough_cut` + `propose_revision` turn guard; explicit `baseRevision` mismatch in `callNativeKatorTool`; advertised bounds and mutually exclusive segment selection with full `ProposalRecord` internal return; failed inward-quantization repair persisting zero proposal rows.
+- Visual baselines: all 30 approved baselines (`apps/web/e2e/baselines.json`), the D12 template freeze, and Gate 6 preview/export thresholds remain untouched.
+
+| Check | Outcome |
+| --- | --- |
+| `pnpm fmt:check`, `pnpm check:baseline`, `pnpm build`, `pnpm typecheck` | Passed |
+| `pnpm --filter @kator/contracts test` | 1 passed |
+| `pnpm --filter @kator/core test` | 71 passed (8 files, including 9 rough-cut tests) |
+| `pnpm --filter @kator/web test` | 152 passed; baseline manifest matches 30 screenshot files |
+| `pnpm --filter @kator/web test:e2e` | 41 passed (3.2 min, at `4b343dd`); `Baseline manifest matches 30 screenshot file(s)` |
+| `pnpm --filter @kator/server exec vitest run --config ../../vitest.config.ts --root . --maxWorkers=2` | 147 passed, 5 live-provider tests skipped. In an earlier unrestricted parallel `pnpm test` run, concurrent FFmpeg workloads caused 5 s / 10 s timeouts in `media-proxy.test.ts` (2 tests) and `media-context.test.ts` (`beforeAll`); both pass cleanly with `--maxWorkers=2` and when run standalone (`media-proxy.test.ts`: 7 passed in 4.66 s). CI thresholds and timeouts were not altered |
