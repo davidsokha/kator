@@ -11,9 +11,11 @@ import {
 } from '@kator/contracts';
 import { createRationalTime, parseFilmComposition } from '@kator/core';
 import {
-  DiagnosticsStore,
   ProjectManager,
   SessionManager,
+  createDefaultServerConfig,
+  createLoopbackCapabilityToken,
+  startLocalServer,
   type ProviderAdapter,
   type ProviderTurnContext,
   type ProviderTurnResult,
@@ -128,7 +130,7 @@ function createEvalProject(root: string): {
 }
 
 describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () => {
-  it('evaluates shot selection, template rough cut, bounded repair, approval/rejection, and unavailable metrics', async () => {
+  it('evaluates shot selection, template rough cut + PNG render, bounded repair, approval/rejection, and unavailable metrics', async () => {
     const root = makeTempDir('kator-g5-eval-1-');
     const { pm, assetA, assetB } = createEvalProject(root);
     try {
@@ -220,7 +222,7 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
         autoApprovePermissions: true,
       });
 
-      // Scenario 1 & 2 & 6 & 8: Shot selection + contact sheet + template rough cut + approval + unavailable metrics.
+      // Scenario 1, 2, 6, 8: Shot selection + contact sheet + template rough cut + approval + template PNG render.
       const s1 = sm.startSession({
         provider: 'mock',
         model: 'offline-eval',
@@ -242,8 +244,29 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
         pm.readState().filmHtml,
         pm.readState().metadata.defaultTimebase,
       );
-      const totalClips = parsedAfterApprove.tracks.reduce((acc, t) => acc + t.clips.length, 0);
-      expect(totalClips).toBeGreaterThanOrEqual(3);
+      const templateClip = parsedAfterApprove.tracks
+        .flatMap((t) => t.clips)
+        .find((c) => c.tag === 'iframe' && c.attrs['data-kator-template'] === 'editorial_title');
+      expect(templateClip).toBeDefined();
+
+      // Verify actual template rasterization via the server route.
+      const serverConfig = createDefaultServerConfig(0, createLoopbackCapabilityToken());
+      const server = await startLocalServer(serverConfig, {
+        projectManager: pm,
+        sessionManager: sm,
+      });
+      try {
+        const pngRes = await fetch(
+          `${server.url}/api/projects/${pm.readState().metadata.projectId}/templates/${templateClip!.id}`,
+          { headers: { authorization: `Bearer ${serverConfig.capabilityToken}` } },
+        );
+        expect(pngRes.status).toBe(200);
+        expect(pngRes.headers.get('content-type')).toBe('image/png');
+        const pngBytes = Buffer.from(await pngRes.arrayBuffer());
+        expect(pngBytes.subarray(0, 4).toString('hex')).toBe('89504e47');
+      } finally {
+        await server.close();
+      }
 
       // Scenario 3 & 7: Oversized segment -> 1 bounded repair, then human rejection leaves state unchanged.
       const s2 = sm.startSession({
@@ -259,6 +282,7 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
       await pm.rejectProposal(prop2.proposalId, 'Rejected in eval');
       expect(pm.readState().metadata.activeRevision).toBe(applied.revisionId);
 
+      await sm.diagnostics.flush();
       const bundle = sm.diagnostics.exportBundle();
       expect(bundle.summary.turnCount).toBe(2);
       expect(bundle.summary.contactSheetCount).toBe(1);
@@ -280,7 +304,7 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
     }
   }, 30_000);
 
-  it('evaluates unrepairable refusal, locked/stale refusal, secret-canary redaction, and safe clear/disable', async () => {
+  it('evaluates valid-contract invalid range refusal, locked & stale refusals, secret-canary redaction, and safe clear/disable', async () => {
     const root = makeTempDir('kator-g5-eval-2-');
     const { pm, assetA } = createEvalProject(root);
     const canaryToken = 'sk-CANARY-SECRET-TOKEN-998877';
@@ -295,6 +319,7 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
                 'Assemble invalid range',
                 'propose',
               );
+              // Frozen contract: (mediaId, sourceIn, sourceOut) with inverted interval sourceIn > sourceOut.
               await expect(
                 ctx.callTool('assemble_rough_cut', {
                   baseRevision: ctx.baseRevision,
@@ -302,15 +327,44 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
                   mode: 'append',
                   segments: [
                     {
-                      assetId: assetA.assetId,
-                      sourceInSeconds: 3,
-                      sourceOutSeconds: 2,
+                      mediaId: assetA.assetId,
+                      sourceIn: createRationalTime('90', 30, 1),
+                      sourceOut: createRationalTime('60', 30, 1),
                     },
                   ],
                 }),
               ).rejects.toMatchObject({ code: 'SOURCE_RANGE_OUT_OF_BOUNDS' });
               return {
                 message: 'Refused cleanly',
+                threadId: ctx.threadId,
+                usage: {
+                  available: false,
+                  inputTokens: null,
+                  outputTokens: null,
+                  estimatedCostUsd: null,
+                  latencyMs: 2,
+                },
+              };
+            }
+
+            if (ctx.prompt.includes('STALE_REVISION_EVAL')) {
+              await ctx.requestPermission('assemble_rough_cut', 'Assemble stale', 'propose');
+              await expect(
+                ctx.callTool('assemble_rough_cut', {
+                  baseRevision: 'rev-0000-stale',
+                  summary: 'Stale revision attempt',
+                  mode: 'append',
+                  segments: [
+                    {
+                      mediaId: assetA.assetId,
+                      sourceIn: createRationalTime('0', 30, 1),
+                      sourceOut: createRationalTime('30', 30, 1),
+                    },
+                  ],
+                }),
+              ).rejects.toMatchObject({ code: 'STALE_REVISION' });
+              return {
+                message: 'Stale refusal',
                 threadId: ctx.threadId,
                 usage: {
                   available: false,
@@ -333,7 +387,13 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
                 baseRevision: ctx.baseRevision,
                 summary: 'Locked track attempt',
                 mode: 'replace_track',
-                segments: [{ assetId: assetA.assetId, sourceInSeconds: 0, sourceOutSeconds: 1 }],
+                segments: [
+                  {
+                    mediaId: assetA.assetId,
+                    sourceIn: createRationalTime('0', 30, 1),
+                    sourceOut: createRationalTime('30', 30, 1),
+                  },
+                ],
               }),
             ).rejects.toMatchObject({ code: 'LOCKED_PROPERTY' });
             return {
@@ -359,10 +419,22 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
         prompt: `UNREPAIRABLE_RANGE ${canaryPrompt}`,
         consentGranted: true,
       });
-      await sm.waitForSessionSettled(s1.sessionId);
+      const settled1 = await sm.waitForSessionSettled(s1.sessionId);
+      expect(settled1.status, settled1.errorMessage).toBe('completed');
       expect(pm.store.listProposals(pm.readState().metadata.projectId)).toHaveLength(0);
 
-      // Scenario 5: Locked track -> refusal, canonical state preserved.
+      // Scenario 5a: Genuine stale-revision refusal.
+      const sStale = sm.startSession({
+        provider: 'mock',
+        model: 'offline-eval',
+        prompt: `STALE_REVISION_EVAL ${canaryPrompt}`,
+        consentGranted: true,
+      });
+      const settledStale = await sm.waitForSessionSettled(sStale.sessionId);
+      expect(settledStale.status, settledStale.errorMessage).toBe('completed');
+      expect(pm.store.listProposals(pm.readState().metadata.projectId)).toHaveLength(0);
+
+      // Scenario 5b: Locked track -> refusal, canonical state preserved.
       await pm.applyHumanEdit({
         projectId: pm.readState().metadata.projectId,
         baseRevision: pm.readState().metadata.activeRevision,
@@ -377,23 +449,25 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
         prompt: `LOCKED_TRACK ${canaryPrompt}`,
         consentGranted: true,
       });
-      await sm.waitForSessionSettled(s2.sessionId);
+      const settled2 = await sm.waitForSessionSettled(s2.sessionId);
+      expect(settled2.status, settled2.errorMessage).toBe('completed');
       expect(pm.readState().metadata.activeRevision).toBe(revLocked);
       expect(pm.store.listProposals(pm.readState().metadata.projectId)).toHaveLength(0);
 
       // Scenario 9: Secret canary redaction check across exported diagnostic bundle.
+      await sm.diagnostics.flush();
       const bundle = sm.diagnostics.exportBundle();
       const jsonText = JSON.stringify(bundle);
       expect(jsonText).not.toContain(canaryToken);
       expect(jsonText).not.toContain(root);
       expect(jsonText).not.toContain('Gate5EvalSecretProjectName');
       expect(jsonText).not.toContain(assetA.sha256);
-      expect(bundle.summary.toolFailures).toBe(2);
+      expect(bundle.summary.toolFailures).toBe(3);
 
       // Scenario 10: Disable and clear diagnostics -> project and recovery state preserved.
       const filmBeforeClear = pm.readState().filmHtml;
-      sm.diagnostics.setEnabled(false);
-      sm.diagnostics.clear();
+      expect(sm.diagnostics.setEnabled(false)).toEqual({ enabled: false, persisted: true });
+      expect(sm.diagnostics.clear()).toEqual({ cleared: true });
       expect(sm.diagnostics.exportBundle().events).toHaveLength(0);
       expect(pm.readState().metadata.activeRevision).toBe(revLocked);
       expect(pm.readState().filmHtml).toBe(filmBeforeClear);

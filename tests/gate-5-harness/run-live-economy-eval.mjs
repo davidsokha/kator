@@ -1,24 +1,14 @@
 #!/usr/bin/env node
 /**
- * Gate 5 PR G — Tightly gated live economy evaluation runner.
+ * Gate 5 PR G — Live economy evaluation preflight validator.
  *
- * Prepared for the authorized Gate 5 exit evaluation only.
- * Refuses to execute any live provider session unless explicit owner
- * authorization, native sign-in profile volumes, model, effort, turn/timeout
- * budgets, and repetition count are all provided via environment variables.
+ * Validates explicit owner authorization, native Codex/Claude sign-in profile
+ * volumes, model, effort, turn/timeout budgets, and repetition counts before
+ * any future authorized Gate 5 exit evaluation run.
  *
- * Usage (only when explicitly authorized by owner):
- *   KATOR_LIVE_ECONOMY_CONSENT=1 \
- *   KATOR_LIVE_EVAL_PROVIDER=codex \
- *   KATOR_LIVE_EVAL_MODEL=gpt-6.2-sol \
- *   KATOR_LIVE_EVAL_EFFORT=low \
- *   KATOR_LIVE_EVAL_MAX_TURNS=4 \
- *   KATOR_LIVE_EVAL_TIMEOUT_MS=120000 \
- *   KATOR_LIVE_EVAL_REPETITIONS=3 \
- *   KATOR_PROVIDER_PROFILE_VOLUMES='{"codex":"/path/to/profile"}' \
- *   node tests/gate-5-harness/run-live-economy-eval.mjs
+ * Note: This script is a preflight validator only; it does not generate media,
+ * invoke live providers, or collect live evaluation evidence.
  */
-import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export function parseAuthorizedLiveEvalConfig(env = process.env) {
@@ -93,31 +83,20 @@ export function parseAuthorizedLiveEvalConfig(env = process.env) {
 
 async function main() {
   const config = parseAuthorizedLiveEvalConfig(process.env);
-  if (process.argv.includes('--validate-only')) {
-    console.log(
-      JSON.stringify(
-        {
-          status: 'authorized_config_valid',
-          provider: config.provider,
-          model: config.model,
-          effort: config.effort,
-          maxTurns: config.maxTurns,
-          timeoutMs: config.timeoutMs,
-          repetitions: config.repetitions,
-        },
-        null,
-        2,
-      ),
-    );
-    return;
-  }
-
-  // Live execution uses the built server runtime and existing native CLI adapters
-  // inside the restricted gateway; never invoked automatically in CI.
-  const serverEntry = pathToFileURL(path.resolve('apps/server/dist/index.js')).href;
-  await import(serverEntry);
   console.log(
-    `Authorized live economy evaluation config validated for ${config.provider} (${config.model}, ${config.repetitions} repetitions). Invoke via authorized Gate 5 exit session.`,
+    JSON.stringify(
+      {
+        status: 'preflight_config_valid',
+        provider: config.provider,
+        model: config.model,
+        effort: config.effort,
+        maxTurns: config.maxTurns,
+        timeoutMs: config.timeoutMs,
+        repetitions: config.repetitions,
+      },
+      null,
+      2,
+    ),
   );
 }
 

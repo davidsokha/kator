@@ -1019,9 +1019,9 @@ export function handleLocalRequest(
   }
 
   if (runtime && url.pathname === '/api/diagnostics/clear' && req.method === 'POST') {
-    runtime.sessionManager.diagnostics.clear();
-    writeJson(res, 200, {
-      cleared: true,
+    const clearResult = runtime.sessionManager.diagnostics.clear();
+    writeJson(res, clearResult.cleared ? 200 : 500, {
+      ...clearResult,
       bundle: runtime.sessionManager.diagnostics.exportBundle(),
     });
     return;
@@ -1037,8 +1037,8 @@ export function handleLocalRequest(
             400,
           );
         }
-        const enabled = runtime.sessionManager.diagnostics.setEnabled(body['enabled']);
-        writeJson(res, 200, { enabled });
+        const updated = runtime.sessionManager.diagnostics.setEnabled(body['enabled']);
+        writeJson(res, updated.persisted ? 200 : 500, updated);
       })
       .catch((err: unknown) => {
         if (err instanceof ServerOperationError) {

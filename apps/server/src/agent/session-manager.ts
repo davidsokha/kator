@@ -436,9 +436,10 @@ export class SessionManager {
     resumeProviderSessionRef?: string,
   ): Promise<void> {
     const approvedPermissions = new Set<string>();
-    const turnStartedAt = Date.now();
+    const turnStartPerf = performance.now();
     const isResumedTurn = Boolean(resumeProviderSessionRef);
     const allowedToolSet = new Set<string>(DIAGNOSTIC_ALLOWED_TOOL_NAMES);
+    const elapsedMs = (): number => Math.max(0, Math.round(performance.now() - turnStartPerf));
     try {
       const providerContext: ProviderTurnContext = {
         sessionId: session.sessionId,
@@ -460,9 +461,23 @@ export class SessionManager {
           pids.delete(pid);
         },
         emitEvent: (type, payload) => this.emit(session.sessionId, type, payload),
+        recordToolAttempt: (entry) => {
+          const diagToolName =
+            entry.toolName && allowedToolSet.has(entry.toolName)
+              ? (entry.toolName as DiagnosticAllowedToolName)
+              : undefined;
+          this.diagnostics.record({
+            type: entry.ok ? 'tool.completed' : 'tool.failed',
+            provider: session.provider,
+            ...(diagToolName ? { toolName: diagToolName } : {}),
+            outcome: entry.ok ? 'success' : 'failure',
+            ...(entry.errorCode ? { errorCode: entry.errorCode } : {}),
+            durationMs: Math.max(0, Math.round(entry.durationMs)),
+          });
+        },
         callTool: async (toolName, args) => {
           this.emit(session.sessionId, 'tool.called', { toolName });
-          const toolStartedAt = Date.now();
+          const toolStartPerf = performance.now();
           const diagToolName = allowedToolSet.has(toolName)
             ? (toolName as DiagnosticAllowedToolName)
             : undefined;
@@ -483,19 +498,16 @@ export class SessionManager {
               ...(diagToolName ? { toolName: diagToolName } : {}),
               outcome: 'failure',
               errorCode,
-              durationMs: Math.max(0, Date.now() - toolStartedAt),
+              durationMs: Math.max(0, Math.round(performance.now() - toolStartPerf)),
             });
             if (toolName === 'assemble_rough_cut') {
-              const repairAttempted =
-                errorCode === 'TIMELINE_OVERLAP' || errorCode === 'SOURCE_RANGE_OUT_OF_BOUNDS';
+              // On failure, compileAndLintRoughCut throws without reporting whether repair began;
+              // record the failure outcome without guessing repairAttempted.
               this.diagnostics.record({
                 type: 'rough_cut.assembled',
                 provider: session.provider,
                 outcome: 'failure',
                 errorCode,
-                repairAttempted,
-                repairSucceeded: false,
-                repairCount: 0,
               });
             }
             throw toolErr;
@@ -505,7 +517,7 @@ export class SessionManager {
             provider: session.provider,
             ...(diagToolName ? { toolName: diagToolName } : {}),
             outcome: 'success',
-            durationMs: Math.max(0, Date.now() - toolStartedAt),
+            durationMs: Math.max(0, Math.round(performance.now() - toolStartPerf)),
           });
           if (toolName === 'get_contact_sheet' && out.result && typeof out.result === 'object') {
             const image = (out.result as { image?: { base64?: unknown } }).image;
@@ -520,21 +532,17 @@ export class SessionManager {
             }
           }
           if (toolName === 'assemble_rough_cut' && out.result && typeof out.result === 'object') {
-            const repair = (out.result as { repair?: { applied?: boolean; notes?: unknown[] } })
+            const repair = (out.result as { repair?: { attempted?: boolean; applied?: boolean } })
               .repair;
+            const attempted = Boolean(repair?.attempted);
             const applied = Boolean(repair?.applied);
-            const repairCount = Array.isArray(repair?.notes)
-              ? repair.notes.length
-              : applied
-                ? 1
-                : 0;
             this.diagnostics.record({
               type: 'rough_cut.assembled',
               provider: session.provider,
               outcome: 'staged',
-              repairAttempted: applied,
+              repairAttempted: attempted,
               repairSucceeded: applied,
-              repairCount,
+              repairCount: applied ? 1 : 0,
             });
           }
           if (out.stagedProposal) {
@@ -640,7 +648,7 @@ export class SessionManager {
           type: 'turn.completed',
           provider: session.provider,
           outcome: 'success',
-          durationMs: Math.max(0, Date.now() - turnStartedAt),
+          durationMs: elapsedMs(),
           usage: {
             available: result.usage.available,
             inputTokens: result.usage.inputTokens,
@@ -676,7 +684,7 @@ export class SessionManager {
             type: 'turn.cancelled',
             provider: session.provider,
             outcome: 'cancelled',
-            durationMs: Math.max(0, Date.now() - turnStartedAt),
+            durationMs: elapsedMs(),
           });
           const afterEmit = this.projectManager.store.getSession(session.sessionId);
           if (afterEmit) {
@@ -700,7 +708,7 @@ export class SessionManager {
           provider: session.provider,
           outcome: 'failure',
           errorCode: code,
-          durationMs: Math.max(0, Date.now() - turnStartedAt),
+          durationMs: elapsedMs(),
         });
         const afterEmit = this.projectManager.store.getSession(session.sessionId);
         if (afterEmit) {

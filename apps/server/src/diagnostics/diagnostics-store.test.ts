@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DIAGNOSTIC_BUNDLE_SCHEMA_VERSION, PHASE_0_PROJECT_SCHEMA_VERSION } from '@kator/contracts';
+import { callNativeKatorTool } from '../agent/cli-runner.js';
 import {
   DiagnosticsStore,
   MockProviderAdapter,
@@ -31,14 +32,15 @@ function makeTempDir(prefix: string): string {
 }
 
 describe('DiagnosticsStore (PR G)', () => {
-  it('enforces closed allowlist projection and rejects unknown or sensitive fields', () => {
+  it('enforces closed allowlist projection, strict ISO timestamps, and ui_select_media', () => {
     const nowIso = '2026-12-11T10:00:00.000Z';
     expect(
       projectDiagnosticRecord(
         {
           type: 'tool.completed',
           provider: 'mock',
-          toolName: 'find_shots',
+          toolName: 'ui_select_media',
+          timestamp: '2026-12-11T10:00:00Z',
           durationMs: 12,
         },
         1,
@@ -46,12 +48,25 @@ describe('DiagnosticsStore (PR G)', () => {
       ),
     ).toEqual({
       seq: 1,
-      timestamp: nowIso,
+      timestamp: '2026-12-11T10:00:00.000Z',
       type: 'tool.completed',
       provider: 'mock',
-      toolName: 'find_shots',
+      toolName: 'ui_select_media',
       durationMs: 12,
     });
+
+    // Rejects arbitrary non-ISO timestamp strings even if Date.parse() would accept them.
+    expect(
+      projectDiagnosticRecord(
+        {
+          type: 'tool.completed',
+          toolName: 'find_shots',
+          timestamp: 'Dec 11 2026 10:00:00',
+        },
+        2,
+        nowIso,
+      ),
+    ).toBeNull();
 
     // Rejects raw prompts, exception messages, paths, tool args, project names, or tokens.
     expect(
@@ -60,7 +75,7 @@ describe('DiagnosticsStore (PR G)', () => {
           type: 'turn.failed',
           prompt: 'secret creative prompt',
         },
-        2,
+        3,
         nowIso,
       ),
     ).toBeNull();
@@ -71,7 +86,7 @@ describe('DiagnosticsStore (PR G)', () => {
           type: 'turn.failed',
           errorMessage: 'sk-canary-1234567890 failed at /home/david/secret.mp4',
         },
-        3,
+        4,
         nowIso,
       ),
     ).toBeNull();
@@ -82,7 +97,7 @@ describe('DiagnosticsStore (PR G)', () => {
           type: 'tool.completed',
           toolName: 'raw_shell_exec',
         },
-        4,
+        5,
         nowIso,
       ),
     ).toBeNull();
@@ -101,34 +116,45 @@ describe('DiagnosticsStore (PR G)', () => {
           isResumedTurn: false,
         },
       },
-      5,
+      6,
       nowIso,
     );
     expect(unavailableCost?.usage?.estimatedCostUsd).toBeNull();
     expect(unavailableCost?.usage?.costProvenance).toBe('unavailable');
   });
 
-  it('prunes records older than 30 days and enforces byte cap without blocking', () => {
+  it('physically prunes expired records, bounds disk bytes, and reports configured limits', async () => {
     let fakeNowMs = Date.parse('2026-12-11T12:00:00.000Z');
     const dir = makeTempDir('kator-diag-retention-');
     const store = new DiagnosticsStore({
       diagnosticsDir: dir,
-      maxRetentionDays: 30,
-      maxStorageBytes: 400,
+      maxRetentionDays: 14,
+      maxStorageBytes: 500,
       now: () => fakeNowMs,
     });
 
-    // Write an event 31 days in the past.
+    // Write an event 15 days in the past.
     store.record({
       type: 'tool.completed',
       provider: 'mock',
       toolName: 'get_project_summary',
       durationMs: 5,
-      timestamp: new Date(fakeNowMs - 31 * 24 * 60 * 60 * 1000).toISOString(),
+      timestamp: new Date(fakeNowMs - 15 * 24 * 60 * 60 * 1000).toISOString(),
     });
-    expect(store.exportBundle().events).toHaveLength(0);
+    await store.flush();
 
-    // Write 10 recent events; byte cap (400 bytes) keeps only the newest subset.
+    const beforeExportRaw = fs.readFileSync(path.join(dir, 'events.ndjson'), 'utf8');
+    expect(beforeExportRaw.length).toBeGreaterThan(0);
+
+    const afterPruneBundle = store.exportBundle();
+    expect(afterPruneBundle.events).toHaveLength(0);
+    expect(afterPruneBundle.retentionPolicy).toEqual({ maxDays: 14, maxBytes: 500 });
+    expect(afterPruneBundle.diskStorageBytes).toBe(0);
+    expect(afterPruneBundle.exportedBytes).toBe(0);
+    // Physically removed from disk.
+    expect(fs.readFileSync(path.join(dir, 'events.ndjson'), 'utf8')).toBe('');
+
+    // Write 10 recent events via append; async pruning enforces the 500-byte cap.
     for (let i = 0; i < 10; i += 1) {
       fakeNowMs += 1000;
       store.record({
@@ -138,15 +164,16 @@ describe('DiagnosticsStore (PR G)', () => {
         durationMs: i,
       });
     }
+    await store.flush();
     const bundle = store.exportBundle();
     expect(bundle.events.length).toBeGreaterThan(0);
     expect(bundle.events.length).toBeLessThan(10);
-    expect(bundle.storageBytes).toBeLessThanOrEqual(400);
+    expect(bundle.diskStorageBytes).toBeLessThanOrEqual(500);
+    expect(bundle.exportedBytes).toBe(bundle.diskStorageBytes);
   });
 
-  it('isolates unwritable storage, malformed events, and exhausted capacity', () => {
+  it('isolates unwritable storage, malformed events, exhausted capacity, and failed settings writes', async () => {
     const dir = makeTempDir('kator-diag-fault-');
-    // Place a regular file where diagnosticsDir expects a directory -> mkdirSync/writeFileSync fails.
     const blockedPath = path.join(dir, 'blocked-file');
     fs.writeFileSync(blockedPath, 'not-a-dir', 'utf8');
 
@@ -161,12 +188,14 @@ describe('DiagnosticsStore (PR G)', () => {
         durationMs: 1,
       }),
     ).not.toThrow();
+    await unwritableStore.flush();
     expect(unwritableStore.exportBundle().writeErrorCount).toBeGreaterThan(0);
+    expect(unwritableStore.setEnabled(false)).toEqual({ enabled: false, persisted: false });
 
-    // Malformed event dropped cleanly without throwing.
+    // Exhausted capacity for a single record reports writeErrorCount without throwing.
     const validStore = new DiagnosticsStore({
       diagnosticsDir: path.join(dir, 'ok-diag'),
-      maxStorageBytes: 10, // Exhausted capacity for any JSON record
+      maxStorageBytes: 10,
     });
     expect(() =>
       validStore.record({
@@ -178,7 +207,7 @@ describe('DiagnosticsStore (PR G)', () => {
     ).not.toThrow();
     expect(validStore.exportBundle().writeErrorCount).toBe(1);
 
-    // Corrupted NDJSON line on disk is dropped on read without leaking.
+    // Corrupted NDJSON line on disk is dropped and physically removed without leaking.
     const corruptDir = path.join(dir, 'corrupt-diag');
     fs.mkdirSync(corruptDir, { recursive: true });
     fs.writeFileSync(
@@ -193,7 +222,7 @@ describe('DiagnosticsStore (PR G)', () => {
     expect(JSON.stringify(exported)).not.toContain('SECRET_CANARY');
   });
 
-  it('computes precise summary metrics including unavailable usage as null', () => {
+  it('computes precise summary metrics including cancellation, resumed turns, and pre-router refusals', async () => {
     const summary = summarizeDiagnosticRecords([
       {
         seq: 1,
@@ -209,7 +238,7 @@ describe('DiagnosticsStore (PR G)', () => {
         type: 'tool.failed',
         provider: 'mock',
         toolName: 'assemble_rough_cut',
-        errorCode: 'SOURCE_RANGE_OUT_OF_BOUNDS',
+        errorCode: 'PERMISSION_DENIED',
         durationMs: 15,
       },
       {
@@ -247,14 +276,22 @@ describe('DiagnosticsStore (PR G)', () => {
           outputTokens: null,
           estimatedCostUsd: null,
           costProvenance: 'unavailable',
-          isResumedTurn: false,
+          isResumedTurn: true,
         },
+      },
+      {
+        seq: 7,
+        timestamp: '2026-12-11T10:00:06.000Z',
+        type: 'turn.cancelled',
+        provider: 'mock',
+        outcome: 'cancelled',
+        durationMs: 40,
       },
     ]);
 
     expect(summary).toEqual({
-      turnCount: 1,
-      totalTurnElapsedMs: 250,
+      turnCount: 2,
+      totalTurnElapsedMs: 290,
       toolAttempts: 2,
       toolSuccesses: 1,
       toolFailures: 1,
@@ -274,6 +311,72 @@ describe('DiagnosticsStore (PR G)', () => {
       estimatedCostUsd: null,
       costProvenance: 'unavailable',
     });
+
+    // Verify pre-router native refusal (permission denial) is counted at native tool boundary.
+    const root = makeTempDir('kator-diag-native-refusal-');
+    const pm = ProjectManager.initialize({
+      projectDir: path.join(root, 'project'),
+      runtimeDir: path.join(root, 'runtime'),
+      metadata: {
+        schemaVersion: PHASE_0_PROJECT_SCHEMA_VERSION,
+        projectId: 'proj-native-refusal',
+        name: 'Native Refusal',
+        activeRevision: 'rev-0001',
+        defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+        assets: [],
+        locks: [],
+      },
+      initialFilmHtml:
+        '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head><body><section id="v1"></section><section id="a1"></section></body></html>',
+    });
+    try {
+      const sm = new SessionManager(pm, {
+        adapters: [
+          {
+            kind: 'mock',
+            supportsNativeResume: true,
+            async runTurn(ctx) {
+              await callNativeKatorTool(ctx, { toolCalls: 0 }, 'assemble_rough_cut', {
+                summary: 'Denied by user',
+              });
+              return {
+                message: 'Permission denied',
+                threadId: ctx.threadId,
+                usage: {
+                  available: false,
+                  inputTokens: null,
+                  outputTokens: null,
+                  estimatedCostUsd: null,
+                  latencyMs: 1,
+                },
+              };
+            },
+          },
+        ],
+        autoApprovePermissions: false,
+      });
+      const sess = sm.startSession({
+        provider: 'mock',
+        model: 'mock',
+        prompt: 'test permission denial',
+        consentGranted: true,
+      });
+      // Decline permission as soon as it is requested.
+      await new Promise((r) => setTimeout(r, 30));
+      const pending = pm.store.listPendingPermissionsForSession(sess.sessionId);
+      expect(pending).toHaveLength(1);
+      sm.resolvePermission(pending[0]!.permissionId, false, 'human');
+      await sm.waitForSessionSettled(sess.sessionId);
+      await sm.diagnostics.flush();
+      const b = sm.diagnostics.exportBundle();
+      expect(b.summary.toolAttempts).toBe(1);
+      expect(b.summary.toolFailures).toBe(1);
+      expect(
+        b.events.some((e) => e.type === 'tool.failed' && e.errorCode === 'PERMISSION_DENIED'),
+      ).toBe(true);
+    } finally {
+      pm.close();
+    }
   });
 
   it('serves authenticated loopback diagnostic export, settings, and clear endpoints', async () => {
@@ -303,6 +406,7 @@ describe('DiagnosticsStore (PR G)', () => {
       toolName: 'get_project_summary',
       durationMs: 4,
     });
+    await sm.diagnostics.flush();
 
     const config = createDefaultServerConfig(0, createLoopbackCapabilityToken());
     const server = await startLocalServer(config, { projectManager: pm, sessionManager: sm });
@@ -331,7 +435,7 @@ describe('DiagnosticsStore (PR G)', () => {
         body: JSON.stringify({ enabled: false }),
       });
       expect(disableRes.status).toBe(200);
-      expect(await disableRes.json()).toEqual({ enabled: false });
+      expect(await disableRes.json()).toEqual({ enabled: false, persisted: true });
 
       const clearRes = await fetch(`${server.url}/api/diagnostics/clear`, {
         method: 'POST',
@@ -340,11 +444,12 @@ describe('DiagnosticsStore (PR G)', () => {
       expect(clearRes.status).toBe(200);
       const cleared = (await clearRes.json()) as {
         cleared: boolean;
-        bundle: { events: unknown[]; enabled: boolean };
+        bundle: { events: unknown[]; enabled: boolean; diskStorageBytes: number };
       };
       expect(cleared.cleared).toBe(true);
       expect(cleared.bundle.events).toHaveLength(0);
       expect(cleared.bundle.enabled).toBe(false);
+      expect(cleared.bundle.diskStorageBytes).toBe(0);
     } finally {
       await server.close();
       pm.close();

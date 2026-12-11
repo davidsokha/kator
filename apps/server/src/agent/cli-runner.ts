@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { EditCommand, ProposalRecord, ProviderKind } from '@kator/contracts';
+import type { EditCommand, KatorErrorCode, ProposalRecord, ProviderKind } from '@kator/contracts';
 import { CoreValidationError, validateEditCommand } from '@kator/core';
 import { ServerOperationError } from '../project/project-manager.js';
 import {
@@ -835,9 +835,22 @@ export async function callNativeKatorTool(
   name: string,
   args: unknown,
 ): Promise<NativeToolOutcome> {
+  const startPerf = performance.now();
+  const recordPreRouterRefusal = (errorCode: KatorErrorCode): void => {
+    ctx.recordToolAttempt?.({
+      toolName: name,
+      ok: false,
+      errorCode,
+      durationMs: Math.max(0, Math.round(performance.now() - startPerf)),
+    });
+  };
   state.toolCalls += 1;
-  if (state.toolCalls > 32) return { isError: true, text: 'Tool call limit reached for this turn' };
+  if (state.toolCalls > 32) {
+    recordPreRouterRefusal('UNSUPPORTED_MUTATION');
+    return { isError: true, text: 'Tool call limit reached for this turn' };
+  }
   if (!KATOR_NATIVE_TOOLS.some((tool) => tool.name === name)) {
+    recordPreRouterRefusal('UNSUPPORTED_MUTATION');
     return { isError: true, text: 'Tool unavailable' };
   }
   try {
@@ -862,6 +875,7 @@ export async function callNativeKatorTool(
       return { isError: false, text: JSON.stringify(await ctx.callTool(name, {})) };
     }
     if (state.stagedProposal || state.proposalInFlight) {
+      recordPreRouterRefusal('UNSUPPORTED_MUTATION');
       return { isError: true, text: 'A proposal is already staged or in progress in this turn' };
     }
     state.proposalInFlight = true;
@@ -872,6 +886,7 @@ export async function callNativeKatorTool(
           roughArgs['baseRevision'] !== undefined &&
           roughArgs['baseRevision'] !== ctx.baseRevision
         ) {
+          recordPreRouterRefusal('STALE_REVISION');
           return { isError: true, text: 'Kator rejected the request (STALE_REVISION)' };
         }
         const summaryText =
@@ -883,7 +898,10 @@ export async function callNativeKatorTool(
           `${ctx.provider}: ${summaryText}`,
           'propose',
         );
-        if (!approved) return { isError: true, text: 'The user declined to stage this proposal' };
+        if (!approved) {
+          recordPreRouterRefusal('PERMISSION_DENIED');
+          return { isError: true, text: 'The user declined to stage this proposal' };
+        }
         const stagedResult = (await ctx.callTool('assemble_rough_cut', {
           ...roughArgs,
           baseRevision: ctx.baseRevision,
@@ -906,13 +924,24 @@ export async function callNativeKatorTool(
         };
       }
 
-      const proposal = validateProposalPayload(args);
+      let proposal;
+      try {
+        proposal = validateProposalPayload(args);
+      } catch (err) {
+        recordPreRouterRefusal(
+          err instanceof ServerOperationError ? err.code : 'UNSUPPORTED_MUTATION',
+        );
+        throw err;
+      }
       const approved = await ctx.requestPermission(
         'propose_revision',
         `${ctx.provider}: ${proposal.summary}`,
         'propose',
       );
-      if (!approved) return { isError: true, text: 'The user declined to stage this proposal' };
+      if (!approved) {
+        recordPreRouterRefusal('PERMISSION_DENIED');
+        return { isError: true, text: 'The user declined to stage this proposal' };
+      }
       const staged = (await ctx.callTool('propose_revision', {
         baseRevision: ctx.baseRevision,
         summary: proposal.summary,

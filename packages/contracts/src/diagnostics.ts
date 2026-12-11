@@ -41,6 +41,7 @@ export const DIAGNOSTIC_ALLOWED_TOOL_NAMES = [
   'assemble_rough_cut',
   'ui_seek',
   'ui_select_clip',
+  'ui_select_media',
   'ui_open_tab',
 ] as const;
 
@@ -104,11 +105,13 @@ export interface DiagnosticBundle {
   readonly generatedAt: string;
   readonly enabled: boolean;
   readonly retentionPolicy: {
-    readonly maxDays: typeof DIAGNOSTIC_MAX_RETENTION_DAYS;
-    readonly maxBytes: typeof DIAGNOSTIC_MAX_STORAGE_BYTES;
+    readonly maxDays: number;
+    readonly maxBytes: number;
   };
-  readonly storageBytes: number;
+  readonly diskStorageBytes: number;
+  readonly exportedBytes: number;
   readonly droppedMalformedCount: number;
+  readonly droppedBackpressureCount: number;
   readonly writeErrorCount: number;
   readonly summary: DiagnosticMetricsSummary;
   readonly events: readonly DiagnosticRecord[];
