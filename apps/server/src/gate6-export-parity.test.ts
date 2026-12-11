@@ -6,8 +6,15 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PHASE_0_PROJECT_SCHEMA_VERSION, type ProjectMetadata } from '@kator/contracts';
-import { createRationalTime, rationalTimeToSeconds } from '@kator/core';
+import {
+  createRationalTime,
+  layoutTemplate,
+  normalizeTemplateProps,
+  rationalTimeToSeconds,
+} from '@kator/core';
 import { MediaExportManager } from './media-export.js';
+import { MediaProxyManager } from './media-proxy.js';
+import { createProjectFromMedia } from './project-launch.js';
 import { ProjectManager } from './project/project-manager.js';
 
 const tempDirs: string[] = [];
@@ -923,4 +930,197 @@ describe('Gate 6 G6-B: export correctness (frame counts, fractional boundaries, 
       pm.close();
     }
   }, 20_000);
+
+  it('preserves exact source-frame identity and template fade alignment at fractional placement at=1/30s', async () => {
+    const dir = makeTempDir('kator-g6b-setpts-identity-');
+
+    // 1. Time-varying video fixture (30 fps, 6 frames where frame n has distinct R = n * 40).
+    //    Placing source slice [2, 5) at at=1/30s (0.033333s) must map timeline frames 1, 2, 3
+    //    to source frames 2, 3, 4 (NOT shifted to frame 0 or source frame 3).
+    const rampVid = path.join(dir, 'ramp.mp4');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=320x180:r=30:d=0.2',
+        '-vf',
+        "geq=r='N*40':g='255-N*40':b=0",
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        rampVid,
+      ],
+      { stdio: 'pipe' },
+    );
+
+    const srcIn = rationalTimeToSeconds(createRationalTime('2', 30, 1)).toFixed(6);
+    const srcOut = rationalTimeToSeconds(createRationalTime('5', 30, 1)).toFixed(6);
+    const at1 = rationalTimeToSeconds(createRationalTime('1', 30, 1)).toFixed(6);
+    const baseDur = rationalTimeToSeconds(createRationalTime('10', 30, 1)).toFixed(6);
+
+    const pm = ProjectManager.initialize({
+      projectDir: path.join(dir, 'proj-ramp'),
+      runtimeDir: path.join(dir, 'rt-ramp'),
+      metadata: {
+        schemaVersion: PHASE_0_PROJECT_SCHEMA_VERSION,
+        projectId: 'proj-setpts-identity',
+        name: 'SetptsIdentity',
+        activeRevision: 'rev-0001',
+        defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+        assets: [
+          {
+            assetId: 'ramp',
+            aliasPath: 'assets/originals/ramp.mp4',
+            locator: rampVid,
+            sha256: sha256File(rampVid),
+            duration: createRationalTime('10', 30, 1),
+            codec: 'h264',
+            width: 320,
+            height: 180,
+            readOnly: true,
+          },
+        ],
+        locks: [],
+      },
+      initialFilmHtml:
+        '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=320, height=180"></head><body>' +
+        `<section id="v1" hidden><video id="bg" src="assets/originals/ramp.mp4#t=0,${baseDur}" at="0"></video></section>` +
+        `<section id="v2"><video id="c1" src="assets/originals/ramp.mp4#t=${srcIn},${srcOut}" at="${at1}"></video></section>` +
+        '</body></html>',
+    });
+
+    const exp = new MediaExportManager({ exportDir: path.join(dir, 'exports-ramp') });
+    try {
+      const state = pm.readState();
+      const job = exp.startExport({
+        filmHtml: state.filmHtml,
+        metadata: state.metadata,
+        baseRevision: state.metadata.activeRevision,
+        outputFilename: 'ramp-out.mp4',
+      });
+      const done = await exp.waitForJob(job.jobId);
+      expect(done?.status, done?.error).toBe('completed');
+      const outPath = done!.outputPath!;
+      expect(probeVideoStream(outPath).nbReadFrames).toBe(10);
+
+      const raw = decodeRgbFrames(outPath);
+      // Frame 0: black; Frames 1, 2, 3: source frames 2 (R~80), 3 (R~120), 4 (R~160); Frame 4: black.
+      const measuredR = [0, 1, 2, 3, 4, 5].map((f) => readPixelRgb(raw, f, 320, 180, 160, 90)[0]);
+      const expectedR = [0, 80, 120, 160, 0, 0];
+      measuredR.forEach((r, f) => {
+        expect(
+          Math.abs(r - expectedR[f]!),
+          `frame ${String(f)} measuredR=${JSON.stringify(measuredR)}`,
+        ).toBeLessThan(15);
+      });
+    } finally {
+      await exp.cancelAllAndWait();
+      pm.close();
+    }
+
+    // 2. Fractional template placement at at=1/30s (0.033333s) on a 30 fps project:
+    //    verify fade progression matches templateOpacity((n - 1) / 30, 0.6).
+    const tplMediaDir = path.join(dir, 'tpl-media');
+    fs.mkdirSync(tplMediaDir);
+    const blackClip = path.join(tplMediaDir, 'black.mp4');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=640x360:r=30:d=1',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        blackClip,
+      ],
+      { stdio: 'pipe' },
+    );
+    const created = createProjectFromMedia({
+      projectDir: path.join(dir, 'tpl-project'),
+      mediaDir: tplMediaDir,
+      stateDir: path.join(dir, 'tpl-state'),
+    });
+    const tplPm = created.manager;
+    const media = new MediaProxyManager({ cacheDir: path.join(dir, 'tpl-cache') });
+    const tplExp = new MediaExportManager({
+      projectDir: tplPm.projectDir,
+      exportDir: path.join(dir, 'tpl-exports'),
+      media,
+    });
+    try {
+      const props = { text: 'Sokha Chan', subtitle: 'Fisher, Kampong Chhnang' };
+      const { metadata } = tplPm.readState();
+      const applied = await tplPm.applyHumanEdit({
+        projectId: metadata.projectId,
+        baseRevision: metadata.activeRevision,
+        requestId: 'tpl-frac-at-1',
+        actor: 'human',
+        commands: [
+          {
+            kind: 'applyTemplate',
+            clipId: 'lower-frac',
+            trackId: 'v1',
+            at: createRationalTime('1', 30, 1),
+            duration: createRationalTime('18', 30, 1),
+            templateId: 'lower_third',
+            version: 1,
+            props,
+          },
+        ],
+      });
+      const state = tplPm.readState();
+      const job = tplExp.startExport({
+        filmHtml: state.filmHtml,
+        metadata: state.metadata,
+        baseRevision: applied.revisionId,
+        outputFilename: 'tpl-frac.mp4',
+      });
+      const done = await tplExp.waitForJob(job.jobId);
+      expect(done?.status, done?.error).toBe('completed');
+      const tplOut = done!.outputPath!;
+
+      const plate = layoutTemplate('lower_third', normalizeTemplateProps('lower_third', 1, props), {
+        width: 640,
+        height: 360,
+      }).boxes[1]!;
+      const px = plate.x + Math.round(plate.w / 2);
+      const py = plate.y + 2;
+      const rawTpl = decodeRgbFrames(tplOut);
+      const rgbAt = (frame: number): number => {
+        const [r, g, b] = readPixelRgb(rawTpl, frame, 640, 360, px, py);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const blackLum = rgbAt(0);
+      const fullLum = rgbAt(9);
+      expect(fullLum).toBeGreaterThan(150);
+      const lumAt = (n: number) => (rgbAt(n) - blackLum) / (fullLum - blackLum);
+      // Frame 0 (before at) and frame 1 (t_tpl=0, fade-in opacity 0) are both dark;
+      // a 1-frame shift back would make frame 1 bright (>0.08), and a 1-frame shift
+      // forward would keep frame 2 dark and frame 19 visible.
+      expect(lumAt(0)).toBeLessThan(0.05);
+      expect(lumAt(1)).toBeLessThan(0.05);
+      expect(lumAt(2)).toBeGreaterThan(0.08);
+      expect(lumAt(4)).toBeGreaterThan(0.3);
+      expect(lumAt(9)).toBeGreaterThan(0.9);
+      expect(lumAt(17)).toBeGreaterThan(0.15);
+      expect(lumAt(17)).toBeLessThan(0.5);
+      expect(lumAt(19)).toBeLessThan(0.05);
+    } finally {
+      await tplExp.cancelAllAndWait();
+      media.cancelAll();
+      tplPm.close();
+    }
+  }, 60_000);
 });

@@ -497,7 +497,10 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
     const bound = (sec: number) => Math.max(0, sec - 1e-6).toFixed(6);
     const startStr = bound(item.sourceInSec);
     const endStr = bound(item.sourceOutSec);
-    const atStr = item.atSec.toFixed(6);
+    const at = item.clip.at;
+    // Express placement in exact rational seconds / TB and round to integer ticks so
+    // decimal truncation (e.g. 1/30 -> 0.033333) never shifts placement back by one frame.
+    const atOffsetExpr = `round((${at.ticks}*${String(at.rateDenominator)}/${String(at.rateNumerator)})/TB)`;
     const atBoundStr = bound(item.atSec);
     const atEndStr = bound(item.atSec + item.durationSec);
 
@@ -507,7 +510,7 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
       const fade = (item.fadeSec ?? 0).toFixed(6);
       const fadeOutStart = ((item.templateDurationSec ?? 0) - (item.fadeSec ?? 0)).toFixed(6);
       filters.push(
-        `[${String(i)}:v]format=rgba,fade=t=in:st=0:d=${fade}:alpha=1,fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atStr}/TB[${prepared}]`,
+        `[${String(i)}:v]format=rgba,fade=t=in:st=0:d=${fade}:alpha=1,fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atOffsetExpr}[${prepared}]`,
       );
       filters.push(
         `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
@@ -518,11 +521,11 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
 
     if (item.kind === 'video') {
       filters.push(
-        `[${String(i)}:v]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atStr}/TB,fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setsar=1[${prepared}]`,
+        `[${String(i)}:v]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setsar=1[${prepared}]`,
       );
     } else {
       filters.push(
-        `[${String(i)}:v]format=rgba,setpts=PTS-STARTPTS+${atStr}/TB,fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1[${prepared}]`,
+        `[${String(i)}:v]format=rgba,setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1[${prepared}]`,
       );
     }
 
