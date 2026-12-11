@@ -33,7 +33,7 @@ Advanced color grading, native NLE, native playback/compositing engines, mobile 
 | D09 | Baseline | Shared read-only original media; Git tracks lightweight creative docs | Asset portability or recovery evidence |
 | D10 | Baseline | Staged proposals, explicit review, stale rejection, override/lock protection | Refine merge UX, not integrity invariant |
 | D11 | Baseline | Local analysis, semantic plans, parameterized templates and deterministic lint enable economy models | Benchmark tunes tools and context, not goal |
-| D12 | Baseline | Three initial templates: editorial title, lower third, callout; owner confirmed the set on 2026-12-10 and approved the single-renderer design and one bundled font on 2026-12-11 ([ADR-G5-03](#adr-g5-03--three-templates-drawn-once-by-ffmpeg-shown-by-preview-and-export)); screenshots await owner review | Gate 5 rendering and parameter fixtures |
+| D12 | Baseline | Three initial templates: editorial title, lower third, callout; owner confirmed the set on 2026-12-10 and approved the single-renderer design and one bundled font on 2026-12-11 ([ADR-G5-03](#adr-g5-03--three-templates-drawn-once-by-ffmpeg-shown-by-preview-and-export)); owner approved the six template screenshot baselines on 2026-12-11 | Gate 5 rendering and parameter fixtures |
 | D13 | Baseline | Explicit model selection, maximum one bounded repair attempt, no automatic escalation in Phase 0; owner direction 2026-12-10 | Live-run consent and budget remain separate decisions |
 | D14 | Deferred | Custom Canvas timeline, native NLE, custom compositor; playback selection open under [ADR-D02](adr-d02-playback-feasibility.md); Rust infrastructure approved under ADR-D01 | Profiled performance limit and alternative comparison |
 | D15 | Deferred | Parallel delegation/worktrees, remote/Tailscale and mobile editing | Stable v0.1 and clear demand |
@@ -272,7 +272,7 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 
 ## ADR-G5-03 — Three templates drawn once by FFmpeg, shown by preview and export
 
-**Status:** implemented in Gate 5 PR D (2026-12-11). The owner approved the shared PNG renderer, one bundled font and narrow template-only changes to the frozen preview and exporter on 2026-12-11. Evidence is in the [Gate 5 evidence](gate-5-evidence.md#pr-d--three-templates-in-preview-and-export).
+**Status:** implemented in Gate 5 PR D (#41, 2026-12-11); passed owner re-review and approved for merge on 2026-12-11, with the six template screenshot baselines approved. The owner approved the shared PNG renderer, one bundled font and narrow template-only changes to the frozen preview and exporter on 2026-12-11. Evidence is in the [Gate 5 evidence](gate-5-evidence.md#pr-d--three-templates-in-preview-and-export).
 
 **Problem:** all three template IDs produced the same 1920×1080 HTML card in the system font. Neither the preview nor the exporter drew templates; export refused any project containing one.
 

@@ -1,6 +1,6 @@
 # Gate 5 — Shared editing and economy workflow evidence
 
-Status: **not accepted**. PR A (#33), PR B (#35) and PR C (#40) are merged; PR D (templates) is in review. The remaining Gate 5 work and live economy evaluation are outstanding. Gate 4 remains frozen and its 24 approved baseline files are unchanged.
+Status: **not accepted**. PR A (#33), PR B (#35) and PR C (#40) are merged; PR D (#41, templates) passed owner re-review on 2026-12-11 and is approved for merge. The remaining Gate 5 work and live economy evaluation are outstanding. Gate 4 remains frozen and its 24 approved baseline files are unchanged; PR D adds six owner-approved template baselines (30 approved in total).
 
 ## Scope and decision
 
@@ -229,7 +229,7 @@ Tested implementation: `09c24eb`, on `main` at `6c4be64`. Owner approvals (2026-
 | Fail closed | A missing shot file refuses export; a stage too small for templates gives HTTP 422 for the preview and a failed export with the same reason |
 | Preview | jsdom tests cover opacity from the playhead (including backwards scrubbing), split parts, hidden tracks, templates beneath the shown clip, no image from another revision, explicit pending and error states, and no extra element when a project has no templates. Two Playwright tests show each template above the video at full opacity, none outside its interval, a 360×640 stage and a track hidden through the editor control |
 | Originals | The export test's original video hash is unchanged |
-| Baselines | All 24 approved baselines unchanged. Six template candidates were added after review (see below), pending owner approval |
+| Baselines | All 24 approved baselines unchanged. Six template baselines were added after review and approved by the owner (see below); 30 approved in total |
 
 **Owner review images (not baselines).** Exported MP4 frames over `testsrc2` footage show each template mid-interval. Raster PNGs cover all nine template and stage combinations. Preview screenshots come from the Playwright run. In the headless Chromium build, the synthetic H.264 footage under the template appears black in those screenshots. The images were sent to the owner with the PR and are not committed.
 
@@ -254,7 +254,7 @@ The owner kept the architecture (shared FFmpeg PNG renderer, pinned font, existi
 
 The template fixtures also found a preview defect. Over an empty stage, the monitor's placeholder text ("Paused", project name and timecode) showed through the translucent title band, which export does not draw. The placeholder is now omitted while a template is on screen, with a web regression test.
 
-**Template baselines for owner approval.** `apps/web/e2e/template-visual.e2e.ts` captures the three templates in the preview at 1920×1080 and 1080×1920 (six files under `apps/web/e2e/__screenshots__/template-visual.e2e.ts/`). The templates sit after the footage, so the files show the template layer without depending on video decoding. They are recorded in `baselines.json` as `pending-owner-review`. The 24 approved files and their hashes are unchanged. Exported MP4 frames over real footage at both stages were produced for review and are not committed.
+**Template baselines.** `apps/web/e2e/template-visual.e2e.ts` captures the three templates in the preview at 1920×1080 and 1080×1920 (six files under `apps/web/e2e/__screenshots__/template-visual.e2e.ts/`). The templates sit after the footage, so the files show the template layer without depending on video decoding. They were recorded as `pending-owner-review`. The owner reviewed the six files at `c964f0a` and approved them on 2026-12-11 ("Approved — all six new template screenshots"). Claude recorded the approvals in `baselines.json` on the owner's instruction, without regenerating pixels or changing tolerances. The approval covers these template-only captures on an empty stage, not every composition over real footage. The 24 earlier approval records and all 30 hashes are unchanged; `node e2e/check-baselines.mjs --require-approved` passes. Exported MP4 frames over real footage at both stages were produced for review and are not committed.
 
 | Check at `0b159a0` | Outcome |
 | --- | --- |

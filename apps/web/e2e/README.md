@@ -52,7 +52,7 @@ Screenshots wait for fonts, for every image to load and for every video to have 
 
 The current 24 baselines were approved by the owner on 2026-12-10 after reviewing the full-resolution candidates generated at commit `314fbfb` (PR A + B + C).
 
-[`template-visual.e2e.ts`](template-visual.e2e.ts) adds six template candidates (Gate 5 PR D): the editorial title, lower third and callout as the preview monitor shows them on a 1920×1080 and a 1080×1920 stage. The templates are placed after the footage, so the capture shows the template layer alone and does not depend on video decoding. They are `pending-owner-review` until the owner approves them; the 24 approved files are unchanged.
+[`template-visual.e2e.ts`](template-visual.e2e.ts) adds six template baselines (Gate 5 PR D): the editorial title, lower third and callout as the preview monitor shows them on a 1920×1080 and a 1080×1920 stage. The templates are placed after the footage, so the capture shows the template layer alone and does not depend on video decoding. The owner approved all six on 2026-12-11 after reviewing the files at `c964f0a`; with the 24 above, 30 baselines are approved.
 
 ## Known gaps
 
