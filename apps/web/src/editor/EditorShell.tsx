@@ -119,17 +119,25 @@ function hasPlayableVideoAtPlayhead(
 ): boolean {
   if (!project) return false;
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
-  const videoTrackIds = new Set(
-    project.tracks.filter((track) => track.kind === 'video').map((track) => track.id),
-  );
-  for (const clip of project.clips) {
-    if (!videoTrackIds.has(clip.trackId) || clip.missing || clip.template) continue;
-    if (clipCoversTime(clip, playhead)) {
-      const media = mediaById.get(clip.mediaId);
-      return Boolean(media && media.kind === 'video' && media.previewUrl);
-    }
-  }
-  return false;
+  const trackOrder = new Map<string, number>();
+  project.tracks.forEach((track, index) => {
+    if (track.kind === 'video') trackOrder.set(track.id, index);
+  });
+  const ordered = project.clips
+    .map((clip, clipIndex) => ({ clip, clipIndex, trackIdx: trackOrder.get(clip.trackId) }))
+    .filter(
+      (
+        entry,
+      ): entry is { clip: (typeof project.clips)[number]; clipIndex: number; trackIdx: number } =>
+        entry.trackIdx !== undefined &&
+        !entry.clip.template &&
+        clipCoversTime(entry.clip, playhead),
+    )
+    .sort((a, b) => a.trackIdx - b.trackIdx || a.clipIndex - b.clipIndex);
+  const primary = ordered[0]?.clip;
+  if (!primary || primary.missing) return false;
+  const media = mediaById.get(primary.mediaId);
+  return Boolean(media && media.kind === 'video' && media.previewUrl);
 }
 
 type SaveState = 'offline' | 'saving' | 'saved';
@@ -489,6 +497,9 @@ export function EditorShell({
     dispatch({ type: 'toggle_playing' });
   }
 
+  const seekVersionRef = useRef(seekVersion);
+  seekVersionRef.current = seekVersion;
+
   // Advance playhead via wall clock only when NOT over a playable <video> clip
   // (during video playback, PreviewMonitor drives playhead from video.currentTime).
   useEffect(() => {
@@ -500,6 +511,7 @@ export function EditorShell({
     }
 
     let currentSec = Math.max(0, rationalTimeToSeconds(playheadRef.current));
+    let lastHandledSeekVersion = seekVersionRef.current;
     if (currentSec >= durationSeconds - 0.001) {
       currentSec = 0;
       dispatch({
@@ -516,7 +528,11 @@ export function EditorShell({
       lastFrameTime = now;
 
       const latestSec = Math.max(0, rationalTimeToSeconds(playheadRef.current));
-      if (Math.abs(latestSec - currentSec) > 0.15) {
+      if (
+        seekVersionRef.current !== lastHandledSeekVersion ||
+        Math.abs(latestSec - currentSec) > 0.15
+      ) {
+        lastHandledSeekVersion = seekVersionRef.current;
         currentSec = latestSec;
       }
 

@@ -17,6 +17,8 @@ import { resumeSharedAudioContext } from './AudioLevelMeter.js';
 import {
   ExtraAudioLayer,
   OverlayVisualLayer,
+  PLAYBACK_DRIFT_RESYNC_SEC,
+  PLAYBACK_RESYNC_COOLDOWN_MS,
   clampMediaOffset,
   playMediaWithAutoplayFallback,
   type ActivePreviewClip,
@@ -204,6 +206,8 @@ export function PreviewMonitor({
   const [activeContactSheet, setActiveContactSheet] = useState<ContactSheetDescriptor | null>(null);
   const [loadedSheetUrls, setLoadedSheetUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [awaitingCommittedFrame, setAwaitingCommittedFrame] = useState(false);
+  const [primaryBuffering, setPrimaryBuffering] = useState(false);
+  const lastAudioResyncMsRef = useRef(-Infinity);
   const latestSeekVersionRef = useRef(seekVersion);
   latestSeekVersionRef.current = seekVersion;
   const lastScrubOverlayRef = useRef<{
@@ -242,6 +246,7 @@ export function PreviewMonitor({
   const activeVisualClips = findActiveClipsOnTrackKind(project, playhead, playheadSeconds, 'video');
   const zOrder = project ? compositionZOrder(project, playhead) : undefined;
   const active = activeVisualClips[0] ?? null;
+  const primaryZIndex = active ? (zOrder?.get(active.clip.id) ?? 0) : 0;
   const extraVisualClips = activeVisualClips.slice(1);
   const {
     originalUrl: activeOriginalUrl,
@@ -570,12 +575,20 @@ export function PreviewMonitor({
     }
   }, [activeClipId]);
 
+  const followersPlaying = isPlaying && !(isVideoClip && primaryBuffering);
+
+  useEffect(() => {
+    if (!isPlaying || !isVideoClip) {
+      setPrimaryBuffering(false);
+    }
+  }, [isPlaying, isVideoClip]);
+
   // 1c. Sync active audio-track clip (<audio>) Play/Pause without depending on activeAudioOffset.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !activeAudioUrl || !isAudioClip) return;
     const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
-    if (isPlaying) {
+    if (followersPlaying) {
       if (audio.readyState >= 1 && Math.abs(audio.currentTime - targetOffset) > 0.15) {
         try {
           audio.currentTime = targetOffset;
@@ -589,7 +602,7 @@ export function PreviewMonitor({
     } else {
       audio.pause();
     }
-  }, [activeAudioUrl, isAudioClip, isPlaying]);
+  }, [activeAudioUrl, isAudioClip, followersPlaying]);
 
   // 1d. Re-align <audio> when moving between trimmed clips referencing the same audio asset.
   useEffect(() => {
@@ -629,15 +642,32 @@ export function PreviewMonitor({
     activeScrubTile,
   ]);
 
-  // 2b. Unified audio seek effect: skips direct currentTime writes during 'scrub' drag
-  // and during normal playback ticks (only seeks on explicit commit or paused settled state).
+  // 2b. Unified audio seek effect: skips direct currentTime writes during 'scrub' drag;
+  // during playback, re-aligns only when a real playing element drifts > 60 ms (with 400 ms cooldown).
   useEffect(() => {
     const isExplicitSeek = seekVersion !== lastAudioSeekVersionRef.current;
     lastAudioSeekVersionRef.current = seekVersion;
     const audio = audioRef.current;
     if (!audio || !activeAudioUrl || !isAudioClip) return;
-    if (seekIntent === 'scrub') return;
-    if (isPlaying && !isExplicitSeek) return;
+    if (isPlaying && !isExplicitSeek) {
+      if (!audio.paused && audio.readyState >= 2) {
+        const targetOffset = clampMediaOffset(audio, activeAudioOffset);
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (
+          Math.abs(audio.currentTime - targetOffset) > PLAYBACK_DRIFT_RESYNC_SEC &&
+          nowMs - lastAudioResyncMsRef.current >= PLAYBACK_RESYNC_COOLDOWN_MS
+        ) {
+          lastAudioResyncMsRef.current = nowMs;
+          try {
+            audio.currentTime = targetOffset;
+          } catch {
+            // Ignore drift-correction seek error.
+          }
+        }
+      }
+      return;
+    }
+    if (seekIntent === 'scrub' && !isExplicitSeek) return;
     if (audio.readyState >= 1) {
       const targetOffset = clampMediaOffset(
         audio,
@@ -653,64 +683,34 @@ export function PreviewMonitor({
     }
   }, [isPlaying, activeAudioOffset, seekVersion, seekIntent, activeAudioUrl, isAudioClip]);
 
-  // 4. Authoritative playback clock rAF loop:
-  //    - When primary <video> is playing and ready, it drives the timeline clock directly.
-  //    - Otherwise (image below video, visual gap, template-only, or buffering), advance via
-  //      monotonic wall-clock delta so secondary video/audio/template layers stay synchronized.
-  const playheadSecRef = useRef(playheadSeconds);
-  playheadSecRef.current = playheadSeconds;
-
+  // 4. Master-clock rAF loop: while playing a video clip, drive timeline playhead from video.currentTime.
+  // (Wall-clock playback when no primary <video> is active is owned solely by EditorShell.)
   useEffect(() => {
-    if (!isPlaying || mediaFailed || durationSeconds <= 0) return undefined;
+    if (!isPlaying || !activePreviewUrl || !isVideoClip) return undefined;
     if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
       return undefined;
     }
 
     let rafId = 0;
-    let lastNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    let wallClockSec = playheadSecRef.current;
 
     function tick() {
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const dtSec = Math.max(0, Math.min(0.25, (now - lastNow) / 1000));
-      lastNow = now;
+      const video = videoRef.current;
+      if (!video) return;
 
-      const video = isVideoClip ? videoRef.current : null;
-      if (video && activePreviewUrl && isVideoClip) {
-        if (
-          video.ended ||
-          (activeClipDurSec > 0 && video.currentTime >= activeSourceInSec + activeClipDurSec - 0.02)
-        ) {
-          advanceToNextClipOrStop();
-          return;
-        }
-
-        if (!video.paused && !video.seeking && video.readyState >= 2) {
-          const timelineSec = Math.min(
-            durationSeconds,
-            Math.max(0, activeClipStartSec + (video.currentTime - activeSourceInSec)),
-          );
-          wallClockSec = timelineSec;
-          const nextTime = secondsToRationalTime(
-            timelineSec,
-            fpsNumerator,
-            fpsDenominator,
-            'round',
-          );
-          onPlaybackTickRef.current?.(nextTime);
-          rafId = window.requestAnimationFrame(tick);
-          return;
-        }
+      if (
+        video.ended ||
+        (activeClipDurSec > 0 && video.currentTime >= activeSourceInSec + activeClipDurSec - 0.02)
+      ) {
+        advanceToNextClipOrStop();
+        return;
       }
 
-      if (!isVideoClip) {
-        wallClockSec = Math.min(durationSeconds, wallClockSec + dtSec);
-        if (wallClockSec >= durationSeconds) {
-          onPlaybackTickRef.current?.(projectDuration);
-          onPlaybackStopRef.current?.();
-          return;
-        }
-        const nextTime = secondsToRationalTime(wallClockSec, fpsNumerator, fpsDenominator, 'round');
+      if (!video.paused && !video.seeking && video.readyState >= 2) {
+        const timelineSec = Math.min(
+          durationSeconds,
+          Math.max(0, activeClipStartSec + (video.currentTime - activeSourceInSec)),
+        );
+        const nextTime = secondsToRationalTime(timelineSec, fpsNumerator, fpsDenominator, 'round');
         onPlaybackTickRef.current?.(nextTime);
       }
 
@@ -721,7 +721,6 @@ export function PreviewMonitor({
     return () => window.cancelAnimationFrame(rafId);
   }, [
     isPlaying,
-    mediaFailed,
     activePreviewUrl,
     isVideoClip,
     activeClipStartSec,
@@ -790,6 +789,7 @@ export function PreviewMonitor({
               src={activePreviewUrl}
               alt={active.clip.label}
               className="kator-preview-video kator-preview-video--image"
+              style={{ zIndex: primaryZIndex }}
               data-hidden={pictureHidden ? 'true' : undefined}
               onError={handleMediaError}
             />
@@ -807,7 +807,14 @@ export function PreviewMonitor({
               playsInline
               preload={lowSpecProfile ? 'metadata' : 'auto'}
               className="kator-preview-video"
-              onPlay={resumeSharedAudioContext}
+              style={{ zIndex: primaryZIndex }}
+              onPlay={() => {
+                setPrimaryBuffering(false);
+                resumeSharedAudioContext();
+              }}
+              onWaiting={() => setPrimaryBuffering(true)}
+              onSeeking={() => setPrimaryBuffering(true)}
+              onCanPlay={() => setPrimaryBuffering(false)}
               onLoadedMetadata={(event) => {
                 const video = event.currentTarget;
                 if (video !== videoRef.current) return;
@@ -821,6 +828,7 @@ export function PreviewMonitor({
                 if (video !== videoRef.current) return;
                 const gen = seekScheduler.generation;
                 const expectedSeekVersion = latestSeekVersionRef.current;
+                setPrimaryBuffering(false);
                 seekScheduler.onSeeked(video, gen);
                 if (awaitingCommittedFrame && !activeScrubTile) {
                   const expectedTarget = clampMediaOffset(video, offsetRef.current);
@@ -937,7 +945,7 @@ export function PreviewMonitor({
                 key={layer.clip.id}
                 item={layer}
                 previewUrl={resolved.previewUrl}
-                isPlaying={isPlaying}
+                isPlaying={followersPlaying}
                 muted={muted}
                 lowSpecProfile={lowSpecProfile}
                 seekVersion={seekVersion}
@@ -1001,7 +1009,7 @@ export function PreviewMonitor({
                 key={audioItem.clip.id}
                 item={audioItem}
                 previewUrl={url}
-                isPlaying={isPlaying}
+                isPlaying={followersPlaying}
                 muted={muted}
                 lowSpecProfile={lowSpecProfile}
                 seekVersion={seekVersion}

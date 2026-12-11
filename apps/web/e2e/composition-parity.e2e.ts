@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import type { Page } from '@playwright/test';
+import { layoutTemplate, normalizeTemplateProps } from '@kator/core';
 import { expect, newProject, openEditor, runDir, test, waitForMediaSettled } from './harness.js';
 
 const FPS = 30;
@@ -173,15 +174,17 @@ test.use({
 });
 
 test.describe('G6-C browser-to-export composition parity', () => {
-  test('browser preview matches exported MP4 pixels (overlapping video, transparent PNG, template) and mixes 440+880 Hz audio', async ({
+  test('browser preview matches exported MP4 pixels (time-varying video, overlay, transparent PNG, template) and mixes two independent audio tracks across gap+image seeks', async ({
     page,
   }) => {
     const mediaDir = fs.mkdtempSync(path.join(runDir(), 'g6c-media-'));
-    const greenVid = path.join(mediaDir, 'green_440.mp4');
+    const rampVid = path.join(mediaDir, 'ramp.mp4');
     const blueVid = path.join(mediaDir, 'blue.mp4');
     const overlayPng = path.join(mediaDir, 'transparent_box.png');
+    const tone440 = path.join(mediaDir, 'tone_440.wav');
     const tone880 = path.join(mediaDir, 'tone_880.wav');
 
+    // Time-varying 30 fps video (60 frames, R ramps from 0 -> 236, G ramps 255 -> 19).
     execFileSync('ffmpeg', [
       '-v',
       'error',
@@ -189,21 +192,14 @@ test.describe('G6-C browser-to-export composition parity', () => {
       '-f',
       'lavfi',
       '-i',
-      'color=c=0x00FF00:s=640x360:r=30:d=2',
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=frequency=440:sample_rate=48000:duration=2',
+      'color=c=black:s=640x360:r=30:d=2',
+      '-vf',
+      "geq=r='N*4':g='255-N*4':b=0",
       '-c:v',
       'libx264',
       '-pix_fmt',
       'yuv420p',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '128k',
-      '-shortest',
-      greenVid,
+      rampVid,
     ]);
     execFileSync('ffmpeg', [
       '-v',
@@ -226,6 +222,18 @@ test.describe('G6-C browser-to-export composition parity', () => {
       '-f',
       'lavfi',
       '-i',
+      'sine=frequency=440:sample_rate=48000:duration=2',
+      '-c:a',
+      'pcm_s16le',
+      tone440,
+    ]);
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
       'sine=frequency=880:sample_rate=48000:duration=1',
       '-c:a',
       'pcm_s16le',
@@ -235,32 +243,40 @@ test.describe('G6-C browser-to-export composition parity', () => {
 
     const project = newProject(mediaDir);
     await project.start();
+    // Add v2 and a2 tracks into film.html and reopen so multi-track video & independent audio tracks exist.
+    await project.stop();
+    const filmPath = path.join(project.projectDir, 'film.html');
+    const filmHtml = fs.readFileSync(filmPath, 'utf8');
+    fs.writeFileSync(
+      filmPath,
+      filmHtml.replace('</body>', '<section id="v2"></section><section id="a2"></section></body>'),
+      'utf8',
+    );
+    await project.start();
+
     try {
       const snap = await project.snapshot();
       const assets = (
         snap.metadata as { assets?: readonly { assetId: string; aliasPath: string }[] }
       ).assets!;
-      const greenAsset = assets.find((a) => a.aliasPath.endsWith('green_440.mp4'))!;
+      const rampAsset = assets.find((a) => a.aliasPath.endsWith('ramp.mp4'))!;
       const blueAsset = assets.find((a) => a.aliasPath.endsWith('blue.mp4'))!;
       const pngAsset = assets.find((a) => a.aliasPath.endsWith('transparent_box.png'))!;
-      const audioAsset = assets.find((a) => a.aliasPath.endsWith('tone_880.wav'))!;
+      const audio440Asset = assets.find((a) => a.aliasPath.endsWith('tone_440.wav'))!;
+      const audio880Asset = assets.find((a) => a.aliasPath.endsWith('tone_880.wav'))!;
 
-      // Clear auto-placed clips and build the G6-B/G6-C synthetic parity composition:
-      // - green_440.mp4 [0, 2s)
-      // - blue.mp4 [0.5s, 1.5s) (overlapping green)
-      // - transparent_box.png [0, 2s) (red center over green/blue)
-      // - lower_third template [0.5s, 1.8s) (stacked above all video/image layers)
-      // - tone_880.wav [0.5s, 1.5s) on a1 (mixed with green_440's 440 Hz audio)
+      const props = { text: 'Sokha Chan', subtitle: 'Fisher, Kampong Chhnang' };
       const removeCommands = snap.document.tracks.flatMap((tr) =>
         tr.clips.map((c) => ({ kind: 'removeClip', clipId: c.id })),
       );
       const commands = [
         ...removeCommands,
         { kind: 'setStage', width: 640, height: 360 },
+        // v1: time-varying ramp [0, 2s), gap [2.0s, 2.3s), then image [2.3s, 3.5s)
         {
           kind: 'insertClip',
-          clipId: 'c-green',
-          mediaId: greenAsset.assetId,
+          clipId: 'c-ramp',
+          mediaId: rampAsset.assetId,
           trackId: 'v1',
           at: at(0),
           sourceIn: at(0),
@@ -268,9 +284,19 @@ test.describe('G6-C browser-to-export composition parity', () => {
         },
         {
           kind: 'insertClip',
+          clipId: 'c-gap-img',
+          mediaId: pngAsset.assetId,
+          trackId: 'v1',
+          at: at(2.3),
+          sourceIn: at(0),
+          sourceOut: at(1.2),
+        },
+        // v2: blue [0.5s, 1.5s), transparent PNG [0, 2s), lower_third template [0.5s, 1.8s)
+        {
+          kind: 'insertClip',
           clipId: 'c-blue',
           mediaId: blueAsset.assetId,
-          trackId: 'v1',
+          trackId: 'v2',
           at: at(0.5),
           sourceIn: at(0),
           sourceOut: at(1),
@@ -279,7 +305,7 @@ test.describe('G6-C browser-to-export composition parity', () => {
           kind: 'insertClip',
           clipId: 'c-png',
           mediaId: pngAsset.assetId,
-          trackId: 'v1',
+          trackId: 'v2',
           at: at(0),
           sourceIn: at(0),
           sourceOut: at(2),
@@ -287,18 +313,28 @@ test.describe('G6-C browser-to-export composition parity', () => {
         {
           kind: 'applyTemplate',
           clipId: 'c-tpl',
-          trackId: 'v1',
+          trackId: 'v2',
           at: at(0.5),
           duration: at(1.3),
           templateId: 'lower_third',
           version: 1,
-          props: { text: 'Sokha Chan', subtitle: 'Fisher, Kampong Chhnang' },
+          props,
+        },
+        // Two independent audio tracks: a1 (440 Hz) + a2 (880 Hz via ExtraAudioLayer)
+        {
+          kind: 'insertClip',
+          clipId: 'c-a440',
+          mediaId: audio440Asset.assetId,
+          trackId: 'a1',
+          at: at(0),
+          sourceIn: at(0),
+          sourceOut: at(2),
         },
         {
           kind: 'insertClip',
           clipId: 'c-a880',
-          mediaId: audioAsset.assetId,
-          trackId: 'a1',
+          mediaId: audio880Asset.assetId,
+          trackId: 'a2',
           at: at(0.5),
           sourceIn: at(0),
           sourceOut: at(1),
@@ -308,10 +344,10 @@ test.describe('G6-C browser-to-export composition parity', () => {
 
       await openEditor(page, { expectProject: false });
       const stage = page.locator('.kator-preview-stage');
-      await expect(page.getByRole('button', { name: /^c-green on /i })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^c-ramp on /i })).toBeVisible();
       const exportedMp4 = await project.exportMp4('g6c-full-parity.mp4');
 
-      // 1. Pixel parity at t = 0.25s (frame 7): green corner (20,20), red PNG center (320,180).
+      // 1. Time-varying source-frame parity at t = 0.25s (frame 7: R~28, G~227) + red PNG center.
       await seekTo(page, 0.25);
       const primaryVideo = stage.locator('video').first();
       await expect
@@ -325,11 +361,10 @@ test.describe('G6-C browser-to-export composition parity', () => {
       await expect(page.locator('[data-contact-sheet-overlay="true"]')).toHaveCount(0);
       const rgb025 = decodePngToRgb(await stage.screenshot(), 640, 360);
       const exp025 = decodeMp4FrameToRgb(exportedMp4, 7);
-      expectRgbMatch(rgb025, exp025, 20, 20, 't=0.25 corner');
-      expectRgbMatch(rgb025, exp025, 320, 180, 't=0.25 center');
+      expectRgbMatch(rgb025, exp025, 20, 20, 't=0.25 ramp corner');
+      expectRgbMatch(rgb025, exp025, 320, 180, 't=0.25 red PNG center');
 
-      // 2. Pixel parity at t = 1.00s (frame 30): blue corner (20,20), red PNG center (320,180),
-      //    and lower_third lime bar stacked ABOVE both video and PNG overlays.
+      // 2. Pixel parity at t = 1.00s (frame 30): blue corner, red PNG center, AND actual lower_third lime plate pixels.
       await seekTo(page, 1.0);
       const blueVideo = page.locator('video[data-preview-layer="overlay"][data-clip-id="c-blue"]');
       const templateImg = page.locator('img[data-template-clip="c-tpl"]');
@@ -346,44 +381,53 @@ test.describe('G6-C browser-to-export composition parity', () => {
       await expect(page.locator('[data-contact-sheet-overlay="true"]')).toHaveCount(0);
       const rgb100 = decodePngToRgb(await stage.screenshot(), 640, 360);
       const exp100 = decodeMp4FrameToRgb(exportedMp4, 30);
-      expectRgbMatch(rgb100, exp100, 20, 20, 't=1.00 corner (blue)');
-      expectRgbMatch(rgb100, exp100, 320, 180, 't=1.00 center (red PNG)');
-      // Template z-index must exceed video/PNG overlay z-index (verified via non-blue template pixels).
-      const tplZ = await templateImg.evaluate((el) => Number(getComputedStyle(el).zIndex));
-      const pngZ = await page
-        .locator('img[data-preview-layer="overlay"][data-clip-id="c-png"]')
-        .evaluate((el) => Number(getComputedStyle(el).zIndex));
-      expect(tplZ).toBeGreaterThan(pngZ);
+      expectRgbMatch(rgb100, exp100, 20, 20, 't=1.00 blue corner');
+      expectRgbMatch(rgb100, exp100, 320, 180, 't=1.00 red PNG center');
+      const plate = layoutTemplate('lower_third', normalizeTemplateProps('lower_third', 1, props), {
+        width: 640,
+        height: 360,
+      }).boxes[1]!;
+      const plateX = plate.x + Math.round(plate.w / 2);
+      const plateY = plate.y + 2;
+      expectRgbMatch(rgb100, exp100, plateX, plateY, 't=1.00 lower_third lime plate');
+      const [, plateG, plateB] = readRgb(rgb100, 640, plateX, plateY);
+      expect(plateG).toBeGreaterThan(150);
+      expect(plateG).toBeGreaterThan(plateB);
 
-      // 3. Pixel parity at t = 1.75s (frame 52): green corner again after c-blue ends.
+      // 3. Time-varying source-frame parity at t = 1.75s (frame 52: R~208, G~47) after c-blue ends.
       await seekTo(page, 1.75);
+      await expect
+        .poll(() =>
+          primaryVideo.evaluate(
+            (el: HTMLVideoElement) => Boolean(el.currentSrc) && el.readyState >= 2 && !el.seeking,
+          ),
+        )
+        .toBe(true);
       await waitForMediaSettled(page);
       await expect(page.locator('[data-contact-sheet-overlay="true"]')).toHaveCount(0);
       const rgb175 = decodePngToRgb(await stage.screenshot(), 640, 360);
       const exp175 = decodeMp4FrameToRgb(exportedMp4, 52);
-      expectRgbMatch(rgb175, exp175, 20, 20, 't=1.75 corner (green)');
-      expectRgbMatch(rgb175, exp175, 320, 180, 't=1.75 center (red PNG)');
+      expectRgbMatch(rgb175, exp175, 20, 20, 't=1.75 ramp corner (R~208)');
+      expect(readRgb(rgb175, 640, 20, 20)[0]).toBeGreaterThan(180);
 
-      // 4. Live browser audio mixing measurement (440 Hz from c-green + 880 Hz from c-a880)
-      //    during playback at [0.75s, 1.3s), compared against exported MP4 bandpass probes.
+      // 4. Two independent audio tracks (a1 440 Hz + a2 880 Hz via ExtraAudioLayer)
+      //    measured in live Chromium playback and compared against exported MP4.
       await seekTo(page, 0.75);
+      await expect(page.locator('audio[data-preview-audio-layer="extra"]')).toHaveCount(1);
       await waitForMediaSettled(page);
       const audioSpectrum = await page.evaluate(async () => {
         const ctx = new AudioContext();
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 4096;
-        const mediaEls = Array.from(
-          document.querySelectorAll('.kator-preview-stage video, .kator-preview-stage audio'),
-        ) as HTMLMediaElement[];
-        for (const el of mediaEls) {
-          if (!el.muted) {
-            const cap = (
-              el as HTMLMediaElement & { captureStream?: () => MediaStream }
-            ).captureStream?.();
-            if (cap && cap.getAudioTracks().length > 0) {
-              const src = ctx.createMediaStreamSource(cap);
-              src.connect(analyser);
-            }
+        const audioEls = Array.from(
+          document.querySelectorAll('.kator-preview-stage audio'),
+        ) as HTMLAudioElement[];
+        for (const el of audioEls) {
+          const cap = (
+            el as HTMLMediaElement & { captureStream?: () => MediaStream }
+          ).captureStream?.();
+          if (cap && cap.getAudioTracks().length > 0) {
+            ctx.createMediaStreamSource(cap).connect(analyser);
           }
         }
         await ctx.resume();
@@ -414,13 +458,28 @@ test.describe('G6-C browser-to-export composition parity', () => {
         ) as HTMLButtonElement | null;
         pauseBtn?.click();
         await ctx.close();
-        return { db440, db880, mediaCount: mediaEls.length };
+        return { db440, db880, audioCount: audioEls.length };
       });
-      expect(audioSpectrum.mediaCount).toBe(3); // primary green video + blue overlay video + 880 Hz audio
+      expect(audioSpectrum.audioCount).toBe(2);
       expect(audioSpectrum.db440).toBeGreaterThan(-55);
       expect(audioSpectrum.db880).toBeGreaterThan(-55);
       expect(measureBandMeanDb(exportedMp4, 0.7, 1.3, 440)).toBeGreaterThan(-30);
       expect(measureBandMeanDb(exportedMp4, 0.7, 1.3, 880)).toBeGreaterThan(-30);
+
+      // 5. Clock transition from video -> [2.0, 2.3) visual gap -> [2.3, 3.5) image playback,
+      //    plus explicit user seek during image playback (must rebase rather than snap back).
+      await seekTo(page, 1.85);
+      await waitForMediaSettled(page);
+      await page.getByRole('button', { name: 'Play preview' }).click();
+      const scrubSlider = page.getByRole('slider', { name: 'Scrub playhead' });
+      await expect
+        .poll(async () => Number(await scrubSlider.inputValue()), { timeout: 5000 })
+        .toBeGreaterThanOrEqual(2.35);
+      await seekTo(page, 2.8);
+      await page.waitForTimeout(200);
+      const afterSeekVal = Number(await scrubSlider.inputValue());
+      expect(afterSeekVal).toBeGreaterThanOrEqual(2.85);
+      await page.getByRole('button', { name: 'Pause preview' }).click();
     } finally {
       await project.stop();
       fs.rmSync(mediaDir, { recursive: true, force: true });

@@ -32,7 +32,7 @@ export function playMediaWithAutoplayFallback(
   onAutoplayMuted?: () => void,
 ) {
   resumeSharedAudioContext();
-  void mediaEl.play().catch((err: unknown) => {
+  void mediaEl.play()?.catch((err: unknown) => {
     if (err instanceof DOMException && err.name === 'NotAllowedError' && !mediaEl.muted) {
       mediaEl.muted = true;
       onAutoplayMuted?.();
@@ -41,7 +41,8 @@ export function playMediaWithAutoplayFallback(
   });
 }
 
-const PLAYBACK_DRIFT_RESYNC_SEC = 0.25;
+export const PLAYBACK_DRIFT_RESYNC_SEC = 0.06;
+export const PLAYBACK_RESYNC_COOLDOWN_MS = 400;
 
 /**
  * Shared lifecycle hook for secondary <video> and <audio> composition layers:
@@ -71,6 +72,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   } = options;
   const mediaRef = useRef<T | null>(null);
   const lastSeekVersionRef = useRef(seekVersion);
+  const lastResyncMsRef = useRef(-Infinity);
   const offsetRef = useRef(mediaOffset);
   offsetRef.current = mediaOffset;
 
@@ -131,7 +133,12 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     if (isPlaying && !isExplicitSeek) {
       if (!el.paused && el.readyState >= 2) {
         const target = clampMediaOffset(el, mediaOffset);
-        if (Math.abs(el.currentTime - target) > PLAYBACK_DRIFT_RESYNC_SEC) {
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (
+          Math.abs(el.currentTime - target) > PLAYBACK_DRIFT_RESYNC_SEC &&
+          nowMs - lastResyncMsRef.current >= PLAYBACK_RESYNC_COOLDOWN_MS
+        ) {
+          lastResyncMsRef.current = nowMs;
           if (isVideo && seekScheduler) {
             seekScheduler.requestSeek(el as unknown as HTMLVideoElement, target, {
               intent: 'commit',

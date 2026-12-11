@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRationalTime } from '@kator/core';
 import { PreviewMonitor } from './PreviewMonitor.js';
@@ -318,5 +318,106 @@ describe('G6-C PreviewMonitor composition parity', () => {
     // Unmount (or layer removal) must run teardownMediaElement.
     unmount();
     expect(removeAttrSpy).toHaveBeenCalledWith('src');
+  });
+
+  it('applies unified composition z-order to a primary transparent image above a template', () => {
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        {
+          id: 'tpl-below',
+          trackId: 'v1',
+          mediaId: '',
+          label: 'title',
+          startTime: t(0),
+          durationTime: t(60),
+          sourceIn: t(0),
+          sourceOut: t(60),
+          locked: false,
+          missing: false,
+          template: { templateId: 'lower_third' },
+        },
+        makeClip('c-img-primary', 'v2', 'm-img', 'primary-png', 0, 60),
+      ],
+    });
+
+    const loadTemplateImage = vi.fn(
+      async () =>
+        ({
+          image: new Blob(['png'], { type: 'image/png' }),
+          durationSeconds: 2,
+        }) as const,
+    );
+    const prevCreateObjectUrl = URL.createObjectURL;
+    const prevRevokeObjectUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:tpl-primary');
+    URL.revokeObjectURL = vi.fn();
+    try {
+      const { container } = render(
+        <PreviewMonitor
+          project={project}
+          playhead={t(15)}
+          projectDuration={t(60)}
+          isPlaying={false}
+          zoom="fit"
+          loadTemplateImage={loadTemplateImage}
+          onTogglePlay={() => undefined}
+          onStepFrames={() => undefined}
+          onSeekTime={() => undefined}
+          onJumpStart={() => undefined}
+          onJumpEnd={() => undefined}
+          onZoomChange={() => undefined}
+        />,
+      );
+      const primaryImg = container.querySelector('img.kator-preview-video--image') as HTMLElement;
+      expect(primaryImg).toBeTruthy();
+      expect(primaryImg.style.zIndex).toBe('1');
+    } finally {
+      URL.createObjectURL = prevCreateObjectUrl;
+      URL.revokeObjectURL = prevRevokeObjectUrl;
+    }
+  });
+
+  it('pauses secondary followers when the primary video clock is buffering', () => {
+    const project = baseProject({
+      tracks: [
+        makeTrack('v1', 'V1', 'video'),
+        makeTrack('v2', 'V2', 'video'),
+        makeTrack('a1', 'A1', 'audio'),
+      ],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+        makeClip('c-a1', 'a1', 'm-a1', 'a1', 0, 60),
+      ],
+    });
+
+    const { container } = render(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const primaryVideo = container.querySelector('video.kator-preview-video') as HTMLVideoElement;
+    const secondaryVideo = container.querySelector(
+      'video[data-preview-layer="overlay"]',
+    ) as HTMLVideoElement;
+    const pauseSpy = vi.spyOn(secondaryVideo, 'pause');
+    const playSpy = vi.spyOn(secondaryVideo, 'play').mockResolvedValue();
+
+    fireEvent.waiting(primaryVideo);
+    expect(pauseSpy).toHaveBeenCalled();
+
+    fireEvent.canPlay(primaryVideo);
+    expect(playSpy).toHaveBeenCalled();
   });
 });
