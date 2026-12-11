@@ -55,6 +55,7 @@ const ALLOWED_USAGE_KEYS = new Set<string>([
 const STRICT_ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const MAX_PENDING_QUEUE = 256;
 const PRUNE_CHECK_INTERVAL = 100;
+export const DEFAULT_IDLE_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
 export interface DiagnosticEventInput {
   readonly timestamp?: string;
@@ -410,6 +411,8 @@ export class DiagnosticsStore {
   private readonly maxRetentionDays: number;
   private readonly maxRetentionMs: number;
   private readonly maxStorageBytes: number;
+  /** Half of maxStorageBytes so events.ndjson + events.ndjson.tmp never exceed maxStorageBytes during atomic rotation. */
+  private readonly steadyStateMaxBytes: number;
   private readonly now: () => number;
   private readonly onBeforeIo: ((phase: 'append' | 'prune') => Promise<void>) | undefined;
   private enabled: boolean;
@@ -422,6 +425,7 @@ export class DiagnosticsStore {
   private readonly pendingEntries: PendingEntry[] = [];
   private flushScheduled = false;
   private opChain: Promise<void> = Promise.resolve();
+  private idleTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: DiagnosticsStoreOptions) {
     this.diagnosticsDir = options.diagnosticsDir;
@@ -431,6 +435,7 @@ export class DiagnosticsStore {
     this.maxRetentionDays = options.maxRetentionDays ?? DIAGNOSTIC_MAX_RETENTION_DAYS;
     this.maxRetentionMs = this.maxRetentionDays * 24 * 60 * 60 * 1000;
     this.maxStorageBytes = options.maxStorageBytes ?? DIAGNOSTIC_MAX_STORAGE_BYTES;
+    this.steadyStateMaxBytes = Math.max(1, Math.floor(this.maxStorageBytes / 2));
     this.now = options.now ?? (() => Date.now());
     this.onBeforeIo = options.onBeforeIo;
     this.enabled = this.readEnabledFromDisk();
@@ -446,6 +451,23 @@ export class DiagnosticsStore {
 
   isEnabled(): boolean {
     return this.enabled;
+  }
+
+  /** Starts lightweight periodic retention pruning tied to the server lifecycle. */
+  startIdleRetention(intervalMs = DEFAULT_IDLE_PRUNE_INTERVAL_MS): void {
+    this.stopIdleRetention();
+    this.idleTimer = setInterval(() => {
+      void this.enqueueOp(() => this.pruneAsync());
+    }, intervalMs);
+    this.idleTimer.unref();
+  }
+
+  /** Stops the periodic idle retention timer on server shutdown. */
+  stopIdleRetention(): void {
+    if (this.idleTimer) {
+      clearInterval(this.idleTimer);
+      this.idleTimer = null;
+    }
   }
 
   setEnabled(enabled: boolean): { readonly enabled: boolean; readonly persisted: boolean } {
@@ -486,7 +508,7 @@ export class DiagnosticsStore {
 
       const line = `${JSON.stringify(projected)}\n`;
       const bytes = Buffer.byteLength(line, 'utf8');
-      if (bytes > this.maxStorageBytes) {
+      if (bytes > this.steadyStateMaxBytes) {
         this.writeErrorCount += 1;
         return null;
       }
@@ -608,9 +630,9 @@ export class DiagnosticsStore {
       await fs.promises.mkdir(this.diagnosticsDir, { recursive: true });
       await this.reconcileTempFileAsync();
 
-      // If appending this batch would exceed maxStorageBytes, compact + evict linearly
-      // before/instead of growing disk beyond the cap.
-      if (this.estimatedDiskBytes + chunkBytes > this.maxStorageBytes) {
+      // If appending this batch would exceed steadyStateMaxBytes, compact + evict linearly
+      // so steady-state plus temporary atomic rotation file never exceeds maxStorageBytes.
+      if (this.estimatedDiskBytes + chunkBytes > this.steadyStateMaxBytes) {
         await this.compactWithBatchAsync(batch.map((b) => b.record));
         return;
       }
@@ -798,7 +820,7 @@ export class DiagnosticsStore {
     }
 
     let start = 0;
-    while (start < retained.length && totalBytes > this.maxStorageBytes) {
+    while (start < retained.length && totalBytes > this.steadyStateMaxBytes) {
       totalBytes -= lineBytes[start]!;
       start += 1;
       evicted = true;

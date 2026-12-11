@@ -129,7 +129,7 @@ describe('DiagnosticsStore (PR G)', () => {
     const store = new DiagnosticsStore({
       diagnosticsDir: dir,
       maxRetentionDays: 14,
-      maxStorageBytes: 500,
+      maxStorageBytes: 1000,
       now: () => fakeNowMs,
     });
 
@@ -148,13 +148,14 @@ describe('DiagnosticsStore (PR G)', () => {
 
     const afterPruneBundle = await store.exportBundle();
     expect(afterPruneBundle.events).toHaveLength(0);
-    expect(afterPruneBundle.retentionPolicy).toEqual({ maxDays: 14, maxBytes: 500 });
+    expect(afterPruneBundle.retentionPolicy).toEqual({ maxDays: 14, maxBytes: 1000 });
     expect(afterPruneBundle.diskStorageBytes).toBe(0);
     expect(afterPruneBundle.exportedBytes).toBe(0);
     // Physically removed from disk.
     expect(fs.readFileSync(path.join(dir, 'events.ndjson'), 'utf8')).toBe('');
 
-    // Write 10 recent events via append; async pruning enforces the 500-byte cap.
+    // Write 10 recent events via append; async pruning enforces the 500-byte steady-state cap
+    // (half of 1000-byte total physical cap including atomic rotation overhead).
     for (let i = 0; i < 10; i += 1) {
       fakeNowMs += 1000;
       store.record({
@@ -170,6 +171,14 @@ describe('DiagnosticsStore (PR G)', () => {
     expect(bundle.events.length).toBeLessThan(10);
     expect(bundle.diskStorageBytes).toBeLessThanOrEqual(500);
     expect(bundle.exportedBytes).toBe(bundle.diskStorageBytes);
+
+    // Idle retention: advance fake clock past 14 days and let periodic idle pruning remove records on disk.
+    fakeNowMs += 15 * 24 * 60 * 60 * 1000;
+    store.startIdleRetention(20);
+    await new Promise((r) => setTimeout(r, 70));
+    store.stopIdleRetention();
+    await store.flush();
+    expect(fs.readFileSync(path.join(dir, 'events.ndjson'), 'utf8')).toBe('');
   });
 
   it('isolates unwritable storage, malformed events, exhausted capacity, and failed settings writes', async () => {
@@ -390,6 +399,33 @@ describe('DiagnosticsStore (PR G)', () => {
 
   it('prevents in-flight append or prune from resurrecting cleared records and preserves concurrent post-clear writes', async () => {
     const dir = makeTempDir('kator-diag-race-');
+    const nowMs = Date.parse('2026-12-11T12:00:00.000Z');
+    const expiredTs = new Date(nowMs - 31 * 24 * 60 * 60 * 1000).toISOString();
+    const recentTs = new Date(nowMs - 1000).toISOString();
+    // Seed expired + recent records on disk so startup prune exercises actual file replacement.
+    fs.writeFileSync(
+      path.join(dir, 'events.ndjson'),
+      [
+        JSON.stringify({
+          seq: 1,
+          timestamp: expiredTs,
+          type: 'tool.completed',
+          provider: 'mock',
+          toolName: 'get_project_summary',
+          durationMs: 1,
+        }),
+        JSON.stringify({
+          seq: 2,
+          timestamp: recentTs,
+          type: 'tool.completed',
+          provider: 'mock',
+          toolName: 'get_revision',
+          durationMs: 2,
+        }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+
     let releaseAppend!: () => void;
     let appendPaused = false;
     let releasePrune!: () => void;
@@ -397,6 +433,7 @@ describe('DiagnosticsStore (PR G)', () => {
 
     const store = new DiagnosticsStore({
       diagnosticsDir: dir,
+      now: () => nowMs,
       onBeforeIo: async (phase) => {
         if (phase === 'append' && !appendPaused) {
           appendPaused = true;
@@ -413,12 +450,14 @@ describe('DiagnosticsStore (PR G)', () => {
       },
     });
 
-    // Wait for startup prune hook to pause, then queue clear() behind it.
+    // Wait for startup prune (with seeded expired + recent records) to pause, then queue clear().
     await new Promise((r) => setTimeout(r, 20));
     expect(prunePaused).toBe(true);
     const clearAfterPrune = store.clear();
     releasePrune();
     expect(await clearAfterPrune).toEqual({ cleared: true });
+    expect((await store.exportBundle()).events).toHaveLength(0);
+    expect(fs.existsSync(path.join(dir, 'events.ndjson.tmp'))).toBe(false);
 
     // Trigger an append that pauses before writing, then call clear() while it is in flight.
     store.record({

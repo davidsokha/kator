@@ -1102,6 +1102,7 @@ export async function startLocalServer(
         return;
       }
       actualPort = address.port;
+      runtime?.sessionManager.diagnostics.startIdleRetention();
       resolve();
     });
   });
@@ -1120,6 +1121,7 @@ export async function startLocalServer(
       // server open.
       if (runtime) mediaFrameServices.get(runtime)?.close();
       // Then end held UI polls; otherwise their open requests keep the server from closing.
+      runtime?.sessionManager.diagnostics.stopIdleRetention();
       runtime?.sessionManager.close();
       await new Promise<void>((resolve, reject) => {
         const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
