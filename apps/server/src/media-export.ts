@@ -188,7 +188,12 @@ export function validateExportedMp4(
     readonly signal?: AbortSignal;
     readonly timeoutMs?: number;
   } = {},
-): Promise<{ readonly width: number; readonly height: number; readonly durationSeconds: number }> {
+): Promise<{
+  readonly width: number;
+  readonly height: number;
+  readonly durationSeconds: number;
+  readonly frameCount: number;
+}> {
   const bin = options.ffprobeBin ?? 'ffprobe';
   const timeoutMs = options.timeoutMs ?? 15_000;
   return new Promise((resolve, reject) => {
@@ -201,8 +206,9 @@ export function validateExportedMp4(
       [
         '-v',
         'error',
+        '-count_frames',
         '-show_entries',
-        'stream=codec_type,codec_name,width,height,r_frame_rate,duration',
+        'stream=codec_type,codec_name,width,height,r_frame_rate,duration,nb_read_frames',
         '-of',
         'json',
         filePath,
@@ -214,7 +220,12 @@ export function validateExportedMp4(
     let pendingError: Error | null = null;
     const finish = (
       err?: Error,
-      val?: { readonly width: number; readonly height: number; readonly durationSeconds: number },
+      val?: {
+        readonly width: number;
+        readonly height: number;
+        readonly durationSeconds: number;
+        readonly frameCount: number;
+      },
     ) => {
       if (settled) return;
       settled = true;
@@ -261,12 +272,17 @@ export function validateExportedMp4(
             height?: number;
             r_frame_rate?: string;
             duration?: string;
+            nb_read_frames?: string;
           }[];
         };
         const video = parsed.streams?.find((s) => s.codec_type === 'video');
         const audio = parsed.streams?.find((s) => s.codec_type === 'audio');
         const vDur = Number(video?.duration ?? 0);
         const aDur = Number(audio?.duration ?? 0);
+        const nbFrames = Number(video?.nb_read_frames ?? 0);
+        const expectedFrames = Math.round(
+          (expected.totalDurationSec * expected.fpsNumerator) / expected.fpsDenominator,
+        );
         const expectedFps = expected.fpsNumerator / expected.fpsDenominator;
         const rateParts = (video?.r_frame_rate ?? '').split('/');
         const actualFps =
@@ -281,6 +297,9 @@ export function validateExportedMp4(
           video.height !== expected.height ||
           !Number.isFinite(actualFps) ||
           Math.abs(actualFps - expectedFps) > 0.05 ||
+          !Number.isInteger(nbFrames) ||
+          nbFrames <= 0 ||
+          nbFrames !== expectedFrames ||
           !Number.isFinite(vDur) ||
           Math.abs(vDur - expected.totalDurationSec) > videoTol ||
           !Number.isFinite(aDur) ||
@@ -289,7 +308,12 @@ export function validateExportedMp4(
           finish(new Error('EXPORT_OUTPUT_PLAN_MISMATCH'));
           return;
         }
-        finish(undefined, { width: video.width, height: video.height, durationSeconds: vDur });
+        finish(undefined, {
+          width: video.width,
+          height: video.height,
+          durationSeconds: vDur,
+          frameCount: nbFrames,
+        });
       } catch {
         finish(new Error('EXPORT_OUTPUT_VALIDATION_FAILED'));
       }
@@ -494,12 +518,12 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
       );
     } else {
       filters.push(
-        `[${String(i)}:v]setpts=PTS-STARTPTS+${atStr}/TB,fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setsar=1[${prepared}]`,
+        `[${String(i)}:v]format=rgba,setpts=PTS-STARTPTS+${atStr}/TB,fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1[${prepared}]`,
       );
     }
 
     filters.push(
-      `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='between(t,${atStr},${atEndStr})':eof_action=pass[${nextComposite}]`,
+      `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
     );
     currentVideoLabel = nextComposite;
   }

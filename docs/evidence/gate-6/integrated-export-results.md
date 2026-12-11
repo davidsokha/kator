@@ -34,3 +34,15 @@ This PR establishes the incremental Kator-owned export foundation. The following
 - **Active-encoding cancellation** (proven termination of an actively encoding FFmpeg subprocess mid-render with zero surviving child processes).
 - **Gate 5 template rendering** (`editorial title`, `lower third`, `callout` wired into `buildCompositionRenderPlan` once the Gate 5 template contract merges).
 - **Canonical 30-second showcase & physical low-end PC acceptance (`PERF-09`).**
+
+## 4. Gate 6 Hardening, Export Correctness (G6-B), and Composition Parity (G6-C)
+
+- **PR #31 merged (`8f5ac4f` on `main`):** Reconciled proxy acceptance hardening (`kator-proxy-v2`, sequential full-frame `frame=pts_time` verification, exact frame-count equality, strict `parseFramePtsOutput`, confirmed subprocess termination, and atomic lease handoff with zero-leak HTTP early-return cleanup).
+- **Exporter fixes (`apps/server/src/media-export.ts`):**
+  - `validateExportedMp4` now verifies exact decoded `nb_read_frames` (`-count_frames`) against expected rational composition frame count.
+  - `buildCompositionFfmpegArgs` preserves alpha transparency on `<img>` overlays (`format=rgba`, `pad=...:color=black@0`) and uses half-open `gte(t,at)*lt(t,end)` overlay intervals matching `parseFilmComposition` and preview.
+- **Automated G6-B & G6-C verification (`apps/server/src/gate6-export-parity.test.ts`, 3 tests; `apps/server/src/templates/template-export.test.ts`, 5 tests):**
+  - Fractional frame rates (`24000/1001` 48 frames, `30000/1001` 90 frames) and VFR (`15`+`30` fps) -> CFR `30/1` (`60` frames) export with exact decoded frame counts.
+  - Marker-based A/V synchronization (`<= 40 ms` between visual flash and 1 kHz audio burst onsets across `at=0.5s` timeline placement).
+  - Overlapping video layers (`v1` + `v2`), transparent RGBA PNG composition (`v3`), independent audio mixing (`a1` 440 Hz + `a2` 880 Hz bandpass verification), and all three approved templates (`editorial_title`, `lower_third`, `callout`).
+- **Remaining Gate 6 workstreams:** G6-D (integrated reliability & security, including active export cancellation, genuine grant expiry, confirmed active-stream disconnect, exceptional stream-setup cleanup, resource exhaustion, and recovery), G6-E (physical `PERF-09` on reference hardware, PR #32), and G6-F (canonical 30-second demonstration).
