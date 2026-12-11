@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRationalTime } from '@kator/core';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import type {
@@ -195,5 +195,128 @@ describe('G6-C PreviewMonitor composition parity', () => {
     expect(videos[0]!.muted).toBe(false);
     expect(videos[1]!.getAttribute('data-hidden')).toBeNull();
     expect(videos[1]!.muted).toBe(true);
+  });
+
+  it('orders templates above video overlays and preserves templates beneath transparent images', () => {
+    const project = baseProject({
+      tracks: [
+        makeTrack('v1', 'V1', 'video'),
+        makeTrack('v2', 'V2', 'video'),
+        makeTrack('v3', 'V3', 'video'),
+      ],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        {
+          id: 'tpl-under-img',
+          trackId: 'v2',
+          mediaId: '',
+          label: 'title',
+          startTime: t(0),
+          durationTime: t(60),
+          sourceIn: t(0),
+          sourceOut: t(60),
+          locked: false,
+          missing: false,
+          template: { templateId: 'lower_third' },
+        },
+        makeClip('c-img', 'v3', 'm-img', 'overlay', 0, 60),
+      ],
+    });
+
+    const loadTemplateImage = vi.fn(
+      async () =>
+        ({
+          image: new Blob(['png'], { type: 'image/png' }),
+          durationSeconds: 2,
+        }) as const,
+    );
+    const prevCreateObjectUrl = URL.createObjectURL;
+    const prevRevokeObjectUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:tpl-1');
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      const { container } = render(
+        <PreviewMonitor
+          project={project}
+          playhead={t(15)}
+          projectDuration={t(60)}
+          isPlaying={false}
+          zoom="fit"
+          loadTemplateImage={loadTemplateImage}
+          onTogglePlay={() => undefined}
+          onStepFrames={() => undefined}
+          onSeekTime={() => undefined}
+          onJumpStart={() => undefined}
+          onJumpEnd={() => undefined}
+          onZoomChange={() => undefined}
+        />,
+      );
+      const imgOverlay = container.querySelector(
+        '[data-preview-layer="overlay"][data-clip-id="c-img"]',
+      ) as HTMLElement;
+      expect(imgOverlay).toBeTruthy();
+      // c-v1 (0) -> tpl-under-img (1) -> c-img (2); transparent image does not suppress tpl-under-img.
+      expect(imgOverlay.style.zIndex).toBe('2');
+      expect(loadTemplateImage).toHaveBeenCalled();
+    } finally {
+      URL.createObjectURL = prevCreateObjectUrl;
+      URL.revokeObjectURL = prevRevokeObjectUrl;
+    }
+  });
+
+  it('seeks secondary video on a single 30fps frame step (<50ms) and tears down media on unmount', () => {
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+
+    const { container, rerender, unmount } = renderMonitor(project, t(15));
+    const secondaryVideo = container.querySelector(
+      'video[data-preview-layer="overlay"][data-clip-id="c-v2"]',
+    ) as HTMLVideoElement;
+    expect(secondaryVideo).toBeTruthy();
+
+    let secTime = 0.5;
+    let secWrites = 0;
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(secondaryVideo, 'duration', { configurable: true, value: 2 });
+    Object.defineProperty(secondaryVideo, 'currentTime', {
+      configurable: true,
+      get: () => secTime,
+      set: (next: number) => {
+        secWrites += 1;
+        secTime = next;
+      },
+    });
+    const removeAttrSpy = vi.spyOn(secondaryVideo, 'removeAttribute');
+
+    // Step by 1 frame at 30 fps (33.33ms < 50ms): secondary video must still seek.
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(16)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        seekVersion={1}
+        seekIntent="commit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(secWrites).toBe(1);
+    expect(Math.abs(secTime - 16 / 30)).toBeLessThan(0.001);
+
+    // Unmount (or layer removal) must run teardownMediaElement.
+    unmount();
+    expect(removeAttrSpy).toHaveBeenCalledWith('src');
   });
 });

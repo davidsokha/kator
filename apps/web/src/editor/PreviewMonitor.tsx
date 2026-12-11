@@ -14,8 +14,19 @@ import {
 } from '../ui/icons.js';
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 import { resumeSharedAudioContext } from './AudioLevelMeter.js';
-import { ExtraAudioLayer, OverlayVisualLayer, type ActivePreviewClip } from './PreviewLayers.js';
-import { TemplateOverlays, activeTemplates, type TemplateImageLoader } from './template-overlay.js';
+import {
+  ExtraAudioLayer,
+  OverlayVisualLayer,
+  clampMediaOffset,
+  playMediaWithAutoplayFallback,
+  type ActivePreviewClip,
+} from './PreviewLayers.js';
+import {
+  TemplateOverlays,
+  activeTemplates,
+  compositionZOrder,
+  type TemplateImageLoader,
+} from './template-overlay.js';
 import {
   ContactSheetCache,
   deriveContactSheetUrl,
@@ -148,14 +159,6 @@ function resolveClipPreviewUrl(
   };
 }
 
-function clampMediaOffset(mediaEl: HTMLMediaElement, offsetSeconds: number): number {
-  const clamped = Math.max(0, offsetSeconds);
-  if (Number.isFinite(mediaEl.duration) && mediaEl.duration > 0) {
-    return Math.min(clamped, Math.max(0, mediaEl.duration - 0.05));
-  }
-  return clamped;
-}
-
 /** Neutral-surround preview monitor with playable video, scrub bar, transport controls, and rational timecode. */
 export function PreviewMonitor({
   project,
@@ -237,6 +240,7 @@ export function PreviewMonitor({
     : 'No timebase';
 
   const activeVisualClips = findActiveClipsOnTrackKind(project, playhead, playheadSeconds, 'video');
+  const zOrder = project ? compositionZOrder(project, playhead) : undefined;
   const active = activeVisualClips[0] ?? null;
   const extraVisualClips = activeVisualClips.slice(1);
   const {
@@ -343,14 +347,7 @@ export function PreviewMonitor({
   }
 
   function playMediaElement(mediaEl: HTMLMediaElement) {
-    resumeSharedAudioContext();
-    void mediaEl.play().catch((err: unknown) => {
-      if (err instanceof DOMException && err.name === 'NotAllowedError' && !mutedRef.current) {
-        mediaEl.muted = true;
-        setMuted(true);
-        void mediaEl.play().catch(() => {});
-      }
-    });
+    playMediaWithAutoplayFallback(mediaEl, () => setMuted(true));
   }
 
   function advanceToNextClipOrStop() {
@@ -527,6 +524,9 @@ export function PreviewMonitor({
   useEffect(() => {
     seekScheduler.setSource(mountedVideoUrl);
     const video = videoRef.current;
+    if (video && mountedVideoUrl && video.getAttribute('src') !== mountedVideoUrl) {
+      video.src = mountedVideoUrl;
+    }
     return () => {
       seekScheduler.invalidate();
       teardownMediaElement(video);
@@ -535,6 +535,9 @@ export function PreviewMonitor({
 
   useEffect(() => {
     const audio = audioRef.current;
+    if (audio && activeAudioUrl && audio.getAttribute('src') !== activeAudioUrl) {
+      audio.src = activeAudioUrl;
+    }
     return () => {
       teardownMediaElement(audio);
     };
@@ -640,7 +643,7 @@ export function PreviewMonitor({
         audio,
         isExplicitSeek ? audioOffsetRef.current : activeAudioOffset,
       );
-      if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
+      if (Math.abs(audio.currentTime - targetOffset) > 0.001) {
         try {
           audio.currentTime = targetOffset;
         } catch {
@@ -650,33 +653,64 @@ export function PreviewMonitor({
     }
   }, [isPlaying, activeAudioOffset, seekVersion, seekIntent, activeAudioUrl, isAudioClip]);
 
-  // 4. Master-clock rAF loop: while playing a video clip, drive timeline playhead from video.currentTime.
+  // 4. Authoritative playback clock rAF loop:
+  //    - When primary <video> is playing and ready, it drives the timeline clock directly.
+  //    - Otherwise (image below video, visual gap, template-only, or buffering), advance via
+  //      monotonic wall-clock delta so secondary video/audio/template layers stay synchronized.
+  const playheadSecRef = useRef(playheadSeconds);
+  playheadSecRef.current = playheadSeconds;
+
   useEffect(() => {
-    if (!isPlaying || !activePreviewUrl || !isVideoClip) return undefined;
+    if (!isPlaying || mediaFailed || durationSeconds <= 0) return undefined;
     if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
       return undefined;
     }
 
     let rafId = 0;
+    let lastNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let wallClockSec = playheadSecRef.current;
 
     function tick() {
-      const video = videoRef.current;
-      if (!video) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const dtSec = Math.max(0, Math.min(0.25, (now - lastNow) / 1000));
+      lastNow = now;
 
-      if (
-        video.ended ||
-        (activeClipDurSec > 0 && video.currentTime >= activeSourceInSec + activeClipDurSec - 0.02)
-      ) {
-        advanceToNextClipOrStop();
-        return;
+      const video = isVideoClip ? videoRef.current : null;
+      if (video && activePreviewUrl && isVideoClip) {
+        if (
+          video.ended ||
+          (activeClipDurSec > 0 && video.currentTime >= activeSourceInSec + activeClipDurSec - 0.02)
+        ) {
+          advanceToNextClipOrStop();
+          return;
+        }
+
+        if (!video.paused && !video.seeking && video.readyState >= 2) {
+          const timelineSec = Math.min(
+            durationSeconds,
+            Math.max(0, activeClipStartSec + (video.currentTime - activeSourceInSec)),
+          );
+          wallClockSec = timelineSec;
+          const nextTime = secondsToRationalTime(
+            timelineSec,
+            fpsNumerator,
+            fpsDenominator,
+            'round',
+          );
+          onPlaybackTickRef.current?.(nextTime);
+          rafId = window.requestAnimationFrame(tick);
+          return;
+        }
       }
 
-      if (!video.paused && !video.seeking && video.readyState >= 2) {
-        const timelineSec = Math.min(
-          durationSeconds,
-          Math.max(0, activeClipStartSec + (video.currentTime - activeSourceInSec)),
-        );
-        const nextTime = secondsToRationalTime(timelineSec, fpsNumerator, fpsDenominator, 'round');
+      if (!isVideoClip) {
+        wallClockSec = Math.min(durationSeconds, wallClockSec + dtSec);
+        if (wallClockSec >= durationSeconds) {
+          onPlaybackTickRef.current?.(projectDuration);
+          onPlaybackStopRef.current?.();
+          return;
+        }
+        const nextTime = secondsToRationalTime(wallClockSec, fpsNumerator, fpsDenominator, 'round');
         onPlaybackTickRef.current?.(nextTime);
       }
 
@@ -687,6 +721,7 @@ export function PreviewMonitor({
     return () => window.cancelAnimationFrame(rafId);
   }, [
     isPlaying,
+    mediaFailed,
     activePreviewUrl,
     isVideoClip,
     activeClipStartSec,
@@ -907,7 +942,7 @@ export function PreviewMonitor({
                 lowSpecProfile={lowSpecProfile}
                 seekVersion={seekVersion}
                 seekIntent={seekIntent}
-                zIndex={index + 1}
+                zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
                 onMediaError={(failedUrl) => {
                   if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
                     setFailedProxyUrls((prev) => {
@@ -926,7 +961,12 @@ export function PreviewMonitor({
             );
           })}
           {project ? (
-            <TemplateOverlays project={project} playhead={playhead} loadImage={loadTemplateImage} />
+            <TemplateOverlays
+              project={project}
+              playhead={playhead}
+              loadImage={loadTemplateImage}
+              zIndexByClipId={zOrder}
+            />
           ) : null}
           {activeAudioUrl && isAudioClip ? (
             <audio

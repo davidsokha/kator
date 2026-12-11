@@ -40,30 +40,65 @@ export interface ActiveTemplate {
   readonly localSeconds: number;
 }
 
+function visualClipsInOrder(
+  project: WorkspaceProjectView,
+  playhead: RationalTime,
+): TimelineClipView[] {
+  const trackOrder = new Map<string, number>();
+  const tracks = new Map(project.tracks.map((track) => [track.id, track]));
+  project.tracks.forEach((track, index) => {
+    if (track.kind !== 'audio' && !track.hidden) {
+      trackOrder.set(track.id, index);
+    }
+  });
+  return project.clips
+    .map((clip, clipIndex) => ({ clip, clipIndex, trackIdx: trackOrder.get(clip.trackId) }))
+    .filter(
+      (entry): entry is { clip: TimelineClipView; clipIndex: number; trackIdx: number } =>
+        entry.trackIdx !== undefined &&
+        Boolean(tracks.get(entry.clip.trackId)) &&
+        clipCoversTime(entry.clip, playhead),
+    )
+    .sort((a, b) => a.trackIdx - b.trackIdx || a.clipIndex - b.clipIndex)
+    .map((entry) => entry.clip);
+}
+
+/**
+ * Unified composition-order z-index (0, 1, 2, ...) across all active non-hidden visual clips
+ * (videos, transparent images, and templates) so stacking matches export.
+ */
+export function compositionZOrder(
+  project: WorkspaceProjectView,
+  playhead: RationalTime,
+): ReadonlyMap<string, number> {
+  const order = new Map<string, number>();
+  visualClipsInOrder(project, playhead).forEach((clip, index) => {
+    order.set(clip.id, index);
+  });
+  return order;
+}
+
 /**
  * Templates drawn at `playhead`, bottom to top, by the export's rules: the half-open clip
- * interval, hidden tracks left out, and composition order (track, then clip) for stacking. A
- * picture clip covers the whole stage in export, so a template below the topmost picture at
- * the playhead is covered, whichever picture the monitor itself happens to show.
+ * interval, hidden tracks left out, and composition order (track, then clip) for stacking. An
+ * opaque video clip covers the whole stage in export, so templates below the topmost active
+ * video are covered; transparent images do not hide templates beneath them.
  */
 export function activeTemplates(
   project: WorkspaceProjectView,
   playhead: RationalTime,
 ): ActiveTemplate[] {
-  const tracks = new Map(project.tracks.map((track) => [track.id, track]));
-  const shown = (clip: TimelineClipView) => {
-    const track = tracks.get(clip.trackId);
-    return (
-      Boolean(track && track.kind !== 'audio' && !track.hidden) && clipCoversTime(clip, playhead)
-    );
-  };
-  let topPicture = -1;
-  project.clips.forEach((clip, index) => {
-    if (!clip.template && shown(clip)) topPicture = index;
+  const mediaById = new Map(project.media.map((item) => [item.id, item]));
+  const ordered = visualClipsInOrder(project, playhead);
+  let topOpaqueVideo = -1;
+  ordered.forEach((clip, index) => {
+    if (!clip.template && mediaById.get(clip.mediaId)?.kind === 'video') {
+      topOpaqueVideo = index;
+    }
   });
   const out: ActiveTemplate[] = [];
-  project.clips.forEach((clip, index) => {
-    if (!clip.template || index < topPicture || !shown(clip)) return;
+  ordered.forEach((clip, index) => {
+    if (!clip.template || index < topOpaqueVideo) return;
     const sourceIn = clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0;
     const localSeconds =
       sourceIn + rationalTimeToSeconds(subtractRationalTime(playhead, clip.startTime));
@@ -112,10 +147,12 @@ export function TemplateOverlays({
   project,
   playhead,
   loadImage,
+  zIndexByClipId,
 }: {
   readonly project: WorkspaceProjectView;
   readonly playhead: RationalTime;
   readonly loadImage?: TemplateImageLoader | undefined;
+  readonly zIndexByClipId?: ReadonlyMap<string, number> | undefined;
 }) {
   const [images, setImages] = useState<ReadonlyMap<string, ImageEntry>>(() => new Map());
   const imagesRef = useRef(images);
@@ -255,7 +292,10 @@ export function TemplateOverlays({
         aria-hidden="true"
         className="kator-preview-template"
         data-template-clip={clip.id}
-        style={{ opacity: templateOpacity(localSeconds, entry.durationSeconds) }}
+        style={{
+          opacity: templateOpacity(localSeconds, entry.durationSeconds),
+          zIndex: zIndexByClipId?.get(clip.id),
+        }}
       />
     );
   });
