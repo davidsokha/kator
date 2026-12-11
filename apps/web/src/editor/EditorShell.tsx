@@ -8,7 +8,12 @@ import {
   type ReactNode,
 } from 'react';
 import { PHASE_0_PROJECT_SCHEMA_VERSION, type RationalTime } from '@kator/contracts';
-import { createRationalTime, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
+import {
+  compareRationalTime,
+  createRationalTime,
+  rationalTimeToSeconds,
+  secondsToRationalTime,
+} from '@kator/core';
 import { KatorMark, PanelLeftIcon, PanelRightIcon, RedoIcon, UndoIcon } from '../ui/icons.js';
 import {
   Button,
@@ -99,6 +104,9 @@ export interface EditorShellProps {
     | undefined;
   readonly onExport?: (() => void) | undefined;
   readonly onCancelExport?: (() => void) | undefined;
+  /** Non-destructive override project shown in PreviewMonitor (e.g. proposal "After" preview). */
+  readonly previewProject?: WorkspaceProjectView | null | undefined;
+  readonly onRightTabChange?: ((tab: 'inspector' | 'agent' | 'review') => void) | undefined;
   /** Fetches a template clip's PNG for the preview. */
   readonly loadTemplateImage?: TemplateImageLoader | undefined;
 }
@@ -251,6 +259,8 @@ export function EditorShell({
   exportState,
   onExport,
   onCancelExport,
+  previewProject,
+  onRightTabChange,
   loadTemplateImage,
 }: EditorShellProps) {
   const project = initialProject;
@@ -268,6 +278,17 @@ export function EditorShell({
   const fpsNumerator = project?.fpsNumerator ?? 30000;
   const fpsDenominator = project?.fpsDenominator ?? 1001;
   const projectDuration = useMemo(() => getProjectDuration(project), [project]);
+  const activePreviewProject = previewProject ?? project;
+  const activePreviewDuration = useMemo(
+    () => (previewProject ? getProjectDuration(previewProject) : projectDuration),
+    [previewProject, projectDuration],
+  );
+  const previewPlayhead = useMemo(() => {
+    if (!previewProject) return state.playhead;
+    return compareRationalTime(state.playhead, activePreviewDuration) > 0
+      ? activePreviewDuration
+      : state.playhead;
+  }, [previewProject, state.playhead, activePreviewDuration]);
   const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(state.playhead));
   const isOnPlayableVideo = hasPlayableVideoAtPlayhead(project, state.playhead);
@@ -323,8 +344,11 @@ export function EditorShell({
     [],
   );
   const handleRightTabChange = useCallback(
-    (tab: 'inspector' | 'agent' | 'review') => dispatch({ type: 'set_right_tab', tab }),
-    [],
+    (tab: 'inspector' | 'agent' | 'review') => {
+      dispatch({ type: 'set_right_tab', tab });
+      onRightTabChange?.(tab);
+    },
+    [onRightTabChange],
   );
 
   const handleUserSeek = useCallback((time: RationalTime, intent: SeekIntent = 'commit') => {
@@ -818,9 +842,9 @@ export function EditorShell({
             >
               <main className="kator-center-column" aria-label="Editor workspace">
                 <PreviewMonitor
-                  project={project}
-                  playhead={state.playhead}
-                  projectDuration={projectDuration}
+                  project={activePreviewProject}
+                  playhead={previewPlayhead}
+                  projectDuration={activePreviewDuration}
                   isPlaying={state.isPlaying}
                   zoom={state.previewZoom}
                   seekVersion={seekVersion}
@@ -831,7 +855,7 @@ export function EditorShell({
                   onJumpStart={() =>
                     handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
                   }
-                  onJumpEnd={() => handleUserSeek(projectDuration)}
+                  onJumpEnd={() => handleUserSeek(activePreviewDuration)}
                   onZoomChange={(zoom) => dispatch({ type: 'set_preview_zoom', zoom })}
                   onPlaybackTick={(time) => {
                     if (time.ticks !== playheadRef.current.ticks) {

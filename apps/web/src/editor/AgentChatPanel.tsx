@@ -192,7 +192,10 @@ function ProposalCard({
   readonly onReject: () => void;
 }) {
   const clipCount = proposal.diff.affectedClipIds.length;
-  const warnings = proposal.diff.diagnostics.length;
+  const repairs = proposal.diff.diagnostics.filter(
+    (d) => d.code === 'REPAIR_APPLIED' || d.severity === 'info',
+  ).length;
+  const warnings = proposal.diff.diagnostics.length - repairs;
   const blocked = blockedReason(proposal, activeRevision, hasUnreconciled);
   const status = proposal.status === 'reviewable' && blocked ? 'stale' : proposal.status;
 
@@ -211,6 +214,7 @@ function ProposalCard({
         <p className="kator-chat-proposal__summary">
           Changes {plural(clipCount, 'clip')} · {describeLengthChange(proposal.diff.deltaSeconds)}
           {warnings > 0 ? ` · ${plural(warnings, 'warning')}` : ''}
+          {repairs > 0 ? ` · ${plural(repairs, 'repair')}` : ''}
         </p>
       )}
       {blocked ? <p className="kator-chat-proposal__note">{blocked}</p> : null}

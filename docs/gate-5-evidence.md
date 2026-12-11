@@ -294,3 +294,24 @@ The template fixtures also found a preview defect. Over an empty stage, the moni
 | `pnpm --filter @kator/web test` | 152 passed; baseline manifest matches 30 screenshot files |
 | `pnpm --filter @kator/web test:e2e` | 41 passed (3.2 min, at `4b343dd`); `Baseline manifest matches 30 screenshot file(s)` |
 | `pnpm --filter @kator/server exec vitest run --config ../../vitest.config.ts --root . --maxWorkers=2` | 147 passed, 5 live-provider tests skipped. In an earlier unrestricted parallel `pnpm test` run, concurrent FFmpeg workloads caused 5 s / 10 s timeouts in `media-proxy.test.ts` (2 tests) and `media-context.test.ts` (`beforeAll`); both pass cleanly with `--maxWorkers=2` and when run standalone (`media-proxy.test.ts`: 7 passed in 4.66 s). CI thresholds and timeouts were not altered |
+
+## PR F — Proposal review
+
+**Status:** implemented under [ADR-G5-05](08-roadmap-decisions.md#adr-g5-05--revision-derived-proposal-review-and-non-destructive-beforeafter-preview) from `954c497`. Ready for review; not a Gate 5 pass.
+
+**Implementation:**
+
+- `@kator/core` (`src/proposal-diff.ts`, `src/index.ts`): added `buildProposalComparison` deriving added/removed/moved/trimmed clips, template changes, stage changes, duration delta, lock conflicts, and stale-revision status directly from base and compiled proposed compositions.
+- `@kator/server` (`src/index.ts`): added read-only `GET /proposals/:proposalId/review` and `GET /proposals/:proposalId/templates/:clipId?baseRevision=...` sharing `serveTemplatePng` with `/templates/:clipId`.
+- `@kator/web`:
+  - `src/agent-client.ts`: added `getProposalReview` and `getProposalTemplateImage` sharing `fetchTemplatePng`.
+  - `src/editor/ProposalReviewPanel.tsx`: added proposal review panel with Before/Proposed duration & clip counts, Before/After preview toggle, changes breakdown, lock conflicts, grouped diagnostics (errors, warnings, `REPAIR_APPLIED`), and whole-proposal Approve/Reject actions.
+  - `src/editor/EditorShell.tsx` & `src/App.tsx`: wired `previewProject` to `PreviewMonitor` with playhead clamping when `After` is active; canonical timeline and project state remain untouched.
+  - `src/editor/AgentChatPanel.tsx`: distinguished warnings vs automatic repairs in `ProposalCard`.
+
+**Verification (synthetic media and offline fixtures only; no live provider calls):**
+
+- `packages/kator-core/src/proposal-diff.test.ts` (2 tests): added/removed/moved/trimmed clips, template additions, duration delta, lock conflicts, and stale revisions.
+- `apps/server/src/proposal-review.test.ts` (1 test): revision-derived comparison, non-destructive proposed template PNG rasterization without writing `shots/`, and `409 STALE_REVISION` refusal after a mid-review human edit.
+- `apps/web/src/editor/proposal-review.test.tsx` (2 tests): `ProposalReviewPanel` rendering, diagnostics grouping, Before/After toggle, and stale/lock approval blocking.
+- `apps/web/e2e/proposal-review.e2e.ts` (1 test): browser E2E Before/After toggle (zero revision), mid-review human edit causing `Out of date` + disabled approve + clean reject, fresh proposal approval, and 1 new visual candidate (`proposal-review-standard-chromium-linux.png`) recorded as `pending-owner-review` (all 30 existing approved baselines preserved).
