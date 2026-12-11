@@ -1,0 +1,199 @@
+// @vitest-environment jsdom
+import { cleanup, render } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createRationalTime } from '@kator/core';
+import { PreviewMonitor } from './PreviewMonitor.js';
+import type {
+  MediaItemView,
+  MediaKind,
+  TimelineClipView,
+  TimelineTrackView,
+  WorkspaceProjectView,
+} from './workspace-store.js';
+
+afterEach(cleanup);
+
+const t = (frames: number) => createRationalTime(String(frames), 30, 1);
+
+function makeMedia(id: string, name: string, kind: MediaKind, previewUrl: string): MediaItemView {
+  return {
+    id,
+    name,
+    kind,
+    durationSeconds: 2,
+    timebaseNumerator: 30,
+    timebaseDenominator: 1,
+    status: 'ready',
+    previewUrl,
+  };
+}
+
+function makeTrack(
+  id: string,
+  label: string,
+  kind: 'video' | 'audio',
+  muted = false,
+  hidden = false,
+): TimelineTrackView {
+  return { id, label, kind, locked: false, muted, hidden };
+}
+
+function makeClip(
+  id: string,
+  trackId: string,
+  mediaId: string,
+  label: string,
+  startFrames: number,
+  durationFrames: number,
+): TimelineClipView {
+  return {
+    id,
+    trackId,
+    mediaId,
+    label,
+    startTime: t(startFrames),
+    durationTime: t(durationFrames),
+    sourceIn: t(0),
+    sourceOut: t(durationFrames),
+    locked: false,
+    missing: false,
+  };
+}
+
+function baseProject(overrides: Partial<WorkspaceProjectView> = {}): WorkspaceProjectView {
+  return {
+    projectId: 'proj-parity',
+    projectName: 'Parity',
+    revision: 'rev-1',
+    fpsNumerator: 30,
+    fpsDenominator: 1,
+    stage: { width: 640, height: 360 },
+    media: [
+      makeMedia('m-v1', 'v1.mp4', 'video', '/media/v1.mp4'),
+      makeMedia('m-v2', 'v2.mp4', 'video', '/media/v2.mp4'),
+      makeMedia('m-img', 'overlay.png', 'image', '/media/overlay.png'),
+      makeMedia('m-a1', 'a1.wav', 'audio', '/media/a1.wav'),
+      makeMedia('m-a2', 'a2.wav', 'audio', '/media/a2.wav'),
+    ],
+    tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('a1', 'A1', 'audio')],
+    clips: [
+      makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+      makeClip('c-a1', 'a1', 'm-a1', 'a1', 0, 60),
+    ],
+    ...overrides,
+  };
+}
+
+function renderMonitor(project: WorkspaceProjectView, playhead = t(15)) {
+  return render(
+    <PreviewMonitor
+      project={project}
+      playhead={playhead}
+      projectDuration={t(60)}
+      isPlaying={false}
+      zoom="fit"
+      onTogglePlay={() => undefined}
+      onStepFrames={() => undefined}
+      onSeekTime={() => undefined}
+      onJumpStart={() => undefined}
+      onJumpEnd={() => undefined}
+      onZoomChange={() => undefined}
+    />,
+  );
+}
+
+describe('G6-C PreviewMonitor composition parity', () => {
+  it('preserves the single-track fast path with zero extra overlay or audio elements', () => {
+    const { container } = renderMonitor(baseProject());
+    expect(container.querySelectorAll('video')).toHaveLength(1);
+    expect(container.querySelectorAll('audio')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-preview-layer="overlay"]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-preview-audio-layer="extra"]')).toHaveLength(0);
+  });
+
+  it('stacks overlapping video and transparent image layers in track order and mixes independent audio tracks', () => {
+    const project = baseProject({
+      tracks: [
+        makeTrack('v1', 'V1', 'video'),
+        makeTrack('v2', 'V2', 'video'),
+        makeTrack('v3', 'V3', 'video'),
+        makeTrack('a1', 'A1', 'audio', true),
+        makeTrack('a2', 'A2', 'audio', false),
+      ],
+      clips: [
+        // Intentionally out of track order to verify composition-order sorting.
+        makeClip('c-img', 'v3', 'm-img', 'overlay', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 15, 30),
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-a1', 'a1', 'm-a1', 'a1', 0, 60),
+        makeClip('c-a2', 'a2', 'm-a2', 'a2', 15, 30),
+      ],
+    });
+
+    const { container, rerender } = renderMonitor(project, t(20));
+
+    // Visual layers in track order: primary v1 (<video>), then overlay v2 (<video>, zIndex=1), then v3 (<img>, zIndex=2).
+    const videos = Array.from(container.querySelectorAll('video'));
+    const overlays = Array.from(container.querySelectorAll('[data-preview-layer="overlay"]'));
+    expect(videos).toHaveLength(2);
+    expect(overlays).toHaveLength(2);
+    expect(overlays[0]!.getAttribute('data-clip-id')).toBe('c-v2');
+    expect(overlays[0]!.tagName).toBe('VIDEO');
+    expect((overlays[0] as HTMLElement).style.zIndex).toBe('1');
+    expect(overlays[1]!.getAttribute('data-clip-id')).toBe('c-img');
+    expect(overlays[1]!.tagName).toBe('IMG');
+    expect(overlays[1]!.classList.contains('kator-preview-layer--image')).toBe(true);
+    expect((overlays[1] as HTMLElement).style.zIndex).toBe('2');
+
+    // Audio tracks: a1 is muted, a2 is active and unmuted.
+    const audios = Array.from(container.querySelectorAll('audio'));
+    expect(audios).toHaveLength(2);
+    expect(audios[0]!.muted).toBe(true);
+    expect(audios[1]!.getAttribute('data-clip-id')).toBe('c-a2');
+    expect(audios[1]!.muted).toBe(false);
+
+    // At half-open end boundary t(45) of c-v2 and c-a2: overlays/extra audio drop back to 1 video + 1 audio.
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(45)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(container.querySelectorAll('video')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-preview-layer="overlay"]')).toHaveLength(1);
+    expect(
+      container.querySelectorAll('[data-preview-layer="overlay"]')[0]!.getAttribute('data-clip-id'),
+    ).toBe('c-img');
+    expect(container.querySelectorAll('audio')).toHaveLength(1);
+  });
+
+  it('applies hidden track semantics per layer so a visible upper track shows above a hidden lower track', () => {
+    const project = baseProject({
+      tracks: [
+        makeTrack('v1', 'V1', 'video', false, true),
+        makeTrack('v2', 'V2', 'video', true, false),
+      ],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+
+    const { container } = renderMonitor(project, t(10));
+    const videos = Array.from(container.querySelectorAll('video'));
+    expect(videos).toHaveLength(2);
+    expect(videos[0]!.getAttribute('data-hidden')).toBe('true');
+    expect(videos[0]!.muted).toBe(false);
+    expect(videos[1]!.getAttribute('data-hidden')).toBeNull();
+    expect(videos[1]!.muted).toBe(true);
+  });
+});

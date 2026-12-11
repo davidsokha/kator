@@ -48,4 +48,15 @@ PR #34 established the incremental Kator-owned export foundation. At that time, 
   - Project-grid placement for still images (`<img>`) and mixed-rate `25` fps `<video>` at `at=3/30s` on a `30` fps project.
   - Marker-based A/V synchronization (`<= 33.4 ms`, within one `30` fps output frame) measured with 2 ms RMS windows between visual flash and 1 kHz audio burst onsets across `at=0.5s` timeline placement.
   - Exporter-side overlapping video layers (`v1` + `v2`), transparent RGBA PNG composition (`v3`), independent audio mixing (`a1` 440 Hz + `a2` 880 Hz verified via direct FFmpeg bandpass probe), and all three approved templates (`editorial_title`, `lower_third`, `callout`).
-- **Remaining Gate 6 workstreams:** G6-C (browser preview/export parity — updating `PreviewMonitor.tsx` from single-clip `findActiveClipOnTrackKind()` to composite overlapping layers/transparent images and mix independent audio tracks matching export, plus browser comparison tests), G6-D (integrated reliability & security, including active export cancellation, genuine grant expiry, confirmed active-stream disconnect, exceptional stream-setup cleanup, resource exhaustion, and recovery), G6-E (physical `PERF-09` on reference hardware, PR #32), and G6-F (canonical 30-second demonstration).
+- **PR #49 merged (`c6c2f60` on `main`):** G6-B export correctness complete and frozen.
+
+## 5. Browser Preview/Export Composition Parity (G6-C)
+
+- **Preview composition updates (`apps/web/src/editor/PreviewMonitor.tsx`, `apps/web/src/editor/PreviewLayers.tsx`, `apps/web/src/editor/editor.css`):**
+  - `findActiveClipsOnTrackKind` resolves all active clips covering `playhead` in composition order (track order, then clip order) with per-layer `hidden` and `muted` semantics and rational `sourceIn + offset` timing.
+  - Preserves the single-track low-spec fast path (`0` extra overlay or audio elements when only one video/audio clip is active).
+  - Mounts `OverlayVisualLayer` (`<video>` with opaque black letterbox or transparent `<img>` with `background-color: transparent`) and `ExtraAudioLayer` (`<audio>`) only when additional overlapping visual or audio clips are active at `playhead`.
+- **Automated G6-C verification:**
+  - `apps/web/src/editor/preview-composition-parity.test.tsx` (3 tests): verifies single-track fast path (0 extra elements), multi-track visual stacking (`v1` + `v2` + transparent `<img>` `v3`), independent audio mixing (`a1` + `a2`), half-open end boundaries, and per-track `hidden`/`muted` semantics.
+  - `apps/web/e2e/composition-parity.e2e.ts` (1 Chromium E2E test): compares live `.kator-preview-stage` screenshot RGB pixels against the server-exported MP4 frame (`t=1.5s`) across overlapping `bars_a` + `bars_b` + `lower_third` template, verifies `440 Hz` audio energy in the exported MP4, and verifies `setTrack` `hidden`/`muted` propagation.
+- **Remaining Gate 6 workstreams:** G6-D (integrated reliability & security, including active export cancellation, genuine grant expiry, confirmed active-stream disconnect, exceptional stream-setup cleanup, resource exhaustion, and recovery), G6-E (physical `PERF-09` on reference hardware, PR #32), and G6-F (canonical 30-second demonstration).

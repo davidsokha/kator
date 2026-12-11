@@ -14,6 +14,7 @@ import {
 } from '../ui/icons.js';
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 import { resumeSharedAudioContext } from './AudioLevelMeter.js';
+import { ExtraAudioLayer, OverlayVisualLayer, type ActivePreviewClip } from './PreviewLayers.js';
 import { TemplateOverlays, activeTemplates, type TemplateImageLoader } from './template-overlay.js';
 import {
   ContactSheetCache,
@@ -79,46 +80,72 @@ const ZOOM_SCALE: Record<Exclude<PreviewZoomMode, 'fit'>, number> = {
   '200%': 2,
 };
 
-function findActiveClipOnTrackKind(
+function findActiveClipsOnTrackKind(
   project: WorkspaceProjectView | null,
   playhead: RationalTime,
   playheadSeconds: number,
   trackKind: 'video' | 'audio',
-): {
-  clip: TimelineClipView;
-  media: MediaItemView | undefined;
-  offsetSeconds: number;
-  startSeconds: number;
-  durationSeconds: number;
-  /** Where the clip starts inside its media file; split and trimmed clips start part way in. */
-  sourceInSeconds: number;
-} | null {
-  if (!project) return null;
+): ActivePreviewClip[] {
+  if (!project) return [];
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
-  const trackIds = new Set(
-    project.tracks.filter((track) => track.kind === trackKind).map((track) => track.id),
-  );
+  const trackOrder = new Map<string, number>();
+  const trackById = new Map<string, (typeof project.tracks)[number]>();
+  project.tracks.forEach((track, index) => {
+    if (track.kind === trackKind) {
+      trackOrder.set(track.id, index);
+      trackById.set(track.id, track);
+    }
+  });
   // Template clips are drawn by the template layer, never played as media.
-  const matchingClips = project.clips.filter(
-    (clip) => trackIds.has(clip.trackId) && !clip.template,
-  );
-  if (matchingClips.length === 0) return null;
+  const matchingClips = project.clips
+    .map((clip, clipIndex) => ({ clip, clipIndex, trackIdx: trackOrder.get(clip.trackId) }))
+    .filter(
+      (entry): entry is { clip: TimelineClipView; clipIndex: number; trackIdx: number } =>
+        entry.trackIdx !== undefined && !entry.clip.template,
+    )
+    .sort((a, b) => a.trackIdx - b.trackIdx || a.clipIndex - b.clipIndex);
 
-  for (const clip of matchingClips) {
+  const active: ActivePreviewClip[] = [];
+  for (const { clip } of matchingClips) {
+    if (!clipCoversTime(clip, playhead)) continue;
     const startSec = rationalTimeToSeconds(clip.startTime);
     const durSec = rationalTimeToSeconds(clip.durationTime);
-    if (clipCoversTime(clip, playhead)) {
-      return {
-        clip,
-        media: mediaById.get(clip.mediaId),
-        offsetSeconds: Math.max(0, playheadSeconds - startSec),
-        startSeconds: startSec,
-        durationSeconds: durSec,
-        sourceInSeconds: clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0,
-      };
-    }
+    const track = trackById.get(clip.trackId);
+    active.push({
+      clip,
+      media: mediaById.get(clip.mediaId),
+      offsetSeconds: Math.max(0, playheadSeconds - startSec),
+      startSeconds: startSec,
+      durationSeconds: durSec,
+      sourceInSeconds: clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0,
+      trackHidden: Boolean(track?.hidden),
+      trackMuted: Boolean(track?.muted),
+    });
   }
-  return null;
+  return active;
+}
+
+function resolveClipPreviewUrl(
+  media: MediaItemView | undefined,
+  missing: boolean | undefined,
+  lowSpecProfile: boolean,
+  failedProxyUrls: ReadonlySet<string>,
+): {
+  originalUrl: string | undefined;
+  candidateProxyUrl: string | undefined;
+  previewUrl: string | undefined;
+  usingProxy: boolean;
+} {
+  const originalUrl = !missing ? media?.previewUrl : undefined;
+  const candidateProxyUrl =
+    lowSpecProfile && media?.kind === 'video' ? deriveProxyUrl(originalUrl) : undefined;
+  const usingProxy = Boolean(candidateProxyUrl && !failedProxyUrls.has(candidateProxyUrl));
+  return {
+    originalUrl,
+    candidateProxyUrl,
+    previewUrl: usingProxy ? candidateProxyUrl : originalUrl,
+    usingProxy,
+  };
 }
 
 function clampMediaOffset(mediaEl: HTMLMediaElement, offsetSeconds: number): number {
@@ -209,14 +236,15 @@ export function PreviewMonitor({
     ? formatTimebaseLabel(project.fpsNumerator, project.fpsDenominator)
     : 'No timebase';
 
-  const active = findActiveClipOnTrackKind(project, playhead, playheadSeconds, 'video');
-  const activeOriginalUrl = active && !active.clip.missing ? active.media?.previewUrl : undefined;
-  const candidateProxyUrl =
-    lowSpecProfile && active?.media?.kind === 'video'
-      ? deriveProxyUrl(activeOriginalUrl)
-      : undefined;
-  const usingProxy = Boolean(candidateProxyUrl && !failedProxyUrls.has(candidateProxyUrl));
-  const activePreviewUrl = usingProxy ? candidateProxyUrl : activeOriginalUrl;
+  const activeVisualClips = findActiveClipsOnTrackKind(project, playhead, playheadSeconds, 'video');
+  const active = activeVisualClips[0] ?? null;
+  const extraVisualClips = activeVisualClips.slice(1);
+  const {
+    originalUrl: activeOriginalUrl,
+    candidateProxyUrl,
+    previewUrl: activePreviewUrl,
+    usingProxy,
+  } = resolveClipPreviewUrl(active?.media, active?.clip.missing, lowSpecProfile, failedProxyUrls);
   const mediaFailed = Boolean(activePreviewUrl && failedPreviewUrl === activePreviewUrl);
   const isVideoClip = Boolean(activePreviewUrl && !mediaFailed && active?.media?.kind === 'video');
   const activeClipStartSec = active?.startSeconds ?? 0;
@@ -243,15 +271,13 @@ export function PreviewMonitor({
         .find((media) => media?.kind === 'video' && media.previewUrl !== activePreviewUrl)
         ?.previewUrl;
 
-  const trackOf = (trackId: string | undefined) =>
-    project?.tracks.find((track) => track.id === trackId);
-  const activeTrack = trackOf(active?.clip.trackId);
-  // A hidden track keeps playing, so timing and its sound carry on; only the picture is hidden.
-  const pictureHidden = Boolean(activeTrack?.hidden);
-  const videoMuted = muted || Boolean(activeTrack?.muted);
+  const pictureHidden = Boolean(active?.trackHidden);
+  const videoMuted = muted || Boolean(active?.trackMuted);
 
-  const activeAudio = findActiveClipOnTrackKind(project, playhead, playheadSeconds, 'audio');
-  const audioMuted = muted || Boolean(trackOf(activeAudio?.clip.trackId)?.muted);
+  const activeAudioClips = findActiveClipsOnTrackKind(project, playhead, playheadSeconds, 'audio');
+  const activeAudio = activeAudioClips[0] ?? null;
+  const extraAudioClips = activeAudioClips.slice(1);
+  const audioMuted = muted || Boolean(activeAudio?.trackMuted);
   const activeAudioUrl =
     activeAudio && !activeAudio.clip.missing ? activeAudio.media?.previewUrl : undefined;
   const isAudioClip = Boolean(
@@ -728,7 +754,7 @@ export function PreviewMonitor({
             <img
               src={activePreviewUrl}
               alt={active.clip.label}
-              className="kator-preview-video"
+              className="kator-preview-video kator-preview-video--image"
               data-hidden={pictureHidden ? 'true' : undefined}
               onError={handleMediaError}
             />
@@ -863,6 +889,42 @@ export function PreviewMonitor({
               </span>
             </div>
           ) : null}
+          {extraVisualClips.map((layer, index) => {
+            const resolved = resolveClipPreviewUrl(
+              layer.media,
+              layer.clip.missing,
+              lowSpecProfile,
+              failedProxyUrls,
+            );
+            if (!resolved.previewUrl) return null;
+            return (
+              <OverlayVisualLayer
+                key={layer.clip.id}
+                item={layer}
+                previewUrl={resolved.previewUrl}
+                isPlaying={isPlaying}
+                muted={muted}
+                lowSpecProfile={lowSpecProfile}
+                seekVersion={seekVersion}
+                seekIntent={seekIntent}
+                zIndex={index + 1}
+                onMediaError={(failedUrl) => {
+                  if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
+                    setFailedProxyUrls((prev) => {
+                      if (prev.has(failedUrl)) return prev;
+                      const next = new Set(prev);
+                      if (next.size >= 64) {
+                        const oldest = next.values().next().value;
+                        if (oldest !== undefined) next.delete(oldest);
+                      }
+                      next.add(failedUrl);
+                      return next;
+                    });
+                  }
+                }}
+              />
+            );
+          })}
           {project ? (
             <TemplateOverlays project={project} playhead={playhead} loadImage={loadTemplateImage} />
           ) : null}
@@ -891,6 +953,22 @@ export function PreviewMonitor({
               }}
             />
           ) : null}
+          {extraAudioClips.map((audioItem) => {
+            const url = !audioItem.clip.missing ? audioItem.media?.previewUrl : undefined;
+            if (!url || audioItem.media?.kind !== 'audio') return null;
+            return (
+              <ExtraAudioLayer
+                key={audioItem.clip.id}
+                item={audioItem}
+                previewUrl={url}
+                isPlaying={isPlaying}
+                muted={muted}
+                lowSpecProfile={lowSpecProfile}
+                seekVersion={seekVersion}
+                seekIntent={seekIntent}
+              />
+            );
+          })}
         </div>
       </div>
 
