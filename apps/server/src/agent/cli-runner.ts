@@ -836,46 +836,57 @@ export async function callNativeKatorTool(
   args: unknown,
 ): Promise<NativeToolOutcome> {
   const startPerf = performance.now();
-  const recordPreRouterRefusal = (errorCode: KatorErrorCode): void => {
+  const invokeTool = ctx.callToolRaw ?? ctx.callTool;
+  let recorded = false;
+  const recordOutcome = (ok: boolean, errorCode?: KatorErrorCode): void => {
+    if (recorded) return;
+    recorded = true;
     ctx.recordToolAttempt?.({
       toolName: name,
-      ok: false,
-      errorCode,
+      ok,
+      ...(errorCode ? { errorCode } : {}),
       durationMs: Math.max(0, Math.round(performance.now() - startPerf)),
     });
   };
   state.toolCalls += 1;
   if (state.toolCalls > 32) {
-    recordPreRouterRefusal('UNSUPPORTED_MUTATION');
+    recordOutcome(false, 'UNSUPPORTED_MUTATION');
     return { isError: true, text: 'Tool call limit reached for this turn' };
   }
   if (!KATOR_NATIVE_TOOLS.some((tool) => tool.name === name)) {
-    recordPreRouterRefusal('UNSUPPORTED_MUTATION');
+    recordOutcome(false, 'UNSUPPORTED_MUTATION');
     return { isError: true, text: 'Tool unavailable' };
   }
   try {
     if (name.startsWith('ui_')) {
-      const outcome = (await ctx.callTool(name, (args ?? {}) as Record<string, unknown>)) as {
+      const outcome = (await invokeTool(name, (args ?? {}) as Record<string, unknown>)) as {
         ok?: unknown;
       };
-      return { isError: outcome.ok !== true, text: JSON.stringify(outcome) };
+      const ok = outcome.ok === true;
+      recordOutcome(ok, ok ? undefined : 'UI_COMMAND_REJECTED');
+      return { isError: !ok, text: JSON.stringify(outcome) };
     }
     if (name === 'get_contact_sheet') {
-      const sheet = (await ctx.callTool(name, toolArgs(args))) as ContactSheetResult;
+      const sheet = (await invokeTool(name, toolArgs(args))) as ContactSheetResult;
+      recordOutcome(true);
       return { isError: false, text: JSON.stringify(sheet.legend), image: sheet.image };
     }
     if (name === 'find_shots') {
-      const shots = JSON.stringify(await ctx.callTool(name, toolArgs(args)));
+      const shots = JSON.stringify(await invokeTool(name, toolArgs(args)));
       if (Buffer.byteLength(shots) > MAX_TEXT_RESULT_BYTES) {
+        recordOutcome(false, 'UNSUPPORTED_MUTATION');
         return { isError: true, text: 'Result too large; call find_shots with one assetId' };
       }
+      recordOutcome(true);
       return { isError: false, text: shots };
     }
     if (name !== 'propose_revision' && name !== 'assemble_rough_cut') {
-      return { isError: false, text: JSON.stringify(await ctx.callTool(name, {})) };
+      const res = JSON.stringify(await invokeTool(name, {}));
+      recordOutcome(true);
+      return { isError: false, text: res };
     }
     if (state.stagedProposal || state.proposalInFlight) {
-      recordPreRouterRefusal('UNSUPPORTED_MUTATION');
+      recordOutcome(false, 'UNSUPPORTED_MUTATION');
       return { isError: true, text: 'A proposal is already staged or in progress in this turn' };
     }
     state.proposalInFlight = true;
@@ -886,7 +897,7 @@ export async function callNativeKatorTool(
           roughArgs['baseRevision'] !== undefined &&
           roughArgs['baseRevision'] !== ctx.baseRevision
         ) {
-          recordPreRouterRefusal('STALE_REVISION');
+          recordOutcome(false, 'STALE_REVISION');
           return { isError: true, text: 'Kator rejected the request (STALE_REVISION)' };
         }
         const summaryText =
@@ -899,10 +910,10 @@ export async function callNativeKatorTool(
           'propose',
         );
         if (!approved) {
-          recordPreRouterRefusal('PERMISSION_DENIED');
+          recordOutcome(false, 'PERMISSION_DENIED');
           return { isError: true, text: 'The user declined to stage this proposal' };
         }
-        const stagedResult = (await ctx.callTool('assemble_rough_cut', {
+        const stagedResult = (await invokeTool('assemble_rough_cut', {
           ...roughArgs,
           baseRevision: ctx.baseRevision,
           requestId: `${ctx.provider}-rc-${ctx.sessionId}-${randomUUID().slice(0, 8)}`,
@@ -912,6 +923,7 @@ export async function callNativeKatorTool(
           readonly repair?: unknown;
         };
         state.stagedProposal = stagedResult.proposal;
+        recordOutcome(true);
         return {
           isError: false,
           text: JSON.stringify({
@@ -924,31 +936,24 @@ export async function callNativeKatorTool(
         };
       }
 
-      let proposal;
-      try {
-        proposal = validateProposalPayload(args);
-      } catch (err) {
-        recordPreRouterRefusal(
-          err instanceof ServerOperationError ? err.code : 'UNSUPPORTED_MUTATION',
-        );
-        throw err;
-      }
+      const proposal = validateProposalPayload(args);
       const approved = await ctx.requestPermission(
         'propose_revision',
         `${ctx.provider}: ${proposal.summary}`,
         'propose',
       );
       if (!approved) {
-        recordPreRouterRefusal('PERMISSION_DENIED');
+        recordOutcome(false, 'PERMISSION_DENIED');
         return { isError: true, text: 'The user declined to stage this proposal' };
       }
-      const staged = (await ctx.callTool('propose_revision', {
+      const staged = (await invokeTool('propose_revision', {
         baseRevision: ctx.baseRevision,
         summary: proposal.summary,
         requestId: `${ctx.provider}-${ctx.sessionId}-${randomUUID().slice(0, 8)}`,
         commands: proposal.commands,
       })) as ProposalRecord;
       state.stagedProposal = staged;
+      recordOutcome(true);
       return {
         isError: false,
         text: JSON.stringify({
@@ -961,6 +966,9 @@ export async function callNativeKatorTool(
       state.proposalInFlight = false;
     }
   } catch (err) {
+    const errorCode: KatorErrorCode =
+      err instanceof ServerOperationError ? err.code : 'UNSUPPORTED_MUTATION';
+    recordOutcome(false, errorCode);
     const code = err instanceof ServerOperationError ? err.code : 'TOOL_FAILED';
     return { isError: true, text: `Kator rejected the request (${code})` };
   }

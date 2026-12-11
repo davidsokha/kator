@@ -1011,7 +1011,13 @@ export function handleLocalRequest(
 
   if (runtime && url.pathname === '/api/diagnostics') {
     if (req.method === 'GET') {
-      writeJson(res, 200, runtime.sessionManager.diagnostics.exportBundle());
+      void runtime.sessionManager.diagnostics
+        .exportBundle()
+        .then((bundle) => writeJson(res, 200, bundle))
+        .catch((err: unknown) => {
+          const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+          writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+        });
       return;
     }
     writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
@@ -1019,11 +1025,19 @@ export function handleLocalRequest(
   }
 
   if (runtime && url.pathname === '/api/diagnostics/clear' && req.method === 'POST') {
-    const clearResult = runtime.sessionManager.diagnostics.clear();
-    writeJson(res, clearResult.cleared ? 200 : 500, {
-      ...clearResult,
-      bundle: runtime.sessionManager.diagnostics.exportBundle(),
-    });
+    void runtime.sessionManager.diagnostics
+      .clear()
+      .then(async (clearResult) => {
+        const bundle = await runtime.sessionManager.diagnostics.exportBundle();
+        writeJson(res, clearResult.cleared ? 200 : 500, {
+          ...clearResult,
+          bundle,
+        });
+      })
+      .catch((err: unknown) => {
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      });
     return;
   }
 

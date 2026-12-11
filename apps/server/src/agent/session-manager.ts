@@ -440,6 +440,99 @@ export class SessionManager {
     const isResumedTurn = Boolean(resumeProviderSessionRef);
     const allowedToolSet = new Set<string>(DIAGNOSTIC_ALLOWED_TOOL_NAMES);
     const elapsedMs = (): number => Math.max(0, Math.round(performance.now() - turnStartPerf));
+    const executeRouterTool = async (
+      toolName: string,
+      args: Record<string, unknown>,
+      recordToolMetric: boolean,
+    ): Promise<unknown> => {
+      this.emit(session.sessionId, 'tool.called', { toolName });
+      const toolStartPerf = performance.now();
+      const diagToolName = allowedToolSet.has(toolName)
+        ? (toolName as DiagnosticAllowedToolName)
+        : undefined;
+      let out;
+      try {
+        out = await this.toolRouter.execute({
+          sessionId: session.sessionId,
+          toolName,
+          args,
+          permissionApproved: approvedPermissions.has(toolName),
+        });
+      } catch (toolErr) {
+        const errorCode: KatorErrorCode =
+          toolErr instanceof ServerOperationError ? toolErr.code : 'UNSUPPORTED_MUTATION';
+        if (recordToolMetric) {
+          this.diagnostics.record({
+            type: 'tool.failed',
+            provider: session.provider,
+            ...(diagToolName ? { toolName: diagToolName } : {}),
+            outcome: 'failure',
+            errorCode,
+            durationMs: Math.max(0, Math.round(performance.now() - toolStartPerf)),
+          });
+        }
+        if (toolName === 'assemble_rough_cut') {
+          this.diagnostics.record({
+            type: 'rough_cut.assembled',
+            provider: session.provider,
+            outcome: 'failure',
+            errorCode,
+          });
+        }
+        throw toolErr;
+      }
+
+      if (recordToolMetric) {
+        const uiRejected =
+          toolName.startsWith('ui_') &&
+          out.result &&
+          typeof out.result === 'object' &&
+          (out.result as { ok?: unknown }).ok !== true;
+        this.diagnostics.record({
+          type: uiRejected ? 'tool.failed' : 'tool.completed',
+          provider: session.provider,
+          ...(diagToolName ? { toolName: diagToolName } : {}),
+          outcome: uiRejected ? 'failure' : 'success',
+          ...(uiRejected ? { errorCode: 'UI_COMMAND_REJECTED' } : {}),
+          durationMs: Math.max(0, Math.round(performance.now() - toolStartPerf)),
+        });
+      }
+
+      if (toolName === 'get_contact_sheet' && out.result && typeof out.result === 'object') {
+        const image = (out.result as { image?: { base64?: unknown } }).image;
+        const base64 = typeof image?.base64 === 'string' ? image.base64 : null;
+        if (base64) {
+          this.diagnostics.record({
+            type: 'contact_sheet.served',
+            provider: session.provider,
+            contactSheetCount: 1,
+            contactSheetBytes: Buffer.byteLength(base64, 'base64'),
+          });
+        }
+      }
+      if (toolName === 'assemble_rough_cut' && out.result && typeof out.result === 'object') {
+        const repair = (out.result as { repair?: { attempted?: boolean; applied?: boolean } })
+          .repair;
+        const attempted = Boolean(repair?.attempted);
+        const applied = Boolean(repair?.applied);
+        this.diagnostics.record({
+          type: 'rough_cut.assembled',
+          provider: session.provider,
+          outcome: 'staged',
+          repairAttempted: attempted,
+          repairSucceeded: applied,
+          repairCount: applied ? 1 : 0,
+        });
+      }
+      if (out.stagedProposal) {
+        this.emit(session.sessionId, 'proposal.staged', {
+          proposalId: out.stagedProposal.proposalId,
+          status: out.stagedProposal.status,
+          baseRevision: out.stagedProposal.baseRevision,
+        });
+      }
+      return out.result;
+    };
     try {
       const providerContext: ProviderTurnContext = {
         sessionId: session.sessionId,
@@ -475,85 +568,8 @@ export class SessionManager {
             durationMs: Math.max(0, Math.round(entry.durationMs)),
           });
         },
-        callTool: async (toolName, args) => {
-          this.emit(session.sessionId, 'tool.called', { toolName });
-          const toolStartPerf = performance.now();
-          const diagToolName = allowedToolSet.has(toolName)
-            ? (toolName as DiagnosticAllowedToolName)
-            : undefined;
-          let out;
-          try {
-            out = await this.toolRouter.execute({
-              sessionId: session.sessionId,
-              toolName,
-              args,
-              permissionApproved: approvedPermissions.has(toolName),
-            });
-          } catch (toolErr) {
-            const errorCode: KatorErrorCode =
-              toolErr instanceof ServerOperationError ? toolErr.code : 'UNSUPPORTED_MUTATION';
-            this.diagnostics.record({
-              type: 'tool.failed',
-              provider: session.provider,
-              ...(diagToolName ? { toolName: diagToolName } : {}),
-              outcome: 'failure',
-              errorCode,
-              durationMs: Math.max(0, Math.round(performance.now() - toolStartPerf)),
-            });
-            if (toolName === 'assemble_rough_cut') {
-              // On failure, compileAndLintRoughCut throws without reporting whether repair began;
-              // record the failure outcome without guessing repairAttempted.
-              this.diagnostics.record({
-                type: 'rough_cut.assembled',
-                provider: session.provider,
-                outcome: 'failure',
-                errorCode,
-              });
-            }
-            throw toolErr;
-          }
-          this.diagnostics.record({
-            type: 'tool.completed',
-            provider: session.provider,
-            ...(diagToolName ? { toolName: diagToolName } : {}),
-            outcome: 'success',
-            durationMs: Math.max(0, Math.round(performance.now() - toolStartPerf)),
-          });
-          if (toolName === 'get_contact_sheet' && out.result && typeof out.result === 'object') {
-            const image = (out.result as { image?: { base64?: unknown } }).image;
-            const base64 = typeof image?.base64 === 'string' ? image.base64 : null;
-            if (base64) {
-              this.diagnostics.record({
-                type: 'contact_sheet.served',
-                provider: session.provider,
-                contactSheetCount: 1,
-                contactSheetBytes: Buffer.byteLength(base64, 'base64'),
-              });
-            }
-          }
-          if (toolName === 'assemble_rough_cut' && out.result && typeof out.result === 'object') {
-            const repair = (out.result as { repair?: { attempted?: boolean; applied?: boolean } })
-              .repair;
-            const attempted = Boolean(repair?.attempted);
-            const applied = Boolean(repair?.applied);
-            this.diagnostics.record({
-              type: 'rough_cut.assembled',
-              provider: session.provider,
-              outcome: 'staged',
-              repairAttempted: attempted,
-              repairSucceeded: applied,
-              repairCount: applied ? 1 : 0,
-            });
-          }
-          if (out.stagedProposal) {
-            this.emit(session.sessionId, 'proposal.staged', {
-              proposalId: out.stagedProposal.proposalId,
-              status: out.stagedProposal.status,
-              baseRevision: out.stagedProposal.baseRevision,
-            });
-          }
-          return out.result;
-        },
+        callTool: (toolName, args) => executeRouterTool(toolName, args, true),
+        callToolRaw: (toolName, args) => executeRouterTool(toolName, args, false),
         requestPermission: async (toolName, summary, scope) => {
           if (scope === 'write_blocked') {
             return false;

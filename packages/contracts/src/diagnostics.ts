@@ -85,6 +85,8 @@ export interface DiagnosticMetricsSummary {
   readonly toolFailures: number;
   readonly repairAttempts: number;
   readonly repairSuccesses: number;
+  readonly repairUnknownCount: number;
+  /** Success rate over known repair attempts only (`repairSuccesses / repairAttempts`). */
   readonly repairSuccessRate: number | null;
   readonly proposalsStaged: number;
   readonly proposalsApplied: number;

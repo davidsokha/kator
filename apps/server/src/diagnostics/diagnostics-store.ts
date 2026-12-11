@@ -77,6 +77,8 @@ export interface DiagnosticsStoreOptions {
   readonly maxRetentionDays?: number;
   readonly maxStorageBytes?: number;
   readonly now?: () => number;
+  /** Test-only hook to suspend async I/O and verify clear/export serialization. */
+  readonly onBeforeIo?: (phase: 'append' | 'prune') => Promise<void>;
 }
 
 function isNonNegativeInt(value: unknown): value is number {
@@ -272,6 +274,7 @@ export function summarizeDiagnosticRecords(
   let toolFailures = 0;
   let repairAttempts = 0;
   let repairSuccesses = 0;
+  let repairUnknownCount = 0;
   let proposalsStaged = 0;
   let proposalsApplied = 0;
   let proposalsRejected = 0;
@@ -343,6 +346,8 @@ export function summarizeDiagnosticRecords(
         if (record.repairSucceeded) {
           repairSuccesses += 1;
         }
+      } else if (record.outcome === 'failure' && record.repairAttempted === undefined) {
+        repairUnknownCount += 1;
       }
       continue;
     }
@@ -368,6 +373,7 @@ export function summarizeDiagnosticRecords(
     toolFailures,
     repairAttempts,
     repairSuccesses,
+    repairUnknownCount,
     repairSuccessRate: repairAttempts > 0 ? repairSuccesses / repairAttempts : null,
     proposalsStaged,
     proposalsApplied,
@@ -384,19 +390,28 @@ export function summarizeDiagnosticRecords(
   };
 }
 
+interface PendingEntry {
+  readonly record: DiagnosticRecord;
+  readonly line: string;
+  readonly bytes: number;
+}
+
 /**
  * Server-owned, bounded append-based local diagnostic store kept separate from
- * project and recovery state. Writes are queued and flushed asynchronously so
- * diagnostics never block editing, approval, export, or recovery.
+ * project and recovery state. All filesystem operations (append, prune, export,
+ * and clear) are serialized through a single async operation chain so cleared
+ * records can never be resurrected by in-flight writes or rotations.
  */
 export class DiagnosticsStore {
   private readonly diagnosticsDir: string;
   private readonly eventsFilePath: string;
+  private readonly tempFilePath: string;
   private readonly configFilePath: string;
   private readonly maxRetentionDays: number;
   private readonly maxRetentionMs: number;
   private readonly maxStorageBytes: number;
   private readonly now: () => number;
+  private readonly onBeforeIo: ((phase: 'append' | 'prune') => Promise<void>) | undefined;
   private enabled: boolean;
   private nextSeq = 1;
   private droppedMalformedCount = 0;
@@ -404,24 +419,29 @@ export class DiagnosticsStore {
   private writeErrorCount = 0;
   private estimatedDiskBytes = 0;
   private writesSincePrune = 0;
-  private readonly pendingLines: string[] = [];
+  private readonly pendingEntries: PendingEntry[] = [];
   private flushScheduled = false;
-  private flushChain: Promise<void> = Promise.resolve();
+  private opChain: Promise<void> = Promise.resolve();
 
   constructor(options: DiagnosticsStoreOptions) {
     this.diagnosticsDir = options.diagnosticsDir;
     this.eventsFilePath = path.join(this.diagnosticsDir, 'events.ndjson');
+    this.tempFilePath = path.join(this.diagnosticsDir, 'events.ndjson.tmp');
     this.configFilePath = path.join(this.diagnosticsDir, 'config.json');
     this.maxRetentionDays = options.maxRetentionDays ?? DIAGNOSTIC_MAX_RETENTION_DAYS;
     this.maxRetentionMs = this.maxRetentionDays * 24 * 60 * 60 * 1000;
     this.maxStorageBytes = options.maxStorageBytes ?? DIAGNOSTIC_MAX_STORAGE_BYTES;
     this.now = options.now ?? (() => Date.now());
+    this.onBeforeIo = options.onBeforeIo;
     this.enabled = this.readEnabledFromDisk();
     this.estimatedDiskBytes = this.measureDiskBytes();
-    const existing = this.readAndPruneIfNeeded(false);
-    if (existing.records.length > 0) {
-      this.nextSeq = existing.records[existing.records.length - 1]!.seq + 1;
-    }
+
+    // Schedule lightweight startup reconciliation (stale .tmp cleanup + expired record removal)
+    // on the serialized chain so constructor remains fast and non-blocking.
+    this.enqueueOp(async () => {
+      await this.reconcileTempFileAsync();
+      await this.pruneAsync();
+    });
   }
 
   isEnabled(): boolean {
@@ -442,7 +462,7 @@ export class DiagnosticsStore {
 
   /**
    * Projects and enqueues a diagnostic event for bounded async append.
-   * Never throws, and never performs blocking whole-log rewrites in the caller's path.
+   * Never throws, and never performs blocking filesystem I/O on the caller's path.
    */
   record(input: DiagnosticEventInput): DiagnosticRecord | null {
     try {
@@ -465,18 +485,19 @@ export class DiagnosticsStore {
       }
 
       const line = `${JSON.stringify(projected)}\n`;
-      if (Buffer.byteLength(line, 'utf8') > this.maxStorageBytes) {
+      const bytes = Buffer.byteLength(line, 'utf8');
+      if (bytes > this.maxStorageBytes) {
         this.writeErrorCount += 1;
         return null;
       }
 
-      if (this.pendingLines.length >= MAX_PENDING_QUEUE) {
+      if (this.pendingEntries.length >= MAX_PENDING_QUEUE) {
         this.droppedBackpressureCount += 1;
         return null;
       }
 
       this.nextSeq = Math.max(this.nextSeq + 1, projected.seq + 1);
-      this.pendingLines.push(line);
+      this.pendingEntries.push({ record: projected, line, bytes });
       this.scheduleFlush();
       return projected;
     } catch {
@@ -485,88 +506,119 @@ export class DiagnosticsStore {
     }
   }
 
-  /** Awaits completion of all queued diagnostic writes and any triggered pruning. */
+  /** Awaits completion of all queued diagnostic operations. */
   async flush(): Promise<void> {
     this.scheduleFlush();
-    await this.flushChain;
+    await this.opChain;
   }
 
-  clear(): { readonly cleared: boolean; readonly error?: string } {
-    this.pendingLines.length = 0;
-    this.droppedMalformedCount = 0;
-    this.droppedBackpressureCount = 0;
-    this.writeErrorCount = 0;
-    this.nextSeq = 1;
-    this.estimatedDiskBytes = 0;
-    this.writesSincePrune = 0;
-    try {
-      if (fs.existsSync(this.eventsFilePath)) {
-        fs.rmSync(this.eventsFilePath, { force: true });
-      }
-      if (fs.existsSync(this.eventsFilePath)) {
+  /**
+   * Serialized clear: waits for any in-flight append/prune on opChain, then discards
+   * pending in-memory entries and deletes both events.ndjson and any temporary rotation file.
+   */
+  async clear(): Promise<{ readonly cleared: boolean; readonly error?: string }> {
+    let result: { readonly cleared: boolean; readonly error?: string } = { cleared: true };
+    await this.enqueueOp(async () => {
+      this.pendingEntries.length = 0;
+      this.droppedMalformedCount = 0;
+      this.droppedBackpressureCount = 0;
+      this.writeErrorCount = 0;
+      this.nextSeq = 1;
+      this.estimatedDiskBytes = 0;
+      this.writesSincePrune = 0;
+      try {
+        await fs.promises.rm(this.eventsFilePath, { force: true });
+        await fs.promises.rm(this.tempFilePath, { force: true });
+        if (fs.existsSync(this.eventsFilePath) || fs.existsSync(this.tempFilePath)) {
+          this.writeErrorCount += 1;
+          result = { cleared: false, error: 'CLEAR_FAILED' };
+        }
+      } catch {
         this.writeErrorCount += 1;
-        return { cleared: false, error: 'CLEAR_FAILED' };
+        result = { cleared: false, error: 'CLEAR_FAILED' };
       }
-      return { cleared: true };
-    } catch {
-      this.writeErrorCount += 1;
-      return { cleared: false, error: 'CLEAR_FAILED' };
-    }
+    });
+    return result;
   }
 
-  exportBundle(): DiagnosticBundle {
-    const nowMs = this.now();
-    // Flush any queued in-memory lines synchronously only on explicit export, then
-    // physically prune expired/corrupt lines on disk so retention is actually enforced.
-    this.drainPendingSync();
-    const { records, exportedBytes } = this.readAndPruneIfNeeded(true, nowMs);
-    const diskStorageBytes = this.measureDiskBytes();
-    this.estimatedDiskBytes = diskStorageBytes;
-    return {
-      schemaVersion: DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
-      generatedAt: new Date(nowMs).toISOString(),
-      enabled: this.enabled,
-      retentionPolicy: {
-        maxDays: this.maxRetentionDays,
-        maxBytes: this.maxStorageBytes,
-      },
-      diskStorageBytes,
-      exportedBytes,
-      droppedMalformedCount: this.droppedMalformedCount,
-      droppedBackpressureCount: this.droppedBackpressureCount,
-      writeErrorCount: this.writeErrorCount,
-      summary: summarizeDiagnosticRecords(records),
-      events: records,
-    };
+  /**
+   * Serialized export: flushes pending appends, physically prunes expired/corrupt
+   * records, and returns the bounded DiagnosticBundle with actual disk usage.
+   */
+  async exportBundle(): Promise<DiagnosticBundle> {
+    let bundle!: DiagnosticBundle;
+    await this.enqueueOp(async () => {
+      await this.flushQueueAsync();
+      const nowMs = this.now();
+      const { records, exportedBytes } = await this.readAndPruneAsync(true, nowMs);
+      const diskStorageBytes = this.measureDiskBytes();
+      this.estimatedDiskBytes = diskStorageBytes;
+      bundle = {
+        schemaVersion: DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
+        generatedAt: new Date(nowMs).toISOString(),
+        enabled: this.enabled,
+        retentionPolicy: {
+          maxDays: this.maxRetentionDays,
+          maxBytes: this.maxStorageBytes,
+        },
+        diskStorageBytes,
+        exportedBytes,
+        droppedMalformedCount: this.droppedMalformedCount,
+        droppedBackpressureCount: this.droppedBackpressureCount,
+        writeErrorCount: this.writeErrorCount,
+        summary: summarizeDiagnosticRecords(records),
+        events: records,
+      };
+    });
+    return bundle;
+  }
+
+  private enqueueOp(fn: () => Promise<void>): Promise<void> {
+    this.opChain = this.opChain.then(fn, fn);
+    return this.opChain;
   }
 
   private scheduleFlush(): void {
-    if (this.flushScheduled || this.pendingLines.length === 0) {
+    if (this.flushScheduled || this.pendingEntries.length === 0) {
       return;
     }
     this.flushScheduled = true;
-    this.flushChain = this.flushChain.then(async () => {
+    void this.enqueueOp(async () => {
       this.flushScheduled = false;
       await this.flushQueueAsync();
     });
   }
 
   private async flushQueueAsync(): Promise<void> {
-    if (this.pendingLines.length === 0) {
+    if (this.pendingEntries.length === 0) {
       return;
     }
-    const batch = this.pendingLines.splice(0, this.pendingLines.length);
-    const chunk = batch.join('');
-    const chunkBytes = Buffer.byteLength(chunk, 'utf8');
+    const batch = this.pendingEntries.splice(0, this.pendingEntries.length);
+    let chunk = '';
+    let chunkBytes = 0;
+    for (const item of batch) {
+      chunk += item.line;
+      chunkBytes += item.bytes;
+    }
+
     try {
+      if (this.onBeforeIo) {
+        await this.onBeforeIo('append');
+      }
       await fs.promises.mkdir(this.diagnosticsDir, { recursive: true });
+      await this.reconcileTempFileAsync();
+
+      // If appending this batch would exceed maxStorageBytes, compact + evict linearly
+      // before/instead of growing disk beyond the cap.
+      if (this.estimatedDiskBytes + chunkBytes > this.maxStorageBytes) {
+        await this.compactWithBatchAsync(batch.map((b) => b.record));
+        return;
+      }
+
       await fs.promises.appendFile(this.eventsFilePath, chunk, 'utf8');
       this.estimatedDiskBytes += chunkBytes;
       this.writesSincePrune += batch.length;
-      if (
-        this.estimatedDiskBytes > this.maxStorageBytes ||
-        this.writesSincePrune >= PRUNE_CHECK_INTERVAL
-      ) {
+      if (this.writesSincePrune >= PRUNE_CHECK_INTERVAL) {
         await this.pruneAsync();
       }
     } catch {
@@ -574,39 +626,86 @@ export class DiagnosticsStore {
     }
   }
 
-  private drainPendingSync(): void {
-    if (this.pendingLines.length === 0) {
-      return;
+  private async compactWithBatchAsync(newRecords: readonly DiagnosticRecord[]): Promise<void> {
+    const nowMs = this.now();
+    this.writesSincePrune = 0;
+    let existing: DiagnosticRecord[] = [];
+    if (fs.existsSync(this.eventsFilePath)) {
+      const raw = await fs.promises.readFile(this.eventsFilePath, 'utf8');
+      existing = this.parseRaw(raw, nowMs).parsed;
     }
-    const batch = this.pendingLines.splice(0, this.pendingLines.length);
-    const chunk = batch.join('');
-    try {
-      fs.mkdirSync(this.diagnosticsDir, { recursive: true });
-      fs.appendFileSync(this.eventsFilePath, chunk, 'utf8');
-      this.estimatedDiskBytes += Buffer.byteLength(chunk, 'utf8');
-    } catch {
-      this.writeErrorCount += 1;
-    }
+    const { bounded, totalBytes } = this.enforceBoundsLinear([...existing, ...newRecords], nowMs);
+    const serialized = this.serializeNdjson(bounded);
+    await this.writeAtomicAsync(serialized);
+    this.estimatedDiskBytes = totalBytes;
   }
 
   private async pruneAsync(): Promise<void> {
     this.writesSincePrune = 0;
     const nowMs = this.now();
     try {
+      if (this.onBeforeIo) {
+        await this.onBeforeIo('prune');
+      }
       if (!fs.existsSync(this.eventsFilePath)) {
         this.estimatedDiskBytes = 0;
         return;
       }
       const raw = await fs.promises.readFile(this.eventsFilePath, 'utf8');
-      const { bounded, hadChanges } = this.parseAndBound(raw, nowMs);
-      if (!hadChanges) {
+      const { parsed, droppedOnRead } = this.parseRaw(raw, nowMs);
+      const { bounded, totalBytes, evicted } = this.enforceBoundsLinear(parsed, nowMs);
+      if (!droppedOnRead && !evicted) {
+        this.estimatedDiskBytes = totalBytes;
         return;
       }
       const serialized = this.serializeNdjson(bounded);
-      const tmpPath = `${this.eventsFilePath}.tmp`;
-      await fs.promises.writeFile(tmpPath, serialized, 'utf8');
-      await fs.promises.rename(tmpPath, this.eventsFilePath);
-      this.estimatedDiskBytes = Buffer.byteLength(serialized, 'utf8');
+      await this.writeAtomicAsync(serialized);
+      this.estimatedDiskBytes = totalBytes;
+    } catch {
+      this.writeErrorCount += 1;
+    }
+  }
+
+  private async readAndPruneAsync(
+    writeBackOnPrune: boolean,
+    nowMs: number,
+  ): Promise<{
+    records: DiagnosticRecord[];
+    exportedBytes: number;
+  }> {
+    try {
+      await this.reconcileTempFileAsync();
+      if (!fs.existsSync(this.eventsFilePath)) {
+        return { records: [], exportedBytes: 0 };
+      }
+      const raw = await fs.promises.readFile(this.eventsFilePath, 'utf8');
+      const { parsed, droppedOnRead } = this.parseRaw(raw, nowMs);
+      const { bounded, totalBytes, evicted } = this.enforceBoundsLinear(parsed, nowMs);
+      if (writeBackOnPrune && (droppedOnRead || evicted)) {
+        const serialized = this.serializeNdjson(bounded);
+        await this.writeAtomicAsync(serialized);
+        this.writesSincePrune = 0;
+      }
+      return {
+        records: bounded,
+        exportedBytes: totalBytes,
+      };
+    } catch {
+      return { records: [], exportedBytes: 0 };
+    }
+  }
+
+  private async writeAtomicAsync(serialized: string): Promise<void> {
+    await fs.promises.mkdir(this.diagnosticsDir, { recursive: true });
+    await fs.promises.writeFile(this.tempFilePath, serialized, 'utf8');
+    await fs.promises.rename(this.tempFilePath, this.eventsFilePath);
+  }
+
+  private async reconcileTempFileAsync(): Promise<void> {
+    try {
+      if (fs.existsSync(this.tempFilePath)) {
+        await fs.promises.rm(this.tempFilePath, { force: true });
+      }
     } catch {
       this.writeErrorCount += 1;
     }
@@ -627,50 +726,28 @@ export class DiagnosticsStore {
   }
 
   private measureDiskBytes(): number {
+    let total = 0;
     try {
-      return fs.existsSync(this.eventsFilePath) ? fs.statSync(this.eventsFilePath).size : 0;
+      if (fs.existsSync(this.eventsFilePath)) {
+        total += fs.statSync(this.eventsFilePath).size;
+      }
     } catch {
-      return 0;
+      // Ignore stat failures in non-blocking measurement.
     }
+    try {
+      if (fs.existsSync(this.tempFilePath)) {
+        total += fs.statSync(this.tempFilePath).size;
+      }
+    } catch {
+      // Ignore stat failures in non-blocking measurement.
+    }
+    return total;
   }
 
-  private readAndPruneIfNeeded(
-    writeBackOnPrune: boolean,
-    nowMs = this.now(),
-  ): {
-    records: DiagnosticRecord[];
-    exportedBytes: number;
-  } {
-    try {
-      if (!fs.existsSync(this.eventsFilePath)) {
-        return { records: [], exportedBytes: 0 };
-      }
-      const raw = fs.readFileSync(this.eventsFilePath, 'utf8');
-      const { bounded, hadChanges } = this.parseAndBound(raw, nowMs);
-      const serialized = this.serializeNdjson(bounded);
-      if (writeBackOnPrune && hadChanges) {
-        try {
-          const tmpPath = `${this.eventsFilePath}.tmp`;
-          fs.writeFileSync(tmpPath, serialized, 'utf8');
-          fs.renameSync(tmpPath, this.eventsFilePath);
-          this.writesSincePrune = 0;
-        } catch {
-          this.writeErrorCount += 1;
-        }
-      }
-      return {
-        records: bounded,
-        exportedBytes: Buffer.byteLength(serialized, 'utf8'),
-      };
-    } catch {
-      return { records: [], exportedBytes: 0 };
-    }
-  }
-
-  private parseAndBound(
+  private parseRaw(
     raw: string,
     nowMs: number,
-  ): { bounded: DiagnosticRecord[]; hadChanges: boolean } {
+  ): { parsed: DiagnosticRecord[]; droppedOnRead: boolean } {
     const lines = raw.split('\n').filter((line) => line.trim().length > 0);
     const parsed: DiagnosticRecord[] = [];
     let droppedOnRead = false;
@@ -680,6 +757,9 @@ export class DiagnosticsStore {
         const projected = projectDiagnosticRecord(item, i + 1, new Date(nowMs).toISOString());
         if (projected) {
           parsed.push(projected);
+          if (projected.seq >= this.nextSeq) {
+            this.nextSeq = projected.seq + 1;
+          }
         } else {
           this.droppedMalformedCount += 1;
           droppedOnRead = true;
@@ -689,27 +769,46 @@ export class DiagnosticsStore {
         droppedOnRead = true;
       }
     }
-    const bounded = this.enforceBounds(parsed, nowMs);
-    return {
-      bounded,
-      hadChanges: droppedOnRead || bounded.length !== parsed.length,
-    };
+    return { parsed, droppedOnRead };
   }
 
-  private enforceBounds(records: readonly DiagnosticRecord[], nowMs: number): DiagnosticRecord[] {
+  /**
+   * Single-pass linear retention & byte-cap eviction (no repeated full-log serialization).
+   */
+  private enforceBoundsLinear(
+    records: readonly DiagnosticRecord[],
+    nowMs: number,
+  ): { bounded: DiagnosticRecord[]; totalBytes: number; evicted: boolean } {
     const cutoffMs = nowMs - this.maxRetentionMs;
-    const retained = records.filter((record) => {
+    const retained: DiagnosticRecord[] = [];
+    const lineBytes: number[] = [];
+    let totalBytes = 0;
+    let evicted = false;
+
+    for (const record of records) {
       const ts = Date.parse(record.timestamp);
-      return !Number.isNaN(ts) && ts >= cutoffMs;
-    });
-    while (retained.length > 0) {
-      const bytes = Buffer.byteLength(this.serializeNdjson(retained), 'utf8');
-      if (bytes <= this.maxStorageBytes) {
-        break;
+      if (Number.isNaN(ts) || ts < cutoffMs) {
+        evicted = true;
+        continue;
       }
-      retained.shift();
+      const bytes = Buffer.byteLength(`${JSON.stringify(record)}\n`, 'utf8');
+      retained.push(record);
+      lineBytes.push(bytes);
+      totalBytes += bytes;
     }
-    return retained;
+
+    let start = 0;
+    while (start < retained.length && totalBytes > this.maxStorageBytes) {
+      totalBytes -= lineBytes[start]!;
+      start += 1;
+      evicted = true;
+    }
+
+    return {
+      bounded: start === 0 ? retained : retained.slice(start),
+      totalBytes: Math.max(0, totalBytes),
+      evicted,
+    };
   }
 
   private serializeNdjson(records: readonly DiagnosticRecord[]): string {

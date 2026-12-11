@@ -53,6 +53,8 @@ export interface ProviderTurnContext {
   readonly signal: AbortSignal;
   readonly emitEvent: (type: AgentEventType, payload: Record<string, unknown>) => void;
   readonly callTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** Internal router call without tool-metric recording, used by callNativeKatorTool so final native outcome is recorded once. */
+  readonly callToolRaw?: (name: string, args: Record<string, unknown>) => Promise<unknown>;
   readonly requestPermission: (
     toolName: string,
     summary: string,

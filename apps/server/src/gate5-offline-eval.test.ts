@@ -282,8 +282,7 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
       await pm.rejectProposal(prop2.proposalId, 'Rejected in eval');
       expect(pm.readState().metadata.activeRevision).toBe(applied.revisionId);
 
-      await sm.diagnostics.flush();
-      const bundle = sm.diagnostics.exportBundle();
+      const bundle = await sm.diagnostics.exportBundle();
       expect(bundle.summary.turnCount).toBe(2);
       expect(bundle.summary.contactSheetCount).toBe(1);
       expect(bundle.summary.contactSheetBytes).toBeGreaterThan(0);
@@ -455,8 +454,7 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
       expect(pm.store.listProposals(pm.readState().metadata.projectId)).toHaveLength(0);
 
       // Scenario 9: Secret canary redaction check across exported diagnostic bundle.
-      await sm.diagnostics.flush();
-      const bundle = sm.diagnostics.exportBundle();
+      const bundle = await sm.diagnostics.exportBundle();
       const jsonText = JSON.stringify(bundle);
       expect(jsonText).not.toContain(canaryToken);
       expect(jsonText).not.toContain(root);
@@ -467,8 +465,8 @@ describe('Gate 5 PR G offline evaluation matrix (zero live provider calls)', () 
       // Scenario 10: Disable and clear diagnostics -> project and recovery state preserved.
       const filmBeforeClear = pm.readState().filmHtml;
       expect(sm.diagnostics.setEnabled(false)).toEqual({ enabled: false, persisted: true });
-      expect(sm.diagnostics.clear()).toEqual({ cleared: true });
-      expect(sm.diagnostics.exportBundle().events).toHaveLength(0);
+      expect(await sm.diagnostics.clear()).toEqual({ cleared: true });
+      expect((await sm.diagnostics.exportBundle()).events).toHaveLength(0);
       expect(pm.readState().metadata.activeRevision).toBe(revLocked);
       expect(pm.readState().filmHtml).toBe(filmBeforeClear);
       expect(pm.store.listCheckpoints().length).toBeGreaterThan(0);

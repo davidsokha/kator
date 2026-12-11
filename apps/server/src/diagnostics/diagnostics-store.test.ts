@@ -146,7 +146,7 @@ describe('DiagnosticsStore (PR G)', () => {
     const beforeExportRaw = fs.readFileSync(path.join(dir, 'events.ndjson'), 'utf8');
     expect(beforeExportRaw.length).toBeGreaterThan(0);
 
-    const afterPruneBundle = store.exportBundle();
+    const afterPruneBundle = await store.exportBundle();
     expect(afterPruneBundle.events).toHaveLength(0);
     expect(afterPruneBundle.retentionPolicy).toEqual({ maxDays: 14, maxBytes: 500 });
     expect(afterPruneBundle.diskStorageBytes).toBe(0);
@@ -165,7 +165,7 @@ describe('DiagnosticsStore (PR G)', () => {
       });
     }
     await store.flush();
-    const bundle = store.exportBundle();
+    const bundle = await store.exportBundle();
     expect(bundle.events.length).toBeGreaterThan(0);
     expect(bundle.events.length).toBeLessThan(10);
     expect(bundle.diskStorageBytes).toBeLessThanOrEqual(500);
@@ -189,7 +189,7 @@ describe('DiagnosticsStore (PR G)', () => {
       }),
     ).not.toThrow();
     await unwritableStore.flush();
-    expect(unwritableStore.exportBundle().writeErrorCount).toBeGreaterThan(0);
+    expect((await unwritableStore.exportBundle()).writeErrorCount).toBeGreaterThan(0);
     expect(unwritableStore.setEnabled(false)).toEqual({ enabled: false, persisted: false });
 
     // Exhausted capacity for a single record reports writeErrorCount without throwing.
@@ -205,7 +205,7 @@ describe('DiagnosticsStore (PR G)', () => {
         durationMs: 1,
       }),
     ).not.toThrow();
-    expect(validStore.exportBundle().writeErrorCount).toBe(1);
+    expect((await validStore.exportBundle()).writeErrorCount).toBe(1);
 
     // Corrupted NDJSON line on disk is dropped and physically removed without leaking.
     const corruptDir = path.join(dir, 'corrupt-diag');
@@ -216,7 +216,7 @@ describe('DiagnosticsStore (PR G)', () => {
       'utf8',
     );
     const corruptStore = new DiagnosticsStore({ diagnosticsDir: corruptDir });
-    const exported = corruptStore.exportBundle();
+    const exported = await corruptStore.exportBundle();
     expect(exported.events).toHaveLength(0);
     expect(exported.droppedMalformedCount).toBeGreaterThanOrEqual(2);
     expect(JSON.stringify(exported)).not.toContain('SECRET_CANARY');
@@ -287,6 +287,14 @@ describe('DiagnosticsStore (PR G)', () => {
         outcome: 'cancelled',
         durationMs: 40,
       },
+      {
+        seq: 8,
+        timestamp: '2026-12-11T10:00:07.000Z',
+        type: 'rough_cut.assembled',
+        provider: 'mock',
+        outcome: 'failure',
+        errorCode: 'SOURCE_RANGE_OUT_OF_BOUNDS',
+      },
     ]);
 
     expect(summary).toEqual({
@@ -297,6 +305,7 @@ describe('DiagnosticsStore (PR G)', () => {
       toolFailures: 1,
       repairAttempts: 1,
       repairSuccesses: 1,
+      repairUnknownCount: 1,
       repairSuccessRate: 1,
       proposalsStaged: 1,
       proposalsApplied: 1,
@@ -368,12 +377,147 @@ describe('DiagnosticsStore (PR G)', () => {
       sm.resolvePermission(pending[0]!.permissionId, false, 'human');
       await sm.waitForSessionSettled(sess.sessionId);
       await sm.diagnostics.flush();
-      const b = sm.diagnostics.exportBundle();
+      const b = await sm.diagnostics.exportBundle();
       expect(b.summary.toolAttempts).toBe(1);
       expect(b.summary.toolFailures).toBe(1);
       expect(
         b.events.some((e) => e.type === 'tool.failed' && e.errorCode === 'PERMISSION_DENIED'),
       ).toBe(true);
+    } finally {
+      pm.close();
+    }
+  });
+
+  it('prevents in-flight append or prune from resurrecting cleared records and preserves concurrent post-clear writes', async () => {
+    const dir = makeTempDir('kator-diag-race-');
+    let releaseAppend!: () => void;
+    let appendPaused = false;
+    let releasePrune!: () => void;
+    let prunePaused = false;
+
+    const store = new DiagnosticsStore({
+      diagnosticsDir: dir,
+      onBeforeIo: async (phase) => {
+        if (phase === 'append' && !appendPaused) {
+          appendPaused = true;
+          await new Promise<void>((resolve) => {
+            releaseAppend = resolve;
+          });
+        }
+        if (phase === 'prune' && !prunePaused) {
+          prunePaused = true;
+          await new Promise<void>((resolve) => {
+            releasePrune = resolve;
+          });
+        }
+      },
+    });
+
+    // Wait for startup prune hook to pause, then queue clear() behind it.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(prunePaused).toBe(true);
+    const clearAfterPrune = store.clear();
+    releasePrune();
+    expect(await clearAfterPrune).toEqual({ cleared: true });
+
+    // Trigger an append that pauses before writing, then call clear() while it is in flight.
+    store.record({
+      type: 'tool.completed',
+      provider: 'mock',
+      toolName: 'get_revision',
+      durationMs: 1,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(appendPaused).toBe(true);
+
+    const clearPromise = store.clear();
+    const postClearPromise = clearPromise.then(() => {
+      store.record({
+        type: 'tool.completed',
+        provider: 'mock',
+        toolName: 'find_shots',
+        durationMs: 2,
+      });
+    });
+
+    releaseAppend();
+    expect(await clearPromise).toEqual({ cleared: true });
+    await postClearPromise;
+
+    const bundle = await store.exportBundle();
+    expect(bundle.events).toHaveLength(1);
+    expect(bundle.events[0]?.toolName).toBe('find_shots');
+  });
+
+  it('records non-throwing UI tool failures and post-router find_shots size refusals without double-counting', async () => {
+    const root = makeTempDir('kator-diag-native-outcomes-');
+    const dummyClip = path.join(root, 'clip.mp4');
+    fs.writeFileSync(dummyClip, 'synthetic', 'utf8');
+    const pm = ProjectManager.initialize({
+      projectDir: path.join(root, 'project'),
+      runtimeDir: path.join(root, 'runtime'),
+      metadata: {
+        schemaVersion: PHASE_0_PROJECT_SCHEMA_VERSION,
+        projectId: 'proj-native-outcomes',
+        name: 'Native Outcomes',
+        activeRevision: 'rev-0001',
+        defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+        assets: Array.from({ length: 32 }, (_, i) => ({
+          assetId: `asset-${String(i).padStart(3, '0')}`,
+          aliasPath: `assets/originals/${'x'.repeat(1200)}_${String(i).padStart(3, '0')}.mp4`,
+          locator: dummyClip,
+          sha256: 'a'.repeat(64),
+          duration: { ticks: '300', rateNumerator: 30, rateDenominator: 1 },
+          codec: 'h264',
+          width: 1920,
+          height: 1080,
+          readOnly: true,
+        })),
+        locks: [],
+      },
+      initialFilmHtml:
+        '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head><body><section id="v1"></section><section id="a1"></section></body></html>',
+    });
+    try {
+      const sm = new SessionManager(pm, {
+        adapters: [
+          {
+            kind: 'mock',
+            supportsNativeResume: true,
+            async runTurn(ctx) {
+              const state = { toolCalls: 0 };
+              const uiRes = await callNativeKatorTool(ctx, state, 'ui_open_tab', { tab: 'review' });
+              expect(uiRes.isError).toBe(true);
+              const shotsRes = await callNativeKatorTool(ctx, state, 'find_shots', {});
+              expect(shotsRes.isError).toBe(true);
+              return {
+                message: 'Checked native boundaries',
+                threadId: ctx.threadId,
+                usage: {
+                  available: false,
+                  inputTokens: null,
+                  outputTokens: null,
+                  estimatedCostUsd: null,
+                  latencyMs: 1,
+                },
+              };
+            },
+          },
+        ],
+        autoApprovePermissions: true,
+      });
+      const sess = sm.startSession({
+        provider: 'mock',
+        model: 'mock',
+        prompt: 'test native outcomes',
+        consentGranted: true,
+      });
+      const settled = await sm.waitForSessionSettled(sess.sessionId);
+      expect(settled.status, settled.errorMessage).toBe('completed');
+      const bundle = await sm.diagnostics.exportBundle();
+      expect(bundle.summary.toolAttempts).toBe(2);
+      expect(bundle.summary.toolSuccesses).toBe(0);
+      expect(bundle.summary.toolFailures).toBe(2);
     } finally {
       pm.close();
     }
