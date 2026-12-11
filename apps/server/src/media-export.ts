@@ -458,7 +458,16 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
 
   for (const item of plan.clips) {
     if (item.kind === 'image') {
-      args.push('-loop', '1', '-t', item.durationSec.toFixed(6), '-i', item.sourcePath);
+      args.push(
+        '-loop',
+        '1',
+        '-framerate',
+        fpsExpr,
+        '-t',
+        item.durationSec.toFixed(6),
+        '-i',
+        item.sourcePath,
+      );
     } else if (item.kind === 'template') {
       // Frames on the project grid in the template's own time, from 0 to the clip's end.
       const length = Math.max(item.templateDurationSec ?? 0, item.sourceOutSec);
@@ -521,7 +530,7 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
 
     if (item.kind === 'video') {
       filters.push(
-        `[${String(i)}:v]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setsar=1[${prepared}]`,
+        `[${String(i)}:v]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS,fps=${fpsExpr},setpts=PTS-STARTPTS+${atOffsetExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setsar=1[${prepared}]`,
       );
     } else {
       filters.push(

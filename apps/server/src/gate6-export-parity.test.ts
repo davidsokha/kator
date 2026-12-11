@@ -1123,4 +1123,117 @@ describe('Gate 6 G6-B: export correctness (frame counts, fractional boundaries, 
       tplPm.close();
     }
   }, 60_000);
+
+  it('places still images and mixed-rate 25fps videos on the 30fps project frame grid (at=3/30s)', async () => {
+    const dir = makeTempDir('kator-g6b-grid-25to30-');
+    const redPng = path.join(dir, 'red-box.png');
+    writeTransparentCenterBoxPng(redPng, 320, 180);
+
+    const vid25 = path.join(dir, 'green-25fps.mp4');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=0x00FF00:s=320x180:r=25:d=0.4',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        vid25,
+      ],
+      { stdio: 'pipe' },
+    );
+
+    const at3 = rationalTimeToSeconds(createRationalTime('3', 30, 1)).toFixed(6); // 0.100000s
+    const dur3 = rationalTimeToSeconds(createRationalTime('3', 30, 1)).toFixed(6);
+    const dur10 = rationalTimeToSeconds(createRationalTime('10', 30, 1)).toFixed(6);
+
+    const pm = ProjectManager.initialize({
+      projectDir: path.join(dir, 'proj'),
+      runtimeDir: path.join(dir, 'rt'),
+      metadata: {
+        schemaVersion: PHASE_0_PROJECT_SCHEMA_VERSION,
+        projectId: 'proj-grid-25to30',
+        name: 'Grid25To30',
+        activeRevision: 'rev-0001',
+        defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+        assets: [
+          {
+            assetId: 'png-red',
+            aliasPath: 'assets/originals/red-box.png',
+            locator: redPng,
+            sha256: sha256File(redPng),
+            duration: createRationalTime('10', 30, 1),
+            codec: 'png',
+            width: 320,
+            height: 180,
+            readOnly: true,
+          },
+          {
+            assetId: 'vid-25',
+            aliasPath: 'assets/originals/green-25fps.mp4',
+            locator: vid25,
+            sha256: sha256File(vid25),
+            duration: createRationalTime('10', 30, 1),
+            codec: 'h264',
+            width: 320,
+            height: 180,
+            readOnly: true,
+          },
+        ],
+        locks: [],
+      },
+      initialFilmHtml:
+        '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=320, height=180"></head><body>' +
+        `<section id="v1" hidden><img id="bg" src="assets/originals/red-box.png#t=0,${dur10}" at="0"></section>` +
+        // 25 fps video at frame 3..5 (corner & center green)
+        `<section id="v2"><video id="gv" src="assets/originals/green-25fps.mp4#t=0,${dur3}" at="${at3}"></video></section>` +
+        // PNG image at frame 3..5 (center red over green video, corner transparent)
+        `<section id="v3"><img id="ri" src="assets/originals/red-box.png#t=0,${dur3}" at="${at3}"></section>` +
+        '</body></html>',
+    });
+
+    const exp = new MediaExportManager({ exportDir: path.join(dir, 'exports') });
+    try {
+      const state = pm.readState();
+      const job = exp.startExport({
+        filmHtml: state.filmHtml,
+        metadata: state.metadata,
+        baseRevision: state.metadata.activeRevision,
+        outputFilename: 'grid-25to30.mp4',
+      });
+      const done = await exp.waitForJob(job.jobId);
+      expect(done?.status, done?.error).toBe('completed');
+      const outPath = done!.outputPath!;
+      expect(probeVideoStream(outPath).nbReadFrames).toBe(10);
+
+      const raw = decodeRgbFrames(outPath);
+      // Frames 0, 1, 2: black everywhere (neither 25fps video nor PNG has started).
+      for (const f of [0, 1, 2, 6, 7]) {
+        const [cr, cg, cb] = readPixelRgb(raw, f, 320, 180, 10, 10);
+        const [mr, mg, mb] = readPixelRgb(raw, f, 320, 180, 160, 90);
+        expect(Math.max(cr, cg, cb), `corner frame ${String(f)}`).toBeLessThan(20);
+        expect(Math.max(mr, mg, mb), `center frame ${String(f)}`).toBeLessThan(20);
+      }
+      // Frames 3, 4, 5: corner is green (25fps video placed at frame 3), center is red (PNG placed at frame 3).
+      for (const f of [3, 4, 5]) {
+        const [cr, cg, cb] = readPixelRgb(raw, f, 320, 180, 10, 10);
+        expect(cg, `corner G frame ${String(f)}`).toBeGreaterThan(200);
+        expect(cr).toBeLessThan(30);
+        expect(cb).toBeLessThan(30);
+        const [mr, mg, mb] = readPixelRgb(raw, f, 320, 180, 160, 90);
+        expect(mr, `center R frame ${String(f)}`).toBeGreaterThan(200);
+        expect(mg).toBeLessThan(30);
+        expect(mb).toBeLessThan(30);
+      }
+    } finally {
+      await exp.cancelAllAndWait();
+      pm.close();
+    }
+  }, 30_000);
 });
