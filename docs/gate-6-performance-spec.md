@@ -155,8 +155,8 @@ The performance harness is a subset of Gate 6: all existing security, privacy, r
 | PERF-06: timeline virtualization | Representative large-project profiling identifies rendering bottleneck |
 | PERF-07: WebCodecs | HTML video + proxies fail verified seek latency, accuracy or stability targets |
 | WebGL/WebGPU expansion | Existing compositing cannot meet validated editing requirements |
-| Rust native media services | A measured I/O or compute bottleneck persists after simpler optimizations |
-| Desktop packaging | Browser performance acceptance passes; packaging evaluated separately |
+| Rust native media services | Production infrastructure follows post-Phase 0 ADR-D01; playback changes require measured evidence under ADR-D02 |
+| Desktop packaging | Browser performance acceptance passes; Tauri packaging evaluated separately under [ADR-D01](adr-d01-native-desktop.md) |
 | Custom media engine | Existing Kator preview/FFmpeg pipeline proven insufficient |
 
 **GO:** Track A baseline is pinned, mandatory performance tests pass on exact candidate head, original quality and security are preserved, and the real low-end machine completes the canonical showcase. Procedural checks are required when the feature is present or required by the canonical demonstration. Gate 6 itself cannot pass until its other mandatory requirements pass.

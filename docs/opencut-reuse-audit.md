@@ -58,7 +58,7 @@ Kator baseline: [media-job-slot.ts](https://github.com/davidsokha/kator/blob/348
 
 ### D. New OpenCut rewrite
 
-The [pinned tree](https://github.com/opencut-app/opencut/tree/e668010778568641babef2cc40be4703ae6916d6) contains Rust desktop shell/panels, web shell/components and media FFmpeg setup files. [README](https://github.com/opencut-app/opencut/blob/e668010778568641babef2cc40be4703ae6916d6/README.md) announces Editor API, plugin-first architecture, Rust cross-platform core, MCP, headless mode and scripting. These are roadmap intentions, not established working reuse candidates in the inspected tree. Monitor only if a measured Kator bottleneck justifies revisiting D14; no Rust migration, plugin framework or second rendering engine now.
+The [pinned tree](https://github.com/opencut-app/opencut/tree/e668010778568641babef2cc40be4703ae6916d6) contains Rust desktop shell/panels, web shell/components and media FFmpeg setup files. [README](https://github.com/opencut-app/opencut/blob/e668010778568641babef2cc40be4703ae6916d6/README.md) announces Editor API, plugin-first architecture, Rust cross-platform core, MCP, headless mode and scripting. These are roadmap intentions, not established working reuse candidates in the inspected tree. Monitor only if measured Kator bottlenecks justify revisiting D14. The later [ADR-D01](adr-d01-native-desktop.md) approves post-Phase 0 Rust infrastructure; no full Rust rewrite, plugin framework or second production rendering engine.
 
 ## 3. Proposed implementation slices (post-Phase 0)
 
@@ -75,7 +75,7 @@ Align with existing v0.1 roadmap; no new milestone or gate. Gate 5/6 acceptance 
 
 A1 design details are proposed, not locked API names: stable IDs allocated by server; alias collision avoidance independent of filenames; verified content identity plus deliberate per-project dedup policy; bounded async probe/hash outside serialized commit section with revalidation at commit; expected revision/request identity and shared recovery journal. For batch imports prefer explicit per-file committed outcomes, or an atomic batch with a fully defined failure policy; never pretend a partial mutation is atomic. Keep local path grants outside agent tools by default. Registering a source affects canonical metadata and should invalidate stale proposals under existing revision rules; derived artifacts are not creative revisions. Separate manual timeline placement from ingestion. Never use a proxy for authoritative export.
 
-Desktop sequence: preserve existing post-Phase 0 Electron decision; A1 can be exercised by authorized local CLI/server fixtures, A2 native path picker/drop and B1 application lifecycle can land with packaging rather than requiring a second browser persistence model. No assumption that normal browser drag/drop can link arbitrary local originals.
+Desktop sequence: follow the superseding post-Phase 0 Tauri decision in ADR-D01; A1 can be exercised by authorized local CLI/server fixtures, A2 native path picker/drop and B1 application lifecycle can land with packaging rather than requiring a second browser persistence model. No assumption that normal browser drag/drop can link arbitrary local originals.
 
 ## 4. Acceptance and scope guard
 
