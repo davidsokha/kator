@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,7 +6,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PHASE_0_PROJECT_SCHEMA_VERSION, type ProjectMetadata } from '@kator/contracts';
-import { createRationalTime } from '@kator/core';
+import { createRationalTime, rationalTimeToSeconds } from '@kator/core';
 import { MediaExportManager } from './media-export.js';
 import { ProjectManager } from './project/project-manager.js';
 
@@ -121,7 +121,29 @@ function probeVideoStream(filePath: string): {
   };
 }
 
-function decodeRgbFrames(filePath: string, width: number, height: number): Buffer {
+function probeFramePtsTimes(filePath: string): number[] {
+  const out = execFileSync(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-select_streams',
+      'v:0',
+      '-show_entries',
+      'frame=pts_time',
+      '-of',
+      'default=noprint_wrappers=1:nokey=1',
+      filePath,
+    ],
+    { encoding: 'utf8' },
+  );
+  return out
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => Number(line.trim()));
+}
+
+function decodeRgbFrames(filePath: string): Buffer {
   return execFileSync(
     'ffmpeg',
     ['-v', 'error', '-i', filePath, '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
@@ -141,35 +163,39 @@ function readPixelRgb(
   return [rawFrames[offset]!, rawFrames[offset + 1]!, rawFrames[offset + 2]!];
 }
 
-function measureBandMeanDbFromStderr(
+function measureBandMeanDb(
   filePath: string,
   startSec: number,
   endSec: number,
   centerHz: number,
 ): number {
-  try {
-    const out = execFileSync(
-      'sh',
-      [
-        '-c',
-        `ffmpeg -v info -i "$1" -af "atrim=start=$2:end=$3,bandpass=f=$4:w=40,volumedetect" -f null - 2>&1`,
-        '--',
-        filePath,
-        String(startSec),
-        String(endSec),
-        String(centerHz),
-      ],
-      { encoding: 'utf8' },
-    );
-    const match = /mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/.exec(out);
-    return match ? Number(match[1]) : -91;
-  } catch {
-    return -91;
+  const res = spawnSync(
+    'ffmpeg',
+    [
+      '-v',
+      'info',
+      '-i',
+      filePath,
+      '-af',
+      `atrim=start=${String(startSec)}:end=${String(endSec)},bandpass=f=${String(centerHz)}:w=40,volumedetect`,
+      '-f',
+      'null',
+      '-',
+    ],
+    { encoding: 'utf8' },
+  );
+  if (res.status !== 0) {
+    throw new Error(`ffmpeg volumedetect failed (status=${String(res.status)}): ${res.stderr}`);
   }
+  const match = /mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/.exec(res.stderr ?? '');
+  if (!match) {
+    throw new Error(`mean_volume not found in ffmpeg stderr for ${String(centerHz)} Hz`);
+  }
+  return Number(match[1]);
 }
 
-describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => {
-  it('verifies exact decoded frame counts at fractional rates (24000/1001 and 30000/1001) and VFR->CFR export', async () => {
+describe('Gate 6 G6-B: export correctness (frame counts, fractional boundaries, VFR, marker A/V sync)', () => {
+  it('verifies exact decoded frame counts at 24000/1001 and 30000/1001 and VFR->CFR transition boundaries', async () => {
     const dir = makeTempDir('kator-g6b-rates-vfr-');
 
     // 1. Fractional 24000/1001 (23.976 fps), 48 frames = 2.002s
@@ -242,7 +268,78 @@ describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => 
       pm1.close();
     }
 
-    // 2. VFR source (15fps 1s red + 30fps 1s blue concatenated with VFR timestamps) -> CFR 30/1 (60 frames)
+    // 2. Fractional 30000/1001 (29.97 fps), 90 frames = 3.003s
+    const clip2997 = path.join(dir, 'src-2997.mp4');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=green:s=640x360:r=30000/1001:d=3.003',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        clip2997,
+      ],
+      { stdio: 'pipe' },
+    );
+    const proj2997 = path.join(dir, 'p2997');
+    const pm2997 = ProjectManager.initialize({
+      projectDir: path.join(proj2997, 'project'),
+      runtimeDir: path.join(proj2997, 'runtime'),
+      metadata: {
+        schemaVersion: PHASE_0_PROJECT_SCHEMA_VERSION,
+        projectId: 'proj-2997',
+        name: 'Fractional2997',
+        activeRevision: 'rev-0001',
+        defaultTimebase: { rateNumerator: 30000, rateDenominator: 1001 },
+        assets: [
+          {
+            assetId: 'a2997',
+            aliasPath: 'assets/originals/src-2997.mp4',
+            locator: clip2997,
+            sha256: sha256File(clip2997),
+            duration: createRationalTime('90', 30000, 1001),
+            codec: 'h264',
+            width: 640,
+            height: 360,
+            readOnly: true,
+          },
+        ],
+        locks: [],
+      },
+      initialFilmHtml:
+        '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=640, height=360"></head><body>' +
+        '<section id="v1"><video id="c1" src="assets/originals/src-2997.mp4#t=0,3.003" at="0"></video></section>' +
+        '</body></html>',
+    });
+    const exp2997 = new MediaExportManager({ exportDir: path.join(proj2997, 'exports') });
+    try {
+      const state2997 = pm2997.readState();
+      const job2997 = exp2997.startExport({
+        filmHtml: state2997.filmHtml,
+        metadata: state2997.metadata,
+        baseRevision: state2997.metadata.activeRevision,
+        outputFilename: 'out-2997-90f.mp4',
+      });
+      const done2997 = await exp2997.waitForJob(job2997.jobId);
+      expect(done2997?.status, done2997?.error).toBe('completed');
+      const probe2997 = probeVideoStream(done2997!.outputPath!);
+      expect(probe2997.nbReadFrames).toBe(90);
+      expect(probe2997.rFrameRate).toBe('30000/1001');
+      expect(probe2997.avgFrameRate).toBe('30000/1001');
+    } finally {
+      await exp2997.cancelAllAndWait();
+      pm2997.close();
+    }
+
+    // 3. VFR source (15fps 1s red + 30fps 1s blue) -> verify actual VFR PTS intervals before export,
+    //    then export to CFR 30/1 (60 frames) and verify pixels across the t=1.0s transition boundary.
     const seg15 = path.join(dir, 'seg15.ts');
     const seg30 = path.join(dir, 'seg30.ts');
     const vfrSrc = path.join(dir, 'vfr-src.mp4');
@@ -282,14 +379,20 @@ describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => 
       ],
       { stdio: 'pipe' },
     );
+    const concatList = path.join(dir, 'vfr-concat.txt');
+    fs.writeFileSync(concatList, `file '${seg15}'\nfile '${seg30}'\n`, 'utf8');
     execFileSync(
       'ffmpeg',
       [
         '-v',
         'error',
         '-y',
+        '-f',
+        'concat',
+        '-safe',
+        '0',
         '-i',
-        `concat:${seg15}|${seg30}`,
+        concatList,
         '-fps_mode',
         'vfr',
         '-c',
@@ -298,6 +401,12 @@ describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => 
       ],
       { stdio: 'pipe' },
     );
+
+    const vfrPts = probeFramePtsTimes(vfrSrc);
+    expect(vfrPts.length).toBe(45); // 15 frames + 30 frames
+    const vfrDeltas = vfrPts.slice(1).map((t, i) => t - vfrPts[i]!);
+    expect(Math.max(...vfrDeltas)).toBeGreaterThan(0.06);
+    expect(Math.min(...vfrDeltas)).toBeLessThan(0.04);
 
     const proj2 = path.join(dir, 'pvfr');
     const pm2 = ProjectManager.initialize({
@@ -345,22 +454,162 @@ describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => 
       expect(probe2.nbReadFrames).toBe(60);
       expect(probe2.rFrameRate).toBe('30/1');
       expect(probe2.avgFrameRate).toBe('30/1');
-      const raw = decodeRgbFrames(outVfr, 640, 360);
-      const [r1, g1, b1] = readPixelRgb(raw, 10, 640, 360, 320, 180);
-      expect(r1).toBeGreaterThan(200);
-      expect(g1).toBeLessThan(30);
-      expect(b1).toBeLessThan(30);
-      const [r2, g2, b2] = readPixelRgb(raw, 45, 640, 360, 320, 180);
-      expect(b2).toBeGreaterThan(200);
-      expect(r2).toBeLessThan(30);
-      expect(g2).toBeLessThan(30);
+
+      const raw = decodeRgbFrames(outVfr);
+      // Verify frames immediately before (27, 28; frame 29 is the 0.9667s midpoint between 14/15s and 1.0s) and after (30, 31) the t=1.0s VFR transition.
+      for (const fRed of [10, 27, 28]) {
+        const [r, g, b] = readPixelRgb(raw, fRed, 640, 360, 320, 180);
+        expect(r).toBeGreaterThan(200);
+        expect(g).toBeLessThan(30);
+        expect(b).toBeLessThan(30);
+      }
+      for (const fBlue of [30, 31, 45]) {
+        const [r, g, b] = readPixelRgb(raw, fBlue, 640, 360, 320, 180);
+        expect(b).toBeGreaterThan(200);
+        expect(r).toBeLessThan(30);
+        expect(g).toBeLessThan(30);
+      }
     } finally {
       await exp2.cancelAllAndWait();
       pm2.close();
     }
-  }, 30_000);
+  }, 45_000);
 
-  it('verifies marker-based A/V synchronization within <= 40 ms across timeline placement', async () => {
+  it('honors exact non-integer-second clip boundaries [2, 5) frames at 30, 23.976, and 29.97 fps', async () => {
+    const dir = makeTempDir('kator-g6b-frac-bounds-');
+    const timebases = [
+      { label: '30fps', num: 30, den: 1, rateExpr: '30', dur: '0.5' },
+      { label: '23976fps', num: 24000, den: 1001, rateExpr: '24000/1001', dur: '0.5005' },
+      { label: '2997fps', num: 30000, den: 1001, rateExpr: '30000/1001', dur: '0.5005' },
+    ];
+
+    for (const tb of timebases) {
+      const sub = path.join(dir, tb.label);
+      fs.mkdirSync(sub, { recursive: true });
+      const greenVid = path.join(sub, 'green.mp4');
+      const redVid = path.join(sub, 'red.mp4');
+      execFileSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          `color=c=0x00FF00:s=320x180:r=${tb.rateExpr}:d=${tb.dur}`,
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          greenVid,
+        ],
+        { stdio: 'pipe' },
+      );
+      execFileSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          `color=c=0xFF0000:s=320x180:r=${tb.rateExpr}:d=${tb.dur}`,
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          redVid,
+        ],
+        { stdio: 'pipe' },
+      );
+
+      const baseDurSec = rationalTimeToSeconds(createRationalTime('10', tb.num, tb.den));
+      const at2Sec = rationalTimeToSeconds(createRationalTime('2', tb.num, tb.den));
+      const end5Sec = rationalTimeToSeconds(createRationalTime('5', tb.num, tb.den));
+
+      const pm = ProjectManager.initialize({
+        projectDir: path.join(sub, 'project'),
+        runtimeDir: path.join(sub, 'runtime'),
+        metadata: {
+          schemaVersion: PHASE_0_PROJECT_SCHEMA_VERSION,
+          projectId: `proj-${tb.label}`,
+          name: tb.label,
+          activeRevision: 'rev-0001',
+          defaultTimebase: { rateNumerator: tb.num, rateDenominator: tb.den },
+          assets: [
+            {
+              assetId: 'g',
+              aliasPath: 'assets/originals/green.mp4',
+              locator: greenVid,
+              sha256: sha256File(greenVid),
+              duration: createRationalTime('10', tb.num, tb.den),
+              codec: 'h264',
+              width: 320,
+              height: 180,
+              readOnly: true,
+            },
+            {
+              assetId: 'r',
+              aliasPath: 'assets/originals/red.mp4',
+              locator: redVid,
+              sha256: sha256File(redVid),
+              duration: createRationalTime('10', tb.num, tb.den),
+              codec: 'h264',
+              width: 320,
+              height: 180,
+              readOnly: true,
+            },
+          ],
+          locks: [],
+        },
+        initialFilmHtml:
+          '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=320, height=180"></head><body>' +
+          `<section id="v1"><video id="cg" src="assets/originals/green.mp4#t=0,${String(baseDurSec)}" at="0"></video></section>` +
+          `<section id="v2"><video id="cr" src="assets/originals/red.mp4#t=${String(at2Sec)},${String(end5Sec)}" at="${String(at2Sec)}"></video></section>` +
+          '</body></html>',
+      });
+
+      const exp = new MediaExportManager({ exportDir: path.join(sub, 'exports') });
+      try {
+        const state = pm.readState();
+        const job = exp.startExport({
+          filmHtml: state.filmHtml,
+          metadata: state.metadata,
+          baseRevision: state.metadata.activeRevision,
+          outputFilename: `bounds-${tb.label}.mp4`,
+        });
+        const done = await exp.waitForJob(job.jobId);
+        expect(done?.status, done?.error).toBe('completed');
+        const outPath = done!.outputPath!;
+        expect(probeVideoStream(outPath).nbReadFrames).toBe(10);
+
+        const raw = decodeRgbFrames(outPath);
+        // Frame 1 (immediately before at=2): green
+        const [r1, g1] = readPixelRgb(raw, 1, 320, 180, 160, 90);
+        expect(g1).toBeGreaterThan(200);
+        expect(r1).toBeLessThan(30);
+        // Frame 2 (exact start at=2): red
+        const [r2, g2] = readPixelRgb(raw, 2, 320, 180, 160, 90);
+        expect(r2).toBeGreaterThan(200);
+        expect(g2).toBeLessThan(30);
+        // Frame 4 (last active frame of [2, 5)): red
+        const [r4, g4] = readPixelRgb(raw, 4, 320, 180, 160, 90);
+        expect(r4).toBeGreaterThan(200);
+        expect(g4).toBeLessThan(30);
+        // Frame 5 (exact end=5): green restored
+        const [r5, g5] = readPixelRgb(raw, 5, 320, 180, 160, 90);
+        expect(g5).toBeGreaterThan(200);
+        expect(r5).toBeLessThan(30);
+      } finally {
+        await exp.cancelAllAndWait();
+        pm.close();
+      }
+    }
+  }, 45_000);
+
+  it('verifies marker-based A/V synchronization within one output frame (<= 33.4 ms at 30 fps)', async () => {
     const dir = makeTempDir('kator-g6b-av-sync-');
     const markerClip = path.join(dir, 'av-markers.mp4');
     // Video: black with white box at [0.5, 0.6) and [1.5, 1.6); Audio: 1kHz bursts at [0.5, 0.6) and [1.5, 1.6)
@@ -389,7 +638,6 @@ describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => 
       { stdio: 'pipe' },
     );
 
-    // Place clip at at=0.5s -> expected markers in exported MP4 at t=1.0s and t=2.0s.
     const pm = ProjectManager.initialize({
       projectDir: path.join(dir, 'project'),
       runtimeDir: path.join(dir, 'runtime'),
@@ -435,8 +683,7 @@ describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => 
       const probe = probeVideoStream(outPath);
       expect(probe.nbReadFrames).toBe(90);
 
-      // Find video marker onset timestamps (first white frame near t=1.0s and t=2.0s).
-      const rawFrames = decodeRgbFrames(outPath, 640, 360);
+      const rawFrames = decodeRgbFrames(outPath);
       const whiteTimes: number[] = [];
       for (let f = 0; f < 90; f += 1) {
         const [r, g, b] = readPixelRgb(rawFrames, f, 640, 360, 320, 180);
@@ -449,13 +696,13 @@ describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => 
       expect(vMarker1).toBeDefined();
       expect(vMarker2).toBeDefined();
 
-      // Find audio burst onset timestamps (10ms RMS windows at 48kHz mono s16le).
+      // 2 ms RMS windows at 48 kHz mono s16le for sub-frame audio onset precision.
       const pcm = execFileSync(
         'ffmpeg',
         ['-v', 'error', '-i', outPath, '-f', 's16le', '-ac', '1', '-ar', '48000', 'pipe:1'],
         { maxBuffer: 16 * 1024 * 1024 },
       );
-      const samplesPerWin = 480; // 10 ms
+      const samplesPerWin = 96; // 2 ms
       const burstTimes: number[] = [];
       for (let w = 0; w + samplesPerWin <= pcm.length / 2; w += samplesPerWin) {
         let sumSq = 0;
@@ -473,21 +720,22 @@ describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => 
       expect(aMarker1).toBeDefined();
       expect(aMarker2).toBeDefined();
 
-      expect(Math.abs(vMarker1 - 1.0)).toBeLessThanOrEqual(0.04);
-      expect(Math.abs(aMarker1 - 1.0)).toBeLessThanOrEqual(0.04);
-      expect(Math.abs(vMarker1 - aMarker1)).toBeLessThanOrEqual(0.04);
+      const oneFrameTol = 1 / 30 + 0.0001; // 33.4 ms (one output frame at 30 fps)
+      expect(Math.abs(vMarker1 - 1.0)).toBeLessThanOrEqual(oneFrameTol);
+      expect(Math.abs(aMarker1 - 1.0)).toBeLessThanOrEqual(oneFrameTol);
+      expect(Math.abs(vMarker1 - aMarker1)).toBeLessThanOrEqual(oneFrameTol);
 
-      expect(Math.abs(vMarker2 - 2.0)).toBeLessThanOrEqual(0.04);
-      expect(Math.abs(aMarker2 - 2.0)).toBeLessThanOrEqual(0.04);
-      expect(Math.abs(vMarker2 - aMarker2)).toBeLessThanOrEqual(0.04);
+      expect(Math.abs(vMarker2 - 2.0)).toBeLessThanOrEqual(oneFrameTol);
+      expect(Math.abs(aMarker2 - 2.0)).toBeLessThanOrEqual(oneFrameTol);
+      expect(Math.abs(vMarker2 - aMarker2)).toBeLessThanOrEqual(oneFrameTol);
     } finally {
       await exp.cancelAllAndWait();
       pm.close();
     }
   }, 20_000);
 
-  it('verifies overlapping video layers, transparent PNG composition, and independent audio mixing parity', async () => {
-    const dir = makeTempDir('kator-g6c-parity-');
+  it('verifies overlapping video layers, transparent PNG composition, and independent audio mixing in export', async () => {
+    const dir = makeTempDir('kator-g6b-export-layers-');
     const greenVid = path.join(dir, 'green.mp4');
     const blueVid = path.join(dir, 'blue.mp4');
     const overlayPng = path.join(dir, 'transparent-box.png');
@@ -545,7 +793,7 @@ describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => 
     const metadata: ProjectMetadata = {
       schemaVersion: PHASE_0_PROJECT_SCHEMA_VERSION,
       projectId: 'proj-parity',
-      name: 'CompositionParity',
+      name: 'ExportLayers',
       activeRevision: 'rev-0001',
       defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
       assets: [
@@ -638,7 +886,7 @@ describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => 
       const probe = probeVideoStream(outPath);
       expect(probe.nbReadFrames).toBe(60);
 
-      const raw = decodeRgbFrames(outPath, 640, 360);
+      const raw = decodeRgbFrames(outPath);
       // t=0.25s (frame 7): corner is green (v1 visible through transparent v3), center is red (v3).
       const [cr1, cg1, cb1] = readPixelRgb(raw, 7, 640, 360, 20, 20);
       expect(cg1).toBeGreaterThan(200);
@@ -665,11 +913,11 @@ describe('Gate 6 G6-B & G6-C: export correctness and composition parity', () => 
       expect(cr3).toBeLessThan(30);
       expect(cb3).toBeLessThan(30);
 
-      // Independent audio mixing: [0.05, 0.4) has 440Hz only; [0.6, 1.4) has both 440Hz and 880Hz.
-      expect(measureBandMeanDbFromStderr(outPath, 0.05, 0.4, 440)).toBeGreaterThan(-30);
-      expect(measureBandMeanDbFromStderr(outPath, 0.05, 0.4, 880)).toBeLessThan(-50);
-      expect(measureBandMeanDbFromStderr(outPath, 0.6, 1.4, 440)).toBeGreaterThan(-30);
-      expect(measureBandMeanDbFromStderr(outPath, 0.6, 1.4, 880)).toBeGreaterThan(-30);
+      // Independent audio mixing (direct FFmpeg subprocess, explicit failure on probe error).
+      expect(measureBandMeanDb(outPath, 0.05, 0.4, 440)).toBeGreaterThan(-30);
+      expect(measureBandMeanDb(outPath, 0.05, 0.4, 880)).toBeLessThan(-50);
+      expect(measureBandMeanDb(outPath, 0.6, 1.4, 440)).toBeGreaterThan(-30);
+      expect(measureBandMeanDb(outPath, 0.6, 1.4, 880)).toBeGreaterThan(-30);
     } finally {
       await exp.cancelAllAndWait();
       pm.close();

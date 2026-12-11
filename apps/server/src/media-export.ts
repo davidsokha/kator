@@ -492,10 +492,14 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
 
     const prepared = `vprep${String(i)}`;
     const nextComposite = `vcomp${String(overlayIdx++)}`;
-    const startStr = item.sourceInSec.toFixed(6);
-    const endStr = item.sourceOutSec.toFixed(6);
+    // 1 us epsilon prevents 6-decimal rounding (e.g. 2/30 -> 0.066667) from excluding the
+    // intended first frame or retaining an unintended final frame on half-open [at, end).
+    const bound = (sec: number) => Math.max(0, sec - 1e-6).toFixed(6);
+    const startStr = bound(item.sourceInSec);
+    const endStr = bound(item.sourceOutSec);
     const atStr = item.atSec.toFixed(6);
-    const atEndStr = (item.atSec + item.durationSec).toFixed(6);
+    const atBoundStr = bound(item.atSec);
+    const atEndStr = bound(item.atSec + item.durationSec);
 
     if (item.kind === 'template') {
       // Same opacity as `templateOpacity` in core: fade in from the template's start, out to
@@ -506,7 +510,7 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
         `[${String(i)}:v]format=rgba,fade=t=in:st=0:d=${fade}:alpha=1,fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atStr}/TB[${prepared}]`,
       );
       filters.push(
-        `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
+        `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
       );
       currentVideoLabel = nextComposite;
       continue;
@@ -523,7 +527,7 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
     }
 
     filters.push(
-      `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
+      `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
     );
     currentVideoLabel = nextComposite;
   }

@@ -35,14 +35,15 @@ This PR establishes the incremental Kator-owned export foundation. The following
 - **Gate 5 template rendering** (`editorial title`, `lower third`, `callout` wired into `buildCompositionRenderPlan` once the Gate 5 template contract merges).
 - **Canonical 30-second showcase & physical low-end PC acceptance (`PERF-09`).**
 
-## 4. Gate 6 Hardening, Export Correctness (G6-B), and Composition Parity (G6-C)
+## 4. Gate 6 Hardening and Export Correctness (G6-B)
 
 - **PR #31 merged (`8f5ac4f` on `main`):** Reconciled proxy acceptance hardening (`kator-proxy-v2`, sequential full-frame `frame=pts_time` verification, exact frame-count equality, strict `parseFramePtsOutput`, confirmed subprocess termination, and atomic lease handoff with zero-leak HTTP early-return cleanup).
 - **Exporter fixes (`apps/server/src/media-export.ts`):**
-  - `validateExportedMp4` now verifies exact decoded `nb_read_frames` (`-count_frames`) against expected rational composition frame count.
-  - `buildCompositionFfmpegArgs` preserves alpha transparency on `<img>` overlays (`format=rgba`, `pad=...:color=black@0`) and uses half-open `gte(t,at)*lt(t,end)` overlay intervals matching `parseFilmComposition` and preview.
-- **Automated G6-B & G6-C verification (`apps/server/src/gate6-export-parity.test.ts`, 3 tests; `apps/server/src/templates/template-export.test.ts`, 5 tests):**
-  - Fractional frame rates (`24000/1001` 48 frames, `30000/1001` 90 frames) and VFR (`15`+`30` fps) -> CFR `30/1` (`60` frames) export with exact decoded frame counts.
-  - Marker-based A/V synchronization (`<= 40 ms` between visual flash and 1 kHz audio burst onsets across `at=0.5s` timeline placement).
-  - Overlapping video layers (`v1` + `v2`), transparent RGBA PNG composition (`v3`), independent audio mixing (`a1` 440 Hz + `a2` 880 Hz bandpass verification), and all three approved templates (`editorial_title`, `lower_third`, `callout`).
-- **Remaining Gate 6 workstreams:** G6-D (integrated reliability & security, including active export cancellation, genuine grant expiry, confirmed active-stream disconnect, exceptional stream-setup cleanup, resource exhaustion, and recovery), G6-E (physical `PERF-09` on reference hardware, PR #32), and G6-F (canonical 30-second demonstration).
+  - `validateExportedMp4` verifies exact decoded `nb_read_frames` (`-count_frames`) against expected rational composition frame count.
+  - `buildCompositionFfmpegArgs` preserves alpha transparency on `<img>` overlays (`format=rgba`, `pad=...:color=black@0`), uses half-open `gte(t,at)*lt(t,end)` overlay intervals, and applies a `1e-6` boundary epsilon (`bound`) on `trim` and `overlay` expressions so 6-decimal rounding (e.g., `2/30 -> 0.066667`) never drops an intended first frame or retains an unintended final frame.
+- **Automated G6-B verification (`apps/server/src/gate6-export-parity.test.ts`, 4 tests; `apps/server/src/templates/template-export.test.ts`, 5 tests):**
+  - Fractional frame rates (`24000/1001` 48 frames, `30000/1001` 90 frames) and VFR (`15` + `30` fps, pre-verified `45` VFR frames with varying PTS deltas) -> CFR `30/1` (`60` frames) export with exact decoded frame counts and pixel-verified transition boundaries.
+  - Non-integer-second clip boundaries (`[2, 5)` frames at `30`, `23.976` (`24000/1001`), and `29.97` (`30000/1001`) fps) verified frame-by-frame across frames `1`, `2`, `4`, and `5`.
+  - Marker-based A/V synchronization (`<= 33.4 ms`, within one `30` fps output frame) measured with 2 ms RMS windows between visual flash and 1 kHz audio burst onsets across `at=0.5s` timeline placement.
+  - Exporter-side overlapping video layers (`v1` + `v2`), transparent RGBA PNG composition (`v3`), independent audio mixing (`a1` 440 Hz + `a2` 880 Hz verified via direct FFmpeg bandpass probe), and all three approved templates (`editorial_title`, `lower_third`, `callout`).
+- **Remaining Gate 6 workstreams:** G6-C (browser preview/export parity — updating `PreviewMonitor.tsx` from single-clip `findActiveClipOnTrackKind()` to composite overlapping layers/transparent images and mix independent audio tracks matching export, plus browser comparison tests), G6-D (integrated reliability & security, including active export cancellation, genuine grant expiry, confirmed active-stream disconnect, exceptional stream-setup cleanup, resource exhaustion, and recovery), G6-E (physical `PERF-09` on reference hardware, PR #32), and G6-F (canonical 30-second demonstration).
