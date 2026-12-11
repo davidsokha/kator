@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -115,11 +116,41 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
     ).toThrow(/KATOR_CODEX_EFFORT/);
 
     expect(() =>
+      assertLiveExecutionAuthorized(
+        {
+          ...VALID_BASE_ENV,
+          KATOR_LIVE_EVAL_EXECUTE: '1',
+          KATOR_LIVE_PROVIDER_CONSENT: '1',
+          KATOR_PROVIDER_NETWORK_ID: 'net-1',
+          KATOR_PROVIDER_GATEWAY_IPV4: '10.0.0.1',
+          KATOR_PROVIDER_IMAGE_ID: 'img-1',
+          KATOR_CODEX_EFFORT: 'low',
+        },
+        parsed,
+      ),
+    ).toThrow(/KATOR_LIVE_EVAL_OUTPUT/);
+
+    expect(() =>
       validateEffectiveProviderPolicy({
         config: parsed,
         policy: { executionTimeoutMs: 25_000, codexReasoningEffort: 'high' },
       }),
     ).toThrow(/reasoning effort mismatch/i);
+
+    expect(() =>
+      assertLiveExecutionAuthorized(
+        {
+          ...VALID_BASE_ENV,
+          KATOR_LIVE_EVAL_EXECUTE: '1',
+          KATOR_LIVE_PROVIDER_CONSENT: '1',
+          KATOR_PROVIDER_NETWORK_ID: 'net-1',
+          KATOR_PROVIDER_GATEWAY_IPV4: '10.0.0.1',
+          KATOR_PROVIDER_IMAGE_ID: 'img-1',
+          KATOR_CODEX_EFFORT: 'low',
+        },
+        parsed,
+      ),
+    ).toThrow(/KATOR_LIVE_EVAL_OUTPUT/);
 
     expect(() =>
       validateEffectiveProviderPolicy({
@@ -503,5 +534,92 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
     expect(persisted.summary.passed).toBe(false);
     expect(persisted.budget.totalTurnsReserved).toBe(2);
     expect(persisted.repetitions).toHaveLength(2);
+  }, 30_000);
+
+  it('rejects wrong compiled source ranges with identical timebase rates and verifies built CLI imports', async () => {
+    const workDir = makeTempDir('kator-g5-harness-source-range-');
+    const config = parseAuthorizedLiveEvalConfig({
+      ...VALID_BASE_ENV,
+      KATOR_LIVE_EVAL_REPETITIONS: '1',
+    });
+
+    const report = await runEconomyEvaluation({
+      config,
+      workDir,
+      serverModule,
+      coreModule,
+      contractsModule,
+      createOfflineAdapter: (
+        _rep: number,
+        context: { hiddenGroundTruth: { expectedAssetOrder: string[] } },
+      ) =>
+        new ScriptedHarnessProvider(async (ctx) => {
+          const shotsRes = (await ctx.callTool('find_shots', {})) as {
+            assets: Array<{ assetId: string; candidates: Array<{ shotId: string }> }>;
+          };
+          const shotByAsset = new Map(
+            shotsRes.assets.map((a) => [a.assetId, a.candidates[0]!.shotId]),
+          );
+          await ctx.callTool('get_contact_sheet', { assetId: 'asset-01' });
+          await ctx.callTool('get_contact_sheet', { assetId: 'asset-02' });
+          await ctx.callTool('get_contact_sheet', { assetId: 'asset-03' });
+          await ctx.requestPermission(
+            'assemble_rough_cut',
+            'Assemble truncated source range',
+            'propose',
+          );
+          // Correct asset order & shotId, but truncated 1.5s source range instead of 4.0s candidate range.
+          const staged = (await ctx.callTool('assemble_rough_cut', {
+            baseRevision: ctx.baseRevision,
+            summary: 'Truncated source range rough cut',
+            mode: 'append',
+            segments: context.hiddenGroundTruth.expectedAssetOrder.map((assetId) => ({
+              assetId,
+              shotId: shotByAsset.get(assetId)!,
+              durationSeconds: 1.5,
+            })),
+            overlays: [
+              {
+                templateId: 'editorial_title',
+                atSeconds: 0.5,
+                durationSeconds: 1.5,
+                props: { text: 'Eval', subtitle: 'Wrong Range' },
+              },
+            ],
+          })) as { proposal: { proposalId: string } };
+          return {
+            message: 'Staged truncated range',
+            threadId: ctx.threadId,
+            stagedProposal: staged.proposal as never,
+            usage: {
+              available: false,
+              inputTokens: null,
+              outputTokens: null,
+              estimatedCostUsd: null,
+              latencyMs: 5,
+            },
+          };
+        }),
+    });
+
+    expect(report.summary.passed).toBe(false);
+    expect(report.repetitions[0]!.visualSelection.orderMatches).toBe(true);
+    expect(report.repetitions[0]!.visualSelection.shotIdsAndRangesValid).toBe(false);
+    expect(report.repetitions[0]!.passed).toBe(false);
+
+    // Built-artifact CLI smoke test: verify dynamic imports in run-live-economy-eval.mjs resolve.
+    const repoRoot = path.resolve(import.meta.dirname, '../../..');
+    const stdout = execFileSync(
+      'node',
+      ['tests/gate-5-harness/run-live-economy-eval.mjs', '--verify-imports'],
+      { cwd: repoRoot, encoding: 'utf8' },
+    );
+    const parsedSmoke = JSON.parse(stdout);
+    expect(parsedSmoke).toEqual({
+      status: 'imports_verified',
+      hasProjectManager: true,
+      hasCompareRationalTime: true,
+      hasSchemaVersion: true,
+    });
   }, 30_000);
 });

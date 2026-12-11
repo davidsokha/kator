@@ -190,6 +190,11 @@ export function assertLiveExecutionAuthorized(env = process.env, config = null) 
         `Live economy execution blocked: ${effortEnvKey} ("${String(envEffort)}") must match KATOR_LIVE_EVAL_EFFORT ("${config.effort}").`,
       );
     }
+    if (!config.outputPath) {
+      throw new Error(
+        'Live economy execution blocked: KATOR_LIVE_EVAL_OUTPUT is required for live execution.',
+      );
+    }
   }
 }
 
@@ -262,14 +267,9 @@ export function generateBlindEvalMediaFixtures(mediaDir, repetition, createRatio
   };
 }
 
-function sameRationalTime(a, b) {
-  return (
-    a &&
-    b &&
-    String(a.value) === String(b.value) &&
-    Number(a.rateNumerator) === Number(b.rateNumerator) &&
-    Number(a.rateDenominator) === Number(b.rateDenominator)
-  );
+function sameRationalTime(coreModule, a, b) {
+  if (!a || !b) return false;
+  return coreModule.compareRationalTime(a, b) === 0;
 }
 
 export async function validateGroundTruthRoughCut({
@@ -360,8 +360,8 @@ export async function validateGroundTruthRoughCut({
           typeof seg?.shotId === 'string' ? cand.shotId === seg.shotId : true;
         return (
           expectedShotMatch &&
-          sameRationalTime(clip.sourceIn, cand.sourceIn) &&
-          sameRationalTime(clip.sourceOut, cand.sourceOut)
+          sameRationalTime(coreModule, clip.sourceIn, cand.sourceIn) &&
+          sameRationalTime(coreModule, clip.sourceOut, cand.sourceOut)
         );
       });
       if (!matchingCandidate || seg?.assetId !== expectedAssetId) {
@@ -425,7 +425,12 @@ function captureCanonicalProjectSnapshot(projectDir, pm) {
     encoding: 'utf8',
   }).trim();
   const shotsDir = path.join(projectDir, 'shots');
-  const shotFiles = fs.existsSync(shotsDir) ? fs.readdirSync(shotsDir).sort() : [];
+  const shotFiles = fs.existsSync(shotsDir)
+    ? fs
+        .readdirSync(shotsDir)
+        .sort()
+        .map((name) => ({ name, sha256: sha256File(path.join(shotsDir, name)) }))
+    : [];
   return {
     activeRevision: pm.readState().metadata.activeRevision,
     filmHtml,
@@ -481,7 +486,9 @@ function buildReportPayload({
 function persistIncrementalReport(outputPath, report) {
   if (!outputPath) return;
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-  fs.writeFileSync(outputPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
+  const tmpPath = `${outputPath}.tmp-${String(process.pid)}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmpPath, outputPath);
 }
 
 export async function runEconomyEvaluation({
@@ -775,8 +782,30 @@ export async function runEconomyEvaluation({
   return flushReport();
 }
 
+export async function loadWorkspaceModules() {
+  const [serverModule, coreModule, contractsModule] = await Promise.all([
+    import('../../apps/server/dist/index.js'),
+    import('../../packages/kator-core/dist/index.js'),
+    import('../../packages/contracts/dist/index.js'),
+  ]);
+  return { serverModule, coreModule, contractsModule };
+}
+
 async function main() {
   const args = new Set(process.argv.slice(2));
+  if (args.has('--verify-imports')) {
+    const { serverModule, coreModule, contractsModule } = await loadWorkspaceModules();
+    console.log(
+      JSON.stringify({
+        status: 'imports_verified',
+        hasProjectManager: typeof serverModule.ProjectManager === 'function',
+        hasCompareRationalTime: typeof coreModule.compareRationalTime === 'function',
+        hasSchemaVersion: contractsModule.PHASE_0_PROJECT_SCHEMA_VERSION !== undefined,
+      }),
+    );
+    return;
+  }
+
   const config = parseAuthorizedLiveEvalConfig(process.env);
 
   if (!args.has('--execute')) {
@@ -801,11 +830,7 @@ async function main() {
   }
 
   assertLiveExecutionAuthorized(process.env, config);
-  const [serverModule, coreModule, contractsModule] = await Promise.all([
-    import('../../apps/server/dist/index.js'),
-    import('../../packages/core/dist/index.js'),
-    import('../../packages/contracts/dist/index.js'),
-  ]);
+  const { serverModule, coreModule, contractsModule } = await loadWorkspaceModules();
 
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-gate5-live-eval-'));
   const report = await runEconomyEvaluation({
