@@ -16,6 +16,14 @@ Version names are proposed sequencing, not delivery dates or promised capabiliti
 
 Owner-selected flagship launch workflows: Short-Drama → Khmer Reel and Informative / Infographic Explainer. See [shared P1 primitives and workflow sequencing](flagship-workflows.md). This selects product direction, not a new Phase 0 requirement or commitment to all advanced primitives in the first installable alpha. D12 remains the Phase 0 template set.
 
+**Phase 0 / Gate 6 sequencing split (owner-authorized 2026-12-13):** Development readiness is separated from formal release readiness so real-media workflow validation can proceed without waiting on full physical certification:
+
+1. **Gate 6 — Development readiness** (merged: export correctness, composition parity, reliability/security, secondary-video sync, frame-boundary seek, and frozen `PERF-09` diagnostic harness)
+2. **Canonical 30-second demonstration** (offline preparation and validation first; live provider calls require separate authorization)
+3. **Trial 1 — Short-Drama → Khmer Reel** (real-world workflow validation)
+4. **Trial 2 — Human-agent editing workflow** (practical usability validation)
+5. **Gate 6 — Release readiness (parallel track):** reference-hardware qualification, `10,000` seeded seeks, `2-hour` endurance, resource retention, and intermittent Linux synchronization remain mandatory before closing Gate 6 or certifying a release.
+
 Advanced color grading, native NLE, native playback/compositing engines, mobile editor, marketplace, cloud sync and AI footage generation are not committed roadmap items. Evaluate individually. Do not add features simply for parity with upstream or a conventional NLE.
 
 ## Decision register
