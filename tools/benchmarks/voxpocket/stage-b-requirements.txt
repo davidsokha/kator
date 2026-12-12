@@ -28,7 +28,7 @@ crcmod==1.7
 cryptography==51.0.1
 cycler==0.12.1
 cython==3.3.2
-datasets==3.6.0
+datasets==5.0.1
 decorator==5.3.2
 dill==0.3.8
 docstring-parser==0.18.0
