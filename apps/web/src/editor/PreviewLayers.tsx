@@ -106,6 +106,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   readonly isVideo: boolean;
   readonly previewUrl: string;
   readonly mediaOffset: number;
+  readonly frameIntervalSeconds?: number | undefined;
   readonly isPlaying: boolean;
   readonly seekVersion: number;
   readonly seekIntent: SeekIntent;
@@ -116,6 +117,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     isVideo,
     previewUrl,
     mediaOffset,
+    frameIntervalSeconds,
     isPlaying,
     seekVersion,
     seekIntent,
@@ -160,6 +162,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
         if (isVideo && seekScheduler) {
           seekScheduler.requestSeek(el as unknown as HTMLVideoElement, target, {
             intent: 'commit',
+            frameIntervalSeconds,
           });
         } else {
           try {
@@ -195,6 +198,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
           syncPlayingFollowerDrift(el, target, nowMs, lastResyncMsRef, (seekTarget) => {
             seekScheduler.requestSeek(el as unknown as HTMLVideoElement, seekTarget, {
               intent: 'commit',
+              frameIntervalSeconds,
             });
           });
         } else {
@@ -211,7 +215,10 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     const target = isExplicitSeek ? offsetRef.current : mediaOffset;
     if (isVideo && seekScheduler) {
       const intent: SeekIntent = isExplicitSeek ? seekIntent : 'scrub';
-      seekScheduler.requestSeek(el as unknown as HTMLVideoElement, target, { intent });
+      seekScheduler.requestSeek(el as unknown as HTMLVideoElement, target, {
+        intent,
+        frameIntervalSeconds,
+      });
       return;
     }
 
@@ -304,11 +311,16 @@ export function OverlayVisualLayer({
   onMediaError,
 }: OverlayVisualLayerProps) {
   const isVideo = item.media?.kind === 'video';
+  const frameIntervalSeconds =
+    isVideo && item.media && item.media.timebaseNumerator > 0 && item.media.timebaseDenominator > 0
+      ? item.media.timebaseDenominator / item.media.timebaseNumerator
+      : undefined;
   const sync = useSecondaryMediaSync<HTMLVideoElement>({
     enabled: isVideo,
     isVideo: true,
     previewUrl,
     mediaOffset: item.sourceInSeconds + item.offsetSeconds,
+    frameIntervalSeconds,
     isPlaying,
     seekVersion,
     seekIntent,

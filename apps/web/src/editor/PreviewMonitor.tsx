@@ -382,12 +382,22 @@ export function PreviewMonitor({
     );
   }
 
+  const activeVideoFrameIntervalSeconds =
+    active?.media?.kind === 'video' &&
+    active.media.timebaseNumerator > 0 &&
+    active.media.timebaseDenominator > 0
+      ? active.media.timebaseDenominator / active.media.timebaseNumerator
+      : undefined;
+
   function requestVideoSeek(
     video: HTMLVideoElement,
     rawOffset: number,
     intent: SeekIntent = 'commit',
   ) {
-    seekScheduler.requestSeek(video, rawOffset, { intent });
+    seekScheduler.requestSeek(video, rawOffset, {
+      intent,
+      frameIntervalSeconds: activeVideoFrameIntervalSeconds,
+    });
   }
 
   // Lazily load bounded contact-sheet metadata for the active video asset on low profile.
