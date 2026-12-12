@@ -140,7 +140,7 @@ threadpoolctl==3.8.0
 tiktoken==0.14.0
 tokenizers==0.22.2
 tomlkit==0.14.0
-torch==2.8.0+cu128
+torch==2.13.0
 torch-complex==0.4.4
 torchaudio==2.8.0+cu128
 torchcodec==1.0.0
