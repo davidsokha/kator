@@ -2,19 +2,36 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error ESM harness helper without .d.ts
 import { evaluatePerf09Checks, percentile } from '../../tests/gate-6-harness/perf09-evaluator.mjs';
 
-function validFullReport(overrides: Record<string, unknown> = {}) {
+function validFullPhysicalReport(overrides: Record<string, unknown> = {}) {
   return {
     provenance: {
       recordedAt: '2026-12-12T00:00:00.000Z',
       mode: 'full',
       gitSha: 'deadbeef',
-      hardware: { os: 'Windows 11', cpu: 'i5-8250U', ramGb: 8 },
+      platform: 'win32',
       chromeVersion: 'Chrome/131.0.0.0',
+      chromeArgs: ['--remote-debugging-port=9422', '--window-size=1440,900'],
+      hardware: {
+        os: 'Microsoft Windows 11 Home',
+        cpu: 'Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz',
+        ramGb: 8,
+        gpus: [{ name: 'Intel(R) UHD Graphics 620', driver: '31.0.101.2111' }],
+      },
+    },
+    config: {
+      MODE: 'full',
+      SEEDED_SEEKS: 10000,
+      DRAG_SECONDS: 300,
+      PLAYBACK_SECONDS: 60,
+      STARTUP_RUNS: 3,
+      LIFECYCLE_CYCLES: 3,
+      ENDURANCE_SECONDS: 7200,
     },
     startup: {
       coldStartupRunsMs: [1400, 1500, 1600],
       coldStartupMedianMs: 1500,
     },
+    cohortRuns: [{ run: 1 }, { run: 2 }, { run: 3 }],
     memoryPrivateWorkingSetMb: {
       source: 'win32_WorkingSetPrivate',
       idleMedianMb: 240,
@@ -23,6 +40,8 @@ function validFullReport(overrides: Record<string, unknown> = {}) {
     seeks: {
       mediaErrors: 0,
       stuckSeeks: 0,
+      undispatchedCommits: 0,
+      assetMismatchCount: 0,
       playheadFeedbackCount: 50,
       playheadFeedbackP95Ms: 18,
       warmIntraCount: 102,
@@ -30,10 +49,10 @@ function validFullReport(overrides: Record<string, unknown> = {}) {
       warmCrossCount: 108,
       warmCrossP95Ms: 280,
       presentedFrameCount: 210,
-      presentedFrameMaxErrorSec: 0.0333,
+      presentedFrameMaxErrorSec: 0.008,
     },
-    playbackSingleTrack: { fps: 29.8, droppedPct: 0.2 },
-    playbackMultiTrack: { fps: 29.5, droppedPct: 0.5 },
+    playbackSingleTrack: { elapsedSec: 60.1, fps: 29.8, droppedPct: 0.2 },
+    playbackMultiTrack: { elapsedSec: 60.1, fps: 29.5, droppedPct: 0.5 },
     sync: { sampleCount: 100, skippedFollowerSamples: 0, maxAbsDriftMs: 38.4 },
     crashes: {
       browserCrashed: false,
@@ -43,133 +62,161 @@ function validFullReport(overrides: Record<string, unknown> = {}) {
     },
     lifecycleRecovery: { cyclesRequested: 3, cyclesCompleted: 3, failures: 0 },
     endurance: {
-      configuredSec: 0,
-      cyclesCompleted: 0,
+      configuredSec: 7200,
+      actualDurationSec: 7205,
+      cyclesCompleted: 20,
+      sampleCount: 1200,
       failures: 0,
       crashes: 0,
-      memoryGrowthMb: null,
+      earlyWindowMedianMb: 300,
+      lateWindowMedianMb: 340,
+      memoryGrowthMb: 40,
     },
     ...overrides,
   };
 }
 
 describe('PERF-09 strict acceptance evaluator', () => {
-  it('passes only when every full-mode criterion meets thresholds and sample minimums', () => {
-    const res = evaluatePerf09Checks(validFullReport());
+  it('passes only when every full-mode physical criterion, endurance, and provenance pass', () => {
+    const res = evaluatePerf09Checks(validFullPhysicalReport());
     expect(res.overall).toBe('PASS');
-    expect(res.checks.endurance).toBe('NOT_RUN');
+    expect(res.checks.endurance).toBe('PASS');
+    expect(res.checks.referenceHardwareProvenance).toBe('PASS');
   });
 
-  it('enforces the 1,000 MB decimal editing memory ceiling (rejects 1,001 MB)', () => {
-    const base = validFullReport();
-    const res = evaluatePerf09Checks({
+  it('distinguishes quick Linux smoke runs (SMOKE_PASS, never PASS) from physical acceptance', () => {
+    const base = validFullPhysicalReport();
+    const smoke = evaluatePerf09Checks({
+      ...base,
+      provenance: {
+        ...base.provenance,
+        mode: 'quick',
+        platform: 'linux',
+        chromeArgs: ['--headless=new'],
+        hardware: { os: 'linux', cpu: 'test', ramGb: 16, gpus: [] },
+      },
+      config: { MODE: 'quick', SEEDED_SEEKS: 30, DRAG_SECONDS: 4, PLAYBACK_SECONDS: 4 },
+      startup: { coldStartupRunsMs: [1500], coldStartupMedianMs: 1500 },
+      cohortRuns: [{ run: 1 }],
+      seeks: {
+        ...base.seeks,
+        warmIntraCount: 6,
+        warmCrossCount: 3,
+        presentedFrameCount: 9,
+      },
+      playbackSingleTrack: { elapsedSec: 4, fps: 29.8, droppedPct: 0 },
+      playbackMultiTrack: { elapsedSec: 4, fps: 29.5, droppedPct: 0 },
+      lifecycleRecovery: { cyclesRequested: 1, cyclesCompleted: 1, failures: 0 },
+      endurance: { configuredSec: 0 },
+    });
+    expect(smoke.overall).toBe('SMOKE_PASS');
+    expect(smoke.checks.referenceHardwareProvenance).toBe('SMOKE_ONLY');
+    expect(smoke.checks.endurance).toBe('SMOKE_NOT_RUN');
+  });
+
+  it('rejects full runs without endurance, with only 1 endurance cycle, or exceeding max(50 MB, 10%) growth', () => {
+    const base = validFullPhysicalReport();
+
+    const noEndurance = evaluatePerf09Checks({
+      ...base,
+      endurance: { configuredSec: 0, actualDurationSec: 0, cyclesCompleted: 0, sampleCount: 0 },
+    });
+    expect(noEndurance.checks.endurance).toBe('UNAVAILABLE');
+    expect(noEndurance.overall).toBe('FAIL');
+
+    const oneCycle = evaluatePerf09Checks({
+      ...base,
+      endurance: { ...base.endurance, cyclesCompleted: 1 },
+    });
+    expect(oneCycle.checks.endurance).toBe('UNAVAILABLE');
+    expect(oneCycle.overall).toBe('FAIL');
+
+    // 300 MB baseline -> max(50, 30) = 50 MB allowed; 51 MB growth must fail
+    const over50 = evaluatePerf09Checks({
+      ...base,
+      endurance: { ...base.endurance, earlyWindowMedianMb: 300, lateWindowMedianMb: 351 },
+    });
+    expect(over50.checks.endurance).toBe('FAIL');
+    expect(over50.overall).toBe('FAIL');
+
+    // 600 MB baseline -> max(50, 60) = 60 MB allowed; 60 MB passes, 61 MB fails
+    const at10Pct = evaluatePerf09Checks({
+      ...base,
+      endurance: { ...base.endurance, earlyWindowMedianMb: 600, lateWindowMedianMb: 660 },
+    });
+    expect(at10Pct.checks.endurance).toBe('PASS');
+
+    const over10Pct = evaluatePerf09Checks({
+      ...base,
+      endurance: { ...base.endurance, earlyWindowMedianMb: 600, lateWindowMedianMb: 661 },
+    });
+    expect(over10Pct.checks.endurance).toBe('FAIL');
+    expect(over10Pct.overall).toBe('FAIL');
+  });
+
+  it('rejects missing reference-hardware provenance, shortened stress/playback, and missing crash counters', () => {
+    const base = validFullPhysicalReport();
+
+    const linuxFull = evaluatePerf09Checks({
+      ...base,
+      provenance: { ...base.provenance, platform: 'linux', chromeArgs: ['--headless=new'] },
+    });
+    expect(linuxFull.checks.referenceHardwareProvenance).toBe('FAIL');
+    expect(linuxFull.overall).toBe('FAIL');
+
+    const shortStress = evaluatePerf09Checks({
+      ...base,
+      config: { ...base.config, SEEDED_SEEKS: 500, DRAG_SECONDS: 60 },
+      playbackSingleTrack: { elapsedSec: 10, fps: 29.8, droppedPct: 0 },
+    });
+    expect(shortStress.checks.seededSeekStressCount).toBe('FAIL');
+    expect(shortStress.checks.continuousDragDuration).toBe('FAIL');
+    expect(shortStress.checks.singleTrackDuration).toBe('FAIL');
+    expect(shortStress.overall).toBe('FAIL');
+
+    const missingCrashes = evaluatePerf09Checks({
+      ...base,
+      crashes: {
+        browserCrashed: false,
+        targetCrashed: false,
+        serverExitedEarly: false,
+        gpuProcessRestarts: null,
+      },
+    });
+    expect(missingCrashes.checks.zeroCrashesAndStuckSeeks).toBe('UNAVAILABLE');
+    expect(missingCrashes.overall).toBe('FAIL');
+  });
+
+  it('enforces adjacent-frame rejection (<= 17 ms), asset identity, undispatched commits, and 1,000 MB memory', () => {
+    const base = validFullPhysicalReport();
+
+    const adjacentFrame = evaluatePerf09Checks({
+      ...base,
+      seeks: { ...base.seeks, presentedFrameMaxErrorSec: 0.0333 },
+    });
+    expect(adjacentFrame.checks.presentedFrameIdentity).toBe('FAIL');
+    expect(adjacentFrame.overall).toBe('FAIL');
+
+    const mismatch = evaluatePerf09Checks({
+      ...base,
+      seeks: { ...base.seeks, assetMismatchCount: 1 },
+    });
+    expect(mismatch.checks.presentedFrameIdentity).toBe('FAIL');
+    expect(mismatch.overall).toBe('FAIL');
+
+    const undispatched = evaluatePerf09Checks({
+      ...base,
+      seeks: { ...base.seeks, undispatchedCommits: 1 },
+    });
+    expect(undispatched.checks.presentedFrameIdentity).toBe('FAIL');
+    expect(undispatched.overall).toBe('FAIL');
+
+    const overMem = evaluatePerf09Checks({
       ...base,
       memoryPrivateWorkingSetMb: { ...base.memoryPrivateWorkingSetMb, editPeakTotalMb: 1001 },
     });
-    expect(res.checks.editPeakMemoryMb).toBe('FAIL');
-    expect(res.overall).toBe('FAIL');
-  });
-
-  it('rejects insufficient warm seek counts (< 100) and insufficient startup runs (< 3) in full mode', () => {
-    const base = validFullReport();
-    const lowIntra = evaluatePerf09Checks({
-      ...base,
-      seeks: { ...base.seeks, warmIntraCount: 99 },
-    });
-    expect(lowIntra.checks.warmIntraSeekP95Ms).toBe('UNAVAILABLE');
-    expect(lowIntra.overall).toBe('FAIL');
-
-    const lowCross = evaluatePerf09Checks({
-      ...base,
-      seeks: { ...base.seeks, warmCrossCount: 99 },
-    });
-    expect(lowCross.checks.warmCrossSeekP95Ms).toBe('UNAVAILABLE');
-    expect(lowCross.overall).toBe('FAIL');
-
-    const lowStartup = evaluatePerf09Checks({
-      ...base,
-      startup: { coldStartupRunsMs: [1400, 1500], coldStartupMedianMs: 1450 },
-    });
-    expect(lowStartup.checks.coldStartupMedianMs).toBe('UNAVAILABLE');
-    expect(lowStartup.overall).toBe('FAIL');
-  });
-
-  it('rejects presented-frame identity errors above 50 ms or missing presented frames', () => {
-    const base = validFullReport();
-    const badFrame = evaluatePerf09Checks({
-      ...base,
-      seeks: { ...base.seeks, presentedFrameMaxErrorSec: 0.08 },
-    });
-    expect(badFrame.checks.presentedFrameIdentity).toBe('FAIL');
-    expect(badFrame.overall).toBe('FAIL');
-
-    const missingFrames = evaluatePerf09Checks({
-      ...base,
-      seeks: { ...base.seeks, presentedFrameCount: 150 },
-    });
-    expect(missingFrames.checks.presentedFrameIdentity).toBe('UNAVAILABLE');
-    expect(missingFrames.overall).toBe('FAIL');
-  });
-
-  it('rejects separated single-track or multi-track playback regressions and skipped sync followers', () => {
-    const base = validFullReport();
-    const badSingle = evaluatePerf09Checks({
-      ...base,
-      playbackSingleTrack: { fps: 28.5, droppedPct: 0.2 },
-    });
-    expect(badSingle.checks.singleTrackPlaybackFps).toBe('FAIL');
-    expect(badSingle.overall).toBe('FAIL');
-
-    const badMultiDrop = evaluatePerf09Checks({
-      ...base,
-      playbackMultiTrack: { fps: 29.5, droppedPct: 1.5 },
-    });
-    expect(badMultiDrop.checks.multiTrackDroppedPct).toBe('FAIL');
-    expect(badMultiDrop.overall).toBe('FAIL');
-
-    const skippedSync = evaluatePerf09Checks({
-      ...base,
-      sync: { sampleCount: 100, skippedFollowerSamples: 1, maxAbsDriftMs: 25 },
-    });
-    expect(skippedSync.checks.syncMaxAbsDriftMs).toBe('FAIL');
-    expect(skippedSync.overall).toBe('FAIL');
-  });
-
-  it('enforces endurance failures, memory growth (> 150 MB), crashes, stuck seeks, and lifecycle failures', () => {
-    const base = validFullReport();
-    const enduranceBase = {
-      ...base,
-      provenance: { ...base.provenance, mode: 'endurance' },
-      endurance: {
-        configuredSec: 7200,
-        cyclesCompleted: 20,
-        failures: 0,
-        crashes: 0,
-        memoryGrowthMb: 40,
-      },
-    };
-    expect(evaluatePerf09Checks(enduranceBase).overall).toBe('PASS');
-
-    const memLeak = evaluatePerf09Checks({
-      ...enduranceBase,
-      endurance: { ...enduranceBase.endurance, memoryGrowthMb: 151 },
-    });
-    expect(memLeak.checks.endurance).toBe('FAIL');
-    expect(memLeak.overall).toBe('FAIL');
-
-    const stuckSeek = evaluatePerf09Checks({
-      ...base,
-      seeks: { ...base.seeks, stuckSeeks: 1 },
-    });
-    expect(stuckSeek.checks.zeroCrashesAndStuckSeeks).toBe('FAIL');
-    expect(stuckSeek.overall).toBe('FAIL');
-
-    const lifecycleFail = evaluatePerf09Checks({
-      ...base,
-      lifecycleRecovery: { cyclesRequested: 3, cyclesCompleted: 2, failures: 1 },
-    });
-    expect(lifecycleFail.checks.lifecycleRecovery).toBe('FAIL');
-    expect(lifecycleFail.overall).toBe('FAIL');
+    expect(overMem.checks.editPeakMemoryMb).toBe('FAIL');
+    expect(overMem.overall).toBe('FAIL');
   });
 
   it('computes percentiles accurately', () => {

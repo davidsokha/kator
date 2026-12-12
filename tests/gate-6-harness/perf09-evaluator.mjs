@@ -12,16 +12,23 @@ export function buildPerf09Thresholds(mode) {
     playheadFeedbackP95Ms: 33,
     warmIntraSeekP95Ms: 250,
     warmCrossSeekP95Ms: 500,
-    maxPresentedFrameErrorSec: 0.05,
+    maxPresentedFrameErrorSec: 0.017, // < 0.5 of a 33.33 ms (30 fps) frame
     playbackMinFps: 29,
     playbackMaxDroppedPct: 1,
     syncMaxAbsDriftMs: 60,
-    enduranceMaxMemoryGrowthMb: 150,
+    minPlaybackElapsedSec: isQuick ? 3 : 58,
+    minSeededSeeks: isQuick ? 20 : 10000,
+    minDragSeconds: isQuick ? 3 : 300,
+    minEnduranceSeconds: isQuick ? 0 : 7200,
+    minEnduranceCycles: isQuick ? 0 : 10,
+    minEnduranceSamples: isQuick ? 0 : 100,
     minStartupRuns: isQuick ? 1 : 3,
+    minCohortRuns: isQuick ? 1 : 3,
     minWarmIntraSamples: isQuick ? 5 : 100,
     minWarmCrossSamples: isQuick ? 2 : 100,
     minPlayheadSamples: isQuick ? 5 : 20,
     minSyncSamples: isQuick ? 5 : 20,
+    minLifecycleCycles: isQuick ? 1 : 3,
   };
 }
 
@@ -34,6 +41,7 @@ export function percentile(values, p) {
 
 export function evaluatePerf09Checks(report) {
   const mode = report?.provenance?.mode ?? 'full';
+  const isQuick = mode === 'quick';
   const thresholds = buildPerf09Thresholds(mode);
   const checks = {};
 
@@ -50,12 +58,36 @@ export function evaluatePerf09Checks(report) {
     return actual >= limit ? 'PASS' : 'FAIL';
   };
 
+  // 1. Reference-hardware provenance (required for full physical acceptance)
+  const hw = report?.provenance?.hardware;
+  const chromeArgs = Array.isArray(report?.provenance?.chromeArgs)
+    ? report.provenance.chromeArgs
+    : [];
+  const hasPhysicalProvenance =
+    report?.provenance?.platform === 'win32' &&
+    !chromeArgs.includes('--headless=new') &&
+    Boolean(hw?.os) &&
+    Boolean(hw?.cpu) &&
+    Array.isArray(hw?.gpus) &&
+    hw.gpus.length > 0 &&
+    Boolean(report?.provenance?.chromeVersion);
+  checks.referenceHardwareProvenance = isQuick
+    ? hw?.os && hw?.cpu
+      ? 'SMOKE_ONLY'
+      : 'UNAVAILABLE'
+    : hasPhysicalProvenance
+      ? 'PASS'
+      : 'FAIL';
+
+  // 2. Cold startup median
   const startupRuns = report.startup?.coldStartupRunsMs?.length ?? 0;
   checks.coldStartupMedianMs = evalMax(
     report.startup?.coldStartupMedianMs,
     thresholds.coldStartupMedianMs,
     startupRuns >= thresholds.minStartupRuns,
   );
+
+  // 3. Private resident memory
   checks.idleMemoryMb = evalMax(
     report.memoryPrivateWorkingSetMb?.idleMedianMb,
     thresholds.idleMemoryMb,
@@ -64,6 +96,9 @@ export function evaluatePerf09Checks(report) {
     report.memoryPrivateWorkingSetMb?.editPeakTotalMb,
     thresholds.editPeakMemoryMb,
   );
+
+  // 4. Playhead feedback & warm seek cohorts across comparable runs
+  checks.comparableCohortRuns = evalMin(report.cohortRuns?.length, thresholds.minCohortRuns);
   checks.playheadFeedbackP95Ms = evalMax(
     report.seeks?.playheadFeedbackP95Ms,
     thresholds.playheadFeedbackP95Ms,
@@ -79,13 +114,29 @@ export function evaluatePerf09Checks(report) {
     thresholds.warmCrossSeekP95Ms,
     (report.seeks?.warmCrossCount ?? 0) >= thresholds.minWarmCrossSamples,
   );
-  const minPresented = thresholds.minWarmIntraSamples + thresholds.minWarmCrossSamples;
-  checks.presentedFrameIdentity = evalMax(
-    report.seeks?.presentedFrameMaxErrorSec,
-    thresholds.maxPresentedFrameErrorSec,
-    (report.seeks?.presentedFrameCount ?? 0) >= minPresented,
-  );
 
+  // 5. Committed source-frame identity (< 0.5 frame at 30 fps) & zero undispatched commits
+  const minPresented = thresholds.minWarmIntraSamples + thresholds.minWarmCrossSamples;
+  const assetMismatch = (report.seeks?.assetMismatchCount ?? 0) > 0;
+  const undispatched = (report.seeks?.undispatchedCommits ?? 0) > 0;
+  checks.presentedFrameIdentity =
+    assetMismatch || undispatched
+      ? 'FAIL'
+      : evalMax(
+          report.seeks?.presentedFrameMaxErrorSec,
+          thresholds.maxPresentedFrameErrorSec,
+          (report.seeks?.presentedFrameCount ?? 0) >= minPresented,
+        );
+
+  // 6. Stress counts & durations
+  checks.seededSeekStressCount = evalMin(report.config?.SEEDED_SEEKS, thresholds.minSeededSeeks);
+  checks.continuousDragDuration = evalMin(report.config?.DRAG_SECONDS, thresholds.minDragSeconds);
+
+  // 7. Separated single-track & multi-track 540p/30fps playback
+  checks.singleTrackDuration = evalMin(
+    report.playbackSingleTrack?.elapsedSec,
+    thresholds.minPlaybackElapsedSec,
+  );
   checks.singleTrackPlaybackFps = evalMin(
     report.playbackSingleTrack?.fps,
     thresholds.playbackMinFps,
@@ -94,12 +145,17 @@ export function evaluatePerf09Checks(report) {
     report.playbackSingleTrack?.droppedPct,
     thresholds.playbackMaxDroppedPct,
   );
+  checks.multiTrackDuration = evalMin(
+    report.playbackMultiTrack?.elapsedSec,
+    thresholds.minPlaybackElapsedSec,
+  );
   checks.multiTrackPlaybackFps = evalMin(report.playbackMultiTrack?.fps, thresholds.playbackMinFps);
   checks.multiTrackDroppedPct = evalMax(
     report.playbackMultiTrack?.droppedPct,
     thresholds.playbackMaxDroppedPct,
   );
 
+  // 8. Multi-layer synchronization
   checks.syncMaxAbsDriftMs =
     (report.sync?.skippedFollowerSamples ?? 0) > 0
       ? 'FAIL'
@@ -109,52 +165,76 @@ export function evaluatePerf09Checks(report) {
           (report.sync?.sampleCount ?? 0) >= thresholds.minSyncSamples,
         );
 
-  checks.zeroCrashesAndStuckSeeks =
-    report.crashes?.browserCrashed ||
-    report.crashes?.targetCrashed ||
-    (report.crashes?.gpuProcessRestarts ?? 0) > 0 ||
-    report.crashes?.serverExitedEarly ||
-    (report.seeks?.stuckSeeks ?? 0) > 0 ||
-    (report.seeks?.mediaErrors ?? 0) > 0
+  // 9. Complete crash observations (missing/null counters fail closed)
+  const crashes = report.crashes;
+  const crashCountersComplete =
+    crashes !== undefined &&
+    crashes !== null &&
+    typeof crashes.browserCrashed === 'boolean' &&
+    typeof crashes.targetCrashed === 'boolean' &&
+    typeof crashes.serverExitedEarly === 'boolean' &&
+    typeof crashes.gpuProcessRestarts === 'number' &&
+    Number.isFinite(crashes.gpuProcessRestarts);
+  checks.zeroCrashesAndStuckSeeks = !crashCountersComplete
+    ? 'UNAVAILABLE'
+    : crashes.browserCrashed ||
+        crashes.targetCrashed ||
+        crashes.gpuProcessRestarts > 0 ||
+        crashes.serverExitedEarly ||
+        (report.seeks?.stuckSeeks ?? 0) > 0 ||
+        (report.seeks?.mediaErrors ?? 0) > 0
       ? 'FAIL'
       : 'PASS';
 
-  const reqCycles = report.lifecycleRecovery?.cyclesRequested ?? 0;
+  // 10. Repeated project open/close lifecycle recovery
   checks.lifecycleRecovery =
-    reqCycles > 0 &&
-    report.lifecycleRecovery?.cyclesCompleted === reqCycles &&
+    (report.lifecycleRecovery?.cyclesRequested ?? 0) >= thresholds.minLifecycleCycles &&
+    report.lifecycleRecovery?.cyclesCompleted === report.lifecycleRecovery?.cyclesRequested &&
     (report.lifecycleRecovery?.failures ?? 0) === 0
       ? 'PASS'
       : 'FAIL';
 
-  if (mode === 'endurance' || (report.endurance?.configuredSec ?? 0) > 0) {
-    if ((report.endurance?.cyclesCompleted ?? 0) <= 0) {
-      checks.endurance = 'UNAVAILABLE';
-    } else if (
-      (report.endurance?.failures ?? 0) > 0 ||
-      (report.endurance?.crashes ?? 0) > 0 ||
-      report.endurance?.memoryGrowthMb === null ||
-      report.endurance?.memoryGrowthMb === undefined ||
-      report.endurance.memoryGrowthMb > thresholds.enduranceMaxMemoryGrowthMb
+  // 11. 2-hour endurance (minutes 10-20 vs 110-120 equivalent-phase medians; max(50 MB, 10%))
+  if (isQuick && (report.endurance?.configuredSec ?? 0) === 0) {
+    checks.endurance = 'SMOKE_NOT_RUN';
+  } else {
+    const e = report.endurance ?? {};
+    const earlyMb = e.earlyWindowMedianMb;
+    const lateMb = e.lateWindowMedianMb;
+    const growthMb =
+      typeof earlyMb === 'number' && typeof lateMb === 'number'
+        ? Number((lateMb - earlyMb).toFixed(1))
+        : null;
+    const allowedGrowthMb =
+      typeof earlyMb === 'number' ? Number(Math.max(50, earlyMb * 0.1).toFixed(1)) : null;
+
+    if (
+      (e.actualDurationSec ?? 0) < thresholds.minEnduranceSeconds ||
+      (e.cyclesCompleted ?? 0) < thresholds.minEnduranceCycles ||
+      (e.sampleCount ?? 0) < thresholds.minEnduranceSamples ||
+      growthMb === null ||
+      allowedGrowthMb === null
     ) {
+      checks.endurance = 'UNAVAILABLE';
+    } else if ((e.failures ?? 0) > 0 || (e.crashes ?? 0) > 0 || growthMb > allowedGrowthMb) {
       checks.endurance = 'FAIL';
     } else {
       checks.endurance = 'PASS';
     }
-  } else {
-    checks.endurance = 'NOT_RUN';
   }
 
-  const requiredStatuses = Object.entries(checks)
-    .filter(([, v]) => v !== 'NOT_RUN')
-    .map(([, v]) => v);
-  const overall = requiredStatuses.includes('FAIL')
-    ? 'FAIL'
-    : mode !== 'quick' && requiredStatuses.includes('UNAVAILABLE')
+  const statuses = Object.values(checks);
+  const hasFail = statuses.includes('FAIL');
+  const hasUnavailable = statuses.includes('UNAVAILABLE');
+  const overall = isQuick
+    ? hasFail
       ? 'FAIL'
-      : requiredStatuses.includes('UNAVAILABLE')
+      : hasUnavailable
         ? 'INCOMPLETE'
-        : 'PASS';
+        : 'SMOKE_PASS'
+    : hasFail || hasUnavailable
+      ? 'FAIL'
+      : 'PASS';
 
   return { checks, thresholds, overall };
 }
