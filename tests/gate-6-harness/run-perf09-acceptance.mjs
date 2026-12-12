@@ -1538,7 +1538,7 @@ async function main() {
           }
           await sleep(2000);
         }
-        await seedComposition(katorRun.connectionPayload, 'multiTrack60s');
+        await seedComposition(katorRun.connectionPayload, 'seekStress');
         await cdp.send('Page.reload', { ignoreCache: true });
         rulerRect = await waitForEditorReady(cdp, katorRun.connectionPayload);
         await waitForPrimaryMediaReady(cdp);
