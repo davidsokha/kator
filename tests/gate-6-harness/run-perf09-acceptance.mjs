@@ -1191,6 +1191,9 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
     const poll = await cdp.eval(`(() => {
       const vis = window.__perf09PlayStartVisible;
       const stage = document.querySelector('.kator-preview-stage');
+      if (document.visibilityState !== 'visible' || (!${HEADLESS ? 'true' : 'false'} && !document.hasFocus())) {
+        window.__perf09PlaybackInterrupted = true;
+      }
       const isVisible = (el) => {
         if (!el || !el.isConnected) return false;
         const st = getComputedStyle(el);
@@ -1295,6 +1298,7 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
         occluded: Boolean(occluded),
         occludedBy: occludedBy ?? null,
         visibleThroughout: Boolean(visibleThroughout),
+        interrupted: Boolean(window.__perf09PlaybackInterrupted),
       };
     };
 
@@ -1329,6 +1333,7 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
     compositorFps: null,
     occluded: false,
     visibleThroughout: false,
+    interrupted: false,
     sameElement: false,
   };
   if (after && after.samePrimary && after.visible) {
@@ -1402,10 +1407,26 @@ async function main() {
     usingProxySrc: false,
   };
   const idleSamples = [];
+  const postSeekIdleSamples = [];
   const singleTrackEditSamples = [];
   const multiTrackEditSamples = [];
   const postCloseSamples = [];
+  const postReopenSamples = [];
+  const interruptedWorkloads = new Set();
   let memorySource = 'unavailable';
+
+  const isPageUninterrupted = async (client) => {
+    if (!client) return false;
+    try {
+      return Boolean(
+        await client.eval(
+          `document.visibilityState === 'visible' && (${HEADLESS ? 'true' : 'false'} || document.hasFocus())`,
+        ),
+      );
+    } catch {
+      return false;
+    }
+  };
 
   let katorRun = null;
   let chrome = null;
@@ -1497,6 +1518,32 @@ async function main() {
       coldStartupRunsMs.push(Date.now() - t0);
       await waitForPrimaryMediaReady(cdp);
 
+      if (run === STARTUP_RUNS - 1) {
+        // Measure initial idle memory on the specified small paused project (no active jobs, before seek cohorts).
+        await seedComposition(katorRun.connectionPayload, 'singleTrack60s');
+        await cdp.send('Page.reload', { ignoreCache: true });
+        await waitForEditorReady(cdp, katorRun.connectionPayload);
+        await waitForPrimaryMediaReady(cdp);
+        await sleep(IDLE_STABILIZE_SEC * 1000);
+        const initialIdleEnd = Date.now() + IDLE_SAMPLE_SEC * 1000;
+        while (Date.now() < initialIdleEnd) {
+          if (!(await isPageUninterrupted(cdp))) {
+            interruptedWorkloads.add('idle');
+          }
+          const m = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
+          if (m) {
+            memorySource = m.source;
+            idleSamples.push(m.totalPrivateWsMb);
+            for (const gp of m.gpuPids || []) observedGpuPids.add(gp);
+          }
+          await sleep(2000);
+        }
+        await seedComposition(katorRun.connectionPayload, 'multiTrack60s');
+        await cdp.send('Page.reload', { ignoreCache: true });
+        rulerRect = await waitForEditorReady(cdp, katorRun.connectionPayload);
+        await waitForPrimaryMediaReady(cdp);
+      }
+
       await installTelemetryHooks(cdp);
       const beforeIntra = telemetryAcc.warmIntraLatenciesMs.length;
       const beforeCross = telemetryAcc.warmCrossLatenciesMs.length;
@@ -1528,14 +1575,17 @@ async function main() {
       }
     }
 
-    // Idle memory stabilization & sampling
+    // Post-seek idle memory stabilization & sampling (retained separately as resource-retention evidence)
     await sleep(IDLE_STABILIZE_SEC * 1000);
     const idleEnd = Date.now() + IDLE_SAMPLE_SEC * 1000;
     while (Date.now() < idleEnd) {
+      if (!(await isPageUninterrupted(cdp))) {
+        interruptedWorkloads.add('postSeekIdle');
+      }
       const m = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
       if (m) {
         memorySource = m.source;
-        idleSamples.push(m.totalPrivateWsMb);
+        postSeekIdleSamples.push(m.totalPrivateWsMb);
         for (const gp of m.gpuPids || []) observedGpuPids.add(gp);
       }
       await sleep(2000);
@@ -1653,6 +1703,9 @@ async function main() {
         if (m) singleTrackEditSamples.push(m);
       },
     });
+    if (singleTrackResult.playback.interrupted) {
+      interruptedWorkloads.add('singleTrackPlayback');
+    }
     const mSingleEnd = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
     if (mSingleEnd) singleTrackEditSamples.push(mSingleEnd);
     await flushPageTelemetry(cdp, telemetryAcc, { recordCohorts: false });
@@ -1669,6 +1722,9 @@ async function main() {
         if (m) multiTrackEditSamples.push(m);
       },
     });
+    if (multiTrackResult.playback.interrupted) {
+      interruptedWorkloads.add('multiTrackPlayback');
+    }
     await flushPageTelemetry(cdp, telemetryAcc, { recordCohorts: false });
 
     // Optional 2-hour endurance loop with <= 5 s timestamped sampling & minutes 10-20 vs 110-120 windows
@@ -1810,6 +1866,9 @@ async function main() {
         }
 
         const mReopen = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
+        if (mReopen) {
+          postReopenSamples.push(mReopen.totalPrivateWsMb);
+        }
         if (!mReopen || mReopen.totalPrivateWsMb > 1000) {
           lifecycleFailures += 1;
           continue;
@@ -1845,6 +1904,7 @@ async function main() {
       memoryPrivateWorkingSetMb: {
         source: memorySource,
         idleMedianMb: percentile(idleSamples, 50),
+        postSeekIdleMedianMb: percentile(postSeekIdleSamples, 50),
         singleTrackEditPeakMb: singleTrackEditSamples.length
           ? Math.max(...singleTrackEditSamples.map((s) => s.totalPrivateWsMb))
           : null,
@@ -1852,7 +1912,9 @@ async function main() {
           ? Math.max(...multiTrackEditSamples.map((s) => s.totalPrivateWsMb))
           : null,
         postCloseMedianMb: percentile(postCloseSamples, 50),
+        postReopenMedianMb: percentile(postReopenSamples, 50),
       },
+      interruptedWorkloads: Array.from(interruptedWorkloads),
       seeks: {
         usingProxySrc: telemetryAcc.usingProxySrc,
         mediaErrors: telemetryAcc.mediaErrors,

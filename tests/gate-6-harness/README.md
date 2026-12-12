@@ -42,10 +42,12 @@ Automated provenance captures OS, CPU, RAM, GPU adapter/driver, Chrome version/f
 
 - **Cold startup median:** Median across `>= 3` comparable runs excluding fixture generation/seeding (`<= 2,000 ms`).
 - **Private resident memory:** `WorkingSetPrivate` on Windows or `/proc/<pid>/smaps_rollup` on Linux in decimal MB:
-  - Paused small project (`<= 300 MB` idle)
+  - Initial idle on small paused project (`singleTrack60s`, no active jobs, `60 s` stabilization + `30 s` sampling; `<= 300 MB` idle)
+  - Post-seek idle, post-close, and post-reopen medians retained separately as resource-retention evidence
   - Single-track proxy editing (`<= 1,000 MB` decimal peak budget)
   - Multi-track editing & post-close recovery (reported separately)
+  - Interrupted workloads (visibility/focus loss) are marked incomplete (`UNAVAILABLE`) rather than passing
 - **Committed-input seek attribution & frame identity:** Verifies `op.presented === true`, exact asset ID, `undispatchedCommits === 0`, and `presentedFrameMaxErrorSec <= 0.017` across cohort seeks, final seeded-stress click, final drag release, and post-reopen lifecycle seeks (zero adjacent-frame excuse).
 - **Endurance memory growth:** Compares equivalent workload-phase medians at minutes 10–20 vs 110–120 sampled every 5 seconds (`<= max(50 MB, 10% of baseline)`), retaining timestamped raw samples.
 - **Visibility-aware playback attribution:** Unobscured single-track playback requires `>= 29` FPS and `<= 1%` dropped frames with valid `requestVideoFrameCallback` (`rVFC`) compositor evidence and explicit unobscured visibility throughout playback. Multi-track playback evaluates the topmost visible video layer (`visibleLayer`) plus `<= 60 ms` post-`0.6 s` synchronization (failing on any missing post-settle master or follower observations) while preserving occluded primary counters (`occludedPrimary`). Contradictory or missing evidence fails closed as `UNAVAILABLE`. Note that `rVFC` establishes frame submission to the compositor rather than independently verified physical screen presentation.
-- **Evaluator regressions:** `apps/server/src/gate6-perf09-evaluator.test.ts` (8 tests).
+- **Evaluator regressions:** `apps/server/src/gate6-perf09-evaluator.test.ts` (9 tests).

@@ -391,4 +391,30 @@ describe('PERF-09 strict acceptance evaluator', () => {
     expect(skippedMaster.checks.syncMaxAbsDriftMs).toBe('FAIL');
     expect(skippedMaster.overall).toBe('FAIL');
   });
+
+  it('retains post-seek/close/reopen evidence and fails closed when any workload is interrupted', () => {
+    const base = validFullPhysicalReport();
+    const withRetention = evaluatePerf09Checks({
+      ...base,
+      memoryPrivateWorkingSetMb: {
+        ...base.memoryPrivateWorkingSetMb,
+        idleMedianMb: 220,
+        postSeekIdleMedianMb: 355.7,
+        postCloseMedianMb: 240,
+        postReopenMedianMb: 250.7,
+      },
+      interruptedWorkloads: [],
+    });
+    expect(withRetention.checks.idleMemoryMb).toBe('PASS');
+    expect(withRetention.checks.workloadIntegrity).toBe('PASS');
+    expect(withRetention.overall).toBe('PASS');
+
+    const interruptedIdle = evaluatePerf09Checks({
+      ...base,
+      interruptedWorkloads: ['idle'],
+    });
+    expect(interruptedIdle.checks.idleMemoryMb).toBe('UNAVAILABLE');
+    expect(interruptedIdle.checks.workloadIntegrity).toBe('UNAVAILABLE');
+    expect(interruptedIdle.overall).toBe('FAIL');
+  });
 });

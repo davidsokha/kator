@@ -88,10 +88,14 @@ export function evaluatePerf09Checks(report) {
   );
 
   // 3. Private resident memory (idle <= 300 MB; single-track proxy editing peak <= 1,000 MB)
-  checks.idleMemoryMb = evalMax(
-    report.memoryPrivateWorkingSetMb?.idleMedianMb,
-    thresholds.idleMemoryMb,
-  );
+  // Initial idle must be measured on an uninterrupted small paused project (no active jobs).
+  const interruptedWorkloads = Array.isArray(report.interruptedWorkloads)
+    ? report.interruptedWorkloads
+    : [];
+  const idleInterrupted = interruptedWorkloads.includes('idle');
+  checks.idleMemoryMb = idleInterrupted
+    ? 'UNAVAILABLE'
+    : evalMax(report.memoryPrivateWorkingSetMb?.idleMedianMb, thresholds.idleMemoryMb);
   checks.editPeakMemoryMb = evalMax(
     report.memoryPrivateWorkingSetMb?.singleTrackEditPeakMb,
     thresholds.editPeakMemoryMb,
@@ -148,7 +152,8 @@ export function evaluatePerf09Checks(report) {
     const hasExplicitVisibility =
       typeof layer?.occluded === 'boolean' &&
       layer.occluded === false &&
-      layer?.visibleThroughout === true;
+      layer?.visibleThroughout === true &&
+      layer?.interrupted !== true;
 
     if (!hasComp || !hasCounter || !hasExplicitVisibility) {
       return { duration, fps: 'UNAVAILABLE', droppedPct: 'UNAVAILABLE' };
@@ -184,7 +189,8 @@ export function evaluatePerf09Checks(report) {
   // 8. Multi-layer synchronization
   checks.syncMaxAbsDriftMs =
     (report.sync?.skippedFollowerSamples ?? 0) > 0 ||
-    (report.sync?.skippedMasterAfterSettle ?? 0) > 0
+    (report.sync?.skippedMasterAfterSettle ?? 0) > 0 ||
+    interruptedWorkloads.includes('multiTrackPlayback')
       ? 'FAIL'
       : evalMax(
           report.sync?.maxAbsDriftMs,
@@ -250,6 +256,9 @@ export function evaluatePerf09Checks(report) {
     }
   }
 
+  // 12. Interrupted workloads fail closed as UNAVAILABLE (never an automatic PASS)
+  checks.workloadIntegrity = interruptedWorkloads.length > 0 ? 'UNAVAILABLE' : 'PASS';
+
   const statuses = Object.values(checks);
   const hasFail = statuses.includes('FAIL');
   const hasUnavailable = statuses.includes('UNAVAILABLE');
@@ -274,6 +283,18 @@ export function renderPerf09MarkdownReport(report) {
   const occlusionNote = occluded
     ? `\n- **Occluded Primary Video (Multi-Track):** \`${occluded.droppedFrames ?? 'unavailable'}/${occluded.totalFrames ?? 'unavailable'}\` (${occluded.droppedPct ?? 'unavailable'}%) reported drops while occluded by \`${occluded.occludedBy ?? 'overlay'}\`.\n`
     : '';
+  const mem = report.memoryPrivateWorkingSetMb ?? {};
+  const retentionNote =
+    mem.postSeekIdleMedianMb !== undefined ||
+    mem.postCloseMedianMb !== undefined ||
+    mem.postReopenMedianMb !== undefined
+      ? `\n- **Resource Retention Evidence:** Initial idle \`${mem.idleMedianMb ?? 'unavailable'} MB\`, post-seek idle \`${mem.postSeekIdleMedianMb ?? 'unavailable'} MB\`, post-close \`${mem.postCloseMedianMb ?? 'unavailable'} MB\`, post-reopen \`${mem.postReopenMedianMb ?? 'unavailable'} MB\`.\n`
+      : '';
+  const interrupted = Array.isArray(report.interruptedWorkloads) ? report.interruptedWorkloads : [];
+  const interruptedNote =
+    interrupted.length > 0
+      ? `\n- **Interrupted Workloads (Incomplete):** ${interrupted.join(', ')}\n`
+      : '';
   return `# Gate 6 / PERF-09 Acceptance Report (${report.provenance.mode})
 
 - **Recorded At:** ${report.provenance.recordedAt}
@@ -281,7 +302,7 @@ export function renderPerf09MarkdownReport(report) {
 - **OS / CPU / RAM:** ${report.provenance.hardware.os} / ${report.provenance.hardware.cpu} / ${report.provenance.hardware.ramGb} GB
 - **Browser:** ${report.provenance.chromeVersion ?? 'unknown'}
 - **Overall Result:** **${report.evaluation.overall}**
-- **Playback Attribution Note:** \`requestVideoFrameCallback\` establishes frame submission to the compositor, not independently verified physical screen presentation.${occlusionNote}
+- **Playback Attribution Note:** \`requestVideoFrameCallback\` establishes frame submission to the compositor, not independently verified physical screen presentation.${occlusionNote}${retentionNote}${interruptedNote}
 
 | Check | Status |
 | --- | --- |
