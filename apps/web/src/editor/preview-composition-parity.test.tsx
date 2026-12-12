@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRationalTime } from '@kator/core';
 import { PreviewMonitor } from './PreviewMonitor.js';
-import { syncPlayingAudioDrift } from './PreviewLayers.js';
+import { syncPlayingAudioDrift, syncPlayingFollowerDrift } from './PreviewLayers.js';
 import type {
   MediaItemView,
   MediaKind,
@@ -523,5 +523,102 @@ describe('G6-C PreviewMonitor composition parity', () => {
     );
     expect(audio.playbackRate).toBe(1);
     expect(audio.currentTime).toBeCloseTo(1.0, 3);
+  });
+
+  it('nudges secondary video playbackRate for moderate drift, uses hard-seek fallback > 250 ms, and resets on pause/buffering/seek/unmount', () => {
+    const fakeVideo = { currentTime: 0.92, playbackRate: 1 } as unknown as HTMLVideoElement;
+    const lastResyncMsRef = { current: -Infinity };
+    const hardSeeks: number[] = [];
+
+    // Behind by 80 ms -> 1.25x, no hard seek.
+    syncPlayingFollowerDrift(fakeVideo, 1.0, 1000, lastResyncMsRef, (target) =>
+      hardSeeks.push(target),
+    );
+    expect(fakeVideo.playbackRate).toBe(1.25);
+    expect(hardSeeks).toEqual([]);
+
+    // Ahead by 80 ms -> 0.8x, no hard seek.
+    fakeVideo.currentTime = 1.08;
+    syncPlayingFollowerDrift(fakeVideo, 1.0, 1100, lastResyncMsRef, (target) =>
+      hardSeeks.push(target),
+    );
+    expect(fakeVideo.playbackRate).toBe(0.8);
+    expect(hardSeeks).toEqual([]);
+
+    // Settled (<= 15 ms) -> 1.0x.
+    fakeVideo.currentTime = 0.99;
+    syncPlayingFollowerDrift(fakeVideo, 1.0, 1200, lastResyncMsRef, (target) =>
+      hardSeeks.push(target),
+    );
+    expect(fakeVideo.playbackRate).toBe(1);
+
+    // Large discontinuity (> 250 ms) -> resets playbackRate to 1 and invokes onHardSeek with cooldown.
+    fakeVideo.playbackRate = 1.25;
+    fakeVideo.currentTime = 0.5;
+    syncPlayingFollowerDrift(fakeVideo, 1.0, 1300, lastResyncMsRef, (target) =>
+      hardSeeks.push(target),
+    );
+    expect(fakeVideo.playbackRate).toBe(1);
+    expect(hardSeeks).toEqual([1.0]);
+
+    // Mounted secondary <video> resets playbackRate on buffering (waiting) and explicit seek.
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+    const { container, rerender, unmount } = render(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const primaryVideo = container.querySelector('video.kator-preview-video') as HTMLVideoElement;
+    const secondaryVideo = container.querySelector(
+      'video[data-preview-layer="overlay"]',
+    ) as HTMLVideoElement;
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 4 });
+    secondaryVideo.playbackRate = 1.25;
+
+    // Buffering on primary pauses followers and resets secondary video playbackRate to 1.
+    fireEvent.waiting(primaryVideo);
+    expect(secondaryVideo.playbackRate).toBe(1);
+
+    // Explicit seek resets playbackRate to 1.
+    secondaryVideo.playbackRate = 0.8;
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(30)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        seekVersion={1}
+        seekIntent="commit"
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(secondaryVideo.playbackRate).toBe(1);
+
+    // Unmount resets playbackRate to 1 during teardown.
+    secondaryVideo.playbackRate = 1.25;
+    unmount();
+    expect(secondaryVideo.playbackRate).toBe(1);
   });
 });

@@ -661,6 +661,9 @@ export function PreviewMonitor({
       return;
     }
     if (seekIntent === 'scrub' && !isExplicitSeek) return;
+    if (audio.playbackRate !== 1) {
+      audio.playbackRate = 1;
+    }
     if (audio.readyState >= 1) {
       const targetOffset = clampMediaOffset(
         audio,
