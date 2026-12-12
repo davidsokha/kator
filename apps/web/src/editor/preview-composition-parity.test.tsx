@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRationalTime } from '@kator/core';
 import { PreviewMonitor } from './PreviewMonitor.js';
@@ -12,7 +12,10 @@ import type {
   WorkspaceProjectView,
 } from './workspace-store.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
 const t = (frames: number) => createRationalTime(String(frames), 30, 1);
 
@@ -413,6 +416,10 @@ describe('G6-C PreviewMonitor composition parity', () => {
       'video[data-preview-layer="overlay"]',
     ) as HTMLVideoElement;
     const primaryAudio = container.querySelector('audio') as HTMLAudioElement;
+    Object.defineProperty(primaryVideo, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(primaryAudio, 'readyState', { configurable: true, value: 4 });
+    fireEvent(primaryVideo, new Event('canplay'));
     const pauseSpy = vi.spyOn(secondaryVideo, 'pause');
     const secPlaySpy = vi.spyOn(secondaryVideo, 'play').mockResolvedValue();
     const audioPlaySpy = vi.spyOn(primaryAudio, 'play').mockResolvedValue();
@@ -588,7 +595,9 @@ describe('G6-C PreviewMonitor composition parity', () => {
     const secondaryVideo = container.querySelector(
       'video[data-preview-layer="overlay"]',
     ) as HTMLVideoElement;
+    Object.defineProperty(primaryVideo, 'readyState', { configurable: true, value: 4 });
     Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 4 });
+    fireEvent(primaryVideo, new Event('canplay'));
     secondaryVideo.playbackRate = 1.25;
 
     // Buffering on primary pauses followers and resets secondary video playbackRate to 1.
@@ -620,5 +629,370 @@ describe('G6-C PreviewMonitor composition parity', () => {
     secondaryVideo.playbackRate = 1.25;
     unmount();
     expect(secondaryVideo.playbackRate).toBe(1);
+  });
+
+  it('starts single-track video immediately without waiting for absent followers', () => {
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video')],
+      clips: [makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60)],
+    });
+    const { container, rerender } = render(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const primaryVideo = container.querySelector('video.kator-preview-video') as HTMLVideoElement;
+    const playSpy = vi.spyOn(primaryVideo, 'play').mockResolvedValue(undefined);
+    Object.defineProperty(primaryVideo, 'readyState', { configurable: true, value: 1 });
+
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(playSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds primary and follower play until delayed follower becomes ready, then starts together', () => {
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+    const { container, rerender } = render(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const primaryVideo = container.querySelector('video.kator-preview-video') as HTMLVideoElement;
+    const secondaryVideo = container.querySelector(
+      'video[data-preview-layer="overlay"]',
+    ) as HTMLVideoElement;
+    Object.defineProperty(primaryVideo, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 1 });
+    const primaryPlay = vi.spyOn(primaryVideo, 'play').mockResolvedValue(undefined);
+    const secondaryPlay = vi.spyOn(secondaryVideo, 'play').mockResolvedValue(undefined);
+
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(primaryPlay).not.toHaveBeenCalled();
+    expect(secondaryPlay).not.toHaveBeenCalled();
+
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 4 });
+    fireEvent(secondaryVideo, new Event('canplay'));
+    expect(primaryPlay).toHaveBeenCalledTimes(1);
+    expect(secondaryPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels pending coordinated start on pause and resumes cleanly once ready', () => {
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+    const { container, rerender } = render(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const primaryVideo = container.querySelector('video.kator-preview-video') as HTMLVideoElement;
+    const secondaryVideo = container.querySelector(
+      'video[data-preview-layer="overlay"]',
+    ) as HTMLVideoElement;
+    Object.defineProperty(primaryVideo, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 1 });
+    const primaryPlay = vi.spyOn(primaryVideo, 'play').mockResolvedValue(undefined);
+    const secondaryPlay = vi.spyOn(secondaryVideo, 'play').mockResolvedValue(undefined);
+
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(primaryPlay).not.toHaveBeenCalled();
+
+    // Pause before follower becomes ready.
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 4 });
+    fireEvent(secondaryVideo, new Event('canplay'));
+    expect(primaryPlay).not.toHaveBeenCalled();
+    expect(secondaryPlay).not.toHaveBeenCalled();
+
+    // Resume now that both are ready.
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(primaryPlay).toHaveBeenCalledTimes(1);
+    expect(secondaryPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it('unblocks coordinated start on follower error or bounded timeout', () => {
+    vi.useFakeTimers();
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+    const { container, rerender } = render(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const primaryVideo = container.querySelector('video.kator-preview-video') as HTMLVideoElement;
+    const secondaryVideo = container.querySelector(
+      'video[data-preview-layer="overlay"]',
+    ) as HTMLVideoElement;
+    Object.defineProperty(primaryVideo, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 1 });
+    const primaryPlay = vi.spyOn(primaryVideo, 'play').mockResolvedValue(undefined);
+
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(primaryPlay).not.toHaveBeenCalled();
+
+    // Bounded timeout unblocks playback even if follower never fires canplay.
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(primaryPlay).toHaveBeenCalledTimes(1);
+
+    // Pause, then verify error event on follower also unblocks immediately.
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(primaryPlay).toHaveBeenCalledTimes(1);
+    Object.defineProperty(secondaryVideo, 'error', {
+      configurable: true,
+      value: { code: 4 } as MediaError,
+    });
+    fireEvent(secondaryVideo, new Event('error'));
+    expect(primaryPlay).toHaveBeenCalledTimes(2);
+  });
+
+  it('invalidates pending preparation on explicit seek and waits for the new seek to settle', () => {
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+    const { container, rerender } = render(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        seekVersion={0}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const primaryVideo = container.querySelector('video.kator-preview-video') as HTMLVideoElement;
+    const secondaryVideo = container.querySelector(
+      'video[data-preview-layer="overlay"]',
+    ) as HTMLVideoElement;
+    Object.defineProperty(primaryVideo, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 1 });
+    const primaryPlay = vi.spyOn(primaryVideo, 'play').mockResolvedValue(undefined);
+    const secondaryPlay = vi.spyOn(secondaryVideo, 'play').mockResolvedValue(undefined);
+
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        seekVersion={0}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(primaryPlay).not.toHaveBeenCalled();
+
+    // Explicit seek arrives while preparing; secondary becomes seeking.
+    Object.defineProperty(secondaryVideo, 'seeking', { configurable: true, value: true });
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(30)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        seekVersion={1}
+        seekIntent="commit"
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 4 });
+    fireEvent(secondaryVideo, new Event('canplay'));
+    // Still seeking after explicit seek, so must wait for seeked.
+    expect(primaryPlay).not.toHaveBeenCalled();
+
+    Object.defineProperty(secondaryVideo, 'seeking', { configurable: true, value: false });
+    fireEvent(secondaryVideo, new Event('seeked'));
+    expect(primaryPlay).toHaveBeenCalledTimes(1);
+    expect(secondaryPlay).toHaveBeenCalledTimes(1);
   });
 });
