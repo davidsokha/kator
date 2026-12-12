@@ -3,23 +3,16 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  evaluatePerf09Checks,
+  percentile,
+  renderPerf09MarkdownReport,
+} from './perf09-evaluator.mjs';
 
 /**
  * Gate 6 / PERF-09 — Physical Reference-Hardware Acceptance Harness
  *
  * Reconciled against integrated main (PR #31, #49, #50, #51).
- * Covers:
- * - Repeated cold-startup timing (median <= 2,000 ms)
- * - Private resident memory accounting (Win32 WorkingSetPrivate / Linux smaps_rollup)
- *   across Chrome process tree + Kator server PID (idle <= 300 MB, editing peak <= 1,024 MB)
- * - Playhead UI feedback latency (p95 <= 33 ms)
- * - Per-operation presented-frame seek attribution (opId -> seeked -> requestVideoFrameCallback)
- *   with warm/cold separation (warm intra <= 250 ms, warm cross <= 500 ms, stuck seeks = 0)
- * - Seeded seeks (10,000 in full) and continuous cross-asset scrubbing (300 s in full)
- * - Editor-driven 540p/30fps playback (fps >= 29, dropped <= 1%) + sustained multi-layer
- *   synchronization (v2, a1, a2 drift < 60 ms vs primary v1)
- * - Repeated project open/close lifecycle recovery + 2-hour endurance mode
- * - Explicit PASS / FAIL / UNAVAILABLE reporting + complete hardware provenance
  */
 
 const DEFAULT_CHROME_PATH =
@@ -56,22 +49,6 @@ const CDP_PORT = Number(getArg('--cdp-port', '9422'));
 const HEADLESS =
   args.includes('--headless') || (process.platform === 'linux' && !process.env.DISPLAY);
 
-const THRESHOLDS = {
-  coldStartupMedianMs: 2000,
-  idleMemoryMb: 300,
-  editPeakMemoryMb: 1024,
-  playheadFeedbackP95Ms: 33,
-  warmIntraSeekP95Ms: 250,
-  warmCrossSeekP95Ms: 500,
-  playbackMinFps: 29,
-  playbackMaxDroppedPct: 1,
-  syncMaxAbsDriftMs: 60,
-  minWarmIntraSamples: MODE === 'quick' ? 5 : 20,
-  minWarmCrossSamples: MODE === 'quick' ? 1 : 5,
-  minPlayheadSamples: MODE === 'quick' ? 5 : 20,
-  minSyncSamples: MODE === 'quick' ? 5 : 20,
-};
-
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -86,14 +63,7 @@ function mulberry32(seed) {
   };
 }
 
-function percentile(values, p) {
-  if (!values || values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
-  return Number(sorted[idx].toFixed(2));
-}
-
-function collectHostProvenance() {
+function collectHostProvenance(chromeFlags) {
   const gitSha = (() => {
     try {
       return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO_DIR, encoding: 'utf8' }).trim();
@@ -143,8 +113,13 @@ function collectHostProvenance() {
     recordedAt: new Date().toISOString(),
     mode: MODE,
     gitSha,
+    repoDir: REPO_DIR,
+    platform: process.platform,
+    arch: process.arch,
     nodeVersion: process.version,
     ffmpegVersion,
+    chromeVersion: null,
+    chromeArgs: chromeFlags,
     hardware,
   };
 }
@@ -271,12 +246,13 @@ function sampleLinuxMemoryMb(chromeRootPid, serverPid) {
       seen.add(cur);
       for (const child of byParent.get(cur) ?? []) queue.push(child);
     }
+    // Convert kB (* 1024 bytes) to decimal MB (/ 1_000_000) to match Win32 WorkingSetPrivate decimal MB.
     const readPrivateMb = (pid) => {
       try {
         const txt = fs.readFileSync(`/proc/${String(pid)}/smaps_rollup`, 'utf8');
-        const clean = Number(txt.match(/^Private_Clean:\s+(\d+)/m)?.[1] ?? 0);
-        const dirty = Number(txt.match(/^Private_Dirty:\s+(\d+)/m)?.[1] ?? 0);
-        return (clean + dirty) / 1024;
+        const cleanKb = Number(txt.match(/^Private_Clean:\s+(\d+)/m)?.[1] ?? 0);
+        const dirtyKb = Number(txt.match(/^Private_Dirty:\s+(\d+)/m)?.[1] ?? 0);
+        return ((cleanKb + dirtyKb) * 1024) / 1_000_000;
       } catch {
         return null;
       }
@@ -310,7 +286,7 @@ function sampleLinuxMemoryMb(chromeRootPid, serverPid) {
     }
     if (!readAny) return null;
     return {
-      source: 'linux_proc_smaps_rollup',
+      source: 'linux_proc_smaps_rollup_decimal_mb',
       totalPrivateWsMb: Number(total.toFixed(1)),
       rendererPrivateWsMb: Number(renderer.toFixed(1)),
       gpuPrivateWsMb: Number(gpu.toFixed(1)),
@@ -323,9 +299,6 @@ function sampleLinuxMemoryMb(chromeRootPid, serverPid) {
   }
 }
 
-/**
- * Samples Private Resident Memory across Chrome process tree + Kator server PID.
- */
 function samplePrivateMemoryMb(chromeRootPid, serverPid) {
   if (!chromeRootPid) return null;
   if (process.platform === 'linux') return sampleLinuxMemoryMb(chromeRootPid, serverPid);
@@ -529,8 +502,136 @@ async function apiJson(conn, pathSuffix, init = {}) {
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
 
+async function seedComposition(conn, { multiTrack }) {
+  const snapRes = await apiJson(conn, '');
+  if (snapRes.status !== 200) throw new Error(`Snapshot failed: ${snapRes.status}`);
+  const snap = snapRes.body;
+  const assets = snap.metadata?.assets ?? [];
+  const clip1 = assets.find((a) => a.aliasPath.endsWith('clip-1.mp4'));
+  const clip2 = assets.find((a) => a.aliasPath.endsWith('clip-2.mp4'));
+  const clip3 = assets.find((a) => a.aliasPath.endsWith('clip-3.mp4'));
+  const audio1 = assets.find((a) => a.aliasPath.endsWith('tone-440.wav'));
+  const audio2 = assets.find((a) => a.aliasPath.endsWith('tone-880.wav'));
+  if (!clip1 || !clip2 || !clip3 || !audio1 || !audio2) {
+    throw new Error('Missing expected PERF-09 media assets in project snapshot');
+  }
+  const at = (frames) => ({ ticks: String(frames), rateNumerator: 30, rateDenominator: 1 });
+  const removeCmds = (snap.document?.tracks ?? []).flatMap((tr) =>
+    (tr.clips ?? []).map((c) => ({ kind: 'removeClip', clipId: c.id })),
+  );
+  const commands = [
+    ...removeCmds,
+    { kind: 'setStage', width: 960, height: 540 },
+    {
+      kind: 'insertClip',
+      clipId: 'p09-v1-a',
+      mediaId: clip1.assetId,
+      trackId: 'v1',
+      at: at(0),
+      sourceIn: at(0),
+      sourceOut: at(300),
+    },
+    {
+      kind: 'insertClip',
+      clipId: 'p09-v1-b',
+      mediaId: clip2.assetId,
+      trackId: 'v1',
+      at: at(300),
+      sourceIn: at(0),
+      sourceOut: at(300),
+    },
+    {
+      kind: 'insertClip',
+      clipId: 'p09-v1-c',
+      mediaId: clip3.assetId,
+      trackId: 'v1',
+      at: at(600),
+      sourceIn: at(0),
+      sourceOut: at(300),
+    },
+    {
+      kind: 'insertClip',
+      clipId: 'p09-a1',
+      mediaId: audio1.assetId,
+      trackId: 'a1',
+      at: at(0),
+      sourceIn: at(0),
+      sourceOut: at(300),
+    },
+  ];
+  if (multiTrack) {
+    commands.push(
+      {
+        kind: 'insertClip',
+        clipId: 'p09-v2',
+        mediaId: clip2.assetId,
+        trackId: 'v2',
+        at: at(0),
+        sourceIn: at(0),
+        sourceOut: at(300),
+      },
+      {
+        kind: 'insertClip',
+        clipId: 'p09-a2',
+        mediaId: audio2.assetId,
+        trackId: 'a2',
+        at: at(0),
+        sourceIn: at(0),
+        sourceOut: at(300),
+      },
+    );
+  }
+  const editRes = await apiJson(conn, '/commands', {
+    method: 'POST',
+    body: JSON.stringify({
+      projectId: conn.projectId,
+      baseRevision: snap.metadata.activeRevision,
+      requestId: `perf09-${String(Date.now())}`,
+      actor: 'human',
+      commands,
+    }),
+  });
+  if (editRes.status !== 200) {
+    throw new Error(
+      `Failed to seed PERF-09 composition: ${editRes.status} ${JSON.stringify(editRes.body)}`,
+    );
+  }
+  return snapRes.body;
+}
+
+async function prepareProjectForStartup(projectDir) {
+  const initRun = await startKatorServer([
+    projectDir,
+    '--media',
+    MEDIA_DIR,
+    '--port',
+    String(API_PORT),
+    '--web-port',
+    String(WEB_PORT),
+  ]);
+  await stopProcess(initRun.proc);
+  const filmPath = path.join(projectDir, 'film.html');
+  const filmHtml = fs.readFileSync(filmPath, 'utf8');
+  if (!filmHtml.includes('id="v2"')) {
+    fs.writeFileSync(
+      filmPath,
+      filmHtml.replace('</body>', '<section id="v2"></section><section id="a2"></section></body>'),
+      'utf8',
+    );
+  }
+  const prepRun = await startKatorServer([
+    projectDir,
+    '--port',
+    String(API_PORT),
+    '--web-port',
+    String(WEB_PORT),
+  ]);
+  await seedComposition(prepRun.connectionPayload, { multiTrack: true });
+  await stopProcess(prepRun.proc);
+}
+
 async function waitForEditorReady(cdp, connectionPayload) {
-  await sleep(400);
+  await sleep(300);
   await cdp.eval(`(() => {
     const conn = ${JSON.stringify(connectionPayload)};
     const inputs = Array.from(document.querySelectorAll('input'));
@@ -562,7 +663,7 @@ async function waitForEditorReady(cdp, connectionPayload) {
       return { left: b.left, top: b.top, width: b.width, height: b.height };
     })()`);
     if (rect && rect.width > 100) return rect;
-    await sleep(200);
+    await sleep(150);
   }
   throw new Error('Editor ruler or primary video did not mount');
 }
@@ -576,12 +677,13 @@ async function installTelemetryHooks(cdp) {
       lastSrc: null,
       seenSrcs: new Set(),
       activeOp: null,
+      pendingCommitStart: null,
+      pendingPlayheadStart: null,
       coldSeekLatenciesMs: [],
       warmIntraLatenciesMs: [],
       warmCrossLatenciesMs: [],
       presentedFrameErrorsSec: [],
       playheadFeedbackMs: [],
-      pendingPlayheadStart: null,
       stuckSeeks: 0,
       mediaErrors: 0,
       usingProxySrc: false,
@@ -590,12 +692,10 @@ async function installTelemetryHooks(cdp) {
 
     const getPrimaryVideo = () => document.querySelector('video.kator-preview-video');
 
-    // Playhead feedback observer (input timestamp -> timeline playhead DOM/aria update)
     const observePlayhead = () => {
       const cap = document.querySelector('.kator-timeline-playhead-cap, .kator-timeline-playhead');
       const lane = document.querySelector('.kator-timeline-ruler__lane');
-      const targets = [cap, lane].filter(Boolean);
-      for (const target of targets) {
+      for (const target of [cap, lane].filter(Boolean)) {
         if (target.__perf09Observed) continue;
         target.__perf09Observed = true;
         const obs = new MutationObserver(() => {
@@ -630,14 +730,10 @@ async function installTelemetryHooks(cdp) {
                 : 'intra';
             window.__perf09.seenSrcs.add(src);
             window.__perf09.lastSrc = src;
+            const startedAt = window.__perf09.pendingCommitStart ?? performance.now();
+            window.__perf09.pendingCommitStart = null;
             const capturedOpId = window.__perf09.nextOpId++;
-            const op = {
-              opId: capturedOpId,
-              src,
-              target: val,
-              cohort,
-              startedAt: performance.now(),
-            };
+            const op = { opId: capturedOpId, src, target: val, cohort, startedAt };
             window.__perf09.activeOp = op;
             const res = origDesc.set.call(this, val);
             if (typeof this.requestVideoFrameCallback === 'function') {
@@ -690,98 +786,59 @@ async function installTelemetryHooks(cdp) {
   })()`);
 }
 
-async function seedMultiTrackComposition(conn) {
-  const snapRes = await apiJson(conn, '');
-  if (snapRes.status !== 200) throw new Error(`Snapshot failed: ${snapRes.status}`);
-  const snap = snapRes.body;
-  const assets = snap.metadata?.assets ?? [];
-  const clip1 = assets.find((a) => a.aliasPath.endsWith('clip-1.mp4'));
-  const clip2 = assets.find((a) => a.aliasPath.endsWith('clip-2.mp4'));
-  const clip3 = assets.find((a) => a.aliasPath.endsWith('clip-3.mp4'));
-  const audio1 = assets.find((a) => a.aliasPath.endsWith('tone-440.wav'));
-  const audio2 = assets.find((a) => a.aliasPath.endsWith('tone-880.wav'));
-  if (!clip1 || !clip2 || !clip3 || !audio1 || !audio2) {
-    throw new Error('Missing expected PERF-09 media assets in project snapshot');
+async function runCohortSeeks(cdp, rulerRect, { crossRounds, intraCount }) {
+  const minX = Math.round(rulerRect.left + 20);
+  const maxX = Math.round(rulerRect.left + rulerRect.width - 20);
+  const y = Math.round(rulerRect.top + rulerRect.height / 2);
+  const span = maxX - minX;
+
+  const clickAndSettle = async (xPos) => {
+    await cdp.eval(`(() => { window.__perf09.pendingPlayheadStart = performance.now(); })()`);
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: xPos,
+      y,
+      button: 'left',
+      clickCount: 1,
+    });
+    await cdp.eval(`(() => { window.__perf09.pendingCommitStart = performance.now(); })()`);
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: xPos,
+      y,
+      button: 'left',
+      clickCount: 1,
+    });
+    for (let w = 0; w < 40; w += 1) {
+      const settled = await cdp.eval(`(() => window.__perf09.activeOp === null)()`);
+      if (settled) return;
+      await sleep(50);
+    }
+    await cdp.eval(`(() => {
+      if (window.__perf09.activeOp !== null) {
+        window.__perf09.stuckSeeks += 1;
+        window.__perf09.activeOp = null;
+      }
+    })()`);
+  };
+
+  const crossXs = [
+    Math.round(minX + span * 0.15),
+    Math.round(minX + span * 0.5),
+    Math.round(minX + span * 0.85),
+  ];
+  for (let r = 0; r < crossRounds; r += 1) {
+    for (const cx of crossXs) {
+      await clickAndSettle(cx);
+    }
   }
-  const at = (frames) => ({ ticks: String(frames), rateNumerator: 30, rateDenominator: 1 });
-  const removeCmds = (snap.document?.tracks ?? []).flatMap((tr) =>
-    (tr.clips ?? []).map((c) => ({ kind: 'removeClip', clipId: c.id })),
-  );
-  const editRes = await apiJson(conn, '/commands', {
-    method: 'POST',
-    body: JSON.stringify({
-      projectId: conn.projectId,
-      baseRevision: snap.metadata.activeRevision,
-      requestId: `perf09-${String(Date.now())}`,
-      actor: 'human',
-      commands: [
-        ...removeCmds,
-        { kind: 'setStage', width: 960, height: 540 },
-        {
-          kind: 'insertClip',
-          clipId: 'p09-v1-a',
-          mediaId: clip1.assetId,
-          trackId: 'v1',
-          at: at(0),
-          sourceIn: at(0),
-          sourceOut: at(300),
-        },
-        {
-          kind: 'insertClip',
-          clipId: 'p09-v1-b',
-          mediaId: clip2.assetId,
-          trackId: 'v1',
-          at: at(300),
-          sourceIn: at(0),
-          sourceOut: at(300),
-        },
-        {
-          kind: 'insertClip',
-          clipId: 'p09-v1-c',
-          mediaId: clip3.assetId,
-          trackId: 'v1',
-          at: at(600),
-          sourceIn: at(0),
-          sourceOut: at(300),
-        },
-        {
-          kind: 'insertClip',
-          clipId: 'p09-v2',
-          mediaId: clip2.assetId,
-          trackId: 'v2',
-          at: at(0),
-          sourceIn: at(0),
-          sourceOut: at(300),
-        },
-        {
-          kind: 'insertClip',
-          clipId: 'p09-a1',
-          mediaId: audio1.assetId,
-          trackId: 'a1',
-          at: at(0),
-          sourceIn: at(0),
-          sourceOut: at(300),
-        },
-        {
-          kind: 'insertClip',
-          clipId: 'p09-a2',
-          mediaId: audio2.assetId,
-          trackId: 'a2',
-          at: at(0),
-          sourceIn: at(0),
-          sourceOut: at(300),
-        },
-      ],
-    }),
-  });
-  if (editRes.status !== 200) {
-    throw new Error(
-      `Failed to seed multi-track PERF-09 composition: ${editRes.status} ${JSON.stringify(editRes.body)}`,
-    );
+  for (let k = 0; k < intraCount; k += 1) {
+    const ix = Math.round(minX + span * (0.06 + (k % 6) * 0.04));
+    await clickAndSettle(ix);
   }
 }
 
-async function runPlaybackAndSyncCheck(cdp, durationSec) {
+async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync }) {
   await cdp.eval(`(() => {
     const jump = document.querySelector('button[aria-label="Jump to start"]');
     if (jump) jump.click();
@@ -809,6 +866,7 @@ async function runPlaybackAndSyncCheck(cdp, durationSec) {
   const endMs = Date.now() + durationSec * 1000;
   while (Date.now() < endMs) {
     await sleep(250);
+    if (!checkMultiTrackSync) continue;
     const sample = await cdp.eval(`(() => {
       const master = document.querySelector('video.kator-preview-video');
       if (!master || master.paused || master.readyState < 2) return null;
@@ -817,7 +875,7 @@ async function runPlaybackAndSyncCheck(cdp, durationSec) {
       const overlays = Array.from(document.querySelectorAll('video[data-preview-layer="overlay"]'));
       const audios = Array.from(document.querySelectorAll('.kator-preview-stage audio'));
       const followers = [...overlays, ...audios];
-      if (followers.length === 0) return { missingFollowers: true };
+      if (followers.length < 3) return { missingFollowers: true };
       const drifts = [];
       let skipped = 0;
       for (const f of followers) {
@@ -864,113 +922,37 @@ async function runPlaybackAndSyncCheck(cdp, durationSec) {
   }
   return {
     playback,
-    sync: {
-      sampleCount: syncDriftsMs.length,
-      skippedFollowerSamples,
-      maxAbsDriftMs: syncDriftsMs.length ? Number(Math.max(...syncDriftsMs).toFixed(2)) : null,
-      p95DriftMs: percentile(syncDriftsMs, 95),
-    },
+    sync: checkMultiTrackSync
+      ? {
+          sampleCount: syncDriftsMs.length,
+          skippedFollowerSamples,
+          maxAbsDriftMs: syncDriftsMs.length ? Number(Math.max(...syncDriftsMs).toFixed(2)) : null,
+          p95DriftMs: percentile(syncDriftsMs, 95),
+        }
+      : null,
   };
-}
-
-function evaluateChecks(report) {
-  const checks = {};
-  const evalMax = (actual, limit, countOk = true) => {
-    if (actual === null || actual === undefined || !countOk) return 'UNAVAILABLE';
-    return actual <= limit ? 'PASS' : 'FAIL';
-  };
-  const evalMin = (actual, limit, countOk = true) => {
-    if (actual === null || actual === undefined || !countOk) return 'UNAVAILABLE';
-    return actual >= limit ? 'PASS' : 'FAIL';
-  };
-
-  checks.coldStartupMedianMs = evalMax(
-    report.startup.coldStartupMedianMs,
-    THRESHOLDS.coldStartupMedianMs,
-  );
-  checks.idleMemoryMb = evalMax(
-    report.memoryPrivateWorkingSetMb.idleMedianMb,
-    THRESHOLDS.idleMemoryMb,
-  );
-  checks.editPeakMemoryMb = evalMax(
-    report.memoryPrivateWorkingSetMb.editPeakTotalMb,
-    THRESHOLDS.editPeakMemoryMb,
-  );
-  checks.playheadFeedbackP95Ms = evalMax(
-    report.seeks.playheadFeedbackP95Ms,
-    THRESHOLDS.playheadFeedbackP95Ms,
-    report.seeks.playheadFeedbackCount >= THRESHOLDS.minPlayheadSamples,
-  );
-  checks.warmIntraSeekP95Ms = evalMax(
-    report.seeks.warmIntraP95Ms,
-    THRESHOLDS.warmIntraSeekP95Ms,
-    report.seeks.warmIntraCount >= THRESHOLDS.minWarmIntraSamples,
-  );
-  checks.warmCrossSeekP95Ms = evalMax(
-    report.seeks.warmCrossP95Ms,
-    THRESHOLDS.warmCrossSeekP95Ms,
-    report.seeks.warmCrossCount >= THRESHOLDS.minWarmCrossSamples,
-  );
-  checks.playbackFps = evalMin(report.playback.fps, THRESHOLDS.playbackMinFps);
-  checks.playbackDroppedPct = evalMax(report.playback.droppedPct, THRESHOLDS.playbackMaxDroppedPct);
-  checks.syncMaxAbsDriftMs =
-    report.sync.skippedFollowerSamples > 0
-      ? 'FAIL'
-      : evalMax(
-          report.sync.maxAbsDriftMs,
-          THRESHOLDS.syncMaxAbsDriftMs,
-          report.sync.sampleCount >= THRESHOLDS.minSyncSamples,
-        );
-  checks.zeroCrashesAndStuckSeeks =
-    report.crashes.browserCrashed ||
-    report.crashes.targetCrashed ||
-    report.crashes.gpuProcessRestarts > 0 ||
-    report.crashes.serverExitedEarly ||
-    report.seeks.stuckSeeks > 0
-      ? 'FAIL'
-      : 'PASS';
-  checks.lifecycleRecovery =
-    report.lifecycleRecovery.cyclesCompleted === LIFECYCLE_CYCLES &&
-    report.lifecycleRecovery.failures === 0
-      ? 'PASS'
-      : 'FAIL';
-
-  const statuses = Object.values(checks);
-  const overall = statuses.includes('FAIL')
-    ? 'FAIL'
-    : MODE !== 'quick' && statuses.includes('UNAVAILABLE')
-      ? 'FAIL'
-      : statuses.includes('UNAVAILABLE')
-        ? 'INCOMPLETE'
-        : 'PASS';
-
-  return { checks, overall };
-}
-
-function renderMarkdownReport(report) {
-  const rows = Object.entries(report.evaluation.checks)
-    .map(([k, v]) => `| \`${k}\` | **${v}** |`)
-    .join('\n');
-  return `# Gate 6 / PERF-09 Acceptance Report (${report.provenance.mode})
-
-- **Recorded At:** ${report.provenance.recordedAt}
-- **Git SHA:** \`${report.provenance.gitSha}\`
-- **OS / CPU / RAM:** ${report.provenance.hardware.os} / ${report.provenance.hardware.cpu} / ${report.provenance.hardware.ramGb} GB
-- **Overall Result:** **${report.evaluation.overall}**
-
-| Check | Status |
-| --- | --- |
-${rows}
-`;
 }
 
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   ensureFixtures(MEDIA_DIR);
-  const provenance = collectHostProvenance();
+
+  const chromeFlags = [
+    ...(HEADLESS ? ['--headless=new', '--no-sandbox'] : []),
+    `--remote-debugging-port=${CDP_PORT}`,
+    '--autoplay-policy=no-user-gesture-required',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--window-size=1440,900',
+  ];
+  const provenance = collectHostProvenance(chromeFlags);
 
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-perf09-proj-'));
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-perf09-chrome-'));
+
+  // Prepare fixtures and initial project OUTSIDE startup timing.
+  await prepareProjectForStartup(projectDir);
+
   const connectionRef = { current: null };
   const webServer = await startStaticWebServer(
     path.join(REPO_DIR, 'apps', 'web', 'dist'),
@@ -979,68 +961,40 @@ async function main() {
   );
 
   const coldStartupRunsMs = [];
+  const cohortRunStats = [];
+  const priorCold = [];
+  const priorIntra = [];
+  const priorCross = [];
+  const priorPresentedErr = [];
+  const priorPlayheadFb = [];
+  let priorStuck = 0;
+  let priorMediaErrors = 0;
   let katorRun = null;
   let chrome = null;
   let cdp = null;
   let browserCrashed = false;
   const observedGpuPids = new Set();
 
+  // Accumulate warm cohorts across the comparable startup runs (100+ per cohort in full/endurance).
+  const crossRoundsPerRun = MODE === 'quick' ? 2 : 12; // 12 * 3 clips * 3 runs = 108 cross seeks
+  const intraCountPerRun = MODE === 'quick' ? 6 : 34; // 34 * 3 runs = 102 intra seeks
+
   try {
-    // 1. Cold startup runs (creates project on first run, opens existing on subsequent runs)
+    let rulerRect = null;
     for (let run = 0; run < STARTUP_RUNS; run += 1) {
       const t0 = Date.now();
-      const katorArgs =
-        run === 0
-          ? [
-              projectDir,
-              '--media',
-              MEDIA_DIR,
-              '--port',
-              String(API_PORT),
-              '--web-port',
-              String(WEB_PORT),
-            ]
-          : [projectDir, '--port', String(API_PORT), '--web-port', String(WEB_PORT)];
-      katorRun = await startKatorServer(katorArgs);
+      katorRun = await startKatorServer([
+        projectDir,
+        '--port',
+        String(API_PORT),
+        '--web-port',
+        String(WEB_PORT),
+      ]);
       connectionRef.current = katorRun.connectionPayload;
-
-      if (run === 0) {
-        await stopProcess(katorRun.proc);
-        const filmPath = path.join(projectDir, 'film.html');
-        const filmHtml = fs.readFileSync(filmPath, 'utf8');
-        if (!filmHtml.includes('id="v2"')) {
-          fs.writeFileSync(
-            filmPath,
-            filmHtml.replace(
-              '</body>',
-              '<section id="v2"></section><section id="a2"></section></body>',
-            ),
-            'utf8',
-          );
-        }
-        katorRun = await startKatorServer([
-          projectDir,
-          '--port',
-          String(API_PORT),
-          '--web-port',
-          String(WEB_PORT),
-        ]);
-        await seedMultiTrackComposition(katorRun.connectionPayload);
-        connectionRef.current = katorRun.connectionPayload;
-      }
 
       chrome = spawn(
         CHROME_PATH,
-        [
-          ...(HEADLESS ? ['--headless=new', '--no-sandbox'] : []),
-          `--remote-debugging-port=${CDP_PORT}`,
-          `--user-data-dir=${userDataDir}`,
-          '--autoplay-policy=no-user-gesture-required',
-          '--no-first-run',
-          '--no-default-browser-check',
-          '--window-size=1440,900',
-          `http://127.0.0.1:${WEB_PORT}/`,
-        ],
+        [...chromeFlags, `--user-data-dir=${userDataDir}`, `http://127.0.0.1:${WEB_PORT}/`],
         { stdio: 'ignore' },
       );
       chrome.on('exit', (code) => {
@@ -1050,300 +1004,343 @@ async function main() {
       await cdp.send('Page.enable');
       await cdp.send('Runtime.enable');
       await cdp.send('Inspector.enable');
-      const rulerRect = await waitForEditorReady(cdp, katorRun.connectionPayload);
+      if (!provenance.chromeVersion) {
+        try {
+          const ver = await cdp.send('Browser.getVersion');
+          provenance.chromeVersion = ver.product || null;
+        } catch {
+          // ignore
+        }
+      }
+      rulerRect = await waitForEditorReady(cdp, katorRun.connectionPayload);
       coldStartupRunsMs.push(Date.now() - t0);
 
+      await installTelemetryHooks(cdp);
+      await runCohortSeeks(cdp, rulerRect, {
+        crossRounds: crossRoundsPerRun,
+        intraCount: intraCountPerRun,
+      });
+      const runMetrics = await cdp.eval(`(() => ({
+        coldSeekLatenciesMs: window.__perf09.coldSeekLatenciesMs,
+        warmIntraLatenciesMs: window.__perf09.warmIntraLatenciesMs,
+        warmCrossLatenciesMs: window.__perf09.warmCrossLatenciesMs,
+        presentedFrameErrorsSec: window.__perf09.presentedFrameErrorsSec,
+        playheadFeedbackMs: window.__perf09.playheadFeedbackMs,
+        stuckSeeks: window.__perf09.stuckSeeks,
+        mediaErrors: window.__perf09.mediaErrors,
+        usingProxySrc: window.__perf09.usingProxySrc,
+      }))()`);
+      cohortRunStats.push({
+        run: run + 1,
+        warmIntraCount: runMetrics.warmIntraLatenciesMs.length,
+        warmIntraP95Ms: percentile(runMetrics.warmIntraLatenciesMs, 95),
+        warmCrossCount: runMetrics.warmCrossLatenciesMs.length,
+        warmCrossP95Ms: percentile(runMetrics.warmCrossLatenciesMs, 95),
+        stuckSeeks: runMetrics.stuckSeeks,
+      });
+
       if (run < STARTUP_RUNS - 1) {
+        priorCold.push(...runMetrics.coldSeekLatenciesMs);
+        priorIntra.push(...runMetrics.warmIntraLatenciesMs);
+        priorCross.push(...runMetrics.warmCrossLatenciesMs);
+        priorPresentedErr.push(...runMetrics.presentedFrameErrorsSec);
+        priorPlayheadFb.push(...runMetrics.playheadFeedbackMs);
+        priorStuck += runMetrics.stuckSeeks;
+        priorMediaErrors += runMetrics.mediaErrors;
         cdp.close();
         cdp = null;
         await stopProcess(chrome);
         chrome = null;
         await stopProcess(katorRun.proc);
         katorRun = null;
-      } else {
-        await installTelemetryHooks(cdp);
-        // 2. Idle memory stabilization & sampling
-        await sleep(IDLE_STABILIZE_SEC * 1000);
-        const idleSamples = [];
-        let memorySource = 'unavailable';
-        const idleEnd = Date.now() + IDLE_SAMPLE_SEC * 1000;
-        while (Date.now() < idleEnd) {
-          const m = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
-          if (m) {
-            memorySource = m.source;
-            idleSamples.push(m.totalPrivateWsMb);
-            for (const gp of m.gpuPids || []) observedGpuPids.add(gp);
-          }
-          await sleep(2000);
-        }
+      }
+    }
 
-        // 3a. Dedicated settled cohort seeks (cold first-asset, warm intra-clip, warm cross-asset)
-        const minX = Math.round(rulerRect.left + 20);
-        const maxX = Math.round(rulerRect.left + rulerRect.width - 20);
-        const y = Math.round(rulerRect.top + rulerRect.height / 2);
-        const span = maxX - minX;
-        const clickAndSettle = async (xPos) => {
-          await cdp.eval(`(() => { window.__perf09.pendingPlayheadStart = performance.now(); })()`);
-          await cdp.send('Input.dispatchMouseEvent', {
-            type: 'mousePressed',
-            x: xPos,
-            y,
-            button: 'left',
-            clickCount: 1,
-          });
-          await cdp.send('Input.dispatchMouseEvent', {
-            type: 'mouseReleased',
-            x: xPos,
-            y,
-            button: 'left',
-            clickCount: 1,
-          });
-          for (let w = 0; w < 40; w += 1) {
-            const settled = await cdp.eval(`(() => window.__perf09.activeOp === null)()`);
-            if (settled) return;
-            await sleep(50);
-          }
-          await cdp.eval(`(() => {
-            if (window.__perf09.activeOp !== null) {
-              window.__perf09.stuckSeeks += 1;
-              window.__perf09.activeOp = null;
-            }
-          })()`);
-        };
+    // Idle memory stabilization & sampling on the final active session
+    await sleep(IDLE_STABILIZE_SEC * 1000);
+    const idleSamples = [];
+    let memorySource = 'unavailable';
+    const idleEnd = Date.now() + IDLE_SAMPLE_SEC * 1000;
+    while (Date.now() < idleEnd) {
+      const m = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
+      if (m) {
+        memorySource = m.source;
+        idleSamples.push(m.totalPrivateWsMb);
+        for (const gp of m.gpuPids || []) observedGpuPids.add(gp);
+      }
+      await sleep(2000);
+    }
 
-        // Cross-asset sequence across 30s timeline (0..10s = clip1, 10..20s = clip2, 20..30s = clip3)
-        const crossXs = [
-          Math.round(minX + span * 0.15),
-          Math.round(minX + span * 0.5),
-          Math.round(minX + span * 0.85),
-        ];
-        const cohortRounds = MODE === 'quick' ? 2 : 4;
-        for (let r = 0; r < cohortRounds; r += 1) {
-          for (const cx of crossXs) {
-            await clickAndSettle(cx);
-          }
-        }
-        // Intra-clip sequence within clip1 (10%..25% of timeline)
-        const intraCount = MODE === 'quick' ? 6 : 22;
-        for (let k = 0; k < intraCount; k += 1) {
-          const ix = Math.round(minX + span * (0.08 + (k % 5) * 0.04));
-          await clickAndSettle(ix);
-        }
+    // Seeded seeks + continuous cross-asset drag stress
+    const editSamples = [];
+    const rand = mulberry32(0x6a70_0009);
+    const y = Math.round(rulerRect.top + rulerRect.height / 2);
+    const minX = Math.round(rulerRect.left + 20);
+    const maxX = Math.round(rulerRect.left + rulerRect.width - 20);
 
-        // 3b. Seeded seeks + continuous cross-asset drag stress
-        const editSamples = [];
-        const rand = mulberry32(0x6a70_0009);
-
-        for (let i = 0; i < SEEDED_SEEKS; i += 1) {
-          const x = Math.round(minX + rand() * (maxX - minX));
-          await cdp.eval(`(() => { window.__perf09.pendingPlayheadStart = performance.now(); })()`);
-          await cdp.send('Input.dispatchMouseEvent', {
-            type: 'mousePressed',
-            x,
-            y,
-            button: 'left',
-            clickCount: 1,
-          });
-          await cdp.send('Input.dispatchMouseEvent', {
-            type: 'mouseReleased',
-            x,
-            y,
-            button: 'left',
-            clickCount: 1,
-          });
-          if (i % 50 === 0) {
-            const m = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
-            if (m) {
-              memorySource = m.source;
-              editSamples.push(m);
-              for (const gp of m.gpuPids || []) observedGpuPids.add(gp);
-            }
-          }
-          await sleep(15);
-        }
-
-        const dragStart = Date.now();
-        await cdp.send('Input.dispatchMouseEvent', {
-          type: 'mousePressed',
-          x: minX,
-          y,
-          button: 'left',
-          clickCount: 1,
-        });
-        let step = 0;
-        let lastMem = Date.now();
-        while (Date.now() - dragStart < DRAG_SECONDS * 1000) {
-          const phase = (step % 60) / 60;
-          const tri = phase < 0.5 ? phase * 2 : (1 - phase) * 2;
-          const x = Math.round(minX + tri * (maxX - minX));
-          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: 1 });
-          step += 1;
-          if (Date.now() - lastMem >= 5000) {
-            lastMem = Date.now();
-            const m = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
-            if (m) {
-              editSamples.push(m);
-              for (const gp of m.gpuPids || []) observedGpuPids.add(gp);
-            }
-          }
-          await sleep(16);
-        }
-        const finalX = Math.round(minX + 0.5 * (maxX - minX));
-        await cdp.send('Input.dispatchMouseEvent', {
-          type: 'mouseReleased',
-          x: finalX,
-          y,
-          button: 'left',
-          clickCount: 1,
-        });
-
-        // Wait up to 2000 ms for the final committed seek to present; otherwise record stuck seek.
-        for (let w = 0; w < 40; w += 1) {
-          const settled = await cdp.eval(`(() => window.__perf09.activeOp === null)()`);
-          if (settled) break;
-          await sleep(50);
-        }
-        await cdp.eval(
-          `(() => { if (window.__perf09.activeOp !== null) window.__perf09.stuckSeeks += 1; })()`,
-        );
-
-        // 4. 540p Playback + sustained multi-layer sync
-        const { playback, sync } = await runPlaybackAndSyncCheck(cdp, PLAYBACK_SECONDS);
-
-        // 5. Optional 2-hour endurance loop
-        let enduranceStats = { configuredSec: ENDURANCE_SECONDS, cyclesCompleted: 0, failures: 0 };
-        if (ENDURANCE_SECONDS > 0) {
-          const enduranceEnd = Date.now() + ENDURANCE_SECONDS * 1000;
-          while (Date.now() < enduranceEnd) {
-            const x = Math.round(minX + rand() * (maxX - minX));
-            await cdp.send('Input.dispatchMouseEvent', {
-              type: 'mousePressed',
-              x,
-              y,
-              button: 'left',
-              clickCount: 1,
-            });
-            await cdp.send('Input.dispatchMouseEvent', {
-              type: 'mouseReleased',
-              x,
-              y,
-              button: 'left',
-              clickCount: 1,
-            });
-            const res = await runPlaybackAndSyncCheck(cdp, 15);
-            if (res.sync.skippedFollowerSamples > 0 || (res.sync.maxAbsDriftMs ?? 999) >= 60) {
-              enduranceStats.failures += 1;
-            }
-            const m = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
-            if (m) editSamples.push(m);
-            enduranceStats.cyclesCompleted += 1;
-          }
-        }
-
-        const pageStats = await cdp.eval(`(() => ({
-          ...window.__perf09,
-          seenSrcsCount: window.__perf09.seenSrcs.size,
-        }))()`);
-
-        // 6. Repeated project open/close lifecycle recovery
-        let lifecycleFailures = 0;
-        let lifecycleCompleted = 0;
-        for (let c = 0; c < LIFECYCLE_CYCLES; c += 1) {
-          try {
-            await stopProcess(katorRun.proc);
-            katorRun = await startKatorServer([
-              projectDir,
-              '--port',
-              String(API_PORT),
-              '--web-port',
-              String(WEB_PORT),
-            ]);
-            connectionRef.current = katorRun.connectionPayload;
-            const snap = await apiJson(katorRun.connectionPayload, '');
-            if (snap.status !== 200) lifecycleFailures += 1;
-            else lifecycleCompleted += 1;
-          } catch {
-            lifecycleFailures += 1;
-          }
-        }
-
-        const report = {
-          provenance,
-          config: {
-            MODE,
-            SEEDED_SEEKS,
-            DRAG_SECONDS,
-            PLAYBACK_SECONDS,
-            STARTUP_RUNS,
-            LIFECYCLE_CYCLES,
-            ENDURANCE_SECONDS,
-          },
-          crashes: {
-            browserCrashed,
-            targetCrashed: cdp.targetCrashed,
-            gpuProcessRestarts: Math.max(0, observedGpuPids.size - 1),
-            serverExitedEarly: katorRun?.hasExitedEarly() ?? false,
-          },
-          startup: {
-            coldStartupRunsMs,
-            coldStartupMedianMs: percentile(coldStartupRunsMs, 50),
-          },
-          memoryPrivateWorkingSetMb: {
-            source: memorySource,
-            idleMedianMb: percentile(idleSamples, 50),
-            editPeakTotalMb: editSamples.length
-              ? Math.max(...editSamples.map((s) => s.totalPrivateWsMb))
-              : null,
-            editPeakRendererMb: editSamples.length
-              ? Math.max(...editSamples.map((s) => s.rendererPrivateWsMb))
-              : null,
-            editPeakGpuMb: editSamples.length
-              ? Math.max(...editSamples.map((s) => s.gpuPrivateWsMb))
-              : null,
-            editPeakServerMb: editSamples.length
-              ? Math.max(...editSamples.map((s) => s.serverPrivateWsMb))
-              : null,
-          },
-          seeks: {
-            usingProxySrc: pageStats.usingProxySrc,
-            mediaErrors: pageStats.mediaErrors,
-            stuckSeeks: pageStats.stuckSeeks,
-            playheadFeedbackCount: pageStats.playheadFeedbackMs.length,
-            playheadFeedbackP50Ms: percentile(pageStats.playheadFeedbackMs, 50),
-            playheadFeedbackP95Ms: percentile(pageStats.playheadFeedbackMs, 95),
-            coldSeekCount: pageStats.coldSeekLatenciesMs.length,
-            coldSeekP95Ms: percentile(pageStats.coldSeekLatenciesMs, 95),
-            warmIntraCount: pageStats.warmIntraLatenciesMs.length,
-            warmIntraP50Ms: percentile(pageStats.warmIntraLatenciesMs, 50),
-            warmIntraP95Ms: percentile(pageStats.warmIntraLatenciesMs, 95),
-            warmCrossCount: pageStats.warmCrossLatenciesMs.length,
-            warmCrossP50Ms: percentile(pageStats.warmCrossLatenciesMs, 50),
-            warmCrossP95Ms: percentile(pageStats.warmCrossLatenciesMs, 95),
-            presentedFrameMaxErrorSec: pageStats.presentedFrameErrorsSec.length
-              ? Number(Math.max(...pageStats.presentedFrameErrorsSec).toFixed(4))
-              : null,
-          },
-          playback,
-          sync,
-          lifecycleRecovery: {
-            cyclesRequested: LIFECYCLE_CYCLES,
-            cyclesCompleted: lifecycleCompleted,
-            failures: lifecycleFailures,
-          },
-          endurance: enduranceStats,
-        };
-        report.evaluation = evaluateChecks(report);
-
-        const jsonPath = path.join(OUT_DIR, `perf09-${MODE}-report.json`);
-        const mdPath = path.join(OUT_DIR, `perf09-${MODE}-report.md`);
-        fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2));
-        fs.writeFileSync(mdPath, renderMarkdownReport(report));
-        console.log(JSON.stringify(report, null, 2));
-        console.log(`\nWrote PERF-09 evidence to: ${jsonPath} and ${mdPath}`);
-        if (report.evaluation.overall === 'FAIL') {
-          process.exitCode = 1;
+    for (let i = 0; i < SEEDED_SEEKS; i += 1) {
+      const x = Math.round(minX + rand() * (maxX - minX));
+      await cdp.eval(`(() => { window.__perf09.pendingPlayheadStart = performance.now(); })()`);
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x,
+        y,
+        button: 'left',
+        clickCount: 1,
+      });
+      await cdp.eval(`(() => { window.__perf09.pendingCommitStart = performance.now(); })()`);
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x,
+        y,
+        button: 'left',
+        clickCount: 1,
+      });
+      if (i % 50 === 0) {
+        const m = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
+        if (m) {
+          memorySource = m.source;
+          editSamples.push(m);
+          for (const gp of m.gpuPids || []) observedGpuPids.add(gp);
         }
       }
+      await sleep(15);
+    }
+
+    const dragStart = Date.now();
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: minX,
+      y,
+      button: 'left',
+      clickCount: 1,
+    });
+    let step = 0;
+    let lastMem = Date.now();
+    while (Date.now() - dragStart < DRAG_SECONDS * 1000) {
+      const phase = (step % 60) / 60;
+      const tri = phase < 0.5 ? phase * 2 : (1 - phase) * 2;
+      const x = Math.round(minX + tri * (maxX - minX));
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: 1 });
+      step += 1;
+      if (Date.now() - lastMem >= 5000) {
+        lastMem = Date.now();
+        const m = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
+        if (m) {
+          editSamples.push(m);
+          for (const gp of m.gpuPids || []) observedGpuPids.add(gp);
+        }
+      }
+      await sleep(16);
+    }
+    const finalX = Math.round(minX + 0.5 * (maxX - minX));
+    await cdp.eval(`(() => { window.__perf09.pendingCommitStart = performance.now(); })()`);
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: finalX,
+      y,
+      button: 'left',
+      clickCount: 1,
+    });
+    for (let w = 0; w < 40; w += 1) {
+      const settled = await cdp.eval(`(() => window.__perf09.activeOp === null)()`);
+      if (settled) break;
+      await sleep(50);
+    }
+    await cdp.eval(`(() => {
+      if (window.__perf09.activeOp !== null) {
+        window.__perf09.stuckSeeks += 1;
+        window.__perf09.activeOp = null;
+      }
+    })()`);
+
+    // Multi-track 540p/30fps playback + sustained synchronization
+    const multiTrackResult = await runPlaybackWorkload(cdp, PLAYBACK_SECONDS, {
+      checkMultiTrackSync: true,
+    });
+
+    // Separate single-track 540p/30fps playback workload (v1 + a1 only)
+    await seedComposition(katorRun.connectionPayload, { multiTrack: false });
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await waitForEditorReady(cdp, katorRun.connectionPayload);
+    const singleTrackResult = await runPlaybackWorkload(cdp, PLAYBACK_SECONDS, {
+      checkMultiTrackSync: false,
+    });
+
+    // Restore multi-track composition for endurance & lifecycle checks
+    await seedComposition(katorRun.connectionPayload, { multiTrack: true });
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await waitForEditorReady(cdp, katorRun.connectionPayload);
+    await installTelemetryHooks(cdp);
+
+    // Optional 2-hour endurance loop
+    const enduranceSamples = [];
+    let enduranceStats = {
+      configuredSec: ENDURANCE_SECONDS,
+      cyclesCompleted: 0,
+      failures: 0,
+      crashes: 0,
+      memoryGrowthMb: null,
+    };
+    if (ENDURANCE_SECONDS > 0) {
+      const enduranceEnd = Date.now() + ENDURANCE_SECONDS * 1000;
+      while (Date.now() < enduranceEnd) {
+        const x = Math.round(minX + rand() * (maxX - minX));
+        await cdp.eval(`(() => { window.__perf09.pendingCommitStart = performance.now(); })()`);
+        await cdp.send('Input.dispatchMouseEvent', {
+          type: 'mousePressed',
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+        await cdp.send('Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+        const res = await runPlaybackWorkload(cdp, 15, { checkMultiTrackSync: true });
+        if (res.sync.skippedFollowerSamples > 0 || (res.sync.maxAbsDriftMs ?? 999) >= 60) {
+          enduranceStats.failures += 1;
+        }
+        if (browserCrashed || cdp.targetCrashed || katorRun.hasExitedEarly()) {
+          enduranceStats.crashes += 1;
+        }
+        const m = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
+        if (m) {
+          editSamples.push(m);
+          enduranceSamples.push(m.totalPrivateWsMb);
+        }
+        enduranceStats.cyclesCompleted += 1;
+      }
+      if (enduranceSamples.length >= 2) {
+        enduranceStats.memoryGrowthMb = Number(
+          (enduranceSamples[enduranceSamples.length - 1] - enduranceSamples[0]).toFixed(1),
+        );
+      }
+    }
+
+    const finalPageStats = await cdp.eval(`(() => window.__perf09)()`);
+
+    // Aggregate seek cohorts across all startup runs + final session
+    const allCold = [...priorCold, ...finalPageStats.coldSeekLatenciesMs];
+    const allIntra = [...priorIntra, ...finalPageStats.warmIntraLatenciesMs];
+    const allCross = [...priorCross, ...finalPageStats.warmCrossLatenciesMs];
+    const allPresentedErr = [...priorPresentedErr, ...finalPageStats.presentedFrameErrorsSec];
+    const allPlayheadFb = [...priorPlayheadFb, ...finalPageStats.playheadFeedbackMs];
+    const totalStuck = priorStuck + finalPageStats.stuckSeeks;
+    const totalMediaErrors = priorMediaErrors + finalPageStats.mediaErrors;
+
+    // Repeated project open/close lifecycle recovery (snapshot + proxy media verification)
+    let lifecycleFailures = 0;
+    let lifecycleCompleted = 0;
+    for (let c = 0; c < LIFECYCLE_CYCLES; c += 1) {
+      try {
+        await stopProcess(katorRun.proc);
+        katorRun = await startKatorServer([
+          projectDir,
+          '--port',
+          String(API_PORT),
+          '--web-port',
+          String(WEB_PORT),
+        ]);
+        connectionRef.current = katorRun.connectionPayload;
+        const snap = await apiJson(katorRun.connectionPayload, '');
+        if (snap.status !== 200 || !(snap.body?.metadata?.assets ?? []).length) {
+          lifecycleFailures += 1;
+          continue;
+        }
+        const m = samplePrivateMemoryMb(chrome.pid, katorRun.proc.pid);
+        if (m && m.totalPrivateWsMb > 1000) {
+          lifecycleFailures += 1;
+          continue;
+        }
+        lifecycleCompleted += 1;
+      } catch {
+        lifecycleFailures += 1;
+      }
+    }
+
+    const report = {
+      provenance,
+      config: {
+        MODE,
+        SEEDED_SEEKS,
+        DRAG_SECONDS,
+        PLAYBACK_SECONDS,
+        STARTUP_RUNS,
+        LIFECYCLE_CYCLES,
+        ENDURANCE_SECONDS,
+      },
+      crashes: {
+        browserCrashed,
+        targetCrashed: cdp.targetCrashed,
+        gpuProcessRestarts: Math.max(0, observedGpuPids.size - 1),
+        serverExitedEarly: katorRun?.hasExitedEarly() ?? false,
+      },
+      startup: {
+        coldStartupRunsMs,
+        coldStartupMedianMs: percentile(coldStartupRunsMs, 50),
+      },
+      cohortRuns: cohortRunStats,
+      memoryPrivateWorkingSetMb: {
+        source: memorySource,
+        idleMedianMb: percentile(idleSamples, 50),
+        editPeakTotalMb: editSamples.length
+          ? Math.max(...editSamples.map((s) => s.totalPrivateWsMb))
+          : null,
+        editPeakRendererMb: editSamples.length
+          ? Math.max(...editSamples.map((s) => s.rendererPrivateWsMb))
+          : null,
+        editPeakGpuMb: editSamples.length
+          ? Math.max(...editSamples.map((s) => s.gpuPrivateWsMb))
+          : null,
+        editPeakServerMb: editSamples.length
+          ? Math.max(...editSamples.map((s) => s.serverPrivateWsMb))
+          : null,
+      },
+      seeks: {
+        usingProxySrc: finalPageStats.usingProxySrc,
+        mediaErrors: totalMediaErrors,
+        stuckSeeks: totalStuck,
+        playheadFeedbackCount: allPlayheadFb.length,
+        playheadFeedbackP50Ms: percentile(allPlayheadFb, 50),
+        playheadFeedbackP95Ms: percentile(allPlayheadFb, 95),
+        coldSeekCount: allCold.length,
+        coldSeekP95Ms: percentile(allCold, 95),
+        warmIntraCount: allIntra.length,
+        warmIntraP50Ms: percentile(allIntra, 50),
+        warmIntraP95Ms: percentile(allIntra, 95),
+        warmCrossCount: allCross.length,
+        warmCrossP50Ms: percentile(allCross, 50),
+        warmCrossP95Ms: percentile(allCross, 95),
+        presentedFrameCount: allPresentedErr.length,
+        presentedFrameMaxErrorSec: allPresentedErr.length
+          ? Number(Math.max(...allPresentedErr).toFixed(4))
+          : null,
+      },
+      playbackSingleTrack: singleTrackResult.playback,
+      playbackMultiTrack: multiTrackResult.playback,
+      sync: multiTrackResult.sync,
+      lifecycleRecovery: {
+        cyclesRequested: LIFECYCLE_CYCLES,
+        cyclesCompleted: lifecycleCompleted,
+        failures: lifecycleFailures,
+      },
+      endurance: enduranceStats,
+    };
+    report.evaluation = evaluatePerf09Checks(report);
+
+    const jsonPath = path.join(OUT_DIR, `perf09-${MODE}-report.json`);
+    const mdPath = path.join(OUT_DIR, `perf09-${MODE}-report.md`);
+    fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2));
+    fs.writeFileSync(mdPath, renderPerf09MarkdownReport(report));
+    console.log(JSON.stringify(report, null, 2));
+    console.log(`\nWrote PERF-09 evidence to: ${jsonPath} and ${mdPath}`);
+    if (report.evaluation.overall === 'FAIL') {
+      process.exitCode = 1;
     }
   } finally {
     if (cdp) cdp.close();
