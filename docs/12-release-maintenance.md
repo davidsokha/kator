@@ -10,6 +10,8 @@ Review dependency changes against exact pinned versions, run affected compatibil
 
 ## 2. Versioning and channels
 
+The official public identity is `kator.app`, GitHub organization `kator-app`, and npm scope `@kator-app/*` (owner-confirmed 2026-12-12; see [brand guidelines](../BRAND.md)). Until the [identity cutover](https://github.com/davidsokha/kator/issues/53) is verified, `davidsokha/kator` remains the canonical source repository and existing `@kator/*` workspace packages remain private. A minimal static site after Gate 6 is separate from application release; no hosted runtime, package publication or automatic updates are authorized by the identity decision.
+
 Phase 0 has no downloadable production app. Use Git commit IDs for prototype evidence. Proposed installable alpha after feasibility: SemVer prerelease versions (for example v0.1.0-alpha.1), Windows first, explicit experimental/support status and release notes. Stable channels, automatic update and additional platforms are separate later decisions. Avoid implying compatibility guarantees during alpha; version project schema, tool contracts and template versions independently from application version.
 
 ## 3. Packaging and updates (post-Phase 0)
