@@ -563,30 +563,44 @@ export function PreviewMonitor({
     };
   }, [activeAudioUrl]);
 
-  const hasActiveFollowerMedia =
-    extraVisualClips.some(
-      (layer) =>
-        !layer.clip.missing &&
-        layer.media?.kind === 'video' &&
-        Boolean(
-          resolveClipPreviewUrl(layer.media, layer.clip.missing, lowSpecProfile, failedProxyUrls)
-            .previewUrl,
-        ),
-    ) ||
-    (isAudioClip && Boolean(activeAudioUrl)) ||
-    extraAudioClips.some(
-      (audioItem) =>
-        !audioItem.clip.missing &&
-        audioItem.media?.kind === 'audio' &&
-        Boolean(audioItem.media?.previewUrl),
-    );
+  const activeFollowerUrls: string[] = [];
+  for (const layer of extraVisualClips) {
+    if (layer.clip.missing || layer.media?.kind !== 'video') continue;
+    const url = resolveClipPreviewUrl(
+      layer.media,
+      layer.clip.missing,
+      lowSpecProfile,
+      failedProxyUrls,
+    ).previewUrl;
+    if (url) {
+      activeFollowerUrls.push(`v:${layer.clip.id}:${url}`);
+    }
+  }
+  if (isAudioClip && activeAudioUrl) {
+    activeFollowerUrls.push(`a0:${activeAudioId ?? ''}:${activeAudioUrl}`);
+  }
+  for (const audioItem of extraAudioClips) {
+    if (audioItem.clip.missing || audioItem.media?.kind !== 'audio') continue;
+    const url = audioItem.media?.previewUrl;
+    if (url) {
+      activeFollowerUrls.push(`a:${audioItem.clip.id}:${url}`);
+    }
+  }
+  const hasActiveFollowerMedia = activeFollowerUrls.length > 0;
+  const activeFollowerMembershipKey = activeFollowerUrls.join('|');
   const requiresCoordinatedStart = isPlaying && isVideoClip && hasActiveFollowerMedia;
   const masterPlaying = isPlaying && (!requiresCoordinatedStart || coordinatedStartReady);
 
   useEffect(() => {
     startGenerationRef.current += 1;
     setCoordinatedStartReady(false);
-  }, [isPlaying, requiresCoordinatedStart, activePreviewUrl, currentProjectId]);
+  }, [
+    isPlaying,
+    requiresCoordinatedStart,
+    activePreviewUrl,
+    activeFollowerMembershipKey,
+    currentProjectId,
+  ]);
 
   useEffect(() => {
     if (!requiresCoordinatedStart || coordinatedStartReady) return;
@@ -642,7 +656,14 @@ export function PreviewMonitor({
       startGenerationRef.current += 1;
       cleanup();
     };
-  }, [requiresCoordinatedStart, coordinatedStartReady, activePreviewUrl, seekVersion]);
+  }, [
+    requiresCoordinatedStart,
+    coordinatedStartReady,
+    activePreviewUrl,
+    activeFollowerMembershipKey,
+    currentProjectId,
+    seekVersion,
+  ]);
 
   // 1. Mount / Play-Pause effect: never depends on activeOffset so playback never micro-seeks.
   useEffect(() => {

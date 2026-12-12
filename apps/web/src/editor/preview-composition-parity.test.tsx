@@ -995,4 +995,181 @@ describe('G6-C PreviewMonitor composition parity', () => {
     expect(primaryPlay).toHaveBeenCalledTimes(1);
     expect(secondaryPlay).toHaveBeenCalledTimes(1);
   });
+
+  it('rebinds preparation when a follower source is replaced while primary stays unchanged', () => {
+    const projectA = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+    const projectB = baseProject({
+      media: [
+        makeMedia('m-v1', 'v1.mp4', 'video', '/media/v1.mp4'),
+        makeMedia('m-v2b', 'v2b.mp4', 'video', '/media/v2b.mp4'),
+      ],
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2b', 'v2', 'm-v2b', 'v2b', 0, 60),
+      ],
+    });
+    const { container, rerender } = render(
+      <PreviewMonitor
+        project={projectA}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const primaryVideo = container.querySelector('video.kator-preview-video') as HTMLVideoElement;
+    const oldSecondary = container.querySelector(
+      'video[data-preview-layer="overlay"]',
+    ) as HTMLVideoElement;
+    Object.defineProperty(primaryVideo, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(oldSecondary, 'readyState', { configurable: true, value: 1 });
+    const primaryPlay = vi.spyOn(primaryVideo, 'play').mockResolvedValue(undefined);
+
+    rerender(
+      <PreviewMonitor
+        project={projectA}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(primaryPlay).not.toHaveBeenCalled();
+
+    // Replace follower source while primary source and follower presence remain unchanged.
+    rerender(
+      <PreviewMonitor
+        project={projectB}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const newSecondary = container.querySelector(
+      'video[data-preview-layer="overlay"]',
+    ) as HTMLVideoElement;
+    expect(newSecondary).not.toBe(oldSecondary);
+    Object.defineProperty(newSecondary, 'readyState', { configurable: true, value: 1 });
+    const newSecondaryPlay = vi.spyOn(newSecondary, 'play').mockResolvedValue(undefined);
+
+    // Late event on the replaced follower must not start playback.
+    Object.defineProperty(oldSecondary, 'readyState', { configurable: true, value: 4 });
+    fireEvent(oldSecondary, new Event('canplay'));
+    expect(primaryPlay).not.toHaveBeenCalled();
+
+    // Readiness on the new follower starts primary and new follower together.
+    Object.defineProperty(newSecondary, 'readyState', { configurable: true, value: 4 });
+    fireEvent(newSecondary, new Event('canplay'));
+    expect(primaryPlay).toHaveBeenCalledTimes(1);
+    expect(newSecondaryPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it('restarts preparation cleanly when switching projects during preparation', () => {
+    const projectA = baseProject({
+      projectId: 'proj-a',
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+    const projectB = baseProject({
+      projectId: 'proj-b',
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+      ],
+    });
+    const { container, rerender } = render(
+      <PreviewMonitor
+        project={projectA}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const primaryVideo = container.querySelector('video.kator-preview-video') as HTMLVideoElement;
+    const secondaryVideo = container.querySelector(
+      'video[data-preview-layer="overlay"]',
+    ) as HTMLVideoElement;
+    Object.defineProperty(primaryVideo, 'readyState', { configurable: true, value: 4 });
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 1 });
+    const primaryPlay = vi.spyOn(primaryVideo, 'play').mockResolvedValue(undefined);
+    const secondaryPlay = vi.spyOn(secondaryVideo, 'play').mockResolvedValue(undefined);
+
+    rerender(
+      <PreviewMonitor
+        project={projectA}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(primaryPlay).not.toHaveBeenCalled();
+
+    // Switch project while preparing with the same primary and follower URLs.
+    rerender(
+      <PreviewMonitor
+        project={projectB}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(primaryPlay).not.toHaveBeenCalled();
+
+    // Preparation in the new project must still be active and complete on canplay.
+    Object.defineProperty(secondaryVideo, 'readyState', { configurable: true, value: 4 });
+    fireEvent(secondaryVideo, new Event('canplay'));
+    expect(primaryPlay).toHaveBeenCalledTimes(1);
+    expect(secondaryPlay).toHaveBeenCalledTimes(1);
+  });
 });
