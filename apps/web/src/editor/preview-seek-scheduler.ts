@@ -12,6 +12,7 @@
 export type SeekIntent = 'scrub' | 'commit';
 
 export const DEFAULT_SEEK_EPSILON_SECONDS = 0.015;
+export const DEFAULT_VIDEO_SEEK_BOUNDARY_OFFSET_SECONDS = 0.001;
 export const DEFAULT_DRAG_INTERVAL_MS = 66; // ~15 Hz low-profile drag decode cadence
 export const DEFAULT_SEEK_TIMEOUT_MS = 4000;
 
@@ -22,6 +23,26 @@ export function clampMediaOffset(media: HTMLMediaElement, offsetSeconds: number)
     return Math.min(clamped, Math.max(0, media.duration - 0.001));
   }
   return clamped;
+}
+
+/**
+ * Applies a bounded +1 ms offset only at the browser video `currentTime` dispatch boundary so
+ * float/timebase truncation (e.g. `8.36` -> `8.359999` in Chromium) does not land just below
+ * the intended frame PTS and decode the preceding frame. Preserves `0` and EOF clamping.
+ */
+export function computeBrowserVideoSeekTarget(
+  media: HTMLMediaElement,
+  logicalTarget: number,
+  boundaryOffsetSeconds = DEFAULT_VIDEO_SEEK_BOUNDARY_OFFSET_SECONDS,
+): number {
+  const clampedLogical = clampMediaOffset(media, logicalTarget);
+  if (clampedLogical <= 0) return 0;
+  const nudged = clampedLogical + Math.max(0, boundaryOffsetSeconds);
+  if (Number.isFinite(media.duration) && media.duration > 0) {
+    const maxSafe = Math.max(0, media.duration - 0.001);
+    return Math.min(nudged, Math.max(clampedLogical, maxSafe));
+  }
+  return nudged;
 }
 
 /**
@@ -68,6 +89,7 @@ export class PreviewSeekScheduler {
   #pendingTarget: number | null = null;
   #pendingIntent: SeekIntent = 'commit';
   #lastDispatchMs = -Infinity;
+  #lastDispatchedLogicalTarget: number | null = null;
   #rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
   #timeoutTimer: ReturnType<typeof setTimeout> | null = null;
   #activeMedia: HTMLMediaElement | null = null;
@@ -108,6 +130,7 @@ export class PreviewSeekScheduler {
     this.#inFlight = false;
     this.#pendingTarget = null;
     this.#pendingIntent = 'commit';
+    this.#lastDispatchedLogicalTarget = null;
     this.#activeMedia = null;
     this.#clearTimers();
     return this.#generation;
@@ -137,9 +160,15 @@ export class PreviewSeekScheduler {
     const target = clampMediaOffset(media, rawOffsetSeconds);
     this.#activeMedia = media;
 
+    const belowIntendedBoundary =
+      intent === 'commit' &&
+      target > 0 &&
+      media.currentTime < target &&
+      this.#lastDispatchedLogicalTarget !== target;
     if (
       !this.#inFlight &&
       !media.seeking &&
+      !belowIntendedBoundary &&
       Math.abs(media.currentTime - target) <= this.#epsilon
     ) {
       this.#pendingTarget = null;
@@ -217,6 +246,7 @@ export class PreviewSeekScheduler {
     if (generation !== this.#generation) return;
     this.#inFlight = false;
     this.#pendingTarget = null;
+    this.#lastDispatchedLogicalTarget = null;
     this.#clearTimers();
   }
 
@@ -224,6 +254,7 @@ export class PreviewSeekScheduler {
     if (generation !== this.#generation) return false;
     this.#inFlight = true;
     this.#lastDispatchMs = this.#now();
+    this.#lastDispatchedLogicalTarget = target;
     this.#clearTimeoutTimer();
     if (this.#seekTimeoutMs > 0) {
       this.#timeoutTimer = setTimeout(() => {
@@ -239,10 +270,11 @@ export class PreviewSeekScheduler {
       }, this.#seekTimeoutMs);
     }
     try {
-      media.currentTime = target;
+      media.currentTime = computeBrowserVideoSeekTarget(media, target);
       return true;
     } catch {
       this.#inFlight = false;
+      this.#lastDispatchedLogicalTarget = null;
       this.#clearTimeoutTimer();
       return false;
     }
