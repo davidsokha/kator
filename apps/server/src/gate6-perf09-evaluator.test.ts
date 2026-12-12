@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-// @ts-expect-error ESM harness helper without .d.ts
-import { evaluatePerf09Checks, percentile } from '../../tests/gate-6-harness/perf09-evaluator.mjs';
+import {
+  evaluatePerf09Checks,
+  percentile,
+  renderPerf09MarkdownReport,
+  // @ts-expect-error ESM harness helper without .d.ts
+} from '../../tests/gate-6-harness/perf09-evaluator.mjs';
 
 function validFullPhysicalReport(overrides: Record<string, unknown> = {}) {
   return {
@@ -223,5 +227,85 @@ describe('PERF-09 strict acceptance evaluator', () => {
   it('computes percentiles accurately', () => {
     expect(percentile([], 95)).toBeNull();
     expect(percentile([10, 20, 30, 40, 50], 50)).toBe(30);
+  });
+
+  it('enforces visibility-aware playback attribution and fails closed on contradictions', () => {
+    const base = validFullPhysicalReport();
+
+    // Contradictory unobscured measurement: rVFC says 30 fps while droppedPct is 98.5%.
+    const contradictory = evaluatePerf09Checks({
+      ...base,
+      playbackSingleTrack: {
+        elapsedSec: 60.1,
+        fps: 0.45,
+        compositorFps: 30.0,
+        droppedPct: 98.5,
+        occluded: false,
+      },
+    });
+    expect(contradictory.checks.singleTrackPlaybackFps).toBe('UNAVAILABLE');
+    expect(contradictory.checks.singleTrackDroppedPct).toBe('UNAVAILABLE');
+    expect(contradictory.overall).toBe('FAIL');
+
+    // Occluded single-track control must fail closed as UNAVAILABLE.
+    const occludedSingle = evaluatePerf09Checks({
+      ...base,
+      playbackSingleTrack: {
+        elapsedSec: 60.1,
+        fps: 29.8,
+        compositorFps: 30.0,
+        droppedPct: 0.2,
+        occluded: true,
+      },
+    });
+    expect(occludedSingle.checks.singleTrackPlaybackFps).toBe('UNAVAILABLE');
+    expect(occludedSingle.checks.singleTrackDroppedPct).toBe('UNAVAILABLE');
+    expect(occludedSingle.overall).toBe('FAIL');
+
+    // Multi-track evaluates visibleLayer and preserves occludedPrimary attribution.
+    const multiWithOccludedPrimary = {
+      ...base,
+      playbackSingleTrack: {
+        elapsedSec: 60.1,
+        fps: 29.8,
+        compositorFps: 30.0,
+        droppedPct: 0.2,
+        occluded: false,
+      },
+      playbackMultiTrack: {
+        elapsedSec: 60.1,
+        fps: 29.5,
+        compositorFps: 30.0,
+        droppedPct: 0.5,
+        occluded: false,
+        visibleLayer: {
+          elapsedSec: 60.1,
+          fps: 29.5,
+          compositorFps: 30.0,
+          droppedPct: 0.5,
+          occluded: false,
+        },
+        occludedPrimary: {
+          elapsedSec: 60.1,
+          totalFrames: 1800,
+          droppedFrames: 1776,
+          droppedPct: 98.67,
+          occluded: true,
+          occludedBy: 'video[data-preview-layer="overlay"]',
+        },
+      },
+    };
+    const multiEval = evaluatePerf09Checks(multiWithOccludedPrimary);
+    expect(multiEval.checks.multiTrackPlaybackFps).toBe('PASS');
+    expect(multiEval.checks.multiTrackDroppedPct).toBe('PASS');
+    expect(multiEval.overall).toBe('PASS');
+
+    const md = renderPerf09MarkdownReport({
+      ...multiWithOccludedPrimary,
+      evaluation: multiEval,
+    });
+    expect(md).toContain('requestVideoFrameCallback');
+    expect(md).toContain('Occluded Primary Video (Multi-Track)');
+    expect(md).toContain('1776/1800');
   });
 });

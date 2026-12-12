@@ -1085,21 +1085,95 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
     await sleep(200);
   }
 
-  const started = await cdp.eval(`(() => {
+  const setup = await cdp.eval(`(() => {
     const btn = document.querySelector('button[aria-label="Play preview"]');
-    if (!btn) return false;
-    window.__perf09PlayStartVideo = document.querySelector('video.kator-preview-video');
+    if (!btn) return null;
+    const primary = document.querySelector('video.kator-preview-video');
+    const overlays = Array.from(document.querySelectorAll('video[data-preview-layer="overlay"]'));
+    const isElementVisible = (el) => {
+      if (!el) return false;
+      const st = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) > 0 && r.width > 0 && r.height > 0;
+    };
+    const parseZ = (el) => {
+      const z = Number(getComputedStyle(el).zIndex);
+      return Number.isFinite(z) ? z : 0;
+    };
+    let visibleLayer = primary;
+    let primaryOccluded = false;
+    let occludedBy = null;
+    if (primary && isElementVisible(primary)) {
+      const pr = primary.getBoundingClientRect();
+      const pz = parseZ(primary);
+      for (const ov of overlays) {
+        if (!isElementVisible(ov)) continue;
+        const oz = parseZ(ov);
+        const or = ov.getBoundingClientRect();
+        const covers =
+          or.left <= pr.left + 1 &&
+          or.right >= pr.right - 1 &&
+          or.top <= pr.top + 1 &&
+          or.bottom >= pr.bottom - 1;
+        if (oz >= pz && covers) {
+          primaryOccluded = true;
+          occludedBy = 'video[data-preview-layer="overlay"]';
+          visibleLayer = ov;
+        }
+      }
+    }
+    const readQuality = (el) => {
+      if (!el || !el.getVideoPlaybackQuality) return null;
+      const q = el.getVideoPlaybackQuality();
+      return {
+        total: q.totalVideoFrames,
+        dropped: q.droppedVideoFrames,
+        corrupted: q.corruptedVideoFrames ?? 0,
+      };
+    };
+    const attachRvfc = (el) => {
+      const state = {
+        startPresented: null,
+        steadyStartPresented: null,
+        steadyStartTimeMs: null,
+        lastPresented: null,
+        lastTimeMs: null,
+        steadyCallbacks: 0,
+      };
+      if (!el || typeof el.requestVideoFrameCallback !== 'function') return state;
+      const onFrame = (now, meta) => {
+        const pf = typeof meta?.presentedFrames === 'number' ? meta.presentedFrames : null;
+        if (state.startPresented === null && pf !== null) state.startPresented = pf;
+        if (pf !== null) state.lastPresented = pf;
+        state.lastTimeMs = now;
+        if (el.currentTime >= 0.6) {
+          if (state.steadyStartPresented === null && pf !== null) {
+            state.steadyStartPresented = pf;
+            state.steadyStartTimeMs = now;
+          }
+          state.steadyCallbacks += 1;
+        }
+        if (window.__perf09RvfcActive) {
+          el.requestVideoFrameCallback(onFrame);
+        }
+      };
+      el.requestVideoFrameCallback(onFrame);
+      return state;
+    };
+    window.__perf09RvfcActive = true;
+    window.__perf09PlayStartPrimary = primary;
+    window.__perf09PlayStartVisible = visibleLayer;
+    window.__perf09PrimaryOccluded = primaryOccluded;
+    window.__perf09OccludedBy = occludedBy;
+    window.__perf09BeforePrimary = readQuality(primary);
+    window.__perf09BeforeVisible = readQuality(visibleLayer);
+    window.__perf09BeforeTimeMs = performance.now();
+    window.__perf09RvfcVisible = attachRvfc(visibleLayer);
+    window.__perf09RvfcPrimary = primaryOccluded ? attachRvfc(primary) : null;
     btn.click();
     return true;
   })()`);
-  if (!started) throw new Error('Play preview button not found');
-
-  const before = await cdp.eval(`(() => {
-    const v = document.querySelector('video.kator-preview-video');
-    if (!v || !v.getVideoPlaybackQuality) return null;
-    const q = v.getVideoPlaybackQuality();
-    return { t: performance.now(), total: q.totalVideoFrames, dropped: q.droppedVideoFrames };
-  })()`);
+  if (!setup) throw new Error('Play preview button not found');
 
   const syncDriftsMs = [];
   let skippedFollowerSamples = 0;
@@ -1139,17 +1213,69 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
   }
 
   const after = await cdp.eval(`(() => {
-    const v = document.querySelector('video.kator-preview-video');
-    const sameElement = v === window.__perf09PlayStartVideo;
-    const q = v && v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+    window.__perf09RvfcActive = false;
+    const primary = document.querySelector('video.kator-preview-video');
+    const samePrimary = primary === window.__perf09PlayStartPrimary;
+    const visibleLayer = window.__perf09PlayStartVisible;
+    const readQuality = (el) => {
+      if (!el || !el.getVideoPlaybackQuality) return null;
+      const q = el.getVideoPlaybackQuality();
+      return {
+        total: q.totalVideoFrames,
+        dropped: q.droppedVideoFrames,
+        corrupted: q.corruptedVideoFrames ?? 0,
+      };
+    };
+    const afterPrimary = readQuality(primary);
+    const afterVisible = readQuality(visibleLayer);
+    const afterTimeMs = performance.now();
     const pauseBtn = document.querySelector('button[aria-label="Pause preview"]');
     if (pauseBtn) pauseBtn.click();
-    return q ? {
-      t: performance.now(),
-      total: q.totalVideoFrames,
-      dropped: q.droppedVideoFrames,
-      sameElement,
-    } : null;
+
+    const computeRvfcFps = (state) => {
+      if (!state || state.steadyStartPresented === null || state.lastPresented === null) return null;
+      const dtSec = (state.lastTimeMs - state.steadyStartTimeMs) / 1000;
+      const df = state.lastPresented - state.steadyStartPresented;
+      return dtSec > 0 ? Number((df / dtSec).toFixed(2)) : null;
+    };
+
+    const elapsedSec = (afterTimeMs - window.__perf09BeforeTimeMs) / 1000;
+    const buildLayerMetrics = (beforeQ, afterQ, rvfcState, occluded, occludedBy) => {
+      if (!beforeQ || !afterQ) return null;
+      const total = afterQ.total - beforeQ.total;
+      const dropped = afterQ.dropped - beforeQ.dropped;
+      return {
+        elapsedSec: Number(elapsedSec.toFixed(2)),
+        totalFrames: total,
+        droppedFrames: dropped,
+        corruptedFrames: afterQ.corrupted - beforeQ.corrupted,
+        droppedPct: total > 0 ? Number(((dropped / total) * 100).toFixed(2)) : 0,
+        fps: elapsedSec > 0 ? Number(((total - dropped) / elapsedSec).toFixed(2)) : 0,
+        compositorFps: computeRvfcFps(rvfcState),
+        steadyCallbacks: rvfcState?.steadyCallbacks ?? null,
+        occluded: Boolean(occluded),
+        occludedBy: occludedBy ?? null,
+      };
+    };
+
+    return {
+      samePrimary,
+      primaryOccluded: Boolean(window.__perf09PrimaryOccluded),
+      visible: buildLayerMetrics(
+        window.__perf09BeforeVisible,
+        afterVisible,
+        window.__perf09RvfcVisible,
+        false,
+        null,
+      ),
+      primary: buildLayerMetrics(
+        window.__perf09BeforePrimary,
+        afterPrimary,
+        window.__perf09PrimaryOccluded ? window.__perf09RvfcPrimary : window.__perf09RvfcVisible,
+        window.__perf09PrimaryOccluded,
+        window.__perf09OccludedBy,
+      ),
+    };
   })()`);
 
   let playback = {
@@ -1158,19 +1284,16 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
     droppedFrames: null,
     droppedPct: null,
     fps: null,
+    compositorFps: null,
+    occluded: false,
     sameElement: false,
   };
-  if (before && after && after.sameElement) {
-    const elapsedSec = (after.t - before.t) / 1000;
-    const total = after.total - before.total;
-    const dropped = after.dropped - before.dropped;
+  if (after && after.samePrimary && after.visible) {
     playback = {
-      elapsedSec: Number(elapsedSec.toFixed(2)),
-      totalFrames: total,
-      droppedFrames: dropped,
-      droppedPct: total > 0 ? Number(((dropped / total) * 100).toFixed(2)) : 0,
-      fps: elapsedSec > 0 ? Number(((total - dropped) / elapsedSec).toFixed(2)) : 0,
+      ...after.visible,
       sameElement: true,
+      visibleLayer: after.visible,
+      ...(after.primaryOccluded && after.primary ? { occludedPrimary: after.primary } : {}),
     };
   }
   return {

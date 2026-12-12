@@ -132,28 +132,52 @@ export function evaluatePerf09Checks(report) {
   checks.seededSeekStressCount = evalMin(report.config?.SEEDED_SEEKS, thresholds.minSeededSeeks);
   checks.continuousDragDuration = evalMin(report.config?.DRAG_SECONDS, thresholds.minDragSeconds);
 
-  // 7. Separated single-track & multi-track 540p/30fps playback
-  checks.singleTrackDuration = evalMin(
-    report.playbackSingleTrack?.elapsedSec,
-    thresholds.minPlaybackElapsedSec,
-  );
-  checks.singleTrackPlaybackFps = evalMin(
-    report.playbackSingleTrack?.fps,
-    thresholds.playbackMinFps,
-  );
-  checks.singleTrackDroppedPct = evalMax(
-    report.playbackSingleTrack?.droppedPct,
-    thresholds.playbackMaxDroppedPct,
-  );
-  checks.multiTrackDuration = evalMin(
-    report.playbackMultiTrack?.elapsedSec,
-    thresholds.minPlaybackElapsedSec,
-  );
-  checks.multiTrackPlaybackFps = evalMin(report.playbackMultiTrack?.fps, thresholds.playbackMinFps);
-  checks.multiTrackDroppedPct = evalMax(
-    report.playbackMultiTrack?.droppedPct,
-    thresholds.playbackMaxDroppedPct,
-  );
+  // 7. Separated single-track (unobscured) & multi-track (visibility-aware) 540p/30fps playback.
+  // Contradictory counter vs compositor (rVFC) signals fail closed as UNAVAILABLE, never PASS.
+  const evalPlayback = (layer, { requireUnobscured = false } = {}) => {
+    const duration = evalMin(layer?.elapsedSec, thresholds.minPlaybackElapsedSec);
+    if (requireUnobscured && layer?.occluded === true) {
+      return { duration, fps: 'UNAVAILABLE', droppedPct: 'UNAVAILABLE' };
+    }
+    const fpsVal = layer?.fps;
+    const droppedVal = layer?.droppedPct;
+    const compFps = layer?.compositorFps;
+    const hasComp = typeof compFps === 'number' && Number.isFinite(compFps);
+    const hasCounter =
+      typeof fpsVal === 'number' &&
+      Number.isFinite(fpsVal) &&
+      typeof droppedVal === 'number' &&
+      Number.isFinite(droppedVal);
+
+    const contradictory =
+      hasComp &&
+      hasCounter &&
+      ((compFps >= thresholds.playbackMinFps && droppedVal > thresholds.playbackMaxDroppedPct) ||
+        (compFps < thresholds.playbackMinFps && fpsVal >= thresholds.playbackMinFps));
+
+    if (contradictory) {
+      return { duration, fps: 'UNAVAILABLE', droppedPct: 'UNAVAILABLE' };
+    }
+
+    const effectiveFps =
+      hasComp && hasCounter ? Math.min(fpsVal, compFps) : hasCounter ? fpsVal : null;
+    return {
+      duration,
+      fps: evalMin(effectiveFps, thresholds.playbackMinFps),
+      droppedPct: evalMax(droppedVal, thresholds.playbackMaxDroppedPct),
+    };
+  };
+
+  const singleEval = evalPlayback(report.playbackSingleTrack, { requireUnobscured: true });
+  checks.singleTrackDuration = singleEval.duration;
+  checks.singleTrackPlaybackFps = singleEval.fps;
+  checks.singleTrackDroppedPct = singleEval.droppedPct;
+
+  const multiVisible = report.playbackMultiTrack?.visibleLayer ?? report.playbackMultiTrack;
+  const multiEval = evalPlayback(multiVisible, { requireUnobscured: true });
+  checks.multiTrackDuration = multiEval.duration;
+  checks.multiTrackPlaybackFps = multiEval.fps;
+  checks.multiTrackDroppedPct = multiEval.droppedPct;
 
   // 8. Multi-layer synchronization
   checks.syncMaxAbsDriftMs =
@@ -243,6 +267,10 @@ export function renderPerf09MarkdownReport(report) {
   const rows = Object.entries(report.evaluation.checks)
     .map(([k, v]) => `| \`${k}\` | **${v}** |`)
     .join('\n');
+  const occluded = report.playbackMultiTrack?.occludedPrimary;
+  const occlusionNote = occluded
+    ? `\n- **Occluded Primary Video (Multi-Track):** \`${occluded.droppedFrames ?? 'unavailable'}/${occluded.totalFrames ?? 'unavailable'}\` (${occluded.droppedPct ?? 'unavailable'}%) reported drops while occluded by \`${occluded.occludedBy ?? 'overlay'}\`.\n`
+    : '';
   return `# Gate 6 / PERF-09 Acceptance Report (${report.provenance.mode})
 
 - **Recorded At:** ${report.provenance.recordedAt}
@@ -250,6 +278,7 @@ export function renderPerf09MarkdownReport(report) {
 - **OS / CPU / RAM:** ${report.provenance.hardware.os} / ${report.provenance.hardware.cpu} / ${report.provenance.hardware.ramGb} GB
 - **Browser:** ${report.provenance.chromeVersion ?? 'unknown'}
 - **Overall Result:** **${report.evaluation.overall}**
+- **Playback Attribution Note:** \`requestVideoFrameCallback\` establishes frame submission to the compositor, not independently verified physical screen presentation.${occlusionNote}
 
 | Check | Status |
 | --- | --- |
