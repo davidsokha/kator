@@ -57,69 +57,125 @@ async function installPresentedObserver(page: import('@playwright/test').Page) {
         __pendingSeekPromise?: Promise<{ mediaTime: number; timelineSec: number }>;
       }
     ).__seekArm = () => {
-      const initialVideo = document.querySelector(
-        'video.kator-preview-video',
-      ) as HTMLVideoElement | null;
       (
         window as unknown as {
           __pendingSeekPromise?: Promise<{ mediaTime: number; timelineSec: number }>;
         }
       ).__pendingSeekPromise = new Promise((resolve, reject) => {
         let settled = false;
-        let lastMediaTime: number | null = null;
+        const lastMediaTimeByVideo = new Map<HTMLVideoElement, number>();
+        const watchedVideos = new WeakSet<HTMLVideoElement>();
         let sawSeeked = false;
+        let seekedTarget: HTMLVideoElement | null = null;
+        let overlayMediaTime: number | null = null;
+        let resolveOverlay: ((t: number) => void) | null = null;
+        (
+          window as unknown as {
+            __overlaySeekPromise?: Promise<number>;
+          }
+        ).__overlaySeekPromise = new Promise<number>((res) => {
+          resolveOverlay = res;
+        });
+        const cleanupListenersIfDone = () => {
+          if (settled && resolveOverlay === null) {
+            document.removeEventListener('seeking', onSeekingOrLoaded, true);
+            document.removeEventListener('loadedmetadata', onSeekingOrLoaded, true);
+            document.removeEventListener('seeked', onSeeked, true);
+          }
+        };
         const finish = (mediaTime: number) => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          document.removeEventListener('seeked', onSeeked, true);
+          cleanupListenersIfDone();
           const slider = document.querySelector('.kator-scrub-slider') as HTMLInputElement | null;
           const timelineSec = slider ? Number(slider.value) : 0;
           resolve({ mediaTime, timelineSec });
         };
-        const timer = setTimeout(() => {
-          if (settled) return;
-          if (sawSeeked && lastMediaTime !== null) {
-            finish(lastMediaTime);
+        const finishOverlay = (mediaTime: number) => {
+          overlayMediaTime = mediaTime;
+          if (resolveOverlay) {
+            resolveOverlay(mediaTime);
+            resolveOverlay = null;
+          }
+          cleanupListenersIfDone();
+        };
+        const attachWatch = (video: HTMLVideoElement) => {
+          if (watchedVideos.has(video) || typeof video.requestVideoFrameCallback !== 'function') {
             return;
           }
+          watchedVideos.add(video);
+          const watchRvfc = (_now: number, meta: { mediaTime: number }) => {
+            if (video.dataset.previewLayer === 'overlay') {
+              overlayMediaTime = meta.mediaTime;
+              if (video.readyState >= 2 && !video.seeking) {
+                finishOverlay(meta.mediaTime);
+              } else {
+                video.requestVideoFrameCallback(watchRvfc);
+              }
+              return;
+            }
+            if (settled) return;
+            lastMediaTimeByVideo.set(video, meta.mediaTime);
+            if (sawSeeked && (seekedTarget === null || seekedTarget === video)) {
+              finish(meta.mediaTime);
+            } else {
+              video.requestVideoFrameCallback(watchRvfc);
+            }
+          };
+          video.requestVideoFrameCallback(watchRvfc);
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          const recorded = seekedTarget ? lastMediaTimeByVideo.get(seekedTarget) : undefined;
+          if (sawSeeked && recorded !== undefined) {
+            finish(recorded);
+            return;
+          }
+          document.removeEventListener('seeking', onSeekingOrLoaded, true);
+          document.removeEventListener('loadedmetadata', onSeekingOrLoaded, true);
           document.removeEventListener('seeked', onSeeked, true);
           reject(new Error(`SEEK_RVFC_TIMEOUT sawSeeked=${String(sawSeeked)}`));
         }, 3000);
-        if (initialVideo && typeof initialVideo.requestVideoFrameCallback === 'function') {
-          const watchRvfc = (_now: number, meta: { mediaTime: number }) => {
-            if (settled) return;
-            lastMediaTime = meta.mediaTime;
-            if (sawSeeked) {
-              finish(meta.mediaTime);
-            } else {
-              initialVideo.requestVideoFrameCallback(watchRvfc);
-            }
-          };
-          initialVideo.requestVideoFrameCallback(watchRvfc);
+        for (const el of document.querySelectorAll(
+          'video.kator-preview-video, video[data-preview-layer="overlay"]',
+        )) {
+          if (el instanceof HTMLVideoElement) attachWatch(el);
         }
+        const isTrackedPreviewVideo = (el: EventTarget | null): el is HTMLVideoElement =>
+          el instanceof HTMLVideoElement &&
+          (el.classList.contains('kator-preview-video') || el.dataset.previewLayer === 'overlay');
+        const onSeekingOrLoaded = (ev: Event) => {
+          const target = ev.target;
+          if (!isTrackedPreviewVideo(target)) {
+            return;
+          }
+          attachWatch(target);
+        };
         const onSeeked = (ev: Event) => {
           const target = ev.target;
-          if (
-            !(target instanceof HTMLVideoElement) ||
-            !target.classList.contains('kator-preview-video')
-          ) {
+          if (!isTrackedPreviewVideo(target)) {
+            return;
+          }
+          if (target.dataset.previewLayer === 'overlay') {
+            if (overlayMediaTime !== null) {
+              finishOverlay(overlayMediaTime);
+            } else {
+              attachWatch(target);
+            }
             return;
           }
           sawSeeked = true;
-          if (lastMediaTime !== null && target === initialVideo) {
-            finish(lastMediaTime);
+          seekedTarget = target;
+          const recorded = lastMediaTimeByVideo.get(target);
+          if (recorded !== undefined) {
+            finish(recorded);
             return;
           }
-          target.requestVideoFrameCallback((_now, meta) => {
-            finish(meta.mediaTime);
-          });
-          setTimeout(() => {
-            if (!settled && !target.seeking) {
-              finish(target.currentTime);
-            }
-          }, 250);
+          attachWatch(target);
         };
+        document.addEventListener('seeking', onSeekingOrLoaded, true);
+        document.addEventListener('loadedmetadata', onSeekingOrLoaded, true);
         document.addEventListener('seeked', onSeeked, true);
       });
       return true;
@@ -389,12 +445,12 @@ test.describe('Video seek frame-boundary accuracy', () => {
       );
       expect(Math.abs(ntscSample.mediaTime - expected23976)).toBeLessThan(0.017);
 
-      const secTime = await page.evaluate(() => {
-        const ov = document.querySelector(
-          'video[data-preview-layer="overlay"]',
-        ) as HTMLVideoElement | null;
-        return ov ? ov.currentTime : null;
-      });
+      const secTime = await page.evaluate(() =>
+        Promise.race([
+          (window as unknown as { __overlaySeekPromise: Promise<number> }).__overlaySeekPromise,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+        ]),
+      );
       expect(secTime).not.toBeNull();
       expect(Math.abs((secTime ?? 0) - expected2997)).toBeLessThan(0.034);
 
