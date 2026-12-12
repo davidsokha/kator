@@ -440,6 +440,18 @@ describe('PERF-09 strict acceptance evaluator', () => {
     expect(mapper.secToX(range.maxSec)).toBeLessThanOrEqual(mapper.visibleRight);
     expect(range.maxSec).toBeGreaterThan(25);
 
+    // Restricting maxHitRight to exclude the right-side audio meter keeps all targets on the ruler.
+    const meterExcluded = computeRulerViewportMapping({
+      rulerRect: { left: 260, right: 1427, width: 1167 },
+      viewportWidth: 1378,
+      ticks: [
+        { sec: 0, leftPx: 12 },
+        { sec: 30, leftPx: 1292 },
+      ],
+    });
+    expect(meterExcluded.visibleRight).toBe(1376);
+    expect(meterExcluded.secToX(meterExcluded.maxReachableSec)).toBeLessThanOrEqual(1376);
+
     const base = validFullPhysicalReport();
     const invalidCoord = evaluatePerf09Checks({
       ...base,

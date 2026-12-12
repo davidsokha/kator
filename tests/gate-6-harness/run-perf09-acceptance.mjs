@@ -838,10 +838,14 @@ async function installTelemetryHooks(cdp) {
     };
 
     const getPrimaryVideo = () => document.querySelector('video.kator-preview-video');
-    const readScrubSec = () => {
+    const readScrubFrame = () => {
       const slider = document.querySelector('.kator-scrub-slider');
-      const v = slider ? Number(slider.value) : NaN;
-      return Number.isFinite(v) ? v : null;
+      if (!slider) return null;
+      const v = Number(slider.value);
+      const step = Number(slider.step);
+      if (!Number.isFinite(v)) return null;
+      const frameStep = Number.isFinite(step) && step > 0 ? step : 0.04;
+      return { sec: v, frame: Math.round(v / frameStep), frameStep };
     };
 
     const onPointerInput = (event) => {
@@ -861,8 +865,8 @@ async function installTelemetryHooks(cdp) {
         if (pending.isFinalTarget) window.__perf09.playheadAccounting.failedFinalTargets += 1;
         return;
       }
-      const curSec = readScrubSec();
-      if (curSec !== null && Math.abs(curSec - pending.expectedSec) <= 0.02) {
+      const cur = readScrubFrame();
+      if (cur !== null && cur.frame === Math.round(pending.expectedSec / cur.frameStep)) {
         window.__perf09.playheadAccounting.noOpTargets += 1;
         return;
       }
@@ -878,6 +882,7 @@ async function installTelemetryHooks(cdp) {
     };
     window.addEventListener('pointerdown', onPointerInput, { capture: true });
     window.addEventListener('pointermove', onPointerInput, { capture: true });
+    window.addEventListener('pointerup', onPointerInput, { capture: true });
 
     const observePlayhead = () => {
       const cap = document.querySelector('.kator-timeline-playhead-cap, .kator-timeline-playhead');
@@ -888,8 +893,8 @@ async function installTelemetryHooks(cdp) {
         const obs = new MutationObserver(() => {
           const probe = window.__perf09.activePlayheadProbe;
           if (!probe) return;
-          const actualSec = readScrubSec();
-          if (actualSec !== null && Math.abs(actualSec - probe.expectedSec) > 0.08) {
+          const actual = readScrubFrame();
+          if (actual !== null && actual.frame !== Math.round(probe.expectedSec / actual.frameStep)) {
             return;
           }
           const mutatedAtMs = performance.now();
@@ -897,12 +902,15 @@ async function installTelemetryHooks(cdp) {
           window.__perf09.activePlayheadProbe = null;
           requestAnimationFrame(() => {
             const rafMs = performance.now();
-            const rafSec = readScrubSec();
+            const rafActual = readScrubFrame();
             if (window.__perf09.latestPlayheadSeq !== probe.seq) {
               window.__perf09.playheadAccounting.supersededDragTargets += 1;
               return;
             }
-            if (rafSec !== null && Math.abs(rafSec - probe.expectedSec) > 0.08) {
+            if (
+              rafActual !== null &&
+              rafActual.frame !== Math.round(probe.expectedSec / rafActual.frameStep)
+            ) {
               window.__perf09.playheadAccounting.mismatchedAtRaf += 1;
               if (probe.isFinalTarget) window.__perf09.playheadAccounting.failedFinalTargets += 1;
               return;
@@ -949,6 +957,7 @@ async function installTelemetryHooks(cdp) {
               startedAt,
               presented: false,
               presentedMediaTime: null,
+              intermediateMediaTimes: [],
             };
             window.__perf09.activeOp = op;
             const res = origDesc.set.call(this, val);
@@ -958,6 +967,7 @@ async function installTelemetryHooks(cdp) {
                 if (videoEl !== getPrimaryVideo()) return;
                 if (!window.__perf09.activeOp || window.__perf09.activeOp.opId !== capturedOpId) return;
                 if (videoEl.seeking && Math.abs(meta.mediaTime - op.target) > 0.02) {
+                  op.intermediateMediaTimes.push(meta.mediaTime);
                   videoEl.requestVideoFrameCallback(onPresented);
                   return;
                 }
@@ -1012,7 +1022,11 @@ function expectedSourceForTimelineFrames(frames, assetIds) {
 async function getRulerMapper(cdp, rulerRect) {
   const layout = await cdp.eval(`(() => {
     const lane = document.querySelector('.kator-timeline-ruler__lane');
+    const ruler = document.querySelector('.kator-timeline-ruler');
+    const meter = document.querySelector('.kator-audio-meter');
     const r = lane ? lane.getBoundingClientRect() : null;
+    const rr = ruler ? ruler.getBoundingClientRect() : null;
+    const mr = meter ? meter.getBoundingClientRect() : null;
     const ticks = Array.from(document.querySelectorAll('.kator-timeline-tick--major')).map((el) => {
       const label = el.querySelector('.kator-timeline-tick__label')?.textContent ?? '';
       const leftPx = parseFloat(el.style.left || '0');
@@ -1020,8 +1034,13 @@ async function getRulerMapper(cdp, rulerRect) {
       const sec = parts.length === 2 ? parts[0] * 60 + parts[1] : NaN;
       return { sec, leftPx };
     }).filter((t) => Number.isFinite(t.sec));
+    const maxHitRight = Math.min(
+      window.innerWidth,
+      rr ? rr.right : window.innerWidth,
+      mr && r && mr.left > r.left ? mr.left - 2 : window.innerWidth,
+    );
     return {
-      viewportWidth: window.innerWidth,
+      viewportWidth: maxHitRight,
       laneRect: r ? { left: r.left, right: r.right, top: r.top, height: r.height, width: r.width } : null,
       ticks,
     };
@@ -1034,7 +1053,36 @@ async function getRulerMapper(cdp, rulerRect) {
 }
 
 async function flushPageTelemetry(cdp, acc, { recordCohorts }) {
-  const stats = await cdp.eval(`(() => window.__perf09 ?? null)()`);
+  const stats = await cdp.eval(`(() => {
+    const s = window.__perf09;
+    if (!s) return null;
+    const snap = {
+      coldSeekLatenciesMs: [...s.coldSeekLatenciesMs],
+      warmIntraLatenciesMs: [...s.warmIntraLatenciesMs],
+      warmCrossLatenciesMs: [...s.warmCrossLatenciesMs],
+      playheadFeedbackMs: [...s.playheadFeedbackMs],
+      playheadPointerToMutationMs: [...s.playheadPointerToMutationMs],
+      playheadInputDelayMs: [...s.playheadInputDelayMs],
+      playheadCdpToRafMs: [...s.playheadCdpToRafMs],
+      playheadAccounting: { ...s.playheadAccounting },
+      stuckSeeks: s.stuckSeeks,
+      mediaErrors: s.mediaErrors,
+      usingProxySrc: s.usingProxySrc,
+    };
+    s.coldSeekLatenciesMs = [];
+    s.warmIntraLatenciesMs = [];
+    s.warmCrossLatenciesMs = [];
+    s.playheadFeedbackMs = [];
+    s.playheadPointerToMutationMs = [];
+    s.playheadInputDelayMs = [];
+    s.playheadCdpToRafMs = [];
+    for (const k of Object.keys(s.playheadAccounting)) {
+      s.playheadAccounting[k] = 0;
+    }
+    s.stuckSeeks = 0;
+    s.mediaErrors = 0;
+    return snap;
+  })()`);
   if (!stats) return;
   if (recordCohorts) {
     acc.coldSeekLatenciesMs.push(...stats.coldSeekLatenciesMs);
@@ -1771,6 +1819,12 @@ async function main() {
       window.__perf09.warmIntraLatenciesMs = [];
       window.__perf09.warmCrossLatenciesMs = [];
       window.__perf09.playheadFeedbackMs = [];
+      window.__perf09.playheadPointerToMutationMs = [];
+      window.__perf09.playheadInputDelayMs = [];
+      window.__perf09.playheadCdpToRafMs = [];
+      for (const k of Object.keys(window.__perf09.playheadAccounting)) {
+        window.__perf09.playheadAccounting[k] = 0;
+      }
       window.__perf09.stuckSeeks = 0;
       window.__perf09.mediaErrors = 0;
     })()`);
