@@ -56,9 +56,28 @@ function validFullPhysicalReport(overrides: Record<string, unknown> = {}) {
       presentedFrameCount: 210,
       presentedFrameMaxErrorSec: 0.008,
     },
-    playbackSingleTrack: { elapsedSec: 60.1, fps: 29.8, droppedPct: 0.2 },
-    playbackMultiTrack: { elapsedSec: 60.1, fps: 29.5, droppedPct: 0.5 },
-    sync: { sampleCount: 100, skippedFollowerSamples: 0, maxAbsDriftMs: 38.4 },
+    playbackSingleTrack: {
+      elapsedSec: 60.1,
+      fps: 29.8,
+      compositorFps: 30.0,
+      droppedPct: 0.2,
+      occluded: false,
+      visibleThroughout: true,
+    },
+    playbackMultiTrack: {
+      elapsedSec: 60.1,
+      fps: 29.5,
+      compositorFps: 30.0,
+      droppedPct: 0.5,
+      occluded: false,
+      visibleThroughout: true,
+    },
+    sync: {
+      sampleCount: 100,
+      skippedFollowerSamples: 0,
+      skippedMasterAfterSettle: 0,
+      maxAbsDriftMs: 38.4,
+    },
     crashes: {
       browserCrashed: false,
       targetCrashed: false,
@@ -109,8 +128,22 @@ describe('PERF-09 strict acceptance evaluator', () => {
         warmCrossCount: 3,
         presentedFrameCount: 9,
       },
-      playbackSingleTrack: { elapsedSec: 4, fps: 29.8, droppedPct: 0 },
-      playbackMultiTrack: { elapsedSec: 4, fps: 29.5, droppedPct: 0 },
+      playbackSingleTrack: {
+        elapsedSec: 4,
+        fps: 29.8,
+        compositorFps: 30.0,
+        droppedPct: 0,
+        occluded: false,
+        visibleThroughout: true,
+      },
+      playbackMultiTrack: {
+        elapsedSec: 4,
+        fps: 29.5,
+        compositorFps: 30.0,
+        droppedPct: 0,
+        occluded: false,
+        visibleThroughout: true,
+      },
       lifecycleRecovery: { cyclesRequested: 1, cyclesCompleted: 1, failures: 0 },
       endurance: { configuredSec: 0 },
     });
@@ -241,6 +274,7 @@ describe('PERF-09 strict acceptance evaluator', () => {
         compositorFps: 30.0,
         droppedPct: 98.5,
         occluded: false,
+        visibleThroughout: true,
       },
     });
     expect(contradictory.checks.singleTrackPlaybackFps).toBe('UNAVAILABLE');
@@ -256,6 +290,7 @@ describe('PERF-09 strict acceptance evaluator', () => {
         compositorFps: 30.0,
         droppedPct: 0.2,
         occluded: true,
+        visibleThroughout: true,
       },
     });
     expect(occludedSingle.checks.singleTrackPlaybackFps).toBe('UNAVAILABLE');
@@ -271,6 +306,7 @@ describe('PERF-09 strict acceptance evaluator', () => {
         compositorFps: 30.0,
         droppedPct: 0.2,
         occluded: false,
+        visibleThroughout: true,
       },
       playbackMultiTrack: {
         elapsedSec: 60.1,
@@ -278,12 +314,14 @@ describe('PERF-09 strict acceptance evaluator', () => {
         compositorFps: 30.0,
         droppedPct: 0.5,
         occluded: false,
+        visibleThroughout: true,
         visibleLayer: {
           elapsedSec: 60.1,
           fps: 29.5,
           compositorFps: 30.0,
           droppedPct: 0.5,
           occluded: false,
+          visibleThroughout: true,
         },
         occludedPrimary: {
           elapsedSec: 60.1,
@@ -307,5 +345,50 @@ describe('PERF-09 strict acceptance evaluator', () => {
     expect(md).toContain('requestVideoFrameCallback');
     expect(md).toContain('Occluded Primary Video (Multi-Track)');
     expect(md).toContain('1776/1800');
+  });
+
+  it('rejects missing rVFC compositor evidence, missing visibility attribution, and skipped post-settle master observations', () => {
+    const base = validFullPhysicalReport();
+
+    const missingRvfc = evaluatePerf09Checks({
+      ...base,
+      playbackSingleTrack: {
+        elapsedSec: 60.1,
+        fps: 29.8,
+        droppedPct: 0.2,
+        occluded: false,
+        visibleThroughout: true,
+      },
+    });
+    expect(missingRvfc.checks.singleTrackPlaybackFps).toBe('UNAVAILABLE');
+    expect(missingRvfc.checks.singleTrackDroppedPct).toBe('UNAVAILABLE');
+    expect(missingRvfc.overall).toBe('FAIL');
+
+    const missingVisibility = evaluatePerf09Checks({
+      ...base,
+      playbackMultiTrack: {
+        elapsedSec: 60.1,
+        fps: 29.5,
+        compositorFps: 30.0,
+        droppedPct: 0.5,
+        occluded: false,
+        visibleThroughout: false,
+      },
+    });
+    expect(missingVisibility.checks.multiTrackPlaybackFps).toBe('UNAVAILABLE');
+    expect(missingVisibility.checks.multiTrackDroppedPct).toBe('UNAVAILABLE');
+    expect(missingVisibility.overall).toBe('FAIL');
+
+    const skippedMaster = evaluatePerf09Checks({
+      ...base,
+      sync: {
+        sampleCount: 100,
+        skippedFollowerSamples: 0,
+        skippedMasterAfterSettle: 1,
+        maxAbsDriftMs: 25.0,
+      },
+    });
+    expect(skippedMaster.checks.syncMaxAbsDriftMs).toBe('FAIL');
+    expect(skippedMaster.overall).toBe('FAIL');
   });
 });

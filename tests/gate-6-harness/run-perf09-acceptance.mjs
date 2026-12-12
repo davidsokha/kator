@@ -1165,6 +1165,7 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
     window.__perf09PlayStartVisible = visibleLayer;
     window.__perf09PrimaryOccluded = primaryOccluded;
     window.__perf09OccludedBy = occludedBy;
+    window.__perf09VisibleThroughout = Boolean(visibleLayer && isElementVisible(visibleLayer));
     window.__perf09BeforePrimary = readQuality(primary);
     window.__perf09BeforeVisible = readQuality(visibleLayer);
     window.__perf09BeforeTimeMs = performance.now();
@@ -1177,6 +1178,8 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
 
   const syncDriftsMs = [];
   let skippedFollowerSamples = 0;
+  let skippedMasterAfterSettle = 0;
+  let settled = false;
   let lastMemAt = 0;
   const endMs = Date.now() + durationSec * 1000;
   while (Date.now() < endMs) {
@@ -1185,10 +1188,41 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
       lastMemAt = Date.now();
       onSampleMemory();
     }
-    if (!checkMultiTrackSync) continue;
-    const sample = await cdp.eval(`(() => {
+    const poll = await cdp.eval(`(() => {
+      const vis = window.__perf09PlayStartVisible;
+      const stage = document.querySelector('.kator-preview-stage');
+      const isVisible = (el) => {
+        if (!el || !el.isConnected) return false;
+        const st = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) > 0 && r.width > 0 && r.height > 0;
+      };
+      let visibleNow = isVisible(vis);
+      if (visibleNow && stage) {
+        const vr = vis.getBoundingClientRect();
+        const vzRaw = Number(getComputedStyle(vis).zIndex);
+        const vz = Number.isFinite(vzRaw) ? vzRaw : 0;
+        const otherVideos = Array.from(stage.querySelectorAll('video')).filter((v) => v !== vis);
+        for (const ov of otherVideos) {
+          if (!isVisible(ov)) continue;
+          const ozRaw = Number(getComputedStyle(ov).zIndex);
+          const oz = Number.isFinite(ozRaw) ? ozRaw : 0;
+          const or = ov.getBoundingClientRect();
+          const covers =
+            or.left <= vr.left + 1 &&
+            or.right >= vr.right - 1 &&
+            or.top <= vr.top + 1 &&
+            or.bottom >= vr.bottom - 1;
+          if (oz > vz && covers) {
+            visibleNow = false;
+            break;
+          }
+        }
+      }
+      if (!visibleNow) window.__perf09VisibleThroughout = false;
+      if (!${checkMultiTrackSync ? 'true' : 'false'}) return null;
       const master = document.querySelector('video.kator-preview-video');
-      if (!master || master.paused || master.readyState < 2) return null;
+      if (!master || master.paused || master.readyState < 2) return { masterUnavailable: true };
       const t = master.currentTime;
       if (t < 0.6) return { settle: true };
       const overlays = Array.from(document.querySelectorAll('video[data-preview-layer="overlay"]'));
@@ -1203,11 +1237,16 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
       }
       return { drifts, skipped };
     })()`);
-    if (sample && !sample.settle) {
-      if (sample.missingFollowers) skippedFollowerSamples += 1;
-      else {
-        skippedFollowerSamples += sample.skipped;
-        syncDriftsMs.push(...sample.drifts);
+    if (checkMultiTrackSync && poll) {
+      if (poll.masterUnavailable) {
+        if (settled) skippedMasterAfterSettle += 1;
+      } else if (!poll.settle) {
+        settled = true;
+        if (poll.missingFollowers) skippedFollowerSamples += 1;
+        else {
+          skippedFollowerSamples += poll.skipped;
+          syncDriftsMs.push(...poll.drifts);
+        }
       }
     }
   }
@@ -1240,7 +1279,7 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
     };
 
     const elapsedSec = (afterTimeMs - window.__perf09BeforeTimeMs) / 1000;
-    const buildLayerMetrics = (beforeQ, afterQ, rvfcState, occluded, occludedBy) => {
+    const buildLayerMetrics = (beforeQ, afterQ, rvfcState, occluded, occludedBy, visibleThroughout) => {
       if (!beforeQ || !afterQ) return null;
       const total = afterQ.total - beforeQ.total;
       const dropped = afterQ.dropped - beforeQ.dropped;
@@ -1255,6 +1294,7 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
         steadyCallbacks: rvfcState?.steadyCallbacks ?? null,
         occluded: Boolean(occluded),
         occludedBy: occludedBy ?? null,
+        visibleThroughout: Boolean(visibleThroughout),
       };
     };
 
@@ -1267,6 +1307,7 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
         window.__perf09RvfcVisible,
         false,
         null,
+        window.__perf09VisibleThroughout,
       ),
       primary: buildLayerMetrics(
         window.__perf09BeforePrimary,
@@ -1274,6 +1315,7 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
         window.__perf09PrimaryOccluded ? window.__perf09RvfcPrimary : window.__perf09RvfcVisible,
         window.__perf09PrimaryOccluded,
         window.__perf09OccludedBy,
+        !window.__perf09PrimaryOccluded && window.__perf09VisibleThroughout,
       ),
     };
   })()`);
@@ -1286,6 +1328,7 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
     fps: null,
     compositorFps: null,
     occluded: false,
+    visibleThroughout: false,
     sameElement: false,
   };
   if (after && after.samePrimary && after.visible) {
@@ -1302,6 +1345,7 @@ async function runPlaybackWorkload(cdp, durationSec, { checkMultiTrackSync, onSa
       ? {
           sampleCount: syncDriftsMs.length,
           skippedFollowerSamples,
+          skippedMasterAfterSettle,
           maxAbsDriftMs: syncDriftsMs.length ? Number(Math.max(...syncDriftsMs).toFixed(2)) : null,
           p95DriftMs: percentile(syncDriftsMs, 95),
         }

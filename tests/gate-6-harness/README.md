@@ -15,9 +15,9 @@ This directory contains the reproducible Chromium benchmark and physical referen
    ```bash
    pnpm build
    ```
-2. **Stage 1 — Quick preflight:**
+2. **Stage 1 — Quick preflight** (pass `--idle-stabilize-sec 60 --idle-sample-sec 30` so physical idle memory uses the adopted 60 s stabilization / 30 s sampling windows rather than quick-mode 3 s / 4 s defaults):
    ```bash
-   node tests/gate-6-harness/run-perf09-acceptance.mjs --mode quick --out-dir ./perf09-out
+   node tests/gate-6-harness/run-perf09-acceptance.mjs --mode quick --idle-stabilize-sec 60 --idle-sample-sec 30 --out-dir ./perf09-out
    ```
 3. **Stage 2 — Full interactive benchmark** (only after Stage 1 succeeds; 3 comparable startup & cohort runs, `>= 100` warm intra & `>= 100` warm cross seeks, 10,000 seeded seeks, 5-minute drag, separate 60 s single-track & multi-track 540p/30fps playback, 3 Chromium lifecycle reopen cycles):
    ```bash
@@ -47,4 +47,5 @@ Automated provenance captures OS, CPU, RAM, GPU adapter/driver, Chrome version/f
   - Multi-track editing & post-close recovery (reported separately)
 - **Committed-input seek attribution & frame identity:** Verifies `op.presented === true`, exact asset ID, `undispatchedCommits === 0`, and `presentedFrameMaxErrorSec <= 0.017` across cohort seeks, final seeded-stress click, final drag release, and post-reopen lifecycle seeks (zero adjacent-frame excuse).
 - **Endurance memory growth:** Compares equivalent workload-phase medians at minutes 10–20 vs 110–120 sampled every 5 seconds (`<= max(50 MB, 10% of baseline)`), retaining timestamped raw samples.
-- **Evaluator regressions:** `apps/server/src/gate6-perf09-evaluator.test.ts` (6 tests).
+- **Visibility-aware playback attribution:** Unobscured single-track playback requires `>= 29` FPS and `<= 1%` dropped frames with valid `requestVideoFrameCallback` (`rVFC`) compositor evidence and explicit unobscured visibility throughout playback. Multi-track playback evaluates the topmost visible video layer (`visibleLayer`) plus `<= 60 ms` post-`0.6 s` synchronization (failing on any missing post-settle master or follower observations) while preserving occluded primary counters (`occludedPrimary`). Contradictory or missing evidence fails closed as `UNAVAILABLE`. Note that `rVFC` establishes frame submission to the compositor rather than independently verified physical screen presentation.
+- **Evaluator regressions:** `apps/server/src/gate6-perf09-evaluator.test.ts` (8 tests).

@@ -133,12 +133,9 @@ export function evaluatePerf09Checks(report) {
   checks.continuousDragDuration = evalMin(report.config?.DRAG_SECONDS, thresholds.minDragSeconds);
 
   // 7. Separated single-track (unobscured) & multi-track (visibility-aware) 540p/30fps playback.
-  // Contradictory counter vs compositor (rVFC) signals fail closed as UNAVAILABLE, never PASS.
-  const evalPlayback = (layer, { requireUnobscured = false } = {}) => {
+  // Require valid rVFC compositor evidence and explicit visibility attribution; contradictory or missing evidence fails closed as UNAVAILABLE.
+  const evalPlayback = (layer) => {
     const duration = evalMin(layer?.elapsedSec, thresholds.minPlaybackElapsedSec);
-    if (requireUnobscured && layer?.occluded === true) {
-      return { duration, fps: 'UNAVAILABLE', droppedPct: 'UNAVAILABLE' };
-    }
     const fpsVal = layer?.fps;
     const droppedVal = layer?.droppedPct;
     const compFps = layer?.compositorFps;
@@ -148,19 +145,24 @@ export function evaluatePerf09Checks(report) {
       Number.isFinite(fpsVal) &&
       typeof droppedVal === 'number' &&
       Number.isFinite(droppedVal);
+    const hasExplicitVisibility =
+      typeof layer?.occluded === 'boolean' &&
+      layer.occluded === false &&
+      layer?.visibleThroughout === true;
+
+    if (!hasComp || !hasCounter || !hasExplicitVisibility) {
+      return { duration, fps: 'UNAVAILABLE', droppedPct: 'UNAVAILABLE' };
+    }
 
     const contradictory =
-      hasComp &&
-      hasCounter &&
-      ((compFps >= thresholds.playbackMinFps && droppedVal > thresholds.playbackMaxDroppedPct) ||
-        (compFps < thresholds.playbackMinFps && fpsVal >= thresholds.playbackMinFps));
+      (compFps >= thresholds.playbackMinFps && droppedVal > thresholds.playbackMaxDroppedPct) ||
+      (compFps < thresholds.playbackMinFps && fpsVal >= thresholds.playbackMinFps);
 
     if (contradictory) {
       return { duration, fps: 'UNAVAILABLE', droppedPct: 'UNAVAILABLE' };
     }
 
-    const effectiveFps =
-      hasComp && hasCounter ? Math.min(fpsVal, compFps) : hasCounter ? fpsVal : null;
+    const effectiveFps = Math.min(fpsVal, compFps);
     return {
       duration,
       fps: evalMin(effectiveFps, thresholds.playbackMinFps),
@@ -168,20 +170,21 @@ export function evaluatePerf09Checks(report) {
     };
   };
 
-  const singleEval = evalPlayback(report.playbackSingleTrack, { requireUnobscured: true });
+  const singleEval = evalPlayback(report.playbackSingleTrack);
   checks.singleTrackDuration = singleEval.duration;
   checks.singleTrackPlaybackFps = singleEval.fps;
   checks.singleTrackDroppedPct = singleEval.droppedPct;
 
   const multiVisible = report.playbackMultiTrack?.visibleLayer ?? report.playbackMultiTrack;
-  const multiEval = evalPlayback(multiVisible, { requireUnobscured: true });
+  const multiEval = evalPlayback(multiVisible);
   checks.multiTrackDuration = multiEval.duration;
   checks.multiTrackPlaybackFps = multiEval.fps;
   checks.multiTrackDroppedPct = multiEval.droppedPct;
 
   // 8. Multi-layer synchronization
   checks.syncMaxAbsDriftMs =
-    (report.sync?.skippedFollowerSamples ?? 0) > 0
+    (report.sync?.skippedFollowerSamples ?? 0) > 0 ||
+    (report.sync?.skippedMasterAfterSettle ?? 0) > 0
       ? 'FAIL'
       : evalMax(
           report.sync?.maxAbsDriftMs,
