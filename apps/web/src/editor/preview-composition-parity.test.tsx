@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRationalTime } from '@kator/core';
 import { PreviewMonitor } from './PreviewMonitor.js';
+import { syncPlayingAudioDrift } from './PreviewLayers.js';
 import type {
   MediaItemView,
   MediaKind,
@@ -436,5 +437,91 @@ describe('G6-C PreviewMonitor composition parity', () => {
     fireEvent.seeked(primaryVideo);
     expect(secPlaySpy).toHaveBeenCalled();
     expect(audioPlaySpy).toHaveBeenCalled();
+  });
+
+  it('nudges playbackRate for moderate audio drift, settles to 1.0x, hard-seeks large jumps, and resets on pause', () => {
+    const fakeAudio = {
+      currentTime: 0.9,
+      playbackRate: 1,
+    } as unknown as HTMLAudioElement;
+    const lastResyncMsRef = { current: -Infinity };
+
+    // Behind by 100 ms (> 40 ms, <= 250 ms) -> speeds up to 1.25x without hard seek.
+    syncPlayingAudioDrift(fakeAudio, 1.0, 1000, lastResyncMsRef);
+    expect(fakeAudio.playbackRate).toBe(1.25);
+    expect(fakeAudio.currentTime).toBe(0.9);
+
+    // Within hysteresis band (25 ms) -> retains 1.25x until <= 15 ms.
+    fakeAudio.currentTime = 0.975;
+    syncPlayingAudioDrift(fakeAudio, 1.0, 1100, lastResyncMsRef);
+    expect(fakeAudio.playbackRate).toBe(1.25);
+
+    // Settled (<= 15 ms) -> returns to 1.0x.
+    fakeAudio.currentTime = 0.99;
+    syncPlayingAudioDrift(fakeAudio, 1.0, 1200, lastResyncMsRef);
+    expect(fakeAudio.playbackRate).toBe(1);
+
+    // Ahead by 100 ms -> slows down to 0.8x without hard seek.
+    fakeAudio.currentTime = 1.1;
+    syncPlayingAudioDrift(fakeAudio, 1.0, 1300, lastResyncMsRef);
+    expect(fakeAudio.playbackRate).toBe(0.8);
+
+    // Large jump (> 250 ms) -> resets playbackRate to 1 and hard-seeks once per 400 ms cooldown.
+    fakeAudio.currentTime = 0.5;
+    syncPlayingAudioDrift(fakeAudio, 1.0, 1400, lastResyncMsRef);
+    expect(fakeAudio.playbackRate).toBe(1);
+    expect(fakeAudio.currentTime).toBe(1.0);
+
+    // Cooldown suppresses immediate repeat hard-seek.
+    fakeAudio.currentTime = 0.5;
+    syncPlayingAudioDrift(fakeAudio, 1.0, 1600, lastResyncMsRef);
+    expect(fakeAudio.currentTime).toBe(0.5);
+
+    // Pause resets playbackRate to 1 and explicit seek aligns audio target.
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('a1', 'A1', 'audio')],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-a1', 'a1', 'm-a1', 'a1', 0, 60),
+      ],
+    });
+    const { container, rerender } = render(
+      <PreviewMonitor
+        project={project}
+        playhead={t(15)}
+        projectDuration={t(60)}
+        isPlaying={true}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    const audio = container.querySelector('audio') as HTMLAudioElement;
+    Object.defineProperty(audio, 'readyState', { configurable: true, value: 4 });
+    audio.playbackRate = 1.25;
+
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(30)}
+        projectDuration={t(60)}
+        isPlaying={false}
+        seekVersion={1}
+        seekIntent="commit"
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    expect(audio.playbackRate).toBe(1);
+    expect(audio.currentTime).toBeCloseTo(1.0, 3);
   });
 });
