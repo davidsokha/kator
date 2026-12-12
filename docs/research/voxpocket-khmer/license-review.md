@@ -1,6 +1,6 @@
 # VoxPocket research · provenance and distribution review
 
-Review date 2026-12-13. This inventory covers the files examined for the experiment. **Publication is on hold.** The proposed name is `kator-app/VoxPocket-Khmer-GGUF`. A public organization lookup returned 404. Availability, ownership and authority to publish remain unverified. No organization or model repository was created.
+Review date 2026-12-13. The owner has established the [kator-app Hugging Face organization](https://huggingface.co/kator-app). Creation of the proposed `kator-app/VoxPocket-Khmer-GGUF` model repository remains unconfirmed. The publication package is prepared locally. Redistribution clearance is pending. **Neither a private upload nor a public release is authorized.**
 
 ## Weights and references
 
@@ -23,4 +23,4 @@ The software repository remains MIT with the upstream notices above for third-pa
 
 ## Proposed package and remaining decisions
 
-The local draft contains one renamed, byte-identical Q8_0 artifact, README model card, manifest, LICENSE, NOTICE, BENCHMARK.md and SHA256SUMS. No other archive contents are publication inputs. Recheck hashes, applicable notices, upstream rights, output examples and model-card limitations with a human reviewer. Obtain explicit owner approval for the exact artifact and destination before any upload. Author outreach and namespace registration remain separate decisions.
+The local draft contains one renamed, byte-identical Q8_0 artifact, README model card, manifest, LICENSE, NOTICE, BENCHMARK.md and SHA256SUMS. No other archive contents are publication inputs. Recheck hashes, applicable notices, upstream rights, output examples and model-card limitations with a human reviewer. Obtain explicit owner approval for the exact artifact and destination before any upload. Author outreach remains a separate decision.
