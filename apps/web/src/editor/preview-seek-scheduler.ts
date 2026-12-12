@@ -12,8 +12,21 @@
 export type SeekIntent = 'scrub' | 'commit';
 
 export const DEFAULT_SEEK_EPSILON_SECONDS = 0.015;
+export const DEFAULT_VIDEO_SEEK_BOUNDARY_OFFSET_SECONDS = 0.001;
+export const MIN_SAFE_FRAME_INTERVAL_SECONDS = 0.008; // <= 125 fps; excludes ms/90kHz clocks
+export const MAX_SAFE_FRAME_INTERVAL_SECONDS = 1; // >= 1 fps
 export const DEFAULT_DRAG_INTERVAL_MS = 66; // ~15 Hz low-profile drag decode cadence
 export const DEFAULT_SEEK_TIMEOUT_MS = 4000;
+
+export interface BrowserVideoSeekTargetOptions {
+  readonly boundaryOffsetSeconds?: number;
+  /**
+   * Established source-frame interval in seconds (e.g. `1 / 25` or `1001 / 30000`).
+   * The +1 ms boundary nudge is only applied when a safe source-frame interval is
+   * established and nudging cannot cross into the next source frame.
+   */
+  readonly frameIntervalSeconds?: number | undefined;
+}
 
 export function clampMediaOffset(media: HTMLMediaElement, offsetSeconds: number): number {
   const clamped = Math.max(0, offsetSeconds);
@@ -22,6 +35,49 @@ export function clampMediaOffset(media: HTMLMediaElement, offsetSeconds: number)
     return Math.min(clamped, Math.max(0, media.duration - 0.001));
   }
   return clamped;
+}
+
+/**
+ * Applies a bounded +1 ms offset only at the browser video `currentTime` dispatch boundary so
+ * float/timebase truncation (e.g. `8.36` -> `8.359999` in Chromium) does not land just below
+ * the intended frame PTS and decode the preceding frame.
+ *
+ * Restricted to targets with an established safe source-frame interval (`[8 ms, 1 s]`) where
+ * adding the offset stays strictly inside the same source frame and below EOF.
+ */
+export function computeBrowserVideoSeekTarget(
+  media: HTMLMediaElement,
+  logicalTarget: number,
+  options: BrowserVideoSeekTargetOptions = {},
+): number {
+  const clampedLogical = clampMediaOffset(media, logicalTarget);
+  if (clampedLogical <= 0) return 0;
+  const offset = Math.max(
+    0,
+    options.boundaryOffsetSeconds ?? DEFAULT_VIDEO_SEEK_BOUNDARY_OFFSET_SECONDS,
+  );
+  const frameInterval = options.frameIntervalSeconds;
+  if (
+    offset <= 0 ||
+    frameInterval === undefined ||
+    !Number.isFinite(frameInterval) ||
+    frameInterval < MIN_SAFE_FRAME_INTERVAL_SECONDS ||
+    frameInterval > MAX_SAFE_FRAME_INTERVAL_SECONDS ||
+    offset > frameInterval * 0.25
+  ) {
+    return clampedLogical;
+  }
+  const frameIndex = Math.floor((clampedLogical + 1e-6) / frameInterval);
+  const nextFrameBoundary = (frameIndex + 1) * frameInterval;
+  if (clampedLogical + offset >= nextFrameBoundary - 1e-6) {
+    return clampedLogical;
+  }
+  const nudged = clampedLogical + offset;
+  if (Number.isFinite(media.duration) && media.duration > 0) {
+    const maxSafe = Math.max(0, media.duration - 0.001);
+    return Math.min(nudged, Math.max(clampedLogical, maxSafe));
+  }
+  return nudged;
 }
 
 /**
@@ -68,6 +124,8 @@ export class PreviewSeekScheduler {
   #pendingTarget: number | null = null;
   #pendingIntent: SeekIntent = 'commit';
   #lastDispatchMs = -Infinity;
+  #lastDispatchedLogicalTarget: number | null = null;
+  #frameIntervalSeconds: number | undefined = undefined;
   #rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
   #timeoutTimer: ReturnType<typeof setTimeout> | null = null;
   #activeMedia: HTMLMediaElement | null = null;
@@ -108,6 +166,8 @@ export class PreviewSeekScheduler {
     this.#inFlight = false;
     this.#pendingTarget = null;
     this.#pendingIntent = 'commit';
+    this.#lastDispatchedLogicalTarget = null;
+    this.#frameIntervalSeconds = undefined;
     this.#activeMedia = null;
     this.#clearTimers();
     return this.#generation;
@@ -121,10 +181,17 @@ export class PreviewSeekScheduler {
   requestSeek(
     media: HTMLMediaElement,
     rawOffsetSeconds: number,
-    options: { readonly immediate?: boolean; readonly intent?: SeekIntent } = {},
+    options: {
+      readonly immediate?: boolean;
+      readonly intent?: SeekIntent;
+      readonly frameIntervalSeconds?: number | undefined;
+    } = {},
   ): boolean {
     const intent: SeekIntent = options.intent ?? (options.immediate === false ? 'scrub' : 'commit');
     const immediate = intent === 'commit';
+    if (options.frameIntervalSeconds !== undefined) {
+      this.#frameIntervalSeconds = options.frameIntervalSeconds;
+    }
 
     if (media.readyState < 1) {
       // Metadata not yet loaded; remember latest target so onLoadedMetadata can apply it.
@@ -137,9 +204,19 @@ export class PreviewSeekScheduler {
     const target = clampMediaOffset(media, rawOffsetSeconds);
     this.#activeMedia = media;
 
+    const effectiveTarget = computeBrowserVideoSeekTarget(media, target, {
+      frameIntervalSeconds: this.#frameIntervalSeconds,
+    });
+    const belowIntendedBoundary =
+      effectiveTarget > target &&
+      intent === 'commit' &&
+      target > 0 &&
+      media.currentTime < target &&
+      this.#lastDispatchedLogicalTarget !== target;
     if (
       !this.#inFlight &&
       !media.seeking &&
+      !belowIntendedBoundary &&
       Math.abs(media.currentTime - target) <= this.#epsilon
     ) {
       this.#pendingTarget = null;
@@ -217,6 +294,7 @@ export class PreviewSeekScheduler {
     if (generation !== this.#generation) return;
     this.#inFlight = false;
     this.#pendingTarget = null;
+    this.#lastDispatchedLogicalTarget = null;
     this.#clearTimers();
   }
 
@@ -224,6 +302,7 @@ export class PreviewSeekScheduler {
     if (generation !== this.#generation) return false;
     this.#inFlight = true;
     this.#lastDispatchMs = this.#now();
+    this.#lastDispatchedLogicalTarget = target;
     this.#clearTimeoutTimer();
     if (this.#seekTimeoutMs > 0) {
       this.#timeoutTimer = setTimeout(() => {
@@ -239,10 +318,13 @@ export class PreviewSeekScheduler {
       }, this.#seekTimeoutMs);
     }
     try {
-      media.currentTime = target;
+      media.currentTime = computeBrowserVideoSeekTarget(media, target, {
+        frameIntervalSeconds: this.#frameIntervalSeconds,
+      });
       return true;
     } catch {
       this.#inFlight = false;
+      this.#lastDispatchedLogicalTarget = null;
       this.#clearTimeoutTimer();
       return false;
     }

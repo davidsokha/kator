@@ -317,7 +317,7 @@ describe('G6-C PreviewMonitor composition parity', () => {
       />,
     );
     expect(secWrites).toBe(1);
-    expect(Math.abs(secTime - 16 / 30)).toBeLessThan(0.001);
+    expect(Math.abs(secTime - (16 / 30 + 0.001))).toBeLessThan(0.0005);
 
     // Unmount (or layer removal) must run teardownMediaElement.
     unmount();
