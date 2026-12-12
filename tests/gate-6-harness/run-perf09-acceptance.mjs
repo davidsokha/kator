@@ -5,6 +5,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  computeRulerViewportMapping,
+  distributeTimelineTargets,
   evaluatePerf09Checks,
   percentile,
   renderPerf09MarkdownReport,
@@ -810,17 +812,72 @@ async function installTelemetryHooks(cdp) {
       activeOp: null,
       lastCompletedOp: null,
       pendingCommitStart: null,
-      pendingPlayheadStart: null,
+      pendingPlayheadInput: null,
+      activePlayheadProbe: null,
+      latestPlayheadSeq: 0,
       coldSeekLatenciesMs: [],
       warmIntraLatenciesMs: [],
       warmCrossLatenciesMs: [],
       playheadFeedbackMs: [],
+      playheadPointerToMutationMs: [],
+      playheadInputDelayMs: [],
+      playheadCdpToRafMs: [],
+      playheadAccounting: {
+        dispatched: 0,
+        verified: 0,
+        noOpTargets: 0,
+        supersededDragTargets: 0,
+        mismatchedAtRaf: 0,
+        offRuler: 0,
+        invalidCoordinates: 0,
+        failedFinalTargets: 0,
+      },
       stuckSeeks: 0,
       mediaErrors: 0,
       usingProxySrc: false,
     };
 
     const getPrimaryVideo = () => document.querySelector('video.kator-preview-video');
+    const readScrubSec = () => {
+      const slider = document.querySelector('.kator-scrub-slider');
+      const v = slider ? Number(slider.value) : NaN;
+      return Number.isFinite(v) ? v : null;
+    };
+
+    const onPointerInput = (event) => {
+      const pending = window.__perf09.pendingPlayheadInput;
+      if (!pending) return;
+      window.__perf09.pendingPlayheadInput = null;
+      const handlerArrivalMs = performance.now();
+      const eventTimeStamp = typeof event.timeStamp === 'number' ? event.timeStamp : handlerArrivalMs;
+      const targetEl = event.target instanceof Element ? event.target : null;
+      const onRuler = Boolean(
+        targetEl?.closest(
+          '.kator-timeline-ruler, .kator-timeline-ruler__lane, .kator-timeline-playhead-cap, .kator-timeline-playhead',
+        ),
+      );
+      if (!onRuler) {
+        window.__perf09.playheadAccounting.offRuler += 1;
+        if (pending.isFinalTarget) window.__perf09.playheadAccounting.failedFinalTargets += 1;
+        return;
+      }
+      const curSec = readScrubSec();
+      if (curSec !== null && Math.abs(curSec - pending.expectedSec) <= 0.02) {
+        window.__perf09.playheadAccounting.noOpTargets += 1;
+        return;
+      }
+      if (window.__perf09.activePlayheadProbe) {
+        window.__perf09.playheadAccounting.supersededDragTargets += 1;
+      }
+      window.__perf09.activePlayheadProbe = {
+        ...pending,
+        eventTimeStamp,
+        handlerArrivalMs,
+        inputDelayMs: Math.max(0, handlerArrivalMs - eventTimeStamp),
+      };
+    };
+    window.addEventListener('pointerdown', onPointerInput, { capture: true });
+    window.addEventListener('pointermove', onPointerInput, { capture: true });
 
     const observePlayhead = () => {
       const cap = document.querySelector('.kator-timeline-playhead-cap, .kator-timeline-playhead');
@@ -829,11 +886,32 @@ async function installTelemetryHooks(cdp) {
         if (target.__perf09Observed) continue;
         target.__perf09Observed = true;
         const obs = new MutationObserver(() => {
-          const startedAt = window.__perf09.pendingPlayheadStart;
-          if (startedAt === null) return;
-          window.__perf09.pendingPlayheadStart = null;
+          const probe = window.__perf09.activePlayheadProbe;
+          if (!probe) return;
+          const actualSec = readScrubSec();
+          if (actualSec !== null && Math.abs(actualSec - probe.expectedSec) > 0.08) {
+            return;
+          }
+          const mutatedAtMs = performance.now();
+          const pointerToMutationMs = Math.max(0, mutatedAtMs - probe.eventTimeStamp);
+          window.__perf09.activePlayheadProbe = null;
           requestAnimationFrame(() => {
-            window.__perf09.playheadFeedbackMs.push(performance.now() - startedAt);
+            const rafMs = performance.now();
+            const rafSec = readScrubSec();
+            if (window.__perf09.latestPlayheadSeq !== probe.seq) {
+              window.__perf09.playheadAccounting.supersededDragTargets += 1;
+              return;
+            }
+            if (rafSec !== null && Math.abs(rafSec - probe.expectedSec) > 0.08) {
+              window.__perf09.playheadAccounting.mismatchedAtRaf += 1;
+              if (probe.isFinalTarget) window.__perf09.playheadAccounting.failedFinalTargets += 1;
+              return;
+            }
+            window.__perf09.playheadAccounting.verified += 1;
+            window.__perf09.playheadFeedbackMs.push(Math.max(0, rafMs - probe.eventTimeStamp));
+            window.__perf09.playheadPointerToMutationMs.push(pointerToMutationMs);
+            window.__perf09.playheadInputDelayMs.push(probe.inputDelayMs);
+            window.__perf09.playheadCdpToRafMs.push(Math.max(0, rafMs - probe.tBeforeCdp));
           });
         });
         obs.observe(target, { attributes: true, attributeFilter: ['style', 'aria-valuenow', 'data-scrubbing'] });
@@ -932,23 +1010,27 @@ function expectedSourceForTimelineFrames(frames, assetIds) {
 }
 
 async function getRulerMapper(cdp, rulerRect) {
-  const ticks = await cdp.eval(`(() => {
-    return Array.from(document.querySelectorAll('.kator-timeline-tick--major')).map((el) => {
+  const layout = await cdp.eval(`(() => {
+    const lane = document.querySelector('.kator-timeline-ruler__lane');
+    const r = lane ? lane.getBoundingClientRect() : null;
+    const ticks = Array.from(document.querySelectorAll('.kator-timeline-tick--major')).map((el) => {
       const label = el.querySelector('.kator-timeline-tick__label')?.textContent ?? '';
       const leftPx = parseFloat(el.style.left || '0');
       const parts = label.split(':').map(Number);
       const sec = parts.length === 2 ? parts[0] * 60 + parts[1] : NaN;
       return { sec, leftPx };
     }).filter((t) => Number.isFinite(t.sec));
+    return {
+      viewportWidth: window.innerWidth,
+      laneRect: r ? { left: r.left, right: r.right, top: r.top, height: r.height, width: r.width } : null,
+      ticks,
+    };
   })()`);
-  if (!ticks || ticks.length < 2) {
-    const pxPerSec = (rulerRect.width - 20) / 40;
-    return (sec) => Math.round(rulerRect.left + 8 + sec * pxPerSec);
-  }
-  const first = ticks[0];
-  const last = ticks[ticks.length - 1];
-  const pxPerSec = (last.leftPx - first.leftPx) / Math.max(1, last.sec - first.sec);
-  return (sec) => Math.round(rulerRect.left + first.leftPx + (sec - first.sec) * pxPerSec);
+  return computeRulerViewportMapping({
+    rulerRect: layout?.laneRect ?? rulerRect,
+    viewportWidth: layout?.viewportWidth ?? 1440,
+    ticks: layout?.ticks ?? [],
+  });
 }
 
 async function flushPageTelemetry(cdp, acc, { recordCohorts }) {
@@ -959,7 +1041,15 @@ async function flushPageTelemetry(cdp, acc, { recordCohorts }) {
     acc.warmIntraLatenciesMs.push(...stats.warmIntraLatenciesMs);
     acc.warmCrossLatenciesMs.push(...stats.warmCrossLatenciesMs);
   }
-  acc.playheadFeedbackMs.push(...stats.playheadFeedbackMs);
+  acc.playheadFeedbackMs.push(...(stats.playheadFeedbackMs || []));
+  acc.playheadPointerToMutationMs.push(...(stats.playheadPointerToMutationMs || []));
+  acc.playheadInputDelayMs.push(...(stats.playheadInputDelayMs || []));
+  acc.playheadCdpToRafMs.push(...(stats.playheadCdpToRafMs || []));
+  if (stats.playheadAccounting) {
+    for (const k of Object.keys(acc.playheadAccounting)) {
+      acc.playheadAccounting[k] += stats.playheadAccounting[k] || 0;
+    }
+  }
   acc.stuckSeeks += stats.stuckSeeks;
   acc.mediaErrors += stats.mediaErrors;
   if (stats.usingProxySrc) acc.usingProxySrc = true;
@@ -1022,18 +1112,79 @@ async function verifyCommittedSeek(cdp, assetIds, acc, { prevOpId, prevTimelineF
   return timelineFrames;
 }
 
+async function measureDisplayRefreshHz(cdp) {
+  return cdp.eval(`new Promise((resolve) => {
+    const times = [];
+    const step = (ts) => {
+      times.push(ts);
+      if (times.length >= 21) {
+        const deltas = [];
+        for (let i = 1; i < times.length; i += 1) deltas.push(times[i] - times[i - 1]);
+        deltas.sort((a, b) => a - b);
+        const med = deltas[Math.floor(deltas.length / 2)];
+        resolve(med > 0 ? Number((1000 / med).toFixed(1)) : null);
+        return;
+      }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  })`);
+}
+
+async function preparePlayheadProbe(
+  cdp,
+  mapper,
+  targetSec,
+  { kind = 'seek', isFinalTarget = false } = {},
+) {
+  const xPos = mapper.secToX(targetSec);
+  if (xPos === null) {
+    await cdp.eval(`(() => {
+      if (window.__perf09?.playheadAccounting) {
+        window.__perf09.playheadAccounting.invalidCoordinates += 1;
+        if (${isFinalTarget ? 'true' : 'false'}) {
+          window.__perf09.playheadAccounting.failedFinalTargets += 1;
+        }
+      }
+    })()`);
+    return null;
+  }
+  await cdp.eval(`(() => {
+    const now = performance.now();
+    const seq = ++window.__perf09.latestPlayheadSeq;
+    window.__perf09.playheadAccounting.dispatched += 1;
+    window.__perf09.pendingPlayheadInput = {
+      seq,
+      kind: ${JSON.stringify(kind)},
+      expectedSec: ${Number(targetSec.toFixed(3))},
+      tBeforeCdp: now,
+      isFinalTarget: ${isFinalTarget ? 'true' : 'false'},
+    };
+    window.__perf09.pendingCommitStart = now;
+  })()`);
+  return xPos;
+}
+
 async function runCohortSeeks(cdp, rulerRect, assetIds, acc, { crossRounds, intraCount }) {
-  const xForSec = await getRulerMapper(cdp, rulerRect);
+  const mapper = await getRulerMapper(cdp, rulerRect);
   const y = Math.round(rulerRect.top + rulerRect.height / 2);
+  const crossRange = distributeTimelineTargets(
+    mapper.minReachableSec,
+    mapper.maxReachableSec,
+    3,
+    25,
+  );
+  const crossSecs = [
+    crossRange.minSec,
+    Number(((crossRange.minSec + crossRange.maxSec) / 2).toFixed(2)),
+    crossRange.maxSec,
+  ];
 
   let prevTimelineFrames = null;
-  const clickAndSettle = async (xPos) => {
+  const clickAndSettle = async (sec) => {
     const prevOpId = await cdp.eval(`(() => window.__perf09.nextOpId)()`);
-    await cdp.eval(`(() => {
-      const now = performance.now();
-      window.__perf09.pendingPlayheadStart = now;
-      window.__perf09.pendingCommitStart = now;
-    })()`);
+    const xPos = await preparePlayheadProbe(cdp, mapper, sec, { kind: 'cohort' });
+    if (xPos === null) return;
     await cdp.send('Input.dispatchMouseEvent', {
       type: 'mousePressed',
       x: xPos,
@@ -1054,15 +1205,22 @@ async function runCohortSeeks(cdp, rulerRect, assetIds, acc, { crossRounds, intr
     });
   };
 
-  const crossXs = [xForSec(3), xForSec(14), xForSec(25)];
   for (let r = 0; r < crossRounds; r += 1) {
-    for (const cx of crossXs) {
-      await clickAndSettle(cx);
+    for (const sec of crossSecs) {
+      await clickAndSettle(sec);
     }
   }
-  const intraSecs = [2.0, 3.2, 4.4, 5.6, 6.8, 8.0];
+  const intraRange = distributeTimelineTargets(
+    mapper.minReachableSec,
+    mapper.maxReachableSec,
+    2.0,
+    8.0,
+  );
+  const intraSecs = [0, 0.2, 0.4, 0.6, 0.8, 1.0].map((frac) =>
+    Number((intraRange.minSec + frac * (intraRange.maxSec - intraRange.minSec)).toFixed(2)),
+  );
   for (let k = 0; k < intraCount; k += 1) {
-    await clickAndSettle(xForSec(intraSecs[k % intraSecs.length]));
+    await clickAndSettle(intraSecs[k % intraSecs.length]);
   }
 }
 
@@ -1400,6 +1558,19 @@ async function main() {
     warmCrossLatenciesMs: [],
     presentedFrameErrorsSec: [],
     playheadFeedbackMs: [],
+    playheadPointerToMutationMs: [],
+    playheadInputDelayMs: [],
+    playheadCdpToRafMs: [],
+    playheadAccounting: {
+      dispatched: 0,
+      verified: 0,
+      noOpTargets: 0,
+      supersededDragTargets: 0,
+      mismatchedAtRaf: 0,
+      offRuler: 0,
+      invalidCoordinates: 0,
+      failedFinalTargets: 0,
+    },
     stuckSeeks: 0,
     mediaErrors: 0,
     undispatchedCommits: 0,
@@ -1545,6 +1716,9 @@ async function main() {
       }
 
       await installTelemetryHooks(cdp);
+      if (provenance.displayRefreshHz === undefined) {
+        provenance.displayRefreshHz = await measureDisplayRefreshHz(cdp);
+      }
       const beforeIntra = telemetryAcc.warmIntraLatenciesMs.length;
       const beforeCross = telemetryAcc.warmCrossLatenciesMs.length;
       const beforeStuck = telemetryAcc.stuckSeeks;
@@ -1602,36 +1776,43 @@ async function main() {
     })()`);
 
     const rand = mulberry32(0x6a70_0009);
-    const xForSec = await getRulerMapper(cdp, rulerRect);
+    const stressMapper = await getRulerMapper(cdp, rulerRect);
     const y = Math.round(rulerRect.top + rulerRect.height / 2);
-    const minX = xForSec(1);
-    const maxX = xForSec(28);
+    const stressRange = distributeTimelineTargets(
+      stressMapper.minReachableSec,
+      stressMapper.maxReachableSec,
+      1,
+      28,
+    );
 
     for (let i = 0; i < SEEDED_SEEKS; i += 1) {
-      const x = Math.round(minX + rand() * (maxX - minX));
+      const targetSec = Number(
+        (stressRange.minSec + rand() * (stressRange.maxSec - stressRange.minSec)).toFixed(2),
+      );
       const isFinalStressClick = i === SEEDED_SEEKS - 1;
       const prevOpId = isFinalStressClick
         ? await cdp.eval(`(() => window.__perf09.nextOpId)()`)
         : 0;
-      await cdp.eval(`(() => {
-        const now = performance.now();
-        window.__perf09.pendingPlayheadStart = now;
-        window.__perf09.pendingCommitStart = now;
-      })()`);
-      await cdp.send('Input.dispatchMouseEvent', {
-        type: 'mousePressed',
-        x,
-        y,
-        button: 'left',
-        clickCount: 1,
+      const x = await preparePlayheadProbe(cdp, stressMapper, targetSec, {
+        kind: 'stress',
+        isFinalTarget: isFinalStressClick,
       });
-      await cdp.send('Input.dispatchMouseEvent', {
-        type: 'mouseReleased',
-        x,
-        y,
-        button: 'left',
-        clickCount: 1,
-      });
+      if (x !== null) {
+        await cdp.send('Input.dispatchMouseEvent', {
+          type: 'mousePressed',
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+        await cdp.send('Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+      }
       if (isFinalStressClick) {
         await verifyCommittedSeek(cdp, assetIds, telemetryAcc, {
           prevOpId,
@@ -1650,20 +1831,30 @@ async function main() {
     }
 
     const dragStart = Date.now();
-    await cdp.send('Input.dispatchMouseEvent', {
-      type: 'mousePressed',
-      x: minX,
-      y,
-      button: 'left',
-      clickCount: 1,
+    const dragStartX = await preparePlayheadProbe(cdp, stressMapper, stressRange.minSec, {
+      kind: 'dragStart',
     });
+    if (dragStartX !== null) {
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: dragStartX,
+        y,
+        button: 'left',
+        clickCount: 1,
+      });
+    }
     let step = 0;
     let lastMem = Date.now();
     while (Date.now() - dragStart < DRAG_SECONDS * 1000) {
       const phase = (step % 60) / 60;
       const tri = phase < 0.5 ? phase * 2 : (1 - phase) * 2;
-      const x = Math.round(minX + tri * (maxX - minX));
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: 1 });
+      const dragSec = Number(
+        (stressRange.minSec + tri * (stressRange.maxSec - stressRange.minSec)).toFixed(2),
+      );
+      const x = await preparePlayheadProbe(cdp, stressMapper, dragSec, { kind: 'dragMove' });
+      if (x !== null) {
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: 1 });
+      }
       step += 1;
       if (Date.now() - lastMem >= 5000) {
         lastMem = Date.now();
@@ -1676,15 +1867,20 @@ async function main() {
       await sleep(16);
     }
     const finalDragPrevOpId = await cdp.eval(`(() => window.__perf09.nextOpId)()`);
-    const finalX = xForSec(14);
-    await cdp.eval(`(() => { window.__perf09.pendingCommitStart = performance.now(); })()`);
-    await cdp.send('Input.dispatchMouseEvent', {
-      type: 'mouseReleased',
-      x: finalX,
-      y,
-      button: 'left',
-      clickCount: 1,
+    const finalDragSec = Number(((stressRange.minSec + stressRange.maxSec) / 2).toFixed(2));
+    const finalX = await preparePlayheadProbe(cdp, stressMapper, finalDragSec, {
+      kind: 'dragEnd',
+      isFinalTarget: true,
     });
+    if (finalX !== null) {
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: finalX,
+        y,
+        button: 'left',
+        clickCount: 1,
+      });
+    }
     await verifyCommittedSeek(cdp, assetIds, telemetryAcc, {
       prevOpId: finalDragPrevOpId,
       prevTimelineFrames: null,
@@ -1827,30 +2023,39 @@ async function main() {
         const reopenedRuler = await waitForEditorReady(cdp, katorRun.connectionPayload);
         await waitForPrimaryMediaReady(cdp);
         await installTelemetryHooks(cdp);
+        if (provenance.displayRefreshHz === undefined) {
+          provenance.displayRefreshHz = await measureDisplayRefreshHz(cdp);
+        }
 
         const reopenMapper = await getRulerMapper(cdp, reopenedRuler);
-        const reopenX = reopenMapper(4);
+        const reopenRange = distributeTimelineTargets(
+          reopenMapper.minReachableSec,
+          reopenMapper.maxReachableSec,
+          4,
+          4,
+        );
         const reopenY = Math.round(reopenedRuler.top + reopenedRuler.height / 2);
         const prevOpId = await cdp.eval(`(() => window.__perf09.nextOpId)()`);
-        await cdp.eval(`(() => {
-          const now = performance.now();
-          window.__perf09.pendingPlayheadStart = now;
-          window.__perf09.pendingCommitStart = now;
-        })()`);
-        await cdp.send('Input.dispatchMouseEvent', {
-          type: 'mousePressed',
-          x: reopenX,
-          y: reopenY,
-          button: 'left',
-          clickCount: 1,
+        const reopenX = await preparePlayheadProbe(cdp, reopenMapper, reopenRange.minSec, {
+          kind: 'reopen',
+          isFinalTarget: true,
         });
-        await cdp.send('Input.dispatchMouseEvent', {
-          type: 'mouseReleased',
-          x: reopenX,
-          y: reopenY,
-          button: 'left',
-          clickCount: 1,
-        });
+        if (reopenX !== null) {
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mousePressed',
+            x: reopenX,
+            y: reopenY,
+            button: 'left',
+            clickCount: 1,
+          });
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mouseReleased',
+            x: reopenX,
+            y: reopenY,
+            button: 'left',
+            clickCount: 1,
+          });
+        }
         const beforeMismatch = telemetryAcc.assetMismatchCount;
         const beforeUndispatched = telemetryAcc.undispatchedCommits;
         await verifyCommittedSeek(cdp, assetIds, telemetryAcc, {
@@ -1924,6 +2129,25 @@ async function main() {
         playheadFeedbackCount: telemetryAcc.playheadFeedbackMs.length,
         playheadFeedbackP50Ms: percentile(telemetryAcc.playheadFeedbackMs, 50),
         playheadFeedbackP95Ms: percentile(telemetryAcc.playheadFeedbackMs, 95),
+        playheadPointerToMutationP50Ms: percentile(telemetryAcc.playheadPointerToMutationMs, 50),
+        playheadPointerToMutationP95Ms: percentile(telemetryAcc.playheadPointerToMutationMs, 95),
+        playheadInputDelayP50Ms: percentile(telemetryAcc.playheadInputDelayMs, 50),
+        playheadInputDelayP95Ms: percentile(telemetryAcc.playheadInputDelayMs, 95),
+        playheadCdpToRafP50Ms: percentile(telemetryAcc.playheadCdpToRafMs, 50),
+        playheadCdpToRafP95Ms: percentile(telemetryAcc.playheadCdpToRafMs, 95),
+        playheadAccounting: {
+          ...telemetryAcc.playheadAccounting,
+          missingObservations: Math.max(
+            0,
+            telemetryAcc.playheadAccounting.dispatched -
+              telemetryAcc.playheadAccounting.verified -
+              telemetryAcc.playheadAccounting.noOpTargets -
+              telemetryAcc.playheadAccounting.supersededDragTargets -
+              telemetryAcc.playheadAccounting.mismatchedAtRaf -
+              telemetryAcc.playheadAccounting.offRuler -
+              telemetryAcc.playheadAccounting.invalidCoordinates,
+          ),
+        },
         coldSeekCount: telemetryAcc.coldSeekLatenciesMs.length,
         coldSeekP95Ms: percentile(telemetryAcc.coldSeekLatenciesMs, 95),
         warmIntraCount: telemetryAcc.warmIntraLatenciesMs.length,

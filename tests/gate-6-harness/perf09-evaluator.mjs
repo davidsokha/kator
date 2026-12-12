@@ -32,6 +32,48 @@ export function buildPerf09Thresholds(mode) {
   };
 }
 
+export function computeRulerViewportMapping({ rulerRect, viewportWidth, ticks }) {
+  const marginPx = 2;
+  const visibleLeft = Math.ceil(Math.max(marginPx, (rulerRect?.left ?? 0) + marginPx));
+  const visibleRight = Math.floor(
+    Math.min((viewportWidth ?? 1440) - marginPx, (rulerRect?.right ?? 1440) - marginPx),
+  );
+  let pxPerSec = 0;
+  let originSec = 0;
+  let originX = (rulerRect?.left ?? 0) + 8;
+
+  if (Array.isArray(ticks) && ticks.length >= 2) {
+    const first = ticks[0];
+    const last = ticks[ticks.length - 1];
+    pxPerSec = (last.leftPx - first.leftPx) / Math.max(1, last.sec - first.sec);
+    originSec = first.sec;
+    originX = (rulerRect?.left ?? 0) + first.leftPx;
+  } else {
+    pxPerSec = Math.max(1, ((rulerRect?.width ?? 1000) - 20) / 40);
+  }
+
+  const minReachableSec = Number((originSec + (visibleLeft - originX) / pxPerSec).toFixed(3));
+  const maxReachableSec = Number((originSec + (visibleRight - originX) / pxPerSec).toFixed(3));
+  const secToX = (sec) => {
+    const x = Math.round(originX + (sec - originSec) * pxPerSec);
+    if (x < visibleLeft || x > visibleRight) {
+      return null;
+    }
+    return x;
+  };
+
+  return { visibleLeft, visibleRight, minReachableSec, maxReachableSec, pxPerSec, secToX };
+}
+
+export function distributeTimelineTargets(minSec, maxSec, desiredMinSec, desiredMaxSec) {
+  const lo = Math.max(minSec, desiredMinSec);
+  const hi = Math.min(maxSec, desiredMaxSec);
+  return {
+    minSec: Number(lo.toFixed(3)),
+    maxSec: Number(Math.max(lo, hi).toFixed(3)),
+  };
+}
+
 export function percentile(values, p) {
   if (!values || values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -103,11 +145,16 @@ export function evaluatePerf09Checks(report) {
 
   // 4. Playhead feedback & warm seek cohorts across comparable runs
   checks.comparableCohortRuns = evalMin(report.cohortRuns?.length, thresholds.minCohortRuns);
-  checks.playheadFeedbackP95Ms = evalMax(
-    report.seeks?.playheadFeedbackP95Ms,
-    thresholds.playheadFeedbackP95Ms,
-    (report.seeks?.playheadFeedbackCount ?? 0) >= thresholds.minPlayheadSamples,
-  );
+  const playheadInvalid = (report.seeks?.playheadAccounting?.invalidCoordinates ?? 0) > 0;
+  const playheadFailedFinal = (report.seeks?.playheadAccounting?.failedFinalTargets ?? 0) > 0;
+  checks.playheadFeedbackP95Ms =
+    playheadInvalid || playheadFailedFinal
+      ? 'FAIL'
+      : evalMax(
+          report.seeks?.playheadFeedbackP95Ms,
+          thresholds.playheadFeedbackP95Ms,
+          (report.seeks?.playheadFeedbackCount ?? 0) >= thresholds.minPlayheadSamples,
+        );
   checks.warmIntraSeekP95Ms = evalMax(
     report.seeks?.warmIntraP95Ms,
     thresholds.warmIntraSeekP95Ms,
@@ -295,6 +342,11 @@ export function renderPerf09MarkdownReport(report) {
     interrupted.length > 0
       ? `\n- **Interrupted Workloads (Incomplete):** ${interrupted.join(', ')}\n`
       : '';
+  const acct = report.seeks?.playheadAccounting;
+  const playheadNote =
+    acct || report.seeks?.playheadCdpToRafP95Ms !== undefined
+      ? `\n- **Playhead Feedback Attribution (rAF = rendering opportunity, not physical scanout):** Pointer→rAF p95 \`${report.seeks?.playheadFeedbackP95Ms ?? 'unavailable'} ms\`, Pointer→mutation p95 \`${report.seeks?.playheadPointerToMutationP95Ms ?? 'unavailable'} ms\`, Input delay p95 \`${report.seeks?.playheadInputDelayP95Ms ?? 'unavailable'} ms\`, CDP→rAF p95 \`${report.seeks?.playheadCdpToRafP95Ms ?? 'unavailable'} ms\`, Display refresh \`${report.provenance?.displayRefreshHz ?? 'unavailable'} Hz\`${acct ? ` (dispatched=${acct.dispatched ?? 0}, verified=${acct.verified ?? 0}, noOp=${acct.noOpTargets ?? 0}, superseded=${acct.supersededDragTargets ?? 0}, mismatchedAtRaf=${acct.mismatchedAtRaf ?? 0}, invalid=${acct.invalidCoordinates ?? 0}, missing=${acct.missingObservations ?? 0}, failedFinal=${acct.failedFinalTargets ?? 0})` : ''}.\n`
+      : '';
   return `# Gate 6 / PERF-09 Acceptance Report (${report.provenance.mode})
 
 - **Recorded At:** ${report.provenance.recordedAt}
@@ -302,7 +354,7 @@ export function renderPerf09MarkdownReport(report) {
 - **OS / CPU / RAM:** ${report.provenance.hardware.os} / ${report.provenance.hardware.cpu} / ${report.provenance.hardware.ramGb} GB
 - **Browser:** ${report.provenance.chromeVersion ?? 'unknown'}
 - **Overall Result:** **${report.evaluation.overall}**
-- **Playback Attribution Note:** \`requestVideoFrameCallback\` establishes frame submission to the compositor, not independently verified physical screen presentation.${occlusionNote}${retentionNote}${interruptedNote}
+- **Playback Attribution Note:** \`requestVideoFrameCallback\` establishes frame submission to the compositor, not independently verified physical screen presentation.${occlusionNote}${retentionNote}${interruptedNote}${playheadNote}
 
 | Check | Status |
 | --- | --- |

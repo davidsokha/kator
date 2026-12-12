@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeRulerViewportMapping,
+  distributeTimelineTargets,
   evaluatePerf09Checks,
   percentile,
   renderPerf09MarkdownReport,
@@ -416,5 +418,65 @@ describe('PERF-09 strict acceptance evaluator', () => {
     expect(interruptedIdle.checks.idleMemoryMb).toBe('UNAVAILABLE');
     expect(interruptedIdle.checks.workloadIntegrity).toBe('UNAVAILABLE');
     expect(interruptedIdle.overall).toBe('FAIL');
+  });
+
+  it('bounds ruler coordinates inside the viewport and enforces playhead input accounting', () => {
+    const mapper = computeRulerViewportMapping({
+      rulerRect: { left: 260, right: 1427, width: 1167 },
+      viewportWidth: 1427,
+      ticks: [
+        { sec: 0, leftPx: 12 },
+        { sec: 30, leftPx: 1292 },
+      ],
+    });
+    expect(mapper.visibleLeft).toBe(262);
+    expect(mapper.visibleRight).toBe(1425);
+    // 28 s would map to x = 260 + 12 + 28 * (1280/30) = 1467 > 1425, so it must be rejected.
+    expect(mapper.secToX(28)).toBeNull();
+    expect(mapper.maxReachableSec).toBeLessThan(28);
+
+    const range = distributeTimelineTargets(mapper.minReachableSec, mapper.maxReachableSec, 1, 28);
+    expect(mapper.secToX(range.minSec)).toBeGreaterThanOrEqual(mapper.visibleLeft);
+    expect(mapper.secToX(range.maxSec)).toBeLessThanOrEqual(mapper.visibleRight);
+    expect(range.maxSec).toBeGreaterThan(25);
+
+    const base = validFullPhysicalReport();
+    const invalidCoord = evaluatePerf09Checks({
+      ...base,
+      seeks: {
+        ...base.seeks,
+        playheadAccounting: {
+          dispatched: 50,
+          verified: 49,
+          noOpTargets: 0,
+          supersededDragTargets: 0,
+          mismatchedAtRaf: 0,
+          offRuler: 0,
+          invalidCoordinates: 1,
+          failedFinalTargets: 0,
+        },
+      },
+    });
+    expect(invalidCoord.checks.playheadFeedbackP95Ms).toBe('FAIL');
+    expect(invalidCoord.overall).toBe('FAIL');
+
+    const failedFinal = evaluatePerf09Checks({
+      ...base,
+      seeks: {
+        ...base.seeks,
+        playheadAccounting: {
+          dispatched: 50,
+          verified: 49,
+          noOpTargets: 0,
+          supersededDragTargets: 0,
+          mismatchedAtRaf: 1,
+          offRuler: 0,
+          invalidCoordinates: 0,
+          failedFinalTargets: 1,
+        },
+      },
+    });
+    expect(failedFinal.checks.playheadFeedbackP95Ms).toBe('FAIL');
+    expect(failedFinal.overall).toBe('FAIL');
   });
 });
