@@ -4,9 +4,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ProjectMetadata, ProviderKind } from '@kator/contracts';
+import type { ProjectMetadata, ProviderKind, UiCommandEnvelope } from '@kator/contracts';
 import { createRationalTime, parseFilmComposition } from '@kator/core';
-import { ClaudeCliAdapter, CodexCliAdapter, ProjectManager, SessionManager } from './index.js';
+import {
+  ClaudeCliAdapter,
+  CodexCliAdapter,
+  ProjectManager,
+  SessionManager,
+  createDefaultServerConfig,
+  createLoopbackCapabilityToken,
+  startLocalServer,
+} from './index.js';
+import {
+  launcherProviderOptions,
+  NATIVE_ACCEPTANCE_MAX_TURNS,
+  NATIVE_ACCEPTANCE_TIMEOUT_MS,
+} from './agent/launcher-providers.js';
 
 const offlineFixture = process.env['KATOR_PROVIDER_FIXTURE'] === '1';
 const acceptedLiveOptIn = process.env['KATOR_LIVE_PROVIDER_CONSENT'] === '1';
@@ -30,6 +43,11 @@ const profileVolumes = process.env['KATOR_PROVIDER_PROFILE_VOLUMES']
       claude?: string;
     })
   : undefined;
+const acceptanceSelection = {
+  codex: { model: 'gpt-6.2-sol', effort: 'low' },
+  claude: { model: 'claude-opus-5-5', effort: 'medium' },
+} as const;
+
 const tempDirs: string[] = [];
 
 afterEach(() => {
@@ -158,37 +176,92 @@ describe('opt-in isolated live provider acceptance (real external provider calls
         initialFilmHtml,
       });
       const adapters = [new CodexCliAdapter(), new ClaudeCliAdapter()];
-      const sessionManager = new SessionManager(projectManager, {
-        adapters,
-        policy: {
-          allowLiveExecution: acceptedLiveOptIn,
-          acceptProviderBillingRisk: acceptedLiveOptIn && !nativeSignIn,
-          allowHermeticTestExecutables: offlineFixture,
-          codexExecutablePath: providers[0]!.executable,
-          claudeExecutablePath: providers[1]!.executable,
-          codexReasoningEffort: process.env['KATOR_CODEX_EFFORT'] as NonNullable<
-            import('./agent/provider-adapter.js').ProviderRuntimePolicy['codexReasoningEffort']
-          >,
-          claudeReasoningEffort: process.env['KATOR_CLAUDE_EFFORT'] as NonNullable<
-            import('./agent/provider-adapter.js').ProviderRuntimePolicy['claudeReasoningEffort']
-          >,
-          dockerRuntime: {
-            networkId: process.env['KATOR_PROVIDER_NETWORK_ID'] ?? '',
-            gatewayIpv4: process.env['KATOR_PROVIDER_GATEWAY_IPV4'] ?? '',
-            imageId: process.env['KATOR_PROVIDER_IMAGE_ID'] ?? '',
-            offlineFixture,
-            ...(profileVolumes ? { profileVolumes } : {}),
-          },
-          // Native sign-in never forwards an API key; API-key mode is the explicit alternative.
-          passProviderAuthEnv: !profileVolumes,
-          osSandboxMode: 'required',
-          executionTimeoutMs: offlineFixture ? 8_000 : 25_000,
-          maxStdoutBytes: 4 * 1024 * 1024,
-        },
-      });
+      const sessionManager = new SessionManager(
+        projectManager,
+        acceptedLiveOptIn && nativeSignIn
+          ? launcherProviderOptions()
+          : {
+              adapters,
+              policy: {
+                allowLiveExecution: acceptedLiveOptIn,
+                acceptProviderBillingRisk: acceptedLiveOptIn && !nativeSignIn,
+                allowHermeticTestExecutables: offlineFixture,
+                codexExecutablePath: providers[0]!.executable,
+                claudeExecutablePath: providers[1]!.executable,
+                codexReasoningEffort: process.env['KATOR_CODEX_EFFORT'] as NonNullable<
+                  import('./agent/provider-adapter.js').ProviderRuntimePolicy['codexReasoningEffort']
+                >,
+                claudeReasoningEffort: process.env['KATOR_CLAUDE_EFFORT'] as NonNullable<
+                  import('./agent/provider-adapter.js').ProviderRuntimePolicy['claudeReasoningEffort']
+                >,
+                dockerRuntime: {
+                  networkId: process.env['KATOR_PROVIDER_NETWORK_ID'] ?? '',
+                  gatewayIpv4: process.env['KATOR_PROVIDER_GATEWAY_IPV4'] ?? '',
+                  imageId: process.env['KATOR_PROVIDER_IMAGE_ID'] ?? '',
+                  offlineFixture,
+                  ...(profileVolumes ? { profileVolumes } : {}),
+                },
+                // Native sign-in never forwards an API key; API-key mode is the explicit alternative.
+                passProviderAuthEnv: !profileVolumes,
+                osSandboxMode: 'required',
+                executionTimeoutMs: offlineFixture ? 8_000 : NATIVE_ACCEPTANCE_TIMEOUT_MS,
+                ...(!offlineFixture ? { maxTurnsPerProvider: NATIVE_ACCEPTANCE_MAX_TURNS } : {}),
+                maxStdoutBytes: 4 * 1024 * 1024,
+              },
+            },
+      );
       const providerEvidence: Array<Record<string, unknown>> = [];
+      const token = createLoopbackCapabilityToken();
+      const server = await startLocalServer(createDefaultServerConfig(0, token), {
+        projectManager,
+        sessionManager,
+      });
+      const base = `${server.url}/api/projects/${metadata.projectId}`;
+      const clientId = 'native-acceptance-editor';
+      const post = (route: string, body: unknown) =>
+        fetch(`${base}${route}`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      const acknowledgeSeek = async (revision: string) => {
+        const response = await fetch(`${base}/ui-clients/${clientId}/commands`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(30_000),
+        });
+        expect(response.ok).toBe(true);
+        const { commands } = (await response.json()) as { commands: UiCommandEnvelope[] };
+        expect(commands).toHaveLength(1);
+        const command = commands[0]!;
+        expect(command).toMatchObject({
+          projectId: metadata.projectId,
+          clientId,
+          command: { tool: 'seek', seconds: 1 },
+        });
+        const ack = await post(`/ui-clients/${clientId}/commands/${command.commandId}/result`, {
+          result: { ok: true, state: { seconds: 1 } },
+        });
+        expect(ack.ok).toBe(true);
+        expect(projectManager.readState().metadata.activeRevision).toBe(revision);
+      };
 
+      let serverClosed = false;
       try {
+        expect((await post('/ui-clients', { clientId })).ok).toBe(true);
+        if (acceptedLiveOptIn && nativeSignIn) {
+          for (const provider of selectedProviders) {
+            if (provider !== 'codex' && provider !== 'claude')
+              throw new Error('Unsupported provider selection');
+            const wanted = acceptanceSelection[provider];
+            const prefix = provider === 'codex' ? 'KATOR_CODEX' : 'KATOR_CLAUDE';
+            if (
+              process.env[`${prefix}_MODEL`] !== wanted.model ||
+              process.env[`${prefix}_EFFORT`] !== wanted.effort
+            ) {
+              throw new Error(`Use the bounded acceptance model and effort for ${provider}`);
+            }
+          }
+        }
         for (const [index, item] of providers
           .filter((candidate) => selectedProviders.includes(candidate.provider))
           .entries()) {
@@ -205,18 +278,29 @@ describe('opt-in isolated live provider acceptance (real external provider calls
             env: { PATH: '/usr/bin:/bin', HOME: root },
             timeout: 10_000,
           }).trim();
-          const session = sessionManager.startSession({
+          const startingRevision = projectManager.readState().metadata.activeRevision;
+          const started = await post('/sessions', {
             provider: item.provider,
             model,
             prompt:
-              'Call get_project_summary, then use propose_revision to stage one trim of synthetic-clip from frame 0 through frame 90 at 30 fps. Only stage the proposal.',
+              'KATOR_FIXTURE_UI First call get_revision, then call ui_seek with seconds 1 for my editor. After the seek succeeds, use propose_revision to stage one trim of synthetic-clip from frame 0 through frame 90 at 30 fps. Only stage the proposal.',
             consentGranted: true,
+            uiClientId: clientId,
           });
+          expect(started.status).toBe(201);
+          const session = (await started.json()) as { sessionId: string };
+          await acknowledgeSeek(startingRevision);
           const permissionId = await waitForPermission(
             sessionManager,
             projectManager,
             session.sessionId,
           );
+          expect(
+            sessionManager
+              .getSessionSnapshot(session.sessionId)
+              .events.filter((event) => event.type === 'tool.called')
+              .map((event) => event.payload['toolName']),
+          ).toEqual(expect.arrayContaining(['get_revision', 'ui_seek', 'propose_revision']));
           const completed = await sessionManager.waitForSessionSettled(session.sessionId);
           const proposal = projectManager.store
             .listProposals(metadata.projectId)
@@ -224,11 +308,21 @@ describe('opt-in isolated live provider acceptance (real external provider calls
           if (!proposal || proposal.status !== 'reviewable') {
             throw new Error(`${item.provider} did not stage a reviewable proposal`);
           }
+          expect(proposal.commands).toEqual([
+            {
+              kind: 'trim',
+              clipId: 'synthetic-clip',
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('90', 30, 1),
+            },
+          ]);
           const beforeApprovalRevision = projectManager.readState().metadata.activeRevision;
-          const accepted = await projectManager.approveProposal(
-            proposal.proposalId,
-            beforeApprovalRevision,
-          );
+          expect(beforeApprovalRevision).toBe(startingRevision);
+          const approval = await post(`/proposals/${proposal.proposalId}/approve`, {
+            baseRevision: beforeApprovalRevision,
+          });
+          expect(approval.status).toBe(200);
+          const accepted = (await approval.json()) as { revisionId: string };
           const afterApproval = projectManager.readState();
           expect(accepted.revisionId).not.toBe(beforeApprovalRevision);
           expect(afterApproval.document.tracks).toHaveLength(1);
@@ -246,6 +340,7 @@ describe('opt-in isolated live provider acceptance (real external provider calls
             permissionApproved: true,
             proposalStatusBeforeApproval: proposal.status,
             proposalApproved: true,
+            uiSeekDeliveredAndAcknowledged: true,
             usage: completed.usage,
             resultingRevision: accepted.revisionId,
           });
@@ -264,6 +359,23 @@ describe('opt-in isolated live provider acceptance (real external provider calls
             const resumed = await sessionManager.waitForSessionSettled(session.sessionId);
             expect(resumed.status).toBe('completed');
             expect(resumed.threadId).toBe(completed.threadId);
+            expect(resumed.providerSessionRef).toBe(completed.providerSessionRef);
+            expect(
+              projectManager.store
+                .listProposals(metadata.projectId)
+                .filter((candidate) => candidate.sessionId === session.sessionId),
+            ).toHaveLength(1);
+            expect(
+              (
+                await post('/sessions', {
+                  provider: item.provider,
+                  model,
+                  prompt: 'This turn must be refused',
+                  consentGranted: true,
+                })
+              ).status,
+            ).toBe(403);
+            expect(projectManager.readState().metadata.activeRevision).toBe(accepted.revisionId);
           } else {
             expect(() =>
               sessionManager.resumeSession(session.sessionId, {
@@ -335,6 +447,9 @@ describe('opt-in isolated live provider acceptance (real external provider calls
           }
         }
 
+        await server.close();
+        serverClosed = true;
+        await sessionManager.cancelActiveSessions();
         const finalFilmPath = path.join(projectDir, 'film.html');
         const finalFilmHash = sha256File(finalFilmPath);
         projectManager.close();
@@ -347,6 +462,8 @@ describe('opt-in isolated live provider acceptance (real external provider calls
           schemaVersion: 1,
           executedAt: new Date().toISOString(),
           syntheticMediaOnly: true,
+          maximumLiveTurnsPerProvider: NATIVE_ACCEPTANCE_MAX_TURNS,
+          cleanShutdown: true,
           offlineFixture,
           providerCalls: providerEvidence,
           egress: {
@@ -369,6 +486,10 @@ describe('opt-in isolated live provider acceptance (real external provider calls
           });
         }
       } finally {
+        if (!serverClosed) {
+          await server.close();
+          await sessionManager.cancelActiveSessions();
+        }
         projectManager.close();
       }
     },

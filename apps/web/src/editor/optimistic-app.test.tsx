@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { EditRequest, ProjectMetadata } from '@kator/contracts';
+import type { EditRequest, ProjectMetadata, ProviderKind } from '@kator/contracts';
 import {
   createRationalTime,
   parseFilmComposition,
@@ -52,7 +52,10 @@ class FakeServer {
   html = serializeFilmComposition(parseFilmComposition(FILM, TB));
   revision = 1;
   refuseNext: string | null = null;
+  availableProviders: ProviderKind[] = [];
   readonly received: EditRequest[] = [];
+  readonly restores: { target: string; expectedRevision: string }[] = [];
+  private readonly checkpoints = new Map([[this.rev, this.html]]);
   private readonly held: Array<() => void> = [];
 
   get rev() {
@@ -66,6 +69,7 @@ class FakeServer {
       checkpoints: [],
       proposals: [],
       sessions: [],
+      availableProviders: this.availableProviders,
       unreconciledJournals: [],
     };
   }
@@ -96,6 +100,20 @@ class FakeServer {
     if (url.endsWith('/api/projects/proj-1') && (init?.method ?? 'GET') === 'GET') {
       return json(this.snapshot());
     }
+    const restore = /\/checkpoints\/([^/]+)\/restore$/.exec(url);
+    if (restore?.[1]) {
+      const target = restore[1];
+      const { expectedRevision } = JSON.parse(String(init?.body)) as { expectedRevision: string };
+      this.restores.push({ target, expectedRevision });
+      if (expectedRevision !== this.rev)
+        return json({ error: 'STALE_REVISION', message: 'Changed' }, 409);
+      const checkpoint = this.checkpoints.get(target);
+      if (!checkpoint) return json({ error: 'MISSING_ASSET', message: 'Missing checkpoint' }, 404);
+      this.html = checkpoint;
+      this.revision += 1;
+      this.checkpoints.set(this.rev, this.html);
+      return json(this.snapshot());
+    }
     if (url.endsWith('/commands')) {
       const request = JSON.parse(String(init?.body)) as EditRequest;
       this.received.push(request);
@@ -114,10 +132,11 @@ class FakeServer {
         });
         this.html = compiled.nextHtml;
         this.revision += 1;
+        this.checkpoints.set(this.rev, this.html);
         return json({
           revisionId: this.rev,
           metadata: metadata(this.rev),
-          document: compiled.document,
+          document: parseFilmComposition(this.html, TB),
           filmHtml: this.html,
           deduplicated: false,
         });
@@ -216,5 +235,123 @@ describe('edits show before the server answers', () => {
       { kind: 'move', clipId: 'clip-01', trackId: 'v1', at: f(0) },
     ]);
     expect(leftOf('clip-01')).toBe(start);
+  });
+});
+
+describe('checkpoint-backed deletion undo', () => {
+  async function deleteWhileMoveIsSaving() {
+    await openProjectAndSelect('clip-01');
+    press('.');
+    const moved = leftOf('clip-01');
+    fireEvent.click(clip('clip-02')!);
+    press('Delete');
+    await server.release();
+    await waitFor(() => expect(server.received[1]?.baseRevision).toBe('rev-0002'));
+    await server.release();
+    await waitFor(() => expect(server.rev).toBe('rev-0003'));
+    return moved;
+  }
+
+  it('undoes a queued deletion from its actual base, keeping the earlier move', async () => {
+    const moved = await deleteWhileMoveIsSaving();
+    press('z', { ctrlKey: true });
+    await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+    expect(leftOf('clip-01')).toBe(moved);
+    expect(server.restores).toEqual([{ target: 'rev-0002', expectedRevision: 'rev-0003' }]);
+  });
+
+  async function deleteThenEdit(edit: '.' | 'w') {
+    await openProjectAndSelect('clip-02');
+    press('Delete');
+    await server.release();
+    expect(server.rev).toBe('rev-0002');
+    fireEvent.click(clip('clip-01')!);
+    if (edit === 'w') press('ArrowRight', { shiftKey: true });
+    press(edit);
+    await server.release();
+    expect(server.rev).toBe('rev-0003');
+  }
+
+  it.each(['.', 'w'] as const)(
+    'undoes deletion after reversing the following %s edit',
+    async (edit) => {
+      await deleteThenEdit(edit);
+      press('z', { ctrlKey: true });
+      await server.release();
+      expect(server.rev).toBe('rev-0004');
+      press('z', { ctrlKey: true });
+      await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+      expect(server.restores).toEqual([{ target: 'rev-0001', expectedRevision: 'rev-0004' }]);
+    },
+  );
+
+  it('repeatedly traverses mixed command and checkpoint history in both directions', async () => {
+    await deleteThenEdit('.');
+    const moved = leftOf('clip-01');
+    for (let cycle = 0; cycle < 2; cycle += 1) {
+      press('z', { ctrlKey: true });
+      await server.release();
+      expect(leftOf('clip-01')).not.toBe(moved);
+      const inverseRevision = server.rev;
+      press('z', { ctrlKey: true });
+      await waitFor(() => expect(clip('clip-02')).not.toBeNull());
+      expect(server.restores.at(-1)?.expectedRevision).toBe(inverseRevision);
+      press('z', { ctrlKey: true, shiftKey: true });
+      await waitFor(() => expect(clip('clip-02')).toBeNull());
+      press('z', { ctrlKey: true, shiftKey: true });
+      await server.release();
+      expect(leftOf('clip-01')).toBe(moved);
+    }
+    expect(server.restores).toHaveLength(4);
+  });
+
+  it('refuses checkpoint undo after a local inverse on a base changed by another writer', async () => {
+    await deleteThenEdit('.');
+    server.revision += 1;
+    server.html = server.html.replace('id="v1"', 'id="v1" muted');
+    // The first undo observes the stale base and refreshes. Retrying reverses the move while
+    // keeping the other writer's mute flag.
+    press('z', { ctrlKey: true });
+    await server.release();
+    await waitFor(() => expect(screen.getByText(/project changed first/)).toBeTruthy());
+    press('z', { ctrlKey: true });
+    await server.release();
+    expect(server.rev).toBe('rev-0005');
+    press('z', { ctrlKey: true });
+    await waitFor(() => expect(screen.getByText(/Later edits are protected/)).toBeTruthy());
+    expect(server.html).toContain('muted');
+    expect(clip('clip-02')).toBeNull();
+  });
+
+  it('refuses deletion undo if another writer has advanced the revision', async () => {
+    await deleteWhileMoveIsSaving();
+    server.revision += 1;
+    press('z', { ctrlKey: true });
+    await waitFor(() => expect(screen.getByText(/Later edits are protected/)).toBeTruthy());
+    expect(server.rev).toBe('rev-0004');
+    expect(clip('clip-02')).toBeNull();
+  });
+});
+
+describe('provider availability from the connected server', () => {
+  it('disables agent messaging when the normal project has no providers', async () => {
+    await openProjectAndSelect('clip-01');
+    fireEvent.click(screen.getByRole('tab', { name: 'Agent' }));
+    expect(screen.getByRole('heading', { name: 'No agent providers available' })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: 'Agent provider' })).toBeNull();
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' }).disabled,
+    ).toBe(true);
+  });
+
+  it('shows the configured provider without a mock or a preselected model', async () => {
+    server.availableProviders = ['claude'];
+    await openProjectAndSelect('clip-01');
+    fireEvent.click(screen.getByRole('tab', { name: 'Agent' }));
+    expect(screen.getByRole('combobox', { name: 'Agent provider' }).textContent).toContain(
+      'Claude Code CLI',
+    );
+    expect(screen.queryByText('Mock (CI)')).toBeNull();
+    expect(screen.getByText('Set a model in connection settings')).toBeTruthy();
   });
 });

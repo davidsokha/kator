@@ -13,9 +13,14 @@ import {
   buildProxyFfmpegArgs,
   computeShortGopFrames,
   enforceCacheBudget,
+  parseFramePtsOutput,
   probeH264Encoder,
+  projectMediaManager,
+  serveDerivedFile,
+  verifyFramePtsEquivalence,
   type VideoEncoderBackend,
 } from './media-proxy.js';
+import { MediaGrantSigner } from './media-access.js';
 import { createProjectFromMedia } from './project-launch.js';
 import { SessionManager } from './agent/session-manager.js';
 
@@ -350,6 +355,29 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       });
       expect(badRangeRes.status).toBe(416);
 
+      // HEAD on /proxy
+      const headRes = await fetch(proxyUrl, { method: 'HEAD' });
+      expect(headRes.status).toBe(200);
+
+      // Expired grant on /proxy (401)
+      const expiredSigner = new MediaGrantSigner(Buffer.from('other-secret-key-for-expired-test'));
+      const expiredGrant = expiredSigner.issue(projectId, assetId);
+      const expiredUrl = new URL(proxyUrl.toString());
+      expiredUrl.searchParams.set('grant', expiredGrant.grant);
+      const expiredRes = await fetch(expiredUrl);
+      expect(expiredRes.status).toBe(401);
+
+      // Verify zero leaked leases remain on the project's MediaProxyManager after HEAD, 416, 401,
+      // and aborted concurrent requests.
+      const pmgr = projectMediaManager(created.manager, projectId);
+      const proxyPath = await pmgr.ensureProxy({
+        sourcePath: created.metadata.assets[0]!.locator,
+        fingerprint: created.metadata.assets[0]!.sha256,
+        fps: 30,
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(pmgr.activeLeaseCount(proxyPath)).toBe(0);
+
       // 200 JSON metadata on /contact-sheet?meta=1
       const metaRes = await fetch(`${sheetUrl}&meta=1`);
       expect(metaRes.status).toBe(200);
@@ -454,4 +482,223 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     const tmpFiles = fs.readdirSync(shutdownDir).filter((n) => n.includes('.tmp.'));
     expect(tmpFiles).toHaveLength(0);
   });
+
+  it('refuses non-zero start_time, validates per-frame PTS, cancels active FFmpeg mid-encode, and hands off lease under disk pressure', async () => {
+    const dir = makeTempDir('kator-hardening-');
+
+    // 1. Non-zero start_time (>50ms) must be explicitly refused.
+    const offsetClip = path.join(dir, 'nonzero-start.mp4');
+    const offsetGen = spawnSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=duration=1:size=640x360:rate=30',
+        '-output_ts_offset',
+        '2.0',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        offsetClip,
+      ],
+      { stdio: 'pipe' },
+    );
+    expect(offsetGen.status).toBe(0);
+    const offsetHash = createHash('sha256').update(fs.readFileSync(offsetClip)).digest('hex');
+    const timingMgr = new MediaProxyManager({ cacheDir: path.join(dir, 'timing-cache') });
+    await expect(
+      timingMgr.ensureProxy({
+        sourcePath: offsetClip,
+        fingerprint: offsetHash,
+        fps: 30,
+        forceSoftware: true,
+      }),
+    ).rejects.toThrow(/UNSUPPORTED_NONZERO_START_TIME/);
+
+    // 2. Cache version invalidation (v1 artifact must not be reused by v2) + exact 30/30 frame PTS +
+    //    concurrent lease handoff under disk pressure.
+    expect(PROXY_ALGORITHM_VERSION).toBe('kator-proxy-v2');
+    const cfrClip = path.join(dir, 'cfr-1s.mp4');
+    synthesizeTestClip(cfrClip, 1);
+    const cfrHash = createHash('sha256').update(fs.readFileSync(cfrClip)).digest('hex');
+    const pressureDir = path.join(dir, 'pressure-cache');
+    fs.mkdirSync(pressureDir, { recursive: true });
+    const v1Key = buildDerivedCacheKey({
+      fingerprint: cfrHash,
+      profile: '540p-h264-g15',
+      algorithmVersion: 'kator-proxy-v1',
+    });
+    const staleV1Proxy = path.join(pressureDir, `kator-proxy-${v1Key}.mp4`);
+    fs.writeFileSync(staleV1Proxy, Buffer.from('stale-v1-proxy'));
+    const oldUnleased = path.join(pressureDir, 'kator-proxy-stale-old.mp4');
+    fs.writeFileSync(oldUnleased, Buffer.alloc(60_000));
+    fs.utimesSync(oldUnleased, 1000, 1000);
+
+    const pressureMgr = new MediaProxyManager({
+      cacheDir: pressureDir,
+      maxBudgetBytes: 500_000,
+    });
+    const [leaseA, leaseB] = await Promise.all([
+      pressureMgr.ensureProxyWithLease({
+        sourcePath: cfrClip,
+        fingerprint: cfrHash,
+        fps: 30,
+        forceSoftware: true,
+      }),
+      pressureMgr.ensureProxyWithLease({
+        sourcePath: cfrClip,
+        fingerprint: cfrHash,
+        fps: 30,
+        forceSoftware: true,
+      }),
+    ]);
+    try {
+      expect(leaseA.filePath).not.toBe(staleV1Proxy);
+      expect(leaseA.filePath).toBe(leaseB.filePath);
+      expect(fs.existsSync(leaseA.filePath)).toBe(true);
+      const ptsCheck = await verifyFramePtsEquivalence(cfrClip, leaseA.filePath);
+      expect(ptsCheck.frameCount).toBe(30);
+      expect(ptsCheck.maxDriftSeconds).toBeLessThanOrEqual(0.025);
+
+      // Exact frame-count check: 29-frame clip vs 30-frame clip must fail (even +/-1 frame).
+      const clip29 = path.join(dir, 'cfr-29frames.mp4');
+      const gen29 = spawnSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc=duration=1:size=640x360:rate=30',
+          '-frames:v',
+          '29',
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          clip29,
+        ],
+        { stdio: 'pipe' },
+      );
+      expect(gen29.status).toBe(0);
+      await expect(verifyFramePtsEquivalence(cfrClip, clip29)).rejects.toThrow(
+        /PROXY_PTS_FRAME_COUNT_MISMATCH/,
+      );
+
+      // Intermediate-frame PTS drift check: same frame count (30) and matching start/end,
+      // but intermediate frames shifted -> must fail without sampling gaps.
+      const shiftedClip = path.join(dir, 'shifted-mid.mp4');
+      const genShift = spawnSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc=duration=1:size=640x360:rate=30',
+          '-vf',
+          'setpts=if(eq(N\\,0)+eq(N\\,29)\\,PTS\\,PTS+0.05/TB)',
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          shiftedClip,
+        ],
+        { stdio: 'pipe' },
+      );
+      expect(genShift.status).toBe(0);
+      await expect(verifyFramePtsEquivalence(cfrClip, shiftedClip)).rejects.toThrow(
+        /PROXY_PTS_DRIFT/,
+      );
+    } finally {
+      leaseA.releaseLease();
+      leaseB.releaseLease();
+    }
+
+    // 3. Active mid-encode cancellation: wait until .tmp file appears AND grows (>0 bytes),
+    //    then cancelAllAndWait() and confirm subprocess exit, zero .tmp/.mp4 artifacts, and slot reuse.
+    const longClip = path.join(dir, 'long-4s.mp4');
+    synthesizeTestClip(longClip, 4);
+    const longHash = createHash('sha256').update(fs.readFileSync(longClip)).digest('hex');
+    const cancelDir = path.join(dir, 'active-cancel-cache');
+    const cancelMgr = new MediaProxyManager({ cacheDir: cancelDir });
+    const activeJob = cancelMgr.ensureProxy({
+      sourcePath: longClip,
+      fingerprint: longHash,
+      fps: 30,
+      forceSoftware: true,
+    });
+
+    const startWait = Date.now();
+    let sawActiveWrite = false;
+    while (Date.now() - startWait < 3000) {
+      if (fs.existsSync(cancelDir)) {
+        const tmpName = fs.readdirSync(cancelDir).find((n) => n.includes('.tmp.'));
+        if (tmpName && fs.statSync(path.join(cancelDir, tmpName)).size > 0) {
+          sawActiveWrite = true;
+          break;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(sawActiveWrite).toBe(true);
+    await cancelMgr.cancelAllAndWait();
+    await expect(activeJob).rejects.toThrow();
+    expect(fs.readdirSync(cancelDir).filter((n) => n.includes('.tmp.'))).toHaveLength(0);
+    expect(fs.readdirSync(cancelDir).filter((n) => n.endsWith('.mp4'))).toHaveLength(0);
+
+    // Slot is cleanly released after cancellation.
+    const postCancelProxy = await cancelMgr.ensureProxy({
+      sourcePath: cfrClip,
+      fingerprint: cfrHash,
+      fps: 30,
+      forceSoftware: true,
+    });
+    expect(fs.existsSync(postCancelProxy)).toBe(true);
+
+    // 4. Reject missing, empty, N/A, or malformed frame timestamps rather than filtering them out.
+    expect(() => parseFramePtsOutput('')).toThrow(/PROXY_PTS_PROBE_FAILED/);
+    expect(() => parseFramePtsOutput('0.000000\nN/A\n0.066667')).toThrow(/PROXY_PTS_PROBE_FAILED/);
+    expect(() => parseFramePtsOutput('0.000000\n\n0.066667')).toThrow(/PROXY_PTS_PROBE_FAILED/);
+    expect(() => parseFramePtsOutput('0.000000\nabc\n0.066667')).toThrow(/PROXY_PTS_PROBE_FAILED/);
+
+    // 5. serveDerivedFile releases pre-acquired lease on missing file (404) and empty file (size 0).
+    const emptyFile = path.join(dir, 'empty.mp4');
+    fs.writeFileSync(emptyFile, Buffer.alloc(0));
+    const missingFile = path.join(dir, 'does-not-exist.mp4');
+    const signer = new MediaGrantSigner(Buffer.from('test-secret-0123456789abcdef0123'));
+    const issued = signer.issue('proj-lease-test', 'asset-1');
+    for (const targetPath of [missingFile, emptyFile]) {
+      let released = 0;
+      const fakeReq = { method: 'GET', headers: {} } as never;
+      const fakeRes = {
+        writeHead: () => fakeRes,
+        end: () => fakeRes,
+        on: () => fakeRes,
+        destroy: () => fakeRes,
+      } as never;
+      serveDerivedFile(fakeReq, fakeRes, {
+        url: new URL(`http://127.0.0.1/proxy?grant=${issued.grant}`),
+        metadata: { projectId: 'proj-lease-test' } as never,
+        projectId: 'proj-lease-test',
+        assetId: 'asset-1',
+        signer,
+        filePath: targetPath,
+        contentType: 'video/mp4',
+        acquireLease: () => () => {
+          released += 1;
+        },
+      });
+      expect(released).toBe(1);
+    }
+  }, 25_000);
 });

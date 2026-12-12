@@ -17,6 +17,16 @@ export type SafeScalar = string | number | boolean;
 
 export type EditCommand =
   | {
+      readonly kind: 'insertClip';
+      readonly clipId: string;
+      readonly mediaId: string;
+      readonly trackId: string;
+      readonly at: RationalTime;
+      readonly sourceIn: RationalTime;
+      readonly sourceOut: RationalTime;
+    }
+  | { readonly kind: 'removeClip'; readonly clipId: string }
+  | {
       readonly kind: 'trim';
       readonly clipId: string;
       readonly sourceIn: RationalTime;
@@ -122,10 +132,13 @@ export interface ProjectMetadata {
   readonly assets: readonly MediaAssetRecord[];
 }
 
+export type DiagnosticSeverity = 'error' | 'warning' | 'info';
+
 export interface DiagnosticEntry {
   readonly code: KatorErrorCode;
   readonly message: string;
   readonly clipId?: string;
+  readonly severity?: DiagnosticSeverity;
 }
 
 export interface ProposalDiffSummary {

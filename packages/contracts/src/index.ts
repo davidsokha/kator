@@ -19,6 +19,13 @@ export const KATOR_ERROR_CODES = [
   'PROVIDER_RESUMPTION_UNSUPPORTED',
   'UI_CLIENT_UNAVAILABLE',
   'UI_COMMAND_REJECTED',
+  'TIMELINE_OVERLAP',
+  'DURATION_MISMATCH',
+  'TIMELINE_GAP',
+  'VERY_SHORT_CLIP',
+  'DUPLICATE_SHOT_USE',
+  'TEMPLATE_OUTSIDE_COMPOSITION',
+  'REPAIR_APPLIED',
 ] as const;
 
 export type KatorErrorCode = (typeof KATOR_ERROR_CODES)[number];
@@ -39,5 +46,6 @@ export interface ServerHealth {
   readonly phase: 'phase-0';
 }
 
+export * from './diagnostics.js';
 export * from './gate3.js';
 export * from './ui-transport.js';

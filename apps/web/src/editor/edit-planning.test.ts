@@ -6,6 +6,8 @@ import {
   describeEditError,
   nextClipId,
   pixelsToFrames,
+  planInsertMedia,
+  planEditIntent,
   planMove,
   planSplit,
   planTrimEdge,
@@ -190,5 +192,40 @@ describe('refused edit messages', () => {
       'The edit was not applied because a lock protects it. Property "trim" on clip "clip-02" is manually locked',
     );
     expect(describeEditError('network down')).toBe('The edit was not applied. network down');
+  });
+});
+
+describe('insert and remove planning', () => {
+  it('plans gap-preserving multi-delete and refuses every property lock', () => {
+    const plan = planEditIntent(view(), { kind: 'remove' }, createRationalTime('0', 24, 1), [
+      'clip-01',
+    ]);
+    expect(plan.ok).toBe(true);
+    if (plan.ok) expect(accept(plan.commands)['clip-02']?.at).toBe(120);
+    expect(
+      planEditIntent(
+        view([{ clipId: 'clip-01', property: 'text' }]),
+        { kind: 'remove' },
+        createRationalTime('0', 24, 1),
+        ['clip-01'],
+      ).ok,
+    ).toBe(false);
+  });
+  it('inserts exact registered source duration and refuses missing media or incompatible tracks', () => {
+    const project = view();
+    const plan = planInsertMedia(project, 'asset-01', 'v1', 240);
+    expect(plan.ok).toBe(true);
+    if (plan.ok && plan.commands[0]?.kind === 'insertClip')
+      expect(accept(plan.commands)[plan.commands[0].clipId]?.at).toBe(240);
+    expect(planInsertMedia(project, 'unknown', 'v1', 0).ok).toBe(false);
+    expect(planInsertMedia(project, 'asset-01', 'unknown', 0).ok).toBe(false);
+    expect(
+      planInsertMedia(
+        { ...project, tracks: project.tracks.map((t) => ({ ...t, locked: true })) },
+        'asset-01',
+        'v1',
+        0,
+      ).ok,
+    ).toBe(false);
   });
 });

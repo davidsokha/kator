@@ -1,0 +1,722 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { ProjectMetadata } from '@kator/contracts';
+import { createRationalTime, parseFilmComposition } from '@kator/core';
+import { callNativeKatorTool, type NativeTurnState } from './agent/cli-runner.js';
+import type { ProviderTurnContext } from './agent/provider-adapter.js';
+import { ScopedProjectToolRouter } from './agent/tool-router.js';
+import { ProjectManager, ServerOperationError, sha256Hex } from './index.js';
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function createRoughCutFixture(options?: {
+  readonly identicalSecondAsset?: boolean;
+  readonly lockedTrack?: boolean;
+  readonly locks?: ProjectMetadata['locks'];
+}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-rc-'));
+  tempDirs.push(root);
+  const projectDir = path.join(root, 'RoughCut.kator');
+  const runtimeDir = path.join(root, 'runtime');
+  const originalsDir = path.join(root, 'originals');
+  fs.mkdirSync(originalsDir, { recursive: true });
+
+  const buf1 = Buffer.from('synthetic-media-a');
+  const media1 = path.join(originalsDir, 'a.mp4');
+  fs.writeFileSync(media1, buf1);
+  const hash1 = sha256Hex(buf1);
+
+  const buf2 = options?.identicalSecondAsset ? buf1 : Buffer.from('synthetic-media-b');
+  const media2 = path.join(originalsDir, 'b.mp4');
+  fs.writeFileSync(media2, buf2);
+  const hash2 = sha256Hex(buf2);
+
+  const metadata: ProjectMetadata = {
+    schemaVersion: 1,
+    projectId: 'proj-rc',
+    name: 'Rough Cut Test',
+    defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+    activeRevision: 'rev-0001',
+    locks: options?.locks ?? [],
+    assets: [
+      {
+        assetId: 'asset-a',
+        aliasPath: 'assets/originals/a.mp4',
+        locator: media1,
+        sha256: hash1,
+        duration: createRationalTime('300', 30, 1), // 10s
+        codec: 'h264',
+        width: 1920,
+        height: 1080,
+        readOnly: true,
+      },
+      {
+        assetId: 'asset-b',
+        aliasPath: 'assets/originals/b.mp4',
+        locator: media2,
+        sha256: hash2,
+        duration: createRationalTime('300', 30, 1), // 10s
+        codec: 'h264',
+        width: 1920,
+        height: 1080,
+        readOnly: true,
+      },
+    ],
+  };
+
+  const trackAttr = options?.lockedTrack ? ' data-kator-locked="true"' : '';
+  const initialFilmHtml = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+</head>
+<body>
+<section id="v1"${trackAttr}>
+  <video id="clip-01" src="assets/originals/a.mp4#t=0,2" at="0"></video>
+</section>
+<section id="a1">
+</section>
+</body>
+</html>
+`;
+
+  const pm = ProjectManager.initialize({ projectDir, runtimeDir, metadata, initialFilmHtml });
+  const router = new ScopedProjectToolRouter(pm);
+  return { root, projectDir, runtimeDir, media1, media2, pm, router };
+}
+
+describe('Gate 5 PR E: assemble_rough_cut', () => {
+  it('assembles a reviewable rough cut from find_shots candidates and D12 templates, keeping canonical state unchanged until approval', async () => {
+    const { pm, router } = createRoughCutFixture();
+    const beforeState = pm.readState();
+
+    const shots = (
+      await router.execute({
+        sessionId: 'sess-1',
+        toolName: 'find_shots',
+        args: {},
+      })
+    ).result as {
+      assets: Array<{ assetId: string; candidates: Array<{ shotId: string }> }>;
+    };
+
+    const shotA = shots.assets[0]!.candidates[0]!.shotId;
+    const shotB = shots.assets[1]!.candidates[1]!.shotId;
+
+    const staged = await router.execute({
+      sessionId: 'sess-1',
+      toolName: 'assemble_rough_cut',
+      permissionApproved: true,
+      args: {
+        baseRevision: beforeState.metadata.activeRevision,
+        summary: 'Two-shot rough cut with opening title',
+        mode: 'append',
+        targetDurationSeconds: 10,
+        segments: [
+          { assetId: 'asset-a', shotId: shotA },
+          { assetId: 'asset-b', shotId: shotB },
+        ],
+        overlays: [
+          {
+            templateId: 'editorial_title',
+            props: { text: 'Morning Walk', subtitle: 'Rough cut' },
+            atSeconds: 0.5,
+            durationSeconds: 2.5,
+          },
+        ],
+      },
+    });
+
+    expect(staged.stagedProposal?.status).toBe('reviewable');
+
+    // Canonical state must be byte-for-byte unchanged before approval.
+    const midState = pm.readState();
+    expect(midState.metadata.activeRevision).toBe(beforeState.metadata.activeRevision);
+    expect(midState.filmHtml).toBe(beforeState.filmHtml);
+
+    // Approve and verify film.html contains the existing clip, 2 new segments, and template overlay.
+    const applied = await pm.approveProposal(
+      staged.stagedProposal!.proposalId,
+      beforeState.metadata.activeRevision,
+    );
+    expect(applied.revisionId).not.toBe(beforeState.metadata.activeRevision);
+
+    const doc = parseFilmComposition(pm.readState().filmHtml, {
+      rateNumerator: 30,
+      rateDenominator: 1,
+    });
+    const v1 = doc.tracks.find((t) => t.id === 'v1')!;
+    expect(v1.clips.length).toBe(4);
+    expect(v1.clips[0]!.id).toBe('clip-01');
+    expect(v1.clips[3]!.tag).toBe('iframe');
+    // Overlay atSeconds=0.5 in append mode after 2s existing clip => at = 2.5s = 75 frames.
+    expect(v1.clips[3]!.at.ticks).toBe('75');
+  });
+
+  it('refuses invalid inputs, missing originals, locked targets, and stale revisions without persisting any proposal row', async () => {
+    const { media2, pm, router } = createRoughCutFixture({
+      locks: [{ clipId: 'clip-01', property: '*' }],
+    });
+    const rev = pm.readState().metadata.activeRevision;
+
+    // 1. shotId without assetId
+    await expect(
+      router.execute({
+        sessionId: 'sess-err',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: rev,
+          summary: 'Missing assetId',
+          segments: [{ shotId: 'shot_deadbeef0000' }],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'MISSING_ASSET' });
+
+    // 2. Unknown shotId
+    await expect(
+      router.execute({
+        sessionId: 'sess-err',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: rev,
+          summary: 'Unknown shot',
+          segments: [{ assetId: 'asset-a', shotId: 'shot_000000000000' }],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'MISSING_ASSET' });
+
+    // 3. Locked clip in replace_track
+    await expect(
+      router.execute({
+        sessionId: 'sess-err',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: rev,
+          summary: 'Replace locked',
+          mode: 'replace_track',
+          segments: [
+            {
+              mediaId: 'asset-a',
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('60', 30, 1),
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'LOCKED_PROPERTY' });
+
+    // 4. Stale revision
+    await expect(
+      router.execute({
+        sessionId: 'sess-err',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: 'rev-0000-stale',
+          summary: 'Stale',
+          segments: [
+            {
+              mediaId: 'asset-a',
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('60', 30, 1),
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'STALE_REVISION' });
+
+    // 5. Missing original on disk
+    fs.unlinkSync(media2);
+    await expect(
+      router.execute({
+        sessionId: 'sess-err',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: rev,
+          summary: 'Missing file',
+          segments: [
+            {
+              mediaId: 'asset-b',
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('60', 30, 1),
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'MISSING_ASSET' });
+
+    // 6. Invalid template props
+    await expect(
+      router.execute({
+        sessionId: 'sess-err',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: rev,
+          summary: 'Bad template',
+          segments: [
+            {
+              mediaId: 'asset-a',
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('60', 30, 1),
+            },
+          ],
+          overlays: [
+            {
+              templateId: 'editorial_title',
+              props: { text: '<script>evil()</script>' },
+              atSeconds: 0,
+              durationSeconds: 2,
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'TEMPLATE_PROPS_INVALID' });
+
+    // None of the refusals created any proposal row.
+    expect(pm.store.listProposals('proj-rc')).toHaveLength(0);
+  });
+
+  it('refuses cleanly with no proposal row when a human edit commits between inspection and staging', async () => {
+    const { pm, router } = createRoughCutFixture();
+    const inspectedRev = pm.readState().metadata.activeRevision;
+
+    // Human performs an edit before agent stages.
+    await pm.applyHumanEdit({
+      projectId: 'proj-rc',
+      baseRevision: inspectedRev,
+      requestId: 'human-edit-1',
+      actor: 'human',
+      commands: [
+        {
+          kind: 'trim',
+          clipId: 'clip-01',
+          sourceIn: createRationalTime('0', 30, 1),
+          sourceOut: createRationalTime('30', 30, 1),
+        },
+      ],
+    });
+
+    await expect(
+      router.execute({
+        sessionId: 'sess-race',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: inspectedRev,
+          summary: 'Late rough cut',
+          segments: [
+            {
+              mediaId: 'asset-a',
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('60', 30, 1),
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'STALE_REVISION' });
+
+    expect(pm.store.listProposals('proj-rc')).toHaveLength(0);
+  });
+
+  it('resolves identical-content assets unambiguously via (assetId, shotId)', async () => {
+    const { pm, router } = createRoughCutFixture({ identicalSecondAsset: true });
+    const rev = pm.readState().metadata.activeRevision;
+
+    const shots = (
+      await router.execute({
+        sessionId: 'sess-dup',
+        toolName: 'find_shots',
+        args: {},
+      })
+    ).result as {
+      assets: Array<{ assetId: string; candidates: Array<{ shotId: string }> }>;
+    };
+
+    // Identical content produces identical shotIds on asset-a and asset-b.
+    expect(shots.assets[0]!.candidates[0]!.shotId).toBe(shots.assets[1]!.candidates[0]!.shotId);
+
+    const staged = await router.execute({
+      sessionId: 'sess-dup',
+      toolName: 'assemble_rough_cut',
+      permissionApproved: true,
+      args: {
+        baseRevision: rev,
+        summary: 'Pick asset-b specifically',
+        segments: [{ assetId: 'asset-b', shotId: shots.assets[1]!.candidates[0]!.shotId }],
+      },
+    });
+
+    const insertCmd = staged.stagedProposal!.commands.find((c) => c.kind === 'insertClip')!;
+    expect(insertCmd.kind).toBe('insertClip');
+    if (insertCmd.kind === 'insertClip') {
+      expect(insertCmd.mediaId).toBe('asset-b');
+    }
+  });
+
+  it('bounds duration repair to the selected candidate and persists warnings & repair disclosures across project reopen', async () => {
+    const { projectDir, runtimeDir, pm, router } = createRoughCutFixture();
+    const rev = pm.readState().metadata.activeRevision;
+
+    const shots = (
+      await router.execute({
+        sessionId: 'sess-reopen',
+        toolName: 'find_shots',
+        args: { assetId: 'asset-a' },
+      })
+    ).result as {
+      assets: Array<{ assetId: string; candidates: Array<{ shotId: string; endSeconds: number }> }>;
+    };
+    const cand = shots.assets[0]!.candidates[0]!; // ~3.333s out of 10s asset
+
+    const out = await router.execute({
+      sessionId: 'sess-reopen',
+      toolName: 'assemble_rough_cut',
+      permissionApproved: true,
+      args: {
+        baseRevision: rev,
+        summary: 'Clamped + warning rough cut',
+        targetDurationSeconds: 20, // triggers DURATION_MISMATCH warning
+        segments: [
+          {
+            assetId: 'asset-a',
+            shotId: cand.shotId,
+            durationSeconds: 8, // > candidate (~3.333s), even though < asset (10s)
+          },
+        ],
+      },
+    });
+
+    const resultObj = out.result as {
+      proposal: { proposalId: string };
+      warnings: Array<{ code: string }>;
+      repair: { attempted: boolean; applied: boolean };
+    };
+    expect(resultObj.repair.attempted).toBe(true);
+    expect(resultObj.repair.applied).toBe(true);
+    expect(resultObj.warnings.some((w) => w.code === 'DURATION_MISMATCH')).toBe(true);
+
+    // Rejecting a repaired proposal leaves canonical state (revision, film.html, locks) unchanged.
+    const beforeReject = pm.readState();
+    await pm.rejectProposal(resultObj.proposal.proposalId, 'Not quite');
+    const afterReject = pm.readState();
+    expect(afterReject.metadata.activeRevision).toBe(rev);
+    expect(afterReject.filmHtml).toBe(beforeReject.filmHtml);
+    expect(afterReject.metadata.locks).toEqual(beforeReject.metadata.locks);
+
+    // Reopen project from disk and verify warnings + repair disclosures are still persisted.
+    const reopened = ProjectManager.open(projectDir, runtimeDir).manager;
+    const persisted = reopened.store.getProposal(resultObj.proposal.proposalId);
+    expect(persisted).not.toBeNull();
+    expect(persisted!.diff.diagnostics.some((d) => d.code === 'REPAIR_APPLIED')).toBe(true);
+    expect(persisted!.diff.diagnostics.some((d) => d.code === 'DURATION_MISMATCH')).toBe(true);
+  });
+
+  it('enforces permission gating and blocks concurrent proposal tools in the same turn', async () => {
+    const { pm, router } = createRoughCutFixture();
+    const rev = pm.readState().metadata.activeRevision;
+
+    // Permission denied
+    await expect(
+      router.execute({
+        sessionId: 'sess-perm',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: false,
+        args: {
+          baseRevision: rev,
+          summary: 'Denied',
+          segments: [
+            {
+              mediaId: 'asset-a',
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('60', 30, 1),
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+
+    // Concurrent calls in native turn state: one succeeds, the other is rejected synchronously.
+    let releasePermission!: () => void;
+    const permissionGate = new Promise<void>((resolve) => {
+      releasePermission = resolve;
+    });
+
+    const ctx: ProviderTurnContext = {
+      sessionId: 'sess-conc',
+      projectId: 'proj-rc',
+      provider: 'codex',
+      model: 'mock',
+      threadId: 'thread-1',
+      prompt: 'Assemble',
+      baseRevision: rev,
+      consentGranted: false,
+      canonicalProjectDir: os.tmpdir(),
+      sandboxRuntimeDir: os.tmpdir(),
+      policy: {
+        allowLiveExecution: false,
+      },
+      signal: new AbortController().signal,
+      emitEvent: () => {},
+      callTool: (toolName, args) =>
+        router
+          .execute({
+            sessionId: 'sess-conc',
+            toolName,
+            args,
+            permissionApproved: true,
+          })
+          .then((r) => r.result),
+      requestPermission: async () => {
+        await permissionGate;
+        return true;
+      },
+    };
+
+    const state: NativeTurnState = { toolCalls: 0 };
+
+    const p1 = callNativeKatorTool(ctx, state, 'assemble_rough_cut', {
+      baseRevision: rev,
+      summary: 'First',
+      segments: [
+        {
+          mediaId: 'asset-a',
+          sourceIn: createRationalTime('0', 30, 1),
+          sourceOut: createRationalTime('60', 30, 1),
+        },
+      ],
+    });
+    const p2 = callNativeKatorTool(ctx, state, 'propose_revision', {
+      summary: 'Second concurrent',
+      commands: [
+        {
+          kind: 'trim',
+          clipId: 'clip-01',
+          sourceIn: createRationalTime('0', 30, 1),
+          sourceOut: createRationalTime('30', 30, 1),
+        },
+      ],
+    });
+
+    releasePermission();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.isError).toBe(false);
+    expect(r2.isError).toBe(true);
+    expect(r2.text).toContain('already staged or in progress');
+    expect(pm.store.listProposals('proj-rc')).toHaveLength(1);
+  });
+
+  it('rejects explicit baseRevision mismatch in native tool call', async () => {
+    const { pm, router } = createRoughCutFixture();
+    const rev = pm.readState().metadata.activeRevision;
+
+    const ctx: ProviderTurnContext = {
+      sessionId: 'sess-rev',
+      projectId: 'proj-rc',
+      provider: 'claude',
+      model: 'mock',
+      threadId: 'thread-2',
+      prompt: 'Assemble',
+      baseRevision: rev,
+      consentGranted: false,
+      canonicalProjectDir: os.tmpdir(),
+      sandboxRuntimeDir: os.tmpdir(),
+      policy: {
+        allowLiveExecution: false,
+      },
+      signal: new AbortController().signal,
+      emitEvent: () => {},
+      callTool: (toolName, args) =>
+        router
+          .execute({ sessionId: 'sess-rev', toolName, args, permissionApproved: true })
+          .then((r) => r.result),
+      requestPermission: async () => true,
+    };
+
+    const out = await callNativeKatorTool(ctx, { toolCalls: 0 }, 'assemble_rough_cut', {
+      baseRevision: 'rev-wrong',
+      summary: 'Wrong rev',
+      segments: [
+        {
+          mediaId: 'asset-a',
+          sourceIn: createRationalTime('0', 30, 1),
+          sourceOut: createRationalTime('60', 30, 1),
+        },
+      ],
+    });
+
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain('STALE_REVISION');
+    expect(pm.store.listProposals('proj-rc')).toHaveLength(0);
+  });
+
+  it('enforces advertised bounds and mutually exclusive segment selection, and returns full ProposalRecord internally', async () => {
+    const { pm, router } = createRoughCutFixture();
+    const rev = pm.readState().metadata.activeRevision;
+
+    // Both candidate and explicit fields -> refused with zero proposal persistence.
+    await expect(
+      router.execute({
+        sessionId: 'sess-val',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: rev,
+          summary: 'Mixed selection',
+          segments: [
+            {
+              assetId: 'asset-a',
+              shotId: 'shot_000000000000',
+              mediaId: 'asset-a',
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('30', 30, 1),
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_MUTATION' });
+
+    // Exceeds advertised 86400s max -> refused.
+    await expect(
+      router.execute({
+        sessionId: 'sess-val',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: rev,
+          summary: 'Too long',
+          targetDurationSeconds: 86401,
+          segments: [
+            {
+              mediaId: 'asset-a',
+              sourceIn: createRationalTime('0', 30, 1),
+              sourceOut: createRationalTime('60', 30, 1),
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'SOURCE_RANGE_OUT_OF_BOUNDS' });
+
+    expect(pm.store.listProposals('proj-rc')).toHaveLength(0);
+
+    // Native tool call populates full ProposalRecord on state.stagedProposal and approval applies exact commands.
+    const ctx: ProviderTurnContext = {
+      sessionId: 'sess-full',
+      projectId: 'proj-rc',
+      provider: 'codex',
+      model: 'mock',
+      threadId: 'thread-full',
+      prompt: 'Assemble',
+      baseRevision: rev,
+      consentGranted: false,
+      canonicalProjectDir: os.tmpdir(),
+      sandboxRuntimeDir: os.tmpdir(),
+      policy: { allowLiveExecution: false },
+      signal: new AbortController().signal,
+      emitEvent: () => {},
+      callTool: (toolName, args) =>
+        router
+          .execute({ sessionId: 'sess-full', toolName, args, permissionApproved: true })
+          .then((r) => r.result),
+      requestPermission: async () => true,
+    };
+    const state: NativeTurnState = { toolCalls: 0 };
+    const nativeOut = await callNativeKatorTool(ctx, state, 'assemble_rough_cut', {
+      baseRevision: rev,
+      summary: 'Full proposal check',
+      segments: [
+        {
+          mediaId: 'asset-a',
+          sourceIn: createRationalTime('0', 30, 1),
+          sourceOut: createRationalTime('60', 30, 1),
+        },
+      ],
+    });
+    expect(nativeOut.isError).toBe(false);
+    expect(state.stagedProposal?.proposalHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(state.stagedProposal?.commands).toHaveLength(1);
+    expect(state.stagedProposal?.diff.affectedClipIds).toHaveLength(1);
+
+    await pm.approveProposal(state.stagedProposal!.proposalId, rev);
+    const doc = parseFilmComposition(pm.readState().filmHtml, {
+      rateNumerator: 30,
+      rateDenominator: 1,
+    });
+    expect(doc.tracks[0]!.clips).toHaveLength(2);
+  });
+
+  it('persists zero proposal rows when inward-quantization repair leaves no positive interval', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-rc-fail-'));
+    tempDirs.push(root);
+    const projectDir = path.join(root, 'MixedFail.kator');
+    const runtimeDir = path.join(root, 'runtime');
+    const originalsDir = path.join(root, 'originals');
+    fs.mkdirSync(originalsDir, { recursive: true });
+    const mediaPath = path.join(originalsDir, 'c24.mp4');
+    const buf = Buffer.from('synthetic-24fps');
+    fs.writeFileSync(mediaPath, buf);
+
+    const metadata: ProjectMetadata = {
+      schemaVersion: 1,
+      projectId: 'proj-rc-fail',
+      name: 'Mixed Fail',
+      defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+      activeRevision: 'rev-0001',
+      locks: [],
+      assets: [
+        {
+          assetId: 'asset-24',
+          aliasPath: 'assets/originals/c24.mp4',
+          locator: mediaPath,
+          sha256: sha256Hex(buf),
+          duration: createRationalTime('240', 24, 1),
+          codec: 'h264',
+          width: 1920,
+          height: 1080,
+          readOnly: true,
+        },
+      ],
+    };
+    const initialFilmHtml = `<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head>
+<body><section id="v1"></section></body></html>`;
+    const pm = ProjectManager.initialize({ projectDir, runtimeDir, metadata, initialFilmHtml });
+    const router = new ScopedProjectToolRouter(pm);
+
+    await expect(
+      router.execute({
+        sessionId: 'sess-fail-repair',
+        toolName: 'assemble_rough_cut',
+        permissionApproved: true,
+        args: {
+          baseRevision: 'rev-0001',
+          summary: 'Unrepairable tiny 24fps interval',
+          segments: [
+            {
+              mediaId: 'asset-24',
+              sourceIn: createRationalTime('2', 24, 1),
+              sourceOut: createRationalTime('3', 24, 1),
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'SOURCE_RANGE_OUT_OF_BOUNDS' });
+
+    expect(pm.store.listProposals('proj-rc-fail')).toHaveLength(0);
+    expect(pm.readState().metadata.activeRevision).toBe('rev-0001');
+  });
+});

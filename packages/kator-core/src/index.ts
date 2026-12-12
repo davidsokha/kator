@@ -19,7 +19,6 @@ export {
   computeCompositionDuration,
   parseFilmComposition,
   reconstructRationalSeconds,
-  renderParameterizedTemplate,
   serializeFilmComposition,
   type ParsedClip,
   type ParsedFilmDocument,
@@ -39,3 +38,54 @@ export {
 } from './commands.js';
 
 export { invertEditCommands } from './inverse.js';
+
+export {
+  compileAndLintRoughCut,
+  lintRoughCutComposition,
+  type AssembleRoughCutPlan,
+  type RoughCutAssemblyResult,
+  type RoughCutMode,
+  type RoughCutOverlayPlan,
+  type RoughCutRepairSummary,
+  type RoughCutSegmentPlan,
+} from './rough-cut.js';
+
+export {
+  buildProposalComparison,
+  type ProposalClipSummary,
+  type ProposalComparison,
+  type ProposalLockConflict,
+  type ProposalMovedClip,
+  type ProposalOverrideChange,
+  type ProposalTemplateChange,
+  type ProposalTrackChange,
+  type ProposalTrimmedClip,
+} from './proposal-diff.js';
+
+export { inferTrackKind, inferMediaKind, SUPPORTED_MEDIA } from './media-kind.js';
+
+export { TEMPLATE_FONT } from './template-font.js';
+export {
+  DEFAULT_CALLOUT_ANCHOR,
+  TEMPLATE_ANCHORS,
+  TEMPLATE_DURATION_ATTR,
+  TEMPLATE_FADE_SECONDS,
+  TEMPLATE_MIN_STAGE_SIDE,
+  TEMPLATE_RENDERER_VERSION,
+  layoutTemplate,
+  measureTemplateText,
+  normalizeTemplateProps,
+  parseTemplateShot,
+  renderTemplateShot,
+  resolveTemplateDurationSeconds,
+  templateDurationSeconds,
+  templateFadeSeconds,
+  templateFontCovers,
+  templateOpacity,
+  type TemplateAnchor,
+  type TemplateBox,
+  type TemplateLayout,
+  type TemplateProps,
+  type TemplateShot,
+  type TemplateTextLine,
+} from './templates.js';

@@ -18,6 +18,10 @@ The product's advantage is the environment surrounding the model: deterministic 
 
 Initial audience is the project owner and a small test group. Windows is the first desktop target; the Phase 0 browser-based development app precedes packaging. No cloud backend or subscription service is required. Local media stays local by default; external agents may receive selected context if allowed.
 
+## Flagship launch workflows
+
+Short-Drama → Khmer Reel and Informative / Infographic Explainer are the owner-selected flagship workflows for the usable Windows product. Both compose from a shared, declarative P1 vocabulary and the existing editor/review/export engine. See [flagship workflows](flagship-workflows.md) for proposed sequencing, scope and acceptance; Phase 0 remains unchanged.
+
 ## Core experience
 
 1. Create/open a project; import local assets without altering originals.
@@ -44,9 +48,9 @@ A restrained desktop IDE with a media bin, preview monitor, timeline, inspector,
 | Review | Proposed vs current revision, changed clips, warnings and accept/reject |
 | Export | Settings, progress, cancellation, destination and final verification |
 
-Phase 0 uses a Kator-owned React editor and agent panel because the published OpenFilm studio UI is not embeddable under the accepted boundaries. Retain OpenFilm's format and isolated rendering path ([ADR-G4-01](08-roadmap-decisions.md#adr-g4-01--kator-owned-editor-workspace-instead-of-openfilms-editor-ui)). UI SDK is used via local wrappers for a small set of interactions; don't redesign every upstream component. Canvas timeline rendering is a possible optimization, not a prerequisite. Maintain accessible semantic controls and keyboard navigation even if Canvas is introduced.
+Phase 0 uses a Kator-owned React editor and agent panel because the published OpenFilm studio UI is not embeddable under the accepted boundaries. Retain `film.html` format compatibility; Kator owns the editor ([ADR-G4-01](08-roadmap-decisions.md#adr-g4-01--kator-owned-editor-workspace-instead-of-openfilms-editor-ui)) and FFmpeg export ([ADR-G6-01](08-roadmap-decisions.md#adr-g6-01--kator-owned-ffmpeg-authoritative-export-engine-2026-12-10)). OpenFilm rendering is historical feasibility evidence, not a runtime dependency. UI SDK is used via local wrappers for a small set of interactions; don't redesign every upstream component. Canvas timeline rendering is a possible optimization, not a prerequisite. Maintain accessible semantic controls and keyboard navigation even if Canvas is introduced.
 
 ## Success and non-goals
 
 Success means the same source assets can be edited manually and through an agent, with a validated timeline, a review step, a successful export and no silent loss of human edits. Secondary success is measurable context/cost efficiency on repeated test jobs.
-Not a Phase 0 goal: competing with full professional NLEs; AI-generated footage; custom video engine; cloud collaboration; mobile editing; remote/Tailscale workflows; advanced grading; multi-agent worktree UX; marketplace; automatic paid model escalation; arbitrary custom procedural code from economy models. These may be evaluated later, not implied by the initial release.
+Not a Phase 0 goal: competing with full professional NLEs; AI-generated footage; custom codecs or a general-purpose NLE engine; cloud collaboration; mobile editing; remote/Tailscale workflows; advanced grading; multi-agent worktree UX; marketplace; automatic paid model escalation; arbitrary custom procedural code from economy models. These may be evaluated later, not implied by the initial release.

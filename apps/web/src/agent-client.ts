@@ -13,7 +13,7 @@ import type {
   UiCommandEnvelope,
   UiCommandResult,
 } from '@kator/contracts';
-import type { ParsedFilmDocument } from '@kator/core';
+import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 
 export interface ProjectSnapshotResponse {
   readonly metadata: ProjectMetadata;
@@ -21,6 +21,7 @@ export interface ProjectSnapshotResponse {
   readonly checkpoints: readonly CheckpointRecord[];
   readonly proposals: readonly ProposalRecord[];
   readonly sessions: readonly AgentSessionRecord[];
+  readonly availableProviders?: readonly ProviderKind[];
   readonly unreconciledJournals: readonly RecoveryJournalRecord[];
 }
 
@@ -169,6 +170,70 @@ export class KatorAgentRpcClient {
     }));
   }
 
+  private async fetchTemplatePng(
+    endpoint: string,
+    signal?: AbortSignal,
+  ): Promise<{ image: Blob; durationSeconds: number }> {
+    const res = await fetch(endpoint, {
+      headers: { authorization: `Bearer ${this.conn.capabilityToken}` },
+      ...(signal ? { signal } : {}),
+    });
+    if (!res.ok) {
+      let code = 'TEMPLATE_RENDER_FAILED';
+      let message = res.statusText;
+      try {
+        const parsed = (await res.json()) as Record<string, unknown>;
+        if (typeof parsed['error'] === 'string') code = parsed['error'];
+        if (typeof parsed['message'] === 'string') message = parsed['message'];
+      } catch {
+        // Not JSON; keep the status text.
+      }
+      throw new KatorRpcError(code, res.status, message);
+    }
+    const durationSeconds = Number(res.headers.get('x-kator-template-duration'));
+    if (!(durationSeconds > 0)) {
+      throw new KatorRpcError('TEMPLATE_RENDER_FAILED', res.status, 'No template duration');
+    }
+    return { image: await res.blob(), durationSeconds };
+  }
+
+  /** A template clip's PNG for the preview, as drawn for `revision` (refused if not active). */
+  async getTemplateImage(
+    projectId: string,
+    clipId: string,
+    revision: string,
+    signal?: AbortSignal,
+  ): Promise<{ image: Blob; durationSeconds: number }> {
+    return this.fetchTemplatePng(
+      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/templates/${encodeURIComponent(clipId)}?revision=${encodeURIComponent(revision)}`,
+      signal,
+    );
+  }
+
+  /** Non-destructive template PNG for a staged proposal's "After" preview. */
+  async getProposalTemplateImage(
+    projectId: string,
+    proposalId: string,
+    clipId: string,
+    baseRevision: string,
+    signal?: AbortSignal,
+  ): Promise<{ image: Blob; durationSeconds: number }> {
+    return this.fetchTemplatePng(
+      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/proposals/${encodeURIComponent(proposalId)}/templates/${encodeURIComponent(clipId)}?baseRevision=${encodeURIComponent(baseRevision)}`,
+      signal,
+    );
+  }
+
+  async getProposalReview(
+    projectId: string,
+    proposalId: string,
+  ): Promise<{ readonly proposal: ProposalRecord; readonly comparison: ProposalComparison }> {
+    return this.request(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/proposals/${encodeURIComponent(proposalId)}/review`,
+    );
+  }
+
   startSession(input: {
     readonly projectId: string;
     readonly provider: ProviderKind;
@@ -233,6 +298,57 @@ export class KatorAgentRpcClient {
       'POST',
       `/api/projects/${encodeURIComponent(projectId)}/permissions/${encodeURIComponent(permissionId)}`,
       { approved },
+    );
+  }
+
+  /** Starts an authoritative MP4 export for `baseRevision`. */
+  startExport(
+    projectId: string,
+    baseRevision: string,
+    outputFilename?: string,
+  ): Promise<{
+    jobId: string;
+    projectId: string;
+    revision: string;
+    status: 'running' | 'completed' | 'cancelled' | 'failed';
+    progress: number;
+    outputPath?: string;
+    error?: string;
+  }> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/export`, {
+      baseRevision,
+      ...(outputFilename ? { outputFilename } : {}),
+    });
+  }
+
+  /** Polls live status and progress for an export job. */
+  getExportStatus(
+    projectId: string,
+    jobId: string,
+  ): Promise<{
+    jobId: string;
+    projectId: string;
+    revision: string;
+    status: 'running' | 'completed' | 'cancelled' | 'failed';
+    progress: number;
+    outputPath?: string;
+    error?: string;
+  }> {
+    return this.request(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/export/${encodeURIComponent(jobId)}`,
+    );
+  }
+
+  /** Cancels an active export job. */
+  cancelExport(
+    projectId: string,
+    jobId: string,
+  ): Promise<{ cancelled: boolean; job: { jobId: string; status: string } }> {
+    return this.request(
+      'POST',
+      `/api/projects/${encodeURIComponent(projectId)}/export/${encodeURIComponent(jobId)}/cancel`,
+      {},
     );
   }
 
@@ -305,11 +421,15 @@ export class KatorAgentRpcClient {
     );
   }
 
-  restoreCheckpoint(projectId: string, checkpointId: string, requestId?: string): Promise<unknown> {
+  restoreCheckpoint(
+    projectId: string,
+    checkpointId: string,
+    options: { expectedRevision: string },
+  ): Promise<unknown> {
     return this.request(
       'POST',
       `/api/projects/${encodeURIComponent(projectId)}/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
-      requestId ? { requestId } : {},
+      options,
     );
   }
 

@@ -8,7 +8,12 @@ import {
   type ReactNode,
 } from 'react';
 import { PHASE_0_PROJECT_SCHEMA_VERSION, type RationalTime } from '@kator/contracts';
-import { createRationalTime, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
+import {
+  compareRationalTime,
+  createRationalTime,
+  rationalTimeToSeconds,
+  secondsToRationalTime,
+} from '@kator/core';
 import { KatorMark, PanelLeftIcon, PanelRightIcon, RedoIcon, UndoIcon } from '../ui/icons.js';
 import {
   Button,
@@ -27,6 +32,7 @@ import {
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
 import { MediaPanel } from './MediaPanel.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
+import type { TemplateImageLoader } from './template-overlay.js';
 import type { SeekIntent } from './preview-seek-scheduler.js';
 import { RightPanel } from './RightPanel.js';
 import { TimelinePanel } from './TimelinePanel.js';
@@ -48,7 +54,7 @@ function pickKeyFields(event: globalThis.KeyboardEvent) {
     target: event.target,
   };
 }
-import { planEditIntent, type PlannedEdit } from './edit-planning.js';
+import { planInsertMedia, toFrames, planEditIntent, type PlannedEdit } from './edit-planning.js';
 import {
   createInitialWorkspaceState,
   formatTimecode,
@@ -88,6 +94,23 @@ export interface EditorShellProps {
   readonly editingDisabled?: boolean | undefined;
   /** The server's answer to the last refused edit, shown on the timeline. */
   readonly editError?: string | null | undefined;
+  readonly exportState?:
+    | {
+        readonly status: 'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
+        readonly progress: number;
+        readonly outputPath?: string | undefined;
+        readonly error?: string | undefined;
+      }
+    | undefined;
+  readonly onExport?: (() => void) | undefined;
+  readonly onCancelExport?: (() => void) | undefined;
+  /** Non-destructive override project shown in PreviewMonitor (e.g. proposal "After" preview). */
+  readonly previewProject?: WorkspaceProjectView | null | undefined;
+  readonly onRightTabChange?: ((tab: 'inspector' | 'agent' | 'review') => void) | undefined;
+  readonly requestedRightTab?:
+    { readonly tab: 'inspector' | 'agent' | 'review'; readonly seq: number } | undefined;
+  /** Fetches a template clip's PNG for the preview. */
+  readonly loadTemplateImage?: TemplateImageLoader | undefined;
 }
 
 function hasPlayableVideoAtPlayhead(
@@ -96,17 +119,25 @@ function hasPlayableVideoAtPlayhead(
 ): boolean {
   if (!project) return false;
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
-  const videoTrackIds = new Set(
-    project.tracks.filter((track) => track.kind === 'video').map((track) => track.id),
-  );
-  for (const clip of project.clips) {
-    if (!videoTrackIds.has(clip.trackId) || clip.missing) continue;
-    if (clipCoversTime(clip, playhead)) {
-      const media = mediaById.get(clip.mediaId);
-      return Boolean(media && media.kind === 'video' && media.previewUrl);
-    }
-  }
-  return false;
+  const trackOrder = new Map<string, number>();
+  project.tracks.forEach((track, index) => {
+    if (track.kind === 'video') trackOrder.set(track.id, index);
+  });
+  const ordered = project.clips
+    .map((clip, clipIndex) => ({ clip, clipIndex, trackIdx: trackOrder.get(clip.trackId) }))
+    .filter(
+      (
+        entry,
+      ): entry is { clip: (typeof project.clips)[number]; clipIndex: number; trackIdx: number } =>
+        entry.trackIdx !== undefined &&
+        !entry.clip.template &&
+        clipCoversTime(entry.clip, playhead),
+    )
+    .sort((a, b) => a.trackIdx - b.trackIdx || a.clipIndex - b.clipIndex);
+  const primary = ordered[0]?.clip;
+  if (!primary || primary.missing) return false;
+  const media = mediaById.get(primary.mediaId);
+  return Boolean(media && media.kind === 'video' && media.previewUrl);
 }
 
 type SaveState = 'offline' | 'saving' | 'saved';
@@ -235,12 +266,20 @@ export function EditorShell({
   onSubmitEdit,
   editingDisabled = false,
   editError = null,
+  exportState,
+  onExport,
+  onCancelExport,
+  previewProject,
+  onRightTabChange,
+  requestedRightTab,
+  loadTemplateImage,
 }: EditorShellProps) {
   const project = initialProject;
+  const activePreviewProject = previewProject ?? project;
   const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) =>
     createInitialWorkspaceState(id),
   );
-  const state = reconcileSelection(rawState, project);
+  const state = reconcileSelection(rawState, activePreviewProject);
 
   const [seekVersion, setSeekVersion] = useState(0);
   const [seekIntent, setSeekIntent] = useState<SeekIntent>('commit');
@@ -248,25 +287,35 @@ export function EditorShell({
   const [previewAudioEl, setPreviewAudioEl] = useState<HTMLAudioElement | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
 
-  const fpsNumerator = project?.fpsNumerator ?? 30000;
-  const fpsDenominator = project?.fpsDenominator ?? 1001;
+  const fpsNumerator = activePreviewProject?.fpsNumerator ?? 30000;
+  const fpsDenominator = activePreviewProject?.fpsDenominator ?? 1001;
   const projectDuration = useMemo(() => getProjectDuration(project), [project]);
-  const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
-  const playheadSeconds = Math.max(0, rationalTimeToSeconds(state.playhead));
-  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(project, state.playhead);
-  const playheadRef = useRef(state.playhead);
-  playheadRef.current = state.playhead;
+  const activePreviewDuration = useMemo(
+    () => (previewProject ? getProjectDuration(previewProject) : projectDuration),
+    [previewProject, projectDuration],
+  );
+  const previewPlayhead = useMemo(() => {
+    if (!previewProject) return state.playhead;
+    return compareRationalTime(state.playhead, activePreviewDuration) > 0
+      ? activePreviewDuration
+      : state.playhead;
+  }, [previewProject, state.playhead, activePreviewDuration]);
+  const durationSeconds = Math.max(0, rationalTimeToSeconds(activePreviewDuration));
+  const playheadSeconds = Math.max(0, rationalTimeToSeconds(previewPlayhead));
+  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(activePreviewProject, previewPlayhead);
+  const playheadRef = useRef(previewPlayhead);
+  playheadRef.current = previewPlayhead;
   const shortcutContextRef = useRef({
     state,
     fpsNumerator,
     fpsDenominator,
-    projectDuration,
+    projectDuration: activePreviewDuration,
   });
   shortcutContextRef.current = {
     state,
     fpsNumerator,
     fpsDenominator,
-    projectDuration,
+    projectDuration: activePreviewDuration,
   };
 
   const handleMediaSearchChange = useCallback(
@@ -305,10 +354,19 @@ export function EditorShell({
     ) => dispatch({ type: 'select_timeline', id, mode, orderedIds }),
     [],
   );
-  const handleRightTabChange = useCallback(
-    (tab: 'inspector' | 'agent' | 'review') => dispatch({ type: 'set_right_tab', tab }),
-    [],
-  );
+  const handleRightTabChange = useCallback((tab: 'inspector' | 'agent' | 'review') => {
+    dispatch({ type: 'set_right_tab', tab });
+  }, []);
+
+  useEffect(() => {
+    onRightTabChange?.(state.activeRightTab);
+  }, [state.activeRightTab, onRightTabChange]);
+
+  useEffect(() => {
+    if (!requestedRightTab) return;
+    dispatch({ type: 'toggle_inspector_collapsed', collapsed: false });
+    dispatch({ type: 'set_right_tab', tab: requestedRightTab.tab });
+  }, [requestedRightTab]);
 
   const handleUserSeek = useCallback((time: RationalTime, intent: SeekIntent = 'commit') => {
     dispatch({ type: 'set_playhead', time });
@@ -419,7 +477,7 @@ export function EditorShell({
       frames,
       fpsNumerator,
       fpsDenominator,
-      maxTime: projectDuration,
+      maxTime: activePreviewDuration,
     });
     setSeekIntent('commit');
     setSeekVersion((prev) => prev + 1);
@@ -439,6 +497,9 @@ export function EditorShell({
     dispatch({ type: 'toggle_playing' });
   }
 
+  const seekVersionRef = useRef(seekVersion);
+  seekVersionRef.current = seekVersion;
+
   // Advance playhead via wall clock only when NOT over a playable <video> clip
   // (during video playback, PreviewMonitor drives playhead from video.currentTime).
   useEffect(() => {
@@ -450,6 +511,7 @@ export function EditorShell({
     }
 
     let currentSec = Math.max(0, rationalTimeToSeconds(playheadRef.current));
+    let lastHandledSeekVersion = seekVersionRef.current;
     if (currentSec >= durationSeconds - 0.001) {
       currentSec = 0;
       dispatch({
@@ -466,14 +528,18 @@ export function EditorShell({
       lastFrameTime = now;
 
       const latestSec = Math.max(0, rationalTimeToSeconds(playheadRef.current));
-      if (Math.abs(latestSec - currentSec) > 0.15) {
+      if (
+        seekVersionRef.current !== lastHandledSeekVersion ||
+        Math.abs(latestSec - currentSec) > 0.15
+      ) {
+        lastHandledSeekVersion = seekVersionRef.current;
         currentSec = latestSec;
       }
 
       currentSec += deltaSec;
 
       if (currentSec >= durationSeconds) {
-        dispatch({ type: 'set_playhead', time: projectDuration });
+        dispatch({ type: 'set_playhead', time: activePreviewDuration });
         dispatch({ type: 'toggle_playing', playing: false });
         return;
       }
@@ -493,7 +559,7 @@ export function EditorShell({
     project,
     fpsNumerator,
     fpsDenominator,
-    projectDuration,
+    activePreviewDuration,
     durationSeconds,
   ]);
 
@@ -511,12 +577,24 @@ export function EditorShell({
     }
   }, [project]);
 
-  const historyRef = useRef({ canUndo, canRedo, onUndo, onRedo });
-  historyRef.current = { canUndo, canRedo, onUndo, onRedo };
+  const effectiveCanUndo = canUndo && !previewProject;
+  const effectiveCanRedo = canRedo && !previewProject;
+  const historyRef = useRef({
+    canUndo: effectiveCanUndo,
+    canRedo: effectiveCanRedo,
+    onUndo,
+    onRedo,
+  });
+  historyRef.current = {
+    canUndo: effectiveCanUndo,
+    canRedo: effectiveCanRedo,
+    onUndo,
+    onRedo,
+  };
 
   // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit.
   const [editNotice, setEditNotice] = useState<string | null>(null);
-  const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled;
+  const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled && !previewProject;
   const submitEdit = useCallback(
     (plan: PlannedEdit) => {
       setEditNotice(null);
@@ -526,7 +604,27 @@ export function EditorShell({
   );
   const runEditIntent = (intent: EditIntent) => {
     if (!project || !canSubmitEdits) return;
-    const plan = planEditIntent(project, intent, state.playhead, state.timelineSelection);
+    if (intent.kind === 'remove' && state.activeSelectionContext !== 'timeline') return;
+    const media =
+      intent.kind === 'insert_media' &&
+      state.activeSelectionContext === 'media' &&
+      state.mediaSelection.length === 1
+        ? project.media.find((item) => item.id === state.mediaSelection[0])
+        : undefined;
+    const track = media
+      ? project.tracks.find(
+          (item) => !item.locked && item.kind === (media.kind === 'audio' ? 'audio' : 'video'),
+        )
+      : undefined;
+    const plan =
+      intent.kind === 'insert_media'
+        ? media && track
+          ? planInsertMedia(project, media.id, track.id, toFrames(state.playhead, project))
+          : {
+              ok: false as const,
+              reason: 'Select one media item and an unlocked compatible track must exist.',
+            }
+        : planEditIntent(project, intent, state.playhead, state.timelineSelection);
     if (!plan.ok) {
       setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
       return;
@@ -667,7 +765,7 @@ export function EditorShell({
             variant="ghost"
             size="sm"
             className="kator-header-icon-toggle"
-            disabled={!canUndo}
+            disabled={!effectiveCanUndo}
             aria-label="Undo"
             title="Undo (Ctrl+Z)"
             onClick={onUndo}
@@ -678,7 +776,7 @@ export function EditorShell({
             variant="ghost"
             size="sm"
             className="kator-header-icon-toggle"
-            disabled={!canRedo}
+            disabled={!effectiveCanRedo}
             aria-label="Redo"
             title="Redo (Ctrl+Shift+Z)"
             onClick={onRedo}
@@ -711,14 +809,29 @@ export function EditorShell({
             variant="secondary"
             size="sm"
             className="kator-header-export-btn"
-            disabled={!project}
+            disabled={!project || (!onExport && !onCancelExport)}
+            onClick={() => {
+              if (exportState?.status === 'running') {
+                onCancelExport?.();
+              } else {
+                onExport?.();
+              }
+            }}
             title={
-              project
-                ? 'Export requires server render integration'
-                : 'Open a project before exporting'
+              !project
+                ? 'Open a project before exporting'
+                : exportState?.status === 'running'
+                  ? 'Cancel active MP4 export'
+                  : exportState?.status === 'completed' && exportState.outputPath
+                    ? `Last export: ${exportState.outputPath}`
+                    : exportState?.status === 'failed' && exportState.error
+                      ? `Export failed: ${exportState.error}`
+                      : 'Export authoritative MP4 from original media'
             }
           >
-            Export
+            {exportState?.status === 'running'
+              ? `Cancel (${String(Math.round(exportState.progress * 100))}%)`
+              : 'Export'}
           </Button>
         </div>
       </header>
@@ -766,9 +879,9 @@ export function EditorShell({
             >
               <main className="kator-center-column" aria-label="Editor workspace">
                 <PreviewMonitor
-                  project={project}
-                  playhead={state.playhead}
-                  projectDuration={projectDuration}
+                  project={activePreviewProject}
+                  playhead={previewPlayhead}
+                  projectDuration={activePreviewDuration}
                   isPlaying={state.isPlaying}
                   zoom={state.previewZoom}
                   seekVersion={seekVersion}
@@ -779,7 +892,7 @@ export function EditorShell({
                   onJumpStart={() =>
                     handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
                   }
-                  onJumpEnd={() => handleUserSeek(projectDuration)}
+                  onJumpEnd={() => handleUserSeek(activePreviewDuration)}
                   onZoomChange={(zoom) => dispatch({ type: 'set_preview_zoom', zoom })}
                   onPlaybackTick={(time) => {
                     if (time.ticks !== playheadRef.current.ticks) {
@@ -790,6 +903,7 @@ export function EditorShell({
                   onVideoElementChange={setPreviewVideoEl}
                   onAudioElementChange={setPreviewAudioEl}
                   onMutedChange={setPreviewMuted}
+                  loadTemplateImage={loadTemplateImage}
                 />
               </main>
             </ResizablePane>
@@ -810,7 +924,7 @@ export function EditorShell({
                     activeSelectionContext={state.activeSelectionContext}
                     mediaSelection={state.mediaSelection}
                     timelineSelection={state.timelineSelection}
-                    playhead={state.playhead}
+                    playhead={previewPlayhead}
                     durationSeconds={durationSeconds}
                     onSeekSeconds={handleSeekSeconds}
                     onTabChange={handleRightTabChange}
@@ -837,9 +951,9 @@ export function EditorShell({
         >
           <div className="kator-timeline-row">
             <TimelinePanel
-              project={project}
+              project={activePreviewProject}
               zoomPxPerSecond={state.timelineZoom}
-              playhead={state.playhead}
+              playhead={previewPlayhead}
               selectedClipIds={state.timelineSelection}
               onZoomStep={handleTimelineZoomStep}
               onZoomChange={handleTimelineZoomChange}

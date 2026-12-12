@@ -15,6 +15,21 @@ import {
 import { Button, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 import { resumeSharedAudioContext } from './AudioLevelMeter.js';
 import {
+  ExtraAudioLayer,
+  OverlayVisualLayer,
+  PLAYBACK_DRIFT_RESYNC_SEC,
+  clampMediaOffset,
+  playMediaWithAutoplayFallback,
+  syncPlayingAudioDrift,
+  type ActivePreviewClip,
+} from './PreviewLayers.js';
+import {
+  TemplateOverlays,
+  activeTemplates,
+  compositionZOrder,
+  type TemplateImageLoader,
+} from './template-overlay.js';
+import {
   ContactSheetCache,
   deriveContactSheetUrl,
   deriveProxyUrl,
@@ -58,6 +73,8 @@ export interface PreviewMonitorProps {
   readonly onVideoElementChange?: ((element: HTMLVideoElement | null) => void) | undefined;
   readonly onAudioElementChange?: ((element: HTMLAudioElement | null) => void) | undefined;
   readonly onMutedChange?: ((muted: boolean) => void) | undefined;
+  /** Fetches template PNGs; without it templates show as pending. */
+  readonly loadTemplateImage?: TemplateImageLoader | undefined;
 }
 
 const ZOOM_OPTIONS: readonly SelectOption<PreviewZoomMode>[] = [
@@ -76,51 +93,72 @@ const ZOOM_SCALE: Record<Exclude<PreviewZoomMode, 'fit'>, number> = {
   '200%': 2,
 };
 
-function findActiveClipOnTrackKind(
+function findActiveClipsOnTrackKind(
   project: WorkspaceProjectView | null,
   playhead: RationalTime,
   playheadSeconds: number,
   trackKind: 'video' | 'audio',
-): {
-  clip: TimelineClipView;
-  media: MediaItemView | undefined;
-  offsetSeconds: number;
-  startSeconds: number;
-  durationSeconds: number;
-  /** Where the clip starts inside its media file; split and trimmed clips start part way in. */
-  sourceInSeconds: number;
-} | null {
-  if (!project) return null;
+): ActivePreviewClip[] {
+  if (!project) return [];
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
-  const trackIds = new Set(
-    project.tracks.filter((track) => track.kind === trackKind).map((track) => track.id),
-  );
-  const matchingClips = project.clips.filter((clip) => trackIds.has(clip.trackId));
-  if (matchingClips.length === 0) return null;
+  const trackOrder = new Map<string, number>();
+  const trackById = new Map<string, (typeof project.tracks)[number]>();
+  project.tracks.forEach((track, index) => {
+    if (track.kind === trackKind) {
+      trackOrder.set(track.id, index);
+      trackById.set(track.id, track);
+    }
+  });
+  // Template clips are drawn by the template layer, never played as media.
+  const matchingClips = project.clips
+    .map((clip, clipIndex) => ({ clip, clipIndex, trackIdx: trackOrder.get(clip.trackId) }))
+    .filter(
+      (entry): entry is { clip: TimelineClipView; clipIndex: number; trackIdx: number } =>
+        entry.trackIdx !== undefined && !entry.clip.template,
+    )
+    .sort((a, b) => a.trackIdx - b.trackIdx || a.clipIndex - b.clipIndex);
 
-  for (const clip of matchingClips) {
+  const active: ActivePreviewClip[] = [];
+  for (const { clip } of matchingClips) {
+    if (!clipCoversTime(clip, playhead)) continue;
     const startSec = rationalTimeToSeconds(clip.startTime);
     const durSec = rationalTimeToSeconds(clip.durationTime);
-    if (clipCoversTime(clip, playhead)) {
-      return {
-        clip,
-        media: mediaById.get(clip.mediaId),
-        offsetSeconds: Math.max(0, playheadSeconds - startSec),
-        startSeconds: startSec,
-        durationSeconds: durSec,
-        sourceInSeconds: clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0,
-      };
-    }
+    const track = trackById.get(clip.trackId);
+    active.push({
+      clip,
+      media: mediaById.get(clip.mediaId),
+      offsetSeconds: Math.max(0, playheadSeconds - startSec),
+      startSeconds: startSec,
+      durationSeconds: durSec,
+      sourceInSeconds: clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0,
+      trackHidden: Boolean(track?.hidden),
+      trackMuted: Boolean(track?.muted),
+    });
   }
-  return null;
+  return active;
 }
 
-function clampMediaOffset(mediaEl: HTMLMediaElement, offsetSeconds: number): number {
-  const clamped = Math.max(0, offsetSeconds);
-  if (Number.isFinite(mediaEl.duration) && mediaEl.duration > 0) {
-    return Math.min(clamped, Math.max(0, mediaEl.duration - 0.05));
-  }
-  return clamped;
+function resolveClipPreviewUrl(
+  media: MediaItemView | undefined,
+  missing: boolean | undefined,
+  lowSpecProfile: boolean,
+  failedProxyUrls: ReadonlySet<string>,
+): {
+  originalUrl: string | undefined;
+  candidateProxyUrl: string | undefined;
+  previewUrl: string | undefined;
+  usingProxy: boolean;
+} {
+  const originalUrl = !missing ? media?.previewUrl : undefined;
+  const candidateProxyUrl =
+    lowSpecProfile && media?.kind === 'video' ? deriveProxyUrl(originalUrl) : undefined;
+  const usingProxy = Boolean(candidateProxyUrl && !failedProxyUrls.has(candidateProxyUrl));
+  return {
+    originalUrl,
+    candidateProxyUrl,
+    previewUrl: usingProxy ? candidateProxyUrl : originalUrl,
+    usingProxy,
+  };
 }
 
 /** Neutral-surround preview monitor with playable video, scrub bar, transport controls, and rational timecode. */
@@ -144,6 +182,7 @@ export function PreviewMonitor({
   onVideoElementChange,
   onAudioElementChange,
   onMutedChange,
+  loadTemplateImage,
 }: PreviewMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -167,6 +206,8 @@ export function PreviewMonitor({
   const [activeContactSheet, setActiveContactSheet] = useState<ContactSheetDescriptor | null>(null);
   const [loadedSheetUrls, setLoadedSheetUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [awaitingCommittedFrame, setAwaitingCommittedFrame] = useState(false);
+  const [primaryBuffering, setPrimaryBuffering] = useState(false);
+  const lastAudioResyncMsRef = useRef(-Infinity);
   const latestSeekVersionRef = useRef(seekVersion);
   latestSeekVersionRef.current = seekVersion;
   const lastScrubOverlayRef = useRef<{
@@ -188,6 +229,9 @@ export function PreviewMonitor({
     stableVideoUrlRef.current = undefined;
   }, [currentProjectId, contactSheetCache]);
   const timecode = formatTimecode(playhead);
+  // Export draws only the template over an empty stage, so the monitor's placeholder text
+  // is left out while one is on screen; it would show through translucent plates.
+  const templateOnScreen = project ? activeTemplates(project, playhead).length > 0 : false;
   const durationTimecode = formatTimecode(projectDuration);
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(playhead));
   const durationSeconds = Math.max(0, rationalTimeToSeconds(projectDuration));
@@ -199,14 +243,17 @@ export function PreviewMonitor({
     ? formatTimebaseLabel(project.fpsNumerator, project.fpsDenominator)
     : 'No timebase';
 
-  const active = findActiveClipOnTrackKind(project, playhead, playheadSeconds, 'video');
-  const activeOriginalUrl = active && !active.clip.missing ? active.media?.previewUrl : undefined;
-  const candidateProxyUrl =
-    lowSpecProfile && active?.media?.kind === 'video'
-      ? deriveProxyUrl(activeOriginalUrl)
-      : undefined;
-  const usingProxy = Boolean(candidateProxyUrl && !failedProxyUrls.has(candidateProxyUrl));
-  const activePreviewUrl = usingProxy ? candidateProxyUrl : activeOriginalUrl;
+  const activeVisualClips = findActiveClipsOnTrackKind(project, playhead, playheadSeconds, 'video');
+  const zOrder = project ? compositionZOrder(project, playhead) : undefined;
+  const active = activeVisualClips[0] ?? null;
+  const primaryZIndex = active ? (zOrder?.get(active.clip.id) ?? 0) : 0;
+  const extraVisualClips = activeVisualClips.slice(1);
+  const {
+    originalUrl: activeOriginalUrl,
+    candidateProxyUrl,
+    previewUrl: activePreviewUrl,
+    usingProxy,
+  } = resolveClipPreviewUrl(active?.media, active?.clip.missing, lowSpecProfile, failedProxyUrls);
   const mediaFailed = Boolean(activePreviewUrl && failedPreviewUrl === activePreviewUrl);
   const isVideoClip = Boolean(activePreviewUrl && !mediaFailed && active?.media?.kind === 'video');
   const activeClipStartSec = active?.startSeconds ?? 0;
@@ -233,15 +280,13 @@ export function PreviewMonitor({
         .find((media) => media?.kind === 'video' && media.previewUrl !== activePreviewUrl)
         ?.previewUrl;
 
-  const trackOf = (trackId: string | undefined) =>
-    project?.tracks.find((track) => track.id === trackId);
-  const activeTrack = trackOf(active?.clip.trackId);
-  // A hidden track keeps playing, so timing and its sound carry on; only the picture is hidden.
-  const pictureHidden = Boolean(activeTrack?.hidden);
-  const videoMuted = muted || Boolean(activeTrack?.muted);
+  const pictureHidden = Boolean(active?.trackHidden);
+  const videoMuted = muted || Boolean(active?.trackMuted);
 
-  const activeAudio = findActiveClipOnTrackKind(project, playhead, playheadSeconds, 'audio');
-  const audioMuted = muted || Boolean(trackOf(activeAudio?.clip.trackId)?.muted);
+  const activeAudioClips = findActiveClipsOnTrackKind(project, playhead, playheadSeconds, 'audio');
+  const activeAudio = activeAudioClips[0] ?? null;
+  const extraAudioClips = activeAudioClips.slice(1);
+  const audioMuted = muted || Boolean(activeAudio?.trackMuted);
   const activeAudioUrl =
     activeAudio && !activeAudio.clip.missing ? activeAudio.media?.previewUrl : undefined;
   const isAudioClip = Boolean(
@@ -307,14 +352,7 @@ export function PreviewMonitor({
   }
 
   function playMediaElement(mediaEl: HTMLMediaElement) {
-    resumeSharedAudioContext();
-    void mediaEl.play().catch((err: unknown) => {
-      if (err instanceof DOMException && err.name === 'NotAllowedError' && !mutedRef.current) {
-        mediaEl.muted = true;
-        setMuted(true);
-        void mediaEl.play().catch(() => {});
-      }
-    });
+    playMediaWithAutoplayFallback(mediaEl, () => setMuted(true));
   }
 
   function advanceToNextClipOrStop() {
@@ -491,6 +529,9 @@ export function PreviewMonitor({
   useEffect(() => {
     seekScheduler.setSource(mountedVideoUrl);
     const video = videoRef.current;
+    if (video && mountedVideoUrl && video.getAttribute('src') !== mountedVideoUrl) {
+      video.src = mountedVideoUrl;
+    }
     return () => {
       seekScheduler.invalidate();
       teardownMediaElement(video);
@@ -499,6 +540,9 @@ export function PreviewMonitor({
 
   useEffect(() => {
     const audio = audioRef.current;
+    if (audio && activeAudioUrl && audio.getAttribute('src') !== activeAudioUrl) {
+      audio.src = activeAudioUrl;
+    }
     return () => {
       teardownMediaElement(audio);
     };
@@ -531,12 +575,20 @@ export function PreviewMonitor({
     }
   }, [activeClipId]);
 
+  const followersPlaying = isPlaying && !(isVideoClip && primaryBuffering);
+
+  useEffect(() => {
+    if (!isPlaying || !isVideoClip) {
+      setPrimaryBuffering(false);
+    }
+  }, [isPlaying, isVideoClip]);
+
   // 1c. Sync active audio-track clip (<audio>) Play/Pause without depending on activeAudioOffset.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !activeAudioUrl || !isAudioClip) return;
     const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
-    if (isPlaying) {
+    if (followersPlaying) {
       if (audio.readyState >= 1 && Math.abs(audio.currentTime - targetOffset) > 0.15) {
         try {
           audio.currentTime = targetOffset;
@@ -548,9 +600,12 @@ export function PreviewMonitor({
         playMediaElement(audio);
       }
     } else {
+      if (audio.playbackRate !== 1) {
+        audio.playbackRate = 1;
+      }
       audio.pause();
     }
-  }, [activeAudioUrl, isAudioClip, isPlaying]);
+  }, [activeAudioUrl, isAudioClip, followersPlaying]);
 
   // 1d. Re-align <audio> when moving between trimmed clips referencing the same audio asset.
   useEffect(() => {
@@ -590,21 +645,28 @@ export function PreviewMonitor({
     activeScrubTile,
   ]);
 
-  // 2b. Unified audio seek effect: skips direct currentTime writes during 'scrub' drag
-  // and during normal playback ticks (only seeks on explicit commit or paused settled state).
+  // 2b. Unified audio seek effect: skips direct currentTime writes during 'scrub' drag;
+  // during playback, re-aligns only when a real playing element drifts > 60 ms (with 400 ms cooldown).
   useEffect(() => {
     const isExplicitSeek = seekVersion !== lastAudioSeekVersionRef.current;
     lastAudioSeekVersionRef.current = seekVersion;
     const audio = audioRef.current;
     if (!audio || !activeAudioUrl || !isAudioClip) return;
-    if (seekIntent === 'scrub') return;
-    if (isPlaying && !isExplicitSeek) return;
+    if (isPlaying && !isExplicitSeek) {
+      if (!audio.paused && audio.readyState >= 2) {
+        const targetOffset = clampMediaOffset(audio, activeAudioOffset);
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        syncPlayingAudioDrift(audio, targetOffset, nowMs, lastAudioResyncMsRef);
+      }
+      return;
+    }
+    if (seekIntent === 'scrub' && !isExplicitSeek) return;
     if (audio.readyState >= 1) {
       const targetOffset = clampMediaOffset(
         audio,
         isExplicitSeek ? audioOffsetRef.current : activeAudioOffset,
       );
-      if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
+      if (Math.abs(audio.currentTime - targetOffset) > 0.001) {
         try {
           audio.currentTime = targetOffset;
         } catch {
@@ -615,6 +677,7 @@ export function PreviewMonitor({
   }, [isPlaying, activeAudioOffset, seekVersion, seekIntent, activeAudioUrl, isAudioClip]);
 
   // 4. Master-clock rAF loop: while playing a video clip, drive timeline playhead from video.currentTime.
+  // (Wall-clock playback when no primary <video> is active is owned solely by EditorShell.)
   useEffect(() => {
     if (!isPlaying || !activePreviewUrl || !isVideoClip) return undefined;
     if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
@@ -718,7 +781,8 @@ export function PreviewMonitor({
             <img
               src={activePreviewUrl}
               alt={active.clip.label}
-              className="kator-preview-video"
+              className="kator-preview-video kator-preview-video--image"
+              style={{ zIndex: primaryZIndex }}
               data-hidden={pictureHidden ? 'true' : undefined}
               onError={handleMediaError}
             />
@@ -736,7 +800,30 @@ export function PreviewMonitor({
               playsInline
               preload={lowSpecProfile ? 'metadata' : 'auto'}
               className="kator-preview-video"
-              onPlay={resumeSharedAudioContext}
+              style={{ zIndex: primaryZIndex }}
+              onPlay={(event) => {
+                const video = event.currentTarget;
+                if (
+                  !video.seeking &&
+                  !seekScheduler.inFlight &&
+                  seekScheduler.pendingTarget === null
+                ) {
+                  setPrimaryBuffering(false);
+                }
+                resumeSharedAudioContext();
+              }}
+              onWaiting={() => setPrimaryBuffering(true)}
+              onSeeking={() => setPrimaryBuffering(true)}
+              onCanPlay={(event) => {
+                const video = event.currentTarget;
+                if (
+                  !video.seeking &&
+                  !seekScheduler.inFlight &&
+                  seekScheduler.pendingTarget === null
+                ) {
+                  setPrimaryBuffering(false);
+                }
+              }}
               onLoadedMetadata={(event) => {
                 const video = event.currentTarget;
                 if (video !== videoRef.current) return;
@@ -751,6 +838,13 @@ export function PreviewMonitor({
                 const gen = seekScheduler.generation;
                 const expectedSeekVersion = latestSeekVersionRef.current;
                 seekScheduler.onSeeked(video, gen);
+                if (
+                  !video.seeking &&
+                  !seekScheduler.inFlight &&
+                  seekScheduler.pendingTarget === null
+                ) {
+                  setPrimaryBuffering(false);
+                }
                 if (awaitingCommittedFrame && !activeScrubTile) {
                   const expectedTarget = clampMediaOffset(video, offsetRef.current);
                   const frameTolerance = Math.max(0.02, frameStep * 0.6);
@@ -800,7 +894,7 @@ export function PreviewMonitor({
                 {timecode} · {fpsLabel}
               </span>
             </>
-          ) : (
+          ) : templateOnScreen ? null : (
             <>
               <StatusBadge
                 tone={isPlaying ? 'success' : 'neutral'}
@@ -853,6 +947,50 @@ export function PreviewMonitor({
               </span>
             </div>
           ) : null}
+          {extraVisualClips.map((layer, index) => {
+            const resolved = resolveClipPreviewUrl(
+              layer.media,
+              layer.clip.missing,
+              lowSpecProfile,
+              failedProxyUrls,
+            );
+            if (!resolved.previewUrl) return null;
+            return (
+              <OverlayVisualLayer
+                key={layer.clip.id}
+                item={layer}
+                previewUrl={resolved.previewUrl}
+                isPlaying={followersPlaying}
+                muted={muted}
+                lowSpecProfile={lowSpecProfile}
+                seekVersion={seekVersion}
+                seekIntent={seekIntent}
+                zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
+                onMediaError={(failedUrl) => {
+                  if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
+                    setFailedProxyUrls((prev) => {
+                      if (prev.has(failedUrl)) return prev;
+                      const next = new Set(prev);
+                      if (next.size >= 64) {
+                        const oldest = next.values().next().value;
+                        if (oldest !== undefined) next.delete(oldest);
+                      }
+                      next.add(failedUrl);
+                      return next;
+                    });
+                  }
+                }}
+              />
+            );
+          })}
+          {project ? (
+            <TemplateOverlays
+              project={project}
+              playhead={playhead}
+              loadImage={loadTemplateImage}
+              zIndexByClipId={zOrder}
+            />
+          ) : null}
           {activeAudioUrl && isAudioClip ? (
             <audio
               key={activeAudioUrl}
@@ -865,19 +1003,35 @@ export function PreviewMonitor({
               onLoadedMetadata={(event) => {
                 const audio = event.currentTarget;
                 const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
-                if (Math.abs(audio.currentTime - targetOffset) > 0.05) {
+                if (Math.abs(audio.currentTime - targetOffset) > 0.001) {
                   try {
                     audio.currentTime = targetOffset;
                   } catch {
                     // Ignore seek error.
                   }
                 }
-                if (isPlaying && audio.paused) {
+                if (followersPlaying && audio.paused) {
                   playMediaElement(audio);
                 }
               }}
             />
           ) : null}
+          {extraAudioClips.map((audioItem) => {
+            const url = !audioItem.clip.missing ? audioItem.media?.previewUrl : undefined;
+            if (!url || audioItem.media?.kind !== 'audio') return null;
+            return (
+              <ExtraAudioLayer
+                key={audioItem.clip.id}
+                item={audioItem}
+                previewUrl={url}
+                isPlaying={followersPlaying}
+                muted={muted}
+                lowSpecProfile={lowSpecProfile}
+                seekVersion={seekVersion}
+                seekIntent={seekIntent}
+              />
+            );
+          })}
         </div>
       </div>
 

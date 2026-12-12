@@ -1,11 +1,26 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { ProjectMetadata } from '@kator/contracts';
+import type { ProjectMetadata, TemplateId } from '@kator/contracts';
+import {
+  TEMPLATE_FONT,
+  TEMPLATE_RENDERER_VERSION,
+  layoutTemplate,
+  type TemplateProps,
+} from '@kator/core';
 import { type MediaGrantSigner, parseByteRange } from './media-access.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
+import { TEMPLATE_FONT_PATH, verifyTemplateFont } from './templates/font-file.js';
+import {
+  assertDrawtextAvailable,
+  buildTemplateRasterJob,
+  readPngHeader,
+  templateRasterFingerprint,
+  writeTemplateScratch,
+} from './templates/template-raster.js';
 
 /**
  * Gate 6 / Track C (PERF-03 / PERF-04) — Lightweight 540p short-GOP H.264 proxy & contact-sheet
@@ -15,8 +30,11 @@ import { withSharedMediaJobSlot } from './media-job-slot.js';
  * `fingerprint + profile + algorithmVersion`. Originals are strictly read-only and never modified.
  */
 
-export const PROXY_ALGORITHM_VERSION = 'kator-proxy-v1';
+export const PROXY_ALGORITHM_VERSION = 'kator-proxy-v2';
 export const CONTACT_SHEET_ALGORITHM_VERSION = 'kator-sheet-v1';
+const MAX_PROBE_OUTPUT_BYTES = 16 * 1024 * 1024;
+/** Agent frame sheets; v2 verifies decoded frame timestamps, so v1 sheets are never reused. */
+export const FRAME_SHEET_VERSION = 'frames-v2';
 export const DEFAULT_PROXY_MAX_HEIGHT = 540;
 export const DEFAULT_GOP_SECONDS = 0.5;
 export const DEFAULT_CACHE_BUDGET_BYTES = 512 * 1024 * 1024; // 512 MiB
@@ -118,11 +136,18 @@ export function buildProxyFfmpegArgs(input: {
   ];
 }
 
-/** Builds FFmpeg arguments for a low-resolution JPEG contact sheet. */
+/**
+ * Builds FFmpeg arguments for a low-resolution JPEG contact sheet. Tiles are either one frame
+ * every `intervalSeconds` (editor scrubbing) or exactly the listed frame indices, in order
+ * (agent shot candidates).
+ */
 export function buildContactSheetFfmpegArgs(input: {
   readonly sourcePath: string;
   readonly outputPath: string;
-  readonly intervalSeconds: number;
+  readonly intervalSeconds?: number;
+  readonly frameNumbers?: readonly number[];
+  /** Log each selected frame's timestamp (FFmpeg `showinfo`) before it is scaled and tiled. */
+  readonly logSelectedFrames?: boolean;
   readonly cols: number;
   readonly rows: number;
   readonly tileWidth?: number;
@@ -130,24 +155,55 @@ export function buildContactSheetFfmpegArgs(input: {
 }): string[] {
   const tileWidth = input.tileWidth ?? 160;
   const tileHeight = input.tileHeight ?? 90;
-  const fpsExpr = `1/${String(Math.max(0.25, input.intervalSeconds))}`;
-  const filter = `fps=${fpsExpr},scale=${String(tileWidth)}:${String(tileHeight)}:force_original_aspect_ratio=decrease,pad=${String(tileWidth)}:${String(tileHeight)}:(ow-iw)/2:(oh-ih)/2,tile=${String(input.cols)}x${String(input.rows)}`;
+  const sample = input.frameNumbers
+    ? `select=${input.frameNumbers.map((n) => `eq(n\\,${String(Math.trunc(n))})`).join('+')}`
+    : `fps=1/${String(Math.max(0.25, input.intervalSeconds ?? 1))}`;
+  const filter = `${sample}${input.logSelectedFrames ? ',showinfo' : ''},scale=${String(tileWidth)}:${String(tileHeight)}:force_original_aspect_ratio=decrease,pad=${String(tileWidth)}:${String(tileHeight)}:(ow-iw)/2:(oh-ih)/2,tile=${String(input.cols)}x${String(input.rows)}`;
 
   return [
-    '-v',
-    'error',
+    // `showinfo` logs at info level; the banner and progress lines are left out.
+    ...(input.logSelectedFrames ? ['-hide_banner', '-nostats', '-v', 'info'] : ['-v', 'error']),
     '-nostdin',
     '-y',
     '-i',
     input.sourcePath,
     '-vf',
     filter,
+    // Selected frames keep their own timestamps instead of being duplicated to a constant rate.
+    ...(input.frameNumbers ? ['-fps_mode', 'passthrough'] : []),
     '-frames:v',
     '1',
     '-q:v',
     '6',
     input.outputPath,
   ];
+}
+
+const SHOWINFO_FRAME_RE =
+  /\[Parsed_showinfo_\d+ @ [^\]]+\] n:\s*\d+ pts:\s*-?\d+ pts_time:(-?[0-9.]+(?:e[-+]?\d+)?)/g;
+
+/**
+ * Checks FFmpeg `showinfo` output for a frame sheet: exactly one logged frame per requested
+ * index, in order, each decoded within half a frame period of `index / rate`. Half a frame is
+ * the rounding tolerance: any larger offset means a different frame than the legend states.
+ * Throws `FRAME_TIME_MISMATCH` otherwise.
+ */
+export function assertSelectedFrameTimes(
+  stderr: string,
+  frameNumbers: readonly number[],
+  rate: { readonly rateNumerator: number; readonly rateDenominator: number },
+): void {
+  const times = [...stderr.matchAll(SHOWINFO_FRAME_RE)].map((match) => Number(match[1]));
+  const period = rate.rateDenominator / rate.rateNumerator;
+  if (
+    times.length !== frameNumbers.length ||
+    times.some(
+      (time, i) =>
+        !Number.isFinite(time) || Math.abs(time - frameNumbers[i]! * period) >= period / 2,
+    )
+  ) {
+    throw new Error('FRAME_TIME_MISMATCH');
+  }
 }
 
 function runFfmpeg(
@@ -158,17 +214,26 @@ function runFfmpeg(
     readonly signal?: AbortSignal | undefined;
     readonly maxOutputPath?: string | undefined;
     readonly maxOutputBytes?: number | undefined;
+    /** Keep up to this many bytes of stderr and resolve with them (for `showinfo` output). */
+    readonly captureStderrBytes?: number | undefined;
+    /** Working directory, so filter arguments can name scratch files by relative name. */
+    readonly cwd?: string | undefined;
   } = {},
-): Promise<void> {
+): Promise<string> {
   const bin = options.ffmpegBin ?? 'ffmpeg';
   const timeoutMs = options.timeoutMs ?? 120_000;
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     if (options.signal?.aborted) {
       reject(new Error('FFmpeg job aborted'));
       return;
     }
-    const child = spawn(bin, [...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(bin, [...args], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+    });
     const stderrChunks: Buffer[] = [];
+    const captured: Buffer[] = [];
+    let capturedBytes = 0;
     let settled = false;
     let pendingError: Error | null = null;
 
@@ -183,7 +248,7 @@ function runFfmpeg(
       settled = true;
       cleanup();
       if (err) reject(err);
-      else resolve();
+      else resolve(Buffer.concat(captured).toString('utf8'));
     };
 
     const killAndWait = (err: Error) => {
@@ -194,8 +259,9 @@ function runFfmpeg(
       } catch {
         // Process may already have exited.
       }
-      // Fallback guard if OS never delivers close after SIGKILL.
-      setTimeout(() => finish(err), 2000).unref();
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(err);
+      }
     };
 
     const onAbort = () => killAndWait(new Error('FFmpeg job aborted'));
@@ -219,6 +285,12 @@ function runFfmpeg(
 
     child.stderr.on('data', (chunk: Buffer) => {
       if (stderrChunks.length < 16) stderrChunks.push(chunk);
+      const room = (options.captureStderrBytes ?? 0) - capturedBytes;
+      if (room > 0) {
+        const kept = chunk.subarray(0, room);
+        captured.push(kept);
+        capturedBytes += kept.length;
+      }
     });
     child.on('error', (err) => finish(pendingError ?? err));
     child.on('close', (code) => {
@@ -377,6 +449,7 @@ export function assertSupportedSourceTiming(
         { stdio: ['ignore', 'pipe', 'pipe'] },
       );
       const stdoutChunks: Buffer[] = [];
+      let stdoutBytes = 0;
       let settled = false;
       let pendingError: Error | null = null;
 
@@ -400,7 +473,9 @@ export function assertSupportedSourceTiming(
         } catch {
           // Already exited.
         }
-        setTimeout(() => finish(err), 2000).unref();
+        if (child.exitCode !== null || child.signalCode !== null) {
+          finish(err);
+        }
       };
 
       const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
@@ -410,7 +485,14 @@ export function assertSupportedSourceTiming(
         timeoutMs,
       );
 
-      child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdoutBytes += chunk.length;
+        if (stdoutBytes > MAX_PROBE_OUTPUT_BYTES) {
+          killAndWait(new Error('SOURCE_TIMING_PROBE_FAILED'));
+          return;
+        }
+        stdoutChunks.push(chunk);
+      });
       child.on('error', () => finish(pendingError ?? new Error('SOURCE_TIMING_PROBE_FAILED')));
       child.on('close', (code) => {
         if (pendingError) {
@@ -457,6 +539,163 @@ export function assertSupportedSourceTiming(
       });
     },
   );
+}
+
+/**
+ * Extracts decoded video frame presentation timestamps (`pts_time`) asynchronously via ffprobe.
+ */
+function probeVideoFramePts(
+  filePath: string,
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+  } = {},
+): Promise<number[]> {
+  const bin = options.ffprobeBin ?? 'ffprobe';
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  return new Promise<number[]>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new Error('FFprobe job aborted'));
+      return;
+    }
+    const child = spawn(
+      bin,
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'frame=pts_time',
+        '-of',
+        'default=noprint_wrappers=1:nokey=1',
+        filePath,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let settled = false;
+    let pendingError: Error | null = null;
+
+    const finish = (err?: Error, values?: number[]) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(values!);
+    };
+
+    const killAndWait = (err: Error) => {
+      if (pendingError) return;
+      pendingError = err;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(err);
+      }
+    };
+
+    const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => killAndWait(new Error('PROXY_PTS_PROBE_FAILED')), timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > MAX_PROBE_OUTPUT_BYTES) {
+        killAndWait(new Error('PROXY_PTS_PROBE_FAILED'));
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+    child.on('error', () => finish(pendingError ?? new Error('PROXY_PTS_PROBE_FAILED')));
+    child.on('close', (code) => {
+      if (pendingError) {
+        finish(pendingError);
+        return;
+      }
+      if (code !== 0) {
+        finish(new Error('PROXY_PTS_PROBE_FAILED'));
+        return;
+      }
+      const raw = Buffer.concat(stdoutChunks).toString('utf8').trim();
+      if (!raw) {
+        finish(new Error('PROXY_PTS_PROBE_FAILED'));
+        return;
+      }
+      try {
+        const pts = parseFramePtsOutput(raw);
+        finish(undefined, pts);
+      } catch (parseErr) {
+        finish(parseErr instanceof Error ? parseErr : new Error('PROXY_PTS_PROBE_FAILED'));
+      }
+    });
+  });
+}
+
+/**
+ * Parses `ffprobe -show_entries frame=pts_time` output strictly, rejecting empty,
+ * missing (`N/A`), or non-finite timestamps rather than silently filtering them.
+ */
+export function parseFramePtsOutput(raw: string): number[] {
+  const trimmedRaw = raw.trim();
+  if (!trimmedRaw) {
+    throw new Error('PROXY_PTS_PROBE_FAILED');
+  }
+  const lines = trimmedRaw.split(/\r?\n/);
+  const pts: number[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed === 'N/A') {
+      throw new Error('PROXY_PTS_PROBE_FAILED');
+    }
+    const value = Number(trimmed);
+    if (!Number.isFinite(value)) {
+      throw new Error('PROXY_PTS_PROBE_FAILED');
+    }
+    pts.push(value);
+  }
+  return pts;
+}
+
+/**
+ * Validates exact per-frame source-to-proxy presentation timestamp (PTS) equivalence.
+ * Probes source and proxy sequentially (so no subprocess outlives a failure), requires
+ * exact frame-count equality, and checks every frame's PTS drift (<= `maxDriftSeconds`,
+ * default 0.025 s) before publishing a proxy.
+ */
+export async function verifyFramePtsEquivalence(
+  sourcePath: string,
+  proxyPath: string,
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly maxDriftSeconds?: number;
+  } = {},
+): Promise<{ readonly frameCount: number; readonly maxDriftSeconds: number }> {
+  const maxAllowed = options.maxDriftSeconds ?? 0.025;
+  const sourcePts = await probeVideoFramePts(sourcePath, options);
+  const proxyPts = await probeVideoFramePts(proxyPath, options);
+  if (sourcePts.length === 0 || proxyPts.length === 0) {
+    throw new Error('PROXY_PTS_PROBE_FAILED');
+  }
+  if (sourcePts.length !== proxyPts.length) {
+    throw new Error('PROXY_PTS_FRAME_COUNT_MISMATCH');
+  }
+  let maxDrift = 0;
+  for (let i = 0; i < sourcePts.length; i += 1) {
+    const drift = Math.abs(proxyPts[i]! - sourcePts[i]!);
+    if (drift > maxDrift) maxDrift = drift;
+    if (drift > maxAllowed) {
+      throw new Error('PROXY_PTS_DRIFT');
+    }
+  }
+  return { frameCount: sourcePts.length, maxDriftSeconds: maxDrift };
 }
 
 /** Checks that `dir` has at least `minBytes` of available disk headroom. */
@@ -533,6 +772,7 @@ export class MediaProxyManager {
   readonly #inflight = new Map<string, Promise<string>>();
   readonly #leaseCounts = new Map<string, number>();
   readonly #activeControllers = new Set<AbortController>();
+  readonly #activeJobPromises = new Set<Promise<unknown>>();
   #probePromise: Promise<EncoderProbeResult> | null = null;
 
   constructor(options: {
@@ -577,6 +817,11 @@ export class MediaProxyManager {
     return new Set(this.#leaseCounts.keys());
   }
 
+  /** Returns the current active lease count for `filePath` (used by lifecycle/eviction tests). */
+  activeLeaseCount(filePath: string): number {
+    return this.#leaseCounts.get(filePath) ?? 0;
+  }
+
   /** Cancels all active and queued background media jobs (e.g. on server shutdown). */
   cancelAll(): void {
     for (const ac of this.#activeControllers) {
@@ -585,6 +830,15 @@ export class MediaProxyManager {
     this.#activeControllers.clear();
     while (this.#waiting.length > 0) {
       this.#waiting.shift()?.reject(new Error('FFmpeg job cancelled'));
+    }
+  }
+
+  /** Cancels all active/queued jobs and awaits confirmed subprocess termination. */
+  async cancelAllAndWait(): Promise<void> {
+    const pending = [...this.#activeJobPromises];
+    this.cancelAll();
+    if (pending.length > 0) {
+      await Promise.allSettled(pending);
     }
   }
 
@@ -616,12 +870,15 @@ export class MediaProxyManager {
     }
     this.#activeControllers.add(controller);
     this.#running += 1;
+    const jobPromise = withSharedMediaJobSlot(() => task(controller.signal), {
+      maxQueued: this.#maxQueuedJobs,
+      signal: controller.signal,
+    });
+    this.#activeJobPromises.add(jobPromise);
     try {
-      return await withSharedMediaJobSlot(() => task(controller.signal), {
-        maxQueued: this.#maxQueuedJobs,
-        signal: controller.signal,
-      });
+      return await jobPromise;
     } finally {
+      this.#activeJobPromises.delete(jobPromise);
       this.#activeControllers.delete(controller);
       externalSignal?.removeEventListener('abort', onExternalAbort);
       this.#running -= 1;
@@ -774,7 +1031,7 @@ export class MediaProxyManager {
             throw err;
           }
         }
-        // Validate output proxy timing equivalence before atomic publication.
+        // Validate output proxy timing and per-frame PTS equivalence before atomic publication.
         const proxyTiming = await assertSupportedSourceTiming(tmpPath, { signal: jobSignal });
         if (
           timing.durationSeconds !== null &&
@@ -783,8 +1040,38 @@ export class MediaProxyManager {
         ) {
           throw new Error('PROXY_TIMING_MISMATCH');
         }
+        await verifyFramePtsEquivalence(input.sourcePath, tmpPath, { signal: jobSignal });
       },
     });
+  }
+
+  /**
+   * Generates or reuses a 540p proxy and atomically transfers a caller lease before the
+   * generation lease is released, preventing cache eviction before HTTP streaming starts.
+   */
+  async ensureProxyWithLease(input: {
+    readonly sourcePath: string;
+    readonly fingerprint: string;
+    readonly fps?: number;
+    readonly forceSoftware?: boolean;
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly filePath: string; readonly releaseLease: () => void }> {
+    const gop = computeShortGopFrames(input.fps ?? 30);
+    const key = buildDerivedCacheKey({
+      fingerprint: input.fingerprint,
+      profile: `540p-h264-g${String(gop)}`,
+      algorithmVersion: PROXY_ALGORITHM_VERSION,
+    });
+    const expectedPath = path.join(this.#cacheDir, `kator-proxy-${key}.mp4`);
+    // Acquire caller lease BEFORE generation finishes so there is zero eviction window.
+    const releaseLease = this.acquireLease(expectedPath);
+    try {
+      const filePath = await this.ensureProxy(input);
+      return { filePath, releaseLease };
+    } catch (err) {
+      releaseLease();
+      throw err;
+    }
   }
 
   /**
@@ -804,10 +1091,163 @@ export class MediaProxyManager {
     const rows = Math.ceil(frameCount / cols);
     const tileWidth = 160;
     const tileHeight = 90;
+    const { key, imagePath } = await this.#ensureSheet({
+      ...input,
+      profile: `sheet-${String(tileWidth)}x${String(tileHeight)}-${String(cols)}x${String(rows)}-${String(intervalSeconds)}s`,
+      sampling: { intervalSeconds },
+      cols,
+      rows,
+      tileWidth,
+      tileHeight,
+    });
+    return {
+      key,
+      fingerprint: input.fingerprint,
+      intervalSeconds,
+      cols,
+      rows,
+      tileWidth,
+      tileHeight,
+      frameCount,
+      durationSeconds: duration,
+      imagePath,
+    };
+  }
 
+  /**
+   * Generates or returns a cached JPEG sheet of exactly `frameNumbers` (source frame indices),
+   * tiled in row-major order. Same cache, verification and atomic publication as the
+   * scrubbing sheet; the frame list is part of the cache key.
+   *
+   * With `videoRate`, frame index `n` is meant to show source time `n / rate`. Before a sheet is
+   * made, the source must pass the proxy timing screen (constant rate, zero start), its frame
+   * rate must equal `videoRate`, and every index must lie inside the video stream's own
+   * duration, which can be shorter than the container's. That screen is only a cheap first
+   * check: the same FFmpeg run then logs every selected frame's decoded timestamp, and the sheet
+   * is published only if exactly the requested frames arrived, each within half a frame of its
+   * stated time (`assertSelectedFrameTimes`). Otherwise it fails with the screen's error,
+   * `FRAME_RATE_MISMATCH`, `FRAME_OUTSIDE_VIDEO_STREAM` or `FRAME_TIME_MISMATCH`, and nothing
+   * is published.
+   */
+  ensureFrameSheet(input: {
+    readonly sourcePath: string;
+    readonly fingerprint: string;
+    readonly frameNumbers: readonly number[];
+    readonly cols: number;
+    readonly tileWidth: number;
+    readonly tileHeight: number;
+    readonly videoRate?: { readonly rateNumerator: number; readonly rateDenominator: number };
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly key: string; readonly imagePath: string }> {
+    const cols = Math.max(1, Math.min(input.cols, input.frameNumbers.length));
+    const rows = Math.max(1, Math.ceil(input.frameNumbers.length / cols));
+    const rate = input.videoRate;
+    return this.#ensureSheet({
+      ...input,
+      profile: `${FRAME_SHEET_VERSION}-${String(input.tileWidth)}x${String(input.tileHeight)}-${String(cols)}x${String(rows)}-${input.frameNumbers.join('.')}${rate ? `-r${String(rate.rateNumerator)}/${String(rate.rateDenominator)}` : ''}`,
+      sampling: { frameNumbers: input.frameNumbers, logSelectedFrames: Boolean(rate) },
+      cols,
+      rows,
+      ...(rate
+        ? {
+            checkFrames: (stderr: string) =>
+              assertSelectedFrameTimes(stderr, input.frameNumbers, rate),
+            verify: async (signal: AbortSignal) => {
+              const timing = await assertSupportedSourceTiming(input.sourcePath, { signal });
+              const expected = rate.rateNumerator / rate.rateDenominator;
+              if (Math.abs(timing.fps - expected) / expected > 0.001) {
+                throw new Error('FRAME_RATE_MISMATCH');
+              }
+              const streamFrames =
+                timing.durationSeconds === null
+                  ? 0
+                  : Math.floor(timing.durationSeconds * expected + 1e-6);
+              if (input.frameNumbers.some((n) => n < 0 || n >= streamFrames)) {
+                throw new Error('FRAME_OUTSIDE_VIDEO_STREAM');
+              }
+            },
+          }
+        : {}),
+    });
+  }
+
+  /**
+   * Draws a template for a stage into a transparent PNG of the stage size, or returns the
+   * cached one. Layout comes from `@kator/core`; FFmpeg only rasterizes it. Generation goes
+   * through the same job slot, budget, cancellation and atomic publication as other derived
+   * media; the "original" verified before each run is the bundled font, against its pinned
+   * SHA-256. The key covers template, version, normalized props, stage, font and renderer.
+   */
+  async ensureTemplateRaster(input: {
+    readonly templateId: TemplateId;
+    readonly version: number;
+    readonly props: TemplateProps;
+    readonly width: number;
+    readonly height: number;
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly key: string; readonly imagePath: string }> {
+    // Throws TEMPLATE_PROPS_INVALID before any process starts if the text no longer fits.
+    const layout = layoutTemplate(input.templateId, input.props, input);
+    const key = buildDerivedCacheKey({
+      fingerprint: templateRasterFingerprint(input),
+      profile: `template-${String(input.width)}x${String(input.height)}`,
+      algorithmVersion: TEMPLATE_RENDERER_VERSION,
+    });
+    const finalPath = path.join(this.#cacheDir, `kator-template-${key}.png`);
+    await this.#generateDerivedAtomically({
+      finalPath,
+      tmpPrefix: `kator-template-${key}`,
+      ext: 'png',
+      sourcePath: TEMPLATE_FONT_PATH,
+      fingerprint: TEMPLATE_FONT.sha256,
+      signal: input.signal,
+      produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
+        await assertDrawtextAvailable(this.#ffmpegBin);
+        const font = verifyTemplateFont();
+        const job = buildTemplateRasterJob(layout, tmpPath);
+        const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-template-'));
+        try {
+          writeTemplateScratch(scratch, job, font);
+          await runFfmpeg(job.args, {
+            ffmpegBin: this.#ffmpegBin,
+            signal: jobSignal,
+            timeoutMs: 30_000,
+            maxOutputPath: tmpPath,
+            maxOutputBytes: remainingCapacityBytes,
+            cwd: scratch,
+          });
+        } finally {
+          fs.rmSync(scratch, { recursive: true, force: true });
+        }
+        const png = readPngHeader(tmpPath);
+        if (!png || !png.rgba || png.width !== input.width || png.height !== input.height) {
+          throw new Error('TEMPLATE_RASTER_INVALID');
+        }
+      },
+    });
+    return { key, imagePath: finalPath };
+  }
+
+  async #ensureSheet(input: {
+    readonly sourcePath: string;
+    readonly fingerprint: string;
+    readonly profile: string;
+    readonly sampling:
+      | { readonly intervalSeconds: number }
+      | { readonly frameNumbers: readonly number[]; readonly logSelectedFrames: boolean };
+    readonly cols: number;
+    readonly rows: number;
+    readonly tileWidth: number;
+    readonly tileHeight: number;
+    /** Checks run before generation, inside the job slot; a cached sheet passed them already. */
+    readonly verify?: (signal: AbortSignal) => Promise<void>;
+    /** Checks FFmpeg's logged output before the sheet is published. */
+    readonly checkFrames?: (stderr: string) => void;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<{ readonly key: string; readonly imagePath: string }> {
     const key = buildDerivedCacheKey({
       fingerprint: input.fingerprint,
-      profile: `sheet-${String(tileWidth)}x${String(tileHeight)}-${String(cols)}x${String(rows)}-${String(intervalSeconds)}s`,
+      profile: input.profile,
       algorithmVersion: CONTACT_SHEET_ALGORITHM_VERSION,
     });
     const finalPath = path.join(this.#cacheDir, `kator-sheet-${key}.jpg`);
@@ -820,37 +1260,56 @@ export class MediaProxyManager {
       fingerprint: input.fingerprint,
       signal: input.signal,
       produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
+        await input.verify?.(jobSignal);
         const args = buildContactSheetFfmpegArgs({
           sourcePath: input.sourcePath,
           outputPath: tmpPath,
-          intervalSeconds,
-          cols,
-          rows,
-          tileWidth,
-          tileHeight,
+          ...input.sampling,
+          cols: input.cols,
+          rows: input.rows,
+          tileWidth: input.tileWidth,
+          tileHeight: input.tileHeight,
         });
-        await runFfmpeg(args, {
+        const stderr = await runFfmpeg(args, {
           ffmpegBin: this.#ffmpegBin,
           signal: jobSignal,
           maxOutputPath: tmpPath,
           maxOutputBytes: remainingCapacityBytes,
+          captureStderrBytes: input.checkFrames ? 256 * 1024 : 0,
         });
+        input.checkFrames?.(stderr);
       },
     });
-
-    return {
-      key,
-      fingerprint: input.fingerprint,
-      intervalSeconds,
-      cols,
-      rows,
-      tileWidth,
-      tileHeight,
-      frameCount,
-      durationSeconds: duration,
-      imagePath: finalPath,
-    };
+    return { key, imagePath: finalPath };
   }
+}
+
+/**
+ * One derived-media manager per open project, shared by the editor's media routes and the
+ * agent's read-only media tools so both use one cache, one job queue and one shutdown.
+ */
+const projectMediaManagers = new WeakMap<object, MediaProxyManager>();
+
+export function projectMediaManager(owner: object, projectId: string): MediaProxyManager {
+  let manager = projectMediaManagers.get(owner);
+  if (!manager) {
+    const safeProjectId = projectId.replace(/[^A-Za-z0-9._-]/g, '_');
+    manager = new MediaProxyManager({
+      cacheDir: path.join(os.tmpdir(), 'kator-derived-cache', safeProjectId),
+    });
+    projectMediaManagers.set(owner, manager);
+  }
+  return manager;
+}
+
+/** Cancels the project's running and queued derived-media jobs, if it has a manager. */
+export function cancelProjectMediaJobs(owner: object): void {
+  projectMediaManagers.get(owner)?.cancelAll();
+}
+
+/** Cancels the project's media jobs and awaits confirmed subprocess termination. */
+export async function cancelProjectMediaJobsAndWait(owner: object): Promise<void> {
+  await projectMediaManagers.get(owner)?.cancelAllAndWait();
 }
 
 function rejectJson(res: ServerResponse, status: number, code: string): void {
@@ -880,80 +1339,101 @@ export function serveDerivedFile(
     readonly acquireLease?: ((filePath: string) => () => void) | undefined;
   },
 ): void {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    rejectJson(res, 405, 'METHOD_NOT_ALLOWED');
-    return;
-  }
-  if (req.headers['sec-fetch-site'] === 'cross-site') {
-    rejectJson(res, 403, 'FORBIDDEN_ORIGIN');
-    return;
-  }
-  if (
-    input.projectId !== input.metadata.projectId ||
-    !input.signer.verify(input.url.searchParams.get('grant'), input.projectId, input.assetId)
-  ) {
-    rejectJson(res, 401, 'UNAUTHORIZED');
-    return;
-  }
-
-  let fd: number;
-  try {
-    fd = fs.openSync(input.filePath, fs.constants.O_RDONLY);
-  } catch {
-    rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
-    return;
-  }
-  let size: number;
-  try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) throw new Error('not a regular file');
-    size = stat.size;
-  } catch {
-    fs.closeSync(fd);
-    rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
-    return;
-  }
-
-  const headers: Record<string, string> = {
-    'content-type': input.contentType,
-    'accept-ranges': 'bytes',
-    'cache-control': 'private, no-store',
-    'x-content-type-options': 'nosniff',
-    'cross-origin-resource-policy': 'cross-origin',
-  };
-  const range = parseByteRange(
-    typeof req.headers.range === 'string' ? req.headers.range : undefined,
-    size,
-  );
-  if (range === 'unsatisfiable') {
-    fs.closeSync(fd);
-    res.writeHead(416, { ...headers, 'content-range': `bytes */${String(size)}` });
-    res.end();
-    return;
-  }
-  const start = range?.start ?? 0;
-  const end = range?.end ?? size - 1;
-  res.writeHead(range ? 206 : 200, {
-    ...headers,
-    'content-length': String(size === 0 ? 0 : end - start + 1),
-    ...(range ? { 'content-range': `bytes ${String(start)}-${String(end)}/${String(size)}` } : {}),
-  });
-  if (req.method === 'HEAD' || size === 0) {
-    fs.closeSync(fd);
-    res.end();
-    return;
-  }
   const releaseLease = input.acquireLease?.(input.filePath);
-  const stream = fs.createReadStream('', { fd, start, end, autoClose: true });
   const releaseOnce = () => releaseLease?.();
-  stream.on('error', () => {
-    releaseOnce();
-    res.destroy();
-  });
-  stream.on('close', releaseOnce);
-  res.on('close', () => {
-    releaseOnce();
-    stream.destroy();
-  });
-  stream.pipe(res);
+  let streamStarted = false;
+  let fd: number | undefined;
+  try {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      rejectJson(res, 405, 'METHOD_NOT_ALLOWED');
+      return;
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      rejectJson(res, 403, 'FORBIDDEN_ORIGIN');
+      return;
+    }
+    if (
+      input.projectId !== input.metadata.projectId ||
+      !input.signer.verify(input.url.searchParams.get('grant'), input.projectId, input.assetId)
+    ) {
+      rejectJson(res, 401, 'UNAUTHORIZED');
+      return;
+    }
+
+    try {
+      fd = fs.openSync(input.filePath, fs.constants.O_RDONLY);
+    } catch {
+      rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
+      return;
+    }
+    let size: number;
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) throw new Error('not a regular file');
+      size = stat.size;
+    } catch {
+      fs.closeSync(fd);
+      fd = undefined;
+      rejectJson(res, 404, 'DERIVED_MEDIA_UNAVAILABLE');
+      return;
+    }
+
+    const headers: Record<string, string> = {
+      'content-type': input.contentType,
+      'accept-ranges': 'bytes',
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+      'cross-origin-resource-policy': 'cross-origin',
+    };
+    const range = parseByteRange(
+      typeof req.headers.range === 'string' ? req.headers.range : undefined,
+      size,
+    );
+    if (range === 'unsatisfiable') {
+      fs.closeSync(fd);
+      fd = undefined;
+      res.writeHead(416, { ...headers, 'content-range': `bytes */${String(size)}` });
+      res.end();
+      return;
+    }
+    const start = range?.start ?? 0;
+    const end = range?.end ?? size - 1;
+    res.writeHead(range ? 206 : 200, {
+      ...headers,
+      'content-length': String(size === 0 ? 0 : end - start + 1),
+      ...(range
+        ? { 'content-range': `bytes ${String(start)}-${String(end)}/${String(size)}` }
+        : {}),
+    });
+    if (req.method === 'HEAD' || size === 0) {
+      fs.closeSync(fd);
+      fd = undefined;
+      res.end();
+      return;
+    }
+    const stream = fs.createReadStream('', { fd, start, end, autoClose: true });
+    fd = undefined;
+    streamStarted = true;
+    stream.on('error', () => {
+      releaseOnce();
+      res.destroy();
+    });
+    stream.on('close', releaseOnce);
+    res.on('close', () => {
+      releaseOnce();
+      stream.destroy();
+    });
+    stream.pipe(res);
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore best-effort descriptor cleanup on exceptional exit.
+      }
+    }
+    if (!streamStarted) {
+      releaseOnce();
+    }
+  }
 }

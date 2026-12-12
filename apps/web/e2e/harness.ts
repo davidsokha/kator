@@ -193,6 +193,40 @@ export class KatorProject {
     return (await this.snapshot()).metadata.activeRevision;
   }
 
+  /** Exports the current project revision via the server and returns the output MP4 path. */
+  async exportMp4(outputFilename = `e2e-export-${String(Date.now())}.mp4`): Promise<string> {
+    if (!this.conn) throw new Error('Server is not running');
+    const base = `${this.conn.serverUrl}/api/projects/${encodeURIComponent(this.conn.projectId)}`;
+    const headers = {
+      authorization: `Bearer ${this.conn.token}`,
+      'content-type': 'application/json',
+    };
+    const baseRevision = await this.revision();
+    const res = await fetch(`${base}/export`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ baseRevision, outputFilename }),
+    });
+    if (res.status !== 202) {
+      throw new Error(`Export start failed (${String(res.status)}): ${await res.text()}`);
+    }
+    const { jobId } = (await res.json()) as { jobId: string };
+    for (let i = 0; i < 300; i += 1) {
+      const statusRes = await fetch(`${base}/export/${encodeURIComponent(jobId)}`, { headers });
+      const job = (await statusRes.json()) as {
+        status: string;
+        outputPath?: string;
+        error?: string;
+      };
+      if (job.status === 'completed' && job.outputPath) return job.outputPath;
+      if (job.status === 'failed' || job.status === 'cancelled') {
+        throw new Error(`Export ${job.status}: ${job.error ?? 'unknown'}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('Export did not settle');
+  }
+
   async clip(clipId: string) {
     const snap = await this.snapshot();
     for (const track of snap.document.tracks) {
@@ -265,7 +299,22 @@ export async function waitForMediaSettled(page: Page): Promise<void> {
         page.evaluate(() => {
           const images = Array.from(document.images);
           const videos = Array.from(document.querySelectorAll('video'));
+          // The synthetic video clips must finish loading their CSS sprite. Image() loads
+          // are outside document.images; accepting their thumbnail fallback races screenshots.
+          const videoClips = Array.from(document.querySelectorAll('.kator-timeline-clip')).filter(
+            (clip) =>
+              /^(bars a|bars b|pattern c) on /.test(clip.getAttribute('aria-label') ?? '') &&
+              !clip.classList.contains('kator-timeline-clip--missing'),
+          );
           return (
+            videoClips.every((clip) =>
+              clip.querySelector('.kator-timeline-clip__filmstrip--tiles'),
+            ) &&
+            videoClips.every(
+              (clip) =>
+                !(clip.getAttribute('aria-label') ?? '').startsWith('bars a on ') ||
+                clip.querySelector('.kator-timeline-clip__audio-strip'),
+            ) &&
             images.every((img) => img.complete) &&
             videos.every((video) => !video.currentSrc || video.readyState >= 2)
           );

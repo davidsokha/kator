@@ -239,3 +239,142 @@ test.describe('locks', () => {
     expect(await project.revision()).toBe(revision);
   });
 });
+
+test.describe('insert and remove', () => {
+  test('Delete leaves a gap, undo restores, and media selection cannot delete timeline clips', async ({
+    page,
+    project,
+  }) => {
+    await openEditor(page);
+    await clip(page, 'bars a').click();
+    const before = await project.revision();
+    await page.keyboard.press('Delete');
+    await expectExactlyOneRevision(project, before);
+    expect(
+      (await project.snapshot()).document.tracks
+        .flatMap((t) => t.clips)
+        .some((c) => c.id === 'clip-01'),
+    ).toBe(false);
+    expect((await project.clip('clip-02')).at.ticks).toBe('120');
+    const removed = await project.revision();
+    await page.keyboard.press('Control+z');
+    await expectExactlyOneRevision(project, removed);
+    expect((await project.clip('clip-01')).at.ticks).toBe('0');
+    await page.getByRole('option').first().click();
+    const restored = await project.revision();
+    await page.keyboard.press('Delete');
+    await expectNoRevision(project, restored);
+  });
+
+  test('Delete undo preserves edits accepted by another client', async ({ page, project }) => {
+    await openEditor(page);
+    await clip(page, 'bars a').click();
+    const before = await project.revision();
+    await page.keyboard.press('Delete');
+    const deletion = await expectExactlyOneRevision(project, before);
+    expect(
+      await project.postEdit(deletion, [
+        {
+          kind: 'move',
+          clipId: 'clip-02',
+          trackId: 'v1',
+          at: { ticks: '150', rateNumerator: 30, rateDenominator: 1 },
+        },
+      ]),
+    ).toBe(200);
+    const newer = await project.revision();
+    await page.keyboard.press('Control+z');
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Later edits are protected' }),
+    ).toBeVisible();
+    expect(await project.revision()).toBe(newer);
+    expect((await project.clip('clip-02')).at.ticks).toBe('150');
+    expect(
+      (await project.snapshot()).document.tracks
+        .flatMap((t) => t.clips)
+        .some((c) => c.id === 'clip-01'),
+    ).toBe(false);
+  });
+
+  test('undo and redo cross deletion, move, and trim checkpoints', async ({ page, project }) => {
+    await openEditor(page);
+    let revision = await project.revision();
+    const edit = async (key: string) => {
+      await page.keyboard.press(key);
+      revision = await expectExactlyOneRevision(project, revision);
+    };
+    await clip(page, 'bars a').click();
+    await edit('Delete');
+    await clip(page, 'bars b').click();
+    await edit(',');
+    await seek(page, 5);
+    await edit('w');
+    const edited = await project.clip('clip-02');
+    expect(edited.at.ticks).toBe('119');
+    expect(edited.sourceOut.ticks).toBe('31');
+
+    await edit('Control+z');
+    expect((await project.clip('clip-02')).sourceOut.ticks).toBe('90');
+    await edit('Control+z');
+    expect((await project.clip('clip-02')).at.ticks).toBe('120');
+    await edit('Control+z');
+    expect((await project.clip('clip-01')).at.ticks).toBe('0');
+
+    await edit('Control+Shift+z');
+    expect(
+      (await project.snapshot()).document.tracks
+        .flatMap((track) => track.clips)
+        .some((clip) => clip.id === 'clip-01'),
+    ).toBe(false);
+    await edit('Control+Shift+z');
+    await edit('Control+Shift+z');
+    expect(await project.clip('clip-02')).toEqual(edited);
+  });
+
+  test('media drag and keyboard insertion each create one accepted revision', async ({
+    page,
+    project,
+  }) => {
+    await openEditor(page);
+    const before = await project.revision();
+    const source = page.getByRole('option').first();
+    const lane = page.locator('.kator-timeline-track-lane').first();
+    await source.dragTo(lane, { targetPosition: { x: 540, y: 20 } });
+    await expectExactlyOneRevision(project, before);
+    expect((await project.snapshot()).document.tracks.flatMap((t) => t.clips)).toHaveLength(5);
+    await source.click();
+    const dragged = await project.revision();
+    await page.keyboard.press('i');
+    await expectExactlyOneRevision(project, dragged);
+    expect((await project.snapshot()).document.tracks.flatMap((t) => t.clips)).toHaveLength(6);
+  });
+});
+
+test('foreign media drops and cancelled media drags create no revision', async ({
+  page,
+  project,
+}) => {
+  await openEditor(page);
+  const before = await project.revision();
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.setData(
+      'application/x-kator-media',
+      JSON.stringify({ projectId: 'another-project', mediaId: 'asset-01' }),
+    );
+    return data;
+  });
+  await page
+    .locator('.kator-timeline-track-lane')
+    .first()
+    .dispatchEvent('drop', { dataTransfer: transfer });
+  await transfer.dispose();
+  const source = page.getByRole('option').first();
+  const point = await center(source);
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.move(point.x + 40, point.y + 40, { steps: 5 });
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expectNoRevision(project, before);
+});

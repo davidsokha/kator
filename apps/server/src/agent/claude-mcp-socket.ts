@@ -17,7 +17,11 @@ export interface KatorMcpTool {
 export type KatorMcpCall = (
   name: string,
   args: Readonly<Record<string, unknown>>,
-) => Promise<{ readonly isError: boolean; readonly text: string }>;
+) => Promise<{
+  readonly isError: boolean;
+  readonly text: string;
+  readonly image?: { readonly mimeType: string; readonly base64: string };
+}>;
 
 export const MAX_MCP_LINE_BYTES = 1024 * 1024;
 
@@ -106,7 +110,16 @@ export async function handleMcpMessage(
     return {
       jsonrpc: '2.0',
       id,
-      result: { isError: outcome.isError, content: [{ type: 'text', text: outcome.text }] },
+      result: {
+        isError: outcome.isError,
+        content: [
+          { type: 'text', text: outcome.text },
+          // MCP image content: Claude receives the picture itself, not a path to it.
+          ...(outcome.image
+            ? [{ type: 'image', data: outcome.image.base64, mimeType: outcome.image.mimeType }]
+            : []),
+        ],
+      },
     };
   }
   return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } };

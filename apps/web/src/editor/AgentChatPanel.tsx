@@ -53,7 +53,7 @@ export interface AgentChatPanelProps {
   readonly settingsOpen: boolean;
   readonly onSettingsOpenChange: (open: boolean) => void;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
-  readonly provider: ProviderKind;
+  readonly provider: ProviderKind | null;
   readonly model: string;
   readonly prompt: string;
   readonly consentGranted: boolean;
@@ -80,7 +80,8 @@ export interface AgentChatPanelProps {
   readonly onSendMessage: (overridePrompt?: string) => void;
   readonly onCancelSession: () => void;
   readonly onNewChat: () => void;
-  readonly onApproveProposal: (proposalId: string) => void;
+  readonly onApproveProposal?: ((proposalId: string) => void) | undefined;
+  readonly onReviewProposal: (proposalId: string) => void;
   readonly onRejectProposal: (proposalId: string) => void;
 }
 
@@ -89,16 +90,18 @@ const SUGGESTIONS = ['Make the intro shorter', 'Cut a 15-second version'] as con
 const TOOL_LABELS: Record<string, string> = {
   get_project_summary: 'Read the project',
   find_shots: 'Looked through the shots',
+  get_contact_sheet: 'Looked at a contact sheet',
   propose_revision: 'Proposed an edit',
+  assemble_rough_cut: 'Assembled a rough cut',
 };
 
 /** What the provider receives once the user allows it; shown before the first message. */
 const CONSENT_TEXT: Record<ProviderKind, string> = {
   mock: 'The mock agent runs on this computer and sends nothing out.',
   codex:
-    'Your messages and the project details the agent reads go to Codex CLI, using your own OpenAI account.',
+    'Your messages, the project details the agent reads and any contact sheets it requests (small still frames sampled from your footage) go to Codex CLI, using your own OpenAI account.',
   claude:
-    'Your messages and the project details the agent reads go to Claude Code CLI, using your own Anthropic account.',
+    'Your messages, the project details the agent reads and any contact sheets it requests (small still frames sampled from your footage) go to Claude Code CLI, using your own Anthropic account.',
 };
 
 const COMPOSER_MAX_HEIGHT_PX = 160;
@@ -181,17 +184,20 @@ function ProposalCard({
   proposal,
   activeRevision,
   hasUnreconciled,
-  onAccept,
+  onReview,
   onReject,
 }: {
   readonly proposal: ProposalRecord;
   readonly activeRevision: string;
   readonly hasUnreconciled: boolean;
-  readonly onAccept: () => void;
+  readonly onReview: () => void;
   readonly onReject: () => void;
 }) {
   const clipCount = proposal.diff.affectedClipIds.length;
-  const warnings = proposal.diff.diagnostics.length;
+  const repairs = proposal.diff.diagnostics.filter(
+    (d) => d.code === 'REPAIR_APPLIED' || d.severity === 'info',
+  ).length;
+  const warnings = proposal.diff.diagnostics.length - repairs;
   const blocked = blockedReason(proposal, activeRevision, hasUnreconciled);
   const status = proposal.status === 'reviewable' && blocked ? 'stale' : proposal.status;
 
@@ -210,13 +216,14 @@ function ProposalCard({
         <p className="kator-chat-proposal__summary">
           Changes {plural(clipCount, 'clip')} · {describeLengthChange(proposal.diff.deltaSeconds)}
           {warnings > 0 ? ` · ${plural(warnings, 'warning')}` : ''}
+          {repairs > 0 ? ` · ${plural(repairs, 'repair')}` : ''}
         </p>
       )}
       {blocked ? <p className="kator-chat-proposal__note">{blocked}</p> : null}
       {proposal.status === 'reviewable' ? (
         <div className="kator-chat-proposal__actions">
-          <Button size="sm" variant="primary" disabled={blocked !== null} onClick={onAccept}>
-            Accept
+          <Button size="sm" variant="primary" onClick={onReview}>
+            Review changes
           </Button>
           <Button size="sm" variant="secondary" onClick={onReject}>
             Reject
@@ -300,7 +307,7 @@ export function AgentChatPanel({
   onSendMessage,
   onCancelSession,
   onNewChat,
-  onApproveProposal,
+  onReviewProposal,
   onRejectProposal,
 }: AgentChatPanelProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -342,7 +349,13 @@ export function AgentChatPanel({
 
   const connectionReady =
     connected && Boolean(token.trim()) && Boolean(serverUrl.trim()) && Boolean(projectId.trim());
-  const canSend = connectionReady && consentGranted && Boolean(prompt.trim()) && !isRunning;
+  const canSend =
+    connectionReady &&
+    provider !== null &&
+    Boolean(model.trim()) &&
+    consentGranted &&
+    Boolean(prompt.trim()) &&
+    !isRunning;
 
   const proposalById = new Map(proposals.map((p) => [p.proposalId, p]));
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
@@ -429,24 +442,32 @@ export function AgentChatPanel({
           <div className="kator-chat-empty">
             {connectionReady ? (
               <>
-                <h2 className="kator-chat-empty__title">Edit with the agent</h2>
-                <p>
-                  Describe the cut or pacing you want. The agent proposes it, and you accept or
-                  reject.
-                </p>
-                <div className="kator-chat-suggestions">
-                  {SUGGESTIONS.map((text) => (
-                    <button
-                      key={text}
-                      type="button"
-                      className="kator-chat-suggestion"
-                      onClick={() => applySuggestion(text)}
-                    >
-                      <span>{text}</span>
-                      <ArrowRightIcon size={12} className="kator-chat-suggestion__arrow" />
-                    </button>
-                  ))}
-                </div>
+                <h2 className="kator-chat-empty__title">
+                  {provider ? 'Edit with the agent' : 'No agent providers available'}
+                </h2>
+                {provider ? (
+                  <>
+                    <p>
+                      Describe the cut or pacing you want. The agent proposes it, and you accept or
+                      reject.
+                    </p>
+                    <div className="kator-chat-suggestions">
+                      {SUGGESTIONS.map((text) => (
+                        <button
+                          key={text}
+                          type="button"
+                          className="kator-chat-suggestion"
+                          onClick={() => applySuggestion(text)}
+                        >
+                          <span>{text}</span>
+                          <ArrowRightIcon size={12} className="kator-chat-suggestion__arrow" />
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <p>You can keep editing manually.</p>
+                )}
               </>
             ) : (
               <>
@@ -494,7 +515,7 @@ export function AgentChatPanel({
                     proposal={proposal}
                     activeRevision={activeRevision}
                     hasUnreconciled={hasUnreconciled}
-                    onAccept={() => onApproveProposal(proposal.proposalId)}
+                    onReview={() => onReviewProposal(proposal.proposalId)}
                     onReject={() => onRejectProposal(proposal.proposalId)}
                   />
                 ) : null}
@@ -528,7 +549,7 @@ export function AgentChatPanel({
 
       <div className="kator-chat-composer">
         <div className="kator-chat-input">
-          {connectionReady && !consentGranted ? (
+          {connectionReady && provider && !consentGranted ? (
             <div className="kator-chat-input__consent" role="group" aria-label="Agent permission">
               <p>{CONSENT_TEXT[provider]}</p>
               <Button size="sm" variant="ghost" onClick={() => onConsentChange(true)}>
@@ -542,26 +563,32 @@ export function AgentChatPanel({
             rows={1}
             aria-label="Message the agent"
             placeholder={
-              connectionReady ? 'Describe what to change…' : 'Connect to a project first'
+              !connectionReady
+                ? 'Connect to a project first'
+                : provider
+                  ? 'Describe what to change…'
+                  : 'No agent providers available'
             }
-            disabled={!connectionReady}
+            disabled={!connectionReady || !provider}
             value={prompt}
             onChange={(e) => onPromptChange(e.target.value)}
             onKeyDown={handleComposerKeyDown}
           />
           <div className="kator-chat-input__footer">
-            <Select
-              ariaLabel="Agent provider"
-              size="sm"
-              placement="top"
-              className="kator-chat-provider"
-              value={provider}
-              options={providerOptions}
-              disabled={isRunning}
-              onChange={onProviderChange}
-            />
+            {provider ? (
+              <Select
+                ariaLabel="Agent provider"
+                size="sm"
+                placement="top"
+                className="kator-chat-provider"
+                value={provider}
+                options={providerOptions}
+                disabled={isRunning}
+                onChange={onProviderChange}
+              />
+            ) : null}
             <span className="kator-chat-input__model" title="Model (change in connection settings)">
-              {model}
+              {provider ? model || 'Set a model in connection settings' : ''}
             </span>
             {isRunning ? (
               <IconButton

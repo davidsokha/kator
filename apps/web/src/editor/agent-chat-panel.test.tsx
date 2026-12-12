@@ -83,7 +83,7 @@ function renderPanel(overrides: Partial<AgentChatPanelProps> = {}) {
     onSendMessage: vi.fn(),
     onCancelSession: vi.fn(),
     onNewChat: vi.fn(),
-    onApproveProposal: vi.fn(),
+    onReviewProposal: vi.fn(),
     onRejectProposal: vi.fn(),
     ...overrides,
   };
@@ -155,26 +155,26 @@ describe('AgentChatPanel', () => {
     );
   });
 
-  it('presents a proposal in plain words and accepts or rejects it', () => {
+  it('presents a proposal in plain words and routes review or rejection', () => {
     const props = renderPanel({ messages: MESSAGES });
     const card = screen.getByRole('region', { name: 'Proposed edit' });
     expect(card.textContent).toContain('Ready to review');
     expect(card.textContent).toContain('Changes 2 clips · length −1.2s');
     expect(card.textContent).not.toContain('prop-1');
-    fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
-    expect(props.onApproveProposal).toHaveBeenCalledWith('prop-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+    expect(props.onReviewProposal).toHaveBeenCalledWith('prop-1');
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
     expect(props.onRejectProposal).toHaveBeenCalledWith('prop-1');
   });
 
-  it('explains why an out-of-date proposal cannot be accepted', () => {
+  it('explains why an out-of-date proposal cannot be accepted while still allowing review', () => {
     renderPanel({ messages: MESSAGES, activeRevision: 'rev-0004' });
     const card = screen.getByRole('region', { name: 'Proposed edit' });
     expect(card.textContent).toContain('Out of date');
     expect(card.textContent).toContain('The project changed after this was proposed');
-    expect((screen.getByRole('button', { name: 'Accept' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Review changes' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   it('says why an invalid proposal cannot be applied instead of counting warnings', () => {
@@ -195,7 +195,7 @@ describe('AgentChatPanel', () => {
     expect(card.textContent).toContain('Not valid');
     expect(card.textContent).toContain("goes past the end of a clip's source media");
     expect(card.textContent).not.toContain('warning');
-    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Review changes' })).toBeNull();
   });
 
   it('asks for permission in plain words before the first message, per provider', () => {
@@ -203,6 +203,8 @@ describe('AgentChatPanel', () => {
     expect(
       screen.getByText(/go to Claude Code CLI, using your own Anthropic account/),
     ).toBeTruthy();
+    // Sampled frames can leave the computer, so the consent says so.
+    expect(screen.getByText(/still frames sampled from your footage/)).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
     expect(props.onConsentChange).toHaveBeenCalledWith(true);

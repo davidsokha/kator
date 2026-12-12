@@ -1,0 +1,329 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { RationalTime } from '@kator/contracts';
+import { rationalTimeToSeconds, subtractRationalTime, templateOpacity } from '@kator/core';
+import { AlertTriangleIcon } from '../ui/icons.js';
+import { StatusBadge } from '../ui/primitives.js';
+import {
+  clipCoversTime,
+  type TimelineClipView,
+  type WorkspaceProjectView,
+} from './workspace-store.js';
+
+/** A template PNG and the template's own duration, both as the server uses them for export. */
+export interface TemplateImage {
+  readonly image: Blob;
+  readonly durationSeconds: number;
+}
+
+/**
+ * Fetches a template's PNG for one revision. The server draws it with the same renderer and
+ * cache as export; a refusal carries the server's error code.
+ */
+export type TemplateImageLoader = (
+  clipId: string,
+  revision: string,
+  signal: AbortSignal,
+) => Promise<TemplateImage>;
+
+/** At most this many template PNGs are held per revision: those on screen first, then nearest. */
+export const MAX_LOADED_TEMPLATES = 12;
+/** Requests in flight at once, so a burst of templates cannot fill the server's job queue. */
+export const MAX_CONCURRENT_TEMPLATE_LOADS = 2;
+/** Back-off before retrying when the server's media queue is full or the request failed. */
+export const TEMPLATE_RETRY_DELAYS_MS: readonly number[] = [250, 500, 1000, 2000, 4000];
+/** After those, the busy state is shown and the load is retried at this slower interval. */
+export const TEMPLATE_BUSY_RETRY_MS = 10_000;
+
+export interface ActiveTemplate {
+  readonly clip: TimelineClipView;
+  /** Seconds into the template's own time. */
+  readonly localSeconds: number;
+}
+
+function visualClipsInOrder(
+  project: WorkspaceProjectView,
+  playhead: RationalTime,
+): TimelineClipView[] {
+  const trackOrder = new Map<string, number>();
+  const tracks = new Map(project.tracks.map((track) => [track.id, track]));
+  project.tracks.forEach((track, index) => {
+    if (track.kind !== 'audio' && !track.hidden) {
+      trackOrder.set(track.id, index);
+    }
+  });
+  return project.clips
+    .map((clip, clipIndex) => ({ clip, clipIndex, trackIdx: trackOrder.get(clip.trackId) }))
+    .filter(
+      (entry): entry is { clip: TimelineClipView; clipIndex: number; trackIdx: number } =>
+        entry.trackIdx !== undefined &&
+        Boolean(tracks.get(entry.clip.trackId)) &&
+        clipCoversTime(entry.clip, playhead),
+    )
+    .sort((a, b) => a.trackIdx - b.trackIdx || a.clipIndex - b.clipIndex)
+    .map((entry) => entry.clip);
+}
+
+/**
+ * Unified composition-order z-index (0, 1, 2, ...) across all active non-hidden visual clips
+ * (videos, transparent images, and templates) so stacking matches export.
+ */
+export function compositionZOrder(
+  project: WorkspaceProjectView,
+  playhead: RationalTime,
+): ReadonlyMap<string, number> {
+  const order = new Map<string, number>();
+  visualClipsInOrder(project, playhead).forEach((clip, index) => {
+    order.set(clip.id, index);
+  });
+  return order;
+}
+
+/**
+ * Templates drawn at `playhead`, bottom to top, by the export's rules: the half-open clip
+ * interval, hidden tracks left out, and composition order (track, then clip) for stacking. An
+ * opaque video clip covers the whole stage in export, so templates below the topmost active
+ * video are covered; transparent images do not hide templates beneath them.
+ */
+export function activeTemplates(
+  project: WorkspaceProjectView,
+  playhead: RationalTime,
+): ActiveTemplate[] {
+  const mediaById = new Map(project.media.map((item) => [item.id, item]));
+  const ordered = visualClipsInOrder(project, playhead);
+  let topOpaqueVideo = -1;
+  ordered.forEach((clip, index) => {
+    if (!clip.template && mediaById.get(clip.mediaId)?.kind === 'video') {
+      topOpaqueVideo = index;
+    }
+  });
+  const out: ActiveTemplate[] = [];
+  ordered.forEach((clip, index) => {
+    if (!clip.template || index < topOpaqueVideo) return;
+    const sourceIn = clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0;
+    const localSeconds =
+      sourceIn + rationalTimeToSeconds(subtractRationalTime(playhead, clip.startTime));
+    out.push({ clip, localSeconds });
+  });
+  return out;
+}
+
+type ImageEntry =
+  | { readonly status: 'loading' }
+  | { readonly status: 'ready'; readonly url: string; readonly durationSeconds: number }
+  | { readonly status: 'error'; readonly message: string };
+
+function errorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  // fetch rejects with a TypeError when the request itself failed.
+  return err instanceof TypeError ? 'NETWORK_ERROR' : 'TEMPLATE_RENDER_FAILED';
+}
+
+const TRANSIENT_CODES = new Set(['MEDIA_JOB_QUEUE_FULL', 'NETWORK_ERROR']);
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
+/**
+ * Template layer of the preview monitor: one `<img>` per template on screen, its opacity
+ * computed from the playhead on every render (never a CSS transition or timer), so scrubbing
+ * either way shows what export draws. Images are keyed by clip and revision; an image from
+ * another revision is never shown. Loads are prioritized, bounded and retried while the
+ * server is busy; nothing waits without a visible state.
+ */
+export function TemplateOverlays({
+  project,
+  playhead,
+  loadImage,
+  zIndexByClipId,
+}: {
+  readonly project: WorkspaceProjectView;
+  readonly playhead: RationalTime;
+  readonly loadImage?: TemplateImageLoader | undefined;
+  readonly zIndexByClipId?: ReadonlyMap<string, number> | undefined;
+}) {
+  const [images, setImages] = useState<ReadonlyMap<string, ImageEntry>>(() => new Map());
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+  const revision = project.revision;
+  const active = activeTemplates(project, playhead);
+  // The topmost templates are drawn when more overlap than can be held.
+  const drawn = active.slice(-MAX_LOADED_TEMPLATES);
+  const activeKey = drawn.map((entry) => entry.clip.id).join('\n');
+  const playheadSeconds = rationalTimeToSeconds(playhead);
+  // Coarse playhead buckets keep the nearest set current without refetching every frame.
+  const playheadBucket = Math.floor(playheadSeconds / 5);
+
+  // Load order: templates on screen, then the nearest others, up to the limit.
+  const wanted = useMemo(() => {
+    const onScreen = activeKey ? activeKey.split('\n') : [];
+    const taken = new Set(onScreen);
+    const bucketStart = playheadBucket * 5;
+    const others = project.clips
+      .filter((clip) => clip.template && !taken.has(clip.id))
+      .map((clip) => {
+        const start = rationalTimeToSeconds(clip.startTime);
+        const end = start + rationalTimeToSeconds(clip.durationTime);
+        const distance = bucketStart < start ? start - bucketStart : Math.max(0, bucketStart - end);
+        return { id: clip.id, distance };
+      })
+      .sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id))
+      .map((entry) => entry.id);
+    return [...onScreen, ...others].slice(0, MAX_LOADED_TEMPLATES).join('\n');
+  }, [project.clips, activeKey, playheadBucket]);
+
+  useEffect(() => {
+    if (!loadImage) return;
+    const ids = wanted ? wanted.split('\n') : [];
+    const controller = new AbortController();
+    const { signal } = controller;
+    const keyOf = (id: string) => `${id}@${revision}`;
+    const keep = new Set(ids.map(keyOf));
+    setImages((prev) => {
+      const next = new Map<string, ImageEntry>();
+      for (const [key, entry] of prev) {
+        if (keep.has(key)) next.set(key, entry);
+        else if (entry.status === 'ready') URL.revokeObjectURL(entry.url);
+      }
+      for (const key of keep) if (!next.has(key)) next.set(key, { status: 'loading' });
+      return next;
+    });
+    const set = (key: string, entry: ImageEntry) =>
+      setImages((prev) => {
+        if (!prev.has(key) || prev.get(key)?.status === 'ready') {
+          if (entry.status === 'ready') URL.revokeObjectURL(entry.url);
+          return prev;
+        }
+        return new Map(prev).set(key, entry);
+      });
+
+    // Already loaded or failed for this revision: not fetched again by this pass.
+    const queue = ids.filter((id) => imagesRef.current.get(keyOf(id))?.status !== 'ready');
+    const load = async (id: string) => {
+      const key = keyOf(id);
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          const result = await loadImage(id, revision, signal);
+          if (signal.aborted) return;
+          set(key, {
+            status: 'ready',
+            url: URL.createObjectURL(result.image),
+            durationSeconds: result.durationSeconds,
+          });
+          return;
+        } catch (err) {
+          if (signal.aborted) return;
+          const code = errorCode(err);
+          // The editor is about to receive the newer revision; it will ask again then.
+          if (code === 'STALE_REVISION') return;
+          if (TRANSIENT_CODES.has(code)) {
+            const delay = TEMPLATE_RETRY_DELAYS_MS[attempt];
+            if (delay === undefined) {
+              // Shown, not silent: the badge stays until the server has room.
+              set(key, {
+                status: 'error',
+                message: 'Kator is busy preparing other media; the preview keeps trying.',
+              });
+            }
+            await wait(delay ?? TEMPLATE_BUSY_RETRY_MS, signal);
+            if (signal.aborted) return;
+            continue;
+          }
+          set(key, {
+            status: 'error',
+            message:
+              err instanceof Error && err.message
+                ? err.message
+                : 'The template could not be drawn.',
+          });
+          return;
+        }
+      }
+    };
+    const worker = async () => {
+      for (let id = queue.shift(); id !== undefined && !signal.aborted; id = queue.shift()) {
+        await load(id);
+      }
+    };
+    for (let i = 0; i < MAX_CONCURRENT_TEMPLATE_LOADS; i += 1) void worker();
+    return () => controller.abort();
+  }, [loadImage, revision, wanted]);
+
+  // Release every object URL when the monitor goes away.
+  useEffect(
+    () => () => {
+      for (const entry of imagesRef.current.values()) {
+        if (entry.status === 'ready') URL.revokeObjectURL(entry.url);
+      }
+    },
+    [],
+  );
+
+  if (active.length === 0) return null;
+  let pending = false;
+  let failure: { label: string; message: string } | null = null;
+  const layers = drawn.map(({ clip, localSeconds }) => {
+    const entry = images.get(`${clip.id}@${revision}`);
+    if (!entry || entry.status === 'loading') {
+      pending = true;
+      return null;
+    }
+    if (entry.status === 'error') {
+      failure ??= { label: clip.label, message: entry.message };
+      return null;
+    }
+    return (
+      <img
+        key={clip.id}
+        src={entry.url}
+        alt=""
+        aria-hidden="true"
+        className="kator-preview-template"
+        data-template-clip={clip.id}
+        style={{
+          opacity: templateOpacity(localSeconds, entry.durationSeconds),
+          zIndex: zIndexByClipId?.get(clip.id),
+        }}
+      />
+    );
+  });
+  const status = failure as { label: string; message: string } | null;
+  const omitted = active.length - drawn.length;
+  return (
+    <>
+      {layers}
+      {status ? (
+        <div className="kator-preview-template-status" role="status" title={status.message}>
+          <StatusBadge
+            tone="danger"
+            icon={<AlertTriangleIcon size={12} />}
+            label={`Template unavailable: ${status.label}`}
+          />
+        </div>
+      ) : omitted > 0 ? (
+        <div className="kator-preview-template-status" role="status">
+          <StatusBadge
+            tone="warning"
+            label={`Preview shows the top ${String(MAX_LOADED_TEMPLATES)} of ${String(active.length)} overlapping templates; export draws all`}
+          />
+        </div>
+      ) : pending ? (
+        <div className="kator-preview-template-status" role="status">
+          <StatusBadge tone="neutral" label="Preparing template" />
+        </div>
+      ) : null}
+    </>
+  );
+}

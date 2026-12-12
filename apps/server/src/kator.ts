@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { launcherProviderOptions } from './agent/launcher-providers.js';
 import { SessionManager } from './agent/session-manager.js';
 import {
   createDefaultServerConfig,
@@ -52,6 +53,7 @@ async function main(): Promise<void> {
   const port = parsePort(values.port, 4173);
   const webPort = parsePort(values['web-port'], 5173);
   const stateDir = resolveStateDir();
+  const providers = launcherProviderOptions();
 
   let manager;
   let runtimeDir: string;
@@ -105,12 +107,7 @@ async function main(): Promise<void> {
     }
   }
 
-  // Agent sessions are not connected yet: no provider is registered, so a session request is
-  // refused with PROVIDER_UNAVAILABLE rather than run against a mock or a live provider.
-  const sessionManager = new SessionManager(manager, {
-    adapters: [],
-    policy: { allowLiveExecution: false },
-  });
+  const sessionManager = new SessionManager(manager, providers);
   const token = createLoopbackCapabilityToken();
   const handle = await startLocalServer(createDefaultServerConfig(port, token, [port, webPort]), {
     projectManager: manager,
@@ -132,16 +129,28 @@ async function main(): Promise<void> {
     ].join('\n'),
   );
 
+  let shuttingDown = false;
   const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     try {
       fs.rmSync(connectionFile, { force: true });
     } catch {
       // The file is recreated on the next start.
     }
-    void handle.close().finally(() => {
-      manager.close();
-      process.exit(0);
-    });
+    void handle
+      .close()
+      .finally(() => sessionManager.cancelActiveSessions())
+      .then(
+        () => {
+          manager.close();
+          process.exit(0);
+        },
+        () => {
+          manager.close();
+          process.exit(1);
+        },
+      );
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
