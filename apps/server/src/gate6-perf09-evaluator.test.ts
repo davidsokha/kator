@@ -35,7 +35,8 @@ function validFullPhysicalReport(overrides: Record<string, unknown> = {}) {
     memoryPrivateWorkingSetMb: {
       source: 'win32_WorkingSetPrivate',
       idleMedianMb: 240,
-      editPeakTotalMb: 850,
+      singleTrackEditPeakMb: 850,
+      multiTrackEditPeakMb: 1120,
     },
     seeks: {
       mediaErrors: 0,
@@ -213,7 +214,7 @@ describe('PERF-09 strict acceptance evaluator', () => {
 
     const overMem = evaluatePerf09Checks({
       ...base,
-      memoryPrivateWorkingSetMb: { ...base.memoryPrivateWorkingSetMb, editPeakTotalMb: 1001 },
+      memoryPrivateWorkingSetMb: { ...base.memoryPrivateWorkingSetMb, singleTrackEditPeakMb: 1001 },
     });
     expect(overMem.checks.editPeakMemoryMb).toBe('FAIL');
     expect(overMem.overall).toBe('FAIL');

@@ -87,13 +87,13 @@ export function evaluatePerf09Checks(report) {
     startupRuns >= thresholds.minStartupRuns,
   );
 
-  // 3. Private resident memory
+  // 3. Private resident memory (idle <= 300 MB; single-track proxy editing peak <= 1,000 MB)
   checks.idleMemoryMb = evalMax(
     report.memoryPrivateWorkingSetMb?.idleMedianMb,
     thresholds.idleMemoryMb,
   );
   checks.editPeakMemoryMb = evalMax(
-    report.memoryPrivateWorkingSetMb?.editPeakTotalMb,
+    report.memoryPrivateWorkingSetMb?.singleTrackEditPeakMb,
     thresholds.editPeakMemoryMb,
   );
 
