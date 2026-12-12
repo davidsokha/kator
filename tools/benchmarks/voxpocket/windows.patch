@@ -1,0 +1,66 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index d32db92..e60be9a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -16,9 +16,9 @@ if(NOT CMAKE_BUILD_TYPE)
+ endif()
+ 
+ # Compiler flags
+-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra")
++set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /utf-8 /D_USE_MATH_DEFINES /DNOMINMAX /EHsc /bigobj")
+ set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
+-set(CMAKE_CXX_FLAGS_RELEASE "-O3")
++set(CMAKE_CXX_FLAGS_RELEASE "/O2 /DNDEBUG /MD")
+ 
+ find_package(Threads REQUIRED)
+ 
+@@ -163,3 +163,5 @@ install(TARGETS voxcpm
+ install(DIRECTORY include/voxcpm
+     DESTINATION include
+ )
++
++target_compile_features(voxcpm PUBLIC cxx_std_20)
+diff --git a/examples/voxcpm_tts.cpp b/examples/voxcpm_tts.cpp
+index 3145617..e06adbc 100644
+--- a/examples/voxcpm_tts.cpp
++++ b/examples/voxcpm_tts.cpp
+@@ -1227,7 +1227,16 @@ PreparedInputs prepare_inputs(const Options& options,
+ }  // namespace
+ }  // namespace voxcpm
+ 
+-int main(int argc, char** argv) {
++#include <codecvt>
++#include <locale>
++int wmain(int argc, wchar_t** wide) {
++    std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> utf8;
++    std::vector<std::string> args;
++    for (int i=0;i<argc;++i) args.push_back(utf8.to_bytes(wide[i]));
++    std::vector<char*> ptrs;
++    for (auto& arg: args) ptrs.push_back(arg.data());
++    ptrs.push_back(nullptr);
++    char** argv=ptrs.data();
+     using namespace voxcpm;
+ 
+     try {
+@@ -1330,7 +1339,7 @@ int main(int argc, char** argv) {
+                                          options.cfg_value);
+             }
+ 
+-            std::mt19937 rng(std::random_device{}());
++            std::mt19937 rng(4101);
+             std::vector<float> generated_steps;
+             generated_steps.reserve(static_cast<size_t>(max_len) * patch_size * feat_dim);
+             std::vector<float> noise;
+diff --git a/src/server_common.cpp b/src/server_common.cpp
+index 6542cb4..f64db5e 100644
+--- a/src/server_common.cpp
++++ b/src/server_common.cpp
+@@ -1009,7 +1009,7 @@ SynthesisResult VoxCPMServiceCore::synthesize_locked(const SynthesisRequest& req
+         std::cerr << "[tts] prefill done seq_len=" << seq_len << " attempt=" << (attempt + 1) << "\n";
+         const bool use_output_pool_timeline = should_use_output_pool_timeline(state, has_reference_audio, seq_len);
+ 
+-        std::mt19937 rng(std::random_device{}());
++        std::mt19937 rng(4101);
+         std::vector<float> generated_steps;
+         if (!use_output_pool_timeline) {
+             generated_steps.reserve(static_cast<size_t>(max_len) * patch_size_value * feat_dim_value);

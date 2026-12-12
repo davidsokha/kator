@@ -1,0 +1,254 @@
+{
+  "schema": 1,
+  "status": "research candidate only",
+  "benchmark_date": "2026-12-12",
+  "kator_commit": "75c8a78006c01af707d3ccf6264f07984f6a7f42",
+  "checkpoint": {
+    "repo": "muyleanging/VoxPocket-TTS-Khmer",
+    "revision": "7c4390ed1813b56a5b4c36d5ec29ee6d12eccbcb",
+    "author": "Ing Muyleang",
+    "license_metadata": "apache-2.0",
+    "base_model": "openbmb/VoxCPM1.5",
+    "base_revision": null,
+    "files": {
+      "audiovae.pth": {
+        "bytes": 346023712,
+        "sha256": "8160987a7f10acd4c49b72a9a3e974c0b5c1c786538cd4bcaac5f2df388c0f14"
+      },
+      "config.json": {
+        "bytes": 2831,
+        "sha256": "2459071497a422bf25fb0f47ff8bd30181dbf62ef7903b293bcff59a615eda26"
+      },
+      "model.safetensors": {
+        "bytes": 3206976160,
+        "sha256": "d5f6d84612aa3b635390695472d5ebe18f4d566f2fd733ef017a922b9c1ddaf2"
+      },
+      "README.md": {
+        "bytes": 8308,
+        "sha256": "9efb7b8565ada7b20456fcac8b9993da91bbc96606e6f572e3c8699ac08a1497"
+      },
+      "special_tokens_map.json": {
+        "bytes": 1632,
+        "sha256": "068594063e37662c02b21acf42ebb334ef6a74fb810e68a2368f88f08351de76"
+      },
+      "tokenizer.json": {
+        "bytes": 3676778,
+        "sha256": "63443666e076f48a575030d4861e5bdbf64b71632b48e75d4e867c46dd980aa5"
+      },
+      "tokenizer_config.json": {
+        "bytes": 4952,
+        "sha256": "466575c55f0cf49530666c2e46ed14f26237dbd227ba7f4bb3bbec93df90edfc"
+      }
+    },
+    "main_storage": {
+      "F32": 467
+    }
+  },
+  "baseline": {
+    "configured_dtype": "bfloat16",
+    "stage_a_lm": [
+      "float32",
+      "float16"
+    ],
+    "audio_vae": "float32",
+    "f16_config": {
+      "bytes": 2382,
+      "sha256": "d89a344be8b18b2c07614ab77f0de399ea0dee155f8123422a87b82253371d5a"
+    },
+    "f16_gguf": null
+  },
+  "runtime": {
+    "repo": "https://github.com/bluryar/VoxCPM.cpp",
+    "commit": "e5b89534e379c79b923c9969b79c3858d140bedb",
+    "patch": {
+      "bytes": 2555,
+      "sha256": "ebc6cdd35aae9e79b6ec8c769ee3b3fd588510734ae55c828a17ff768be57dea"
+    },
+    "converter": {
+      "bytes": 34812,
+      "sha256": "75beaf2580e7a9f8c2ad6d1b985d115227252c42002981aabecc89f74b86d6a7"
+    },
+    "json_tarball": {
+      "bytes": 110988,
+      "sha256": "d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d"
+    },
+    "binaries": {
+      "build/examples/voxcpm-server.exe": {
+        "bytes": 51687936,
+        "sha256": "6f0bd5443f9c504af679d40cc0edeb41a779c172460c79431d66a77172e44119"
+      },
+      "build/examples/voxcpm_quantize.exe": {
+        "bytes": 447488,
+        "sha256": "b6e36b3f0b3583c7517da07fad9e3f4b6aaa2caa2ce5a15d5f1d2f5004396223"
+      },
+      "build/examples/voxcpm_tts.exe": {
+        "bytes": 51219456,
+        "sha256": "82d060746c97d93a57516df1c66fc4eec56b8131308d879f486184e1bf4a5f48"
+      },
+      "cpu/examples/voxcpm-server.exe": {
+        "bytes": 2220544,
+        "sha256": "1f851dea7f51b7c5749a72a44633e89e0bdcd3fc715683984bad56bbd882dc14"
+      },
+      "cpu/examples/voxcpm_quantize.exe": {
+        "bytes": 447488,
+        "sha256": "b00822062d18bae55867d4a0a9fba2b9e7723802b6e72edc2a303d709dd909d2"
+      },
+      "cpu/examples/voxcpm_tts.exe": {
+        "bytes": 1753088,
+        "sha256": "41d3a9f5b5166cc020ec89d2e227db957ee8091550d311cabcb75f7dba210848"
+      }
+    },
+    "msvc": "19.44.35228.0",
+    "cuda_toolkit": "13.2.78",
+    "sm": 86,
+    "cmake": "3.31.10",
+    "ninja": "1.13.2",
+    "ggml": "0.9.7",
+    "voxcpm_python": "2.0.3",
+    "python": "3.11.15",
+    "torch": "2.8.0+cu128",
+    "compiler_flags": "/utf-8 /D_USE_MATH_DEFINES /DNOMINMAX /EHsc /bigobj /O2 /DNDEBUG /MD",
+    "target": "C++20",
+    "generator": "Ninja",
+    "native_cpu": "AVX2, FMA, F16C, OpenMP",
+    "json": "3.11.3",
+    "httplib": "0.38.0",
+    "miniaudio": "0.11.25",
+    "gguf_python": "0.19.0"
+  },
+  "hardware": {
+    "os": "Windows 11 Home",
+    "cpu": "AMD Ryzen 9 5900HS",
+    "ram_bytes_visible": 16542621696,
+    "gpu": "RTX 3080 Laptop GPU",
+    "vram_mib": 8192,
+    "driver": "621.01",
+    "peak_stage_b_vram": null
+  },
+  "artifacts": {
+    "base.gguf": {
+      "bytes": 3555873376,
+      "sha256": "e32e0119318da250d0e5399a6ba054aa59c5b0e0a51fe3bc533bcde9201a8610",
+      "tensors": {
+        "F32": 690
+      }
+    },
+    "Q4_K.gguf": {
+      "bytes": 677811936,
+      "sha256": "86821e8a3ad5b4f0ef059c08c686c91eecb12bee934a262e3bf054199580dfa6",
+      "tensors": {
+        "F32": 264,
+        "F16": 76,
+        "Q8_0": 14,
+        "Q4_K": 280,
+        "Q5_K": 56
+      }
+    },
+    "Q8_0.gguf": {
+      "bytes": 1031444192,
+      "sha256": "f40c1b57013a7c2afec786359653d7180347a9fbe3a64b15c2f99605462ded42"
+    }
+  },
+  "candidate": {
+    "file": "Q8_0.gguf",
+    "proposed_repo": "kator-app/VoxPocket-Khmer-GGUF",
+    "proposed_filename": "voxpocket-khmer-Q8_0.gguf",
+    "backend": "cuda",
+    "steps": 5,
+    "tensors": {
+      "Q8_0": 350,
+      "F16": 76,
+      "F32": 264
+    },
+    "audio_vae_mode": "f16",
+    "sample_rate": 44100,
+    "cfg": 2.0,
+    "threads": 8,
+    "server_max_decode_steps": 256,
+    "cpp_seed": 4101,
+    "output": "WAV mono 44100 Hz",
+    "container_architecture": "llama",
+    "runtime_required": "VoxCPM.cpp",
+    "conversion": "python cpp/scripts/convert_voxcpm_to_gguf.py model -o base.gguf",
+    "quantization": "voxcpm_quantize --input base.gguf --output Q8_0.gguf --type Q8_0 --audio-vae-mode f16 --threads 8"
+  },
+  "experiment": {
+    "python_seed": "4100 + cue number",
+    "blind_seed": 121226,
+    "cues": {
+      "bytes": 3038,
+      "sha256": "1e8ec2cad7f2cbed8eaa5c6817994c0befc3ea967a042a244df388c205db5e2b"
+    },
+    "references": "muyleanging/VoxPocket-TTS-Demo",
+    "reference_revision": "91c9f9741fa7d927961111f6fc2397e3ad3a4a63",
+    "order": [
+      "Q4_K-5-cuda",
+      "Q8_0-10-cuda",
+      "Q4_K-10-cuda",
+      "Q8_0-5-cuda",
+      "Q4_K-5-cpu",
+      "Q8_0-10-cpu",
+      "Q4_K-10-cpu",
+      "Q8_0-5-cpu"
+    ]
+  },
+  "asr": {
+    "repo": "seanghay/Qwen3-ASR-0.6B-Khmer",
+    "revision": "351f1cc594f084e4899ef6cf7bbb17ec64484080",
+    "files": {
+      "added_tokens.json": {
+        "bytes": 1566,
+        "sha256": "de40784677cbd1843cabe5fbee078c7e042cd0b62155f0810af5a13842e5722a"
+      },
+      "chat_template.json": {
+        "bytes": 1161,
+        "sha256": "75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff"
+      },
+      "config.json": {
+        "bytes": 6208,
+        "sha256": "c18632efccb354fd0bac1b35538d77afdb5fa6e6a3aef976c3a8923ff84cb67b"
+      },
+      "generation_config.json": {
+        "bytes": 142,
+        "sha256": "1da527824d81e07118facff437e03f2e24a23311e3bdeb2368973fe77e5f275c"
+      },
+      "merges.txt": {
+        "bytes": 1671853,
+        "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+      },
+      "model.safetensors": {
+        "bytes": 1564926456,
+        "sha256": "9c3622309942354112b50718cda231e089d85df6a157b29ea64772df1f5798a5"
+      },
+      "preprocessor_config.json": {
+        "bytes": 330,
+        "sha256": "45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d"
+      },
+      "README.md": {
+        "bytes": 4283,
+        "sha256": "10741fd3ccc26de1438e0d23edc3991cbf141b85eb960cb5053a82fc13165f08"
+      },
+      "special_tokens_map.json": {
+        "bytes": 1008,
+        "sha256": "7b376c510ccf9d88bb9bbee41dfc5052122e16e0dec1124a8d8983c59259a9f3"
+      },
+      "tokenizer.json": {
+        "bytes": 11429499,
+        "sha256": "0499602714160467f2d68b910651d6216020689f1e016be87a2d0019ee3baeab"
+      },
+      "tokenizer_config.json": {
+        "bytes": 12487,
+        "sha256": "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c"
+      },
+      "vocab.json": {
+        "bytes": 2776833,
+        "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      }
+    },
+    "package": "qwen-asr==0.0.6",
+    "dtype": "bfloat16",
+    "max_new_tokens": 768,
+    "batch_size": 4,
+    "normalization": "Remove leading style from reference, casefold, NFC, keep Unicode L/M/N, pooled code-point edit distance on 01-12"
+  }
+}

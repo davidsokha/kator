@@ -1,0 +1,3 @@
+cues.txt -text whitespace=cr-at-eol
+windows.patch -text whitespace=-blank-at-eol
+*.cmd text eol=crlf
