@@ -8,6 +8,8 @@
 
 Kator is a desktop-oriented video editing workspace where people and locally authenticated AI agents share an editable, non-destructive project. Deterministic editing commands, compact context and reviewable revisions let the model focus on creative intent rather than frame arithmetic.
 
+Official identity: `kator.app` · [GitHub organization](https://github.com/kator-app) · npm scope `@kator-app/*`. The current development repository and private workspace package names are unchanged pending the [identity migration](https://github.com/davidsokha/kator/issues/53). Domain registration does not mean a website or npm packages are published.
+
 ## Project status
 
 Experimental Phase 0 source-runnable prototype; no installer or supported release. Gates 1–5 are accepted; Gate 6 integrated acceptance remains open. See the [current gate status and evidence](docs/launch-checklist.md) for acceptance and outstanding blockers. The first milestone is an integrated import, agent proposal, manual refinement and verified MP4 export workflow; that complete editor workflow is not yet accepted.

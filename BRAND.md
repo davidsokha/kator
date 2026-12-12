@@ -23,4 +23,16 @@ These are adopted working values from the earlier palette proposal, not sampled 
 
 The [trademark and brand usage policy](TRADEMARK.md) governs identification of the official project and independent distributions. These visual guidelines do not restrict MIT copyright permissions or lawful descriptive use.
 
-Repository intended `davidsokha/kator`; CLI `kator`; packages `@kator/*`; project folder `.kator`; preferred domain `kator.video`. None of these names imply reservation, registration or trademark clearance. Preliminary public search found existing KATOR marks; review relevant markets, goods/services and logo similarity, and verify rights to the supplied logo before publication. Do not publish packages or buy domains as part of feasibility.
+The owner confirmed the following public identity on 2026-12-12:
+
+| Identifier | Official value |
+| --- | --- |
+| Domain | `kator.app` |
+| GitHub organization | [kator-app](https://github.com/kator-app) |
+| npm scope | `@kator-app/*` |
+| CLI and repository name | `kator` |
+| Project folder extension | `.kator` |
+
+The domain, organization and npm scope are secured per the owner. The current source repository is still [davidsokha/kator](https://github.com/davidsokha/kator), and private workspace packages still use `@kator/*`. The namespace migration, repository transfer and minimal site deployment are tracked in [issue #53](https://github.com/davidsokha/kator/issues/53); do not treat those steps as complete or rewrite historical acceptance evidence. No npm publishing, hosted product service or release is authorized by this naming decision.
+
+Reservation or registration of these identifiers does not establish trademark clearance. Preliminary public search found existing KATOR marks; review relevant markets, goods/services and logo similarity, and verify rights to the supplied logo before official distribution.

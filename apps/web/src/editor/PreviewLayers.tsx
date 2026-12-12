@@ -43,50 +43,57 @@ export function playMediaWithAutoplayFallback(
 
 export const PLAYBACK_DRIFT_RESYNC_SEC = 0.04;
 export const PLAYBACK_RESYNC_COOLDOWN_MS = 400;
-const AUDIO_DRIFT_SETTLE_SEC = 0.015;
-const AUDIO_DRIFT_HARD_SEEK_SEC = 0.25;
+const DRIFT_SETTLE_SEC = 0.015;
+const DRIFT_HARD_SEEK_SEC = 0.25;
 
 /**
- * Corrects playback drift on a playing `<audio>` follower without flushing its
- * audio buffer for moderate drift (`<= 250 ms`), reserving hard `currentTime`
- * seeks for large jumps (`> 250 ms`).
+ * Corrects playback drift on a playing follower (`<video>` or `<audio>`) without
+ * flushing media buffers for moderate drift (`<= 250 ms`), reserving hard seeks
+ * (`onHardSeek` or `currentTime`) for large discontinuities (`> 250 ms`).
  */
-export function syncPlayingAudioDrift(
-  audio: HTMLAudioElement,
+export function syncPlayingFollowerDrift(
+  el: HTMLMediaElement,
   targetOffset: number,
   nowMs: number,
   lastResyncMsRef: { current: number },
+  onHardSeek?: ((target: number) => void) | undefined,
 ): void {
-  const drift = audio.currentTime - targetOffset;
+  const drift = el.currentTime - targetOffset;
   const absDrift = Math.abs(drift);
-  if (absDrift <= AUDIO_DRIFT_SETTLE_SEC) {
-    if (audio.playbackRate !== 1) {
-      audio.playbackRate = 1;
+  if (absDrift <= DRIFT_SETTLE_SEC) {
+    if (el.playbackRate !== 1) {
+      el.playbackRate = 1;
     }
     return;
   }
   if (absDrift <= PLAYBACK_DRIFT_RESYNC_SEC) {
     return;
   }
-  if (absDrift <= AUDIO_DRIFT_HARD_SEEK_SEC) {
+  if (absDrift <= DRIFT_HARD_SEEK_SEC) {
     const desiredRate = drift < 0 ? 1.25 : 0.8;
-    if (audio.playbackRate !== desiredRate) {
-      audio.playbackRate = desiredRate;
+    if (el.playbackRate !== desiredRate) {
+      el.playbackRate = desiredRate;
     }
     return;
   }
-  if (audio.playbackRate !== 1) {
-    audio.playbackRate = 1;
+  if (el.playbackRate !== 1) {
+    el.playbackRate = 1;
   }
   if (nowMs - lastResyncMsRef.current >= PLAYBACK_RESYNC_COOLDOWN_MS) {
     lastResyncMsRef.current = nowMs;
-    try {
-      audio.currentTime = targetOffset;
-    } catch {
-      // Ignore drift-correction seek error.
+    if (onHardSeek) {
+      onHardSeek(targetOffset);
+    } else {
+      try {
+        el.currentTime = targetOffset;
+      } catch {
+        // Ignore drift-correction seek error.
+      }
     }
   }
 }
+
+export const syncPlayingAudioDrift = syncPlayingFollowerDrift;
 
 /**
  * Shared lifecycle hook for secondary <video> and <audio> composition layers:
@@ -136,6 +143,9 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     seekScheduler?.setSource(previewUrl);
     return () => {
       seekScheduler?.invalidate();
+      if (el && el.playbackRate !== 1) {
+        el.playbackRate = 1;
+      }
       teardownMediaElement(el);
     };
   }, [enabled, previewUrl, seekScheduler]);
@@ -163,7 +173,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
         playMediaWithAutoplayFallback(el);
       }
     } else {
-      if (!isVideo && el.playbackRate !== 1) {
+      if (el.playbackRate !== 1) {
         el.playbackRate = 1;
       }
       el.pause();
@@ -182,20 +192,20 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
         const target = clampMediaOffset(el, mediaOffset);
         const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
         if (isVideo && seekScheduler) {
-          if (
-            Math.abs(el.currentTime - target) > PLAYBACK_DRIFT_RESYNC_SEC &&
-            nowMs - lastResyncMsRef.current >= PLAYBACK_RESYNC_COOLDOWN_MS
-          ) {
-            lastResyncMsRef.current = nowMs;
-            seekScheduler.requestSeek(el as unknown as HTMLVideoElement, target, {
+          syncPlayingFollowerDrift(el, target, nowMs, lastResyncMsRef, (seekTarget) => {
+            seekScheduler.requestSeek(el as unknown as HTMLVideoElement, seekTarget, {
               intent: 'commit',
             });
-          }
+          });
         } else {
-          syncPlayingAudioDrift(el, target, nowMs, lastResyncMsRef);
+          syncPlayingFollowerDrift(el, target, nowMs, lastResyncMsRef);
         }
       }
       return;
+    }
+
+    if (el.playbackRate !== 1) {
+      el.playbackRate = 1;
     }
 
     const target = isExplicitSeek ? offsetRef.current : mediaOffset;
@@ -230,6 +240,9 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   return {
     mediaRef,
     onLoadedMetadata(el: T) {
+      if (el.playbackRate !== 1) {
+        el.playbackRate = 1;
+      }
       const target = offsetRef.current;
       if (isVideo && seekScheduler) {
         seekScheduler.onLoadedMetadata(

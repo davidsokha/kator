@@ -77,6 +77,18 @@ export interface PreviewMonitorProps {
   readonly loadTemplateImage?: TemplateImageLoader | undefined;
 }
 
+const COORDINATED_START_TIMEOUT_MS = 500;
+
+function isMediaElementReadyForStart(el: HTMLMediaElement): boolean {
+  if (Boolean(el.error)) return true;
+  return el.readyState >= 2 && !el.seeking;
+}
+
+function getStageMediaElements(stage: HTMLElement | null): HTMLMediaElement[] {
+  if (!stage) return [];
+  return Array.from(stage.querySelectorAll<HTMLMediaElement>('video, audio'));
+}
+
 const ZOOM_OPTIONS: readonly SelectOption<PreviewZoomMode>[] = [
   { value: 'fit', label: 'Fit' },
   { value: '25%', label: '25%' },
@@ -186,6 +198,8 @@ export function PreviewMonitor({
 }: PreviewMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const startGenerationRef = useRef(0);
   const lastSeekVersionRef = useRef(seekVersion);
   const lastAudioSeekVersionRef = useRef(seekVersion);
   const seekSchedulerRef = useRef<PreviewSeekScheduler | null>(null);
@@ -207,6 +221,7 @@ export function PreviewMonitor({
   const [loadedSheetUrls, setLoadedSheetUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [awaitingCommittedFrame, setAwaitingCommittedFrame] = useState(false);
   const [primaryBuffering, setPrimaryBuffering] = useState(false);
+  const [coordinatedStartReady, setCoordinatedStartReady] = useState(false);
   const lastAudioResyncMsRef = useRef(-Infinity);
   const latestSeekVersionRef = useRef(seekVersion);
   latestSeekVersionRef.current = seekVersion;
@@ -548,12 +563,114 @@ export function PreviewMonitor({
     };
   }, [activeAudioUrl]);
 
+  const activeFollowerUrls: string[] = [];
+  for (const layer of extraVisualClips) {
+    if (layer.clip.missing || layer.media?.kind !== 'video') continue;
+    const url = resolveClipPreviewUrl(
+      layer.media,
+      layer.clip.missing,
+      lowSpecProfile,
+      failedProxyUrls,
+    ).previewUrl;
+    if (url) {
+      activeFollowerUrls.push(`v:${layer.clip.id}:${url}`);
+    }
+  }
+  if (isAudioClip && activeAudioUrl) {
+    activeFollowerUrls.push(`a0:${activeAudioId ?? ''}:${activeAudioUrl}`);
+  }
+  for (const audioItem of extraAudioClips) {
+    if (audioItem.clip.missing || audioItem.media?.kind !== 'audio') continue;
+    const url = audioItem.media?.previewUrl;
+    if (url) {
+      activeFollowerUrls.push(`a:${audioItem.clip.id}:${url}`);
+    }
+  }
+  const hasActiveFollowerMedia = activeFollowerUrls.length > 0;
+  const activeFollowerMembershipKey = activeFollowerUrls.join('|');
+  const requiresCoordinatedStart = isPlaying && isVideoClip && hasActiveFollowerMedia;
+  const masterPlaying = isPlaying && (!requiresCoordinatedStart || coordinatedStartReady);
+
+  useEffect(() => {
+    startGenerationRef.current += 1;
+    setCoordinatedStartReady(false);
+  }, [
+    isPlaying,
+    requiresCoordinatedStart,
+    activePreviewUrl,
+    activeFollowerMembershipKey,
+    currentProjectId,
+  ]);
+
+  useEffect(() => {
+    if (!requiresCoordinatedStart || coordinatedStartReady) return;
+    const gen = ++startGenerationRef.current;
+    const elements = getStageMediaElements(stageRef.current);
+    const pending = elements.filter((el) => !isMediaElementReadyForStart(el));
+    if (pending.length === 0) {
+      setCoordinatedStartReady(true);
+      return;
+    }
+
+    let settled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      for (const el of pending) {
+        el.removeEventListener('canplay', onMediaEvent);
+        el.removeEventListener('loadeddata', onMediaEvent);
+        el.removeEventListener('seeked', onMediaEvent);
+        el.removeEventListener('error', onMediaEvent);
+      }
+    };
+
+    const complete = () => {
+      if (settled || startGenerationRef.current !== gen) return;
+      settled = true;
+      cleanup();
+      setCoordinatedStartReady(true);
+    };
+
+    function onMediaEvent() {
+      if (settled || startGenerationRef.current !== gen) return;
+      if (pending.every(isMediaElementReadyForStart)) {
+        complete();
+      }
+    }
+
+    for (const el of pending) {
+      el.addEventListener('canplay', onMediaEvent);
+      el.addEventListener('loadeddata', onMediaEvent);
+      el.addEventListener('seeked', onMediaEvent);
+      el.addEventListener('error', onMediaEvent);
+    }
+
+    timerId = setTimeout(complete, COORDINATED_START_TIMEOUT_MS);
+
+    return () => {
+      settled = true;
+      startGenerationRef.current += 1;
+      cleanup();
+    };
+  }, [
+    requiresCoordinatedStart,
+    coordinatedStartReady,
+    activePreviewUrl,
+    activeFollowerMembershipKey,
+    currentProjectId,
+    seekVersion,
+  ]);
+
   // 1. Mount / Play-Pause effect: never depends on activeOffset so playback never micro-seeks.
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !activePreviewUrl || !isVideoClip) return;
     const targetOffset = clampMediaOffset(video, offsetRef.current);
-    if (isPlaying) {
+    if (masterPlaying) {
       if (video.readyState >= 1 && Math.abs(video.currentTime - targetOffset) > 0.1) {
         requestVideoSeek(video, targetOffset);
       }
@@ -563,19 +680,19 @@ export function PreviewMonitor({
     } else {
       video.pause();
     }
-  }, [activePreviewUrl, isVideoClip, isPlaying]);
+  }, [activePreviewUrl, isVideoClip, masterPlaying]);
 
   // 1b. Moving to another clip of the same file keeps the same video element. If that clip does
   // not continue exactly where the last one stopped (after a trim, or out of order), seek to it.
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !activePreviewUrl || !isVideoClip || !isPlaying) return;
+    if (!video || !activePreviewUrl || !isVideoClip || !masterPlaying) return;
     if (video.readyState >= 1 && Math.abs(video.currentTime - offsetRef.current) > 0.1) {
       requestVideoSeek(video, offsetRef.current);
     }
   }, [activeClipId]);
 
-  const followersPlaying = isPlaying && !(isVideoClip && primaryBuffering);
+  const followersPlaying = masterPlaying && !(isVideoClip && primaryBuffering);
 
   useEffect(() => {
     if (!isPlaying || !isVideoClip) {
@@ -610,7 +727,7 @@ export function PreviewMonitor({
   // 1d. Re-align <audio> when moving between trimmed clips referencing the same audio asset.
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || !activeAudioUrl || !isAudioClip || !isPlaying) return;
+    if (!audio || !activeAudioUrl || !isAudioClip || !followersPlaying) return;
     const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
     if (audio.readyState >= 1 && Math.abs(audio.currentTime - targetOffset) > 0.15) {
       try {
@@ -661,6 +778,9 @@ export function PreviewMonitor({
       return;
     }
     if (seekIntent === 'scrub' && !isExplicitSeek) return;
+    if (audio.playbackRate !== 1) {
+      audio.playbackRate = 1;
+    }
     if (audio.readyState >= 1) {
       const targetOffset = clampMediaOffset(
         audio,
@@ -745,6 +865,7 @@ export function PreviewMonitor({
         tabIndex={-1}
       >
         <div
+          ref={stageRef}
           className={`kator-preview-stage ${zoom === 'fit' ? '' : 'kator-preview-stage--fixed'}`.trim()}
           style={
             {
@@ -828,7 +949,7 @@ export function PreviewMonitor({
                 const video = event.currentTarget;
                 if (video !== videoRef.current) return;
                 seekScheduler.onLoadedMetadata(video, offsetRef.current, seekScheduler.generation);
-                if (isPlaying && video.paused) {
+                if (masterPlaying && video.paused) {
                   playMediaElement(video);
                 }
               }}

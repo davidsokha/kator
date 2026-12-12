@@ -3,7 +3,9 @@
 This is the current gate-status index. Historical evidence retains its original commit, environment and scope. Implementation is not a gate pass; an unrun or blocked check remains outstanding.
 
 - [ ] Review documents, MIT copyright notice, [trademark and brand usage policy](../TRADEMARK.md), and supplied logo rights for public distribution.
-- [ ] Check name and logo clearance in intended markets; verify domain and npm scope separately.
+- [x] Owner confirmed secured domain `kator.app`, npm scope `@kator-app/*` and GitHub organization `kator-app` on 2026-12-12; see [brand guidelines](../BRAND.md).
+- [ ] Complete name/logo clearance and artwork rights review in intended markets; identifier registration is not legal clearance.
+- [ ] Complete the [identity cutover](https://github.com/davidsokha/kator/issues/53) separately from Gate 6: private package rename, repository transfer, administrative security checks and minimal website deployment. No npm publication or application release implied.
 - [x] Create public `davidsokha/kator` repository with `main` (initial empty README).
 - [x] Review and merge documentation baseline (PR #1, commit `ec4d352`), confirm baseline CI passes on `main`, and enable Issues.
 - [x] Generate and include PNG/ICO brand icons (`assets/brand/icons/`) from `assets/brand/logo.svg`, configure `main` branch protection (status checks without solo-maintainer review lock), secret scanning, Dependabot security updates, Discussions, and private vulnerability reporting.
