@@ -91,6 +91,9 @@ for (const viewport of VIEWPORTS) {
       await blur(page);
       await page.mouse.move(0, 0);
       await waitForMediaSettled(page);
+      // A clipped tab is too small a change for the screenshot tolerance to notice.
+      const reviewTab = await page.getByRole('tab', { name: 'Review' }).boundingBox();
+      expect(reviewTab!.x + reviewTab!.width).toBeLessThanOrEqual(viewport.width);
       await expect(page).toHaveScreenshot(`resized-${viewport.name}.png`);
       expect(await project.revision()).toBe('rev-0001');
     });

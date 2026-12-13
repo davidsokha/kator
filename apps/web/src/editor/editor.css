@@ -2451,6 +2451,13 @@
   }
 }
 
+/* Narrower still, the tabs keep their words and drop their icons, so none is cut off. */
+@container right-bar (max-width: 270px) {
+  .kator-right-panel__bar .kator-tab svg {
+    display: none;
+  }
+}
+
 .kator-right-panel__bar .kator-tabs {
   gap: 2px;
   padding: 2px;
