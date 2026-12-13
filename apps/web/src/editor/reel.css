@@ -793,6 +793,8 @@
 
 .kator-cue--header {
   display: none;
+  /* Labels only: they share the fields' classes but must not show the fields' hover box. */
+  pointer-events: none;
 }
 
 @container script (min-width: 520px) {

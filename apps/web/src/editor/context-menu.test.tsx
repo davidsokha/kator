@@ -77,6 +77,29 @@ describe('Timeline context menus', () => {
     });
   });
 
+  it('splits at the playhead as it is when the menu opens, not where it was before', () => {
+    const onSubmitEdit = vi.fn<NonNullable<EditorShellProps['onSubmitEdit']>>(async () => {});
+    render(<EditorShell initialProject={PROJECT} onSubmitEdit={onSubmitEdit} />);
+    const clip = screen.getByRole('button', { name: /Intro Clip/ });
+    const split = () =>
+      within(screen.getByRole('menu', { hidden: true })).getByRole('menuitem', {
+        hidden: true,
+        name: /Split at playhead/,
+      });
+
+    // At the clip's first frame there is nothing to split.
+    fireEvent.contextMenu(clip);
+    expect(split().getAttribute('aria-disabled')).toBe('true');
+    fireEvent.keyDown(screen.getByRole('menu', { hidden: true }), { key: 'Escape' });
+
+    for (let i = 0; i < 5; i += 1) fireEvent.keyDown(window, { key: 'ArrowRight' });
+    fireEvent.contextMenu(clip);
+    expect(split().getAttribute('aria-disabled')).not.toBe('true');
+    fireEvent.click(split());
+    expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(onSubmitEdit.mock.calls[0]?.[0])).toContain('"ticks":"5"');
+  });
+
   it('disables destructive clip actions on locked clips', () => {
     const onSubmitEdit = vi.fn(async () => {});
     render(<EditorShell initialProject={PROJECT} onSubmitEdit={onSubmitEdit} />);

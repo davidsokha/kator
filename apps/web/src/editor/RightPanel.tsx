@@ -342,6 +342,8 @@ export const RightPanel = memo(function RightPanel({
             variant="ghost"
             pressed={Boolean(scriptTable)}
             onPressedChange={onScriptTableChange}
+            className="kator-right-panel__table"
+            aria-label="Table"
             title={scriptTable ? 'Back to the side list' : 'Work on subtitles in a wide table'}
           >
             <ListIcon size={14} />

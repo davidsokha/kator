@@ -905,10 +905,16 @@ export interface ContextMenuGroupProps<TPayload> {
  */
 export function ContextMenuGroup<TPayload>({ items, children }: ContextMenuGroupProps<TPayload>) {
   const [payload, setPayload] = useState<TPayload | null>(null);
+  // Opening draws the items again, so they match the moment the menu opens even when the owner
+  // has not redrawn, such as after the playhead moved.
+  const [, setOpened] = useState(0);
   const resolved = items(payload);
 
   return (
     <UiMenu
+      onOpenChange={(open) => {
+        if (open) setOpened((count) => count + 1);
+      }}
       onPayloadChange={(next) => {
         setPayload((next as TPayload | undefined) ?? null);
       }}

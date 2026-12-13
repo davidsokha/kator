@@ -291,7 +291,7 @@ const TimelineTracks = memo(function TimelineTracks({
   mediaById,
   laneMinWidth,
   zoomPxPerSecond,
-  playhead,
+  playheadRef,
   onZoomStep,
   onZoomReset,
   selectedClipIdSet,
@@ -305,13 +305,13 @@ const TimelineTracks = memo(function TimelineTracks({
   playheadFrameRef,
   snapping,
 }: {
-  /** Read during a drag only, so a moving playhead does not redraw the tracks. */
+  /** Read during a drag or from the menu only, so a moving playhead does not redraw the tracks. */
   readonly playheadFrameRef: { readonly current: number };
+  readonly playheadRef: { readonly current: RationalTime };
   readonly snapping: boolean;
   readonly onNotice: (message: string | null) => void;
   readonly proposalDiff?: TimelineProposalDiff | null | undefined;
   readonly project: WorkspaceProjectView;
-  readonly playhead: RationalTime;
   readonly onZoomStep: (delta: number) => void;
   readonly onZoomReset: () => void;
   readonly onSubmitEdit: TimelinePanelProps['onSubmitEdit'];
@@ -535,64 +535,44 @@ const TimelineTracks = memo(function TimelineTracks({
     if (!payload) return [];
     if (payload.kind === 'clip') {
       const { clip } = payload;
-      const splitPlan = planEditIntent(project, { kind: 'split' }, playhead, [clip.id]);
-      const trimStartPlan = planEditIntent(
-        project,
-        { kind: 'trim_to_playhead', edge: 'start' },
-        playhead,
-        [clip.id],
-      );
-      const trimEndPlan = planEditIntent(
-        project,
-        { kind: 'trim_to_playhead', edge: 'end' },
-        playhead,
-        [clip.id],
-      );
-      const nudgeLeftPlan = planEditIntent(project, { kind: 'nudge', frames: -1 }, playhead, [
-        clip.id,
-      ]);
-      const nudgeRightPlan = planEditIntent(project, { kind: 'nudge', frames: 1 }, playhead, [
-        clip.id,
-      ]);
       const removeIds = selectedClipIdSet.has(clip.id) ? [...selectedClipIdSet] : [clip.id];
-      const removePlan = planEditIntent(project, { kind: 'remove' }, playhead, removeIds);
+      // Planned again when chosen: the playhead may have moved since the menu opened.
+      const action = (intent: Parameters<typeof planEditIntent>[1], clipIds = [clip.id]) => {
+        const plan = () => planEditIntent(project, intent, playheadRef.current, clipIds);
+        return { disabled: !canEdit || !plan().ok, onSelect: () => submitPlan(plan()) };
+      };
       return [
         {
           id: 'split',
           label: 'Split at playhead',
           shortcut: 'S',
           icon: <ScissorsIcon size={14} />,
-          disabled: !canEdit || !splitPlan.ok,
-          onSelect: () => submitPlan(splitPlan),
+          ...action({ kind: 'split' }),
         },
         {
           id: 'trim-start',
           label: 'Trim start to playhead',
           shortcut: 'Q',
-          disabled: !canEdit || !trimStartPlan.ok,
-          onSelect: () => submitPlan(trimStartPlan),
+          ...action({ kind: 'trim_to_playhead', edge: 'start' }),
         },
         {
           id: 'trim-end',
           label: 'Trim end to playhead',
           shortcut: 'W',
-          disabled: !canEdit || !trimEndPlan.ok,
-          onSelect: () => submitPlan(trimEndPlan),
+          ...action({ kind: 'trim_to_playhead', edge: 'end' }),
         },
         { type: 'separator', id: 'sep-clip-1' },
         {
           id: 'nudge-left',
           label: 'Nudge left 1 frame',
           shortcut: ',',
-          disabled: !canEdit || !nudgeLeftPlan.ok,
-          onSelect: () => submitPlan(nudgeLeftPlan),
+          ...action({ kind: 'nudge', frames: -1 }),
         },
         {
           id: 'nudge-right',
           label: 'Nudge right 1 frame',
           shortcut: '.',
-          disabled: !canEdit || !nudgeRightPlan.ok,
-          onSelect: () => submitPlan(nudgeRightPlan),
+          ...action({ kind: 'nudge', frames: 1 }),
         },
         { type: 'separator', id: 'sep-clip-2' },
         {
@@ -600,8 +580,7 @@ const TimelineTracks = memo(function TimelineTracks({
           label: removeIds.length > 1 ? `Remove ${String(removeIds.length)} clips` : 'Remove',
           shortcut: 'Del',
           tone: 'danger',
-          disabled: !canEdit || !removePlan.ok,
-          onSelect: () => submitPlan(removePlan),
+          ...action({ kind: 'remove' }, removeIds),
         },
       ];
     }
@@ -1192,6 +1171,8 @@ export const TimelinePanel = memo(function TimelinePanel({
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [titleComposerOpen, setTitleComposerOpen] = useState(false);
   const [snapping, setSnapping] = useState(true);
+  const playheadRef = useRef(playhead);
+  playheadRef.current = playhead;
   const playheadFrameRef = useRef(0);
   playheadFrameRef.current = project ? toFrames(playhead, project) : 0;
   const rows = useMemo(() => timelineRows(project?.tracks ?? []), [project?.tracks]);
@@ -1522,7 +1503,7 @@ export const TimelinePanel = memo(function TimelinePanel({
               snapping={snapping}
               proposalDiff={proposalDiff}
               project={project}
-              playhead={playhead}
+              playheadRef={playheadRef}
               onZoomStep={onZoomStep}
               onZoomReset={onZoomReset}
               onSubmitEdit={onSubmitEdit}

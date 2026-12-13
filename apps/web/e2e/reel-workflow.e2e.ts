@@ -300,6 +300,10 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   await saved(page);
 
   // The same subtitles as a wide table: name the speaker, then hear one line on its own.
+  // The button shares the tabs' row at the panel's normal width.
+  const tableButton = await page.getByRole('button', { name: 'Table' }).boundingBox();
+  const subtitlesTab = await page.getByRole('tab', { name: 'Subtitles' }).boundingBox();
+  expect(tableButton!.y).toBeLessThan(subtitlesTab!.y + subtitlesTab!.height / 2);
   await page.getByRole('button', { name: 'Table' }).click();
   const stylePanel = page.locator('.kator-captions__style');
   await stylePanel.locator('summary').click();

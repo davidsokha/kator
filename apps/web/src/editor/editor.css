@@ -2435,6 +2435,20 @@
   justify-content: space-between;
   gap: var(--kator-space-2);
   padding: var(--kator-space-2);
+  container: right-bar / inline-size;
+}
+
+/* At the panel's usual width the tabs leave room for the icon only; its name stays for tooltips. */
+@container right-bar (max-width: 340px) {
+  .kator-right-panel__table {
+    width: 28px;
+    margin-left: -4px;
+    padding: 0;
+  }
+
+  .kator-right-panel__table span {
+    display: none;
+  }
 }
 
 .kator-right-panel__bar .kator-tabs {
