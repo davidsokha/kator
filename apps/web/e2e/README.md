@@ -54,7 +54,7 @@ The current 24 baselines were approved by the owner on 2026-12-10 after reviewin
 
 [`template-visual.e2e.ts`](template-visual.e2e.ts) adds six template baselines (Gate 5 PR D): the editorial title, lower third and callout as the preview monitor shows them on a 1920×1080 and a 1080×1920 stage. The templates are placed after the footage, so the capture shows the template layer alone and does not depend on video decoding. The owner approved all six on 2026-12-11 after reviewing the files at `c964f0a`; with the 24 above, 30 baselines are approved.
 
-The interface redesign on the `t3/ux-ui-design-workstream` branch changed every screenshot. The owner approved the full replacement set, 31 baselines, on 2026-12-13.
+The interface redesign on the `t3/ux-ui-design-workstream` branch changed every screenshot. The owner approved the full replacement set, 31 baselines, on 2026-12-13. The later sidebar, icon and header redesign changed 24 of them; the owner approved those on 2026-12-14 after reviewing before and after captures at `899c749`.
 
 ## Subtitle and timeline regression evidence
 
