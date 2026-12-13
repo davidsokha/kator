@@ -25,9 +25,21 @@ import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
 import {
   MEDIA_STREAMS_ROUTE,
+  StreamInventoryError,
   StreamInventoryStore,
   serveMediaStreams,
 } from './stream-inventory.js';
+import {
+  SUBTITLE_ERROR_STATUS,
+  SubtitleAcquisitionError,
+  TranscriptStore,
+  acquireEmbeddedSubtitle,
+  acquireExternalSubtitle,
+  parseOffset,
+  sourceKeyFor,
+  transcriptStatus,
+  type StoredTranscript,
+} from './subtitle-acquisition.js';
 import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media-frames.js';
 import {
   MEDIA_CONTACT_SHEET_ROUTE,
@@ -278,6 +290,151 @@ function streamInventoryFor(runtime: ServerProjectRuntime): StreamInventoryStore
     streamInventoryStores.set(runtime, store);
   }
   return store;
+}
+
+// Acquired source transcripts are rebuildable derived data, kept beside the other derived caches.
+// Review overlays are user work and are stored elsewhere (M1-E).
+const transcriptStores = new WeakMap<ServerProjectRuntime, TranscriptStore>();
+
+function transcriptStoreFor(runtime: ServerProjectRuntime): TranscriptStore {
+  let store = transcriptStores.get(runtime);
+  if (!store) {
+    const { projectDir, runtimeDir } = runtime.projectManager;
+    const cacheDir = path.join(runtimeDir, 'derived', 'transcripts');
+    const relative = path.relative(path.resolve(projectDir), cacheDir);
+    const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
+    store = new TranscriptStore({ cacheDir: insideProject ? null : cacheDir });
+    transcriptStores.set(runtime, store);
+  }
+  return store;
+}
+
+function transcriptSummary(stored: StoredTranscript, status: string) {
+  const { transcript } = stored;
+  return {
+    transcriptId: transcript.transcriptId,
+    assetId: transcript.asset.assetId,
+    origin:
+      transcript.origin.kind === 'external-file'
+        ? {
+            kind: 'external-file',
+            format: transcript.origin.format,
+            sourceName: path.basename(stored.locator ?? ''),
+          }
+        : {
+            kind: 'embedded',
+            streamIndex: transcript.origin.streamIndex,
+            codecName: transcript.origin.codecName,
+          },
+    language: transcript.language,
+    cueCount: transcript.cues.length,
+    dropped: transcript.report.dropped,
+    supersedes: transcript.supersedes,
+    status,
+    acquiredAt: stored.acquiredAt,
+  };
+}
+
+/** Lists, reads and acquires source transcripts. Not an agent tool; behind the capability token. */
+async function handleTranscripts(
+  req: IncomingMessage,
+  res: ServerResponse,
+  subPath: string,
+  runtime: ServerProjectRuntime,
+  roots: readonly string[],
+): Promise<void> {
+  const store = transcriptStoreFor(runtime);
+  const { assets } = runtime.projectManager.readState().metadata;
+  if (subPath === '/transcripts' && req.method === 'GET') {
+    writeJson(res, 200, {
+      transcripts: store
+        .list()
+        .map((stored) => transcriptSummary(stored, transcriptStatus(stored, assets))),
+    });
+    return;
+  }
+  const idMatch = /^\/transcripts\/([A-Za-z0-9-]{1,64})$/.exec(subPath);
+  if (idMatch?.[1] && req.method === 'GET') {
+    const stored = store.get(idMatch[1]);
+    if (!stored) {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
+    writeJson(res, 200, {
+      transcript: stored.transcript,
+      status: transcriptStatus(stored, assets),
+      acquiredAt: stored.acquiredAt,
+    });
+    return;
+  }
+  if (subPath !== '/transcripts' || req.method !== 'POST') {
+    writeJson(res, 404, { error: 'NOT_FOUND' });
+    return;
+  }
+  const body = await readJsonBody(req);
+  const source = body['source'];
+  const sourceRecord =
+    source && typeof source === 'object' && !Array.isArray(source)
+      ? (source as Record<string, unknown>)
+      : null;
+  try {
+    const asset = assets.find((item) => item.assetId === body['assetId']);
+    if (!asset) throw new SubtitleAcquisitionError('ASSET_NOT_FOUND');
+    if (sourceRecord?.['kind'] === 'external-file' && typeof sourceRecord['path'] === 'string') {
+      // The same authorized folders as import; the file is read once and never changed.
+      const filePath = resolveBrowsable(sourceRecord['path'], roots);
+      const offset = parseOffset(sourceRecord['offset']);
+      const { transcript, locator } = await acquireExternalSubtitle({
+        asset,
+        filePath,
+        offset,
+        language: sourceRecord['language'],
+      });
+      const stored = store.put({
+        transcript,
+        locator,
+        sourceKey: sourceKeyFor(transcript.origin, locator),
+      });
+      writeJson(res, 200, { transcript: stored.transcript, status: 'current' });
+      return;
+    }
+    if (
+      sourceRecord?.['kind'] === 'embedded' &&
+      Number.isSafeInteger(sourceRecord['streamIndex'])
+    ) {
+      const inventory = await streamInventoryFor(runtime).get(asset);
+      const { transcript } = await acquireEmbeddedSubtitle({
+        asset,
+        inventory,
+        streamIndex: sourceRecord['streamIndex'] as number,
+      });
+      const stored = store.put({
+        transcript,
+        locator: null,
+        sourceKey: sourceKeyFor(transcript.origin, null),
+      });
+      writeJson(res, 200, { transcript: stored.transcript, status: 'current' });
+      return;
+    }
+    throw new ServerOperationError(
+      'UNSUPPORTED_MUTATION',
+      'Choose a subtitle file or an embedded track',
+      400,
+    );
+  } catch (error) {
+    if (error instanceof SubtitleAcquisitionError) {
+      writeJson(res, SUBTITLE_ERROR_STATUS[error.code], {
+        error: error.code,
+        ...(error.codecName ? { codecName: error.codecName } : {}),
+      });
+      return;
+    }
+    if (error instanceof StreamInventoryError) {
+      writeJson(res, 422, { error: 'SUBTITLE_STREAM_NOT_FOUND', reason: error.code });
+      return;
+    }
+    throw error;
+  }
 }
 
 function exportManagerFor(runtime: ServerProjectRuntime): MediaExportManager {
@@ -546,6 +703,11 @@ async function handleProjectApiRequest(
 
   if (subPath === '/media-import' && req.method === 'GET') {
     writeJson(res, 200, { progress: importProgress.get(projectManager) ?? null });
+    return;
+  }
+
+  if (subPath === '/transcripts' || subPath.startsWith('/transcripts/')) {
+    await handleTranscripts(req, res, subPath, runtime, switcher?.library.roots ?? []);
     return;
   }
 
