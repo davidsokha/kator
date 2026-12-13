@@ -15,6 +15,57 @@ export type TemplateId = 'editorial_title' | 'lower_third' | 'callout';
 
 export type SafeScalar = string | number | boolean;
 
+/** Tracks a person or agent can add. `captions` holds timed caption cues and nothing else. */
+export type AddableTrackKind = 'video' | 'audio' | 'overlay' | 'captions';
+
+/**
+ * How a visual clip sits in the stage. `fit` shows the whole picture, `fill` covers the stage and
+ * crops what falls outside. `zoom` multiplies that size; `x`/`y` move the picture's centre, as a
+ * fraction of the stage's width and height.
+ */
+export interface ClipFraming {
+  readonly mode: 'fit' | 'fill';
+  readonly zoom: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+/**
+ * A rectangle that covers part of the source picture, such as burned-in subtitles. Coordinates
+ * are fractions of the displayed (orientation-corrected) source, so a mask stays on the same
+ * part of the footage however the clip is reframed.
+ */
+export interface ClipMask {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly mode: 'blur' | 'solid';
+}
+
+export type CaptionPreset = 'outline' | 'box';
+
+/** One style for a whole caption track. Sizes and positions are percentages of the stage. */
+export interface CaptionStyle {
+  readonly preset: CaptionPreset;
+  /** Text size as a percentage of the stage's short side. */
+  readonly size: number;
+  /** Distance from the stage's bottom edge to the bottom of the caption, as % of its height. */
+  readonly bottom: number;
+  /** Text colour, RRGGBB. */
+  readonly color: string;
+}
+
+/** A caption's text and its half-open [startMs, endMs) time on the timeline. */
+export interface CaptionCue {
+  readonly clipId: string;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly text: string;
+  /** Who says the line. A working note for the script; it is never drawn on the picture. */
+  readonly speaker?: string | undefined;
+}
+
 export type EditCommand =
   | {
       readonly kind: 'insertClip';
@@ -84,6 +135,52 @@ export type EditCommand =
       readonly locked?: boolean;
       readonly muted?: boolean;
       readonly hidden?: boolean;
+    }
+  | { readonly kind: 'addTrack'; readonly trackId: string; readonly trackKind: AddableTrackKind }
+  | {
+      /** Removes a track. Only an empty track, or a caption track with its cues, can be removed. */
+      readonly kind: 'removeTrack';
+      readonly trackId: string;
+    }
+  | {
+      /** Null returns the clip to the default: whole picture, centred. */
+      readonly kind: 'setFraming';
+      readonly clipId: string;
+      readonly framing: ClipFraming | null;
+    }
+  | {
+      /** Replaces the clip's masks; an empty list removes them. */
+      readonly kind: 'setMasks';
+      readonly clipId: string;
+      readonly masks: readonly ClipMask[];
+    }
+  | {
+      /**
+       * `volume` is 0-100 % of the recorded level. `duckOthers` lowers every other track to that
+       * percentage while this clip plays (null leaves them alone).
+       */
+      readonly kind: 'setClipAudio';
+      readonly clipId: string;
+      readonly volume: number;
+      readonly duckOthers: number | null;
+    }
+  | {
+      /** Replaces every cue on a caption track in one edit, creating the track when missing. */
+      readonly kind: 'setCaptions';
+      readonly trackId: string;
+      readonly cues: readonly CaptionCue[];
+      readonly style: CaptionStyle;
+    }
+  | {
+      /** Adds one cue to a caption track, or replaces the cue with that clip ID. */
+      readonly kind: 'setCaption';
+      readonly trackId: string;
+      readonly cue: CaptionCue;
+    }
+  | {
+      readonly kind: 'setCaptionStyle';
+      readonly trackId: string;
+      readonly style: CaptionStyle;
     }
   | {
       readonly kind: 'setOverride';
@@ -247,7 +344,7 @@ export type RecoveryJournalState =
 export interface RecoveryJournalRecord {
   readonly journalId: string;
   readonly projectId: string;
-  readonly operationType: 'command' | 'proposal_apply' | 'checkpoint_restore';
+  readonly operationType: 'command' | 'proposal_apply' | 'checkpoint_restore' | 'media_import';
   readonly requestId: string;
   readonly fromRevision: string;
   readonly targetRevision: string;

@@ -15,6 +15,7 @@
     "build": "pnpm -r --if-present build",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
+    "start": "pnpm --filter @kator/server... build && node apps/server/dist/kator.js --editor",
     "kator": "pnpm --filter @kator/server... build && node apps/server/dist/kator.js"
   },
   "devDependencies": {

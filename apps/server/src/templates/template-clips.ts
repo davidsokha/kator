@@ -74,3 +74,20 @@ export function findTemplateClip(doc: ParsedFilmDocument, clipId: string): Parse
   }
   return null;
 }
+
+/** The text of every readable title clip, so the editor can show it for editing. */
+export function readTemplateProps(
+  projectDir: string,
+  doc: ParsedFilmDocument,
+): Record<string, TemplateShot['props']> {
+  const out: Record<string, TemplateShot['props']> = {};
+  for (const clip of doc.tracks.flatMap((track) => track.clips)) {
+    if (!isTemplateClip(clip)) continue;
+    try {
+      out[clip.id] = readTemplateShot(projectDir, clip).props;
+    } catch {
+      // An unreadable title is reported where it is drawn; it just opens empty here.
+    }
+  }
+  return out;
+}

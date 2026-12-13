@@ -2,6 +2,8 @@
 
 Status: owner-selected launch product direction (2026-12-11); proposed post-Phase 0 contract, not implemented or accepted. "Launch" here means the intended usable Windows product, not the Phase 0 feasibility demo or a promise that all advanced behavior ships in the first alpha. Preserve D12's three existing Phase 0 templates (editorial_title, lower_third, callout), the six gates and [ADR-D01](adr-d01-native-desktop.md)/[ADR-D02](adr-d02-playback-feasibility.md). No runtime changes or new gate in this decision.
 
+Update (2026-12-13): the Short-Drama → Khmer Reel steps for framing, source-space masks, timed Khmer captions, imported voiceover and ducking have an experimental implementation under [ADR-P1-01](08-roadmap-decisions.md#adr-p1-01--short-drama-reel-editing-in-the-existing-composition-and-export-path), pending owner review. Episode badges, named parts and batch export are not implemented.
+
 ## Two templates, one editor
 
 - **Short-Drama → Khmer Reel:** import authorized drama footage, choose vertical crop and safe area, mask existing subtitles, apply Khmer timed captions, episode badge/logo, optional voiceover and ducking; review, approve, export named parts. Fixed layout is the first fast-path workload under ADR-D01. Preserve originals and user locks. Rights to footage, fonts, voice and redistribution are user/release requirements.

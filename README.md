@@ -20,7 +20,9 @@ Experimental Phase 0 source-runnable prototype; no installer or supported releas
 - React editing workspace with media bin, preview, DOM timeline, inspector, agent chat and proposal review.
 - Insert registered media, remove selected clips without ripple, move, trim, split and nudge clips; revision-aware undo/redo; optimistic manual edits with ordered server validation and rollback on refusal.
 - Change stage dimensions, resize track rows, lock, mute or hide tracks. The MP4 export foundation implements mute/hide; full preview/export composition parity remains under acceptance.
-- Server-generated waveform peaks, thumbnails, filmstrips, 540p editing proxies and contact-sheet scrub previews, using per-asset media grants. Unsupported proxy timing falls back to originals. Physical low-end hardware acceptance is pending.
+- Create, open and switch projects, browse for media and import it from the editor. Browsing is limited to your home folder and mounted drives, and originals stay where they are.
+- Short-drama reel editing: reframe each clip (fit or fill, zoom, position) with sliders or by dragging the preview; cover burned-in subtitles with blur or black; write, time, style, import (`.srt`) and save Khmer or English subtitles, in a side list or a wide script table with speakers, per-line playback, reading-speed flags and find and replace; place a voiceover that lowers other tracks; export the whole timeline or a part of it and download the MP4. Experimental; see [ADR-P1-01](docs/08-roadmap-decisions.md#adr-p1-01--short-drama-reel-editing-in-the-existing-composition-and-export-path). Not included: transcription, translation, generated voices and saved export ranges.
+- Server-generated waveform peaks, thumbnails, filmstrips, 540p editing proxies and contact-sheet scrub previews, using per-asset media grants. Unsupported proxy timing falls back to originals. Proxy and export checks get time in proportion to the footage, so a full phone-shaped HEVC episode previews and exports; the monitor says when a first preview is being prepared. Physical low-end hardware acceptance is pending.
 - Agent media context: `find_shots` lists deterministic, sampled shot candidates with stable IDs and exact source ranges, and `get_contact_sheet` returns a cached contact-sheet image of one asset, with a text legend mapping each tile to its candidate (labels are not drawn on the image). These are time samples, not scene detection. Sheets are refused for sources whose frames cannot be matched to exact times (variable frame rate, dropped frames or a video stream shorter than its file); each tile's decoded timestamp is checked against its legend time. With consent, the image goes to the selected provider. Both native providers passed all six authorized blind synthetic visual-selection trials at `f3f8347`; this is not general scene-understanding validation.
 - Server-side proposal staging, review, checkpoint/restore and native Codex/Claude adapters. Both providers passed controlled application-path acceptance using their own sign-in. The source launcher can register them through the optional, restricted Gate 3 gateway, and a bounded authenticated run through it passed (see [Gate 5 evidence](docs/gate-5-evidence.md)).
 - Rough-cut assembly (`assemble_rough_cut`, PR E under [ADR-G5-04](docs/08-roadmap-decisions.md#adr-g5-04--rough-cut-deterministic-lint-and-bounded-repair), merged in #42, accepted in Gate 5): translates ordered `(assetId, shotId)` candidates or explicit source ranges and optional D12 template overlays on the primary picture track into `EditCommand[]`, runs exact rational lint on the round-tripped composition with at most one bounded repair pass, refuses without persisting a proposal on failure, and shares a concurrency-safe one-proposal-per-turn guard with `propose_revision`.
@@ -35,10 +37,18 @@ The isolated OpenFilm harness is historical feasibility evidence, not the active
 
 ## Run from source
 
-Requires Node.js 22 (at least 22.18.0), pnpm 11.20.0, Git, and FFmpeg with ffprobe on PATH. From the repository root:
+Requires Node.js 22 (at least 22.18.0), pnpm 11.20.0, Git, and FFmpeg with ffprobe on PATH. Subtitle preview and export require an FFmpeg build with libass. From the repository root:
 
 ```sh
 pnpm install
+pnpm start
+```
+
+Open the printed address, then create a project and import media there. New projects are saved in `~/Kator Projects` (`KATOR_PROJECTS_DIR` overrides it).
+
+To create a project from a whole folder instead:
+
+```sh
 pnpm kator "path/to/My Film.kator" --media path/to/footage
 ```
 
@@ -48,7 +58,7 @@ Use a new or empty project folder. Run the editor command printed by the server 
 pnpm kator "path/to/My Film.kator"
 ```
 
-Files directly inside the media folder are linked in place. Video and image clips are placed end to end at the first video's frame rate; audio files are registered but not placed automatically. Import into an existing project is not supported. Runtime and recovery state live outside the project folder (`KATOR_STATE_DIR` overrides the location). The launcher defaults to manual editing. To enable Codex or Claude for a controlled source run, use the [native provider launcher instructions](tests/gate-3-harness/README.md#launch-kator-with-native-provider-profiles). The editor lists the providers configured by the connected server. The controlled launcher allows two turns per provider per launch, including resume, with a 25-second timeout per turn. Sending a prompt still requires consent in the editor.
+Files directly inside the media folder are linked in place. Video and image clips are placed end to end at the first video's frame rate; audio files are registered but not placed automatically. More media can be added later with Import in the editor. Runtime and recovery state live outside the project folder (`KATOR_STATE_DIR` overrides the location). The launcher defaults to manual editing. To enable Codex or Claude for a controlled source run, use the [native provider launcher instructions](tests/gate-3-harness/README.md#launch-kator-with-native-provider-profiles). The editor lists the providers configured by the connected server. The controlled launcher allows two turns per provider per launch, including resume, with a 25-second timeout per turn. Sending a prompt still requires consent in the editor.
 
 Drag clips or their edges to move or trim. Drag a media item onto a compatible unlocked timeline track to place its source range, or select one media item and press I to insert it at the playhead on the first compatible unlocked track. Delete/Backspace removes selected timeline clips and leaves gaps; originals stay registered and unchanged. Use S to split, Q/W to trim to the playhead, comma/period to nudge, Space to play/pause and Ctrl/Cmd+Z to undo. Insertion undo removes the inserted clip. Deletion undo restores the checkpoint immediately before the deletion when the active revision matches the expected state, including after a verified local undo returns to that state. If a newer edit still changes the state, Undo refuses and explicit checkpoint restoration remains available in Review. Other manual undo reverses the affected edit; checkpoint restore and proposal-approval undo use checkpoint restoration. The server owns accepted creative revisions.
 

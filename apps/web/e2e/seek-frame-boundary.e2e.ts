@@ -298,7 +298,7 @@ test.describe('Video seek frame-boundary accuracy', () => {
       ).toBe(200);
 
       await openEditor(page, { expectProject: false });
-      await expect(page.getByRole('button', { name: /^c-25 on /i })).toBeVisible();
+      await expect(page.locator('.kator-timeline-clip[data-clip-id="c-25"]')).toBeVisible();
       await waitForMediaSettled(page);
       await installPresentedObserver(page);
 
@@ -425,7 +425,7 @@ test.describe('Video seek frame-boundary accuracy', () => {
       ).toBe(200);
 
       await openEditor(page, { expectProject: false });
-      await expect(page.getByRole('button', { name: /^c-23976 on /i })).toBeVisible();
+      await expect(page.locator('.kator-timeline-clip[data-clip-id="c-23976"]')).toBeVisible();
       await waitForMediaSettled(page);
       await installPresentedObserver(page);
 

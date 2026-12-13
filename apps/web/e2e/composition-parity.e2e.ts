@@ -344,7 +344,7 @@ test.describe('G6-C browser-to-export composition parity', () => {
 
       await openEditor(page, { expectProject: false });
       const stage = page.locator('.kator-preview-stage');
-      await expect(page.getByRole('button', { name: /^c-ramp on /i })).toBeVisible();
+      await expect(page.locator('.kator-timeline-clip[data-clip-id="c-ramp"]')).toBeVisible();
       const exportedMp4 = await project.exportMp4('g6c-full-parity.mp4');
 
       // 1. Time-varying source-frame parity at t = 0.25s (frame 7: R~28, G~227) + red PNG center.

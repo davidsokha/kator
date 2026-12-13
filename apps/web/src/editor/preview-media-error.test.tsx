@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRationalTime } from '@kator/core';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PreviewMonitor, type PreviewMonitorProps } from './PreviewMonitor.js';
@@ -85,6 +85,23 @@ describe('preview media errors', () => {
     const video = view.container.querySelector('video.kator-preview-video');
     expect(video).not.toBeNull();
     expect(video?.getAttribute('poster')).toBeNull();
+  });
+
+  it('says a slow first preview is being prepared, and stops once a frame arrives', () => {
+    vi.useFakeTimers();
+    try {
+      const { view } = renderPreview();
+      const video = view.container.querySelector('video.kator-preview-video')!;
+      expect(screen.queryByText('Preparing preview…')).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByText('Preparing preview…')).not.toBeNull();
+      fireEvent.loadedData(video);
+      expect(screen.queryByText('Preparing preview…')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('preloads only the next available video without playing it', () => {

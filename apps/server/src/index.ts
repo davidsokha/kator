@@ -11,7 +11,11 @@ import {
   CoreValidationError,
   buildProposalComparison,
   createRationalTime,
+  captionTextProblem,
+  normalizeCaptionText,
   parseTemplateShot,
+  toStageSide,
+  validateCaptionStyle,
   type TemplateShot,
 } from '@kator/core';
 import { originalIsPresent } from './agent/media-context.js';
@@ -28,9 +32,17 @@ import {
   projectMediaManager,
   serveDerivedFile,
 } from './media-proxy.js';
-import { MediaExportManager } from './media-export.js';
+import { MediaExportManager, type ExportJobState, type ExportRange } from './media-export.js';
+import { probeFileForImport, projectRateFor, type ProbedFile } from './media-import.js';
+import {
+  listFolder,
+  resolveBrowsable,
+  type OpenedLibraryProject,
+  type ProjectLibrary,
+} from './project-library.js';
 import {
   findTemplateClip,
+  readTemplateProps,
   readTemplateShot,
   templateClipTiming,
 } from './templates/template-clips.js';
@@ -123,6 +135,8 @@ export interface LocalServerHandle {
   readonly url: string;
   readonly port: number;
   readonly host: string;
+  /** The open project; it changes when the editor opens another one. */
+  readonly currentRuntime: () => ServerProjectRuntime | undefined;
   close: () => Promise<void>;
 }
 
@@ -309,11 +323,149 @@ async function serveTemplatePng(
   }
 }
 
+/** Opens another project in this server, replacing the current one. */
+export interface ProjectSwitcher {
+  readonly library: ProjectLibrary;
+  readonly current: () => ServerProjectRuntime | undefined;
+  readonly activate: (opened: OpenedLibraryProject) => Promise<void>;
+}
+
+const MAX_IMPORT_FILES = 200;
+
+/** Progress of the import in flight, so the editor can show which file is being read. */
+const importProgress = new WeakMap<ProjectManager, { done: number; total: number; name: string }>();
+
+async function handleLibraryRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  switcher: ProjectSwitcher,
+): Promise<void> {
+  const { library } = switcher;
+  if (url.pathname === '/api/library' && req.method === 'GET') {
+    const current = switcher.current();
+    writeJson(res, 200, {
+      projectId: current?.projectManager.readState().metadata.projectId ?? null,
+      projectPath: current?.projectManager.projectDir ?? null,
+      projectsDir: library.projectsDir,
+      projects: library.recent(),
+    });
+    return;
+  }
+  if (url.pathname === '/api/library/files' && req.method === 'GET') {
+    writeJson(res, 200, listFolder(url.searchParams.get('dir'), library.roots));
+    return;
+  }
+  const action = /^\/api\/library\/(create|open)$/.exec(url.pathname)?.[1];
+  if (action && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const running = switcher.current();
+    if (running && mediaExportManagers.get(running)?.hasRunningJob()) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'Wait for the export to finish, or cancel it, before changing projects',
+        409,
+      );
+    }
+    if (
+      action === 'open' &&
+      running &&
+      typeof body['path'] === 'string' &&
+      fs.existsSync(body['path']) &&
+      fs.realpathSync(body['path']) === running.projectManager.projectDir
+    ) {
+      writeJson(res, 200, { projectId: running.projectManager.readState().metadata.projectId });
+      return;
+    }
+    const opened =
+      action === 'open'
+        ? library.open(typeof body['path'] === 'string' ? body['path'] : '')
+        : library.create({
+            name: typeof body['name'] === 'string' ? body['name'] : '',
+            width: Number(body['width'] ?? 1080),
+            height: Number(body['height'] ?? 1920),
+          });
+    await switcher.activate(opened);
+    writeJson(res, 200, { projectId: opened.metadata.projectId });
+    return;
+  }
+  writeJson(res, 404, { error: 'NOT_FOUND' });
+}
+
+/** Adds a signed download link to a finished export. */
+function exportJobResponse(
+  runtime: ServerProjectRuntime,
+  encodedPrefix: string,
+  job: ExportJobState,
+): ExportJobState & { readonly downloadPath?: string } {
+  if (job.status !== 'completed') return job;
+  const { grant } = mediaSignerFor(runtime).issue(job.projectId, `export:${job.jobId}`);
+  return {
+    ...job,
+    downloadPath: `${encodedPrefix}/exports/${encodeURIComponent(job.jobId)}?grant=${grant}`,
+  };
+}
+
+const EXPORT_FILE_ROUTE =
+  /^\/api\/projects\/([A-Za-z0-9._-]{1,128})\/exports\/([A-Za-z0-9._-]{1,64})$/;
+
+async function handleMediaImport(
+  req: IncomingMessage,
+  res: ServerResponse,
+  projectManager: ProjectManager,
+  roots: readonly string[],
+): Promise<void> {
+  const body = await readJsonBody(req);
+  const paths = body['paths'];
+  const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : '';
+  if (
+    !Array.isArray(paths) ||
+    paths.length === 0 ||
+    paths.length > MAX_IMPORT_FILES ||
+    !paths.every((item): item is string => typeof item === 'string') ||
+    !/^[A-Za-z0-9._-]{1,128}$/.test(requestId)
+  ) {
+    throw new ServerOperationError(
+      'UNSUPPORTED_MUTATION',
+      `Choose between 1 and ${String(MAX_IMPORT_FILES)} files to import`,
+      400,
+    );
+  }
+  const { metadata } = projectManager.readState();
+  if (body['baseRevision'] !== metadata.activeRevision) {
+    throw new ServerOperationError('STALE_REVISION', 'The project changed; try again', 409);
+  }
+  if (importProgress.has(projectManager)) {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
+  }
+  const files = [...new Set(paths)].map((item) => resolveBrowsable(item, roots));
+  const probed: ProbedFile[] = [];
+  const unreadable: string[] = [];
+  try {
+    for (const [index, file] of files.entries()) {
+      const name = path.basename(file);
+      importProgress.set(projectManager, { done: index, total: files.length, name });
+      const result = await probeFileForImport(file);
+      if (result) probed.push(result);
+      else unreadable.push(name);
+    }
+    const outcome = await projectManager.importMedia({
+      requestId,
+      assets: probed,
+      timebase: projectRateFor(probed),
+    });
+    writeJson(res, 200, { ...outcome, unreadable });
+  } finally {
+    importProgress.delete(projectManager);
+  }
+}
+
 async function handleProjectApiRequest(
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
   runtime: ServerProjectRuntime,
+  switcher?: ProjectSwitcher,
 ): Promise<void> {
   const { projectManager, sessionManager } = runtime;
   const { metadata } = projectManager.readState();
@@ -336,6 +488,7 @@ async function handleProjectApiRequest(
     writeJson(res, 200, {
       metadata: state.metadata,
       document: state.document,
+      templateProps: readTemplateProps(projectManager.projectDir, state.document),
       checkpoints: projectManager.store.listCheckpoints(),
       proposals: projectManager.store.listProposals(metadata.projectId),
       sessions: projectManager.store.listSessions(metadata.projectId),
@@ -364,23 +517,104 @@ async function handleProjectApiRequest(
     return;
   }
 
+  if (subPath === '/media' && req.method === 'POST' && switcher) {
+    await handleMediaImport(req, res, projectManager, switcher.library.roots);
+    return;
+  }
+
+  if (subPath === '/media-import' && req.method === 'GET') {
+    writeJson(res, 200, { progress: importProgress.get(projectManager) ?? null });
+    return;
+  }
+
+  // One caption as it will export. Content-addressed: the text need not be saved yet.
+  if (subPath === '/captions/render' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const text = typeof body['text'] === 'string' ? normalizeCaptionText(body['text']) : '';
+    const problem = captionTextProblem(text);
+    if (problem) throw new ServerOperationError('UNSUPPORTED_MUTATION', problem, 422);
+    const width = Number(body['width']);
+    const height = Number(body['height']);
+    if (![width, height].every((side) => Number.isInteger(side) && toStageSide(side) === side)) {
+      throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Unsupported video size', 400);
+    }
+    let style;
+    try {
+      style = validateCaptionStyle(body['style']);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Invalid caption style';
+      throw new ServerOperationError('UNSUPPORTED_MUTATION', message, 400);
+    }
+    const manager = proxyManagerFor(runtime, metadata.projectId);
+    const aborter = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) aborter.abort();
+    };
+    res.once('close', onClose);
+    let imagePath: string;
+    try {
+      ({ imagePath } = await manager.ensureCaptionRaster({
+        text,
+        style,
+        width,
+        height,
+        signal: aborter.signal,
+      }));
+    } catch (err) {
+      if (aborter.signal.aborted || res.writableEnded || res.destroyed) return;
+      const code = err instanceof Error ? err.message : '';
+      writeJson(res, 503, { error: /^[A-Z_]{1,64}$/.test(code) ? code : 'CAPTION_RENDER_FAILED' });
+      return;
+    } finally {
+      res.off('close', onClose);
+    }
+    if (aborter.signal.aborted || res.writableEnded || res.destroyed) return;
+    const png = fs.readFileSync(imagePath);
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      'content-length': String(png.length),
+      'cache-control': 'no-store',
+    });
+    res.end(png);
+    return;
+  }
+
   if (subPath === '/export' && req.method === 'POST') {
     const body = await readJsonBody(req);
     const baseRevision =
       typeof body['baseRevision'] === 'string' ? body['baseRevision'].trim() : '';
     const outputFilename =
       typeof body['outputFilename'] === 'string' ? body['outputFilename'] : undefined;
+    const rawRange = body['range'];
+    let range: ExportRange | undefined;
+    if (rawRange !== undefined && rawRange !== null) {
+      const { startSec, endSec } = rawRange as Record<string, unknown>;
+      if (
+        typeof startSec !== 'number' ||
+        typeof endSec !== 'number' ||
+        !Number.isFinite(startSec) ||
+        !Number.isFinite(endSec) ||
+        startSec < 0 ||
+        endSec <= startSec
+      ) {
+        writeJson(res, 400, { error: 'EXPORT_RANGE_INVALID' });
+        return;
+      }
+      range = { startSec, endSec };
+    }
     if (!baseRevision) {
       writeJson(res, 400, { error: 'BASE_REVISION_REQUIRED' });
       return;
     }
     const { filmHtml, metadata: currentMeta } = projectManager.readState();
     try {
-      const job = exportManagerFor(runtime).startExport({
+      const manager = exportManagerFor(runtime);
+      const job = manager.startExport({
         filmHtml,
         metadata: currentMeta,
         baseRevision,
-        outputFilename,
+        outputFilename: outputFilename && manager.availableName(outputFilename),
+        range,
       });
       writeJson(res, 202, job);
     } catch (err) {
@@ -418,7 +652,7 @@ async function handleProjectApiRequest(
       writeJson(res, 404, { error: 'EXPORT_JOB_NOT_FOUND' });
       return;
     }
-    writeJson(res, 200, job);
+    writeJson(res, 200, exportJobResponse(runtime, encodedPrefix, job));
     return;
   }
 
@@ -741,6 +975,7 @@ export function handleLocalRequest(
   config: ServerRuntimeConfig,
   actualPort: number,
   runtime?: ServerProjectRuntime,
+  switcher?: ProjectSwitcher,
 ): void {
   if (!isAllowedHostHeader(req.headers.host, actualPort)) {
     writeJson(res, 403, { error: 'FORBIDDEN_HOST' });
@@ -977,6 +1212,31 @@ export function handleLocalRequest(
     return;
   }
 
+  // A finished export, behind a grant issued only for that export.
+  const exportMatch = runtime ? EXPORT_FILE_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && exportMatch?.[1] && exportMatch[2]) {
+    const url = new URL(req.url ?? '/', 'http://kator.invalid');
+    const job = mediaExportManagers.get(runtime)?.getJob(exportMatch[2]);
+    if (url.searchParams.get('download') === '1' && job?.outputPath) {
+      const filename = path.basename(job.outputPath);
+      const ascii = filename.replace(/[^A-Za-z0-9._ -]/g, '_');
+      res.setHeader(
+        'content-disposition',
+        `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      );
+    }
+    serveDerivedFile(req, res, {
+      url,
+      metadata: runtime.projectManager.readState().metadata,
+      projectId: exportMatch[1],
+      assetId: `export:${exportMatch[2]}`,
+      signer: mediaSignerFor(runtime),
+      filePath: job?.outputPath ?? '',
+      contentType: 'video/mp4',
+    });
+    return;
+  }
+
   // Media elements cannot send the bearer token; this route checks a per-asset grant instead.
   const mediaMatch = runtime ? MEDIA_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && mediaMatch?.[1] && mediaMatch[2]) {
@@ -1084,8 +1344,13 @@ export function handleLocalRequest(
     return;
   }
 
-  if (runtime && url.pathname.startsWith('/api/projects/')) {
-    void handleProjectApiRequest(req, res, url, runtime).catch((err: unknown) => {
+  const isLibraryRequest = switcher !== undefined && /^\/api\/library(?:\/|$)/.test(url.pathname);
+  if (isLibraryRequest || (runtime && url.pathname.startsWith('/api/projects/'))) {
+    void (
+      isLibraryRequest
+        ? handleLibraryRequest(req, res, url, switcher)
+        : handleProjectApiRequest(req, res, url, runtime!, switcher)
+    ).catch((err: unknown) => {
       if (err instanceof ServerOperationError) {
         writeJson(res, err.statusCode, { error: err.code, message: err.message });
         return;
@@ -1099,16 +1364,61 @@ export function handleLocalRequest(
   writeJson(res, 404, { error: 'NOT_FOUND' });
 }
 
+/** Stops a project's background work. Its manager is closed by whoever opened it. */
+async function stopRuntime(runtime: ServerProjectRuntime): Promise<void> {
+  await cancelProjectMediaJobsAndWait(runtime.projectManager);
+  await mediaExportManagers.get(runtime)?.cancelAllAndWait();
+  // Kill running ffmpeg work first, so its pending requests finish and do not hold the
+  // server open.
+  mediaFrameServices.get(runtime)?.close();
+  // Then end held UI polls; otherwise their open requests keep the server from closing.
+  runtime.sessionManager.diagnostics.stopIdleRetention();
+  runtime.sessionManager.close();
+}
+
+/** Lets the editor create and open projects in a running server. */
+export interface LibraryOptions {
+  readonly library: ProjectLibrary;
+  /** Builds the agent sessions for a project opened from the editor. */
+  readonly createSessionManager: (manager: ProjectManager) => SessionManager;
+  /** Called after a switch, so the editor's connection file names the open project. */
+  readonly onProjectOpened?: (opened: OpenedLibraryProject) => void;
+}
+
 /** Starts a loopback-only Phase 0 health & RPC server with zero external egress. */
 export async function startLocalServer(
   config: ServerRuntimeConfig,
-  runtime?: ServerProjectRuntime,
+  initialRuntime?: ServerProjectRuntime,
+  libraryOptions?: LibraryOptions,
 ): Promise<LocalServerHandle> {
   const bindHost = assertLoopbackHost(config.host);
   let actualPort = config.port;
+  let runtime = initialRuntime;
+
+  const switcher: ProjectSwitcher | undefined = libraryOptions
+    ? {
+        library: libraryOptions.library,
+        current: () => runtime,
+        activate: async (opened) => {
+          const previous = runtime;
+          runtime = {
+            projectManager: opened.manager,
+            sessionManager: libraryOptions.createSessionManager(opened.manager),
+          };
+          runtime.sessionManager.diagnostics.startIdleRetention();
+          libraryOptions.onProjectOpened?.(opened);
+          if (previous) {
+            await stopRuntime(previous);
+            // As on shutdown: a provider that will not stop cannot keep the old project open.
+            await previous.sessionManager.cancelActiveSessions().catch(() => undefined);
+            previous.projectManager.close();
+          }
+        },
+      }
+    : undefined;
 
   const server = http.createServer((req, res) => {
-    handleLocalRequest(req, res, config, actualPort, runtime);
+    handleLocalRequest(req, res, config, actualPort, runtime, switcher);
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -1131,17 +1441,9 @@ export async function startLocalServer(
     host: bindHost,
     port: actualPort,
     url: `http://${formattedHost}:${String(actualPort)}`,
+    currentRuntime: () => runtime,
     close: async () => {
-      if (runtime) {
-        await cancelProjectMediaJobsAndWait(runtime.projectManager);
-        await mediaExportManagers.get(runtime)?.cancelAllAndWait();
-      }
-      // Kill running ffmpeg work first, so its pending requests finish and do not hold the
-      // server open.
-      if (runtime) mediaFrameServices.get(runtime)?.close();
-      // Then end held UI polls; otherwise their open requests keep the server from closing.
-      runtime?.sessionManager.diagnostics.stopIdleRetention();
-      runtime?.sessionManager.close();
+      if (runtime) await stopRuntime(runtime);
       await new Promise<void>((resolve, reject) => {
         const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
         server.close((err) => {

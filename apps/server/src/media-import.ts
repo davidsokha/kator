@@ -182,6 +182,76 @@ export function scanMediaFolder(mediaDir: string): MediaFolderScan {
   return { assets, skipped };
 }
 
+/** A file chosen for import, probed and hashed but not yet given an ID in a project. */
+export interface ProbedFile {
+  readonly name: string;
+  readonly kind: MediaKind;
+  readonly record: Omit<AssetRecord, 'assetId' | 'aliasPath'>;
+}
+
+async function sha256FileAsync(filePath: string): Promise<string> {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 })) {
+    hash.update(chunk as Buffer);
+  }
+  return hash.digest('hex');
+}
+
+/**
+ * Probes and hashes one chosen file. Returns null when its type is unsupported or ffprobe cannot
+ * read it. Hashing yields between chunks, so the editor keeps working during a large import.
+ */
+export async function probeFileForImport(filePath: string): Promise<ProbedFile | null> {
+  const extension = path.extname(filePath).toLowerCase();
+  if (!Object.hasOwn(SUPPORTED_MEDIA, extension)) return null;
+  const { kind } = SUPPORTED_MEDIA[extension as keyof typeof SUPPORTED_MEDIA];
+  if (!fs.statSync(filePath).isFile()) return null;
+  const probed = probeMedia(filePath, kind);
+  if (!probed) return null;
+  return {
+    name: path.basename(filePath),
+    kind,
+    record: {
+      locator: filePath,
+      sha256: await sha256FileAsync(filePath),
+      duration: probed.duration,
+      codec: probed.codec,
+      width: probed.width,
+      height: probed.height,
+      readOnly: true,
+    },
+  };
+}
+
+const STANDARD_RATES = [
+  [24000, 1001],
+  [24, 1],
+  [25, 1],
+  [30000, 1001],
+  [30, 1],
+  [50, 1],
+  [60000, 1001],
+  [60, 1],
+] as const;
+
+/**
+ * Frame rate an empty project takes from its first video. A measured average (as variable-rate
+ * files report) snaps to the standard rate it is within 0.1 % of; anything else is left alone.
+ */
+export function projectRateFor(
+  files: readonly ProbedFile[],
+): ProjectMetadata['defaultTimebase'] | undefined {
+  const duration = files.find((file) => file.kind === 'video')?.record.duration;
+  if (!duration) return undefined;
+  const fps = duration.rateNumerator / duration.rateDenominator;
+  const standard = STANDARD_RATES.map(([n, d]) => ({ n, d, off: Math.abs(n / d / fps - 1) })).sort(
+    (a, b) => a.off - b.off,
+  )[0]!;
+  return standard.off < 0.001
+    ? { rateNumerator: standard.n, rateDenominator: standard.d }
+    : undefined;
+}
+
 /** Stage size when no video or still sets one. */
 const DEFAULT_STAGE = { width: 1920, height: 1080 } as const;
 

@@ -1,5 +1,22 @@
-import type { ProjectMetadata, RationalTime } from '@kator/contracts';
+import type {
+  CaptionStyle,
+  ClipFraming,
+  ClipMask,
+  ProjectMetadata,
+  RationalTime,
+  SafeScalar,
+} from '@kator/contracts';
 import {
+  captionTrackStyle,
+  clipDuckOthers,
+  clipFraming,
+  clipMasks,
+  clipToCaptionCue,
+  clipVolume,
+  duckSpans,
+  isCaptionClip,
+  isCaptionTrack,
+  type DuckSpan,
   inferTrackKind,
   inferMediaKind,
   addRationalTime,
@@ -10,19 +27,25 @@ import {
   rationalTimeToSeconds,
   subtractRationalTime,
   toStageSide,
+  type ParsedClip,
   type ParsedFilmDocument,
 } from '@kator/core';
 
 export const LAYOUT_LIMITS = {
-  mediaWidth: { default: 240, min: 180, max: 420 },
+  /** The left column, which shows the media or the agent. */
+  mediaWidth: { default: 280, min: 240, max: 520 },
   inspectorWidth: { default: 320, min: 240, max: 480 },
-  timelineHeight: { default: 240, min: 140, max: 480 },
+  /** The same panel while it holds the script table. */
+  scriptWidth: { default: 640, min: 400, max: 1100 },
+  timelineHeight: { default: 300, min: 140, max: 480 },
   timelineZoom: { default: 48, min: 12, max: 240 },
 } as const;
 
 export type MediaKind = 'video' | 'audio' | 'image';
 export type MediaStatus = 'ready' | 'missing' | 'unreadable';
-export type RightPanelTab = 'inspector' | 'agent' | 'review';
+export type RightPanelTab = 'inspector' | 'captions' | 'review';
+/** Everything an `open_panel` command can bring forward; the agent has a panel of its own. */
+export type WorkspacePanel = RightPanelTab | 'agent';
 export type MediaViewMode = 'grid' | 'list';
 /** Fit the monitor, or a true scale of the stage's pixels (100% shows it at actual size). */
 export type PreviewZoomMode = 'fit' | '25%' | '50%' | '100%' | '200%';
@@ -38,6 +61,9 @@ export interface MediaItemView {
   readonly timebaseNumerator: number;
   readonly timebaseDenominator: number;
   readonly status: MediaStatus;
+  /** Displayed picture size in pixels; absent for audio and in older fixtures. */
+  readonly width?: number | undefined;
+  readonly height?: number | undefined;
   readonly thumbnailUrl?: string | undefined;
   /** Video only: sprite of evenly spaced frames for the timeline; add `?frames=N`. */
   readonly filmstripUrl?: string | undefined;
@@ -47,11 +73,13 @@ export interface MediaItemView {
 export interface TimelineTrackView {
   readonly id: string;
   readonly label: string;
-  readonly kind: 'video' | 'audio' | 'overlay';
+  readonly kind: 'video' | 'audio' | 'overlay' | 'captions';
   readonly locked: boolean;
   readonly muted: boolean;
   /** The track's picture is left out of the preview (`hidden` on its `<section>`). */
   readonly hidden?: boolean | undefined;
+  /** Caption tracks only: how every caption on it looks. */
+  readonly captionStyle?: CaptionStyle | undefined;
 }
 
 export interface TimelineClipView {
@@ -72,7 +100,28 @@ export interface TimelineClipView {
   readonly missing: boolean;
   readonly thumbnailUrl?: string | undefined;
   /** Set for template clips: drawn over the picture, not played as media. */
-  readonly template?: { readonly templateId: string } | undefined;
+  readonly template?:
+    | {
+        readonly templateId: string;
+        readonly props?: Readonly<Record<string, SafeScalar>> | undefined;
+      }
+    | undefined;
+  /** Set for captions: the text, with times in whole milliseconds. */
+  readonly caption?:
+    | {
+        readonly text: string;
+        readonly startMs: number;
+        readonly endMs: number;
+        readonly speaker?: string | undefined;
+      }
+    | undefined;
+  /** Reframing inside the stage; null or absent shows the whole picture. */
+  readonly framing?: ClipFraming | null | undefined;
+  readonly masks?: readonly ClipMask[] | undefined;
+  /** 0-100; absent means 100. */
+  readonly volume?: number | undefined;
+  /** Level (0-100) the other tracks drop to while this clip plays, or null. */
+  readonly duckOthers?: number | null | undefined;
 }
 
 /** Read-only view projection derived from server/project state. Never a writable timeline. */
@@ -89,6 +138,8 @@ export interface WorkspaceProjectView {
   readonly stage?: StageSize | undefined;
   /** "Original": the displayed size of the first video, or first still, rounded to even pixels. */
   readonly originalStage?: StageSize | null | undefined;
+  /** Spans that lower the sound of other tracks, the same ones export uses. */
+  readonly duckSpans?: readonly DuckSpan[] | undefined;
 }
 
 export interface StageSize {
@@ -183,8 +234,10 @@ export function markUnavailableMedia(
 export function projectSnapshotToWorkspaceView(input: {
   readonly metadata: ProjectMetadata;
   readonly document?: ParsedFilmDocument;
+  readonly templateProps?:
+    Readonly<Record<string, Readonly<Record<string, SafeScalar>>>> | undefined;
 }): WorkspaceProjectView {
-  const { metadata, document } = input;
+  const { metadata, document, templateProps } = input;
   const lockedClipIds = new Set(metadata.locks.map((lock) => lock.clipId));
   const lockedPropertiesFor = (clipId: string, trackLocked: boolean): string[] =>
     trackLocked
@@ -202,6 +255,7 @@ export function projectSnapshotToWorkspaceView(input: {
       timebaseNumerator: asset.duration.rateNumerator,
       timebaseDenominator: asset.duration.rateDenominator,
       status: 'ready',
+      ...(asset.width > 0 && asset.height > 0 ? { width: asset.width, height: asset.height } : {}),
     };
   });
 
@@ -211,13 +265,15 @@ export function projectSnapshotToWorkspaceView(input: {
   if (document) {
     for (const track of document.tracks) {
       const firstClip = track.clips[0];
+      const captions = isCaptionTrack(track);
       tracks.push({
         id: track.id,
-        label: track.id,
-        kind: inferTrackKind(track.id, firstClip?.tag),
+        label: captions ? 'Subtitles' : track.id,
+        kind: captions ? 'captions' : inferTrackKind(track.id, firstClip?.tag),
         locked: track.locked,
         muted: track.attrs['muted'] === true,
         hidden: track.attrs['hidden'] === true,
+        ...(captions ? { captionStyle: captionTrackStyle(track) } : {}),
       });
 
       for (const clip of track.clips) {
@@ -228,7 +284,19 @@ export function projectSnapshotToWorkspaceView(input: {
             asset.assetId === clip.sourcePath,
         );
         const rawLabel = clip.attrs['data-label'];
-        const label = typeof rawLabel === 'string' && rawLabel.trim() ? rawLabel : clip.id;
+        const caption = isCaptionClip(clip) ? clipToCaptionCue(clip) : null;
+        const template = templateView(clip, templateProps?.[clip.id]);
+        const label =
+          typeof rawLabel === 'string' && rawLabel.trim()
+            ? rawLabel
+            : (caption?.text.replace(/\n/g, ' ') ??
+              (typeof template?.props?.['text'] === 'string' ? template.props['text'] : null) ??
+              fileLabel(matchedAsset?.aliasPath) ??
+              clip.id);
+        const framing = clipFraming(clip);
+        const masks = clipMasks(clip);
+        const volume = clipVolume(clip);
+        const duckOthers = clipDuckOthers(clip);
         clips.push({
           id: clip.id,
           mediaId: matchedAsset?.assetId ?? clip.sourcePath,
@@ -245,9 +313,21 @@ export function projectSnapshotToWorkspaceView(input: {
             clip.tag !== 'iframe' &&
             matchedAsset === undefined &&
             !clip.sourcePath.startsWith('template:'),
-          ...(clip.tag === 'iframe' && typeof clip.attrs['data-kator-template'] === 'string'
-            ? { template: { templateId: clip.attrs['data-kator-template'] } }
+          ...(template ? { template } : {}),
+          ...(caption
+            ? {
+                caption: {
+                  text: caption.text,
+                  startMs: caption.startMs,
+                  endMs: caption.endMs,
+                  ...(caption.speaker ? { speaker: caption.speaker } : {}),
+                },
+              }
             : {}),
+          ...(framing ? { framing } : {}),
+          ...(masks.length ? { masks } : {}),
+          ...(volume !== 100 ? { volume } : {}),
+          ...(duckOthers !== null ? { duckOthers } : {}),
         });
       }
     }
@@ -279,7 +359,25 @@ export function projectSnapshotToWorkspaceView(input: {
     clips,
     stage: document ? { width: document.width, height: document.height } : DEFAULT_STAGE,
     originalStage,
+    ...(document ? { duckSpans: duckSpans(document) } : {}),
   };
+}
+
+function fileLabel(aliasPath: string | undefined): string | null {
+  const name = aliasPath
+    ?.split('/')
+    .pop()
+    ?.replace(/\.[^.]+$/, '');
+  return name?.trim() ? name : null;
+}
+
+function templateView(
+  clip: ParsedClip,
+  props: Readonly<Record<string, SafeScalar>> | undefined,
+): TimelineClipView['template'] | null {
+  const templateId = clip.attrs['data-kator-template'];
+  if (clip.tag !== 'iframe' || typeof templateId !== 'string') return null;
+  return { templateId, ...(props ? { props } : {}) };
 }
 
 /** Transient UI-only workspace state. Never creates project revisions or Git history. */
@@ -290,6 +388,10 @@ export interface WorkspaceUiState {
   readonly timelineHeight: number;
   readonly mediaCollapsed: boolean;
   readonly inspectorCollapsed: boolean;
+  readonly agentCollapsed: boolean;
+  readonly sidebarView: 'media' | 'agent';
+  /** The Subtitles tab is shown as a wide table. */
+  readonly scriptTable: boolean;
   readonly mediaSearch: string;
   readonly mediaViewMode: MediaViewMode;
   readonly activeRightTab: RightPanelTab;
@@ -310,6 +412,9 @@ export interface WorkspaceLayoutPrefs {
   readonly timelineHeight: number;
   readonly mediaCollapsed: boolean;
   readonly inspectorCollapsed: boolean;
+  readonly agentCollapsed: boolean;
+  /** The Subtitles tab is shown as a wide table. */
+  readonly scriptTable: boolean;
   readonly mediaViewMode: MediaViewMode;
   readonly activeRightTab: RightPanelTab;
   readonly timelineZoom: number;
@@ -321,6 +426,9 @@ export type WorkspaceAction =
   | { readonly type: 'set_timeline_height'; readonly height: number }
   | { readonly type: 'toggle_media_collapsed'; readonly collapsed?: boolean | undefined }
   | { readonly type: 'toggle_inspector_collapsed'; readonly collapsed?: boolean | undefined }
+  | { readonly type: 'toggle_agent_collapsed'; readonly collapsed?: boolean | undefined }
+  | { readonly type: 'toggle_sidebar' }
+  | { readonly type: 'set_script_table'; readonly open: boolean }
   | { readonly type: 'set_media_search'; readonly query: string }
   | { readonly type: 'set_media_view_mode'; readonly mode: MediaViewMode }
   | { readonly type: 'set_right_tab'; readonly tab: RightPanelTab }
@@ -376,12 +484,16 @@ export function createInitialWorkspaceState(
       LAYOUT_LIMITS.timelineHeight.min,
       LAYOUT_LIMITS.timelineHeight.max,
     ),
-    mediaCollapsed: Boolean(prefs?.mediaCollapsed ?? false),
+    // Media and the agent share the left column, so at most one of them is open.
+    mediaCollapsed: Boolean(prefs?.mediaCollapsed ?? false) || prefs?.agentCollapsed === false,
     inspectorCollapsed: Boolean(prefs?.inspectorCollapsed ?? false),
+    agentCollapsed: Boolean(prefs?.agentCollapsed ?? true),
+    sidebarView: prefs?.agentCollapsed === false ? 'agent' : 'media',
+    scriptTable: Boolean(prefs?.scriptTable ?? false),
     mediaSearch: '',
     mediaViewMode: prefs?.mediaViewMode === 'list' ? 'list' : 'grid',
     activeRightTab:
-      prefs?.activeRightTab === 'agent' || prefs?.activeRightTab === 'review'
+      prefs?.activeRightTab === 'captions' || prefs?.activeRightTab === 'review'
         ? prefs.activeRightTab
         : 'inspector',
     previewZoom: 'fit',
@@ -453,6 +565,22 @@ function clampRationalNonNegative(
   return candidate;
 }
 
+/** Opens or closes one occupant of the left column; opening it takes the other one's place. */
+function openInLeftColumn(
+  state: WorkspaceUiState,
+  panel: 'media' | 'agent',
+  collapsed: boolean,
+): WorkspaceUiState {
+  const media = panel === 'media' ? collapsed : state.mediaCollapsed || !collapsed;
+  const agent = panel === 'agent' ? collapsed : state.agentCollapsed || !collapsed;
+  return {
+    ...state,
+    mediaCollapsed: media,
+    agentCollapsed: agent,
+    sidebarView: collapsed ? state.sidebarView : panel,
+  };
+}
+
 /** Pure state transition reducer for transient workspace interactions. */
 export function workspaceReducer(
   state: WorkspaceUiState,
@@ -487,15 +615,22 @@ export function workspaceReducer(
         ),
       };
     case 'toggle_media_collapsed':
-      return {
-        ...state,
-        mediaCollapsed: action.collapsed ?? !state.mediaCollapsed,
-      };
+      return openInLeftColumn(state, 'media', action.collapsed ?? !state.mediaCollapsed);
     case 'toggle_inspector_collapsed':
       return {
         ...state,
         inspectorCollapsed: action.collapsed ?? !state.inspectorCollapsed,
       };
+    case 'set_script_table':
+      return { ...state, scriptTable: action.open };
+    case 'toggle_agent_collapsed':
+      return openInLeftColumn(state, 'agent', action.collapsed ?? !state.agentCollapsed);
+    case 'toggle_sidebar':
+      return openInLeftColumn(
+        state,
+        state.sidebarView,
+        !state.mediaCollapsed || !state.agentCollapsed,
+      );
     case 'set_media_search':
       return { ...state, mediaSearch: action.query };
     case 'set_media_view_mode':
@@ -709,6 +844,8 @@ export function serializeLayoutPrefs(state: WorkspaceUiState): string {
     timelineHeight: state.timelineHeight,
     mediaCollapsed: state.mediaCollapsed,
     inspectorCollapsed: state.inspectorCollapsed,
+    agentCollapsed: state.agentCollapsed,
+    scriptTable: state.scriptTable,
     mediaViewMode: state.mediaViewMode,
     activeRightTab: state.activeRightTab,
     timelineZoom: state.timelineZoom,
@@ -729,6 +866,8 @@ export function parseLayoutPrefs(raw: string | null | undefined): Partial<Worksp
       timelineHeight?: number;
       mediaCollapsed?: boolean;
       inspectorCollapsed?: boolean;
+      agentCollapsed?: boolean;
+      scriptTable?: boolean;
       mediaViewMode?: MediaViewMode;
       activeRightTab?: RightPanelTab;
       timelineZoom?: number;
@@ -761,12 +900,16 @@ export function parseLayoutPrefs(raw: string | null | undefined): Partial<Worksp
     if (typeof record.inspectorCollapsed === 'boolean') {
       prefs.inspectorCollapsed = record.inspectorCollapsed;
     }
+    if (typeof record.agentCollapsed === 'boolean') {
+      prefs.agentCollapsed = record.agentCollapsed;
+    }
+    if (typeof record.scriptTable === 'boolean') prefs.scriptTable = record.scriptTable;
     if (record.mediaViewMode === 'grid' || record.mediaViewMode === 'list') {
       prefs.mediaViewMode = record.mediaViewMode;
     }
     if (
       record.activeRightTab === 'inspector' ||
-      record.activeRightTab === 'agent' ||
+      record.activeRightTab === 'captions' ||
       record.activeRightTab === 'review'
     ) {
       prefs.activeRightTab = record.activeRightTab;
@@ -812,7 +955,7 @@ export type TransientUiToolCommand =
       readonly targetClientId: string;
       readonly targetProjectId: string;
       readonly expectedRevision?: string | undefined;
-      readonly panel: RightPanelTab;
+      readonly panel: WorkspacePanel;
     }
   | {
       readonly tool: 'set_zoom';
@@ -976,7 +1119,12 @@ export function executeTransientUiTool(
     case 'open_panel':
       return {
         ok: true,
-        state: workspaceReducer(state, { type: 'set_right_tab', tab: command.panel }),
+        state: workspaceReducer(
+          state,
+          command.panel === 'agent'
+            ? { type: 'toggle_agent_collapsed', collapsed: false }
+            : { type: 'set_right_tab', tab: command.panel },
+        ),
       };
     case 'set_zoom':
       if (!Number.isFinite(command.pxPerSecond) || command.pxPerSecond <= 0) {

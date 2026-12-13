@@ -366,7 +366,7 @@ describe('preview template layer', () => {
     ).toBeTruthy();
   });
 
-  it('leaves out the empty-stage placeholder under a template, as export draws none', async () => {
+  it('shows a black frame where nothing is on the timeline, as export draws none', async () => {
     const loader = vi.fn<TemplateImageLoader>(() => Promise.resolve(loaded()));
     const { view, props } = renderPreview({
       project: project([templateClip('title', 10, 25)]),
@@ -376,7 +376,8 @@ describe('preview template layer', () => {
     expect(templateImgs(view.container)).toHaveLength(1);
     expect(screen.queryByText('Paused')).toBeNull();
     view.rerender(<PreviewMonitor {...props} loadTemplateImage={loader} playhead={t(40)} />);
-    expect(screen.getByText('Paused')).toBeTruthy();
+    expect(templateImgs(view.container)).toHaveLength(0);
+    expect(screen.queryByText('Paused')).toBeNull();
   });
 
   it('renders nothing extra for projects without templates', () => {

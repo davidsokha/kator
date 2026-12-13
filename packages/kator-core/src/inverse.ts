@@ -1,5 +1,7 @@
-import type { EditCommand, RationalTime } from '@kator/contracts';
+import type { CaptionCue, EditCommand, RationalTime } from '@kator/contracts';
+import { captionTrackStyle, clipToCaptionCue, isCaptionClip, isCaptionTrack } from './captions.js';
 import type { ParsedFilmDocument } from './film.js';
+import { clipDuckOthers, clipFraming, clipMasks, clipVolume } from './reel.js';
 import { addRationalTime, subtractRationalTime } from './timing.js';
 
 interface ClipPlacement {
@@ -14,7 +16,8 @@ interface ClipPlacement {
  * command names a clip by ID, so undoing an edit restores only the clips that edit touched and
  * keeps any other change made to the project since (for example by an agent).
  *
- * Returns null when a command cannot be reversed this way (removal, templates and overrides), or when the
+ * Returns null when a command cannot be reversed this way (removing anything
+ * but a caption, templates and overrides), or when the
  * commands name a clip that `before` does not contain. The result is not validated here: the
  * server checks it like any other edit, and refuses it if the clips changed incompatibly.
  */
@@ -46,8 +49,87 @@ export function invertEditCommands(
       },
     ]),
   );
+  const clipsById = new Map(before.tracks.flatMap((t) => t.clips.map((c) => [c.id, c] as const)));
+  const framing = new Map([...clipsById].map(([id, clip]) => [id, clipFraming(clip)]));
+  const masks = new Map([...clipsById].map(([id, clip]) => [id, clipMasks(clip)]));
+  const audio = new Map(
+    [...clipsById].map(([id, clip]) => [
+      id,
+      { volume: clipVolume(clip), duckOthers: clipDuckOthers(clip) },
+    ]),
+  );
+  const captionTracks = new Map(
+    before.tracks.filter(isCaptionTrack).map((track) => [
+      track.id,
+      {
+        style: captionTrackStyle(track),
+        cues: new Map<string, CaptionCue>(
+          track.clips.filter(isCaptionClip).map((clip) => [clip.id, clipToCaptionCue(clip)]),
+        ),
+      },
+    ]),
+  );
+  // Captions edited by two kinds of command in one batch are restored from the checkpoint.
+  let genericCaptionEdit = false;
   for (const cmd of commands) {
-    if (cmd.kind === 'insertClip') {
+    if (cmd.kind === 'addTrack') {
+      inverse.unshift({ kind: 'removeTrack', trackId: cmd.trackId });
+      trackState.set(cmd.trackId, { locked: false, muted: false, hidden: false });
+    } else if (cmd.kind === 'setFraming') {
+      const prev = framing.get(cmd.clipId);
+      if (prev === undefined) return null;
+      inverse.unshift({ kind: 'setFraming', clipId: cmd.clipId, framing: prev });
+      framing.set(cmd.clipId, cmd.framing);
+    } else if (cmd.kind === 'setMasks') {
+      const prev = masks.get(cmd.clipId);
+      if (!prev) return null;
+      inverse.unshift({ kind: 'setMasks', clipId: cmd.clipId, masks: prev });
+      masks.set(cmd.clipId, [...cmd.masks]);
+    } else if (cmd.kind === 'setClipAudio') {
+      const prev = audio.get(cmd.clipId);
+      if (!prev) return null;
+      inverse.unshift({ kind: 'setClipAudio', clipId: cmd.clipId, ...prev });
+      audio.set(cmd.clipId, { volume: cmd.volume, duckOthers: cmd.duckOthers });
+    } else if (cmd.kind === 'setCaptionStyle') {
+      const prev = captionTracks.get(cmd.trackId);
+      if (!prev) return null;
+      inverse.unshift({ kind: 'setCaptionStyle', trackId: cmd.trackId, style: prev.style });
+      captionTracks.set(cmd.trackId, { ...prev, style: cmd.style });
+    } else if (cmd.kind === 'setCaptions') {
+      if (genericCaptionEdit) return null;
+      const prev = captionTracks.get(cmd.trackId);
+      inverse.unshift(
+        prev
+          ? {
+              kind: 'setCaptions',
+              trackId: cmd.trackId,
+              cues: [...prev.cues.values()],
+              style: prev.style,
+            }
+          : { kind: 'removeTrack', trackId: cmd.trackId },
+      );
+      captionTracks.set(cmd.trackId, {
+        style: cmd.style,
+        cues: new Map(cmd.cues.map((cue) => [cue.clipId, cue])),
+      });
+    } else if (cmd.kind === 'setCaption') {
+      const track = captionTracks.get(cmd.trackId);
+      if (!track || genericCaptionEdit) return null;
+      const prev = track.cues.get(cmd.cue.clipId);
+      inverse.unshift(
+        prev
+          ? { kind: 'setCaption', trackId: cmd.trackId, cue: prev }
+          : { kind: 'removeClip', clipId: cmd.cue.clipId },
+      );
+      track.cues.set(cmd.cue.clipId, cmd.cue);
+    } else if (cmd.kind === 'removeClip') {
+      const entry = [...captionTracks].find(([, track]) => track.cues.has(cmd.clipId));
+      if (!entry || genericCaptionEdit) return null;
+      const [trackId, track] = entry;
+      inverse.unshift({ kind: 'setCaption', trackId, cue: track.cues.get(cmd.clipId)! });
+      track.cues.delete(cmd.clipId);
+      state.delete(cmd.clipId);
+    } else if (cmd.kind === 'insertClip') {
       if (state.has(cmd.clipId)) return null;
       inverse.unshift({ kind: 'removeClip', clipId: cmd.clipId });
       state.set(cmd.clipId, {
@@ -56,6 +138,9 @@ export function invertEditCommands(
         sourceIn: cmd.sourceIn,
         sourceOut: cmd.sourceOut,
       });
+      framing.set(cmd.clipId, null);
+      masks.set(cmd.clipId, []);
+      audio.set(cmd.clipId, { volume: 100, duckOthers: null });
     } else if (cmd.kind === 'setTrack') {
       const prev = trackState.get(cmd.trackId);
       if (!prev) return null;
@@ -117,6 +202,10 @@ export function invertEditCommands(
       state.delete(cmd.nextClipId);
     } else {
       return null;
+    }
+    if ('clipId' in cmd && cmd.kind !== 'removeClip') {
+      const clip = clipsById.get(cmd.clipId);
+      if (clip && isCaptionClip(clip)) genericCaptionEdit = true;
     }
   }
   return inverse;

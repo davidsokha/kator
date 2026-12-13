@@ -65,13 +65,16 @@ for (const viewport of VIEWPORTS) {
       await expect(page.getByRole('button', { name: /on v1/i })).toHaveCount(4);
       expect(await project.revision()).toBe('rev-0001');
       await waitForMediaSettled(page);
+      // The timeline reaches the bottom of the window: no dead space under the workspace.
+      const timeline = await page.locator('.kator-timeline-row').boundingBox();
+      expect((timeline?.y ?? 0) + (timeline?.height ?? 0)).toBeGreaterThan(viewport.height - 4);
       await expect(page).toHaveScreenshot(`populated-${viewport.name}.png`);
     });
 
     test('populated workspace, panels collapsed', async ({ page, project }) => {
       await openEditor(page);
-      await page.getByRole('button', { name: 'Toggle media panel' }).click();
-      await page.getByRole('button', { name: 'Toggle inspector and agent panel' }).click();
+      await page.getByRole('button', { name: 'Toggle sidebar' }).click();
+      await page.getByRole('button', { name: 'Toggle inspector panel' }).click();
       await expect(page.getByRole('complementary', { name: 'Media panel' })).toHaveCount(0);
       await blur(page);
       await waitForMediaSettled(page);
@@ -82,8 +85,8 @@ for (const viewport of VIEWPORTS) {
 
     test('populated workspace, panels resized', async ({ page, project }) => {
       await openEditor(page);
-      await dragBy(page, 'Resize media panel', 60, 0);
-      await dragBy(page, 'Resize inspector and agent panel', 40, 0);
+      await dragBy(page, 'Resize sidebar', 60, 0);
+      await dragBy(page, 'Resize inspector panel', 40, 0);
       await dragBy(page, 'Resize timeline height', 0, -60);
       await blur(page);
       await page.mouse.move(0, 0);
@@ -156,9 +159,9 @@ for (const viewport of VIEWPORTS.filter((v) => v.name !== 'wide')) {
   });
 }
 
-/** Opens the Agent tab; with `prompt`, grants consent and sends it. */
+/** Opens the agent panel; with `prompt`, grants consent and sends it. */
 async function openAgent(page: Page, prompt?: string): Promise<void> {
-  await page.getByRole('tab', { name: 'Agent' }).click();
+  await page.getByRole('tab', { name: /^Agent/ }).click();
   if (prompt === undefined) return;
   const allow = page.getByRole('group', { name: 'Agent permission' }).getByRole('button', {
     name: 'Allow',

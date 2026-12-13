@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ProjectMetadata, TemplateId } from '@kator/contracts';
 import {
   TEMPLATE_FONT,
+  CAPTION_RENDERER_VERSION,
   TEMPLATE_RENDERER_VERSION,
   layoutTemplate,
   type TemplateProps,
@@ -14,6 +15,15 @@ import {
 import { type MediaGrantSigner, parseByteRange } from './media-access.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { TEMPLATE_FONT_PATH, verifyTemplateFont } from './templates/font-file.js';
+import {
+  KHMER_FONT,
+  assertCaptionFilterAvailable,
+  captionRasterArgs,
+  captionRasterAss,
+  captionRasterFingerprint,
+  writeCaptionScratch,
+  type CaptionRasterInput,
+} from './captions/caption-render.js';
 import {
   assertDrawtextAvailable,
   buildTemplateRasterJob,
@@ -30,7 +40,8 @@ import {
  * `fingerprint + profile + algorithmVersion`. Originals are strictly read-only and never modified.
  */
 
-export const PROXY_ALGORITHM_VERSION = 'kator-proxy-v2';
+/** v3 sizes upright footage by its width, so a phone-shaped source is 540x960, not 304x540. */
+export const PROXY_ALGORITHM_VERSION = 'kator-proxy-v3';
 export const CONTACT_SHEET_ALGORITHM_VERSION = 'kator-sheet-v1';
 const MAX_PROBE_OUTPUT_BYTES = 16 * 1024 * 1024;
 /** Agent frame sheets; v2 verifies decoded frame timestamps, so v1 sheets are never reused. */
@@ -99,7 +110,9 @@ export function buildProxyFfmpegArgs(input: {
 }): string[] {
   const gop = computeShortGopFrames(input.fps ?? 30);
   const maxHeight = input.maxHeight ?? DEFAULT_PROXY_MAX_HEIGHT;
-  const scaleFilter = `scale=-2:'min(${String(maxHeight)},ih)'`;
+  // "540p" is the short side, so upright and wide footage keep the same number of pixels.
+  const side = String(maxHeight);
+  const scaleFilter = `scale='if(gt(ih,iw),trunc(min(${side},iw)/2)*2,-2)':'if(gt(ih,iw),-2,min(${side},ih))'`;
 
   const encoderArgs: string[] =
     input.encoder === 'libx264'
@@ -542,7 +555,18 @@ export function assertSupportedSourceTiming(
 }
 
 /**
- * Extracts decoded video frame presentation timestamps (`pts_time`) asynchronously via ffprobe.
+ * A time limit that grows with the footage. A fixed limit refuses long or hard-to-decode sources
+ * (a 96 s 1080x1920 HEVC episode takes 15-33 s to decode), which left them without any preview.
+ * An unknown duration is treated as ten minutes.
+ */
+export function mediaJobTimeoutMs(baseMs: number, durationSeconds: number | null): number {
+  const seconds = durationSeconds !== null && durationSeconds > 0 ? durationSeconds : 600;
+  return baseMs + Math.ceil(seconds * 4000);
+}
+
+/**
+ * Extracts video presentation timestamps (`pts_time`) asynchronously via ffprobe: from decoded
+ * frames, or (`packets`) from the container alone, sorted into display order, without decoding.
  */
 function probeVideoFramePts(
   filePath: string,
@@ -550,6 +574,7 @@ function probeVideoFramePts(
     readonly ffprobeBin?: string;
     readonly signal?: AbortSignal;
     readonly timeoutMs?: number;
+    readonly packets?: boolean;
   } = {},
 ): Promise<number[]> {
   const bin = options.ffprobeBin ?? 'ffprobe';
@@ -564,10 +589,12 @@ function probeVideoFramePts(
       [
         '-v',
         'error',
+        '-threads',
+        '0',
         '-select_streams',
         'v:0',
         '-show_entries',
-        'frame=pts_time',
+        options.packets ? 'packet=pts_time' : 'frame=pts_time',
         '-of',
         'default=noprint_wrappers=1:nokey=1',
         filePath,
@@ -630,7 +657,8 @@ function probeVideoFramePts(
       }
       try {
         const pts = parseFramePtsOutput(raw);
-        finish(undefined, pts);
+        // Packets come in decode order; B-frames make that differ from display order.
+        finish(undefined, options.packets ? pts.sort((a, b) => a - b) : pts);
       } catch (parseErr) {
         finish(parseErr instanceof Error ? parseErr : new Error('PROXY_PTS_PROBE_FAILED'));
       }
@@ -663,24 +691,12 @@ export function parseFramePtsOutput(raw: string): number[] {
   return pts;
 }
 
-/**
- * Validates exact per-frame source-to-proxy presentation timestamp (PTS) equivalence.
- * Probes source and proxy sequentially (so no subprocess outlives a failure), requires
- * exact frame-count equality, and checks every frame's PTS drift (<= `maxDriftSeconds`,
- * default 0.025 s) before publishing a proxy.
- */
-export async function verifyFramePtsEquivalence(
-  sourcePath: string,
-  proxyPath: string,
-  options: {
-    readonly ffprobeBin?: string;
-    readonly signal?: AbortSignal;
-    readonly maxDriftSeconds?: number;
-  } = {},
-): Promise<{ readonly frameCount: number; readonly maxDriftSeconds: number }> {
-  const maxAllowed = options.maxDriftSeconds ?? 0.025;
-  const sourcePts = await probeVideoFramePts(sourcePath, options);
-  const proxyPts = await probeVideoFramePts(proxyPath, options);
+/** Compares two timestamp lists frame by frame; throws on a count mismatch or excess drift. */
+function comparePts(
+  sourcePts: readonly number[],
+  proxyPts: readonly number[],
+  maxAllowed: number,
+): { readonly frameCount: number; readonly maxDriftSeconds: number } {
   if (sourcePts.length === 0 || proxyPts.length === 0) {
     throw new Error('PROXY_PTS_PROBE_FAILED');
   }
@@ -696,6 +712,37 @@ export async function verifyFramePtsEquivalence(
     }
   }
   return { frameCount: sourcePts.length, maxDriftSeconds: maxDrift };
+}
+
+/**
+ * Validates exact per-frame source-to-proxy presentation timestamp (PTS) equivalence.
+ * Probes proxy and source sequentially (so no subprocess outlives a failure), requires
+ * exact frame-count equality, and checks every frame's PTS drift (<= `maxDriftSeconds`,
+ * default 0.025 s) before publishing a proxy.
+ *
+ * The proxy is always decoded. The source's container timestamps are tried first, because they
+ * need no second decode of the original; unless they match every decoded proxy frame, the source
+ * is decoded too and that comparison decides.
+ */
+export async function verifyFramePtsEquivalence(
+  sourcePath: string,
+  proxyPath: string,
+  options: {
+    readonly ffprobeBin?: string;
+    readonly signal?: AbortSignal;
+    readonly maxDriftSeconds?: number;
+    readonly timeoutMs?: number;
+  } = {},
+): Promise<{ readonly frameCount: number; readonly maxDriftSeconds: number }> {
+  const maxAllowed = options.maxDriftSeconds ?? 0.025;
+  const proxyPts = await probeVideoFramePts(proxyPath, options);
+  try {
+    const containerPts = await probeVideoFramePts(sourcePath, { ...options, packets: true });
+    return comparePts(containerPts, proxyPts, maxAllowed);
+  } catch (err) {
+    if (options.signal?.aborted) throw err;
+  }
+  return comparePts(await probeVideoFramePts(sourcePath, options), proxyPts, maxAllowed);
 }
 
 /** Checks that `dir` has at least `minBytes` of available disk headroom. */
@@ -769,7 +816,10 @@ export class MediaProxyManager {
 
   #running = 0;
   readonly #waiting: { readonly resolve: () => void; readonly reject: (err: Error) => void }[] = [];
-  readonly #inflight = new Map<string, Promise<string>>();
+  readonly #inflight = new Map<
+    string,
+    { readonly promise: Promise<string>; readonly signal: AbortSignal | undefined }
+  >();
   readonly #leaseCounts = new Map<string, number>();
   readonly #activeControllers = new Set<AbortController>();
   readonly #activeJobPromises = new Set<Promise<unknown>>();
@@ -886,6 +936,34 @@ export class MediaProxyManager {
     }
   }
 
+  #interactiveTail: Promise<unknown> = Promise.resolve();
+
+  /** Runs interactive jobs one at a time, beside the background slot rather than in its queue. */
+  async #withInteractiveSlot<T>(
+    task: (signal: AbortSignal) => Promise<T>,
+    externalSignal?: AbortSignal,
+  ): Promise<T> {
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal?.aborted) controller.abort();
+    else externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+    this.#activeControllers.add(controller);
+    const run = () => {
+      if (controller.signal.aborted) throw new Error('FFmpeg job aborted');
+      return task(controller.signal);
+    };
+    const job = this.#interactiveTail.then(run, run);
+    this.#interactiveTail = job.catch(() => undefined);
+    this.#activeJobPromises.add(job);
+    try {
+      return await job;
+    } finally {
+      this.#activeJobPromises.delete(job);
+      this.#activeControllers.delete(controller);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
   #leasedBytes(): number {
     let total = 0;
     for (const filePath of this.#leaseCounts.keys()) {
@@ -914,6 +992,8 @@ export class MediaProxyManager {
     readonly sourcePath: string;
     readonly fingerprint: string;
     readonly signal?: AbortSignal | undefined;
+    /** Quick work a person is waiting for; it must not queue behind a long proxy job. */
+    readonly interactive?: boolean;
     readonly produce: (
       tmpPath: string,
       jobSignal: AbortSignal,
@@ -922,9 +1002,17 @@ export class MediaProxyManager {
   }): Promise<string> {
     if (fs.existsSync(input.finalPath)) return input.finalPath;
     const existing = this.#inflight.get(input.finalPath);
-    if (existing) return existing;
+    if (existing) {
+      try {
+        return await existing.promise;
+      } catch (err) {
+        // A disconnect must not fail a newer caller that requested the same artifact.
+        if (!existing.signal?.aborted || input.signal?.aborted) throw err;
+        return this.#generateDerivedAtomically(input);
+      }
+    }
 
-    const promise = this.#withSlot(async (jobSignal) => {
+    const produce = async (jobSignal: AbortSignal): Promise<string> => {
       if (fs.existsSync(input.finalPath)) return input.finalPath;
       assertDiskHeadroom(this.#cacheDir, this.#minHeadroomBytes);
       const remainingCapacity = this.#maxBudgetBytes - this.#leasedBytes();
@@ -961,11 +1049,16 @@ export class MediaProxyManager {
         releaseTmp();
         releaseFinal();
       }
-    }, input.signal).finally(() => {
+    };
+    const promise = (
+      input.interactive
+        ? this.#withInteractiveSlot(produce, input.signal)
+        : this.#withSlot(produce, input.signal)
+    ).finally(() => {
       this.#inflight.delete(input.finalPath);
     });
 
-    this.#inflight.set(input.finalPath, promise);
+    this.#inflight.set(input.finalPath, { promise, signal: input.signal });
     return promise;
   }
 
@@ -996,6 +1089,7 @@ export class MediaProxyManager {
       signal: input.signal,
       produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
         const timing = await assertSupportedSourceTiming(input.sourcePath, { signal: jobSignal });
+        const encodeTimeoutMs = mediaJobTimeoutMs(120_000, timing.durationSeconds);
         const effectiveFps = input.fps ?? timing.fps;
         const encoder: VideoEncoderBackend = input.forceSoftware
           ? 'libx264'
@@ -1010,6 +1104,7 @@ export class MediaProxyManager {
           await runFfmpeg(args, {
             ffmpegBin: this.#ffmpegBin,
             signal: jobSignal,
+            timeoutMs: encodeTimeoutMs,
             maxOutputPath: tmpPath,
             maxOutputBytes: remainingCapacityBytes,
           });
@@ -1024,6 +1119,7 @@ export class MediaProxyManager {
             await runFfmpeg(swArgs, {
               ffmpegBin: this.#ffmpegBin,
               signal: jobSignal,
+              timeoutMs: encodeTimeoutMs,
               maxOutputPath: tmpPath,
               maxOutputBytes: remainingCapacityBytes,
             });
@@ -1040,7 +1136,10 @@ export class MediaProxyManager {
         ) {
           throw new Error('PROXY_TIMING_MISMATCH');
         }
-        await verifyFramePtsEquivalence(input.sourcePath, tmpPath, { signal: jobSignal });
+        await verifyFramePtsEquivalence(input.sourcePath, tmpPath, {
+          signal: jobSignal,
+          timeoutMs: mediaJobTimeoutMs(15_000, timing.durationSeconds),
+        });
       },
     });
   }
@@ -1222,6 +1321,53 @@ export class MediaProxyManager {
         const png = readPngHeader(tmpPath);
         if (!png || !png.rgba || png.width !== input.width || png.height !== input.height) {
           throw new Error('TEMPLATE_RASTER_INVALID');
+        }
+      },
+    });
+    return { key, imagePath: finalPath };
+  }
+
+  /**
+   * Draws one caption into a transparent PNG of the stage size, or returns the cached one. The
+   * key covers the text, style, stage, fonts and renderer, so no revision is involved and an
+   * unsaved caption can be previewed exactly as it will export.
+   */
+  async ensureCaptionRaster(
+    input: CaptionRasterInput & { readonly signal?: AbortSignal },
+  ): Promise<{ readonly key: string; readonly imagePath: string }> {
+    const key = buildDerivedCacheKey({
+      fingerprint: captionRasterFingerprint(input),
+      profile: `caption-${String(input.width)}x${String(input.height)}`,
+      algorithmVersion: CAPTION_RENDERER_VERSION,
+    });
+    const finalPath = path.join(this.#cacheDir, `kator-caption-${key}.png`);
+    await this.#generateDerivedAtomically({
+      finalPath,
+      tmpPrefix: `kator-caption-${key}`,
+      ext: 'png',
+      sourcePath: KHMER_FONT.path,
+      fingerprint: KHMER_FONT.sha256,
+      signal: input.signal,
+      interactive: true,
+      produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
+        await assertCaptionFilterAvailable(this.#ffmpegBin);
+        const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-caption-'));
+        try {
+          writeCaptionScratch(scratch, captionRasterAss(input));
+          await runFfmpeg(captionRasterArgs(input, tmpPath), {
+            ffmpegBin: this.#ffmpegBin,
+            signal: jobSignal,
+            timeoutMs: 30_000,
+            maxOutputPath: tmpPath,
+            maxOutputBytes: remainingCapacityBytes,
+            cwd: scratch,
+          });
+        } finally {
+          fs.rmSync(scratch, { recursive: true, force: true });
+        }
+        const png = readPngHeader(tmpPath);
+        if (!png || !png.rgba || png.width !== input.width || png.height !== input.height) {
+          throw new Error('CAPTION_RASTER_INVALID');
         }
       },
     });

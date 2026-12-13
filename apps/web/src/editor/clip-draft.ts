@@ -1,0 +1,36 @@
+import type { CaptionStyle, ClipFraming, ClipMask } from '@kator/contracts';
+import type { WorkspaceProjectView } from './workspace-store.js';
+
+/**
+ * A change being dragged or slid but not saved yet. It is drawn over the project in this window
+ * only; letting go sends one edit and clears it.
+ */
+export type WorkspaceDraft =
+  | {
+      readonly kind: 'clip';
+      readonly clipId: string;
+      readonly framing?: ClipFraming | null;
+      readonly masks?: readonly ClipMask[];
+      readonly volume?: number;
+    }
+  | { readonly kind: 'captionStyle'; readonly style: CaptionStyle };
+
+export function applyDraft<T extends WorkspaceProjectView | null>(
+  project: T,
+  draft: WorkspaceDraft | null,
+): T {
+  if (!project || !draft) return project;
+  if (draft.kind === 'captionStyle') {
+    return {
+      ...project,
+      tracks: project.tracks.map((track) =>
+        track.kind === 'captions' ? { ...track, captionStyle: draft.style } : track,
+      ),
+    };
+  }
+  const { kind: _kind, clipId, ...patch } = draft;
+  return {
+    ...project,
+    clips: project.clips.map((clip) => (clip.id === clipId ? { ...clip, ...patch } : clip)),
+  };
+}

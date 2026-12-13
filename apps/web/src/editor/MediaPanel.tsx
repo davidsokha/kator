@@ -3,12 +3,24 @@ import {
   AlertTriangleIcon,
   AudioWaveformIcon,
   FilmIcon,
+  FolderOpenIcon,
   ImageIcon,
   LayoutGridIcon,
   ListIcon,
+  PlusIcon,
   SearchIcon,
 } from '../ui/icons.js';
-import { EmptyState, Input, PanelHeader, StatusBadge, ToggleButton } from '../ui/primitives.js';
+import {
+  Button,
+  ContextMenuGroup,
+  ContextMenuTrigger,
+  EmptyState,
+  Input,
+  PanelHeader,
+  StatusBadge,
+  ToggleButton,
+  type ContextMenuEntry,
+} from '../ui/primitives.js';
 import type {
   MediaItemView,
   MediaViewMode,
@@ -29,6 +41,9 @@ export interface MediaPanelProps {
     mode: SelectionMode,
     orderedIds: readonly string[],
   ) => void;
+  readonly onInsertMedia?: ((mediaId: string) => void) | undefined;
+  /** Opens the import dialog. */
+  readonly onImport?: (() => void) | undefined;
 }
 
 type MediaKindFilter = 'all' | 'video' | 'image' | 'audio';
@@ -97,6 +112,8 @@ export const MediaPanel = memo(function MediaPanel({
   onSearchChange,
   onViewModeChange,
   onSelectMedia,
+  onInsertMedia,
+  onImport,
 }: MediaPanelProps) {
   const [kindFilter, setKindFilter] = useState<MediaKindFilter>('all');
   const allMedia = project?.media ?? [];
@@ -113,28 +130,19 @@ export const MediaPanel = memo(function MediaPanel({
         title="Media"
         subtitle={project ? `${allMedia.length}` : '0'}
         actions={
-          <>
-            <ToggleButton
-              variant="ghost"
-              className="kator-btn--icon"
-              pressed={viewMode === 'grid'}
-              aria-label="Grid view"
-              title="Display media items as grid"
-              onClick={() => onViewModeChange('grid')}
+          onImport ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="kator-media-import"
+              aria-label="Import media"
+              title="Import video, sound or pictures"
+              onClick={onImport}
             >
-              <LayoutGridIcon size={16} />
-            </ToggleButton>
-            <ToggleButton
-              variant="ghost"
-              className="kator-btn--icon"
-              pressed={viewMode === 'list'}
-              aria-label="List view"
-              title="Display media items as list"
-              onClick={() => onViewModeChange('list')}
-            >
-              <ListIcon size={16} />
-            </ToggleButton>
-          </>
+              <FolderOpenIcon size={14} />
+              Import
+            </Button>
+          ) : null
         }
       />
 
@@ -155,6 +163,28 @@ export const MediaPanel = memo(function MediaPanel({
                 onValueChange={onSearchChange}
               />
             </div>
+            <div className="kator-media-view-switch" role="group" aria-label="Media view">
+              <ToggleButton
+                variant="ghost"
+                className="kator-btn--icon"
+                pressed={viewMode === 'grid'}
+                aria-label="Grid view"
+                title="Display media items as grid"
+                onClick={() => onViewModeChange('grid')}
+              >
+                <LayoutGridIcon size={15} />
+              </ToggleButton>
+              <ToggleButton
+                variant="ghost"
+                className="kator-btn--icon"
+                pressed={viewMode === 'list'}
+                aria-label="List view"
+                title="Display media items as list"
+                onClick={() => onViewModeChange('list')}
+              >
+                <ListIcon size={15} />
+              </ToggleButton>
+            </div>
           </div>
 
           {project && allMedia.length > 0 ? (
@@ -171,7 +201,7 @@ export const MediaPanel = memo(function MediaPanel({
                     className="kator-media-filter"
                     onClick={() => setKindFilter(f.id)}
                   >
-                    {f.label} <span className="kator-mono">{count}</span>
+                    {f.label} <span className="kator-num">{count}</span>
                   </button>
                 );
               })}
@@ -179,115 +209,194 @@ export const MediaPanel = memo(function MediaPanel({
           ) : null}
         </div>
 
-        <div
-          className="kator-media-scroll"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) {
-              onSelectMedia(undefined, 'clear', orderedIds);
+        <ContextMenuGroup<
+          { readonly kind: 'item'; readonly item: MediaItemView } | { readonly kind: 'empty' }
+        >
+          items={(payload) => {
+            if (!payload) return [];
+            const viewEntries: ContextMenuEntry[] = [
+              {
+                id: 'view-grid',
+                label: 'Grid view',
+                icon: <LayoutGridIcon size={14} />,
+                disabled: viewMode === 'grid',
+                onSelect: () => onViewModeChange('grid'),
+              },
+              {
+                id: 'view-list',
+                label: 'List view',
+                icon: <ListIcon size={14} />,
+                disabled: viewMode === 'list',
+                onSelect: () => onViewModeChange('list'),
+              },
+            ];
+            if (payload.kind === 'item') {
+              const { item } = payload;
+              return [
+                {
+                  id: 'insert-media',
+                  label: 'Insert at playhead',
+                  shortcut: 'I',
+                  icon: <PlusIcon size={14} />,
+                  disabled: !onInsertMedia || item.status !== 'ready',
+                  onSelect: () => onInsertMedia?.(item.id),
+                },
+                { type: 'separator', id: 'sep-media-item' },
+                ...viewEntries,
+              ];
             }
+            const emptyEntries: ContextMenuEntry[] = [];
+            if (onImport) {
+              emptyEntries.push(
+                {
+                  id: 'import-media',
+                  label: 'Import media…',
+                  icon: <FolderOpenIcon size={14} />,
+                  onSelect: onImport,
+                },
+                { type: 'separator', id: 'sep-media-empty' },
+              );
+            }
+            return [...emptyEntries, ...viewEntries];
           }}
         >
-          {!project ? (
-            <EmptyState
-              title="No project open"
-              description="Open or create a project through the local server to inspect and import source clips."
-            />
-          ) : allMedia.length === 0 ? (
-            <EmptyState
-              title="No media imported"
-              description="Import video, audio, or still assets to populate the project media bin."
-            />
-          ) : filtered.length === 0 ? (
-            <EmptyState
-              title="No search matches"
-              description={
-                searchQuery.trim()
-                  ? `No media items match "${searchQuery}".`
-                  : `No ${kindFilter} items in project.`
-              }
-            />
-          ) : (
+          <ContextMenuTrigger payload={{ kind: 'empty' }} disabled={!project}>
             <div
-              className={`kator-media-items kator-media-items--${viewMode}`}
-              role="listbox"
-              aria-label="Project media items"
-              aria-multiselectable="true"
+              className="kator-media-scroll"
               onClick={(event) => {
                 if (event.target === event.currentTarget) {
                   onSelectMedia(undefined, 'clear', orderedIds);
                 }
               }}
             >
-              {filtered.map((item) => {
-                const selected = selectedIds.includes(item.id);
-                const thumbClasses = [
-                  'kator-media-thumb',
-                  `kator-media-thumb--${item.kind}`,
-                  item.status !== 'ready' ? 'kator-media-thumb--missing' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ');
-                const KindBadgeIcon =
-                  item.kind === 'audio'
-                    ? AudioWaveformIcon
-                    : item.kind === 'image'
-                      ? ImageIcon
-                      : FilmIcon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    className="kator-media-card"
-                    title="Drag to a compatible timeline track, or select and press I to insert at the playhead."
-                    draggable={item.status === 'ready'}
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData(
-                        'application/x-kator-media',
-                        JSON.stringify({ projectId: project.projectId, mediaId: item.id }),
-                      );
-                      event.dataTransfer.effectAllowed = 'copy';
-                    }}
-                    onClick={(event) => onSelectMedia(item.id, getSelectionMode(event), orderedIds)}
-                  >
-                    <div className={thumbClasses} aria-hidden="true">
-                      <MediaThumb item={item} />
-                      {viewMode === 'grid' && item.status === 'ready' ? (
-                        <span className="kator-mono kator-media-thumb__duration">
-                          <KindBadgeIcon size={10} />
-                          {item.durationSeconds.toFixed(1)}s
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="kator-media-card__info">
-                      <div className="kator-media-card__row">
-                        {viewMode === 'list' ? (
-                          <KindBadgeIcon size={12} className="kator-media-card__kind" />
-                        ) : null}
-                        <span className="kator-media-card__name" title={item.name}>
-                          {item.name}
-                        </span>
-                        {viewMode === 'list' ? (
-                          <span className="kator-mono kator-media-card__duration">
-                            {item.durationSeconds.toFixed(2)}s
-                          </span>
-                        ) : null}
-                      </div>
-                      {item.status !== 'ready' ? (
-                        <StatusBadge
-                          tone="danger"
-                          icon={<AlertTriangleIcon size={12} />}
-                          label={item.status === 'missing' ? 'Missing' : 'Unreadable'}
-                        />
-                      ) : null}
-                    </div>
-                  </button>
-                );
-              })}
+              {!project ? (
+                <EmptyState
+                  title="No project open"
+                  description="Media appears here once a project is open."
+                />
+              ) : allMedia.length === 0 ? (
+                <EmptyState
+                  title="No media yet"
+                  description="Import the episode, voiceover, music or pictures you want to use."
+                />
+              ) : filtered.length === 0 ? (
+                <EmptyState
+                  title="No search matches"
+                  description={
+                    searchQuery.trim()
+                      ? `No media items match "${searchQuery}".`
+                      : `No ${kindFilter} items in project.`
+                  }
+                />
+              ) : (
+                <div
+                  className={`kator-media-items kator-media-items--${viewMode}`}
+                  role="listbox"
+                  aria-label="Project media items"
+                  aria-multiselectable="true"
+                  onClick={(event) => {
+                    if (event.target === event.currentTarget) {
+                      onSelectMedia(undefined, 'clear', orderedIds);
+                    }
+                  }}
+                >
+                  {filtered.map((item) => {
+                    const selected = selectedIds.includes(item.id);
+                    const thumbClasses = [
+                      'kator-media-thumb',
+                      `kator-media-thumb--${item.kind}`,
+                      item.status !== 'ready' ? 'kator-media-thumb--missing' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ');
+                    const KindBadgeIcon =
+                      item.kind === 'audio'
+                        ? AudioWaveformIcon
+                        : item.kind === 'image'
+                          ? ImageIcon
+                          : FilmIcon;
+                    return (
+                      <ContextMenuTrigger
+                        key={item.id}
+                        payload={{ kind: 'item', item }}
+                        onContextMenu={(event) => {
+                          event.stopPropagation();
+                          if (!selectedIds.includes(item.id)) {
+                            onSelectMedia(item.id, 'replace', orderedIds);
+                          }
+                        }}
+                      >
+                        <div className="kator-media-card-wrap">
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            className="kator-media-card"
+                            title="Drag to the timeline, or select and press I to add it."
+                            draggable={item.status === 'ready'}
+                            onDragStart={(event) => {
+                              event.dataTransfer.setData(
+                                'application/x-kator-media',
+                                JSON.stringify({ projectId: project.projectId, mediaId: item.id }),
+                              );
+                              event.dataTransfer.effectAllowed = 'copy';
+                            }}
+                            onClick={(event) =>
+                              onSelectMedia(item.id, getSelectionMode(event), orderedIds)
+                            }
+                          >
+                            <div className={thumbClasses} aria-hidden="true">
+                              <MediaThumb item={item} />
+                              {viewMode === 'grid' && item.status === 'ready' ? (
+                                <span className="kator-num kator-media-thumb__duration">
+                                  <KindBadgeIcon size={10} />
+                                  {item.durationSeconds.toFixed(1)}s
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="kator-media-card__info">
+                              <div className="kator-media-card__row">
+                                {viewMode === 'list' ? (
+                                  <KindBadgeIcon size={12} className="kator-media-card__kind" />
+                                ) : null}
+                                <span className="kator-media-card__name" title={item.name}>
+                                  {item.name}
+                                </span>
+                                {viewMode === 'list' ? (
+                                  <span className="kator-num kator-media-card__duration">
+                                    {item.durationSeconds.toFixed(2)}s
+                                  </span>
+                                ) : null}
+                              </div>
+                              {item.status !== 'ready' ? (
+                                <StatusBadge
+                                  tone="danger"
+                                  icon={<AlertTriangleIcon size={12} />}
+                                  label={item.status === 'missing' ? 'Missing' : 'Unreadable'}
+                                />
+                              ) : null}
+                            </div>
+                          </button>
+                          {onInsertMedia && item.status === 'ready' ? (
+                            <button
+                              type="button"
+                              className="kator-media-card__insert"
+                              aria-label={`Insert ${item.name} at playhead`}
+                              title="Add to timeline (I)"
+                              onClick={() => onInsertMedia(item.id)}
+                            >
+                              <PlusIcon size={12} />
+                            </button>
+                          ) : null}
+                        </div>
+                      </ContextMenuTrigger>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </ContextMenuTrigger>
+        </ContextMenuGroup>
       </div>
     </aside>
   );

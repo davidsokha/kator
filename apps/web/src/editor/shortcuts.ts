@@ -19,7 +19,8 @@ export const EDITOR_SHORTCUTS: readonly ShortcutBinding[] = [
   { id: 'seek_start', keys: 'Home', description: 'Jump playhead to start' },
   { id: 'seek_end', keys: 'End', description: 'Jump playhead to timeline end' },
   { id: 'toggle_media', keys: '[', description: 'Toggle media panel' },
-  { id: 'toggle_inspector', keys: ']', description: 'Toggle inspector / agent panel' },
+  { id: 'toggle_inspector', keys: ']', description: 'Toggle inspector panel' },
+  { id: 'toggle_agent', keys: '\\', description: 'Toggle agent panel' },
   { id: 'zoom_in', keys: '+ / =', description: 'Zoom in timeline' },
   { id: 'zoom_out', keys: '-', description: 'Zoom out timeline' },
   {
@@ -139,10 +140,13 @@ export function shouldSuppressShortcut(
     if (element.closest('[contenteditable=""], [contenteditable="true"]')) {
       return true;
     }
-    if (key !== 'Escape' && element.closest('[role="dialog"]')) {
+    if (key !== 'Escape' && element.closest('[role="dialog"], dialog, [role="menu"]')) {
       return true;
     }
-  } else if (key !== 'Escape' && element.getAttribute?.('role') === 'dialog') {
+  } else if (
+    key !== 'Escape' &&
+    (element.getAttribute?.('role') === 'dialog' || element.getAttribute?.('role') === 'menu')
+  ) {
     return true;
   }
 
@@ -204,7 +208,7 @@ export function isPlayPauseKey(
   if (event.repeat) return false;
   if (isTextEntryTarget(event.target)) return false;
   const element = asTargetLike(event.target);
-  if (typeof element?.closest === 'function' && element.closest('[aria-modal="true"]')) {
+  if (typeof element?.closest === 'function' && element.closest('[aria-modal="true"], dialog')) {
     return false;
   }
   return true;
@@ -277,6 +281,10 @@ export function resolveEditorShortcut(
 
   if (event.key === ']') {
     return { type: 'toggle_inspector_collapsed' };
+  }
+
+  if (event.key === '\\') {
+    return { type: 'toggle_agent_collapsed' };
   }
 
   if (event.key === '+' || event.key === '=') {

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, openEditor, revisionNumber, test, type KatorProject } from './harness.js';
 
@@ -137,12 +138,13 @@ test.describe('keyboard editing', () => {
     await expect(search).toHaveValue('s.[]');
     // "[" and "]" would collapse the side panels; "s" would split; "." would nudge.
     await expect(page.getByRole('complementary', { name: 'Media panel' })).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Toggle inspector and agent panel' }),
-    ).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'Toggle inspector panel' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await search.fill('');
 
-    await page.getByRole('tab', { name: 'Agent' }).click();
+    await page.getByRole('tab', { name: /^Agent/ }).click();
     const chat = page.getByRole('textbox', { name: 'Message the agent' });
     await chat.click();
     await page.keyboard.type('split s, nudge .');
@@ -192,10 +194,87 @@ test.describe('focus', () => {
         header[i - 1]!.x,
       );
     }
-    expect(header[0]!.name).toBe('Import');
+    // The sidebar trigger comes first, then the project menu.
+    expect(header[0]!.name).toBe('Toggle sidebar');
+    expect(header[1]!.name).toContain('rev-0001');
     // Moving focus is transient.
     expect(await project.revision()).toBe('rev-0001');
   });
+});
+
+test('collapses the sidebar without leaving space or remounting the preview', async ({
+  page,
+  project,
+}) => {
+  await openEditor(page, { stabilize: false });
+  const before = await project.revision();
+  const workspace = page.locator('.kator-editor-workspace');
+  const columns = page.locator('.kator-editor-columns');
+  const trigger = page.getByRole('button', { name: 'Toggle sidebar' });
+  const divider = page.getByRole('separator', { name: 'Resize sidebar' });
+  const headerOrder = [
+    trigger,
+    page.getByRole('button', { name: 'Undo', exact: true }),
+    page.getByRole('button', { name: 'Redo', exact: true }),
+    page.locator('.kator-header-brand'),
+  ];
+  const headerPositions = await Promise.all(
+    headerOrder.map(async (item) => (await center(item)).x),
+  );
+  expect(headerPositions).toEqual([...headerPositions].sort((a, b) => a - b));
+  await divider.focus();
+  await divider.press('ArrowRight');
+  await expect(page.getByRole('tab', { name: 'Media' })).toHaveAttribute('aria-selected', 'true');
+  const openWidth = (await page.locator('.kator-workspace-sidebar').boundingBox())!.width;
+  await page.getByRole('tab', { name: 'Agent' }).click();
+  const preview = await page.locator('.kator-center-column').elementHandle();
+
+  await trigger.press('Space');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).toBeFocused();
+  await expect(divider).toHaveCount(0);
+  await expect(page.getByRole('tablist', { name: 'Sidebar views' })).toHaveCount(0);
+  await expect
+    .poll(async () => (await workspace.boundingBox())!.width)
+    .toBe((await columns.boundingBox())!.width);
+  expect(await preview?.evaluate((element) => element.isConnected)).toBe(true);
+  const shots = process.env['KATOR_E2E_SHOTS'];
+  if (shots) await page.screenshot({ path: path.join(shots, 'sidebar-collapsed.png') });
+
+  await trigger.press('Enter');
+  await expect(page.getByRole('tab', { name: 'Agent' })).toHaveAttribute('aria-selected', 'true');
+  await expect
+    .poll(async () => (await page.locator('.kator-workspace-sidebar').boundingBox())!.width)
+    .toBeCloseTo(openWidth, 0);
+  if (shots) await page.screenshot({ path: path.join(shots, 'sidebar-expanded.png') });
+
+  const pane = page.locator('.kator-sidebar-pane');
+  await expect(pane).toHaveCSS('transition-property', 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const expanded of [false, true]) {
+    const widths = await pane.evaluate(
+      async (panel, triggerId) => {
+        const measurements: number[] = [];
+        const button = document.getElementById(triggerId!);
+        const step = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        measurements.push(panel.getBoundingClientRect().width);
+        button?.click();
+        for (let frame = 0; frame < 20; frame += 1) {
+          await step();
+          measurements.push(panel.getBoundingClientRect().width);
+        }
+        return measurements;
+      },
+      await trigger.getAttribute('id'),
+    );
+    await expect(trigger).toHaveAttribute('aria-expanded', String(expanded));
+    expect(
+      widths.some((width) => width > 8 && width < openWidth - 8),
+      widths.join(', '),
+    ).toBe(true);
+    expect(widths.at(-1)).toBeCloseTo(expanded ? openWidth : 0, 0);
+  }
+  expect(await project.revision()).toBe(before);
 });
 
 test.describe('locks', () => {

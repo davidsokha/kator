@@ -1,4 +1,5 @@
 import type {
+  CaptionCue,
   EditCommand,
   ProjectMetadata,
   ProposalRecord,
@@ -13,6 +14,23 @@ import {
   type ParsedClip,
   type ParsedFilmDocument,
 } from './film.js';
+import {
+  CAPTION_STYLE_ATTR,
+  captionTrackStyle,
+  clipToCaptionCue,
+  isCaptionClip,
+  isCaptionTrack,
+} from './captions.js';
+import {
+  DUCK_ATTR,
+  FRAMING_ATTR,
+  MASKS_ATTR,
+  VOLUME_ATTR,
+  clipDuckOthers,
+  clipFraming,
+  clipMasks,
+  clipVolume,
+} from './reel.js';
 import { parseTemplateShot } from './templates.js';
 import {
   CoreValidationError,
@@ -71,6 +89,26 @@ export interface ProposalOverrideChange {
   readonly afterValue: string;
 }
 
+/** A changed clip setting, in words a person reviewing the proposal can read. */
+export interface ProposalSettingChange {
+  readonly clipId: string;
+  readonly setting: 'framing' | 'masks' | 'volume' | 'ducking';
+  readonly before: string;
+  readonly after: string;
+}
+
+/** Both cues for an edited caption, one for an added or removed caption. */
+export interface ProposalCaptionChange {
+  readonly clipId: string;
+  readonly before?: CaptionCue | undefined;
+  readonly after?: CaptionCue | undefined;
+}
+
+export interface ProposalTrackListChange {
+  readonly trackId: string;
+  readonly kind: 'added' | 'removed' | 'caption_style';
+}
+
 export interface ProposalLockConflict {
   readonly clipId: string;
   readonly trackId?: string | undefined;
@@ -99,6 +137,9 @@ export interface ProposalComparison {
   readonly templateChanges: readonly ProposalTemplateChange[];
   readonly trackChanges: readonly ProposalTrackChange[];
   readonly overrideChanges: readonly ProposalOverrideChange[];
+  readonly settingChanges: readonly ProposalSettingChange[];
+  readonly captionChanges: readonly ProposalCaptionChange[];
+  readonly trackListChanges: readonly ProposalTrackListChange[];
   readonly lockConflicts: readonly ProposalLockConflict[];
   readonly validationErrors: readonly string[];
   readonly proposedDocument: ParsedFilmDocument | null;
@@ -153,6 +194,111 @@ function extractOverrideChanges(
   return changes;
 }
 
+function diffCaptions(
+  before: ParsedFilmDocument,
+  after: ParsedFilmDocument,
+): ProposalCaptionChange[] {
+  const cuesOf = (doc: ParsedFilmDocument) =>
+    new Map(
+      doc.tracks.flatMap((track) =>
+        track.clips.filter(isCaptionClip).map((clip) => [clip.id, clipToCaptionCue(clip)] as const),
+      ),
+    );
+  const old = cuesOf(before);
+  const next = cuesOf(after);
+  const changes: ProposalCaptionChange[] = [];
+  for (const [clipId, cue] of next) {
+    const prev = old.get(clipId);
+    if (!prev) changes.push({ clipId, after: cue });
+    else if (
+      prev.text !== cue.text ||
+      prev.startMs !== cue.startMs ||
+      prev.endMs !== cue.endMs ||
+      prev.speaker !== cue.speaker
+    ) {
+      changes.push({ clipId, before: prev, after: cue });
+    }
+  }
+  for (const [clipId, cue] of old) if (!next.has(clipId)) changes.push({ clipId, before: cue });
+  const start = (c: ProposalCaptionChange) => (c.after ?? c.before)!.startMs;
+  return changes.sort((a, b) => start(a) - start(b));
+}
+
+function diffTrackList(
+  before: ParsedFilmDocument,
+  after: ParsedFilmDocument,
+): ProposalTrackListChange[] {
+  const old = new Map(before.tracks.map((t) => [t.id, t]));
+  const next = new Map(after.tracks.map((t) => [t.id, t]));
+  const changes: ProposalTrackListChange[] = [];
+  for (const [trackId, track] of next) {
+    const prev = old.get(trackId);
+    if (!prev) changes.push({ trackId, kind: 'added' });
+    else if (
+      isCaptionTrack(track) &&
+      prev.attrs[CAPTION_STYLE_ATTR] !== track.attrs[CAPTION_STYLE_ATTR] &&
+      JSON.stringify(captionTrackStyle(prev)) !== JSON.stringify(captionTrackStyle(track))
+    ) {
+      changes.push({ trackId, kind: 'caption_style' });
+    }
+  }
+  for (const trackId of old.keys())
+    if (!next.has(trackId)) changes.push({ trackId, kind: 'removed' });
+  return changes;
+}
+
+const percent = (value: number) => `${String(Math.round(value * 100))}%`;
+
+function describeFraming(clip: ParsedClip): string {
+  const framing = clipFraming(clip);
+  if (!framing) return 'Fit';
+  const parts = [framing.mode === 'fill' ? 'Fill' : 'Fit'];
+  if (framing.zoom !== 1) parts.push(`zoom ${percent(framing.zoom)}`);
+  if (framing.x !== 0 || framing.y !== 0) {
+    parts.push(`moved ${percent(framing.x)} × ${percent(framing.y)}`);
+  }
+  return parts.join(', ');
+}
+
+function describeMasks(clip: ParsedClip): string {
+  const masks = clipMasks(clip);
+  return masks.length
+    ? masks.map((m) => (m.mode === 'blur' ? 'Blur' : 'Solid')).join(' + ')
+    : 'None';
+}
+
+function diffSettings(before: ParsedClip | undefined, after: ParsedClip): ProposalSettingChange[] {
+  const describe = {
+    framing: { attr: FRAMING_ATTR, text: describeFraming, initial: 'Fit' },
+    masks: { attr: MASKS_ATTR, text: describeMasks, initial: 'None' },
+    volume: {
+      attr: VOLUME_ATTR,
+      text: (clip: ParsedClip) => `${String(clipVolume(clip))}%`,
+      initial: '100%',
+    },
+    ducking: {
+      attr: DUCK_ATTR,
+      text: (clip: ParsedClip) => {
+        const duck = clipDuckOthers(clip);
+        return duck === null ? 'Off' : `Others at ${String(duck)}%`;
+      },
+      initial: 'Off',
+    },
+  } as const;
+  return Object.entries(describe).flatMap(([setting, { attr, text, initial }]) =>
+    before?.attrs[attr] === after.attrs[attr]
+      ? []
+      : [
+          {
+            clipId: after.id,
+            setting: setting as ProposalSettingChange['setting'],
+            before: before ? text(before) : initial,
+            after: text(after),
+          },
+        ],
+  );
+}
+
 function findLockConflicts(
   doc: ParsedFilmDocument,
   metadata: ProjectMetadata,
@@ -186,6 +332,13 @@ function findLockConflicts(
           property: 'locked',
           reason: `Track "${cmd.trackId}" is locked against agent lock/state changes`,
         });
+      }
+      continue;
+    }
+    if (!('clipId' in cmd)) {
+      const tr = trackById.get(cmd.trackId);
+      if (tr?.locked) {
+        add({ clipId: tr.id, trackId: tr.id, reason: `Track "${tr.id}" is locked` });
       }
       continue;
     }
@@ -272,6 +425,9 @@ export function buildProposalComparison(input: {
       templateChanges: [],
       trackChanges: [],
       overrideChanges: [],
+      settingChanges: [],
+      captionChanges: [],
+      trackListChanges: [],
       lockConflicts,
       validationErrors,
       proposedDocument: null,
@@ -362,9 +518,14 @@ export function buildProposalComparison(input: {
   const trimmedClips: ProposalTrimmedClip[] = [];
   const templateChanges: ProposalTemplateChange[] = [];
   const overrideChanges: ProposalOverrideChange[] = [];
+  const settingChanges: ProposalSettingChange[] = [];
+  const captionChanges = diffCaptions(baseDoc, proposedDoc);
+  const trackListChanges = diffTrackList(baseDoc, proposedDoc);
 
   for (const [clipId, nextEntry] of nextMap) {
+    if (isCaptionClip(nextEntry.clip)) continue;
     const baseEntry = baseMap.get(clipId);
+    settingChanges.push(...diffSettings(baseEntry?.clip, nextEntry.clip));
     if (!baseEntry) {
       const summary = toClipSummary(nextEntry.trackId, nextEntry.clip);
       addedClips.push(summary);
@@ -436,7 +597,7 @@ export function buildProposalComparison(input: {
   }
 
   for (const [clipId, baseEntry] of baseMap) {
-    if (nextMap.has(clipId)) continue;
+    if (nextMap.has(clipId) || isCaptionClip(baseEntry.clip)) continue;
     const summary = toClipSummary(baseEntry.trackId, baseEntry.clip);
     removedClips.push(summary);
     if (baseEntry.clip.tag === 'iframe') {
@@ -473,6 +634,9 @@ export function buildProposalComparison(input: {
       templateChanges,
       trackChanges,
       overrideChanges,
+      settingChanges,
+      captionChanges,
+      trackListChanges,
       lockConflicts,
       validationErrors: [],
       proposedDocument: proposedDoc,

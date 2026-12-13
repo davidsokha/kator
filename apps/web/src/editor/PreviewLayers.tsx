@@ -292,6 +292,10 @@ export interface OverlayVisualLayerProps {
   readonly seekVersion: number;
   readonly seekIntent: SeekIntent;
   readonly zIndex: number;
+  /** 0-1, from the clip's volume and any track that lowers it. */
+  readonly volume?: number | undefined;
+  /** Set for a reframed picture: its place and size on the stage. */
+  readonly pictureStyle?: CSSProperties | null | undefined;
   readonly onMediaError: (previewUrl: string) => void;
 }
 
@@ -308,6 +312,8 @@ export function OverlayVisualLayer({
   seekVersion,
   seekIntent,
   zIndex,
+  volume = 1,
+  pictureStyle,
   onMediaError,
 }: OverlayVisualLayerProps) {
   const isVideo = item.media?.kind === 'video';
@@ -327,7 +333,11 @@ export function OverlayVisualLayer({
     onMediaError,
   });
 
-  const layerStyle: CSSProperties = { zIndex };
+  useEffect(() => {
+    if (sync.mediaRef.current) sync.mediaRef.current.volume = volume;
+  }, [volume, previewUrl]);
+
+  const layerStyle: CSSProperties = { ...pictureStyle, zIndex };
 
   if (item.media?.kind === 'image') {
     return (
@@ -374,6 +384,7 @@ export interface ExtraAudioLayerProps {
   readonly lowSpecProfile: boolean;
   readonly seekVersion: number;
   readonly seekIntent: SeekIntent;
+  readonly volume?: number | undefined;
 }
 
 /**
@@ -388,6 +399,7 @@ export function ExtraAudioLayer({
   lowSpecProfile,
   seekVersion,
   seekIntent,
+  volume = 1,
 }: ExtraAudioLayerProps) {
   const sync = useSecondaryMediaSync<HTMLAudioElement>({
     enabled: true,
@@ -398,6 +410,10 @@ export function ExtraAudioLayer({
     seekVersion,
     seekIntent,
   });
+
+  useEffect(() => {
+    if (sync.mediaRef.current) sync.mediaRef.current.volume = volume;
+  }, [volume, previewUrl]);
 
   return (
     <audio

@@ -1,0 +1,1064 @@
+/* Project start, file browsing, export, subtitles and reframing. Tokens only; see tokens.css. */
+
+@font-face {
+  font-family: 'Kator Caption Khmer';
+  src: url('../../../server/assets/fonts/NotoSansKhmer-Bold.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  unicode-range: U+1780-17FF, U+19E0-19FF, U+200B-200D;
+}
+
+/* ---- Messages shared by forms ---- */
+.kator-form-error,
+.kator-form-notice {
+  margin: 0;
+  font-size: var(--kator-size-base);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.kator-form-error {
+  color: var(--kator-status-danger);
+}
+
+.kator-form-notice {
+  color: var(--kator-status-warning);
+}
+
+/* ---- Choosing a project ---- */
+.kator-start-page {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: center;
+  min-height: 0;
+  padding: clamp(24px, 10vh, 120px) var(--kator-space-4) var(--kator-space-4);
+  overflow-y: auto;
+  background-color: var(--kator-surface-base);
+}
+
+.kator-start {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+  gap: 56px;
+  align-items: start;
+  width: min(820px, 100%);
+}
+
+.kator-start__heading {
+  margin: 0;
+  line-height: 26px;
+  font-size: var(--kator-size-page);
+  font-weight: 600;
+}
+
+/* Inside the Projects dialog these sit under the dialog's own title. */
+.kator-projects-dialog .kator-start__heading {
+  font-size: var(--kator-size-heading);
+}
+
+.kator-projects-dialog .kator-start {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--kator-modal-inset);
+}
+
+.kator-projects-dialog .kator-start__recent {
+  padding-inline-start: var(--kator-modal-inset);
+  border-inline-start: 1px solid var(--kator-border-subtle);
+}
+
+.kator-projects-dialog .kator-start__format {
+  min-height: 80px;
+  border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-base);
+}
+
+.kator-projects-dialog .kator-start__format:hover {
+  background-color: var(--kator-surface-hover);
+}
+
+.kator-projects-dialog .kator-start__format:has(input:checked) {
+  border-color: var(--kator-border-strong);
+  background-color: var(--kator-surface-control);
+  font-weight: 600;
+}
+
+@media (max-width: 680px) {
+  .kator-projects-dialog .kator-start {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kator-projects-dialog .kator-start__recent {
+    padding-inline-start: 0;
+    padding-block-start: var(--kator-space-4);
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--kator-border-subtle);
+  }
+}
+
+.kator-start__new,
+.kator-start__field,
+.kator-start__recent {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kator-start__new {
+  gap: var(--kator-space-4);
+}
+
+.kator-start__field {
+  gap: 6px;
+}
+
+.kator-start__recent {
+  gap: var(--kator-space-2);
+}
+
+.kator-start__recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+}
+
+.kator-start__where {
+  margin: 0;
+  font-size: var(--kator-size-base);
+  overflow-wrap: anywhere;
+}
+
+.kator-start__formats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--kator-space-1);
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.kator-start__formats legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.kator-start__format {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-height: 96px;
+  padding: var(--kator-space-2) 2px;
+  border: 1px solid transparent;
+  border-radius: var(--kator-radius-md);
+  font-size: var(--kator-size-base);
+  text-align: center;
+  cursor: pointer;
+}
+
+.kator-start__format input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.kator-start__format:hover {
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-start__format:has(input:checked) {
+  background-color: var(--kator-surface-selected);
+}
+
+.kator-start__format:has(input:focus-visible) {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: var(--kator-focus-offset);
+}
+
+.kator-start__shape {
+  flex: none;
+  max-width: 44px;
+  height: 36px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+
+.kator-start__format:nth-of-type(4) .kator-start__shape {
+  width: 44px;
+  height: auto;
+}
+
+.kator-start__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0 calc(-1 * var(--kator-space-2));
+  padding: 0;
+  list-style: none;
+}
+
+.kator-start__project {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-3);
+  width: 100%;
+  min-height: 36px;
+  padding: 0 var(--kator-space-2);
+  border: none;
+  border-radius: var(--kator-radius-sm);
+  background: transparent;
+  color: var(--kator-text-primary);
+  font: inherit;
+  font-size: var(--kator-size-title);
+  text-align: left;
+  cursor: pointer;
+}
+
+.kator-start__project > .kator-muted {
+  flex: none;
+  font-size: var(--kator-size-base);
+}
+
+.kator-start__project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kator-start__project:hover:not(:disabled) {
+  background-color: var(--kator-surface-control);
+}
+
+.kator-start__project:disabled {
+  color: var(--kator-text-muted);
+  cursor: not-allowed;
+}
+
+@media (max-width: 720px) {
+  .kator-start {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+}
+
+/* ---- File browser ---- */
+.kator-browser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  min-height: 0;
+}
+
+.kator-browser__bar {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-1) var(--kator-space-2);
+  border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-browser__row + .kator-browser__row {
+  border-top: 1px solid var(--kator-border-subtle);
+}
+
+/* The end of a long path says where you are, so the start is what gets cut. */
+.kator-browser__path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+}
+
+.kator-browser__list {
+  min-height: 168px;
+  max-height: clamp(168px, 46vh, 360px);
+  margin: 0;
+  padding: var(--kator-space-1);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  border: 1px solid var(--kator-border-subtle);
+  border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-input);
+  list-style: none;
+}
+
+.kator-browser__list[aria-busy='true'] {
+  opacity: 0.6;
+}
+
+.kator-browser__entry {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--kator-space-2);
+  border: none;
+  border-radius: var(--kator-radius-sm);
+  background: transparent;
+  color: var(--kator-text-primary);
+  font: inherit;
+  font-size: var(--kator-size-title);
+  text-align: left;
+  cursor: pointer;
+}
+
+.kator-browser__entry > svg {
+  flex: none;
+  color: var(--kator-text-muted);
+}
+
+.kator-browser__entry > .kator-muted {
+  flex: none;
+  font-size: var(--kator-size-small);
+}
+
+.kator-browser__entry:hover:not(:disabled) {
+  background-color: var(--kator-surface-control);
+}
+
+.kator-browser__entry:disabled {
+  color: var(--kator-text-muted);
+  cursor: default;
+}
+
+.kator-browser__entry[aria-pressed='true'] {
+  background-color: var(--kator-surface-selected);
+}
+
+.kator-browser__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kator-browser__check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--kator-border-strong);
+  border-radius: var(--kator-radius-sm);
+}
+
+.kator-browser__entry[aria-pressed='true'] .kator-browser__check {
+  border-color: var(--kator-accent);
+  background-color: var(--kator-accent);
+  color: var(--kator-on-accent);
+}
+
+.kator-browser__empty {
+  padding: var(--kator-space-4);
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-title);
+  text-align: center;
+}
+
+.kator-browser__entry:focus-visible,
+.kator-start__project:focus-visible,
+.kator-cue__number:focus-visible,
+.kator-cue__time:focus-visible,
+.kator-cue__speaker input:focus-visible,
+.kator-cue__text:focus-visible,
+.kator-swatch:focus-visible,
+.kator-captions__style summary:focus-visible {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: -2px;
+}
+
+/* ---- Export ---- */
+.kator-export-dialog {
+  width: min(440px, calc(100vw - 32px));
+}
+
+.kator-browser-dialog {
+  width: min(680px, calc(100vw - 32px));
+}
+
+.kator-import-dialog .kator-modal__spacer:not(:empty) {
+  flex-basis: 100%;
+  order: -1;
+  color: var(--kator-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.kator-export__empty {
+  flex: 1 1 160px;
+  margin: 0;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+}
+
+.kator-export,
+.kator-export__field,
+.kator-export__result {
+  display: flex;
+  flex-direction: column;
+}
+
+.kator-export {
+  gap: var(--kator-space-4);
+}
+
+.kator-export__field {
+  gap: 6px;
+  min-width: 0;
+}
+
+.kator-export__filename {
+  position: relative;
+}
+
+.kator-export__filename .kator-input {
+  width: 100%;
+}
+
+.kator-export__filename:has(> span) .kator-input {
+  padding-inline-end: 3.5rem;
+}
+
+.kator-export__filename > span {
+  position: absolute;
+  inset-inline-end: var(--kator-space-3);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+  pointer-events: none;
+}
+
+.kator-export__summary {
+  padding: var(--kator-space-3);
+  border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-base);
+  font-size: var(--kator-size-title);
+}
+
+.kator-export__summary dd {
+  white-space: normal;
+}
+
+.kator-export__range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--kator-space-3);
+}
+
+.kator-export__time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--kator-space-1);
+}
+
+.kator-export__time .kator-input {
+  width: 100%;
+}
+
+.kator-export__result {
+  align-items: flex-start;
+  gap: var(--kator-space-2);
+}
+
+.kator-export__player {
+  width: 100%;
+  max-height: min(40vh, 360px);
+  background-color: var(--kator-stage-canvas);
+}
+
+.kator-export__path {
+  margin: 0;
+  font-size: var(--kator-size-base);
+  overflow-wrap: anywhere;
+}
+
+/* ---- Inspector ---- */
+.kator-inspector-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+}
+
+.kator-inspector-hint {
+  margin: 0;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+  line-height: 1.5;
+}
+
+.kator-mask-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kator-mask-list__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px var(--kator-space-2);
+  align-items: center;
+}
+
+.kator-mask-fields {
+  display: grid;
+  grid-row: 2;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* ---- Subtitles ---- */
+.kator-captions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-3);
+}
+
+.kator-captions__bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.kator-captions__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-3);
+  border: 1px solid var(--kator-status-warning-border);
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-status-warning-bg);
+  font-size: var(--kator-size-base);
+}
+
+.kator-captions__confirm p {
+  margin: 0;
+}
+
+.kator-captions__style {
+  inline-size: min(100%, 26rem);
+  padding-bottom: var(--kator-space-3);
+  border-bottom: 1px solid var(--kator-border-subtle);
+}
+
+.kator-captions__style summary {
+  cursor: pointer;
+}
+
+.kator-captions__style[open] summary {
+  margin-bottom: var(--kator-space-2);
+}
+
+.kator-captions__style > * + * {
+  margin-top: var(--kator-space-2);
+}
+
+.kator-captions__style .kator-segmented {
+  width: max-content;
+  max-width: 100%;
+}
+
+.kator-captions__style .kator-segmented button {
+  flex-basis: auto;
+}
+
+.kator-captions__colors {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kator-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--kator-border-strong);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.kator-swatch[aria-pressed='true'] {
+  box-shadow:
+    0 0 0 2px var(--kator-surface-elevated),
+    0 0 0 4px var(--kator-accent);
+}
+
+.kator-swatch:focus-visible {
+  outline-offset: 5px;
+}
+
+.kator-captions__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 calc(-1 * var(--kator-space-1));
+  padding: 0;
+  list-style: none;
+}
+
+.kator-cue {
+  display: grid;
+  grid-template-areas:
+    'number play start end who speed delete'
+    'text text text text text text text'
+    'note note note note note note note';
+  grid-template-columns: auto auto auto auto minmax(8px, 1fr) auto auto;
+  align-items: center;
+  column-gap: 2px;
+  padding: var(--kator-space-1) var(--kator-space-1) 6px;
+  border-radius: var(--kator-radius-md);
+  font-size: var(--kator-size-small);
+}
+
+.kator-cue[data-current='true'] {
+  background-color: var(--kator-surface-control);
+}
+
+.kator-cue[data-selected='true'] {
+  background-color: var(--kator-surface-selected);
+}
+
+.kator-cue--new {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-2);
+  background-color: var(--kator-surface-selected);
+}
+
+.kator-cue__head {
+  font-size: var(--kator-size-small);
+}
+
+.kator-cue__number {
+  grid-area: number;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--kator-radius-sm);
+  background: transparent;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-small);
+  text-align: left;
+  cursor: pointer;
+}
+
+.kator-cue__play {
+  grid-area: play;
+}
+
+.kator-cue__time,
+.kator-cue__speaker input {
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--kator-radius-sm);
+  background: transparent;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-small);
+}
+
+.kator-cue__time {
+  width: 62px;
+}
+
+.kator-cue__time--start {
+  grid-area: start;
+}
+
+.kator-cue__time--end {
+  grid-area: end;
+}
+
+/* The side list has room for the speaker's dot only; the table has the name. */
+.kator-cue__speaker {
+  grid-area: who;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.kator-cue__speaker input {
+  display: none;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  color: var(--kator-text-primary);
+}
+
+.kator-cue__speaker input::placeholder {
+  color: transparent;
+}
+
+.kator-cue__speaker input:hover::placeholder,
+.kator-cue__speaker input:focus::placeholder {
+  color: var(--kator-text-muted);
+}
+
+.kator-cue__dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.kator-cue__dot[data-set='true'] {
+  background-color: var(--kator-cue-speaker);
+}
+
+.kator-cue__speed {
+  grid-area: speed;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  color: var(--kator-text-muted);
+  white-space: nowrap;
+}
+
+.kator-cue__speed[data-fast='true'] {
+  color: var(--kator-status-warning);
+}
+
+.kator-cue__delete {
+  grid-area: delete;
+}
+
+.kator-cue__note {
+  grid-area: note;
+}
+
+.kator-cue__text {
+  grid-area: text;
+  width: 100%;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--kator-radius-sm);
+  background: transparent;
+  color: var(--kator-text-primary);
+  /* Khmer stacks vowels and subscripts above and below the line, so it needs more height. */
+  font-family: var(--kator-font-caption);
+  font-size: var(--kator-size-large);
+  line-height: 1.75;
+  resize: none;
+  field-sizing: content;
+}
+
+.kator-cue__time:hover:not(:disabled),
+.kator-cue__speaker input:hover:not(:disabled),
+.kator-cue__text:hover:not(:disabled) {
+  border-color: var(--kator-border-strong);
+}
+
+.kator-cue__time:focus,
+.kator-cue__speaker input:focus,
+.kator-cue__text:focus,
+.kator-cue--new .kator-cue__text {
+  border-color: var(--kator-border-strong);
+  background-color: var(--kator-surface-input);
+  color: var(--kator-text-primary);
+}
+
+/* ---- Script table: names beside the times, and one line each once there is room ---- */
+.kator-captions[data-table] {
+  container: script / inline-size;
+}
+
+.kator-captions[data-table] .kator-cue__speaker input {
+  display: block;
+}
+
+.kator-cue--header {
+  display: none;
+}
+
+@container script (min-width: 520px) {
+  .kator-cue:not(.kator-cue--new) {
+    grid-template-areas:
+      'number play start end who text speed delete'
+      'note note note note note note note note';
+    grid-template-columns: 28px 26px 62px 62px 112px minmax(0, 1fr) 56px 28px;
+    padding: 2px var(--kator-space-1);
+  }
+
+  .kator-cue--header {
+    position: sticky;
+    top: calc(-1 * var(--kator-space-3));
+    z-index: 1;
+    display: grid;
+    margin: 0 calc(-1 * var(--kator-space-1));
+    border-bottom: 1px solid var(--kator-border-subtle);
+    border-radius: 0;
+    background-color: var(--kator-surface-elevated);
+    color: var(--kator-text-muted);
+  }
+}
+
+.kator-cue--header > * {
+  height: auto;
+  padding: 2px 4px;
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--kator-size-small);
+  line-height: 1.5;
+}
+
+.kator-cue--header > .kator-cue__speaker {
+  padding-left: 13px;
+}
+
+.kator-script-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+.kator-script-find {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kator-script-find .kator-input {
+  flex: 1 1 100px;
+  min-width: 0;
+}
+
+/* ---- Subtitle track ---- */
+.kator-timeline-clip--captions {
+  font-family: var(--kator-font-caption);
+  border-color: color-mix(in srgb, var(--kator-track-captions) 42%, var(--kator-border-subtle));
+  background-color: var(--kator-track-captions-bg);
+}
+
+.kator-timeline-clip--captions[data-speaker] {
+  background-color: color-mix(in srgb, var(--kator-track-captions) 28%, var(--kator-surface-input));
+}
+
+.kator-timeline-clip--captions:hover {
+  border-color: var(--kator-track-captions);
+}
+
+.kator-timeline-clip--captions .kator-timeline-clip__header,
+.kator-timeline-clip--captions[aria-selected='true'] .kator-timeline-clip__header {
+  height: 100%;
+  border-bottom: none;
+  background-color: transparent;
+  color: var(--kator-text-primary);
+}
+
+/* ---- Preview ---- */
+/* Blur is sized from the stage's width. Containment costs layout, so it is on only for blur. */
+.kator-preview-stage:has(.kator-preview-mask--blur) {
+  container-type: inline-size;
+}
+
+.kator-preview-mask {
+  position: absolute;
+  pointer-events: none;
+}
+
+.kator-preview-mask--solid {
+  background-color: var(--kator-stage-canvas);
+}
+
+.kator-preview-caption {
+  position: absolute;
+  inset: 0;
+  z-index: 23;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.kator-preview-caption-draft {
+  position: absolute;
+  inset: 0;
+  z-index: 23;
+  container-type: size;
+  pointer-events: none;
+}
+
+.kator-preview-caption-draft__text {
+  position: absolute;
+  bottom: var(--kator-caption-bottom, 15%);
+  left: 50%;
+  width: max-content;
+  max-width: 86%;
+  transform: translateX(-50%);
+  color: var(--kator-caption-color, var(--kator-text-primary));
+  font-family: var(--kator-font-caption);
+  font-weight: 700;
+  font-size: calc(var(--kator-caption-size, 4) * min(1cqw, 1cqh));
+  line-height: 1.25;
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  text-shadow:
+    -1px -1px 0 var(--kator-stage-canvas),
+    1px -1px 0 var(--kator-stage-canvas),
+    -1px 1px 0 var(--kator-stage-canvas),
+    1px 1px 0 var(--kator-stage-canvas),
+    0 2px 4px color-mix(in srgb, var(--kator-stage-canvas) 80%, transparent);
+}
+
+.kator-preview-caption-draft[data-preset='box'] .kator-preview-caption-draft__text {
+  padding: 0.18em 0.42em;
+  border-radius: 0.16em;
+  background-color: color-mix(in srgb, var(--kator-stage-canvas) 75%, transparent);
+  text-shadow: none;
+}
+
+.kator-transform {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+  cursor: move;
+  touch-action: none;
+}
+
+.kator-transform__picture {
+  position: absolute;
+  outline: 1px solid color-mix(in srgb, var(--kator-accent) 70%, transparent);
+  outline-offset: -1px;
+}
+
+/* Only its handles and label take part; the picture underneath still drags. */
+.kator-transform__visible {
+  position: absolute;
+  pointer-events: none;
+}
+
+.kator-transform__visible > .kator-transform__corner {
+  margin: 5px;
+  pointer-events: auto;
+}
+
+/* Live size: on the picture only while something is being dragged. */
+.kator-transform__size {
+  position: absolute;
+  left: 50%;
+  bottom: var(--kator-space-2);
+  display: none;
+  padding: 2px var(--kator-space-2);
+  border-radius: var(--kator-radius-sm);
+  transform: translateX(-50%);
+  background-color: var(--kator-overlay-plate);
+  color: var(--kator-on-overlay);
+  font-size: var(--kator-size-small);
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.kator-transform__size[data-active='true'] {
+  display: block;
+}
+
+.kator-transform__mask .kator-transform__size {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+
+.kator-transform__mask {
+  position: absolute;
+  border: 1px dashed var(--kator-accent);
+  cursor: move;
+}
+
+/* 10 px squares with a 24 px target around them. */
+.kator-transform__corner {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--kator-surface-base);
+  background-color: var(--kator-accent);
+}
+
+.kator-transform__corner::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+.kator-transform__corner--nw {
+  top: -5px;
+  left: -5px;
+  cursor: nwse-resize;
+}
+
+.kator-transform__corner--ne {
+  top: -5px;
+  right: -5px;
+  cursor: nesw-resize;
+}
+
+.kator-transform__corner--sw {
+  bottom: -5px;
+  left: -5px;
+  cursor: nesw-resize;
+}
+
+.kator-transform__corner--se {
+  right: -5px;
+  bottom: -5px;
+  cursor: nwse-resize;
+}
+
+/* Said over a black monitor while a clip's first preview copy is made. */
+.kator-preview-preparing {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--kator-space-3);
+  pointer-events: none;
+}
+
+.kator-preview-preparing__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+  padding: var(--kator-space-2) var(--kator-space-3);
+  border-radius: var(--kator-radius-sm);
+  background-color: var(--kator-overlay-plate);
+  color: var(--kator-on-overlay);
+  font-size: var(--kator-size-small);
+  text-align: center;
+}
+
+.kator-preview-preparing__text strong {
+  font-size: var(--kator-size-base);
+  font-weight: 600;
+}
+
+/* The table's pane sets its width; the compact-window cap is for the side list. */
+.kator-side-panel--right:has(.kator-captions[data-table]) {
+  max-width: none;
+}

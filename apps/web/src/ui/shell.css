@@ -12,8 +12,23 @@ body,
   background-color: var(--kator-surface-base);
   color: var(--kator-text-primary);
   font-family: var(--kator-font-sans);
-  font-size: 13px;
+  font-size: var(--kator-size-title);
   line-height: 1.4;
+}
+
+/* Browsers give form controls a font of their own. */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+h1,
+h2,
+h3,
+strong {
+  font-weight: 600;
 }
 
 .kator-shell {
@@ -84,19 +99,18 @@ body,
 
 .kator-panel-title {
   margin: 0 0 var(--kator-space-2);
-  font-size: 13px;
+  font-size: var(--kator-size-title);
   font-weight: 600;
 }
 
 .kator-muted {
   color: var(--kator-text-muted);
-  font-size: 12px;
+  font-size: var(--kator-size-base);
 }
 
-.kator-mono {
-  font-family: var(--kator-font-mono);
+/* Numbers take the size of the text around them; only their digits are evened out. */
+.kator-num {
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
 }
 
 .kator-statusbar {
@@ -107,7 +121,7 @@ body,
   background-color: var(--kator-surface-elevated);
   border-top: 1px solid var(--kator-border-subtle);
   color: var(--kator-text-muted);
-  font-size: 12px;
+  font-size: var(--kator-size-base);
 }
 
 .kator-stack {
@@ -126,7 +140,7 @@ body,
   display: flex;
   flex-direction: column;
   gap: var(--kator-space-1);
-  font-size: 12px;
+  font-size: var(--kator-size-base);
 }
 
 .kator-input {
@@ -149,7 +163,7 @@ body,
   height: 28px;
   padding: 0 var(--kator-space-2);
   border-radius: var(--kator-radius-sm);
-  border: 1px solid var(--kator-border-subtle);
+  border: 1px solid transparent;
   background-color: var(--kator-surface-control);
   color: var(--kator-text-primary);
   font: inherit;
@@ -159,7 +173,6 @@ body,
 .kator-btn--primary {
   background-color: var(--kator-accent);
   color: var(--kator-on-accent);
-  border-color: var(--kator-accent);
   font-weight: 600;
 }
 

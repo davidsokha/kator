@@ -1,0 +1,235 @@
+import type { ClipFraming, ClipMask } from '@kator/contracts';
+import type { ParsedClip, ParsedFilmDocument } from './film.js';
+import { CoreValidationError, rationalTimeToSeconds } from './timing.js';
+
+/**
+ * Reframing, source masks and the audio mix for short vertical edits. Each is an optional
+ * attribute on an existing clip; a clip without it behaves exactly as before. The geometry and
+ * gain functions here are used by both the preview and the exporter, so they cannot disagree.
+ */
+export const FRAMING_ATTR = 'data-kator-framing';
+export const MASKS_ATTR = 'data-kator-masks';
+export const VOLUME_ATTR = 'data-kator-volume';
+export const DUCK_ATTR = 'data-kator-duck';
+
+export const FRAMING_ZOOM_MIN = 0.25;
+export const FRAMING_ZOOM_MAX = 8;
+export const FRAMING_OFFSET_MAX = 4;
+export const MAX_CLIP_MASKS = 4;
+export const MASK_MIN_SIDE = 0.01;
+/** Solid masks are black, as a subtitle bar is. */
+export const MASK_COLOR = '000000';
+
+export const DEFAULT_FRAMING: ClipFraming = { mode: 'fit', zoom: 1, x: 0, y: 0 };
+
+function reject(message: string): never {
+  throw new CoreValidationError('UNSUPPORTED_MUTATION', message);
+}
+
+function record(value: unknown, keys: readonly string[], label: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    reject(`${label} must be an object`);
+  }
+  const found = value as Record<string, unknown>;
+  for (const key of Object.keys(found)) {
+    if (!keys.includes(key)) reject(`Unexpected property "${key}" in ${label}`);
+  }
+  return found;
+}
+
+function bounded(value: unknown, min: number, max: number, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    reject(`${label} must be a number from ${String(min)} to ${String(max)}`);
+  }
+  // Four decimals is finer than a pixel at 8K and keeps the saved document short and stable.
+  return Math.round(value * 10_000) / 10_000;
+}
+
+export function validateFraming(raw: unknown): ClipFraming {
+  const value = record(raw, ['mode', 'zoom', 'x', 'y'], 'framing');
+  const mode = value['mode'];
+  if (mode !== 'fit' && mode !== 'fill') reject('framing.mode must be "fit" or "fill"');
+  return {
+    mode,
+    zoom: bounded(value['zoom'], FRAMING_ZOOM_MIN, FRAMING_ZOOM_MAX, 'framing.zoom'),
+    x: bounded(value['x'], -FRAMING_OFFSET_MAX, FRAMING_OFFSET_MAX, 'framing.x'),
+    y: bounded(value['y'], -FRAMING_OFFSET_MAX, FRAMING_OFFSET_MAX, 'framing.y'),
+  };
+}
+
+export function validateMasks(raw: unknown): ClipMask[] {
+  if (!Array.isArray(raw) || raw.length > MAX_CLIP_MASKS) {
+    reject(`masks must be a list of at most ${String(MAX_CLIP_MASKS)}`);
+  }
+  return raw.map((item: unknown): ClipMask => {
+    const value = record(item, ['x', 'y', 'width', 'height', 'mode'], 'mask');
+    const mode = value['mode'];
+    if (mode !== 'blur' && mode !== 'solid') reject('mask.mode must be "blur" or "solid"');
+    const x = bounded(value['x'], 0, 1 - MASK_MIN_SIDE, 'mask.x');
+    const y = bounded(value['y'], 0, 1 - MASK_MIN_SIDE, 'mask.y');
+    const width = bounded(value['width'], MASK_MIN_SIDE, 1, 'mask.width');
+    const height = bounded(value['height'], MASK_MIN_SIDE, 1, 'mask.height');
+    if (x + width > 1.0001 || y + height > 1.0001) reject('mask must lie inside the picture');
+    return { x, y, width, height, mode };
+  });
+}
+
+export function validatePercent(value: unknown, label: string): number {
+  return Math.round(bounded(value, 0, 100, label));
+}
+
+function readJson(clip: Pick<ParsedClip, 'id' | 'attrs'>, attr: string): unknown {
+  const raw = clip.attrs[attr];
+  if (typeof raw !== 'string') return undefined;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return reject(`Clip "${clip.id}" has an unreadable ${attr} attribute`);
+  }
+}
+
+/** The clip's framing, or null when it uses the default (whole picture, centred). */
+export function clipFraming(clip: Pick<ParsedClip, 'id' | 'attrs'>): ClipFraming | null {
+  const raw = readJson(clip, FRAMING_ATTR);
+  return raw === undefined ? null : validateFraming(raw);
+}
+
+export function clipMasks(clip: Pick<ParsedClip, 'id' | 'attrs'>): ClipMask[] {
+  const raw = readJson(clip, MASKS_ATTR);
+  return raw === undefined ? [] : validateMasks(raw);
+}
+
+export function clipVolume(clip: Pick<ParsedClip, 'attrs'>): number {
+  const raw = clip.attrs[VOLUME_ATTR];
+  return typeof raw === 'string' ? validatePercent(Number(raw), VOLUME_ATTR) : 100;
+}
+
+export function clipDuckOthers(clip: Pick<ParsedClip, 'attrs'>): number | null {
+  const raw = clip.attrs[DUCK_ATTR];
+  return typeof raw === 'string' ? validatePercent(Number(raw), DUCK_ATTR) : null;
+}
+
+export interface PixelRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Where a source picture lands in the stage, in whole even-sized stage pixels. */
+export function framingRect(
+  framing: ClipFraming | null,
+  source: { readonly width: number; readonly height: number },
+  stage: { readonly width: number; readonly height: number },
+): PixelRect {
+  const { mode, zoom, x, y } = framing ?? DEFAULT_FRAMING;
+  const sx = stage.width / source.width;
+  const sy = stage.height / source.height;
+  const scale = (mode === 'fill' ? Math.max(sx, sy) : Math.min(sx, sy)) * zoom;
+  const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
+  const width = even(source.width * scale);
+  const height = even(source.height * scale);
+  return {
+    x: Math.round((stage.width - width) / 2 + x * stage.width),
+    y: Math.round((stage.height - height) / 2 + y * stage.height),
+    width,
+    height,
+  };
+}
+
+/** Mask rectangles in source pixels, on even positions so chroma stays aligned. */
+export function maskPixelRect(
+  mask: ClipMask,
+  source: { readonly width: number; readonly height: number },
+): PixelRect {
+  const snap = (value: number, limit: number) =>
+    Math.min(limit, Math.max(0, Math.round(value / 2) * 2));
+  const maxW = Math.floor(source.width / 2) * 2;
+  const maxH = Math.floor(source.height / 2) * 2;
+  const x = snap(mask.x * source.width, maxW - 2);
+  const y = snap(mask.y * source.height, maxH - 2);
+  return {
+    x,
+    y,
+    width: Math.max(2, snap((mask.x + mask.width) * source.width, maxW) - x),
+    height: Math.max(2, snap((mask.y + mask.height) * source.height, maxH) - y),
+  };
+}
+
+/** Blur strength in source pixels: strong enough that subtitle-sized text cannot be read. */
+export function maskBlurSigma(source: { readonly width: number; readonly height: number }): number {
+  return Math.max(4, Math.round(Math.min(source.width, source.height) * 0.03));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ducking
+
+/** Time taken to lower and to restore the other tracks, inside the ducking clip's own span. */
+export const DUCK_RAMP_SECONDS = 0.2;
+/** Ducked spans closer than this are joined, so music does not pump between phrases. */
+const DUCK_JOIN_SECONDS = 0.6;
+
+export interface DuckSpan {
+  readonly trackId: string;
+  readonly startSec: number;
+  readonly endSec: number;
+  /** 0-1 gain applied to other tracks. */
+  readonly level: number;
+}
+
+/** Every span that lowers other tracks, in time order, with near-touching spans joined. */
+export function duckSpans(doc: ParsedFilmDocument): DuckSpan[] {
+  const spans: DuckSpan[] = [];
+  for (const track of doc.tracks) {
+    if (track.attrs['muted'] === true || track.attrs['muted'] === 'true') continue;
+    const own: DuckSpan[] = [];
+    for (const clip of track.clips) {
+      const duck = clipDuckOthers(clip);
+      if (clip.disabled || duck === null) continue;
+      const startSec = rationalTimeToSeconds(clip.at);
+      own.push({
+        trackId: track.id,
+        startSec,
+        endSec:
+          startSec + rationalTimeToSeconds(clip.sourceOut) - rationalTimeToSeconds(clip.sourceIn),
+        level: duck / 100,
+      });
+    }
+    own.sort((a, b) => a.startSec - b.startSec);
+    for (const span of own) {
+      const last = spans.at(-1);
+      if (
+        last &&
+        last.trackId === span.trackId &&
+        last.level === span.level &&
+        span.startSec - last.endSec <= DUCK_JOIN_SECONDS
+      ) {
+        spans[spans.length - 1] = { ...last, endSec: Math.max(last.endSec, span.endSec) };
+      } else {
+        spans.push(span);
+      }
+    }
+  }
+  return spans;
+}
+
+/** Spans that affect a clip on `trackId` during [startSec, endSec). */
+export function duckSpansFor(
+  spans: readonly DuckSpan[],
+  trackId: string,
+  startSec: number,
+  endSec: number,
+): DuckSpan[] {
+  return spans.filter((s) => s.trackId !== trackId && s.startSec < endSec && s.endSec > startSec);
+}
+
+/** Gain from ducking at a timeline time: the lowest level any span asks for, with linear ramps. */
+export function duckGainAt(spans: readonly DuckSpan[], timeSec: number): number {
+  let gain = 1;
+  for (const { startSec, endSec, level } of spans) {
+    const ramp = Math.min(DUCK_RAMP_SECONDS, (endSec - startSec) / 2);
+    const depth = Math.min((timeSec - startSec) / ramp, (endSec - timeSec) / ramp, 1);
+    if (depth > 0) gain = Math.min(gain, 1 - (1 - level) * depth);
+  }
+  return gain;
+}

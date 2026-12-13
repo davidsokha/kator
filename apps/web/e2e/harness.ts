@@ -269,7 +269,6 @@ export function copyOfSharedMedia(): string {
 const STABILIZE_CSS = `
 :root {
   --kator-font-sans: 'DejaVu Sans', sans-serif !important;
-  --kator-font-mono: 'DejaVu Sans Mono', monospace !important;
 }
 *, *::before, *::after {
   transition: none !important;
@@ -279,9 +278,12 @@ const STABILIZE_CSS = `
 }
 `;
 
-export async function openEditor(page: Page, { expectProject = true } = {}): Promise<void> {
+export async function openEditor(
+  page: Page,
+  { expectProject = true, stabilize = true } = {},
+): Promise<void> {
   await page.goto('/');
-  await page.addStyleTag({ content: STABILIZE_CSS });
+  if (stabilize) await page.addStyleTag({ content: STABILIZE_CSS });
   await page.evaluate(() => document.fonts.ready);
   if (expectProject) {
     await expect(page.getByRole('button', { name: /^bars a on /i })).toBeVisible();
