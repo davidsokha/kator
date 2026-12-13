@@ -14,11 +14,11 @@ Use a viewport-bounded shell with a persistent project header and workspace. The
 
 | Region | Purpose and proposed initial geometry |
 | --- | --- |
-| Project header | 44 px; project name, an always-visible save and connection state (dot plus words, never colour alone), essential file/edit actions, export; the project name opens a details popover with revision, schema, frame rate and contents; reserve reliable drag regions only in the desktop shell |
-| Media panel | Left, initially 240 px, resizable/collapsible; import, one media search, grid/list selection |
-| Preview | Center, flexible; neutral surround, the project's stage shape without an added border, Fit plus true-scale zoom (100% = actual stage pixels), transport and timecode |
-| Timeline | Bottom, initially about 30–40% of workspace height; resizable, independent scroll/zoom, visible track headers and ruler |
-| Inspector / agent / review | Right, initially 320 px; contextual tabs and collapsible panel; the active tab's own actions sit in the tab bar; preview and timeline remain reachable |
+| Project header | 44 px; sidebar trigger, Undo and Redo, and Kator branding on the left; project name, an always-visible save and connection state (dot plus words, never colour alone), essential file/edit actions, export; the project name opens a details popover with revision, schema, frame rate and contents; reserve reliable drag regions only in the desktop shell |
+| Left column | Full height, initially 280 px, resizable/collapsible. It shows the Media panel or the Agent panel, each whole and with its own header, never nested in another panel; the header's sidebar trigger opens or closes the column and restores the last view. Media and Agent tabs inside the sidebar switch views. The `[` and `\` shortcuts still toggle their respective views. Media holds import, one search and grid/list selection. The sidebar trigger and Agent tab show a dot while a turn runs |
+| Preview | Center, flexible; neutral surround, the project's stage shape without an added border, Fit plus true-scale zoom (100% = actual stage pixels). Playback is one row: time / duration, transport, view options. The ruler is the visible scrubber; a keyboard seek slider appears on focus. A selected clip has corner handles that zoom it about its centre, with its size shown only while dragging (Escape cancels). While a first preview is being made the monitor says so; it is never black without a reason |
+| Timeline | Bottom, initially about 30–40% of workspace height; resizable, independent scroll/zoom, visible track headers and ruler. The top row is the top layer of the picture: subtitles, then pictures and titles from front to back, then sound (owner decision 2026-12-13). The stored track order stays bottom layer first. Track names are plain text; the clips carry the type colour |
+| Inspector / subtitles / review | Right of the preview, initially 320 px; contextual tabs and collapsible panel. Subtitles can open as a wide table (a local preference) with one row per line: play, times, speaker, text, reading speed. Speaker colours are the same in the table and on the timeline, and a flag always has an icon or words as well as colour. Settings sit in foldable sections (the open state is a local preference); numbers use one soft field with the name and unit inside; sliders are only for zoom, volume and size-like values; technical IDs are under Details, folded by default |
 
 Treat dimensions as CSS-pixel defaults; clamp them at usable minimums and make panels collapsible rather than squeezing every region into an unusable strip. Initial test viewports: 1280×800 and 1920×1080; stress at 900×670 with side panels collapsible. These are feasibility fixtures, not a shipped minimum window promise. Test OS scaling and 200% zoom using appropriate reflow or panel collapse; do not hide essential actions. Do not force an entire editor into a mobile layout during Phase 0.
 
@@ -35,9 +35,10 @@ Start with a dark editor. The approved brand colors are working values in the ex
 | Brand carbon | #171916 |
 | Brand graphite | #292D28 |
 | Brand chalk | #F0F2E9 |
-| Primary / selected accent | #D3EF8D with dark on-accent text |
+| Primary / selected accent | Neutral near-white #F0F0F0 with dark on-accent text: primary buttons, selection, sliders, playhead and focus (owner decision 2026-12-13, replacing lime) |
+| Export | Lime #D3EF8D with dark text. Lime appears only on the Export action and the brand mark |
 | Preview surround | The panel surface colour (`--kator-surface-elevated`), with no added frame border; the UI never grades footage itself (owner decision 2026-12-09, replacing near-black #141414) |
-| Workspace surfaces | Near-neutral dark layers, differentiated by luminance |
+| Workspace surfaces | Neutral grey dark layers without a tint, differentiated by luminance |
 | Status | Separate success, warning, danger and info tokens; labels/icons in addition to color |
 | Track colors | Separate semantic media-type palette; distinguish type by label/icon too |
 
@@ -47,13 +48,14 @@ Use semantic CSS variables for surface, text, muted text, input, hover, selectio
 | --- | --- |
 | Spacing | 4, 8, 12, 16, 20, 24, 32 px |
 | Radius | 3, 4, 6, 8 px; restrained larger radii only for dialogs |
-| Type | 13 px interface, 12 px secondary, 11–12 px dense timeline metadata, 13–14 px panel headers, 18 px dialog headers, 20–24 px page headings |
-| Numeric type | 14 px timecode; tabular numerals/monospace for technical values |
+| Type | One scale, as `--kator-size-*` tokens: 20 px page headings, 18 px dialogs and large empty states, 14 px playhead time and subtitle text, 13 px panel titles, project and clip names and chat, 12 px controls, labels and values, 11 px secondary details, 10 px only for the ruler, level meter and track codes |
+| Weight | 400 reading and values, 500 controls and names, 600 titles, section labels and the main action; nothing heavier. Section labels are sentence case, not uppercase |
+| Numeric type | 14 px timecode; the interface font with tabular numerals, never a monospace font (owner decision 2026-12-13) |
 | Icons | 12 px tiny glyphs, 16 dense, 20 default, 24 emphasis, 32/48 empty states |
 | Controls | 28 px compact, 32 px default, 40 px prominent; larger hit targets where needed |
 | Motion | 120–160 ms for appropriate chrome transitions; respect reduced motion |
 
-Follow BRAND.md for Inter/system fallback and Khmer support; verify font licensing before bundling. Use the selected Phosphor React icon family (`2.1.10`) in its bold line weight; do not mix icon styles or add redundant icon dependencies. Each icon-only control has an accessible name and a useful tooltip. Use spacing and tonal surfaces before borders. No colored state stripes (border-left/bottom, inset shadow bars or pseudo-element bars); use fill, text, icon or full outline. Timeline playheads, rulers, trim handles, waveforms and markers are functional geometry, not decorative state stripes. Focus rings must remain visible.
+Follow BRAND.md for Inter/system fallback and Khmer support; verify font licensing before bundling. Use the selected Phosphor React icon family (`2.1.10`) in its bold line weight, except playback transport controls (play, pause, stop, step, skip), which use the fill weight (owner decision 2026-12-13); do not otherwise mix icon styles or add redundant icon dependencies. Each icon-only control has an accessible name and a useful tooltip. Use spacing and tonal surfaces before borders. Panels are separated by a single 1 px low-contrast line (`--kator-border-subtle`), with a wider invisible grab area on resizable ones; do not add a second line inside a panel header or toolbar. Buttons have no visible border: fill shows the kind, hover and pressed state, and the focus outline stays (owner decision 2026-12-13). No colored state stripes (border-left/bottom, inset shadow bars or pseudo-element bars); use fill, text, icon or full outline. Timeline playheads, rulers, trim handles, waveforms and markers are functional geometry, not decorative state stripes. Focus rings must remain visible.
 
 ## 4. Components and ownership
 

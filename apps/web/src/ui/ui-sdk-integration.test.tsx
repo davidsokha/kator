@@ -373,7 +373,7 @@ describe('UI SDK primitive wrappers and agent bridge (Gate 4)', () => {
     const win1 = screen.getByTestId('win-1');
     const win2 = screen.getByTestId('win-2');
     expect(within(win1).getAllByText('00:00:03.003')[0]).toBeTruthy();
-    expect(within(win1).getByText('Read-only committed state (rev-0001)')).toBeTruthy();
+    expect(within(win1).getAllByText('rev-0001')[0]).toBeTruthy();
     expect(within(win2).getAllByText('00:00:00.000')[0]).toBeTruthy();
 
     const wrongProject = registry.dispatchUiTool(
@@ -429,10 +429,8 @@ describe('UI SDK primitive wrappers and agent bridge (Gate 4)', () => {
 
     cleanup();
     render(<EditorShell clientId="client-resizable-test" />);
-    expect(screen.getByRole('separator', { name: 'Resize media panel' })).toBeTruthy();
-    expect(
-      screen.getByRole('separator', { name: 'Resize inspector and agent panel' }),
-    ).toBeTruthy();
+    expect(screen.getByRole('separator', { name: 'Resize sidebar' })).toBeTruthy();
+    expect(screen.getByRole('separator', { name: 'Resize inspector panel' })).toBeTruthy();
     expect(screen.getByRole('separator', { name: 'Resize timeline height' })).toBeTruthy();
   });
 });

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createRationalTime } from '@kator/core';
-import { resolveEditShortcut, resolveEditorShortcut, shouldSuppressShortcut } from './shortcuts.js';
+import {
+  isTextEntryTarget,
+  resolveEditShortcut,
+  resolveEditorShortcut,
+  shouldSuppressShortcut,
+} from './shortcuts.js';
 import { createInitialWorkspaceState, workspaceReducer } from './workspace-store.js';
 
 function createContext() {
@@ -97,6 +102,16 @@ describe('editor keyboard shortcuts', () => {
     expect(resolveEditorShortcut({ key: ' ', target: { tagName: 'INPUT' } }, ctx)).toBeNull();
     expect(resolveEditorShortcut({ key: 'z', ctrlKey: true }, ctx)).toBeNull();
     expect(resolveEditorShortcut({ key: 'ArrowLeft', metaKey: true }, ctx)).toBeNull();
+  });
+
+  it('tells text fields from checkboxes and sliders, which must not swallow undo', () => {
+    const input = (type: string) => ({
+      tagName: 'INPUT',
+      getAttribute: (name: string) => (name === 'type' ? type : null),
+    });
+    expect(isTextEntryTarget(input('checkbox'))).toBe(false);
+    expect(isTextEntryTarget(input('range'))).toBe(false);
+    expect(isTextEntryTarget(input('text'))).toBe(true);
   });
 
   it('suppresses Space and navigation keys when focus is on tabs, split handles, buttons, or options', () => {

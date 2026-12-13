@@ -136,7 +136,7 @@ function devLocalMediaPlugin(): Plugin {
 
         if (requestUrl === '/__kator-dev-server/connection.json') {
           const { serverUrl, projectId, token } = readServerConnection();
-          if (!serverUrl || !projectId || !token) {
+          if (!serverUrl || !token) {
             res.statusCode = 404;
             res.end('Dev server connection not configured');
             return;
@@ -144,7 +144,7 @@ function devLocalMediaPlugin(): Plugin {
           res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.setHeader('Cache-Control', 'no-store');
-          res.end(JSON.stringify({ serverUrl, projectId, token }));
+          res.end(JSON.stringify({ serverUrl, projectId: projectId ?? null, token }));
           return;
         }
 
@@ -348,7 +348,23 @@ function devLocalMediaPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), devLocalMediaPlugin()],
+  plugins: [
+    react(),
+    devLocalMediaPlugin(),
+    {
+      name: 'kator-caption-font-notice',
+      apply: 'build',
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'assets/NotoSansKhmer-OFL.txt',
+          source: fs.readFileSync(
+            new URL('../server/assets/fonts/NotoSansKhmer-OFL.txt', import.meta.url),
+          ),
+        });
+      },
+    },
+  ],
   resolve: {
     conditions: ['development'],
     dedupe: ['react', 'react-dom'],

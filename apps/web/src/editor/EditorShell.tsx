@@ -1,6 +1,8 @@
 import {
+  memo,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useReducer,
   useRef,
@@ -14,14 +16,31 @@ import {
   rationalTimeToSeconds,
   secondsToRationalTime,
 } from '@kator/core';
-import { KatorMark, PanelLeftIcon, PanelRightIcon, RedoIcon, UndoIcon } from '../ui/icons.js';
+import {
+  DownloadIcon,
+  FilmIcon,
+  FolderOpenIcon,
+  GearIcon,
+  KatorMark,
+  PanelLeftIcon,
+  PanelRightIcon,
+  RedoIcon,
+  TerminalIcon,
+  UndoIcon,
+} from '../ui/icons.js';
+import { useThemePreference } from '../ui/theme.js';
 import {
   Button,
+  ContextMenuGroup,
+  ContextMenuTrigger,
+  Modal,
   ResizableDivider,
   ResizableGroup,
   ResizablePane,
   StatusBadge,
+  Tabs,
   ToggleButton,
+  type ContextMenuEntry,
 } from '../ui/primitives.js';
 import {
   createKatorUiBridge,
@@ -30,14 +49,30 @@ import {
   type KatorUiToolHandlers,
 } from '../ui/agent-bridge.js';
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
+import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
+import { CaptionsPanel, type NewLineDraft } from './CaptionsPanel.js';
+import type { CaptionImageLoader } from './caption-overlay.js';
+import { applyDraft, type WorkspaceDraft } from './clip-draft.js';
+import { ExportDialog, type ExportOptions, type ExportState } from './ExportDialog.js';
+import type { ListFolder } from './FileBrowser.js';
+import { ImportDialog, type ImportDialogProps } from './ImportDialog.js';
 import { MediaPanel } from './MediaPanel.js';
+import type { ClipEditHandlers } from './PreviewTransform.js';
+import { ProjectStart, type ProjectStartProps } from './ProjectStart.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
 import type { TemplateImageLoader } from './template-overlay.js';
 import type { SeekIntent } from './preview-seek-scheduler.js';
+import { AgentPanel } from './AgentPanel.js';
 import { RightPanel } from './RightPanel.js';
+import {
+  SettingsDialog,
+  type AgentSettingsConfig,
+  type SettingsSectionId,
+} from './SettingsDialog.js';
 import { TimelinePanel } from './TimelinePanel.js';
 import {
   isPlayPauseKey,
+  isTextEntryTarget,
   resolveEditShortcut,
   resolveEditorShortcut,
   type EditIntent,
@@ -54,7 +89,15 @@ function pickKeyFields(event: globalThis.KeyboardEvent) {
     target: event.target,
   };
 }
-import { planInsertMedia, toFrames, planEditIntent, type PlannedEdit } from './edit-planning.js';
+import {
+  planEditIntent,
+  planFraming,
+  planMasks,
+  planPlaceMedia,
+  toFrames,
+  type EditPlan,
+  type PlannedEdit,
+} from './edit-planning.js';
 import {
   createInitialWorkspaceState,
   formatTimecode,
@@ -62,6 +105,8 @@ import {
   LAYOUT_LIMITS,
   reconcileSelection,
   workspaceReducer,
+  type PreviewZoomMode,
+  type RightPanelTab,
   type WorkspaceProjectView,
   clipCoversTime,
 } from './workspace-store.js';
@@ -70,13 +115,15 @@ export interface EditorShellProps {
   readonly initialProject?: WorkspaceProjectView | null | undefined;
   readonly clientId?: string | undefined;
   readonly agentSlot?: ReactNode | undefined;
+  /** A turn is running; shown on the Agent button, as the panel may be closed. */
+  readonly agentBusy?: boolean | undefined;
   readonly reviewSlot?: ReactNode | undefined;
   readonly serverStatusLabel?: string | undefined;
   /** Whether the local server is reachable; shown beside the project title. */
   readonly connected?: boolean | undefined;
   /** Edits shown on screen that the server has not confirmed yet. */
   readonly pendingEdits?: number | undefined;
-  /** Actions shown beside the right panel's tabs while the Agent tab is open. */
+  /** Actions shown in the agent panel's own header. */
   readonly agentActions?: ReactNode | undefined;
   readonly uiBridgeRegistry?: KatorUiBridgeRegistry | undefined;
   /**
@@ -94,23 +141,39 @@ export interface EditorShellProps {
   readonly editingDisabled?: boolean | undefined;
   /** The server's answer to the last refused edit, shown on the timeline. */
   readonly editError?: string | null | undefined;
-  readonly exportState?:
-    | {
-        readonly status: 'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
-        readonly progress: number;
-        readonly outputPath?: string | undefined;
-        readonly error?: string | undefined;
-      }
-    | undefined;
-  readonly onExport?: (() => void) | undefined;
+  readonly exportState?: ExportState | undefined;
+  readonly onExport?: ((options: ExportOptions) => void) | undefined;
   readonly onCancelExport?: (() => void) | undefined;
   /** Non-destructive override project shown in PreviewMonitor (e.g. proposal "After" preview). */
   readonly previewProject?: WorkspaceProjectView | null | undefined;
-  readonly onRightTabChange?: ((tab: 'inspector' | 'agent' | 'review') => void) | undefined;
-  readonly requestedRightTab?:
-    { readonly tab: 'inspector' | 'agent' | 'review'; readonly seq: number } | undefined;
+  readonly onRightTabChange?: ((tab: RightPanelTab) => void) | undefined;
+  readonly requestedRightTab?: { readonly tab: RightPanelTab; readonly seq: number } | undefined;
   /** Fetches a template clip's PNG for the preview. */
   readonly loadTemplateImage?: TemplateImageLoader | undefined;
+  readonly onSelectionSummaryChange?: ((label: string | null) => void) | undefined;
+  readonly hasReviewableProposal?: boolean | undefined;
+  /** Draws one subtitle for the preview with the export's renderer. */
+  readonly loadCaptionImage?: CaptionImageLoader | undefined;
+  /** Creating and opening projects; absent without a server. */
+  readonly projects?:
+    | {
+        readonly library: LibraryResponse | null;
+        readonly listFolder: ListFolder;
+        readonly onCreate: ProjectStartProps['onCreate'];
+        readonly onOpen: ProjectStartProps['onOpen'];
+        /** Called when the project list is about to be shown again. */
+        readonly onRefresh: () => void;
+      }
+    | undefined;
+  readonly importing?:
+    | {
+        readonly progress: MediaImportProgress | null;
+        readonly onImport: ImportDialogProps['onImport'];
+      }
+    | undefined;
+  readonly agentSettings?: AgentSettingsConfig | undefined;
+  readonly requestedSettings?:
+    { readonly section: SettingsSectionId; readonly seq: number } | undefined;
 }
 
 function hasPlayableVideoAtPlayhead(
@@ -162,7 +225,9 @@ function ProjectStatus({
   connected,
   pendingEdits,
   serverStatusLabel,
+  onSwitchProject,
 }: {
+  readonly onSwitchProject?: (() => void) | undefined;
   readonly project: WorkspaceProjectView | null;
   readonly connected: boolean;
   readonly pendingEdits: number;
@@ -210,7 +275,7 @@ function ProjectStatus({
         onClick={() => setOpen((prev) => !prev)}
       >
         <span className="kator-project-status__name">{project.projectName}</span>
-        <span className="kator-mono kator-project-status__rev">{project.revision}</span>
+        <span className="kator-num kator-project-status__rev">{project.revision}</span>
       </button>
       <span
         className={`kator-project-status__state kator-project-status__state--${state}`}
@@ -230,28 +295,315 @@ function ProjectStatus({
             <dt>Connection</dt>
             <dd>{serverStatusLabel.replace(/^Server:\s*/, '')}</dd>
             <dt>Revision</dt>
-            <dd className="kator-mono">{project.revision}</dd>
+            <dd className="kator-num">{project.revision}</dd>
             <dt>Format</dt>
-            <dd className="kator-mono">film.html · Schema v{PHASE_0_PROJECT_SCHEMA_VERSION}</dd>
+            <dd className="kator-num">film.html · Schema v{PHASE_0_PROJECT_SCHEMA_VERSION}</dd>
             <dt>Frame rate</dt>
-            <dd className="kator-mono">{fpsText} fps</dd>
+            <dd className="kator-num">{fpsText} fps</dd>
             <dt>Contents</dt>
             <dd>
               {project.media.length} media · {project.clips.length} clips · {project.tracks.length}{' '}
               tracks
             </dd>
           </dl>
+          {onSwitchProject ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={pendingEdits > 0}
+              onClick={() => {
+                setOpen(false);
+                onSwitchProject();
+              }}
+            >
+              New or open project
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </div>
   );
 }
 
+type EditorDialog = 'export' | 'import' | 'projects' | 'settings';
+
+interface EditorHeaderProps extends Pick<
+  EditorShellProps,
+  | 'projects'
+  | 'connected'
+  | 'pendingEdits'
+  | 'serverStatusLabel'
+  | 'canUndo'
+  | 'canRedo'
+  | 'onUndo'
+  | 'onRedo'
+  | 'agentBusy'
+  | 'exportState'
+  | 'onExport'
+  | 'onCancelExport'
+> {
+  readonly project: WorkspaceProjectView | null;
+  readonly sidebarId: string;
+  readonly sidebarOpen: boolean;
+  readonly inspectorOpen: boolean;
+  readonly canImport: boolean;
+  readonly onOpenImport: () => void;
+  readonly onToggleSidebar: () => void;
+  readonly onToggleInspector: () => void;
+  readonly onOpenDialog: (dialog: EditorDialog) => void;
+}
+
+/** Memoized, with the tabs below: the shell redraws on every playback step. */
+const EditorHeader = memo(function EditorHeader({
+  project,
+  projects,
+  connected = false,
+  pendingEdits = 0,
+  serverStatusLabel = '',
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  sidebarId,
+  sidebarOpen,
+  agentBusy,
+  inspectorOpen,
+  exportState,
+  onExport,
+  onCancelExport,
+  canImport,
+  onOpenImport,
+  onToggleSidebar,
+  onToggleInspector,
+  onOpenDialog,
+}: EditorHeaderProps) {
+  return (
+    <ContextMenuGroup<'header'>
+      items={(payload) => {
+        if (!payload) return [];
+        const entries: ContextMenuEntry[] = [
+          {
+            id: 'undo',
+            label: 'Undo',
+            shortcut: 'Ctrl+Z',
+            disabled: !canUndo,
+            onSelect: () => onUndo?.(),
+          },
+          {
+            id: 'redo',
+            label: 'Redo',
+            shortcut: 'Ctrl+Shift+Z',
+            disabled: !canRedo,
+            onSelect: () => onRedo?.(),
+          },
+          { type: 'separator', id: 'sep-header-1' },
+        ];
+        if (projects) {
+          entries.push({
+            id: 'projects',
+            label: 'Projects…',
+            onSelect: () => {
+              projects.onRefresh();
+              onOpenDialog('projects');
+            },
+          });
+        }
+        if (canImport) {
+          entries.push({
+            id: 'import',
+            label: 'Import media…',
+            onSelect: onOpenImport,
+          });
+        }
+        if (project) {
+          entries.push({
+            id: 'export',
+            label: 'Export…',
+            disabled: !onExport && !onCancelExport && exportState?.status !== 'completed',
+            onSelect: () => onOpenDialog('export'),
+          });
+        }
+        entries.push(
+          { type: 'separator', id: 'sep-header-2' },
+          {
+            id: 'settings',
+            label: 'Settings…',
+            shortcut: 'Ctrl+,',
+            onSelect: () => {
+              onOpenDialog('settings');
+            },
+          },
+        );
+        return entries;
+      }}
+    >
+      <ContextMenuTrigger payload="header">
+        <header className="kator-editor-header">
+          <div className="kator-editor-header__left">
+            {project || !projects ? (
+              <Button
+                id={`${sidebarId}-trigger`}
+                variant="ghost"
+                className="kator-btn--icon kator-header-icon-toggle kator-sidebar-trigger"
+                aria-label="Toggle sidebar"
+                aria-expanded={sidebarOpen}
+                aria-controls={sidebarOpen ? sidebarId : undefined}
+                aria-description={agentBusy ? 'Agent is working' : undefined}
+                title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+                onClick={() => onToggleSidebar()}
+              >
+                <PanelLeftIcon size={16} />
+                {agentBusy ? (
+                  <span className="kator-sidebar-trigger__busy" aria-hidden="true" />
+                ) : null}
+              </Button>
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="kator-header-icon-toggle"
+              disabled={!canUndo}
+              aria-label="Undo"
+              title="Undo (Ctrl+Z)"
+              onClick={onUndo}
+            >
+              <UndoIcon size={16} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="kator-header-icon-toggle"
+              disabled={!canRedo}
+              aria-label="Redo"
+              title="Redo (Ctrl+Shift+Z)"
+              onClick={onRedo}
+            >
+              <RedoIcon size={16} />
+            </Button>
+            <div className="kator-header-brand">
+              <KatorMark size={18} />
+              <span className="kator-editor-header__title">Kator</span>
+            </div>
+          </div>
+
+          <div className="kator-editor-header__center">
+            <ProjectStatus
+              project={project}
+              connected={connected}
+              pendingEdits={pendingEdits}
+              serverStatusLabel={serverStatusLabel}
+              onSwitchProject={
+                projects
+                  ? () => {
+                      projects.onRefresh();
+                      onOpenDialog('projects');
+                    }
+                  : undefined
+              }
+            />
+          </div>
+
+          <div className="kator-editor-header__right">
+            <ToggleButton
+              variant="ghost"
+              className="kator-header-icon-toggle"
+              pressed={inspectorOpen}
+              aria-label="Toggle inspector panel"
+              title="Toggle inspector panel (])"
+              onClick={() => onToggleInspector()}
+            >
+              <PanelRightIcon size={16} />
+            </ToggleButton>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="kator-header-icon-toggle"
+              aria-label="Settings"
+              title="Settings (Ctrl+,)"
+              aria-haspopup="dialog"
+              onClick={() => {
+                onOpenDialog('settings');
+              }}
+            >
+              <GearIcon size={16} />
+            </Button>
+            <span className="kator-header-divider" aria-hidden="true" />
+            {exportState?.status === 'completed' ? (
+              <span
+                title={exportState.outputPath ? `Saved to ${exportState.outputPath}` : undefined}
+              >
+                <StatusBadge tone="success" label="Exported" />
+              </span>
+            ) : exportState?.status === 'failed' ? (
+              <span title={exportState.error}>
+                <StatusBadge tone="danger" label="Export failed" />
+              </span>
+            ) : null}
+            <Button
+              variant="primary"
+              size="sm"
+              className="kator-header-export-btn"
+              disabled={
+                !project || (!onExport && !onCancelExport && exportState?.status !== 'completed')
+              }
+              aria-haspopup="dialog"
+              onClick={() => onOpenDialog('export')}
+              title={project ? 'Export an MP4 from the original files' : 'Open a project first'}
+            >
+              <DownloadIcon size={14} />
+              {exportState?.status === 'running'
+                ? `Exporting ${String(Math.round(exportState.progress * 100))}%`
+                : 'Export'}
+            </Button>
+          </div>
+        </header>
+      </ContextMenuTrigger>
+    </ContextMenuGroup>
+  );
+});
+
+const SidebarTabs = memo(function SidebarTabs({
+  sidebarId,
+  view,
+  agentBusy,
+  onSelect,
+}: {
+  readonly sidebarId: string;
+  readonly view: 'media' | 'agent';
+  readonly agentBusy: boolean | undefined;
+  readonly onSelect: (view: 'media' | 'agent') => void;
+}) {
+  return (
+    <Tabs
+      ariaLabel="Sidebar views"
+      activeId={view}
+      onSelect={onSelect}
+      items={[
+        {
+          id: 'media',
+          label: 'Media',
+          panelId: `${sidebarId}-media`,
+          icon: <FilmIcon size={14} />,
+        },
+        {
+          id: 'agent',
+          label: 'Agent',
+          panelId: `${sidebarId}-agent`,
+          icon: <TerminalIcon size={14} />,
+          dot: agentBusy,
+          dotLabel: 'Agent is working',
+        },
+      ]}
+    />
+  );
+});
+
 /** Persistent viewport-bounded Phase 0 editor shell (docs/09-ux-ui-guidelines.md). */
 export function EditorShell({
   initialProject = null,
   clientId = 'client-local-1',
   agentSlot,
+  agentBusy,
   reviewSlot,
   serverStatusLabel = 'Server: disconnected',
   connected = false,
@@ -273,6 +625,13 @@ export function EditorShell({
   onRightTabChange,
   requestedRightTab,
   loadTemplateImage,
+  onSelectionSummaryChange,
+  hasReviewableProposal,
+  loadCaptionImage,
+  projects,
+  importing,
+  agentSettings,
+  requestedSettings,
 }: EditorShellProps) {
   const project = initialProject;
   const activePreviewProject = previewProject ?? project;
@@ -280,6 +639,8 @@ export function EditorShell({
     createInitialWorkspaceState(id),
   );
   const state = reconcileSelection(rawState, activePreviewProject);
+  const sidebarId = useId();
+  const sidebarOpen = !state.mediaCollapsed || !state.agentCollapsed;
 
   const [seekVersion, setSeekVersion] = useState(0);
   const [seekIntent, setSeekIntent] = useState<SeekIntent>('commit');
@@ -346,15 +707,34 @@ export function EditorShell({
     () => dispatch({ type: 'set_timeline_zoom', pxPerSecond: LAYOUT_LIMITS.timelineZoom.default }),
     [],
   );
+  const clipsRef = useRef(project?.clips);
+  clipsRef.current = project?.clips;
+  const rightTabRef = useRef(state.activeRightTab);
+  rightTabRef.current = state.activeRightTab;
+  const scriptTableRef = useRef(state.scriptTable);
+  scriptTableRef.current = state.scriptTable;
   const handleSelectTimelineClip = useCallback(
     (
       id: string | undefined,
       mode: 'replace' | 'toggle' | 'range' | 'clear',
       orderedIds: readonly string[],
-    ) => dispatch({ type: 'select_timeline', id, mode, orderedIds }),
+    ) => {
+      dispatch({ type: 'select_timeline', id, mode, orderedIds });
+      if (!id || mode !== 'replace') return;
+      // Show the tab that edits what was picked, unless the Review tab is in use.
+      const isCaption = Boolean(clipsRef.current?.find((clip) => clip.id === id)?.caption);
+      const wanted = isCaption ? 'captions' : 'inspector';
+      const other = isCaption ? 'inspector' : 'captions';
+      // The script table stays open while footage is picked under it.
+      if (rightTabRef.current === 'captions' && scriptTableRef.current) return;
+      if (rightTabRef.current === other) dispatch({ type: 'set_right_tab', tab: wanted });
+    },
     [],
   );
-  const handleRightTabChange = useCallback((tab: 'inspector' | 'agent' | 'review') => {
+  const handleScriptTable = useCallback((open: boolean) => {
+    dispatch({ type: 'set_script_table', open });
+  }, []);
+  const handleRightTabChange = useCallback((tab: RightPanelTab) => {
     dispatch({ type: 'set_right_tab', tab });
   }, []);
 
@@ -368,7 +748,20 @@ export function EditorShell({
     dispatch({ type: 'set_right_tab', tab: requestedRightTab.tab });
   }, [requestedRightTab]);
 
+  const isPlayingRef = useRef(state.isPlaying);
+  isPlayingRef.current = state.isPlaying;
+  const wasPlayingBeforeScrubRef = useRef(false);
+
   const handleUserSeek = useCallback((time: RationalTime, intent: SeekIntent = 'commit') => {
+    if (intent === 'scrub') {
+      if (isPlayingRef.current && !wasPlayingBeforeScrubRef.current) {
+        wasPlayingBeforeScrubRef.current = true;
+        dispatch({ type: 'toggle_playing', playing: false });
+      }
+    } else if (wasPlayingBeforeScrubRef.current) {
+      wasPlayingBeforeScrubRef.current = false;
+      dispatch({ type: 'toggle_playing', playing: true });
+    }
     dispatch({ type: 'set_playhead', time });
     setSeekIntent(intent);
     setSeekVersion((prev) => prev + 1);
@@ -434,8 +827,8 @@ export function EditorShell({
       return { ok: true, state: { selectedMediaId: mediaId } };
     },
     open_tab(tab) {
-      dispatch({ type: 'toggle_inspector_collapsed', collapsed: false });
-      dispatch({ type: 'set_right_tab', tab });
+      if (tab === 'agent') dispatch({ type: 'toggle_agent_collapsed', collapsed: false });
+      else dispatch({ type: 'set_right_tab', tab });
       return { ok: true, state: { activeTab: tab } };
     },
   };
@@ -484,6 +877,7 @@ export function EditorShell({
   }
 
   function handleTogglePlay() {
+    wasPlayingBeforeScrubRef.current = false;
     if (!state.isPlaying) {
       resumeSharedAudioContext();
       if (durationSeconds > 0 && playheadSeconds >= durationSeconds - 0.001) {
@@ -566,6 +960,7 @@ export function EditorShell({
   // Reset raw playback flag when no project is active so a newly opened project never auto-plays.
   useEffect(() => {
     if (!project && rawState.isPlaying) {
+      wasPlayingBeforeScrubRef.current = false;
       dispatch({ type: 'toggle_playing', playing: false });
     }
   }, [project, rawState.isPlaying]);
@@ -573,9 +968,74 @@ export function EditorShell({
   // Sync document title cleanly without mutating project state.
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.title = project ? `${project.projectName} — Kator` : 'Kator — Phase 0 Workspace';
+      document.title = project ? `${project.projectName} — Kator` : 'Kator';
     }
   }, [project]);
+
+  const proposalDiff = useMemo(() => {
+    if (!project || !previewProject) return null;
+    const baseById = new Map(project.clips.map((c) => [c.id, c]));
+    const addedIds = new Set<string>();
+    const modifiedIds = new Set<string>();
+    for (const clip of previewProject.clips) {
+      const prev = baseById.get(clip.id);
+      if (!prev) {
+        addedIds.add(clip.id);
+        continue;
+      }
+      const moved =
+        prev.trackId !== clip.trackId || compareRationalTime(prev.startTime, clip.startTime) !== 0;
+      const resized = compareRationalTime(prev.durationTime, clip.durationTime) !== 0;
+      const trimmed =
+        (prev.sourceIn &&
+          clip.sourceIn &&
+          compareRationalTime(prev.sourceIn, clip.sourceIn) !== 0) ||
+        (prev.sourceOut &&
+          clip.sourceOut &&
+          compareRationalTime(prev.sourceOut, clip.sourceOut) !== 0);
+      const settings = (c: typeof clip) =>
+        JSON.stringify([c.framing, c.masks, c.volume, c.duckOthers, c.caption]);
+      if (moved || resized || trimmed || settings(prev) !== settings(clip)) {
+        modifiedIds.add(clip.id);
+      }
+    }
+    return { addedIds, modifiedIds };
+  }, [project, previewProject]);
+
+  useEffect(() => {
+    if (!onSelectionSummaryChange) return;
+    if (!activePreviewProject) {
+      onSelectionSummaryChange(null);
+      return;
+    }
+    if (state.activeSelectionContext === 'timeline' && state.timelineSelection.length > 0) {
+      if (state.timelineSelection.length > 1) {
+        onSelectionSummaryChange(`Selected: ${state.timelineSelection.length} clips`);
+        return;
+      }
+      const clip = activePreviewProject.clips.find((c) => c.id === state.timelineSelection[0]);
+      onSelectionSummaryChange(
+        clip ? `Clip: ${clip.label} (${formatTimecode(clip.startTime)})` : null,
+      );
+      return;
+    }
+    if (state.activeSelectionContext === 'media' && state.mediaSelection.length > 0) {
+      if (state.mediaSelection.length > 1) {
+        onSelectionSummaryChange(`Selected: ${state.mediaSelection.length} media items`);
+        return;
+      }
+      const media = activePreviewProject.media.find((m) => m.id === state.mediaSelection[0]);
+      onSelectionSummaryChange(media ? `Media: ${media.name}` : null);
+      return;
+    }
+    onSelectionSummaryChange(null);
+  }, [
+    onSelectionSummaryChange,
+    activePreviewProject,
+    state.activeSelectionContext,
+    state.timelineSelection,
+    state.mediaSelection,
+  ]);
 
   const effectiveCanUndo = canUndo && !previewProject;
   const effectiveCanRedo = canRedo && !previewProject;
@@ -594,6 +1054,57 @@ export function EditorShell({
 
   // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit.
   const [editNotice, setEditNotice] = useState<string | null>(null);
+  const [openDialog, setOpenDialog] = useState<EditorDialog | null>(null);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
+  const handleOpenDialog = useCallback((dialog: EditorDialog) => {
+    if (dialog === 'settings') setSettingsSection('general');
+    setOpenDialog(dialog);
+  }, []);
+  const handleToggleSidebar = useCallback(() => dispatch({ type: 'toggle_sidebar' }), []);
+  const handleToggleInspector = useCallback(
+    () => dispatch({ type: 'toggle_inspector_collapsed' }),
+    [],
+  );
+  const handleSidebarView = useCallback(
+    (view: 'media' | 'agent') =>
+      dispatch({
+        type: view === 'media' ? 'toggle_media_collapsed' : 'toggle_agent_collapsed',
+        collapsed: false,
+      }),
+    [],
+  );
+  const openDialogRef = useRef(openDialog);
+  openDialogRef.current = openDialog;
+  const lastRequestedSettingsSeqRef = useRef(0);
+  useEffect(() => {
+    if (!requestedSettings || requestedSettings.seq === lastRequestedSettingsSeqRef.current) return;
+    lastRequestedSettingsSeqRef.current = requestedSettings.seq;
+    setSettingsSection(requestedSettings.section);
+    setOpenDialog('settings');
+  }, [requestedSettings]);
+  const {
+    preference: themePreference,
+    resolvedTheme,
+    setPreference: setThemePreference,
+  } = useThemePreference();
+  const [draft, setDraft] = useState<WorkspaceDraft | null>(null);
+  // Another project starts at its beginning with nothing selected.
+  const shownProjectId = project?.projectId;
+  const lastProjectIdRef = useRef(shownProjectId);
+  useEffect(() => {
+    const changed = lastProjectIdRef.current !== undefined && shownProjectId !== undefined;
+    if (changed && lastProjectIdRef.current !== shownProjectId) {
+      dispatch({ type: 'select_timeline', id: undefined, mode: 'clear', orderedIds: [] });
+      dispatch({ type: 'select_media', id: undefined, mode: 'clear', orderedIds: [] });
+      dispatch({ type: 'set_playhead', time: secondsToRationalTime(0, 30, 1, 'round') });
+      setSeekIntent('commit');
+      setSeekVersion((prev) => prev + 1);
+    }
+    if (shownProjectId !== undefined) lastProjectIdRef.current = shownProjectId;
+  }, [shownProjectId]);
+  // A saved change or another project replaces whatever was being dragged.
+  useEffect(() => setDraft(null), [project?.projectId, project?.revision]);
+
   const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled && !previewProject;
   const submitEdit = useCallback(
     (plan: PlannedEdit) => {
@@ -602,6 +1113,116 @@ export function EditorShell({
     },
     [onSubmitEdit],
   );
+  const handleInsertMediaById = useCallback(
+    (mediaId: string) => {
+      if (!project || !canSubmitEdits) return;
+      const media = project.media.find((item) => item.id === mediaId);
+      if (!media) return;
+      const plan = planPlaceMedia(project, media.id, toFrames(playheadRef.current, project));
+      if (!plan.ok) {
+        setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
+        return;
+      }
+      void submitEdit(plan);
+    },
+    // Reads the playhead from a ref: depending on it redrew the media panel on every playback
+    // frame, which cost enough time to pull the layers out of sync.
+    [project, canSubmitEdits, submitEdit],
+  );
+
+  const handlePreviewZoom = useCallback(
+    (zoom: PreviewZoomMode) => dispatch({ type: 'set_preview_zoom', zoom }),
+    [],
+  );
+
+  const submitPlan = (plan: EditPlan) => {
+    if (plan.ok) void submitEdit(plan);
+    else if (plan.reason !== 'No change.') setEditNotice(plan.reason);
+    setDraft(null);
+  };
+  const submitPlanRef = useRef(submitPlan);
+  submitPlanRef.current = submitPlan;
+  const [clipEditing] = useState<ClipEditHandlers>(() => ({
+    onDraftFraming: (clipId, framing) => setDraft({ kind: 'clip', clipId, framing }),
+    onCommitFraming: (clipId, framing) => submitPlanRef.current(planFraming([clipId], framing)),
+    onDraftMasks: (clipId, masks) => setDraft({ kind: 'clip', clipId, masks }),
+    onCommitMasks: (clipId, masks) => submitPlanRef.current(planMasks([clipId], masks)),
+    onCancel: () => setDraft(null),
+  }));
+  const drafted = useMemo(() => applyDraft(project, draft), [project, draft]);
+  const draftedPreview = useMemo(
+    () => applyDraft(activePreviewProject, draft),
+    [activePreviewProject, draft],
+  );
+  const mediaEndSeconds = useMemo(
+    () =>
+      (project?.clips ?? [])
+        .filter((clip) => !clip.caption && !clip.template)
+        .reduce(
+          (end, clip) =>
+            Math.max(
+              end,
+              rationalTimeToSeconds(clip.startTime) + rationalTimeToSeconds(clip.durationTime),
+            ),
+          0,
+        ),
+    [project],
+  );
+  const selectCaption = (clipId: string) => {
+    if (!project) return;
+    dispatch({
+      type: 'select_timeline',
+      id: clipId,
+      mode: 'replace',
+      orderedIds: project.clips.map((clip) => clip.id),
+    });
+  };
+  // Playing one subtitle: from its start to its end, then back to its start to hear it again.
+  const [linePlay, setLinePlay] = useState<{
+    readonly clipId: string;
+    readonly start: number;
+    readonly end: number;
+    readonly ended?: boolean;
+  } | null>(null);
+  const playLine = (cue: {
+    readonly clipId: string;
+    readonly startMs: number;
+    readonly endMs: number;
+  }) => {
+    if (linePlay?.clipId === cue.clipId && state.isPlaying) {
+      dispatch({ type: 'toggle_playing', playing: false });
+      return;
+    }
+    resumeSharedAudioContext();
+    handleSeekSeconds(cue.startMs / 1000);
+    setLinePlay({ clipId: cue.clipId, start: cue.startMs / 1000, end: cue.endMs / 1000 });
+    dispatch({ type: 'toggle_playing', playing: true });
+  };
+  useEffect(() => {
+    if (!linePlay) return;
+    if (!state.isPlaying) {
+      setLinePlay(null);
+      // Only once playback has stopped, or its last tick would move the playhead again.
+      if (linePlay.ended) handleSeekSeconds(linePlay.start);
+    } else if (linePlay.ended) {
+      return;
+    } else if (playheadSeconds >= linePlay.end) {
+      setLinePlay({ ...linePlay, ended: true });
+      dispatch({ type: 'toggle_playing', playing: false });
+    } else if (playheadSeconds < linePlay.start - 0.1) {
+      // Moved elsewhere while playing: carry on as ordinary playback.
+      setLinePlay(null);
+    }
+  }, [linePlay, state.isPlaying, playheadSeconds, handleSeekSeconds]);
+  const scriptTable = state.scriptTable && state.activeRightTab === 'captions';
+  const newLineRef = useRef<NewLineDraft | null>(null);
+  const panelLimits = scriptTable ? LAYOUT_LIMITS.scriptWidth : LAYOUT_LIMITS.inspectorWidth;
+  const openImport = importing && projects ? () => setOpenDialog('import') : undefined;
+  const openImportRef = useRef(openImport);
+  openImportRef.current = openImport;
+  const canImport = Boolean(openImport);
+  const handleOpenImport = useCallback(() => openImportRef.current?.(), []);
+
   const runEditIntent = (intent: EditIntent) => {
     if (!project || !canSubmitEdits) return;
     if (intent.kind === 'remove' && state.activeSelectionContext !== 'timeline') return;
@@ -611,19 +1232,11 @@ export function EditorShell({
       state.mediaSelection.length === 1
         ? project.media.find((item) => item.id === state.mediaSelection[0])
         : undefined;
-    const track = media
-      ? project.tracks.find(
-          (item) => !item.locked && item.kind === (media.kind === 'audio' ? 'audio' : 'video'),
-        )
-      : undefined;
     const plan =
       intent.kind === 'insert_media'
-        ? media && track
-          ? planInsertMedia(project, media.id, track.id, toFrames(state.playhead, project))
-          : {
-              ok: false as const,
-              reason: 'Select one media item and an unlocked compatible track must exist.',
-            }
+        ? media
+          ? planPlaceMedia(project, media.id, toFrames(state.playhead, project))
+          : { ok: false as const, reason: 'Select one item in the media panel to add it.' }
         : planEditIntent(project, intent, state.playhead, state.timelineSelection);
     if (!plan.ok) {
       setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
@@ -641,8 +1254,8 @@ export function EditorShell({
   const togglePlayRef = useRef(handleTogglePlay);
   togglePlayRef.current = handleTogglePlay;
 
-  // Space is caught before any focused control sees it, so a focused button, tab or slider
-  // neither swallows it nor activates as well. Text fields keep their spaces.
+  // Handle playback before focused controls receive Space, except where it operates a sidebar
+  // control, menu, modal, or text field.
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     function isPlainSpace(event: globalThis.KeyboardEvent) {
@@ -650,6 +1263,9 @@ export function EditorShell({
       return isPlayPauseKey({ ...pickKeyFields(event), repeat: false });
     }
     function handleSpaceCapture(event: globalThis.KeyboardEvent) {
+      if (openDialogRef.current !== null) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[role="menu"], .kator-sidebar-trigger, .kator-sidebar-tabs')) return;
       if (!isPlainSpace(event)) return;
       // Stop the focused control's own handling, including the click a button fires on keyup.
       event.preventDefault();
@@ -658,6 +1274,9 @@ export function EditorShell({
       togglePlayRef.current();
     }
     function handleSpaceKeyUp(event: globalThis.KeyboardEvent) {
+      if (openDialogRef.current !== null) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[role="menu"], .kator-sidebar-trigger, .kator-sidebar-tabs')) return;
       if (!isPlainSpace(event)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -675,29 +1294,40 @@ export function EditorShell({
     function handleWindowKeyDown(event: globalThis.KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && !event.altKey) {
         const target = event.target as HTMLElement | null;
-        const tag = target?.tagName?.toUpperCase();
-        const isEditable =
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          Boolean(target?.isContentEditable);
-        if (!isEditable) {
-          const key = event.key.toLowerCase();
-          if (key === 'z' && !event.shiftKey && historyRef.current.canUndo) {
+        if (!isTextEntryTarget(target)) {
+          if (event.key === ',' && !event.shiftKey && openDialogRef.current === null) {
             event.preventDefault();
-            historyRef.current.onUndo?.();
+            setSettingsSection('general');
+            setOpenDialog('settings');
             return;
           }
-          if (
-            ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey)) &&
-            historyRef.current.canRedo
-          ) {
-            event.preventDefault();
-            historyRef.current.onRedo?.();
-            return;
+          if (openDialogRef.current === null && !target?.closest?.('[aria-modal="true"]')) {
+            const key = event.key.toLowerCase();
+            if (key === 'z' && !event.shiftKey && historyRef.current.canUndo) {
+              event.preventDefault();
+              historyRef.current.onUndo?.();
+              return;
+            }
+            if (
+              ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey)) &&
+              historyRef.current.canRedo
+            ) {
+              event.preventDefault();
+              historyRef.current.onRedo?.();
+              return;
+            }
           }
         }
       }
+
+      if (openDialogRef.current !== null) return;
+      if (typeof document !== 'undefined' && document.querySelector('[role="menu"]')) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest?.('.kator-sidebar-tabs') &&
+        ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
+      )
+        return;
 
       const intent = resolveEditShortcut(
         event,
@@ -713,6 +1343,12 @@ export function EditorShell({
       const action = resolveEditorShortcut(event, shortcutContextRef.current);
       if (!action) return;
       event.preventDefault();
+      if (
+        (action.type === 'toggle_media_collapsed' || action.type === 'toggle_agent_collapsed') &&
+        document.getElementById(sidebarId)?.contains(document.activeElement)
+      ) {
+        document.getElementById(`${sidebarId}-trigger`)?.focus();
+      }
       dispatch(action);
       if (action.type === 'set_playhead' || action.type === 'step_playhead_frames') {
         setSeekIntent('commit');
@@ -721,143 +1357,90 @@ export function EditorShell({
     }
     window.addEventListener('keydown', handleWindowKeyDown);
     return () => window.removeEventListener('keydown', handleWindowKeyDown);
-  }, []);
+  }, [sidebarId]);
 
   return (
     <div className="kator-editor-shell">
-      <header className="kator-editor-header">
-        <div className="kator-editor-header__left">
-          <div className="kator-header-brand">
-            <KatorMark size={18} />
-            <span className="kator-editor-header__title">Kator</span>
-          </div>
-          <span className="kator-header-divider" aria-hidden="true" />
-          <nav className="kator-header-nav" aria-label="Workspace modes">
-            <button
-              type="button"
-              className="kator-header-nav__item"
-              title="Open media bin ([)"
-              onClick={() => dispatch({ type: 'toggle_media_collapsed', collapsed: false })}
-            >
-              Import
-            </button>
-            <button
-              type="button"
-              className="kator-header-nav__item kator-header-nav__item--active"
-              aria-current="page"
-            >
-              Edit
-            </button>
-          </nav>
-        </div>
+      <EditorHeader
+        project={project}
+        projects={projects}
+        connected={connected}
+        pendingEdits={pendingEdits}
+        serverStatusLabel={serverStatusLabel}
+        canUndo={effectiveCanUndo}
+        canRedo={effectiveCanRedo}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        sidebarId={sidebarId}
+        sidebarOpen={sidebarOpen}
+        agentBusy={agentBusy}
+        inspectorOpen={!state.inspectorCollapsed}
+        exportState={exportState}
+        onExport={onExport}
+        onCancelExport={onCancelExport}
+        canImport={canImport && canSubmitEdits}
+        onOpenImport={handleOpenImport}
+        onToggleSidebar={handleToggleSidebar}
+        onToggleInspector={handleToggleInspector}
+        onOpenDialog={handleOpenDialog}
+      />
 
-        <div className="kator-editor-header__center">
-          <ProjectStatus
-            project={project}
-            connected={connected}
-            pendingEdits={pendingEdits}
-            serverStatusLabel={serverStatusLabel}
+      {!project && projects ? (
+        <main className="kator-start-page" aria-label="Choose a project">
+          <ProjectStart
+            library={projects.library}
+            listFolder={projects.listFolder}
+            onCreate={projects.onCreate}
+            onOpen={projects.onOpen}
           />
-        </div>
-
-        <div className="kator-editor-header__right">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="kator-header-icon-toggle"
-            disabled={!effectiveCanUndo}
-            aria-label="Undo"
-            title="Undo (Ctrl+Z)"
-            onClick={onUndo}
+        </main>
+      ) : (
+        <ResizableGroup
+          orientation="horizontal"
+          ariaLabel="Sidebar and workspace layout"
+          autoSaveId={`kator-${clientId}-columns`}
+          className="kator-editor-columns"
+        >
+          <ResizablePane
+            id={`${clientId}-left`}
+            defaultSize={`${LAYOUT_LIMITS.mediaWidth.default}px`}
+            minSize={`${LAYOUT_LIMITS.mediaWidth.min}px`}
+            maxSize={`${LAYOUT_LIMITS.mediaWidth.max}px`}
+            className={`kator-resizable-pane kator-sidebar-pane${sidebarOpen ? '' : ' kator-sidebar-pane--closed'}`}
           >
-            <UndoIcon size={16} />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="kator-header-icon-toggle"
-            disabled={!effectiveCanRedo}
-            aria-label="Redo"
-            title="Redo (Ctrl+Shift+Z)"
-            onClick={onRedo}
-          >
-            <RedoIcon size={16} />
-          </Button>
-          <span className="kator-header-divider" aria-hidden="true" />
-          <ToggleButton
-            variant="ghost"
-            className="kator-header-icon-toggle"
-            pressed={!state.mediaCollapsed}
-            aria-label="Toggle media panel"
-            title="Toggle media panel ([)"
-            onClick={() => dispatch({ type: 'toggle_media_collapsed' })}
-          >
-            <PanelLeftIcon size={16} />
-          </ToggleButton>
-          <ToggleButton
-            variant="ghost"
-            className="kator-header-icon-toggle"
-            pressed={!state.inspectorCollapsed}
-            aria-label="Toggle inspector and agent panel"
-            title="Toggle right panel (])"
-            onClick={() => dispatch({ type: 'toggle_inspector_collapsed' })}
-          >
-            <PanelRightIcon size={16} />
-          </ToggleButton>
-          <span className="kator-header-divider" aria-hidden="true" />
-          <Button
-            variant="secondary"
-            size="sm"
-            className="kator-header-export-btn"
-            disabled={!project || (!onExport && !onCancelExport)}
-            onClick={() => {
-              if (exportState?.status === 'running') {
-                onCancelExport?.();
-              } else {
-                onExport?.();
-              }
-            }}
-            title={
-              !project
-                ? 'Open a project before exporting'
-                : exportState?.status === 'running'
-                  ? 'Cancel active MP4 export'
-                  : exportState?.status === 'completed' && exportState.outputPath
-                    ? `Last export: ${exportState.outputPath}`
-                    : exportState?.status === 'failed' && exportState.error
-                      ? `Export failed: ${exportState.error}`
-                      : 'Export authoritative MP4 from original media'
-            }
-          >
-            {exportState?.status === 'running'
-              ? `Cancel (${String(Math.round(exportState.progress * 100))}%)`
-              : 'Export'}
-          </Button>
-        </div>
-      </header>
-
-      <ResizableGroup
-        orientation="vertical"
-        ariaLabel="Workspace vertical layout"
-        autoSaveId={`kator-${clientId}-vertical`}
-        className="kator-editor-workspace"
-      >
-        <ResizablePane id={`${clientId}-top`} minSize="30%" className="kator-resizable-pane">
-          <ResizableGroup
-            orientation="horizontal"
-            ariaLabel="Workspace panels layout"
-            autoSaveId={`kator-${clientId}-top`}
-            className="kator-editor-top-row"
-          >
-            {!state.mediaCollapsed ? (
-              <>
-                <ResizablePane
-                  id={`${clientId}-media`}
-                  defaultSize={`${LAYOUT_LIMITS.mediaWidth.default}px`}
-                  minSize={`${LAYOUT_LIMITS.mediaWidth.min}px`}
-                  maxSize={`${LAYOUT_LIMITS.mediaWidth.max}px`}
-                  className="kator-resizable-pane"
-                >
+            <div
+              id={sidebarId}
+              className="kator-workspace-sidebar"
+              inert={!sidebarOpen}
+              aria-hidden={!sidebarOpen}
+            >
+              <div className="kator-sidebar-tabs">
+                <SidebarTabs
+                  sidebarId={sidebarId}
+                  view={state.sidebarView}
+                  agentBusy={agentBusy}
+                  onSelect={handleSidebarView}
+                />
+              </div>
+              <div
+                id={`${sidebarId}-agent`}
+                role="tabpanel"
+                aria-labelledby="tab-agent"
+                className="kator-sidebar-content"
+                hidden={state.sidebarView !== 'agent'}
+              >
+                {state.sidebarView === 'agent' ? (
+                  <AgentPanel actions={agentActions}>{agentSlot}</AgentPanel>
+                ) : null}
+              </div>
+              <div
+                id={`${sidebarId}-media`}
+                role="tabpanel"
+                aria-labelledby="tab-media"
+                className="kator-sidebar-content"
+                hidden={state.sidebarView !== 'media'}
+              >
+                {state.sidebarView === 'media' ? (
                   <MediaPanel
                     project={project}
                     searchQuery={state.mediaSearch}
@@ -866,114 +1449,238 @@ export function EditorShell({
                     onSearchChange={handleMediaSearchChange}
                     onViewModeChange={handleMediaViewModeChange}
                     onSelectMedia={handleSelectMedia}
+                    onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
+                    onImport={canImport && canSubmitEdits ? handleOpenImport : undefined}
                   />
-                </ResizablePane>
-                <ResizableDivider orientation="vertical" label="Resize media panel" />
-              </>
-            ) : null}
-
-            <ResizablePane
-              id={`${clientId}-preview`}
-              minSize="30%"
-              className="kator-resizable-pane"
+                ) : null}
+              </div>
+            </div>
+          </ResizablePane>
+          {sidebarOpen ? (
+            <ResizableDivider
+              orientation="vertical"
+              label="Resize sidebar"
+              className="kator-sidebar-divider"
+            />
+          ) : null}
+          <ResizablePane
+            id={`${clientId}-workspace`}
+            minSize="50%"
+            className="kator-resizable-pane"
+          >
+            <ResizableGroup
+              orientation="vertical"
+              ariaLabel="Workspace vertical layout"
+              autoSaveId={`kator-${clientId}-vertical`}
+              className="kator-editor-workspace"
             >
-              <main className="kator-center-column" aria-label="Editor workspace">
-                <PreviewMonitor
-                  project={activePreviewProject}
-                  playhead={previewPlayhead}
-                  projectDuration={activePreviewDuration}
-                  isPlaying={state.isPlaying}
-                  zoom={state.previewZoom}
-                  seekVersion={seekVersion}
-                  seekIntent={seekIntent}
-                  onTogglePlay={handleTogglePlay}
-                  onStepFrames={handleStepFrames}
-                  onSeekTime={handleUserSeek}
-                  onJumpStart={() =>
-                    handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
-                  }
-                  onJumpEnd={() => handleUserSeek(activePreviewDuration)}
-                  onZoomChange={(zoom) => dispatch({ type: 'set_preview_zoom', zoom })}
-                  onPlaybackTick={(time) => {
-                    if (time.ticks !== playheadRef.current.ticks) {
-                      dispatch({ type: 'set_playhead', time });
-                    }
-                  }}
-                  onPlaybackStop={() => dispatch({ type: 'toggle_playing', playing: false })}
-                  onVideoElementChange={setPreviewVideoEl}
-                  onAudioElementChange={setPreviewAudioEl}
-                  onMutedChange={setPreviewMuted}
-                  loadTemplateImage={loadTemplateImage}
-                />
-              </main>
-            </ResizablePane>
-
-            {!state.inspectorCollapsed ? (
-              <>
-                <ResizableDivider orientation="vertical" label="Resize inspector and agent panel" />
-                <ResizablePane
-                  id={`${clientId}-inspector`}
-                  defaultSize={`${LAYOUT_LIMITS.inspectorWidth.default}px`}
-                  minSize={`${LAYOUT_LIMITS.inspectorWidth.min}px`}
-                  maxSize={`${LAYOUT_LIMITS.inspectorWidth.max}px`}
-                  className="kator-resizable-pane"
+              <ResizablePane id={`${clientId}-top`} minSize="30%" className="kator-resizable-pane">
+                <ResizableGroup
+                  orientation="horizontal"
+                  ariaLabel="Workspace panels layout"
+                  autoSaveId={`kator-${clientId}-top`}
+                  className="kator-editor-top-row"
                 >
-                  <RightPanel
-                    project={project}
-                    activeTab={state.activeRightTab}
-                    activeSelectionContext={state.activeSelectionContext}
-                    mediaSelection={state.mediaSelection}
-                    timelineSelection={state.timelineSelection}
+                  <ResizablePane
+                    id={`${clientId}-preview`}
+                    minSize="30%"
+                    className="kator-resizable-pane"
+                  >
+                    <main className="kator-center-column" aria-label="Editor workspace">
+                      <PreviewMonitor
+                        project={draftedPreview}
+                        isDraftingCaptionStyle={draft?.kind === 'captionStyle'}
+                        playhead={previewPlayhead}
+                        projectDuration={activePreviewDuration}
+                        isPlaying={state.isPlaying}
+                        zoom={state.previewZoom}
+                        seekVersion={seekVersion}
+                        seekIntent={seekIntent}
+                        onTogglePlay={handleTogglePlay}
+                        onStepFrames={handleStepFrames}
+                        onSeekTime={handleUserSeek}
+                        onJumpStart={() =>
+                          handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
+                        }
+                        onJumpEnd={() => handleUserSeek(activePreviewDuration)}
+                        onZoomChange={handlePreviewZoom}
+                        onPlaybackTick={(time) => {
+                          if (time.ticks !== playheadRef.current.ticks) {
+                            dispatch({ type: 'set_playhead', time });
+                          }
+                        }}
+                        onPlaybackStop={() => dispatch({ type: 'toggle_playing', playing: false })}
+                        onVideoElementChange={setPreviewVideoEl}
+                        onAudioElementChange={setPreviewAudioEl}
+                        onMutedChange={setPreviewMuted}
+                        loadTemplateImage={loadTemplateImage}
+                        loadCaptionImage={loadCaptionImage}
+                        selectedClipId={
+                          state.timelineSelection.length === 1
+                            ? state.timelineSelection[0]
+                            : undefined
+                        }
+                        clipEditing={canSubmitEdits ? clipEditing : undefined}
+                        emptyAction={
+                          canImport && canSubmitEdits ? (
+                            <Button variant="primary" onClick={handleOpenImport}>
+                              <FolderOpenIcon size={14} />
+                              Import media
+                            </Button>
+                          ) : undefined
+                        }
+                      />
+                    </main>
+                  </ResizablePane>
+
+                  {!state.inspectorCollapsed ? (
+                    <>
+                      <ResizableDivider orientation="vertical" label="Resize inspector panel" />
+                      <ResizablePane
+                        key={scriptTable ? 'script' : 'inspector'}
+                        id={`${clientId}-${scriptTable ? 'script' : 'inspector'}`}
+                        defaultSize={`${panelLimits.default}px`}
+                        minSize={`${panelLimits.min}px`}
+                        maxSize={`${panelLimits.max}px`}
+                        className="kator-resizable-pane"
+                      >
+                        <RightPanel
+                          project={drafted}
+                          activeTab={state.activeRightTab}
+                          activeSelectionContext={state.activeSelectionContext}
+                          mediaSelection={state.mediaSelection}
+                          timelineSelection={state.timelineSelection}
+                          onTabChange={handleRightTabChange}
+                          scriptTable={state.scriptTable}
+                          onScriptTableChange={handleScriptTable}
+                          reviewSlot={reviewSlot}
+                          captionsSlot={
+                            drafted && state.activeRightTab === 'captions' ? (
+                              <CaptionsPanel
+                                key={drafted.projectId}
+                                project={drafted}
+                                playheadSeconds={playheadSeconds}
+                                mediaEndSeconds={mediaEndSeconds}
+                                selectedClipIds={state.timelineSelection}
+                                disabled={!canSubmitEdits}
+                                onSeekSeconds={handleSeekSeconds}
+                                onSelectClip={selectCaption}
+                                onPlayLine={playLine}
+                                playingClipId={state.isPlaying ? linePlay?.clipId : undefined}
+                                table={state.scriptTable}
+                                newLineRef={newLineRef}
+                                onDraft={setDraft}
+                                onSubmitEdit={submitEdit}
+                              />
+                            ) : undefined
+                          }
+                          onDraft={setDraft}
+                          onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
+                          editingDisabled={!canSubmitEdits}
+                          hasReviewableProposal={hasReviewableProposal}
+                        />
+                      </ResizablePane>
+                    </>
+                  ) : null}
+                </ResizableGroup>
+              </ResizablePane>
+
+              <ResizableDivider orientation="horizontal" label="Resize timeline height" />
+
+              <ResizablePane
+                id={`${clientId}-timeline`}
+                defaultSize={`${LAYOUT_LIMITS.timelineHeight.default}px`}
+                minSize={`${LAYOUT_LIMITS.timelineHeight.min}px`}
+                maxSize={`${LAYOUT_LIMITS.timelineHeight.max}px`}
+                className="kator-resizable-pane"
+              >
+                <div className="kator-timeline-row">
+                  <TimelinePanel
+                    project={activePreviewProject}
+                    zoomPxPerSecond={state.timelineZoom}
                     playhead={previewPlayhead}
-                    durationSeconds={durationSeconds}
-                    onSeekSeconds={handleSeekSeconds}
-                    onTabChange={handleRightTabChange}
-                    tabActions={agentActions ? { agent: agentActions } : undefined}
-                    agentSlot={agentSlot}
-                    reviewSlot={reviewSlot}
+                    selectedClipIds={state.timelineSelection}
+                    proposalDiff={proposalDiff}
+                    onZoomStep={handleTimelineZoomStep}
+                    onZoomChange={handleTimelineZoomChange}
+                    onZoomReset={handleTimelineZoomReset}
+                    onSeekTime={handleUserSeek}
+                    onSelectClip={handleSelectTimelineClip}
                     onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
                     editingDisabled={!canSubmitEdits}
+                    onEditIntent={handleEditIntent}
+                    notice={editNotice ?? editError}
                   />
-                </ResizablePane>
-              </>
-            ) : null}
-          </ResizableGroup>
-        </ResizablePane>
+                  <AudioLevelMeter
+                    videoElement={previewVideoEl}
+                    audioElement={previewAudioEl}
+                    isPlaying={state.isPlaying}
+                    muted={previewMuted}
+                  />
+                </div>
+              </ResizablePane>
+            </ResizableGroup>
+          </ResizablePane>
+        </ResizableGroup>
+      )}
 
-        <ResizableDivider orientation="horizontal" label="Resize timeline height" />
-
-        <ResizablePane
-          id={`${clientId}-timeline`}
-          defaultSize={`${LAYOUT_LIMITS.timelineHeight.default}px`}
-          minSize={`${LAYOUT_LIMITS.timelineHeight.min}px`}
-          maxSize={`${LAYOUT_LIMITS.timelineHeight.max}px`}
-          className="kator-resizable-pane"
+      {project && openDialog === 'export' ? (
+        <ExportDialog
+          open
+          onClose={() => setOpenDialog(null)}
+          project={project}
+          durationSeconds={Math.max(0, rationalTimeToSeconds(projectDuration))}
+          playheadSeconds={playheadSeconds}
+          exportState={exportState}
+          onExport={onExport}
+          onCancelExport={onCancelExport}
+        />
+      ) : null}
+      {project && projects && importing ? (
+        openDialog === 'import' ? (
+          <ImportDialog
+            open
+            onClose={() => setOpenDialog(null)}
+            listFolder={projects.listFolder}
+            timelineEmpty={project.clips.length === 0}
+            progress={importing.progress}
+            onImport={importing.onImport}
+          />
+        ) : null
+      ) : null}
+      {project && projects && openDialog === 'projects' ? (
+        <Modal
+          open
+          onClose={() => setOpenDialog(null)}
+          title="Projects"
+          size="lg"
+          className="kator-projects-dialog"
         >
-          <div className="kator-timeline-row">
-            <TimelinePanel
-              project={activePreviewProject}
-              zoomPxPerSecond={state.timelineZoom}
-              playhead={previewPlayhead}
-              selectedClipIds={state.timelineSelection}
-              onZoomStep={handleTimelineZoomStep}
-              onZoomChange={handleTimelineZoomChange}
-              onZoomReset={handleTimelineZoomReset}
-              onSeekTime={handleUserSeek}
-              onSelectClip={handleSelectTimelineClip}
-              onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
-              editingDisabled={!canSubmitEdits}
-              onEditIntent={handleEditIntent}
-              notice={editNotice ?? editError}
-            />
-            <AudioLevelMeter
-              videoElement={previewVideoEl}
-              audioElement={previewAudioEl}
-              isPlaying={state.isPlaying}
-              muted={previewMuted}
-            />
-          </div>
-        </ResizablePane>
-      </ResizableGroup>
+          <ProjectStart
+            library={projects.library}
+            listFolder={projects.listFolder}
+            onCreate={async (input) => {
+              await projects.onCreate(input);
+              setOpenDialog(null);
+            }}
+            onOpen={async (path) => {
+              await projects.onOpen(path);
+              setOpenDialog(null);
+            }}
+          />
+        </Modal>
+      ) : null}
+      {openDialog === 'settings' ? (
+        <SettingsDialog
+          open
+          initialSection={settingsSection}
+          onClose={() => setOpenDialog(null)}
+          themePreference={themePreference}
+          resolvedTheme={resolvedTheme}
+          onThemePreferenceChange={setThemePreference}
+          agentSettings={agentSettings}
+        />
+      ) : null}
     </div>
   );
 }

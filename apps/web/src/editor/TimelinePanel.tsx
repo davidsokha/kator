@@ -10,6 +10,12 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
+import {
+  Menu as UiMenu,
+  MenuContent as UiMenuContent,
+  MenuItem as UiMenuItem,
+  MenuTrigger as UiMenuTrigger,
+} from '@ui-sdk/react/menu';
 import type { RationalTime } from '@kator/contracts';
 import { rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
 import {
@@ -17,14 +23,26 @@ import {
   EyeIcon,
   EyeOffIcon,
   LockIcon,
+  MagnetIcon,
+  PlusIcon,
+  CloseIcon,
   ScissorsIcon,
+  TextTIcon,
   UnlockIcon,
   VolumeIcon,
   VolumeXIcon,
   ZoomInIcon,
   ZoomOutIcon,
 } from '../ui/icons.js';
-import { Button, EmptyState, StatusBadge } from '../ui/primitives.js';
+import {
+  Button,
+  ContextMenuGroup,
+  ContextMenuTrigger,
+  EmptyState,
+  StatusBadge,
+  ToggleButton,
+  type ContextMenuEntry,
+} from '../ui/primitives.js';
 import type { SeekIntent } from './preview-seek-scheduler.js';
 import {
   formatTimebaseLabel,
@@ -39,14 +57,21 @@ import {
 import {
   isPropertyLocked,
   pixelsToFrames,
+  planAddTrack,
+  planEditIntent,
   planInsertMedia,
   planMove,
+  planRemoveTrack,
   planTrackFlag,
   planTrimEdge,
+  snapDelta,
+  toFrames,
   type EditPlan,
   type TrackFlag,
   type PlannedEdit,
 } from './edit-planning.js';
+import { TemplateComposer } from './TemplateComposer.js';
+import { speakerColors } from './script-lines.js';
 import { Filmstrip, filmstripFrameCount, filmstripSpriteUrl } from './filmstrip.js';
 import {
   buildWaveformSvgPath,
@@ -58,12 +83,18 @@ import {
   waveformBarCountForWidth,
 } from './waveform.js';
 
+export interface TimelineProposalDiff {
+  readonly addedIds: ReadonlySet<string>;
+  readonly modifiedIds: ReadonlySet<string>;
+}
+
 export interface TimelinePanelProps {
   readonly project: WorkspaceProjectView | null;
   readonly height?: number | undefined;
   readonly zoomPxPerSecond: number;
   readonly playhead: RationalTime;
   readonly selectedClipIds: readonly string[];
+  readonly proposalDiff?: TimelineProposalDiff | null | undefined;
   readonly onZoomStep: (delta: number) => void;
   readonly onZoomChange: (pxPerSecond: number) => void;
   readonly onZoomReset: () => void;
@@ -105,6 +136,9 @@ const COMPACT_CLIP_PX = 24;
 /** Pointer travel before a press on a clip becomes a drag rather than a click. */
 const DRAG_THRESHOLD_PX = 4;
 
+/** How close, in pixels, a dragged edge must come to another edge to snap to it. */
+const SNAP_PX = 8;
+
 const TRACK_HEADER_WIDTH = 136;
 const LANE_LEAD_PX = 12;
 
@@ -123,8 +157,9 @@ function formatRulerTime(seconds: number): string {
 function splitTrackLabel(
   label: string,
   fallbackId: string,
-  kind: 'video' | 'audio' | 'overlay',
+  kind: TimelineTrackView['kind'],
 ): { code: string; name: string } {
+  if (kind === 'captions') return { code: 'SUB', name: 'Subtitles' };
   const parts = label.trim().split(/\s+/);
   if (parts.length >= 2 && parts[0]) {
     return { code: parts[0].toUpperCase(), name: parts.slice(1).join(' ') };
@@ -159,7 +194,7 @@ const TimelineRulerTicks = memo(function TimelineRulerTicks({
         return (
           <span
             key={sec}
-            className={`kator-timeline-tick kator-mono ${isMajor ? 'kator-timeline-tick--major' : 'kator-timeline-tick--minor'}`}
+            className={`kator-timeline-tick kator-num ${isMajor ? 'kator-timeline-tick--major' : 'kator-timeline-tick--minor'}`}
             style={{ left: `${sec * zoomPxPerSecond + LANE_LEAD_PX}px` }}
           >
             {isMajor ? (
@@ -172,12 +207,25 @@ const TimelineRulerTicks = memo(function TimelineRulerTicks({
   );
 });
 
+/**
+ * Tracks in the order their rows are drawn: the top row is the layer on top of the picture, and
+ * sound sits below. The project stores tracks bottom layer first, and subtitles are always drawn
+ * over everything else. Display only: the stored order, and so preview and export, is untouched.
+ */
+export function timelineRows(tracks: readonly TimelineTrackView[]): readonly TimelineTrackView[] {
+  const captions = tracks.filter((track) => track.kind === 'captions');
+  const audio = tracks.filter((track) => track.kind === 'audio');
+  const pictures = tracks.filter((track) => track.kind !== 'captions' && track.kind !== 'audio');
+  return [...captions, ...pictures.reverse(), ...audio];
+}
+
 const TRACK_HEIGHT_MIN = 32;
 const TRACK_HEIGHT_MAX = 240;
 const TRACK_HEIGHT_DEFAULT: Record<TimelineTrackView['kind'], number> = {
-  video: 72,
-  audio: 50,
+  video: 88,
+  audio: 64,
   overlay: 54,
+  captions: 40,
 };
 const TRACK_HEIGHTS_KEY = 'kator.timeline.trackHeights';
 
@@ -243,6 +291,9 @@ const TimelineTracks = memo(function TimelineTracks({
   mediaById,
   laneMinWidth,
   zoomPxPerSecond,
+  playheadRef,
+  onZoomStep,
+  onZoomReset,
   selectedClipIdSet,
   orderedClipIds,
   onSelectClip,
@@ -250,9 +301,19 @@ const TimelineTracks = memo(function TimelineTracks({
   onSubmitEdit,
   editingDisabled,
   onNotice,
+  proposalDiff,
+  playheadFrameRef,
+  snapping,
 }: {
+  /** Read during a drag or from the menu only, so a moving playhead does not redraw the tracks. */
+  readonly playheadFrameRef: { readonly current: number };
+  readonly playheadRef: { readonly current: RationalTime };
+  readonly snapping: boolean;
   readonly onNotice: (message: string | null) => void;
+  readonly proposalDiff?: TimelineProposalDiff | null | undefined;
   readonly project: WorkspaceProjectView;
+  readonly onZoomStep: (delta: number) => void;
+  readonly onZoomReset: () => void;
   readonly onSubmitEdit: TimelinePanelProps['onSubmitEdit'];
   readonly editingDisabled: boolean;
   readonly tracks: readonly TimelineTrackView[];
@@ -265,6 +326,10 @@ const TimelineTracks = memo(function TimelineTracks({
   readonly onSelectClip: TimelinePanelProps['onSelectClip'];
 }) {
   const laneStyle = useMemo(() => ({ minWidth: `${laneMinWidth}px` }), [laneMinWidth]);
+  const speakers = useMemo(
+    () => speakerColors(project.clips.flatMap((clip) => (clip.caption ? [clip.caption] : []))),
+    [project.clips],
+  );
   const dragRef = useRef<ClipDragState | null>(null);
   const suppressClickRef = useRef(false);
   useEffect(() => () => dragRef.current?.stopListening(), []);
@@ -325,7 +390,7 @@ const TimelineTracks = memo(function TimelineTracks({
   const waveformPreviewUrls = useMemo(() => {
     const urls = new Set<string>();
     for (const track of tracks) {
-      if (track.kind === 'overlay') continue;
+      if (track.kind === 'overlay' || track.kind === 'captions') continue;
       for (const clip of clipsByTrackId.get(track.id) ?? []) {
         if (clip.missing) continue;
         const media = mediaById.get(clip.mediaId);
@@ -366,12 +431,22 @@ const TimelineTracks = memo(function TimelineTracks({
 
   const planFor = useCallback(
     (drag: ClipDragState, clientX: number): EditPlan => {
-      const frames = pixelsToFrames(clientX - drag.originX, zoomPxPerSecond, project);
+      const moved = pixelsToFrames(clientX - drag.originX, zoomPxPerSecond, project);
+      const frames = snapping
+        ? snapDelta(
+            project,
+            drag.clipId,
+            drag.mode,
+            moved,
+            pixelsToFrames(SNAP_PX, zoomPxPerSecond, project),
+            playheadFrameRef.current,
+          )
+        : moved;
       return drag.mode === 'move'
         ? planMove(project, drag.clipId, frames)
         : planTrimEdge(project, drag.clipId, drag.mode, frames);
     },
-    [project, zoomPxPerSecond],
+    [project, zoomPxPerSecond, snapping],
   );
 
   function handleClipPointerDown(event: PointerEvent<HTMLButtonElement>, clip: TimelineClipView) {
@@ -445,8 +520,171 @@ const TimelineTracks = memo(function TimelineTracks({
   const framesToPx = (frames: number) =>
     ((frames * project.fpsDenominator) / project.fpsNumerator) * zoomPxPerSecond;
 
+  type TimelineMenuPayload =
+    | { readonly kind: 'clip'; readonly clip: TimelineClipView }
+    | { readonly kind: 'track'; readonly track: TimelineTrackView }
+    | { readonly kind: 'lane'; readonly track: TimelineTrackView };
+
+  const submitPlan = (plan: EditPlan) => {
+    if (!canEdit || !onSubmitEdit) return;
+    if (plan.ok) void onSubmitEdit(plan);
+    else onNotice(plan.reason);
+  };
+
+  const buildMenuItems = (payload: TimelineMenuPayload | null): readonly ContextMenuEntry[] => {
+    if (!payload) return [];
+    if (payload.kind === 'clip') {
+      const { clip } = payload;
+      const removeIds = selectedClipIdSet.has(clip.id) ? [...selectedClipIdSet] : [clip.id];
+      // Planned again when chosen: the playhead may have moved since the menu opened.
+      const action = (intent: Parameters<typeof planEditIntent>[1], clipIds = [clip.id]) => {
+        const plan = () => planEditIntent(project, intent, playheadRef.current, clipIds);
+        return { disabled: !canEdit || !plan().ok, onSelect: () => submitPlan(plan()) };
+      };
+      return [
+        {
+          id: 'split',
+          label: 'Split at playhead',
+          shortcut: 'S',
+          icon: <ScissorsIcon size={14} />,
+          ...action({ kind: 'split' }),
+        },
+        {
+          id: 'trim-start',
+          label: 'Trim start to playhead',
+          shortcut: 'Q',
+          ...action({ kind: 'trim_to_playhead', edge: 'start' }),
+        },
+        {
+          id: 'trim-end',
+          label: 'Trim end to playhead',
+          shortcut: 'W',
+          ...action({ kind: 'trim_to_playhead', edge: 'end' }),
+        },
+        { type: 'separator', id: 'sep-clip-1' },
+        {
+          id: 'nudge-left',
+          label: 'Nudge left 1 frame',
+          shortcut: ',',
+          ...action({ kind: 'nudge', frames: -1 }),
+        },
+        {
+          id: 'nudge-right',
+          label: 'Nudge right 1 frame',
+          shortcut: '.',
+          ...action({ kind: 'nudge', frames: 1 }),
+        },
+        { type: 'separator', id: 'sep-clip-2' },
+        {
+          id: 'remove',
+          label: removeIds.length > 1 ? `Remove ${String(removeIds.length)} clips` : 'Remove',
+          shortcut: 'Del',
+          tone: 'danger',
+          ...action({ kind: 'remove' }, removeIds),
+        },
+      ];
+    }
+
+    if (payload.kind === 'track') {
+      const { track } = payload;
+      const trackClips = clipsByTrackId.get(track.id) ?? [];
+      const entries: ContextMenuEntry[] = [
+        {
+          id: 'toggle-lock',
+          label: track.locked ? 'Unlock track' : 'Lock track',
+          icon: track.locked ? <UnlockIcon size={14} /> : <LockIcon size={14} />,
+          disabled: !canEdit,
+          onSelect: () => toggleTrackFlag(track.id, 'locked', !track.locked),
+        },
+      ];
+      if (track.kind !== 'audio') {
+        entries.push({
+          id: 'toggle-hide',
+          label: track.hidden ? 'Show track' : 'Hide track',
+          icon: track.hidden ? <EyeIcon size={14} /> : <EyeOffIcon size={14} />,
+          disabled: !canEdit,
+          onSelect: () => toggleTrackFlag(track.id, 'hidden', !track.hidden),
+        });
+      }
+      if (track.kind !== 'overlay' && track.kind !== 'captions') {
+        entries.push({
+          id: 'toggle-mute',
+          label: track.muted ? 'Unmute track' : 'Mute track',
+          icon: track.muted ? <VolumeIcon size={14} /> : <VolumeXIcon size={14} />,
+          disabled: !canEdit,
+          onSelect: () => toggleTrackFlag(track.id, 'muted', !track.muted),
+        });
+      }
+      entries.push(
+        { type: 'separator', id: 'sep-track-1' },
+        {
+          id: 'add-video',
+          label: 'Add video track',
+          icon: <PlusIcon size={14} />,
+          disabled: !canEdit,
+          onSelect: () => submitPlan(planAddTrack(project, 'video')),
+        },
+        {
+          id: 'add-audio',
+          label: 'Add audio track',
+          icon: <PlusIcon size={14} />,
+          disabled: !canEdit,
+          onSelect: () => submitPlan(planAddTrack(project, 'audio')),
+        },
+      );
+      if (trackClips.length === 0 && tracks.length > 1 && !track.locked) {
+        entries.push(
+          { type: 'separator', id: 'sep-track-2' },
+          {
+            id: 'remove-track',
+            label: 'Remove empty track',
+            tone: 'danger',
+            disabled: !canEdit,
+            onSelect: () => submitPlan(planRemoveTrack(project, track.id)),
+          },
+        );
+      }
+      return entries;
+    }
+
+    return [
+      {
+        id: 'fit-timeline',
+        label: 'Fit timeline',
+        onSelect: () => onZoomReset(),
+      },
+      {
+        id: 'zoom-in',
+        label: 'Zoom in',
+        icon: <ZoomInIcon size={14} />,
+        onSelect: () => onZoomStep(12),
+      },
+      {
+        id: 'zoom-out',
+        label: 'Zoom out',
+        icon: <ZoomOutIcon size={14} />,
+        onSelect: () => onZoomStep(-12),
+      },
+      { type: 'separator', id: 'sep-lane-1' },
+      {
+        id: 'lane-add-video',
+        label: 'Add video track',
+        icon: <PlusIcon size={14} />,
+        disabled: !canEdit,
+        onSelect: () => submitPlan(planAddTrack(project, 'video')),
+      },
+      {
+        id: 'lane-add-audio',
+        label: 'Add audio track',
+        icon: <PlusIcon size={14} />,
+        disabled: !canEdit,
+        onSelect: () => submitPlan(planAddTrack(project, 'audio')),
+      },
+    ];
+  };
+
   return (
-    <>
+    <ContextMenuGroup items={buildMenuItems}>
       {tracks.map((track) => {
         const trackClips = clipsByTrackId.get(track.id) ?? [];
         const parsedLabel = splitTrackLabel(track.label, track.id, track.kind);
@@ -459,317 +697,456 @@ const TimelineTracks = memo(function TimelineTracks({
             data-muted={track.muted ? 'true' : undefined}
             data-hidden={track.hidden ? 'true' : undefined}
           >
-            <div className="kator-timeline-track-header">
-              <span
-                className={`kator-track-badge kator-track-badge--${track.kind}`}
-                title={`${parsedLabel.name} · ${String(trackClips.length)} ${trackClips.length === 1 ? 'clip' : 'clips'}`}
-              >
-                {parsedLabel.code}
-              </span>
-              <div className="kator-timeline-track-header__toggles">
-                <TrackToggle
-                  label={`Lock ${parsedLabel.code}`}
-                  pressed={track.locked}
-                  disabled={!canEdit}
-                  tone="warning"
-                  onPressedChange={(next) => toggleTrackFlag(track.id, 'locked', next)}
-                >
-                  {track.locked ? <LockIcon size={13} /> : <UnlockIcon size={13} />}
-                </TrackToggle>
-                {track.kind !== 'audio' ? (
-                  <TrackToggle
-                    label={`Hide ${parsedLabel.code}`}
-                    pressed={Boolean(track.hidden)}
-                    disabled={!canEdit}
-                    onPressedChange={(next) => toggleTrackFlag(track.id, 'hidden', next)}
-                  >
-                    {track.hidden ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
-                  </TrackToggle>
-                ) : null}
-                {track.kind !== 'overlay' ? (
-                  <TrackToggle
-                    label={`Mute ${parsedLabel.code}`}
-                    pressed={track.muted}
-                    disabled={!canEdit}
-                    onPressedChange={(next) => toggleTrackFlag(track.id, 'muted', next)}
-                  >
-                    {track.muted ? <VolumeXIcon size={13} /> : <VolumeIcon size={13} />}
-                  </TrackToggle>
-                ) : null}
-              </div>
-              <div
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label={`Resize ${parsedLabel.code} track height`}
-                aria-valuemin={TRACK_HEIGHT_MIN}
-                aria-valuemax={TRACK_HEIGHT_MAX}
-                aria-valuenow={rowHeight}
-                tabIndex={0}
-                title="Drag to resize the track. Double-click to reset."
-                className="kator-timeline-track-resize"
-                onPointerDown={(event) => startRowResize(event, track.id, rowHeight)}
-                onDoubleClick={() => setTrackHeight(track.id, null)}
-                onKeyDown={(event) => {
-                  const step = event.shiftKey ? 24 : 8;
-                  if (event.key === 'ArrowUp') setTrackHeight(track.id, rowHeight - step);
-                  else if (event.key === 'ArrowDown') setTrackHeight(track.id, rowHeight + step);
-                  else if (event.key === 'Home') setTrackHeight(track.id, null);
-                  else return;
-                  event.preventDefault();
-                }}
-              />
-            </div>
-            <div
-              className="kator-timeline-track-lane"
-              style={laneStyle}
-              data-drop-target={dropTrack === track.id ? 'true' : undefined}
-              onDragLeave={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-                  setDropTrack(null);
-              }}
-              onDragOver={(event) => {
-                if (
-                  canEdit &&
-                  !track.locked &&
-                  event.dataTransfer.types.includes('application/x-kator-media')
-                ) {
-                  event.preventDefault();
-                  setDropTrack(track.id);
-                  event.dataTransfer.dropEffect = 'copy';
-                }
-              }}
-              onDrop={(event) => {
-                setDropTrack(null);
-                if (!canEdit || !onSubmitEdit) return;
-                onNotice(null);
-                event.preventDefault();
-                try {
-                  const data: unknown = JSON.parse(
-                    event.dataTransfer.getData('application/x-kator-media'),
-                  );
-                  if (
-                    !data ||
-                    typeof data !== 'object' ||
-                    !('projectId' in data) ||
-                    data.projectId !== project.projectId ||
-                    !('mediaId' in data) ||
-                    typeof data.mediaId !== 'string'
-                  )
-                    return;
-                  const frame = Math.max(
-                    0,
-                    pixelsToFrames(
-                      event.clientX -
-                        event.currentTarget.getBoundingClientRect().left -
-                        LANE_LEAD_PX,
-                      zoomPxPerSecond,
-                      project,
-                    ),
-                  );
-                  const plan = planInsertMedia(project, data.mediaId, track.id, frame);
-                  if (plan.ok) void onSubmitEdit(plan);
-                  else onNotice(plan.reason);
-                } catch {
-                  /* Foreign or malformed drag data never becomes an edit. */
-                }
-              }}
-              onClick={(event) => {
-                if (event.target === event.currentTarget) {
-                  onSelectClip(undefined, 'clear', orderedClipIds);
-                }
-              }}
+            <ContextMenuTrigger
+              payload={{ kind: 'track', track }}
+              onContextMenu={(event) => event.stopPropagation()}
             >
-              {trackClips.map((clip) => {
-                const clipPreview = preview?.clipId === clip.id ? preview : null;
-                const startSec = rationalTimeToSeconds(clip.startTime);
-                const durSec = clipPreview
-                  ? (clipPreview.length * project.fpsDenominator) / project.fpsNumerator
-                  : rationalTimeToSeconds(clip.durationTime);
-                const leftPx = clipPreview
-                  ? framesToPx(clipPreview.start) + LANE_LEAD_PX
-                  : startSec * zoomPxPerSecond + LANE_LEAD_PX;
-                // Draw each clip within its own time span. A minimum width made short clips (for
-                // example a few frames left by a split) look as if they overlapped their
-                // neighbours. A 2 px gap separates adjacent clips when there is room for it.
-                const spanPx = durSec * zoomPxPerSecond;
-                const widthPx = spanPx >= 6 ? spanPx - 2 : Math.max(1, spanPx - 0.5);
-                const compact = widthPx < COMPACT_CLIP_PX;
-                const canTrim = canEdit && !isPropertyLocked(clip, 'trim');
-                const canMove = canEdit && !isPropertyLocked(clip, 'move');
-                const selected = selectedClipIdSet.has(clip.id);
-                const clipClasses = [
-                  'kator-timeline-clip',
-                  track.kind !== 'video' ? `kator-timeline-clip--${track.kind}` : '',
-                  clip.missing ? 'kator-timeline-clip--missing' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ');
-                const media = mediaById.get(clip.mediaId);
-                const thumbUrl = !clip.missing
-                  ? (clip.thumbnailUrl ?? media?.thumbnailUrl)
-                  : undefined;
-                const barCount = waveformBarCountForWidth(widthPx);
-                const sourceDurSec = clip.sourceDuration
-                  ? rationalTimeToSeconds(clip.sourceDuration)
-                  : media?.durationSeconds && media.durationSeconds > 0
-                    ? media.durationSeconds
-                    : durSec;
-                const startRatio =
-                  clip.sourceIn && sourceDurSec > 0
-                    ? Math.max(0, Math.min(1, rationalTimeToSeconds(clip.sourceIn) / sourceDurSec))
-                    : 0;
-                const endRatio =
-                  clip.sourceOut && sourceDurSec > 0
-                    ? Math.max(
-                        startRatio + 0.01,
-                        Math.min(1, rationalTimeToSeconds(clip.sourceOut) / sourceDurSec),
-                      )
-                    : Math.max(
-                        startRatio + 0.01,
-                        Math.min(1, startRatio + (sourceDurSec > 0 ? durSec / sourceDurSec : 1)),
-                      );
-                const decodedPeaks =
-                  !clip.missing && media?.previewUrl && media.kind !== 'image'
-                    ? getCachedMediaWaveformPeaks(media.previewUrl)
-                    : undefined;
-                const audioWaveformPath =
-                  track.kind === 'audio' && !clip.missing && !thumbUrl && decodedPeaks
-                    ? buildWaveformSvgPath(
-                        sliceWaveformPeaks(decodedPeaks, startRatio, endRatio, barCount),
-                      )
-                    : '';
-                const filmstripFrames = filmstripFrameCount(sourceDurSec);
-                const embeddedAudioPath =
-                  track.kind === 'video' && !clip.missing && decodedPeaks
-                    ? buildWaveformSvgPath(
-                        sliceWaveformPeaks(decodedPeaks, startRatio, endRatio, barCount),
-                      )
-                    : '';
-
-                return (
-                  <button
-                    key={clip.id}
-                    type="button"
-                    className={clipClasses}
-                    style={{ left: `${leftPx}px`, width: `${widthPx}px` }}
-                    aria-selected={selected}
-                    aria-label={`${clip.label} on ${track.label}${clip.locked ? ', locked' : ''}${clip.missing ? ', missing media' : ''}`}
-                    data-movable={canMove ? 'true' : undefined}
-                    data-compact={compact ? 'true' : undefined}
-                    title={compact ? clip.label : undefined}
-                    data-dragging={clipPreview ? 'true' : undefined}
-                    onPointerDown={(event) => handleClipPointerDown(event, clip)}
-                    onPointerMove={handleClipPointerMove}
-                    onPointerUp={(event) => endDrag(event, true)}
-                    onPointerCancel={(event) => endDrag(event, false)}
-                    onClick={(event) => {
-                      if (suppressClickRef.current) {
-                        suppressClickRef.current = false;
-                        return;
-                      }
-                      onSelectClip(clip.id, getSelectionMode(event), orderedClipIds);
-                    }}
+              <div
+                className="kator-timeline-track-header"
+                data-locked={track.locked ? 'true' : undefined}
+              >
+                <span
+                  className="kator-track-badge"
+                  title={`${parsedLabel.name} · ${String(trackClips.length)} ${trackClips.length === 1 ? 'clip' : 'clips'}`}
+                >
+                  {parsedLabel.code}
+                </span>
+                <div className="kator-timeline-track-header__toggles">
+                  <TrackToggle
+                    label={`Lock ${parsedLabel.code}`}
+                    pressed={track.locked}
+                    disabled={!canEdit}
+                    tone="warning"
+                    onPressedChange={(next) => toggleTrackFlag(track.id, 'locked', next)}
                   >
-                    {canTrim ? (
-                      <>
-                        <span
-                          className="kator-timeline-clip__handle kator-timeline-clip__handle--start"
-                          data-trim-edge="start"
-                          aria-hidden="true"
-                        />
-                        <span
-                          className="kator-timeline-clip__handle kator-timeline-clip__handle--end"
-                          data-trim-edge="end"
-                          aria-hidden="true"
-                        />
-                      </>
-                    ) : null}
-                    <span
-                      className="kator-timeline-clip__edge kator-timeline-clip__edge--left"
-                      aria-hidden="true"
-                    />
-                    <span className="kator-timeline-clip__header">
-                      <span className="kator-timeline-clip__label">{clip.label}</span>
-                      {widthPx >= 72 ? (
-                        <span className="kator-timeline-clip__duration kator-mono">
-                          {durSec.toFixed(1)}s
-                        </span>
-                      ) : null}
-                      {clip.locked || clip.missing ? (
-                        <span className="kator-timeline-clip__flags">
-                          {clip.locked ? (
+                    {track.locked ? <LockIcon size={13} /> : <UnlockIcon size={13} />}
+                  </TrackToggle>
+                  {track.kind !== 'audio' ? (
+                    <TrackToggle
+                      label={`Hide ${parsedLabel.code}`}
+                      pressed={Boolean(track.hidden)}
+                      disabled={!canEdit}
+                      onPressedChange={(next) => toggleTrackFlag(track.id, 'hidden', next)}
+                    >
+                      {track.hidden ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
+                    </TrackToggle>
+                  ) : (
+                    <span className="kator-track-toggle-gap" />
+                  )}
+                  {track.kind !== 'overlay' && track.kind !== 'captions' ? (
+                    <TrackToggle
+                      label={`Mute ${parsedLabel.code}`}
+                      pressed={track.muted}
+                      disabled={!canEdit}
+                      onPressedChange={(next) => toggleTrackFlag(track.id, 'muted', next)}
+                    >
+                      {track.muted ? <VolumeXIcon size={13} /> : <VolumeIcon size={13} />}
+                    </TrackToggle>
+                  ) : (
+                    <span className="kator-track-toggle-gap" />
+                  )}
+                  {trackClips.length === 0 && tracks.length > 1 && !track.locked ? (
+                    <button
+                      type="button"
+                      className="kator-track-toggle"
+                      aria-label={`Remove empty track ${parsedLabel.code}`}
+                      title="Remove this empty track"
+                      disabled={!canEdit}
+                      onClick={() => {
+                        const plan = planRemoveTrack(project, track.id);
+                        if (plan.ok) void onSubmitEdit?.(plan);
+                        else onNotice(plan.reason);
+                      }}
+                    >
+                      <CloseIcon size={13} />
+                    </button>
+                  ) : (
+                    <span className="kator-track-toggle-gap" />
+                  )}
+                </div>
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label={`Resize ${parsedLabel.code} track height`}
+                  aria-valuemin={TRACK_HEIGHT_MIN}
+                  aria-valuemax={TRACK_HEIGHT_MAX}
+                  aria-valuenow={rowHeight}
+                  tabIndex={0}
+                  title="Drag to resize the track. Double-click to reset."
+                  className="kator-timeline-track-resize"
+                  onPointerDown={(event) => startRowResize(event, track.id, rowHeight)}
+                  onDoubleClick={() => setTrackHeight(track.id, null)}
+                  onKeyDown={(event) => {
+                    const step = event.shiftKey ? 24 : 8;
+                    if (event.key === 'ArrowUp') setTrackHeight(track.id, rowHeight - step);
+                    else if (event.key === 'ArrowDown') setTrackHeight(track.id, rowHeight + step);
+                    else if (event.key === 'Home') setTrackHeight(track.id, null);
+                    else return;
+                    event.preventDefault();
+                  }}
+                />
+              </div>
+            </ContextMenuTrigger>
+            <ContextMenuTrigger payload={{ kind: 'lane', track }}>
+              <div
+                className="kator-timeline-track-lane"
+                style={laneStyle}
+                data-drop-target={dropTrack === track.id ? 'true' : undefined}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                    setDropTrack(null);
+                }}
+                onDragOver={(event) => {
+                  if (
+                    canEdit &&
+                    !track.locked &&
+                    event.dataTransfer.types.includes('application/x-kator-media')
+                  ) {
+                    event.preventDefault();
+                    setDropTrack(track.id);
+                    event.dataTransfer.dropEffect = 'copy';
+                  }
+                }}
+                onDrop={(event) => {
+                  setDropTrack(null);
+                  if (!canEdit || !onSubmitEdit) return;
+                  onNotice(null);
+                  event.preventDefault();
+                  try {
+                    const data: unknown = JSON.parse(
+                      event.dataTransfer.getData('application/x-kator-media'),
+                    );
+                    if (
+                      !data ||
+                      typeof data !== 'object' ||
+                      !('projectId' in data) ||
+                      data.projectId !== project.projectId ||
+                      !('mediaId' in data) ||
+                      typeof data.mediaId !== 'string'
+                    )
+                      return;
+                    const frame = Math.max(
+                      0,
+                      pixelsToFrames(
+                        event.clientX -
+                          event.currentTarget.getBoundingClientRect().left -
+                          LANE_LEAD_PX,
+                        zoomPxPerSecond,
+                        project,
+                      ),
+                    );
+                    const plan = planInsertMedia(project, data.mediaId, track.id, frame);
+                    if (plan.ok) void onSubmitEdit(plan);
+                    else onNotice(plan.reason);
+                  } catch {
+                    /* Foreign or malformed drag data never becomes an edit. */
+                  }
+                }}
+                onClick={(event) => {
+                  if (event.target === event.currentTarget) {
+                    onSelectClip(undefined, 'clear', orderedClipIds);
+                  }
+                }}
+              >
+                {trackClips.map((clip) => {
+                  const clipPreview = preview?.clipId === clip.id ? preview : null;
+                  const startSec = rationalTimeToSeconds(clip.startTime);
+                  const durSec = clipPreview
+                    ? (clipPreview.length * project.fpsDenominator) / project.fpsNumerator
+                    : rationalTimeToSeconds(clip.durationTime);
+                  const leftPx = clipPreview
+                    ? framesToPx(clipPreview.start) + LANE_LEAD_PX
+                    : startSec * zoomPxPerSecond + LANE_LEAD_PX;
+                  // Draw each clip within its own time span. A minimum width made short clips (for
+                  // example a few frames left by a split) look as if they overlapped their
+                  // neighbours. A 2 px gap separates adjacent clips when there is room for it.
+                  const spanPx = durSec * zoomPxPerSecond;
+                  const widthPx = spanPx >= 6 ? spanPx - 2 : Math.max(1, spanPx - 0.5);
+                  const compact = widthPx < COMPACT_CLIP_PX;
+                  const canTrim = canEdit && !isPropertyLocked(clip, 'trim');
+                  const canMove = canEdit && !isPropertyLocked(clip, 'move');
+                  const selected = selectedClipIdSet.has(clip.id);
+                  const diffKind = proposalDiff?.addedIds.has(clip.id)
+                    ? 'added'
+                    : proposalDiff?.modifiedIds.has(clip.id)
+                      ? 'modified'
+                      : undefined;
+                  const clipClasses = [
+                    'kator-timeline-clip',
+                    track.kind !== 'video' ? `kator-timeline-clip--${track.kind}` : '',
+                    clip.missing ? 'kator-timeline-clip--missing' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ');
+                  const media = mediaById.get(clip.mediaId);
+                  const thumbUrl = !clip.missing
+                    ? (clip.thumbnailUrl ?? media?.thumbnailUrl)
+                    : undefined;
+                  const barCount = waveformBarCountForWidth(widthPx);
+                  const sourceDurSec = clip.sourceDuration
+                    ? rationalTimeToSeconds(clip.sourceDuration)
+                    : media?.durationSeconds && media.durationSeconds > 0
+                      ? media.durationSeconds
+                      : durSec;
+                  const startRatio =
+                    clip.sourceIn && sourceDurSec > 0
+                      ? Math.max(
+                          0,
+                          Math.min(1, rationalTimeToSeconds(clip.sourceIn) / sourceDurSec),
+                        )
+                      : 0;
+                  const endRatio =
+                    clip.sourceOut && sourceDurSec > 0
+                      ? Math.max(
+                          startRatio + 0.01,
+                          Math.min(1, rationalTimeToSeconds(clip.sourceOut) / sourceDurSec),
+                        )
+                      : Math.max(
+                          startRatio + 0.01,
+                          Math.min(1, startRatio + (sourceDurSec > 0 ? durSec / sourceDurSec : 1)),
+                        );
+                  const decodedPeaks =
+                    !clip.missing && media?.previewUrl && media.kind !== 'image'
+                      ? getCachedMediaWaveformPeaks(media.previewUrl)
+                      : undefined;
+                  const audioWaveformPath =
+                    track.kind === 'audio' && !clip.missing && !thumbUrl && decodedPeaks
+                      ? buildWaveformSvgPath(
+                          sliceWaveformPeaks(decodedPeaks, startRatio, endRatio, barCount),
+                        )
+                      : '';
+                  const speakerColor = speakers.get(clip.caption?.speaker ?? '');
+                  const filmstripFrames = filmstripFrameCount(sourceDurSec);
+                  const embeddedAudioPath =
+                    track.kind === 'video' && !clip.missing && decodedPeaks
+                      ? buildWaveformSvgPath(
+                          sliceWaveformPeaks(decodedPeaks, startRatio, endRatio, barCount),
+                        )
+                      : '';
+
+                  return (
+                    <ContextMenuTrigger
+                      key={clip.id}
+                      payload={{ kind: 'clip', clip }}
+                      onContextMenu={(event) => {
+                        event.stopPropagation();
+                        if (!selectedClipIdSet.has(clip.id)) {
+                          onSelectClip(clip.id, 'replace', orderedClipIds);
+                        }
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className={clipClasses}
+                        style={
+                          {
+                            left: `${leftPx}px`,
+                            width: `${widthPx}px`,
+                            ...(speakerColor
+                              ? {
+                                  '--kator-track-captions': `var(--kator-speaker-${String(speakerColor)})`,
+                                }
+                              : {}),
+                          } as CSSProperties
+                        }
+                        data-speaker={speakerColor ? 'true' : undefined}
+                        aria-selected={selected}
+                        data-clip-id={clip.id}
+                        aria-label={`${clip.label} on ${track.label}${clip.locked ? ', locked' : ''}${clip.missing ? ', missing media' : ''}`}
+                        data-movable={canMove ? 'true' : undefined}
+                        data-compact={compact ? 'true' : undefined}
+                        data-proposal-diff={diffKind}
+                        title={
+                          clip.caption?.speaker
+                            ? `${clip.caption.speaker}: ${clip.label}`
+                            : compact || clip.caption
+                              ? clip.label
+                              : undefined
+                        }
+                        data-dragging={clipPreview ? 'true' : undefined}
+                        onPointerDown={(event) => handleClipPointerDown(event, clip)}
+                        onPointerMove={handleClipPointerMove}
+                        onPointerUp={(event) => endDrag(event, true)}
+                        onPointerCancel={(event) => endDrag(event, false)}
+                        onClick={(event) => {
+                          if (suppressClickRef.current) {
+                            suppressClickRef.current = false;
+                            return;
+                          }
+                          onSelectClip(clip.id, getSelectionMode(event), orderedClipIds);
+                        }}
+                      >
+                        {canTrim ? (
+                          <>
                             <span
-                              className="kator-track-flag kator-track-flag--warning"
-                              title="Locked"
+                              className="kator-timeline-clip__handle kator-timeline-clip__handle--start"
+                              data-trim-edge="start"
+                              aria-hidden="true"
+                            />
+                            <span
+                              className="kator-timeline-clip__handle kator-timeline-clip__handle--end"
+                              data-trim-edge="end"
+                              aria-hidden="true"
+                            />
+                          </>
+                        ) : null}
+                        <span
+                          className="kator-timeline-clip__edge kator-timeline-clip__edge--left"
+                          aria-hidden="true"
+                        />
+                        <span className="kator-timeline-clip__header">
+                          {clip.template ? (
+                            <TextTIcon size={11} className="kator-timeline-clip__kind-icon" />
+                          ) : null}
+                          <span className="kator-timeline-clip__label">{clip.label}</span>
+                          {widthPx >= 72 && !clip.caption ? (
+                            <span className="kator-timeline-clip__duration kator-num">
+                              {durSec.toFixed(1)}s
+                            </span>
+                          ) : null}
+                          {clip.locked || clip.missing ? (
+                            <span className="kator-timeline-clip__flags">
+                              {clip.locked ? (
+                                <span
+                                  className="kator-track-flag kator-track-flag--warning"
+                                  title="Locked"
+                                >
+                                  <LockIcon size={11} />
+                                  <span className="kator-sr-only">Locked</span>
+                                </span>
+                              ) : null}
+                              {clip.missing ? (
+                                <StatusBadge
+                                  tone="danger"
+                                  icon={<AlertTriangleIcon size={11} />}
+                                  label="Missing"
+                                />
+                              ) : null}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="kator-timeline-clip__body" aria-hidden="true">
+                          {thumbUrl ? (
+                            <>
+                              {media?.filmstripUrl && media.kind === 'video' ? (
+                                <Filmstrip
+                                  url={filmstripSpriteUrl(media.filmstripUrl, filmstripFrames)}
+                                  frames={filmstripFrames}
+                                  widthPx={widthPx}
+                                  // Row minus clip inset (3 + 3), borders (1 + 1), header and audio strip.
+                                  heightPx={rowHeight - 8 - 16 - (embeddedAudioPath ? 14 : 0)}
+                                  startRatio={startRatio}
+                                  endRatio={endRatio}
+                                  fallbackUrl={thumbUrl}
+                                />
+                              ) : (
+                                <span
+                                  className="kator-timeline-clip__filmstrip"
+                                  style={{ backgroundImage: `url("${thumbUrl}")` }}
+                                />
+                              )}
+                              {embeddedAudioPath ? (
+                                <span className="kator-timeline-clip__audio-strip">
+                                  <svg
+                                    className="kator-timeline-clip__waveform"
+                                    viewBox={`0 0 ${String((barCount - 1) * WAVEFORM_BAR_PITCH)} 100`}
+                                    preserveAspectRatio="none"
+                                  >
+                                    <path d={embeddedAudioPath} />
+                                  </svg>
+                                </span>
+                              ) : null}
+                            </>
+                          ) : audioWaveformPath ? (
+                            <svg
+                              className="kator-timeline-clip__waveform"
+                              viewBox={`0 0 ${String((barCount - 1) * WAVEFORM_BAR_PITCH)} 100`}
+                              preserveAspectRatio="none"
                             >
-                              <LockIcon size={11} />
-                              <span className="kator-sr-only">Locked</span>
-                            </span>
-                          ) : null}
-                          {clip.missing ? (
-                            <StatusBadge
-                              tone="danger"
-                              icon={<AlertTriangleIcon size={11} />}
-                              label="Missing"
-                            />
+                              <path d={audioWaveformPath} />
+                            </svg>
                           ) : null}
                         </span>
-                      ) : null}
-                    </span>
-                    <span className="kator-timeline-clip__body" aria-hidden="true">
-                      {thumbUrl ? (
-                        <>
-                          {media?.filmstripUrl && media.kind === 'video' ? (
-                            <Filmstrip
-                              url={filmstripSpriteUrl(media.filmstripUrl, filmstripFrames)}
-                              frames={filmstripFrames}
-                              widthPx={widthPx}
-                              // Row minus clip inset (3 + 3), borders (1 + 1), header and audio strip.
-                              heightPx={rowHeight - 8 - 16 - (embeddedAudioPath ? 14 : 0)}
-                              startRatio={startRatio}
-                              endRatio={endRatio}
-                              fallbackUrl={thumbUrl}
-                            />
-                          ) : (
-                            <span
-                              className="kator-timeline-clip__filmstrip"
-                              style={{ backgroundImage: `url("${thumbUrl}")` }}
-                            />
-                          )}
-                          {embeddedAudioPath ? (
-                            <span className="kator-timeline-clip__audio-strip">
-                              <svg
-                                className="kator-timeline-clip__waveform"
-                                viewBox={`0 0 ${String((barCount - 1) * WAVEFORM_BAR_PITCH)} 100`}
-                                preserveAspectRatio="none"
-                              >
-                                <path d={embeddedAudioPath} />
-                              </svg>
-                            </span>
-                          ) : null}
-                        </>
-                      ) : audioWaveformPath ? (
-                        <svg
-                          className="kator-timeline-clip__waveform"
-                          viewBox={`0 0 ${String((barCount - 1) * WAVEFORM_BAR_PITCH)} 100`}
-                          preserveAspectRatio="none"
-                        >
-                          <path d={audioWaveformPath} />
-                        </svg>
-                      ) : null}
-                    </span>
-                    <span
-                      className="kator-timeline-clip__edge kator-timeline-clip__edge--right"
-                      aria-hidden="true"
-                    />
-                  </button>
-                );
-              })}
-            </div>
+                        <span
+                          className="kator-timeline-clip__edge kator-timeline-clip__edge--right"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </ContextMenuTrigger>
+                  );
+                })}
+              </div>
+            </ContextMenuTrigger>
           </div>
         );
       })}
-    </>
+    </ContextMenuGroup>
+  );
+});
+
+const ADDABLE_TRACKS = [
+  { kind: 'video', label: 'Video or picture' },
+  { kind: 'audio', label: 'Sound' },
+  { kind: 'overlay', label: 'Titles' },
+] as const;
+
+/** Memoized, like the toggle below: the panel redraws on every playback frame. */
+const AddTrackMenu = memo(function AddTrackMenu({
+  project,
+  disabled,
+  onSubmitEdit,
+}: {
+  readonly project: WorkspaceProjectView;
+  readonly disabled: boolean;
+  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown> | void;
+}) {
+  return (
+    <UiMenu>
+      <UiMenuTrigger
+        className="kator-btn kator-btn--ghost kator-btn--sm"
+        aria-label="Add track"
+        title="Add a track"
+        disabled={disabled}
+      >
+        <PlusIcon size={14} />
+        <span>Track</span>
+      </UiMenuTrigger>
+      <UiMenuContent side="top" align="start" sideOffset={4} className="kator-select-menu">
+        {ADDABLE_TRACKS.map((item) => (
+          <UiMenuItem
+            key={item.kind}
+            value={item.kind}
+            label={item.label}
+            className="kator-menu-item"
+            onSelect={() => void onSubmitEdit(planAddTrack(project, item.kind))}
+          >
+            {item.label}
+          </UiMenuItem>
+        ))}
+      </UiMenuContent>
+    </UiMenu>
+  );
+});
+
+const SnapToggle = memo(function SnapToggle({
+  on,
+  onChange,
+}: {
+  readonly on: boolean;
+  readonly onChange: (update: (on: boolean) => boolean) => void;
+}) {
+  return (
+    <ToggleButton
+      size="sm"
+      variant="ghost"
+      className="kator-btn--icon"
+      pressed={on}
+      aria-label="Snapping"
+      title="Snap dragged clips to edges and the playhead"
+      onClick={() => onChange((current) => !current)}
+    >
+      <MagnetIcon size={16} />
+    </ToggleButton>
   );
 });
 
@@ -780,6 +1157,7 @@ export const TimelinePanel = memo(function TimelinePanel({
   zoomPxPerSecond,
   playhead,
   selectedClipIds,
+  proposalDiff,
   onZoomStep,
   onZoomChange,
   onZoomReset,
@@ -791,7 +1169,20 @@ export const TimelinePanel = memo(function TimelinePanel({
   notice = null,
 }: TimelinePanelProps) {
   const [dropNotice, setDropNotice] = useState<string | null>(null);
-  const orderedClipIds = useMemo(() => project?.clips.map((clip) => clip.id) ?? [], [project]);
+  const [titleComposerOpen, setTitleComposerOpen] = useState(false);
+  const [snapping, setSnapping] = useState(true);
+  const playheadRef = useRef(playhead);
+  playheadRef.current = playhead;
+  const playheadFrameRef = useRef(0);
+  playheadFrameRef.current = project ? toFrames(playhead, project) : 0;
+  const rows = useMemo(() => timelineRows(project?.tracks ?? []), [project?.tracks]);
+  // Shift-click ranges run the way the rows read: top to bottom.
+  const orderedClipIds = useMemo(() => {
+    const row = new Map(rows.map((track, index) => [track.id, index]));
+    return [...(project?.clips ?? [])]
+      .sort((a, b) => (row.get(a.trackId) ?? 0) - (row.get(b.trackId) ?? 0))
+      .map((clip) => clip.id);
+  }, [project?.clips, rows]);
   const mediaById = useMemo(
     () => new Map((project?.media ?? []).map((item) => [item.id, item])),
     [project],
@@ -939,11 +1330,48 @@ export const TimelinePanel = memo(function TimelinePanel({
               <ScissorsIcon size={16} />
             </Button>
           ) : null}
-          <span className="kator-mono kator-timeline-toolbar__summary">
+          {onSubmitEdit ? (
+            <div className="kator-timeline-title-anchor">
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label="Add title"
+                aria-expanded={titleComposerOpen}
+                title="Add a title at the playhead"
+                disabled={!project || editingDisabled}
+                onClick={() => setTitleComposerOpen((open) => !open)}
+              >
+                <TextTIcon size={15} />
+                <span>Title</span>
+              </Button>
+              {titleComposerOpen && project ? (
+                <div className="kator-timeline-title-popover" role="dialog" aria-label="Add title">
+                  <TemplateComposer
+                    project={project}
+                    frame={toFrames(playhead, project)}
+                    submitLabel="Insert at playhead"
+                    onSubmitEdit={onSubmitEdit}
+                    onCancel={() => setTitleComposerOpen(false)}
+                    disabled={editingDisabled}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {onSubmitEdit && project ? (
+            <AddTrackMenu
+              project={project}
+              disabled={editingDisabled}
+              onSubmitEdit={onSubmitEdit}
+            />
+          ) : null}
+          <SnapToggle on={snapping} onChange={setSnapping} />
+          <span className="kator-num kator-timeline-toolbar__summary">
             {project
               ? `${formatTimebaseLabel(project.fpsNumerator, project.fpsDenominator)} · ${formatRulerTime(Math.round(durationSeconds))} · ${project.clips.length} ${project.clips.length === 1 ? 'clip' : 'clips'}`
               : 'No project open'}
           </span>
+          {proposalDiff ? <StatusBadge tone="info" label="Previewing proposal" /> : null}
         </div>
         <div className="kator-timeline-toolbar__group" role="toolbar" aria-label="Timeline zoom">
           <Button
@@ -984,7 +1412,7 @@ export const TimelinePanel = memo(function TimelinePanel({
           <Button
             size="sm"
             variant="ghost"
-            className="kator-mono kator-timeline-toolbar__zoom"
+            className="kator-num kator-timeline-toolbar__zoom"
             aria-label="Reset timeline zoom"
             title="Reset timeline zoom"
             onClick={onZoomReset}
@@ -1028,7 +1456,9 @@ export const TimelinePanel = memo(function TimelinePanel({
         ) : (
           <div className="kator-timeline-canvas">
             <div className="kator-timeline-ruler">
-              <div className="kator-timeline-track-corner" aria-hidden="true" />
+              <div className="kator-timeline-track-corner" aria-hidden="true">
+                <span className="kator-timeline-track-corner__label">Tracks</span>
+              </div>
               <div
                 className="kator-timeline-ruler__lane"
                 data-scrubbing={isScrubbing ? 'true' : undefined}
@@ -1069,10 +1499,16 @@ export const TimelinePanel = memo(function TimelinePanel({
 
             <TimelineTracks
               onNotice={setDropNotice}
+              playheadFrameRef={playheadFrameRef}
+              snapping={snapping}
+              proposalDiff={proposalDiff}
               project={project}
+              playheadRef={playheadRef}
+              onZoomStep={onZoomStep}
+              onZoomReset={onZoomReset}
               onSubmitEdit={onSubmitEdit}
               editingDisabled={editingDisabled}
-              tracks={project.tracks}
+              tracks={rows}
               clipsByTrackId={clipsByTrackId}
               mediaById={mediaById}
               laneMinWidth={laneMinWidth}
@@ -1081,6 +1517,9 @@ export const TimelinePanel = memo(function TimelinePanel({
               orderedClipIds={orderedClipIds}
               onSelectClip={onSelectClip}
             />
+            <div className="kator-timeline-track-filler" aria-hidden="true">
+              <div className="kator-timeline-track-header" />
+            </div>
             <div
               className="kator-timeline-playhead-line"
               style={{ transform: `translate3d(${playheadPx}px, 0, 0)` }}

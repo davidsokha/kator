@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
 import { Select, type SelectOption } from '../ui/primitives.js';
+import { InspectorSection } from './InspectorSection.js';
 import { planStageChange, type PlannedEdit } from './edit-planning.js';
 import { stageOf, type StageSize, type WorkspaceProjectView } from './workspace-store.js';
 
@@ -102,8 +103,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
   }
 
   return (
-    <div className="kator-inspector-section kator-stage-settings">
-      <span className="kator-section-label">Stage</span>
+    <InspectorSection title="Stage">
       <Select
         ariaLabel="Stage size"
         value={presetId}
@@ -112,11 +112,11 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
         disabled={readOnly}
         size="sm"
       />
-      <div className="kator-stage-settings__fields">
-        <label className="kator-stage-field">
-          <span className="kator-stage-field__axis">W</span>
+      <div className="kator-field-pair">
+        <label className="kator-field-box">
+          <span className="kator-field-box__note">W</span>
           <input
-            className="kator-input kator-mono kator-stage-field__input"
+            className="kator-num"
             inputMode="numeric"
             aria-label="Stage width in pixels"
             aria-invalid={error ? true : undefined}
@@ -127,12 +127,12 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
             onBlur={commitFields}
             onKeyDown={onFieldKeyDown}
           />
-          <span className="kator-stage-field__unit">px</span>
+          <span className="kator-field-box__note">px</span>
         </label>
-        <label className="kator-stage-field">
-          <span className="kator-stage-field__axis">H</span>
+        <label className="kator-field-box">
+          <span className="kator-field-box__note">H</span>
           <input
-            className="kator-input kator-mono kator-stage-field__input"
+            className="kator-num"
             inputMode="numeric"
             aria-label="Stage height in pixels"
             aria-invalid={error ? true : undefined}
@@ -143,7 +143,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
             onBlur={commitFields}
             onKeyDown={onFieldKeyDown}
           />
-          <span className="kator-stage-field__unit">px</span>
+          <span className="kator-field-box__note">px</span>
         </label>
       </div>
       {error ? (
@@ -155,6 +155,6 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
           Footage keeps its framing and is fitted inside the stage.
         </p>
       )}
-    </div>
+    </InspectorSection>
   );
 }

@@ -54,6 +54,49 @@ The current 24 baselines were approved by the owner on 2026-12-10 after reviewin
 
 [`template-visual.e2e.ts`](template-visual.e2e.ts) adds six template baselines (Gate 5 PR D): the editorial title, lower third and callout as the preview monitor shows them on a 1920×1080 and a 1080×1920 stage. The templates are placed after the footage, so the capture shows the template layer alone and does not depend on video decoding. The owner approved all six on 2026-12-11 after reviewing the files at `c964f0a`; with the 24 above, 30 baselines are approved.
 
+The interface redesign on the `t3/ux-ui-design-workstream` branch changed every screenshot. The owner approved the full replacement set, 31 baselines, on 2026-12-13. The later sidebar, icon and header redesign changed 24 of them; the owner approved those on 2026-12-14 after reviewing before and after captures at `899c749`.
+
+## Subtitle and timeline regression evidence
+
+2026-12-13, working tree based on `bcef006d26936f80a416a2816404d428c800683a`. Linux Chromium 1243, Node 22.23.2, pnpm 11.20.0 and FFmpeg 8.0.1-3ubuntu2. The reel test reproduced a caption request abort followed by a 503 for the same render. With the fix it loaded the pinned Khmer font, showed the rendered subtitle after seeking, opened the compact style controls in the wide table, verified the MP4, and reopened the project.
+
+- `pnpm --filter @kator/web exec playwright test reel-workflow.e2e.ts` passed (1 test), with 1440×900 dark-mode captures of the subtitle list and script table. The script table capture shows the timeline dividers with subtitle, video and audio tracks.
+- `pnpm --filter @kator/server exec vitest run --config ../../vitest.config.ts --root . src/reel-workflow.test.ts src/media-proxy.test.ts` passed (16 tests), including same-caption cancellation recovery and mixed Khmer/Latin preview/export pixel comparison.
+- `pnpm --filter @kator/web exec vitest run --config ../../vitest.config.ts --root . src/editor/caption-overlay.test.tsx src/editor/reel-planning.test.tsx src/editor/reel-workflow.test.tsx src/editor/track-controls.test.tsx src/editor/context-menu.test.tsx src/editor/space-play.test.tsx src/editor/editor-shell.test.tsx` passed (43 tests).
+- `pnpm typecheck`, Prettier on touched files, `pnpm check:baseline`, and `pnpm --filter @kator/web baselines:check` passed. The full browser and screenshot comparison suites, light-mode captures and physical reference hardware were outside this run.
+
+## Dialog layout verification
+
+2026-12-13, working tree based on `bcef006d26936f80a416a2816404d428c800683a`. The Chromium reel workflow captures light-mode Settings, enabled Import media, and Export MP4 preflight at 1440×900 and 900×670. It checks that Settings keeps the same bounds when switching between General and Agents, and that Escape restores focus. It also imports synthetic media, exports the MP4, and reopens the project. The run used `KATOR_E2E_SHOTS` and a temporary copy of the Playwright config with Vite's `--bypass-lock` flag to keep the interactive editor available on its own port.
+
+- `pnpm --filter @kator/web exec vitest run --config ../../vitest.config.ts --root . src/editor/settings-dialog.test.tsx src/editor/reel-workflow.test.tsx src/editor/editor-shell.test.tsx src/ui/ui-sdk-integration.test.tsx` passed (15 tests).
+- Web typecheck, build, targeted Prettier, and the 31-file baseline manifest check passed. Screenshot comparisons and dark-mode dialog captures were outside this run.
+
+The Settings layout follow-up on the same working-tree base passed `pnpm --filter @kator/web exec playwright test reel-workflow.e2e.ts` with the temporary Vite lock override. It captured dark and light Settings at 1440×900, light mode at 900×670, and the stacked Agents form at 520×670. The test verified that settings search finds the Agents page by “project id”, reports a query with zero results, and leaves the dialog bounds steady when switching sections.
+
+- `pnpm --filter @kator/web exec vitest run --config ../../vitest.config.ts --root . src/editor/settings-dialog.test.tsx src/editor/editor-shell.test.tsx src/editor/reel-workflow.test.tsx src/ui/ui-sdk-integration.test.tsx` passed (15 tests). Web typecheck, build, and touched-file formatting passed. The captures were reviewed separately from the screenshot baselines.
+
+The full-height Settings rail follow-up uses the same commands and viewports. The Chromium fixture also checks that search and the active page title start near the top of the dialog, while the dialog retains its accessible Settings name.
+
+The contrast and spacing polish on the same working-tree base adds Chromium checks for the 16 px dialog radius, 40 px search field, and 14 px theme labels. Relative luminance calculated from the theme tokens gives input border-to-fill contrast of 3.27:1 in light mode and 4.82:1 in dark mode. Search placeholder-to-fill contrast is 7.00:1 and 9.21:1, respectively. These measurements cover the specified color pairs.
+
+The navigation follow-up uses Preferences and Resources groups and lighter selection and control outlines. The Chromium reel fixture checks the current page and link in their respective groups and captures the regular and narrow layouts. With the softened input border the calculated border-to-fill ratio is approximately 3.07:1 in light mode and 4.52:1 in dark mode.
+
+The shared modal follow-up applies the dialog styling to Import media, Export MP4, Projects, and Open a project folder. The same reel fixture checks the shared corner radius, 36 px circular close button, Settings search fill against the sidebar, and focus restoration from the folder picker to Projects. Chromium captures use synthetic content, including compact Import and Export layouts. Web typecheck, build, and 15 focused Vitest tests passed. Approved screenshot baselines were outside this comparison.
+
+## Sidebar verification
+
+2026-12-13, working tree based on `bcef006d26936f80a416a2816404d428c800683a`. Chromium 1243 verified the header order, full-width workspace on collapse, preview mount, restored sidebar width and view, keyboard focus, and unchanged project revision. The dark-mode expanded and collapsed captures use synthetic media at 1280×800.
+
+- `pnpm --filter @kator/web exec playwright test interaction.e2e.ts two-window.e2e.ts --grep 'collapses the sidebar|editing shortcuts|focus|two-window|window'` passed (4 tests). The run used `KATOR_E2E_SHOTS` and a temporary config with Vite's `--bypass-lock` flag.
+- `pnpm --filter @kator/web exec vitest run --config ../../vitest.config.ts --root . src/editor/agent-panel.test.tsx src/editor/workspace-store.test.ts src/editor/space-play.test.tsx src/editor/optimistic-app.test.tsx src/editor/context-menu.test.tsx src/editor/editor-shell.test.tsx src/ui/ui-sdk-integration.test.tsx` passed (46 tests).
+- Web typecheck, build, targeted Prettier, and the 31-file baseline manifest check passed. Full screenshot comparisons and additional sidebar capture sizes were outside this run.
+
+The sidebar motion follow-up uses the same working-tree base and Chromium fixture. With reduced motion the pane has no transition. With motion enabled the browser test samples intermediate widths on both collapse and expansion and confirms the fully collapsed and restored widths.
+
+- `pnpm --filter @kator/web exec playwright test interaction.e2e.ts --grep 'collapses the sidebar|editing shortcuts|focus'` passed (3 tests), using the same temporary Vite lock override.
+- `pnpm --filter @kator/web exec vitest run --config ../../vitest.config.ts --root . src/editor/agent-panel.test.tsx src/editor/editor-shell.test.tsx src/editor/space-play.test.tsx src/ui/ui-sdk-integration.test.tsx` passed (21 tests). Web typecheck, build, and touched-file formatting passed. Motion was verified with browser geometry rather than a screenshot baseline.
+
 ## Known gaps
 
 - **Missing media.** The server reports a missing original when the project opens, so the media card, the timeline clip and the preview are marked "Missing". An original that is changed but still present is detected only when the project is reopened, not while it is open.

@@ -2,6 +2,7 @@ import type {
   AgentEventRecord,
   AgentSessionRecord,
   AgentUsageMetrics,
+  CaptionStyle,
   CheckpointRecord,
   EditRequest,
   PermissionRequestRecord,
@@ -9,6 +10,7 @@ import type {
   ProposalRecord,
   ProviderKind,
   RecoveryJournalRecord,
+  SafeScalar,
   UiClientRegistration,
   UiCommandEnvelope,
   UiCommandResult,
@@ -18,6 +20,8 @@ import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 export interface ProjectSnapshotResponse {
   readonly metadata: ProjectMetadata;
   readonly document?: ParsedFilmDocument;
+  /** Current text of each title clip, keyed by clip ID. */
+  readonly templateProps?: Readonly<Record<string, Readonly<Record<string, SafeScalar>>>>;
   readonly checkpoints: readonly CheckpointRecord[];
   readonly proposals: readonly ProposalRecord[];
   readonly sessions: readonly AgentSessionRecord[];
@@ -96,6 +100,36 @@ export function alignLoopbackServerUrl(serverUrl: string, pageHostname: string):
   return parsed.origin;
 }
 
+/**
+ * Validates that a server URL is a well-formed HTTP(S) loopback origin before sending a bearer
+ * capability token to it.
+ */
+export function validateLoopbackServerUrl(
+  raw: string,
+  pageHostname = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1',
+): { readonly ok: true; readonly url: string } | { readonly ok: false; readonly error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Enter a local server URL (for example http://127.0.0.1:4173).' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Server URL must be a valid http:// or https:// URL.' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, error: 'Server URL must use http:// or https://.' };
+  }
+  if (!LOOPBACK_NAMES.has(parsed.hostname)) {
+    return {
+      ok: false,
+      error: 'Only loopback server URLs (127.0.0.1, localhost, or [::1]) are allowed.',
+    };
+  }
+  return { ok: true, url: alignLoopbackServerUrl(parsed.origin, pageHostname) };
+}
+
 /** A signed, read-only preview URL for one registered asset. */
 export interface MediaGrant {
   readonly assetId: string;
@@ -103,6 +137,73 @@ export interface MediaGrant {
   readonly expiresAt: string;
   /** False when the server found no original on disk for this asset. */
   readonly available: boolean;
+}
+
+export interface LibraryProject {
+  readonly name: string;
+  readonly path: string;
+  readonly openedAt: string;
+  /** False when the folder was moved or deleted since it was last opened. */
+  readonly available: boolean;
+}
+
+export interface LibraryResponse {
+  readonly projectId: string | null;
+  readonly projectPath: string | null;
+  /** Where new projects are created. */
+  readonly projectsDir: string;
+  readonly projects: readonly LibraryProject[];
+}
+
+export interface FolderEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly type: 'folder' | 'project' | 'media';
+  readonly kind?: 'video' | 'audio' | 'image';
+  readonly sizeBytes?: number;
+}
+
+export interface FolderListing {
+  readonly path: string;
+  readonly name: string;
+  readonly parent: string | null;
+  readonly entries: readonly FolderEntry[];
+  readonly truncated: boolean;
+  readonly roots: readonly { readonly name: string; readonly path: string }[];
+}
+
+export interface MediaImportResponse {
+  readonly result: {
+    readonly metadata: ProjectMetadata;
+    readonly document: ParsedFilmDocument;
+  } | null;
+  readonly importedIds: readonly string[];
+  readonly existingIds: readonly string[];
+  readonly relinkedIds: readonly string[];
+  readonly unreadable: readonly string[];
+}
+
+export interface MediaImportProgress {
+  readonly done: number;
+  readonly total: number;
+  readonly name: string;
+}
+
+export interface ExportRange {
+  readonly startSec: number;
+  readonly endSec: number;
+}
+
+export interface ExportJobResponse {
+  readonly jobId: string;
+  readonly projectId: string;
+  readonly revision: string;
+  readonly status: 'running' | 'completed' | 'cancelled' | 'failed';
+  readonly progress: number;
+  readonly outputPath?: string;
+  readonly error?: string;
+  /** Signed path of the finished file, for playing or downloading it. */
+  readonly downloadPath?: string;
 }
 
 /** A refused RPC call, keeping the server's error code and HTTP status. */
@@ -301,43 +402,107 @@ export class KatorAgentRpcClient {
     );
   }
 
-  /** Starts an authoritative MP4 export for `baseRevision`. */
+  /** Starts an authoritative MP4 export for `baseRevision`, whole or limited to `range`. */
   startExport(
     projectId: string,
     baseRevision: string,
-    outputFilename?: string,
-  ): Promise<{
-    jobId: string;
-    projectId: string;
-    revision: string;
-    status: 'running' | 'completed' | 'cancelled' | 'failed';
-    progress: number;
-    outputPath?: string;
-    error?: string;
-  }> {
+    options: { readonly outputFilename?: string; readonly range?: ExportRange } = {},
+  ): Promise<ExportJobResponse> {
     return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/export`, {
       baseRevision,
-      ...(outputFilename ? { outputFilename } : {}),
+      ...(options.outputFilename ? { outputFilename: options.outputFilename } : {}),
+      ...(options.range ? { range: options.range } : {}),
     });
   }
 
   /** Polls live status and progress for an export job. */
-  getExportStatus(
-    projectId: string,
-    jobId: string,
-  ): Promise<{
-    jobId: string;
-    projectId: string;
-    revision: string;
-    status: 'running' | 'completed' | 'cancelled' | 'failed';
-    progress: number;
-    outputPath?: string;
-    error?: string;
-  }> {
+  getExportStatus(projectId: string, jobId: string): Promise<ExportJobResponse> {
     return this.request(
       'GET',
       `/api/projects/${encodeURIComponent(projectId)}/export/${encodeURIComponent(jobId)}`,
     );
+  }
+
+  /** The open project, where new ones go, and the ones opened before. */
+  getLibrary(): Promise<LibraryResponse> {
+    return this.request('GET', '/api/library');
+  }
+
+  /** Folders, projects and media inside a folder this server allows browsing. */
+  listFolder(dir?: string): Promise<FolderListing> {
+    return this.request('GET', `/api/library/files${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`);
+  }
+
+  createProject(input: {
+    readonly name: string;
+    readonly width: number;
+    readonly height: number;
+  }): Promise<{ readonly projectId: string }> {
+    return this.request('POST', '/api/library/create', input);
+  }
+
+  openProject(path: string): Promise<{ readonly projectId: string }> {
+    return this.request('POST', '/api/library/open', { path });
+  }
+
+  /** Registers files in place (they are read, never copied or changed). */
+  importMedia(
+    projectId: string,
+    baseRevision: string,
+    paths: readonly string[],
+  ): Promise<MediaImportResponse> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/media`, {
+      requestId: `import-${crypto.randomUUID()}`,
+      baseRevision,
+      paths,
+    });
+  }
+
+  async getImportProgress(projectId: string): Promise<MediaImportProgress | null> {
+    const out = await this.request<{ progress: MediaImportProgress | null }>(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/media-import`,
+    );
+    return out.progress;
+  }
+
+  /** One caption drawn by the export's own renderer. Nothing is saved. */
+  async renderCaption(
+    projectId: string,
+    input: {
+      readonly text: string;
+      readonly style: CaptionStyle;
+      readonly width: number;
+      readonly height: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const res = await fetch(
+      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/captions/render`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${this.conn.capabilityToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(input),
+        ...(signal ? { signal } : {}),
+      },
+    );
+    if (!res.ok) {
+      const parsed = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new KatorRpcError(
+        typeof parsed['error'] === 'string' ? parsed['error'] : 'CAPTION_RENDER_FAILED',
+        res.status,
+        typeof parsed['message'] === 'string' ? parsed['message'] : res.statusText,
+      );
+    }
+    return res.blob();
+  }
+
+  /** An absolute URL for a path the server signed. */
+  signedUrl(path: string): string {
+    return `${this.conn.baseUrl}${path}`;
   }
 
   /** Cancels an active export job. */

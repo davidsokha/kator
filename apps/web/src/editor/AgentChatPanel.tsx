@@ -49,14 +49,16 @@ export function turnReply(input: {
 }
 
 export interface AgentChatPanelProps {
-  /** Connection settings are toggled from the panel's tab bar, outside this component. */
-  readonly settingsOpen: boolean;
-  readonly onSettingsOpenChange: (open: boolean) => void;
+  /** Opens the Settings -> Agents tab for server connection and model configuration. */
+  readonly onOpenConnectionSettings?: (() => void) | undefined;
+  readonly settingsOpen?: boolean | undefined;
+  readonly onSettingsOpenChange?: ((open: boolean) => void) | undefined;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
   readonly provider: ProviderKind | null;
   readonly model: string;
   readonly prompt: string;
   readonly consentGranted: boolean;
+  readonly selectionContextLabel?: string | null | undefined;
   readonly serverUrl: string;
   readonly projectId: string;
   readonly token: string;
@@ -73,10 +75,10 @@ export interface AgentChatPanelProps {
   readonly onModelChange: (model: string) => void;
   readonly onPromptChange: (prompt: string) => void;
   readonly onConsentChange: (granted: boolean) => void;
-  readonly onServerUrlChange: (url: string) => void;
-  readonly onProjectIdChange: (id: string) => void;
-  readonly onTokenChange: (token: string) => void;
-  readonly onRefreshProject: () => void;
+  readonly onServerUrlChange?: ((url: string) => void) | undefined;
+  readonly onProjectIdChange?: ((id: string) => void) | undefined;
+  readonly onTokenChange?: ((token: string) => void) | undefined;
+  readonly onRefreshProject?: (() => void) | undefined;
   readonly onSendMessage: (overridePrompt?: string) => void;
   readonly onCancelSession: () => void;
   readonly onNewChat: () => void;
@@ -85,7 +87,11 @@ export interface AgentChatPanelProps {
   readonly onRejectProposal: (proposalId: string) => void;
 }
 
-const SUGGESTIONS = ['Make the intro shorter', 'Cut a 15-second version'] as const;
+const SUGGESTIONS = [
+  'Cut a 30s vertical reel with titles',
+  'Make the intro shorter',
+  'Cut a 15-second version',
+] as const;
 
 const TOOL_LABELS: Record<string, string> = {
   get_project_summary: 'Read the project',
@@ -277,13 +283,14 @@ function WorkTrace({
 }
 
 export function AgentChatPanel({
-  settingsOpen,
+  onOpenConnectionSettings,
   onSettingsOpenChange,
   providerOptions,
   provider,
   model,
   prompt,
   consentGranted,
+  selectionContextLabel,
   serverUrl,
   projectId,
   token,
@@ -300,10 +307,10 @@ export function AgentChatPanel({
   onModelChange,
   onPromptChange,
   onConsentChange,
-  onServerUrlChange,
-  onProjectIdChange,
-  onTokenChange,
-  onRefreshProject,
+  onServerUrlChange: _onServerUrlChange,
+  onProjectIdChange: _onProjectIdChange,
+  onTokenChange: _onTokenChange,
+  onRefreshProject: _onRefreshProject,
   onSendMessage,
   onCancelSession,
   onNewChat,
@@ -318,10 +325,6 @@ export function AgentChatPanel({
     sessionSnap?.session.status === 'running' ||
     sessionSnap?.session.status === 'awaiting_permission';
   const awaitingPermission = sessionSnap?.session.status === 'awaiting_permission';
-
-  useEffect(() => {
-    if (connected) onSettingsOpenChange(false);
-  }, [connected, onSettingsOpenChange]);
 
   useEffect(() => {
     if (!isRunning || turnStartedAtMs === null) {
@@ -390,53 +393,6 @@ export function AgentChatPanel({
 
   return (
     <div className="kator-chat-panel">
-      {settingsOpen ? (
-        <div className="kator-chat-settings">
-          <label className="kator-field">
-            <span>Server URL</span>
-            <input
-              className="kator-input"
-              value={serverUrl}
-              onChange={(e) => onServerUrlChange(e.target.value)}
-            />
-          </label>
-          <label className="kator-field">
-            <span>Project ID</span>
-            <input
-              className="kator-input"
-              value={projectId}
-              placeholder="proj-..."
-              onChange={(e) => onProjectIdChange(e.target.value)}
-            />
-          </label>
-          <label className="kator-field">
-            <span>Capability token</span>
-            <input
-              className="kator-input"
-              type="password"
-              value={token}
-              onChange={(e) => onTokenChange(e.target.value)}
-            />
-          </label>
-          <label className="kator-field">
-            <span>Model</span>
-            <input
-              className="kator-input"
-              value={model}
-              onChange={(e) => onModelChange(e.target.value)}
-            />
-          </label>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!token.trim() || !serverUrl.trim() || !projectId.trim()}
-            onClick={onRefreshProject}
-          >
-            Connect &amp; Refresh
-          </Button>
-        </div>
-      ) : null}
-
       <div className="kator-chat-thread" role="log" aria-label="Agent chat">
         {messages.length === 0 && !isRunning ? (
           <div className="kator-chat-empty">
@@ -472,11 +428,16 @@ export function AgentChatPanel({
             ) : (
               <>
                 <p>Not connected to a project.</p>
-                {!settingsOpen ? (
-                  <Button size="sm" variant="secondary" onClick={() => onSettingsOpenChange(true)}>
-                    Connection settings
-                  </Button>
-                ) : null}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    if (onOpenConnectionSettings) onOpenConnectionSettings();
+                    else onSettingsOpenChange?.(true);
+                  }}
+                >
+                  Connection settings
+                </Button>
               </>
             )}
           </div>
@@ -557,6 +518,11 @@ export function AgentChatPanel({
               </Button>
             </div>
           ) : null}
+          {selectionContextLabel ? (
+            <div className="kator-chat-context-pill" title={selectionContextLabel}>
+              {selectionContextLabel}
+            </div>
+          ) : null}
           <textarea
             ref={textareaRef}
             className="kator-chat-textarea"
@@ -587,7 +553,7 @@ export function AgentChatPanel({
                 onChange={onProviderChange}
               />
             ) : null}
-            <span className="kator-chat-input__model" title="Model (change in connection settings)">
+            <span className="kator-chat-input__model" title="Model (change in Settings → Agents)">
               {provider ? model || 'Set a model in connection settings' : ''}
             </span>
             {isRunning ? (

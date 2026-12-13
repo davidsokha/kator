@@ -9,7 +9,28 @@ import type {
   SafeScalar,
   TemplateId,
 } from '@kator/contracts';
+import {
+  CAPTION_STYLE_ATTR,
+  DEFAULT_CAPTION_STYLE,
+  MAX_CAPTION_CUES,
+  captionCueToClip,
+  clipToCaptionCue as captionOf,
+  isCaptionClip,
+  isCaptionTrack,
+  validateCaptionCue,
+  validateCaptionCues,
+  validateCaptionStyle,
+} from './captions.js';
 import { inferMediaKind, inferTrackKind } from './media-kind.js';
+import {
+  DUCK_ATTR,
+  FRAMING_ATTR,
+  MASKS_ATTR,
+  VOLUME_ATTR,
+  validateFraming,
+  validateMasks,
+  validatePercent,
+} from './reel.js';
 import {
   TEMPLATE_DURATION_ATTR,
   templateDurationSeconds,
@@ -388,6 +409,82 @@ export function validateEditCommand(raw: unknown): EditCommand {
     );
     return { kind: 'setOverride', clipId, elementId, property, value };
   }
+  if (kind === 'addTrack') {
+    assertExactKeys(raw, ['kind', 'trackId', 'trackKind'], 'addTrack command');
+    const trackId = assertSafeIdentifier(raw['trackId'], 'addTrack.trackId');
+    const trackKind = raw['trackKind'];
+    if (
+      trackKind !== 'video' &&
+      trackKind !== 'audio' &&
+      trackKind !== 'overlay' &&
+      trackKind !== 'captions'
+    ) {
+      throw new CoreValidationError('UNSUPPORTED_MUTATION', 'addTrack.trackKind is not supported');
+    }
+    // A track's kind is read from its ID everywhere, so the ID must say the same thing.
+    if (inferTrackKind(trackId) !== (trackKind === 'captions' ? 'overlay' : trackKind)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Track id "${trackId}" does not name a ${trackKind} track (use v2, a2, t1 or t-captions)`,
+      );
+    }
+    return { kind, trackId, trackKind };
+  }
+  if (kind === 'removeTrack') {
+    assertExactKeys(raw, ['kind', 'trackId'], 'removeTrack command');
+    return { kind, trackId: assertSafeIdentifier(raw['trackId'], 'removeTrack.trackId') };
+  }
+  if (kind === 'setFraming') {
+    assertExactKeys(raw, ['kind', 'clipId', 'framing'], 'setFraming command');
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setFraming.clipId'),
+      framing: raw['framing'] === null ? null : validateFraming(raw['framing']),
+    };
+  }
+  if (kind === 'setMasks') {
+    assertExactKeys(raw, ['kind', 'clipId', 'masks'], 'setMasks command');
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setMasks.clipId'),
+      masks: validateMasks(raw['masks']),
+    };
+  }
+  if (kind === 'setClipAudio') {
+    assertExactKeys(raw, ['kind', 'clipId', 'volume', 'duckOthers'], 'setClipAudio command');
+    const duck = raw['duckOthers'];
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setClipAudio.clipId'),
+      volume: validatePercent(raw['volume'], 'setClipAudio.volume'),
+      duckOthers: duck === null ? null : validatePercent(duck, 'setClipAudio.duckOthers'),
+    };
+  }
+  if (kind === 'setCaptions') {
+    assertExactKeys(raw, ['kind', 'trackId', 'cues', 'style'], 'setCaptions command');
+    return {
+      kind,
+      trackId: assertSafeIdentifier(raw['trackId'], 'setCaptions.trackId'),
+      cues: validateCaptionCues(raw['cues']),
+      style: validateCaptionStyle(raw['style']),
+    };
+  }
+  if (kind === 'setCaption') {
+    assertExactKeys(raw, ['kind', 'trackId', 'cue'], 'setCaption command');
+    return {
+      kind,
+      trackId: assertSafeIdentifier(raw['trackId'], 'setCaption.trackId'),
+      cue: validateCaptionCue(raw['cue']),
+    };
+  }
+  if (kind === 'setCaptionStyle') {
+    assertExactKeys(raw, ['kind', 'trackId', 'style'], 'setCaptionStyle command');
+    return {
+      kind,
+      trackId: assertSafeIdentifier(raw['trackId'], 'setCaptionStyle.trackId'),
+      style: validateCaptionStyle(raw['style']),
+    };
+  }
   throw new CoreValidationError(
     'UNSUPPORTED_MUTATION',
     `Unsupported EditCommand kind "${String(kind)}"`,
@@ -545,6 +642,82 @@ function joinComparableAttrs(clip: ParsedClip): Record<string, string | true> {
   return rest;
 }
 
+function requireTrack(tracks: readonly MutableTrack[], trackId: string): MutableTrack {
+  const track = tracks.find((t) => t.id === trackId);
+  if (!track) throw new CoreValidationError('UNSUPPORTED_MUTATION', `Unknown track "${trackId}"`);
+  return track;
+}
+
+function assertTrackUnlocked(track: MutableTrack): void {
+  if (track.locked) {
+    throw new CoreValidationError('LOCKED_PROPERTY', `Track "${track.id}" is locked`);
+  }
+}
+
+/**
+ * Adds a track above the ones it must cover: pictures above pictures, titles above pictures and
+ * captions above everything. Track order is drawing order.
+ */
+function insertTrack(tracks: MutableTrack[], track: MutableTrack, kind: string): void {
+  const kindOf = (t: MutableTrack) =>
+    isCaptionTrack(t) ? 'captions' : inferTrackKind(t.id, t.clips[0]?.tag);
+  const below: Record<string, readonly string[]> = {
+    video: ['video'],
+    overlay: ['video', 'overlay'],
+    captions: ['video', 'overlay', 'captions'],
+    audio: ['video', 'overlay', 'captions', 'audio'],
+  };
+  const under = below[kind] ?? [];
+  let index = 0;
+  tracks.forEach((t, i) => {
+    if (under.includes(kindOf(t))) index = i + 1;
+  });
+  tracks.splice(index, 0, track);
+}
+
+function addTrack(tracks: MutableTrack[], trackId: string, kind: string, style?: string): void {
+  if (tracks.some((t) => t.id === trackId)) {
+    throw new CoreValidationError('UNSUPPORTED_MUTATION', `Track "${trackId}" already exists`);
+  }
+  if (tracks.length >= 24) {
+    throw new CoreValidationError('UNSUPPORTED_MUTATION', 'A project can hold at most 24 tracks');
+  }
+  if (kind === 'captions' && tracks.some(isCaptionTrack)) {
+    throw new CoreValidationError('UNSUPPORTED_MUTATION', 'The project already has captions');
+  }
+  const attrs: Record<string, string | true> =
+    kind === 'captions'
+      ? { [CAPTION_STYLE_ATTR]: style ?? canonicalJson(DEFAULT_CAPTION_STYLE) }
+      : {};
+  insertTrack(tracks, { id: trackId, locked: false, attrs, clips: [] }, kind);
+}
+
+/** Replaces or removes one attribute on a footage or audio clip. */
+function setClipAttrs(
+  tracks: MutableTrack[],
+  metadata: ProjectMetadata,
+  clipId: string,
+  property: string,
+  tags: readonly ParsedClip['tag'][],
+  values: Readonly<Record<string, string | null>>,
+): void {
+  const loc = findClipLocation(tracks, clipId);
+  if (!loc) throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${clipId}"`);
+  assertNotLocked(metadata, loc.track, clipId, property);
+  if (!tags.includes(loc.clip.tag)) {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      `"${property}" does not apply to clip "${clipId}"`,
+    );
+  }
+  const attrs: Record<string, string | true> = { ...loc.clip.attrs };
+  for (const [key, value] of Object.entries(values)) {
+    if (value === null) delete attrs[key];
+    else attrs[key] = value;
+  }
+  loc.track.clips[loc.clipIndex] = updateClipRecord(loc.clip, { attrs });
+}
+
 function applySingleCommand(
   tracks: MutableTrack[],
   metadata: ProjectMetadata,
@@ -569,6 +742,131 @@ function applySingleCommand(
       if (value === true) track.attrs[flag] = true;
       else if (value === false) delete track.attrs[flag];
     }
+    return;
+  }
+  if (cmd.kind === 'addTrack') {
+    addTrack(tracks, cmd.trackId, cmd.trackKind);
+    return;
+  }
+  if (cmd.kind === 'removeTrack') {
+    const track = requireTrack(tracks, cmd.trackId);
+    assertTrackUnlocked(track);
+    if (track.clips.length && !isCaptionTrack(track)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Track "${cmd.trackId}" still holds clips`,
+      );
+    }
+    for (const clip of track.clips) {
+      if (metadata.locks.some((lock) => lock.clipId === clip.id)) {
+        throw new CoreValidationError('LOCKED_PROPERTY', `Caption "${clip.id}" is locked`);
+      }
+      affected.add(clip.id);
+    }
+    tracks.splice(tracks.indexOf(track), 1);
+    return;
+  }
+  if (cmd.kind === 'setFraming') {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setFraming', ['video', 'img'], {
+      [FRAMING_ATTR]: cmd.framing ? canonicalJson(cmd.framing) : null,
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setMasks') {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setMasks', ['video', 'img'], {
+      [MASKS_ATTR]: cmd.masks.length ? canonicalJson(cmd.masks) : null,
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setClipAudio') {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipAudio', ['video', 'audio'], {
+      [VOLUME_ATTR]: cmd.volume === 100 ? null : String(cmd.volume),
+      [DUCK_ATTR]: cmd.duckOthers === null ? null : String(cmd.duckOthers),
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setCaptionStyle') {
+    const track = requireTrack(tracks, cmd.trackId);
+    assertTrackUnlocked(track);
+    if (!isCaptionTrack(track)) {
+      throw new CoreValidationError('UNSUPPORTED_MUTATION', 'Only a caption track has this style');
+    }
+    track.attrs[CAPTION_STYLE_ATTR] = canonicalJson(cmd.style);
+    return;
+  }
+  if (cmd.kind === 'setCaptions') {
+    let track = tracks.find((t) => t.id === cmd.trackId);
+    if (!track) {
+      if (inferTrackKind(cmd.trackId) !== 'overlay') {
+        throw new CoreValidationError('UNSUPPORTED_MUTATION', 'Caption track ids start with "t"');
+      }
+      addTrack(tracks, cmd.trackId, 'captions');
+      track = requireTrack(tracks, cmd.trackId);
+    } else if (!isCaptionTrack(track)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Track "${cmd.trackId}" does not hold captions`,
+      );
+    }
+    assertTrackUnlocked(track);
+    const previous = new Map(track.clips.map((clip) => [clip.id, clip]));
+    const next = cmd.cues.map(captionCueToClip);
+    // Replacing the list must not change, drop or take over a caption someone locked.
+    for (const lock of metadata.locks) {
+      const before = previous.get(lock.clipId);
+      const after = next.find((clip) => clip.id === lock.clipId);
+      if (
+        (before || after) &&
+        (!before || !after || canonicalJson(captionOf(before)) !== canonicalJson(captionOf(after)))
+      ) {
+        throw new CoreValidationError('LOCKED_PROPERTY', `Caption "${lock.clipId}" is locked`);
+      }
+    }
+    track.clips = [];
+    for (const clip of next) {
+      if (findClipLocation(tracks, clip.id)) {
+        throw new CoreValidationError(
+          'UNSUPPORTED_MUTATION',
+          `Clip id "${clip.id}" is already used on another track`,
+        );
+      }
+      const before = previous.get(clip.id);
+      if (!before || canonicalJson(captionOf(before)) !== canonicalJson(captionOf(clip))) {
+        affected.add(clip.id);
+      }
+      previous.delete(clip.id);
+    }
+    for (const removed of previous.keys()) affected.add(removed);
+    track.clips = next;
+    track.attrs[CAPTION_STYLE_ATTR] = canonicalJson(cmd.style);
+    return;
+  }
+  if (cmd.kind === 'setCaption') {
+    const track = requireTrack(tracks, cmd.trackId);
+    if (!isCaptionTrack(track)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Track "${cmd.trackId}" does not hold captions`,
+      );
+    }
+    assertNotLocked(metadata, track, cmd.cue.clipId, 'setCaption');
+    const existing = findClipLocation(tracks, cmd.cue.clipId);
+    if (existing && existing.track !== track) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `Clip id "${cmd.cue.clipId}" is already used on another track`,
+      );
+    }
+    if (!existing && track.clips.length >= MAX_CAPTION_CUES) {
+      throw new CoreValidationError('UNSUPPORTED_MUTATION', 'The caption track is full');
+    }
+    const clip = captionCueToClip(cmd.cue);
+    if (existing) track.clips[existing.clipIndex] = clip;
+    else track.clips.push(clip);
+    affected.add(clip.id);
     return;
   }
   if (cmd.kind === 'removeClip') {
@@ -646,7 +944,7 @@ function applySingleCommand(
         );
       }
       assertWithinSourceBounds(cmd.sourceIn, cmd.sourceOut, asset.duration);
-    } else {
+    } else if (!isCaptionClip(loc.clip)) {
       assertTemplateTrim(loc.clip, cmd.sourceIn, cmd.sourceOut);
     }
     loc.track.clips[loc.clipIndex] = updateClipRecord(loc.clip, {
@@ -754,6 +1052,12 @@ function applySingleCommand(
     }
     assertNotLocked(metadata, loc.track, cmd.clipId, 'move');
     assertNotLocked(metadata, targetTrack, cmd.clipId, 'move');
+    if (isCaptionClip(loc.clip) !== isCaptionTrack(targetTrack)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'Captions stay on the caption track, and only captions can go there',
+      );
+    }
     if (rationalTimeToSeconds(cmd.at) < 0) {
       throw new CoreValidationError('SOURCE_RANGE_OUT_OF_BOUNDS', 'Clip position at cannot be < 0');
     }
@@ -778,6 +1082,12 @@ function applySingleCommand(
       );
     }
     assertNotLocked(metadata, targetTrack, cmd.clipId, 'applyTemplate');
+    if (isCaptionTrack(targetTrack)) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'A caption track holds only captions; add titles to another track',
+      );
+    }
 
     const existingLoc = findClipLocation(tracks, cmd.clipId);
     if (existingLoc && existingLoc.track.id !== targetTrack.id) {

@@ -27,7 +27,7 @@ import {
 } from '@kator/core';
 import { resolveContainedPath } from '../security.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
-import { sha256FileContents } from '../media-import.js';
+import { sha256FileContents, type ImportedAsset } from '../media-import.js';
 
 export type CrashFaultStage =
   'before_rename' | 'after_rename_before_git' | 'after_git_before_journal_commit';
@@ -505,6 +505,84 @@ export class ProjectManager {
     });
   }
 
+  /**
+   * Registers probed originals in the project as one revision. Files stay where they are. A file
+   * whose contents are already registered is not added twice; if the registered copy has gone
+   * missing, it is relinked to the new location. Registering media never changes the
+   * composition, so it applies on top of any edit saved while the files were being read.
+   */
+  async importMedia(input: {
+    readonly requestId: string;
+    readonly assets: readonly (Omit<ImportedAsset, 'record'> & {
+      readonly record: Omit<ImportedAsset['record'], 'assetId' | 'aliasPath'>;
+      readonly name: string;
+    })[];
+    /** Frame rate for an empty project, taken from its first video. */
+    readonly timebase?: ProjectMetadata['defaultTimebase'] | undefined;
+  }): Promise<{
+    readonly result: AppliedMutationResult | null;
+    readonly importedIds: readonly string[];
+    readonly existingIds: readonly string[];
+    readonly relinkedIds: readonly string[];
+  }> {
+    return this.runSerialized(() => {
+      const { metadata, filmHtml, document } = this.readState();
+      this.assertReconciled(metadata.projectId);
+      const assets = [...metadata.assets];
+      const importedIds: string[] = [];
+      const existingIds: string[] = [];
+      const relinkedIds: string[] = [];
+      let nextNumber =
+        Math.max(0, ...assets.map((a) => Number(/^asset-(\d+)$/.exec(a.assetId)?.[1] ?? 0))) + 1;
+
+      for (const { record, name } of input.assets) {
+        const index = assets.findIndex((a) => a.sha256 === record.sha256);
+        const known = assets[index];
+        if (known) {
+          if (!fs.existsSync(known.locator)) {
+            assets[index] = { ...known, locator: record.locator };
+            relinkedIds.push(known.assetId);
+          } else {
+            existingIds.push(known.assetId);
+          }
+          continue;
+        }
+        const { name: stem, ext } = path.parse(name);
+        const taken = new Set(assets.map((a) => a.aliasPath.toLowerCase()));
+        let aliasPath = `assets/originals/${name}`;
+        for (let n = 2; taken.has(aliasPath.toLowerCase()); n += 1) {
+          aliasPath = `assets/originals/${stem} (${String(n)})${ext}`;
+        }
+        const assetId = `asset-${String(nextNumber).padStart(2, '0')}`;
+        nextNumber += 1;
+        assets.push({ ...record, assetId, aliasPath });
+        importedIds.push(assetId);
+      }
+      if (!importedIds.length && !relinkedIds.length) {
+        return { result: null, importedIds, existingIds, relinkedIds };
+      }
+
+      const empty = document.tracks.every((track) => track.clips.length === 0);
+      const hadVideo = metadata.assets.some((a) => a.width > 0 && a.duration.rateNumerator !== 1);
+      const result = this.commitRevision({
+        metadata: {
+          ...metadata,
+          assets,
+          ...(input.timebase && empty && !hadVideo ? { defaultTimebase: input.timebase } : {}),
+        },
+        nextFilmHtml: filmHtml,
+        shotFiles: {},
+        operationType: 'media_import',
+        authorKind: 'human',
+        sourceId: input.requestId,
+        requestId: input.requestId,
+        payloadHash: sha256Hex(canonicalJson([importedIds, relinkedIds, assets.length])),
+        summary: `Imported ${String(importedIds.length + relinkedIds.length)} media file(s)`,
+      });
+      return { result, importedIds, existingIds, relinkedIds };
+    });
+  }
+
   private saveReviewableProposal(input: {
     readonly proposalId: string;
     readonly sessionId: string | null;
@@ -832,8 +910,15 @@ export class ProjectManager {
       const restoredMetaRaw = JSON.parse(
         runGit(this.projectDir, ['show', `${targetCp.gitCommitSha}:project.json`]),
       ) as ProjectMetadata;
+      // Restoring an earlier edit does not un-import media: files registered since then stay in
+      // the library, where the restored composition simply does not use them.
+      const restoredAssetIds = new Set(restoredMetaRaw.assets.map((asset) => asset.assetId));
       const mergedMeta: ProjectMetadata = {
         ...restoredMetaRaw,
+        assets: [
+          ...restoredMetaRaw.assets,
+          ...metadata.assets.filter((asset) => !restoredAssetIds.has(asset.assetId)),
+        ],
         activeRevision: metadata.activeRevision,
       };
       parseFilmComposition(restoredHtml, mergedMeta.defaultTimebase);

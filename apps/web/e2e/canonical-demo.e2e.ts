@@ -148,7 +148,7 @@ test.describe('Canonical 30-second demonstration (offline validation)', () => {
 
       await page.setViewportSize({ width: 1280, height: 800 });
       await openEditor(page, { expectProject: false });
-      await expect(page.getByRole('button', { name: /^clip-01 on /i })).toBeVisible();
+      await expect(page.locator('.kator-timeline-clip[data-clip-id="clip-01"]')).toBeVisible();
       await waitForMediaSettled(page);
 
       const revBeforeReject = await project.revision();

@@ -5,12 +5,23 @@ import {
   KatorAgentRpcClient,
   alignLoopbackServerUrl,
   canApproveProposal,
+  validateLoopbackServerUrl,
+  type LibraryResponse,
+  type MediaImportProgress,
   type ProjectSnapshotResponse,
   type SessionSnapshotResponse,
 } from './agent-client.js';
 import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
+import type { CaptionImageLoader } from './editor/caption-overlay.js';
 import { EditorShell } from './editor/EditorShell.js';
+import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
+import type { ImportOutcome } from './editor/ImportDialog.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
+import type {
+  AgentSettingsConfig,
+  AgentSettingsDraft,
+  SettingsSectionId,
+} from './editor/SettingsDialog.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
 import {
   EMPTY_HISTORY,
@@ -29,7 +40,7 @@ import {
   type ProjectState,
   type QueuedEdit,
 } from './editor/optimistic-edit.js';
-import { describeEditError, type PlannedEdit } from './editor/edit-planning.js';
+import { describeEditError, planPlaceImported, type PlannedEdit } from './editor/edit-planning.js';
 import {
   buildLocalMediaWorkspaceView,
   isLocalFixtureRequested,
@@ -40,18 +51,13 @@ import {
   applyServerMediaUrls,
   markUnavailableMedia,
   projectSnapshotToWorkspaceView,
+  type RightPanelTab,
   type WorkspaceProjectView,
 } from './editor/workspace-store.js';
 import { KatorUiBridgeRegistry } from './ui/agent-bridge.js';
 import { NewChatIcon, SlidersIcon } from './ui/icons.js';
 import { createWindowClientId, startUiCommandLoop } from './ui/ui-command-loop.js';
-import {
-  EmptyState,
-  IconButton,
-  StatusBadge,
-  ToggleButton,
-  type SelectOption,
-} from './ui/primitives.js';
+import { EmptyState, IconButton, StatusBadge, type SelectOption } from './ui/primitives.js';
 
 /** The part of an accepted edit or restore response the editor shows immediately. */
 function isAcceptedMutation(
@@ -146,8 +152,12 @@ export function App() {
   const editQueueProcessingRef = useRef(false);
   // How many edits are waiting, for the "Saving…" indicator.
   const [pendingEdits, setPendingEdits] = useState(0);
-  // Connection settings start open: nothing is connected yet, and the panel closes them on connect.
-  const [agentSettingsOpen, setAgentSettingsOpen] = useState(true);
+  const [requestedSettings, setRequestedSettings] = useState<
+    { readonly section: SettingsSectionId; readonly seq: number } | undefined
+  >(undefined);
+  const openAgentSettings = useCallback(() => {
+    setRequestedSettings((prev) => ({ section: 'agents', seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
   // The server's latest accepted state while edits are queued.
   const confirmedRef = useRef<ProjectState | null>(null);
   // The state on screen, including queued edits; the base for the next edit.
@@ -157,6 +167,10 @@ export function App() {
   const [devMediaEntries, setDevMediaEntries] = useState<readonly DevLocalMediaEntry[]>([]);
   const [localFixture, setLocalFixture] = useState<WorkspaceProjectView | null>(null);
   const [rpcError, setRpcError] = useState<string | null>(null);
+  const [library, setLibrary] = useState<LibraryResponse | null>(null);
+  const [importProgress, setImportProgress] = useState<MediaImportProgress | null>(null);
+  const [exportJobId, setExportJobId] = useState<string | null>(null);
+  const [exportState, setExportState] = useState<ExportState>({ status: 'idle', progress: 0 });
   const [serverMediaUrls, setServerMediaUrls] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
@@ -198,23 +212,39 @@ export function App() {
         if (!response.ok) return null;
         return (await response.json()) as {
           serverUrl?: string;
-          projectId?: string;
+          projectId?: string | null;
           token?: string;
         };
       })
       .then(async (conn) => {
-        if (cancelled || !conn?.serverUrl || !conn.projectId || !conn.token) return;
+        if (cancelled || !conn?.serverUrl || !conn.token) return;
         const alignedServerUrl = alignLoopbackServerUrl(conn.serverUrl, window.location.hostname);
         setServerUrl(alignedServerUrl);
-        setProjectId(conn.projectId);
         setToken(conn.token);
         const autoClient = new KatorAgentRpcClient({
           baseUrl: alignedServerUrl,
           capabilityToken: conn.token,
         });
-        const snap = await autoClient.getProjectSnapshot(conn.projectId);
-        if (!cancelled) {
+        const show = async (id: string) => {
+          const snap = await autoClient.getProjectSnapshot(id);
+          if (cancelled) return;
+          setProjectId(id);
           setProjectSnap(snap);
+        };
+        if (conn.projectId) {
+          setProjectId(conn.projectId);
+          try {
+            await show(conn.projectId);
+            return;
+          } catch {
+            // The server may have another project open by now; ask it.
+          }
+        }
+        const opened = await autoClient.getLibrary();
+        if (opened.projectId) await show(opened.projectId);
+        else if (!cancelled) {
+          setProjectId('');
+          setLibrary(opened);
         }
       })
       .catch(() => {});
@@ -416,14 +446,8 @@ export function App() {
             await handleRefreshProject();
           }
         })
-        .catch((err) => {
-          if (cancelled) return;
-          setExportJobId(null);
-          setExportState({
-            status: 'failed',
-            progress: 0,
-            error: err instanceof Error ? err.message : String(err),
-          });
+        .catch((err: unknown) => {
+          if (!cancelled) setRpcError(err instanceof Error ? err.message : String(err));
         });
     }, 180);
 
@@ -549,6 +573,102 @@ export function App() {
     turnStartedAtRef.current = null;
     setTurnStartedAtMs(null);
     lastProcessedSeqRef.current = 0;
+  }
+
+  async function refreshLibrary() {
+    if (!client) return;
+    try {
+      setLibrary(await client.getLibrary());
+    } catch (err) {
+      setRpcError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** Shows a project the server has just opened; nothing of the previous one is kept. */
+  async function showOpenedProject(openedId: string) {
+    if (!client) return;
+    const snap = await client.getProjectSnapshot(openedId);
+    updateHistory(EMPTY_HISTORY);
+    acceptedHistoryState.current = null;
+    confirmedRef.current = null;
+    snapVersionRef.current += 1;
+    setEditError(null);
+    setMediaGrantError(null);
+    setServerMediaUrls(new Map());
+    setUnavailableMediaIds(new Set());
+    setSelectedProposalId(null);
+    setExportJobId(null);
+    setExportState({ status: 'idle', progress: 0 });
+    handleNewChat();
+    setProjectId(openedId);
+    setProjectSnap(snap);
+    void refreshLibrary();
+  }
+
+  function assertCanSwitchProject() {
+    if (editQueueRef.current.length > 0)
+      throw new Error('Wait for the last edit to finish saving.');
+    if (exportJobId) throw new Error('Wait for the export to finish, or cancel it first.');
+  }
+
+  /** Links files into the project and, when asked, places them on the timeline. */
+  async function handleImportMedia(
+    paths: readonly string[],
+    placeOnTimeline: boolean,
+  ): Promise<ImportOutcome> {
+    if (!client || !projectSnap) throw new Error('Open a project first.');
+    if (mutationInFlightRef.current || editQueueRef.current.length > 0) {
+      throw new Error('Wait for the last edit to finish saving, then import again.');
+    }
+    const { projectId: activeProjectId, activeRevision: baseRevision } = projectSnap.metadata;
+    mutationInFlightRef.current = true;
+    setImportProgress(null);
+    const poll = window.setInterval(() => {
+      void client
+        .getImportProgress(activeProjectId)
+        .then((progress) => setImportProgress(progress))
+        .catch(() => {});
+    }, 400);
+    let view: WorkspaceProjectView | null = null;
+    let placeIds: readonly string[] = [];
+    let outcome: ImportOutcome;
+    try {
+      const imported = await client.importMedia(activeProjectId, baseRevision, paths);
+      outcome = {
+        unreadable: imported.unreadable,
+        alreadyThere: imported.existingIds.length,
+      };
+      placeIds = [...imported.importedIds, ...imported.existingIds];
+      const state = imported.result ?? displayRef.current;
+      if (imported.result) {
+        // The timeline is unchanged, so steps that undo by restoring still apply to it.
+        const stateId = historyStateId(baseRevision);
+        acceptedHistoryState.current = {
+          revision: imported.result.metadata.activeRevision,
+          stateId,
+        };
+        showProjectState(imported.result.metadata, imported.result.document);
+      }
+      if (imported.relinkedIds.length > 0) setMediaGrantNonce((value) => value + 1);
+      if (state) {
+        view = projectSnapshotToWorkspaceView({
+          metadata: state.metadata,
+          document: state.document,
+        });
+      }
+    } finally {
+      window.clearInterval(poll);
+      setImportProgress(null);
+      mutationInFlightRef.current = false;
+    }
+    if (placeOnTimeline && view && placeIds.length > 0) {
+      const plan = planPlaceImported(view, placeIds);
+      if (plan.ok) enqueueEdit(plan.commands, 'edit');
+      else setEditError(plan.reason);
+    } else {
+      void handleRefreshProject();
+    }
+    return outcome;
   }
 
   async function handleCancelSession() {
@@ -911,6 +1031,7 @@ export function App() {
 
   const snapMetadata = projectSnap?.metadata;
   const snapDocument = projectSnap?.document;
+  const snapTemplateProps = projectSnap?.templateProps;
   const workspaceProject = useMemo(
     () =>
       snapMetadata
@@ -920,6 +1041,7 @@ export function App() {
                 projectSnapshotToWorkspaceView({
                   metadata: snapMetadata,
                   ...(snapDocument ? { document: snapDocument } : {}),
+                  ...(snapTemplateProps ? { templateProps: snapTemplateProps } : {}),
                 }),
                 serverMediaUrls,
               ),
@@ -931,6 +1053,7 @@ export function App() {
     [
       snapMetadata,
       snapDocument,
+      snapTemplateProps,
       serverMediaUrls,
       unavailableMediaIds,
       devMediaEntries,
@@ -948,7 +1071,7 @@ export function App() {
   }, [projectSnap?.proposals, sessionSnap?.proposals]);
   const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null);
   const [requestedRightTab, setRequestedRightTab] = useState<
-    { readonly tab: 'inspector' | 'agent' | 'review'; readonly seq: number } | undefined
+    { readonly tab: RightPanelTab; readonly seq: number } | undefined
   >(undefined);
   const activeProposal =
     (selectedProposalId
@@ -1046,7 +1169,7 @@ export function App() {
     unavailableMediaIds,
   ]);
 
-  const handleRightTabChange = useCallback((tab: 'inspector' | 'agent' | 'review') => {
+  const handleRightTabChange = useCallback((tab: RightPanelTab) => {
     if (tab !== 'review') setReviewPreviewMode('before');
   }, []);
   const approveGate = activeProposal
@@ -1069,28 +1192,27 @@ export function App() {
       >
         <NewChatIcon size={16} />
       </IconButton>
-      <ToggleButton
-        variant="ghost"
-        className="kator-btn--icon"
-        pressed={agentSettingsOpen}
+      <IconButton
         aria-label="Connection settings"
         title="Connection settings"
-        onClick={() => setAgentSettingsOpen((prev) => !prev)}
+        onClick={openAgentSettings}
       >
         <SlidersIcon size={16} />
-      </ToggleButton>
+      </IconButton>
     </>
   );
 
+  const [selectionContextLabel, setSelectionContextLabel] = useState<string | null>(null);
+
   const agentSlot = (
     <AgentChatPanel
-      settingsOpen={agentSettingsOpen}
-      onSettingsOpenChange={setAgentSettingsOpen}
+      onOpenConnectionSettings={openAgentSettings}
       providerOptions={providerOptions}
       provider={provider}
       model={model}
       prompt={prompt}
       consentGranted={consentGranted}
+      selectionContextLabel={selectionContextLabel}
       serverUrl={serverUrl}
       projectId={projectId}
       token={token}
@@ -1217,10 +1339,10 @@ export function App() {
 
       {projectSnap && projectSnap.checkpoints.length > 0 ? (
         <div className="kator-surface-box kator-stack" aria-label="Checkpoints">
-          <div className="kator-mono">Checkpoints ({projectSnap.checkpoints.length})</div>
+          <div className="kator-num">Checkpoints ({projectSnap.checkpoints.length})</div>
           {projectSnap.checkpoints.slice(0, 5).map((cp) => (
             <div key={cp.checkpointId} className="kator-row">
-              <span className="kator-mono">{cp.revisionId}</span>
+              <span className="kator-num">{cp.revisionId}</span>
               <button
                 type="button"
                 className="kator-btn"
@@ -1238,14 +1360,6 @@ export function App() {
     </div>
   );
 
-  const [exportJobId, setExportJobId] = useState<string | null>(null);
-  const [exportState, setExportState] = useState<{
-    readonly status: 'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
-    readonly progress: number;
-    readonly outputPath?: string | undefined;
-    readonly error?: string | undefined;
-  }>({ status: 'idle', progress: 0 });
-
   useEffect(() => {
     if (!client || !projectSnap || !exportJobId || exportState.status !== 'running') {
       return undefined;
@@ -1261,6 +1375,7 @@ export function App() {
             progress: job.progress,
             outputPath: job.outputPath,
             error: job.error,
+            fileUrl: job.downloadPath ? client.signedUrl(job.downloadPath) : undefined,
           });
           if (job.status !== 'running') {
             setExportJobId(null);
@@ -1282,29 +1397,38 @@ export function App() {
     };
   }, [client, projectSnap, exportJobId, exportState.status]);
 
-  const handleStartExport = useCallback(() => {
-    if (!client || !projectSnap || pendingEdits > 0 || hasUnreconciled) return;
-    setExportState({ status: 'running', progress: 0 });
-    void client
-      .startExport(projectSnap.metadata.projectId, projectSnap.metadata.activeRevision)
-      .then((job) => {
-        setExportJobId(job.jobId);
-        setExportState({
-          status: job.status,
-          progress: job.progress,
-          outputPath: job.outputPath,
-          error: job.error,
+  const handleStartExport = useCallback(
+    (options: ExportOptions = {}) => {
+      if (!client || !projectSnap || pendingEdits > 0 || hasUnreconciled) return;
+      setExportState({ status: 'running', progress: 0 });
+      const outputFilename =
+        options.outputFilename ?? exportFilename(projectSnap.metadata.name) ?? undefined;
+      void client
+        .startExport(projectSnap.metadata.projectId, projectSnap.metadata.activeRevision, {
+          ...(outputFilename ? { outputFilename } : {}),
+          ...(options.range ? { range: options.range } : {}),
+        })
+        .then((job) => {
+          setExportJobId(job.jobId);
+          setExportState({
+            status: job.status,
+            progress: job.progress,
+            outputPath: job.outputPath,
+            error: job.error,
+            fileUrl: job.downloadPath ? client.signedUrl(job.downloadPath) : undefined,
+          });
+        })
+        .catch((err) => {
+          setExportJobId(null);
+          setExportState({
+            status: 'failed',
+            progress: 0,
+            error: err instanceof Error ? err.message : String(err),
+          });
         });
-      })
-      .catch((err) => {
-        setExportJobId(null);
-        setExportState({
-          status: 'failed',
-          progress: 0,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-  }, [client, projectSnap, pendingEdits, hasUnreconciled]);
+    },
+    [client, projectSnap, pendingEdits, hasUnreconciled],
+  );
 
   const handleCancelExport = useCallback(() => {
     if (!client || !projectSnap || !exportJobId) return;
@@ -1350,13 +1474,79 @@ export function App() {
     [client, templateProjectId, activeProposal, activeComparison?.stale],
   );
 
+  const loadCaptionImage = useMemo<CaptionImageLoader | undefined>(
+    () =>
+      client && templateProjectId
+        ? (input, signal) => client.renderCaption(templateProjectId, input, signal)
+        : undefined,
+    [client, templateProjectId],
+  );
+
+  const agentBusyReason = agentRunning
+    ? 'Stop or wait for the current agent turn before changing connection settings.'
+    : pendingEdits > 0 || mutationInFlightRef.current || editQueueRef.current.length > 0
+      ? 'Wait for pending edits to finish saving before changing connection settings.'
+      : exportState.status === 'running' || Boolean(exportJobId)
+        ? 'Wait for the export to finish or cancel it before changing connection settings.'
+        : importProgress !== null
+          ? 'Wait for the media import to finish before changing connection settings.'
+          : hasUnreconciled
+            ? 'Reconcile recovery state before changing connection settings.'
+            : null;
+
+  const agentSettingsConfig: AgentSettingsConfig = {
+    serverUrl,
+    projectId,
+    token,
+    provider,
+    model,
+    providerOptions,
+    connected: Boolean(projectSnap),
+    busyReason: agentBusyReason,
+    onApply: async (draft: AgentSettingsDraft) => {
+      if (agentBusyReason) {
+        throw new Error(agentBusyReason);
+      }
+      const urlCheck = validateLoopbackServerUrl(draft.serverUrl);
+      if (!urlCheck.ok) {
+        throw new Error(urlCheck.error);
+      }
+      const nextServerUrl = urlCheck.url;
+      const nextProjectId = draft.projectId.trim();
+      const nextToken = draft.token;
+      const connectionChanged =
+        nextServerUrl !== serverUrl || nextProjectId !== projectId || nextToken !== token;
+      const providerChanged = draft.provider !== provider;
+
+      if (connectionChanged || providerChanged) {
+        setConsentedProvider(null);
+      }
+      setServerUrl(nextServerUrl);
+      setProjectId(nextProjectId);
+      setToken(nextToken);
+      if (draft.provider) {
+        setSelection({ provider: draft.provider, model: draft.model });
+      }
+      setRpcError(null);
+      const nextClient = new KatorAgentRpcClient({
+        baseUrl: nextServerUrl,
+        capabilityToken: nextToken,
+      });
+      const snap = await nextClient.getProjectSnapshot(nextServerUrl ? nextProjectId : '');
+      setProjectSnap(snap);
+    },
+  };
+
   return (
     <EditorShell
       initialProject={workspaceProject}
       previewProject={proposedWorkspaceProject}
       onRightTabChange={handleRightTabChange}
       requestedRightTab={requestedRightTab}
+      onSelectionSummaryChange={setSelectionContextLabel}
+      hasReviewableProposal={Boolean(activeProposal && activeProposal.status === 'reviewable')}
       agentSlot={agentSlot}
+      agentBusy={agentRunning}
       reviewSlot={reviewSlot}
       canUndo={Boolean(
         client &&
@@ -1400,6 +1590,31 @@ export function App() {
       }
       onCancelExport={exportJobId ? handleCancelExport : undefined}
       loadTemplateImage={loadTemplateImage}
+      loadCaptionImage={loadCaptionImage}
+      projects={
+        client && (projectSnap || library)
+          ? {
+              library,
+              listFolder: (dir) => client.listFolder(dir),
+              onCreate: async (input) => {
+                assertCanSwitchProject();
+                await showOpenedProject((await client.createProject(input)).projectId);
+              },
+              onOpen: async (path) => {
+                assertCanSwitchProject();
+                await showOpenedProject((await client.openProject(path)).projectId);
+              },
+              onRefresh: () => void refreshLibrary(),
+            }
+          : undefined
+      }
+      importing={
+        client && projectSnap
+          ? { progress: importProgress, onImport: handleImportMedia }
+          : undefined
+      }
+      agentSettings={agentSettingsConfig}
+      requestedSettings={requestedSettings}
     />
   );
 }

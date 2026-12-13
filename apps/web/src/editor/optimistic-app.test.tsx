@@ -161,7 +161,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const clip = (id: string) => screen.queryByRole('button', { name: new RegExp(`^${id} on v1`) });
+// Clips are labelled with their media name, so find them by ID.
+const clip = (id: string) => document.querySelector<HTMLElement>(`[data-clip-id="${id}"]`);
 const leftOf = (id: string) => clip(id)?.style.left;
 
 async function openProjectAndSelect(id: string) {
@@ -336,7 +337,7 @@ describe('checkpoint-backed deletion undo', () => {
 describe('provider availability from the connected server', () => {
   it('disables agent messaging when the normal project has no providers', async () => {
     await openProjectAndSelect('clip-01');
-    fireEvent.click(screen.getByRole('tab', { name: 'Agent' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
     expect(screen.getByRole('heading', { name: 'No agent providers available' })).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: 'Agent provider' })).toBeNull();
     expect(
@@ -347,7 +348,7 @@ describe('provider availability from the connected server', () => {
   it('shows the configured provider without a mock or a preselected model', async () => {
     server.availableProviders = ['claude'];
     await openProjectAndSelect('clip-01');
-    fireEvent.click(screen.getByRole('tab', { name: 'Agent' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
     expect(screen.getByRole('combobox', { name: 'Agent provider' }).textContent).toContain(
       'Claude Code CLI',
     );

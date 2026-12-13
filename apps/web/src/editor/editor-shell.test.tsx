@@ -65,14 +65,13 @@ describe('EditorShell accessible workspace rendering', () => {
     expect(html).toContain('<header class="kator-editor-header">');
     expect(html).toContain('<main class="kator-center-column" aria-label="Editor workspace">');
     expect(html).toContain('aria-label="Media panel"');
-    expect(html).toContain('aria-label="Inspector and agent panel"');
+    expect(html).toContain('aria-label="Inspector panel"');
     expect(html).not.toContain('kator-editor-statusbar');
     expect(html).toContain('role="tablist"');
     expect(html).toContain('role="tab"');
     expect(html).toContain('role="separator"');
     expect(html).toContain('No project open');
-    expect(html).toContain('Preview inactive — no project loaded.');
-    expect(html).toContain('Unavailable');
+    expect(html).toContain('Not connected');
   });
 
   it('renders populated timeline clips with locked and missing media indicators', () => {
@@ -90,17 +89,15 @@ describe('EditorShell accessible workspace rendering', () => {
     expect(html).toMatch(/aria-label="Mute [^"]+" aria-pressed="true"/);
   });
 
-  it('mounts optional Gate 3 agentSlot and reviewSlot inside the right panel', () => {
+  it('mounts the reviewSlot inside the right panel', () => {
     const html = renderToStaticMarkup(
       <EditorShell
         initialProject={POPULATED_PROJECT}
         serverStatusLabel="Server: connected (127.0.0.1:4173)"
-        agentSlot={<div>Gate 3 Agent Session Controls</div>}
         reviewSlot={<div>Gate 3 Staged Proposal Review</div>}
       />,
     );
 
-    expect(html).toContain('Gate 3 Agent Session Controls');
     expect(html).toContain('Gate 3 Staged Proposal Review');
   });
 });

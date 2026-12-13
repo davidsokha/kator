@@ -48,7 +48,7 @@ test.describe('agent UI tools across two windows', () => {
       await expect(patternC(pageTwo)).toHaveAttribute('aria-selected', 'false');
 
       // Window 1 asks the agent to move its view.
-      await pageOne.getByRole('tab', { name: 'Agent' }).click();
+      await pageOne.getByRole('tab', { name: /^Agent/ }).click();
       const allow = pageOne.getByRole('group', { name: 'Agent permission' }).getByRole('button', {
         name: 'Allow',
       });

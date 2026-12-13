@@ -6,6 +6,7 @@ import {
   describeEditError,
   nextClipId,
   pixelsToFrames,
+  planApplyTemplate,
   planInsertMedia,
   planEditIntent,
   planMove,
@@ -225,6 +226,43 @@ describe('insert and remove planning', () => {
         'asset-01',
         'v1',
         0,
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('plans applyTemplate for lower-third subtitles and refuses empty text or locked tracks', () => {
+    const project = view();
+    const plan = planApplyTemplate(project, {
+      templateId: 'lower_third',
+      frame: 48,
+      durationSeconds: 3,
+      text: 'Sokha',
+      subtitle: 'Episode 1 opening',
+    });
+    expect(plan.ok).toBe(true);
+    if (plan.ok) {
+      // Titles go above the picture, on their own track.
+      expect(plan.commands.map((command) => command.kind)).toEqual(['addTrack', 'applyTemplate']);
+      expect(plan.preview).toEqual({ start: 48, length: 72 });
+    }
+    expect(
+      planApplyTemplate(project, {
+        templateId: 'editorial_title',
+        frame: 0,
+        durationSeconds: 2,
+        text: '   ',
+      }).ok,
+    ).toBe(false);
+    expect(
+      planApplyTemplate(
+        { ...project, tracks: project.tracks.map((t) => ({ ...t, locked: true })) },
+        {
+          templateId: 'callout',
+          frame: 0,
+          durationSeconds: 2,
+          text: 'Note',
+          anchor: 'top-right',
+        },
       ).ok,
     ).toBe(false);
   });

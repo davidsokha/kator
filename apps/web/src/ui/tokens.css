@@ -9,29 +9,54 @@
   --kator-lime: #d3ef8d;
   --kator-chalk: #f0f2e9;
 
-  /* Semantic workspace surfaces (docs/09-ux-ui-guidelines.md) */
-  --kator-preview-surround: #111211;
+  /* Semantic workspace surfaces: true neutral greys, so nothing tints how footage is seen
+     (docs/09-ux-ui-guidelines.md). Lime is kept for the Export action and the brand mark. */
+  --kator-preview-surround: #0f0f0f;
   /* Monitor backdrop: the same surface as the panels, so the monitor reads as part of the
      workspace; the frame edge line keeps a black frame visible against it. */
   --kator-preview-backdrop: var(--kator-surface-elevated);
-  --kator-surface-base: var(--kator-carbon);
-  --kator-surface-elevated: #1c1f1b;
-  --kator-surface-control: #252924;
-  --kator-surface-hover: #2e332c;
-  --kator-surface-selected: #2a3324;
-  --kator-surface-input: #141713;
+  --kator-surface-base: #131313;
+  --kator-surface-elevated: #181818;
+  --kator-surface-subtle: #1f1f1f;
+  --kator-surface-control: #262626;
+  --kator-surface-hover: #303030;
+  --kator-surface-selected: #383838;
+  --kator-surface-input: #111111;
+  --kator-surface-menu: #262626;
 
   /* Borders & focus */
-  --kator-border-subtle: #252924;
-  --kator-border-strong: #363c34;
-  --kator-focus-ring: var(--kator-lime);
+  --kator-border-subtle: rgba(255, 255, 255, 0.06);
+  --kator-border-strong: rgba(255, 255, 255, 0.12);
+  --kator-focus-ring: var(--kator-accent);
   --kator-focus-offset: 2px;
 
   /* Text & accent */
-  --kator-text-primary: var(--kator-chalk);
-  --kator-text-muted: #b5bab0;
-  --kator-accent: var(--kator-lime);
-  --kator-on-accent: var(--kator-carbon);
+  --kator-text-primary: #f0f0f0;
+  --kator-text-muted: #b5b5b5;
+  --kator-accent: #f0f0f0;
+  --kator-accent-hover: #d6d6d6;
+  --kator-on-accent: #171717;
+  --kator-export: var(--kator-lime);
+  --kator-export-hover: color-mix(in srgb, var(--kator-lime) 86%, #ffffff);
+  --kator-on-export: var(--kator-carbon);
+  --kator-mark-k: var(--kator-chalk);
+  --kator-mark-chevron: var(--kator-lime);
+  /* Dark plate behind small controls and labels laid over a picture. */
+  --kator-overlay-plate: rgba(17, 17, 17, 0.82);
+  --kator-on-overlay: #f0f0f0;
+  --kator-on-overlay-muted: #b5b5b5;
+  --kator-on-overlay-accent: #171717;
+  --kator-overlay-accent-hover: #d6d6d6;
+  --kator-stage-canvas: #000000;
+  --kator-safezone-fill: rgba(232, 196, 104, 0.12);
+  --kator-safezone-border: rgba(232, 196, 104, 0.5);
+  --kator-meter-low: #3ba55d;
+  --kator-meter-mid: #5fd36b;
+  --kator-meter-hot: #e8d44d;
+  --kator-meter-peak: #f05a5a;
+  --kator-backdrop-scrim: rgb(0 0 0 / 55%);
+  --kator-shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --kator-shadow-modal: 0 16px 48px rgb(0 0 0 / 50%);
 
   /* Semantic status tokens (fill, text, and full outline — no decorative stripes) */
   --kator-status-success: #7fd49a;
@@ -49,12 +74,12 @@
 
   /* Track type tokens */
   --kator-track-video: #6ea8d9;
-  --kator-track-video-bg: #1f2b36;
+  --kator-track-video-bg: #2c4257;
   --kator-track-audio: #7bc79b;
-  --kator-track-audio-bg: #1d2e25;
+  --kator-track-audio-bg: #21443a;
   --kator-waveform-bg: color-mix(
     in srgb,
-    var(--kator-track-audio) 30%,
+    var(--kator-track-audio) 12%,
     var(--kator-track-audio-bg)
   );
   --kator-waveform-fill: color-mix(
@@ -63,21 +88,98 @@
     var(--kator-text-primary)
   );
   --kator-track-overlay: #c6a0e6;
-  --kator-track-overlay-bg: #292233;
+  --kator-track-overlay-bg: #42335a;
+  --kator-track-captions: #d8b878;
+  --kator-track-captions-bg: #4d3f20;
+  /* Who says a line: the same colour in the script table and on the timeline. */
+  --kator-speaker-1: #8fb4e3;
+  --kator-speaker-2: #e3a08f;
+  --kator-speaker-3: #93c9a4;
+  --kator-speaker-4: #c7a3de;
+  --kator-speaker-5: #7fc4c9;
+  --kator-speaker-6: #dfa3c0;
 
   /* Typography & layout geometry */
   --kator-font-sans: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --kator-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --kator-font-caption: 'Kator Caption Khmer', var(--kator-font-sans);
+  /* One type scale. Weights: 400 for reading and values, 500 for controls and names, 600 for
+     titles, section labels and the main action. */
+  --kator-size-page: 20px; /* start page headings */
+  --kator-size-heading: 18px; /* dialogs and large empty states */
+  --kator-size-large: 14px; /* playhead time, subtitle text */
+  --kator-size-title: 13px; /* panel titles, the project and clip name, chat */
+  --kator-size-base: 12px; /* controls, labels and values */
+  --kator-size-small: 11px; /* secondary details beside something larger */
+  --kator-size-micro: 10px; /* ruler, level meter and track codes only */
   --kator-space-1: 4px;
   --kator-space-2: 8px;
   --kator-space-3: 12px;
   --kator-space-4: 16px;
   --kator-radius-sm: 4px;
   --kator-radius-md: 6px;
+  --kator-radius-lg: 8px;
+  --kator-radius-dialog: 16px;
   --kator-header-height: 44px;
   --kator-statusbar-height: 26px;
   --kator-media-width: 240px;
   --kator-inspector-width: 320px;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --kator-preview-surround: #eaeaea;
+  --kator-surface-base: #f2f2f2;
+  --kator-surface-elevated: #ffffff;
+  --kator-surface-subtle: #e9e9e9;
+  --kator-surface-control: #e2e2e2;
+  --kator-surface-hover: #d8d8d8;
+  --kator-surface-selected: #cecece;
+  --kator-surface-input: #ffffff;
+  --kator-surface-menu: #ffffff;
+
+  --kator-border-subtle: rgba(0, 0, 0, 0.08);
+  --kator-border-strong: rgba(0, 0, 0, 0.16);
+
+  --kator-text-primary: #171717;
+  --kator-text-muted: #595959;
+  --kator-accent: #171717;
+  --kator-accent-hover: #2e2e2e;
+  --kator-on-accent: #f5f5f5;
+  --kator-export-hover: color-mix(in srgb, var(--kator-lime) 88%, #171916);
+  --kator-mark-k: var(--kator-carbon);
+  --kator-mark-chevron: var(--kator-carbon);
+  --kator-backdrop-scrim: rgb(0 0 0 / 35%);
+  --kator-shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.12);
+  --kator-shadow-modal: 0 16px 48px rgb(0 0 0 / 18%);
+
+  --kator-status-success: #166534;
+  --kator-status-success-bg: #e7f6ec;
+  --kator-status-success-border: #86c99c;
+  --kator-status-warning: #78500a;
+  --kator-status-warning-bg: #fbf3dc;
+  --kator-status-warning-border: #d9b65c;
+  --kator-status-danger: #991b1b;
+  --kator-status-danger-bg: #fceaea;
+  --kator-status-danger-border: #e09696;
+  --kator-status-info: #1e4f7a;
+  --kator-status-info-bg: #e8f2fb;
+  --kator-status-info-border: #8cb8de;
+
+  --kator-track-video: #2563a3;
+  --kator-track-video-bg: #dce9f5;
+  --kator-track-audio: #1f6e45;
+  --kator-track-audio-bg: #d9efe3;
+  --kator-track-overlay: #6b3fa0;
+  --kator-track-overlay-bg: #ece3f7;
+  --kator-track-captions: #7c5616;
+  --kator-track-captions-bg: #f5ebd4;
+  --kator-speaker-1: #2b5f9e;
+  --kator-speaker-2: #a04a33;
+  --kator-speaker-3: #2c7046;
+  --kator-speaker-4: #73459a;
+  --kator-speaker-5: #1f6c72;
+  --kator-speaker-6: #9b3b68;
 }
 
 @media (prefers-reduced-motion: reduce) {

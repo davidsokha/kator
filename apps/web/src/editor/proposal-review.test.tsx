@@ -57,6 +57,9 @@ const BASE_COMPARISON: ProposalComparison = {
   deltaSeconds: -15,
   beforeClipCount: 8,
   afterClipCount: 6,
+  settingChanges: [],
+  captionChanges: [],
+  trackListChanges: [],
   stageChange: null,
   addedClips: [
     {
@@ -395,11 +398,11 @@ describe('ProposalReviewPanel', () => {
 
     // Jumping to end uses activePreviewDuration (15s), not canonical 4s.
     fireEvent.click(screen.getByRole('button', { name: 'Jump to end' }));
-    // Agent-driven ui_open_tab notifies onRightTabChange so After mode can exit.
+    // Agent-driven ui_open_tab notifies onRightTabChange so the app can follow it.
     uiBridgeRegistry.dispatchUiTool(
       { clientId: 'win-review', projectId: 'proj-1' },
-      { tool: 'open_tab', tab: 'agent' },
+      { tool: 'open_tab', tab: 'review' },
     );
-    await waitFor(() => expect(onRightTabChange).toHaveBeenCalledWith('agent'));
+    await waitFor(() => expect(onRightTabChange).toHaveBeenCalledWith('review'));
   });
 });

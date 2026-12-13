@@ -1,0 +1,230 @@
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import type { FolderEntry, FolderListing } from '../agent-client.js';
+import {
+  AudioWaveformIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  CaretUpIcon,
+  FilmIcon,
+  FolderIcon,
+  FolderOpenIcon,
+  ImageIcon,
+} from '../ui/icons.js';
+import { Button, Select } from '../ui/primitives.js';
+
+export type ListFolder = (dir?: string) => Promise<FolderListing>;
+
+export interface FileBrowserProps {
+  readonly listFolder: ListFolder;
+  /** `media` picks files; `project` opens a project folder. */
+  readonly mode: 'media' | 'project';
+  /** Chosen file paths, in the order they were chosen. */
+  readonly selected?: readonly string[] | undefined;
+  readonly onSelectedChange?: ((paths: readonly string[]) => void) | undefined;
+  readonly onOpenProject?: ((path: string) => void) | undefined;
+  readonly disabled?: boolean | undefined;
+}
+
+// The folder last shown, so the next import starts there. Kept for this page only.
+const lastFolder: Record<FileBrowserProps['mode'], string | undefined> = {
+  media: undefined,
+  project: undefined,
+};
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${String(Math.max(1, Math.round(bytes / 1024)))} KB`;
+  const mb = bytes / (1024 * 1024);
+  return mb < 1024 ? `${mb.toFixed(mb < 10 ? 1 : 0)} MB` : `${(mb / 1024).toFixed(1)} GB`;
+}
+
+function EntryIcon({ entry }: { readonly entry: FolderEntry }) {
+  if (entry.type === 'project') return <FolderOpenIcon size={16} />;
+  if (entry.type === 'folder') return <FolderIcon size={16} />;
+  if (entry.kind === 'audio') return <AudioWaveformIcon size={16} />;
+  if (entry.kind === 'image') return <ImageIcon size={16} />;
+  return <FilmIcon size={16} />;
+}
+
+/** Browses the folders the local server offers: the home folder and connected drives. */
+export function FileBrowser({
+  listFolder,
+  mode,
+  selected = [],
+  onSelectedChange,
+  onOpenProject,
+  disabled = false,
+}: FileBrowserProps) {
+  const [listing, setListing] = useState<FolderListing | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const requestRef = useRef(0);
+  const anchorRef = useRef<string | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
+
+  const open = (dir?: string) => {
+    const request = ++requestRef.current;
+    setLoading(true);
+    listFolder(dir)
+      .then((next) => {
+        if (requestRef.current !== request) return;
+        lastFolder[mode] = next.path;
+        anchorRef.current = null;
+        setListing(next);
+        setError(null);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (requestRef.current !== request) return;
+        // A remembered folder can be gone, for example an unplugged drive.
+        if (dir && dir === lastFolder[mode] && !listing) {
+          lastFolder[mode] = undefined;
+          open();
+          return;
+        }
+        setError(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
+        setLoading(false);
+      });
+  };
+  useEffect(() => {
+    open(lastFolder[mode]);
+    return () => {
+      requestRef.current += 1;
+    };
+  }, []);
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [listing?.path]);
+
+  const entries = (listing?.entries ?? []).filter(
+    (entry) => mode === 'media' || entry.type !== 'media',
+  );
+  const files = entries.filter((entry) => entry.type === 'media').map((entry) => entry.path);
+  const allChosen = files.length > 0 && files.every((path) => selected.includes(path));
+
+  function toggle(path: string, event: MouseEvent) {
+    if (event.shiftKey && anchorRef.current && files.includes(anchorRef.current)) {
+      const a = files.indexOf(anchorRef.current);
+      const b = files.indexOf(path);
+      const range = files.slice(Math.min(a, b), Math.max(a, b) + 1);
+      onSelectedChange?.([...selected, ...range.filter((item) => !selected.includes(item))]);
+      return;
+    }
+    anchorRef.current = path;
+    onSelectedChange?.(
+      selected.includes(path) ? selected.filter((item) => item !== path) : [...selected, path],
+    );
+  }
+
+  const currentRoot =
+    listing?.roots
+      .filter((root) => listing.path === root.path || listing.path.startsWith(`${root.path}/`))
+      .sort((a, b) => b.path.length - a.path.length)[0]?.path ?? '';
+
+  return (
+    <div className="kator-browser">
+      <div className="kator-browser__bar">
+        {listing && listing.roots.length > 1 ? (
+          <Select
+            ariaLabel="Drive"
+            size="sm"
+            value={currentRoot}
+            options={listing.roots.map((root) => ({ value: root.path, label: root.name }))}
+            onChange={(root) => open(root)}
+            disabled={disabled}
+          />
+        ) : null}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="kator-btn--icon"
+          aria-label="Up one folder"
+          title="Up one folder"
+          disabled={disabled || !listing?.parent}
+          onClick={() => listing?.parent && open(listing.parent)}
+        >
+          <CaretUpIcon size={16} />
+        </Button>
+        <span className="kator-browser__path" title={listing?.path}>
+          {listing ? <bdi>{listing.path}</bdi> : 'Location'}
+        </span>
+        {mode === 'media' && files.length > 1 ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            onClick={() =>
+              onSelectedChange?.(
+                allChosen
+                  ? selected.filter((path) => !files.includes(path))
+                  : [...selected, ...files.filter((path) => !selected.includes(path))],
+              )
+            }
+          >
+            {allChosen ? 'Clear' : 'Select all'}
+          </Button>
+        ) : null}
+      </div>
+      {error ? (
+        <p className="kator-form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <ul
+        ref={listRef}
+        className="kator-browser__list"
+        aria-label={listing ? `Contents of ${listing.name}` : 'Folder contents'}
+        aria-busy={loading}
+      >
+        {!listing && loading ? <li className="kator-browser__empty">Opening folder…</li> : null}
+        {entries.map((entry) => {
+          const order = selected.indexOf(entry.path);
+          const isFile = entry.type === 'media';
+          return (
+            <li key={entry.path} className="kator-browser__row">
+              <button
+                type="button"
+                className="kator-browser__entry"
+                data-type={entry.type}
+                disabled={disabled}
+                {...(isFile ? { 'aria-pressed': order >= 0 } : {})}
+                onClick={(event) => {
+                  if (isFile) toggle(entry.path, event);
+                  else if (entry.type === 'project' && mode === 'project')
+                    onOpenProject?.(entry.path);
+                  else open(entry.path);
+                }}
+              >
+                <EntryIcon entry={entry} />
+                <span className="kator-browser__name">{entry.name}</span>
+                {isFile && entry.sizeBytes !== undefined ? (
+                  <span className="kator-num kator-muted">{formatBytes(entry.sizeBytes)}</span>
+                ) : null}
+                {isFile ? (
+                  <span className="kator-browser__check" aria-hidden="true">
+                    {order >= 0 ? <CheckIcon size={12} /> : null}
+                  </span>
+                ) : entry.type === 'project' && mode === 'project' ? (
+                  <span className="kator-muted">Open project</span>
+                ) : (
+                  <ChevronRightIcon size={14} />
+                )}
+              </button>
+            </li>
+          );
+        })}
+        {listing && !loading && entries.length === 0 ? (
+          <li className="kator-browser__empty">
+            {mode === 'media'
+              ? 'No video, sound or pictures in this folder.'
+              : 'No folders in here.'}
+          </li>
+        ) : null}
+      </ul>
+      {listing?.truncated ? (
+        <p className="kator-muted">
+          Only the first {entries.length} items are listed. Open a smaller folder to see the rest.
+        </p>
+      ) : null}
+    </div>
+  );
+}

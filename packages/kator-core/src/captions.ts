@@ -1,0 +1,354 @@
+import type { CaptionCue, CaptionStyle } from '@kator/contracts';
+import type { ParsedClip, ParsedFilmDocument, ParsedTrack } from './film.js';
+import { templateFontCovers } from './templates.js';
+import { CoreValidationError, createRationalTime, rationalTimeToSeconds } from './timing.js';
+
+/**
+ * Timed captions. A cue is an ordinary clip on a caption track: an `iframe` whose text is an
+ * attribute in `film.html`, so timing, locks, undo and review work as for any other clip and the
+ * composition stays the only copy of the text. The track carries one shared style. The server
+ * draws both the preview and the export with the same shaping engine and pinned fonts.
+ */
+export const CAPTION_TEXT_ATTR = 'data-kator-caption';
+export const CAPTION_STYLE_ATTR = 'data-kator-caption-style';
+export const CAPTION_SPEAKER_ATTR = 'data-kator-speaker';
+export const CAPTION_SOURCE = 'kator:caption';
+export const CAPTION_RENDERER_VERSION = 'kator-captions-v1';
+
+export const MAX_CAPTION_CUES = 1000;
+export const MAX_CAPTION_CHARS = 240;
+export const MAX_CAPTION_LINES = 4;
+export const MIN_CAPTION_MS = 100;
+export const MAX_SPEAKER_CHARS = 40;
+const MAX_TIMELINE_MS = 24 * 60 * 60 * 1000;
+
+/** Bottom position clears the Facebook Reels caption and button area. */
+export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
+  preset: 'outline',
+  size: 6.5,
+  bottom: 24,
+  color: 'FFFFFF',
+};
+
+function reject(message: string): never {
+  throw new CoreValidationError('UNSUPPORTED_MUTATION', message);
+}
+
+export function isKhmerCodePoint(codePoint: number): boolean {
+  return (
+    (codePoint >= 0x1780 && codePoint <= 0x17dd) ||
+    (codePoint >= 0x17e0 && codePoint <= 0x17e9) ||
+    (codePoint >= 0x17f0 && codePoint <= 0x17f9) ||
+    (codePoint >= 0x19e0 && codePoint <= 0x19ff)
+  );
+}
+
+/** Zero-width space and joiners: drawn as nothing, but they mark where Khmer may break. */
+export function isCaptionJoiner(codePoint: number): boolean {
+  return codePoint >= 0x200b && codePoint <= 0x200d;
+}
+
+/** True when a pinned caption font draws this code point: Khmer, or the Latin template font. */
+export function captionFontCovers(codePoint: number): boolean {
+  return isKhmerCodePoint(codePoint) || isCaptionJoiner(codePoint) || templateFontCovers(codePoint);
+}
+
+/** Returns the first character no caption font can draw, or null. */
+export function firstUndrawableCaptionChar(text: string): string | null {
+  for (const char of text) {
+    if (char !== '\n' && !captionFontCovers(char.codePointAt(0)!)) return char;
+  }
+  return null;
+}
+
+/** Trims lines and drops empty ones. Nothing else in the text is changed. */
+export function normalizeCaptionText(raw: string): string {
+  return raw
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[^\S\n]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Explains why caption text cannot be used, or returns null when it can. */
+export function captionTextProblem(raw: string): string | null {
+  const text = normalizeCaptionText(raw);
+  if (!text) return 'A caption needs some text';
+  if ([...text].length > MAX_CAPTION_CHARS) {
+    return `A caption can hold at most ${String(MAX_CAPTION_CHARS)} characters`;
+  }
+  if (text.split('\n').length > MAX_CAPTION_LINES) {
+    return `A caption can hold at most ${String(MAX_CAPTION_LINES)} lines`;
+  }
+  // These three characters are styling syntax in the caption renderer.
+  if (/[{}\\]/.test(text)) return 'A caption cannot contain {, } or \\';
+  const char = firstUndrawableCaptionChar(text);
+  if (char !== null) {
+    const code = char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
+    return `The caption fonts cannot draw "${char}" (U+${code}). Captions support Khmer and Latin text`;
+  }
+  return null;
+}
+
+function exactKeys(
+  value: unknown,
+  keys: readonly string[],
+  label: string,
+): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    reject(`${label} must be an object`);
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!keys.includes(key)) reject(`Unexpected property "${key}" in ${label}`);
+  }
+  return record;
+}
+
+export function validateCaptionStyle(raw: unknown): CaptionStyle {
+  const value = exactKeys(raw, ['preset', 'size', 'bottom', 'color'], 'caption style');
+  const { preset, size, bottom, color } = value;
+  if (preset !== 'outline' && preset !== 'box') {
+    reject('Caption preset must be "outline" or "box"');
+  }
+  if (typeof size !== 'number' || !(size >= 2 && size <= 15)) {
+    reject('Caption size must be from 2 to 15 % of the short side');
+  }
+  if (typeof bottom !== 'number' || !(bottom >= 2 && bottom <= 90)) {
+    reject('Caption position must be from 2 to 90 % above the bottom');
+  }
+  if (typeof color !== 'string' || !/^[0-9A-Fa-f]{6}$/.test(color)) {
+    reject('Caption colour must be six hexadecimal digits');
+  }
+  return {
+    preset,
+    size: Math.round(size * 10) / 10,
+    bottom: Math.round(bottom * 10) / 10,
+    color: color.toUpperCase(),
+  };
+}
+
+/** A speaker's name on one line, or undefined when there is none. */
+export function normalizeSpeaker(raw: string): string | undefined {
+  return raw.replace(/[\s\p{Cc}]+/gu, ' ').trim() || undefined;
+}
+
+const CUE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+
+export function validateCaptionCue(raw: unknown): CaptionCue {
+  const value = exactKeys(raw, ['clipId', 'startMs', 'endMs', 'text', 'speaker'], 'caption cue');
+  const { clipId, startMs, endMs, text, speaker } = value;
+  if (typeof clipId !== 'string' || !CUE_ID_RE.test(clipId)) reject('Invalid caption clip ID');
+  if (!Number.isInteger(startMs) || !Number.isInteger(endMs)) {
+    reject(`Caption "${clipId}" needs whole-millisecond times`);
+  }
+  const start = startMs as number;
+  const end = endMs as number;
+  if (start < 0 || end > MAX_TIMELINE_MS || end - start < MIN_CAPTION_MS) {
+    throw new CoreValidationError(
+      'SOURCE_RANGE_OUT_OF_BOUNDS',
+      `Caption "${clipId}" must last at least ${String(MIN_CAPTION_MS)} ms inside the timeline`,
+    );
+  }
+  if (typeof text !== 'string') reject(`Caption "${clipId}" needs text`);
+  const problem = captionTextProblem(text);
+  if (problem) reject(`${problem} (caption "${clipId}")`);
+  if (speaker !== undefined && typeof speaker !== 'string') {
+    reject(`Caption "${clipId}" has an invalid speaker`);
+  }
+  const name = speaker === undefined ? undefined : normalizeSpeaker(speaker);
+  if (name && [...name].length > MAX_SPEAKER_CHARS) {
+    reject(`A speaker name can hold at most ${String(MAX_SPEAKER_CHARS)} characters`);
+  }
+  return {
+    clipId,
+    startMs: start,
+    endMs: end,
+    text: normalizeCaptionText(text),
+    ...(name ? { speaker: name } : {}),
+  };
+}
+
+export function validateCaptionCues(raw: unknown): CaptionCue[] {
+  if (!Array.isArray(raw) || raw.length > MAX_CAPTION_CUES) {
+    reject(`A caption track can hold at most ${String(MAX_CAPTION_CUES)} captions`);
+  }
+  const cues = raw.map(validateCaptionCue);
+  if (new Set(cues.map((cue) => cue.clipId)).size !== cues.length) {
+    reject('Caption clip IDs must be unique');
+  }
+  return cues;
+}
+
+export function isCaptionClip(clip: Pick<ParsedClip, 'tag' | 'attrs'>): boolean {
+  return clip.tag === 'iframe' && typeof clip.attrs[CAPTION_TEXT_ATTR] === 'string';
+}
+
+export function isCaptionTrack(track: Pick<ParsedTrack, 'attrs'>): boolean {
+  return typeof track.attrs[CAPTION_STYLE_ATTR] === 'string';
+}
+
+export function captionTrackStyle(track: Pick<ParsedTrack, 'id' | 'attrs'>): CaptionStyle {
+  const raw = track.attrs[CAPTION_STYLE_ATTR];
+  if (typeof raw !== 'string') return DEFAULT_CAPTION_STYLE;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    reject(`Caption track "${track.id}" has an unreadable style`);
+  }
+  return validateCaptionStyle(parsed);
+}
+
+export function captionCueToClip(cue: CaptionCue): ParsedClip {
+  const ms = (value: number) => createRationalTime(value, 1000, 1);
+  return {
+    id: cue.clipId,
+    tag: 'iframe',
+    src: CAPTION_SOURCE,
+    sourcePath: CAPTION_SOURCE,
+    sourceIn: ms(0),
+    sourceOut: ms(cue.endMs - cue.startMs),
+    at: ms(cue.startMs),
+    disabled: false,
+    attrs: {
+      [CAPTION_TEXT_ATTR]: cue.text,
+      ...(cue.speaker ? { [CAPTION_SPEAKER_ATTR]: cue.speaker } : {}),
+    },
+  };
+}
+
+export function clipToCaptionCue(clip: ParsedClip): CaptionCue {
+  const startMs = Math.round(rationalTimeToSeconds(clip.at) * 1000);
+  const duration = rationalTimeToSeconds(clip.sourceOut) - rationalTimeToSeconds(clip.sourceIn);
+  const speaker = clip.attrs[CAPTION_SPEAKER_ATTR];
+  return {
+    clipId: clip.id,
+    startMs,
+    endMs: startMs + Math.round(duration * 1000),
+    text: String(clip.attrs[CAPTION_TEXT_ATTR] ?? ''),
+    ...(typeof speaker === 'string' && speaker ? { speaker } : {}),
+  };
+}
+
+/** Enabled cues of a caption track in time order. */
+export function captionTrackCues(track: ParsedTrack): CaptionCue[] {
+  return track.clips
+    .filter((clip) => !clip.disabled && isCaptionClip(clip))
+    .map(clipToCaptionCue)
+    .sort((a, b) => a.startMs - b.startMs || a.clipId.localeCompare(b.clipId));
+}
+
+export function findCaptionTrack(doc: ParsedFilmDocument): ParsedTrack | null {
+  return doc.tracks.find(isCaptionTrack) ?? null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// SubRip (.srt)
+
+export interface SrtCue {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly text: string;
+}
+
+export interface SrtParseResult {
+  readonly cues: readonly SrtCue[];
+  /** Plain-language notes about anything that was changed or left out. */
+  readonly warnings: readonly string[];
+}
+
+const SRT_TIME_RE =
+  /^\s*(?:(\d{1,3}):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(?:(\d{1,3}):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})/;
+
+function srtMs(h: string | undefined, m: string, s: string, ms: string): number {
+  return (
+    Number(h ?? 0) * 3_600_000 + Number(m) * 60_000 + Number(s) * 1000 + Number(ms.padEnd(3, '0'))
+  );
+}
+
+/**
+ * Reads SubRip text. Formatting tags are removed, overlapping cues are shortened to end where the
+ * next begins, and unreadable blocks are counted in `warnings` rather than silently dropped.
+ */
+export function parseSrt(source: string): SrtParseResult {
+  const lines = source.replace(/^﻿/, '').replace(/\r\n?/g, '\n').split('\n');
+  const raw: SrtCue[] = [];
+  let emptyCues = 0;
+  let badTimes = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = SRT_TIME_RE.exec(lines[i]!);
+    if (!match) {
+      if (lines[i]!.includes('-->')) badTimes += 1;
+      continue;
+    }
+    const body: string[] = [];
+    while (i + 1 < lines.length && !SRT_TIME_RE.test(lines[i + 1]!)) {
+      // A cue number directly above the next time line belongs to the next cue.
+      if (/^\s*\d+\s*$/.test(lines[i + 1]!) && SRT_TIME_RE.test(lines[i + 2] ?? '')) break;
+      i += 1;
+      body.push(lines[i]!);
+    }
+    const text = normalizeCaptionText(
+      body
+        .join('\n')
+        .replace(/<\/?[a-zA-Z][^>\n]*>/g, '')
+        .replace(/\{[^}\n]*\}/g, '')
+        .replace(/\\[Nn]/g, '\n'),
+    );
+    const startMs = srtMs(match[1], match[2]!, match[3]!, match[4]!);
+    const endMs = srtMs(match[5], match[6]!, match[7]!, match[8]!);
+    if (!text) emptyCues += 1;
+    else if (endMs - startMs < MIN_CAPTION_MS) badTimes += 1;
+    else raw.push({ startMs, endMs, text });
+  }
+
+  raw.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  const cues: SrtCue[] = [];
+  let shortened = 0;
+  let collided = 0;
+  raw.forEach((cue, index) => {
+    const next = raw[index + 1];
+    const endMs = next ? Math.min(cue.endMs, next.startMs) : cue.endMs;
+    if (endMs - cue.startMs < MIN_CAPTION_MS) {
+      collided += 1;
+      return;
+    }
+    if (endMs !== cue.endMs) shortened += 1;
+    cues.push({ ...cue, endMs });
+  });
+
+  const plural = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`;
+  const warnings: string[] = [];
+  if (shortened) {
+    warnings.push(
+      `${plural(shortened, 'caption', 'captions')} overlapped the next and end earlier`,
+    );
+  }
+  if (collided) {
+    warnings.push(
+      `${plural(collided, 'caption was', 'captions were')} left out: same start time as the next`,
+    );
+  }
+  if (badTimes) {
+    warnings.push(`${plural(badTimes, 'caption was', 'captions were')} left out: unusable times`);
+  }
+  if (emptyCues)
+    warnings.push(`${plural(emptyCues, 'empty caption was', 'empty captions were')} left out`);
+  return { cues, warnings };
+}
+
+function formatSrtTime(ms: number): string {
+  const pad = (value: number, size: number) => String(value).padStart(size, '0');
+  return `${pad(Math.floor(ms / 3_600_000), 2)}:${pad(Math.floor(ms / 60_000) % 60, 2)}:${pad(Math.floor(ms / 1000) % 60, 2)},${pad(ms % 1000, 3)}`;
+}
+
+export function formatSrt(cues: readonly Omit<CaptionCue, 'clipId'>[]): string {
+  return cues
+    .map(
+      (cue, index) =>
+        `${String(index + 1)}\n${formatSrtTime(cue.startMs)} --> ${formatSrtTime(cue.endMs)}\n${cue.text}\n`,
+    )
+    .join('\n');
+}

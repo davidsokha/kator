@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDefaultServerConfig, startLocalServer } from './index.js';
-import { MediaExportManager } from './media-export.js';
+import { MediaExportManager, exportThreadCount } from './media-export.js';
 import { createProjectFromMedia } from './project-launch.js';
 import { SessionManager } from './agent/session-manager.js';
 
@@ -55,6 +55,12 @@ afterEach(() => {
       // Ignore Windows temp SQLite locks.
     }
   }
+});
+
+describe('exportThreadCount', () => {
+  it('uses most of the machine but leaves room for the editor', () => {
+    expect([1, 2, 4, 12].map(exportThreadCount)).toEqual([2, 2, 2, 10]);
+  });
 });
 
 describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {

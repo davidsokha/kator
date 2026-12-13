@@ -1,14 +1,32 @@
-import type { EditCommand, RationalTime } from '@kator/contracts';
+import type {
+  AddableTrackKind,
+  CaptionCue,
+  CaptionStyle,
+  ClipFraming,
+  ClipMask,
+  EditCommand,
+  RationalTime,
+  SafeScalar,
+  TemplateId,
+} from '@kator/contracts';
 import {
+  DEFAULT_CAPTION_STYLE,
+  MIN_CAPTION_MS,
+  captionTextProblem,
   compareRationalTime,
   convertRationalTime,
   formatMediaFragmentSeconds,
+  layoutTemplate,
+  normalizeCaptionText,
+  normalizeSpeaker,
+  normalizeTemplateProps,
   reconstructRationalSeconds,
   createRationalTime,
   STAGE_SIDE_MAX,
   STAGE_SIDE_MIN,
 } from '@kator/core';
 import { stageOf, type TimelineClipView, type WorkspaceProjectView } from './workspace-store.js';
+import { replaceInLines } from './script-lines.js';
 
 /**
  * Plans manual timeline edits as server commands. Everything is computed in whole project
@@ -131,6 +149,42 @@ function findClip(project: WorkspaceProjectView, clipId: string): TimelineClipVi
   return project.clips.find((clip) => clip.id === clipId);
 }
 
+/** The last whole millisecond at or before a frame, so a caption covers exactly its frames. */
+export function frameToMs(frame: number, timebase: Timebase): number {
+  return Math.floor((frame * 1000 * timebase.fpsDenominator) / timebase.fpsNumerator + 1e-6);
+}
+
+function planCaptionTiming(
+  project: WorkspaceProjectView,
+  clip: TimelineClipView,
+  start: number,
+  end: number,
+  summary: string,
+): EditPlan {
+  return {
+    ok: true,
+    commands: [
+      {
+        kind: 'setCaption',
+        trackId: clip.trackId,
+        cue: {
+          clipId: clip.id,
+          startMs: frameToMs(start, project),
+          endMs: frameToMs(end, project),
+          text: clip.caption?.text ?? '',
+          ...(clip.caption?.speaker ? { speaker: clip.caption.speaker } : {}),
+        },
+      },
+    ],
+    preview: { start, length: end - start },
+    summary,
+  };
+}
+
+function minCaptionFrames(timebase: Timebase): number {
+  return Math.ceil((MIN_CAPTION_MS * timebase.fpsNumerator) / timebase.fpsDenominator / 1000) + 1;
+}
+
 /** Moves one clip edge by `deltaFrames`, stopping at the source bounds and neighbouring clips. */
 export function planTrimEdge(
   project: WorkspaceProjectView,
@@ -147,6 +201,17 @@ export function planTrimEdge(
   const tb = project;
   const f = clipFrames(clip, tb);
   const { prevEnd, nextStart } = neighbourBounds(project, clip, f, tb);
+
+  if (clip.caption) {
+    const end = f.start + (f.sourceOut - f.sourceIn);
+    const min = minCaptionFrames(tb);
+    const next =
+      edge === 'end'
+        ? { start: f.start, end: clamp(end + deltaFrames, f.start + min, nextStart) }
+        : { start: clamp(f.start + deltaFrames, Math.min(prevEnd, f.start), end - min), end };
+    if (next.start === f.start && next.end === end) return noChange();
+    return planCaptionTiming(project, clip, next.start, next.end, 'Change subtitle timing');
+  }
 
   if (edge === 'end') {
     const maxOut = Math.min(
@@ -220,12 +285,52 @@ export function planMove(
           : 'This clip cannot move later: it already meets the next clip.',
     };
   }
+  if (clip.caption) {
+    return planCaptionTiming(project, clip, newStart, newStart + length, 'Move subtitle');
+  }
   return {
     ok: true,
     commands: [{ kind: 'move', clipId, trackId: clip.trackId, at: fromFrames(newStart, tb) }],
     preview: { start: newStart, length },
     summary: `Move ${clip.label}`,
   };
+}
+
+/**
+ * Pulls a drag onto the nearest edge of another clip, the playhead or the start, when either
+ * moving edge comes within `threshold` frames of it.
+ */
+export function snapDelta(
+  project: WorkspaceProjectView,
+  clipId: string,
+  mode: 'start' | 'end' | 'move',
+  deltaFrames: number,
+  threshold: number,
+  playheadFrame: number,
+): number {
+  const clip = findClip(project, clipId);
+  if (!clip || threshold < 1) return deltaFrames;
+  const start = toFrames(clip.startTime, project);
+  const end = start + toFrames(clip.durationTime, project);
+  const moving = mode === 'start' ? [start] : mode === 'end' ? [end] : [start, end];
+  const targets = [0, playheadFrame];
+  for (const other of project.clips) {
+    if (other.id === clipId) continue;
+    const at = toFrames(other.startTime, project);
+    targets.push(at, at + toFrames(other.durationTime, project));
+  }
+  let best = deltaFrames;
+  let bestDistance = threshold + 1;
+  for (const edge of moving) {
+    for (const target of targets) {
+      const distance = Math.abs(edge + deltaFrames - target);
+      if (distance < bestDistance) {
+        best = target - edge;
+        bestDistance = distance;
+      }
+    }
+  }
+  return best;
 }
 
 /** A clip id not used anywhere in the project, following the `clip-NN` pattern. */
@@ -248,6 +353,8 @@ export function clipAtFrame(
   preferredIds: readonly string[],
 ): TimelineClipView | undefined {
   const covering = project.clips.filter((clip) => {
+    // A subtitle is cut only when it is the selected clip, never because it lies on the playhead.
+    if (clip.caption && !preferredIds.includes(clip.id)) return false;
     const start = toFrames(clip.startTime, project);
     return frame > start && frame < start + toFrames(clip.durationTime, project);
   });
@@ -259,6 +366,12 @@ export function planSplit(project: WorkspaceProjectView, clipId: string, frame: 
   const clip = findClip(project, clipId);
   if (!clip) return { ok: false, reason: 'That clip is no longer on the timeline.' };
   if (isPropertyLocked(clip, 'split')) return { ok: false, reason: LOCK_REASONS.split };
+  if (clip.caption) {
+    return {
+      ok: false,
+      reason: 'A subtitle cannot be split. Shorten this one and add another after it.',
+    };
+  }
   const f = clipFrames(clip, project);
   const length = f.sourceOut - f.sourceIn;
   if (frame <= f.start || frame >= f.start + length) {
@@ -478,5 +591,358 @@ export function planInsertMedia(
     ],
     preview: { start: frame, length },
     summary: `Insert ${media.name}`,
+  };
+}
+
+/** The first unused track id with this prefix: `a1`, `a2`, … */
+export function nextTrackId(project: WorkspaceProjectView, prefix: string): string {
+  const used = new Set(project.tracks.map((track) => track.id));
+  let n = 1;
+  while (used.has(`${prefix}${String(n)}`)) n += 1;
+  return `${prefix}${String(n)}`;
+}
+
+const TRACK_PREFIX: Record<Exclude<AddableTrackKind, 'captions'>, string> = {
+  video: 'v',
+  audio: 'a',
+  overlay: 't',
+};
+
+export function planAddTrack(
+  project: WorkspaceProjectView,
+  trackKind: Exclude<AddableTrackKind, 'captions'>,
+): PlannedEdit {
+  const trackId = nextTrackId(project, TRACK_PREFIX[trackKind]);
+  return {
+    ok: true,
+    commands: [{ kind: 'addTrack', trackId, trackKind }],
+    preview: { start: 0, length: 0 },
+    summary: `Add track ${trackId.toUpperCase()}`,
+  };
+}
+
+/** Removes a track that holds nothing. */
+export function planRemoveTrack(project: WorkspaceProjectView, trackId: string): EditPlan {
+  if (project.clips.some((clip) => clip.trackId === trackId)) {
+    return { ok: false, reason: 'Remove the clips on this track first.' };
+  }
+  return {
+    ok: true,
+    commands: [{ kind: 'removeTrack', trackId }],
+    preview: { start: 0, length: 0 },
+    summary: `Remove track ${trackId.toUpperCase()}`,
+  };
+}
+
+function trackEndFrame(project: WorkspaceProjectView, trackId: string): number {
+  return project.clips
+    .filter((clip) => clip.trackId === trackId)
+    .reduce(
+      (end, clip) =>
+        Math.max(end, toFrames(clip.startTime, project) + toFrames(clip.durationTime, project)),
+      0,
+    );
+}
+
+function isFree(
+  project: WorkspaceProjectView,
+  trackId: string,
+  start: number,
+  length: number,
+): boolean {
+  return !project.clips.some((clip) => {
+    if (clip.trackId !== trackId) return false;
+    const at = toFrames(clip.startTime, project);
+    return at < start + length && at + toFrames(clip.durationTime, project) > start;
+  });
+}
+
+/**
+ * Places media where an editor expects it, never on top of another clip: at the playhead when a
+ * track of its kind is free there, otherwise video goes after the last clip of the main track,
+ * and sound or a picture goes on a new track of its own.
+ */
+export function planPlaceMedia(
+  project: WorkspaceProjectView,
+  mediaId: string,
+  frame: number,
+): EditPlan {
+  const media = project.media.find((item) => item.id === mediaId);
+  if (!media || media.status !== 'ready') return { ok: false, reason: 'Media is unavailable.' };
+  const trackKind = media.kind === 'audio' ? 'audio' : 'video';
+  const length = Math.max(
+    1,
+    Math.floor((media.durationSeconds * project.fpsNumerator) / project.fpsDenominator),
+  );
+  const tracks = project.tracks.filter((track) => track.kind === trackKind && !track.locked);
+  const free = tracks.find((track) => isFree(project, track.id, frame, length));
+  if (free) return planInsertMedia(project, mediaId, free.id, frame);
+  const main = tracks[0];
+  if (media.kind === 'video' && main) {
+    return planInsertMedia(project, mediaId, main.id, trackEndFrame(project, main.id));
+  }
+  const trackId = nextTrackId(project, TRACK_PREFIX[trackKind]);
+  const plan = planInsertMedia(
+    {
+      ...project,
+      tracks: [
+        ...project.tracks,
+        { id: trackId, label: trackId, kind: trackKind, locked: false, muted: false },
+      ],
+    },
+    mediaId,
+    trackId,
+    frame,
+  );
+  return plan.ok
+    ? { ...plan, commands: [{ kind: 'addTrack', trackId, trackKind }, ...plan.commands] }
+    : plan;
+}
+
+/** Puts newly imported files on the timeline in order: videos end to end, sound from the start. */
+export function planPlaceImported(
+  project: WorkspaceProjectView,
+  mediaIds: readonly string[],
+): EditPlan {
+  let view = project;
+  const commands: EditCommand[] = [];
+  for (const mediaId of mediaIds) {
+    const media = view.media.find((item) => item.id === mediaId);
+    if (!media) continue;
+    const main = view.tracks.find((track) => track.kind === 'video' && !track.locked);
+    const frame = media.kind === 'audio' || !main ? 0 : trackEndFrame(view, main.id);
+    const plan = planPlaceMedia(view, mediaId, frame);
+    if (!plan.ok) return plan;
+    commands.push(...plan.commands);
+    const added = plan.commands.find((command) => command.kind === 'addTrack');
+    const insert = plan.commands.find((command) => command.kind === 'insertClip');
+    if (!insert) continue;
+    view = {
+      ...view,
+      tracks: added
+        ? [
+            ...view.tracks,
+            {
+              id: added.trackId,
+              label: added.trackId,
+              kind: media.kind === 'audio' ? 'audio' : 'video',
+              locked: false,
+              muted: false,
+            },
+          ]
+        : view.tracks,
+      clips: [
+        ...view.clips,
+        {
+          id: insert.clipId,
+          mediaId,
+          trackId: insert.trackId,
+          label: media.name,
+          startTime: fromFrames(plan.preview.start, view),
+          durationTime: fromFrames(plan.preview.length, view),
+          locked: false,
+          missing: false,
+        },
+      ],
+    };
+  }
+  if (!commands.length) return { ok: false, reason: 'There is nothing to place.' };
+  return {
+    ok: true,
+    commands,
+    preview: { start: 0, length: 0 },
+    summary: 'Place imported media',
+  };
+}
+
+function clipSettingPlan(summary: string, commands: readonly EditCommand[]): EditPlan {
+  return commands.length
+    ? { ok: true, commands, preview: { start: 0, length: 0 }, summary }
+    : { ok: false, reason: 'No change.' };
+}
+
+/** Reframes clips; null shows the whole picture again. */
+export function planFraming(clipIds: readonly string[], framing: ClipFraming | null): EditPlan {
+  return clipSettingPlan(
+    'Change framing',
+    clipIds.map((clipId) => ({ kind: 'setFraming', clipId, framing })),
+  );
+}
+
+export function planMasks(clipIds: readonly string[], masks: readonly ClipMask[]): EditPlan {
+  return clipSettingPlan(
+    'Change covered areas',
+    clipIds.map((clipId) => ({ kind: 'setMasks', clipId, masks })),
+  );
+}
+
+export function planClipAudio(clipId: string, volume: number, duckOthers: number | null): EditPlan {
+  return clipSettingPlan('Change volume', [{ kind: 'setClipAudio', clipId, volume, duckOthers }]);
+}
+
+export type CaptionText = Pick<CaptionCue, 'startMs' | 'endMs' | 'text' | 'speaker'>;
+
+export function captionTrackOf(project: WorkspaceProjectView) {
+  return project.tracks.find((track) => track.kind === 'captions') ?? null;
+}
+
+/** A project's subtitles in time order. */
+export function captionCuesOf(project: WorkspaceProjectView): CaptionCue[] {
+  return project.clips
+    .flatMap((clip) => (clip.caption ? [{ clipId: clip.id, ...clip.caption }] : []))
+    .sort((a, b) => a.startMs - b.startMs || a.clipId.localeCompare(b.clipId));
+}
+
+function newCaptionId(): string {
+  return `cap-${crypto.randomUUID().slice(0, 12)}`;
+}
+
+/** Adds or changes one subtitle, creating the subtitle track the first time. */
+export function planSetCaption(
+  project: WorkspaceProjectView,
+  cue: CaptionText & { readonly clipId?: string | undefined },
+): EditPlan {
+  const problem = captionTextProblem(cue.text);
+  if (problem) return { ok: false, reason: problem };
+  const speaker = normalizeSpeaker(cue.speaker ?? '');
+  const full: CaptionCue = {
+    clipId: cue.clipId ?? newCaptionId(),
+    startMs: Math.max(0, Math.round(cue.startMs)),
+    endMs: Math.round(cue.endMs),
+    text: normalizeCaptionText(cue.text),
+    ...(speaker ? { speaker } : {}),
+  };
+  if (full.endMs - full.startMs < MIN_CAPTION_MS) {
+    return { ok: false, reason: 'A subtitle must end at least 0.1 s after it starts.' };
+  }
+  const track = captionTrackOf(project);
+  if (track?.locked) return { ok: false, reason: 'Unlock the subtitle track first.' };
+  return clipSettingPlan(cue.clipId ? 'Change subtitle' : 'Add subtitle', [
+    track
+      ? { kind: 'setCaption', trackId: track.id, cue: full }
+      : {
+          kind: 'setCaptions',
+          trackId: 't-captions',
+          cues: [full],
+          style: DEFAULT_CAPTION_STYLE,
+        },
+  ]);
+}
+
+/** Replaces every subtitle, for example with an imported file, keeping the current style. */
+export function planReplaceCaptions(
+  project: WorkspaceProjectView,
+  cues: readonly CaptionText[],
+): EditPlan {
+  const track = captionTrackOf(project);
+  if (track?.locked) return { ok: false, reason: 'Unlock the subtitle track first.' };
+  return clipSettingPlan('Replace subtitles', [
+    {
+      kind: 'setCaptions',
+      trackId: track?.id ?? 't-captions',
+      cues: cues.map(({ startMs, endMs, text }) => ({
+        clipId: newCaptionId(),
+        startMs,
+        endMs,
+        text,
+      })),
+      style: track?.captionStyle ?? DEFAULT_CAPTION_STYLE,
+    },
+  ]);
+}
+
+/** Finds and replaces text across every subtitle as one edit, keeping times and speakers. */
+export function planReplaceText(
+  project: WorkspaceProjectView,
+  find: string,
+  replacement: string,
+): EditPlan {
+  const track = captionTrackOf(project);
+  if (!track) return { ok: false, reason: 'Add a subtitle first.' };
+  if (track.locked) return { ok: false, reason: 'Unlock the subtitle track first.' };
+  const result = replaceInLines(captionCuesOf(project), find, replacement);
+  if (!result.ok) return result;
+  return clipSettingPlan('Replace text in subtitles', [
+    {
+      kind: 'setCaptions',
+      trackId: track.id,
+      cues: [...result.cues],
+      style: track.captionStyle ?? DEFAULT_CAPTION_STYLE,
+    },
+  ]);
+}
+
+export function planCaptionStyle(project: WorkspaceProjectView, style: CaptionStyle): EditPlan {
+  const track = captionTrackOf(project);
+  if (!track) return { ok: false, reason: 'Add a subtitle first.' };
+  return clipSettingPlan('Change subtitle style', [
+    { kind: 'setCaptionStyle', trackId: track.id, style },
+  ]);
+}
+
+export interface ApplyTemplateInput {
+  readonly clipId?: string | undefined;
+  readonly trackId?: string | undefined;
+  readonly templateId: TemplateId;
+  readonly frame: number;
+  readonly durationSeconds: number;
+  readonly text: string;
+  readonly subtitle?: string | undefined;
+  readonly anchor?: string | undefined;
+}
+
+/** Plans an `applyTemplate` command for titles, lower-thirds/subtitles, and callouts. */
+export function planApplyTemplate(
+  project: WorkspaceProjectView,
+  input: ApplyTemplateInput,
+): EditPlan {
+  const track = input.trackId
+    ? project.tracks.find((item) => item.id === input.trackId)
+    : project.tracks.find((item) => !item.locked && item.kind === 'overlay');
+  if (track?.locked || (input.trackId && !track)) {
+    return { ok: false, reason: 'Choose an unlocked track for the title.' };
+  }
+  // Titles get a track of their own rather than lying among the footage.
+  const trackId = track?.id ?? nextTrackId(project, TRACK_PREFIX.overlay);
+  const length = Math.round(
+    (input.durationSeconds * project.fpsNumerator) / project.fpsDenominator,
+  );
+  if (!Number.isSafeInteger(input.frame) || input.frame < 0 || length < 1) {
+    return { ok: false, reason: 'Duration must be at least 1 frame.' };
+  }
+  const rawProps: Record<string, SafeScalar> = { text: input.text };
+  if (input.subtitle && input.subtitle.trim().length > 0) {
+    rawProps['subtitle'] = input.subtitle;
+  }
+  if (input.templateId === 'callout' && input.anchor) {
+    rawProps['anchor'] = input.anchor;
+  }
+  try {
+    const normalized = normalizeTemplateProps(input.templateId, 1, rawProps);
+    layoutTemplate(input.templateId, normalized, stageOf(project));
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : 'This title could not be laid out.',
+    };
+  }
+  const clipId = input.clipId ?? `tpl-${crypto.randomUUID().slice(0, 8)}`;
+  return {
+    ok: true,
+    commands: [
+      ...(track ? [] : [{ kind: 'addTrack', trackId, trackKind: 'overlay' } as const]),
+      {
+        kind: 'applyTemplate',
+        clipId,
+        trackId,
+        at: fromFrames(input.frame, project),
+        duration: fromFrames(length, project),
+        templateId: input.templateId,
+        version: 1,
+        props: rawProps,
+      },
+    ],
+    preview: { start: input.frame, length },
+    summary: input.clipId ? `Update ${input.templateId}` : `Add ${input.templateId}`,
   };
 }

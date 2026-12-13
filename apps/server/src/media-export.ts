@@ -1,11 +1,28 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import type { ProjectMetadata, TemplateId } from '@kator/contracts';
+import type { ClipMask, ProjectMetadata, TemplateId } from '@kator/contracts';
 import {
+  DUCK_RAMP_SECONDS,
+  MASK_COLOR,
+  captionTrackCues,
+  captionTrackStyle,
+  clipFraming,
+  clipMasks,
+  clipVolume,
+  duckSpans,
+  duckSpansFor,
+  framingRect,
+  isCaptionClip,
+  isCaptionTrack,
+  maskBlurSigma,
+  maskPixelRect,
   parseFilmComposition,
   rationalTimeToSeconds,
+  type DuckSpan,
+  type PixelRect,
   type ParsedClip,
   type TemplateProps,
   type TemplateShot,
@@ -14,8 +31,15 @@ import {
   DEFAULT_MIN_DISK_HEADROOM_BYTES,
   assertDiskHeadroom,
   verifyFileSha256,
+  mediaJobTimeoutMs,
   type MediaProxyManager,
 } from './media-proxy.js';
+import {
+  CAPTION_FILTER,
+  assertCaptionFilterAvailable,
+  buildCaptionAss,
+  writeCaptionScratch,
+} from './captions/caption-render.js';
 import {
   isTemplateClip,
   readTemplateShot,
@@ -67,6 +91,19 @@ export interface PlannedExportClip {
   /** Templates: the template's own duration and fade, so split parts fade as one. */
   readonly templateDurationSec?: number;
   readonly fadeSec?: number;
+  /** Where a reframed picture lands; absent for the default centred fit. */
+  readonly frame?: PixelRect;
+  readonly masks?: readonly { readonly rect: PixelRect; readonly mode: ClipMask['mode'] }[];
+  readonly maskSigma?: number;
+  /** 0-1 clip volume and the spans in which other tracks lower it; absent when unchanged. */
+  readonly volume?: number;
+  readonly ducks?: readonly DuckSpan[];
+}
+
+/** Part of the timeline to export, in seconds. */
+export interface ExportRange {
+  readonly startSec: number;
+  readonly endSec: number;
 }
 
 /** How the exporter gets template PNGs: shots captured with the revision, drawn on demand. */
@@ -88,7 +125,12 @@ export interface ExportRenderPlan {
   readonly height: number;
   readonly fpsNumerator: number;
   readonly fpsDenominator: number;
+  /** Length of the exported video. */
   readonly totalDurationSec: number;
+  /** Timeline time the video starts at; absent when it starts at zero. */
+  readonly rangeStartSec?: number;
+  /** ASS script for the caption track, drawn over everything else. */
+  readonly captionAss?: string;
   readonly clips: readonly PlannedExportClip[];
 }
 
@@ -100,7 +142,10 @@ interface ActiveJobRecord {
 
 const MAX_RETAINED_JOBS = 32;
 const DEFAULT_EXPORT_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes hard ceiling
-const DEFAULT_EXPORT_FFMPEG_THREADS = 2;
+/** Encoder threads: most of the machine, leaving two cores for the editor, and never under two. */
+export function exportThreadCount(cores = os.availableParallelism()): number {
+  return Math.max(2, cores - 2);
+}
 
 /**
  * Probes whether a media file contains at least one audio stream via async cancellable ffprobe.
@@ -195,7 +240,8 @@ export function validateExportedMp4(
   readonly frameCount: number;
 }> {
   const bin = options.ffprobeBin ?? 'ffprobe';
-  const timeoutMs = options.timeoutMs ?? 15_000;
+  // Every frame is decoded and counted, so the limit grows with the film.
+  const timeoutMs = options.timeoutMs ?? mediaJobTimeoutMs(15_000, expected.totalDurationSec);
   return new Promise((resolve, reject) => {
     if (options.signal?.aborted) {
       reject(new Error('EXPORT_CANCELLED'));
@@ -206,6 +252,8 @@ export function validateExportedMp4(
       [
         '-v',
         'error',
+        '-threads',
+        '0',
         '-count_frames',
         '-show_entries',
         'stream=codec_type,codec_name,width,height,r_frame_rate,duration,nb_read_frames',
@@ -332,6 +380,7 @@ export async function buildCompositionRenderPlan(
     readonly ffprobeBin?: string;
     readonly signal?: AbortSignal;
     readonly templates?: ExportTemplateSource;
+    readonly range?: ExportRange;
   } = {},
 ): Promise<ExportRenderPlan> {
   const doc = parseFilmComposition(filmHtml, {
@@ -344,12 +393,35 @@ export async function buildCompositionRenderPlan(
   const audioStreamCache = new Map<string, boolean>();
   const clips: PlannedExportClip[] = [];
   let maxEndSec = 0;
+  const ducking = duckSpans(doc);
+  const fps = doc.timebase.rateNumerator / doc.timebase.rateDenominator;
+  // Whole frames, so the cut lands exactly where the preview shows it.
+  const toFrame = (sec: number) => Math.round(sec * fps) / fps;
+  const range = options.range
+    ? { startSec: toFrame(options.range.startSec), endSec: toFrame(options.range.endSec) }
+    : null;
+  let captionAss: string | undefined;
+  const outsideRange = (atSec: number, durationSec: number) =>
+    range !== null && (atSec >= range.endSec || atSec + durationSec <= range.startSec);
 
   for (const track of doc.tracks) {
     const muted = track.attrs['muted'] === true || track.attrs['muted'] === 'true';
     const hidden = track.attrs['hidden'] === true || track.attrs['hidden'] === 'true';
+    if (isCaptionTrack(track)) {
+      const cues = captionTrackCues(track);
+      for (const cue of cues) maxEndSec = Math.max(maxEndSec, cue.endMs / 1000);
+      if (!hidden && cues.length) {
+        captionAss = buildCaptionAss({
+          cues,
+          style: captionTrackStyle(track),
+          width: doc.width,
+          height: doc.height,
+          fps,
+        });
+      }
+    }
     for (const clip of track.clips) {
-      if (clip.disabled) continue;
+      if (clip.disabled || isCaptionClip(clip)) continue;
       if (isTemplateClip(clip)) {
         const atSec = rationalTimeToSeconds(clip.at);
         const durationSec =
@@ -357,7 +429,7 @@ export async function buildCompositionRenderPlan(
         if (durationSec <= 0) continue;
         maxEndSec = Math.max(maxEndSec, Math.max(0, atSec) + durationSec);
         // A hidden track draws nothing, so its templates are neither drawn nor required.
-        if (hidden) continue;
+        if (hidden || outsideRange(atSec, durationSec)) continue;
         const shot = options.templates?.shots.get(clip.sourcePath);
         if (!shot) throw new Error('TEMPLATE_SHOT_MISSING');
         const timing = templateClipTiming(clip, shot);
@@ -398,6 +470,10 @@ export async function buildCompositionRenderPlan(
       const sourceOutSec = Math.max(sourceInSec, rationalTimeToSeconds(clip.sourceOut));
       const durationSec = sourceOutSec - sourceInSec;
       if (durationSec <= 0) continue;
+      if (outsideRange(atSec, durationSec)) {
+        maxEndSec = Math.max(maxEndSec, atSec + durationSec);
+        continue;
+      }
 
       let hasAudio = false;
       if (clip.tag === 'audio') {
@@ -415,7 +491,21 @@ export async function buildCompositionRenderPlan(
       const endSec = atSec + durationSec;
       if (endSec > maxEndSec) maxEndSec = endSec;
 
+      const source = { width: asset.width, height: asset.height };
+      const framing = clip.tag === 'audio' ? null : clipFraming(clip);
+      const masks = clip.tag === 'audio' ? [] : clipMasks(clip);
+      const volume = clipVolume(clip) / 100;
+      const ducks = duckSpansFor(ducking, track.id, atSec, endSec);
       clips.push({
+        ...(framing ? { frame: framingRect(framing, source, doc) } : {}),
+        ...(masks.length
+          ? {
+              masks: masks.map((mask) => ({ rect: maskPixelRect(mask, source), mode: mask.mode })),
+              maskSigma: maskBlurSigma(source),
+            }
+          : {}),
+        ...(volume !== 1 ? { volume } : {}),
+        ...(ducks.length ? { ducks } : {}),
         clip,
         kind: clip.tag === 'img' ? 'image' : clip.tag,
         sourcePath: asset.locator,
@@ -431,18 +521,39 @@ export async function buildCompositionRenderPlan(
     }
   }
 
-  if (clips.length === 0 || maxEndSec <= 0) {
+  if ((clips.length === 0 && !captionAss && !range) || maxEndSec <= 0) {
     throw new Error('NO_EXPORTABLE_CLIPS');
   }
+  const startSec = range ? Math.max(0, range.startSec) : 0;
+  const endSec = range ? Math.min(range.endSec, maxEndSec) : maxEndSec;
+  if (endSec - startSec < 1 / fps - 1e-6) throw new Error('EXPORT_RANGE_INVALID');
 
   return {
     width: doc.width,
     height: doc.height,
     fpsNumerator: doc.timebase.rateNumerator,
     fpsDenominator: doc.timebase.rateDenominator,
-    totalDurationSec: maxEndSec,
+    totalDurationSec: endSec - startSec,
+    ...(startSec > 0 ? { rangeStartSec: startSec } : {}),
+    ...(captionAss ? { captionAss } : {}),
     clips,
   };
+}
+
+/** Clip volume and ducking, after the clip is placed so `t` is timeline time (see `duckGainAt`). */
+function gainFilter(item: PlannedExportClip): string {
+  const volume = item.volume ?? 1;
+  const ducks = item.ducks ?? [];
+  if (volume === 1 && !ducks.length) return '';
+  if (!ducks.length) return `,volume=${volume.toFixed(2)}`;
+  const gain = ducks
+    .map(({ startSec, endSec, level }) => {
+      const ramp = Math.min(DUCK_RAMP_SECONDS, (endSec - startSec) / 2).toFixed(4);
+      const depth = `clip(min((t-${startSec.toFixed(4)})/${ramp},(${endSec.toFixed(4)}-t)/${ramp}),0,1)`;
+      return `(1-${(1 - level).toFixed(2)}*${depth})`;
+    })
+    .reduce((all, next) => `min(${all},${next})`);
+  return `,volume=volume='${volume.toFixed(2)}*${gain}':eval=frame`;
 }
 
 /**
@@ -454,7 +565,9 @@ export async function buildCompositionRenderPlan(
 export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: string): string[] {
   const args: string[] = ['-v', 'error', '-nostdin', '-y', '-progress', 'pipe:1'];
   const fpsExpr = `${String(plan.fpsNumerator)}/${String(plan.fpsDenominator)}`;
-  const totalDur = plan.totalDurationSec.toFixed(6);
+  const rangeStart = plan.rangeStartSec ?? 0;
+  // The timeline is composed from zero to the end of the range, then cut.
+  const totalDur = (rangeStart + plan.totalDurationSec).toFixed(6);
 
   for (const item of plan.clips) {
     if (item.kind === 'image') {
@@ -528,20 +641,57 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
       continue;
     }
 
+    // Masks are drawn on the source picture, before it is scaled, so reframing never moves them
+    // off the subtitles they cover.
+    let input = `${String(i)}:v`;
+    (item.masks ?? []).forEach(({ rect, mode }, m) => {
+      const masked = `vmask${String(i)}x${String(m)}`;
+      const size = `${String(rect.width)}:${String(rect.height)}`;
+      const position = `${String(rect.x)}:${String(rect.y)}`;
+      if (mode === 'solid') {
+        filters.push(
+          `[${input}]drawbox=${position}:${size}:color=0x${MASK_COLOR}:t=fill[${masked}]`,
+        );
+      } else {
+        filters.push(
+          `[${input}]split[${masked}a][${masked}b]`,
+          `[${masked}b]crop=${size}:${position},gblur=sigma=${String(item.maskSigma ?? 8)}:steps=2[${masked}c]`,
+          `[${masked}a][${masked}c]overlay=${position}:format=auto[${masked}]`,
+        );
+      }
+      input = masked;
+    });
+
+    const stageSize = `${String(plan.width)}:${String(plan.height)}`;
+    const fit = item.frame
+      ? `scale=${String(item.frame.width)}:${String(item.frame.height)}`
+      : `scale=${stageSize}:force_original_aspect_ratio=decrease,pad=${stageSize}:(ow-iw)/2:(oh-ih)/2`;
     if (item.kind === 'video') {
       filters.push(
-        `[${String(i)}:v]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS,fps=${fpsExpr},setpts=PTS-STARTPTS+${atOffsetExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,setsar=1[${prepared}]`,
+        `[${input}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS,fps=${fpsExpr},setpts=PTS-STARTPTS+${atOffsetExpr},${fit},format=yuv420p,setsar=1[${prepared}]`,
       );
     } else {
       filters.push(
-        `[${String(i)}:v]format=rgba,setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr},scale=${String(plan.width)}:${String(plan.height)}:force_original_aspect_ratio=decrease,pad=${String(plan.width)}:${String(plan.height)}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1[${prepared}]`,
+        `[${input}]format=rgba,setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr},${fit}${item.frame ? '' : ':color=black@0'},setsar=1[${prepared}]`,
       );
     }
 
+    const origin = item.frame ? `${String(item.frame.x)}:${String(item.frame.y)}` : '0:0';
     filters.push(
-      `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
+      `[${currentVideoLabel}][${prepared}]overlay=${origin}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
     );
     currentVideoLabel = nextComposite;
+  }
+
+  if (plan.captionAss) {
+    filters.push(`[${currentVideoLabel}]${CAPTION_FILTER}[vcaptioned]`);
+    currentVideoLabel = 'vcaptioned';
+  }
+  if (rangeStart > 0) {
+    filters.push(
+      `[${currentVideoLabel}]trim=start=${Math.max(0, rangeStart - 1e-6).toFixed(6)},setpts=PTS-STARTPTS[vrange]`,
+    );
+    currentVideoLabel = 'vrange';
   }
 
   // 2. Base silence audio + delayed active audio streams mixed via amix.
@@ -558,7 +708,7 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
     const delayMs = Math.max(0, Math.round(item.atSec * 1000));
     const delayFilter = delayMs > 0 ? `,adelay=${String(delayMs)}|${String(delayMs)}` : '';
     filters.push(
-      `[${String(i)}:a]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${delayFilter}[${aLabel}]`,
+      `[${String(i)}:a]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${delayFilter}${gainFilter(item)}[${aLabel}]`,
     );
     audioLabels.push(`[${aLabel}]`);
   }
@@ -570,6 +720,12 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
     );
     finalAudioLabel = 'aout';
   }
+  if (rangeStart > 0) {
+    filters.push(
+      `[${finalAudioLabel}]atrim=start=${rangeStart.toFixed(6)},asetpts=PTS-STARTPTS[arange]`,
+    );
+    finalAudioLabel = 'arange';
+  }
 
   args.push(
     '-filter_complex',
@@ -579,7 +735,7 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
     '-map',
     `[${finalAudioLabel}]`,
     '-threads',
-    String(DEFAULT_EXPORT_FFMPEG_THREADS),
+    String(exportThreadCount()),
     '-c:v',
     'libx264',
     '-preset',
@@ -612,6 +768,8 @@ function runExportFfmpeg(
     readonly ffmpegBin?: string;
     readonly signal: AbortSignal;
     readonly onProgress: (progress: number) => void;
+    /** Folder the caption filter's relative file names refer to. */
+    readonly cwd?: string | undefined;
   },
 ): Promise<void> {
   const bin = options.ffmpegBin ?? 'ffmpeg';
@@ -620,7 +778,10 @@ function runExportFfmpeg(
       reject(new Error('EXPORT_CANCELLED'));
       return;
     }
-    const child = spawn(bin, [...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bin, [...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+    });
     const stderrChunks: Buffer[] = [];
     let stdoutBuf = '';
     let settled = false;
@@ -680,6 +841,9 @@ function runExportFfmpeg(
   });
 }
 
+/** Letters of any script are kept (a Khmer title stays readable); separators never are. */
+const UNSAFE_FILENAME_RE = /[^\p{L}\p{M}\p{N}._ -]/gu;
+
 export class MediaExportManager {
   readonly #exportDir: string;
   readonly #ffmpegBin: string;
@@ -706,6 +870,20 @@ export class MediaExportManager {
     return this.#jobs.get(jobId)?.state;
   }
 
+  /** `name.mp4`, or `name 2.mp4` and so on when an earlier export already has that name. */
+  availableName(requested: string): string {
+    const safe = requested.replace(UNSAFE_FILENAME_RE, '_');
+    const { name, ext } = path.parse(safe);
+    for (let n = 1; ; n += 1) {
+      const candidate = n === 1 ? safe : `${name} ${String(n)}${ext}`;
+      if (!fs.existsSync(path.join(this.#exportDir, candidate))) return candidate;
+    }
+  }
+
+  hasRunningJob(): boolean {
+    return this.#activeJobId !== null;
+  }
+
   #pruneCompletedJobs(): void {
     if (this.#jobs.size <= MAX_RETAINED_JOBS) return;
     for (const [id, rec] of this.#jobs) {
@@ -721,6 +899,7 @@ export class MediaExportManager {
     readonly metadata: ProjectMetadata;
     readonly baseRevision: string;
     readonly outputFilename?: string | undefined;
+    readonly range?: ExportRange | undefined;
   }): ExportJobState {
     if (!input.baseRevision || !input.baseRevision.trim()) {
       throw new Error('BASE_REVISION_REQUIRED');
@@ -738,7 +917,7 @@ export class MediaExportManager {
     const jobId = `exp-${randomUUID().slice(0, 8)}`;
     const safeName = (
       input.outputFilename ?? `kator-export-${input.metadata.activeRevision}-${jobId}.mp4`
-    ).replace(/[^A-Za-z0-9._-]/g, '_');
+    ).replace(UNSAFE_FILENAME_RE, '_');
     const finalPath = path.join(this.#exportDir, safeName);
     if (fs.existsSync(finalPath)) {
       throw new Error('EXPORT_FILE_EXISTS');
@@ -784,6 +963,7 @@ export class MediaExportManager {
           }
         : undefined;
 
+    let captionScratch: string | undefined;
     const run = (async (): Promise<ExportJobState> => {
       const deadlineTimer = setTimeout(() => controller.abort(), DEFAULT_EXPORT_TIMEOUT_MS);
       deadlineTimer.unref();
@@ -792,7 +972,13 @@ export class MediaExportManager {
         const plan = await buildCompositionRenderPlan(capturedFilmHtml, capturedMetadata, {
           signal: controller.signal,
           ...(templates ? { templates } : {}),
+          ...(input.range ? { range: input.range } : {}),
         });
+        if (plan.captionAss) {
+          await assertCaptionFilterAvailable(this.#ffmpegBin);
+          captionScratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-export-captions-'));
+          writeCaptionScratch(captionScratch, plan.captionAss);
+        }
 
         // Pre-export original-media SHA-256 verification (originals only, never proxies).
         const uniqueOriginals = new Map<string, string>();
@@ -809,6 +995,7 @@ export class MediaExportManager {
         await runExportFfmpeg(args, plan.totalDurationSec, {
           ffmpegBin: this.#ffmpegBin,
           signal: controller.signal,
+          cwd: captionScratch,
           onProgress: (progress) => {
             if (record.state.status === 'running') {
               record.state = { ...record.state, progress };
@@ -868,6 +1055,7 @@ export class MediaExportManager {
       } finally {
         clearTimeout(deadlineTimer);
         for (const release of leases) release();
+        if (captionScratch) fs.rmSync(captionScratch, { recursive: true, force: true });
         if (this.#activeJobId === jobId) {
           this.#activeJobId = null;
         }

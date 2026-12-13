@@ -112,11 +112,11 @@ describe('track controls', () => {
   it('resizes a row from the keyboard without creating an edit, and remembers it', () => {
     const { onSubmitEdit } = renderTimeline(project());
     const handle = screen.getByRole('separator', { name: 'Resize V1 track height' });
-    expect(handle.getAttribute('aria-valuenow')).toBe('72');
+    expect(handle.getAttribute('aria-valuenow')).toBe('88');
     fireEvent.keyDown(handle, { key: 'ArrowDown' });
     fireEvent.keyDown(handle, { key: 'ArrowDown', shiftKey: true });
-    expect(handle.getAttribute('aria-valuenow')).toBe('104');
-    expect(handle.closest<HTMLElement>('.kator-timeline-track-row')?.style.height).toBe('104px');
+    expect(handle.getAttribute('aria-valuenow')).toBe('120');
+    expect(handle.closest<HTMLElement>('.kator-timeline-track-row')?.style.height).toBe('120px');
     for (let i = 0; i < 20; i += 1) fireEvent.keyDown(handle, { key: 'ArrowUp', shiftKey: true });
     expect(handle.getAttribute('aria-valuenow')).toBe('32');
     expect(onSubmitEdit).not.toHaveBeenCalled();
@@ -136,7 +136,7 @@ describe('track controls', () => {
       screen
         .getByRole('separator', { name: 'Resize V1 track height' })
         .getAttribute('aria-valuenow'),
-    ).toBe('72');
+    ).toBe('88');
   });
 
   it('mutes and hides the preview picture for a muted, hidden track', () => {

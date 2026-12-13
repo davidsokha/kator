@@ -352,3 +352,25 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 - **Precise metric definitions:** Tool attempts/successes/failures are recorded at the final native-tool boundary (`callNativeKatorTool`, including non-throwing `ui_*` `ok: false` and post-router `find_shots` result-size refusals) and at the router boundary for direct offline adapters without double-counting; repair attempts/success rate record actual `repair.attempted`/`repair.applied` from rough-cut assembly and expose `repairUnknownCount` for failed assemblies whose repair status is unobservable (`repairSuccessRate` applies to known attempts only); proposal outcomes (`staged`, `applied`, `rejected`, `stale`) are recorded from committed state transitions in `ProjectManager` (never button clicks or idempotent retries); turn elapsed time uses monotonic `performance.now()` distinguishing resumed turns and cancellations; contact-sheet usage records count and decoded bytes actually returned; unavailable provider usage/cost stays `null` (`available: false`, `costProvenance: 'unavailable'`), never fabricated as `0`.
 - **Offline vs live evaluation:** Reproducible offline evaluation (`apps/server/src/gate5-offline-eval.test.ts`) runs in routine CI with synthetic media and mock providers. The live economy evaluation preflight validator (`tests/gate-5-harness/run-live-economy-eval.mjs`) validates explicit owner authorization (provider, model, effort, turn/timeout budget, native sign-in profile volumes, and repetitions) without executing live sessions; full live evaluation execution and evidence collection remain a separate authorized Gate 5 exit task.
 - **Minimal UI:** Defer dedicated diagnostics dashboards and settings UI in Phase 0; reuse existing agent usage display and expose authenticated loopback export (`GET /api/diagnostics`), clear (`POST /api/diagnostics/clear`), and enable/disable (`POST /api/diagnostics/settings`) endpoints.
+
+## ADR-P1-01 — Short-drama reel editing in the existing composition and export path
+
+**Status:** accepted by the owner (2026-12-13), on the `t3/ux-ui-design-workstream` branch. It does not change any gate's status or evidence.
+
+**Problem:** The Short-Drama → Khmer Reel workflow needed a terminal to create a project, could not import later, and had no reframing, subtitle covering, Khmer text, clip volume or ducking.
+
+**Decision:**
+
+- **One composition, no second format.** Framing, masks, volume and ducking are optional attributes on existing clips. Captions are clips on one caption track, with a shared style on that track. All changes use the revision-checked command path, and undo works as for other edits.
+- **Captions are drawn by FFmpeg's libass.** `drawtext` places Khmer vowels and subscripts incorrectly; libass shapes them with HarfBuzz. Preview pictures and export use the same renderer, style and bundled font (Noto Sans Khmer Bold). FFmpeg must be built with libass. The three Latin-only templates are unchanged.
+- **Caption style drafts respond while dragging.** The browser shows a temporary caption using the bundled Khmer font while a slider is active or while the exact preview image is pending. Releasing the slider submits one style edit through the existing command path. The exact preview uses the style currently in the workspace and the same renderer as export. The caption editor uses the same local font for Khmer glyphs.
+- **Masks belong to the source picture**, not the stage. There are two modes, blur and black. Text that is covered by blur can stay partly legible; black always hides it.
+- **Ducking is a fixed gain envelope** computed from clip times, shared by preview and export. It does not analyse the sound. Volume cannot go above 100%, so a change never adds clipping by itself.
+- **Projects and import in the editor.** The loopback API lists folders, projects and supported media under the home folder and mounted drives only (`KATOR_MEDIA_ROOTS` overrides this), skips hidden folders and resolves links before checking. It needs the capability token and is not an agent tool. Files are linked in place.
+
+- **Script table (owner decision, 2026-12-13).** The Subtitles tab can open as a wide table. A caption may name its speaker (`data-kator-speaker`, at most 40 characters); the name is a working note, never drawn, and not written to `.srt`. Reading speed, "not in Khmer" and "without voice" are derived, not stored. The speed limit, 17 letters a second, is a working value: no published Khmer limit was found.
+- **Export and preview cost (owner decision, 2026-12-13).** Export encoding uses all but two processor threads, never under two (it was fixed at two). Editing proxies keep 540 pixels on the short side, so upright footage is 540×960 instead of 304×540; wide footage is unchanged. Gate 6 evidence recorded before this used the earlier values.
+
+**Not added:** transcription, translation, generated voices, per-caption styles, word timing, keyframes, saved export ranges, or a batch recipe.
+
+**Revisit:** when permitted real footage has been through the whole workflow, or when a release build must state its FFmpeg configuration.

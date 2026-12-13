@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRationalTime } from '@kator/core';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { EditorShell } from './EditorShell.js';
 import { isPlayPauseKey, isTextEntryTarget } from './shortcuts.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
+
+beforeAll(() => {
+  if (typeof document.elementFromPoint !== 'function') {
+    document.elementFromPoint = () => null;
+  }
+});
 
 afterEach(() => cleanup());
 
@@ -80,7 +86,7 @@ describe('Space plays and pauses from anywhere but text fields', () => {
         agentSlot={<textarea aria-label="Message the agent" />}
       />,
     );
-    fireEvent.click(screen.getByRole('tab', { name: /Agent/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
     const box = screen.getByRole('textbox', { name: 'Message the agent' });
     const down = fireEvent.keyDown(box, space);
     expect(down).toBe(true);
@@ -110,5 +116,28 @@ describe('Space plays and pauses from anywhere but text fields', () => {
         },
       }),
     ).toBe(false);
+  });
+
+  it('pauses playback while dragging the playhead on the ruler and resumes on release', () => {
+    const { container } = render(<EditorShell initialProject={PROJECT} />);
+    const rulerLane = container.querySelector('.kator-timeline-ruler__lane')!;
+
+    // Start paused: scrubbing and releasing stays paused.
+    fireEvent.pointerDown(rulerLane, { button: 0, clientX: 60, pointerId: 1 });
+    expect(playButton().getAttribute('aria-label')).toBe('Play preview');
+    fireEvent.pointerUp(rulerLane, { button: 0, clientX: 90, pointerId: 1 });
+    expect(playButton().getAttribute('aria-label')).toBe('Play preview');
+
+    // Start playing: scrubbing pauses, releasing resumes.
+    fireEvent.click(playButton());
+    expect(playButton().getAttribute('aria-label')).toBe('Pause preview');
+
+    fireEvent.pointerDown(rulerLane, { button: 0, clientX: 60, pointerId: 2 });
+    expect(playButton().getAttribute('aria-label')).toBe('Play preview');
+    fireEvent.pointerMove(rulerLane, { clientX: 120, pointerId: 2 });
+    expect(playButton().getAttribute('aria-label')).toBe('Play preview');
+
+    fireEvent.pointerUp(rulerLane, { button: 0, clientX: 120, pointerId: 2 });
+    expect(playButton().getAttribute('aria-label')).toBe('Pause preview');
   });
 });

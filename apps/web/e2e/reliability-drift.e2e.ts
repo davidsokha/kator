@@ -196,7 +196,7 @@ test.describe('Gate 6 G6-D: single-frame identity and short multi-track synchron
 
       await openEditor(page, { expectProject: false });
       const stage = page.locator('.kator-preview-stage');
-      await expect(page.getByRole('button', { name: /^c-flash on /i })).toBeVisible();
+      await expect(page.locator('.kator-timeline-clip[data-clip-id="c-flash"]')).toBeVisible();
       const stepForward = page.getByRole('button', { name: 'Step forward one frame' });
       const primaryVideo = stage.locator('video').first();
 
@@ -295,7 +295,7 @@ test.describe('Gate 6 G6-D: single-frame identity and short multi-track synchron
       ).toBe(200);
 
       await page.reload();
-      await expect(page.getByRole('button', { name: /^c-v1 on /i })).toBeVisible();
+      await expect(page.locator('.kator-timeline-clip[data-clip-id="c-v1"]')).toBeVisible();
       await page.getByRole('button', { name: 'Jump to start' }).click();
       await expect(page.locator('video[data-preview-layer="overlay"]')).toHaveCount(1);
       await expect(page.locator('audio[data-preview-audio-layer="extra"]')).toHaveCount(1);

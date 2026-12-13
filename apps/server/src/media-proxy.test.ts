@@ -17,6 +17,7 @@ import {
   probeH264Encoder,
   projectMediaManager,
   serveDerivedFile,
+  mediaJobTimeoutMs,
   verifyFramePtsEquivalence,
   type VideoEncoderBackend,
 } from './media-proxy.js';
@@ -74,6 +75,14 @@ afterEach(() => {
   }
 });
 
+describe('mediaJobTimeoutMs', () => {
+  it('grows with the footage and assumes a long source when the duration is unknown', () => {
+    expect(mediaJobTimeoutMs(15_000, 1)).toBe(19_000);
+    expect(mediaJobTimeoutMs(15_000, 96)).toBe(399_000);
+    expect(mediaJobTimeoutMs(15_000, null)).toBe(2_415_000);
+  });
+});
+
 describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
   it('computes deterministic cache keys and 0.5s short-GOP intervals', () => {
     const k1 = buildDerivedCacheKey({
@@ -109,7 +118,9 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       encoder: 'libx264',
       fps: 30,
     });
-    expect(proxyArgs).toContain("scale=-2:'min(540,ih)'");
+    expect(proxyArgs).toContain(
+      "scale='if(gt(ih,iw),trunc(min(540,iw)/2)*2,-2)':'if(gt(ih,iw),-2,min(540,ih))'",
+    );
     expect(proxyArgs).toContain('-g');
     expect(proxyArgs).toContain('15');
     expect(proxyArgs).toContain('-bf');
@@ -149,6 +160,21 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     expect(fs.existsSync(newOwned)).toBe(true);
     expect(fs.existsSync(userFile)).toBe(true);
   });
+
+  it('keeps 540 pixels on the short side of upright and wide footage', () => {
+    const dir = makeTempDir('kator-proxy-shape-');
+    const sizeOf = (source: string) => {
+      const outputPath = path.join(dir, `${source}.mp4`);
+      const args = buildProxyFfmpegArgs({ sourcePath: source, outputPath, encoder: 'libx264' });
+      args.splice(args.indexOf('-i'), 0, '-f', 'lavfi');
+      expect(spawnSync('ffmpeg', args).status).toBe(0);
+      const probe = ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0'];
+      return spawnSync('ffprobe', [...probe, outputPath], { encoding: 'utf8' }).stdout.trim();
+    };
+    expect(sizeOf('testsrc=d=0.2:s=1080x1920')).toBe('540,960');
+    expect(sizeOf('testsrc=d=0.2:s=1920x1080')).toBe('960,540');
+    expect(sizeOf('testsrc=d=0.2:s=361x640')).toBe('360,638');
+  }, 20_000);
 
   it('exercises an actual failed hardware encoder candidate and falls back to libx264', async () => {
     const result = await probeH264Encoder({
@@ -522,7 +548,7 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
 
     // 2. Cache version invalidation (v1 artifact must not be reused by v2) + exact 30/30 frame PTS +
     //    concurrent lease handoff under disk pressure.
-    expect(PROXY_ALGORITHM_VERSION).toBe('kator-proxy-v2');
+    expect(PROXY_ALGORITHM_VERSION).toBe('kator-proxy-v3');
     const cfrClip = path.join(dir, 'cfr-1s.mp4');
     synthesizeTestClip(cfrClip, 1);
     const cfrHash = createHash('sha256').update(fs.readFileSync(cfrClip)).digest('hex');
@@ -564,6 +590,21 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       const ptsCheck = await verifyFramePtsEquivalence(cfrClip, leaseA.filePath);
       expect(ptsCheck.frameCount).toBe(30);
       expect(ptsCheck.maxDriftSeconds).toBeLessThanOrEqual(0.025);
+
+      // The source's container timestamps settle a match, so a source that is slow to decode
+      // cannot run out of time: only the proxy is decoded here.
+      const probeLog = path.join(dir, 'probe.log');
+      const probeShim = path.join(dir, 'ffprobe-shim.sh');
+      fs.writeFileSync(probeShim, `#!/bin/sh\necho "$*" >> '${probeLog}'\nexec ffprobe "$@"\n`, {
+        mode: 0o755,
+      });
+      await verifyFramePtsEquivalence(cfrClip, leaseA.filePath, { ffprobeBin: probeShim });
+      const probes = fs.readFileSync(probeLog, 'utf8').trim().split('\n');
+      expect(probes).toHaveLength(2);
+      expect(probes[0]).toContain('frame=pts_time');
+      expect(probes[0]).toContain(leaseA.filePath);
+      expect(probes[1]).toContain('packet=pts_time');
+      expect(probes[1]).toContain(cfrClip);
 
       // Exact frame-count check: 29-frame clip vs 30-frame clip must fail (even +/-1 frame).
       const clip29 = path.join(dir, 'cfr-29frames.mp4');

@@ -56,9 +56,22 @@ function parseAttributes(attrText: string): Record<string, string | true> {
   while ((match = ATTR_RE.exec(attrText)) !== null) {
     const key = match[1];
     if (!key) continue;
-    attrs[key] = match[2] === undefined ? true : match[2];
+    attrs[key] = match[2] === undefined ? true : unescapeHtmlAttr(match[2]);
   }
   return attrs;
+}
+
+const ATTR_ENTITIES: Readonly<Record<string, string>> = {
+  '&quot;': '"',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&#10;': '\n',
+  '&amp;': '&',
+};
+
+/** Reverses `escapeHtmlAttr` in one pass, so `&amp;lt;` reads back as `&lt;` and not `<`. */
+function unescapeHtmlAttr(value: string): string {
+  return value.replace(/&(?:quot|lt|gt|amp|#10);/g, (entity) => ATTR_ENTITIES[entity] ?? entity);
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -66,7 +79,8 @@ function escapeHtmlAttr(value: string): string {
     .replaceAll('&', '&amp;')
     .replaceAll('"', '&quot;')
     .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
+    .replaceAll('>', '&gt;')
+    .replaceAll('\n', '&#10;');
 }
 
 /** Reconstructs exact rational time from persisted 1 ms film.html decimal seconds when within 0.501 ms. */

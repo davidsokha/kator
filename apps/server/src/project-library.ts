@@ -1,0 +1,332 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SUPPORTED_MEDIA, toStageSide } from '@kator/core';
+import type { ProjectMetadata } from '@kator/contracts';
+import type { MediaKind } from './media-import.js';
+import {
+  isExistingProject,
+  openExistingProject,
+  resolveStateDir,
+  runtimeDirFor,
+} from './project-launch.js';
+import { ProjectManager, ServerOperationError } from './project/project-manager.js';
+
+/**
+ * Creating, finding and opening projects from the editor, and browsing for media to import.
+ *
+ * Only the person at the editor reaches this, through the authenticated loopback API; it is not
+ * a tool agents or generated content can call. Browsing is limited to the folders below, shows
+ * only folders and supported media, and never reads or changes file contents.
+ */
+
+const MAX_RECENT = 20;
+const MAX_LISTED_ENTRIES = 2000;
+
+function existingRealPaths(candidates: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const candidate of candidates) {
+    try {
+      const real = fs.realpathSync(candidate);
+      if (fs.statSync(real).isDirectory()) out.add(real);
+    } catch {
+      // Not present on this machine.
+    }
+  }
+  return [...out];
+}
+
+/** Folders a person can browse: their home folder and mounted drives. */
+export function browseRoots(env: NodeJS.ProcessEnv = process.env): string[] {
+  const configured = env['KATOR_MEDIA_ROOTS']?.trim();
+  if (configured) return existingRealPaths(configured.split(path.delimiter));
+  const user = os.userInfo().username;
+  return existingRealPaths([
+    os.homedir(),
+    `/media/${user}`,
+    `/run/media/${user}`,
+    '/mnt',
+    '/Volumes',
+  ]);
+}
+
+function within(root: string, target: string): boolean {
+  const relative = path.relative(root, target);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+/** Resolves links and refuses anything outside the browsable folders or inside hidden ones. */
+export function resolveBrowsable(target: string, roots: readonly string[]): string {
+  if (!path.isAbsolute(target) || target.includes('\0')) {
+    throw new ServerOperationError('PERMISSION_DENIED', 'Choose a file from the list', 403);
+  }
+  let real: string;
+  try {
+    real = fs.realpathSync(target);
+  } catch {
+    throw new ServerOperationError('MISSING_ASSET', 'That file or folder no longer exists', 404);
+  }
+  const root = roots.find((candidate) => within(candidate, real));
+  if (
+    !root ||
+    path
+      .relative(root, real)
+      .split(path.sep)
+      .some((part) => part.startsWith('.'))
+  ) {
+    throw new ServerOperationError(
+      'PERMISSION_DENIED',
+      'Kator can only browse your home folder and mounted drives',
+      403,
+    );
+  }
+  return real;
+}
+
+export interface FolderEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly type: 'folder' | 'project' | 'media';
+  readonly kind?: MediaKind;
+  readonly sizeBytes?: number;
+}
+
+export interface FolderListing {
+  readonly path: string;
+  readonly name: string;
+  /** Null at the top of a browsable folder. */
+  readonly parent: string | null;
+  readonly entries: readonly FolderEntry[];
+  readonly truncated: boolean;
+  readonly roots: readonly { readonly name: string; readonly path: string }[];
+}
+
+export function listFolder(
+  requested: string | null,
+  roots: readonly string[] = browseRoots(),
+): FolderListing {
+  if (!roots.length) {
+    throw new ServerOperationError('MISSING_ASSET', 'No folder is available to browse', 404);
+  }
+  const dir = resolveBrowsable(requested ?? roots[0]!, roots);
+  let dirents: fs.Dirent[];
+  try {
+    dirents = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    throw new ServerOperationError('PERMISSION_DENIED', 'That folder cannot be opened', 403);
+  }
+  const entries: FolderEntry[] = [];
+  for (const dirent of dirents) {
+    if (dirent.name.startsWith('.')) continue;
+    const full = path.join(dir, dirent.name);
+    if (dirent.isDirectory()) {
+      entries.push({
+        name: dirent.name,
+        path: full,
+        type: isExistingProject(full) ? 'project' : 'folder',
+      });
+      continue;
+    }
+    const extension = path.extname(dirent.name).toLowerCase();
+    if (!dirent.isFile() || !Object.hasOwn(SUPPORTED_MEDIA, extension)) continue;
+    let sizeBytes = 0;
+    try {
+      sizeBytes = fs.statSync(full).size;
+    } catch {
+      continue;
+    }
+    entries.push({
+      name: dirent.name,
+      path: full,
+      type: 'media',
+      kind: SUPPORTED_MEDIA[extension as keyof typeof SUPPORTED_MEDIA].kind,
+      sizeBytes,
+    });
+  }
+  const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  entries.sort(
+    (a, b) =>
+      Number(a.type === 'media') - Number(b.type === 'media') || byName.compare(a.name, b.name),
+  );
+  const atRoot = roots.includes(dir);
+  return {
+    path: dir,
+    name: path.basename(dir),
+    parent: atRoot ? null : path.dirname(dir),
+    entries: entries.slice(0, MAX_LISTED_ENTRIES),
+    truncated: entries.length > MAX_LISTED_ENTRIES,
+    roots: roots.map((root) => ({ name: path.basename(root) || root, path: root })),
+  };
+}
+
+export interface RecentProject {
+  readonly name: string;
+  readonly path: string;
+  readonly openedAt: string;
+  /** False when the folder has been moved or deleted; the entry is kept, not removed. */
+  readonly available: boolean;
+}
+
+export interface OpenedLibraryProject {
+  readonly manager: ProjectManager;
+  readonly metadata: ProjectMetadata;
+  readonly runtimeDir: string;
+}
+
+export class ProjectLibrary {
+  readonly #stateDir: string;
+  readonly #projectsDir: string;
+  readonly #roots: readonly string[];
+
+  constructor(
+    options: {
+      readonly stateDir?: string;
+      readonly projectsDir?: string;
+      readonly roots?: readonly string[];
+    } = {},
+  ) {
+    this.#stateDir = options.stateDir ?? resolveStateDir();
+    this.#projectsDir =
+      options.projectsDir ??
+      path.resolve(
+        process.env['KATOR_PROJECTS_DIR']?.trim() || path.join(os.homedir(), 'Kator Projects'),
+      );
+    this.#roots = options.roots ?? browseRoots();
+  }
+
+  get projectsDir(): string {
+    return this.#projectsDir;
+  }
+
+  get roots(): readonly string[] {
+    return this.#roots;
+  }
+
+  get #recentFile(): string {
+    return path.join(this.#stateDir, 'recent-projects.json');
+  }
+
+  #readRecent(): Omit<RecentProject, 'available'>[] {
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(this.#recentFile, 'utf8'));
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(
+        (entry): entry is Omit<RecentProject, 'available'> =>
+          Boolean(entry) &&
+          typeof (entry as RecentProject).name === 'string' &&
+          typeof (entry as RecentProject).path === 'string' &&
+          typeof (entry as RecentProject).openedAt === 'string',
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  recent(): RecentProject[] {
+    return this.#readRecent().map(({ name, path: projectPath, openedAt }) => ({
+      name,
+      path: projectPath,
+      openedAt,
+      available: isExistingProject(projectPath),
+    }));
+  }
+
+  /** Remembers an opened project. A pointer only: the project folder stays the record. */
+  remember(projectDir: string, name: string): void {
+    const real = fs.realpathSync(projectDir);
+    const next = [
+      { name, path: real, openedAt: new Date().toISOString() },
+      ...this.#readRecent().filter((entry) => entry.path !== real),
+    ].slice(0, MAX_RECENT);
+    fs.mkdirSync(this.#stateDir, { recursive: true });
+    const temp = `${this.#recentFile}.${String(process.pid)}.tmp`;
+    fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(temp, this.#recentFile);
+  }
+
+  /** Creates an empty project in its own new folder; an existing folder is never reused. */
+  create(input: {
+    readonly name: string;
+    readonly width: number;
+    readonly height: number;
+  }): OpenedLibraryProject {
+    const name = input.name.replace(/\s+/g, ' ').trim();
+    if (!name || [...name].length > 80) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'A project name needs 1 to 80 characters',
+        400,
+      );
+    }
+    for (const side of [input.width, input.height]) {
+      if (!Number.isInteger(side) || toStageSide(side) !== side) {
+        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Unsupported video size', 400);
+      }
+    }
+    // Keep letters of any script; replace only what file systems reject or treat specially.
+    const folder =
+      name
+        .replace(/[\\/:*?"<>|\p{Cc}]/gu, '-')
+        .replace(/^[.\s-]+|[.\s]+$/g, '')
+        .slice(0, 80) || 'Project';
+    fs.mkdirSync(this.#projectsDir, { recursive: true });
+    let projectDir = '';
+    for (let n = 1; ; n += 1) {
+      projectDir = path.join(this.#projectsDir, n === 1 ? folder : `${folder} ${String(n)}`);
+      try {
+        fs.mkdirSync(projectDir);
+        break;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || n >= 999) throw err;
+      }
+    }
+
+    const metadata: ProjectMetadata = {
+      schemaVersion: 1,
+      projectId: `proj-${crypto.randomBytes(6).toString('hex')}`,
+      name,
+      defaultTimebase: { rateNumerator: 30, rateDenominator: 1 },
+      activeRevision: 'rev-0001',
+      locks: [],
+      assets: [],
+    };
+    const runtimeDir = runtimeDirFor(this.#stateDir, metadata.projectId, projectDir);
+    const manager = ProjectManager.initialize({
+      projectDir,
+      runtimeDir,
+      metadata,
+      initialFilmHtml: `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=${String(input.width)}, height=${String(input.height)}">
+</head>
+<body>
+<section id="v1">
+</section>
+<section id="a1">
+</section>
+</body>
+</html>
+`,
+    });
+    this.remember(projectDir, name);
+    return { manager, metadata, runtimeDir };
+  }
+
+  /** Opens a project folder chosen from the recent list or the browser. */
+  open(requested: string): OpenedLibraryProject {
+    const listed = this.#readRecent().some((entry) => entry.path === requested);
+    const projectDir = listed ? requested : resolveBrowsable(requested, this.#roots);
+    if (!isExistingProject(projectDir)) {
+      throw new ServerOperationError('MISSING_ASSET', 'No Kator project is in that folder', 404);
+    }
+    const { manager, metadata, runtimeDir } = openExistingProject({
+      projectDir,
+      stateDir: this.#stateDir,
+    });
+    this.remember(projectDir, metadata.name);
+    return { manager, metadata, runtimeDir };
+  }
+}

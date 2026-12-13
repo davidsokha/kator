@@ -92,7 +92,8 @@ export function activeTemplates(
   const ordered = visualClipsInOrder(project, playhead);
   let topOpaqueVideo = -1;
   ordered.forEach((clip, index) => {
-    if (!clip.template && mediaById.get(clip.mediaId)?.kind === 'video') {
+    // A reframed video may leave part of the stage open, so it hides nothing by rule.
+    if (!clip.template && !clip.framing && mediaById.get(clip.mediaId)?.kind === 'video') {
       topOpaqueVideo = index;
     }
   });

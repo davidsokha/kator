@@ -9,6 +9,8 @@ import {
   createLoopbackCapabilityToken,
   startLocalServer,
 } from './index.js';
+import { ProjectLibrary } from './project-library.js';
+import type { ProjectManager } from './project/project-manager.js';
 import {
   createProjectFromMedia,
   isExistingProject,
@@ -58,28 +60,35 @@ async function main(): Promise<void> {
       });
   const { manager, metadata } = opened;
 
-  const sessionManager = new SessionManager(manager, {
-    // "seek to 5s" / "select clip-03" prompts drive the editor view through the scoped UI
-    // tools (ADR-G4-02). For the Agent panel screenshots, a prompt containing "hold" keeps the
-    // turn running for two minutes and one containing "unsafe" asks for a forbidden tool so the
-    // turn fails. Any other prompt keeps the default staged-trim scenario.
-    adapters: [
-      new MockProviderAdapter((ctx) => {
-        const uiCalls = planMockUiCalls(ctx.prompt);
-        if (uiCalls.length > 0) return { mode: 'ui_navigate', uiCalls };
-        if (/\bhold\b/i.test(ctx.prompt)) return { mode: 'slow_cancellable', delayMs: 120_000 };
-        if (/\bunsafe\b/i.test(ctx.prompt)) return { mode: 'attempt_unsafe_write' };
-        return { mode: 'propose_trim' };
-      }),
-    ],
-    autoApprovePermissions: true,
-    policy: { allowLiveExecution: false },
-  });
+  const createSessionManager = (target: ProjectManager) =>
+    new SessionManager(target, {
+      // "seek to 5s" / "select clip-03" prompts drive the editor view through the scoped UI
+      // tools (ADR-G4-02). For the Agent panel screenshots, a prompt containing "hold" keeps the
+      // turn running for two minutes and one containing "unsafe" asks for a forbidden tool so the
+      // turn fails. Any other prompt keeps the default staged-trim scenario.
+      adapters: [
+        new MockProviderAdapter((ctx) => {
+          const uiCalls = planMockUiCalls(ctx.prompt);
+          if (uiCalls.length > 0) return { mode: 'ui_navigate', uiCalls };
+          if (/\bhold\b/i.test(ctx.prompt)) return { mode: 'slow_cancellable', delayMs: 120_000 };
+          if (/\bunsafe\b/i.test(ctx.prompt)) return { mode: 'attempt_unsafe_write' };
+          return { mode: 'propose_trim' };
+        }),
+      ],
+      autoApprovePermissions: true,
+      policy: { allowLiveExecution: false },
+    });
   const token = createLoopbackCapabilityToken();
-  const handle = await startLocalServer(createDefaultServerConfig(port, token, [port, webPort]), {
-    projectManager: manager,
-    sessionManager,
+  const library = new ProjectLibrary({
+    stateDir,
+    projectsDir: path.join(path.dirname(projectDir), 'projects'),
   });
+  library.remember(projectDir, metadata.name);
+  const handle = await startLocalServer(
+    createDefaultServerConfig(port, token, [port, webPort]),
+    { projectManager: manager, sessionManager: createSessionManager(manager) },
+    { library, createSessionManager },
+  );
 
   const temp = `${connectionFile}.${String(process.pid)}.tmp`;
   fs.writeFileSync(
@@ -95,7 +104,7 @@ async function main(): Promise<void> {
   const shutdown = () => {
     fs.rmSync(connectionFile, { force: true });
     void handle.close().finally(() => {
-      manager.close();
+      handle.currentRuntime()?.projectManager.close();
       process.exit(0);
     });
   };
