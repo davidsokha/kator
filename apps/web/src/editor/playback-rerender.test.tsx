@@ -11,15 +11,20 @@ vi.mock('./MediaPanel.js', () => ({
     return null;
   },
 }));
-let trackDraws = 0;
+// One icon, or one part, drawn exactly once by each area that should sit still during playback.
+const draws = { tracks: 0, header: 0, sidebarTabs: 0, transport: 0, inspector: 0 };
+const counted = (area: keyof typeof draws) => () => {
+  draws[area] += 1;
+  return null;
+};
 vi.mock('../ui/icons.js', async (original) => ({
   ...(await original<typeof import('../ui/icons.js')>()),
-  // Drawn once in each unlocked track's header, and nowhere else.
-  UnlockIcon: () => {
-    trackDraws += 1;
-    return null;
-  },
+  UnlockIcon: counted('tracks'),
+  GearIcon: counted('header'),
+  TerminalIcon: counted('sidebarTabs'),
+  SkipBackIcon: counted('transport'),
 }));
+vi.mock('./StageSettings.js', () => ({ StageSettings: counted('inspector') }));
 const { EditorShell } = await import('./EditorShell.js');
 
 const PROJECT: WorkspaceProjectView = {
@@ -59,14 +64,16 @@ it('keeps the media panel callbacks the same while the playhead moves', () => {
   expect(new Set(mediaPanelProps).size).toBe(1);
 });
 
-it('does not redraw the timeline tracks while the playhead moves', () => {
+it('redraws only what shows the playhead while it moves', () => {
   render(
     <EditorShell initialProject={PROJECT} onSubmitEdit={vi.fn().mockResolvedValue(undefined)} />,
   );
   const timecode = screen.getByText('00:00:00.000', { selector: '.kator-preview-timecode' });
-  expect(trackDraws).toBeGreaterThan(0);
-  trackDraws = 0;
+  for (const area of Object.keys(draws) as (keyof typeof draws)[]) {
+    expect(draws[area], area).toBeGreaterThan(0);
+    draws[area] = 0;
+  }
   fireEvent.keyDown(window, { key: 'ArrowRight' });
   expect(timecode.textContent).not.toBe('00:00:00.000');
-  expect(trackDraws).toBe(0);
+  expect(draws).toEqual({ tracks: 0, header: 0, sidebarTabs: 0, transport: 0, inspector: 0 });
 });

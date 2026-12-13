@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -323,6 +324,279 @@ function ProjectStatus({
     </div>
   );
 }
+
+type EditorDialog = 'export' | 'import' | 'projects' | 'settings';
+
+interface EditorHeaderProps extends Pick<
+  EditorShellProps,
+  | 'projects'
+  | 'connected'
+  | 'pendingEdits'
+  | 'serverStatusLabel'
+  | 'canUndo'
+  | 'canRedo'
+  | 'onUndo'
+  | 'onRedo'
+  | 'agentBusy'
+  | 'exportState'
+  | 'onExport'
+  | 'onCancelExport'
+> {
+  readonly project: WorkspaceProjectView | null;
+  readonly sidebarId: string;
+  readonly sidebarOpen: boolean;
+  readonly inspectorOpen: boolean;
+  readonly canImport: boolean;
+  readonly onOpenImport: () => void;
+  readonly onToggleSidebar: () => void;
+  readonly onToggleInspector: () => void;
+  readonly onOpenDialog: (dialog: EditorDialog) => void;
+}
+
+/** Memoized, with the tabs below: the shell redraws on every playback step. */
+const EditorHeader = memo(function EditorHeader({
+  project,
+  projects,
+  connected = false,
+  pendingEdits = 0,
+  serverStatusLabel = '',
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  sidebarId,
+  sidebarOpen,
+  agentBusy,
+  inspectorOpen,
+  exportState,
+  onExport,
+  onCancelExport,
+  canImport,
+  onOpenImport,
+  onToggleSidebar,
+  onToggleInspector,
+  onOpenDialog,
+}: EditorHeaderProps) {
+  return (
+    <ContextMenuGroup<'header'>
+      items={(payload) => {
+        if (!payload) return [];
+        const entries: ContextMenuEntry[] = [
+          {
+            id: 'undo',
+            label: 'Undo',
+            shortcut: 'Ctrl+Z',
+            disabled: !canUndo,
+            onSelect: () => onUndo?.(),
+          },
+          {
+            id: 'redo',
+            label: 'Redo',
+            shortcut: 'Ctrl+Shift+Z',
+            disabled: !canRedo,
+            onSelect: () => onRedo?.(),
+          },
+          { type: 'separator', id: 'sep-header-1' },
+        ];
+        if (projects) {
+          entries.push({
+            id: 'projects',
+            label: 'Projects…',
+            onSelect: () => {
+              projects.onRefresh();
+              onOpenDialog('projects');
+            },
+          });
+        }
+        if (canImport) {
+          entries.push({
+            id: 'import',
+            label: 'Import media…',
+            onSelect: onOpenImport,
+          });
+        }
+        if (project) {
+          entries.push({
+            id: 'export',
+            label: 'Export…',
+            disabled: !onExport && !onCancelExport && exportState?.status !== 'completed',
+            onSelect: () => onOpenDialog('export'),
+          });
+        }
+        entries.push(
+          { type: 'separator', id: 'sep-header-2' },
+          {
+            id: 'settings',
+            label: 'Settings…',
+            shortcut: 'Ctrl+,',
+            onSelect: () => {
+              onOpenDialog('settings');
+            },
+          },
+        );
+        return entries;
+      }}
+    >
+      <ContextMenuTrigger payload="header">
+        <header className="kator-editor-header">
+          <div className="kator-editor-header__left">
+            {project || !projects ? (
+              <Button
+                id={`${sidebarId}-trigger`}
+                variant="ghost"
+                className="kator-btn--icon kator-header-icon-toggle kator-sidebar-trigger"
+                aria-label="Toggle sidebar"
+                aria-expanded={sidebarOpen}
+                aria-controls={sidebarOpen ? sidebarId : undefined}
+                aria-description={agentBusy ? 'Agent is working' : undefined}
+                title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+                onClick={() => onToggleSidebar()}
+              >
+                <PanelLeftIcon size={16} />
+                {agentBusy ? (
+                  <span className="kator-sidebar-trigger__busy" aria-hidden="true" />
+                ) : null}
+              </Button>
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="kator-header-icon-toggle"
+              disabled={!canUndo}
+              aria-label="Undo"
+              title="Undo (Ctrl+Z)"
+              onClick={onUndo}
+            >
+              <UndoIcon size={16} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="kator-header-icon-toggle"
+              disabled={!canRedo}
+              aria-label="Redo"
+              title="Redo (Ctrl+Shift+Z)"
+              onClick={onRedo}
+            >
+              <RedoIcon size={16} />
+            </Button>
+            <div className="kator-header-brand">
+              <KatorMark size={18} />
+              <span className="kator-editor-header__title">Kator</span>
+            </div>
+          </div>
+
+          <div className="kator-editor-header__center">
+            <ProjectStatus
+              project={project}
+              connected={connected}
+              pendingEdits={pendingEdits}
+              serverStatusLabel={serverStatusLabel}
+              onSwitchProject={
+                projects
+                  ? () => {
+                      projects.onRefresh();
+                      onOpenDialog('projects');
+                    }
+                  : undefined
+              }
+            />
+          </div>
+
+          <div className="kator-editor-header__right">
+            <ToggleButton
+              variant="ghost"
+              className="kator-header-icon-toggle"
+              pressed={inspectorOpen}
+              aria-label="Toggle inspector panel"
+              title="Toggle inspector panel (])"
+              onClick={() => onToggleInspector()}
+            >
+              <PanelRightIcon size={16} />
+            </ToggleButton>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="kator-header-icon-toggle"
+              aria-label="Settings"
+              title="Settings (Ctrl+,)"
+              aria-haspopup="dialog"
+              onClick={() => {
+                onOpenDialog('settings');
+              }}
+            >
+              <GearIcon size={16} />
+            </Button>
+            <span className="kator-header-divider" aria-hidden="true" />
+            {exportState?.status === 'completed' ? (
+              <span
+                title={exportState.outputPath ? `Saved to ${exportState.outputPath}` : undefined}
+              >
+                <StatusBadge tone="success" label="Exported" />
+              </span>
+            ) : exportState?.status === 'failed' ? (
+              <span title={exportState.error}>
+                <StatusBadge tone="danger" label="Export failed" />
+              </span>
+            ) : null}
+            <Button
+              variant="primary"
+              size="sm"
+              className="kator-header-export-btn"
+              disabled={
+                !project || (!onExport && !onCancelExport && exportState?.status !== 'completed')
+              }
+              aria-haspopup="dialog"
+              onClick={() => onOpenDialog('export')}
+              title={project ? 'Export an MP4 from the original files' : 'Open a project first'}
+            >
+              <DownloadIcon size={14} />
+              {exportState?.status === 'running'
+                ? `Exporting ${String(Math.round(exportState.progress * 100))}%`
+                : 'Export'}
+            </Button>
+          </div>
+        </header>
+      </ContextMenuTrigger>
+    </ContextMenuGroup>
+  );
+});
+
+const SidebarTabs = memo(function SidebarTabs({
+  sidebarId,
+  view,
+  agentBusy,
+  onSelect,
+}: {
+  readonly sidebarId: string;
+  readonly view: 'media' | 'agent';
+  readonly agentBusy: boolean | undefined;
+  readonly onSelect: (view: 'media' | 'agent') => void;
+}) {
+  return (
+    <Tabs
+      ariaLabel="Sidebar views"
+      activeId={view}
+      onSelect={onSelect}
+      items={[
+        {
+          id: 'media',
+          label: 'Media',
+          panelId: `${sidebarId}-media`,
+          icon: <FilmIcon size={14} />,
+        },
+        {
+          id: 'agent',
+          label: 'Agent',
+          panelId: `${sidebarId}-agent`,
+          icon: <TerminalIcon size={14} />,
+          dot: agentBusy,
+          dotLabel: 'Agent is working',
+        },
+      ]}
+    />
+  );
+});
 
 /** Persistent viewport-bounded Phase 0 editor shell (docs/09-ux-ui-guidelines.md). */
 export function EditorShell({
@@ -780,10 +1054,25 @@ export function EditorShell({
 
   // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit.
   const [editNotice, setEditNotice] = useState<string | null>(null);
-  const [openDialog, setOpenDialog] = useState<
-    'export' | 'import' | 'projects' | 'settings' | null
-  >(null);
+  const [openDialog, setOpenDialog] = useState<EditorDialog | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
+  const handleOpenDialog = useCallback((dialog: EditorDialog) => {
+    if (dialog === 'settings') setSettingsSection('general');
+    setOpenDialog(dialog);
+  }, []);
+  const handleToggleSidebar = useCallback(() => dispatch({ type: 'toggle_sidebar' }), []);
+  const handleToggleInspector = useCallback(
+    () => dispatch({ type: 'toggle_inspector_collapsed' }),
+    [],
+  );
+  const handleSidebarView = useCallback(
+    (view: 'media' | 'agent') =>
+      dispatch({
+        type: view === 'media' ? 'toggle_media_collapsed' : 'toggle_agent_collapsed',
+        collapsed: false,
+      }),
+    [],
+  );
   const openDialogRef = useRef(openDialog);
   openDialogRef.current = openDialog;
   const lastRequestedSettingsSeqRef = useRef(0);
@@ -1072,189 +1361,29 @@ export function EditorShell({
 
   return (
     <div className="kator-editor-shell">
-      <ContextMenuGroup<'header'>
-        items={(payload) => {
-          if (!payload) return [];
-          const entries: ContextMenuEntry[] = [
-            {
-              id: 'undo',
-              label: 'Undo',
-              shortcut: 'Ctrl+Z',
-              disabled: !effectiveCanUndo,
-              onSelect: () => onUndo?.(),
-            },
-            {
-              id: 'redo',
-              label: 'Redo',
-              shortcut: 'Ctrl+Shift+Z',
-              disabled: !effectiveCanRedo,
-              onSelect: () => onRedo?.(),
-            },
-            { type: 'separator', id: 'sep-header-1' },
-          ];
-          if (projects) {
-            entries.push({
-              id: 'projects',
-              label: 'Projects…',
-              onSelect: () => {
-                projects.onRefresh();
-                setOpenDialog('projects');
-              },
-            });
-          }
-          if (canImport && canSubmitEdits) {
-            entries.push({
-              id: 'import',
-              label: 'Import media…',
-              onSelect: handleOpenImport,
-            });
-          }
-          if (project) {
-            entries.push({
-              id: 'export',
-              label: 'Export…',
-              disabled: !onExport && !onCancelExport && exportState?.status !== 'completed',
-              onSelect: () => setOpenDialog('export'),
-            });
-          }
-          entries.push(
-            { type: 'separator', id: 'sep-header-2' },
-            {
-              id: 'settings',
-              label: 'Settings…',
-              shortcut: 'Ctrl+,',
-              onSelect: () => {
-                setSettingsSection('general');
-                setOpenDialog('settings');
-              },
-            },
-          );
-          return entries;
-        }}
-      >
-        <ContextMenuTrigger payload="header">
-          <header className="kator-editor-header">
-            <div className="kator-editor-header__left">
-              {project || !projects ? (
-                <Button
-                  id={`${sidebarId}-trigger`}
-                  variant="ghost"
-                  className="kator-btn--icon kator-header-icon-toggle kator-sidebar-trigger"
-                  aria-label="Toggle sidebar"
-                  aria-expanded={sidebarOpen}
-                  aria-controls={sidebarOpen ? sidebarId : undefined}
-                  aria-description={agentBusy ? 'Agent is working' : undefined}
-                  title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
-                  onClick={() => dispatch({ type: 'toggle_sidebar' })}
-                >
-                  <PanelLeftIcon size={16} />
-                  {agentBusy ? (
-                    <span className="kator-sidebar-trigger__busy" aria-hidden="true" />
-                  ) : null}
-                </Button>
-              ) : null}
-              <Button
-                variant="ghost"
-                size="sm"
-                className="kator-header-icon-toggle"
-                disabled={!effectiveCanUndo}
-                aria-label="Undo"
-                title="Undo (Ctrl+Z)"
-                onClick={onUndo}
-              >
-                <UndoIcon size={16} />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="kator-header-icon-toggle"
-                disabled={!effectiveCanRedo}
-                aria-label="Redo"
-                title="Redo (Ctrl+Shift+Z)"
-                onClick={onRedo}
-              >
-                <RedoIcon size={16} />
-              </Button>
-              <div className="kator-header-brand">
-                <KatorMark size={18} />
-                <span className="kator-editor-header__title">Kator</span>
-              </div>
-            </div>
-
-            <div className="kator-editor-header__center">
-              <ProjectStatus
-                project={project}
-                connected={connected}
-                pendingEdits={pendingEdits}
-                serverStatusLabel={serverStatusLabel}
-                onSwitchProject={
-                  projects
-                    ? () => {
-                        projects.onRefresh();
-                        setOpenDialog('projects');
-                      }
-                    : undefined
-                }
-              />
-            </div>
-
-            <div className="kator-editor-header__right">
-              <ToggleButton
-                variant="ghost"
-                className="kator-header-icon-toggle"
-                pressed={!state.inspectorCollapsed}
-                aria-label="Toggle inspector panel"
-                title="Toggle inspector panel (])"
-                onClick={() => dispatch({ type: 'toggle_inspector_collapsed' })}
-              >
-                <PanelRightIcon size={16} />
-              </ToggleButton>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="kator-header-icon-toggle"
-                aria-label="Settings"
-                title="Settings (Ctrl+,)"
-                aria-haspopup="dialog"
-                onClick={() => {
-                  setSettingsSection('general');
-                  setOpenDialog('settings');
-                }}
-              >
-                <GearIcon size={16} />
-              </Button>
-              <span className="kator-header-divider" aria-hidden="true" />
-              {exportState?.status === 'completed' ? (
-                <span
-                  title={exportState.outputPath ? `Saved to ${exportState.outputPath}` : undefined}
-                >
-                  <StatusBadge tone="success" label="Exported" />
-                </span>
-              ) : exportState?.status === 'failed' ? (
-                <span title={exportState.error}>
-                  <StatusBadge tone="danger" label="Export failed" />
-                </span>
-              ) : null}
-              <Button
-                variant="primary"
-                size="sm"
-                className="kator-header-export-btn"
-                disabled={
-                  !project || (!onExport && !onCancelExport && exportState?.status !== 'completed')
-                }
-                aria-haspopup="dialog"
-                onClick={() => setOpenDialog('export')}
-                title={project ? 'Export an MP4 from the original files' : 'Open a project first'}
-              >
-                <DownloadIcon size={14} />
-                {exportState?.status === 'running'
-                  ? `Exporting ${String(Math.round(exportState.progress * 100))}%`
-                  : 'Export'}
-              </Button>
-            </div>
-          </header>
-        </ContextMenuTrigger>
-      </ContextMenuGroup>
+      <EditorHeader
+        project={project}
+        projects={projects}
+        connected={connected}
+        pendingEdits={pendingEdits}
+        serverStatusLabel={serverStatusLabel}
+        canUndo={effectiveCanUndo}
+        canRedo={effectiveCanRedo}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        sidebarId={sidebarId}
+        sidebarOpen={sidebarOpen}
+        agentBusy={agentBusy}
+        inspectorOpen={!state.inspectorCollapsed}
+        exportState={exportState}
+        onExport={onExport}
+        onCancelExport={onCancelExport}
+        canImport={canImport && canSubmitEdits}
+        onOpenImport={handleOpenImport}
+        onToggleSidebar={handleToggleSidebar}
+        onToggleInspector={handleToggleInspector}
+        onOpenDialog={handleOpenDialog}
+      />
 
       {!project && projects ? (
         <main className="kator-start-page" aria-label="Choose a project">
@@ -1286,31 +1415,11 @@ export function EditorShell({
               aria-hidden={!sidebarOpen}
             >
               <div className="kator-sidebar-tabs">
-                <Tabs
-                  ariaLabel="Sidebar views"
-                  activeId={state.sidebarView}
-                  onSelect={(view) =>
-                    dispatch({
-                      type: view === 'media' ? 'toggle_media_collapsed' : 'toggle_agent_collapsed',
-                      collapsed: false,
-                    })
-                  }
-                  items={[
-                    {
-                      id: 'media',
-                      label: 'Media',
-                      panelId: `${sidebarId}-media`,
-                      icon: <FilmIcon size={14} />,
-                    },
-                    {
-                      id: 'agent',
-                      label: 'Agent',
-                      panelId: `${sidebarId}-agent`,
-                      icon: <TerminalIcon size={14} />,
-                      dot: agentBusy,
-                      dotLabel: 'Agent is working',
-                    },
-                  ]}
+                <SidebarTabs
+                  sidebarId={sidebarId}
+                  view={state.sidebarView}
+                  agentBusy={agentBusy}
+                  onSelect={handleSidebarView}
                 />
               </div>
               <div
@@ -1441,9 +1550,6 @@ export function EditorShell({
                           activeSelectionContext={state.activeSelectionContext}
                           mediaSelection={state.mediaSelection}
                           timelineSelection={state.timelineSelection}
-                          playhead={previewPlayhead}
-                          durationSeconds={durationSeconds}
-                          onSeekSeconds={handleSeekSeconds}
                           onTabChange={handleRightTabChange}
                           scriptTable={state.scriptTable}
                           onScriptTableChange={handleScriptTable}

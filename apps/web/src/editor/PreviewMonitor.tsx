@@ -228,7 +228,7 @@ function sheetTilePosition(tile: ReturnType<typeof resolveContactSheetTile>): CS
   };
 }
 
-/** Memoized, with the toggle below: the monitor redraws on every playback frame. */
+/** Memoized, with the controls below: the monitor redraws on every playback frame. */
 const ZoomSelect = memo(Select<PreviewZoomMode>);
 
 const SafeZoneToggle = memo(function SafeZoneToggle({
@@ -256,6 +256,101 @@ const SafeZoneToggle = memo(function SafeZoneToggle({
       <CropIcon size={14} />
       Safe
     </ToggleButton>
+  );
+});
+
+type TransportActions = Pick<
+  PreviewMonitorProps,
+  'onTogglePlay' | 'onStepFrames' | 'onJumpStart' | 'onJumpEnd'
+>;
+
+const TransportButtons = memo(function TransportButtons({
+  disabled,
+  isPlaying,
+  actions,
+}: {
+  readonly disabled: boolean;
+  readonly isPlaying: boolean;
+  readonly actions: TransportActions;
+}) {
+  return (
+    <div className="kator-preview-transport__group">
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+        aria-label="Jump to start"
+        title="Jump to start (Home)"
+        onClick={actions.onJumpStart}
+      >
+        <SkipBackIcon size={16} />
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+        aria-label="Step backward one frame"
+        title="Step backward 1 frame (ArrowLeft)"
+        onClick={() => actions.onStepFrames(-1)}
+      >
+        <StepBackIcon size={16} />
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        className="kator-preview-play"
+        disabled={disabled}
+        aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
+        aria-pressed={isPlaying}
+        title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+        onClick={actions.onTogglePlay}
+      >
+        {isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+        aria-label="Step forward one frame"
+        title="Step forward 1 frame (ArrowRight)"
+        onClick={() => actions.onStepFrames(1)}
+      >
+        <StepForwardIcon size={16} />
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+        aria-label="Jump to end"
+        title="Jump to end (End)"
+        onClick={actions.onJumpEnd}
+      >
+        <SkipForwardIcon size={16} />
+      </Button>
+    </div>
+  );
+});
+
+const MuteButton = memo(function MuteButton({
+  muted,
+  disabled,
+  onChange,
+}: {
+  readonly muted: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (update: (muted: boolean) => boolean) => void;
+}) {
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      disabled={disabled}
+      aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
+      title={muted ? 'Unmute preview audio' : 'Mute preview audio'}
+      onClick={() => onChange((prev) => !prev)}
+    >
+      {muted ? <VolumeXIcon size={16} /> : <VolumeIcon size={16} />}
+    </Button>
   );
 });
 
@@ -337,6 +432,15 @@ export function PreviewMonitor({
     lastScrubOverlayRef.current = null;
     stableVideoUrlRef.current = undefined;
   }, [currentProjectId, contactSheetCache]);
+  const latestActionsRef = useRef<TransportActions | null>(null);
+  latestActionsRef.current = { onTogglePlay, onStepFrames, onJumpStart, onJumpEnd };
+  // The same four callbacks throughout, always calling the latest ones.
+  const [transportActions] = useState<TransportActions>(() => ({
+    onTogglePlay: () => latestActionsRef.current?.onTogglePlay(),
+    onStepFrames: (frames) => latestActionsRef.current?.onStepFrames(frames),
+    onJumpStart: () => latestActionsRef.current?.onJumpStart(),
+    onJumpEnd: () => latestActionsRef.current?.onJumpEnd(),
+  }));
   const timecode = formatTimecode(playhead);
   const durationTimecode = formatTimecode(projectDuration);
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(playhead));
@@ -1468,60 +1572,11 @@ export function PreviewMonitor({
             </span>
           </div>
 
-          <div className="kator-preview-transport__group">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={transportDisabled}
-              aria-label="Jump to start"
-              title="Jump to start (Home)"
-              onClick={onJumpStart}
-            >
-              <SkipBackIcon size={16} />
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={transportDisabled}
-              aria-label="Step backward one frame"
-              title="Step backward 1 frame (ArrowLeft)"
-              onClick={() => onStepFrames(-1)}
-            >
-              <StepBackIcon size={16} />
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="kator-preview-play"
-              disabled={transportDisabled}
-              aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
-              aria-pressed={isPlaying}
-              title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
-              onClick={onTogglePlay}
-            >
-              {isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={transportDisabled}
-              aria-label="Step forward one frame"
-              title="Step forward 1 frame (ArrowRight)"
-              onClick={() => onStepFrames(1)}
-            >
-              <StepForwardIcon size={16} />
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={transportDisabled}
-              aria-label="Jump to end"
-              title="Jump to end (End)"
-              onClick={onJumpEnd}
-            >
-              <SkipForwardIcon size={16} />
-            </Button>
-          </div>
+          <TransportButtons
+            disabled={transportDisabled}
+            isPlaying={isPlaying}
+            actions={transportActions}
+          />
 
           <div className="kator-preview-transport__side kator-preview-transport__side--right">
             {project ? (
@@ -1540,16 +1595,7 @@ export function PreviewMonitor({
               options={ZOOM_OPTIONS}
               onChange={onZoomChange}
             />
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={transportDisabled}
-              aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
-              title={muted ? 'Unmute preview audio' : 'Mute preview audio'}
-              onClick={() => setMuted((prev) => !prev)}
-            >
-              {muted ? <VolumeXIcon size={16} /> : <VolumeIcon size={16} />}
-            </Button>
+            <MuteButton muted={muted} disabled={transportDisabled} onChange={setMuted} />
           </div>
         </div>
       </div>

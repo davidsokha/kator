@@ -1,5 +1,4 @@
 import { memo, type ReactNode } from 'react';
-import type { RationalTime } from '@kator/contracts';
 import { rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
 import {
   AlertTriangleIcon,
@@ -35,9 +34,6 @@ export interface RightPanelProps {
   readonly activeSelectionContext: SelectionContext;
   readonly mediaSelection: readonly string[];
   readonly timelineSelection: readonly string[];
-  readonly playhead?: RationalTime | undefined;
-  readonly durationSeconds?: number | undefined;
-  readonly onSeekSeconds?: ((seconds: number) => void) | undefined;
   readonly onTabChange: (tab: RightPanelTab) => void;
   readonly reviewSlot?: ReactNode | undefined;
   readonly captionsSlot?: ReactNode | undefined;
@@ -82,7 +78,8 @@ function templateText(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-function InspectorBody({
+/** Memoized: the subtitle list redraws this panel during playback while the inspector is hidden. */
+const InspectorBody = memo(function InspectorBody({
   project,
   activeSelectionContext,
   mediaSelection,
@@ -298,7 +295,7 @@ function InspectorBody({
       />
     </div>
   );
-}
+});
 
 /** Right-docked tabbed panel for the inspector, subtitles and proposal review. */
 export const RightPanel = memo(function RightPanel({
@@ -308,9 +305,6 @@ export const RightPanel = memo(function RightPanel({
   activeSelectionContext,
   mediaSelection,
   timelineSelection,
-  playhead,
-  durationSeconds,
-  onSeekSeconds,
   onTabChange,
   reviewSlot,
   captionsSlot,
