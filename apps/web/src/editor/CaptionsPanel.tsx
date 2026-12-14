@@ -353,6 +353,10 @@ export function CaptionsPanel({
   const cues = useMemo(() => captionCuesOf(project), [project]);
   const track = captionTrackOf(project);
   const style = track?.captionStyle ?? DEFAULT_CAPTION_STYLE;
+  const [styleOpen, setStyleOpen] = useState(!table);
+  useEffect(() => {
+    setStyleOpen(!table);
+  }, [table]);
   const locked = disabled || Boolean(track?.locked);
   const [adding, setAdding] = useState<NewLineDraft | null>(() =>
     newLineRef?.current?.projectId === project.projectId ? newLineRef.current : null,
@@ -676,7 +680,12 @@ export function CaptionsPanel({
               {replaced}
             </p>
           ) : null}
-          <Section title="Style" defaultOpen={!table} className="kator-captions__style">
+          <Section
+            title="Style"
+            open={styleOpen}
+            onOpenChange={setStyleOpen}
+            className="kator-captions__style"
+          >
             <Segmented
               ariaLabel="Subtitle background"
               value={style.preset}

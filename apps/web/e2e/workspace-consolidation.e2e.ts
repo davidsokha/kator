@@ -118,4 +118,61 @@ test.describe('PR C workspace consolidation', () => {
     await expect(page.getByRole('menuitem', { name: 'Sound' })).toBeVisible();
     await page.keyboard.press('Escape');
   });
+
+  test('PR D (F-06 & F-12): Captions panel keeps Khmer Find unclipped and rows accessible with Style and Find open at 1280x800 and 900x670', async ({
+    page,
+    project: _project,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openEditor(page);
+
+    await page.getByRole('tab', { name: 'Subtitles' }).click();
+    await page.getByRole('button', { name: 'Add at playhead' }).click();
+    const newText = page.getByRole('textbox', { name: 'New subtitle text' });
+    await newText.fill('សួស្តី Hello');
+    await page.getByRole('button', { name: 'Add subtitle' }).click();
+    await expect(page.getByRole('list', { name: 'Subtitles' }).locator('li')).toHaveCount(1);
+
+    // Open Find and enter mixed Khmer/English text (F-06).
+    await page.getByRole('button', { name: 'Find' }).click();
+    const findInput = page.getByRole('textbox', { name: 'Find' });
+    await findInput.fill('សួស្តី Hello');
+    const findMetrics = await findInput.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        height: rect.height,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      };
+    });
+    expect(findMetrics.height).toBeGreaterThanOrEqual(28);
+    expect(findMetrics.scrollHeight).toBeLessThanOrEqual(findMetrics.clientHeight + 1);
+
+    // Both Style and Find open at 1280x800 and 900x670: no horizontal overflow and subtitle row reachable (F-12).
+    const styleToggle = page
+      .locator('.kator-captions__style')
+      .getByRole('button', { name: 'Style' });
+    await expect(styleToggle).toHaveAttribute('aria-expanded', 'true');
+    for (const vp of [
+      { width: 1280, height: 800 },
+      { width: 900, height: 670 },
+    ]) {
+      await page.setViewportSize(vp);
+      const overflow = await page.getByRole('tabpanel', { name: 'Subtitles' }).evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 1);
+      const row = page.getByRole('list', { name: 'Subtitles' }).locator('li').first();
+      await row.scrollIntoViewIfNeeded();
+      await expect(row).toBeVisible();
+    }
+
+    // Switching to Table auto-collapses Style; switching back restores Style open.
+    const tableBtn = page.getByRole('button', { name: 'Table' });
+    await tableBtn.click();
+    await expect(styleToggle).toHaveAttribute('aria-expanded', 'false');
+    await tableBtn.click();
+    await expect(styleToggle).toHaveAttribute('aria-expanded', 'true');
+  });
 });

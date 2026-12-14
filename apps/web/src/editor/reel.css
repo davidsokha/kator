@@ -520,6 +520,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--kator-space-3);
+  min-width: 0;
+}
+
+.kator-captions:not([data-table]) {
+  container: captions-side / inline-size;
 }
 
 .kator-captions__bar {
@@ -561,6 +566,7 @@
 
 .kator-captions__colors {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -761,6 +767,29 @@
 /* ---- Script table: names beside the times, and one line each once there is room ---- */
 .kator-captions[data-table] {
   container: script / inline-size;
+}
+
+@container captions-side (max-width: 245px) {
+  .kator-cue:not(.kator-cue--new) {
+    grid-template-areas:
+      'number play start end delete'
+      'text text text text text'
+      'who who speed speed speed'
+      'note note note note note';
+    grid-template-columns: auto auto auto auto 1fr;
+  }
+
+  .kator-cue:not(.kator-cue--new) .kator-cue__time {
+    width: 52px;
+  }
+
+  .kator-cue:not(.kator-cue--new) .kator-cue__delete {
+    justify-self: end;
+  }
+
+  .kator-cue:not(.kator-cue--new) .kator-cue__speed {
+    justify-self: end;
+  }
 }
 
 .kator-captions[data-table] .kator-cue__speaker input {
