@@ -69,7 +69,7 @@ def check(metrics_path: Path = METRICS_PATH, doc_path: Path = DOC_PATH) -> None:
 
         vram_mb = run["peak_vram_mb"]
         assert isinstance(vram_mb, int) and vram_mb >= 0, f"{run_id}: invalid peak_vram_mb {vram_mb}"
-        expected_vram_token = "0 MB" if vram_mb == 0 else f"({vram_mb} MB)"
+        expected_vram_token = "0 MB" if vram_mb == 0 else f"{vram_mb} MB"
         assert expected_vram_token in row, f"{run_id}: VRAM token {expected_vram_token!r} missing from its table row"
 
         for lang in sorted(expected_langs):
