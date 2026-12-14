@@ -259,10 +259,10 @@ export interface SrtParseResult {
   readonly warnings: readonly string[];
 }
 
-const SRT_TIME_RE =
+export const SRT_TIME_RE =
   /^\s*(?:(\d{1,3}):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(?:(\d{1,3}):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})/;
 
-function srtMs(h: string | undefined, m: string, s: string, ms: string): number {
+export function srtMs(h: string | undefined, m: string, s: string, ms: string): number {
   return (
     Number(h ?? 0) * 3_600_000 + Number(m) * 60_000 + Number(s) * 1000 + Number(ms.padEnd(3, '0'))
   );
