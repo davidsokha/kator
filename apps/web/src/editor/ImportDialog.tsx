@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { MediaImportProgress } from '../agent-client.js';
 import { FolderOpenIcon } from '../ui/icons.js';
-import { Button, CheckField, Modal } from '../ui/primitives.js';
+import { Button, CheckField, InlineError, Modal, Notice } from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 
 export interface ImportOutcome {
@@ -76,14 +76,19 @@ export function ImportDialog({
             disabled={busy}
             onChange={setPlace}
           />
-          <span className="kator-modal__spacer" role="status">
+          <span className="kator-spacer kator-import-dialog__status" role="status">
             {busy && progress
               ? `Reading ${progress.name} (${String(progress.done + 1)} of ${String(progress.total)})`
               : busy
                 ? 'Importing…'
                 : ''}
           </span>
-          <Button variant="primary" disabled={busy || count === 0} onClick={() => void run()}>
+          <Button
+            size="md"
+            variant="primary"
+            disabled={busy || count === 0}
+            onClick={() => void run()}
+          >
             <FolderOpenIcon size={16} />
             {count === 0 ? 'Import' : `Import ${String(count)} ${count === 1 ? 'file' : 'files'}`}
           </Button>
@@ -97,16 +102,8 @@ export function ImportDialog({
         onSelectedChange={setSelected}
         disabled={busy}
       />
-      {notice ? (
-        <p className="kator-form-notice" role="status">
-          {notice}
-        </p>
-      ) : null}
-      {error ? (
-        <p className="kator-form-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {notice ? <Notice tone="warning">{notice}</Notice> : null}
+      {error ? <InlineError>{error}</InlineError> : null}
     </Modal>
   );
 }

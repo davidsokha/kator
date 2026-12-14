@@ -4,15 +4,17 @@ import { validateLoopbackServerUrl } from '../agent-client.js';
 import {
   DarkThemeIcon,
   LightThemeIcon,
-  SearchIcon,
   SlidersIcon,
   SystemThemeIcon,
   TerminalIcon,
 } from '../ui/icons.js';
 import {
   Button,
+  InlineError,
   Input,
   Modal,
+  Notice,
+  SearchField,
   Segmented,
   Select,
   StatusBadge,
@@ -24,9 +26,9 @@ import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
 export type SettingsSectionId = 'general' | 'agents';
 
 const THEME_OPTIONS: SegmentedProps<ThemePreference>['options'] = [
-  { value: 'system', label: 'System', icon: <SystemThemeIcon size={14} /> },
-  { value: 'light', label: 'Light', icon: <LightThemeIcon size={14} /> },
-  { value: 'dark', label: 'Dark', icon: <DarkThemeIcon size={14} /> },
+  { value: 'system', label: 'System', icon: <SystemThemeIcon size={16} /> },
+  { value: 'light', label: 'Light', icon: <LightThemeIcon size={16} /> },
+  { value: 'dark', label: 'Dark', icon: <DarkThemeIcon size={16} /> },
 ];
 
 const SETTINGS_SECTIONS = [
@@ -179,7 +181,7 @@ export function SettingsDialog({
       <div className="kator-settings">
         <aside className="kator-settings__sidebar" aria-label="Settings sections">
           <form
-            className="kator-settings__search kator-search-field"
+            className="kator-settings__search"
             role="search"
             aria-label="Settings"
             onSubmit={(event) => {
@@ -187,13 +189,9 @@ export function SettingsDialog({
               if (sections.length === 1) selectSection(sections[0]!.id);
             }}
           >
-            <span className="kator-search-field__icon" aria-hidden="true">
-              <SearchIcon size={15} />
-            </span>
-            <Input
-              type="search"
+            <SearchField
+              size="lg"
               ariaLabel="Search settings"
-              className="kator-search-field__input"
               placeholder="Search"
               value={search}
               onValueChange={setSearch}
@@ -261,6 +259,8 @@ export function SettingsDialog({
                   </div>
                   <Segmented
                     ariaLabel="Theme"
+                    size="lg"
+                    fit="content"
                     value={themePreference}
                     options={THEME_OPTIONS}
                     onChange={onThemePreferenceChange}
@@ -293,6 +293,7 @@ export function SettingsDialog({
                       <span className="kator-settings__row-label">Server URL</span>
                       <Input
                         ariaLabel="Server URL"
+                        size="md"
                         value={draftServerUrl}
                         placeholder="http://127.0.0.1:4173"
                         disabled={agentApplying}
@@ -303,6 +304,7 @@ export function SettingsDialog({
                       <span className="kator-settings__row-label">Project ID</span>
                       <Input
                         ariaLabel="Project ID"
+                        size="md"
                         value={draftProjectId}
                         placeholder="proj-..."
                         disabled={agentApplying}
@@ -314,6 +316,7 @@ export function SettingsDialog({
                     <span className="kator-settings__row-label">Capability token</span>
                     <Input
                       ariaLabel="Capability token"
+                      size="md"
                       type="password"
                       value={draftToken}
                       disabled={agentApplying}
@@ -335,7 +338,7 @@ export function SettingsDialog({
                       </div>
                       <Select
                         ariaLabel="Default agent provider"
-                        size="sm"
+                        size="md"
                         value={draftProvider}
                         options={agentSettings.providerOptions}
                         disabled={agentApplying}
@@ -356,6 +359,7 @@ export function SettingsDialog({
                     <span className="kator-settings__row-label">Model</span>
                     <Input
                       ariaLabel="Model"
+                      size="md"
                       value={draftModel}
                       placeholder="Model name"
                       disabled={agentApplying}
@@ -365,19 +369,16 @@ export function SettingsDialog({
                 </div>
 
                 {agentSettings.busyReason ? (
-                  <p className="kator-settings__error" role="status">
-                    {agentSettings.busyReason}
-                  </p>
+                  <Notice tone="warning">{agentSettings.busyReason}</Notice>
                 ) : null}
                 {agentError && agentError !== agentSettings.busyReason ? (
-                  <p className="kator-settings__error" role="alert">
-                    {agentError}
-                  </p>
+                  <InlineError>{agentError}</InlineError>
                 ) : null}
 
                 <div className="kator-settings__actions">
                   <Button
                     type="button"
+                    size="md"
                     variant="ghost"
                     disabled={agentApplying || !isAgentDirty}
                     onClick={() => {
@@ -393,6 +394,7 @@ export function SettingsDialog({
                   </Button>
                   <Button
                     type="submit"
+                    size="md"
                     variant="primary"
                     disabled={agentApplying || Boolean(agentSettings.busyReason)}
                   >

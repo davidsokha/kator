@@ -2,10 +2,8 @@
   "policy": "Screenshot baselines for apps/web/e2e. Every file is a candidate ('pending-owner-review') until the owner reviews it and sets status 'approved' with approvedBy and approvedAt. Tooling never writes 'approved'. See apps/web/e2e/README.md.",
   "baselines": {
     "__screenshots__/proposal-review.e2e.ts/proposal-review-standard-chromium-linux.png": {
-      "sha256": "e7956922460fd17bfd6f513c2ae1801e8c64f9ee92bbbad61b04d4a01e93a04c",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "48fe7f81eae49329ca9aba79394ade55984294ebb4b86bec4059f74544466984",
+      "status": "pending-owner-review"
     },
     "__screenshots__/template-visual.e2e.ts/callout-01-landscape-chromium-linux.png": {
       "sha256": "9da250edeb5971c176e0ea9434baa3de3e6ae98e7a4ae2a2585b7da4bf870e4e",
@@ -44,148 +42,100 @@
       "approvedAt": "2026-12-13"
     },
     "__screenshots__/visual.e2e.ts/agent-error-compact-chromium-linux.png": {
-      "sha256": "21cc2d17b4b6e4ba4e188275b5f1731ab58691f5a302c8aea211cbc29ed2d82b",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "811897614119a783932ba191d119ce7cee434a6703178ee85ed45cce9cc4a7ed",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-error-standard-chromium-linux.png": {
-      "sha256": "8d5b0e296a2680ab08876403b85e02b74d594b8e24efd03237e522a82e37a8f7",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "c82a35052b1be07235599c54cd3b12d9d21e91ae08b0e28a4fbf3d965dab6fd2",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-idle-compact-chromium-linux.png": {
-      "sha256": "3ba395d45315d3b46dd9a30a8a90a2759e3ae897d648f94294c753a5182e541b",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "1f8ebd1a1e4b09203f8be961fc8703d99e1d7b60eed86b6ee7d9a6d5b957d769",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-idle-standard-chromium-linux.png": {
-      "sha256": "f02c181e40695de7ffec31bed09831c84c8e150fe2748073e2587c8dbf3d0c00",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "695711a25eae0e71d5fd79bb2bd8b7303e24267f62fdffd4b7aec2ef0cb48a01",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-running-compact-chromium-linux.png": {
-      "sha256": "815e0e62194b179d668820bfb647794aad4ab1d6bd8dff2f77e7962a7d2fa74b",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "b3483571e3b3fdbe51552e8898160e98518a469943e35eec9eab7be78a438908",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-running-standard-chromium-linux.png": {
-      "sha256": "d7667df647fb4eb1f215ab83faf9e884129059467c327e75fe549492312581d9",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "de552085f3da63d713a2ef6b149356a9ee934deb4febbfbe957f99520238b761",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/collapsed-compact-chromium-linux.png": {
-      "sha256": "3f08de40881d393544187174d30f19602fa7551dbdb42ac26d5e9d57ee1f785b",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "ee9fdb8e6473f3c07d63c12bd67a776722b032519f538d976fd5b5a70cf97d48",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/collapsed-standard-chromium-linux.png": {
-      "sha256": "64c9664ac643110bab0609027fd3900043d30f0664cda822ff7f5484a0aa8e76",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "f83b3cbf48df164293babc59f710a7dc8e1cd8e616ae972f36fe41bc156798e8",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/collapsed-wide-chromium-linux.png": {
-      "sha256": "96b96c689541fb76446542ec2a6d478228ab38676d6cc5ce8933a9e4a6334c06",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "5775b580b5dd5949c21baebad0fb7b07f94c790da36e4f199ec8862c6c91a13d",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/empty-compact-chromium-linux.png": {
-      "sha256": "088e827be60d30fb235256f1dbb907cefa9188723a8b8ae5ce42181dc9f28dc6",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "19d73e1476585f0745264a029e446b4f885dfd7d3c87741143d5130132f545a9",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/empty-standard-chromium-linux.png": {
-      "sha256": "85bc4e3658cccacf41ff082196ce99b8c2a124680f844ad841b5a3b713ad9e9c",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "40eb15eb83c243f43661dc264c573dfd68cd279337f2973d87a2646f0ed31687",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/empty-wide-chromium-linux.png": {
-      "sha256": "d93dd2b91751384b5e0146119d35a8de0258afdea4e8f8ea14b384e269faee9d",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "893eb924ad40fd5ce092d18dc5a2e8377a8cff3a55cb9cb2c2a8dfd8b7f45a3f",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/locked-track-compact-chromium-linux.png": {
-      "sha256": "a7a217022a7201019922db3a8538b636e268562f925b8937749b65326f0905d7",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "0abd75382bc0513c5173b17e821cecc2ac4c898aa593f0cc2823e02b8cbf064a",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/locked-track-standard-chromium-linux.png": {
-      "sha256": "e4fc9c81300bff2ae441882d677b4e0166e39954cc72cd27af4b537612076bf3",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "18b156cfd8284ab3946aa5909becc419a0560987c2ac3febc697153ebf181ddc",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/missing-media-compact-chromium-linux.png": {
-      "sha256": "8c6bb9a0ac483309106ea702aee98cc83592301d111f5d37e63a51d6c7c84ff1",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "60b2112a2f7f2d20108978ffb56f03955b3b43a08d5bd51d5d8f88bf945a662c",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/missing-media-standard-chromium-linux.png": {
-      "sha256": "08d444072eebf5a5be2e7e427bfde95b3d2607d9d7a24316bfbabba38e8dd9d4",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "fa715a197071648141f7d03b9d36c4047d81d50a628af18ebb84869d1085aa12",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/populated-compact-chromium-linux.png": {
-      "sha256": "4fa7fdd864917ef1969e389083f5b1a3961fa1ba54d0c9d2dd05c270f76de4cc",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "a6c498810d9066c7d76e161e61150446994408331138aaed6d2e30de2a469c78",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/populated-standard-chromium-linux.png": {
-      "sha256": "b10aa2fa9f6b5a5076d00117a272d4e35814fdd907377c657d6ebeb5720a1a44",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "d4608b076af6539c4325dea9b4827056ee52bb91882acabc7ee6454c4d74dc54",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/populated-wide-chromium-linux.png": {
-      "sha256": "a3302a880d3240a38903709a1e67c6c827cfda7fbe8c65019f569145d1bf22a5",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "3410091b6ee21118a48e165b003f79b0b20129d501202537b6de3377da838867",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/resized-compact-chromium-linux.png": {
-      "sha256": "da4632f3b4b0d2b0fc408dc2b5ea9623b9b8dcdb912ad39e7e565ed9e669ca95",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "cf40d938b3fd844447dd24c9bcf03ad251056ed975f798c9c5b4561fd7823202",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/resized-standard-chromium-linux.png": {
-      "sha256": "835163ce3ecf6f0b4e861fd1d854b1feea97383cf7206ee1e68a47e27089429b",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "42751c0716ef312e97c4a6f25023b32192f9ea529dd04165afce4c66a436e98c",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/resized-wide-chromium-linux.png": {
-      "sha256": "5ca28bcf477a6853a994dd1a9af839e06db27fdabb2a9bb15d4402863fbb05c6",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "abce94c472c86799c08a07aa5a066e9777c554be445287edb156f9df12fcd44e",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-compact-chromium-linux.png": {
-      "sha256": "84a00441d870449606e66da70b18fb9cbaaebe3c418759ee1b8bedbe17528bf3",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "1c309e4650cc972b8edcf84bc5fd6ae923bd02cb09b09e69216f7abee04df823",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-standard-chromium-linux.png": {
-      "sha256": "841a488368c4b2dd663db479303a9ba230c0eb7722783c7b3e4b50e7e878da80",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "f24c2796819684ec226d3ad6afc7cef3c39b385fd1602e4d55faaa2d6857092d",
+      "status": "pending-owner-review"
     }
   }
 }

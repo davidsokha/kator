@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
   type CSSProperties,
   type KeyboardEvent,
@@ -63,6 +64,16 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   readonly size?: ButtonSize;
 }
 
+export function buttonClassName(
+  variant: ButtonVariant = 'secondary',
+  size: ButtonSize = 'sm',
+  className?: string,
+): string {
+  return ['kator-btn', `kator-btn--${variant}`, `kator-btn--${size}`, className]
+    .filter(Boolean)
+    .join(' ');
+}
+
 export function Button({
   variant = 'secondary',
   size = 'sm',
@@ -74,9 +85,7 @@ export function Button({
   onClick,
   ...rest
 }: ButtonProps) {
-  const classes = ['kator-btn', `kator-btn--${variant}`, `kator-btn--${size}`, className]
-    .filter(Boolean)
-    .join(' ');
+  const classes = buttonClassName(variant, size, className);
   return (
     <UiButton
       type={type}
@@ -88,6 +97,26 @@ export function Button({
     >
       {children}
     </UiButton>
+  );
+}
+
+export interface LinkButtonProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
+  readonly variant?: ButtonVariant;
+  readonly size?: ButtonSize;
+}
+
+/** Link styled identically to canonical Button variants (e.g. completed Export Download CTA). */
+export function LinkButton({
+  variant = 'secondary',
+  size = 'md',
+  className,
+  children,
+  ...rest
+}: LinkButtonProps) {
+  return (
+    <a className={buttonClassName(variant, size, className)} {...rest}>
+      {children}
+    </a>
   );
 }
 
@@ -951,8 +980,12 @@ export function CheckField({ label, checked, disabled, onChange }: SwitchFieldPr
 export interface SegmentedProps<T extends string> {
   readonly ariaLabel: string;
   readonly value: T | null;
-  readonly options: readonly (SelectOption<T> & { readonly icon?: ReactNode })[];
-  readonly size?: 'sm' | 'md' | undefined;
+  readonly options: readonly (SelectOption<T> & {
+    readonly icon?: ReactNode | undefined;
+    readonly ariaLabel?: string | undefined;
+    readonly title?: string | undefined;
+  })[];
+  readonly size?: ControlSize | undefined;
   readonly fit?: 'stretch' | 'content' | undefined;
   readonly disabled?: boolean | undefined;
   readonly onChange: (value: T) => void;
@@ -972,7 +1005,7 @@ export function Segmented<T extends string>({
     <div
       className={[
         'kator-segmented',
-        size === 'md' ? 'kator-segmented--md' : '',
+        size !== 'sm' ? `kator-segmented--${size}` : '',
         fit === 'content' ? 'kator-segmented--content' : '',
       ]
         .filter(Boolean)
@@ -984,6 +1017,9 @@ export function Segmented<T extends string>({
         <button
           key={option.value}
           type="button"
+          className={option.icon && !option.label ? 'kator-segmented__icon-btn' : undefined}
+          aria-label={option.ariaLabel}
+          title={option.title}
           aria-pressed={option.value === value}
           disabled={disabled}
           onClick={() => onChange(option.value)}
@@ -1177,6 +1213,7 @@ export interface PopoverProps {
   readonly ariaLabel: string;
   readonly width?: number | undefined;
   readonly side?: 'top' | 'bottom' | undefined;
+  readonly align?: 'start' | 'center' | undefined;
   readonly className?: string | undefined;
   readonly children: ReactNode;
 }
@@ -1200,6 +1237,7 @@ export function Popover({
   ariaLabel,
   width = 280,
   side = 'top',
+  align = 'start',
   className,
   children,
 }: PopoverProps) {
@@ -1219,7 +1257,8 @@ export function Popover({
       if (!rect || (rect.width === 0 && rect.height === 0)) return;
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 800;
-      const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - width - 8));
+      const rawLeft = align === 'center' ? rect.left + rect.width / 2 - width / 2 : rect.left;
+      const left = Math.min(Math.max(8, rawLeft), Math.max(8, vw - width - 8));
       const preferTop =
         side === 'top' ? rect.top >= 280 || rect.top >= vh - rect.bottom : rect.bottom + 280 > vh;
       if (preferTop) {
@@ -1257,7 +1296,7 @@ export function Popover({
       window.removeEventListener('scroll', updatePosition, true);
       observer?.disconnect();
     };
-  }, [open, side, width]);
+  }, [align, open, side, width]);
 
   useEffect(() => {
     const wasOpen = wasOpenRef.current;

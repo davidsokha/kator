@@ -98,6 +98,12 @@ describe('PR B tokens and CSS consistency', () => {
     expect(shellCss).not.toMatch(/\.kator-statusbar\b/);
     expect(shellCss).not.toMatch(/\.kator-shell\b/);
     expect(primitivesCss).toMatch(/\.kator-section__body\[hidden\]\s*\{[^}]*display:\s*none;/);
+    expect(primitivesCss).not.toMatch(/\.kator-modal\s+\.kator-segmented\b/);
+    expect(editorCss).not.toMatch(/\.kator-header-export-btn\b/);
+    expect(editorCss).not.toMatch(/\.kator-header-icon-toggle\b/);
+    expect(editorCss).not.toMatch(/\.kator-media-view-switch\b/);
+    expect(editorCss).not.toMatch(/\.kator-project-status__popover\b/);
+    expect(editorCss).not.toMatch(/\.kator-settings__search\s+\.kator-input\b/);
   });
 
   it('prevents hardcoded UI color literals and new conflicting base selectors outside tokens.css/primitives.css', () => {
