@@ -2,10 +2,8 @@
   "policy": "Screenshot baselines for apps/web/e2e. Every file is a candidate ('pending-owner-review') until the owner reviews it and sets status 'approved' with approvedBy and approvedAt. Tooling never writes 'approved'. See apps/web/e2e/README.md.",
   "baselines": {
     "__screenshots__/proposal-review.e2e.ts/proposal-review-standard-chromium-linux.png": {
-      "sha256": "48fe7f81eae49329ca9aba79394ade55984294ebb4b86bec4059f74544466984",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "1a32f7ad34b4cf4387da595f3982b4ac5379a3f42d5c197afafbd1cd1ed0fab0",
+      "status": "pending-owner-review"
     },
     "__screenshots__/template-visual.e2e.ts/callout-01-landscape-chromium-linux.png": {
       "sha256": "9da250edeb5971c176e0ea9434baa3de3e6ae98e7a4ae2a2585b7da4bf870e4e",
@@ -86,7 +84,7 @@
       "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-error-compact-chromium-linux.png": {
-      "sha256": "3b5b94a45401d3859ce9d79dc1677177fb7a687528f049586b27473d49380e98",
+      "sha256": "94cb7756a6588365e539d3deb9fbd59374da4d5c2cebe7cfa818eba17a000244",
       "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/agent-error-standard-chromium-linux.png": {
@@ -186,16 +184,12 @@
       "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-compact-chromium-linux.png": {
-      "sha256": "1c309e4650cc972b8edcf84bc5fd6ae923bd02cb09b09e69216f7abee04df823",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "1c74b1191083196493997e5814af42a3f27cc5f0abb94d05c8fb42a90009e681",
+      "status": "pending-owner-review"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-standard-chromium-linux.png": {
-      "sha256": "f24c2796819684ec226d3ad6afc7cef3c39b385fd1602e4d55faaa2d6857092d",
-      "status": "approved",
-      "approvedBy": "David Sokha (owner)",
-      "approvedAt": "2026-12-14"
+      "sha256": "4979a1f4d4250a635e2e43738a1361acd7a7194635aa1f4f24d086033d0007c3",
+      "status": "pending-owner-review"
     }
   }
 }

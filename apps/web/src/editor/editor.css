@@ -1664,6 +1664,20 @@
   flex-shrink: 0;
 }
 
+.kator-proposal-card {
+  padding: var(--kator-space-2);
+  border-radius: var(--kator-radius-sm);
+  border: 1px solid var(--kator-border-subtle);
+  background-color: var(--kator-surface-base);
+}
+
+.kator-proposal-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+}
+
 .kator-proposal-metrics {
   display: flex;
   flex-direction: column;
@@ -1684,12 +1698,6 @@
 .kator-proposal-metric .kator-num {
   white-space: nowrap;
   font-size: var(--kator-size-base);
-}
-
-.kator-proposal-compare {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
 }
 
 .kator-proposal-changes {
@@ -2267,22 +2275,6 @@
 }
 
 /* Agent: its own full-height column, beside the workspace rather than inside another panel. */
-.kator-agent-panel__bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kator-space-2);
-  min-height: 45px;
-  padding: var(--kator-space-2) var(--kator-space-2) var(--kator-space-2) var(--kator-space-3);
-  flex-shrink: 0;
-}
-
-.kator-agent-panel__title {
-  margin: 0;
-  font-size: var(--kator-size-title);
-  font-weight: 600;
-}
-
 .kator-agent-panel__body {
   display: flex;
   flex-direction: column;
@@ -2389,9 +2381,6 @@
 }
 
 .kator-preview-transport__group > .kator-btn {
-  width: 32px;
-  min-height: 32px;
-  padding: 0;
   flex-shrink: 0;
 }
 

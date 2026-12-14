@@ -15,9 +15,9 @@ import {
   VolumeXIcon,
 } from '../ui/icons.js';
 import {
-  Button,
   ContextMenuGroup,
   ContextMenuTrigger,
+  IconButton,
   Select,
   StatusBadge,
   ToggleButton,
@@ -275,8 +275,8 @@ const TransportButtons = memo(function TransportButtons({
 }) {
   return (
     <div className="kator-preview-transport__group">
-      <Button
-        size="sm"
+      <IconButton
+        size="md"
         variant="ghost"
         disabled={disabled}
         aria-label="Jump to start"
@@ -284,9 +284,9 @@ const TransportButtons = memo(function TransportButtons({
         onClick={actions.onJumpStart}
       >
         <SkipBackIcon size={16} />
-      </Button>
-      <Button
-        size="sm"
+      </IconButton>
+      <IconButton
+        size="md"
         variant="ghost"
         disabled={disabled}
         aria-label="Step backward one frame"
@@ -294,9 +294,9 @@ const TransportButtons = memo(function TransportButtons({
         onClick={() => actions.onStepFrames(-1)}
       >
         <StepBackIcon size={16} />
-      </Button>
-      <Button
-        size="sm"
+      </IconButton>
+      <IconButton
+        size="md"
         variant="secondary"
         className="kator-preview-play"
         disabled={disabled}
@@ -306,9 +306,9 @@ const TransportButtons = memo(function TransportButtons({
         onClick={actions.onTogglePlay}
       >
         {isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
-      </Button>
-      <Button
-        size="sm"
+      </IconButton>
+      <IconButton
+        size="md"
         variant="ghost"
         disabled={disabled}
         aria-label="Step forward one frame"
@@ -316,9 +316,9 @@ const TransportButtons = memo(function TransportButtons({
         onClick={() => actions.onStepFrames(1)}
       >
         <StepForwardIcon size={16} />
-      </Button>
-      <Button
-        size="sm"
+      </IconButton>
+      <IconButton
+        size="md"
         variant="ghost"
         disabled={disabled}
         aria-label="Jump to end"
@@ -326,7 +326,7 @@ const TransportButtons = memo(function TransportButtons({
         onClick={actions.onJumpEnd}
       >
         <SkipForwardIcon size={16} />
-      </Button>
+      </IconButton>
     </div>
   );
 });
@@ -341,7 +341,7 @@ const MuteButton = memo(function MuteButton({
   readonly onChange: (update: (muted: boolean) => boolean) => void;
 }) {
   return (
-    <Button
+    <IconButton
       size="sm"
       variant="ghost"
       disabled={disabled}
@@ -350,7 +350,7 @@ const MuteButton = memo(function MuteButton({
       onClick={() => onChange((prev) => !prev)}
     >
       {muted ? <VolumeXIcon size={16} /> : <VolumeIcon size={16} />}
-    </Button>
+    </IconButton>
   );
 });
 

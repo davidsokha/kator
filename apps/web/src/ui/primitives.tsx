@@ -988,6 +988,7 @@ export interface SegmentedProps<T extends string> {
     readonly icon?: ReactNode | undefined;
     readonly ariaLabel?: string | undefined;
     readonly title?: string | undefined;
+    readonly disabled?: boolean | undefined;
   })[];
   readonly size?: ControlSize | undefined;
   readonly fit?: 'stretch' | 'content' | undefined;
@@ -1025,7 +1026,7 @@ export function Segmented<T extends string>({
           aria-label={option.ariaLabel}
           title={option.title}
           aria-pressed={option.value === value}
-          disabled={disabled}
+          disabled={disabled || option.disabled}
           onClick={() => onChange(option.value)}
         >
           {option.icon}

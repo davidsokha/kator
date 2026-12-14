@@ -359,8 +359,7 @@
 .kator-cue__time:focus-visible,
 .kator-cue__speaker input:focus-visible,
 .kator-cue__text:focus-visible,
-.kator-swatch:focus-visible,
-.kator-captions__style summary:focus-visible {
+.kator-swatch:focus-visible {
   outline: 2px solid var(--kator-focus-ring);
   outline-offset: -2px;
 }
@@ -549,18 +548,6 @@
   inline-size: min(100%, 26rem);
   padding-bottom: var(--kator-space-3);
   border-bottom: 1px solid var(--kator-border-subtle);
-}
-
-.kator-captions__style summary {
-  cursor: pointer;
-}
-
-.kator-captions__style[open] summary {
-  margin-bottom: var(--kator-space-2);
-}
-
-.kator-captions__style > * + * {
-  margin-top: var(--kator-space-2);
 }
 
 .kator-captions__style .kator-segmented {

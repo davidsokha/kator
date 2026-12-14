@@ -390,3 +390,28 @@ describe('PR C workspace consolidation parity', () => {
     expect(modalBtnClass).toBe(standaloneBtnClass);
   });
 });
+
+describe('PR D editing experience consolidation', () => {
+  it('F-07: Segmented supports per-option disabled state with unambiguous aria-pressed selection', () => {
+    const onChange = vi.fn();
+    render(
+      <Segmented
+        ariaLabel="Preview comparison"
+        value="before"
+        options={[
+          { value: 'before', label: 'Before' },
+          { value: 'after', label: 'After', disabled: true },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const beforeBtn = screen.getByRole('button', { name: 'Before' });
+    const afterBtn = screen.getByRole('button', { name: 'After' }) as HTMLButtonElement;
+    expect(beforeBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(beforeBtn.className).not.toContain('kator-btn--primary');
+    expect(afterBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(afterBtn.disabled).toBe(true);
+    fireEvent.click(afterBtn);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});

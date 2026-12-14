@@ -10,12 +10,6 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import {
-  Menu as UiMenu,
-  MenuContent as UiMenuContent,
-  MenuItem as UiMenuItem,
-  MenuTrigger as UiMenuTrigger,
-} from '@ui-sdk/react/menu';
 import type { RationalTime } from '@kator/contracts';
 import { rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
 import {
@@ -38,6 +32,7 @@ import {
   Button,
   ContextMenuGroup,
   ContextMenuTrigger,
+  DropdownMenu,
   EmptyState,
   Popover,
   StatusBadge,
@@ -1102,30 +1097,26 @@ const AddTrackMenu = memo(function AddTrackMenu({
   readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown> | void;
 }) {
   return (
-    <UiMenu>
-      <UiMenuTrigger
-        className="kator-btn kator-btn--ghost kator-btn--sm"
-        aria-label="Add track"
-        title="Add a track"
-        disabled={disabled}
-      >
-        <PlusIcon size={14} />
-        <span>Track</span>
-      </UiMenuTrigger>
-      <UiMenuContent side="top" align="start" sideOffset={4} className="kator-select-menu">
-        {ADDABLE_TRACKS.map((item) => (
-          <UiMenuItem
-            key={item.kind}
-            value={item.kind}
-            label={item.label}
-            className="kator-menu-item"
-            onSelect={() => void onSubmitEdit(planAddTrack(project, item.kind))}
-          >
-            {item.label}
-          </UiMenuItem>
-        ))}
-      </UiMenuContent>
-    </UiMenu>
+    <DropdownMenu
+      ariaLabel="Add track"
+      title="Add a track"
+      variant="ghost"
+      size="sm"
+      side="top"
+      align="start"
+      disabled={disabled}
+      triggerLabel={
+        <>
+          <PlusIcon size={14} />
+          <span>Track</span>
+        </>
+      }
+      items={ADDABLE_TRACKS.map((item) => ({
+        id: item.kind,
+        label: item.label,
+        onSelect: () => void onSubmitEdit(planAddTrack(project, item.kind)),
+      }))}
+    />
   );
 });
 

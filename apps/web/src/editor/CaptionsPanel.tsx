@@ -39,6 +39,7 @@ import {
   Input,
   Notice,
   RangeField,
+  Section,
   Segmented,
   ToggleButton,
 } from '../ui/primitives.js';
@@ -675,8 +676,7 @@ export function CaptionsPanel({
               {replaced}
             </p>
           ) : null}
-          <details className="kator-captions__style" open={!table}>
-            <summary className="kator-section-label">Style</summary>
+          <Section title="Style" defaultOpen={!table} className="kator-captions__style">
             <Segmented
               ariaLabel="Subtitle background"
               value={style.preset}
@@ -725,7 +725,7 @@ export function CaptionsPanel({
                 />
               ))}
             </div>
-          </details>
+          </Section>
           {table ? (
             <div className="kator-cue kator-cue--header" aria-hidden="true">
               <span className="kator-cue__number">#</span>

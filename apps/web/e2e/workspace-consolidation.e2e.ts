@@ -77,4 +77,45 @@ test.describe('PR C workspace consolidation', () => {
     expect(Math.round(modalNameBox!.height)).toBe(32);
     await page.keyboard.press('Escape');
   });
+
+  test('PR D: Preview transport uses 28px IconButtons, supports keyboard seek, and Timeline + Track uses DropdownMenu', async ({
+    page,
+    project: _project,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openEditor(page);
+
+    for (const label of [
+      'Jump to start',
+      'Step backward one frame',
+      'Play preview',
+      'Step forward one frame',
+      'Jump to end',
+    ]) {
+      const box = await page.getByRole('button', { name: label }).boundingBox();
+      expect(box).not.toBeNull();
+      expect(Math.round(box!.width)).toBe(32);
+      expect(Math.round(box!.height)).toBe(32);
+    }
+    const muteBox = await page.getByRole('button', { name: 'Mute preview audio' }).boundingBox();
+    expect(muteBox).not.toBeNull();
+    expect(Math.round(muteBox!.width)).toBe(28);
+    expect(Math.round(muteBox!.height)).toBe(28);
+
+    // Keyboard seek via transport slider updates playhead timecode.
+    const slider = page.getByRole('slider', { name: 'Scrub playhead' });
+    await slider.focus();
+    await page.keyboard.press('ArrowRight');
+    const timecode = page.getByLabel('Playhead timecode');
+    await expect(timecode).not.toHaveText('00:00:00.000');
+    await page.keyboard.press('Home');
+    await expect(timecode).toHaveText('00:00:00.000');
+
+    // Timeline + Track opens shared DropdownMenu and lists track options.
+    const addTrackBtn = page.getByRole('button', { name: 'Add track' });
+    await addTrackBtn.click();
+    await expect(page.getByRole('menuitem', { name: 'Video or picture' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Sound' })).toBeVisible();
+    await page.keyboard.press('Escape');
+  });
 });
