@@ -20,7 +20,7 @@ export const MAX_CAPTION_CHARS = 240;
 export const MAX_CAPTION_LINES = 4;
 export const MIN_CAPTION_MS = 100;
 export const MAX_SPEAKER_CHARS = 40;
-const MAX_TIMELINE_MS = 24 * 60 * 60 * 1000;
+export const MAX_TIMELINE_MS = 24 * 60 * 60 * 1000;
 
 /** Bottom position clears the Facebook Reels caption and button area. */
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = {

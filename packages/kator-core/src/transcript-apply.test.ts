@@ -1,0 +1,491 @@
+import { describe, expect, it } from 'vitest';
+import type { CaptionCue } from '@kator/contracts';
+import {
+  MAX_APPLIED_CAPTIONS,
+  frameOfMs,
+  frameStartMs,
+  planTranscriptCandidates,
+  resolveTranscriptApply,
+  transcriptCaptionId,
+  type ApplyCue,
+  type ApplyPlacement,
+  type ApplyTimebase,
+  type OverlapResolution,
+} from './index.js';
+import { createRationalTime } from './timing.js';
+
+const FPS30: ApplyTimebase = { rateNumerator: 30, rateDenominator: 1 };
+const NTSC: ApplyTimebase = { rateNumerator: 30000, rateDenominator: 1001 };
+
+/** Seconds as a millisecond rational, the way SRT times arrive. */
+const ms = (value: number) => createRationalTime(String(value), 1000, 1);
+
+function cue(cueId: string, startMs: number, endMs: number, text = 'hello'): ApplyCue {
+  return { cueId, start: ms(startMs), end: ms(endMs), text, speaker: null };
+}
+
+function clip(clipId: string, inMs: number, outMs: number, atMs: number): ApplyPlacement {
+  return { clipId, sourceIn: ms(inMs), sourceOut: ms(outMs), at: ms(atMs) };
+}
+
+const WHOLE: ApplyPlacement[] = [clip('c1', 0, 600_000, 0)];
+
+function plan(
+  cues: ApplyCue[],
+  placements: ApplyPlacement[] = WHOLE,
+  timebase = FPS30,
+  existingCaptionIds?: ReadonlySet<string>,
+) {
+  return planTranscriptCandidates({
+    transcriptId: 'tr-abcdef0123456789',
+    cues,
+    placements,
+    timebase,
+    ...(existingCaptionIds ? { existingCaptionIds } : {}),
+  });
+}
+
+describe('frame boundaries', () => {
+  // The caption renderer shows a caption from `ceil(ms * fps / 1000)` (see caption-render.ts).
+  const rendererFrame = (value: number, fps: number) => Math.ceil((value / 1000) * fps - 1e-6) + 0;
+
+  it.each([
+    ['24', { rateNumerator: 24, rateDenominator: 1 }],
+    ['25', { rateNumerator: 25, rateDenominator: 1 }],
+    ['30', FPS30],
+    ['29.97', NTSC],
+    ['23.976', { rateNumerator: 24000, rateDenominator: 1001 }],
+    ['60', { rateNumerator: 60, rateDenominator: 1 }],
+    ['59.94', { rateNumerator: 60000, rateDenominator: 1001 }],
+  ])('puts every frame boundary on its own frame at %s fps', (_name, timebase) => {
+    const fps = timebase.rateNumerator / timebase.rateDenominator;
+    for (let frame = 0; frame < 20_000; frame += 1) {
+      const value = frameStartMs(frame, timebase);
+      expect(frameOfMs(value, timebase)).toBe(frame);
+      expect(rendererFrame(value, fps)).toBe(frame);
+    }
+  });
+
+  it('keeps a caption on exactly the frames it was planned for', () => {
+    // 1.000 s to 2.500 s at 29.97 fps: frames 29..75 (end rounds up).
+    const [candidate] = plan([cue('a', 1000, 2500)], WHOLE, NTSC).candidates;
+    expect(candidate).toMatchObject({ startFrame: 29, endFrame: 75 });
+    const fps = 30000 / 1001;
+    expect(rendererFrame(candidate!.startMs, fps)).toBe(29);
+    expect(rendererFrame(candidate!.endMs, fps)).toBe(75);
+  });
+});
+
+describe('planTranscriptCandidates', () => {
+  it('maps source time through the clip that places it', () => {
+    // Source 10 s to 20 s placed at 5 s: source 12 s to 13 s is composition 7 s to 8 s.
+    const result = plan([cue('a', 12_000, 13_000)], [clip('c1', 10_000, 20_000, 5_000)]);
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0]).toMatchObject({
+      cueId: 'a',
+      clipId: 'c1',
+      candidateId: 'a@c1',
+      startMs: 7000,
+      endMs: 8000,
+      notes: [],
+      problem: null,
+    });
+  });
+
+  it('rounds the start down and the end up so the spoken span is covered', () => {
+    // 1.010 s to 1.140 s at 30 fps: frame 30 (1.000) to frame 35 (1.1667).
+    const [candidate] = plan([cue('a', 1010, 1140)]).candidates;
+    expect(candidate).toMatchObject({ startFrame: 30, endFrame: 35, startMs: 1000, endMs: 1166 });
+  });
+
+  it('extends a cue shorter than the caption minimum and says so', () => {
+    const [candidate] = plan([cue('a', 1000, 1010)]).candidates;
+    expect(candidate!.endMs - candidate!.startMs).toBeGreaterThanOrEqual(100);
+    expect(candidate!.notes).toEqual(['extended-to-minimum']);
+  });
+
+  it('clips a cue that crosses a clip boundary and notes both sides', () => {
+    const [candidate] = plan([cue('a', 4000, 11_000)], [clip('c1', 5000, 10_000, 0)]).candidates;
+    expect(candidate).toMatchObject({ startMs: 0, endMs: 5000 });
+    expect(candidate!.notes).toEqual(['clipped-start', 'clipped-end']);
+  });
+
+  it('gives one candidate per clip when an asset is used more than once', () => {
+    const result = plan(
+      [cue('a', 1000, 2000)],
+      [clip('c1', 0, 10_000, 0), clip('c2', 0, 10_000, 60_000)],
+    );
+    expect(result.candidates.map((c) => [c.candidateId, c.startMs])).toEqual([
+      ['a@c1', 1000],
+      ['a@c2', 61_000],
+    ]);
+    expect(new Set(result.candidates.map((c) => c.captionId)).size).toBe(2);
+  });
+
+  it('reports cues outside every clip instead of dropping them silently', () => {
+    const result = plan(
+      [cue('a', 50_000, 51_000), cue('b', 1000, 2000)],
+      [clip('c1', 0, 10_000, 0)],
+    );
+    expect(result.skipped).toEqual([{ cueId: 'a', clipId: null, reason: 'outside-clips' }]);
+    expect(result.candidates.map((c) => c.cueId)).toEqual(['b']);
+  });
+
+  it('treats an end exactly at the clip start as outside (half-open)', () => {
+    const result = plan([cue('a', 4000, 5000)], [clip('c1', 5000, 10_000, 0)]);
+    expect(result.candidates).toEqual([]);
+  });
+
+  it('recognizes captions it already applied, so applying twice adds nothing', () => {
+    const first = plan([cue('a', 1000, 2000)]);
+    const again = plan(
+      [cue('a', 1000, 2000)],
+      WHOLE,
+      FPS30,
+      new Set([first.candidates[0]!.captionId]),
+    );
+    expect(again.candidates).toEqual([]);
+    expect(again.skipped).toEqual([{ cueId: 'a', clipId: 'c1', reason: 'already-applied' }]);
+  });
+
+  it('keeps ids stable and distinct across transcripts, cues and clips', () => {
+    const a = transcriptCaptionId('tr-aaaaaaaaaaaaaaaa', 'cue-0001', 'clip-1');
+    expect(transcriptCaptionId('tr-aaaaaaaaaaaaaaaa', 'cue-0001', 'clip-1')).toBe(a);
+    expect(transcriptCaptionId('tr-bbbbbbbbbbbbbbbb', 'cue-0001', 'clip-1')).not.toBe(a);
+    expect(transcriptCaptionId('tr-aaaaaaaaaaaaaaaa', 'cue-0002', 'clip-1')).not.toBe(a);
+    expect(transcriptCaptionId('tr-aaaaaaaaaaaaaaaa', 'cue-0001', 'clip-2')).not.toBe(a);
+    expect(a).toMatch(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
+  });
+
+  it('handles exact rational clip and cue times without float drift', () => {
+    // Clip source starts at frame 30 of 29.97 fps (exactly 1.001 s) and is placed at frame 0.
+    const placement: ApplyPlacement = {
+      clipId: 'c1',
+      sourceIn: createRationalTime('30', 30000, 1001),
+      sourceOut: createRationalTime('300', 30000, 1001),
+      at: createRationalTime('0', 30000, 1001),
+    };
+    // 1.001 s to 2.002 s is exactly frames 30 to 60 of the source: composition frames 0 to 30.
+    // A float calculation puts the end at 30.000000000000004 and rounds it up to frame 31.
+    const [candidate] = plan([cue('a', 1001, 2002)], [placement], NTSC).candidates;
+    expect(candidate).toMatchObject({ startFrame: 0, endFrame: 30, notes: [] });
+  });
+
+  it('flags text the pinned fonts cannot draw, without changing it', () => {
+    const chinese = plan([cue('a', 1000, 2000, '你好')]).candidates[0]!;
+    expect(chinese.problem).toEqual({ code: 'text-undrawable', detail: '你' });
+    expect(chinese.text).toBe('你好');
+    expect(plan([cue('b', 1000, 2000, '  ')]).candidates[0]!.problem?.code).toBe('text-empty');
+    expect(plan([cue('c', 1000, 2000, 'x'.repeat(241))]).candidates[0]!.problem?.code).toBe(
+      'text-invalid',
+    );
+    const speaker = planTranscriptCandidates({
+      transcriptId: 'tr-1',
+      cues: [{ ...cue('d', 1000, 2000), speaker: 's'.repeat(41) }],
+      placements: WHOLE,
+      timebase: FPS30,
+    });
+    expect(speaker.candidates[0]!.problem?.code).toBe('speaker-too-long');
+  });
+
+  it('keeps overlapping cues as separate candidates in start order', () => {
+    const result = plan([cue('b', 1500, 2500), cue('a', 1000, 2000)]);
+    expect(result.candidates.map((c) => c.cueId)).toEqual(['a', 'b']);
+  });
+});
+
+describe('resolveTranscriptApply', () => {
+  const include = (ids: string[]) => new Set(ids);
+  const everything = (candidates: readonly { candidateId: string }[]) =>
+    new Set(candidates.map((c) => c.candidateId));
+
+  it('applies cleanly when nothing overlaps, keeping existing captions untouched', () => {
+    const { candidates } = plan([cue('a', 1000, 2000, 'one'), cue('b', 3000, 4000, 'two')]);
+    const existing: CaptionCue[] = [
+      { clipId: 'mine', startMs: 10_000, endMs: 11_000, text: 'khmer' },
+    ];
+    const result = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing,
+      resolutions: {},
+    });
+    expect(result.unresolved).toEqual([]);
+    expect(result.cues?.map((c) => c.clipId)).toEqual([
+      candidates[0]!.captionId,
+      candidates[1]!.captionId,
+      'mine',
+    ]);
+    expect(result.cues?.find((c) => c.clipId === 'mine')).toEqual(existing[0]);
+    expect(result.cues?.[0]).toMatchObject({ startMs: 1000, endMs: 2000, text: 'one' });
+    expect(result.added).toHaveLength(2);
+  });
+
+  it('blocks on an overlap and shortens nothing until a person chooses', () => {
+    const { candidates } = plan([cue('a', 1000, 2000), cue('b', 1500, 2500)]);
+    const result = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing: [],
+      resolutions: {},
+    });
+    expect(result.cues).toBeNull();
+    expect(result.unresolved).toHaveLength(1);
+    const [overlap] = result.unresolved;
+    expect(overlap!.key).toBe('a@c1|b@c1');
+    expect(overlap!.options).toEqual([
+      { kind: 'trim', target: 'a@c1' },
+      { kind: 'skip', target: 'a@c1' },
+      { kind: 'trim', target: 'b@c1' },
+      { kind: 'skip', target: 'b@c1' },
+      { kind: 'join' },
+    ]);
+    // The candidates themselves are unchanged.
+    expect(candidates.map((c) => [c.startMs, c.endMs])).toEqual([
+      [1000, 2000],
+      [1500, 2500],
+    ]);
+  });
+
+  const resolveWith = (resolution: OverlapResolution) => {
+    const { candidates } = plan([cue('a', 1000, 2000, 'first'), cue('b', 1500, 2500, 'second')]);
+    return resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing: [],
+      resolutions: { 'a@c1|b@c1': resolution },
+    });
+  };
+
+  it('trims the earlier caption to where the later one starts, and records it', () => {
+    const result = resolveWith({ kind: 'trim', target: 'a@c1' });
+    expect(result.cues?.map((c) => [c.text, c.startMs, c.endMs])).toEqual([
+      ['first', 1000, 1500],
+      ['second', 1500, 2500],
+    ]);
+    expect(result.resolutions).toEqual([
+      { key: 'a@c1|b@c1', resolution: { kind: 'trim', target: 'a@c1' } },
+    ]);
+  });
+
+  it('trims the later caption to start where the earlier one ends', () => {
+    const result = resolveWith({ kind: 'trim', target: 'b@c1' });
+    expect(result.cues?.map((c) => [c.text, c.startMs, c.endMs])).toEqual([
+      ['first', 1000, 2000],
+      ['second', 2000, 2500],
+    ]);
+  });
+
+  it('skips a caption on request and keeps the other whole', () => {
+    const result = resolveWith({ kind: 'skip', target: 'a@c1' });
+    expect(result.cues?.map((c) => [c.text, c.startMs, c.endMs])).toEqual([['second', 1500, 2500]]);
+    expect(result.added).toHaveLength(1);
+  });
+
+  it('joins two captions into one two-line caption over both spans', () => {
+    const result = resolveWith({ kind: 'join' });
+    expect(result.cues).toHaveLength(1);
+    expect(result.cues?.[0]).toMatchObject({ text: 'first\nsecond', startMs: 1000, endMs: 2500 });
+  });
+
+  it('refuses a resolution that was not offered or that cannot be applied', () => {
+    expect(resolveWith({ kind: 'trim', target: 'zzz' }).rejected).toEqual([
+      { key: 'a@c1|b@c1', reason: 'not-offered' },
+    ]);
+    expect(resolveWith({ kind: 'trim', target: 'zzz' }).cues).toBeNull();
+
+    // A trim that would leave under the minimum is refused, not applied quietly.
+    const { candidates } = plan([cue('a', 1000, 2000), cue('b', 1033, 3000)]);
+    const result = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing: [],
+      resolutions: { 'a@c1|b@c1': { kind: 'trim', target: 'a@c1' } },
+    });
+    expect(result.rejected).toEqual([{ key: 'a@c1|b@c1', reason: 'trim-too-short' }]);
+    expect(result.cues).toBeNull();
+  });
+
+  it('refuses to join when the joined text would not fit a caption', () => {
+    const long = 'x'.repeat(200);
+    const { candidates } = plan([cue('a', 1000, 2000, long), cue('b', 1500, 2500, long)]);
+    const result = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing: [],
+      resolutions: { 'a@c1|b@c1': { kind: 'join' } },
+    });
+    expect(result.rejected).toEqual([{ key: 'a@c1|b@c1', reason: 'joined-text-too-long' }]);
+    expect(result.cues).toBeNull();
+  });
+
+  it('never offers to change an existing caption, only the new one', () => {
+    const { candidates } = plan([cue('a', 1000, 2000)]);
+    const existing: CaptionCue[] = [{ clipId: 'mine', startMs: 1500, endMs: 2500, text: 'khmer' }];
+    const blocked = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing,
+      resolutions: {},
+    });
+    expect(blocked.unresolved[0]!.options).toEqual([
+      { kind: 'trim', target: 'a@c1' },
+      { kind: 'skip', target: 'a@c1' },
+    ]);
+    // Trying to target the existing caption is refused.
+    const attempt = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing,
+      resolutions: { 'a@c1|mine': { kind: 'trim', target: 'mine' } },
+    });
+    expect(attempt.cues).toBeNull();
+    expect(attempt.rejected[0]!.reason).toBe('not-offered');
+    // Trimming the new one leaves the existing one exactly as it was.
+    const done = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing,
+      resolutions: { 'a@c1|mine': { kind: 'trim', target: 'a@c1' } },
+    });
+    expect(done.cues?.find((c) => c.clipId === 'mine')).toEqual(existing[0]);
+    expect(done.cues?.find((c) => c.clipId !== 'mine')).toMatchObject({
+      startMs: 1000,
+      endMs: 1500,
+    });
+  });
+
+  it('does not report overlaps between captions that were already there', () => {
+    const { candidates } = plan([cue('a', 20_000, 21_000)]);
+    const existing: CaptionCue[] = [
+      { clipId: 'm1', startMs: 1000, endMs: 3000, text: 'x' },
+      { clipId: 'm2', startMs: 2000, endMs: 4000, text: 'y' },
+    ];
+    const result = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing,
+      resolutions: {},
+    });
+    expect(result.unresolved).toEqual([]);
+    expect(result.cues).toHaveLength(3);
+  });
+
+  it('works through a chain of overlaps one resolution at a time', () => {
+    const { candidates } = plan([cue('a', 1000, 2000), cue('b', 1500, 2500), cue('c', 2200, 3200)]);
+    const first = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing: [],
+      resolutions: { 'a@c1|b@c1': { kind: 'trim', target: 'a@c1' } },
+    });
+    // a is trimmed; b and c still overlap and still need a choice.
+    expect(first.cues).toBeNull();
+    expect(first.unresolved.map((o) => o.key)).toEqual(['b@c1|c@c1']);
+    const second = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing: [],
+      resolutions: {
+        'a@c1|b@c1': { kind: 'trim', target: 'a@c1' },
+        'b@c1|c@c1': { kind: 'trim', target: 'b@c1' },
+      },
+    });
+    expect(second.cues?.map((c) => [c.startMs, c.endMs])).toEqual([
+      [1000, 1500],
+      [1500, 2200],
+      [2200, 3200],
+    ]);
+    expect(second.resolutions).toHaveLength(2);
+  });
+
+  it('leaves out candidates the person did not include, even ones with problems', () => {
+    const { candidates } = plan([
+      cue('a', 1000, 2000, '你好'),
+      cue('b', 3000, 4000, 'fine'),
+      cue('c', 3500, 4500, 'overlaps b'),
+    ]);
+    const all = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing: [],
+      resolutions: {},
+    });
+    expect(all.cues).toBeNull();
+    expect(all.problems.map((c) => c.cueId)).toEqual(['a']);
+    expect(all.unresolved).toHaveLength(1);
+    const chosen = resolveTranscriptApply({
+      candidates,
+      include: include(['b@c1']),
+      existing: [],
+      resolutions: {},
+    });
+    expect(chosen.cues?.map((c) => c.text)).toEqual(['fine']);
+  });
+
+  it('refuses to exceed the caption limit rather than truncating', () => {
+    const cues = Array.from({ length: MAX_APPLIED_CAPTIONS + 1 }, (_, i) =>
+      cue(`c${String(i)}`, i * 1000, i * 1000 + 500),
+    );
+    const { candidates } = plan(cues, [clip('c1', 0, 2_000_000, 0)]);
+    const result = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing: [],
+      resolutions: {},
+    });
+    expect(result.tooMany).toBe(true);
+    expect(result.cues).toBeNull();
+  });
+
+  it('produces captions the existing caption validator accepts', async () => {
+    const { validateCaptionCues } = await import('./captions.js');
+    const { candidates } = plan([cue('a', 1000, 2000, 'ជំរាបសួរ'), cue('b', 1500, 2500, 'Hello')]);
+    const result = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing: [],
+      resolutions: { 'a@c1|b@c1': { kind: 'trim', target: 'a@c1' } },
+    });
+    expect(() => validateCaptionCues(result.cues)).not.toThrow();
+  });
+});
+
+describe('effectiveTranscriptCues', () => {
+  const transcript = {
+    cues: [
+      { cueId: 'a', ordinal: 1, start: ms(0), end: ms(1000), text: '你好', speaker: 'Li' },
+      { cueId: 'b', ordinal: 2, start: ms(1000), end: ms(2000), text: 'two', speaker: null },
+    ],
+  };
+
+  it('lays the review over the acquired cues without changing them', async () => {
+    const { effectiveTranscriptCues } = await import('./index.js');
+    const before = JSON.stringify(transcript);
+    const effective = effectiveTranscriptCues(transcript, {
+      cues: { a: { text: 'សួស្តី', speaker: null, status: 'reviewed', note: 'ok' } },
+    });
+    expect(effective[0]).toMatchObject({
+      cue: { cueId: 'a', text: 'សួស្តី', speaker: null },
+      status: 'reviewed',
+      note: 'ok',
+      edited: true,
+    });
+    expect(effective[1]).toMatchObject({
+      cue: { cueId: 'b', text: 'two', speaker: null },
+      status: 'unreviewed',
+      note: null,
+      edited: false,
+    });
+    expect(JSON.stringify(transcript)).toBe(before);
+  });
+
+  it('is the acquired transcript when there is no review, and keeps a status-only review unedited', async () => {
+    const { effectiveTranscriptCues } = await import('./index.js');
+    expect(effectiveTranscriptCues(transcript, null).every((item) => !item.edited)).toBe(true);
+    const marked = effectiveTranscriptCues(transcript, { cues: { a: { status: 'rejected' } } });
+    expect(marked[0]).toMatchObject({ status: 'rejected', edited: false });
+    expect(marked[0]!.cue.text).toBe('你好');
+    expect(marked[0]!.cue.speaker).toBe('Li');
+  });
+});
