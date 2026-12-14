@@ -7,6 +7,7 @@ import {
   type EditRequest,
   type ProviderKind,
   type ServerHealth,
+  type TranscriptReviewErrorCode,
 } from '@kator/contracts';
 import {
   CoreValidationError,
@@ -24,6 +25,12 @@ import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
+import {
+  REVIEW_ERROR_STATUS,
+  TranscriptReviewError,
+  TranscriptReviewStore,
+  parseReviewEdits,
+} from './transcript-review.js';
 import {
   AudioExtractionStore,
   MEDIA_AUDIO_FILE_ROUTE,
@@ -302,6 +309,21 @@ function streamInventoryFor(runtime: ServerProjectRuntime): StreamInventoryStore
 
 // Acquired source transcripts are rebuildable derived data, kept beside the other derived caches.
 // Review overlays are user work and are stored elsewhere (M1-E).
+const transcriptReviewStores = new WeakMap<ServerProjectRuntime, TranscriptReviewStore>();
+
+// Review overlays are user work: a durable store beside the runtime database, never under the
+// `derived` caches that cleanup may empty.
+function transcriptReviewFor(runtime: ServerProjectRuntime): TranscriptReviewStore {
+  let store = transcriptReviewStores.get(runtime);
+  if (!store) {
+    store = new TranscriptReviewStore({
+      dir: path.join(runtime.projectManager.runtimeDir, 'review'),
+    });
+    transcriptReviewStores.set(runtime, store);
+  }
+  return store;
+}
+
 const transcriptStores = new WeakMap<ServerProjectRuntime, TranscriptStore>();
 
 function transcriptStoreFor(runtime: ServerProjectRuntime): TranscriptStore {
@@ -362,6 +384,58 @@ function transcriptSummary(stored: StoredTranscript, status: string) {
   };
 }
 
+/** Reads and writes a transcript's review overlay with optimistic versions. */
+async function handleTranscriptReview(
+  req: IncomingMessage,
+  res: ServerResponse,
+  input: {
+    readonly stored: StoredTranscript | null;
+    readonly status: (stored: StoredTranscript) => string;
+    readonly review: TranscriptReviewStore;
+  },
+): Promise<void> {
+  const fail = (code: TranscriptReviewErrorCode, currentVersion: number | null = null) =>
+    writeJson(res, REVIEW_ERROR_STATUS[code], {
+      error: code,
+      ...(currentVersion === null ? {} : { currentVersion }),
+    });
+  const { stored } = input;
+  if (!stored) {
+    fail('REVIEW_TRANSCRIPT_NOT_FOUND');
+    return;
+  }
+  try {
+    if (req.method === 'GET') {
+      writeJson(res, 200, {
+        review: input.review.get(stored.transcript),
+        status: input.status(stored),
+      });
+      return;
+    }
+    if (req.method !== 'PUT') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const body = await readJsonBody(req);
+    const edits = parseReviewEdits(body['edits']);
+    const expectedVersion = body['expectedVersion'];
+    if (typeof expectedVersion !== 'number') throw new TranscriptReviewError('REVIEW_INVALID');
+    // A transcript whose asset or file changed is read-only until it is acquired again.
+    if (input.status(stored) !== 'current')
+      throw new TranscriptReviewError('REVIEW_TRANSCRIPT_STALE');
+    writeJson(res, 200, {
+      review: input.review.update(stored.transcript, expectedVersion, edits),
+      status: 'current',
+    });
+  } catch (error) {
+    if (error instanceof TranscriptReviewError) {
+      fail(error.code, error.currentVersion);
+      return;
+    }
+    throw error;
+  }
+}
+
 /** Lists, reads and acquires source transcripts. Not an agent tool; behind the capability token. */
 async function handleTranscripts(
   req: IncomingMessage,
@@ -377,6 +451,15 @@ async function handleTranscripts(
       transcripts: store
         .list()
         .map((stored) => transcriptSummary(stored, transcriptStatus(stored, assets))),
+    });
+    return;
+  }
+  const reviewMatch = /^\/transcripts\/([A-Za-z0-9-]{1,64})\/review$/.exec(subPath);
+  if (reviewMatch?.[1]) {
+    await handleTranscriptReview(req, res, {
+      stored: store.get(reviewMatch[1]),
+      status: (stored) => transcriptStatus(stored, assets),
+      review: transcriptReviewFor(runtime),
     });
     return;
   }
