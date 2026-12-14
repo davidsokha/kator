@@ -23,6 +23,11 @@ import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
+import {
+  MEDIA_STREAMS_ROUTE,
+  StreamInventoryStore,
+  serveMediaStreams,
+} from './stream-inventory.js';
 import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media-frames.js';
 import {
   MEDIA_CONTACT_SHEET_ROUTE,
@@ -256,6 +261,23 @@ function mediaFramesFor(runtime: ServerProjectRuntime): MediaFrameService {
     mediaFrameServices.set(runtime, service);
   }
   return service;
+}
+
+// One stream-inventory store per runtime, cached beside the frames. Inside a project folder (a Git
+// repository) inventories are probed without a disk cache rather than written there.
+const streamInventoryStores = new WeakMap<ServerProjectRuntime, StreamInventoryStore>();
+
+function streamInventoryFor(runtime: ServerProjectRuntime): StreamInventoryStore {
+  let store = streamInventoryStores.get(runtime);
+  if (!store) {
+    const { projectDir, runtimeDir } = runtime.projectManager;
+    const cacheDir = path.join(runtimeDir, 'derived', 'streams');
+    const relative = path.relative(path.resolve(projectDir), cacheDir);
+    const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
+    store = new StreamInventoryStore({ cacheDir: insideProject ? null : cacheDir });
+    streamInventoryStores.set(runtime, store);
+  }
+  return store;
 }
 
 function exportManagerFor(runtime: ServerProjectRuntime): MediaExportManager {
@@ -1186,6 +1208,24 @@ export function handleLocalRequest(
         projectId: peaksMatch[1],
         assetId: peaksMatch[2],
         signer: mediaSignerFor(runtime),
+      });
+    } catch {
+      if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+    }
+    return;
+  }
+
+  // Stream inventory (every audio, video and subtitle stream), behind the same per-asset grant.
+  const streamsMatch = runtime ? MEDIA_STREAMS_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && streamsMatch?.[1] && streamsMatch[2]) {
+    try {
+      serveMediaStreams(req, res, {
+        url: new URL(req.url ?? '/', 'http://kator.invalid'),
+        metadata: runtime.projectManager.readState().metadata,
+        projectId: streamsMatch[1],
+        assetId: streamsMatch[2],
+        signer: mediaSignerFor(runtime),
+        store: streamInventoryFor(runtime),
       });
     } catch {
       if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
