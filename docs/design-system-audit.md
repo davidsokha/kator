@@ -5,7 +5,7 @@
 - **Audit date:** 2026-12-14
 - **Scope & constraints:** Evidence-led documentation, reproducible capture harness, and audit contract only. Zero production UI/CSS edits and zero visual baseline replacements ([`apps/web/e2e/baselines.json`](../apps/web/e2e/baselines.json) remains unchanged).
 - **Capture environment & reproducibility:**
-  - **Command:** `node scripts/capture-design-audit.mjs` (writes 133 deterministic PNGs outside the Git worktree and records [capture-manifest.json](evidence/design-audit/capture-manifest.json))
+  - **Command:** `node scripts/capture-design-audit.mjs` (writes 132 deterministic matrix PNGs across 22 required `stateId`s plus 1 optional best-effort `10b-export-running` capture when caught mid-export — 133 PNGs / 23 distinct `stateId`s in the recorded run — outside the Git worktree, and records [capture-manifest.json](evidence/design-audit/capture-manifest.json))
   - **Runtime:** Linux `x86_64` (`7.0.0-48-generic`), Node `v22.23.2`, pnpm `11.20.0`, FFmpeg/ffprobe `8.0.1-3ubuntu2`, `@playwright/test@1.63.0`, Chromium `153.0.8010.12` (revision `1243`), `en-US`, `UTC`, `deviceScaleFactor: 1`, `dark` and `light` themes across `1920×1080`, `1280×800`, and `900×670`.
   - **Font SHA-256 fingerprints:**
     - `apps/server/assets/fonts/Inter-SemiBold.ttf`: `78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3`
@@ -151,7 +151,7 @@ Analysis of [`shell.css`](../apps/web/src/ui/shell.css) (199 lines), [`primitive
 
 ## 5. Rendered Visual Audit (12/12 Screens)
 
-All 12 required screens were captured live in headless Chromium across `dark` and `light` themes at `1920×1080`, `1280×800`, and `900×670` (`133` rendered captures + DOM geometry telemetry across 36 E2E states and 17 real-server states).
+All 12 required screen groups were captured live in headless Chromium across `dark` and `light` themes at `1920×1080`, `1280×800`, and `900×670`: `23` distinct `stateId`s (`22` required states × 6 theme/viewport matrix combinations = `132` deterministic captures, plus `1` optional best-effort mid-export capture `10b-export-running` at `dark`/`1280×800` = `133` capture files in the recorded run, with count `132–133` depending on export timing; SHA-256 checksums, actual PNG dimensions, and DOM geometry telemetry are recorded in [capture-manifest.json](evidence/design-audit/capture-manifest.json)).
 
 ### 5.1 Screen coverage matrix
 

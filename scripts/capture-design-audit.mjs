@@ -435,35 +435,54 @@ async function collectDomAudit(page) {
   });
 }
 
+function readPngDimensions(filePath) {
+  const buf = fs.readFileSync(filePath);
+  if (buf.length < 24 || buf.toString('ascii', 1, 4) !== 'PNG') {
+    throw new Error(`Invalid PNG file: ${filePath}`);
+  }
+  return {
+    width: buf.readUInt32BE(16),
+    height: buf.readUInt32BE(20),
+  };
+}
+
 async function recordShot(page, captures, screenGroup, stateId, theme, vp) {
   const actual = await page.evaluate(() => ({
     width: window.innerWidth,
     height: window.innerHeight,
     theme: document.documentElement.dataset['theme'] ?? null,
     colorScheme: document.documentElement.style.colorScheme || null,
+    computedColorScheme: getComputedStyle(document.documentElement).colorScheme || null,
   }));
   if (
     actual.width !== vp.width ||
     actual.height !== vp.height ||
     actual.theme !== theme ||
-    actual.colorScheme !== theme
+    actual.colorScheme !== theme ||
+    actual.computedColorScheme !== theme
   ) {
     throw new Error(
-      `Capture state mismatch for ${stateId}: expected ${theme}@${String(vp.width)}x${String(vp.height)}, got ${String(actual.theme)}(${String(actual.colorScheme)})@${String(actual.width)}x${String(actual.height)}`,
+      `Capture state mismatch for ${stateId}: expected ${theme}@${String(vp.width)}x${String(vp.height)}, got ${String(actual.theme)}(inline=${String(actual.colorScheme)},computed=${String(actual.computedColorScheme)})@${String(actual.width)}x${String(actual.height)}`,
     );
   }
   const file = `${stateId}-${theme}-${vp.name}.png`;
   const outPath = path.join(OUT_DIR, file);
   await page.screenshot({ path: outPath });
+  const pngDims = readPngDimensions(outPath);
+  if (pngDims.width !== vp.width || pngDims.height !== vp.height) {
+    throw new Error(
+      `PNG dimension mismatch for ${file}: expected ${String(vp.width)}x${String(vp.height)}, got ${String(pngDims.width)}x${String(pngDims.height)}`,
+    );
+  }
   const dom = await collectDomAudit(page);
   captures.push({
     file,
     screenGroup,
     stateId,
-    theme,
+    theme: actual.theme,
     viewport: vp.name,
-    width: actual.width,
-    height: actual.height,
+    width: pngDims.width,
+    height: pngDims.height,
     bytes: fs.statSync(outPath).size,
     sha256: sha256File(outPath),
     ...dom,
@@ -489,14 +508,14 @@ async function main() {
 
   const mediaRoot = path.join(RUN_DIR, 'media');
   const dramaDir = path.join(mediaRoot, 'Drama');
-  makeMedia(dramaDir);
-
-  await startVite();
-  const browser = await chromium.launch({ headless: true });
-  const browserVersion = browser.version();
   const captures = [];
+  let browser = null;
 
   try {
+    makeMedia(dramaDir);
+    await startVite();
+    browser = await chromium.launch({ headless: true });
+    const browserVersion = browser.version();
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
       locale: 'en-US',
@@ -751,6 +770,15 @@ async function main() {
         ].filter(Boolean),
       },
       screenGroupsCovered: [...new Set(captures.map((c) => c.screenGroup))].sort((a, b) => a - b),
+      requiredStateIds: 22,
+      distinctStateIds: [...new Set(captures.map((c) => c.stateId))].length,
+      optionalStates: [
+        {
+          stateId: '10b-export-running',
+          captured: captures.some((c) => c.stateId === '10b-export-running'),
+          note: 'Optional best-effort mid-export capture at dark/1280x800; omitted if FFmpeg export completes before the 250ms check.',
+        },
+      ],
       totalCaptures: captures.length,
       captures,
     };
@@ -760,7 +788,7 @@ async function main() {
     console.log(`Captured ${String(captures.length)} states -> ${OUT_DIR}`);
     console.log(`Wrote manifest -> ${MANIFEST_PATH}`);
   } finally {
-    await browser.close().catch(() => {});
+    await browser?.close().catch(() => {});
     await Promise.all([...activeProcs].map((proc) => stopProc(proc)));
     fs.rmSync(RUN_DIR, { recursive: true, force: true });
   }
