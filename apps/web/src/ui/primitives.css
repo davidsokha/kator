@@ -1170,6 +1170,17 @@ a.kator-btn {
   gap: var(--kator-space-2);
 }
 
+.kator-section--divided {
+  padding-top: var(--kator-space-3);
+  border-top: 1px solid var(--kator-border-subtle);
+}
+
+.kator-section--first,
+.kator-section--divided:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
 .kator-section__header {
   display: flex;
   align-items: center;
@@ -1184,8 +1195,9 @@ a.kator-btn {
   min-height: var(--kator-control-sm);
   padding: 0;
   border: none;
+  border-radius: var(--kator-radius-sm);
   background: transparent;
-  color: var(--kator-text-muted);
+  color: var(--kator-text-primary);
   font: inherit;
   font-size: var(--kator-size-base);
   font-weight: var(--kator-weight-semibold);
@@ -1202,6 +1214,7 @@ a.kator-btn {
 }
 
 .kator-section__chevron {
+  color: var(--kator-text-muted);
   transition: transform var(--kator-duration-fast) var(--kator-ease-standard);
 }
 

@@ -488,6 +488,7 @@ export interface InputProps {
   readonly size?: ControlSize | undefined;
   readonly disabled?: boolean | undefined;
   readonly readOnly?: boolean | undefined;
+  readonly autoFocus?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
@@ -503,6 +504,7 @@ export function Input({
   size = 'sm',
   disabled,
   readOnly,
+  autoFocus,
   className,
 }: InputProps) {
   return (
@@ -518,6 +520,7 @@ export function Input({
       {...(type !== undefined ? { type } : {})}
       {...(disabled !== undefined ? { disabled } : {})}
       {...(readOnly !== undefined ? { readOnly } : {})}
+      {...(autoFocus ? { autoFocus: true } : {})}
     />
   );
 }

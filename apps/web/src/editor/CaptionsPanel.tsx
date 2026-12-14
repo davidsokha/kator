@@ -35,6 +35,9 @@ import {
   Button,
   EmptyState,
   IconButton,
+  InlineError,
+  Input,
+  Notice,
   RangeField,
   Segmented,
   ToggleButton,
@@ -293,13 +296,11 @@ const CueRow = memo(function CueRow({
         <TrashIcon size={14} />
       </IconButton>
       {error ? (
-        <p className="kator-cue__note kator-form-error" role="alert">
-          {error}
-        </p>
+        <InlineError className="kator-cue__note">{error}</InlineError>
       ) : overlaps ? (
-        <p className="kator-cue__note kator-form-notice">
+        <Notice className="kator-cue__note" tone="warning">
           Overlaps the next subtitle, so both are drawn at once.
-        </p>
+        </Notice>
       ) : null}
     </li>
   );
@@ -543,15 +544,11 @@ export function CaptionsPanel({
           </div>
         </div>
       ) : null}
-      {notice ? (
-        <p className="kator-form-notice" role="status">
-          {notice}
-        </p>
-      ) : null}
+      {notice ? <Notice tone="warning">{notice}</Notice> : null}
       {late > 0 && mediaEndSeconds > 0 ? (
-        <p className="kator-form-notice">
+        <Notice tone="warning">
           {late} {late === 1 ? 'subtitle starts' : 'subtitles start'} after the video ends.
-        </p>
+        </Notice>
       ) : null}
 
       {adding ? (
@@ -577,11 +574,7 @@ export function CaptionsPanel({
               }
             }}
           />
-          {addingProblem ? (
-            <p className="kator-form-error" role="alert">
-              {addingProblem}
-            </p>
-          ) : null}
+          {addingProblem ? <InlineError>{addingProblem}</InlineError> : null}
           <div className="kator-row">
             <Button
               size="sm"
@@ -656,21 +649,21 @@ export function CaptionsPanel({
                 closeFind();
               }}
             >
-              <input
-                className="kator-input"
-                aria-label="Find"
+              <Input
+                size="sm"
+                ariaLabel="Find"
                 placeholder="Find"
                 autoFocus
                 value={find}
-                onChange={(event) => setFind(event.target.value)}
+                onValueChange={setFind}
               />
-              <input
-                className="kator-input"
-                aria-label="Replace with"
+              <Input
+                size="sm"
+                ariaLabel="Replace with"
                 placeholder="Replace with"
                 value={replacement}
                 disabled={locked}
-                onChange={(event) => setReplacement(event.target.value)}
+                onValueChange={setReplacement}
               />
               <Button size="sm" type="submit" disabled={locked || matches === 0}>
                 Replace {matches}
@@ -748,11 +741,7 @@ export function CaptionsPanel({
               <option key={speaker} value={speaker} />
             ))}
           </datalist>
-          {shown.length === 0 ? (
-            <p className="kator-form-notice" role="status">
-              No line has that text.
-            </p>
-          ) : null}
+          {shown.length === 0 ? <Notice tone="warning">No line has that text.</Notice> : null}
           <ol className="kator-captions__list" aria-label="Subtitles">
             {shown.map(({ cue, index }) => (
               <CueRow

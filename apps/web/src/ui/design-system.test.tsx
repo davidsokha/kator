@@ -123,12 +123,10 @@ describe('PR B tokens and CSS consistency', () => {
       expect(matches, `Unexpected raw color literals in ${name}`).toEqual([]);
     }
 
-    // Documented exceptions isolated to editor.css until PR C/D cleanup:
-    // - .kator-select--compact: ClipInspector compact trigger width (PR D)
-    // - .kator-section-label: InspectorSection label spacing (PR C/D)
+    // Documented exceptions isolated to editor.css until PR E cleanup:
+    // - .kator-section-label: form/fieldset label spacing (PR E)
     // - .kator-panel-header__actions (> .kator-btn--icon): @container narrow-rail hide rule
     const allowedTransitionalSelectors = new Set([
-      '.kator-select--compact',
       '.kator-section-label',
       '.kator-panel-header__actions',
     ]);

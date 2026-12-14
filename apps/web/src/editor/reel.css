@@ -9,23 +9,6 @@
   unicode-range: U+1780-17FF, U+19E0-19FF, U+200B-200D;
 }
 
-/* ---- Messages shared by forms ---- */
-.kator-form-error,
-.kator-form-notice {
-  margin: 0;
-  font-size: var(--kator-size-base);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.kator-form-error {
-  color: var(--kator-status-danger);
-}
-
-.kator-form-notice {
-  color: var(--kator-status-warning);
-}
-
 /* ---- Choosing a project ---- */
 .kator-start-page {
   display: flex;
