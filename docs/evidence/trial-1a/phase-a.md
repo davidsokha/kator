@@ -5,12 +5,13 @@ Date: 2026-12-14 to 2026-12-15. Code: `main` at `41333a6` (includes the MKV impo
 ## Footage and rights
 
 - One episode of a commercial streaming series, as a Matroska file on the owner's local drive: H.264 1920x1080 at 24000/1001 fps, one AAC stereo audio stream, six SubRip text subtitle streams (Korean, Korean SDH, English, English SDH, Japanese, Chinese Traditional), 3906.653 s (about 65 minutes), 2.8 GB.
-- The owner directed this file to be used. **The owner has not provided a written rights statement**, which the launch checklist asks for. This run is therefore recorded as owner-directed local use only. The file was read in place and read-only on its own drive. Nothing was copied into the repository, and no subtitle text, frame or audio was stored, printed or sent anywhere. The scratch outputs (a 989 MiB proxy, extracted WAVs, transcripts) were deleted.
-- File names, paths and hashes are not recorded here. Egress was not measured by a network capture; the harness made requests only to its own loopback server.
+- The owner directed this file to be used. **The owner has not provided a written rights statement**, which the launch checklist asks for. This run is therefore recorded as owner-directed local use only; it does not establish permission to use the footage.
+- **Temporary processing, not retention.** The pipeline processed the private media during the run: it read the file in place and read-only on its own drive, and it wrote derived files (a 989 MiB proxy, extracted WAVs, acquired transcripts, peaks) into scratch and runtime folders. Those were deleted after the run. Nothing was copied into the repository and nothing derived from the content is committed here. No subtitle text, frame or audio was printed into this record. File names, paths and hashes are not recorded.
+- **Egress is not verified.** The harness code only made requests to its own loopback server, but no network capture was taken, so zero egress is not claimed.
 
 ## Environment
 
-Linux, Node 22, FFmpeg 8.0.1, 12 cores, source on a mounted 1 TB drive, derived files on a RAM-backed `/tmp`. **The machine was loaded by other work during the whole run (load average 11 to 28 on 12 cores)**, so every duration below is an upper-bound observation, not a clean benchmark. Run once; no repeats.
+Linux, Node 22, FFmpeg 8.0.1, 12 cores, source on a mounted 1 TB drive, derived files on a RAM-backed `/tmp`. **The machine was loaded by other work during the whole run (load average 11 to 28 on 12 cores)**, so every duration below is a single-run observation under contention, not a benchmark and not a bound in either direction. Run once; no repeats.
 
 ## Results
 
