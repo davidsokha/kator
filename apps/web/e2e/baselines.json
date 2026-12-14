@@ -3,7 +3,11 @@
   "baselines": {
     "__screenshots__/proposal-review.e2e.ts/proposal-review-standard-chromium-linux.png": {
       "sha256": "3b748e7c528bf12a5cc36e6b92f5d1f2185a71c54004ab01dc9d91de0101432a",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/template-visual.e2e.ts/callout-01-landscape-chromium-linux.png": {
       "sha256": "9da250edeb5971c176e0ea9434baa3de3e6ae98e7a4ae2a2585b7da4bf870e4e",
@@ -43,63 +47,123 @@
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-compact-chromium-linux.png": {
       "sha256": "ed9d032ce0b43d9d8892f03dc24342aea229eb9f3f0bc89a9a62a7db1cd57010",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-conflict-chromium-linux.png": {
       "sha256": "db91c57d3bb36aa271e7816678b1f3f365ab139602b6a564c1739d14337f13a6",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-empty-chromium-linux.png": {
       "sha256": "ed2527e98f31d25eda8216bed8376f7d4f379de6f505b994bf384201d009bd7c",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-overlap-chromium-linux.png": {
       "sha256": "280985bd6aa2a1dc6d6ebbb22401dbd4c3e3d7bcd5c467527b1bf54371e97760",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-picker-chromium-linux.png": {
       "sha256": "2707bb1c6bfc966f12c811fc0799b4808cd032dfc1b1816192eab2f8bbefd2a6",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-populated-chromium-linux.png": {
       "sha256": "d856f5f07fd9ca3d136507d623445c6f57a41d47160d7897948ad59786e9007b",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-stale-chromium-linux.png": {
       "sha256": "9e7f16d56d5a0148bc9aa5f4714aab7146623a39f570def2328ef69a14e52b08",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-tabs-narrow-chromium-linux.png": {
       "sha256": "6cde39d9249b27d34b6e74224545099d1f89b53ac9330411d64de34cd3e9ad6c",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-tracks-chromium-linux.png": {
       "sha256": "86a60c91664f7bb23abebf8920fdc7cad4352df87a7c2f4d2c935c235cb9ec3b",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/agent-error-compact-chromium-linux.png": {
       "sha256": "815afe600cc577111398863147a967bce37583fca00a5ff2d39ee9755be36034",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/agent-error-standard-chromium-linux.png": {
       "sha256": "9dd8d9ffa70c85c5cc7de3056902d160bf3ca25e73bd9d7587a77c040d4c70aa",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/agent-idle-compact-chromium-linux.png": {
       "sha256": "641974e899d670392fba9c4fce327d3a416914351142ca5402be02244df98f5a",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/agent-idle-standard-chromium-linux.png": {
       "sha256": "a628e0d644d36596aa9042b23ee2832945d5d6b4903050d1857e9a4145c1fa6e",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/agent-running-compact-chromium-linux.png": {
       "sha256": "ffd1e7a7b89c3406c761f60f9d496fc4db1841a9fb741e6d58bd9d2aac7a7185",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/agent-running-standard-chromium-linux.png": {
       "sha256": "ff19517595789205162cf51aab02ca3bcaf52b25dfc5f6a74f90c8cfc35efaa5",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/collapsed-compact-chromium-linux.png": {
       "sha256": "7113c1a86e7f8f8f0856694f84a7ca18342ae8e42697c4f9894d41bb2f5c547b",
@@ -139,51 +203,99 @@
     },
     "__screenshots__/visual.e2e.ts/locked-track-compact-chromium-linux.png": {
       "sha256": "2433dc1e995c265b3a470dd5990b13288c3cabcb03120ffdebe883b134602266",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/locked-track-standard-chromium-linux.png": {
       "sha256": "77ecaea60b6289453c9a03e27f8a4db9c70304b1dab8b37c591d93d6f541dd84",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/missing-media-compact-chromium-linux.png": {
       "sha256": "1f5b736db4ff889db2c9e2d6b66db924369a7f92a69ef122505f6240a5ead28b",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/missing-media-standard-chromium-linux.png": {
       "sha256": "5d9eb0730f08e2af92980706cae911daea519102dd845fa14e6cad6c97046cd5",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/populated-compact-chromium-linux.png": {
       "sha256": "07721a7d99f5dfaf71b571a70a04ab580ebf1b9b35a1e56091b0a70a7d7c3c47",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/populated-standard-chromium-linux.png": {
       "sha256": "8472ca283a6b1fe511290930c22f2d8fb684e3d3627f69340011ec7c31af3bc9",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/populated-wide-chromium-linux.png": {
       "sha256": "752d672cd30b531d10f965d92caeef552557fb45def92150154880188e023052",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/resized-compact-chromium-linux.png": {
       "sha256": "535f0cf3cc97dbcf634ae5bd73ae3f8fd22436324a7ca9d31c1be7cc206ced52",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/resized-standard-chromium-linux.png": {
       "sha256": "a8f961beb0965e983ed55d103befd17cb6213cf97118a9a0c74258cfee8fa9ec",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/resized-wide-chromium-linux.png": {
       "sha256": "3acbe07f67c2aed5c31516229884f225172098d4be5b266a49aee6884980ce87",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-compact-chromium-linux.png": {
       "sha256": "a4249439d7d8c65ad12d96d6a6edb4f5c35fa70289eaf5a42a15ae33e7e88242",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-standard-chromium-linux.png": {
       "sha256": "c789cba612bf7e97e8a81fd68114f3f3776e707a285b65713870e8f613e2f9a2",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
     }
   }
 }
