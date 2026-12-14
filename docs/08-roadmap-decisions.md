@@ -413,7 +413,7 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 
 ## ADR-M1-02 — Matroska (MKV) import (owner-approved 2026-12-14)
 
-**Status:** Accepted by the owner as direction on 2026-12-14. Documentation only: this ADR changes no code, dependency, composition format, gate threshold or gate status. The implementation is a separate PR, sequenced after M1-B to M1-D and before Trial 1A. It extends [ADR-M1-01](#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14) and the [media preparation contract](media-preparation.md).
+**Status:** Accepted by the owner as direction on 2026-12-14. This ADR changes no dependency, composition format, gate threshold or gate status. Implemented in a separate PR (2026-12-14), after M1-B to M1-E and before Trial 1A; implementation notes and evidence gaps are in media preparation section 11. It extends [ADR-M1-01](#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14) and the [media preparation contract](media-preparation.md).
 
 **Problem:** The supported media registry (`SUPPORTED_MEDIA`) lists `.mp4`, `.webm`, `.mov`, `.mp3`, `.wav`, `.m4a` and four image types. `.mkv`, `.avi` and `.ts` are not importable; the file browser does not list them and import skips them. Raw short-drama sources are commonly Matroska with several audio tracks and several subtitle tracks, so Trial 1A would otherwise fail at the first step. Stream inventory (M1-B) and embedded text subtitle extraction (M1-C) already work on any registered file, so the missing part is registration, preview, audio selection and export.
 
@@ -448,6 +448,6 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 
 **Excluded:** automatic remuxing, a new decoder or demuxer dependency, AVI, MPEG-TS, `.mka`, embedding Matroska playback in the browser, automatic subtitle or audio track selection by language, any Gate 6 threshold change, and any change to the canonical composition format beyond what the explicit audio choice requires (which is approved separately in the implementation PR).
 
-**Risks and open items:** the exact field name, migration and unsupported-version wording of the asset-record change (the direction is decided above); whether proxy build time on long MKV sources fits the low-profile budget (the existing media-proxy timing failures are a known open Gate 6 item and are not addressed here); Matroska files with timestamp gaps or negative starts may be refused at first.
+**Risks and open items:** the exact field name, migration and unsupported-version wording of the asset-record change (resolved in the implementation PR: `selectedAudioStream` and `container`, optional additive fields, `schemaVersion` stays 1; see [media preparation section 11](media-preparation.md#11-matroska-mkv-import-adr-m1-02-implementation)); whether proxy build time on long MKV sources fits the low-profile budget (the existing media-proxy timing failures are a known open Gate 6 item and are not addressed here); Matroska files with timestamp gaps or negative starts may be refused at first.
 
 **Revisit:** when the implementation PR produces real evidence, or when Trial 1A footage needs AVI, MPEG-TS or a codec outside H.264.

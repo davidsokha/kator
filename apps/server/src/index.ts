@@ -6,6 +6,7 @@ import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
   type EditRequest,
   type ProviderKind,
+  type SelectedAudioStream,
   type ServerHealth,
   type TranscriptReviewErrorCode,
 } from '@kator/contracts';
@@ -21,6 +22,12 @@ import {
   type TemplateShot,
 } from '@kator/core';
 import { originalIsPresent } from './agent/media-context.js';
+import {
+  AudioSelectionError,
+  describeAudioTracks,
+  resolvePlaybackAudio,
+} from './audio-selection.js';
+import type { PlaybackAudio } from './playback-audio.js';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
@@ -794,6 +801,58 @@ async function handleMediaImport(
   }
 }
 
+/**
+ * Chooses (or clears) the audio stream a video plays, is exported with and shows a waveform for
+ * (ADR-M1-02). The choice is recorded on the asset as one revision; it never touches the
+ * composition and never changes which stream transcription extracts.
+ */
+async function handleAudioStreamChoice(
+  req: IncomingMessage,
+  res: ServerResponse,
+  runtime: ServerProjectRuntime,
+): Promise<void> {
+  const body = await readJsonBody(req);
+  const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : '';
+  const assetId = typeof body['assetId'] === 'string' ? body['assetId'] : '';
+  const baseRevision = typeof body['baseRevision'] === 'string' ? body['baseRevision'] : '';
+  const streamIndex = body['streamIndex'];
+  if (
+    !/^[A-Za-z0-9._-]{1,128}$/.test(requestId) ||
+    !/^[A-Za-z0-9._-]{1,128}$/.test(assetId) ||
+    baseRevision === '' ||
+    !(streamIndex === null || (Number.isInteger(streamIndex) && (streamIndex as number) >= 0))
+  ) {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Choose an audio track to use', 400);
+  }
+  const { projectManager } = runtime;
+  const asset = projectManager.readState().metadata.assets.find((item) => item.assetId === assetId);
+  if (!asset) throw new ServerOperationError('MISSING_ASSET', 'Unknown media', 404);
+  let inventory;
+  try {
+    inventory = await streamInventoryFor(runtime).get(asset);
+  } catch {
+    throw new ServerOperationError('MISSING_ASSET', 'The media file could not be read', 404);
+  }
+  let selection: SelectedAudioStream | null = null;
+  if (streamIndex !== null) {
+    const stream = inventory.streams.find(
+      (item) => item.index === streamIndex && item.codecType === 'audio',
+    );
+    if (!stream || stream.codecName === null) {
+      throw new ServerOperationError('UNSUPPORTED_MUTATION', 'That is not an audio track', 400);
+    }
+    selection = { streamIndex: stream.index, codecName: stream.codecName };
+  }
+  const outcome = await projectManager.setAudioStream({
+    requestId,
+    baseRevision,
+    assetId,
+    selection,
+    inventory,
+  });
+  writeJson(res, 200, { ...outcome, assetId });
+}
+
 async function handleProjectApiRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -853,6 +912,25 @@ async function handleProjectApiRequest(
 
   if (subPath === '/media' && req.method === 'POST' && switcher) {
     await handleMediaImport(req, res, projectManager, switcher.library.roots);
+    return;
+  }
+
+  if (subPath === '/audio-tracks' && req.method === 'GET') {
+    const assetId = url.searchParams.get('assetId') ?? '';
+    const asset = metadata.assets.find((item) => item.assetId === assetId);
+    if (!asset) throw new ServerOperationError('MISSING_ASSET', 'Unknown media', 404);
+    let inventory;
+    try {
+      inventory = await streamInventoryFor(runtime).get(asset);
+    } catch {
+      throw new ServerOperationError('MISSING_ASSET', 'The media file could not be read', 404);
+    }
+    writeJson(res, 200, describeAudioTracks(asset, inventory));
+    return;
+  }
+
+  if (subPath === '/audio-stream' && req.method === 'POST') {
+    await handleAudioStreamChoice(req, res, runtime);
     return;
   }
 
@@ -1400,10 +1478,28 @@ export function handleLocalRequest(
     void (async () => {
       let releaseLease: (() => void) | undefined;
       try {
+        // The proxy carries the audio the asset plays (ADR-M1-02); a Matroska original whose
+        // audio is not chosen yet is refused with a clear code, never built from a guess.
+        let audio: PlaybackAudio;
+        try {
+          audio = await resolvePlaybackAudio(asset, streamInventoryFor(runtime));
+        } catch (selectionError) {
+          if (selectionError instanceof AudioSelectionError) {
+            if (!res.headersSent && !res.destroyed) {
+              writeJson(res, 409, {
+                error: selectionError.code,
+                candidates: selectionError.candidates,
+              });
+            }
+            return;
+          }
+          throw selectionError;
+        }
         const result = await manager.ensureProxyWithLease({
           sourcePath: asset.locator,
           fingerprint: asset.sha256,
           fps: assetFps,
+          audio,
         });
         releaseLease = result.releaseLease;
         if (res.destroyed || res.writableEnded) {
@@ -1525,6 +1621,7 @@ export function handleLocalRequest(
         projectId: peaksMatch[1],
         assetId: peaksMatch[2],
         signer: mediaSignerFor(runtime),
+        resolveAudio: (asset) => resolvePlaybackAudio(asset, streamInventoryFor(runtime)),
       });
     } catch {
       if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });

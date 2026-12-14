@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ProjectMetadata } from '@kator/contracts';
 import { createRationalTime, SUPPORTED_MEDIA, toStageSide } from '@kator/core';
+import { initialAudioSelection } from './audio-selection.js';
 import { layoutDevTimeline, type DevTimelineSource } from './dev-timeline.js';
+import { probeStreamInventory, probeStreamInventorySync } from './stream-inventory.js';
 
 export type MediaKind = 'video' | 'audio' | 'image';
 export type AssetRecord = ProjectMetadata['assets'][number];
@@ -18,6 +20,21 @@ export interface ProbedMedia {
   readonly codec: string;
   readonly width: number;
   readonly height: number;
+  /** `matroska` when a `.mkv` file's container was confirmed. */
+  readonly container?: 'matroska';
+}
+
+/** Registration fields a Matroska original carries beyond a plain asset (ADR-M1-02). */
+type MatroskaFields = Pick<AssetRecord, 'container' | 'selectedAudioStream'>;
+
+/**
+ * The container and the audio stream recorded at import: a lone audio stream or the single
+ * `default`-flagged one. With several and no clear default nothing is chosen for the person, and
+ * the asset reports "choice required" until they pick one.
+ */
+function matroskaFields(inventory: Parameters<typeof initialAudioSelection>[0]): MatroskaFields {
+  const selected = initialAudioSelection(inventory);
+  return { container: 'matroska', ...(selected ? { selectedAudioStream: selected } : {}) };
 }
 
 export function formatClipLabel(filename: string): string {
@@ -76,7 +93,7 @@ export function streamRotation(stream: Record<string, unknown>): number {
 
 export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | null {
   let report: {
-    format?: { duration?: string };
+    format?: { duration?: string; format_name?: string };
     streams?: Array<Record<string, unknown>>;
   };
   try {
@@ -90,6 +107,12 @@ export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | nul
   } catch {
     return null;
   }
+  // A `.mkv` name is not proof: the container ffprobe reads must be Matroska.
+  const matroska =
+    path.extname(filePath).toLowerCase() === '.mkv'
+      ? /(^|,)matroska(,|$)/.test(report.format?.format_name ?? '')
+      : false;
+  if (path.extname(filePath).toLowerCase() === '.mkv' && !matroska) return null;
   const streams = report.streams ?? [];
   const visual = streams.find((stream) => stream['codec_type'] === 'video');
   const audio = streams.find((stream) => stream['codec_type'] === 'audio');
@@ -126,6 +149,7 @@ export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | nul
     codec: primary['codec_name'],
     width,
     height,
+    ...(matroska ? { container: 'matroska' as const } : {}),
   };
 }
 
@@ -164,18 +188,29 @@ export function scanMediaFolder(mediaDir: string): MediaFolderScan {
       skipped += 1;
       continue;
     }
+    const sha256 = sha256FileContents(filePath);
+    let matroska: MatroskaFields = {};
+    if (probed.container === 'matroska') {
+      try {
+        matroska = matroskaFields(probeStreamInventorySync(filePath, sha256));
+      } catch {
+        skipped += 1;
+        continue;
+      }
+    }
     assets.push({
       kind: mediaInfo.kind,
       record: {
         assetId: `asset-${String(assets.length + 1).padStart(2, '0')}`,
         aliasPath: `assets/originals/${entry.name}`,
         locator: filePath,
-        sha256: sha256FileContents(filePath),
+        sha256,
         duration: probed.duration,
         codec: probed.codec,
         width: probed.width,
         height: probed.height,
         readOnly: true,
+        ...matroska,
       },
     });
   }
@@ -208,17 +243,27 @@ export async function probeFileForImport(filePath: string): Promise<ProbedFile |
   if (!fs.statSync(filePath).isFile()) return null;
   const probed = probeMedia(filePath, kind);
   if (!probed) return null;
+  const sha256 = await sha256FileAsync(filePath);
+  let matroska: MatroskaFields = {};
+  if (probed.container === 'matroska') {
+    try {
+      matroska = matroskaFields(await probeStreamInventory(filePath, sha256));
+    } catch {
+      return null;
+    }
+  }
   return {
     name: path.basename(filePath),
     kind,
     record: {
       locator: filePath,
-      sha256: await sha256FileAsync(filePath),
+      sha256,
       duration: probed.duration,
       codec: probed.codec,
       width: probed.width,
       height: probed.height,
       readOnly: true,
+      ...matroska,
     },
   };
 }

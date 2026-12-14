@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { ClipMask, ProjectMetadata, TemplateId } from '@kator/contracts';
+import type { ClipMask, ProjectMetadata, StreamInventory, TemplateId } from '@kator/contracts';
 import {
   DUCK_RAMP_SECONDS,
   MASK_COLOR,
@@ -27,6 +27,8 @@ import {
   type TemplateProps,
   type TemplateShot,
 } from '@kator/core';
+import { resolvePlaybackAudio, type PlaybackAudio } from './audio-selection.js';
+import { probeStreamInventory } from './stream-inventory.js';
 import {
   DEFAULT_MIN_DISK_HEADROOM_BYTES,
   assertDiskHeadroom,
@@ -88,6 +90,11 @@ export interface PlannedExportClip {
   readonly muted: boolean;
   readonly hidden: boolean;
   readonly hasAudio: boolean;
+  /**
+   * The audio stream this clip's original plays, by absolute index (ADR-M1-02). Absent for
+   * assets that keep FFmpeg's default pick (the first audio stream, as before).
+   */
+  readonly audioStreamIndex?: number;
   /** Templates: the template's own duration and fade, so split parts fade as one. */
   readonly templateDurationSec?: number;
   readonly fadeSec?: number;
@@ -381,6 +388,10 @@ export async function buildCompositionRenderPlan(
     readonly signal?: AbortSignal;
     readonly templates?: ExportTemplateSource;
     readonly range?: ExportRange;
+    /** Stream inventories for the audio choice; probes the file directly when omitted. */
+    readonly inventories?: {
+      get(asset: { sha256: string; locator: string }): Promise<StreamInventory>;
+    };
   } = {},
 ): Promise<ExportRenderPlan> {
   const doc = parseFilmComposition(filmHtml, {
@@ -391,6 +402,13 @@ export async function buildCompositionRenderPlan(
   const assetByAlias = new Map(metadata.assets.map((a) => [a.aliasPath, a]));
   const assetByLocator = new Map(metadata.assets.map((a) => [a.locator, a]));
   const audioStreamCache = new Map<string, boolean>();
+  const audioChoiceCache = new Map<string, PlaybackAudio>();
+  const inventories = options.inventories ?? {
+    get: (asset: { sha256: string; locator: string }) =>
+      probeStreamInventory(asset.locator, asset.sha256, {
+        ...(options.signal ? { signal: options.signal } : {}),
+      }),
+  };
   const clips: PlannedExportClip[] = [];
   let maxEndSec = 0;
   const ducking = duckSpans(doc);
@@ -476,15 +494,28 @@ export async function buildCompositionRenderPlan(
       }
 
       let hasAudio = false;
+      let audioStreamIndex: number | undefined;
       if (clip.tag === 'audio') {
         hasAudio = true;
       } else if (clip.tag === 'video') {
-        const cached = audioStreamCache.get(asset.locator);
-        if (cached !== undefined) {
-          hasAudio = cached;
-        } else {
-          hasAudio = await probeHasAudioStream(asset.locator, options);
-          audioStreamCache.set(asset.locator, hasAudio);
+        // A Matroska original, or one with a recorded choice, uses exactly its selected stream;
+        // a "choice required" asset stops the export instead of mixing in a guessed track.
+        let audio = audioChoiceCache.get(asset.assetId);
+        if (!audio) {
+          audio = await resolvePlaybackAudio(asset, inventories);
+          audioChoiceCache.set(asset.assetId, audio);
+        }
+        if (audio.kind === 'stream') {
+          hasAudio = true;
+          audioStreamIndex = audio.streamIndex;
+        } else if (audio.kind === 'legacy') {
+          const cached = audioStreamCache.get(asset.locator);
+          if (cached !== undefined) {
+            hasAudio = cached;
+          } else {
+            hasAudio = await probeHasAudioStream(asset.locator, options);
+            audioStreamCache.set(asset.locator, hasAudio);
+          }
         }
       }
 
@@ -517,6 +548,7 @@ export async function buildCompositionRenderPlan(
         muted,
         hidden,
         hasAudio,
+        ...(audioStreamIndex !== undefined ? { audioStreamIndex } : {}),
       });
     }
   }
@@ -538,6 +570,13 @@ export async function buildCompositionRenderPlan(
     ...(captionAss ? { captionAss } : {}),
     clips,
   };
+}
+
+/** The clip's audio input: its chosen stream by absolute index, or the input's first audio. */
+function audioInputLabel(index: number, item: PlannedExportClip): string {
+  return item.audioStreamIndex !== undefined
+    ? `${String(index)}:${String(item.audioStreamIndex)}`
+    : `${String(index)}:a`;
 }
 
 /** Clip volume and ducking, after the clip is placed so `t` is timeline time (see `duckGainAt`). */
@@ -595,7 +634,8 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
         item.sourcePath,
       );
     } else {
-      args.push('-i', item.sourcePath);
+      // Originals are untrusted containers: only the local file protocol may be opened.
+      args.push('-protocol_whitelist', 'file', '-i', item.sourcePath);
     }
   }
 
@@ -708,7 +748,7 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
     const delayMs = Math.max(0, Math.round(item.atSec * 1000));
     const delayFilter = delayMs > 0 ? `,adelay=${String(delayMs)}|${String(delayMs)}` : '';
     filters.push(
-      `[${String(i)}:a]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${delayFilter}${gainFilter(item)}[${aLabel}]`,
+      `[${audioInputLabel(i, item)}]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${delayFilter}${gainFilter(item)}[${aLabel}]`,
     );
     audioLabels.push(`[${aLabel}]`);
   }

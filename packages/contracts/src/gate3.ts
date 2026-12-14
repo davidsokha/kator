@@ -204,6 +204,18 @@ export interface PropertyLock {
   readonly property: string;
 }
 
+/**
+ * The audio stream a video asset plays, is exported with and shows a waveform for (ADR-M1-02).
+ * It names a stream of the original by ffprobe's absolute index and records the codec it had, so a
+ * replaced file whose stream order changed is refused rather than silently pointed at another
+ * track. It is valid only for the asset's own `sha256`. Choosing a stream for transcription does
+ * not change it.
+ */
+export interface SelectedAudioStream {
+  readonly streamIndex: number;
+  readonly codecName: string;
+}
+
 export interface MediaAssetRecord {
   readonly assetId: string;
   readonly aliasPath: string;
@@ -214,6 +226,17 @@ export interface MediaAssetRecord {
   readonly width: number;
   readonly height: number;
   readonly readOnly: true;
+  /**
+   * `matroska` for a `.mkv` original that probing confirmed. Absent for every other asset, which
+   * keeps its earlier behavior. A Matroska original is never served to a media element; it is
+   * previewed through the proxy.
+   */
+  readonly container?: 'matroska';
+  /**
+   * Absent on assets registered before ADR-M1-02, on assets without audio and on a multi-audio
+   * Matroska file whose audio the person has not chosen yet. See {@link SelectedAudioStream}.
+   */
+  readonly selectedAudioStream?: SelectedAudioStream;
 }
 
 export interface ProjectMetadata {
@@ -344,7 +367,8 @@ export type RecoveryJournalState =
 export interface RecoveryJournalRecord {
   readonly journalId: string;
   readonly projectId: string;
-  readonly operationType: 'command' | 'proposal_apply' | 'checkpoint_restore' | 'media_import';
+  readonly operationType:
+    'command' | 'proposal_apply' | 'checkpoint_restore' | 'media_import' | 'media_audio_stream';
   readonly requestId: string;
   readonly fromRevision: string;
   readonly targetRevision: string;
