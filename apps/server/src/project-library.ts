@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SUPPORTED_MEDIA, toStageSide } from '@kator/core';
+import { SUPPORTED_MEDIA, subtitleFormatForExtension, toStageSide } from '@kator/core';
 import type { ProjectMetadata } from '@kator/contracts';
 import type { MediaKind } from './media-import.js';
 import {
@@ -88,7 +88,7 @@ export interface FolderEntry {
   readonly name: string;
   readonly path: string;
   readonly type: 'folder' | 'project' | 'media';
-  readonly kind?: MediaKind;
+  readonly kind?: MediaKind | 'subtitle';
   readonly sizeBytes?: number;
 }
 
@@ -102,9 +102,15 @@ export interface FolderListing {
   readonly roots: readonly { readonly name: string; readonly path: string }[];
 }
 
+/**
+ * Lists a folder the server allows browsing. `files` picks which files appear next to the
+ * folders: supported media (the default) or subtitle files (`.srt`, `.vtt`, `.ass`, `.ssa`),
+ * so choosing a subtitle file uses the same authorized browser as import.
+ */
 export function listFolder(
   requested: string | null,
   roots: readonly string[] = browseRoots(),
+  files: 'media' | 'subtitle' = 'media',
 ): FolderListing {
   if (!roots.length) {
     throw new ServerOperationError('MISSING_ASSET', 'No folder is available to browse', 404);
@@ -129,7 +135,9 @@ export function listFolder(
       continue;
     }
     const extension = path.extname(dirent.name).toLowerCase();
-    if (!dirent.isFile() || !Object.hasOwn(SUPPORTED_MEDIA, extension)) continue;
+    const isSubtitle = files === 'subtitle' && subtitleFormatForExtension(extension) !== null;
+    if (!dirent.isFile()) continue;
+    if (files === 'subtitle' ? !isSubtitle : !Object.hasOwn(SUPPORTED_MEDIA, extension)) continue;
     let sizeBytes = 0;
     try {
       sizeBytes = fs.statSync(full).size;
@@ -140,7 +148,9 @@ export function listFolder(
       name: dirent.name,
       path: full,
       type: 'media',
-      kind: SUPPORTED_MEDIA[extension as keyof typeof SUPPORTED_MEDIA].kind,
+      kind: isSubtitle
+        ? 'subtitle'
+        : SUPPORTED_MEDIA[extension as keyof typeof SUPPORTED_MEDIA].kind,
       sizeBytes,
     });
   }

@@ -647,6 +647,47 @@ describe.skipIf(!hasFfmpeg())('transcript routes', () => {
     expect((await api(`${base}/transcripts/tr-${'0'.repeat(32)}`)).status).toBe(404);
   });
 
+  it('lists an asset’s subtitle tracks, by index and without free text', async () => {
+    const sources = await api<{
+      streams: { index: number; codecName: string; language: string; supported: boolean }[];
+    }>(`${base}/transcripts/sources?assetId=asset-01`);
+    expect(sources.status).toBe(200);
+    expect(sources.body.streams).toEqual([
+      {
+        index: 1,
+        codecName: 'mov_text',
+        language: 'zho',
+        supported: true,
+        class: 'textual',
+        default: true,
+        forced: false,
+      },
+    ]);
+    expect((await api(`${base}/transcripts/sources?assetId=nope`)).status).toBe(404);
+    expect(
+      (await api(`${base}/transcripts/sources?assetId=asset-01`, undefined, false)).status,
+    ).toBe(401);
+  });
+
+  it('browses subtitle files in the same authorized folders, and only those', async () => {
+    const media = await api<{ entries: { name: string; type: string; kind?: string }[] }>(
+      `/api/library/files?dir=${encodeURIComponent(path.join(root, 'media'))}`,
+    );
+    expect(media.body.entries.map((entry) => entry.name)).toEqual(['drama.mp4']);
+    const subtitles = await api<{ entries: { name: string; type: string; kind?: string }[] }>(
+      `/api/library/files?files=subtitle&dir=${encodeURIComponent(path.join(root, 'media'))}`,
+    );
+    expect(subtitles.body.entries.map((entry) => [entry.name, entry.type, entry.kind])).toEqual([
+      ['cues.srt', 'media', 'subtitle'],
+      ['cues.vtt', 'media', 'subtitle'],
+    ]);
+    // The same containment rules apply as for media.
+    expect(
+      (await api(`/api/library/files?files=subtitle&dir=${encodeURIComponent(os.tmpdir())}`))
+        .status,
+    ).toBe(403);
+  });
+
   it('reports a replaced file as stale in the list', async () => {
     const target = path.join(root, 'media', 'replace.srt');
     fs.writeFileSync(target, SRT);

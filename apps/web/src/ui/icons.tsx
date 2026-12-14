@@ -6,6 +6,7 @@ import { Desktop } from '@phosphor-icons/react/dist/ssr/Desktop';
 import { Sun } from '@phosphor-icons/react/dist/ssr/Sun';
 import { Moon } from '@phosphor-icons/react/dist/ssr/Moon';
 import { ClosedCaptioning } from '@phosphor-icons/react/dist/ssr/ClosedCaptioning';
+import { FileText } from '@phosphor-icons/react/dist/ssr/FileText';
 import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { MagnetStraight } from '@phosphor-icons/react/dist/ssr/MagnetStraight';
 import { Crop } from '@phosphor-icons/react/dist/ssr/Crop';
@@ -600,6 +601,18 @@ export function FolderOpenIcon({ size = 16, className, style }: IconProps) {
 export function CaptionsIcon({ size = 16, className, style }: IconProps) {
   return (
     <ClosedCaptioning
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function FileTextIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <FileText
       size={size}
       weight={ICON_WEIGHT}
       className={className}

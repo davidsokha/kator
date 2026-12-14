@@ -454,6 +454,38 @@ async function handleTranscripts(
     });
     return;
   }
+  if (subPath === '/transcripts/sources' && req.method === 'GET') {
+    // The subtitle tracks inside one registered video, for choosing which to acquire.
+    const assetId = new URL(req.url ?? '/', 'http://kator.invalid').searchParams.get('assetId');
+    const asset = assets.find((item) => item.assetId === assetId);
+    if (!asset) {
+      writeJson(res, 404, { error: 'ASSET_NOT_FOUND' });
+      return;
+    }
+    try {
+      const inventory = await streamInventoryFor(runtime).get(asset);
+      writeJson(res, 200, {
+        streams: inventory.streams
+          .filter((stream) => stream.codecType === 'subtitle')
+          .map((stream) => ({
+            index: stream.index,
+            codecName: stream.codecName,
+            language: stream.language,
+            supported: stream.subtitle?.supported ?? false,
+            class: stream.subtitle?.class ?? 'unknown',
+            default: stream.dispositions.includes('default'),
+            forced: stream.dispositions.includes('forced'),
+          })),
+      });
+    } catch (error) {
+      if (error instanceof StreamInventoryError) {
+        writeJson(res, 422, { error: 'SUBTITLE_STREAM_NOT_FOUND', reason: error.code });
+        return;
+      }
+      throw error;
+    }
+    return;
+  }
   const reviewMatch = /^\/transcripts\/([A-Za-z0-9-]{1,64})\/review$/.exec(subPath);
   if (reviewMatch?.[1]) {
     await handleTranscriptReview(req, res, {
@@ -642,7 +674,8 @@ async function handleLibraryRequest(
     return;
   }
   if (url.pathname === '/api/library/files' && req.method === 'GET') {
-    writeJson(res, 200, listFolder(url.searchParams.get('dir'), library.roots));
+    const files = url.searchParams.get('files') === 'subtitle' ? 'subtitle' : 'media';
+    writeJson(res, 200, listFolder(url.searchParams.get('dir'), library.roots, files));
     return;
   }
   const action = /^\/api\/library\/(create|open)$/.exec(url.pathname)?.[1];

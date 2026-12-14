@@ -43,7 +43,7 @@ export const LAYOUT_LIMITS = {
 
 export type MediaKind = 'video' | 'audio' | 'image';
 export type MediaStatus = 'ready' | 'missing' | 'unreadable';
-export type RightPanelTab = 'inspector' | 'captions' | 'review';
+export type RightPanelTab = 'inspector' | 'captions' | 'transcript' | 'review';
 /** Everything an `open_panel` command can bring forward; the agent has a panel of its own. */
 export type WorkspacePanel = RightPanelTab | 'agent';
 export type MediaViewMode = 'grid' | 'list';
@@ -493,7 +493,9 @@ export function createInitialWorkspaceState(
     mediaSearch: '',
     mediaViewMode: prefs?.mediaViewMode === 'list' ? 'list' : 'grid',
     activeRightTab:
-      prefs?.activeRightTab === 'captions' || prefs?.activeRightTab === 'review'
+      prefs?.activeRightTab === 'captions' ||
+      prefs?.activeRightTab === 'transcript' ||
+      prefs?.activeRightTab === 'review'
         ? prefs.activeRightTab
         : 'inspector',
     previewZoom: 'fit',
@@ -910,6 +912,7 @@ export function parseLayoutPrefs(raw: string | null | undefined): Partial<Worksp
     if (
       record.activeRightTab === 'inspector' ||
       record.activeRightTab === 'captions' ||
+      record.activeRightTab === 'transcript' ||
       record.activeRightTab === 'review'
     ) {
       prefs.activeRightTab = record.activeRightTab;

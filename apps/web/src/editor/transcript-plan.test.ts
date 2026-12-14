@@ -1,0 +1,283 @@
+import { describe, expect, it } from 'vitest';
+import type { CaptionCue } from '@kator/contracts';
+import { createRationalTime, type EffectiveCue } from '@kator/core';
+import { planAddTranscriptCaptions } from './edit-planning.js';
+import { planTranscriptApplication, transcriptPlacements } from './transcript-plan.js';
+import type { WorkspaceProjectView } from './workspace-store.js';
+
+const ms = (value: number) => createRationalTime(String(value), 1000, 1);
+const frames = (value: number) => createRationalTime(String(value), 30, 1);
+
+function project(overrides: Partial<WorkspaceProjectView> = {}): WorkspaceProjectView {
+  return {
+    projectId: 'p',
+    projectName: 'P',
+    revision: 'rev-0001',
+    fpsNumerator: 30,
+    fpsDenominator: 1,
+    media: [
+      {
+        id: 'm1',
+        name: 'drama.mp4',
+        kind: 'video',
+        durationSeconds: 60,
+        timebaseNumerator: 30,
+        timebaseDenominator: 1,
+        status: 'ready',
+      },
+      {
+        id: 'm2',
+        name: 'voice.wav',
+        kind: 'audio',
+        durationSeconds: 60,
+        timebaseNumerator: 30,
+        timebaseDenominator: 1,
+        status: 'ready',
+      },
+    ],
+    tracks: [
+      { id: 'v1', label: 'V1', kind: 'video', locked: false, muted: false },
+      { id: 'a1', label: 'A1', kind: 'audio', locked: false, muted: false },
+      { id: 't1', label: 'Subs', kind: 'captions', locked: false, muted: false },
+    ],
+    clips: [
+      {
+        id: 'c1',
+        mediaId: 'm1',
+        trackId: 'v1',
+        label: 'Ep 1',
+        startTime: frames(0),
+        durationTime: frames(300),
+        sourceIn: frames(300),
+        sourceOut: frames(600),
+        locked: false,
+        missing: false,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+const effective = (
+  cueId: string,
+  startMs: number,
+  endMs: number,
+  text = 'hello',
+  status: EffectiveCue['status'] = 'unreviewed',
+): EffectiveCue => ({
+  cue: { cueId, start: ms(startMs), end: ms(endMs), text, speaker: null },
+  status,
+  note: null,
+  edited: false,
+});
+
+const apply = (
+  p: WorkspaceProjectView,
+  cues: EffectiveCue[],
+  chosen: string[] = ['c1'],
+  resolutions = {},
+) =>
+  planTranscriptApplication({
+    project: p,
+    transcriptId: 'tr-abcdef0123456789',
+    assetId: 'm1',
+    effective: cues,
+    chosenClipIds: new Set(chosen),
+    resolutions,
+  });
+
+describe('transcriptPlacements', () => {
+  it('lists only clips that play the asset on the matching kind of track', () => {
+    const p = project({
+      clips: [
+        ...project().clips,
+        {
+          id: 'c2',
+          mediaId: 'm1',
+          trackId: 'a1', // the same video's detached sound is not a place for its subtitles
+          label: 'Ep 1 sound',
+          startTime: frames(0),
+          durationTime: frames(100),
+          locked: false,
+          missing: false,
+        },
+        {
+          id: 'cap1',
+          mediaId: 'm1',
+          trackId: 't1',
+          label: 'line',
+          startTime: frames(0),
+          durationTime: frames(30),
+          caption: { text: 'x', startMs: 0, endMs: 1000 },
+          locked: false,
+          missing: false,
+        },
+      ],
+    });
+    expect(transcriptPlacements(p, 'm1').map((item) => item.clipId)).toEqual(['c1']);
+    expect(transcriptPlacements(p, 'nope')).toEqual([]);
+  });
+
+  it('uses the sound track for a sound and source zero when no range was recorded', () => {
+    const p = project({
+      clips: [
+        {
+          id: 'v',
+          mediaId: 'm2',
+          trackId: 'a1',
+          label: 'Voice',
+          startTime: frames(60),
+          durationTime: frames(90),
+          locked: false,
+          missing: false,
+        },
+      ],
+    });
+    const [placement] = transcriptPlacements(p, 'm2');
+    expect(placement).toMatchObject({ clipId: 'v', startSeconds: 2 });
+    expect(Number(placement!.sourceIn.ticks)).toBe(0);
+    // Source zero for the clip's own length: 90 frames.
+    expect(placement!.sourceOut).toEqual(expect.objectContaining({ ticks: '90' }));
+  });
+});
+
+describe('planTranscriptApplication', () => {
+  it('maps lines through the clip, not through the whole video', () => {
+    // The clip plays source 10 s to 20 s at timeline 0: source 12 s is timeline 2 s.
+    const plan = apply(project(), [
+      effective('a', 12_000, 13_000, 'inside'),
+      effective('b', 2000, 3000, 'before the clip'),
+    ]);
+    expect(plan.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['inside', 2000, 3000],
+    ]);
+    expect(plan.skipped).toEqual([{ cueId: 'b', clipId: null, reason: 'outside-clips' }]);
+  });
+
+  it('leaves out lines skipped in review and counts them', () => {
+    const plan = apply(project(), [
+      effective('a', 12_000, 13_000, 'keep'),
+      effective('b', 14_000, 15_000, 'skip me', 'rejected'),
+    ]);
+    expect(plan.result.cues?.map((cue) => cue.text)).toEqual(['keep']);
+    expect(plan.rejected).toBe(1);
+  });
+
+  it('keeps existing subtitles exactly and does not add a line twice', () => {
+    const existing: CaptionCue = { clipId: 'mine', startMs: 20_000, endMs: 21_000, text: 'ខ្មែរ' };
+    const p = project({
+      clips: [
+        ...project().clips,
+        {
+          id: 'mine',
+          mediaId: '',
+          trackId: 't1',
+          label: 'ខ្មែរ',
+          startTime: frames(600),
+          durationTime: frames(30),
+          caption: { text: existing.text, startMs: existing.startMs, endMs: existing.endMs },
+          locked: false,
+          missing: false,
+        },
+      ],
+    });
+    const first = apply(p, [effective('a', 12_000, 13_000, 'one')]);
+    expect(first.result.cues).toHaveLength(2);
+    expect(first.result.cues?.find((cue) => cue.clipId === 'mine')).toEqual(existing);
+
+    // The added lines are now in the project: applying again adds nothing.
+    const added = first.result.cues!.find((cue) => cue.clipId !== 'mine')!;
+    const again = apply(
+      project({
+        clips: [
+          ...p.clips,
+          {
+            id: added.clipId,
+            mediaId: '',
+            trackId: 't1',
+            label: added.text,
+            startTime: frames(60),
+            durationTime: frames(30),
+            caption: { text: added.text, startMs: added.startMs, endMs: added.endMs },
+            locked: false,
+            missing: false,
+          },
+        ],
+      }),
+      [effective('a', 12_000, 13_000, 'one')],
+    );
+    expect(again.result.added).toEqual([]);
+    expect(again.skipped).toEqual([{ cueId: 'a', clipId: 'c1', reason: 'already-applied' }]);
+  });
+
+  it('adds nothing for clips the person did not choose', () => {
+    const plan = apply(project(), [effective('a', 12_000, 13_000)], []);
+    expect(plan.result.added).toEqual([]);
+  });
+
+  it('reports lines the subtitle font cannot draw instead of blocking everything', () => {
+    const plan = apply(project(), [
+      effective('a', 12_000, 13_000, '你好'),
+      effective('b', 14_000, 15_000, 'Hello'),
+    ]);
+    expect(plan.leftOut.map((item) => [item.cueId, item.problem?.code])).toEqual([
+      ['a', 'text-undrawable'],
+    ]);
+    expect(plan.result.cues?.map((cue) => cue.text)).toEqual(['Hello']);
+  });
+
+  it('blocks on an overlap until it is resolved, then builds the edit', () => {
+    const cues = [
+      effective('a', 12_000, 14_000, 'first'),
+      effective('b', 13_000, 15_000, 'second'),
+    ];
+    const blocked = apply(project(), cues);
+    expect(blocked.result.cues).toBeNull();
+    expect(blocked.result.unresolved).toHaveLength(1);
+    const key = blocked.result.unresolved[0]!.key;
+    const done = apply(project(), cues, ['c1'], {
+      [key]: { kind: 'trim', target: blocked.result.unresolved[0]!.earlier.id },
+    });
+    expect(done.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['first', 2000, 3000],
+      ['second', 3000, 5000],
+    ]);
+  });
+});
+
+describe('planAddTranscriptCaptions', () => {
+  const cues: CaptionCue[] = [{ clipId: 'x', startMs: 0, endMs: 1000, text: 'hi' }];
+
+  it('is one setCaptions edit on the existing track, keeping its style', () => {
+    const plan = planAddTranscriptCaptions(project(), cues, 1);
+    expect(plan).toMatchObject({ ok: true, summary: 'Add 1 subtitles from a transcript' });
+    if (!plan.ok) return;
+    expect(plan.commands).toHaveLength(1);
+    expect(plan.commands[0]).toMatchObject({ kind: 'setCaptions', trackId: 't1', cues });
+  });
+
+  it('creates the subtitle track the first time', () => {
+    const p = project({ tracks: project().tracks.filter((track) => track.kind !== 'captions') });
+    const plan = planAddTranscriptCaptions(p, cues, 1);
+    expect(plan.ok && plan.commands[0]).toMatchObject({
+      kind: 'setCaptions',
+      trackId: 't-captions',
+    });
+  });
+
+  it('refuses a locked track and an empty change', () => {
+    const locked = project({
+      tracks: project().tracks.map((track) =>
+        track.kind === 'captions' ? { ...track, locked: true } : track,
+      ),
+    });
+    expect(planAddTranscriptCaptions(locked, cues, 1)).toEqual({
+      ok: false,
+      reason: 'Unlock the subtitle track first.',
+    });
+    expect(planAddTranscriptCaptions(project(), cues, 0)).toEqual({
+      ok: false,
+      reason: 'No change.',
+    });
+  });
+});

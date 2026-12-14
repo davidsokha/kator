@@ -4,6 +4,7 @@ import type {
   AgentUsageMetrics,
   CaptionStyle,
   CheckpointRecord,
+  CueReviewEdit,
   EditRequest,
   PermissionRequestRecord,
   ProjectMetadata,
@@ -11,6 +12,9 @@ import type {
   ProviderKind,
   RecoveryJournalRecord,
   SafeScalar,
+  SourceTranscript,
+  TranscriptReview,
+  TranscriptStatus,
   UiClientRegistration,
   UiCommandEnvelope,
   UiCommandResult,
@@ -159,7 +163,7 @@ export interface FolderEntry {
   readonly name: string;
   readonly path: string;
   readonly type: 'folder' | 'project' | 'media';
-  readonly kind?: 'video' | 'audio' | 'image';
+  readonly kind?: 'video' | 'audio' | 'image' | 'subtitle';
   readonly sizeBytes?: number;
 }
 
@@ -205,6 +209,43 @@ export interface ExportJobResponse {
   /** Signed path of the finished file, for playing or downloading it. */
   readonly downloadPath?: string;
 }
+
+/** A refused RPC call, keeping the server's error code and HTTP status. */
+/** One transcript in the project's list; the cues are fetched separately. */
+export interface TranscriptSummary {
+  readonly transcriptId: string;
+  readonly assetId: string;
+  readonly origin:
+    | { readonly kind: 'external-file'; readonly format: string; readonly sourceName: string }
+    | { readonly kind: 'embedded'; readonly streamIndex: number; readonly codecName: string };
+  readonly language: { readonly tag: string | null; readonly basis: string };
+  readonly cueCount: number;
+  readonly dropped: number;
+  readonly supersedes: string | null;
+  readonly status: TranscriptStatus;
+  readonly acquiredAt: string;
+}
+
+/** A subtitle track inside a registered video, as the stream inventory reports it. */
+export interface SubtitleSource {
+  readonly index: number;
+  readonly codecName: string | null;
+  readonly language: string | null;
+  readonly supported: boolean;
+  readonly class: 'textual' | 'bitmap' | 'unknown';
+  readonly default: boolean;
+  readonly forced: boolean;
+}
+
+export type TranscriptSourceChoice =
+  | {
+      readonly kind: 'external-file';
+      readonly path: string;
+      readonly language?: string | undefined;
+      /** Shifts every cue by this many milliseconds; may be negative. */
+      readonly offsetMs?: number | undefined;
+    }
+  | { readonly kind: 'embedded'; readonly streamIndex: number };
 
 /** A refused RPC call, keeping the server's error code and HTTP status. */
 export class KatorRpcError extends Error {
@@ -428,9 +469,96 @@ export class KatorAgentRpcClient {
     return this.request('GET', '/api/library');
   }
 
-  /** Folders, projects and media inside a folder this server allows browsing. */
-  listFolder(dir?: string): Promise<FolderListing> {
-    return this.request('GET', `/api/library/files${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`);
+  /** Folders, projects and media (or subtitle files) inside a folder this server allows browsing. */
+  listFolder(dir?: string, files: 'media' | 'subtitle' = 'media'): Promise<FolderListing> {
+    const query = [
+      ...(dir ? [`dir=${encodeURIComponent(dir)}`] : []),
+      ...(files === 'subtitle' ? ['files=subtitle'] : []),
+    ].join('&');
+    return this.request('GET', `/api/library/files${query ? `?${query}` : ''}`);
+  }
+
+  private transcriptsPath(projectId: string): string {
+    return `/api/projects/${encodeURIComponent(projectId)}/transcripts`;
+  }
+
+  /** The subtitle tracks inside one registered video. */
+  async listSubtitleSources(
+    projectId: string,
+    assetId: string,
+  ): Promise<readonly SubtitleSource[]> {
+    const out = await this.request<{ streams: SubtitleSource[] }>(
+      'GET',
+      `${this.transcriptsPath(projectId)}/sources?assetId=${encodeURIComponent(assetId)}`,
+    );
+    return out.streams;
+  }
+
+  async listTranscripts(projectId: string): Promise<readonly TranscriptSummary[]> {
+    const out = await this.request<{ transcripts: TranscriptSummary[] }>(
+      'GET',
+      this.transcriptsPath(projectId),
+    );
+    return out.transcripts;
+  }
+
+  getTranscript(
+    projectId: string,
+    transcriptId: string,
+  ): Promise<{ readonly transcript: SourceTranscript; readonly status: TranscriptStatus }> {
+    return this.request(
+      'GET',
+      `${this.transcriptsPath(projectId)}/${encodeURIComponent(transcriptId)}`,
+    );
+  }
+
+  /** Reads a subtitle file or track into a source transcript. Nothing is changed in the project. */
+  acquireTranscript(
+    projectId: string,
+    assetId: string,
+    source: TranscriptSourceChoice,
+  ): Promise<{ readonly transcript: SourceTranscript; readonly status: TranscriptStatus }> {
+    const wire =
+      source.kind === 'external-file'
+        ? {
+            kind: 'external-file',
+            path: source.path,
+            ...(source.language ? { language: source.language } : {}),
+            ...(source.offsetMs
+              ? {
+                  offset: {
+                    ticks: String(source.offsetMs),
+                    rateNumerator: 1000,
+                    rateDenominator: 1,
+                  },
+                }
+              : {}),
+          }
+        : source;
+    return this.request('POST', this.transcriptsPath(projectId), { assetId, source: wire });
+  }
+
+  getTranscriptReview(
+    projectId: string,
+    transcriptId: string,
+  ): Promise<{ readonly review: TranscriptReview; readonly status: TranscriptStatus }> {
+    return this.request(
+      'GET',
+      `${this.transcriptsPath(projectId)}/${encodeURIComponent(transcriptId)}/review`,
+    );
+  }
+
+  saveTranscriptReview(
+    projectId: string,
+    transcriptId: string,
+    expectedVersion: number,
+    edits: readonly CueReviewEdit[],
+  ): Promise<{ readonly review: TranscriptReview }> {
+    return this.request(
+      'PUT',
+      `${this.transcriptsPath(projectId)}/${encodeURIComponent(transcriptId)}/review`,
+      { expectedVersion, edits },
+    );
   }
 
   createProject(input: {
