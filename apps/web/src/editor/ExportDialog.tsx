@@ -144,6 +144,16 @@ export function ExportDialog({
                   ? 'Export again'
                   : 'Export'}
             </Button>
+            {status === 'completed' && exportState?.fileUrl ? (
+              <a
+                className="kator-btn kator-btn--primary kator-btn--md"
+                href={`${exportState.fileUrl}&download=1`}
+                download
+              >
+                <DownloadIcon size={16} />
+                Download
+              </a>
+            ) : null}
           </>
         )
       }
@@ -263,24 +273,14 @@ export function ExportDialog({
           <div className="kator-export__result" role="status">
             <StatusBadge tone="success" label="Exported" />
             {exportState?.fileUrl ? (
-              <>
-                <video
-                  className="kator-export__player"
-                  src={exportState.fileUrl}
-                  controls
-                  preload="metadata"
-                  playsInline
-                  aria-label="Exported video"
-                />
-                <a
-                  className="kator-btn kator-btn--primary kator-btn--md"
-                  href={`${exportState.fileUrl}&download=1`}
-                  download
-                >
-                  <DownloadIcon size={16} />
-                  Download
-                </a>
-              </>
+              <video
+                className="kator-export__player"
+                src={exportState.fileUrl}
+                controls
+                preload="metadata"
+                playsInline
+                aria-label="Exported video"
+              />
             ) : null}
             {exportState?.outputPath ? (
               <p className="kator-muted kator-export__path">
