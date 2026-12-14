@@ -183,6 +183,7 @@ export function Tabs<T extends string>({ items, activeId, onSelect, ariaLabel }:
             id={`tab-${item.id}`}
             value={item.id}
             className="kator-tab"
+            title={item.label}
             aria-controls={item.panelId}
           >
             {item.icon}

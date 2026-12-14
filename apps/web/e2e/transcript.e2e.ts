@@ -1,0 +1,241 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, newProject, openEditor, runDir, test, type KatorProject } from './harness.js';
+
+/**
+ * Transcript integration (M1-E) in a real browser against the real server: read a subtitle file,
+ * review it, resolve an overlap, add subtitles, undo, and confirm the acquired transcript is
+ * untouched. Everything the person does goes through the page; the server is read directly to
+ * check what was committed.
+ */
+const SRT = `1
+00:00:00,500 --> 00:00:01,500
+Hello and welcome
+
+2
+00:00:01,000 --> 00:00:02,500
+សួស្តី អ្នកទាំងអស់គ្នា
+
+3
+00:00:02,600 --> 00:00:03,500
+你好，世界
+
+4
+00:00:03,600 --> 00:00:03,950
+ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា
+`;
+
+let subsDir: string;
+let previousRoots: string | undefined;
+
+test.beforeAll(() => {
+  // The file browser may only show folders the server was told about.
+  previousRoots = process.env['KATOR_MEDIA_ROOTS'];
+  subsDir = path.join(runDir(), 'subs');
+  fs.mkdirSync(subsDir, { recursive: true });
+  fs.writeFileSync(path.join(subsDir, 'ep1.srt'), SRT);
+  process.env['KATOR_MEDIA_ROOTS'] = runDir();
+});
+
+test.afterAll(() => {
+  if (previousRoots === undefined) delete process.env['KATOR_MEDIA_ROOTS'];
+  else process.env['KATOR_MEDIA_ROOTS'] = previousRoots;
+});
+
+async function withProject(run: (project: KatorProject) => Promise<void>): Promise<void> {
+  const project = newProject();
+  await project.start();
+  try {
+    await run(project);
+  } finally {
+    await project.stop();
+  }
+}
+
+interface Summary {
+  readonly transcriptId: string;
+  readonly status: string;
+}
+
+async function transcripts(project: KatorProject): Promise<readonly Summary[]> {
+  const out = await project.api('GET', '/transcripts');
+  expect(out.status).toBe(200);
+  return (out.body as { transcripts: Summary[] }).transcripts;
+}
+
+async function openTranscriptTab(page: Page): Promise<void> {
+  await openEditor(page);
+  await page.getByRole('tab', { name: 'Transcript' }).click();
+  await expect(page.getByRole('region', { name: 'Read subtitles' })).toBeVisible();
+}
+
+async function readSubtitleFile(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Subtitle file…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Choose a subtitle file' });
+  await dialog.getByRole('button', { name: /^subs/ }).click();
+  await dialog.getByRole('button', { name: /ep1\.srt/ }).click();
+  await dialog.getByRole('button', { name: 'Read subtitles' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByLabel('Text at 0:00.50')).toBeVisible();
+}
+
+test.use({ viewport: { width: 1440, height: 900 } });
+
+test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the transcript', async ({
+  page,
+}) => {
+  await withProject(async (project) => {
+    const base = await project.revision();
+    await openTranscriptTab(page);
+    await expect(page.getByText('No transcripts yet')).toBeVisible();
+    await readSubtitleFile(page);
+
+    // Reading and reviewing are not project edits.
+    const [summary] = await transcripts(project);
+    expect(await project.revision()).toBe(base);
+    const acquired = (await project.api('GET', `/transcripts/${summary!.transcriptId}`)).body as {
+      transcript: { contentHash: string; cues: { text: string }[] };
+    };
+    expect(acquired.transcript.cues.map((cue) => cue.text)).toEqual([
+      'Hello and welcome',
+      'សួស្តី អ្នកទាំងអស់គ្នា',
+      '你好，世界',
+      'ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា',
+    ]);
+
+    // Correct one line, mark another reviewed.
+    const first = page.getByLabel('Text at 0:00.50');
+    await first.fill('Hello, and welcome');
+    await first.blur();
+    await expect(page.getByLabel('Text at 0:00.50')).toHaveValue('Hello, and welcome');
+    await expect(page.getByText('As read')).toBeVisible();
+    const second = page.getByLabel('Text at 0:01.00').locator('xpath=ancestor::li[1]');
+    await second.getByRole('button', { name: 'Reviewed' }).click();
+    await expect(page.getByText('1 of 4 reviewed')).toBeVisible();
+    expect(await project.revision()).toBe(base);
+
+    // The overlap blocks adding until the person decides.
+    const section = page.getByRole('region', { name: 'Add to subtitles' });
+    await expect(section.getByText('1 overlap to decide')).toBeVisible();
+    await expect(section.getByRole('button', { name: /^Add \d+ subtitles?$/ })).toBeDisabled();
+    // The Chinese line cannot be drawn, so it is reported rather than changed.
+    await expect(section.getByText(/1 line is left out/)).toBeVisible();
+    await section.getByLabel(/How to resolve the overlap/).selectOption({ index: 1 });
+    const add = section.getByRole('button', { name: 'Add 3 subtitles' });
+    await expect(add).toBeEnabled();
+    await add.click();
+    await expect(section.getByText(/Undo takes them back/)).toBeVisible();
+
+    // One accepted revision holding the corrected text and the decided overlap.
+    const added = await project.revision();
+    expect(added).not.toBe(base);
+    const captions = JSON.stringify((await project.snapshot()).document);
+    expect(captions).toContain('Hello, and welcome');
+    expect(captions).toContain('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
+    expect(captions).not.toContain('你好');
+
+    // Adding again adds nothing: every line is already there.
+    await expect(section.getByText(/already added/)).toBeVisible();
+
+    // Undo takes them back, as a new revision.
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(() => project.revision()).not.toBe(added);
+    const undone = JSON.stringify((await project.snapshot()).document);
+    expect(undone).not.toContain('Hello, and welcome');
+    expect(undone).not.toContain('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
+
+    // The acquired transcript is exactly as it was read; the review is kept.
+    const after = (await project.api('GET', `/transcripts/${summary!.transcriptId}`)).body as {
+      transcript: { contentHash: string; cues: { text: string }[] };
+    };
+    expect(after.transcript.contentHash).toBe(acquired.transcript.contentHash);
+    expect(after.transcript.cues).toEqual(acquired.transcript.cues);
+    const review = (await project.api('GET', `/transcripts/${summary!.transcriptId}/review`))
+      .body as { review: { version: number; cues: Record<string, { text?: string }> } };
+    expect(review.review.cues['cue-00001']?.text).toBe('Hello, and welcome');
+    expect(review.review.version).toBeGreaterThan(0);
+  });
+});
+
+test('refuses a stale revision and a stale review without changing anything', async ({ page }) => {
+  await withProject(async (project) => {
+    await openTranscriptTab(page);
+    await readSubtitleFile(page);
+    const [summary] = await transcripts(project);
+    const id = summary!.transcriptId;
+
+    // Another client moves the review on; the next save from this page is refused and reloaded.
+    const stored = (await project.api('GET', `/transcripts/${id}/review`)).body as {
+      review: { version: number };
+    };
+    const put = await project.api('PUT', `/transcripts/${id}/review`, {
+      expectedVersion: stored.review.version,
+      edits: [{ cueId: 'cue-00004', text: 'Changed elsewhere' }],
+    });
+    expect(put.status).toBe(200);
+    const second = page.getByLabel('Text at 0:01.00').locator('xpath=ancestor::li[1]');
+    await second.getByRole('button', { name: 'Skip' }).click();
+    await expect(
+      page.getByRole('alert').filter({ hasText: 'changed somewhere else' }),
+    ).toBeVisible();
+    // It shows what is stored now, so the change can be repeated.
+    await expect(page.getByLabel('Text at 0:03.60')).toHaveValue('Changed elsewhere');
+    const rejected = await project.api('PUT', `/transcripts/${id}/review`, {
+      expectedVersion: stored.review.version,
+      edits: [{ cueId: 'cue-00001', status: 'reviewed' }],
+    });
+    expect(rejected.status).toBe(409);
+    expect(JSON.stringify(rejected.body)).not.toContain(subsDir);
+
+    // A stale project revision is refused by the server's one edit path.
+    const stale = await project.revision();
+    expect(
+      await project.postEdit(stale, [{ kind: 'setCaptions', trackId: 't-captions', cues: [] }]),
+    ).toBeLessThan(500);
+    const moved = await project.revision();
+    const status = await project.postEdit('rev-0000', [
+      {
+        kind: 'setCaptions',
+        trackId: 't-captions',
+        cues: [{ clipId: 'x', startMs: 0, endMs: 1000, text: 'late' }],
+      },
+    ]);
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(await project.revision()).toBe(moved);
+  });
+});
+
+test('a changed subtitle file makes the transcript read-only and keeps the review', async ({
+  page,
+}) => {
+  await withProject(async (project) => {
+    await openTranscriptTab(page);
+    await readSubtitleFile(page);
+    const first = page.getByLabel('Text at 0:00.50');
+    await first.fill('Kept');
+    await first.blur();
+    await expect(page.getByLabel('Text at 0:00.50')).toHaveValue('Kept');
+
+    fs.writeFileSync(
+      path.join(subsDir, 'ep1.srt'),
+      `${SRT}\n5\n00:00:03,950 --> 00:00:04,000\nx\n`,
+    );
+    try {
+      await page.reload();
+      await page.getByRole('tab', { name: 'Transcript' }).click();
+      await page.getByRole('button', { name: /ep1\.srt/ }).click();
+      await expect(
+        page.getByRole('button', { name: /ep1\.srt/ }).getByText('File changed'),
+      ).toBeVisible();
+      await expect(page.getByText(/subtitle file changed or moved/)).toBeVisible();
+      await expect(page.getByLabel('Text at 0:00.50')).toBeDisabled();
+      await expect(page.getByLabel('Text at 0:00.50')).toHaveValue('Kept');
+      await expect(page.getByRole('button', { name: /^Add \d/ })).toHaveCount(0);
+      const base = await project.revision();
+      expect(base).toBeTruthy();
+    } finally {
+      fs.writeFileSync(path.join(subsDir, 'ep1.srt'), SRT);
+    }
+  });
+});

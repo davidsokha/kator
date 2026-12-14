@@ -384,6 +384,9 @@ function transcriptSummary(stored: StoredTranscript, status: string) {
   };
 }
 
+/** Methods the browser may use from an allowed origin. PUT is the transcript review save. */
+const CORS_ALLOWED_METHODS = 'GET, POST, PUT, OPTIONS';
+
 /** Reads and writes a transcript's review overlay with optimistic versions. */
 async function handleTranscriptReview(
   req: IncomingMessage,
@@ -1324,7 +1327,7 @@ export function handleLocalRequest(
   ) {
     res.setHeader('access-control-allow-origin', req.headers.origin);
     res.setHeader('vary', 'Origin');
-    res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+    res.setHeader('access-control-allow-methods', CORS_ALLOWED_METHODS);
     res.setHeader('access-control-allow-headers', 'authorization, content-type, range');
     res.setHeader(
       'access-control-expose-headers',
@@ -1338,7 +1341,7 @@ export function handleLocalRequest(
         ? {
             'access-control-allow-origin': req.headers.origin,
             vary: 'Origin',
-            'access-control-allow-methods': 'GET, POST, OPTIONS',
+            'access-control-allow-methods': CORS_ALLOWED_METHODS,
             'access-control-allow-headers': 'authorization, content-type, range',
             'access-control-expose-headers':
               'content-range, content-length, accept-ranges, x-kator-template-duration',

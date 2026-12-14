@@ -43,6 +43,42 @@
       "approvedBy": "David Sokha (owner)",
       "approvedAt": "2026-12-13"
     },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-compact-chromium-linux.png": {
+      "sha256": "ed9d032ce0b43d9d8892f03dc24342aea229eb9f3f0bc89a9a62a7db1cd57010",
+      "status": "pending-owner-review"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-conflict-chromium-linux.png": {
+      "sha256": "914bed94ea855550698d7df1e1406e9409e4c6cde2903ef722141b3eb4a7c746",
+      "status": "pending-owner-review"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-empty-chromium-linux.png": {
+      "sha256": "ed2527e98f31d25eda8216bed8376f7d4f379de6f505b994bf384201d009bd7c",
+      "status": "pending-owner-review"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-overlap-chromium-linux.png": {
+      "sha256": "994f426664831a6aaf3942f126ece6a7d1b5e40798d60717202ba9c9c4a124cf",
+      "status": "pending-owner-review"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-picker-chromium-linux.png": {
+      "sha256": "2707bb1c6bfc966f12c811fc0799b4808cd032dfc1b1816192eab2f8bbefd2a6",
+      "status": "pending-owner-review"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-populated-chromium-linux.png": {
+      "sha256": "159b8215d76b8adc5f582d16924758452d4e6b1de942a15b378fb82b440a0e47",
+      "status": "pending-owner-review"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-stale-chromium-linux.png": {
+      "sha256": "9e7f16d56d5a0148bc9aa5f4714aab7146623a39f570def2328ef69a14e52b08",
+      "status": "pending-owner-review"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-tabs-narrow-chromium-linux.png": {
+      "sha256": "6cde39d9249b27d34b6e74224545099d1f89b53ac9330411d64de34cd3e9ad6c",
+      "status": "pending-owner-review"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-tracks-chromium-linux.png": {
+      "sha256": "86a60c91664f7bb23abebf8920fdc7cad4352df87a7c2f4d2c935c235cb9ec3b",
+      "status": "pending-owner-review"
+    },
     "__screenshots__/visual.e2e.ts/agent-error-compact-chromium-linux.png": {
       "sha256": "28429fbd8a00dc875756b0c20571f8f609ef3cdfc72c3ccb1bda1e61cef24402",
       "status": "approved",

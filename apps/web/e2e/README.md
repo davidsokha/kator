@@ -56,6 +56,10 @@ The current 24 baselines were approved by the owner on 2026-12-10 after reviewin
 
 The interface redesign on the `t3/ux-ui-design-workstream` branch changed every screenshot. The owner approved the full replacement set, 31 baselines, on 2026-12-13. The later sidebar, icon and header redesign changed 24 of them; the owner approved those on 2026-12-14 after reviewing before and after captures at `899c749`.
 
+## Transcript tab (M1-E)
+
+[`transcript.e2e.ts`](transcript.e2e.ts) runs the real server and Chromium end to end: subtitle file picker, review, overlap resolution, adding subtitles as one revision, undo, an unchanged acquired transcript, stale review version, stale project revision, and a changed subtitle file. It sets `KATOR_MEDIA_ROOTS` to the run folder so the file browser may show the subtitle files it writes there, and restores it afterwards. [`transcript-visual.e2e.ts`](transcript-visual.e2e.ts) adds nine baselines (empty, file picker, embedded tracks, populated with Chinese and Khmer text, overlap, stale, version conflict, 900×670 window, narrowest tab strip). They are `pending-owner-review`. The file picker baseline masks the folder path, which holds the machine's temporary folder. The Khmer and Chinese text uses the system's Noto fonts; the baselines are Linux-specific like the others.
+
 ## Subtitle and timeline regression evidence
 
 2026-12-13, working tree based on `bcef006d26936f80a416a2816404d428c800683a`. Linux Chromium 1243, Node 22.23.2, pnpm 11.20.0 and FFmpeg 8.0.1-3ubuntu2. The reel test reproduced a caption request abort followed by a 503 for the same render. With the fix it loaded the pinned Khmer font, showed the rendered subtitle after seeking, opened the compact style controls in the wide table, verified the MP4, and reopened the project.

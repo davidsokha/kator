@@ -185,7 +185,38 @@ Integration is with the existing script table and `setCaptions`/`setCaption` com
 - **Panel.** A "Transcript" tab in the right panel: read (file or track, optional language, optional millisecond shift), list (stale states shown as badges), review (per-line text, Reviewed, Skip, Reset; saved against the loaded review version; a conflict reloads and asks the person to repeat the change), and add. A transcript whose video or file changed is read-only with an explanation; its review is kept.
 - **Adding.** Planning is client-side and pure (`transcript-plan.ts` over `transcript-apply.ts`). The panel never edits directly: it builds one `setCaptions` plan and submits it through the existing revision-checked edit path, so locks, stale revisions, atomic refusal and undo are the ones every other edit has. Overlaps block the button until each has an explicit choice; lines the subtitle font cannot draw are listed as left out rather than silently changed.
 - **Tests.** Web: planner (11), panel with a fake API (12), file browser subtitle mode (3). Server: sources route and subtitle-file browsing.
-- **Evidence gap.** No screenshots or visual baselines were captured for the new tab (no browser session was used). The UI PR checklist item is recorded as an explicit gap for owner review rather than satisfied.
+- **Browser evidence (added after owner review).** `apps/web/e2e/transcript.e2e.ts` runs the real server and Chromium: it reads an SRT file through the picker, corrects and reviews lines, resolves an overlap, adds three subtitles as one accepted revision, undoes it, and checks the acquired transcript (`contentHash` and cues) is byte-for-byte unchanged and the review is kept. It also covers refusal of a stale review version (409, reloaded in the page), refusal of a stale project revision, and a changed subtitle file making the transcript read-only with its review kept. Running it first found a real defect that the fake-API tests could not: the server's CORS allow-list lacked `PUT`, so the browser blocked every review save. `PUT` is now allowed (same origin checks) and `index.test.ts` asserts it. `apps/web/e2e/transcript-visual.e2e.ts` captures the eight owner-listed states plus the narrowest tab strip; the nine PNGs are `pending-owner-review` in `baselines.json`. Review also showed the new fourth tab cut the right panel's tab strip off at the panel's narrower widths; the strip now keeps icons and words, then words, then icons only (words stay in the accessible name and a `title`), and the existing "panels resized" guard passes again with its approved baselines unchanged. Not covered: a video with a picture-based (bitmap) subtitle track in a browser (MP4 cannot hold one; the unit tests cover it), and Windows.
+
+## Owner decisions after review of #67 to #75 (2026-12-14)
+
+| Decision | Direction |
+| --- | --- |
+| Review overlay storage | Stays in the runtime directory (`<runtimeDir>/review`). |
+| Overlay timing edits | Deferred until Trial 1A. |
+| `editing-v1` precision | Float-decoded sources keep `pcm_f32le`. |
+| MKV audio-stream selection | Persisted on the canonical asset record, bound to the asset fingerprint (see [ADR-M1-02](08-roadmap-decisions.md#adr-m1-02--matroska-mkv-import-owner-approved-2026-12-14)). |
+
+**Three kinds of data, three lifetimes.**
+
+| Data | Storage | Lifecycle |
+| --- | --- | --- |
+| Acquired source transcript | `<runtimeDir>/derived/transcripts` | Rebuildable analysis |
+| Human transcript corrections (review overlay) | `<runtimeDir>/review` | Durable. Not a cache: cache cleanup never touches it |
+| Approved timeline captions | The canonical composition (`film.html`) | Revision-controlled |
+
+Copying or moving the project folder does **not** transfer unapplied transcript corrections: they stay on the machine that made them, because they live in the runtime directory, not in the project folder. Lines already added to the subtitles are in the composition and travel with it. Full-project backup and portable export must include review data when they are built; until then this is a documented limit, and no extra database or portability UI is part of M1.
+
+**Review fields and timing.** Editable review fields are text, speaker, status and note. Cue timing is not editable in the Transcript tab, and it must not grow into another timeline. Timing can be corrected in the existing subtitle workflow after the lines are added. During Trial 1A, record whether subtitle timing correction is a repeated source of friction; if it is, add explicit reviewed start and end overrides that leave the acquired cue untouched.
+
+**Audio precision and size.** `editing-v1` keeps the decoder's precision rather than quantizing it. Calculated size per hour of audio, excluding container overhead:
+
+| Profile | Format | Size per hour |
+| --- | --- | --- |
+| Analysis | 16 kHz mono PCM16 | 115.2 MB |
+| Editing | 48 kHz stereo PCM16 | 691.2 MB |
+| Editing | 48 kHz stereo float32 | 1,382.4 MB |
+
+The saving is in not extracting unnecessarily (on demand, one profile at a time, cached), not in lowering precision early. The 2 GiB audio cache budget is an initial working value. **Known limit:** the proxy and audio caches each enforce their own budget and check free-space headroom before a large write (the shared helpers in `media-proxy.ts`); other derived data (thumbnails, frames, peaks, transcripts) is small or checked separately and was not audited for this note. There is no combined budget across caches, so together they can use more than any one of them is allowed. A shared accounting is not part of M1; it is recorded here so it is not assumed. The three duration bases (`stream`, `container-upper-bound`, `unavailable`) stay distinct everywhere they are shown or stored, and must never be presented as equivalent.
 
 - **Storage decision (closes the open item in section 5).** Review overlays are JSON files in `<runtimeDir>/review/<transcriptId>.json`, beside the runtime database and outside every `derived` cache directory, so cache cleanup cannot remove them (tested by deleting `derived/` and reading the review back). They are not in the project folder: that folder is a Git repository meant to travel, and review text is private content that must not move or commit without an explicit choice. The trade-off is that a review stays on the machine whose runtime directory holds it; carrying it with a project is a later, explicit export feature. No new database engine, and nothing in `film.html`.
 - **Versioning and writes.** `GET` and `PUT /api/projects/<id>/transcripts/<transcriptId>/review` sit behind the capability token and are not agent tools. A `PUT` carries `expectedVersion` and a list of edits (`text`, `speaker`, `status`, `note`; `null` resets a field); the whole list is applied or none, the version rises by one only when something changed, and a stale version returns `REVIEW_VERSION_CONFLICT` with the current version. Read, check and write run without yielding, then a temporary file is fsynced and renamed. A review for different transcript content (`REVIEW_BASE_MISMATCH`), a newer schema (`REVIEW_UNSUPPORTED_VERSION`) or a corrupt file (`REVIEW_STORAGE_UNAVAILABLE`) is refused and the file is left exactly as it was. A failed write is an error, never an in-memory pretend save. A transcript whose asset or subtitle file changed is read-only (`REVIEW_TRANSCRIPT_STALE`) but its review can still be read. Re-acquiring the same file gives the same transcript id, so the review reattaches.
