@@ -9,6 +9,7 @@ import { createDefaultServerConfig, startLocalServer, SessionManager } from './i
 import {
   AudioSelectionError,
   initialAudioSelection,
+  MATROSKA_AV_START_TOLERANCE_SEC,
   resolvePlaybackAudio,
   resolvePlaybackAudioFromInventory,
   selectionMatches,
@@ -745,6 +746,12 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
     ],
     ['audio starting before a late picture', { videoSec: 1 }, 'UNSUPPORTED_NONZERO_START_TIME'],
     ['both streams starting late', { audioSec: 1, videoSec: 1 }, 'UNSUPPORTED_NONZERO_START_TIME'],
+    [
+      'audio starting 60 ms after the picture',
+      { audioSec: 0.06 },
+      'UNSUPPORTED_AUDIO_START_OFFSET',
+    ],
+    ['a picture starting a frame late', { videoSec: 0.04 }, 'UNSUPPORTED_AUDIO_START_OFFSET'],
   ] as const)(
     'refuses %s the same way in the proxy, the waveform and the export, instead of shifting it',
     async (_name, offsets, code) => {
@@ -818,20 +825,64 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
     120_000,
   );
 
-  it('keeps accepting the small negative audio start that AAC priming leaves', async () => {
-    const root = makeTempDir('kator-mkv-priming-');
-    const source = path.join(root, 'priming.mkv');
+  it.each([
+    ['AAC priming only', 0],
+    ['audio 40 ms after the picture (about 19 ms once priming is counted)', 0.04],
+  ])(
+    'accepts %s and exports it within 20 ms of the source, inside the 33.4 ms Gate 6 limit',
+    async (_name, audioSec) => {
+      const root = makeTempDir('kator-mkv-boundary-');
+      const mediaDir = path.join(root, 'media');
+      fs.mkdirSync(mediaDir);
+      const source = path.join(mediaDir, 'boundary.mkv');
+      makeOffsetMatroska(source, { audioSec });
+      const reference = flashAndBeep(source);
+      const created = createProjectFromMedia({
+        projectDir: path.join(root, 'project'),
+        mediaDir,
+        stateDir: path.join(root, 'state'),
+      });
+      const state = created.manager.readState();
+      const plan = await buildCompositionRenderPlan(state.filmHtml, state.metadata);
+      expect(plan.clips[0]).toMatchObject({ hasAudio: true, audioStreamIndex: 1 });
+      const exported = path.join(root, 'boundary.mp4');
+      expect(
+        spawnSync('ffmpeg', buildCompositionFfmpegArgs(plan, exported), { stdio: 'ignore' }).status,
+      ).toBe(0);
+      const out = flashAndBeep(exported);
+      const error = Math.abs(out.beep - out.flash - (reference.beep - reference.flash));
+      expect(error).toBeLessThanOrEqual(MATROSKA_AV_START_TOLERANCE_SEC + 0.002);
+      expect(error).toBeLessThan(0.0334);
+    },
+    120_000,
+  );
+
+  it('refuses timing the file does not state instead of assuming it is zero', async () => {
+    const root = makeTempDir('kator-mkv-unknown-');
+    const source = path.join(root, 'known.mkv');
     makeOffsetMatroska(source, {});
     const inventory = await probeStreamInventory(source, sha256Of(source));
-    const audioStart = Number(inventory.streams.find((s) => s.codecType === 'audio')!.start!.ticks);
-    expect(audioStart).toBeLessThan(0);
-    const { resolvePlaybackAudioFromInventory } = await import('./audio-selection.js');
-    expect(
-      resolvePlaybackAudioFromInventory(
-        { container: 'matroska', sha256: sha256Of(source) },
-        inventory,
+    const asset = { container: 'matroska' as const, sha256: sha256Of(source) };
+    expect(resolvePlaybackAudioFromInventory(asset, inventory)).toMatchObject({ kind: 'stream' });
+    const without = (type: 'audio' | 'video') => ({
+      ...inventory,
+      streams: inventory.streams.map((stream) =>
+        stream.codecType === type ? { ...stream, start: null } : stream,
       ),
-    ).toMatchObject({ kind: 'stream', streamIndex: 1 });
+    });
+    for (const type of ['audio', 'video'] as const) {
+      expect(() => resolvePlaybackAudioFromInventory(asset, without(type))).toThrow(
+        expect.objectContaining({ code: 'SOURCE_TIMING_UNAVAILABLE' }),
+      );
+    }
+    // A silent file still needs the picture's start.
+    const silent = {
+      ...without('video'),
+      streams: without('video').streams.filter((stream) => stream.codecType !== 'audio'),
+    };
+    expect(() => resolvePlaybackAudioFromInventory(asset, silent)).toThrow(
+      expect.objectContaining({ code: 'SOURCE_TIMING_UNAVAILABLE' }),
+    );
   }, 60_000);
 
   it('plays a Matroska file with no audio and shows no waveform for it', async () => {

@@ -1,4 +1,9 @@
-import type { MediaAssetRecord, SelectedAudioStream, StreamInventory } from '@kator/contracts';
+import type {
+  MediaAssetRecord,
+  RationalTime,
+  SelectedAudioStream,
+  StreamInventory,
+} from '@kator/contracts';
 import { rationalTimeToSeconds } from '@kator/core';
 import type { PlaybackAudio } from './playback-audio.js';
 import { selectStream } from './stream-inventory.js';
@@ -16,7 +21,8 @@ export type AudioSelectionErrorCode =
   | 'AUDIO_CHOICE_REQUIRED'
   | 'AUDIO_SELECTION_INVALID'
   | 'UNSUPPORTED_NONZERO_START_TIME'
-  | 'UNSUPPORTED_AUDIO_START_OFFSET';
+  | 'UNSUPPORTED_AUDIO_START_OFFSET'
+  | 'SOURCE_TIMING_UNAVAILABLE';
 
 export class AudioSelectionError extends Error {
   readonly code: AudioSelectionErrorCode;
@@ -61,40 +67,50 @@ export function selectionMatches(
 }
 
 /**
- * How far a stream may start from zero (video) or from the video (audio) before a Matroska source
- * is refused. It is the proxy's existing nonzero-start tolerance, and it admits the roughly 20 ms
- * negative start that AAC priming leaves on an ordinary file.
+ * The picture may start at most this far from zero. It is the proxy's own nonzero-start tolerance
+ * and is unchanged.
  */
-export const MATROSKA_START_TOLERANCE_SEC = 0.05;
+export const MATROSKA_VIDEO_START_TOLERANCE_SEC = 0.05;
 
-function startSeconds(stream: {
-  readonly start: Parameters<typeof rationalTimeToSeconds>[0] | null;
-}) {
-  return stream.start === null ? 0 : rationalTimeToSeconds(stream.start);
+/**
+ * How far the sound and the picture may start apart before the export would move one against the
+ * other. The export restarts the trimmed picture and the trimmed sound each at zero, so a source
+ * whose sound begins `d` after its picture (counting only what is at or after zero) exports with
+ * the sound `d` early or late. Measured with the real exporter across seven fixtures, the exported
+ * error equalled `d` to within 1 ms. This limit is 20 ms, well inside the 33.4 ms (about one frame
+ * at 30 fps) marker limit of the Gate 6 export evidence, and a negative start such as AAC priming
+ * (about -21 ms) counts as zero because the trim removes it.
+ */
+export const MATROSKA_AV_START_TOLERANCE_SEC = 0.02;
+
+function startSeconds(stream: { readonly start: RationalTime | null } | undefined): number | null {
+  return stream?.start ? rationalTimeToSeconds(stream.start) : null;
 }
 
 /**
  * Refuses a Matroska source whose timeline Kator cannot reproduce, instead of correcting it.
  *
  * The preview proxy and the export graph both take source time from the stream's own timestamps
- * after resetting the picture to zero, so a picture that starts late, or a selected audio stream
- * that starts away from the picture, would play in one place and export in another (the export
- * filter restarts the trimmed audio at zero). One check in the shared resolver gives the proxy,
- * the waveform and the export the same answer; there is no timestamp normalization. Silent files
- * (`none`) only need the picture check.
+ * after resetting the picture to zero, so a late picture, or a selected audio stream that starts
+ * away from the picture, would play in one place and export in another. One check in the shared
+ * resolver gives the proxy, the waveform and the export the same answer; there is no timestamp
+ * normalization. Timing that the file does not state is refused, never assumed to be zero. A
+ * silent file only needs the picture check.
  */
 function assertSupportedMatroskaTiming(
   inventory: StreamInventory,
   audioIndex: number | null,
 ): void {
-  const video = inventory.streams.find((stream) => stream.codecType === 'video');
-  const videoStart = video ? startSeconds(video) : 0;
-  if (Math.abs(videoStart) > MATROSKA_START_TOLERANCE_SEC) {
+  const videoStart = startSeconds(inventory.streams.find((stream) => stream.codecType === 'video'));
+  if (videoStart === null) throw new AudioSelectionError('SOURCE_TIMING_UNAVAILABLE');
+  if (Math.abs(videoStart) > MATROSKA_VIDEO_START_TOLERANCE_SEC) {
     throw new AudioSelectionError('UNSUPPORTED_NONZERO_START_TIME');
   }
   if (audioIndex === null) return;
-  const audio = inventory.streams.find((stream) => stream.index === audioIndex);
-  if (audio && Math.abs(startSeconds(audio) - videoStart) > MATROSKA_START_TOLERANCE_SEC) {
+  const audioStart = startSeconds(inventory.streams.find((stream) => stream.index === audioIndex));
+  if (audioStart === null) throw new AudioSelectionError('SOURCE_TIMING_UNAVAILABLE');
+  const offset = Math.abs(Math.max(0, audioStart) - Math.max(0, videoStart));
+  if (offset > MATROSKA_AV_START_TOLERANCE_SEC) {
     throw new AudioSelectionError('UNSUPPORTED_AUDIO_START_OFFSET');
   }
 }
