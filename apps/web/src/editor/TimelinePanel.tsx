@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Menu as UiMenu,
   MenuContent as UiMenuContent,
@@ -1170,7 +1172,70 @@ export const TimelinePanel = memo(function TimelinePanel({
 }: TimelinePanelProps) {
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [titleComposerOpen, setTitleComposerOpen] = useState(false);
+  const [titlePopoverStyle, setTitlePopoverStyle] = useState<CSSProperties>({
+    left: '8px',
+    bottom: '8px',
+  });
+  const titleAnchorRef = useRef<HTMLSpanElement>(null);
+  const titlePopoverRef = useRef<HTMLDivElement>(null);
   const [snapping, setSnapping] = useState(true);
+
+  const closeTitleComposer = useCallback(() => {
+    setTitleComposerOpen(false);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!titleComposerOpen) return;
+    function updatePosition() {
+      const rect = titleAnchorRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - 288));
+      if (rect.top >= 280 || rect.top >= vh - rect.bottom) {
+        const bottom = Math.min(Math.max(8, vh - rect.top + 6), Math.max(8, vh - 16));
+        setTitlePopoverStyle({
+          left: `${left}px`,
+          bottom: `${bottom}px`,
+          maxHeight: `${Math.max(140, rect.top - 14)}px`,
+        });
+      } else {
+        const top = Math.max(8, rect.bottom + 6);
+        setTitlePopoverStyle({
+          left: `${left}px`,
+          top: `${top}px`,
+          maxHeight: `${Math.max(140, vh - top - 8)}px`,
+        });
+      }
+    }
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    return () => window.removeEventListener('resize', updatePosition);
+  }, [titleComposerOpen]);
+
+  useEffect(() => {
+    if (!titleComposerOpen) return;
+    function handlePointerDown(event: globalThis.PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (titlePopoverRef.current?.contains(target)) return;
+      if (titleAnchorRef.current?.contains(target)) return;
+      if (target instanceof Element && target.closest('.kator-select-menu')) return;
+      setTitleComposerOpen(false);
+    }
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      if (document.querySelector('.kator-select-menu')) return;
+      setTitleComposerOpen(false);
+      titleAnchorRef.current?.querySelector('button')?.focus();
+    }
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [titleComposerOpen]);
   const playheadRef = useRef(playhead);
   playheadRef.current = playhead;
   const playheadFrameRef = useRef(0);
@@ -1331,12 +1396,15 @@ export const TimelinePanel = memo(function TimelinePanel({
             </Button>
           ) : null}
           {onSubmitEdit ? (
-            <div className="kator-timeline-title-anchor">
+            <span ref={titleAnchorRef} className="kator-timeline-title-anchor">
               <Button
                 size="sm"
                 variant="ghost"
                 aria-label="Add title"
-                aria-expanded={titleComposerOpen}
+                aria-expanded={titleComposerOpen && Boolean(project)}
+                aria-controls={
+                  titleComposerOpen && project ? 'kator-timeline-title-popover' : undefined
+                }
                 title="Add a title at the playhead"
                 disabled={!project || editingDisabled}
                 onClick={() => setTitleComposerOpen((open) => !open)}
@@ -1344,19 +1412,29 @@ export const TimelinePanel = memo(function TimelinePanel({
                 <TextTIcon size={15} />
                 <span>Title</span>
               </Button>
-              {titleComposerOpen && project ? (
-                <div className="kator-timeline-title-popover" role="dialog" aria-label="Add title">
-                  <TemplateComposer
-                    project={project}
-                    frame={toFrames(playhead, project)}
-                    submitLabel="Insert at playhead"
-                    onSubmitEdit={onSubmitEdit}
-                    onCancel={() => setTitleComposerOpen(false)}
-                    disabled={editingDisabled}
-                  />
-                </div>
-              ) : null}
-            </div>
+              {titleComposerOpen && project
+                ? createPortal(
+                    <div
+                      id="kator-timeline-title-popover"
+                      ref={titlePopoverRef}
+                      className="kator-timeline-title-popover"
+                      role="dialog"
+                      aria-label="Add title"
+                      style={titlePopoverStyle}
+                    >
+                      <TemplateComposer
+                        project={project}
+                        frame={toFrames(playhead, project)}
+                        submitLabel="Insert at playhead"
+                        onSubmitEdit={onSubmitEdit}
+                        onCancel={closeTitleComposer}
+                        disabled={editingDisabled}
+                      />
+                    </div>,
+                    document.body,
+                  )
+                : null}
+            </span>
           ) : null}
           {onSubmitEdit && project ? (
             <AddTrackMenu
