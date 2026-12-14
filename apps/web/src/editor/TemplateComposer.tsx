@@ -107,7 +107,7 @@ export function TemplateComposer({
 
   return (
     <form className="kator-template-composer" onSubmit={handleSubmit}>
-      <label className="kator-template-composer__field">
+      <div className="kator-template-composer__field">
         <span className="kator-section-label">Style</span>
         <Select
           ariaLabel="Title or subtitle style"
@@ -117,7 +117,7 @@ export function TemplateComposer({
           onChange={setTemplateId}
           disabled={disabled}
         />
-      </label>
+      </div>
 
       <label className="kator-template-composer__field">
         <div className="kator-template-composer__label-row">
@@ -153,7 +153,7 @@ export function TemplateComposer({
 
       <div className="kator-template-composer__row">
         {templateId === 'callout' ? (
-          <label className="kator-template-composer__field">
+          <div className="kator-template-composer__field">
             <span className="kator-section-label">Anchor</span>
             <Select
               ariaLabel="Callout anchor"
@@ -163,10 +163,10 @@ export function TemplateComposer({
               onChange={setAnchor}
               disabled={disabled}
             />
-          </label>
+          </div>
         ) : null}
 
-        <label className="kator-template-composer__field">
+        <div className="kator-template-composer__field">
           <span className="kator-section-label">Duration</span>
           <NumberInput
             ariaLabel="Title duration"
@@ -178,7 +178,7 @@ export function TemplateComposer({
             readOnly={disabled}
             onValueChange={setDurationSeconds}
           />
-        </label>
+        </div>
       </div>
 
       {scriptNotice ? (
