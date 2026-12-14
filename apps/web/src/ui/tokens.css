@@ -111,17 +111,41 @@
   --kator-size-base: 12px; /* controls, labels and values */
   --kator-size-small: 11px; /* secondary details beside something larger */
   --kator-size-micro: 10px; /* ruler, level meter and track codes only */
+  --kator-weight-regular: 400;
+  --kator-weight-medium: 500;
+  --kator-weight-semibold: 600;
+  --kator-line-height-tight: 1.2;
+  --kator-line-height-ui: 1.5;
+
+  /* Spacing, radii, controls, icons, motion & global overlay stacking */
   --kator-space-1: 4px;
   --kator-space-2: 8px;
   --kator-space-3: 12px;
   --kator-space-4: 16px;
+  --kator-space-5: 20px;
+  --kator-space-6: 24px;
+  --kator-space-8: 32px;
+  --kator-radius-xs: 3px;
   --kator-radius-sm: 4px;
   --kator-radius-md: 6px;
   --kator-radius-lg: 8px;
   --kator-radius-dialog: 16px;
+  --kator-control-sm: 28px;
+  --kator-control-md: 32px;
+  --kator-control-lg: 40px;
+  --kator-icon-xs: 12px;
+  --kator-icon-sm: 16px;
+  --kator-icon-md: 20px;
+  --kator-icon-lg: 24px;
+  --kator-duration-fast: 120ms;
+  --kator-duration-normal: 160ms;
+  --kator-ease-standard: ease;
+  --kator-z-overlay: 100;
+  --kator-z-popover: 200;
+  --kator-z-modal: 300;
+  --kator-z-toast: 400;
   --kator-header-height: 44px;
-  --kator-statusbar-height: 26px;
-  --kator-media-width: 240px;
+  --kator-media-width: 280px;
   --kator-inspector-width: 320px;
 }
 
@@ -142,7 +166,7 @@
   --kator-border-strong: rgba(0, 0, 0, 0.16);
 
   --kator-text-primary: #171717;
-  --kator-text-muted: #595959;
+  --kator-text-muted: #575757;
   --kator-accent: #171717;
   --kator-accent-hover: #2e2e2e;
   --kator-on-accent: #f5f5f5;
