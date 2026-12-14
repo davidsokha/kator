@@ -90,15 +90,31 @@ All GGUFs were converted via `convert_voxcpm_to_gguf.py` and quantized with `vox
 
 ---
 
-## Approved three-tier Kator profile direction
+## Provisional three-tier Kator profile direction
 
-Owner-approved profile architecture on a single native `VoxCPM.cpp` ref-only runtime (no Python/PyTorch production dependency):
+Three provisional profiles on a single native `VoxCPM.cpp` ref-only runtime (no Python/PyTorch production dependency). **Balanced is not yet proven to outperform Performance:** Performance (`0.5303×` RTF, `15.78%` literal CER) is ~18% faster than Balanced (`0.6471×` RTF, `17.11%` literal CER) and is the only profile passing the original `<= 0.60×` CUDA speed target. Keep all three profiles provisional until Stage C3 native listening establishes whether 10-step `VoxPocket v6.3` provides a meaningful perceptual advantage over 5 steps (Kator may ultimately retain only two profiles).
 
-| Kator Profile | Candidate (`Q8_0` + `F16` AudioVAE) | Steps | Sample Rate | Artifact Size | Cached RTF (`02`–`12`) | Host WS | VRAM Normal / Peak | Role & Prerequisite |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| **Performance** | `VoxPocket v6.3` | `5` | `44.1 kHz` | `983.7 MiB` | **`0.5303×`** | `0.954 GB` | `2.37 / 5.43 GB` | Fast preview & batch drafts; requires Khmer digit/currency normalizer |
-| **Balanced** *(Default)* | `VoxPocket v6.3` | `10` | `44.1 kHz` | `983.7 MiB` *(shared)* | **`0.6471×`** | `0.955 GB` | `2.37 / 5.45 GB` | Everyday dubbing with full whisper & acting; requires Khmer digit/currency normalizer |
-| **Best Quality** | `openbmb/VoxCPM2` | `10` | `48.0 kHz` | `2515.6 MiB` | **`0.8302×`** | `0.966 GB` | `4.67–4.84 / 6.03 GB` | Cinema-grade dubbing, native Khmer digits/currency, strongest emotional/whisper realism; requires `>= 8 GB` GPU tier |
+| Kator Profile *(Provisional)* | Candidate (`Q8_0` + `F16` AudioVAE) | Steps | Sample Rate | Artifact Size | Cached RTF (`02`–`12`) | Per-Min Speech | Host WS | VRAM Normal / Peak | Literal CER | Original `0.60×` Target |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **Performance** | `VoxPocket v6.3` | `5` | `44.1 kHz` | `983.7 MiB` | **`0.5303×`** | **`31.8 s`** | `0.954 GB` | `2.37 / 5.43 GB` | `15.78%` | **Pass** |
+| **Balanced** *(provisional)* | `VoxPocket v6.3` | `10` | `44.1 kHz` | `983.7 MiB` *(shared)* | `0.6471×` | `38.8 s` | `0.955 GB` | `2.37 / 5.45 GB` | `17.11%` | Miss |
+| **Best Quality** | `openbmb/VoxCPM2` | `10` | `48.0 kHz` | `2515.6 MiB` | `0.8302×` | `49.8 s` | `0.966 GB` | `4.67–4.84 / 6.03 GB` | **`13.56%`** | Miss |
+
+### Stock vs. reference-only literal CER jump (Stage C3 investigation item)
+
+While reference-only conditioning improved generation speed and unlocked emotional acting/whispering, literal CER increased on both `VoxPocket v6.3` configs:
+
+| `VoxPocket v6.3` Config | Stage C1 Stock Server | Stage C2 Reference-Only Server | Literal CER Delta |
+| --- | ---: | ---: | ---: |
+| **5 steps** | `9.67%` (`87/900`) | `15.78%` (`142/900`) | **`+6.11 pp`** |
+| **10 steps** | `14.56%` (`131/900`) | `17.11%` (`154/900`) | **`+2.55 pp`** |
+
+This delta is not necessarily a perceived-quality regression (expressive acting/whispering or `trim_audio_silence_vad()` on reference encoding may shift ASR alignment or pronunciation). Stage C3 must investigate this via per-cue error breakdown, VAD-trim parity testing, normalized CER, and native human listening before locking defaults.
+
+## Offline reconciliation
+
+- **Stage C1/C2 reconciliation:** Run `python tools/benchmarks/voxpocket/verify_nextgen.py` to reconcile [nextgen-metrics.json](nextgen-metrics.json) against this document (7 runs, per-cue timings/RTFs/WS/VRAM/literal CER sums, C1->C2 CER deltas, pinned SHA-256 hashes, and path/secret sanitization; no packages or network required).
+- **Stage B boundary:** `python tools/benchmarks/voxpocket/evidence.py` validates preserved Stage B (`VoxPocket v5`) measurements only and does not independently verify Stages C1/C2.
 
 ## Speech evaluation metrics and link to upcoming ASR research
 
