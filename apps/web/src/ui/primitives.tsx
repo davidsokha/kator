@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -519,7 +518,11 @@ export function SearchField({
 }: SearchFieldProps) {
   const showClear = value.length > 0 && !disabled;
   return (
-    <div className={['kator-search-field', className].filter(Boolean).join(' ')}>
+    <div
+      className={['kator-search-field', `kator-search-field--${size}`, className]
+        .filter(Boolean)
+        .join(' ')}
+    >
       <span className="kator-search-field__icon" aria-hidden="true">
         <SearchIcon size={16} />
       </span>
@@ -1014,6 +1017,38 @@ export interface ContextMenuGroupProps<TPayload> {
   readonly children: ReactNode;
 }
 
+function renderMenuEntries(entries: readonly ContextMenuEntry[]) {
+  return entries.map((entry) => {
+    if (entry.type === 'separator') {
+      return <UiMenuSeparator key={entry.id} className="kator-menu-separator" />;
+    }
+    return (
+      <UiMenuItem
+        key={entry.id}
+        value={entry.id}
+        label={entry.label}
+        disabled={entry.disabled ?? false}
+        className={['kator-menu-item', entry.tone === 'danger' ? 'kator-menu-item--danger' : '']
+          .filter(Boolean)
+          .join(' ')}
+        onSelect={entry.onSelect}
+      >
+        {entry.icon ? (
+          <span className="kator-menu-item__icon" aria-hidden="true">
+            {entry.icon}
+          </span>
+        ) : null}
+        <span className="kator-menu-item__label">{entry.label}</span>
+        {entry.shortcut ? (
+          <span className="kator-menu-shortcut" aria-hidden="true">
+            {entry.shortcut}
+          </span>
+        ) : null}
+      </UiMenuItem>
+    );
+  });
+}
+
 /**
  * Shared payload-driven context menu for a region or list of targets.
  * One Menu instance handles any number of nested ContextMenuTrigger targets.
@@ -1036,38 +1071,7 @@ export function ContextMenuGroup<TPayload>({ items, children }: ContextMenuGroup
     >
       {children}
       <UiMenuContent className="kator-select-menu kator-context-menu">
-        {resolved.map((entry) => {
-          if (entry.type === 'separator') {
-            return <UiMenuSeparator key={entry.id} className="kator-menu-separator" />;
-          }
-          return (
-            <UiMenuItem
-              key={entry.id}
-              value={entry.id}
-              label={entry.label}
-              disabled={entry.disabled ?? false}
-              className={[
-                'kator-menu-item',
-                entry.tone === 'danger' ? 'kator-menu-item--danger' : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              onSelect={entry.onSelect}
-            >
-              {entry.icon ? (
-                <span className="kator-menu-item__icon" aria-hidden="true">
-                  {entry.icon}
-                </span>
-              ) : null}
-              <span className="kator-menu-item__label">{entry.label}</span>
-              {entry.shortcut ? (
-                <span className="kator-menu-shortcut" aria-hidden="true">
-                  {entry.shortcut}
-                </span>
-              ) : null}
-            </UiMenuItem>
-          );
-        })}
+        {renderMenuEntries(resolved)}
       </UiMenuContent>
     </UiMenu>
   );
@@ -1153,44 +1157,14 @@ export function DropdownMenu({
         sideOffset={sideOffset}
         className="kator-select-menu"
       >
-        {items.map((entry) => {
-          if (entry.type === 'separator') {
-            return <UiMenuSeparator key={entry.id} className="kator-menu-separator" />;
-          }
-          return (
-            <UiMenuItem
-              key={entry.id}
-              value={entry.id}
-              label={entry.label}
-              disabled={entry.disabled ?? false}
-              className={[
-                'kator-menu-item',
-                entry.tone === 'danger' ? 'kator-menu-item--danger' : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              onSelect={entry.onSelect}
-            >
-              {entry.icon ? (
-                <span className="kator-menu-item__icon" aria-hidden="true">
-                  {entry.icon}
-                </span>
-              ) : null}
-              <span className="kator-menu-item__label">{entry.label}</span>
-              {entry.shortcut ? (
-                <span className="kator-menu-shortcut" aria-hidden="true">
-                  {entry.shortcut}
-                </span>
-              ) : null}
-            </UiMenuItem>
-          );
-        })}
+        {renderMenuEntries(items)}
       </UiMenuContent>
     </UiMenu>
   );
 }
 
 export interface PopoverProps {
+  readonly id?: string | undefined;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly triggerLabel: ReactNode;
@@ -1209,9 +1183,11 @@ export interface PopoverProps {
 
 /**
  * Anchored floating panel portaled to document.body to escape overflow-clipped workspace panes,
- * with scoped focus management and Escape arbitration above nested Select menus.
+ * with scoped focus entry/return, Escape arbitration above nested Select menus, and ancestor
+ * resize/scroll repositioning.
  */
 export function Popover({
+  id,
   open,
   onOpenChange,
   triggerLabel,
@@ -1227,18 +1203,14 @@ export function Popover({
   className,
   children,
 }: PopoverProps) {
-  const popoverId = useId();
+  const generatedId = useId();
+  const popoverId = id ?? generatedId;
   const anchorRef = useRef<HTMLSpanElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const wasOpenRef = useRef(false);
-  const restoreFocusRef = useRef(false);
+  const outsidePointerCloseRef = useRef(false);
   const selectOpenAtEscapeRef = useRef(false);
   const [floatingStyle, setFloatingStyle] = useState<CSSProperties>({ left: '8px', bottom: '8px' });
-
-  const closeWithFocusReturn = useCallback(() => {
-    restoreFocusRef.current = true;
-    onOpenChange(false);
-  }, [onOpenChange]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -1249,7 +1221,7 @@ export function Popover({
       const vh = window.innerHeight || 800;
       const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - width - 8));
       const preferTop =
-        side === 'top' ? rect.top >= 240 || rect.top >= vh - rect.bottom : rect.bottom + 240 > vh;
+        side === 'top' ? rect.top >= 280 || rect.top >= vh - rect.bottom : rect.bottom + 280 > vh;
       if (preferTop) {
         const bottom = Math.min(Math.max(8, vh - rect.top + 6), Math.max(8, vh - 16));
         setFloatingStyle({
@@ -1270,11 +1242,19 @@ export function Popover({
     }
     updatePosition();
     window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
     const observer =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => updatePosition()) : null;
-    if (observer && anchorRef.current) observer.observe(anchorRef.current);
+    if (observer && anchorRef.current) {
+      let node: HTMLElement | null = anchorRef.current;
+      while (node && node !== document.body) {
+        observer.observe(node);
+        node = node.parentElement;
+      }
+    }
     return () => {
       window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
       observer?.disconnect();
     };
   }, [open, side, width]);
@@ -1283,13 +1263,18 @@ export function Popover({
     const wasOpen = wasOpenRef.current;
     wasOpenRef.current = open;
     if (!wasOpen && open) {
+      outsidePointerCloseRef.current = false;
       const firstControl = contentRef.current?.querySelector<HTMLElement>(
         'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
       );
       firstControl?.focus();
-    } else if (wasOpen && !open && restoreFocusRef.current) {
-      restoreFocusRef.current = false;
-      anchorRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    } else if (wasOpen && !open) {
+      const suppressFocusRestore = outsidePointerCloseRef.current;
+      outsidePointerCloseRef.current = false;
+      if (!suppressFocusRestore) {
+        const triggerBtn = anchorRef.current?.querySelector<HTMLButtonElement>('button');
+        if (triggerBtn?.isConnected) triggerBtn.focus();
+      }
     }
   }, [open]);
 
@@ -1301,7 +1286,7 @@ export function Popover({
       if (contentRef.current?.contains(target)) return;
       if (anchorRef.current?.contains(target)) return;
       if (target instanceof Element && target.closest('.kator-select-menu')) return;
-      restoreFocusRef.current = false;
+      outsidePointerCloseRef.current = true;
       onOpenChange(false);
     }
     function handleEscapeCapture(event: globalThis.KeyboardEvent) {
@@ -1323,7 +1308,8 @@ export function Popover({
       }
       event.preventDefault();
       event.stopPropagation();
-      closeWithFocusReturn();
+      outsidePointerCloseRef.current = false;
+      onOpenChange(false);
     }
     document.addEventListener('pointerdown', handlePointerDown);
     window.addEventListener('keydown', handleEscapeCapture, true);
@@ -1334,7 +1320,7 @@ export function Popover({
       window.removeEventListener('keydown', handleEscapeCapture, true);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [closeWithFocusReturn, onOpenChange, open]);
+  }, [onOpenChange, open]);
 
   return (
     <span ref={anchorRef} className="kator-popover-anchor">

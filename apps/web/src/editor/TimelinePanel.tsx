@@ -2,7 +2,6 @@ import {
   memo,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,7 +10,6 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
 import {
   Menu as UiMenu,
   MenuContent as UiMenuContent,
@@ -41,6 +39,7 @@ import {
   ContextMenuGroup,
   ContextMenuTrigger,
   EmptyState,
+  Popover,
   StatusBadge,
   ToggleButton,
   type ContextMenuEntry,
@@ -1172,121 +1171,7 @@ export const TimelinePanel = memo(function TimelinePanel({
 }: TimelinePanelProps) {
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [titleComposerOpen, setTitleComposerOpen] = useState(false);
-  const [titlePopoverStyle, setTitlePopoverStyle] = useState<CSSProperties>({
-    left: '8px',
-    bottom: '8px',
-  });
-  const titleAnchorRef = useRef<HTMLSpanElement>(null);
-  const titlePopoverRef = useRef<HTMLDivElement>(null);
-  const wasTitleOpenRef = useRef(false);
-  const restoreTitleFocusRef = useRef(false);
-  const selectOpenAtEscapeRef = useRef(false);
   const [snapping, setSnapping] = useState(true);
-  const isTitleComposerOpen = titleComposerOpen && Boolean(project);
-
-  const closeTitleComposer = useCallback(() => {
-    restoreTitleFocusRef.current = true;
-    setTitleComposerOpen(false);
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!isTitleComposerOpen) return;
-    function updatePosition() {
-      const rect = titleAnchorRef.current?.getBoundingClientRect();
-      if (!rect || (rect.width === 0 && rect.height === 0)) return;
-      const vw = window.innerWidth || 1280;
-      const vh = window.innerHeight || 800;
-      const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - 288));
-      if (rect.top >= 280 || rect.top >= vh - rect.bottom) {
-        const bottom = Math.min(Math.max(8, vh - rect.top + 6), Math.max(8, vh - 16));
-        setTitlePopoverStyle({
-          left: `${left}px`,
-          bottom: `${bottom}px`,
-          maxHeight: `${Math.max(140, rect.top - 14)}px`,
-        });
-      } else {
-        const top = Math.max(8, rect.bottom + 6);
-        setTitlePopoverStyle({
-          left: `${left}px`,
-          top: `${top}px`,
-          maxHeight: `${Math.max(140, vh - top - 8)}px`,
-        });
-      }
-    }
-    updatePosition();
-    window.addEventListener('resize', updatePosition);
-    const observer =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => updatePosition()) : null;
-    if (observer) {
-      if (titleAnchorRef.current) observer.observe(titleAnchorRef.current);
-      const region = titleAnchorRef.current?.closest('.kator-timeline-region');
-      if (region) observer.observe(region);
-      const shell = titleAnchorRef.current?.closest('.kator-editor-shell');
-      if (shell) observer.observe(shell);
-    }
-    return () => {
-      window.removeEventListener('resize', updatePosition);
-      observer?.disconnect();
-    };
-  }, [isTitleComposerOpen, height]);
-
-  useEffect(() => {
-    const wasOpen = wasTitleOpenRef.current;
-    wasTitleOpenRef.current = isTitleComposerOpen;
-    if (!wasOpen && isTitleComposerOpen) {
-      const firstControl = titlePopoverRef.current?.querySelector<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-      firstControl?.focus();
-    } else if (wasOpen && !isTitleComposerOpen && restoreTitleFocusRef.current) {
-      restoreTitleFocusRef.current = false;
-      titleAnchorRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
-    }
-  }, [isTitleComposerOpen]);
-
-  useEffect(() => {
-    if (!isTitleComposerOpen) return;
-    function handlePointerDown(event: globalThis.PointerEvent) {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (titlePopoverRef.current?.contains(target)) return;
-      if (titleAnchorRef.current?.contains(target)) return;
-      if (target instanceof Element && target.closest('.kator-select-menu')) return;
-      restoreTitleFocusRef.current = false;
-      setTitleComposerOpen(false);
-    }
-    function handleWindowEscapeCapture(event: globalThis.KeyboardEvent) {
-      if (event.key !== 'Escape') return;
-      selectOpenAtEscapeRef.current = Boolean(
-        document.querySelector('.kator-select-menu[data-open]'),
-      );
-    }
-    function handleKeyDown(event: globalThis.KeyboardEvent) {
-      if (event.key !== 'Escape') return;
-      const selectHandled = selectOpenAtEscapeRef.current;
-      selectOpenAtEscapeRef.current = false;
-      if (
-        selectHandled ||
-        event.defaultPrevented ||
-        document.querySelector('.kator-select-menu[data-open]')
-      ) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      restoreTitleFocusRef.current = true;
-      setTitleComposerOpen(false);
-    }
-    document.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('keydown', handleWindowEscapeCapture, true);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      selectOpenAtEscapeRef.current = false;
-      document.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('keydown', handleWindowEscapeCapture, true);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isTitleComposerOpen]);
   const playheadRef = useRef(playhead);
   playheadRef.current = playhead;
   const playheadFrameRef = useRef(0);
@@ -1447,45 +1332,33 @@ export const TimelinePanel = memo(function TimelinePanel({
             </Button>
           ) : null}
           {onSubmitEdit ? (
-            <span ref={titleAnchorRef} className="kator-timeline-title-anchor">
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="Add title"
-                aria-expanded={titleComposerOpen && Boolean(project)}
-                aria-controls={
-                  titleComposerOpen && project ? 'kator-timeline-title-popover' : undefined
-                }
-                title="Add a title at the playhead"
-                disabled={!project || editingDisabled}
-                onClick={() => setTitleComposerOpen((open) => !open)}
-              >
-                <TextTIcon size={15} />
-                <span>Title</span>
-              </Button>
-              {titleComposerOpen && project
-                ? createPortal(
-                    <div
-                      id="kator-timeline-title-popover"
-                      ref={titlePopoverRef}
-                      className="kator-timeline-title-popover"
-                      role="dialog"
-                      aria-label="Add title"
-                      style={titlePopoverStyle}
-                    >
-                      <TemplateComposer
-                        project={project}
-                        frame={toFrames(playhead, project)}
-                        submitLabel="Insert at playhead"
-                        onSubmitEdit={onSubmitEdit}
-                        onCancel={closeTitleComposer}
-                        disabled={editingDisabled}
-                      />
-                    </div>,
-                    document.body,
-                  )
-                : null}
-            </span>
+            <Popover
+              id="kator-timeline-title-popover"
+              open={titleComposerOpen && Boolean(project)}
+              onOpenChange={setTitleComposerOpen}
+              triggerLabel={
+                <>
+                  <TextTIcon size={15} />
+                  <span>Title</span>
+                </>
+              }
+              triggerAriaLabel="Add title"
+              triggerTitle="Add a title at the playhead"
+              triggerDisabled={!project || editingDisabled}
+              ariaLabel="Add title"
+              side="top"
+            >
+              {project ? (
+                <TemplateComposer
+                  project={project}
+                  frame={toFrames(playhead, project)}
+                  submitLabel="Insert at playhead"
+                  onSubmitEdit={onSubmitEdit}
+                  onCancel={() => setTitleComposerOpen(false)}
+                  disabled={editingDisabled}
+                />
+              ) : null}
+            </Popover>
           ) : null}
           {onSubmitEdit && project ? (
             <AddTrackMenu

@@ -216,10 +216,22 @@ export function ComponentGallery() {
             <h2 className="kator-gallery__card-title">Forms & Mixed Khmer/English Inputs</h2>
             <div className="kator-gallery__col">
               <SearchField
-                ariaLabel="Search Khmer and English"
+                ariaLabel="Search Khmer and English sm"
                 value={searchText}
                 onValueChange={setSearchText}
                 size="sm"
+              />
+              <SearchField
+                ariaLabel="Search Khmer and English md"
+                value={searchText}
+                onValueChange={setSearchText}
+                size="md"
+              />
+              <SearchField
+                ariaLabel="Search Khmer and English lg"
+                value={searchText}
+                onValueChange={setSearchText}
+                size="lg"
               />
               <Input
                 ariaLabel="Khmer text sm (28px min)"
@@ -339,6 +351,15 @@ export function ComponentGallery() {
                   </div>
                 </ContextMenuTrigger>
               </ContextMenuGroup>
+              <div className="kator-gallery__row">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setContextSelection('Inside section')}
+                >
+                  Section inner action
+                </Button>
+              </div>
             </Section>
           </section>
 

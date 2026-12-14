@@ -68,6 +68,10 @@ afterEach(() => {
 describe('PR B tokens and CSS consistency', () => {
   const tokensCss = fs.readFileSync(path.resolve(__dirname, 'tokens.css'), 'utf8');
   const shellCss = fs.readFileSync(path.resolve(__dirname, 'shell.css'), 'utf8');
+  const primitivesCss = fs.readFileSync(path.resolve(__dirname, 'primitives.css'), 'utf8');
+  const galleryCss = fs.readFileSync(path.resolve(__dirname, 'gallery/gallery.css'), 'utf8');
+  const editorCss = fs.readFileSync(path.resolve(__dirname, '../editor/editor.css'), 'utf8');
+  const reelCss = fs.readFileSync(path.resolve(__dirname, '../editor/reel.css'), 'utf8');
 
   it('defines canonical sizing, spacing, icon, motion, and overlay z-index tokens', () => {
     expect(readToken(tokensCss, '--kator-control-sm')).toBe('28px');
@@ -93,6 +97,46 @@ describe('PR B tokens and CSS consistency', () => {
     expect(shellCss).not.toMatch(/\.kator-btn\b/);
     expect(shellCss).not.toMatch(/\.kator-statusbar\b/);
     expect(shellCss).not.toMatch(/\.kator-shell\b/);
+    expect(primitivesCss).toMatch(/\.kator-section__body\[hidden\]\s*\{[^}]*display:\s*none;/);
+  });
+
+  it('prevents hardcoded UI color literals and new conflicting base selectors outside tokens.css/primitives.css', () => {
+    const cssWithoutComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+    const colorLiteral = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/g;
+
+    for (const [name, content] of [
+      ['primitives.css', primitivesCss],
+      ['shell.css', shellCss],
+      ['gallery.css', galleryCss],
+      ['editor.css', editorCss],
+      ['reel.css', reelCss],
+    ] as const) {
+      const matches = cssWithoutComments(content).match(colorLiteral) ?? [];
+      expect(matches, `Unexpected raw color literals in ${name}`).toEqual([]);
+    }
+
+    // Documented exceptions isolated to editor.css until PR C/D cleanup:
+    // - .kator-select--compact: ClipInspector compact trigger width (PR D)
+    // - .kator-section-label: InspectorSection label spacing (PR C/D)
+    // - .kator-panel-header__actions (> .kator-btn--icon): @container narrow-rail hide rule
+    const allowedTransitionalSelectors = new Set([
+      '.kator-select--compact',
+      '.kator-section-label',
+      '.kator-panel-header__actions',
+    ]);
+    const barePrimitiveSelector =
+      /^\s*(\.(?:kator-btn|kator-input|kator-select|kator-number-input|kator-tabs|kator-segmented|kator-search-field|kator-popover|kator-section|kator-inline-error|kator-notice|kator-progress|kator-badge|kator-panel-header|kator-empty|kator-modal|kator-menu-item|kator-context-menu|kator-statusbar|kator-shell)[a-z0-9_-]*)\b/gm;
+
+    for (const [name, content] of [
+      ['shell.css', shellCss],
+      ['editor.css', editorCss],
+      ['reel.css', reelCss],
+    ] as const) {
+      const offenders = [...cssWithoutComments(content).matchAll(barePrimitiveSelector)]
+        .map((match) => match[1]!)
+        .filter((selector) => !allowedTransitionalSelectors.has(selector));
+      expect(offenders, `Conflicting base selectors found in ${name}`).toEqual([]);
+    }
   });
 
   it('meets WCAG AA (>= 4.5:1) for light and dark text-muted on selected surfaces and Export CTA', () => {
@@ -131,7 +175,9 @@ describe('PR B normalized primitives and shared patterns', () => {
           value="ខ្ញុំស្រឡាញ់"
           onValueChange={() => {}}
         />
-        <SearchField ariaLabel="Search items" value="Khmer" onValueChange={onSearch} />
+        <SearchField ariaLabel="Search items" size="sm" value="Khmer" onValueChange={onSearch} />
+        <SearchField ariaLabel="Search items md" size="md" value="" onValueChange={onSearch} />
+        <SearchField ariaLabel="Search items lg" size="lg" value="" onValueChange={onSearch} />
         <NumberField
           label="W"
           ariaLabel="Stage width"
@@ -158,6 +204,16 @@ describe('PR B normalized primitives and shared patterns', () => {
     const widthInput = screen.getByLabelText('Stage width');
     expect(widthInput.getAttribute('aria-invalid')).toBe('true');
     expect(widthInput.getAttribute('inputmode')).toBe('numeric');
+
+    expect(screen.getByRole('searchbox', { name: 'Search items' }).className).toContain(
+      'kator-input--sm',
+    );
+    expect(screen.getByRole('searchbox', { name: 'Search items md' }).className).toContain(
+      'kator-input--md',
+    );
+    expect(screen.getByRole('searchbox', { name: 'Search items lg' }).className).toContain(
+      'kator-input--lg',
+    );
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
     expect(onSearch).toHaveBeenCalledWith('');
@@ -238,9 +294,12 @@ describe('PR B normalized primitives and shared patterns', () => {
     );
 
     const sectionToggle = screen.getByRole('button', { name: 'Details' });
+    const sectionBody = document.getElementById(sectionToggle.getAttribute('aria-controls')!);
     expect(sectionToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(sectionBody?.hidden).toBe(false);
     fireEvent.click(sectionToggle);
     expect(sectionToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(sectionBody?.hidden).toBe(true);
 
     expect(screen.getByRole('progressbar', { name: 'Render' }).getAttribute('aria-valuenow')).toBe(
       '42',
@@ -253,9 +312,22 @@ describe('PR B normalized primitives and shared patterns', () => {
     fireEvent.click(trigger);
     const inside = screen.getByRole('button', { name: 'Inside action' });
     expect(document.activeElement).toBe(inside);
+    // Internal controlled action restores focus to trigger just like Escape.
+    fireEvent.click(inside);
+    expect(screen.queryByRole('dialog', { name: 'Sample popover' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Inside action' }));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Sample popover' })).toBeNull();
     expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    const outsideButton = screen.getByRole('button', { name: 'More options' });
+    fireEvent.pointerDown(outsideButton);
+    expect(screen.queryByRole('dialog', { name: 'Sample popover' })).toBeNull();
+    expect(document.activeElement).not.toBe(trigger);
   });
 });
 
