@@ -1333,9 +1333,7 @@ export function EditorShell({
       if (openDialogRef.current !== null) return;
       if (
         typeof document !== 'undefined' &&
-        document.querySelector(
-          '[role="menu"], .kator-select-menu[data-open], .kator-timeline-title-popover',
-        )
+        document.querySelector('[role="menu"], .kator-select-menu[data-open], .kator-popover')
       )
         return;
       const target = event.target as HTMLElement | null;
