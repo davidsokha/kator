@@ -492,17 +492,44 @@ export function PreviewMonitor({
   const extraVisualClips = activeVisualClips.slice(1);
   // Proxies are built in the background: ask for the ones the visible clips need, and hold their
   // video elements back until the server says each is ready.
-  const proxyUrlsWanted = [
-    resolveRawClipPreviewUrl(active?.media, active?.clip.missing, lowSpecProfile, failedProxyUrls)
-      .previewUrl,
+  const wantedClips = [
+    resolveRawClipPreviewUrl(active?.media, active?.clip.missing, lowSpecProfile, failedProxyUrls),
     ...extraVisualClips.map((layer) =>
       layer.clip.missing || layer.media?.kind !== 'video'
         ? undefined
-        : resolveRawClipPreviewUrl(layer.media, layer.clip.missing, lowSpecProfile, failedProxyUrls)
-            .previewUrl,
+        : resolveRawClipPreviewUrl(
+            layer.media,
+            layer.clip.missing,
+            lowSpecProfile,
+            failedProxyUrls,
+          ),
     ),
   ];
+  const proxyUrlsWanted = wantedClips.map((wanted) => wanted?.previewUrl);
   const proxies = useProxyPreparation(proxyUrlsWanted, proxyPreparation);
+  // A non-Matroska proxy the server could not build (for example variable frame rate) falls back
+  // to the original, as a failed proxy request always did. A person's own Stop does not.
+  const failedProxyKey = wantedClips
+    .flatMap((wanted) =>
+      wanted?.usingProxy && wanted.candidateProxyUrl ? [wanted.candidateProxyUrl] : [],
+    )
+    .filter((url) => proxies.statusOf(url)?.state === 'failed')
+    .join('\n');
+  useEffect(() => {
+    if (!failedProxyKey) return;
+    setFailedProxyUrls((prev) => {
+      const next = new Set(prev);
+      for (const url of failedProxyKey.split('\n')) {
+        if (next.has(url)) continue;
+        if (next.size >= 64) {
+          const oldest = next.values().next().value;
+          if (oldest !== undefined) next.delete(oldest);
+        }
+        next.add(url);
+      }
+      return next;
+    });
+  }, [failedProxyKey]);
   const {
     originalUrl: activeOriginalUrl,
     candidateProxyUrl,
