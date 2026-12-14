@@ -27,7 +27,7 @@
       "en": {
         "fleurs_config": "en_us",
         "clips": 25,
-        "audio_s": 234.86
+        "audio_s": 234.9
       }
     }
   },
@@ -77,6 +77,7 @@
     "sensevoice_int8_cpu": {
       "model": "FunAudioLLM/SenseVoiceSmall (sherpa-onnx INT8)",
       "runtime": "sherpa-onnx CPU (8 threads)",
+      "subset_matched": true,
       "footprint_mb": 228.15,
       "load_s": 1.829,
       "peak_ws_gb": 0.452,
@@ -127,15 +128,16 @@
     "whisper_turbo_q5_0_cpu": {
       "model": "openai/whisper-large-v3-turbo (q5_0 GGML, MIT)",
       "runtime": "whisper.cpp b5907 CPU (8 threads)",
+      "subset_matched": false,
       "footprint_mb": 547.45,
       "peak_ws_gb": 0.873,
       "peak_vram_mb": 0,
-      "timestamps": "native segment and word-level SRT/JSON",
+      "timestamps": "supported upstream (segment/word SRT/JSON); accuracy unmeasured in this pass",
       "languages": {
         "zh": {
           "clips": 24,
           "audio_s": 287.52,
-          "note": "23 completed clips from interrupted 25-clip run (~330s wall, ~1.20x CPU RTF)",
+          "note": "24 completed clips from interrupted 25-clip run (approximate ~1.20x CPU RTF; exact wall time not preserved for partial run)",
           "literal_cer_pct": 12.38,
           "no_gloss_cer_pct": 4.85
         },
@@ -162,6 +164,7 @@
     "qwen3_asr_0_6b_cuda": {
       "model": "Qwen/Qwen3-ASR-0.6B (Apache-2.0, BF16)",
       "runtime": "PyTorch BF16 CUDA",
+      "subset_matched": true,
       "footprint_mb": 1789.18,
       "load_s": 4.993,
       "vram_loaded_mb": 1939,
