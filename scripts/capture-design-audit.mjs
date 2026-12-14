@@ -264,22 +264,12 @@ function makeE2eMedia(dir) {
   ]);
 }
 
-async function startVite() {
-  const vite = spawn('pnpm', ['exec', 'vite', '--port', String(WEB_PORT), '--strictPort'], {
-    cwd: path.join(REPO_ROOT, 'apps/web'),
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, KATOR_CONNECTION_FILE: CONN_FILE },
-  });
-  await new Promise((resolve, reject) => {
-    let out = '';
-    vite.once('exit', (code) => reject(new Error(`vite exited ${String(code)}`)));
-    vite.stdout.on('data', (chunk) => {
-      out += chunk.toString();
-      if (out.includes(String(WEB_PORT))) resolve();
-    });
-    setTimeout(() => resolve(), 3000);
-  });
-  return vite;
+const activeProcs = new Set();
+
+function trackProc(child) {
+  activeProcs.add(child);
+  child.once('exit', () => activeProcs.delete(child));
+  return child;
 }
 
 async function stopProc(proc) {
@@ -297,79 +287,109 @@ async function stopProc(proc) {
   });
 }
 
+async function waitForReady(child, label, isReady, timeoutMs = 15000) {
+  let out = '';
+  let err = '';
+  child.stdout?.on('data', (c) => {
+    out += c.toString();
+  });
+  child.stderr?.on('data', (c) => {
+    err += c.toString();
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`${label} timed out after ${String(timeoutMs)}ms: ${err.trim()}`)),
+        timeoutMs,
+      );
+      const onExit = (code) => {
+        clearTimeout(timer);
+        reject(new Error(`${label} exited (${String(code)}): ${err.trim()}`));
+      };
+      child.once('exit', onExit);
+      child.stdout?.on('data', () => {
+        if (isReady(out)) {
+          clearTimeout(timer);
+          child.off('exit', onExit);
+          resolve();
+        }
+      });
+    });
+  } catch (error) {
+    await stopProc(child);
+    throw error;
+  }
+}
+
+async function startVite() {
+  const vite = trackProc(
+    spawn('pnpm', ['exec', 'vite', '--port', String(WEB_PORT), '--strictPort'], {
+      cwd: path.join(REPO_ROOT, 'apps/web'),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, KATOR_CONNECTION_FILE: CONN_FILE },
+    }),
+  );
+  await waitForReady(vite, 'vite', (out) => out.includes(String(WEB_PORT)), 20000);
+  return vite;
+}
+
 async function startKatorServer(mediaRoot, stateDir, projectsDir) {
   fs.rmSync(CONN_FILE, { force: true });
   fs.mkdirSync(stateDir, { recursive: true });
   fs.mkdirSync(projectsDir, { recursive: true });
   fs.symlinkSync(path.join(stateDir, 'connection.json'), CONN_FILE);
-  const child = spawn(
-    process.execPath,
-    [
-      path.join(REPO_ROOT, 'apps/server/dist/kator.js'),
-      '--port',
-      String(SERVER_PORT),
-      '--web-port',
-      String(WEB_PORT),
-    ],
-    {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        KATOR_STATE_DIR: stateDir,
-        KATOR_PROJECTS_DIR: projectsDir,
-        KATOR_MEDIA_ROOTS: mediaRoot,
+  const child = trackProc(
+    spawn(
+      process.execPath,
+      [
+        path.join(REPO_ROOT, 'apps/server/dist/kator.js'),
+        '--port',
+        String(SERVER_PORT),
+        '--web-port',
+        String(WEB_PORT),
+      ],
+      {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          KATOR_STATE_DIR: stateDir,
+          KATOR_PROJECTS_DIR: projectsDir,
+          KATOR_MEDIA_ROOTS: mediaRoot,
+        },
       },
-    },
+    ),
   );
-  await new Promise((resolve, reject) => {
-    let err = '';
-    child.stderr.on('data', (c) => {
-      err += c.toString();
-    });
-    child.once('exit', (code) => reject(new Error(`kator exited ${String(code)}: ${err}`)));
-    child.stdout.on('data', (c) => {
-      if (c.toString().includes('listening')) resolve();
-    });
-  });
+  await waitForReady(child, 'kator', (out) => out.includes('listening'));
   return child;
 }
 
 async function startE2eServer(projectDir, mediaDir, stateDir) {
   fs.rmSync(CONN_FILE, { force: true });
-  const child = spawn(
-    process.execPath,
-    [
-      path.join(REPO_ROOT, 'apps/server/dist/e2e-server.js'),
-      '--project',
-      projectDir,
-      '--media',
-      mediaDir,
-      '--state',
-      stateDir,
-      '--port',
-      String(SERVER_PORT),
-      '--web-port',
-      String(WEB_PORT),
-      '--connection-file',
-      CONN_FILE,
-    ],
-    {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, KATOR_STATE_DIR: stateDir },
-    },
+  const child = trackProc(
+    spawn(
+      process.execPath,
+      [
+        path.join(REPO_ROOT, 'apps/server/dist/e2e-server.js'),
+        '--project',
+        projectDir,
+        '--media',
+        mediaDir,
+        '--state',
+        stateDir,
+        '--port',
+        String(SERVER_PORT),
+        '--web-port',
+        String(WEB_PORT),
+        '--connection-file',
+        CONN_FILE,
+      ],
+      {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, KATOR_STATE_DIR: stateDir },
+      },
+    ),
   );
-  await new Promise((resolve, reject) => {
-    let out = '';
-    let err = '';
-    child.stderr.on('data', (c) => {
-      err += c.toString();
-    });
-    child.once('exit', (code) => reject(new Error(`e2e-server exited ${String(code)}: ${err}`)));
-    child.stdout.on('data', (c) => {
-      out += c.toString();
-      if (out.includes('"ready":true')) resolve();
-    });
-  });
+  await waitForReady(child, 'e2e-server', (out) => out.includes('"ready":true'));
   return child;
 }
 
@@ -416,6 +436,22 @@ async function collectDomAudit(page) {
 }
 
 async function recordShot(page, captures, screenGroup, stateId, theme, vp) {
+  const actual = await page.evaluate(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+    theme: document.documentElement.dataset['theme'] ?? null,
+    colorScheme: document.documentElement.style.colorScheme || null,
+  }));
+  if (
+    actual.width !== vp.width ||
+    actual.height !== vp.height ||
+    actual.theme !== theme ||
+    actual.colorScheme !== theme
+  ) {
+    throw new Error(
+      `Capture state mismatch for ${stateId}: expected ${theme}@${String(vp.width)}x${String(vp.height)}, got ${String(actual.theme)}(${String(actual.colorScheme)})@${String(actual.width)}x${String(actual.height)}`,
+    );
+  }
   const file = `${stateId}-${theme}-${vp.name}.png`;
   const outPath = path.join(OUT_DIR, file);
   await page.screenshot({ path: outPath });
@@ -426,8 +462,8 @@ async function recordShot(page, captures, screenGroup, stateId, theme, vp) {
     stateId,
     theme,
     viewport: vp.name,
-    width: vp.width,
-    height: vp.height,
+    width: actual.width,
+    height: actual.height,
     bytes: fs.statSync(outPath).size,
     sha256: sha256File(outPath),
     ...dom,
@@ -455,7 +491,7 @@ async function main() {
   const dramaDir = path.join(mediaRoot, 'Drama');
   makeMedia(dramaDir);
 
-  const vite = await startVite();
+  await startVite();
   const browser = await chromium.launch({ headless: true });
   const browserVersion = browser.version();
   const captures = [];
@@ -574,6 +610,10 @@ async function main() {
     await exportDlg.waitFor();
     await exportDlg.getByRole('button', { name: 'Custom range' }).click();
     await captureMatrix(page, captures, 10, '10a-export-dialog');
+    // Ensure explicit 1280x800 dark state before starting export and capturing running state
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await setTheme(page, 'dark');
+    await settle(page);
     await exportDlg.getByRole('button', { name: 'Whole timeline' }).click();
     await exportDlg.getByRole('button', { name: 'Export', exact: true }).click();
     await page.waitForTimeout(250);
@@ -589,10 +629,12 @@ async function main() {
         height: 800,
       });
     }
-    await exportDlg
-      .getByText('Exported', { exact: true })
-      .waitFor({ timeout: 30000 })
-      .catch(() => {});
+    await exportDlg.getByText('Exported', { exact: true }).waitFor({ timeout: 30000 });
+    const downloadLink = exportDlg.getByRole('link', { name: 'Download' });
+    await downloadLink.waitFor({ state: 'attached', timeout: 5000 });
+    if (!(await downloadLink.getAttribute('href'))) {
+      throw new Error('Completed export is missing Download href');
+    }
     await captureMatrix(page, captures, 10, '10c-export-complete');
     await exportDlg.getByRole('button', { name: 'Close' }).click();
 
@@ -663,8 +705,15 @@ async function main() {
     await captureMatrix(page, captures, 12, '12c-missing-media');
     await stopProc(e2eProc);
 
+    const baselineCommit = cmdOutput('git', ['-C', REPO_ROOT, 'merge-base', 'origin/main', 'HEAD']);
     const manifest = {
-      auditedCommit: cmdOutput('git', ['-C', REPO_ROOT, 'rev-parse', 'HEAD']),
+      productionBaseline:
+        baselineCommit !== 'unavailable'
+          ? baselineCommit
+          : '511f89a632fe95c99acda5b127d01f97bdefeb07',
+      captureHeadCommit: cmdOutput('git', ['-C', REPO_ROOT, 'rev-parse', 'HEAD']),
+      provenanceNote:
+        'Captures executed on PR A branch HEAD; production packages (apps/, packages/) have zero diff from productionBaseline (511f89a).',
       capturedAt: new Date().toISOString(),
       captureCommand: 'node scripts/capture-design-audit.mjs',
       outputDirectoryPolicy:
@@ -711,8 +760,8 @@ async function main() {
     console.log(`Captured ${String(captures.length)} states -> ${OUT_DIR}`);
     console.log(`Wrote manifest -> ${MANIFEST_PATH}`);
   } finally {
-    await browser.close();
-    await stopProc(vite);
+    await browser.close().catch(() => {});
+    await Promise.all([...activeProcs].map((proc) => stopProc(proc)));
     fs.rmSync(RUN_DIR, { recursive: true, force: true });
   }
 }

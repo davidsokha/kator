@@ -1,7 +1,7 @@
 # Design System Audit & Contract (PR A)
 
 - **Tracking issue:** [Issue #68 — UI foundation: consolidate Kator design system and shared editor components](https://github.com/davidsokha/kator/issues/68)
-- **Audited commit:** `511f89a` (`511f89a632fe95c99acda5b127d01f97bdefeb07`, `main` at branch `t3/design-system-ui-consolidation`)
+- **Audited production baseline:** `511f89a` (`511f89a632fe95c99acda5b127d01f97bdefeb07`, `main` at branch `t3/design-system-ui-consolidation`). [capture-manifest.json](evidence/design-audit/capture-manifest.json) records both `productionBaseline` (`511f89a`) and `captureHeadCommit` (the PR A branch commit on which the script ran, which has zero production diff in `apps/` or `packages/` against `511f89a`).
 - **Audit date:** 2026-12-14
 - **Scope & constraints:** Evidence-led documentation, reproducible capture harness, and audit contract only. Zero production UI/CSS edits and zero visual baseline replacements ([`apps/web/e2e/baselines.json`](../apps/web/e2e/baselines.json) remains unchanged).
 - **Capture environment & reproducibility:**
