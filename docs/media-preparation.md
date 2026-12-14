@@ -180,4 +180,6 @@ VoxPocket research remains independent: it addresses Khmer voice generation, not
 
 ## 10. Out of scope for M1
 
+Matroska (`.mkv`) import is governed by [ADR-M1-02](08-roadmap-decisions.md#adr-m1-02--matroska-mkv-import-owner-approved-2026-12-14) and is a separate implementation PR before Trial 1A. It is the only container added; AVI and MPEG-TS stay deferred.
+
 Python runtime integration; new database engines or vector databases; speaker diarization and source separation; automatic external-provider translation; new caption renderers or fonts (the libass path from ADR-P1-01 stays); another job scheduler; Tauri or Rust migration; any change to Gate 6 thresholds or acceptance; dubbing; batch production.

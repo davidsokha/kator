@@ -60,6 +60,7 @@ Advanced color grading, native NLE, native playback/compositing engines, mobile 
 | D25 | Baseline | Agent UI commands reach one editor window over authenticated HTTP long-polling, in memory only; no WebSocket or durable queue ([ADR-G4-02](#adr-g4-02--scoped-agent-ui-transport)) | UI command latency or frequency outgrows long-polling; packaging justifies a scoped IPC change |
 | D26 | Baseline | Media preparation extends existing import, derived-cache, job-slot, caption-command and script-table paths. Source transcripts are derived analysis with an immutable acquired record and a separate human review overlay; they are never canonical composition ([ADR-M1-01](#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14)) | A feature that needs writable timeline semantics in the transcript; storage lifecycle failures in M1-E |
 | D27 | Baseline | M1 uses FFmpeg and TypeScript only. Local speech recognition and subtitle OCR are separate benchmark-gated research spikes with no dependency until a follow-on ADR; translation needs explicit per-use provider consent ([ADR-M1-01](#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14)) | Research A/B evidence on license, egress, accuracy and reference-hardware cost |
+| D28 | Baseline | Matroska (`.mkv`) video joins the supported media registry in a separate implementation PR before Trial 1A. Container support does not imply codec support: playback stays proxy-first, export stays on verified originals through FFmpeg, multi-audio sources need an explicit stored audio-stream choice, and AVI and MPEG-TS stay deferred ([ADR-M1-02](#adr-m1-02--matroska-mkv-import-owner-approved-2026-12-14)) | Real MKV evidence shows proxy timing, audio sync or export cannot meet the existing gates; Trial 1A footage needs another container |
 
 ## Risk register and unresolved questions
 
@@ -407,3 +408,40 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 **Risks and open items:** where the review overlay is stored (project files versus the existing runtime store) is decided in M1-E against the contract's constraints and a cleanup-survival test; the caption-quantization rounding rule is proposed and confirmed with frame-boundary evidence; initial parser size and cue caps are working values; ASR and OCR accuracy, licensing and low-end hardware cost are unmeasured, and unmeasured stays unavailable, not zero; real-footage rights must be documented before any evaluation.
 
 **Revisit:** when M1-E shows the overlay cannot live within the stated constraints, when Research A or B produces evidence, or when Trial 1A is run on permitted footage.
+
+## ADR-M1-02 — Matroska (MKV) import (owner-approved 2026-12-14)
+
+**Status:** Accepted by the owner as direction on 2026-12-14. Documentation only: this ADR changes no code, dependency, composition format, gate threshold or gate status. The implementation is a separate PR, sequenced after M1-B to M1-D and before Trial 1A. It extends [ADR-M1-01](#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14) and the [media preparation contract](media-preparation.md).
+
+**Problem:** The supported media registry (`SUPPORTED_MEDIA`) lists `.mp4`, `.webm`, `.mov`, `.mp3`, `.wav`, `.m4a` and four image types. `.mkv`, `.avi` and `.ts` are not importable; the file browser does not list them and import skips them. Raw short-drama sources are commonly Matroska with several audio tracks and several subtitle tracks, so Trial 1A would otherwise fail at the first step. Stream inventory (M1-B) and embedded text subtitle extraction (M1-C) already work on any registered file, so the missing part is registration, preview, audio selection and export.
+
+**Decision:**
+
+- **Add `.mkv` only.** AVI and MPEG-TS are deferred; each needs its own evidence and a separate decision. `.mka` and `.mk3d` are not added. No remuxing step is introduced, and no new decoder, demuxer or dependency: the existing FFmpeg and ffprobe cover Matroska.
+- **Container is not codec.** Registration accepts the container. A file whose selected video or audio codec FFmpeg cannot decode, or whose timestamps the existing timing checks refuse, fails with a closed, user-visible error at import or proxy time, never a crash and never a silent partial import.
+- **Preview is proxy-first.** Browsers and WebView2 are not required to decode Matroska. Playback of an MKV asset uses the existing short-GOP H.264/AAC MP4 proxy; the original is never served to a `<video>` element as a fallback, and the media route has no `video/x-matroska` entry. While the proxy is not ready the UI shows an honest "preparing preview" state. No fake progress.
+- **Export stays on the verified original.** Final export reads the original through the existing FFmpeg path (ADR-G6-01), re-verified by SHA-256. Proxy output is never the export source.
+- **Explicit audio-stream choice.** The proxy builder has no `-map` and so takes FFmpeg's default audio selection, while the export graph and waveform peaks use the first audio stream of an input (`[i:a]` and `0:a:0`). None of those follows an explicit choice, which is wrong for multi-audio sources. The implementation records one chosen audio stream on the asset, selected with the M1-B rule (a lone stream, or a single `default`-flagged stream, otherwise the user must choose; never a guess from language), and passes it with explicit `-map` to the proxy, export, peaks and M1-D extraction. If more than one audio stream exists and none is chosen, the dependent operation returns a "choice required" error. Where the choice is stored (an addition to `MediaAssetRecord` and its validated command path versus derived metadata) is an owner-visible schema decision made in the implementation PR, with the migration and unsupported-version behavior stated; it is not decided here.
+- **Explicit stream mapping everywhere.** Proxy and export commands map only the selected video and audio streams and disable subtitle, data and attachment streams (`-sn -dn`, no attachment mapping). Bitmap subtitle streams (PGS, VobSub, DVB) must not be able to fail a proxy build. Subtitle streams are reachable only through the M1-C acquisition path.
+- **Attachments and fonts are inert.** Matroska attachments (embedded fonts, cover art) are listed in the stream inventory as data and are never extracted, installed, executed or passed to the caption renderer. Chapters and tags are not trusted or displayed beyond the existing bounded inventory fields.
+- **Timing.** Source-to-proxy timing and audio synchronization must meet the existing frame-timing and secondary-sync gates without relaxed thresholds. Matroska timestamps are millisecond-based by default; the implementation records how they map to rational time and refuses, by the existing nonzero-start rule, sources it cannot represent exactly. Audio start offsets come from the M1-B inventory and M1-D mapping, and are never padded or stretched to hide a mismatch.
+- **Untrusted container parsing.** Containers remain untrusted input: ffprobe and FFmpeg run with `-protocol_whitelist file`, argument arrays, bounded output and timeouts through the shared media job slot. No new route is added beyond existing import and media routes.
+- **Original media is never modified.** Registration records SHA-256 and a read-only locator; originals are unchanged before and after import, proxy generation, extraction and export.
+
+**Acceptance (implementation PR):**
+
+- Real FFmpeg-generated MKV fixtures with H.264 video, two or more audio streams, and SRT plus ASS subtitle streams, generated in the test without checked-in media.
+- Import into a new and an existing project; registered assets carry the container and chosen audio stream.
+- Stream inventory and embedded subtitle acquisition on the fixture (no change to M1-B or M1-C behavior).
+- Proxy built from the chosen audio stream (verified by content, not index), with source-to-proxy frame timing and audio sync inside the existing tolerances; trim and final MP4 export on the same fixture with the chosen audio.
+- Refusals without crashes: undecodable video codec, unsupported timestamps or nonzero start, truncated file, and "audio choice required" for ambiguous multi-audio; bitmap subtitles present in the file do not affect proxy or export.
+- Original SHA-256 unchanged across the whole flow.
+- Existing supported types unchanged; web preview shows the proxy state and never loads the MKV directly.
+
+**Not verified:** Windows FFmpeg behavior, large real-world MKV files, variable frame rate MKV, and non-H.264 video codecs (HEVC, AV1, VP9) are unmeasured and stay unavailable, not zero, until the implementation PR records them; unsupported cases are refused, not approximated.
+
+**Excluded:** automatic remuxing, a new decoder or demuxer dependency, AVI, MPEG-TS, `.mka`, embedding Matroska playback in the browser, automatic subtitle or audio track selection by language, any Gate 6 threshold change, and any change to the canonical composition format beyond what the explicit audio choice requires (which is approved separately in the implementation PR).
+
+**Risks and open items:** the audio-choice storage decision above; whether proxy build time on long MKV sources fits the low-profile budget (the existing media-proxy timing failures are a known open Gate 6 item and are not addressed here); Matroska files with timestamp gaps or negative starts may be refused at first.
+
+**Revisit:** when the implementation PR produces real evidence, or when Trial 1A footage needs AVI, MPEG-TS or a codec outside H.264.
