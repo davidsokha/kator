@@ -4,6 +4,8 @@ Measured 2026-12-14 in an isolated standalone harness on Windows 11 (development
 
 No models, binaries, audio samples, transcripts, credentials, or local machine paths are committed here. All candidates remain research-only and do not alter Kator's workspace packages or [launch gate decisions](../../launch-checklist.md).
 
+- **Follow-up matched 25×3 benchmark & candidate selection:** [followup-benchmark.md](followup-benchmark.md) and [followup-metrics.json](followup-metrics.json) (closes broad multilingual ASR discovery with two provisional native profiles: `SenseVoiceSmall` INT8 CPU and `whisper.cpp` `large-v3-turbo` `Q5_0` CUDA).
+
 ## Pinned candidates, licenses, and artifact hashes
 
 | Candidate | Pinned Revision | License | Artifact & Size | SHA-256 |
