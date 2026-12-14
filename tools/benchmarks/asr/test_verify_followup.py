@@ -55,6 +55,12 @@ class VerifyFollowupTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, r"Sanitization failed"):
             self._run_with(self.base_metrics, self.base_doc + "\nE:\\Kator\\models\\secret\n")
 
+    def test_rejects_vram_mismatch_in_row(self) -> None:
+        m = copy.deepcopy(self.base_metrics)
+        m["runs"]["whisper_turbo_q5_0_cuda"]["peak_vram_mb"] = 9999
+        with self.assertRaisesRegex(AssertionError, r"VRAM token"):
+            self._run_with(m, self.base_doc)
+
 
 if __name__ == "__main__":
     unittest.main()
