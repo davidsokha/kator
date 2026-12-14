@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { LibraryResponse } from '../agent-client.js';
 import { FolderOpenIcon } from '../ui/icons.js';
-import { Button, Input, Modal } from '../ui/primitives.js';
+import { Button, InlineError, Input, Modal } from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 
 const FORMATS = [
@@ -65,6 +65,7 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
           <span className="kator-section-label">Name</span>
           <Input
             ariaLabel="Project name"
+            size="md"
             placeholder="Episode 1 reel"
             value={name}
             disabled={busy}
@@ -92,17 +93,13 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
             </label>
           ))}
         </fieldset>
-        <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
+        <Button type="submit" size="md" variant="primary" disabled={busy || !name.trim()}>
           Create project
         </Button>
         {library ? (
           <p className="kator-muted kator-start__where">Saved in {library.projectsDir}</p>
         ) : null}
-        {error ? (
-          <p className="kator-form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
+        {error ? <InlineError>{error}</InlineError> : null}
       </form>
 
       <section className="kator-start__recent" aria-label="Recent projects">

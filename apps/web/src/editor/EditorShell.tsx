@@ -33,7 +33,9 @@ import {
   Button,
   ContextMenuGroup,
   ContextMenuTrigger,
+  IconButton,
   Modal,
+  Popover,
   ResizableDivider,
   ResizableGroup,
   ResizablePane,
@@ -237,28 +239,7 @@ function ProjectStatus({
   readonly serverStatusLabel: string;
 }) {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const buttonRef = useRef<HTMLButtonElement | null>(null);
   const state = saveStateOf(connected, pendingEdits);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    function onPointerDown(event: PointerEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        setOpen(false);
-        buttonRef.current?.focus();
-      }
-    }
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
 
   if (!project) {
     return <span className="kator-project-status__empty">No project open</span>;
@@ -267,33 +248,26 @@ function ProjectStatus({
   const fpsText = Number.isInteger(fps) ? String(fps) : fps.toFixed(3);
 
   return (
-    <div className="kator-project-status" ref={rootRef}>
-      <button
-        ref={buttonRef}
-        type="button"
-        className="kator-project-status__button"
-        aria-expanded={open}
-        aria-controls={open ? 'kator-project-status-details' : undefined}
-        title="Project details"
-        onClick={() => setOpen((prev) => !prev)}
+    <div className="kator-project-status">
+      <Popover
+        id="kator-project-status-details"
+        open={open}
+        onOpenChange={setOpen}
+        side="bottom"
+        align="center"
+        ariaLabel="Project details"
+        triggerVariant="ghost"
+        triggerSize="sm"
+        triggerClassName="kator-project-status__button"
+        triggerTitle="Project details"
+        triggerLabel={
+          <>
+            <span className="kator-project-status__name">{project.projectName}</span>
+            <span className="kator-num kator-project-status__rev">{project.revision}</span>
+          </>
+        }
       >
-        <span className="kator-project-status__name">{project.projectName}</span>
-        <span className="kator-num kator-project-status__rev">{project.revision}</span>
-      </button>
-      <span
-        className={`kator-project-status__state kator-project-status__state--${state}`}
-        role="status"
-      >
-        <span className="kator-project-status__dot" aria-hidden="true" />
-        {SAVE_STATE_TEXT[state]}
-      </span>
-      {open ? (
-        <div
-          id="kator-project-status-details"
-          className="kator-project-status__popover"
-          role="dialog"
-          aria-label="Project details"
-        >
+        <div className="kator-project-status__details">
           <dl className="kator-kv-list">
             <dt>Connection</dt>
             <dd>{serverStatusLabel.replace(/^Server:\s*/, '')}</dd>
@@ -323,7 +297,14 @@ function ProjectStatus({
             </Button>
           ) : null}
         </div>
-      ) : null}
+      </Popover>
+      <span
+        className={`kator-project-status__state kator-project-status__state--${state}`}
+        role="status"
+      >
+        <span className="kator-project-status__dot" aria-hidden="true" />
+        {SAVE_STATE_TEXT[state]}
+      </span>
     </div>
   );
 }
@@ -444,10 +425,11 @@ const EditorHeader = memo(function EditorHeader({
         <header className="kator-editor-header">
           <div className="kator-editor-header__left">
             {project || !projects ? (
-              <Button
+              <IconButton
                 id={`${sidebarId}-trigger`}
                 variant="ghost"
-                className="kator-btn--icon kator-header-icon-toggle kator-sidebar-trigger"
+                size="sm"
+                className="kator-sidebar-trigger"
                 aria-label="Toggle sidebar"
                 aria-expanded={sidebarOpen}
                 aria-controls={sidebarOpen ? sidebarId : undefined}
@@ -459,32 +441,30 @@ const EditorHeader = memo(function EditorHeader({
                 {agentBusy ? (
                   <span className="kator-sidebar-trigger__busy" aria-hidden="true" />
                 ) : null}
-              </Button>
+              </IconButton>
             ) : null}
-            <Button
+            <IconButton
               variant="ghost"
               size="sm"
-              className="kator-header-icon-toggle"
               disabled={!canUndo}
               aria-label="Undo"
               title="Undo (Ctrl+Z)"
               onClick={onUndo}
             >
               <UndoIcon size={16} />
-            </Button>
-            <Button
+            </IconButton>
+            <IconButton
               variant="ghost"
               size="sm"
-              className="kator-header-icon-toggle"
               disabled={!canRedo}
               aria-label="Redo"
               title="Redo (Ctrl+Shift+Z)"
               onClick={onRedo}
             >
               <RedoIcon size={16} />
-            </Button>
+            </IconButton>
             <div className="kator-header-brand">
-              <KatorMark size={18} />
+              <KatorMark size={20} />
               <span className="kator-editor-header__title">Kator</span>
             </div>
           </div>
@@ -509,7 +489,8 @@ const EditorHeader = memo(function EditorHeader({
           <div className="kator-editor-header__right">
             <ToggleButton
               variant="ghost"
-              className="kator-header-icon-toggle"
+              size="sm"
+              className="kator-btn--icon"
               pressed={inspectorOpen}
               aria-label="Toggle inspector panel"
               title="Toggle inspector panel (])"
@@ -517,10 +498,9 @@ const EditorHeader = memo(function EditorHeader({
             >
               <PanelRightIcon size={16} />
             </ToggleButton>
-            <Button
+            <IconButton
               variant="ghost"
               size="sm"
-              className="kator-header-icon-toggle"
               aria-label="Settings"
               title="Settings (Ctrl+,)"
               aria-haspopup="dialog"
@@ -529,7 +509,7 @@ const EditorHeader = memo(function EditorHeader({
               }}
             >
               <GearIcon size={16} />
-            </Button>
+            </IconButton>
             <span className="kator-header-divider" aria-hidden="true" />
             {exportState?.status === 'completed' ? (
               <span
@@ -543,9 +523,8 @@ const EditorHeader = memo(function EditorHeader({
               </span>
             ) : null}
             <Button
-              variant="primary"
+              variant="export"
               size="sm"
-              className="kator-header-export-btn"
               disabled={
                 !project || (!onExport && !onCancelExport && exportState?.status !== 'completed')
               }
@@ -553,7 +532,7 @@ const EditorHeader = memo(function EditorHeader({
               onClick={() => onOpenDialog('export')}
               title={project ? 'Export an MP4 from the original files' : 'Open a project first'}
             >
-              <DownloadIcon size={14} />
+              <DownloadIcon size={16} />
               {exportState?.status === 'running'
                 ? `Exporting ${String(Math.round(exportState.progress * 100))}%`
                 : 'Export'}

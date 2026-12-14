@@ -11,7 +11,7 @@ import {
   FolderOpenIcon,
   ImageIcon,
 } from '../ui/icons.js';
-import { Button, Select } from '../ui/primitives.js';
+import { Button, IconButton, InlineError, Select } from '../ui/primitives.js';
 
 export type ListFolder = (dir?: string, files?: 'media' | 'subtitle') => Promise<FolderListing>;
 
@@ -141,17 +141,16 @@ export function FileBrowser({
             disabled={disabled}
           />
         ) : null}
-        <Button
+        <IconButton
           size="sm"
           variant="ghost"
-          className="kator-btn--icon"
           aria-label="Up one folder"
           title="Up one folder"
           disabled={disabled || !listing?.parent}
           onClick={() => listing?.parent && open(listing.parent)}
         >
           <CaretUpIcon size={16} />
-        </Button>
+        </IconButton>
         <span className="kator-browser__path" title={listing?.path}>
           {listing ? <bdi>{listing.path}</bdi> : 'Location'}
         </span>
@@ -172,11 +171,7 @@ export function FileBrowser({
           </Button>
         ) : null}
       </div>
-      {error ? (
-        <p className="kator-form-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <InlineError>{error}</InlineError> : null}
       <ul
         ref={listRef}
         className="kator-browser__list"
@@ -214,7 +209,7 @@ export function FileBrowser({
                 ) : entry.type === 'project' && mode === 'project' ? (
                   <span className="kator-muted">Open project</span>
                 ) : (
-                  <ChevronRightIcon size={14} />
+                  <ChevronRightIcon size={16} />
                 )}
               </button>
             </li>

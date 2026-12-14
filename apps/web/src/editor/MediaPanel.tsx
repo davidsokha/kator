@@ -1,4 +1,4 @@
-import { memo, useState, type MouseEvent } from 'react';
+import { memo, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import {
   AlertTriangleIcon,
   AudioWaveformIcon,
@@ -8,15 +8,16 @@ import {
   LayoutGridIcon,
   ListIcon,
   PlusIcon,
-  SearchIcon,
 } from '../ui/icons.js';
 import {
   Button,
   ContextMenuGroup,
   ContextMenuTrigger,
   EmptyState,
-  Input,
+  IconButton,
   PanelHeader,
+  SearchField,
+  Segmented,
   StatusBadge,
   ToggleButton,
   type ContextMenuEntry,
@@ -78,15 +79,15 @@ function filterMedia(
 
 function MediaThumbIcon({ item }: { readonly item: MediaItemView }) {
   if (item.status !== 'ready') {
-    return <AlertTriangleIcon size={18} />;
+    return <AlertTriangleIcon size={16} />;
   }
   if (item.kind === 'audio') {
-    return <AudioWaveformIcon size={18} />;
+    return <AudioWaveformIcon size={16} />;
   }
   if (item.kind === 'image') {
-    return <ImageIcon size={18} />;
+    return <ImageIcon size={16} />;
   }
-  return <FilmIcon size={18} />;
+  return <FilmIcon size={16} />;
 }
 
 /**
@@ -139,7 +140,7 @@ export const MediaPanel = memo(function MediaPanel({
               title="Import video, sound or pictures"
               onClick={onImport}
             >
-              <FolderOpenIcon size={14} />
+              <FolderOpenIcon size={16} />
               Import
             </Button>
           ) : null
@@ -149,42 +150,37 @@ export const MediaPanel = memo(function MediaPanel({
       <div className="kator-media-panel-body">
         <div className="kator-media-toolbar">
           <div className="kator-media-controls">
-            <div className="kator-search-field">
-              <span className="kator-search-field__icon" aria-hidden="true">
-                <SearchIcon size={16} />
-              </span>
-              <Input
-                type="search"
-                className="kator-search-field__input"
-                ariaLabel="Search media"
-                placeholder="Search media..."
-                value={searchQuery}
-                disabled={!project}
-                onValueChange={onSearchChange}
-              />
-            </div>
-            <div className="kator-media-view-switch" role="group" aria-label="Media view">
-              <ToggleButton
-                variant="ghost"
-                className="kator-btn--icon"
-                pressed={viewMode === 'grid'}
-                aria-label="Grid view"
-                title="Display media items as grid"
-                onClick={() => onViewModeChange('grid')}
-              >
-                <LayoutGridIcon size={15} />
-              </ToggleButton>
-              <ToggleButton
-                variant="ghost"
-                className="kator-btn--icon"
-                pressed={viewMode === 'list'}
-                aria-label="List view"
-                title="Display media items as list"
-                onClick={() => onViewModeChange('list')}
-              >
-                <ListIcon size={15} />
-              </ToggleButton>
-            </div>
+            <SearchField
+              size="sm"
+              ariaLabel="Search media"
+              placeholder="Search media..."
+              value={searchQuery}
+              disabled={!project}
+              onValueChange={onSearchChange}
+            />
+            <Segmented
+              ariaLabel="Media view"
+              size="md"
+              fit="content"
+              value={viewMode}
+              options={[
+                {
+                  value: 'grid',
+                  label: '',
+                  ariaLabel: 'Grid view',
+                  title: 'Display media items as grid',
+                  icon: <LayoutGridIcon size={16} />,
+                },
+                {
+                  value: 'list',
+                  label: '',
+                  ariaLabel: 'List view',
+                  title: 'Display media items as list',
+                  icon: <ListIcon size={16} />,
+                },
+              ]}
+              onChange={onViewModeChange}
+            />
           </div>
 
           {project && allMedia.length > 0 ? (
@@ -194,15 +190,16 @@ export const MediaPanel = memo(function MediaPanel({
                   f.id === 'all' ? allMedia.length : allMedia.filter((m) => m.kind === f.id).length;
                 if (f.id !== 'all' && count === 0) return null;
                 return (
-                  <button
+                  <ToggleButton
                     key={f.id}
-                    type="button"
-                    aria-pressed={kindFilter === f.id}
+                    size="sm"
+                    variant="ghost"
                     className="kator-media-filter"
-                    onClick={() => setKindFilter(f.id)}
+                    pressed={kindFilter === f.id}
+                    onPressedChange={() => setKindFilter(f.id)}
                   >
                     {f.label} <span className="kator-num">{count}</span>
-                  </button>
+                  </ToggleButton>
                 );
               })}
             </div>
@@ -218,14 +215,14 @@ export const MediaPanel = memo(function MediaPanel({
               {
                 id: 'view-grid',
                 label: 'Grid view',
-                icon: <LayoutGridIcon size={14} />,
+                icon: <LayoutGridIcon size={16} />,
                 disabled: viewMode === 'grid',
                 onSelect: () => onViewModeChange('grid'),
               },
               {
                 id: 'view-list',
                 label: 'List view',
-                icon: <ListIcon size={14} />,
+                icon: <ListIcon size={16} />,
                 disabled: viewMode === 'list',
                 onSelect: () => onViewModeChange('list'),
               },
@@ -237,7 +234,7 @@ export const MediaPanel = memo(function MediaPanel({
                   id: 'insert-media',
                   label: 'Insert at playhead',
                   shortcut: 'I',
-                  icon: <PlusIcon size={14} />,
+                  icon: <PlusIcon size={16} />,
                   disabled: !onInsertMedia || item.status !== 'ready',
                   onSelect: () => onInsertMedia?.(item.id),
                 },
@@ -251,7 +248,7 @@ export const MediaPanel = memo(function MediaPanel({
                 {
                   id: 'import-media',
                   label: 'Import media…',
-                  icon: <FolderOpenIcon size={14} />,
+                  icon: <FolderOpenIcon size={16} />,
                   onSelect: onImport,
                 },
                 { type: 'separator', id: 'sep-media-empty' },
@@ -294,6 +291,42 @@ export const MediaPanel = memo(function MediaPanel({
                   role="listbox"
                   aria-label="Project media items"
                   aria-multiselectable="true"
+                  onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
+                    const target = event.target;
+                    if (
+                      !(target instanceof HTMLElement) ||
+                      target.getAttribute('role') !== 'option'
+                    ) {
+                      return;
+                    }
+                    const options = [
+                      ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                        'button[role="option"]',
+                      ),
+                    ];
+                    const index = options.indexOf(target as HTMLButtonElement);
+                    if (index < 0) return;
+                    let nextIndex: number | null = null;
+                    if (
+                      event.key === 'ArrowDown' ||
+                      (viewMode === 'grid' && event.key === 'ArrowRight')
+                    ) {
+                      nextIndex = Math.min(options.length - 1, index + 1);
+                    } else if (
+                      event.key === 'ArrowUp' ||
+                      (viewMode === 'grid' && event.key === 'ArrowLeft')
+                    ) {
+                      nextIndex = Math.max(0, index - 1);
+                    } else if (event.key === 'Home') {
+                      nextIndex = 0;
+                    } else if (event.key === 'End') {
+                      nextIndex = options.length - 1;
+                    }
+                    if (nextIndex !== null) {
+                      event.preventDefault();
+                      options[nextIndex]?.focus();
+                    }
+                  }}
                   onClick={(event) => {
                     if (event.target === event.currentTarget) {
                       onSelectMedia(undefined, 'clear', orderedIds);
@@ -349,7 +382,7 @@ export const MediaPanel = memo(function MediaPanel({
                               <MediaThumb item={item} />
                               {viewMode === 'grid' && item.status === 'ready' ? (
                                 <span className="kator-num kator-media-thumb__duration">
-                                  <KindBadgeIcon size={10} />
+                                  <KindBadgeIcon size={12} />
                                   {item.durationSeconds.toFixed(1)}s
                                 </span>
                               ) : null}
@@ -378,15 +411,16 @@ export const MediaPanel = memo(function MediaPanel({
                             </div>
                           </button>
                           {onInsertMedia && item.status === 'ready' ? (
-                            <button
-                              type="button"
+                            <IconButton
+                              size="sm"
+                              variant="ghost"
                               className="kator-media-card__insert"
                               aria-label={`Insert ${item.name} at playhead`}
                               title="Add to timeline (I)"
                               onClick={() => onInsertMedia(item.id)}
                             >
                               <PlusIcon size={12} />
-                            </button>
+                            </IconButton>
                           ) : null}
                         </div>
                       </ContextMenuTrigger>

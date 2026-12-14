@@ -2,7 +2,17 @@ import { useId, useState } from 'react';
 import { secondsToRationalTime } from '@kator/core';
 import type { ExportRange } from '../agent-client.js';
 import { DownloadIcon } from '../ui/icons.js';
-import { Button, Input, Modal, Segmented, StatusBadge } from '../ui/primitives.js';
+import {
+  Button,
+  InlineError,
+  Input,
+  LinkButton,
+  Modal,
+  Notice,
+  Progress,
+  Segmented,
+  StatusBadge,
+} from '../ui/primitives.js';
 import { formatClock, parseClock } from './clock.js';
 import { formatTimecode, stageOf, type WorkspaceProjectView } from './workspace-store.js';
 
@@ -123,7 +133,12 @@ export function ExportDialog({
       className="kator-export-dialog"
       footer={
         running ? (
-          <Button variant="danger" disabled={!onCancelExport} onClick={() => onCancelExport?.()}>
+          <Button
+            size="md"
+            variant="danger"
+            disabled={!onCancelExport}
+            onClick={() => onCancelExport?.()}
+          >
             Cancel Export
           </Button>
         ) : (
@@ -132,8 +147,8 @@ export function ExportDialog({
               <p className="kator-export__empty">Add media to the timeline to export.</p>
             ) : null}
             <Button
-              variant={status === 'completed' ? 'secondary' : 'primary'}
-              className={status === 'completed' ? undefined : 'kator-export-btn'}
+              size="md"
+              variant={status === 'completed' ? 'secondary' : 'export'}
               disabled={!onExport || durationSeconds <= 0}
               onClick={submit}
             >
@@ -145,14 +160,15 @@ export function ExportDialog({
                   : 'Export'}
             </Button>
             {status === 'completed' && exportState?.fileUrl ? (
-              <a
-                className="kator-btn kator-btn--primary kator-btn--md"
+              <LinkButton
+                variant="primary"
+                size="md"
                 href={`${exportState.fileUrl}&download=1`}
                 download
               >
                 <DownloadIcon size={16} />
                 Download
-              </a>
+              </LinkButton>
             ) : null}
           </>
         )
@@ -164,6 +180,7 @@ export function ExportDialog({
           <span className="kator-export__filename">
             <Input
               ariaLabel="File name"
+              size="md"
               placeholder={project.projectName}
               value={name}
               disabled={running}
@@ -178,6 +195,7 @@ export function ExportDialog({
           <span className="kator-section-label">Export range</span>
           <Segmented
             ariaLabel="Part to export"
+            size="lg"
             value={part}
             disabled={running}
             options={[
@@ -200,6 +218,7 @@ export function ExportDialog({
                 <span className="kator-export__time">
                   <Input
                     ariaLabel={`${label} time`}
+                    size="md"
                     className="kator-num"
                     value={value}
                     disabled={running}
@@ -243,31 +262,21 @@ export function ExportDialog({
           <dt>Sound</dt>
           <dd>{hasAudio ? 'Included' : 'None on the timeline'}</dd>
         </dl>
-        {error ? (
-          <p className="kator-form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
+        {error ? <InlineError>{error}</InlineError> : null}
         {running ? (
-          <div className="kator-export-popover__progress" role="status">
-            <div className="kator-export-popover__progress-head">
-              <span>{pct >= 100 ? 'Checking the file' : 'Rendering'}</span>
-              <span className="kator-num">{pct}%</span>
-            </div>
-            <div className="kator-export-popover__progress-track">
-              <div className="kator-export-popover__progress-fill" style={{ width: `${pct}%` }} />
-            </div>
+          <div role="status">
+            <Progress
+              ariaLabel="Export progress"
+              label={pct >= 100 ? 'Checking the file' : 'Rendering'}
+              value={pct}
+            />
           </div>
         ) : null}
         {status === 'failed' ? (
-          <p className="kator-form-error" role="alert">
-            {exportErrorText(exportState?.error)}
-          </p>
+          <InlineError>{exportErrorText(exportState?.error)}</InlineError>
         ) : null}
         {status === 'cancelled' ? (
-          <p className="kator-muted" role="status">
-            Export cancelled. Nothing was saved.
-          </p>
+          <Notice tone="info">Export cancelled. Nothing was saved.</Notice>
         ) : null}
         {status === 'completed' ? (
           <div className="kator-export__result" role="status">
