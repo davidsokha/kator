@@ -43,6 +43,13 @@ import { PictureMasks } from './PictureMasks.js';
 import { PreviewTransform, type ClipEditHandlers } from './PreviewTransform.js';
 import { framedPictureStyle, pictureRect, rectStyle } from './picture-layout.js';
 import {
+  parseProxyUrl,
+  ProxyPreparationPanel,
+  useProxyPreparation,
+  type ProxyPreparationApi,
+  type ProxyPreparationView,
+} from './proxy-preparation.js';
+import {
   ContactSheetCache,
   deriveContactSheetUrl,
   deriveProxyUrl,
@@ -66,6 +73,8 @@ import {
 } from './workspace-store.js';
 
 export interface PreviewMonitorProps {
+  /** Builds and reports preview proxies. Absent in fixtures and tests, where proxies count as ready. */
+  readonly proxyPreparation?: ProxyPreparationApi | undefined;
   readonly project: WorkspaceProjectView | null;
   readonly playhead: RationalTime;
   readonly projectDuration: RationalTime;
@@ -172,7 +181,7 @@ function findActiveClipsOnTrackKind(
 
 const PREPARING_NOTICE_DELAY_MS = 800;
 
-function resolveClipPreviewUrl(
+function resolveRawClipPreviewUrl(
   media: MediaItemView | undefined,
   missing: boolean | undefined,
   lowSpecProfile: boolean,
@@ -197,6 +206,24 @@ function resolveClipPreviewUrl(
     previewUrl: usingProxy ? candidateProxyUrl : originalUrl,
     usingProxy,
   };
+}
+
+/**
+ * The preview URL a clip plays now. A proxy URL is held back until the server reports that proxy
+ * ready, so a video element never waits on a build; `pendingProxyUrl` names the one being awaited.
+ */
+function resolveClipPreviewUrl(
+  media: MediaItemView | undefined,
+  missing: boolean | undefined,
+  lowSpecProfile: boolean,
+  failedProxyUrls: ReadonlySet<string>,
+  proxies: ProxyPreparationView,
+): ReturnType<typeof resolveRawClipPreviewUrl> & { pendingProxyUrl: string | undefined } {
+  const raw = resolveRawClipPreviewUrl(media, missing, lowSpecProfile, failedProxyUrls);
+  if (raw.previewUrl && !proxies.isReady(raw.previewUrl)) {
+    return { ...raw, previewUrl: undefined, pendingProxyUrl: raw.previewUrl };
+  }
+  return { ...raw, pendingProxyUrl: undefined };
 }
 
 /**
@@ -360,6 +387,7 @@ const MuteButton = memo(function MuteButton({
 
 /** Neutral-surround preview monitor with playable video, scrub bar, transport controls, and rational timecode. */
 export function PreviewMonitor({
+  proxyPreparation,
   project,
   playhead,
   projectDuration,
@@ -462,12 +490,32 @@ export function PreviewMonitor({
   const active = activeVisualClips[0] ?? null;
   const primaryZIndex = active ? (zOrder?.get(active.clip.id) ?? 0) : 0;
   const extraVisualClips = activeVisualClips.slice(1);
+  // Proxies are built in the background: ask for the ones the visible clips need, and hold their
+  // video elements back until the server says each is ready.
+  const proxyUrlsWanted = [
+    resolveRawClipPreviewUrl(active?.media, active?.clip.missing, lowSpecProfile, failedProxyUrls)
+      .previewUrl,
+    ...extraVisualClips.map((layer) =>
+      layer.clip.missing || layer.media?.kind !== 'video'
+        ? undefined
+        : resolveRawClipPreviewUrl(layer.media, layer.clip.missing, lowSpecProfile, failedProxyUrls)
+            .previewUrl,
+    ),
+  ];
+  const proxies = useProxyPreparation(proxyUrlsWanted, proxyPreparation);
   const {
     originalUrl: activeOriginalUrl,
     candidateProxyUrl,
     previewUrl: activePreviewUrl,
     usingProxy,
-  } = resolveClipPreviewUrl(active?.media, active?.clip.missing, lowSpecProfile, failedProxyUrls);
+    pendingProxyUrl: activePendingProxyUrl,
+  } = resolveClipPreviewUrl(
+    active?.media,
+    active?.clip.missing,
+    lowSpecProfile,
+    failedProxyUrls,
+    proxies,
+  );
   const mediaFailed = Boolean(activePreviewUrl && failedPreviewUrl === activePreviewUrl);
   const isVideoClip = Boolean(activePreviewUrl && !mediaFailed && active?.media?.kind === 'video');
   const activeClipStartSec = active?.startSeconds ?? 0;
@@ -491,8 +539,13 @@ export function PreviewMonitor({
         })
         .sort((a, b) => rationalTimeToSeconds(a.startTime) - rationalTimeToSeconds(b.startTime))
         .map((clip) => project.media.find((media) => media.id === clip.mediaId))
-        .find((media) => media?.kind === 'video' && media.previewUrl !== activePreviewUrl)
-        ?.previewUrl;
+        .find(
+          (media) =>
+            media?.kind === 'video' &&
+            media.previewUrl !== activePreviewUrl &&
+            // A proxy is only requested for a clip that is on screen, never warmed ahead.
+            !parseProxyUrl(media.previewUrl),
+        )?.previewUrl;
 
   const pictureHidden = Boolean(active?.trackHidden);
   const videoMuted = muted || Boolean(active?.trackMuted);
@@ -560,7 +613,10 @@ export function PreviewMonitor({
             item.clip.id === selectedClipId &&
             !item.clip.locked &&
             !item.clip.missing &&
-            !item.trackHidden,
+            !item.trackHidden &&
+            // There is no picture to reframe by dragging while its preview is being prepared, and
+            // the drag layer would cover the panel's buttons.
+            !(activePendingProxyUrl && item.clip.id === active?.clip.id),
         )
       : undefined;
 
@@ -809,6 +865,7 @@ export function PreviewMonitor({
       layer.clip.missing,
       lowSpecProfile,
       failedProxyUrls,
+      proxies,
     ).previewUrl;
     if (url) {
       activeFollowerUrls.push(`v:${layer.clip.id}:${url}`);
@@ -1199,6 +1256,13 @@ export function PreviewMonitor({
                     {timecode} · {fpsLabel}
                   </span>
                 </>
+              ) : activePendingProxyUrl && active ? (
+                <ProxyPreparationPanel
+                  status={proxies.statusOf(activePendingProxyUrl)}
+                  label={active.clip.label}
+                  onCancel={() => proxies.cancel(activePendingProxyUrl)}
+                  onRetry={() => proxies.retry(activePendingProxyUrl)}
+                />
               ) : activePreviewUrl && active?.media?.kind === 'image' ? (
                 <img
                   src={activePreviewUrl}
@@ -1405,6 +1469,7 @@ export function PreviewMonitor({
                   layer.clip.missing,
                   lowSpecProfile,
                   failedProxyUrls,
+                  proxies,
                 );
                 if (!resolved.previewUrl) return null;
                 return (

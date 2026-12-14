@@ -1,0 +1,258 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createRationalTime } from '@kator/core';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ProxyPreparationStatus } from '../agent-client.js';
+import { PreviewMonitor, type PreviewMonitorProps } from './PreviewMonitor.js';
+import { parseProxyUrl, proxyFailureText, type ProxyPreparationApi } from './proxy-preparation.js';
+import type { WorkspaceProjectView } from './workspace-store.js';
+
+beforeAll(() => {
+  Object.defineProperty(HTMLMediaElement.prototype, 'play', {
+    configurable: true,
+    value: () => Promise.resolve(),
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, 'pause', {
+    configurable: true,
+    value: () => undefined,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const PROXY = 'http://127.0.0.1:4173/api/projects/proj/media/m1/proxy?grant=g&audio=2';
+const PROJECT: WorkspaceProjectView = {
+  projectId: 'proj',
+  projectName: 'Long source',
+  revision: 'rev-0001',
+  fpsNumerator: 24,
+  fpsDenominator: 1,
+  media: [
+    {
+      id: 'm1',
+      name: 'episode.mkv',
+      kind: 'video',
+      container: 'matroska',
+      audioStreamIndex: 2,
+      durationSeconds: 3906,
+      timebaseNumerator: 24,
+      timebaseDenominator: 1,
+      status: 'ready',
+      previewUrl: PROXY,
+    },
+  ],
+  tracks: [{ id: 'v1', label: 'V1', kind: 'video', locked: false, muted: false }],
+  clips: [
+    {
+      id: 'c1',
+      mediaId: 'm1',
+      trackId: 'v1',
+      label: 'episode',
+      startTime: createRationalTime('0', 24, 1),
+      durationTime: createRationalTime('192', 24, 1),
+      locked: false,
+      missing: false,
+    },
+  ],
+};
+
+const status = (
+  state: ProxyPreparationStatus['state'],
+  extra: Partial<ProxyPreparationStatus> = {},
+): ProxyPreparationStatus => ({
+  state,
+  progress: null,
+  cacheProfile: 'standard',
+  ...extra,
+});
+
+function renderWith(api: ProxyPreparationApi) {
+  const props: PreviewMonitorProps = {
+    proxyPreparation: api,
+    project: PROJECT,
+    playhead: createRationalTime('0', 24, 1),
+    projectDuration: createRationalTime('192', 24, 1),
+    isPlaying: false,
+    zoom: 'fit',
+    onTogglePlay: vi.fn(),
+    onStepFrames: vi.fn(),
+    onSeekTime: vi.fn(),
+    onJumpStart: vi.fn(),
+    onJumpEnd: vi.fn(),
+    onZoomChange: vi.fn(),
+    onPlaybackStop: vi.fn(),
+  };
+  return render(<PreviewMonitor {...props} />);
+}
+
+/** Lets pending promises and one polling timer settle. */
+async function tick(ms = 1000) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+describe('proxy URLs', () => {
+  it('names the asset and the audio choice, and ignores every other address', () => {
+    expect(parseProxyUrl(PROXY)).toEqual({ key: 'm1|2', assetId: 'm1' });
+    expect(parseProxyUrl(PROXY.replace('&audio=2', ''))).toEqual({
+      key: 'm1|unset',
+      assetId: 'm1',
+    });
+    expect(parseProxyUrl('http://127.0.0.1:4173/api/projects/proj/media/m1?grant=g')).toBeNull();
+    expect(parseProxyUrl(undefined)).toBeNull();
+  });
+
+  it('explains each failure in words that name a next step and no paths', () => {
+    expect(
+      proxyFailureText(status('failed', { error: 'PROXY_ESTIMATE_EXCEEDS_CAPACITY' })),
+    ).toContain('KATOR_MEDIA_CACHE_PROFILE=extended');
+    expect(
+      proxyFailureText(
+        status('failed', {
+          error: 'DERIVED_ARTIFACT_TOO_LARGE',
+          cacheProfile: 'standard',
+          cacheFallbackReason: 'RAM_BACKED_LOCATION',
+        }),
+      ),
+    ).toContain('in memory');
+    expect(
+      proxyFailureText(
+        status('failed', { error: 'DERIVED_ARTIFACT_TOO_LARGE', cacheProfile: 'extended' }),
+      ),
+    ).toContain('Free some space');
+    expect(proxyFailureText(status('failed', { error: 'AUDIO_CHOICE_REQUIRED' }))).toContain(
+      'Choose one in the inspector',
+    );
+    expect(proxyFailureText(status('failed', { error: 'PROXY_UNAVAILABLE' }))).toContain(
+      'could not prepare',
+    );
+  });
+});
+
+describe('preview while a proxy is prepared', () => {
+  it('shows real progress, mounts no video until ready, then plays the proxy', async () => {
+    vi.useFakeTimers();
+    const states = [
+      status('queued'),
+      status('preparing'),
+      status('generating', { progress: 0.42 }),
+      status('verifying'),
+      status('ready'),
+    ];
+    let polled = 0;
+    const api: ProxyPreparationApi = {
+      prepare: vi.fn(() => Promise.resolve(states[0]!)),
+      status: vi.fn(() => Promise.resolve(states[Math.min(++polled, states.length - 1)]!)),
+      cancel: vi.fn(),
+    };
+    const view = renderWith(api);
+    await tick(0);
+    expect(api.prepare).toHaveBeenCalledWith('m1');
+    expect(screen.getByText(/Waiting for another preview/)).not.toBeNull();
+    expect(view.container.querySelector('video')).toBeNull();
+    await tick();
+    expect(screen.getByText(/Checking the original/)).not.toBeNull();
+    await tick();
+    expect(screen.getByText(/Making the preview/)).not.toBeNull();
+    // The bar shows FFmpeg's own number, not a guess.
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('42');
+    expect(view.container.querySelector('video')).toBeNull();
+    await tick();
+    await tick();
+    const video = view.container.querySelector('video.kator-preview-video');
+    expect(video).not.toBeNull();
+    expect(video?.getAttribute('src')).toBe(PROXY);
+    // One request to prepare; the rest only asked how it was going.
+    expect(api.prepare).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops a build on request and starts again on request', async () => {
+    vi.useFakeTimers();
+    let current = status('generating', { progress: 0.1 });
+    const api: ProxyPreparationApi = {
+      prepare: vi.fn(() => Promise.resolve(current)),
+      status: vi.fn(() => Promise.resolve(current)),
+      cancel: vi.fn(() => {
+        current = status('cancelled');
+        return Promise.resolve(current);
+      }),
+    };
+    renderWith(api);
+    await tick(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    await tick(0);
+    expect(api.cancel).toHaveBeenCalledWith('m1');
+    expect(screen.getByText('Preview preparation was stopped.')).not.toBeNull();
+    // A person's stop is not undone by the next poll.
+    await tick(3000);
+    expect(api.prepare).toHaveBeenCalledTimes(1);
+    current = status('queued');
+    fireEvent.click(screen.getByRole('button', { name: 'Start again' }));
+    await tick(0);
+    expect(api.prepare).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports a failure and retries on request', async () => {
+    vi.useFakeTimers();
+    let current = status('failed', { error: 'DERIVED_ARTIFACT_TOO_LARGE' });
+    const api: ProxyPreparationApi = {
+      prepare: vi.fn(() => Promise.resolve(current)),
+      status: vi.fn(() => Promise.resolve(current)),
+      cancel: vi.fn(),
+    };
+    const view = renderWith(api);
+    await tick(0);
+    expect(screen.getByRole('alert').textContent).toContain('too long for the preview cache');
+    expect(view.container.querySelector('video')).toBeNull();
+    current = status('ready');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await tick(0);
+    expect(api.prepare).toHaveBeenCalledTimes(2);
+    expect(view.container.querySelector('video.kator-preview-video')?.getAttribute('src')).toBe(
+      PROXY,
+    );
+  });
+
+  it('says the audio track must be chosen when the server refuses to build without one', async () => {
+    vi.useFakeTimers();
+    const api: ProxyPreparationApi = {
+      prepare: vi.fn(() =>
+        Promise.reject(
+          Object.assign(new Error('AUDIO_CHOICE_REQUIRED'), { code: 'AUDIO_CHOICE_REQUIRED' }),
+        ),
+      ),
+      status: vi.fn(),
+      cancel: vi.fn(),
+    };
+    const view = renderWith(api);
+    await tick(0);
+    expect(screen.getByRole('alert').textContent).toContain('Choose one in the inspector');
+    expect(view.container.querySelector('video')).toBeNull();
+  });
+
+  it('plays without waiting when there is no preparation API, as in fixtures', () => {
+    const view = render(
+      <PreviewMonitor
+        project={PROJECT}
+        playhead={createRationalTime('0', 24, 1)}
+        projectDuration={createRationalTime('192', 24, 1)}
+        isPlaying={false}
+        zoom="fit"
+        onTogglePlay={vi.fn()}
+        onStepFrames={vi.fn()}
+        onSeekTime={vi.fn()}
+        onJumpStart={vi.fn()}
+        onJumpEnd={vi.fn()}
+        onZoomChange={vi.fn()}
+        onPlaybackStop={vi.fn()}
+      />,
+    );
+    expect(view.container.querySelector('video.kator-preview-video')?.getAttribute('src')).toBe(
+      PROXY,
+    );
+  });
+});

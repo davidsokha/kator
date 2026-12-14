@@ -262,6 +262,18 @@ export type TranscriptSourceChoice =
   | { readonly kind: 'embedded'; readonly streamIndex: number };
 
 /** A refused RPC call, keeping the server's error code and HTTP status. */
+/** The stages of a preview proxy build as the server reports them. */
+export interface ProxyPreparationStatus {
+  readonly assetId?: string;
+  readonly state:
+    'idle' | 'queued' | 'preparing' | 'generating' | 'verifying' | 'ready' | 'failed' | 'cancelled';
+  /** Fraction of the source encoded (0 to 1), from FFmpeg. Null unless `generating`. */
+  readonly progress: number | null;
+  readonly error?: string;
+  readonly cacheProfile: 'standard' | 'extended';
+  readonly cacheFallbackReason?: string;
+}
+
 export class KatorRpcError extends Error {
   constructor(
     readonly code: string,
@@ -606,6 +618,28 @@ export class KatorAgentRpcClient {
       'GET',
       `/api/projects/${encodeURIComponent(projectId)}/audio-tracks?assetId=${encodeURIComponent(assetId)}`,
     );
+  }
+
+  /** Where a video's preview proxy stands. Never starts a build. */
+  proxyStatus(projectId: string, assetId: string): Promise<ProxyPreparationStatus> {
+    return this.request(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/proxy-status?assetId=${encodeURIComponent(assetId)}`,
+    );
+  }
+
+  /** Starts a preview proxy build, or joins the one already running. */
+  prepareProxy(projectId: string, assetId: string): Promise<ProxyPreparationStatus> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/proxy-prepare`, {
+      assetId,
+    });
+  }
+
+  /** Stops a queued or running preview proxy build. */
+  cancelProxy(projectId: string, assetId: string): Promise<ProxyPreparationStatus> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/proxy-cancel`, {
+      assetId,
+    });
   }
 
   /** Chooses (or with `null` clears) the audio a video plays; one revision, refused when stale. */
