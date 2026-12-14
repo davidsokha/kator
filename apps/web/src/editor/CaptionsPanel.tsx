@@ -14,6 +14,7 @@ import {
   MAX_SPEAKER_CHARS,
   MIN_CAPTION_MS,
   captionTextProblem,
+  decodeSubtitleBytes,
   formatSrt,
   normalizeCaptionText,
   normalizeSpeaker,
@@ -89,17 +90,7 @@ export function newCaptionSpan(
 
 /** Decodes a subtitle file: UTF-8, or UTF-16 when it says so. Null when it is neither. */
 export function decodeSubtitleFile(bytes: Uint8Array): string | null {
-  const utf16 =
-    bytes[0] === 0xff && bytes[1] === 0xfe
-      ? 'utf-16le'
-      : bytes[0] === 0xfe && bytes[1] === 0xff
-        ? 'utf-16be'
-        : null;
-  try {
-    return new TextDecoder(utf16 ?? 'utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    return null;
-  }
+  return decodeSubtitleBytes(bytes);
 }
 
 interface CueRowProps {
