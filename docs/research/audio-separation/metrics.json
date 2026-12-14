@@ -1,12 +1,20 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "benchmark": "cinematic-audio-source-separation",
   "scope": "standalone-controlled-synthetic-multitrack-3stem",
   "date": "2026-12-15",
   "hardware": {
     "os": "Windows 11",
-    "gpu": "NVIDIA GeForce RTX 3080 Laptop GPU (16 GB VRAM)",
+    "gpu": "NVIDIA GeForce RTX 3080 Laptop GPU (8192 MiB VRAM)",
+    "gpu_vram_mib": 8192,
+    "gpu_driver": "621.01",
     "cpu_threads": 8
+  },
+  "metric_definitions": {
+    "footprint_mib": "Exact artifact byte size divided by 1,048,576 (binary MiB).",
+    "peak_torch_allocated_gib": "PyTorch torch.cuda.max_memory_allocated() in GiB; excludes CUDA driver, runtime context, and cuDNN/cuBLAS workspace allocations (not total device VRAM).",
+    "stereo_lr_corr": "Pearson correlation between reference M+E side channel (L - R) and estimated M+E side channel (L - R); measures preservation of reference stereo width/imaging rather than raw L-vs-R channel similarity.",
+    "dialogue_leak_in_me_db": "Energy ratio (dB) of reference dialogue projected onto estimated M+E bed during active speech (more negative = lower dialogue leakage)."
   },
   "fixtures_spec": {
     "sample_rate_hz": 44100,
@@ -36,7 +44,7 @@
         "music",
         "effects"
       ],
-      "native_onnx_status": "requires-custom-export (naive torch.onnx.export fails at dbs/models/tiger.py:154 adaptive_avg_pool1d + dynamic Top-K boundary slicing)"
+      "native_onnx_status": "research-candidate-unverified (naive torch.onnx.export fails at dbs/models/tiger.py:154 adaptive_avg_pool1d + dynamic Top-K boundary slicing)"
     },
     {
       "id": "tiger-dnr-pt",
@@ -53,7 +61,7 @@
         "music",
         "effects"
       ],
-      "native_onnx_status": "exported-by-audiojs (see tiger-dnr-onnx)"
+      "native_onnx_status": "retired-reference (3 separate TIGER submodels; slower and lower SI-SDR than DBS-TIGER-DnR)"
     },
     {
       "id": "tiger-dnr-onnx",
@@ -70,7 +78,7 @@
         "music",
         "effects"
       ],
-      "native_onnx_status": "ready-onnx-int8 (matches PyTorch FP32 within 0.00-0.05 dB SI-SDR, but slow on CPU and ORT CUDA QDQ)"
+      "native_onnx_status": "retired-onnx-int8 (SI-SDR metric parity within 0.05 dB vs PyTorch FP32, but too slow on CPU and ORT CUDA QDQ)"
     },
     {
       "id": "hdemucs",
@@ -79,16 +87,16 @@
       "code_commit": "e976d93ecc38",
       "hf_commit": "torchaudio-HDEMUCS_HIGH_MUSDB_PLUS",
       "license": "MIT",
-      "artifact": "HDEMUCS_HIGH_MUSDB_PLUS",
-      "size_bytes": 334420000,
-      "sha256": null,
+      "artifact": "hdemucs_high_trained.pt",
+      "size_bytes": 334697255,
+      "sha256": "a004b2790d73ffeaa535db458a1a79b539dfdbafbccc31f275d07e632ebd7816",
       "stems": [
         "vocals",
         "drums",
         "bass",
         "other"
       ],
-      "native_onnx_status": "archived-upstream (PyTorch/torchaudio built-in; 4-stem music model, cannot split Music vs SFX)"
+      "native_onnx_status": "research-candidate-unverified (archived upstream; PyTorch/torchaudio built-in; 4-stem music model, cannot split Music vs SFX)"
     },
     {
       "id": "bandit-v2",
@@ -134,13 +142,13 @@
         "model_key": "hdemucs",
         "elapsed_s": 9.41,
         "rtf_stereo": 0.4911,
-        "note": "Only tested model faster than real time on 8-thread CPU."
+        "note": "Single 19.16 s fixture; only tested model faster than real time on 8-thread CPU."
       },
       {
         "model_key": "tiger-dnr-onnx",
         "single_chunk_12s_mono_s": 62.857,
         "load_s": 11.545,
-        "peak_ws_gb": 2.539,
+        "peak_host_ws_gib": 2.539,
         "implied_stereo_rtf_3x_overlap": 31.43,
         "note": "Impractical on CPU (62.857 s for one 12 s mono chunk; >30x stereo RTF with 3x overlap)."
       },
@@ -153,9 +161,20 @@
       }
     ]
   },
-  "onnx_parity_tiger_dnr": {
+  "onnx_si_sdr_metric_parity_tiger_dnr": {
+    "parity_type": "aggregate-si-sdr-metric-parity",
+    "note": "Compares per-fixture SI-SDR scores matched by fixture ID, not sample-level waveform equality.",
     "baseline_key": "tiger-dnr-pt",
     "onnx_key": "tiger-dnr-onnx",
+    "matched_fixture_ids": [
+      "drama_en_stereo",
+      "drama_km_angry",
+      "drama_km_happy",
+      "drama_km_sad",
+      "drama_km_whisper",
+      "drama_ko_stereo",
+      "drama_zh_stereo"
+    ],
     "max_abs_dialogue_si_sdr_diff_db": 0.05,
     "max_abs_me_bed_si_sdr_diff_db": 0.04
   },
@@ -164,15 +183,16 @@
       "model_key": "dbs-tiger-dnr",
       "model": "JusperLee/DBS-TIGER-DnR (FP32 PyTorch, Apache-2.0, 1.0M params)",
       "runtime": "PyTorch 2.8.0+cu128 (cuda)",
-      "footprint_mb": 3.92,
+      "artifact_size_bytes": 4111836,
+      "footprint_mib": 3.92,
       "load_s": 0.227,
-      "peak_ws_gb": 1.481,
-      "peak_vram_gb": 1.154,
+      "peak_host_ws_gib": 1.481,
+      "peak_torch_allocated_gib": 1.154,
       "mean_zke_dialogue_si_sdr_db": 19.39,
       "mean_km_dialogue_si_sdr_db": 18.47,
       "mean_all_me_bed_si_sdr_db": 12.03,
       "mean_all_dialogue_leak_db": -31.22,
-      "mean_all_stereo_lr_corr": 0.9685,
+      "mean_all_stereo_side_corr": 0.9685,
       "mean_all_rtf_stereo": 0.6082,
       "fixtures": [
         {
@@ -349,15 +369,16 @@
       "model_key": "tiger-dnr-pt",
       "model": "JusperLee/TIGER-DnR (FP32 PyTorch, Apache-2.0)",
       "runtime": "PyTorch 2.8.0+cu128 (cuda)",
-      "footprint_mb": 16.34,
+      "artifact_size_bytes": 17130568,
+      "footprint_mib": 16.34,
       "load_s": 0.654,
-      "peak_ws_gb": 1.329,
-      "peak_vram_gb": 1.032,
+      "peak_host_ws_gib": 1.329,
+      "peak_torch_allocated_gib": 1.032,
       "mean_zke_dialogue_si_sdr_db": 18.36,
       "mean_km_dialogue_si_sdr_db": 16.93,
       "mean_all_me_bed_si_sdr_db": 10.71,
       "mean_all_dialogue_leak_db": -31.5,
-      "mean_all_stereo_lr_corr": 0.9631,
+      "mean_all_stereo_side_corr": 0.9631,
       "mean_all_rtf_stereo": 2.7796,
       "fixtures": [
         {
@@ -534,15 +555,16 @@
       "model_key": "tiger-dnr-onnx",
       "model": "audiojs/tiger-dnr (tiger.int8.onnx, Apache-2.0)",
       "runtime": "onnxruntime-gpu 1.32.0 (CUDAExecutionProvider)",
-      "footprint_mb": 6.98,
+      "artifact_size_bytes": 7320735,
+      "footprint_mib": 6.98,
       "load_s": 15.825,
-      "peak_ws_gb": 1.955,
-      "peak_vram_gb": null,
+      "peak_host_ws_gib": 1.955,
+      "peak_torch_allocated_gib": null,
       "mean_zke_dialogue_si_sdr_db": 18.35,
       "mean_km_dialogue_si_sdr_db": 16.91,
       "mean_all_me_bed_si_sdr_db": 10.7,
       "mean_all_dialogue_leak_db": -32.56,
-      "mean_all_stereo_lr_corr": 0.9628,
+      "mean_all_stereo_side_corr": 0.9628,
       "mean_all_rtf_stereo": 4.8161,
       "fixtures": [
         {
@@ -719,15 +741,16 @@
       "model_key": "hdemucs",
       "model": "torchaudio HDEMUCS_HIGH_MUSDB_PLUS (HTDemucs, MIT)",
       "runtime": "PyTorch 2.8.0+cu128 (cuda)",
-      "footprint_mb": 319.06,
+      "artifact_size_bytes": 334697255,
+      "footprint_mib": 319.19,
       "load_s": 35.219,
-      "peak_ws_gb": 1.854,
-      "peak_vram_gb": 0.822,
+      "peak_host_ws_gib": 1.854,
+      "peak_torch_allocated_gib": 0.822,
       "mean_zke_dialogue_si_sdr_db": 16.66,
       "mean_km_dialogue_si_sdr_db": 15.42,
       "mean_all_me_bed_si_sdr_db": 8.46,
       "mean_all_dialogue_leak_db": -33.64,
-      "mean_all_stereo_lr_corr": 0.9905,
+      "mean_all_stereo_side_corr": 0.9905,
       "mean_all_rtf_stereo": 0.0298,
       "fixtures": [
         {
