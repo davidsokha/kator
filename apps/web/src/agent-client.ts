@@ -176,6 +176,20 @@ export interface FolderListing {
   readonly roots: readonly { readonly name: string; readonly path: string }[];
 }
 
+/** The audio tracks of one video and which one plays; see the server's `describeAudioTracks`. */
+export interface AudioTrackListing {
+  readonly state: 'selected' | 'choice-required' | 'no-audio' | 'invalid' | 'default';
+  readonly tracks: readonly {
+    readonly index: number;
+    readonly codecName: string | null;
+    readonly language: string | null;
+    readonly channels: number | null;
+    readonly sampleRate: number | null;
+    readonly isDefault: boolean;
+  }[];
+  readonly selectedIndex: number | null;
+}
+
 export interface MediaImportResponse {
   readonly result: {
     readonly metadata: ProjectMetadata;
@@ -583,6 +597,29 @@ export class KatorAgentRpcClient {
       requestId: `import-${crypto.randomUUID()}`,
       baseRevision,
       paths,
+    });
+  }
+
+  /** The audio tracks of a registered video and which one plays. */
+  listAudioTracks(projectId: string, assetId: string): Promise<AudioTrackListing> {
+    return this.request(
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/audio-tracks?assetId=${encodeURIComponent(assetId)}`,
+    );
+  }
+
+  /** Chooses (or with `null` clears) the audio a video plays; one revision, refused when stale. */
+  chooseAudioTrack(
+    projectId: string,
+    baseRevision: string,
+    assetId: string,
+    streamIndex: number | null,
+  ): Promise<{ readonly result: unknown }> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/audio-stream`, {
+      requestId: `audio-${crypto.randomUUID()}`,
+      baseRevision,
+      assetId,
+      streamIndex,
     });
   }
 

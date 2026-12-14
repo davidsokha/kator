@@ -14,6 +14,7 @@ import {
 } from '@kator/core';
 import { type MediaGrantSigner, parseByteRange } from './media-access.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
+import { audioKeySuffix, type PlaybackAudio } from './playback-audio.js';
 import { TEMPLATE_FONT_PATH, verifyTemplateFont } from './templates/font-file.js';
 import {
   KHMER_FONT,
@@ -107,6 +108,12 @@ export function buildProxyFfmpegArgs(input: {
   readonly encoder: VideoEncoderBackend;
   readonly fps?: number | undefined;
   readonly maxHeight?: number | undefined;
+  /**
+   * Playback audio (ADR-M1-02). Absent or `legacy` keeps FFmpeg's default selection. A stream or
+   * `none` maps only the first video stream and that audio stream, and turns off subtitle, data
+   * and attachment streams, so a bitmap subtitle track can never fail the build.
+   */
+  readonly audio?: PlaybackAudio | undefined;
 }): string[] {
   const gop = computeShortGopFrames(input.fps ?? 30);
   const maxHeight = input.maxHeight ?? DEFAULT_PROXY_MAX_HEIGHT;
@@ -119,15 +126,38 @@ export function buildProxyFfmpegArgs(input: {
       ? ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'fastdecode', '-crf', '23', '-bf', '0']
       : ['-c:v', input.encoder, '-bf', '0'];
 
+  const audio = input.audio ?? { kind: 'legacy' as const };
+  // Matroska stores AAC priming as a negative audio start (about -23 ms). FFmpeg then moves every
+  // stream of the input forward by that much, and the encoder's frame-rate clock rounds the
+  // video's first frame to the next frame, a whole frame late against the source and the sound.
+  // Restarting the video clock at its own first frame keeps each frame on the source's timestamp.
+  // The audio is left exactly as decoded, so it is never padded or stretched.
+  const videoFilter = audio.kind === 'legacy' ? scaleFilter : `setpts=PTS-STARTPTS,${scaleFilter}`;
+  const mapping =
+    audio.kind === 'legacy'
+      ? []
+      : [
+          '-map',
+          '0:v:0',
+          ...(audio.kind === 'stream' ? ['-map', `0:${String(audio.streamIndex)}`] : ['-an']),
+          '-sn',
+          '-dn',
+          '-map_chapters',
+          '-1',
+        ];
+
   return [
     '-v',
     'error',
     '-nostdin',
     '-y',
+    '-protocol_whitelist',
+    'file',
     '-i',
     input.sourcePath,
+    ...mapping,
     '-vf',
-    scaleFilter,
+    videoFilter,
     '-pix_fmt',
     'yuv420p',
     ...encoderArgs,
@@ -1072,11 +1102,13 @@ export class MediaProxyManager {
     readonly fps?: number;
     readonly forceSoftware?: boolean;
     readonly signal?: AbortSignal;
+    /** The audio the proxy carries; part of the cache key so another choice builds another file. */
+    readonly audio?: PlaybackAudio;
   }): Promise<string> {
     const gop = computeShortGopFrames(input.fps ?? 30);
     const key = buildDerivedCacheKey({
       fingerprint: input.fingerprint,
-      profile: `540p-h264-g${String(gop)}`,
+      profile: `540p-h264-g${String(gop)}${audioKeySuffix(input.audio ?? { kind: 'legacy' })}`,
       algorithmVersion: PROXY_ALGORITHM_VERSION,
     });
     const finalPath = path.join(this.#cacheDir, `kator-proxy-${key}.mp4`);
@@ -1099,6 +1131,7 @@ export class MediaProxyManager {
           outputPath: tmpPath,
           encoder,
           fps: effectiveFps,
+          audio: input.audio,
         });
         try {
           await runFfmpeg(args, {
@@ -1115,6 +1148,7 @@ export class MediaProxyManager {
               outputPath: tmpPath,
               encoder: 'libx264',
               fps: effectiveFps,
+              audio: input.audio,
             });
             await runFfmpeg(swArgs, {
               ffmpegBin: this.#ffmpegBin,
@@ -1154,11 +1188,12 @@ export class MediaProxyManager {
     readonly fps?: number;
     readonly forceSoftware?: boolean;
     readonly signal?: AbortSignal;
+    readonly audio?: PlaybackAudio;
   }): Promise<{ readonly filePath: string; readonly releaseLease: () => void }> {
     const gop = computeShortGopFrames(input.fps ?? 30);
     const key = buildDerivedCacheKey({
       fingerprint: input.fingerprint,
-      profile: `540p-h264-g${String(gop)}`,
+      profile: `540p-h264-g${String(gop)}${audioKeySuffix(input.audio ?? { kind: 'legacy' })}`,
       algorithmVersion: PROXY_ALGORITHM_VERSION,
     });
     const expectedPath = path.join(this.#cacheDir, `kator-proxy-${key}.mp4`);

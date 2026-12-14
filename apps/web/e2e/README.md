@@ -122,3 +122,7 @@ The sidebar motion follow-up uses the same working-tree base and Chromium fixtur
 - **Two-window UI tools.** [two-window.e2e.ts](two-window.e2e.ts) drives the `ui_*` tools through the mock provider only. Real Codex and Claude view commands are not verified here (Gate 5).
 - **Agent states.** The Agent fixtures cover idle, running and error. Proposal and conflict states are not captured (Gate 5).
 - **Server shutdown with an open page.** `startLocalServer().close()` waits for open connections. While an editor page holds a request, for example a media stream, `SIGTERM` does not stop the server. `pnpm kator` has the same behaviour on Ctrl+C. The harness sends `SIGKILL` after 3 s. The server itself is unchanged here; this is a follow-up.
+
+## Matroska spec (`matroska.e2e.ts`)
+
+Generates its own `.mkv` in the test run directory with ffmpeg (H.264 video, two AAC audio streams with no default flag, no checked-in media), so provenance is the command in the spec. It asserts that the proxy is requested and the original never is, that a multi-audio file shows the choice-required state, that choosing a track makes exactly one revision, and that undo restores the unselected state. Evidence screenshots are written only when `KATOR_E2E_EVIDENCE_DIR` is set (see `docs/evidence/m1-mkv/`); they are not baselines and are not in `baselines.json`.

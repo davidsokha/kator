@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ProjectMetadata } from '@kator/contracts';
 import { rationalTimeToSeconds } from '@kator/core';
-import { type MediaGrantSigner, mediaTypeForPath } from './media-access.js';
+import { derivableMediaType, type MediaGrantSigner } from './media-access.js';
+import { AudioSelectionError } from './audio-selection.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
+import { audioKeySuffix, audioMapArg, type PlaybackAudio } from './playback-audio.js';
 
 /**
  * Waveform peaks for a project asset, computed once on the server.
@@ -81,7 +83,11 @@ function withDecodeSlot<T>(task: () => Promise<T>): Promise<T> {
   return withSharedMediaJobSlot(task);
 }
 
-function decodePeaks(locator: string, durationSeconds: number): Promise<PeaksResult> {
+function decodePeaks(
+  locator: string,
+  durationSeconds: number,
+  audio: PlaybackAudio,
+): Promise<PeaksResult> {
   const peaksPerSecond =
     durationSeconds > 0
       ? Math.min(MAX_PEAKS_PER_SECOND, MAX_PEAKS / durationSeconds)
@@ -95,12 +101,17 @@ function decodePeaks(locator: string, durationSeconds: number): Promise<PeaksRes
         '-v',
         'error',
         '-nostdin',
+        '-protocol_whitelist',
+        'file',
         '-i',
         locator,
         '-vn',
         '-sn',
+        '-dn',
+        // The waveform is the audio the asset plays: the chosen stream when one is recorded or
+        // unambiguous, otherwise FFmpeg's first audio stream as before.
         '-map',
-        '0:a:0?',
+        audioMapArg(audio) ?? '0:a:0?',
         '-ac',
         '1',
         '-ar',
@@ -162,6 +173,11 @@ export function serveMediaPeaks(
     readonly projectId: string;
     readonly assetId: string;
     readonly signer: MediaGrantSigner;
+    /**
+     * Resolves the audio stream the asset plays (ADR-M1-02). Omitted, the first audio stream is
+     * used as before.
+     */
+    readonly resolveAudio?: (asset: ProjectMetadata['assets'][number]) => Promise<PlaybackAudio>;
   },
 ): void {
   if (req.method !== 'GET') {
@@ -181,16 +197,19 @@ export function serveMediaPeaks(
     return;
   }
   const asset = metadata.assets.find((item) => item.assetId === assetId);
-  const type = asset ? (mediaTypeForPath(asset.aliasPath) ?? mediaTypeForPath(asset.locator)) : '';
-  if (!asset || !type || !(type.startsWith('audio/') || type.startsWith('video/'))) {
+  // A Matroska original has no served media type (it is never given to a media element) but
+  // does have a waveform, read through FFmpeg like the others.
+  const type = asset ? derivableMediaType(asset) : undefined;
+  const decodable = type !== undefined && (type.startsWith('audio/') || type.startsWith('video/'));
+  if (!asset || !decodable) {
     reject(res, 404, 'NOT_FOUND');
     return;
   }
-  let key: string;
+  let fileKey: string;
   try {
     const stat = fs.statSync(asset.locator);
     if (!stat.isFile()) throw new Error('not a regular file');
-    key = `${asset.locator}\0${String(stat.size)}\0${String(stat.mtimeMs)}`;
+    fileKey = `${asset.locator}\0${String(stat.size)}\0${String(stat.mtimeMs)}`;
   } catch {
     reject(res, 404, 'MEDIA_UNAVAILABLE');
     return;
@@ -205,27 +224,40 @@ export function serveMediaPeaks(
     });
     res.end(JSON.stringify(result));
   };
-  const cached = cache.get(key);
-  if (cached) {
-    send(cached);
-    return;
-  }
-  let pending = inflight.get(key);
-  if (!pending) {
-    const durationSeconds = rationalTimeToSeconds(asset.duration);
-    pending = withDecodeSlot(() => decodePeaks(asset.locator, durationSeconds))
-      .then((result) => {
-        if (cache.size >= MAX_CACHE_ENTRIES) {
-          const oldest = cache.keys().next().value;
-          if (oldest !== undefined) cache.delete(oldest);
-        }
-        cache.set(key, result);
-        return result;
-      })
-      .finally(() => inflight.delete(key));
-    inflight.set(key, pending);
-  }
-  pending.then(send, () => {
-    if (!res.headersSent) reject(res, 422, 'AUDIO_UNREADABLE');
-  });
+  const refuse = (error: unknown) => {
+    if (res.headersSent || res.destroyed) return;
+    if (error instanceof AudioSelectionError) {
+      reject(res, 409, error.code);
+      return;
+    }
+    reject(res, 422, 'AUDIO_UNREADABLE');
+  };
+  void (async () => {
+    const audio: PlaybackAudio = input.resolveAudio
+      ? await input.resolveAudio(asset)
+      : { kind: 'legacy' };
+    // A different audio choice is a different waveform, so it is part of the key.
+    const key = `${fileKey}${audioKeySuffix(audio)}`;
+    const cached = cache.get(key);
+    if (cached) {
+      send(cached);
+      return;
+    }
+    let pending = inflight.get(key);
+    if (!pending) {
+      const durationSeconds = rationalTimeToSeconds(asset.duration);
+      pending = withDecodeSlot(() => decodePeaks(asset.locator, durationSeconds, audio))
+        .then((result) => {
+          if (cache.size >= MAX_CACHE_ENTRIES) {
+            const oldest = cache.keys().next().value;
+            if (oldest !== undefined) cache.delete(oldest);
+          }
+          cache.set(key, result);
+          return result;
+        })
+        .finally(() => inflight.delete(key));
+      inflight.set(key, pending);
+    }
+    send(await pending);
+  })().catch(refuse);
 }

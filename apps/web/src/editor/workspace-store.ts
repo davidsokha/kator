@@ -68,6 +68,13 @@ export interface MediaItemView {
   /** Video only: sprite of evenly spaced frames for the timeline; add `?frames=N`. */
   readonly filmstripUrl?: string | undefined;
   readonly previewUrl?: string | undefined;
+  /**
+   * `matroska` for a `.mkv` original. It is never played directly: its preview URL is the proxy
+   * (ADR-M1-02), and a failed proxy is shown as unavailable instead of falling back to the file.
+   */
+  readonly container?: 'matroska' | undefined;
+  /** Video only: the audio stream that plays, by the file's own index; absent until chosen. */
+  readonly audioStreamIndex?: number | undefined;
 }
 
 export interface TimelineTrackView {
@@ -153,7 +160,7 @@ export function stageOf(project: WorkspaceProjectView | null | undefined): Stage
   return project?.stage ?? DEFAULT_STAGE;
 }
 
-const SERVER_MEDIA_URL = /^(.*\/api\/projects\/[^/?#]+\/media\/[^/?#]+)(\?.*)$/;
+const SERVER_MEDIA_URL = /^(.*\/api\/projects\/[^/?#]+\/media\/[^/?#]+?)(?:\/proxy)?(\?.*)$/;
 
 /**
  * A sub-route of one of the Kator server's media URLs (`peaks`, `thumbnail` or `filmstrip`), with
@@ -165,6 +172,17 @@ export function serverMediaRouteUrl(
 ): string | null {
   const match = SERVER_MEDIA_URL.exec(previewUrl);
   return match?.[1] && match[2] ? `${match[1]}/${route}${match[2]}` : null;
+}
+
+/** The proxy address for a Matroska asset's grant URL, carrying the chosen audio track. */
+export function matroskaProxyUrl(
+  grantUrl: string,
+  item: Pick<MediaItemView, 'audioStreamIndex'>,
+): string {
+  const match = SERVER_MEDIA_URL.exec(grantUrl);
+  if (!match?.[1] || !match[2]) return grantUrl;
+  const audio = item.audioStreamIndex === undefined ? 'unset' : String(item.audioStreamIndex);
+  return `${match[1]}/proxy${match[2]}&audio=${audio}`;
 }
 
 /**
@@ -181,13 +199,17 @@ export function applyServerMediaUrls(
     const url = urls.get(item.id);
     if (!url) return item;
     if (item.kind === 'audio') return { ...item, previewUrl: url };
+    // A Matroska original is never given to a media element: its preview is the proxy, and the
+    // chosen audio is part of the address so another choice loads another file.
+    const playable =
+      item.container === 'matroska' && item.kind === 'video' ? matroskaProxyUrl(url, item) : url;
     // A URL the server does not serve frames for keeps the old image fallback.
     const thumbnailUrl =
       serverMediaRouteUrl(url, 'thumbnail') ?? (item.kind === 'image' ? url : undefined);
     const filmstripUrl = item.kind === 'video' ? serverMediaRouteUrl(url, 'filmstrip') : null;
     return {
       ...item,
-      previewUrl: url,
+      previewUrl: playable,
       ...(thumbnailUrl ? { thumbnailUrl } : {}),
       ...(filmstripUrl ? { filmstripUrl } : {}),
     };
@@ -256,6 +278,10 @@ export function projectSnapshotToWorkspaceView(input: {
       timebaseDenominator: asset.duration.rateDenominator,
       status: 'ready',
       ...(asset.width > 0 && asset.height > 0 ? { width: asset.width, height: asset.height } : {}),
+      ...(asset.container ? { container: asset.container } : {}),
+      ...(asset.selectedAudioStream
+        ? { audioStreamIndex: asset.selectedAudioStream.streamIndex }
+        : {}),
     };
   });
 

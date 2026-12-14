@@ -184,8 +184,12 @@ function resolveClipPreviewUrl(
   usingProxy: boolean;
 } {
   const originalUrl = !missing ? media?.previewUrl : undefined;
+  // A Matroska preview URL already is the proxy and there is nothing to fall back to: the file
+  // itself is never played (ADR-M1-02), so a failure is shown instead of retried with it.
   const candidateProxyUrl =
-    lowSpecProfile && media?.kind === 'video' ? deriveProxyUrl(originalUrl) : undefined;
+    lowSpecProfile && media?.kind === 'video' && media.container !== 'matroska'
+      ? deriveProxyUrl(originalUrl)
+      : undefined;
   const usingProxy = Boolean(candidateProxyUrl && !failedProxyUrls.has(candidateProxyUrl));
   return {
     originalUrl,
@@ -1187,8 +1191,9 @@ export function PreviewMonitor({
                   />
                   <strong>{active.clip.label}</strong>
                   <span className="kator-muted" role="status">
-                    Kator could not load this clip's media. It retries automatically; if this
-                    persists, check that the original file is still available.
+                    {active.media?.container === 'matroska'
+                      ? 'Kator could not prepare a preview of this file. If it has several audio tracks, choose one in the inspector; otherwise the file may use a format Kator cannot decode, or may have moved.'
+                      : "Kator could not load this clip's media. It retries automatically; if this persists, check that the original file is still available."}
                   </span>
                   <span className="kator-num">
                     {timecode} · {fpsLabel}

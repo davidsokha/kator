@@ -14,6 +14,7 @@ import {
 import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
 import { EditorShell } from './editor/EditorShell.js';
+import type { AudioTrackApi } from './editor/AudioTrackSection.js';
 import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
@@ -691,6 +692,44 @@ export function App() {
     }
     return outcome;
   }
+
+  /**
+   * Chooses the audio track a video plays (ADR-M1-02). It is one revision on the same
+   * revision-checked path, refused when this window is behind. Undo restores the checkpoint before
+   * it, which also restores the earlier choice, like any other project-level change.
+   */
+  async function handleChooseAudioTrack(assetId: string, streamIndex: number): Promise<void> {
+    if (!client || !projectSnap) throw new Error('Open a project first.');
+    if (mutationInFlightRef.current || editQueueRef.current.length > 0) {
+      throw new Error('Wait for the last edit to finish saving, then choose the track again.');
+    }
+    const { projectId: activeProjectId, activeRevision } = projectSnap.metadata;
+    mutationInFlightRef.current = true;
+    try {
+      const outcome = await client.chooseAudioTrack(
+        activeProjectId,
+        activeRevision,
+        assetId,
+        streamIndex,
+      );
+      if (applyAcceptedState(outcome.result)) recordRestoreStep(activeRevision, outcome.result);
+    } finally {
+      mutationInFlightRef.current = false;
+    }
+    await handleRefreshProject();
+  }
+  const chooseAudioTrackRef = useRef(handleChooseAudioTrack);
+  chooseAudioTrackRef.current = handleChooseAudioTrack;
+  const audioTrackApi = useMemo<AudioTrackApi | undefined>(
+    () =>
+      client && transcriptProjectId
+        ? {
+            list: (assetId) => client.listAudioTracks(transcriptProjectId, assetId),
+            choose: (assetId, streamIndex) => chooseAudioTrackRef.current(assetId, streamIndex),
+          }
+        : undefined,
+    [client, transcriptProjectId],
+  );
 
   async function handleCancelSession() {
     if (!client || !projectSnap || !sessionSnap) return;
@@ -1635,6 +1674,7 @@ export function App() {
           : undefined
       }
       transcripts={transcriptApi}
+      audioTracks={audioTrackApi}
       agentSettings={agentSettingsConfig}
       requestedSettings={requestedSettings}
     />

@@ -17,6 +17,7 @@ import {
   type EditPlan,
   type PlannedEdit,
 } from './edit-planning.js';
+import { AudioTrackSection, type AudioTrackApi } from './AudioTrackSection.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { WorkspaceDraft } from './clip-draft.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
@@ -42,6 +43,8 @@ export interface ClipInspectorProps {
   readonly disabled: boolean;
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
   readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  /** Lists and chooses a video's audio track; shown for Matroska files and chosen tracks. */
+  readonly audioTracks?: AudioTrackApi | undefined;
 }
 
 /** Framing, covered areas and sound of one media clip. */
@@ -51,6 +54,7 @@ export function ClipInspector({
   disabled,
   onDraft,
   onSubmitEdit,
+  audioTracks,
 }: ClipInspectorProps) {
   const media = project.media.find((item) => item.id === clip.mediaId);
   const framing = clip.framing ?? DEFAULT_FRAMING;
@@ -262,6 +266,11 @@ export function ClipInspector({
 
       {hasSound ? (
         <InspectorSection title="Sound">
+          {audioTracks &&
+          media?.kind === 'video' &&
+          (media.container === 'matroska' || media.audioStreamIndex !== undefined) ? (
+            <AudioTrackSection media={media} api={audioTracks} disabled={disabled} />
+          ) : null}
           <RangeField
             label="Volume"
             value={volume}

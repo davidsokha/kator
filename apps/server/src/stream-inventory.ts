@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -18,7 +18,7 @@ import {
   type VideoStreamDetails,
 } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
-import { type MediaGrantSigner, mediaTypeForPath } from './media-access.js';
+import { derivableMediaType, type MediaGrantSigner } from './media-access.js';
 import { streamRotation } from './media-import.js';
 import { buildDerivedCacheKey } from './media-proxy.js';
 
@@ -363,6 +363,60 @@ export async function probeStreamInventory(
   return parseStreamInventory(report, { assetSha256, sourceSizeBytes: sizeBytes });
 }
 
+/**
+ * Same bounded probe for the synchronous folder scan used when a project is created from a media
+ * folder. It blocks, so the import and editor paths use `probeStreamInventory` instead.
+ */
+export function probeStreamInventorySync(
+  filePath: string,
+  assetSha256: string,
+  options: Omit<ProbeOptions, 'signal'> = {},
+): StreamInventory {
+  let sizeBytes: number;
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) throw new Error('not a regular file');
+    sizeBytes = stat.size;
+  } catch {
+    throw new StreamInventoryError('FILE_UNAVAILABLE');
+  }
+  let stdout: string;
+  try {
+    stdout = execFileSync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-hide_banner',
+        '-protocol_whitelist',
+        'file',
+        '-show_entries',
+        PROBE_ENTRIES,
+        '-of',
+        'json',
+        '-i',
+        path.resolve(filePath),
+      ],
+      {
+        encoding: 'utf8',
+        timeout: options.timeoutMs ?? PROBE_TIMEOUT_MS,
+        maxBuffer: options.maxOutputBytes ?? MAX_PROBE_OUTPUT_BYTES,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
+      },
+    );
+  } catch {
+    throw new StreamInventoryError('PROBE_FAILED');
+  }
+  let report: unknown;
+  try {
+    report = JSON.parse(stdout);
+  } catch {
+    throw new StreamInventoryError('PROBE_UNREADABLE');
+  }
+  return parseStreamInventory(report, { assetSha256, sourceSizeBytes: sizeBytes });
+}
+
 // ---------------------------------------------------------------------------------------------
 // Stream selection
 
@@ -561,7 +615,7 @@ export function serveMediaStreams(
     return;
   }
   const asset = metadata.assets.find((item) => item.assetId === assetId);
-  if (!asset || !(mediaTypeForPath(asset.aliasPath) ?? mediaTypeForPath(asset.locator))) {
+  if (!asset || !derivableMediaType(asset)) {
     refuse(res, 404, 'NOT_FOUND');
     return;
   }
