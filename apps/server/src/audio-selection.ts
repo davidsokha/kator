@@ -1,4 +1,5 @@
 import type { MediaAssetRecord, SelectedAudioStream, StreamInventory } from '@kator/contracts';
+import { rationalTimeToSeconds } from '@kator/core';
 import type { PlaybackAudio } from './playback-audio.js';
 import { selectStream } from './stream-inventory.js';
 
@@ -11,7 +12,11 @@ export type { PlaybackAudio } from './playback-audio.js';
  * A Matroska original with several audio streams, none of them chosen and none unambiguously
  * `default`, is a "choice required" error rather than a guess. Language is never used to pick.
  */
-export type AudioSelectionErrorCode = 'AUDIO_CHOICE_REQUIRED' | 'AUDIO_SELECTION_INVALID';
+export type AudioSelectionErrorCode =
+  | 'AUDIO_CHOICE_REQUIRED'
+  | 'AUDIO_SELECTION_INVALID'
+  | 'UNSUPPORTED_NONZERO_START_TIME'
+  | 'UNSUPPORTED_AUDIO_START_OFFSET';
 
 export class AudioSelectionError extends Error {
   readonly code: AudioSelectionErrorCode;
@@ -55,6 +60,45 @@ export function selectionMatches(
   );
 }
 
+/**
+ * How far a stream may start from zero (video) or from the video (audio) before a Matroska source
+ * is refused. It is the proxy's existing nonzero-start tolerance, and it admits the roughly 20 ms
+ * negative start that AAC priming leaves on an ordinary file.
+ */
+export const MATROSKA_START_TOLERANCE_SEC = 0.05;
+
+function startSeconds(stream: {
+  readonly start: Parameters<typeof rationalTimeToSeconds>[0] | null;
+}) {
+  return stream.start === null ? 0 : rationalTimeToSeconds(stream.start);
+}
+
+/**
+ * Refuses a Matroska source whose timeline Kator cannot reproduce, instead of correcting it.
+ *
+ * The preview proxy and the export graph both take source time from the stream's own timestamps
+ * after resetting the picture to zero, so a picture that starts late, or a selected audio stream
+ * that starts away from the picture, would play in one place and export in another (the export
+ * filter restarts the trimmed audio at zero). One check in the shared resolver gives the proxy,
+ * the waveform and the export the same answer; there is no timestamp normalization. Silent files
+ * (`none`) only need the picture check.
+ */
+function assertSupportedMatroskaTiming(
+  inventory: StreamInventory,
+  audioIndex: number | null,
+): void {
+  const video = inventory.streams.find((stream) => stream.codecType === 'video');
+  const videoStart = video ? startSeconds(video) : 0;
+  if (Math.abs(videoStart) > MATROSKA_START_TOLERANCE_SEC) {
+    throw new AudioSelectionError('UNSUPPORTED_NONZERO_START_TIME');
+  }
+  if (audioIndex === null) return;
+  const audio = inventory.streams.find((stream) => stream.index === audioIndex);
+  if (audio && Math.abs(startSeconds(audio) - videoStart) > MATROSKA_START_TOLERANCE_SEC) {
+    throw new AudioSelectionError('UNSUPPORTED_AUDIO_START_OFFSET');
+  }
+}
+
 /** What the person is asked to choose between, and why nothing was chosen for them. */
 export function resolvePlaybackAudioFromInventory(
   asset: Pick<MediaAssetRecord, 'container' | 'selectedAudioStream' | 'sha256'>,
@@ -68,14 +112,19 @@ export function resolvePlaybackAudioFromInventory(
     if (!selectionMatches(recorded, inventory)) {
       throw new AudioSelectionError('AUDIO_SELECTION_INVALID');
     }
+    if (isMatroskaAsset(asset)) assertSupportedMatroskaTiming(inventory, recorded.streamIndex);
     return { kind: 'stream', streamIndex: recorded.streamIndex, codecName: recorded.codecName };
   }
   if (!isMatroskaAsset(asset)) return { kind: 'legacy' };
   const picked = selectStream(inventory, 'audio');
-  if (picked.kind === 'none') return { kind: 'none' };
+  if (picked.kind === 'none') {
+    assertSupportedMatroskaTiming(inventory, null);
+    return { kind: 'none' };
+  }
   if (picked.kind === 'selected') {
     const codecName = picked.stream.codecName;
     if (codecName === null) throw new AudioSelectionError('AUDIO_SELECTION_INVALID');
+    assertSupportedMatroskaTiming(inventory, picked.stream.index);
     return { kind: 'stream', streamIndex: picked.stream.index, codecName };
   }
   throw new AudioSelectionError(
