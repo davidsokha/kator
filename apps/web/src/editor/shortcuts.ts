@@ -208,7 +208,10 @@ export function isPlayPauseKey(
   if (event.repeat) return false;
   if (isTextEntryTarget(event.target)) return false;
   const element = asTargetLike(event.target);
-  if (typeof element?.closest === 'function' && element.closest('[aria-modal="true"], dialog')) {
+  if (
+    typeof element?.closest === 'function' &&
+    element.closest('[aria-modal="true"], dialog, [role="dialog"], [role="listbox"]')
+  ) {
     return false;
   }
   return true;

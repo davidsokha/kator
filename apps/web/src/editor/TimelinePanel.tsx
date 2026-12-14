@@ -39,6 +39,7 @@ import {
   ContextMenuGroup,
   ContextMenuTrigger,
   EmptyState,
+  Popover,
   StatusBadge,
   ToggleButton,
   type ContextMenuEntry,
@@ -1331,32 +1332,33 @@ export const TimelinePanel = memo(function TimelinePanel({
             </Button>
           ) : null}
           {onSubmitEdit ? (
-            <div className="kator-timeline-title-anchor">
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="Add title"
-                aria-expanded={titleComposerOpen}
-                title="Add a title at the playhead"
-                disabled={!project || editingDisabled}
-                onClick={() => setTitleComposerOpen((open) => !open)}
-              >
-                <TextTIcon size={15} />
-                <span>Title</span>
-              </Button>
-              {titleComposerOpen && project ? (
-                <div className="kator-timeline-title-popover" role="dialog" aria-label="Add title">
-                  <TemplateComposer
-                    project={project}
-                    frame={toFrames(playhead, project)}
-                    submitLabel="Insert at playhead"
-                    onSubmitEdit={onSubmitEdit}
-                    onCancel={() => setTitleComposerOpen(false)}
-                    disabled={editingDisabled}
-                  />
-                </div>
+            <Popover
+              id="kator-timeline-title-popover"
+              open={titleComposerOpen && Boolean(project)}
+              onOpenChange={setTitleComposerOpen}
+              triggerLabel={
+                <>
+                  <TextTIcon size={15} />
+                  <span>Title</span>
+                </>
+              }
+              triggerAriaLabel="Add title"
+              triggerTitle="Add a title at the playhead"
+              triggerDisabled={!project || editingDisabled}
+              ariaLabel="Add title"
+              side="top"
+            >
+              {project ? (
+                <TemplateComposer
+                  project={project}
+                  frame={toFrames(playhead, project)}
+                  submitLabel="Insert at playhead"
+                  onSubmitEdit={onSubmitEdit}
+                  onCancel={() => setTitleComposerOpen(false)}
+                  disabled={editingDisabled}
+                />
               ) : null}
-            </div>
+            </Popover>
           ) : null}
           {onSubmitEdit && project ? (
             <AddTrackMenu
