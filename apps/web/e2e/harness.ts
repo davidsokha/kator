@@ -136,6 +136,48 @@ export class KatorProject {
     return (await res.json()) as ProjectSnapshot;
   }
 
+  /** The project's machine-local runtime folder (database, caches, transcript reviews). */
+  runtimeDir(): string {
+    const find = (dir: string, depth: number): string | null => {
+      if (fs.existsSync(path.join(dir, 'runtime.sqlite'))) return dir;
+      if (depth === 0) return null;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const found = find(path.join(dir, entry.name), depth - 1);
+        if (found) return found;
+      }
+      return null;
+    };
+    const dir = find(this.stateDir, 4);
+    if (!dir) throw new Error('No runtime folder found');
+    return dir;
+  }
+
+  /**
+   * A direct call to this project's loopback API, with the capability token. `path` is relative
+   * to the project, for example `/transcripts`. Returns the status and the parsed JSON body.
+   */
+  async api(
+    method: 'GET' | 'PUT' | 'POST',
+    path: string,
+    body?: unknown,
+  ): Promise<{ readonly status: number; readonly body: unknown }> {
+    if (!this.conn) throw new Error('Server is not running');
+    const res = await fetch(
+      `${this.conn.serverUrl}/api/projects/${encodeURIComponent(this.conn.projectId)}${path}`,
+      {
+        method,
+        headers: {
+          authorization: `Bearer ${this.conn.token}`,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      },
+    );
+    const text = await res.text();
+    return { status: res.status, body: text ? (JSON.parse(text) as unknown) : null };
+  }
+
   /** Submits a human edit straight to the server, as the editor does. Returns the HTTP status. */
   async postEdit(baseRevision: string, commands: readonly unknown[]): Promise<number> {
     if (!this.conn) throw new Error('Server is not running');

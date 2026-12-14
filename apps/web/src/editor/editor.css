@@ -2414,13 +2414,6 @@
   }
 }
 
-/* Narrower still, the tabs keep their words and drop their icons, so none is cut off. */
-@container right-bar (max-width: 270px) {
-  .kator-right-panel__bar .kator-tab svg {
-    display: none;
-  }
-}
-
 .kator-right-panel__bar .kator-tabs {
   gap: 2px;
   padding: 2px;
@@ -2439,6 +2432,51 @@
 
 .kator-right-panel__bar .kator-tab[aria-selected='true'] {
   background-color: var(--kator-surface-selected);
+}
+
+/* With the three original tabs, below 270px they keep their words and drop their icons. */
+@container right-bar (max-width: 270px) {
+  .kator-right-panel__bar:not(:has(.kator-tab:nth-child(4))) .kator-tab svg {
+    display: none;
+  }
+}
+
+/*
+ * Four tabs (Inspector, Subtitles, Transcript, Review) need about 300px with their words and
+ * more with icons. The panel can be dragged from 240px to 480px wide, so the strip adapts instead
+ * of cutting a tab off: icons and words down to 380px, then words alone (with tighter padding
+ * below 340px, so the Table button still fits beside them), then icons alone below 290px. The
+ * words stay in the accessible name, and each tab has a title.
+ */
+@container right-bar (max-width: 380px) {
+  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab svg {
+    display: none;
+  }
+}
+
+@container right-bar (max-width: 340px) {
+  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab {
+    padding: 0 4px;
+  }
+}
+
+@container right-bar (max-width: 290px) {
+  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab {
+    position: relative;
+  }
+
+  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab svg {
+    display: inline-block;
+  }
+
+  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab > span:not(.kator-tab__dot) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .kator-right-panel__actions {

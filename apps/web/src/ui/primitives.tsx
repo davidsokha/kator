@@ -204,6 +204,7 @@ export function Tabs<T extends string>({
             id={`tab-${item.id}`}
             value={item.id}
             className="kator-tab"
+            title={item.label}
             aria-controls={item.panelId}
           >
             {item.icon}

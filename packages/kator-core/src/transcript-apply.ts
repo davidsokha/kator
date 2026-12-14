@@ -112,6 +112,26 @@ export function effectiveTranscriptCues(
   });
 }
 
+/** Which lines may become subtitles, and how many were held back, by why. */
+export interface TranscriptEligibility {
+  readonly eligible: readonly EffectiveCue[];
+  /** Not reviewed yet: never added, and never treated as reviewed. */
+  readonly unreviewed: number;
+  /** Skipped by the person in review. */
+  readonly rejected: number;
+}
+
+/**
+ * Only text a person has marked reviewed becomes composition content (ADR-M1-01). Unreviewed
+ * lines are held back, not assumed good; skipped lines are left out; a source that is no longer
+ * current is the caller's check (nothing from it may be added).
+ */
+export function transcriptEligibility(effective: readonly EffectiveCue[]): TranscriptEligibility {
+  const eligible = effective.filter((item) => item.status === 'reviewed');
+  const rejected = effective.filter((item) => item.status === 'rejected').length;
+  return { eligible, unreviewed: effective.length - eligible.length - rejected, rejected };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Exact time
 

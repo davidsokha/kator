@@ -4,6 +4,7 @@ import {
   AlertTriangleIcon,
   AudioWaveformIcon,
   CaptionsIcon,
+  FileTextIcon,
   FilmIcon,
   GitCompareIcon,
   ImageIcon,
@@ -37,6 +38,8 @@ export interface RightPanelProps {
   readonly onTabChange: (tab: RightPanelTab) => void;
   readonly reviewSlot?: ReactNode | undefined;
   readonly captionsSlot?: ReactNode | undefined;
+  /** The transcript tab appears only when this is given. */
+  readonly transcriptSlot?: ReactNode | undefined;
   /** Subtitles shown as a wide table rather than a side list. */
   readonly scriptTable?: boolean | undefined;
   readonly onScriptTableChange?: ((open: boolean) => void) | undefined;
@@ -60,6 +63,12 @@ const RIGHT_TABS: readonly TabItem<RightPanelTab>[] = [
     label: 'Subtitles',
     panelId: 'panel-captions',
     icon: <CaptionsIcon size={14} />,
+  },
+  {
+    id: 'transcript',
+    label: 'Transcript',
+    panelId: 'panel-transcript',
+    icon: <FileTextIcon size={14} />,
   },
   { id: 'review', label: 'Review', panelId: 'panel-review', icon: <GitCompareIcon size={14} /> },
 ];
@@ -308,6 +317,7 @@ export const RightPanel = memo(function RightPanel({
   onTabChange,
   reviewSlot,
   captionsSlot,
+  transcriptSlot,
   scriptTable,
   onScriptTableChange,
   onSubmitEdit,
@@ -315,9 +325,10 @@ export const RightPanel = memo(function RightPanel({
   editingDisabled,
   hasReviewableProposal,
 }: RightPanelProps) {
+  const available = transcriptSlot ? RIGHT_TABS : RIGHT_TABS.filter((t) => t.id !== 'transcript');
   const tabs: readonly TabItem<RightPanelTab>[] = hasReviewableProposal
-    ? RIGHT_TABS.map((t) => (t.id === 'review' ? { ...t, dot: true } : t))
-    : RIGHT_TABS;
+    ? available.map((t) => (t.id === 'review' ? { ...t, dot: true } : t))
+    : available;
   return (
     <aside
       className="kator-side-panel kator-side-panel--right"
@@ -329,7 +340,7 @@ export const RightPanel = memo(function RightPanel({
           items={tabs}
           activeId={activeTab}
           onSelect={onTabChange}
-          ariaLabel="Inspector, subtitles and review tabs"
+          ariaLabel="Inspector, subtitles, transcript and review tabs"
         />
         {activeTab === 'captions' && project && onScriptTableChange ? (
           <ToggleButton
@@ -375,6 +386,18 @@ export const RightPanel = memo(function RightPanel({
           <EmptyState title="No project open" description="Open a project to write subtitles." />
         )}
       </div>
+
+      {transcriptSlot ? (
+        <div
+          id="panel-transcript"
+          role="tabpanel"
+          aria-labelledby="tab-transcript"
+          className="kator-tabpanel"
+          hidden={activeTab !== 'transcript'}
+        >
+          {transcriptSlot}
+        </div>
+      ) : null}
 
       <div
         id="panel-review"

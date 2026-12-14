@@ -51,6 +51,7 @@ import {
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft } from './CaptionsPanel.js';
+import { TranscriptPanel, type TranscriptApi } from './TranscriptPanel.js';
 import type { CaptionImageLoader } from './caption-overlay.js';
 import { applyDraft, type WorkspaceDraft } from './clip-draft.js';
 import { ExportDialog, type ExportOptions, type ExportState } from './ExportDialog.js';
@@ -171,6 +172,8 @@ export interface EditorShellProps {
         readonly onImport: ImportDialogProps['onImport'];
       }
     | undefined;
+  /** Reading, reviewing and adding subtitles from a transcript; the tab is hidden without it. */
+  readonly transcripts?: TranscriptApi | undefined;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly requestedSettings?:
     { readonly section: SettingsSectionId; readonly seq: number } | undefined;
@@ -630,6 +633,7 @@ export function EditorShell({
   loadCaptionImage,
   projects,
   importing,
+  transcripts,
   agentSettings,
   requestedSettings,
 }: EditorShellProps) {
@@ -709,6 +713,11 @@ export function EditorShell({
   );
   const clipsRef = useRef(project?.clips);
   clipsRef.current = project?.clips;
+  // Once opened, the transcript tab stays mounted so switching tabs keeps what was loaded.
+  const [transcriptOpened, setTranscriptOpened] = useState(false);
+  useEffect(() => {
+    if (state.activeRightTab === 'transcript') setTranscriptOpened(true);
+  }, [state.activeRightTab]);
   const rightTabRef = useRef(state.activeRightTab);
   rightTabRef.current = state.activeRightTab;
   const scriptTableRef = useRef(state.scriptTable);
@@ -1568,6 +1577,19 @@ export function EditorShell({
                           scriptTable={state.scriptTable}
                           onScriptTableChange={handleScriptTable}
                           reviewSlot={reviewSlot}
+                          transcriptSlot={
+                            drafted && transcripts && transcriptOpened ? (
+                              <TranscriptPanel
+                                key={drafted.projectId}
+                                project={drafted}
+                                api={transcripts}
+                                disabled={!canSubmitEdits}
+                                onSubmitEdit={submitEdit}
+                              />
+                            ) : drafted && transcripts ? (
+                              <></>
+                            ) : undefined
+                          }
                           captionsSlot={
                             drafted && state.activeRightTab === 'captions' ? (
                               <CaptionsPanel

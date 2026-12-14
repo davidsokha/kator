@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { FolderEntry, FolderListing } from '../agent-client.js';
 import {
   AudioWaveformIcon,
+  CaptionsIcon,
   CheckIcon,
   ChevronRightIcon,
   CaretUpIcon,
@@ -12,12 +13,12 @@ import {
 } from '../ui/icons.js';
 import { Button, Select } from '../ui/primitives.js';
 
-export type ListFolder = (dir?: string) => Promise<FolderListing>;
+export type ListFolder = (dir?: string, files?: 'media' | 'subtitle') => Promise<FolderListing>;
 
 export interface FileBrowserProps {
   readonly listFolder: ListFolder;
-  /** `media` picks files; `project` opens a project folder. */
-  readonly mode: 'media' | 'project';
+  /** `media` picks files; `subtitle` picks one subtitle file; `project` opens a project folder. */
+  readonly mode: 'media' | 'project' | 'subtitle';
   /** Chosen file paths, in the order they were chosen. */
   readonly selected?: readonly string[] | undefined;
   readonly onSelectedChange?: ((paths: readonly string[]) => void) | undefined;
@@ -29,6 +30,7 @@ export interface FileBrowserProps {
 const lastFolder: Record<FileBrowserProps['mode'], string | undefined> = {
   media: undefined,
   project: undefined,
+  subtitle: undefined,
 };
 
 export function formatBytes(bytes: number): string {
@@ -40,6 +42,7 @@ export function formatBytes(bytes: number): string {
 function EntryIcon({ entry }: { readonly entry: FolderEntry }) {
   if (entry.type === 'project') return <FolderOpenIcon size={16} />;
   if (entry.type === 'folder') return <FolderIcon size={16} />;
+  if (entry.kind === 'subtitle') return <CaptionsIcon size={16} />;
   if (entry.kind === 'audio') return <AudioWaveformIcon size={16} />;
   if (entry.kind === 'image') return <ImageIcon size={16} />;
   return <FilmIcon size={16} />;
@@ -64,7 +67,7 @@ export function FileBrowser({
   const open = (dir?: string) => {
     const request = ++requestRef.current;
     setLoading(true);
-    listFolder(dir)
+    listFolder(dir, mode === 'subtitle' ? 'subtitle' : 'media')
       .then((next) => {
         if (requestRef.current !== request) return;
         lastFolder[mode] = next.path;
@@ -96,12 +99,17 @@ export function FileBrowser({
   }, [listing?.path]);
 
   const entries = (listing?.entries ?? []).filter(
-    (entry) => mode === 'media' || entry.type !== 'media',
+    (entry) => mode !== 'project' || entry.type !== 'media',
   );
   const files = entries.filter((entry) => entry.type === 'media').map((entry) => entry.path);
   const allChosen = files.length > 0 && files.every((path) => selected.includes(path));
 
   function toggle(path: string, event: MouseEvent) {
+    if (mode === 'subtitle') {
+      // One subtitle file at a time.
+      onSelectedChange?.(selected.includes(path) ? [] : [path]);
+      return;
+    }
     if (event.shiftKey && anchorRef.current && files.includes(anchorRef.current)) {
       const a = files.indexOf(anchorRef.current);
       const b = files.indexOf(path);
@@ -216,7 +224,9 @@ export function FileBrowser({
           <li className="kator-browser__empty">
             {mode === 'media'
               ? 'No video, sound or pictures in this folder.'
-              : 'No folders in here.'}
+              : mode === 'subtitle'
+                ? 'No subtitle files (.srt, .vtt or .ass) in this folder.'
+                : 'No folders in here.'}
           </li>
         ) : null}
       </ul>

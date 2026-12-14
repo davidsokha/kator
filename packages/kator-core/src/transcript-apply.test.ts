@@ -7,6 +7,7 @@ import {
   planTranscriptCandidates,
   resolveTranscriptApply,
   transcriptCaptionId,
+  transcriptEligibility,
   type ApplyCue,
   type ApplyPlacement,
   type ApplyTimebase,
@@ -487,5 +488,33 @@ describe('effectiveTranscriptCues', () => {
     expect(marked[0]).toMatchObject({ status: 'rejected', edited: false });
     expect(marked[0]!.cue.text).toBe('你好');
     expect(marked[0]!.cue.speaker).toBe('Li');
+  });
+});
+
+describe('transcriptEligibility', () => {
+  const line = (cueId: string, status: 'unreviewed' | 'reviewed' | 'rejected') => ({
+    cue: { cueId, start: ms(0), end: ms(1000), text: cueId, speaker: null },
+    status,
+    note: null,
+    edited: false,
+  });
+
+  it('lets only reviewed lines through and counts the others by reason', () => {
+    const out = transcriptEligibility([
+      line('a', 'reviewed'),
+      line('b', 'unreviewed'),
+      line('c', 'rejected'),
+      line('d', 'reviewed'),
+      line('e', 'unreviewed'),
+    ]);
+    expect(out.eligible.map((item) => item.cue.cueId)).toEqual(['a', 'd']);
+    expect(out.unreviewed).toBe(2);
+    expect(out.rejected).toBe(1);
+  });
+
+  it('treats a transcript nobody has reviewed as having nothing to add', () => {
+    const out = transcriptEligibility([line('a', 'unreviewed'), line('b', 'unreviewed')]);
+    expect(out).toEqual({ eligible: [], unreviewed: 2, rejected: 0 });
+    expect(transcriptEligibility([])).toEqual({ eligible: [], unreviewed: 0, rejected: 0 });
   });
 });

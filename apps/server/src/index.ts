@@ -352,7 +352,11 @@ function transcriptStoreFor(runtime: ServerProjectRuntime): TranscriptStore {
     const cacheDir = path.join(runtimeDir, 'derived', 'transcripts');
     const relative = path.relative(path.resolve(projectDir), cacheDir);
     const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
-    store = new TranscriptStore({ cacheDir: insideProject ? null : cacheDir });
+    store = new TranscriptStore({
+      cacheDir: insideProject ? null : cacheDir,
+      // Next to the review overlay: a transcript someone has corrected is kept with their work.
+      pinnedDir: path.join(runtimeDir, 'review', 'acquired'),
+    });
     transcriptStores.set(runtime, store);
   }
   return store;
@@ -384,6 +388,9 @@ function transcriptSummary(stored: StoredTranscript, status: string) {
   };
 }
 
+/** Methods the browser may use from an allowed origin. PUT is the transcript review save. */
+const CORS_ALLOWED_METHODS = 'GET, POST, PUT, OPTIONS';
+
 /** Reads and writes a transcript's review overlay with optimistic versions. */
 async function handleTranscriptReview(
   req: IncomingMessage,
@@ -392,6 +399,8 @@ async function handleTranscriptReview(
     readonly stored: StoredTranscript | null;
     readonly status: (stored: StoredTranscript) => string;
     readonly review: TranscriptReviewStore;
+    /** Keeps the acquired transcript durably before a review that refers to it is stored. */
+    readonly pin: (transcriptId: string) => boolean;
   },
 ): Promise<void> {
   const fail = (code: TranscriptReviewErrorCode, currentVersion: number | null = null) =>
@@ -423,6 +432,8 @@ async function handleTranscriptReview(
     // A transcript whose asset or file changed is read-only until it is acquired again.
     if (input.status(stored) !== 'current')
       throw new TranscriptReviewError('REVIEW_TRANSCRIPT_STALE');
+    if (edits.length > 0 && !input.pin(stored.transcript.transcriptId))
+      throw new TranscriptReviewError('REVIEW_STORAGE_UNAVAILABLE');
     writeJson(res, 200, {
       review: input.review.update(stored.transcript, expectedVersion, edits),
       status: 'current',
@@ -454,12 +465,45 @@ async function handleTranscripts(
     });
     return;
   }
+  if (subPath === '/transcripts/sources' && req.method === 'GET') {
+    // The subtitle tracks inside one registered video, for choosing which to acquire.
+    const assetId = new URL(req.url ?? '/', 'http://kator.invalid').searchParams.get('assetId');
+    const asset = assets.find((item) => item.assetId === assetId);
+    if (!asset) {
+      writeJson(res, 404, { error: 'ASSET_NOT_FOUND' });
+      return;
+    }
+    try {
+      const inventory = await streamInventoryFor(runtime).get(asset);
+      writeJson(res, 200, {
+        streams: inventory.streams
+          .filter((stream) => stream.codecType === 'subtitle')
+          .map((stream) => ({
+            index: stream.index,
+            codecName: stream.codecName,
+            language: stream.language,
+            supported: stream.subtitle?.supported ?? false,
+            class: stream.subtitle?.class ?? 'unknown',
+            default: stream.dispositions.includes('default'),
+            forced: stream.dispositions.includes('forced'),
+          })),
+      });
+    } catch (error) {
+      if (error instanceof StreamInventoryError) {
+        writeJson(res, 422, { error: 'SUBTITLE_STREAM_NOT_FOUND', reason: error.code });
+        return;
+      }
+      throw error;
+    }
+    return;
+  }
   const reviewMatch = /^\/transcripts\/([A-Za-z0-9-]{1,64})\/review$/.exec(subPath);
   if (reviewMatch?.[1]) {
     await handleTranscriptReview(req, res, {
       stored: store.get(reviewMatch[1]),
       status: (stored) => transcriptStatus(stored, assets),
       review: transcriptReviewFor(runtime),
+      pin: (transcriptId) => store.pin(transcriptId),
     });
     return;
   }
@@ -642,7 +686,8 @@ async function handleLibraryRequest(
     return;
   }
   if (url.pathname === '/api/library/files' && req.method === 'GET') {
-    writeJson(res, 200, listFolder(url.searchParams.get('dir'), library.roots));
+    const files = url.searchParams.get('files') === 'subtitle' ? 'subtitle' : 'media';
+    writeJson(res, 200, listFolder(url.searchParams.get('dir'), library.roots, files));
     return;
   }
   const action = /^\/api\/library\/(create|open)$/.exec(url.pathname)?.[1];
@@ -1291,7 +1336,7 @@ export function handleLocalRequest(
   ) {
     res.setHeader('access-control-allow-origin', req.headers.origin);
     res.setHeader('vary', 'Origin');
-    res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+    res.setHeader('access-control-allow-methods', CORS_ALLOWED_METHODS);
     res.setHeader('access-control-allow-headers', 'authorization, content-type, range');
     res.setHeader(
       'access-control-expose-headers',
@@ -1305,7 +1350,7 @@ export function handleLocalRequest(
         ? {
             'access-control-allow-origin': req.headers.origin,
             vary: 'Origin',
-            'access-control-allow-methods': 'GET, POST, OPTIONS',
+            'access-control-allow-methods': CORS_ALLOWED_METHODS,
             'access-control-allow-headers': 'authorization, content-type, range',
             'access-control-expose-headers':
               'content-range, content-length, accept-ranges, x-kator-template-duration',

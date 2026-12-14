@@ -851,6 +851,28 @@ export function planReplaceCaptions(
   ]);
 }
 
+/**
+ * Sets the whole subtitle list to `cues`, which already holds every existing subtitle unchanged
+ * plus the lines added from a transcript. One edit, so one undo.
+ */
+export function planAddTranscriptCaptions(
+  project: WorkspaceProjectView,
+  cues: readonly CaptionCue[],
+  added: number,
+): EditPlan {
+  const track = captionTrackOf(project);
+  if (track?.locked) return { ok: false, reason: 'Unlock the subtitle track first.' };
+  if (added === 0) return { ok: false, reason: 'No change.' };
+  return clipSettingPlan(`Add ${String(added)} subtitles from a transcript`, [
+    {
+      kind: 'setCaptions',
+      trackId: track?.id ?? 't-captions',
+      cues: [...cues],
+      style: track?.captionStyle ?? DEFAULT_CAPTION_STYLE,
+    },
+  ]);
+}
+
 /** Finds and replaces text across every subtitle as one edit, keeping times and speakers. */
 export function planReplaceText(
   project: WorkspaceProjectView,
