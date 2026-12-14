@@ -2571,16 +2571,31 @@
   background-color: var(--kator-surface-elevated);
 }
 
-/* Too narrow for one row: playback moves below the time and the view options. */
+/* Too narrow for one row: playback moves below time and view options, and sides wrap cleanly before clipping. */
 @container (max-width: 540px) {
   .kator-preview-transport {
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--kator-space-2);
+  }
+
+  .kator-preview-transport__side {
+    overflow: visible;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .kator-preview-transport__side--right {
+    order: 1;
   }
 
   .kator-preview-transport__group {
-    grid-row: 2;
-    grid-column: 1 / -1;
+    order: 2;
+    flex: 1 0 100%;
     justify-content: center;
+    flex-wrap: wrap;
   }
 }
 
@@ -2588,27 +2603,6 @@
 @container (max-width: 400px) {
   .kator-preview-transport__side > .kator-muted {
     display: none;
-  }
-}
-
-/* Narrow monitor column (e.g. compact viewport with Script Table): separate timecode and view options. */
-@container (max-width: 275px) {
-  .kator-preview-transport {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--kator-space-1);
-  }
-
-  .kator-preview-transport__side--right {
-    grid-row: 2;
-    justify-content: flex-start;
-    flex-wrap: wrap;
-  }
-
-  .kator-preview-transport__group {
-    grid-row: 3;
-    grid-column: 1 / -1;
-    justify-content: flex-start;
-    flex-wrap: wrap;
   }
 }
 

@@ -145,17 +145,21 @@ describe('Short-Drama to Reel UX workflow', () => {
     expect(footer?.textContent).toContain('Export again');
   });
 
-  it('opens and closes the Add Title popover cleanly via the timeline toolbar trigger', () => {
+  it('opens, focuses, and restores focus cleanly for the Add Title popover', () => {
     const onSubmitEdit = vi.fn().mockResolvedValue(undefined);
     render(<EditorShell initialProject={REEL_PROJECT} onSubmitEdit={onSubmitEdit} />);
 
     const trigger = screen.getByRole('button', { name: 'Add title' });
+    trigger.focus();
     fireEvent.click(trigger);
 
     const popover = screen.getByRole('dialog', { name: 'Add title' });
     expect(popover).toBeTruthy();
+    expect(popover.contains(document.activeElement)).toBe(true);
+
     const cancelBtn = within(popover).getByRole('button', { name: 'Cancel' });
     fireEvent.click(cancelBtn);
     expect(screen.queryByRole('dialog', { name: 'Add title' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 });

@@ -54,38 +54,143 @@ test.describe('PR A.1 critical usability regressions', () => {
     await popover.getByRole('button', { name: 'Cancel' }).click();
     await expect(popover).toHaveCount(0);
 
-    // Re-open, enter text, and submit a real edit.
+    // Re-open, enter text, and submit a real edit; focus restores to Add title button.
     await page.getByRole('button', { name: 'Add title' }).click();
     await expect(popover).toBeVisible();
     await popover.getByRole('textbox', { name: 'Title or subtitle text' }).fill('Title Clip');
     await popover.getByRole('button', { name: 'Insert at playhead' }).click();
     await expect(popover).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add title' })).toBeFocused();
     await expect
       .poll(async () => revisionNumber(await project.revision()))
       .toBeGreaterThan(revisionNumber(beforeRev));
   });
 
-  test('F-02: compact 900x670 Script Table mode keeps preview transport non-overlapping', async ({
+  test('F-01 keyboard/focus/resize: Tab, Space, nested Escape, outer Escape, outside click, and pane resize', async ({
     page,
     project: _project,
   }) => {
-    await page.setViewportSize({ width: 900, height: 670 });
+    await page.setViewportSize({ width: 1280, height: 800 });
     await openEditor(page);
 
+    // Select a clip and start playback so any leaked Space/Escape shortcut is observable.
+    const firstClip = page.getByRole('button', { name: /^bars a on v1/i });
+    await firstClip.click();
+    await expect(firstClip).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('button', { name: 'Play preview' }).click();
+    await expect(page.getByRole('button', { name: 'Pause preview' })).toBeVisible();
+
+    const addTitleBtn = page.getByRole('button', { name: 'Add title' });
+    const popover = page.getByRole('dialog', { name: 'Add title' });
+
+    // 1. Keyboard open (Enter on focused Title trigger) moves focus into composer.
+    await addTitleBtn.focus();
+    await page.keyboard.press('Enter');
+    await expect(popover).toBeVisible();
+    expect(await popover.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+
+    // 2. Space on focused Style combobox opens Select without pausing playback, and first Escape closes only Select.
+    const styleCombo = popover.getByRole('combobox', { name: 'Title or subtitle style' });
+    await styleCombo.focus();
+    await page.keyboard.press('Space');
+    await expect(page.locator('.kator-select-menu[data-open]')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Pause preview' })).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.kator-select-menu[data-open]')).toHaveCount(0);
+    await expect(popover).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Pause preview' })).toBeVisible();
+    await expect(firstClip).toHaveAttribute('aria-selected', 'true');
+
+    // 3. Outer Escape closes composer, restores focus to Add title button, and does NOT stop playback or clear selection.
+    await page.keyboard.press('Escape');
+    await expect(popover).toHaveCount(0);
+    await expect(addTitleBtn).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Pause preview' })).toBeVisible();
+    await expect(firstClip).toHaveAttribute('aria-selected', 'true');
+
+    // 4. Keyboard Tab to Cancel + Space activates Cancel (does not toggle playback) and restores focus to Title button.
+    await page.keyboard.press('Enter');
+    await expect(popover).toBeVisible();
+    const cancelBtn = popover.getByRole('button', { name: 'Cancel' });
+    for (let i = 0; i < 8; i += 1) {
+      if (await cancelBtn.evaluate((el) => el === document.activeElement)) break;
+      await page.keyboard.press('Tab');
+    }
+    await expect(cancelBtn).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(popover).toHaveCount(0);
+    await expect(addTitleBtn).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Pause preview' })).toBeVisible();
+
+    // 5. Panel resize (keyboard resize on timeline separator) keeps popover anchored to moved Add title button.
+    await page.keyboard.press('Enter');
+    await expect(popover).toBeVisible();
+    const beforeAnchor = await box(addTitleBtn);
+    const resizeHandle = page.getByRole('separator', { name: 'Resize timeline height' });
+    await resizeHandle.focus();
+    for (let i = 0; i < 4; i += 1) {
+      await page.keyboard.press('ArrowUp');
+    }
+    const afterAnchor = await box(addTitleBtn);
+    const afterPopover = await box(popover);
+    expect(afterAnchor.y).toBeLessThan(beforeAnchor.y - 30);
+    expect(afterPopover.y).toBeGreaterThanOrEqual(0);
+    expect(Math.abs(afterPopover.y + afterPopover.height - afterAnchor.y)).toBeLessThanOrEqual(16);
+
+    // 6. Outside pointer click closes composer without yanking focus away from the clicked control.
+    const splitBtn = page.getByRole('button', { name: 'Split clip at playhead' });
+    await splitBtn.click();
+    await expect(popover).toHaveCount(0);
+    await expect(splitBtn).toBeFocused();
+  });
+
+  test('F-02: Script Table intermediate pane widths keep preview transport unclipped and non-overlapping', async ({
+    page,
+    project: _project,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openEditor(page);
+
+    // Pick wider zoom label ("200%") to verify no hidden overflow clipping at intermediate pane widths.
+    await page.getByRole('combobox', { name: 'Preview zoom' }).click();
+    await page.getByRole('option', { name: '200%' }).click();
     await page.getByRole('tab', { name: 'Subtitles' }).click();
     await page.getByRole('button', { name: 'Table' }).click();
     await expect(page.getByRole('button', { name: 'Toggle safe zones' })).toBeVisible();
 
-    const timecodeBox = await box(page.getByLabel('Playhead timecode'));
-    const rightControlsBox = await box(page.locator('.kator-preview-transport__side--right'));
-    const transportGroupBox = await box(page.locator('.kator-preview-transport__group'));
-    const safeBox = await box(page.getByRole('button', { name: 'Toggle safe zones' }));
+    for (const width of [900, 960, 1020, 1080, 1140, 1280]) {
+      await page.setViewportSize({ width, height: 670 });
+      const timecodeBox = await box(page.getByLabel('Playhead timecode'));
+      const rightSide = page.locator('.kator-preview-transport__side--right');
+      const rightControlsBox = await box(rightSide);
+      const transportGroupBox = await box(page.locator('.kator-preview-transport__group'));
+      const safeBox = await box(page.getByRole('button', { name: 'Toggle safe zones' }));
+      const zoomBox = await box(page.getByRole('combobox', { name: 'Preview zoom' }));
+      const muteBox = await box(page.getByRole('button', { name: 'Mute preview' }));
 
-    expect(overlaps(timecodeBox, rightControlsBox)).toBe(false);
-    expect(overlaps(timecodeBox, safeBox)).toBe(false);
-    expect(overlaps(rightControlsBox, transportGroupBox)).toBe(false);
-    expect(overlaps(timecodeBox, transportGroupBox)).toBe(false);
-    expect(rightControlsBox.x + rightControlsBox.width).toBeLessThanOrEqual(900);
+      const overflowCheck = await page.evaluate(() => {
+        const left = document.querySelector(
+          '.kator-preview-transport__side:not(.kator-preview-transport__side--right)',
+        );
+        const right = document.querySelector('.kator-preview-transport__side--right');
+        return {
+          leftClipped: (left?.scrollWidth ?? 0) > (left?.clientWidth ?? 0) + 1,
+          rightClipped: (right?.scrollWidth ?? 0) > (right?.clientWidth ?? 0) + 1,
+        };
+      });
+
+      expect(overflowCheck.leftClipped).toBe(false);
+      expect(overflowCheck.rightClipped).toBe(false);
+      expect(overlaps(timecodeBox, rightControlsBox)).toBe(false);
+      expect(overlaps(timecodeBox, safeBox)).toBe(false);
+      expect(overlaps(rightControlsBox, transportGroupBox)).toBe(false);
+      expect(overlaps(timecodeBox, transportGroupBox)).toBe(false);
+      expect(safeBox.width).toBeGreaterThanOrEqual(20);
+      expect(zoomBox.width).toBeGreaterThanOrEqual(40);
+      expect(muteBox.width).toBeGreaterThanOrEqual(20);
+      expect(rightControlsBox.x + rightControlsBox.width).toBeLessThanOrEqual(width);
+    }
   });
 
   test('F-04: completed Export Download CTA stays completely inside the viewport', async ({
