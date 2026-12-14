@@ -1,4 +1,7 @@
 import {
+  useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -8,6 +11,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Button as UiButton } from '@ui-sdk/react/button';
 import {
   Dialog as UiDialog,
@@ -23,6 +27,7 @@ import {
   MenuContextTrigger as UiMenuContextTrigger,
   MenuItem as UiMenuItem,
   MenuSeparator as UiMenuSeparator,
+  MenuTrigger as UiMenuTrigger,
 } from '@ui-sdk/react/menu';
 import {
   NumberInput as UiNumberInput,
@@ -47,10 +52,11 @@ import {
 } from '@ui-sdk/react/select';
 import { Tabs as UiTabs, TabsList as UiTabsList, TabsTab as UiTabsTab } from '@ui-sdk/react/tabs';
 import { Toggle as UiToggle } from '@ui-sdk/react/toggle';
-import { CheckIcon, ChevronDownIcon, CloseIcon } from './icons.js';
+import { CheckIcon, ChevronDownIcon, CloseIcon, SearchIcon } from './icons.js';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
-export type ButtonSize = 'sm' | 'md';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'export';
+export type ButtonSize = 'sm' | 'md' | 'lg';
+export type ControlSize = 'sm' | 'md' | 'lg';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   readonly variant?: ButtonVariant;
@@ -159,14 +165,26 @@ export interface TabItem<T extends string = string> {
   readonly dotLabel?: string | undefined;
 }
 
+export type TabsVariant = 'underline' | 'segmented' | 'bar';
+
 export interface TabsProps<T extends string = string> {
   readonly items: readonly TabItem<T>[];
   readonly activeId: T;
   readonly onSelect: (id: T) => void;
   readonly ariaLabel: string;
+  readonly variant?: TabsVariant | undefined;
+  readonly className?: string | undefined;
 }
 
-export function Tabs<T extends string>({ items, activeId, onSelect, ariaLabel }: TabsProps<T>) {
+export function Tabs<T extends string>({
+  items,
+  activeId,
+  onSelect,
+  ariaLabel,
+  variant = 'underline',
+  className,
+}: TabsProps<T>) {
+  const variantClass = variant === 'underline' ? '' : `kator-tabs--${variant}`;
   return (
     <UiTabs
       value={activeId}
@@ -176,7 +194,10 @@ export function Tabs<T extends string>({ items, activeId, onSelect, ariaLabel }:
         }
       }}
     >
-      <UiTabsList className="kator-tabs" aria-label={ariaLabel}>
+      <UiTabsList
+        className={['kator-tabs', variantClass, className].filter(Boolean).join(' ')}
+        aria-label={ariaLabel}
+      >
         {items.map((item) => (
           <UiTabsTab
             key={item.id}
@@ -358,7 +379,7 @@ export interface SelectProps<T extends string = string> {
   readonly value: T;
   readonly options: readonly SelectOption<T>[];
   readonly onChange: (value: T) => void;
-  readonly size?: 'sm' | 'md' | undefined;
+  readonly size?: ControlSize | undefined;
   readonly placement?: 'bottom' | 'top' | undefined;
   readonly disabled?: boolean | undefined;
   readonly className?: string | undefined;
@@ -428,10 +449,13 @@ export function Select<T extends string>({
 export interface InputProps {
   readonly id?: string | undefined;
   readonly ariaLabel?: string | undefined;
+  readonly ariaDescribedBy?: string | undefined;
+  readonly invalid?: boolean | undefined;
   readonly value: string;
   readonly onValueChange: (value: string) => void;
   readonly placeholder?: string | undefined;
   readonly type?: string | undefined;
+  readonly size?: ControlSize | undefined;
   readonly disabled?: boolean | undefined;
   readonly readOnly?: boolean | undefined;
   readonly className?: string | undefined;
@@ -440,10 +464,13 @@ export interface InputProps {
 export function Input({
   id,
   ariaLabel,
+  ariaDescribedBy,
+  invalid,
   value,
   onValueChange,
   placeholder,
   type,
+  size = 'sm',
   disabled,
   readOnly,
   className,
@@ -452,14 +479,81 @@ export function Input({
     <UiInput
       value={value}
       onValueChange={(nextValue) => onValueChange(nextValue)}
-      className={['kator-input', className].filter(Boolean).join(' ')}
+      className={['kator-input', `kator-input--${size}`, className].filter(Boolean).join(' ')}
       {...(id !== undefined ? { id } : {})}
       {...(ariaLabel !== undefined ? { 'aria-label': ariaLabel } : {})}
+      {...(ariaDescribedBy !== undefined ? { 'aria-describedby': ariaDescribedBy } : {})}
+      {...(invalid ? { 'aria-invalid': true } : {})}
       {...(placeholder !== undefined ? { placeholder } : {})}
       {...(type !== undefined ? { type } : {})}
       {...(disabled !== undefined ? { disabled } : {})}
       {...(readOnly !== undefined ? { readOnly } : {})}
     />
+  );
+}
+
+export interface SearchFieldProps {
+  readonly id?: string | undefined;
+  readonly ariaLabel: string;
+  readonly value: string;
+  readonly onValueChange: (value: string) => void;
+  readonly placeholder?: string | undefined;
+  readonly size?: ControlSize | undefined;
+  readonly clearLabel?: string | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly className?: string | undefined;
+}
+
+/** Shared search input with leading lens icon and optional clear button. */
+export function SearchField({
+  id,
+  ariaLabel,
+  value,
+  onValueChange,
+  placeholder = 'Search…',
+  size = 'sm',
+  clearLabel = 'Clear search',
+  disabled,
+  className,
+}: SearchFieldProps) {
+  const showClear = value.length > 0 && !disabled;
+  return (
+    <div
+      className={['kator-search-field', `kator-search-field--${size}`, className]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      <span className="kator-search-field__icon" aria-hidden="true">
+        <SearchIcon size={16} />
+      </span>
+      <Input
+        id={id}
+        type="search"
+        ariaLabel={ariaLabel}
+        value={value}
+        placeholder={placeholder}
+        size={size}
+        disabled={disabled}
+        onValueChange={onValueChange}
+        className={[
+          'kator-search-field__input',
+          showClear ? 'kator-search-field__input--clearable' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      />
+      {showClear ? (
+        <IconButton
+          size="sm"
+          aria-label={clearLabel}
+          title={clearLabel}
+          className="kator-search-field__clear"
+          onClick={() => onValueChange('')}
+        >
+          <CloseIcon size={12} />
+        </IconButton>
+      ) : null}
+    </div>
   );
 }
 
@@ -470,6 +564,7 @@ export interface NumberInputProps {
   readonly min?: number | undefined;
   readonly max?: number | undefined;
   readonly step?: number | undefined;
+  readonly size?: 'sm' | 'md' | undefined;
   readonly disabled?: boolean | undefined;
   readonly readOnly?: boolean | undefined;
   readonly unit?: string | undefined;
@@ -483,6 +578,7 @@ export function NumberInput({
   min,
   max,
   step = 0.1,
+  size = 'sm',
   disabled,
   readOnly,
   unit,
@@ -507,7 +603,7 @@ export function NumberInput({
       {...(disabled !== undefined ? { disabled } : {})}
       {...(readOnly !== undefined ? { readOnly } : {})}
     >
-      <UiNumberInputGroup className="kator-number-input">
+      <UiNumberInputGroup className={`kator-number-input kator-number-input--${size}`}>
         <UiNumberInputControl
           aria-label={ariaLabel}
           className="kator-number-input__control kator-num"
@@ -761,6 +857,9 @@ export interface NumberFieldProps {
   /** Short name shown inside the field, such as X or W. */
   readonly label: string;
   readonly ariaLabel: string;
+  readonly ariaDescribedBy?: string | undefined;
+  readonly invalid?: boolean | undefined;
+  readonly inputMode?: 'decimal' | 'numeric' | undefined;
   readonly value: number;
   readonly digits?: number | undefined;
   readonly min?: number | undefined;
@@ -775,6 +874,9 @@ export interface NumberFieldProps {
 export function NumberField({
   label,
   ariaLabel,
+  ariaDescribedBy,
+  invalid,
+  inputMode = 'decimal',
   value,
   digits = 0,
   min = -Infinity,
@@ -800,8 +902,10 @@ export function NumberField({
       </span>
       <input
         className="kator-num"
-        inputMode="decimal"
+        inputMode={inputMode}
         aria-label={ariaLabel}
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={invalid || undefined}
         title={ariaLabel}
         value={typed ?? shown}
         disabled={disabled}
@@ -848,6 +952,8 @@ export interface SegmentedProps<T extends string> {
   readonly ariaLabel: string;
   readonly value: T | null;
   readonly options: readonly (SelectOption<T> & { readonly icon?: ReactNode })[];
+  readonly size?: 'sm' | 'md' | undefined;
+  readonly fit?: 'stretch' | 'content' | undefined;
   readonly disabled?: boolean | undefined;
   readonly onChange: (value: T) => void;
 }
@@ -857,11 +963,23 @@ export function Segmented<T extends string>({
   ariaLabel,
   value,
   options,
+  size = 'sm',
+  fit = 'stretch',
   disabled,
   onChange,
 }: SegmentedProps<T>) {
   return (
-    <div className="kator-segmented" role="group" aria-label={ariaLabel}>
+    <div
+      className={[
+        'kator-segmented',
+        size === 'md' ? 'kator-segmented--md' : '',
+        fit === 'content' ? 'kator-segmented--content' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      role="group"
+      aria-label={ariaLabel}
+    >
       {options.map((option) => (
         <button
           key={option.value}
@@ -899,6 +1017,38 @@ export interface ContextMenuGroupProps<TPayload> {
   readonly children: ReactNode;
 }
 
+function renderMenuEntries(entries: readonly ContextMenuEntry[]) {
+  return entries.map((entry) => {
+    if (entry.type === 'separator') {
+      return <UiMenuSeparator key={entry.id} className="kator-menu-separator" />;
+    }
+    return (
+      <UiMenuItem
+        key={entry.id}
+        value={entry.id}
+        label={entry.label}
+        disabled={entry.disabled ?? false}
+        className={['kator-menu-item', entry.tone === 'danger' ? 'kator-menu-item--danger' : '']
+          .filter(Boolean)
+          .join(' ')}
+        onSelect={entry.onSelect}
+      >
+        {entry.icon ? (
+          <span className="kator-menu-item__icon" aria-hidden="true">
+            {entry.icon}
+          </span>
+        ) : null}
+        <span className="kator-menu-item__label">{entry.label}</span>
+        {entry.shortcut ? (
+          <span className="kator-menu-shortcut" aria-hidden="true">
+            {entry.shortcut}
+          </span>
+        ) : null}
+      </UiMenuItem>
+    );
+  });
+}
+
 /**
  * Shared payload-driven context menu for a region or list of targets.
  * One Menu instance handles any number of nested ContextMenuTrigger targets.
@@ -921,33 +1071,7 @@ export function ContextMenuGroup<TPayload>({ items, children }: ContextMenuGroup
     >
       {children}
       <UiMenuContent className="kator-select-menu kator-context-menu">
-        {resolved.map((entry) => {
-          if (entry.type === 'separator') {
-            return <UiMenuSeparator key={entry.id} className="kator-menu-separator" />;
-          }
-          return (
-            <UiMenuItem
-              key={entry.id}
-              value={entry.id}
-              label={entry.label}
-              disabled={entry.disabled ?? false}
-              className={[
-                'kator-menu-item',
-                entry.tone === 'danger' ? 'kator-menu-item--danger' : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              onSelect={entry.onSelect}
-            >
-              <span className="kator-menu-item__label">{entry.label}</span>
-              {entry.shortcut ? (
-                <span className="kator-menu-shortcut" aria-hidden="true">
-                  {entry.shortcut}
-                </span>
-              ) : null}
-            </UiMenuItem>
-          );
-        })}
+        {renderMenuEntries(resolved)}
       </UiMenuContent>
     </UiMenu>
   );
@@ -984,5 +1108,375 @@ export function ContextMenuTrigger<TPayload>({
     >
       {children}
     </UiMenuContextTrigger>
+  );
+}
+
+export interface DropdownMenuProps {
+  readonly triggerLabel: ReactNode;
+  readonly ariaLabel: string;
+  readonly title?: string | undefined;
+  readonly items: readonly ContextMenuEntry[];
+  readonly variant?: ButtonVariant | undefined;
+  readonly size?: ButtonSize | undefined;
+  readonly side?: 'top' | 'bottom' | undefined;
+  readonly align?: 'start' | 'end' | undefined;
+  readonly sideOffset?: number | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly triggerClassName?: string | undefined;
+}
+
+/** Shared button-triggered dropdown menu built on @ui-sdk/react/menu. */
+export function DropdownMenu({
+  triggerLabel,
+  ariaLabel,
+  title,
+  items,
+  variant = 'ghost',
+  size = 'sm',
+  side = 'bottom',
+  align = 'start',
+  sideOffset = 4,
+  disabled = false,
+  triggerClassName,
+}: DropdownMenuProps) {
+  return (
+    <UiMenu>
+      <UiMenuTrigger
+        className={['kator-btn', `kator-btn--${variant}`, `kator-btn--${size}`, triggerClassName]
+          .filter(Boolean)
+          .join(' ')}
+        aria-label={ariaLabel}
+        title={title}
+        disabled={disabled}
+      >
+        {triggerLabel}
+      </UiMenuTrigger>
+      <UiMenuContent
+        side={side}
+        align={align}
+        sideOffset={sideOffset}
+        className="kator-select-menu"
+      >
+        {renderMenuEntries(items)}
+      </UiMenuContent>
+    </UiMenu>
+  );
+}
+
+export interface PopoverProps {
+  readonly id?: string | undefined;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly triggerLabel: ReactNode;
+  readonly triggerAriaLabel?: string | undefined;
+  readonly triggerTitle?: string | undefined;
+  readonly triggerVariant?: ButtonVariant | undefined;
+  readonly triggerSize?: ButtonSize | undefined;
+  readonly triggerClassName?: string | undefined;
+  readonly triggerDisabled?: boolean | undefined;
+  readonly ariaLabel: string;
+  readonly width?: number | undefined;
+  readonly side?: 'top' | 'bottom' | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}
+
+/**
+ * Anchored floating panel portaled to document.body to escape overflow-clipped workspace panes,
+ * with scoped focus entry/return, Escape arbitration above nested Select menus, and ancestor
+ * resize/scroll repositioning.
+ */
+export function Popover({
+  id,
+  open,
+  onOpenChange,
+  triggerLabel,
+  triggerAriaLabel,
+  triggerTitle,
+  triggerVariant = 'ghost',
+  triggerSize = 'sm',
+  triggerClassName,
+  triggerDisabled = false,
+  ariaLabel,
+  width = 280,
+  side = 'top',
+  className,
+  children,
+}: PopoverProps) {
+  const generatedId = useId();
+  const popoverId = id ?? generatedId;
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const wasOpenRef = useRef(false);
+  const outsidePointerCloseRef = useRef(false);
+  const selectOpenAtEscapeRef = useRef(false);
+  const [floatingStyle, setFloatingStyle] = useState<CSSProperties>({ left: '8px', bottom: '8px' });
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    function updatePosition() {
+      const rect = anchorRef.current?.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) return;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - width - 8));
+      const preferTop =
+        side === 'top' ? rect.top >= 280 || rect.top >= vh - rect.bottom : rect.bottom + 280 > vh;
+      if (preferTop) {
+        const bottom = Math.min(Math.max(8, vh - rect.top + 6), Math.max(8, vh - 16));
+        setFloatingStyle({
+          width: `${width}px`,
+          left: `${left}px`,
+          bottom: `${bottom}px`,
+          maxHeight: `${Math.max(140, rect.top - 14)}px`,
+        });
+      } else {
+        const top = Math.max(8, rect.bottom + 6);
+        setFloatingStyle({
+          width: `${width}px`,
+          left: `${left}px`,
+          top: `${top}px`,
+          maxHeight: `${Math.max(140, vh - top - 8)}px`,
+        });
+      }
+    }
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => updatePosition()) : null;
+    if (observer && anchorRef.current) {
+      let node: HTMLElement | null = anchorRef.current;
+      while (node && node !== document.body) {
+        observer.observe(node);
+        node = node.parentElement;
+      }
+    }
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+      observer?.disconnect();
+    };
+  }, [open, side, width]);
+
+  useEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!wasOpen && open) {
+      outsidePointerCloseRef.current = false;
+      const firstControl = contentRef.current?.querySelector<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      firstControl?.focus();
+    } else if (wasOpen && !open) {
+      const suppressFocusRestore = outsidePointerCloseRef.current;
+      outsidePointerCloseRef.current = false;
+      if (!suppressFocusRestore) {
+        const triggerBtn = anchorRef.current?.querySelector<HTMLButtonElement>('button');
+        if (triggerBtn?.isConnected) triggerBtn.focus();
+      }
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    function handlePointerDown(event: globalThis.PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (contentRef.current?.contains(target)) return;
+      if (anchorRef.current?.contains(target)) return;
+      if (target instanceof Element && target.closest('.kator-select-menu')) return;
+      outsidePointerCloseRef.current = true;
+      onOpenChange(false);
+    }
+    function handleEscapeCapture(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      selectOpenAtEscapeRef.current = Boolean(
+        document.querySelector('.kator-select-menu[data-open]'),
+      );
+    }
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      const selectHandled = selectOpenAtEscapeRef.current;
+      selectOpenAtEscapeRef.current = false;
+      if (
+        selectHandled ||
+        event.defaultPrevented ||
+        document.querySelector('.kator-select-menu[data-open]')
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      outsidePointerCloseRef.current = false;
+      onOpenChange(false);
+    }
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleEscapeCapture, true);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      selectOpenAtEscapeRef.current = false;
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleEscapeCapture, true);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [onOpenChange, open]);
+
+  return (
+    <span ref={anchorRef} className="kator-popover-anchor">
+      <Button
+        size={triggerSize}
+        variant={triggerVariant}
+        className={triggerClassName}
+        aria-label={triggerAriaLabel}
+        aria-expanded={open}
+        aria-controls={open ? popoverId : undefined}
+        title={triggerTitle}
+        disabled={triggerDisabled}
+        onClick={() => onOpenChange(!open)}
+      >
+        {triggerLabel}
+      </Button>
+      {open && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              id={popoverId}
+              ref={contentRef}
+              className={['kator-popover', className].filter(Boolean).join(' ')}
+              role="dialog"
+              aria-label={ariaLabel}
+              style={floatingStyle}
+            >
+              {children}
+            </div>,
+            document.body,
+          )
+        : null}
+    </span>
+  );
+}
+
+export interface SectionProps {
+  readonly title: string;
+  readonly actions?: ReactNode | undefined;
+  readonly open?: boolean | undefined;
+  readonly defaultOpen?: boolean | undefined;
+  readonly onOpenChange?: ((open: boolean) => void) | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}
+
+/** Shared collapsible panel section with accessible heading toggle. */
+export function Section({
+  title,
+  actions,
+  open: controlledOpen,
+  defaultOpen = true,
+  onOpenChange,
+  className,
+  children,
+}: SectionProps) {
+  const bodyId = useId();
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
+  const open = controlledOpen ?? uncontrolledOpen;
+
+  const toggle = () => {
+    const next = !open;
+    if (controlledOpen === undefined) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
+
+  return (
+    <section className={['kator-section', className].filter(Boolean).join(' ')} aria-label={title}>
+      <div className="kator-section__header">
+        <button
+          type="button"
+          className="kator-section__toggle"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={toggle}
+        >
+          <ChevronDownIcon size={12} className="kator-section__chevron" />
+          <span>{title}</span>
+        </button>
+        {open ? actions : null}
+      </div>
+      <div id={bodyId} className="kator-section__body" hidden={!open}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+export interface InlineErrorProps {
+  readonly id?: string | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}
+
+/** Form or control validation error message. */
+export function InlineError({ id, className, children }: InlineErrorProps) {
+  return (
+    <p id={id} className={['kator-inline-error', className].filter(Boolean).join(' ')} role="alert">
+      {children}
+    </p>
+  );
+}
+
+export interface NoticeProps {
+  readonly tone?: StatusTone | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}
+
+/** Non-modal status notice banner for forms and panels. */
+export function Notice({ tone = 'info', className, children }: NoticeProps) {
+  const toneClass = tone === 'neutral' ? '' : `kator-notice--${tone}`;
+  return (
+    <div className={['kator-notice', toneClass, className].filter(Boolean).join(' ')} role="status">
+      {children}
+    </div>
+  );
+}
+
+export interface ProgressProps {
+  readonly ariaLabel: string;
+  readonly label?: string | undefined;
+  /** Progress percentage 0..100, or null/undefined for indeterminate activity. */
+  readonly value?: number | null | undefined;
+  readonly className?: string | undefined;
+}
+
+/** Determinate or indeterminate progress bar backed by real job progress. */
+export function Progress({ ariaLabel, label, value, className }: ProgressProps) {
+  const indeterminate = value === null || value === undefined || !Number.isFinite(value);
+  const clamped = indeterminate ? undefined : Math.min(100, Math.max(0, Math.round(value)));
+  return (
+    <div className={['kator-progress', className].filter(Boolean).join(' ')}>
+      {label || clamped !== undefined ? (
+        <div className="kator-progress__head">
+          <span>{label ?? ariaLabel}</span>
+          {clamped !== undefined ? <span className="kator-num">{clamped}%</span> : null}
+        </div>
+      ) : null}
+      <div
+        className="kator-progress__track"
+        role="progressbar"
+        aria-label={ariaLabel}
+        aria-valuemin={indeterminate ? undefined : 0}
+        aria-valuemax={indeterminate ? undefined : 100}
+        aria-valuenow={clamped}
+      >
+        <div
+          className={[
+            'kator-progress__fill',
+            indeterminate ? 'kator-progress__fill--indeterminate' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          style={clamped !== undefined ? { width: `${clamped}%` } : undefined}
+        />
+      </div>
+    </div>
   );
 }

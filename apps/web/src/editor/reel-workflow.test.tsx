@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRationalTime } from '@kator/core';
 import { EditorShell } from './EditorShell.js';
@@ -43,9 +43,10 @@ const REEL_PROJECT: WorkspaceProjectView = {
   ],
 };
 
-// jsdom keeps popovers hidden, so show them the way a browser does.
+// jsdom keeps popovers hidden and omits WAAPI getAnimations, so stub them like a browser.
 HTMLElement.prototype.showPopover = function () {};
 HTMLElement.prototype.hidePopover = function () {};
+Element.prototype.getAnimations ??= () => [];
 document.head.append(
   Object.assign(document.createElement('style'), {
     textContent: '[popover] { display: block !important; }',
@@ -118,5 +119,47 @@ describe('Short-Drama to Reel UX workflow', () => {
     expect(screen.getByRole('dialog', { name: 'Export MP4' }).textContent).toContain('45%');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel Export' }));
     expect(onCancelExport).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <EditorShell
+        initialProject={REEL_PROJECT}
+        onExport={onExport}
+        onCancelExport={onCancelExport}
+        exportState={{
+          status: 'completed',
+          progress: 1,
+          fileUrl: '/api/export/job-1/file?token=abc',
+          outputPath: '/tmp/out.mp4',
+        }}
+      />,
+    );
+    const completedDialog = screen.getByRole('dialog', { name: 'Export MP4' });
+    const footer = completedDialog.querySelector('.kator-modal__footer');
+    expect(footer).toBeTruthy();
+    const downloadLink = completedDialog.querySelector(
+      '.kator-modal__footer a[download]',
+    ) as HTMLAnchorElement | null;
+    expect(downloadLink).toBeTruthy();
+    expect(downloadLink?.textContent).toContain('Download');
+    expect(downloadLink?.getAttribute('href')).toBe('/api/export/job-1/file?token=abc&download=1');
+    expect(footer?.textContent).toContain('Export again');
+  });
+
+  it('opens, focuses, and restores focus cleanly for the Add Title popover', () => {
+    const onSubmitEdit = vi.fn().mockResolvedValue(undefined);
+    render(<EditorShell initialProject={REEL_PROJECT} onSubmitEdit={onSubmitEdit} />);
+
+    const trigger = screen.getByRole('button', { name: 'Add title' });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const popover = screen.getByRole('dialog', { name: 'Add title' });
+    expect(popover).toBeTruthy();
+    expect(popover.contains(document.activeElement)).toBe(true);
+
+    const cancelBtn = within(popover).getByRole('button', { name: 'Cancel' });
+    fireEvent.click(cancelBtn);
+    expect(screen.queryByRole('dialog', { name: 'Add title' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 });
