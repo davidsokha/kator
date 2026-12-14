@@ -1274,7 +1274,12 @@ export function EditorShell({
     function handleSpaceCapture(event: globalThis.KeyboardEvent) {
       if (openDialogRef.current !== null) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest?.('[role="menu"], .kator-sidebar-trigger, .kator-sidebar-tabs')) return;
+      if (
+        target?.closest?.(
+          '[role="menu"], [role="dialog"], [role="listbox"], .kator-sidebar-trigger, .kator-sidebar-tabs',
+        )
+      )
+        return;
       if (!isPlainSpace(event)) return;
       // Stop the focused control's own handling, including the click a button fires on keyup.
       event.preventDefault();
@@ -1285,7 +1290,12 @@ export function EditorShell({
     function handleSpaceKeyUp(event: globalThis.KeyboardEvent) {
       if (openDialogRef.current !== null) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest?.('[role="menu"], .kator-sidebar-trigger, .kator-sidebar-tabs')) return;
+      if (
+        target?.closest?.(
+          '[role="menu"], [role="dialog"], [role="listbox"], .kator-sidebar-trigger, .kator-sidebar-tabs',
+        )
+      )
+        return;
       if (!isPlainSpace(event)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -1330,7 +1340,11 @@ export function EditorShell({
       }
 
       if (openDialogRef.current !== null) return;
-      if (typeof document !== 'undefined' && document.querySelector('[role="menu"]')) return;
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector('[role="menu"], .kator-select-menu[data-open], .kator-popover')
+      )
+        return;
       const target = event.target as HTMLElement | null;
       if (
         target?.closest?.('.kator-sidebar-tabs') &&

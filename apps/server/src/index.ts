@@ -307,8 +307,6 @@ function streamInventoryFor(runtime: ServerProjectRuntime): StreamInventoryStore
   return store;
 }
 
-// Acquired source transcripts are rebuildable derived data, kept beside the other derived caches.
-// Review overlays are user work and are stored elsewhere (M1-E).
 const transcriptReviewStores = new WeakMap<ServerProjectRuntime, TranscriptReviewStore>();
 
 // Review overlays are user work: a durable store beside the runtime database, never under the
@@ -320,25 +318,6 @@ function transcriptReviewFor(runtime: ServerProjectRuntime): TranscriptReviewSto
       dir: path.join(runtime.projectManager.runtimeDir, 'review'),
     });
     transcriptReviewStores.set(runtime, store);
-  }
-  return store;
-}
-
-const transcriptStores = new WeakMap<ServerProjectRuntime, TranscriptStore>();
-
-function transcriptStoreFor(runtime: ServerProjectRuntime): TranscriptStore {
-  let store = transcriptStores.get(runtime);
-  if (!store) {
-    const { projectDir, runtimeDir } = runtime.projectManager;
-    const cacheDir = path.join(runtimeDir, 'derived', 'transcripts');
-    const relative = path.relative(path.resolve(projectDir), cacheDir);
-    const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
-    store = new TranscriptStore({
-      cacheDir: insideProject ? null : cacheDir,
-      // Next to the review overlay: a transcript someone has corrected is kept with their work.
-      pinnedDir: path.join(runtimeDir, 'review', 'acquired'),
-    });
-    transcriptStores.set(runtime, store);
   }
   return store;
 }
@@ -358,6 +337,27 @@ function audioExtractionFor(runtime: ServerProjectRuntime): AudioExtractionStore
       : runtimeCache;
     store = new AudioExtractionStore({ cacheDir, inventory: streamInventoryFor(runtime) });
     audioExtractionStores.set(runtime, store);
+  }
+  return store;
+}
+
+// Acquired source transcripts are rebuildable derived data, kept beside the other derived caches.
+// Review overlays are user work and are stored elsewhere (M1-E).
+const transcriptStores = new WeakMap<ServerProjectRuntime, TranscriptStore>();
+
+function transcriptStoreFor(runtime: ServerProjectRuntime): TranscriptStore {
+  let store = transcriptStores.get(runtime);
+  if (!store) {
+    const { projectDir, runtimeDir } = runtime.projectManager;
+    const cacheDir = path.join(runtimeDir, 'derived', 'transcripts');
+    const relative = path.relative(path.resolve(projectDir), cacheDir);
+    const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
+    store = new TranscriptStore({
+      cacheDir: insideProject ? null : cacheDir,
+      // Next to the review overlay: a transcript someone has corrected is kept with their work.
+      pinnedDir: path.join(runtimeDir, 'review', 'acquired'),
+    });
+    transcriptStores.set(runtime, store);
   }
   return store;
 }
