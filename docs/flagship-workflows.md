@@ -4,6 +4,8 @@ Status: owner-selected launch product direction (2026-12-11); proposed post-Phas
 
 Update (2026-12-13): the Short-Drama → Khmer Reel steps for framing, source-space masks, timed Khmer captions, imported voiceover and ducking have an experimental implementation under [ADR-P1-01](08-roadmap-decisions.md#adr-p1-01--short-drama-reel-editing-in-the-existing-composition-and-export-path), pending owner review. Episode badges, named parts and batch export are not implemented.
 
+Update (2026-12-14): the raw-footage preparation that precedes the reel steps (stream inventory, reusable audio, subtitle acquisition and source transcripts) is specified in [media preparation](media-preparation.md) under ADR-M1-01. Trial 1 is split into Trial 1A (video with text subtitles) and Trial 1B (video and audio only); see the launch checklist. No runtime change.
+
 ## Two templates, one editor
 
 - **Short-Drama → Khmer Reel:** import authorized drama footage, choose vertical crop and safe area, mask existing subtitles, apply Khmer timed captions, episode badge/logo, optional voiceover and ducking; review, approve, export named parts. Fixed layout is the first fast-path workload under ADR-D01. Preserve originals and user locks. Rights to footage, fonts, voice and redistribution are user/release requirements.

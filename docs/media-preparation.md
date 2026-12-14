@@ -1,0 +1,183 @@
+# Media preparation and source transcripts
+
+Status: proposed contract under [ADR-M1-01](08-roadmap-decisions.md#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14), owner-approved as direction on 2026-12-14. Nothing here is implemented. Schemas are proposed and are finalized in the implementing PRs (M1-B to M1-E) with fixtures and tests. No runtime, dependency, composition-format or gate-threshold change is made by this document.
+
+Purpose: turn imported source media into trustworthy, timestamped, editable reference material before agents or people build a finished video from it. This extends the existing import, derived-cache, job-slot, caption-command and script-table paths. It is not a second media registry, timeline or scheduler.
+
+## 1. Principles
+
+1. **Extend, do not duplicate.** Reuse incremental import (ADR-P1-01), `probeMedia`/fingerprints (`media-import.ts`), `buildDerivedCacheKey` and cache leases (`media-proxy.ts`), `withSharedMediaJobSlot` (`media-job-slot.ts`), the `setCaptions`/`setCaption` commands and the Captions script table.
+2. **Source data is derived analysis, never canonical.** `film.html` stays the only composition. A transcript has no timeline position. Only reviewed text that a person applies through the revision-checked caption commands becomes composition content.
+3. **Acquired text is immutable; human work is a separate overlay.** Corrections and review state never overwrite what was acquired, and they are not disposable cache.
+4. **Rational time at the boundary.** Interchange formats use milliseconds or centiseconds; the canonical value is the existing `RationalTime` DTO. Frame quantization happens once, explicitly, when cues are applied.
+5. **Nothing silent.** Unsupported formats, ignored constructs, dropped cues, overlaps, stale sources and quantization are reported or refused. Unavailable values are `null`, not zero.
+6. **Untrusted content.** Subtitle text, stream titles and tags are data. They are never instructions, never evaluated, never logged in diagnostics and never sent to a provider without separate per-use consent.
+
+## 2. Stream inventory (M1-B)
+
+A derived record of every relevant stream, produced from one bounded `ffprobe -show_format -show_streams` call.
+
+- **Key:** asset `sha256` (verified fingerprint) + `probeSchemaVersion`. A changed file or a new schema version recomputes it. It is not a second asset registry: `MediaAssetRecord` stays the registry, and nothing here is authoritative for identity or timing of the composition.
+- **Stream identity:** `(assetSha256, streamIndex, codecType, codecName)`. The index is stable for a given fingerprint because the bytes are pinned.
+- **Fields (proposed):**
+
+| Scope | Fields |
+| --- | --- |
+| Container | format name, container start time and duration as `RationalTime` or `null` |
+| Every stream | index, `codecType` (`video`/`audio`/`subtitle`/`data`/`attachment`/`other`), codec name, language tag as reported (untrusted string, bounded), disposition flags (default, forced, hearing-impaired, attached picture, comment), stream time base (rational), start time (`start_pts` x time base, rational, `null` when absent), duration (`null` when unknown) |
+| Video | coded and displayed width/height, rotation, average and real frame rate as rationals, field order when reported |
+| Audio | sample rate, channel count, channel layout, sample format, bits per sample when reported |
+| Subtitle | codec, `textual` or `bitmap` classification, `supported` flag for acquisition |
+
+- **Bounds:** cap ffprobe output size, stream count and string lengths. Exceeding a bound is reported as `truncated`, not hidden. Run via `execFile` with an argument array and the existing timeout pattern; never use a shell.
+- **Selection is explicit.** The existing import keeps using the first video/audio stream for the asset record. The inventory does not change that. When a file has more than one audio or subtitle stream, the stream used for extraction is recorded in the resulting record, defaults to the stream flagged `default` only when exactly one is, and otherwise requires a user choice. No language guessing.
+- **Known constraint:** the existing frame-timing probe (`media-proxy.ts`) refuses video streams whose start time differs from zero by more than 0.05 s (`UNSUPPORTED_NONZERO_START_TIME`). M1 does not relax that. The inventory must record nonzero starts so the refusal, and any audio-versus-video offset, are visible rather than inferred.
+
+## 3. Audio extraction (M1-D)
+
+Two profiles with different purposes. Neither replaces original media in final export (ADR-G6-01 keeps verified originals authoritative).
+
+| Profile | Purpose | Format (candidate, finalized in M1-D with evidence) |
+| --- | --- | --- |
+| `analysis-v1` | Input for speech recognition and listening | Mono, 16 kHz, signed 16-bit PCM WAV. Size is `32,000` bytes per second, about `115 MB` per hour (arithmetic, not a measurement). |
+| `editing-v1` | Reusable audio asset for editing | Source sample rate and channel layout preserved, lossless (PCM, or stream copy where the container permits). Never a lossy re-encode or a downmix by default. Size for 48 kHz stereo 16-bit is about `691 MB` per hour (arithmetic). |
+
+Requirements:
+
+- **Source-time mapping is recorded, not assumed.** Each artifact records the selected stream index, the stream start time and the exact mapping `sourceTime = streamStart + sampleIndex / sampleRate` as rationals. If the audio stream starts later or earlier than the video's zero, the offset is stored; extraction must not stretch, drop or pad samples to hide it (no silent `aresample=async` correction). Verify extracted duration against the stream duration to within one sample at the stated rate, with fixtures having a nonzero audio start.
+- **Cache identity:** asset `sha256`, stream index, profile, extractor version (including the FFmpeg version string), and mapping fields. Reuse `buildDerivedCacheKey` conventions and cache leases; invalidate only affected artifacts.
+- **Execution:** only through `withSharedMediaJobSlot` (one background FFmpeg job, bounded queue), with the existing disk-headroom check, timeout, cancellation, temp-file-then-atomic-publish and post-write size/duration verification. No new scheduler.
+- **Originals:** opened read-only; outputs only under Kator-owned derived paths.
+- **No audio:** an asset without an audio stream returns a structured "no audio" result, not an empty file.
+
+## 4. Subtitle acquisition (M1-C)
+
+Two source classes feed the same transcript record.
+
+### 4.1 External subtitle files
+
+- Registered like linked media: chosen through the existing authorized browser (roots, containment, capability token), linked in place, read-only, with their **own SHA-256**.
+- Explicitly **associated** with one asset. A name-based suggestion is allowed but needs confirmation; ambiguity requires a choice. An optional signed rational **offset** (user-entered, recorded, never guessed) aligns the file with the asset's playback clock.
+- Replacing or editing the file changes its hash: only the transcript derived from that file becomes `stale`. Media analysis, proxies and other transcripts are unaffected. A stale transcript keeps its review overlay; corrections are not silently re-applied to a re-acquired transcript. Re-acquisition creates a new transcript (see section 5) and the user decides what to carry over.
+- External files are parsed in TypeScript only. They are never passed to FFmpeg.
+
+### 4.2 Embedded text subtitles
+
+- FFmpeg extracts one selected text stream to SRT or WebVTT in a bounded temporary file (`-map 0:<index>`, `-vn -an -dn`, no attachment streams, `-nostdin`, file protocol only, argument array, path never beginning with `-`). Millisecond output precision is a limit of the interchange format and is recorded as the transcript's time precision.
+- Bitmap formats (`hdmv_pgs_subtitle`, `dvd_subtitle`, `dvb_subtitle`, `xsub`) return an explicit unsupported-format result naming the codec. They are not converted and not sent to OCR in M1. The refusal code is chosen in M1-C against the existing `KatorErrorCode` set.
+- Runs through the shared job slot with the same headroom, timeout and cancellation rules.
+
+### 4.3 Format support
+
+| Format | Initial support | Notes |
+| --- | --- | --- |
+| SRT | Parse via the existing timestamp grammar | Reuse the grammar and tag stripping. Do **not** reuse `parseSrt`'s post-processing: it shortens overlapping cues and drops colliding ones, which is a caption-track rule, not a transcript rule. The Captions panel's current import behavior stays unchanged and regression-tested. |
+| WebVTT | Supported text subset | Header, cue identifiers, `start --> end` with optional hours, cue text. Cue settings, `STYLE`, `REGION`, `NOTE` blocks and inline tags are skipped and counted. Timestamp tags inside cue text are stripped. |
+| ASS/SSA | `[Events]` `Dialogue` lines: timing and text | Columns follow the `Format:` line. Override blocks `{...}` are removed; `\N`, `\n`, `\h` become line break or space. Text inside drawing mode (`\p`) is vector data and is never emitted as dialogue. `Comment:` lines are not cues. Styles, layers, margins, effects, `[Fonts]` and `[Graphics]` sections are not interpreted, decoded or written to disk. Nothing referenced is fetched or evaluated. The report lists counts of each ignored construct and states that ASS fidelity is not claimed. |
+| Embedded text | FFmpeg extraction as above | SRT/WebVTT output only. |
+| PGS / VobSub / other bitmap | Explicit unsupported-format response | |
+| Burned-in | Deferred | OCR research B. |
+
+Bounds (initial, adjustable with evidence): file size, cue count, cue text length and line count are capped; exceeding a cap refuses or reports truncation explicitly. Encoding: UTF-8 (with or without BOM) and UTF-16 with BOM only, as the existing `decodeSubtitleFile` does (it currently lives in the web package; M1-C moves the shared decoder to where the server can use it without changing its behavior). Other encodings are refused with a message, never guessed.
+
+Text handling: normalize only line endings; remove NUL and other C0 control characters except newline. **Do not Unicode-normalize, reorder or insert zero-width characters**; Khmer and Chinese text are preserved as acquired.
+
+## 5. Source transcript contract (M1-C/M1-E, proposed)
+
+Two records: an immutable **acquired transcript** and a mutable **review overlay**. Illustrative shape; not a final schema.
+
+```ts
+interface SourceTranscript {
+  schemaVersion: 'kator.source-transcript.v1';
+  transcriptId: string; // server-allocated, stable
+  supersedes: string | null; // earlier transcript this re-acquisition replaces
+  asset: { assetId: string; sha256: string };
+  stream: { index: number; codecName: string } | null; // embedded source stream
+  origin:
+    | { kind: 'external-file'; fileSha256: string; format: 'srt' | 'vtt' | 'ass'; offset: RationalTime | null }
+    | { kind: 'embedded'; extractor: string; extractorVersion: string }
+    | { kind: 'asr'; /* reserved, research A */ }
+    | { kind: 'ocr'; /* reserved, research B */ };
+  language: { tag: string | null; basis: 'container-tag' | 'file-declared' | 'user' }; // never inferred
+  timePrecision: { rateNumerator: number; rateDenominator: number }; // e.g. 1000/1 for SRT
+  cues: Array<{
+    cueId: string; // stable within this transcript
+    ordinal: number;
+    start: RationalTime; // source-relative, half-open [start, end)
+    end: RationalTime;
+    text: string; // as acquired
+    speaker: string | null; // only if the source carries one
+  }>;
+  report: { dropped: number; ignoredConstructs: Record<string, number>; warnings: string[] };
+  contentHash: string; // over the acquired fields
+}
+
+interface TranscriptReview {
+  transcriptId: string;
+  baseContentHash: string;
+  version: number; // optimistic concurrency for overlay writes
+  cues: Record<string, { text?: string; start?: RationalTime; end?: RationalTime; speaker?: string | null; status: 'unreviewed' | 'reviewed' | 'rejected'; note?: string }>;
+  translations: []; // reserved; see below
+}
+```
+
+- **Original acquired text** (`cues[].text`) is never modified. The effective text is overlay if present, else acquired. "Reset to acquired" is always possible.
+- **Identity:** transcripts name the asset, its fingerprint at acquisition and the stream or file hash. A fingerprint or file-hash mismatch makes the transcript `stale` and read-only until resolved.
+- **Timing:** `start`/`end` are `RationalTime` on the same source clock as clip `sourceIn`/`sourceOut`, with a declared precision (for example `ticks` at `1000/1` for SRT, `100/1` for ASS). Conversion from interchange units is exact (`createRationalTime`); no floating-point seconds. Cues must satisfy `end > start`; others are dropped with a count in `report`. A cue shorter than the caption minimum is kept; the caption rule applies at apply time.
+- **Overlaps are preserved.** Cues may overlap, repeat or arrive out of order. They are ordered by `(start, end, ordinal)` for display and never shortened.
+- **Language:** a tag is recorded only from the container, the file or the user, with its basis. No detection in M1.
+- **Speaker:** carried only when the source has one (some ASS `Name` fields). No diarization.
+- **Translations:** reserved. M1 ships no provider translation. A translation record, when specified later, must carry the target language, its author (`human`, or a provider plus model and the per-use consent reference), review state, and must never replace the acquired text.
+- **Storage:** the acquired transcript is rebuildable from a present, hash-matching source. The review overlay is user work and is **not** rebuildable. Both therefore live in a durable project-scoped store chosen in M1-E, never in a disposable derived cache (today the proxy cache defaults to a directory under the OS temp directory, and the frame cache sits under the runtime directory). Constraints on that choice: survives cache cleanup; atomic writes consistent with the lifecycle rules; versioned with refusal of unknown newer versions; included in portable project export only by explicit user choice and treated as private content; no new database engine; not part of `film.html`; separate from diagnostics. Whether it is project-folder files or the existing runtime SQLite store is decided in M1-E against these constraints, with a lifecycle test (cleanup does not touch it).
+- **Authority:** overlay writes use their own optimistic version and server validation. Agents do not write transcripts in M1. Any agent-facing `get_transcript` (see [04](04-agent-intelligence.md)) needs its own bounded specification, labels the content untrusted, and is subject to per-use provider consent.
+
+## 6. Applying a transcript to captions (M1-E)
+
+Integration is with the existing script table and `setCaptions`/`setCaption` commands. There is no second caption path.
+
+- **Source time to composition time.** A cue maps through the clips that place its asset: for each clip whose source range intersects the cue, composition time is clip start plus (cue time minus clip `sourceIn`). A cue crossing a clip boundary is clipped to that clip with a visible note. An asset used by several clips yields one candidate per clip; the person chooses. Unused ranges produce nothing.
+- **Quantization.** Cues are converted to the project timebase once, with a declared rounding rule (proposed: start rounds down, end rounds up to a frame boundary, never producing a zero-length cue) shown in the preview of the apply and covered by frame-boundary tests. M1-E confirms or changes the rule with evidence.
+- **Overlaps.** The caption track cannot hold overlapping cues. Overlaps are listed before applying, and **apply is blocked until each is resolved explicitly** (for example: keep both on separate lines of one cue, trim the earlier cue's end, or skip one). The resolution is recorded in the apply summary. Nothing is silently shortened or dropped. The transcript itself is unchanged.
+- **What text is applied.** The reviewed text in the language the person chooses. Source-language text that the pinned caption fonts cannot draw (for example Chinese) is refused by the existing undrawable-character check; M1 adds no font and no renderer. In Trial 1 the source text is working reference beside the Khmer text the person writes or reviews.
+- **Limits and safety.** Existing caption limits apply (`MAX_CAPTION_CUES`, `MAX_CAPTION_CHARS`, line count); over-limit input is refused or applied by selected range, not truncated. The command carries the expected revision; locks and stale revisions are refused by the existing path with no partial mutation.
+- **Human work first.** Review state and corrections live in the overlay; applying creates an ordinary revision with undo.
+
+## 7. Privacy, security and diagnostics
+
+- Transcripts, subtitle files, stream titles/tags and extracted audio are private content (see [10](10-telemetry-diagnostics.md), [11](11-project-lifecycle.md)). Rebuildable does not mean public.
+- No outbound requests. Provider calls that include transcript text need the existing explicit per-use provider consent; translation is never automatic.
+- Diagnostics may record only closed enums and bounded numbers (method, outcome, refusal code, counts, durations). No cue text, file names, paths, stream titles, language strings or hashes. New event names extend the existing closed allowlist in the implementing PR.
+- All new routes sit behind the existing loopback capability token and path-containment rules, and are not agent tools. Subprocesses use argument arrays only. Cleanup removes only verified Kator-owned derived paths and never subtitle originals, media or overlays.
+
+## 8. Delivery sequence and required tests
+
+Regression tests ship inside each implementation PR. M1-A changes documentation only.
+
+| PR | Scope | New dependencies | Required evidence (minimum) |
+| --- | --- | --- | --- |
+| M1-A | ADR and this contract | None | Review of consistency with existing specs and code references. |
+| M1-B | Stream inventory | None | Fixtures: audio-only, multi-audio, multi-subtitle, attachment stream, rotation, no audio, truncated/corrupt file, ffprobe failure, oversize output bound, nonzero stream start; cache invalidation on fingerprint and schema version. |
+| M1-C | External and embedded subtitle acquisition | None | SRT, VTT and ASS parsers: BOM, UTF-16, CRLF, empty and invalid cues, overlaps preserved, ASS drawing/override/Comment/font sections, VTT NOTE/STYLE/REGION, cue and size caps; bitmap refusal; embedded extraction; replaced-file invalidation of only its transcript; existing Captions import unchanged; exact rational conversion. |
+| M1-D | Cached audio extraction | None | Both profiles; nonzero audio start offset; sample-exact duration; no audio stream; cache hit, lease and eviction; disk-headroom refusal; cancellation and timeout cleanup; shared-slot queue limit; originals unchanged. |
+| M1-E | Source transcript integration with the script table | None | Review overlay persistence and cleanup-survival; optimistic version conflicts; stale source; mapping through split/trimmed/multiple clips; frame-boundary quantization; blocked apply on overlap and on undrawable text; stale revision and lock refusal; no partial mutation; undo. |
+| Research A | Local ASR feasibility | Conditional | See section 9. |
+| Research B | Local OCR feasibility | Conditional | See section 9. |
+
+Each implementation PR also records exact commit, commands, outcomes and skipped tests, and updates the relevant specification. Visual baselines change only with explicit owner review.
+
+## 9. Research A and B gates (ASR and OCR)
+
+Separate, timeboxed and isolated (outside product code, like [ADR-D02](adr-d02-playback-feasibility.md)). Neither integrates a runtime into the product, and neither is a dependency until a follow-on ADR accepts it. Required evidence before any recommendation:
+
+- **License:** code, model weights and training-data terms, redistribution rights and notices (`THIRD_PARTY_NOTICES.md`), pinned versions and checksums.
+- **Form:** a native binary or ONNX-style runtime callable as a supervised subprocess. A Python runtime is out of scope for M1.
+- **Egress:** no network use at run time and no model download without explicit disclosure and consent; verified, not assumed.
+- **Accuracy:** measured on permitted footage with rights documented (character error rate for Chinese subtitle OCR, word or character error rate for speech where applicable), with the reviewer and method stated. Unmeasured is reported as unavailable.
+- **Resources:** peak memory, time as a multiple of media duration and disk use on the Gate 6 reference profile (`Windows 11 / i5-8250U / UHD 620 / 8 GB RAM`) and on the development machine, clearly labeled. Compatibility with the single shared media job slot and cancellation.
+- **Timing quality:** whether timestamps meet the transcript contract's precision. OCR research must also state how subtitle-region selection, change detection and cue reconstruction are validated, and how OCR and ASR results coexist as separate transcripts without overwriting each other or a subtitle-file transcript.
+
+VoxPocket research remains independent: it addresses Khmer voice generation, not subtitle acquisition or speech recognition.
+
+## 10. Out of scope for M1
+
+Python runtime integration; new database engines or vector databases; speaker diarization and source separation; automatic external-provider translation; new caption renderers or fonts (the libass path from ADR-P1-01 stays); another job scheduler; Tauri or Rust migration; any change to Gate 6 thresholds or acceptance; dubbing; batch production.
