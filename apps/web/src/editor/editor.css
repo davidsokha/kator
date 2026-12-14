@@ -551,12 +551,6 @@
   font-size: var(--kator-size-base);
 }
 
-.kator-select--compact {
-  min-height: 22px;
-  padding: 0 6px;
-  font-size: var(--kator-size-base);
-}
-
 .kator-scrub-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -1670,53 +1664,18 @@
   flex-shrink: 0;
 }
 
-.kator-inspector-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kator-space-2);
-  padding-top: var(--kator-space-3);
-  border-top: 1px solid var(--kator-border-subtle);
-}
-
-.kator-inspector-section__toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 24px;
-  padding: 0;
-  border: none;
+.kator-proposal-card {
+  padding: var(--kator-space-2);
   border-radius: var(--kator-radius-sm);
-  background: transparent;
-  cursor: pointer;
+  border: 1px solid var(--kator-border-subtle);
+  background-color: var(--kator-surface-base);
 }
 
-.kator-inspector-section__toggle:focus-visible {
-  outline: 2px solid var(--kator-focus-ring);
-  outline-offset: 2px;
-}
-
-.kator-inspector-section__chevron {
-  color: var(--kator-text-muted);
-}
-
-.kator-inspector-section__toggle[aria-expanded='false'] .kator-inspector-section__chevron {
-  transform: rotate(-90deg);
-}
-
-.kator-inspector-section__body {
+.kator-proposal-card__header {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--kator-space-2);
-}
-
-.kator-inspector-section__body[hidden] {
-  display: none;
-}
-
-.kator-inspector-section--first,
-.kator-inspector-section:first-child {
-  padding-top: 0;
-  border-top: none;
 }
 
 .kator-proposal-metrics {
@@ -1739,12 +1698,6 @@
 .kator-proposal-metric .kator-num {
   white-space: nowrap;
   font-size: var(--kator-size-base);
-}
-
-.kator-proposal-compare {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
 }
 
 .kator-proposal-changes {
@@ -2322,22 +2275,6 @@
 }
 
 /* Agent: its own full-height column, beside the workspace rather than inside another panel. */
-.kator-agent-panel__bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kator-space-2);
-  min-height: 45px;
-  padding: var(--kator-space-2) var(--kator-space-2) var(--kator-space-2) var(--kator-space-3);
-  flex-shrink: 0;
-}
-
-.kator-agent-panel__title {
-  margin: 0;
-  font-size: var(--kator-size-title);
-  font-weight: 600;
-}
-
 .kator-agent-panel__body {
   display: flex;
   flex-direction: column;
@@ -2444,9 +2381,6 @@
 }
 
 .kator-preview-transport__group > .kator-btn {
-  width: 32px;
-  min-height: 32px;
-  padding: 0;
   flex-shrink: 0;
 }
 
@@ -2520,16 +2454,11 @@
 }
 
 /* Stage size (Inspector, nothing selected) */
-.kator-stage-settings__note,
-.kator-stage-settings__error {
+.kator-stage-settings__note {
   margin: 0;
   font-size: var(--kator-size-base);
   line-height: 1.4;
   color: var(--kator-text-muted);
-}
-
-.kator-stage-settings__error {
-  color: var(--kator-status-danger);
 }
 
 /* Settings dialog: two-pane layout inside Modal */

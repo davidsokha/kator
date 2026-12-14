@@ -59,7 +59,7 @@ import {
 import { KatorUiBridgeRegistry } from './ui/agent-bridge.js';
 import { NewChatIcon, SlidersIcon } from './ui/icons.js';
 import { createWindowClientId, startUiCommandLoop } from './ui/ui-command-loop.js';
-import { EmptyState, IconButton, StatusBadge, type SelectOption } from './ui/primitives.js';
+import { Button, EmptyState, IconButton, StatusBadge, type SelectOption } from './ui/primitives.js';
 
 /** The part of an accepted edit or restore response the editor shows immediately. */
 function isAcceptedMutation(
@@ -1323,16 +1323,16 @@ export function App() {
   const reviewSlot = (
     <div className="kator-stack">
       {hasUnreconciled && projectSnap ? (
-        <div className="kator-surface-box kator-stack" aria-label="Recovery reconciliation">
+        <div className="kator-proposal-card kator-stack" aria-label="Recovery reconciliation">
           <StatusBadge tone="danger" label="Unreconciled recovery state" />
           <div className="kator-muted">
             Writes are blocked until recovery journals ({projectSnap.unreconciledJournals.length})
             are reconciled.
           </div>
           <div className="kator-row">
-            <button
-              type="button"
-              className="kator-btn"
+            <Button
+              size="sm"
+              variant="secondary"
               disabled={!client}
               onClick={() => {
                 if (!client) return;
@@ -1343,10 +1343,10 @@ export function App() {
               }}
             >
               Rollback Recovery
-            </button>
-            <button
-              type="button"
-              className="kator-btn kator-btn--primary"
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
               disabled={!client}
               onClick={() => {
                 if (!client) return;
@@ -1357,7 +1357,7 @@ export function App() {
               }}
             >
               Complete Commit
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
@@ -1398,21 +1398,21 @@ export function App() {
       />
 
       {projectSnap && projectSnap.checkpoints.length > 0 ? (
-        <div className="kator-surface-box kator-stack" aria-label="Checkpoints">
+        <div className="kator-proposal-card kator-stack" aria-label="Checkpoints">
           <div className="kator-num">Checkpoints ({projectSnap.checkpoints.length})</div>
           {projectSnap.checkpoints.slice(0, 5).map((cp) => (
             <div key={cp.checkpointId} className="kator-row">
               <span className="kator-num">{cp.revisionId}</span>
-              <button
-                type="button"
-                className="kator-btn"
+              <Button
+                size="sm"
+                variant="secondary"
                 disabled={!client || hasUnreconciled || reviewPreviewMode === 'after'}
                 onClick={() => {
                   void handleRestoreRevision(cp.revisionId);
                 }}
               >
                 Restore
-              </button>
+              </Button>
             </div>
           ))}
         </div>

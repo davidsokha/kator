@@ -135,7 +135,7 @@ const InspectorBody = memo(function InspectorBody({
     if (selectedClips.length > 1) {
       return (
         <div className="kator-inspector-stack">
-          <div className="kator-inspector-section kator-inspector-section--first">
+          <div className="kator-section kator-section--divided kator-section--first">
             <span className="kator-section-label">Selection</span>
             <dl className="kator-kv-list">
               <dt>Clips</dt>
@@ -257,7 +257,7 @@ const InspectorBody = memo(function InspectorBody({
     if (selectedMedia.length > 1) {
       return (
         <div className="kator-inspector-stack">
-          <div className="kator-inspector-section kator-inspector-section--first">
+          <div className="kator-section kator-section--divided kator-section--first">
             <span className="kator-section-label">Selection</span>
             <dl className="kator-kv-list">
               <dt>Items</dt>

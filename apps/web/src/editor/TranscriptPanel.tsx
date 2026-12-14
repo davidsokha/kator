@@ -19,7 +19,16 @@ import {
   type TranscriptSummary,
 } from '../agent-client.js';
 import { CaptionsIcon } from '../ui/icons.js';
-import { Button, EmptyState, Input, Modal, StatusBadge, ToggleButton } from '../ui/primitives.js';
+import {
+  Button,
+  EmptyState,
+  InlineError,
+  Input,
+  Modal,
+  Notice,
+  StatusBadge,
+  ToggleButton,
+} from '../ui/primitives.js';
 import { formatClock } from './clock.js';
 import { planAddTranscriptCaptions } from './edit-planning.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
@@ -266,11 +275,7 @@ function ReadSubtitles({
           Reading subtitles…
         </p>
       ) : null}
-      {error && !picking ? (
-        <p className="kator-form-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error && !picking ? <InlineError>{error}</InlineError> : null}
 
       <Modal
         open={picking}
@@ -335,16 +340,8 @@ function ReadSubtitles({
             />
           </label>
         </div>
-        {!shiftOk ? (
-          <p className="kator-form-error" role="alert">
-            {ERROR_TEXT['SUBTITLE_OFFSET_INVALID']}
-          </p>
-        ) : null}
-        {error ? (
-          <p className="kator-form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
+        {!shiftOk ? <InlineError>{ERROR_TEXT['SUBTITLE_OFFSET_INVALID']}</InlineError> : null}
+        {error ? <InlineError>{error}</InlineError> : null}
       </Modal>
     </div>
   );
@@ -662,11 +659,7 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
       </InspectorSection>
 
       <InspectorSection title="Transcripts">
-        {listError ? (
-          <p className="kator-form-error" role="alert">
-            {listError}
-          </p>
-        ) : null}
+        {listError ? <InlineError>{listError}</InlineError> : null}
         {list && list.length === 0 ? (
           <EmptyState
             title="No transcripts yet"
@@ -700,23 +693,19 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
         ) : null}
       </InspectorSection>
 
-      {loadError ? (
-        <p className="kator-form-error" role="alert">
-          {loadError}
-        </p>
-      ) : null}
+      {loadError ? <InlineError>{loadError}</InlineError> : null}
 
       {transcript ? (
         <>
           <InspectorSection title="Review">
             {status !== 'current' ? (
-              <p className="kator-form-notice" role="status">
+              <Notice tone="warning">
                 {status === 'asset-changed' || status === 'asset-missing'
                   ? 'The video changed or was removed since this was read. '
                   : 'The subtitle file changed or moved since this was read. '}
                 Your review is kept, but nothing more can be changed or added until you read it
                 again.
-              </p>
+              </Notice>
             ) : null}
             <p className="kator-inspector-hint" role="status">
               {counts.reviewed} of {counts.total} reviewed
@@ -743,11 +732,7 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
                 </ToggleButton>
               ))}
             </div>
-            {notice ? (
-              <p className="kator-form-error" role="alert">
-                {notice}
-              </p>
-            ) : null}
+            {notice ? <InlineError>{notice}</InlineError> : null}
             <ul className="kator-transcript__cues" aria-label="Transcript lines">
               {rows.slice(0, shown).map((item) => (
                 <CueRow
@@ -836,16 +821,14 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
                       </p>
                     ) : null}
                     {application.leftOut.length > 0 ? (
-                      <div className="kator-form-notice" role="status">
-                        <p>
-                          {application.leftOut.length}{' '}
-                          {application.leftOut.length === 1 ? 'line is' : 'lines are'} left out
-                          because the subtitle font cannot draw{' '}
-                          {application.leftOut.length === 1 ? 'its' : 'their'} text (for example
-                          Chinese) or it cannot be used as it is. Write the text in the review above
-                          to include {application.leftOut.length === 1 ? 'it' : 'them'}.
-                        </p>
-                      </div>
+                      <Notice tone="warning">
+                        {application.leftOut.length}{' '}
+                        {application.leftOut.length === 1 ? 'line is' : 'lines are'} left out
+                        because the subtitle font cannot draw{' '}
+                        {application.leftOut.length === 1 ? 'its' : 'their'} text (for example
+                        Chinese) or it cannot be used as it is. Write the text in the review above
+                        to include {application.leftOut.length === 1 ? 'it' : 'them'}.
+                      </Notice>
                     ) : null}
                     {application.result.unresolved.map((overlap) => (
                       <fieldset key={overlap.key} className="kator-transcript__overlap">
@@ -889,16 +872,16 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
                       </fieldset>
                     ))}
                     {application.result.rejected.length > 0 ? (
-                      <p className="kator-form-error" role="alert">
+                      <InlineError>
                         That choice cannot be used here: it would leave a subtitle under 0.1 s or
                         too long. Choose another.
-                      </p>
+                      </InlineError>
                     ) : null}
                     {application.result.tooMany ? (
-                      <p className="kator-form-error" role="alert">
+                      <InlineError>
                         A subtitle track holds at most 1000 subtitles. Skip some lines in the review
                         first.
-                      </p>
+                      </InlineError>
                     ) : null}
                     {track?.locked ? (
                       <p className="kator-inspector-hint">Unlock the subtitle track first.</p>
@@ -926,11 +909,7 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
                 ) : null}
               </>
             )}
-            {applyNotice ? (
-              <p className="kator-form-notice" role="status">
-                {applyNotice}
-              </p>
-            ) : null}
+            {applyNotice ? <Notice tone="warning">{applyNotice}</Notice> : null}
           </InspectorSection>
         </>
       ) : null}

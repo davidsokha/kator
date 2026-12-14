@@ -1,6 +1,6 @@
 import type { DiagnosticEntry, ProposalRecord, RationalTime, SafeScalar } from '@kator/contracts';
 import { rationalTimeToSeconds, type ProposalComparison } from '@kator/core';
-import { Button, EmptyState, StatusBadge } from '../ui/primitives.js';
+import { Button, EmptyState, Segmented, StatusBadge } from '../ui/primitives.js';
 
 export type ReviewLoadState = 'idle' | 'loading' | 'loaded' | 'error';
 
@@ -144,8 +144,8 @@ export function ProposalReviewPanel({
       comparison.stageChange !== null);
 
   return (
-    <section className="kator-surface-box kator-stack" aria-label="Staged proposal review">
-      <div className="kator-row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+    <section className="kator-proposal-card kator-stack" aria-label="Staged proposal review">
+      <div className="kator-proposal-card__header">
         <strong>Review proposal</strong>
         <StatusBadge tone={badge.tone} label={badge.label} />
       </div>
@@ -174,25 +174,16 @@ export function ProposalReviewPanel({
       </div>
 
       {proposal.status === 'reviewable' ? (
-        <div className="kator-proposal-compare" role="group" aria-label="Preview comparison">
-          <Button
-            size="sm"
-            variant={previewMode === 'before' ? 'primary' : 'secondary'}
-            aria-pressed={previewMode === 'before'}
-            onClick={() => onPreviewModeChange('before')}
-          >
-            Before
-          </Button>
-          <Button
-            size="sm"
-            variant={previewMode === 'after' ? 'primary' : 'secondary'}
-            aria-pressed={previewMode === 'after'}
-            disabled={!canPreviewAfter}
-            onClick={() => onPreviewModeChange('after')}
-          >
-            After
-          </Button>
-        </div>
+        <Segmented
+          size="sm"
+          ariaLabel="Preview comparison"
+          value={previewMode}
+          options={[
+            { value: 'before', label: 'Before' },
+            { value: 'after', label: 'After', disabled: !canPreviewAfter },
+          ]}
+          onChange={onPreviewModeChange}
+        />
       ) : null}
 
       {reviewLoadState === 'loading' ? (

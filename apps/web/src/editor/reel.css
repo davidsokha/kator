@@ -9,23 +9,6 @@
   unicode-range: U+1780-17FF, U+19E0-19FF, U+200B-200D;
 }
 
-/* ---- Messages shared by forms ---- */
-.kator-form-error,
-.kator-form-notice {
-  margin: 0;
-  font-size: var(--kator-size-base);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.kator-form-error {
-  color: var(--kator-status-danger);
-}
-
-.kator-form-notice {
-  color: var(--kator-status-warning);
-}
-
 /* ---- Choosing a project ---- */
 .kator-start-page {
   display: flex;
@@ -376,8 +359,7 @@
 .kator-cue__time:focus-visible,
 .kator-cue__speaker input:focus-visible,
 .kator-cue__text:focus-visible,
-.kator-swatch:focus-visible,
-.kator-captions__style summary:focus-visible {
+.kator-swatch:focus-visible {
   outline: 2px solid var(--kator-focus-ring);
   outline-offset: -2px;
 }
@@ -538,6 +520,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--kator-space-3);
+  min-width: 0;
+}
+
+.kator-captions:not([data-table]) {
+  container: captions-side / inline-size;
 }
 
 .kator-captions__bar {
@@ -568,18 +555,6 @@
   border-bottom: 1px solid var(--kator-border-subtle);
 }
 
-.kator-captions__style summary {
-  cursor: pointer;
-}
-
-.kator-captions__style[open] summary {
-  margin-bottom: var(--kator-space-2);
-}
-
-.kator-captions__style > * + * {
-  margin-top: var(--kator-space-2);
-}
-
 .kator-captions__style .kator-segmented {
   width: max-content;
   max-width: 100%;
@@ -591,6 +566,7 @@
 
 .kator-captions__colors {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -791,6 +767,29 @@
 /* ---- Script table: names beside the times, and one line each once there is room ---- */
 .kator-captions[data-table] {
   container: script / inline-size;
+}
+
+@container captions-side (max-width: 245px) {
+  .kator-cue:not(.kator-cue--new) {
+    grid-template-areas:
+      'number play start end delete'
+      'text text text text text'
+      'who who speed speed speed'
+      'note note note note note';
+    grid-template-columns: auto auto auto auto 1fr;
+  }
+
+  .kator-cue:not(.kator-cue--new) .kator-cue__time {
+    width: 52px;
+  }
+
+  .kator-cue:not(.kator-cue--new) .kator-cue__delete {
+    justify-self: end;
+  }
+
+  .kator-cue:not(.kator-cue--new) .kator-cue__speed {
+    justify-self: end;
+  }
 }
 
 .kator-captions[data-table] .kator-cue__speaker input {
