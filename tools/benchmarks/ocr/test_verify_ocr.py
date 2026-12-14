@@ -55,6 +55,24 @@ class VerifyOcrTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, r"Sanitization failed"):
             self._run_with(self.base_metrics, self.base_doc + "\nE:\\Kator\\private.mp4\n")
 
+    def test_rejects_precision_above_100(self) -> None:
+        m = copy.deepcopy(self.base_metrics)
+        m["runs"]["ppocrv6_small"]["strategies"]["change_10fps_t6_5"]["precision_pct"] = 114.3
+        with self.assertRaisesRegex(AssertionError, r"precision_pct out of bounds"):
+            self._run_with(m, self.base_doc)
+
+    def test_rejects_recall_above_100(self) -> None:
+        m = copy.deepcopy(self.base_metrics)
+        m["runs"]["ppocrv6_small"]["strategies"]["change_10fps_t2_0"]["recall_pct"] = 105.0
+        with self.assertRaisesRegex(AssertionError, r"recall_pct out of bounds"):
+            self._run_with(m, self.base_doc)
+
+    def test_rejects_inconsistent_cue_counts(self) -> None:
+        m = copy.deepcopy(self.base_metrics)
+        m["runs"]["ppocrv6_small"]["strategies"]["change_10fps_t6_5"]["missed_cues"] = 0
+        with self.assertRaisesRegex(AssertionError, r"tp .* \+ missed_cues"):
+            self._run_with(m, self.base_doc)
+
 
 if __name__ == "__main__":
     unittest.main()

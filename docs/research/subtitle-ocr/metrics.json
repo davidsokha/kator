@@ -109,24 +109,36 @@
           "p95_ts_err_ms": 58.0,
           "frames_decoded": 220,
           "ocr_calls": 220,
-          "sec_per_min_video": 174.72
+          "sec_per_min_video": 174.72,
+          "tp": 16,
+          "emitted_cues": 16
         },
         "change_10fps_t6_5": {
-          "cer_pct": 15.77,
-          "edits": 35,
+          "cer_pct": 18.92,
+          "edits": 42,
           "chars": 222,
-          "exact_lines": 8,
+          "exact_lines": 7,
           "gt_cues": 16,
-          "precision_pct": 114.3,
-          "recall_pct": 100.0,
-          "missed_cues": 0,
+          "emitted_cues": 14,
+          "tp": 14,
+          "precision_pct": 100.0,
+          "recall_pct": 87.5,
+          "missed_cues": 2,
           "duplicate_cues": 0,
-          "mean_start_err_ms": 147.5,
-          "mean_end_err_ms": 142.5,
-          "p95_ts_err_ms": 1048.0,
+          "mean_start_err_ms": 54.3,
+          "mean_end_err_ms": 108.6,
+          "p95_ts_err_ms": 444.0,
           "frames_decoded": 440,
           "ocr_calls": 14,
-          "sec_per_min_video": 12.02
+          "sec_per_min_video": 10.47,
+          "historical_erroneous_many_to_one": {
+            "note": "Original many-to-one scorer matched two GT cues to one merged emitted cue (16/14 = 114.3% precision); preserved as historical evidence.",
+            "precision_pct": 114.3,
+            "recall_pct": 100.0,
+            "missed_cues": 0,
+            "cer_pct": 15.77,
+            "edits": 35
+          }
         },
         "change_10fps_t2_0": {
           "cer_pct": 4.95,
@@ -143,7 +155,9 @@
           "p95_ts_err_ms": 40.0,
           "frames_decoded": 440,
           "ocr_calls": 16,
-          "sec_per_min_video": 10.28
+          "sec_per_min_video": 10.28,
+          "tp": 16,
+          "emitted_cues": 16
         }
       }
     },
@@ -168,24 +182,36 @@
           "p95_ts_err_ms": 58.0,
           "frames_decoded": 220,
           "ocr_calls": 220,
-          "sec_per_min_video": 251.01
+          "sec_per_min_video": 251.01,
+          "tp": 16,
+          "emitted_cues": 16
         },
         "change_10fps_t6_5": {
-          "cer_pct": 10.81,
-          "edits": 24,
+          "cer_pct": 13.96,
+          "edits": 31,
           "chars": 222,
-          "exact_lines": 14,
+          "exact_lines": 13,
           "gt_cues": 16,
-          "precision_pct": 114.3,
-          "recall_pct": 100.0,
-          "missed_cues": 0,
+          "emitted_cues": 14,
+          "tp": 14,
+          "precision_pct": 100.0,
+          "recall_pct": 87.5,
+          "missed_cues": 2,
           "duplicate_cues": 0,
-          "mean_start_err_ms": 147.5,
-          "mean_end_err_ms": 142.5,
-          "p95_ts_err_ms": 1048.0,
+          "mean_start_err_ms": 54.3,
+          "mean_end_err_ms": 108.6,
+          "p95_ts_err_ms": 444.0,
           "frames_decoded": 440,
           "ocr_calls": 14,
-          "sec_per_min_video": 17.73
+          "sec_per_min_video": 14.59,
+          "historical_erroneous_many_to_one": {
+            "note": "Original many-to-one scorer matched two GT cues to one merged emitted cue (16/14 = 114.3% precision); preserved as historical evidence.",
+            "precision_pct": 114.3,
+            "recall_pct": 100.0,
+            "missed_cues": 0,
+            "cer_pct": 10.81,
+            "edits": 24
+          }
         },
         "change_10fps_t2_0": {
           "cer_pct": 0.0,
@@ -202,7 +228,9 @@
           "p95_ts_err_ms": 40.0,
           "frames_decoded": 440,
           "ocr_calls": 16,
-          "sec_per_min_video": 15.12
+          "sec_per_min_video": 15.12,
+          "tp": 16,
+          "emitted_cues": 16
         }
       }
     },
@@ -227,24 +255,36 @@
           "p95_ts_err_ms": 58.0,
           "frames_decoded": 220,
           "ocr_calls": 220,
-          "sec_per_min_video": 657.3
+          "sec_per_min_video": 657.3,
+          "tp": 16,
+          "emitted_cues": 16
         },
         "change_10fps_t6_5": {
-          "cer_pct": 10.81,
-          "edits": 24,
+          "cer_pct": 13.96,
+          "edits": 31,
           "chars": 222,
-          "exact_lines": 14,
+          "exact_lines": 13,
           "gt_cues": 16,
-          "precision_pct": 114.3,
-          "recall_pct": 100.0,
-          "missed_cues": 0,
+          "emitted_cues": 14,
+          "tp": 14,
+          "precision_pct": 100.0,
+          "recall_pct": 87.5,
+          "missed_cues": 2,
           "duplicate_cues": 0,
-          "mean_start_err_ms": 147.5,
-          "mean_end_err_ms": 142.5,
-          "p95_ts_err_ms": 1048.0,
+          "mean_start_err_ms": 54.3,
+          "mean_end_err_ms": 108.6,
+          "p95_ts_err_ms": 444.0,
           "frames_decoded": 440,
           "ocr_calls": 14,
-          "sec_per_min_video": 38.12
+          "sec_per_min_video": 43.48,
+          "historical_erroneous_many_to_one": {
+            "note": "Original many-to-one scorer matched two GT cues to one merged emitted cue (16/14 = 114.3% precision); preserved as historical evidence.",
+            "precision_pct": 114.3,
+            "recall_pct": 100.0,
+            "missed_cues": 0,
+            "cer_pct": 10.81,
+            "edits": 24
+          }
         },
         "change_10fps_t2_0": {
           "cer_pct": 0.0,
@@ -261,7 +301,9 @@
           "p95_ts_err_ms": 40.0,
           "frames_decoded": 440,
           "ocr_calls": 16,
-          "sec_per_min_video": 43.56
+          "sec_per_min_video": 43.56,
+          "tp": 16,
+          "emitted_cues": 16
         }
       }
     },
@@ -286,24 +328,36 @@
           "p95_ts_err_ms": 470.0,
           "frames_decoded": 220,
           "ocr_calls": 220,
-          "sec_per_min_video": 211.77
+          "sec_per_min_video": 211.77,
+          "tp": 16,
+          "emitted_cues": 21
         },
         "change_10fps_t6_5": {
-          "cer_pct": 19.37,
-          "edits": 43,
+          "cer_pct": 22.52,
+          "edits": 50,
           "chars": 222,
-          "exact_lines": 9,
+          "exact_lines": 8,
           "gt_cues": 16,
-          "precision_pct": 114.3,
-          "recall_pct": 100.0,
-          "missed_cues": 0,
+          "emitted_cues": 14,
+          "tp": 14,
+          "precision_pct": 100.0,
+          "recall_pct": 87.5,
+          "missed_cues": 2,
           "duplicate_cues": 0,
-          "mean_start_err_ms": 147.5,
-          "mean_end_err_ms": 142.5,
-          "p95_ts_err_ms": 1048.0,
+          "mean_start_err_ms": 54.3,
+          "mean_end_err_ms": 108.6,
+          "p95_ts_err_ms": 444.0,
           "frames_decoded": 440,
           "ocr_calls": 14,
-          "sec_per_min_video": 15.59
+          "sec_per_min_video": 17.21,
+          "historical_erroneous_many_to_one": {
+            "note": "Original many-to-one scorer matched two GT cues to one merged emitted cue (16/14 = 114.3% precision); preserved as historical evidence.",
+            "precision_pct": 114.3,
+            "recall_pct": 100.0,
+            "missed_cues": 0,
+            "cer_pct": 19.37,
+            "edits": 43
+          }
         },
         "change_10fps_t2_0": {
           "cer_pct": 8.11,
@@ -320,7 +374,9 @@
           "p95_ts_err_ms": 40.0,
           "frames_decoded": 440,
           "ocr_calls": 16,
-          "sec_per_min_video": 18.13
+          "sec_per_min_video": 18.13,
+          "tp": 16,
+          "emitted_cues": 16
         }
       }
     }

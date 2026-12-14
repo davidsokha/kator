@@ -63,6 +63,26 @@ def check(metrics_path: Path = METRICS_PATH, doc_path: Path = DOC_PATH) -> None:
         for sname, st in strats.items():
             assert st["gt_cues"] == 16, f"{mkey}.{sname}: gt_cues must be 16"
             assert st["chars"] == 222, f"{mkey}.{sname}: chars must be 222"
+            assert 0.0 <= st["precision_pct"] <= 100.0, (
+                f"{mkey}.{sname}.precision_pct out of bounds: {st['precision_pct']}"
+            )
+            assert 0.0 <= st["recall_pct"] <= 100.0, (
+                f"{mkey}.{sname}.recall_pct out of bounds: {st['recall_pct']}"
+            )
+            assert st["tp"] + st["missed_cues"] == st["gt_cues"], (
+                f"{mkey}.{sname}: tp ({st['tp']}) + missed_cues ({st['missed_cues']}) != gt_cues ({st['gt_cues']})"
+            )
+            assert st["tp"] <= st["emitted_cues"], (
+                f"{mkey}.{sname}: tp ({st['tp']}) > emitted_cues ({st['emitted_cues']})"
+            )
+            recomputed_prec = round(100.0 * st["tp"] / max(1, st["emitted_cues"]), 1)
+            recomputed_rec = round(100.0 * st["tp"] / max(1, st["gt_cues"]), 1)
+            assert st["precision_pct"] == recomputed_prec, (
+                f"{mkey}.{sname}.precision_pct: stored {st['precision_pct']} != {recomputed_prec}"
+            )
+            assert st["recall_pct"] == recomputed_rec, (
+                f"{mkey}.{sname}.recall_pct: stored {st['recall_pct']} != {recomputed_rec}"
+            )
             recomputed_cer = round(100.0 * st["edits"] / st["chars"], 2)
             assert st["cer_pct"] == recomputed_cer, (
                 f"{mkey}.{sname}.cer_pct: stored {st['cer_pct']} != {recomputed_cer}"
