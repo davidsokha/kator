@@ -104,3 +104,58 @@ export const SUBTITLE_ACQUISITION_ERROR_CODES = [
 ] as const;
 
 export type SubtitleAcquisitionErrorCode = (typeof SUBTITLE_ACQUISITION_ERROR_CODES)[number];
+
+// ---------------------------------------------------------------------------------------------
+// Review overlay (M1-E)
+
+/**
+ * A person's review of an acquired transcript. It is user work, not derived data: it lives in the
+ * project's durable runtime store, never in a cache, and the acquired text it refers to is never
+ * modified. Without an entry a cue is `unreviewed` with its acquired text and speaker.
+ */
+export const TRANSCRIPT_REVIEW_SCHEMA_VERSION = 'kator.transcript-review.v1' as const;
+
+export const CUE_REVIEW_STATUSES = ['unreviewed', 'reviewed', 'rejected'] as const;
+export type CueReviewStatus = (typeof CUE_REVIEW_STATUSES)[number];
+
+export interface CueReview {
+  /** Replaces the acquired text when present. */
+  readonly text?: string;
+  /** Replaces the acquired speaker when present; `null` clears it. */
+  readonly speaker?: string | null;
+  readonly status: CueReviewStatus;
+  readonly note?: string;
+}
+
+export interface TranscriptReview {
+  readonly schemaVersion: typeof TRANSCRIPT_REVIEW_SCHEMA_VERSION;
+  readonly transcriptId: string;
+  /** The `contentHash` of the transcript this review was written against. */
+  readonly baseContentHash: string;
+  /** Optimistic concurrency: every accepted change increases it by one. 0 means no review yet. */
+  readonly version: number;
+  /** Only cues that differ from the acquired state have an entry. */
+  readonly cues: Readonly<Record<string, CueReview>>;
+}
+
+/** One change to a cue's review. `null` for `text`, `speaker` or `note` resets it. */
+export interface CueReviewEdit {
+  readonly cueId: string;
+  readonly text?: string | null;
+  readonly speaker?: string | null;
+  readonly status?: CueReviewStatus;
+  readonly note?: string | null;
+}
+
+export const TRANSCRIPT_REVIEW_ERROR_CODES = [
+  'REVIEW_INVALID',
+  'REVIEW_TRANSCRIPT_NOT_FOUND',
+  /** The transcript's asset or subtitle file changed; it is read-only until re-acquired. */
+  'REVIEW_TRANSCRIPT_STALE',
+  'REVIEW_VERSION_CONFLICT',
+  'REVIEW_BASE_MISMATCH',
+  /** A stored review is newer than this build understands; it is neither read nor overwritten. */
+  'REVIEW_UNSUPPORTED_VERSION',
+  'REVIEW_STORAGE_UNAVAILABLE',
+] as const;
+export type TranscriptReviewErrorCode = (typeof TRANSCRIPT_REVIEW_ERROR_CODES)[number];

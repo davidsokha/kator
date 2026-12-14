@@ -125,6 +125,31 @@ export {
 } from './captions.js';
 
 export {
+  MAX_APPLIED_CAPTIONS,
+  effectiveTranscriptCues,
+  frameOfMs,
+  frameStartMs,
+  planTranscriptCandidates,
+  resolveTranscriptApply,
+  transcriptCaptionId,
+  type AppliedResolution,
+  type ApplyCandidate,
+  type ApplyCue,
+  type ApplyPlacement,
+  type ApplyTimebase,
+  type EffectiveCue,
+  type CandidateNote,
+  type CandidateProblem,
+  type CandidateProblemCode,
+  type OverlapParty,
+  type OverlapResolution,
+  type SkippedCue,
+  type TranscriptApplyCandidates,
+  type TranscriptApplyResult,
+  type UnresolvedOverlap,
+} from './transcript-apply.js';
+
+export {
   MAX_SUBTITLE_BYTES,
   MAX_TRANSCRIPT_CUES,
   MAX_TRANSCRIPT_CUE_CHARS,

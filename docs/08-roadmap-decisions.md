@@ -409,6 +409,8 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 
 **Revisit:** when M1-E shows the overlay cannot live within the stated constraints, when Research A or B produces evidence, or when Trial 1A is run on permitted footage.
 
+**M1-E update (2026-12-14):** the open items are decided in the first M1-E PR. The review overlay is stored as versioned JSON in the runtime directory's `review` folder (not a cache, not the project folder, no new engine), and the caption quantization rule is confirmed with frame-boundary tests. See the [contract's M1-E notes](media-preparation.md#5-source-transcript-contract-m1-cm1-e-proposed).
+
 ## ADR-M1-02 — Matroska (MKV) import (owner-approved 2026-12-14)
 
 **Status:** Accepted by the owner as direction on 2026-12-14. Documentation only: this ADR changes no code, dependency, composition format, gate threshold or gate status. The implementation is a separate PR, sequenced after M1-B to M1-D and before Trial 1A. It extends [ADR-M1-01](#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14) and the [media preparation contract](media-preparation.md).
