@@ -1,0 +1,413 @@
+{
+  "schema": 1,
+  "status": "provisional two-profile selection; broad multilingual ASR discovery closed",
+  "benchmark_date": "2026-12-14",
+  "hardware": {
+    "os": "Windows 11",
+    "cpu": "Ryzen 9 5900HS (8 threads)",
+    "gpu": "NVIDIA GeForce RTX 3080 Laptop GPU",
+    "vram_mib": 8192
+  },
+  "dataset": {
+    "repo": "google/fleurs",
+    "revision": "70bb2e84b976",
+    "license": "cc-by-4.0",
+    "sample_rate_hz": 16000,
+    "splits": {
+      "zh": {
+        "fleurs_config": "cmn_hans_cn",
+        "clips": 25,
+        "audio_s": 298.86,
+        "literal_denom": 1088,
+        "no_gloss_denom": 986
+      },
+      "ko": {
+        "fleurs_config": "ko_kr",
+        "clips": 25,
+        "audio_s": 325.68,
+        "literal_denom": 1194
+      },
+      "en": {
+        "fleurs_config": "en_us",
+        "clips": 25,
+        "audio_s": 234.9,
+        "literal_denom": 510
+      }
+    }
+  },
+  "upstream_revisions": {
+    "whisper_large_v3_turbo_ggml": {
+      "repo": "ggerganov/whisper.cpp",
+      "revision": "5359861c739e",
+      "runtime": "whisper.cpp 1.9.6-dev CUDA sm_86",
+      "license": "mit"
+    },
+    "sensevoice_int8": {
+      "repo": "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+      "revision": "2365baeacb50",
+      "upstream": "FunAudioLLM/SenseVoiceSmall @ 3847d57b6bdf",
+      "runtime": "sherpa-onnx 2.0.4 CPU",
+      "license": "FunASR Model Open Source License Agreement v1.1"
+    },
+    "qwen3_asr_0_6b": {
+      "repo": "Qwen/Qwen3-ASR-0.6B",
+      "revision": "5eb144179a02",
+      "runtime": "PyTorch 2.8.0+cu128 BF16 CUDA",
+      "license": "apache-2.0"
+    },
+    "firered2_aed_int8": {
+      "repo": "csukuangfj2/sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26",
+      "revision": "374cff185e95",
+      "upstream": "FireRedTeam/FireRedASR2-AED @ 2304afed56ea",
+      "runtime": "sherpa-onnx 2.0.4 CPU",
+      "license": "apache-2.0 (upstream); export repo undeclared"
+    },
+    "firered2_ctc_int8": {
+      "repo": "csukuangfj2/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25",
+      "revision": "423be1acfdc5",
+      "upstream": "FireRedTeam/FireRedASR2-AED @ 2304afed56ea",
+      "runtime": "sherpa-onnx 2.0.4 CPU",
+      "license": "apache-2.0 (upstream); export repo undeclared"
+    },
+    "rumble2_flash_int8": {
+      "repo": "csukuangfj/sherpa-onnx-rumble-2-flash-int8-2026-12-04",
+      "revision": "aab9cec2de7f",
+      "upstream": "Reson8/Rumble-2-Flash @ 95bd5f9133a2",
+      "runtime": "sherpa-onnx 2.0.4 CPU",
+      "license": "apache-2.0"
+    }
+  },
+  "artifacts": {
+    "whisper-ggml/ggml-large-v3-turbo-q5_0.bin": {
+      "bytes": 574041195,
+      "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+    },
+    "whisper-ggml/ggml-large-v3-turbo-q8_0.bin": {
+      "bytes": 874188075,
+      "sha256": "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"
+    },
+    "sensevoice-int8/model.int8.onnx": {
+      "bytes": 239233841,
+      "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+    },
+    "qwen3-asr-0.6b/model.safetensors": {
+      "bytes": 1876091704,
+      "sha256": "79d6cbd4c98c7bbffe9db2edac07f56cd6637d0d5944b27f6c2b8353840323ea"
+    },
+    "firered2-aed-int8/encoder.int8.onnx": {
+      "bytes": 817286833,
+      "sha256": "54048d66b6e8f3c80ea7ce95efe794587b0fd81d7271651d0decd3803852ae82"
+    },
+    "firered2-aed-int8/decoder.int8.onnx": {
+      "bytes": 417291928,
+      "sha256": "b840ce7196ae4a14d05ae84bbf56082b6b61ccec5610fda907dddbcea37354ff"
+    },
+    "firered2-ctc-int8/model.int8.onnx": {
+      "bytes": 775861420,
+      "sha256": "ca3dbabd82170110cc0b343c2890866d449984bc9cd92b9a18371ff80a81bb99"
+    },
+    "rumble2-flash-int8/conv_frontend.onnx": {
+      "bytes": 44147300,
+      "sha256": "4d705c520fc7cd77faed8443ca62adb342378b64582d342a89d60a8b9567b0cd"
+    },
+    "rumble2-flash-int8/encoder.int8.onnx": {
+      "bytes": 177181270,
+      "sha256": "929b6873de1261ef9fa50a8c875fd0af44bb095d042ecb67c7d1db93c3254cae"
+    },
+    "rumble2-flash-int8/decoder.int8.onnx": {
+      "bytes": 426401381,
+      "sha256": "cce835bdd140e68fb1e7fdae13b54f39137c835545176418e9798cc60d7d1caa"
+    }
+  },
+  "runs": {
+    "whisper_turbo_q5_0_cuda": {
+      "disposition": "retain (Quality / GPU provisional candidate)",
+      "runtime": "whisper.cpp native CUDA (sm_86, 8 threads)",
+      "footprint_mb": 547.45,
+      "peak_ws_gb": 0.534,
+      "peak_vram_mb": 1031,
+      "native_timestamps_returned": true,
+      "languages": {
+        "zh": {
+          "clips": 25,
+          "audio_s": 298.86,
+          "wall_s": 12.813,
+          "rtf": 0.0429,
+          "cer_pct": 11.95,
+          "edits": 130,
+          "denom": 1088,
+          "clips_with_timestamps": 25,
+          "no_gloss_cer_pct": 4.67,
+          "no_gloss_edits": 46,
+          "no_gloss_denom": 986
+        },
+        "ko": {
+          "clips": 25,
+          "audio_s": 325.68,
+          "wall_s": 11.716,
+          "rtf": 0.036,
+          "cer_pct": 3.43,
+          "edits": 41,
+          "denom": 1194,
+          "clips_with_timestamps": 25
+        },
+        "en": {
+          "clips": 25,
+          "audio_s": 234.9,
+          "wall_s": 9.454,
+          "rtf": 0.0402,
+          "wer_pct": 5.69,
+          "edits": 29,
+          "denom": 510,
+          "clips_with_timestamps": 25
+        }
+      }
+    },
+    "whisper_turbo_q8_0_cuda": {
+      "disposition": "archive (marginal 0.11 pp zh gain over Q5_0)",
+      "runtime": "whisper.cpp native CUDA (sm_86, 8 threads)",
+      "footprint_mb": 833.69,
+      "peak_ws_gb": 0.542,
+      "peak_vram_mb": 1317,
+      "native_timestamps_returned": true,
+      "languages": {
+        "zh": {
+          "clips": 25,
+          "audio_s": 298.86,
+          "wall_s": 13.801,
+          "rtf": 0.0462,
+          "cer_pct": 11.86,
+          "edits": 129,
+          "denom": 1088,
+          "clips_with_timestamps": 25,
+          "no_gloss_cer_pct": 4.56,
+          "no_gloss_edits": 45,
+          "no_gloss_denom": 986
+        },
+        "ko": {
+          "clips": 25,
+          "audio_s": 325.68,
+          "wall_s": 11.773,
+          "rtf": 0.0361,
+          "cer_pct": 3.43,
+          "edits": 41,
+          "denom": 1194,
+          "clips_with_timestamps": 25
+        },
+        "en": {
+          "clips": 25,
+          "audio_s": 234.9,
+          "wall_s": 9.096,
+          "rtf": 0.0387,
+          "wer_pct": 5.69,
+          "edits": 29,
+          "denom": 510,
+          "clips_with_timestamps": 25
+        }
+      }
+    },
+    "sensevoice_int8_cpu": {
+      "disposition": "retain (Performance / CPU provisional candidate)",
+      "runtime": "sherpa-onnx 2.0.4 CPU (8 threads)",
+      "footprint_mb": 228.15,
+      "load_s": 1.829,
+      "peak_ws_gb": 0.453,
+      "peak_vram_mb": 0,
+      "native_timestamps_returned": true,
+      "languages": {
+        "zh": {
+          "clips": 25,
+          "audio_s": 298.86,
+          "wall_s": 12.753,
+          "rtf": 0.0427,
+          "cer_pct": 12.68,
+          "edits": 138,
+          "denom": 1088,
+          "clips_with_timestamps": 25,
+          "no_gloss_cer_pct": 5.88,
+          "no_gloss_edits": 58,
+          "no_gloss_denom": 986,
+          "isolated_rtf": 0.0311,
+          "isolated_wall_s": 9.308
+        },
+        "ko": {
+          "clips": 25,
+          "audio_s": 325.68,
+          "wall_s": 16.152,
+          "rtf": 0.0496,
+          "cer_pct": 6.7,
+          "edits": 80,
+          "denom": 1194,
+          "clips_with_timestamps": 25,
+          "isolated_rtf": 0.0312,
+          "isolated_wall_s": 10.159
+        },
+        "en": {
+          "clips": 25,
+          "audio_s": 234.9,
+          "wall_s": 8.484,
+          "rtf": 0.0361,
+          "wer_pct": 8.43,
+          "edits": 43,
+          "denom": 510,
+          "clips_with_timestamps": 25,
+          "isolated_rtf": 0.0312,
+          "isolated_wall_s": 7.326
+        }
+      }
+    },
+    "qwen3_asr_0_6b_cuda": {
+      "disposition": "archive (extra runtime + alignment requirement; matched by Whisper Q5_0/Q8_0)",
+      "runtime": "PyTorch BF16 CUDA",
+      "footprint_mb": 1789.18,
+      "load_s": 4.993,
+      "peak_ws_gb": 2.873,
+      "peak_vram_mb": 2873,
+      "native_timestamps_returned": false,
+      "languages": {
+        "zh": {
+          "clips": 25,
+          "audio_s": 298.86,
+          "wall_s": 31.827,
+          "rtf": 0.1065,
+          "cer_pct": 11.31,
+          "edits": 123,
+          "denom": 1088,
+          "no_gloss_cer_pct": 4.56,
+          "no_gloss_edits": 45,
+          "no_gloss_denom": 986
+        },
+        "ko": {
+          "clips": 25,
+          "audio_s": 325.68,
+          "wall_s": 35.829,
+          "rtf": 0.11,
+          "cer_pct": 3.94,
+          "edits": 47,
+          "denom": 1194
+        },
+        "en": {
+          "clips": 25,
+          "audio_s": 234.9,
+          "wall_s": 24.982,
+          "rtf": 0.1064,
+          "wer_pct": 5.1,
+          "edits": 26,
+          "denom": 510
+        }
+      }
+    },
+    "firered2_aed_int8_cpu": {
+      "disposition": "defer (slower, higher CER on FLEURS, no Korean, no timestamps)",
+      "runtime": "sherpa-onnx 2.0.4 CPU (8 threads)",
+      "footprint_mb": 1177.39,
+      "load_s": 5.442,
+      "peak_ws_gb": 1.842,
+      "peak_vram_mb": 0,
+      "native_timestamps_returned": false,
+      "languages": {
+        "zh": {
+          "clips": 25,
+          "audio_s": 298.86,
+          "wall_s": 176.539,
+          "rtf": 0.5907,
+          "cer_pct": 15.35,
+          "edits": 167,
+          "denom": 1088,
+          "clips_with_timestamps": 0,
+          "no_gloss_cer_pct": 9.03,
+          "no_gloss_edits": 89,
+          "no_gloss_denom": 986
+        },
+        "en": {
+          "clips": 25,
+          "audio_s": 234.9,
+          "wall_s": 168.719,
+          "rtf": 0.7183,
+          "wer_pct": 9.22,
+          "edits": 47,
+          "denom": 510,
+          "clips_with_timestamps": 0
+        }
+      }
+    },
+    "firered2_ctc_int8_cpu": {
+      "disposition": "defer (lower accuracy on FLEURS, no Korean)",
+      "runtime": "sherpa-onnx 2.0.4 CPU (8 threads)",
+      "footprint_mb": 739.92,
+      "load_s": 2.156,
+      "peak_ws_gb": 1.052,
+      "peak_vram_mb": 0,
+      "native_timestamps_returned": true,
+      "languages": {
+        "zh": {
+          "clips": 25,
+          "audio_s": 298.86,
+          "wall_s": 98.649,
+          "rtf": 0.3301,
+          "cer_pct": 17.19,
+          "edits": 187,
+          "denom": 1088,
+          "clips_with_timestamps": 25,
+          "no_gloss_cer_pct": 10.55,
+          "no_gloss_edits": 104,
+          "no_gloss_denom": 986
+        },
+        "en": {
+          "clips": 25,
+          "audio_s": 234.9,
+          "wall_s": 74.21,
+          "rtf": 0.3159,
+          "wer_pct": 27.25,
+          "edits": 139,
+          "denom": 510,
+          "clips_with_timestamps": 25
+        }
+      }
+    },
+    "rumble2_flash_int8_cpu": {
+      "disposition": "reject tested configuration (repetition loops and hallucinations in sherpa-onnx 2.0.4; does not establish upstream model defect)",
+      "runtime": "sherpa-onnx 2.0.4 CPU (8 threads)",
+      "footprint_mb": 617.72,
+      "load_s": 2.972,
+      "peak_ws_gb": 1.816,
+      "peak_vram_mb": 0,
+      "native_timestamps_returned": false,
+      "languages": {
+        "zh": {
+          "clips": 25,
+          "audio_s": 298.86,
+          "wall_s": 84.454,
+          "rtf": 0.2826,
+          "cer_pct": 108.27,
+          "edits": 1178,
+          "denom": 1088,
+          "clips_with_timestamps": 0,
+          "no_gloss_cer_pct": 109.84,
+          "no_gloss_edits": 1083,
+          "no_gloss_denom": 986
+        },
+        "ko": {
+          "clips": 25,
+          "audio_s": 325.68,
+          "wall_s": 105.241,
+          "rtf": 0.3231,
+          "cer_pct": 142.96,
+          "edits": 1707,
+          "denom": 1194,
+          "clips_with_timestamps": 0
+        },
+        "en": {
+          "clips": 25,
+          "audio_s": 234.9,
+          "wall_s": 44.514,
+          "rtf": 0.1895,
+          "wer_pct": 134.9,
+          "edits": 688,
+          "denom": 510,
+          "clips_with_timestamps": 0
+        }
+      }
+    }
+  }
+}
