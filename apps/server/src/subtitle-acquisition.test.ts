@@ -269,6 +269,47 @@ describe('transcript store and staleness', () => {
     expect(fs.readdirSync(cacheDir).some((n) => n.endsWith('.tmp'))).toBe(false);
   });
 
+  it('keeps a pinned transcript through cache cleanup and a restart, with its source file gone', async () => {
+    const { dir, cacheDir } = setup();
+    const pinnedDir = path.join(dir, 'review', 'acquired');
+    fs.writeFileSync(path.join(dir, 'a.srt'), SRT);
+    fs.writeFileSync(path.join(dir, 'b.srt'), SRT.replace('overlaps', 'a different'));
+    const store = new TranscriptStore({ cacheDir, pinnedDir });
+    const kept = store.put(await acquire(path.join(dir, 'a.srt')));
+    const unpinned = store.put(await acquire(path.join(dir, 'b.srt')));
+    expect(store.pin(kept.transcript.transcriptId)).toBe(true);
+    // Pinning twice is harmless, and an unknown id cannot be pinned.
+    expect(store.pin(kept.transcript.transcriptId)).toBe(true);
+    expect(store.pin('tr-' + '0'.repeat(32))).toBe(false);
+    expect(fs.readdirSync(pinnedDir)).toEqual([`${kept.transcript.transcriptId}.json`]);
+
+    // Cache cleanup empties everything derived; the subtitle file is gone as well.
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+    fs.rmSync(path.join(dir, 'a.srt'));
+
+    // A restart: a new store, no memory.
+    const restarted = new TranscriptStore({ cacheDir, pinnedDir });
+    expect(restarted.get(kept.transcript.transcriptId)).toEqual(kept);
+    expect(restarted.list().map((item) => item.transcript.transcriptId)).toEqual([
+      kept.transcript.transcriptId,
+    ]);
+    // It stays readable but is honestly reported as no longer matching its source.
+    expect(transcriptStatus(restarted.get(kept.transcript.transcriptId)!, assetsFor())).toBe(
+      'source-file-missing',
+    );
+    // What nobody reviewed is rebuildable, so cleanup may remove it.
+    expect(restarted.get(unpinned.transcript.transcriptId)).toBeNull();
+    expect(fs.readdirSync(pinnedDir).some((name) => name.endsWith('.tmp'))).toBe(false);
+  });
+
+  it('cannot pin without a durable directory', async () => {
+    const { dir, cacheDir } = setup();
+    fs.writeFileSync(path.join(dir, 'a.srt'), SRT);
+    const store = new TranscriptStore({ cacheDir });
+    const stored = store.put(await acquire(path.join(dir, 'a.srt')));
+    expect(store.pin(stored.transcript.transcriptId)).toBe(false);
+  });
+
   it('keeps entries in memory only when no directory is allowed', async () => {
     const { dir } = setup();
     fs.writeFileSync(path.join(dir, 'a.srt'), SRT);

@@ -361,6 +361,16 @@ describe.skipIf(!hasFfmpeg())('transcript review routes', () => {
     });
     expect(saved.status).toBe(200);
     expect(saved.body.review.version).toBe(1);
+    // The first saved correction pins the acquired transcript beside the review, so cache
+    // cleanup can never leave a review without the cues it refers to.
+    const pinned = path.join(
+      handle.currentRuntime()!.projectManager.runtimeDir,
+      'review',
+      'acquired',
+      `${transcriptId}.json`,
+    );
+    expect(fs.existsSync(pinned)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(pinned, 'utf8')).transcript.cues[0].text).toBe('你好');
 
     const stale = await api<{ error: string; currentVersion: number }>(reviewUrl(), 'PUT', {
       expectedVersion: 0,

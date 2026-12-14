@@ -5,6 +5,7 @@ import {
   planTranscriptCandidates,
   rationalTimeToSeconds,
   resolveTranscriptApply,
+  transcriptEligibility,
   type ApplyCandidate,
   type ApplyPlacement,
   type EffectiveCue,
@@ -63,6 +64,8 @@ export interface TranscriptApplication {
   readonly skipped: readonly SkippedCue[];
   /** Lines the person marked as skipped in review. */
   readonly rejected: number;
+  /** Lines not reviewed yet. They are held back, never treated as reviewed. */
+  readonly unreviewed: number;
   /** Lines that cannot be added as they are, with why; the person fixes the text or leaves them. */
   readonly leftOut: readonly ApplyCandidate[];
   readonly result: TranscriptApplyResult;
@@ -85,7 +88,7 @@ export function planTranscriptApplication(input: {
   const placements = transcriptPlacements(input.project, input.assetId).filter((placement) =>
     input.chosenClipIds.has(placement.clipId),
   );
-  const kept = input.effective.filter((item) => item.status !== 'rejected');
+  const { eligible: kept, unreviewed, rejected } = transcriptEligibility(input.effective);
   const { candidates, skipped } = planTranscriptCandidates({
     transcriptId: input.transcriptId,
     cues: kept.map((item) => item.cue),
@@ -103,7 +106,8 @@ export function planTranscriptApplication(input: {
   return {
     candidates,
     skipped,
-    rejected: input.effective.length - kept.length,
+    rejected,
+    unreviewed,
     leftOut,
     result: resolveTranscriptApply({
       candidates,

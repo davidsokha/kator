@@ -2471,6 +2471,13 @@
   background-color: var(--kator-surface-selected);
 }
 
+/* With the three original tabs, below 270px they keep their words and drop their icons. */
+@container right-bar (max-width: 270px) {
+  .kator-right-panel__bar .kator-tabs:not(:has(.kator-tab:nth-child(4))) .kator-tab svg {
+    display: none;
+  }
+}
+
 /*
  * Four tabs (Inspector, Subtitles, Transcript, Review) need about 300px with their words and
  * more with icons. The panel can be dragged from 240px to 480px wide, so the strip adapts instead
@@ -2479,27 +2486,30 @@
  * words stay in the accessible name, and each tab has a title.
  */
 @container right-bar (max-width: 380px) {
-  .kator-right-panel__bar .kator-tab svg {
+  .kator-right-panel__bar .kator-tabs:has(.kator-tab:nth-child(4)) .kator-tab svg {
     display: none;
   }
 }
 
 @container right-bar (max-width: 340px) {
-  .kator-right-panel__bar .kator-tab {
+  .kator-right-panel__bar .kator-tabs:has(.kator-tab:nth-child(4)) .kator-tab {
     padding: 0 4px;
   }
 }
 
 @container right-bar (max-width: 290px) {
-  .kator-right-panel__bar .kator-tab {
+  .kator-right-panel__bar .kator-tabs:has(.kator-tab:nth-child(4)) .kator-tab {
     position: relative;
   }
 
-  .kator-right-panel__bar .kator-tab svg {
+  .kator-right-panel__bar .kator-tabs:has(.kator-tab:nth-child(4)) .kator-tab svg {
     display: inline-block;
   }
 
-  .kator-right-panel__bar .kator-tab > span:not(.kator-tab__dot) {
+  .kator-right-panel__bar
+    .kator-tabs:has(.kator-tab:nth-child(4))
+    .kator-tab
+    > span:not(.kator-tab__dot) {
     position: absolute;
     width: 1px;
     height: 1px;

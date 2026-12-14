@@ -132,6 +132,7 @@ export {
   planTranscriptCandidates,
   resolveTranscriptApply,
   transcriptCaptionId,
+  transcriptEligibility,
   type AppliedResolution,
   type ApplyCandidate,
   type ApplyCue,
@@ -146,6 +147,7 @@ export {
   type SkippedCue,
   type TranscriptApplyCandidates,
   type TranscriptApplyResult,
+  type TranscriptEligibility,
   type UnresolvedOverlap,
 } from './transcript-apply.js';
 

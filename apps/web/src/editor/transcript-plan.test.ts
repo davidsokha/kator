@@ -63,7 +63,7 @@ const effective = (
   startMs: number,
   endMs: number,
   text = 'hello',
-  status: EffectiveCue['status'] = 'unreviewed',
+  status: EffectiveCue['status'] = 'reviewed',
 ): EffectiveCue => ({
   cue: { cueId, start: ms(startMs), end: ms(endMs), text, speaker: null },
   status,
@@ -161,6 +161,31 @@ describe('planTranscriptApplication', () => {
     ]);
     expect(plan.result.cues?.map((cue) => cue.text)).toEqual(['keep']);
     expect(plan.rejected).toBe(1);
+  });
+
+  it('adds only reviewed lines and never treats an unreviewed line as reviewed', () => {
+    const plan = apply(project(), [
+      effective('a', 12_000, 13_000, 'reviewed one'),
+      effective('b', 14_000, 15_000, 'not yet', 'unreviewed'),
+      effective('c', 16_000, 17_000, 'skipped', 'rejected'),
+    ]);
+    expect(plan.result.cues?.map((cue) => cue.text)).toEqual(['reviewed one']);
+    expect(plan.unreviewed).toBe(1);
+    expect(plan.rejected).toBe(1);
+
+    const none = apply(project(), [
+      effective('a', 12_000, 13_000, 'x', 'unreviewed'),
+      effective('b', 14_000, 15_000, 'y', 'unreviewed'),
+    ]);
+    expect(none.result.added).toEqual([]);
+    expect(none.unreviewed).toBe(2);
+    // An unreviewed line that overlaps a reviewed one is not part of the decision either.
+    const overlapping = apply(project(), [
+      effective('a', 12_000, 14_000, 'reviewed one'),
+      effective('b', 13_000, 15_000, 'not yet', 'unreviewed'),
+    ]);
+    expect(overlapping.result.unresolved).toEqual([]);
+    expect(overlapping.result.cues?.map((cue) => cue.text)).toEqual(['reviewed one']);
   });
 
   it('keeps existing subtitles exactly and does not add a line twice', () => {

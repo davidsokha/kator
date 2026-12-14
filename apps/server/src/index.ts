@@ -333,7 +333,11 @@ function transcriptStoreFor(runtime: ServerProjectRuntime): TranscriptStore {
     const cacheDir = path.join(runtimeDir, 'derived', 'transcripts');
     const relative = path.relative(path.resolve(projectDir), cacheDir);
     const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
-    store = new TranscriptStore({ cacheDir: insideProject ? null : cacheDir });
+    store = new TranscriptStore({
+      cacheDir: insideProject ? null : cacheDir,
+      // Next to the review overlay: a transcript someone has corrected is kept with their work.
+      pinnedDir: path.join(runtimeDir, 'review', 'acquired'),
+    });
     transcriptStores.set(runtime, store);
   }
   return store;
@@ -395,6 +399,8 @@ async function handleTranscriptReview(
     readonly stored: StoredTranscript | null;
     readonly status: (stored: StoredTranscript) => string;
     readonly review: TranscriptReviewStore;
+    /** Keeps the acquired transcript durably before a review that refers to it is stored. */
+    readonly pin: (transcriptId: string) => boolean;
   },
 ): Promise<void> {
   const fail = (code: TranscriptReviewErrorCode, currentVersion: number | null = null) =>
@@ -426,6 +432,8 @@ async function handleTranscriptReview(
     // A transcript whose asset or file changed is read-only until it is acquired again.
     if (input.status(stored) !== 'current')
       throw new TranscriptReviewError('REVIEW_TRANSCRIPT_STALE');
+    if (edits.length > 0 && !input.pin(stored.transcript.transcriptId))
+      throw new TranscriptReviewError('REVIEW_STORAGE_UNAVAILABLE');
     writeJson(res, 200, {
       review: input.review.update(stored.transcript, expectedVersion, edits),
       status: 'current',
@@ -495,6 +503,7 @@ async function handleTranscripts(
       stored: store.get(reviewMatch[1]),
       status: (stored) => transcriptStatus(stored, assets),
       review: transcriptReviewFor(runtime),
+      pin: (transcriptId) => store.pin(transcriptId),
     });
     return;
   }

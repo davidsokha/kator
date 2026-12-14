@@ -104,25 +104,35 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
       'ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា',
     ]);
 
-    // Correct one line, mark another reviewed.
+    // Nothing is added until lines are marked reviewed: an unreviewed line is never assumed good.
+    const section = page.getByRole('region', { name: 'Add to subtitles' });
+    await expect(
+      section.getByText(/0 subtitles would be added · 4 not reviewed yet/),
+    ).toBeVisible();
+    await expect(section.getByText(/Only lines marked Reviewed are added/)).toBeVisible();
+    await expect(section.locator('.kator-btn--primary')).toBeDisabled();
+
+    // Correct one line, then mark three reviewed. The fourth stays unreviewed.
     const first = page.getByLabel('Text at 0:00.50');
     await first.fill('Hello, and welcome');
     await first.blur();
     await expect(page.getByLabel('Text at 0:00.50')).toHaveValue('Hello, and welcome');
     await expect(page.getByText('As read')).toBeVisible();
-    const second = page.getByLabel('Text at 0:01.00').locator('xpath=ancestor::li[1]');
-    await second.getByRole('button', { name: 'Reviewed' }).click();
-    await expect(page.getByText('1 of 4 reviewed')).toBeVisible();
+    for (const time of ['0:00.50', '0:01.00', '0:02.60']) {
+      const row = page.getByLabel(`Text at ${time}`).locator('xpath=ancestor::li[1]');
+      await row.getByRole('button', { name: 'Reviewed' }).click();
+    }
+    await expect(page.getByText('3 of 4 reviewed')).toBeVisible();
+    await expect(section.getByText(/1 not reviewed yet/)).toBeVisible();
     expect(await project.revision()).toBe(base);
 
     // The overlap blocks adding until the person decides.
-    const section = page.getByRole('region', { name: 'Add to subtitles' });
     await expect(section.getByText('1 overlap to decide')).toBeVisible();
     await expect(section.getByRole('button', { name: /^Add \d+ subtitles?$/ })).toBeDisabled();
     // The Chinese line cannot be drawn, so it is reported rather than changed.
     await expect(section.getByText(/1 line is left out/)).toBeVisible();
     await section.getByLabel(/How to resolve the overlap/).selectOption({ index: 1 });
-    const add = section.getByRole('button', { name: 'Add 3 subtitles' });
+    const add = section.getByRole('button', { name: 'Add 2 subtitles' });
     await expect(add).toBeEnabled();
     await add.click();
     await expect(section.getByText(/Undo takes them back/)).toBeVisible();
@@ -132,7 +142,9 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
     expect(added).not.toBe(base);
     const captions = JSON.stringify((await project.snapshot()).document);
     expect(captions).toContain('Hello, and welcome');
-    expect(captions).toContain('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
+    expect(captions).toContain('សួស្តី អ្នកទាំងអស់គ្នា');
+    // Not reviewed, and not drawable: neither becomes a subtitle.
+    expect(captions).not.toContain('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
     expect(captions).not.toContain('你好');
 
     // Adding again adds nothing: every line is already there.
@@ -143,7 +155,7 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
     await expect.poll(() => project.revision()).not.toBe(added);
     const undone = JSON.stringify((await project.snapshot()).document);
     expect(undone).not.toContain('Hello, and welcome');
-    expect(undone).not.toContain('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
+    expect(undone).not.toContain('សួស្តី អ្នកទាំងអស់គ្នា');
 
     // The acquired transcript is exactly as it was read; the review is kept.
     const after = (await project.api('GET', `/transcripts/${summary!.transcriptId}`)).body as {
@@ -236,6 +248,63 @@ test('a changed subtitle file makes the transcript read-only and keeps the revie
       expect(base).toBeTruthy();
     } finally {
       fs.writeFileSync(path.join(subsDir, 'ep1.srt'), SRT);
+    }
+  });
+});
+
+test('a reviewed transcript survives cache cleanup, a restart and a missing subtitle file', async ({
+  page,
+}) => {
+  await withProject(async (project) => {
+    await openTranscriptTab(page);
+    await readSubtitleFile(page);
+    const first = page.getByLabel('Text at 0:00.50');
+    await first.fill('Corrected line');
+    await first.blur();
+    await expect(page.getByText('As read')).toBeVisible();
+    const row = page.getByLabel('Text at 0:00.50').locator('xpath=ancestor::li[1]');
+    await row.getByRole('button', { name: 'Reviewed' }).click();
+    await expect(page.getByText('1 of 4 reviewed')).toBeVisible();
+    const [summary] = await transcripts(project);
+    const id = summary!.transcriptId;
+
+    // Everything derived is cleaned up, the server restarts, and the subtitle file is gone.
+    const original = fs.readFileSync(path.join(subsDir, 'ep1.srt'), 'utf8');
+    await project.stop();
+    const runtime = project.runtimeDir();
+    fs.rmSync(path.join(runtime, 'derived'), { recursive: true, force: true });
+    fs.rmSync(path.join(subsDir, 'ep1.srt'));
+    try {
+      await project.start();
+      const list = await transcripts(project);
+      expect(list.map((item) => [item.transcriptId, item.status])).toEqual([
+        [id, 'source-file-missing'],
+      ]);
+      const read = (await project.api('GET', `/transcripts/${id}`)).body as {
+        transcript: { cues: { text: string }[] };
+      };
+      expect(read.transcript.cues[0]!.text).toBe('Hello and welcome');
+      const review = (await project.api('GET', `/transcripts/${id}/review`)).body as {
+        review: { cues: Record<string, { text?: string; status?: string }> };
+        status: string;
+      };
+      expect(review.status).toBe('source-file-missing');
+      expect(review.review.cues['cue-00001']).toMatchObject({
+        text: 'Corrected line',
+        status: 'reviewed',
+      });
+
+      // The page shows it the same way: readable, corrections kept, nothing editable or addable.
+      await page.reload();
+      await page.getByRole('tab', { name: 'Transcript' }).click();
+      const item = page.getByRole('button', { name: /ep1\.srt/ });
+      await expect(item.getByText('File missing')).toBeVisible();
+      await item.click();
+      await expect(page.getByLabel('Text at 0:00.50')).toHaveValue('Corrected line');
+      await expect(page.getByLabel('Text at 0:00.50')).toBeDisabled();
+      await expect(page.getByText('Read the transcript again to add its lines.')).toBeVisible();
+    } finally {
+      fs.writeFileSync(path.join(subsDir, 'ep1.srt'), original);
     }
   });
 });

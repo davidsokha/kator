@@ -817,10 +817,18 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
                       {application.skipped.some((item) => item.reason === 'already-applied')
                         ? ` · ${String(application.skipped.filter((item) => item.reason === 'already-applied').length)} already added`
                         : ''}
+                      {application.unreviewed
+                        ? ` · ${String(application.unreviewed)} not reviewed yet`
+                        : ''}
                       {application.rejected
                         ? ` · ${String(application.rejected)} skipped in review`
                         : ''}
                     </p>
+                    {application.unreviewed > 0 ? (
+                      <p className="kator-inspector-hint">
+                        Only lines marked Reviewed are added. Check a line, then press Reviewed.
+                      </p>
+                    ) : null}
                     {application.candidates.some((item) => item.notes.length > 0) ? (
                       <p className="kator-inspector-hint">
                         Times are rounded outward to whole frames. Some lines were cut to the clip's

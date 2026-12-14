@@ -91,6 +91,8 @@ function fakeApi(
   options: {
     cues?: readonly [string, number, number, string][];
     status?: TranscriptStatus;
+    /** Cue ids already marked reviewed in the stored review. Default: every line. */
+    reviewed?: readonly string[];
     saveReview?: TranscriptApi['saveReview'];
   } = {},
 ): TranscriptApi & { saveReview: ReturnType<typeof vi.fn> } {
@@ -99,6 +101,10 @@ function fakeApi(
     ['cue-00002', 3000, 4000, 'World'],
   ];
   const status = options.status ?? 'current';
+  const reviewedIds = options.reviewed ?? cues.map(([cueId]) => cueId);
+  const reviewedCues = Object.fromEntries(
+    reviewedIds.map((cueId) => [cueId, { status: 'reviewed' as const }]),
+  ) as TranscriptReview['cues'];
   const saveReview = vi.fn(
     options.saveReview ??
       ((_id: string, expected: number) => Promise.resolve({ review: review(expected + 1) })),
@@ -125,7 +131,9 @@ function fakeApi(
     ),
     get: vi.fn(() => Promise.resolve({ transcript: transcript(cues), status })),
     acquire: vi.fn(),
-    getReview: vi.fn(() => Promise.resolve({ review: review(0), status })),
+    getReview: vi.fn(() =>
+      Promise.resolve({ review: review(reviewedIds.length ? 1 : 0, reviewedCues), status }),
+    ),
     saveReview,
   };
 }
@@ -161,13 +169,13 @@ describe('TranscriptPanel', () => {
   });
 
   it('lists the lines of a transcript and counts review progress', async () => {
-    await open(fakeApi());
+    await open(fakeApi({ reviewed: [] }));
     expect(screen.getByText('0 of 2 reviewed')).toBeTruthy();
     expect((screen.getByLabelText('Text at 0:03.00') as HTMLTextAreaElement).value).toBe('World');
   });
 
   it('saves a status change against the loaded review version', async () => {
-    const api = fakeApi();
+    const api = fakeApi({ reviewed: [] });
     await open(api);
     const row = screen.getByLabelText('Text at 0:01.00').closest('li')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Reviewed' }));
@@ -178,7 +186,7 @@ describe('TranscriptPanel', () => {
   });
 
   it('saves a corrected text on blur, and an unchanged text saves nothing', async () => {
-    const api = fakeApi();
+    const api = fakeApi({ reviewed: [] });
     await open(api);
     const box = screen.getByLabelText('Text at 0:01.00');
     fireEvent.blur(box);
@@ -235,12 +243,42 @@ describe('TranscriptPanel', () => {
     expect(await screen.findByText(/Undo takes them back/)).toBeTruthy();
   });
 
+  it('adds nothing until lines are marked reviewed, and says so', async () => {
+    const api = fakeApi({ reviewed: [] });
+    const onSubmitEdit = await open(api);
+    const section = screen.getByRole('region', { name: 'Add to subtitles' });
+    expect(
+      within(section).getByText(/0 subtitles would be added · 2 not reviewed yet/),
+    ).toBeTruthy();
+    expect(within(section).getByText(/Only lines marked Reviewed are added/)).toBeTruthy();
+    const action = section.querySelector('.kator-btn--primary') as HTMLButtonElement;
+    expect(action.textContent).toBe('Add to subtitles');
+    expect(action.disabled).toBe(true);
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+
+    // Marking one line reviewed makes exactly that line addable.
+    api.saveReview.mockResolvedValueOnce({
+      review: review(1, { 'cue-00001': { status: 'reviewed' } } as never),
+    });
+    const row = screen.getByLabelText('Text at 0:01.00').closest('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Reviewed' }));
+    const add = await screen.findByRole('button', { name: 'Add 1 subtitle' });
+    expect(within(section).getByText(/1 not reviewed yet/)).toBeTruthy();
+    fireEvent.click(add);
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(1));
+    const plan = (onSubmitEdit.mock.calls as unknown as [PlannedEdit][])[0]![0];
+    expect(plan.ok && plan.commands[0]).toMatchObject({ cues: [{ text: 'Hello' }] });
+  });
+
   it('does not add lines skipped in review', async () => {
     const api = fakeApi();
     await open(api);
     // The server replies with the skip applied.
     api.saveReview.mockResolvedValueOnce({
-      review: review(1, { 'cue-00002': { status: 'rejected' } as never }),
+      review: review(2, {
+        'cue-00001': { status: 'reviewed' },
+        'cue-00002': { status: 'rejected' },
+      } as never),
     });
     const row = screen.getByLabelText('Text at 0:03.00').closest('li')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Skip' }));

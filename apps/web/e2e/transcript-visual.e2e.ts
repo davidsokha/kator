@@ -158,6 +158,12 @@ test.describe('transcript tab', () => {
     await withProject(undefined, async () => {
       await openTab(page);
       await readFile(page);
+      // Three lines are checked and marked reviewed; the fourth is not.
+      for (const time of ['0:00.50', '0:01.00', '0:02.60']) {
+        const row = page.getByLabel(`Text at ${time}`).locator('xpath=ancestor::li[1]');
+        await row.getByRole('button', { name: 'Reviewed' }).click();
+      }
+      await expect(page.getByText('3 of 4 reviewed')).toBeVisible();
       const section = page.getByRole('region', { name: 'Add to subtitles' });
       await expect(section.getByText('1 overlap to decide')).toBeVisible();
       await section.scrollIntoViewIfNeeded();

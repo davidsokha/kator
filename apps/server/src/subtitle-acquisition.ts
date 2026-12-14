@@ -396,17 +396,33 @@ const TRANSCRIPT_ID_PATTERN = /^tr-[0-9a-f]{32}$/;
 
 /**
  * Acquired transcripts kept under the machine-local derived directory. They are rebuildable from
- * a matching source, so nothing here is user work; review overlays are stored elsewhere (M1-E).
- * Ids are deterministic, so acquiring the same source again replaces the entry with identical
- * content. When the directory is not allowed (inside the project folder) entries stay in memory
- * for the life of the process.
+ * a matching source, so by themselves nothing here is user work. Once a person has reviewed a
+ * transcript, the corrections refer to its exact cues, and a changed or missing source file can
+ * no longer rebuild them: `pin` therefore also keeps a copy beside the review overlay, in a
+ * durable directory that cache cleanup never touches, and reads fall back to it. Ids are
+ * deterministic, so acquiring the same source again replaces the cache entry with identical
+ * content. When the cache directory is not allowed (inside the project folder) unpinned entries
+ * stay in memory for the life of the process.
  */
 export class TranscriptStore {
   readonly #dir: string | null;
+  readonly #pinnedDir: string | null;
   readonly #memory = new Map<string, StoredTranscript>();
 
-  constructor(options: { cacheDir: string | null }) {
+  constructor(options: { cacheDir: string | null; pinnedDir?: string | null }) {
     this.#dir = options.cacheDir;
+    this.#pinnedDir = options.pinnedDir ?? null;
+  }
+
+  /**
+   * Keeps the acquired transcript durably, for as long as a review refers to it. Returns false
+   * when it is unknown or cannot be written; the caller must then refuse to store a review.
+   */
+  pin(id: string): boolean {
+    const entry = this.get(id);
+    if (!entry || !this.#pinnedDir) return false;
+    if (this.#readFile(this.#pinnedFile(id), id)) return true;
+    return this.#writeFile(this.#pinnedFile(id), entry);
   }
 
   /** Stores a transcript, linking it to the earlier one for the same source. */
@@ -431,7 +447,7 @@ export class TranscriptStore {
       acquiredAt: existing?.acquiredAt ?? new Date().toISOString(),
     };
     this.#memory.set(id, stored);
-    this.#writeFile(stored);
+    if (this.#dir) this.#writeFile(path.join(this.#dir, `${id}.json`), stored);
     return stored;
   }
 
@@ -439,16 +455,19 @@ export class TranscriptStore {
     if (!TRANSCRIPT_ID_PATTERN.test(id)) return null;
     const cached = this.#memory.get(id);
     if (cached) return cached;
-    const read = this.#readFile(id);
+    const read =
+      (this.#dir ? this.#readFile(path.join(this.#dir, `${id}.json`), id) : null) ??
+      (this.#pinnedDir ? this.#readFile(this.#pinnedFile(id), id) : null);
     if (read) this.#memory.set(id, read);
     return read;
   }
 
   list(): StoredTranscript[] {
     const ids = new Set(this.#memory.keys());
-    if (this.#dir) {
+    for (const dir of [this.#dir, this.#pinnedDir]) {
+      if (!dir) continue;
       try {
-        for (const name of fs.readdirSync(this.#dir)) {
+        for (const name of fs.readdirSync(dir)) {
           const id = name.replace(/\.json$/, '');
           if (name.endsWith('.json') && TRANSCRIPT_ID_PATTERN.test(id)) ids.add(id);
           if (ids.size >= MAX_STORED_TRANSCRIPTS) break;
@@ -463,13 +482,11 @@ export class TranscriptStore {
       .sort((a, b) => b.acquiredAt.localeCompare(a.acquiredAt));
   }
 
-  #file(id: string): string | null {
-    return this.#dir ? path.join(this.#dir, `${id}.json`) : null;
+  #pinnedFile(id: string): string {
+    return path.join(this.#pinnedDir ?? '', `${id}.json`);
   }
 
-  #readFile(id: string): StoredTranscript | null {
-    const file = this.#file(id);
-    if (!file) return null;
+  #readFile(file: string, id: string): StoredTranscript | null {
     try {
       const entry = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<StoredTranscript> | null;
       if (
@@ -487,16 +504,22 @@ export class TranscriptStore {
     return null;
   }
 
-  #writeFile(entry: StoredTranscript): void {
-    const file = this.#file(entry.transcript.transcriptId);
-    if (!file) return;
+  #writeFile(file: string, entry: StoredTranscript): boolean {
     const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(temp, JSON.stringify(entry), { mode: 0o600 });
+      const handle = fs.openSync(temp, 'w', 0o600);
+      try {
+        fs.writeFileSync(handle, JSON.stringify(entry));
+        fs.fsyncSync(handle);
+      } finally {
+        fs.closeSync(handle);
+      }
       fs.renameSync(temp, file);
+      return true;
     } catch {
       fs.rmSync(temp, { force: true });
+      return false;
     }
   }
 }
