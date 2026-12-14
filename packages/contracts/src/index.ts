@@ -49,4 +49,5 @@ export interface ServerHealth {
 export * from './diagnostics.js';
 export * from './gate3.js';
 export * from './stream-inventory.js';
+export * from './audio-artifact.js';
 export * from './ui-transport.js';

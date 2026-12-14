@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
@@ -23,6 +24,13 @@ import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
+import {
+  AudioExtractionStore,
+  MEDIA_AUDIO_FILE_ROUTE,
+  MEDIA_AUDIO_ROUTE,
+  serveMediaAudio,
+  serveMediaAudioFile,
+} from './audio-extraction.js';
 import {
   MEDIA_STREAMS_ROUTE,
   StreamInventoryStore,
@@ -276,6 +284,25 @@ function streamInventoryFor(runtime: ServerProjectRuntime): StreamInventoryStore
     const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
     store = new StreamInventoryStore({ cacheDir: insideProject ? null : cacheDir });
     streamInventoryStores.set(runtime, store);
+  }
+  return store;
+}
+
+const audioExtractionStores = new WeakMap<ServerProjectRuntime, AudioExtractionStore>();
+
+function audioExtractionFor(runtime: ServerProjectRuntime): AudioExtractionStore {
+  let store = audioExtractionStores.get(runtime);
+  if (!store) {
+    const { projectDir, runtimeDir } = runtime.projectManager;
+    const runtimeCache = path.join(runtimeDir, 'derived', 'audio');
+    const relative = path.relative(path.resolve(projectDir), runtimeCache);
+    const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
+    // Extracted audio is private, rebuildable and large: never inside the project folder.
+    const cacheDir = insideProject
+      ? path.join(os.tmpdir(), 'kator-derived-cache', 'audio')
+      : runtimeCache;
+    store = new AudioExtractionStore({ cacheDir, inventory: streamInventoryFor(runtime) });
+    audioExtractionStores.set(runtime, store);
   }
   return store;
 }
@@ -1233,6 +1260,28 @@ export function handleLocalRequest(
     return;
   }
 
+  // Extracted audio (analysis and editing profiles), prepared on demand behind the asset grant.
+  const audioFileMatch = runtime ? MEDIA_AUDIO_FILE_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  const audioMatch = runtime ? MEDIA_AUDIO_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  const audioRoute = audioFileMatch ?? audioMatch;
+  if (runtime && audioRoute?.[1] && audioRoute[2]) {
+    try {
+      const input = {
+        url: new URL(req.url ?? '/', 'http://kator.invalid'),
+        metadata: runtime.projectManager.readState().metadata,
+        projectId: audioRoute[1],
+        assetId: audioRoute[2],
+        signer: mediaSignerFor(runtime),
+        store: audioExtractionFor(runtime),
+      };
+      if (audioFileMatch) serveMediaAudioFile(req, res, input);
+      else serveMediaAudio(req, res, input);
+    } catch {
+      if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+    }
+    return;
+  }
+
   // Thumbnails and filmstrip sprites, also behind the per-asset grant.
   const framesMatch = runtime ? MEDIA_FRAMES_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && framesMatch?.[1] && framesMatch[2] && framesMatch[3]) {
@@ -1408,6 +1457,7 @@ export function handleLocalRequest(
 async function stopRuntime(runtime: ServerProjectRuntime): Promise<void> {
   await cancelProjectMediaJobsAndWait(runtime.projectManager);
   await mediaExportManagers.get(runtime)?.cancelAllAndWait();
+  await audioExtractionStores.get(runtime)?.cancelAll();
   // Kill running ffmpeg work first, so its pending requests finish and do not hold the
   // server open.
   mediaFrameServices.get(runtime)?.close();
