@@ -45,7 +45,9 @@
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-compact-chromium-linux.png": {
       "sha256": "28c8fd9e0cdd8570a2c6308ad1e52a111af13af4a4ba3f75cc1cc2c4f3b5dbe1",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-conflict-chromium-linux.png": {
       "sha256": "941000c83052ae3862a29956b7a61900c8025c568e177ed662b2d284cb40e860",
@@ -73,7 +75,9 @@
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-picker-chromium-linux.png": {
       "sha256": "501b318ae41f820a51be3af492e7528bb4bceba090d15e786ccce1c559d1a1f1",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/transcript-visual.e2e.ts/transcript-populated-chromium-linux.png": {
       "sha256": "9ce7872f4dc79e526d3858df6b588721cf2ac31d8571bed66f467d616d29bd7e",
