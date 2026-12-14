@@ -125,6 +125,52 @@ export {
 } from './captions.js';
 
 export {
+  MAX_APPLIED_CAPTIONS,
+  effectiveTranscriptCues,
+  frameOfMs,
+  frameStartMs,
+  planTranscriptCandidates,
+  resolveTranscriptApply,
+  transcriptCaptionId,
+  transcriptEligibility,
+  type AppliedResolution,
+  type ApplyCandidate,
+  type ApplyCue,
+  type ApplyPlacement,
+  type ApplyTimebase,
+  type EffectiveCue,
+  type CandidateNote,
+  type CandidateProblem,
+  type CandidateProblemCode,
+  type OverlapParty,
+  type OverlapResolution,
+  type SkippedCue,
+  type TranscriptApplyCandidates,
+  type TranscriptApplyResult,
+  type TranscriptEligibility,
+  type UnresolvedOverlap,
+} from './transcript-apply.js';
+
+export {
+  MAX_SUBTITLE_BYTES,
+  MAX_TRANSCRIPT_CUES,
+  MAX_TRANSCRIPT_CUE_CHARS,
+  MAX_TRANSCRIPT_SPEAKER_CHARS,
+  SUBTITLE_PARSER_VERSION,
+  SubtitleParseError,
+  decodeSubtitleBytes,
+  parseAssSource,
+  parseSrtSource,
+  parseSubtitleSource,
+  parseVttSource,
+  shiftSubtitleCues,
+  subtitleFormatForExtension,
+  type ParsedSubtitleCue,
+  type ParsedSubtitles,
+  type SubtitleParseErrorCode,
+} from './subtitle-sources.js';
+
+export {
   MASK_MIN_SIDE,
   DEFAULT_FRAMING,
   DUCK_ATTR,

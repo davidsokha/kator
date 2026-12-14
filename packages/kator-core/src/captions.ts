@@ -20,7 +20,7 @@ export const MAX_CAPTION_CHARS = 240;
 export const MAX_CAPTION_LINES = 4;
 export const MIN_CAPTION_MS = 100;
 export const MAX_SPEAKER_CHARS = 40;
-const MAX_TIMELINE_MS = 24 * 60 * 60 * 1000;
+export const MAX_TIMELINE_MS = 24 * 60 * 60 * 1000;
 
 /** Bottom position clears the Facebook Reels caption and button area. */
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
@@ -259,10 +259,10 @@ export interface SrtParseResult {
   readonly warnings: readonly string[];
 }
 
-const SRT_TIME_RE =
+export const SRT_TIME_RE =
   /^\s*(?:(\d{1,3}):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(?:(\d{1,3}):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})/;
 
-function srtMs(h: string | undefined, m: string, s: string, ms: string): number {
+export function srtMs(h: string | undefined, m: string, s: string, ms: string): number {
   return (
     Number(h ?? 0) * 3_600_000 + Number(m) * 60_000 + Number(s) * 1000 + Number(ms.padEnd(3, '0'))
   );

@@ -12,6 +12,7 @@ import {
   DropdownMenu,
   InlineError,
   Input,
+  Modal,
   Notice,
   NumberField,
   Popover,
@@ -23,6 +24,7 @@ import {
   ToggleButton,
 } from './primitives.js';
 import { ComponentGallery } from './gallery/ComponentGallery.js';
+import { ProjectStart } from '../editor/ProjectStart.js';
 import { isDevGalleryRequested } from './gallery/route.js';
 
 function hexLuminance(hex: string): number {
@@ -349,5 +351,44 @@ describe('Dev-only ComponentGallery gating and rendering', () => {
     expect(document.documentElement.dataset['theme']).toBe('light');
     fireEvent.click(screen.getByRole('button', { name: 'Dark' }));
     expect(document.documentElement.dataset['theme']).toBe('dark');
+  });
+});
+
+describe('PR C workspace consolidation parity', () => {
+  it('F-10: ProjectStart uses identical md Input and Button sizing standalone and inside Modal', () => {
+    const props = {
+      library: null,
+      listFolder: vi.fn(async () => ({
+        path: '/tmp',
+        name: 'tmp',
+        parent: null,
+        entries: [],
+        truncated: false,
+        roots: [],
+      })),
+      onCreate: vi.fn(async () => {}),
+      onOpen: vi.fn(async () => {}),
+    };
+
+    const { unmount } = render(
+      <main className="kator-start-page">
+        <ProjectStart {...props} />
+      </main>,
+    );
+    const standaloneInputClass = screen.getByRole('textbox', { name: 'Project name' }).className;
+    const standaloneBtnClass = screen.getByRole('button', { name: 'Create project' }).className;
+    expect(standaloneInputClass).toContain('kator-input--md');
+    expect(standaloneBtnClass).toContain('kator-btn--md');
+    unmount();
+
+    render(
+      <Modal open onClose={() => {}} title="Projects">
+        <ProjectStart {...props} />
+      </Modal>,
+    );
+    const modalInputClass = screen.getByRole('textbox', { name: 'Project name' }).className;
+    const modalBtnClass = screen.getByRole('button', { name: 'Create project' }).className;
+    expect(modalInputClass).toBe(standaloneInputClass);
+    expect(modalBtnClass).toBe(standaloneBtnClass);
   });
 });

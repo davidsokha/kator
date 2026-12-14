@@ -43,6 +43,70 @@
       "approvedBy": "David Sokha (owner)",
       "approvedAt": "2026-12-13"
     },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-compact-chromium-linux.png": {
+      "sha256": "28c8fd9e0cdd8570a2c6308ad1e52a111af13af4a4ba3f75cc1cc2c4f3b5dbe1",
+      "status": "pending-owner-review"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-conflict-chromium-linux.png": {
+      "sha256": "941000c83052ae3862a29956b7a61900c8025c568e177ed662b2d284cb40e860",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "7474e633926f94ca6f66c4f3ff163bf0d0bb912b",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-empty-chromium-linux.png": {
+      "sha256": "ed2527e98f31d25eda8216bed8376f7d4f379de6f505b994bf384201d009bd7c",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-overlap-chromium-linux.png": {
+      "sha256": "280985bd6aa2a1dc6d6ebbb22401dbd4c3e3d7bcd5c467527b1bf54371e97760",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-picker-chromium-linux.png": {
+      "sha256": "501b318ae41f820a51be3af492e7528bb4bceba090d15e786ccce1c559d1a1f1",
+      "status": "pending-owner-review"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-populated-chromium-linux.png": {
+      "sha256": "9ce7872f4dc79e526d3858df6b588721cf2ac31d8571bed66f467d616d29bd7e",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "7474e633926f94ca6f66c4f3ff163bf0d0bb912b",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-stale-chromium-linux.png": {
+      "sha256": "b84fb5b257dd56e29275f29fb5d984cb9325f3fa020fbcb9f48eb904134a68a4",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "7474e633926f94ca6f66c4f3ff163bf0d0bb912b",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-tabs-narrow-chromium-linux.png": {
+      "sha256": "6cde39d9249b27d34b6e74224545099d1f89b53ac9330411d64de34cd3e9ad6c",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
+    },
+    "__screenshots__/transcript-visual.e2e.ts/transcript-tracks-chromium-linux.png": {
+      "sha256": "86a60c91664f7bb23abebf8920fdc7cad4352df87a7c2f4d2c935c235cb9ec3b",
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14",
+      "reviewedCommit": "3a828b03a78ee70f6e8ec1db8eac376bee382dc3",
+      "recordedBy": "Claude, on the owner's written instruction after the owner's review of these files at that commit"
+    },
     "__screenshots__/visual.e2e.ts/agent-error-compact-chromium-linux.png": {
       "sha256": "811897614119a783932ba191d119ce7cee434a6703178ee85ed45cce9cc4a7ed",
       "status": "approved",

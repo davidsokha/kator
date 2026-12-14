@@ -14,6 +14,7 @@ import {
 import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
 import { EditorShell } from './editor/EditorShell.js';
+import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
@@ -260,6 +261,26 @@ export function App() {
         ? new KatorAgentRpcClient({ baseUrl: serverUrl, capabilityToken: token })
         : null,
     [token, serverUrl],
+  );
+
+  // Transcript calls of the open project; a new object only when the project or connection changes.
+  const transcriptProjectId = projectSnap?.metadata.projectId ?? null;
+  const transcriptApi = useMemo<TranscriptApi | undefined>(
+    () =>
+      client && transcriptProjectId
+        ? {
+            listFolder: (dir, files) => client.listFolder(dir, files),
+            sources: (assetId) => client.listSubtitleSources(transcriptProjectId, assetId),
+            list: () => client.listTranscripts(transcriptProjectId),
+            get: (id) => client.getTranscript(transcriptProjectId, id),
+            acquire: (assetId, source) =>
+              client.acquireTranscript(transcriptProjectId, assetId, source),
+            getReview: (id) => client.getTranscriptReview(transcriptProjectId, id),
+            saveReview: (id, version, edits) =>
+              client.saveTranscriptReview(transcriptProjectId, id, version, edits),
+          }
+        : undefined,
+    [client, transcriptProjectId],
   );
 
   // Agent UI commands (seek, select, open a tab) reach this window only. The id is new on every
@@ -1595,7 +1616,7 @@ export function App() {
         client && (projectSnap || library)
           ? {
               library,
-              listFolder: (dir) => client.listFolder(dir),
+              listFolder: (dir, files) => client.listFolder(dir, files),
               onCreate: async (input) => {
                 assertCanSwitchProject();
                 await showOpenedProject((await client.createProject(input)).projectId);
@@ -1613,6 +1634,7 @@ export function App() {
           ? { progress: importProgress, onImport: handleImportMedia }
           : undefined
       }
+      transcripts={transcriptApi}
       agentSettings={agentSettingsConfig}
       requestedSettings={requestedSettings}
     />

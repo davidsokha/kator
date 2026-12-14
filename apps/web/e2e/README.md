@@ -11,12 +11,12 @@ Gate 4 workspace fixtures and browser interaction tests. They run in Chromium th
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `pnpm --filter @kator/web test:e2e` | Runs every spec, then checks the baseline manifest. It never writes a baseline, because `updateSnapshots: 'none'` makes a missing or changed baseline fail. |
+| Command                                              | What it does                                                                                                                                                                                                                            |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm --filter @kator/web test:e2e`                  | Runs every spec, then checks the baseline manifest. It never writes a baseline, because `updateSnapshots: 'none'` makes a missing or changed baseline fail.                                                                             |
 | `pnpm --filter @kator/web test:e2e:update-baselines` | Regenerates screenshot candidates for `visual.e2e.ts` and `template-visual.e2e.ts` and records new or changed files in `baselines.json` as `pending-owner-review`. Run it only for an intended UI change, then ask the owner to review. |
-| `pnpm --filter @kator/web baselines:check` | Checks the manifest without a browser. `pnpm test` runs the same check. |
-| `node e2e/check-baselines.mjs --require-approved` | Also fails while any baseline is still pending review. |
+| `pnpm --filter @kator/web baselines:check`           | Checks the manifest without a browser. `pnpm test` runs the same check.                                                                                                                                                                 |
+| `node e2e/check-baselines.mjs --require-approved`    | Also fails while any baseline is still pending review.                                                                                                                                                                                  |
 
 ## What runs
 
@@ -55,6 +55,22 @@ The current 24 baselines were approved by the owner on 2026-12-10 after reviewin
 [`template-visual.e2e.ts`](template-visual.e2e.ts) adds six template baselines (Gate 5 PR D): the editorial title, lower third and callout as the preview monitor shows them on a 1920×1080 and a 1080×1920 stage. The templates are placed after the footage, so the capture shows the template layer alone and does not depend on video decoding. The owner approved all six on 2026-12-11 after reviewing the files at `c964f0a`; with the 24 above, 30 baselines are approved.
 
 The interface redesign on the `t3/ux-ui-design-workstream` branch changed every screenshot. The owner approved the full replacement set, 31 baselines, on 2026-12-13. The later sidebar, icon and header redesign changed 24 of them; the owner approved those on 2026-12-14 after reviewing before and after captures at `899c749`.
+
+## Transcript tab (M1-E)
+
+[`transcript.e2e.ts`](transcript.e2e.ts) runs the real server and Chromium end to end: subtitle file picker, review, overlap resolution, adding subtitles as one revision, undo, an unchanged acquired transcript, stale review version, stale project revision, and a changed subtitle file. It sets `KATOR_MEDIA_ROOTS` to the run folder so the file browser may show the subtitle files it writes there, and restores it afterwards. [`transcript-visual.e2e.ts`](transcript-visual.e2e.ts) adds nine baselines (empty, file picker, embedded tracks, populated with Chinese and Khmer text, overlap, stale, version conflict, 900×670 window, narrowest tab strip). They are approved (see below). The file picker baseline masks the folder path, which holds the machine's temporary folder. The Khmer and Chinese text uses the system's Noto fonts; the baselines are Linux-specific like the others.
+
+## Right-panel tab strip baselines (M1-E)
+
+The Transcript tab makes the right panel's tab strip four tabs wide, which is an intended visual change. On 2026-12-14, on top of `4ef45ed` plus the M1-E correctness follow-up, the three baseline-producing specs were regenerated (`playwright test visual.e2e.ts template-visual.e2e.ts proposal-review.e2e.ts --update-snapshots=all`, Chromium 1243, Linux, same fonts) with the comparison tolerance unchanged. Each regenerated file was compared with its committed version pixel by pixel. Findings:
+
+- **Changed on purpose (19 files):** `populated`, `selected-clip`, `locked-track`, `missing-media` (compact and standard; `populated` also wide), `resized` (compact, standard, wide), `agent-idle`, `agent-error`, `agent-running` (compact and standard) and `proposal-review-standard`. Every one differs in the tab strip row (about 2,700 pixels for the narrower label-only strip, about 4,500 where the panel was dragged wider). They were recorded as `pending-owner-review` and approved by the owner afterwards (see below).
+- **Noise outside the strip, not caused by this change:** about 1,000 pixels in four of those files (the three `agent-*-standard` shots and `proposal-review-standard`), from clip thumbnails whose frame-counter digit differs between runs and from the randomly generated proposal id text, plus a few single pixels in two more. They are inside the existing tolerance and are only a reason to look at those four files together with the strip.
+- **Not changed (byte for byte):** all three `empty` shots (the three-tab strip keeps its icons and words: the new narrowing rules apply only to a four-tab strip), both `collapsed` shots (no strip; a regeneration differed only by noise and was discarded), and all six template shots.
+
+On 2026-12-14 the owner reviewed all 28 candidates at commit `3a828b0` (the 9 Transcript screenshots and the 19 regenerated workspace screenshots above) and approved them, accepting the documented thumbnail and proposal-id noise and keeping the comparison tolerance unchanged. The manifest records each approval as the owner's, with `reviewedCommit`, and `recordedBy` states that Claude wrote the entries on the owner's written instruction. With the 12 unchanged approved files, all 40 baselines are approved.
+
+**Re-render on top of the design-system work (2026-12-14, after #67 to #74 merged).** The owner's approval above covered files rendered before the design-system PRs (#72, #76, #77) reached `main`. After merging `main` into the M1-E branch, the same specs were rendered again and compared with the committed files. The same 19 workspace screenshots differ in the tab strip, and `proposal-review-standard` also differs elsewhere (about 7,300 pixels in the search placeholder, proposal id text and Restore button, from the design-system changes that `main` never re-rendered it for). Four Transcript screenshots (`populated`, `stale`, `conflict`, `compact`) moved by a few pixels in the ghost button text. Because these are different pixels from what was approved, they were `pending-owner-review` again (23 files) until the owner reviewed them (including a before-and-after comparison of `proposal-review-standard`) and approved all 23 at commit `7474e633926f94ca6f66c4f3ff163bf0d0bb912b` on 2026-12-14; the manifest records that commit and that Claude wrote the entries on the owner's written instruction. All 40 baselines are now approved. The five unchanged Transcript screenshots keep their approval at `3a828b0`, and the other 12 approved baselines are untouched. `collapsed-wide` differed by 5 pixels of noise and was left as it is on `main`. Comparison tolerance is unchanged.
 
 ## Subtitle and timeline regression evidence
 

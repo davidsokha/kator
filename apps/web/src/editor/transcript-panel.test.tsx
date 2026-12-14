@@ -1,0 +1,390 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SourceTranscript, TranscriptReview, TranscriptStatus } from '@kator/contracts';
+import { createRationalTime } from '@kator/core';
+import { KatorRpcError } from '../agent-client.js';
+import type { PlannedEdit } from './edit-planning.js';
+import { describeTranscriptError, TranscriptPanel, type TranscriptApi } from './TranscriptPanel.js';
+import type { WorkspaceProjectView } from './workspace-store.js';
+
+const ms = (value: number) => createRationalTime(String(value), 1000, 1);
+const frames = (value: number) => createRationalTime(String(value), 30, 1);
+const TRANSCRIPT_ID = 'tr-0123456789abcdef';
+
+const PROJECT: WorkspaceProjectView = {
+  projectId: 'p1',
+  projectName: 'P',
+  revision: 'rev-0001',
+  fpsNumerator: 30,
+  fpsDenominator: 1,
+  media: [
+    {
+      id: 'm1',
+      name: 'drama.mp4',
+      kind: 'video',
+      durationSeconds: 60,
+      timebaseNumerator: 30,
+      timebaseDenominator: 1,
+      status: 'ready',
+    },
+  ],
+  tracks: [
+    { id: 'v1', label: 'V1', kind: 'video', locked: false, hidden: false, muted: false },
+    { id: 't1', label: 'Subs', kind: 'captions', locked: false, hidden: false, muted: false },
+  ],
+  clips: [
+    {
+      id: 'c1',
+      mediaId: 'm1',
+      trackId: 'v1',
+      label: 'Ep 1',
+      startTime: frames(0),
+      durationTime: frames(300),
+      sourceIn: frames(0),
+      sourceOut: frames(300),
+      locked: false,
+      missing: false,
+    },
+  ],
+};
+
+function transcript(cues: readonly [string, number, number, string][]): SourceTranscript {
+  return {
+    schemaVersion: 'kator.source-transcript.v1',
+    transcriptId: TRANSCRIPT_ID,
+    supersedes: null,
+    asset: { assetId: 'm1', sha256: 'a'.repeat(64) },
+    origin: {
+      kind: 'external-file',
+      fileSha256: 'b'.repeat(64),
+      format: 'srt',
+      offset: null,
+      parserVersion: 'p1',
+    },
+    language: { tag: 'en', basis: 'user' },
+    timePrecision: { rateNumerator: 1000, rateDenominator: 1 },
+    cues: cues.map(([cueId, start, end, text], ordinal) => ({
+      cueId,
+      ordinal,
+      start: ms(start),
+      end: ms(end),
+      text,
+      speaker: null,
+    })),
+    report: { dropped: 0, ignoredConstructs: {}, warnings: [], truncated: false },
+    contentHash: 'c'.repeat(64),
+  };
+}
+
+function review(version: number, cues: TranscriptReview['cues'] = {}): TranscriptReview {
+  return {
+    schemaVersion: 'kator.transcript-review.v1',
+    transcriptId: TRANSCRIPT_ID,
+    baseContentHash: 'c'.repeat(64),
+    version,
+    cues,
+  };
+}
+
+function fakeApi(
+  options: {
+    cues?: readonly [string, number, number, string][];
+    status?: TranscriptStatus;
+    /** Cue ids already marked reviewed in the stored review. Default: every line. */
+    reviewed?: readonly string[];
+    saveReview?: TranscriptApi['saveReview'];
+  } = {},
+): TranscriptApi & { saveReview: ReturnType<typeof vi.fn> } {
+  const cues = options.cues ?? [
+    ['cue-00001', 1000, 2000, 'Hello'],
+    ['cue-00002', 3000, 4000, 'World'],
+  ];
+  const status = options.status ?? 'current';
+  const reviewedIds = options.reviewed ?? cues.map(([cueId]) => cueId);
+  const reviewedCues = Object.fromEntries(
+    reviewedIds.map((cueId) => [cueId, { status: 'reviewed' as const }]),
+  ) as TranscriptReview['cues'];
+  const saveReview = vi.fn(
+    options.saveReview ??
+      ((_id: string, expected: number) => Promise.resolve({ review: review(expected + 1) })),
+  );
+  return {
+    listFolder: vi.fn(() =>
+      Promise.resolve({ path: '/subs', parent: null, entries: [], roots: [] } as never),
+    ),
+    sources: vi.fn(() => Promise.resolve([])),
+    list: vi.fn(() =>
+      Promise.resolve([
+        {
+          transcriptId: TRANSCRIPT_ID,
+          assetId: 'm1',
+          origin: { kind: 'external-file' as const, format: 'srt', sourceName: 'ep1.srt' },
+          language: { tag: 'en', basis: 'user' },
+          cueCount: cues.length,
+          dropped: 0,
+          supersedes: null,
+          status,
+          acquiredAt: '2026-12-14T00:00:00.000Z',
+        },
+      ]),
+    ),
+    get: vi.fn(() => Promise.resolve({ transcript: transcript(cues), status })),
+    acquire: vi.fn(),
+    getReview: vi.fn(() =>
+      Promise.resolve({ review: review(reviewedIds.length ? 1 : 0, reviewedCues), status }),
+    ),
+    saveReview,
+  };
+}
+
+async function open(
+  api: TranscriptApi,
+  onSubmitEdit = vi.fn(() => Promise.resolve({})),
+  disabled = false,
+) {
+  render(
+    <TranscriptPanel
+      project={PROJECT}
+      api={api}
+      disabled={disabled}
+      onSubmitEdit={onSubmitEdit as (plan: PlannedEdit) => Promise<unknown>}
+    />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: /ep1\.srt/ }));
+  await screen.findByLabelText('Text at 0:01.00');
+  return onSubmitEdit;
+}
+
+afterEach(() => cleanup());
+
+describe('TranscriptPanel', () => {
+  it('shows an empty state and no review before anything is read', async () => {
+    const api = fakeApi();
+    (api.list as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    expect(await screen.findByText('No transcripts yet')).toBeTruthy();
+    expect(screen.queryByText('Add to subtitles')).toBeNull();
+    expect(await screen.findByText('This video has no subtitle tracks.')).toBeTruthy();
+  });
+
+  it('lists the lines of a transcript and counts review progress', async () => {
+    await open(fakeApi({ reviewed: [] }));
+    expect(screen.getByText('0 of 2 reviewed')).toBeTruthy();
+    expect((screen.getByLabelText('Text at 0:03.00') as HTMLTextAreaElement).value).toBe('World');
+  });
+
+  it('saves a status change against the loaded review version', async () => {
+    const api = fakeApi({ reviewed: [] });
+    await open(api);
+    const row = screen.getByLabelText('Text at 0:01.00').closest('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Reviewed' }));
+    await waitFor(() => expect(api.saveReview).toHaveBeenCalledTimes(1));
+    expect(api.saveReview).toHaveBeenCalledWith(TRANSCRIPT_ID, 0, [
+      { cueId: 'cue-00001', status: 'reviewed' },
+    ]);
+  });
+
+  it('saves a corrected text on blur, and an unchanged text saves nothing', async () => {
+    const api = fakeApi({ reviewed: [] });
+    await open(api);
+    const box = screen.getByLabelText('Text at 0:01.00');
+    fireEvent.blur(box);
+    expect(api.saveReview).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: 'Hello there' } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(api.saveReview).toHaveBeenCalledTimes(1));
+    expect(api.saveReview).toHaveBeenCalledWith(TRANSCRIPT_ID, 0, [
+      { cueId: 'cue-00001', text: 'Hello there' },
+    ]);
+  });
+
+  it('reloads and says so when the review changed somewhere else', async () => {
+    const api = fakeApi({
+      saveReview: () =>
+        Promise.reject(new KatorRpcError('REVIEW_VERSION_CONFLICT', 409, 'conflict /secret/path')),
+    });
+    await open(api);
+    const row = screen.getByLabelText('Text at 0:01.00').closest('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Skip' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('changed somewhere else');
+    expect(alert.textContent).not.toContain('/secret');
+    await waitFor(() => expect(api.getReview).toHaveBeenCalledTimes(2));
+  });
+
+  it('is read-only with a warning when the source changed', async () => {
+    const api = fakeApi({ status: 'source-file-changed' });
+    await open(api);
+    expect(screen.getByText(/subtitle file changed or moved/)).toBeTruthy();
+    expect((screen.getByLabelText('Text at 0:01.00') as HTMLTextAreaElement).disabled).toBe(true);
+    expect(screen.getByText('File changed')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Add \d/ })).toBeNull();
+    expect(screen.getByText('Read the transcript again to add its lines.')).toBeTruthy();
+  });
+
+  it('adds the lines as one subtitle edit', async () => {
+    const onSubmitEdit = await open(fakeApi());
+    const button = await screen.findByRole('button', { name: 'Add 2 subtitles' });
+    fireEvent.click(button);
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(1));
+    const plan = (onSubmitEdit.mock.calls as unknown as [PlannedEdit][])[0]![0];
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.commands).toHaveLength(1);
+    expect(plan.commands[0]).toMatchObject({
+      kind: 'setCaptions',
+      trackId: 't1',
+      cues: [
+        { startMs: 1000, endMs: 2000, text: 'Hello' },
+        { startMs: 3000, endMs: 4000, text: 'World' },
+      ],
+    });
+    expect(await screen.findByText(/Undo takes them back/)).toBeTruthy();
+  });
+
+  it('adds nothing until lines are marked reviewed, and says so', async () => {
+    const api = fakeApi({ reviewed: [] });
+    const onSubmitEdit = await open(api);
+    const section = screen.getByRole('region', { name: 'Add to subtitles' });
+    expect(
+      within(section).getByText(/0 subtitles would be added · 2 not reviewed yet/),
+    ).toBeTruthy();
+    expect(within(section).getByText(/Only lines marked Reviewed are added/)).toBeTruthy();
+    const action = section.querySelector('.kator-btn--primary') as HTMLButtonElement;
+    expect(action.textContent).toBe('Add to subtitles');
+    expect(action.disabled).toBe(true);
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+
+    // Marking one line reviewed makes exactly that line addable.
+    api.saveReview.mockResolvedValueOnce({
+      review: review(1, { 'cue-00001': { status: 'reviewed' } } as never),
+    });
+    const row = screen.getByLabelText('Text at 0:01.00').closest('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Reviewed' }));
+    const add = await screen.findByRole('button', { name: 'Add 1 subtitle' });
+    expect(within(section).getByText(/1 not reviewed yet/)).toBeTruthy();
+    fireEvent.click(add);
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(1));
+    const plan = (onSubmitEdit.mock.calls as unknown as [PlannedEdit][])[0]![0];
+    expect(plan.ok && plan.commands[0]).toMatchObject({ cues: [{ text: 'Hello' }] });
+  });
+
+  it('does not add lines skipped in review', async () => {
+    const api = fakeApi();
+    await open(api);
+    // The server replies with the skip applied.
+    api.saveReview.mockResolvedValueOnce({
+      review: review(2, {
+        'cue-00001': { status: 'reviewed' },
+        'cue-00002': { status: 'rejected' },
+      } as never),
+    });
+    const row = screen.getByLabelText('Text at 0:03.00').closest('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Skip' }));
+    expect(await screen.findByRole('button', { name: 'Add 1 subtitle' })).toBeTruthy();
+    expect(screen.getByText(/1 skipped in review/)).toBeTruthy();
+  });
+
+  it('blocks on an overlap until the person decides', async () => {
+    const api = fakeApi({
+      cues: [
+        ['cue-00001', 1000, 3000, 'First line'],
+        ['cue-00002', 2000, 4000, 'Second line'],
+      ],
+    });
+    const onSubmitEdit = await open(api);
+    expect(await screen.findByText('1 overlap to decide')).toBeTruthy();
+    const section = screen.getByRole('region', { name: 'Add to subtitles' });
+    const add = within(section).getByRole('button', { name: 'Add 2 subtitles' });
+    expect((add as HTMLButtonElement).disabled).toBe(true);
+
+    const select = screen.getByLabelText(/How to resolve the overlap/) as HTMLSelectElement;
+    const options = [...select.options].map((option) => option.textContent);
+    expect(options.some((text) => text?.startsWith('Shorten'))).toBe(true);
+    expect(options.some((text) => text?.startsWith('Join them'))).toBe(true);
+    fireEvent.change(select, {
+      target: {
+        value: [...select.options].find((o) => o.textContent?.startsWith('Shorten'))!.value,
+      },
+    });
+    const ready = await screen.findByRole('button', { name: 'Add 2 subtitles' });
+    expect((ready as HTMLButtonElement).disabled).toBe(false);
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+    fireEvent.click(ready);
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(1));
+    const plan = (onSubmitEdit.mock.calls as unknown as [PlannedEdit][])[0]![0];
+    expect(plan.ok && plan.commands[0]).toMatchObject({
+      cues: [
+        { text: 'First line', startMs: 1000, endMs: 2000 },
+        { text: 'Second line', startMs: 2000, endMs: 4000 },
+      ],
+    });
+  });
+
+  it('cannot be used while edits are disabled', async () => {
+    const api = fakeApi();
+    await open(
+      api,
+      vi.fn(() => Promise.resolve({})),
+      true,
+    );
+    expect((screen.getByLabelText('Text at 0:01.00') as HTMLTextAreaElement).disabled).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Add 2 subtitles' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it('reads an embedded track and opens its transcript', async () => {
+    const api = fakeApi();
+    (api.sources as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        index: 2,
+        codecName: 'subrip',
+        language: 'eng',
+        supported: true,
+        class: 'textual',
+        default: true,
+        forced: false,
+      },
+      {
+        index: 3,
+        codecName: 'hdmv_pgs_subtitle',
+        language: 'jpn',
+        supported: false,
+        class: 'bitmap',
+        default: false,
+        forced: false,
+      },
+    ]);
+    (api.acquire as ReturnType<typeof vi.fn>).mockResolvedValue({
+      transcript: transcript([['cue-00001', 1000, 2000, 'Hello']]),
+      status: 'current',
+    });
+    render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    expect(await screen.findByText('Pictures of text')).toBeTruthy();
+    const radios = screen.getAllByRole('radio') as HTMLInputElement[];
+    expect(radios[1]!.disabled).toBe(true);
+    // The one readable track is chosen for the person, who still presses the button.
+    expect(radios[0]!.checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Read this track' }));
+    await waitFor(() =>
+      expect(api.acquire).toHaveBeenCalledWith('m1', { kind: 'embedded', streamIndex: 2 }),
+    );
+    expect(await screen.findByLabelText('Text at 0:01.00')).toBeTruthy();
+  });
+});
+
+describe('describeTranscriptError', () => {
+  it('uses plain wording and never the server message or a path', () => {
+    const text = describeTranscriptError(
+      new KatorRpcError('SUBTITLE_ENCODING_UNSUPPORTED', 422, '/home/me/secret.srt is bad'),
+    );
+    expect(text).toContain('UTF-8');
+    expect(text).not.toContain('/home');
+    expect(describeTranscriptError(new KatorRpcError('SOMETHING_NEW', 500, 'x'))).toBe(
+      'That did not work. Try again.',
+    );
+    expect(describeTranscriptError(new Error('boom'))).toBe('That did not work. Try again.');
+  });
+});

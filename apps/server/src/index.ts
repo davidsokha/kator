@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
   type EditRequest,
   type ProviderKind,
   type ServerHealth,
+  type TranscriptReviewErrorCode,
 } from '@kator/contracts';
 import {
   CoreValidationError,
@@ -23,6 +25,36 @@ import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
+import {
+  REVIEW_ERROR_STATUS,
+  TranscriptReviewError,
+  TranscriptReviewStore,
+  parseReviewEdits,
+} from './transcript-review.js';
+import {
+  AudioExtractionStore,
+  MEDIA_AUDIO_FILE_ROUTE,
+  MEDIA_AUDIO_ROUTE,
+  serveMediaAudio,
+  serveMediaAudioFile,
+} from './audio-extraction.js';
+import {
+  MEDIA_STREAMS_ROUTE,
+  StreamInventoryError,
+  StreamInventoryStore,
+  serveMediaStreams,
+} from './stream-inventory.js';
+import {
+  SUBTITLE_ERROR_STATUS,
+  SubtitleAcquisitionError,
+  TranscriptStore,
+  acquireEmbeddedSubtitle,
+  acquireExternalSubtitle,
+  parseOffset,
+  sourceKeyFor,
+  transcriptStatus,
+  type StoredTranscript,
+} from './subtitle-acquisition.js';
 import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media-frames.js';
 import {
   MEDIA_CONTACT_SHEET_ROUTE,
@@ -258,6 +290,307 @@ function mediaFramesFor(runtime: ServerProjectRuntime): MediaFrameService {
   return service;
 }
 
+// One stream-inventory store per runtime, cached beside the frames. Inside a project folder (a Git
+// repository) inventories are probed without a disk cache rather than written there.
+const streamInventoryStores = new WeakMap<ServerProjectRuntime, StreamInventoryStore>();
+
+function streamInventoryFor(runtime: ServerProjectRuntime): StreamInventoryStore {
+  let store = streamInventoryStores.get(runtime);
+  if (!store) {
+    const { projectDir, runtimeDir } = runtime.projectManager;
+    const cacheDir = path.join(runtimeDir, 'derived', 'streams');
+    const relative = path.relative(path.resolve(projectDir), cacheDir);
+    const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
+    store = new StreamInventoryStore({ cacheDir: insideProject ? null : cacheDir });
+    streamInventoryStores.set(runtime, store);
+  }
+  return store;
+}
+
+const transcriptReviewStores = new WeakMap<ServerProjectRuntime, TranscriptReviewStore>();
+
+// Review overlays are user work: a durable store beside the runtime database, never under the
+// `derived` caches that cleanup may empty.
+function transcriptReviewFor(runtime: ServerProjectRuntime): TranscriptReviewStore {
+  let store = transcriptReviewStores.get(runtime);
+  if (!store) {
+    store = new TranscriptReviewStore({
+      dir: path.join(runtime.projectManager.runtimeDir, 'review'),
+    });
+    transcriptReviewStores.set(runtime, store);
+  }
+  return store;
+}
+
+const audioExtractionStores = new WeakMap<ServerProjectRuntime, AudioExtractionStore>();
+
+function audioExtractionFor(runtime: ServerProjectRuntime): AudioExtractionStore {
+  let store = audioExtractionStores.get(runtime);
+  if (!store) {
+    const { projectDir, runtimeDir } = runtime.projectManager;
+    const runtimeCache = path.join(runtimeDir, 'derived', 'audio');
+    const relative = path.relative(path.resolve(projectDir), runtimeCache);
+    const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
+    // Extracted audio is private, rebuildable and large: never inside the project folder.
+    const cacheDir = insideProject
+      ? path.join(os.tmpdir(), 'kator-derived-cache', 'audio')
+      : runtimeCache;
+    store = new AudioExtractionStore({ cacheDir, inventory: streamInventoryFor(runtime) });
+    audioExtractionStores.set(runtime, store);
+  }
+  return store;
+}
+
+// Acquired source transcripts are rebuildable derived data, kept beside the other derived caches.
+// Review overlays are user work and are stored elsewhere (M1-E).
+const transcriptStores = new WeakMap<ServerProjectRuntime, TranscriptStore>();
+
+function transcriptStoreFor(runtime: ServerProjectRuntime): TranscriptStore {
+  let store = transcriptStores.get(runtime);
+  if (!store) {
+    const { projectDir, runtimeDir } = runtime.projectManager;
+    const cacheDir = path.join(runtimeDir, 'derived', 'transcripts');
+    const relative = path.relative(path.resolve(projectDir), cacheDir);
+    const insideProject = !relative.startsWith('..') && !path.isAbsolute(relative);
+    store = new TranscriptStore({
+      cacheDir: insideProject ? null : cacheDir,
+      // Next to the review overlay: a transcript someone has corrected is kept with their work.
+      pinnedDir: path.join(runtimeDir, 'review', 'acquired'),
+    });
+    transcriptStores.set(runtime, store);
+  }
+  return store;
+}
+
+function transcriptSummary(stored: StoredTranscript, status: string) {
+  const { transcript } = stored;
+  return {
+    transcriptId: transcript.transcriptId,
+    assetId: transcript.asset.assetId,
+    origin:
+      transcript.origin.kind === 'external-file'
+        ? {
+            kind: 'external-file',
+            format: transcript.origin.format,
+            sourceName: path.basename(stored.locator ?? ''),
+          }
+        : {
+            kind: 'embedded',
+            streamIndex: transcript.origin.streamIndex,
+            codecName: transcript.origin.codecName,
+          },
+    language: transcript.language,
+    cueCount: transcript.cues.length,
+    dropped: transcript.report.dropped,
+    supersedes: transcript.supersedes,
+    status,
+    acquiredAt: stored.acquiredAt,
+  };
+}
+
+/** Methods the browser may use from an allowed origin. PUT is the transcript review save. */
+const CORS_ALLOWED_METHODS = 'GET, POST, PUT, OPTIONS';
+
+/** Reads and writes a transcript's review overlay with optimistic versions. */
+async function handleTranscriptReview(
+  req: IncomingMessage,
+  res: ServerResponse,
+  input: {
+    readonly stored: StoredTranscript | null;
+    readonly status: (stored: StoredTranscript) => string;
+    readonly review: TranscriptReviewStore;
+    /** Keeps the acquired transcript durably before a review that refers to it is stored. */
+    readonly pin: (transcriptId: string) => boolean;
+  },
+): Promise<void> {
+  const fail = (code: TranscriptReviewErrorCode, currentVersion: number | null = null) =>
+    writeJson(res, REVIEW_ERROR_STATUS[code], {
+      error: code,
+      ...(currentVersion === null ? {} : { currentVersion }),
+    });
+  const { stored } = input;
+  if (!stored) {
+    fail('REVIEW_TRANSCRIPT_NOT_FOUND');
+    return;
+  }
+  try {
+    if (req.method === 'GET') {
+      writeJson(res, 200, {
+        review: input.review.get(stored.transcript),
+        status: input.status(stored),
+      });
+      return;
+    }
+    if (req.method !== 'PUT') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const body = await readJsonBody(req);
+    const edits = parseReviewEdits(body['edits']);
+    const expectedVersion = body['expectedVersion'];
+    if (typeof expectedVersion !== 'number') throw new TranscriptReviewError('REVIEW_INVALID');
+    // A transcript whose asset or file changed is read-only until it is acquired again.
+    if (input.status(stored) !== 'current')
+      throw new TranscriptReviewError('REVIEW_TRANSCRIPT_STALE');
+    if (edits.length > 0 && !input.pin(stored.transcript.transcriptId))
+      throw new TranscriptReviewError('REVIEW_STORAGE_UNAVAILABLE');
+    writeJson(res, 200, {
+      review: input.review.update(stored.transcript, expectedVersion, edits),
+      status: 'current',
+    });
+  } catch (error) {
+    if (error instanceof TranscriptReviewError) {
+      fail(error.code, error.currentVersion);
+      return;
+    }
+    throw error;
+  }
+}
+
+/** Lists, reads and acquires source transcripts. Not an agent tool; behind the capability token. */
+async function handleTranscripts(
+  req: IncomingMessage,
+  res: ServerResponse,
+  subPath: string,
+  runtime: ServerProjectRuntime,
+  roots: readonly string[],
+): Promise<void> {
+  const store = transcriptStoreFor(runtime);
+  const { assets } = runtime.projectManager.readState().metadata;
+  if (subPath === '/transcripts' && req.method === 'GET') {
+    writeJson(res, 200, {
+      transcripts: store
+        .list()
+        .map((stored) => transcriptSummary(stored, transcriptStatus(stored, assets))),
+    });
+    return;
+  }
+  if (subPath === '/transcripts/sources' && req.method === 'GET') {
+    // The subtitle tracks inside one registered video, for choosing which to acquire.
+    const assetId = new URL(req.url ?? '/', 'http://kator.invalid').searchParams.get('assetId');
+    const asset = assets.find((item) => item.assetId === assetId);
+    if (!asset) {
+      writeJson(res, 404, { error: 'ASSET_NOT_FOUND' });
+      return;
+    }
+    try {
+      const inventory = await streamInventoryFor(runtime).get(asset);
+      writeJson(res, 200, {
+        streams: inventory.streams
+          .filter((stream) => stream.codecType === 'subtitle')
+          .map((stream) => ({
+            index: stream.index,
+            codecName: stream.codecName,
+            language: stream.language,
+            supported: stream.subtitle?.supported ?? false,
+            class: stream.subtitle?.class ?? 'unknown',
+            default: stream.dispositions.includes('default'),
+            forced: stream.dispositions.includes('forced'),
+          })),
+      });
+    } catch (error) {
+      if (error instanceof StreamInventoryError) {
+        writeJson(res, 422, { error: 'SUBTITLE_STREAM_NOT_FOUND', reason: error.code });
+        return;
+      }
+      throw error;
+    }
+    return;
+  }
+  const reviewMatch = /^\/transcripts\/([A-Za-z0-9-]{1,64})\/review$/.exec(subPath);
+  if (reviewMatch?.[1]) {
+    await handleTranscriptReview(req, res, {
+      stored: store.get(reviewMatch[1]),
+      status: (stored) => transcriptStatus(stored, assets),
+      review: transcriptReviewFor(runtime),
+      pin: (transcriptId) => store.pin(transcriptId),
+    });
+    return;
+  }
+  const idMatch = /^\/transcripts\/([A-Za-z0-9-]{1,64})$/.exec(subPath);
+  if (idMatch?.[1] && req.method === 'GET') {
+    const stored = store.get(idMatch[1]);
+    if (!stored) {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
+    writeJson(res, 200, {
+      transcript: stored.transcript,
+      status: transcriptStatus(stored, assets),
+      acquiredAt: stored.acquiredAt,
+    });
+    return;
+  }
+  if (subPath !== '/transcripts' || req.method !== 'POST') {
+    writeJson(res, 404, { error: 'NOT_FOUND' });
+    return;
+  }
+  const body = await readJsonBody(req);
+  const source = body['source'];
+  const sourceRecord =
+    source && typeof source === 'object' && !Array.isArray(source)
+      ? (source as Record<string, unknown>)
+      : null;
+  try {
+    const asset = assets.find((item) => item.assetId === body['assetId']);
+    if (!asset) throw new SubtitleAcquisitionError('ASSET_NOT_FOUND');
+    if (sourceRecord?.['kind'] === 'external-file' && typeof sourceRecord['path'] === 'string') {
+      // The same authorized folders as import; the file is read once and never changed.
+      const filePath = resolveBrowsable(sourceRecord['path'], roots);
+      const offset = parseOffset(sourceRecord['offset']);
+      const { transcript, locator } = await acquireExternalSubtitle({
+        asset,
+        filePath,
+        offset,
+        language: sourceRecord['language'],
+      });
+      const stored = store.put({
+        transcript,
+        locator,
+        sourceKey: sourceKeyFor(transcript.origin, locator),
+      });
+      writeJson(res, 200, { transcript: stored.transcript, status: 'current' });
+      return;
+    }
+    if (
+      sourceRecord?.['kind'] === 'embedded' &&
+      Number.isSafeInteger(sourceRecord['streamIndex'])
+    ) {
+      const inventory = await streamInventoryFor(runtime).get(asset);
+      const { transcript } = await acquireEmbeddedSubtitle({
+        asset,
+        inventory,
+        streamIndex: sourceRecord['streamIndex'] as number,
+      });
+      const stored = store.put({
+        transcript,
+        locator: null,
+        sourceKey: sourceKeyFor(transcript.origin, null),
+      });
+      writeJson(res, 200, { transcript: stored.transcript, status: 'current' });
+      return;
+    }
+    throw new ServerOperationError(
+      'UNSUPPORTED_MUTATION',
+      'Choose a subtitle file or an embedded track',
+      400,
+    );
+  } catch (error) {
+    if (error instanceof SubtitleAcquisitionError) {
+      writeJson(res, SUBTITLE_ERROR_STATUS[error.code], {
+        error: error.code,
+        ...(error.codecName ? { codecName: error.codecName } : {}),
+      });
+      return;
+    }
+    if (error instanceof StreamInventoryError) {
+      writeJson(res, 422, { error: 'SUBTITLE_STREAM_NOT_FOUND', reason: error.code });
+      return;
+    }
+    throw error;
+  }
+}
+
 function exportManagerFor(runtime: ServerProjectRuntime): MediaExportManager {
   let manager = mediaExportManagers.get(runtime);
   if (!manager) {
@@ -353,7 +686,8 @@ async function handleLibraryRequest(
     return;
   }
   if (url.pathname === '/api/library/files' && req.method === 'GET') {
-    writeJson(res, 200, listFolder(url.searchParams.get('dir'), library.roots));
+    const files = url.searchParams.get('files') === 'subtitle' ? 'subtitle' : 'media';
+    writeJson(res, 200, listFolder(url.searchParams.get('dir'), library.roots, files));
     return;
   }
   const action = /^\/api\/library\/(create|open)$/.exec(url.pathname)?.[1];
@@ -524,6 +858,11 @@ async function handleProjectApiRequest(
 
   if (subPath === '/media-import' && req.method === 'GET') {
     writeJson(res, 200, { progress: importProgress.get(projectManager) ?? null });
+    return;
+  }
+
+  if (subPath === '/transcripts' || subPath.startsWith('/transcripts/')) {
+    await handleTranscripts(req, res, subPath, runtime, switcher?.library.roots ?? []);
     return;
   }
 
@@ -997,7 +1336,7 @@ export function handleLocalRequest(
   ) {
     res.setHeader('access-control-allow-origin', req.headers.origin);
     res.setHeader('vary', 'Origin');
-    res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+    res.setHeader('access-control-allow-methods', CORS_ALLOWED_METHODS);
     res.setHeader('access-control-allow-headers', 'authorization, content-type, range');
     res.setHeader(
       'access-control-expose-headers',
@@ -1011,7 +1350,7 @@ export function handleLocalRequest(
         ? {
             'access-control-allow-origin': req.headers.origin,
             vary: 'Origin',
-            'access-control-allow-methods': 'GET, POST, OPTIONS',
+            'access-control-allow-methods': CORS_ALLOWED_METHODS,
             'access-control-allow-headers': 'authorization, content-type, range',
             'access-control-expose-headers':
               'content-range, content-length, accept-ranges, x-kator-template-duration',
@@ -1193,6 +1532,46 @@ export function handleLocalRequest(
     return;
   }
 
+  // Stream inventory (every audio, video and subtitle stream), behind the same per-asset grant.
+  const streamsMatch = runtime ? MEDIA_STREAMS_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  if (runtime && streamsMatch?.[1] && streamsMatch[2]) {
+    try {
+      serveMediaStreams(req, res, {
+        url: new URL(req.url ?? '/', 'http://kator.invalid'),
+        metadata: runtime.projectManager.readState().metadata,
+        projectId: streamsMatch[1],
+        assetId: streamsMatch[2],
+        signer: mediaSignerFor(runtime),
+        store: streamInventoryFor(runtime),
+      });
+    } catch {
+      if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+    }
+    return;
+  }
+
+  // Extracted audio (analysis and editing profiles), prepared on demand behind the asset grant.
+  const audioFileMatch = runtime ? MEDIA_AUDIO_FILE_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  const audioMatch = runtime ? MEDIA_AUDIO_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
+  const audioRoute = audioFileMatch ?? audioMatch;
+  if (runtime && audioRoute?.[1] && audioRoute[2]) {
+    try {
+      const input = {
+        url: new URL(req.url ?? '/', 'http://kator.invalid'),
+        metadata: runtime.projectManager.readState().metadata,
+        projectId: audioRoute[1],
+        assetId: audioRoute[2],
+        signer: mediaSignerFor(runtime),
+        store: audioExtractionFor(runtime),
+      };
+      if (audioFileMatch) serveMediaAudioFile(req, res, input);
+      else serveMediaAudio(req, res, input);
+    } catch {
+      if (!res.headersSent) writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+    }
+    return;
+  }
+
   // Thumbnails and filmstrip sprites, also behind the per-asset grant.
   const framesMatch = runtime ? MEDIA_FRAMES_ROUTE.exec(req.url?.split('?')[0] ?? '') : null;
   if (runtime && framesMatch?.[1] && framesMatch[2] && framesMatch[3]) {
@@ -1368,6 +1747,7 @@ export function handleLocalRequest(
 async function stopRuntime(runtime: ServerProjectRuntime): Promise<void> {
   await cancelProjectMediaJobsAndWait(runtime.projectManager);
   await mediaExportManagers.get(runtime)?.cancelAllAndWait();
+  await audioExtractionStores.get(runtime)?.cancelAll();
   // Kill running ffmpeg work first, so its pending requests finish and do not hold the
   // server open.
   mediaFrameServices.get(runtime)?.close();
