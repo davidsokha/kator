@@ -104,6 +104,35 @@ describe('preview media errors', () => {
     }
   });
 
+  it('plays a Matroska file only through its proxy and never falls back to the file itself', () => {
+    const grant = 'http://127.0.0.1:4173/api/projects/proj/media/m1?grant=old';
+    const proxy = 'http://127.0.0.1:4173/api/projects/proj/media/m1/proxy?grant=old&audio=2';
+    const project: WorkspaceProjectView = {
+      ...PROJECT,
+      media: PROJECT.media.map((item) => ({
+        ...item,
+        name: 'episode.mkv',
+        container: 'matroska' as const,
+        audioStreamIndex: 2,
+        previewUrl: proxy,
+      })),
+    };
+    const { view } = renderPreview({ project });
+    const video = view.container.querySelector('video.kator-preview-video')!;
+    expect(video.getAttribute('src')).toBe(proxy);
+    // A failed proxy is reported; the original address is never tried, even after retries.
+    fireEvent.error(video);
+    fireEvent.error(video);
+    const sources = [...view.container.querySelectorAll('video')].map((el) =>
+      el.getAttribute('src'),
+    );
+    expect(sources).not.toContain(grant);
+    expect(sources.every((src) => src === null || src === proxy)).toBe(true);
+    expect(screen.getByText('Media unavailable')).not.toBeNull();
+    expect(screen.getByText(/could not prepare a preview of this file/i)).not.toBeNull();
+    expect(screen.getByText(/choose one in the inspector/i)).not.toBeNull();
+  });
+
   it('preloads only the next available video without playing it', () => {
     const project: WorkspaceProjectView = {
       ...PROJECT,

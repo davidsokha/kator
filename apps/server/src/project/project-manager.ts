@@ -12,11 +12,14 @@ import {
   type ProjectMetadata,
   type ProposalRecord,
   type RecoveryJournalRecord,
+  type SelectedAudioStream,
+  type StreamInventory,
 } from '@kator/contracts';
 import {
   CoreValidationError,
   canonicalJson,
   compileAndLintRoughCut,
+  inferMediaKind,
   parseFilmComposition,
   validateAndCompileEditBatch,
   validateEditRequest,
@@ -27,6 +30,7 @@ import {
 } from '@kator/core';
 import { resolveContainedPath } from '../security.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
+import { selectionMatches } from '../audio-selection.js';
 import { sha256FileContents, type ImportedAsset } from '../media-import.js';
 
 export type CrashFaultStage =
@@ -580,6 +584,82 @@ export class ProjectManager {
         summary: `Imported ${String(importedIds.length + relinkedIds.length)} media file(s)`,
       });
       return { result, importedIds, existingIds, relinkedIds };
+    });
+  }
+
+  /**
+   * Records, replaces or clears the audio stream an asset plays (ADR-M1-02) as one revision on
+   * the revision-checked path: refused when the project moved since `baseRevision`, when the
+   * asset is not a video, or when the stream is not an audio stream of that file with that codec.
+   * `inventory` is the asset's stream inventory for its registered SHA-256, read by the caller.
+   * A locked track is not involved: this is playback metadata of the original, not a clip edit.
+   * Returns the previous selection so the editor can undo with the same call.
+   */
+  async setAudioStream(input: {
+    readonly requestId: string;
+    readonly baseRevision: string;
+    readonly assetId: string;
+    /** `null` clears the choice. */
+    readonly selection: SelectedAudioStream | null;
+    readonly inventory: StreamInventory;
+  }): Promise<{
+    readonly result: AppliedMutationResult;
+    readonly previous: SelectedAudioStream | null;
+  }> {
+    return this.runSerialized(() => {
+      const { metadata, filmHtml } = this.readState();
+      this.assertReconciled(metadata.projectId);
+      if (input.baseRevision !== metadata.activeRevision) {
+        throw new ServerOperationError(
+          'STALE_REVISION',
+          `The project is at ${metadata.activeRevision}, not ${input.baseRevision}`,
+          409,
+        );
+      }
+      const index = metadata.assets.findIndex((asset) => asset.assetId === input.assetId);
+      const asset = metadata.assets[index];
+      if (!asset) {
+        throw new ServerOperationError('MISSING_ASSET', `Unknown media "${input.assetId}"`, 404);
+      }
+      if (inferMediaKind(asset.codec, asset.aliasPath) !== 'video') {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'Only a video has a choice of audio track',
+          400,
+        );
+      }
+      if (input.inventory.assetSha256 !== asset.sha256) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'The stream list does not belong to this media',
+          409,
+        );
+      }
+      if (input.selection && !selectionMatches(input.selection, input.inventory)) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'That is not an audio track of this media',
+          400,
+        );
+      }
+      const previous = asset.selectedAudioStream ?? null;
+      const { selectedAudioStream: _dropped, ...rest } = asset;
+      const assets = [...metadata.assets];
+      assets[index] = input.selection ? { ...rest, selectedAudioStream: input.selection } : rest;
+      const result = this.commitRevision({
+        metadata: { ...metadata, assets },
+        nextFilmHtml: filmHtml,
+        shotFiles: {},
+        operationType: 'media_audio_stream',
+        authorKind: 'human',
+        sourceId: input.requestId,
+        requestId: input.requestId,
+        payloadHash: sha256Hex(canonicalJson([input.assetId, input.selection])),
+        summary: input.selection
+          ? `Chose audio track ${String(input.selection.streamIndex)} for ${asset.aliasPath}`
+          : `Cleared the audio track choice for ${asset.aliasPath}`,
+      });
+      return { result, previous };
     });
   }
 

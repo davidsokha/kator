@@ -5,8 +5,10 @@
  * coordinates. Does not decode video frames, allocate a canvas renderer, or open a second decoder.
  */
 
+// A Matroska asset's preview URL already is its proxy address, so `/proxy` is accepted and the
+// derived addresses stay correct (never `/proxy/proxy`).
 const SERVER_MEDIA_PATH =
-  /(\/api\/projects\/[A-Za-z0-9._-]{1,128}\/media\/[A-Za-z0-9._-]{1,128})(\?.*)?$/;
+  /(\/api\/projects\/[A-Za-z0-9._-]{1,128}\/media\/[A-Za-z0-9._-]{1,128})(?:\/proxy)?(\?.*)?$/;
 
 /**
  * Derives the authorized 540p proxy URL from a server-issued media grant URL.
