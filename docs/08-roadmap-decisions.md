@@ -407,3 +407,5 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 **Risks and open items:** where the review overlay is stored (project files versus the existing runtime store) is decided in M1-E against the contract's constraints and a cleanup-survival test; the caption-quantization rounding rule is proposed and confirmed with frame-boundary evidence; initial parser size and cue caps are working values; ASR and OCR accuracy, licensing and low-end hardware cost are unmeasured, and unmeasured stays unavailable, not zero; real-footage rights must be documented before any evaluation.
 
 **Revisit:** when M1-E shows the overlay cannot live within the stated constraints, when Research A or B produces evidence, or when Trial 1A is run on permitted footage.
+
+**M1-E update (2026-12-14):** the open items are decided in the first M1-E PR. The review overlay is stored as versioned JSON in the runtime directory's `review` folder (not a cache, not the project folder, no new engine), and the caption quantization rule is confirmed with frame-boundary tests. See the [contract's M1-E notes](media-preparation.md#5-source-transcript-contract-m1-cm1-e-proposed).
