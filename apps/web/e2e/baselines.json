@@ -3,7 +3,9 @@
   "baselines": {
     "__screenshots__/proposal-review.e2e.ts/proposal-review-standard-chromium-linux.png": {
       "sha256": "48fe7f81eae49329ca9aba79394ade55984294ebb4b86bec4059f74544466984",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/template-visual.e2e.ts/callout-01-landscape-chromium-linux.png": {
       "sha256": "9da250edeb5971c176e0ea9434baa3de3e6ae98e7a4ae2a2585b7da4bf870e4e",
@@ -43,99 +45,147 @@
     },
     "__screenshots__/visual.e2e.ts/agent-error-compact-chromium-linux.png": {
       "sha256": "811897614119a783932ba191d119ce7cee434a6703178ee85ed45cce9cc4a7ed",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/agent-error-standard-chromium-linux.png": {
       "sha256": "c82a35052b1be07235599c54cd3b12d9d21e91ae08b0e28a4fbf3d965dab6fd2",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/agent-idle-compact-chromium-linux.png": {
       "sha256": "1f8ebd1a1e4b09203f8be961fc8703d99e1d7b60eed86b6ee7d9a6d5b957d769",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/agent-idle-standard-chromium-linux.png": {
       "sha256": "695711a25eae0e71d5fd79bb2bd8b7303e24267f62fdffd4b7aec2ef0cb48a01",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/agent-running-compact-chromium-linux.png": {
       "sha256": "b3483571e3b3fdbe51552e8898160e98518a469943e35eec9eab7be78a438908",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/agent-running-standard-chromium-linux.png": {
       "sha256": "de552085f3da63d713a2ef6b149356a9ee934deb4febbfbe957f99520238b761",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/collapsed-compact-chromium-linux.png": {
       "sha256": "ee9fdb8e6473f3c07d63c12bd67a776722b032519f538d976fd5b5a70cf97d48",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/collapsed-standard-chromium-linux.png": {
       "sha256": "f83b3cbf48df164293babc59f710a7dc8e1cd8e616ae972f36fe41bc156798e8",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/collapsed-wide-chromium-linux.png": {
       "sha256": "5775b580b5dd5949c21baebad0fb7b07f94c790da36e4f199ec8862c6c91a13d",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/empty-compact-chromium-linux.png": {
       "sha256": "19d73e1476585f0745264a029e446b4f885dfd7d3c87741143d5130132f545a9",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/empty-standard-chromium-linux.png": {
       "sha256": "40eb15eb83c243f43661dc264c573dfd68cd279337f2973d87a2646f0ed31687",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/empty-wide-chromium-linux.png": {
       "sha256": "893eb924ad40fd5ce092d18dc5a2e8377a8cff3a55cb9cb2c2a8dfd8b7f45a3f",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/locked-track-compact-chromium-linux.png": {
       "sha256": "0abd75382bc0513c5173b17e821cecc2ac4c898aa593f0cc2823e02b8cbf064a",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/locked-track-standard-chromium-linux.png": {
       "sha256": "18b156cfd8284ab3946aa5909becc419a0560987c2ac3febc697153ebf181ddc",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/missing-media-compact-chromium-linux.png": {
       "sha256": "60b2112a2f7f2d20108978ffb56f03955b3b43a08d5bd51d5d8f88bf945a662c",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/missing-media-standard-chromium-linux.png": {
       "sha256": "fa715a197071648141f7d03b9d36c4047d81d50a628af18ebb84869d1085aa12",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/populated-compact-chromium-linux.png": {
       "sha256": "a6c498810d9066c7d76e161e61150446994408331138aaed6d2e30de2a469c78",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/populated-standard-chromium-linux.png": {
       "sha256": "d4608b076af6539c4325dea9b4827056ee52bb91882acabc7ee6454c4d74dc54",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/populated-wide-chromium-linux.png": {
       "sha256": "3410091b6ee21118a48e165b003f79b0b20129d501202537b6de3377da838867",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/resized-compact-chromium-linux.png": {
       "sha256": "cf40d938b3fd844447dd24c9bcf03ad251056ed975f798c9c5b4561fd7823202",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/resized-standard-chromium-linux.png": {
       "sha256": "42751c0716ef312e97c4a6f25023b32192f9ea529dd04165afce4c66a436e98c",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/resized-wide-chromium-linux.png": {
       "sha256": "abce94c472c86799c08a07aa5a066e9777c554be445287edb156f9df12fcd44e",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-compact-chromium-linux.png": {
       "sha256": "1c309e4650cc972b8edcf84bc5fd6ae923bd02cb09b09e69216f7abee04df823",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     },
     "__screenshots__/visual.e2e.ts/selected-clip-standard-chromium-linux.png": {
       "sha256": "f24c2796819684ec226d3ad6afc7cef3c39b385fd1602e4d55faaa2d6857092d",
-      "status": "pending-owner-review"
+      "status": "approved",
+      "approvedBy": "David Sokha (owner)",
+      "approvedAt": "2026-12-14"
     }
   }
 }
