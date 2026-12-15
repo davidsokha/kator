@@ -18,7 +18,7 @@ Reproducible pinned source: [rust-toolchain.toml](../../../tools/benchmarks/ocr/
   - **Accuracy:** **`16 / 16` cues** (`1.0000` precision, `1.0000` recall, `0` missed, `0` false positives, `0` duplicates), **`0.00%` CER** (`0 / 222` edits, `16 / 16` exact lines).
   - **Timestamp precision:** **`6.2 ms`** mean start error, **`6.2 ms`** mean end error.
   - **Throughput:** **`3.71 s/min`** inference (`2.719 s` across `44.0 s`) and **`5.34 s/min`** total cold-process wall time (`3.918 s`), beating the **`<= 20.0 s/min`** CPU target with only **`16` OCR calls** (1 call per subtitle cue).
-  - **Memory:** Peak isolated Host Working Set **`110.0 MiB`**, **`0 MiB` GPU VRAM** (`CPUExecutionProvider`, 4 threads).
+  - **Memory:** Peak isolated Host Working Set **`110.0 MiB`**, **`0 MiB` GPU VRAM** (`CPUExecutionProvider`, 4 threads). *(Note: decoded frame buffering and active-cue state are O(1) per frame, while the finalized output `cues` list grows linearly with emitted subtitle cue count.)*
 
 ## 2. Hardening, Stalled-Decoder Cancellation & PTS Media Edge Cases
 
@@ -33,6 +33,7 @@ Reproducible pinned source: [rust-toolchain.toml](../../../tools/benchmarks/ocr/
   8. Existing `--output` JSON refused without overwrite (`rc=6`; race-safe publication uses `fs::hard_link` + `fs::remove_file`).
 - **Stalled-decoder bounded cancellation (`--cancel-file`):** Dedicated watcher thread kills a completely stalled decoder child process in **`0.028 s`** (`rc=130`, honestly passing `< 1.0 s`), unblocking `stdout.read()` immediately with zero partial output and zero leftover staging files.
 - **PTS & media edge-case validation (4/4 PASS):**
+  - Source PTS messages pass through a bounded `sync_channel(64)` with cancellation-aware `50 ms` `recv_timeout` polling; missing PTS metadata fails closed (`rc=5`) rather than silently falling back to frame-index timing.
   - **Nonzero start offset (MPEG-TS `start_time = 11400 ms`):** Cue 1 emitted at **`12600 ms`** (`expected 12600 ms`, `4/4` cues).
   - **Final partial cue boundary (`2.55 s` trim inside cue 1):** Clamped cleanly at **`2560 ms`** using `ffprobe` stream end.
   - **Display rotation (`90°` display matrix):** FFmpeg autorotate + OCR matched **`4/4` cues, `0` edits**.

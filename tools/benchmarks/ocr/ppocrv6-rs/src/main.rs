@@ -554,15 +554,17 @@ fn main() {
     let mut stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
 
-    // Background stderr reader extracts exact source PTS (pts_time) from showinfo without blocking FFmpeg
-    let (pts_tx, pts_rx) = mpsc::channel::<u64>();
+    // Background stderr reader extracts exact source PTS (pts_time) from showinfo into a bounded channel
+    let (pts_tx, pts_rx) = mpsc::sync_channel::<u64>(64);
     let stderr_tail = Arc::new(Mutex::new(Vec::<String>::new()));
     let stderr_tail_bg = Arc::clone(&stderr_tail);
     let stderr_thread = thread::spawn(move || {
         let reader = BufReader::new(stderr);
         for line in reader.lines().map_while(Result::ok) {
             if let Some(pts_ms) = parse_showinfo_pts_ms(&line) {
-                let _ = pts_tx.send(pts_ms);
+                if pts_tx.send(pts_ms).is_err() {
+                    break;
+                }
             } else if !line.trim().is_empty() {
                 if let Ok(mut tail) = stderr_tail_bg.lock() {
                     if tail.len() >= 12 {
@@ -608,6 +610,7 @@ fn main() {
     let mut ocr_calls = 0usize;
     let mut io_err: Option<String> = None;
     let mut truncated_frame = false;
+    let mut pts_missing = false;
 
     loop {
         if cancel_flag.load(Ordering::SeqCst) {
@@ -637,7 +640,23 @@ fn main() {
             break;
         }
 
-        let t_ms = pts_rx.recv().unwrap_or_else(|_| (frames_decoded as u64) * step_ms);
+        // Cancellation-aware bounded wait for exact source PTS; fail closed if PTS stream disconnects
+        let t_ms = loop {
+            if cancel_flag.load(Ordering::SeqCst) {
+                break 0;
+            }
+            match pts_rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(pts) => break pts,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    pts_missing = true;
+                    break 0;
+                }
+            }
+        };
+        if cancel_flag.load(Ordering::SeqCst) || pts_missing {
+            break;
+        }
         frames_decoded += 1;
 
         let sig = subtitle_signature(&frame_buf, width, ch);
@@ -758,6 +777,10 @@ fn main() {
     }
     if truncated_frame {
         eprintln!("ERROR: truncated video frame read from decoder pipe");
+        std::process::exit(5);
+    }
+    if pts_missing {
+        eprintln!("ERROR: missing source PTS metadata from decoder showinfo stream (fail closed)");
         std::process::exit(5);
     }
     match child_status {

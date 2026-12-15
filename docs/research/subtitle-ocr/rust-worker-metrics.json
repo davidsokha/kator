@@ -132,6 +132,10 @@
     "staging_cleaned": true
   },
   "pts_and_media_edge_cases": {
+    "bounded_frame_memory_note": "O(1) single-frame buffer and active-cue state; finalized output cues Vec grows linearly with subtitle cue count.",
+    "bounded_pts_channel_capacity": 64,
+    "missing_pts_fails_closed": true,
+    "pts_wait_cancellation_aware": true,
     "incremental_o1_cue_collapsing": true,
     "exclusive_no_overwrite_mechanism": "fs::hard_link + fs::remove_file",
     "nonzero_start_offset": {
