@@ -1,0 +1,238 @@
+{
+  "schema_version": 2,
+  "benchmark": "phase3-native-asr-and-diarization-feasibility",
+  "scope": "isolated-rust-feasibility-outside-phase0-workspace",
+  "date": "2026-12-15",
+  "hardware": {
+    "os": "Windows 11",
+    "gpu": "NVIDIA GeForce RTX 3080 Laptop GPU (8192 MiB VRAM)",
+    "cpu_threads": 4
+  },
+  "pinned_toolchain_and_artifacts": {
+    "rustc": "1.100.0",
+    "rust_toolchain_file": "tools/benchmarks/speech/kator-speech-rs/rust-toolchain.toml",
+    "cargo_lock_committed": true,
+    "typed_sherpa_c_abi_bindings": true,
+    "max_input_duration_s": 3600,
+    "sherpa_onnx_version": "2.0.4",
+    "whisper_cpp_build": "b5907-cuda",
+    "sensevoice_model_sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+    "sensevoice_tokens_sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+    "whisper_q5_0_sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+    "pyannote3_int8_sha256": "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d",
+    "campplus_sha256": "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"
+  },
+  "diarization_native_cpu": [
+    {
+      "fixture": "zh_drama_3spk",
+      "duration_s": 43.2,
+      "load_s": 1.01,
+      "infer_s": 3.344,
+      "rtf": 0.0774,
+      "isolated_ws_mib": 140.0,
+      "device_vram_mib": 0,
+      "pred_speakers": 3,
+      "gt_speakers": 3,
+      "der_250ms_pct": 31.27,
+      "der_0ms_pct": 39.77,
+      "missed_pct": 19.09,
+      "fa_pct": 0.0,
+      "confusion_pct": 12.18,
+      "cross_scene_pct": 80.0
+    },
+    {
+      "fixture": "ko_drama_3spk",
+      "duration_s": 43.2,
+      "load_s": 0.774,
+      "infer_s": 3.475,
+      "rtf": 0.0804,
+      "isolated_ws_mib": 143.2,
+      "device_vram_mib": 0,
+      "pred_speakers": 3,
+      "gt_speakers": 3,
+      "der_250ms_pct": 32.54,
+      "der_0ms_pct": 41.18,
+      "missed_pct": 8.69,
+      "fa_pct": 0.0,
+      "confusion_pct": 23.85,
+      "cross_scene_pct": 100.0
+    },
+    {
+      "fixture": "en_drama_3spk",
+      "duration_s": 43.2,
+      "load_s": 0.764,
+      "infer_s": 3.342,
+      "rtf": 0.0774,
+      "isolated_ws_mib": 139.9,
+      "device_vram_mib": 0,
+      "pred_speakers": 3,
+      "gt_speakers": 3,
+      "der_250ms_pct": 27.26,
+      "der_0ms_pct": 37.17,
+      "missed_pct": 11.61,
+      "fa_pct": 2.22,
+      "confusion_pct": 13.43,
+      "cross_scene_pct": 100.0
+    }
+  ],
+  "sensevoice_25x3_fleurs": {
+    "zh": {
+      "clips": 25,
+      "duration_s": 298.86,
+      "infer_s": 10.141,
+      "rtf": 0.0339,
+      "metric": "cer_pct",
+      "error_rate_pct": 6.8,
+      "pr84_baseline_cer_pct": 5.88,
+      "delta_vs_pr84_pp": 0.92,
+      "within_0_5pp_parity_tolerance": false,
+      "edits": 67,
+      "denom": 986,
+      "peak_isolated_ws_mib": 358.8,
+      "device_vram_mib": 0
+    },
+    "ko": {
+      "clips": 25,
+      "duration_s": 325.68,
+      "infer_s": 14.954,
+      "rtf": 0.0459,
+      "metric": "cer_pct",
+      "error_rate_pct": 6.53,
+      "edits": 78,
+      "denom": 1194,
+      "peak_isolated_ws_mib": 354.3,
+      "device_vram_mib": 0
+    },
+    "en": {
+      "clips": 25,
+      "duration_s": 234.9,
+      "infer_s": 8.005,
+      "rtf": 0.0341,
+      "metric": "wer_pct",
+      "error_rate_pct": 8.24,
+      "edits": 42,
+      "denom": 510,
+      "peak_isolated_ws_mib": 356.8,
+      "device_vram_mib": 0
+    }
+  },
+  "whisper_cuda_25x3_fleurs": {
+    "zh": {
+      "clips": 25,
+      "duration_s": 298.86,
+      "infer_s": 61.36,
+      "rtf": 0.2053,
+      "metric": "cer_pct",
+      "error_rate_pct": 4.67,
+      "edits": 46,
+      "denom": 986,
+      "peak_isolated_ws_mib": 506.7
+    },
+    "ko": {
+      "clips": 25,
+      "duration_s": 325.68,
+      "infer_s": 54.676,
+      "rtf": 0.1679,
+      "metric": "cer_pct",
+      "error_rate_pct": 3.43,
+      "edits": 41,
+      "denom": 1194,
+      "peak_isolated_ws_mib": 506.4
+    },
+    "en": {
+      "clips": 25,
+      "duration_s": 234.9,
+      "infer_s": 40.823,
+      "rtf": 0.1738,
+      "metric": "wer_pct",
+      "error_rate_pct": 5.69,
+      "edits": 29,
+      "denom": 510,
+      "peak_isolated_ws_mib": 504.7
+    }
+  },
+  "whisper_cuda_timestamp_scoring_method": "historical_many_to_one_overlap_see_pr97_for_strict_1to1",
+  "whisper_cuda_independent_timestamp_accuracy": [
+    {
+      "fixture": "zh_drama_3spk",
+      "lang": "zh",
+      "duration_s": 43.2,
+      "infer_s": 2.821,
+      "rtf": 0.0653,
+      "peak_isolated_ws_mib": 533.7,
+      "emitted_segments": 12,
+      "gt_turns": 11,
+      "matched_turns": 11,
+      "median_boundary_err_ms": 480.0,
+      "p95_boundary_err_ms": 3968.0,
+      "mean_start_err_ms": 1103.6,
+      "mean_end_err_ms": 1067.3,
+      "meets_150ms_median_300ms_p95_target": false
+    },
+    {
+      "fixture": "ko_drama_3spk",
+      "lang": "ko",
+      "duration_s": 43.2,
+      "infer_s": 2.535,
+      "rtf": 0.0587,
+      "peak_isolated_ws_mib": 530.4,
+      "emitted_segments": 10,
+      "gt_turns": 11,
+      "matched_turns": 10,
+      "median_boundary_err_ms": 360.0,
+      "p95_boundary_err_ms": 2891.0,
+      "mean_start_err_ms": 898.0,
+      "mean_end_err_ms": 750.0,
+      "meets_150ms_median_300ms_p95_target": false
+    },
+    {
+      "fixture": "en_drama_3spk",
+      "lang": "en",
+      "duration_s": 43.2,
+      "infer_s": 1.911,
+      "rtf": 0.0442,
+      "peak_isolated_ws_mib": 517.5,
+      "emitted_segments": 2,
+      "gt_turns": 11,
+      "matched_turns": 11,
+      "median_boundary_err_ms": 10450.0,
+      "p95_boundary_err_ms": 24699.0,
+      "mean_start_err_ms": 12372.7,
+      "mean_end_err_ms": 11143.5,
+      "meets_150ms_median_300ms_p95_target": false
+    }
+  ],
+  "hardening_negative_tests": {
+    "passed_count": 6,
+    "total_count": 6,
+    "cases": [
+      "tampered_sensevoice_sha256",
+      "tampered_diarize_sha256",
+      "tampered_whisper_sha256",
+      "no_overwrite_existing",
+      "invalid_threads_cli",
+      "malformed_whisper_json_rejected"
+    ]
+  },
+  "cancellation_verified": {
+    "sensevoice": {
+      "passed": true,
+      "exit_code": 130,
+      "wall_s": 0.032
+    },
+    "diarize": {
+      "passed": true,
+      "exit_code": 130,
+      "response_s": 0.806
+    },
+    "whisper_cuda": {
+      "passed": true,
+      "exit_code": 130,
+      "response_s": 0.099,
+      "threshold_s": 1.0,
+      "meets_sub_1s_target": true,
+      "no_partial_output": true,
+      "staging_cleaned": true
+    }
+  }
+}
