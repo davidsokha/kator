@@ -47,6 +47,16 @@ Two disposable WSL2 variants used the existing short multi-track Chromium E2E fi
 
 The synchronous stalls held JavaScript-visible media clocks constant within the running task. The deferred variant yielded to the browser and temporarily held subsequent extra-audio corrections until the delayed decision ran. At 133.5 ms actual delay in repeat 4, the stale target was 0.480 s, the live master was at 0.613440 s, and the follower was at 0.579444 s. The algorithm selected 0.8× using the stale target while the follower was already 33.996 ms behind the master. About 230 ms later the observed deficit was 34.4 ms. This reproduces a wrong-direction correction under a controlled stale-target condition. Neither variant reproduced the prior 123.290 ms divergence or established that the same initiating decision occurred in that uncontrolled failure. All 16 tests passed their unchanged post-settle assertions. Raw clock attachments remain local.
 
+After rebasing the harness onto `789fcb6`, a three-run startup-only replay with the same readiness endpoint and no Chrome tracing returned **1,601 / 1,289 / 1,281 ms**, median **1,289 ms**, against the **2,000 ms** budget on this non-reference host. The phase split for those launches:
+
+| Run | Server readiness | Browser launch to CDP | CDP to app mount | App mount to Connect | Connect to verified editor input | Snapshot request |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 306 | 371 | 515 | 76 | 335 | 19 |
+| 2 | 308 | 391 | 288 | 61 | 240 | 18 |
+| 3 | 306 | 380 | 290 | 66 | 239 | 16 |
+
+No single phase dominates, the snapshot request is 16–19 ms, and the first launch carries the extra app-mount cost. This remains a non-reference measurement; physical PERF-09 acceptance is unchanged and pending.
+
 ## Correction-target staleness in recorded runs
 
 The paired run that produced the tracing on/off comparison also recorded per-event clock samples for eight traced repeats (six passed, two failed the 60 ms assertion). Those samples were re-read after the fact to compare each rate change with the live master clock at the same instant. The playback correction decides from the playhead-derived target offset, so a correction that is wrong for the live clocks implies a stale target. This analysis did not run instrumented app code; it used the clock samples already attached to the test results.
