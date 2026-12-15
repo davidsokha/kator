@@ -29,9 +29,20 @@ class VerifyStageC3Tests(unittest.TestCase):
 
     def test_rejects_fabricated_human_panel_status(self) -> None:
         m = copy.deepcopy(self.metrics)
-        m["blind_listening_pack"]["human_ratings_status"] = "passed"
+        m["blind_listening_pack_profiles"]["human_ratings_status"] = "passed"
         errs = self._run_with(m, self.doc)
         self.assertTrue(any("human_ratings_status" in e for e in errs))
+
+    def test_rejects_missing_rubric_fields(self) -> None:
+        m = copy.deepcopy(self.metrics)
+        m["blind_listening_pack_bf16_vs_q8"]["rubric_fields"] = ["naturalness_1_to_5"]
+        errs = self._run_with(m, self.doc)
+        self.assertTrue(any("missing required original listening rubric" in e for e in errs))
+
+    def test_rejects_recovery_time_drift(self) -> None:
+        bad_doc = self.doc.replace("`1.548 s`", "`1.630 s`")
+        errs = self._run_with(self.metrics, bad_doc)
+        self.assertTrue(any("post_recovery_wall_s" in e for e in errs))
 
     def test_rejects_endurance_rtf_drift(self) -> None:
         m = copy.deepcopy(self.metrics)

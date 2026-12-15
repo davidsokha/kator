@@ -1,16 +1,59 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "benchmark": "khmer-tts-stage-c3-validation",
-  "scope": "standalone-automated-engineering-validation-and-blind-pack-prep",
+  "scope": "standalone-automated-engineering-validation-and-blind-packs",
   "date": "2026-12-15",
   "hardware": {
     "os": "Windows 11",
     "gpu": "NVIDIA GeForce RTX 3080 Laptop GPU (8192 MiB VRAM)",
     "gpu_vram_mib": 8192,
-    "cpu_threads": 8
+    "cpu_threads": 8,
+    "note": "Development workstation only; physical low-profile i5-8250U / 8 GB RAM hardware remains unmeasured."
   },
   "model": "VoxPocket v6.3 Q8_0 (5 steps, voxcpm-server-ref.exe)",
   "model_sha256": "8592cfd0cb43fdd4de38d3e48a6f2865018a74e2ec90f79e0e6083ef7a7bfb70",
+  "cer_comparisons_stage_c2": {
+    "stock_vs_patched_native_server_deltas": [
+      {
+        "config": "VoxPocket v6.3 5-step Q8",
+        "stock_cer_pct": 9.67,
+        "ref_only_cer_pct": 15.78,
+        "delta_pp": 6.11
+      },
+      {
+        "config": "VoxPocket v6.3 10-step Q8",
+        "stock_cer_pct": 14.56,
+        "ref_only_cer_pct": 17.11,
+        "delta_pp": 2.55
+      }
+    ],
+    "bf16_reference_vs_native_q8": [
+      {
+        "config": "VoxPocket v6.3 5-step Q8",
+        "bf16_ref_cer_pct": 13.11,
+        "native_q8_cer_pct": 15.78,
+        "delta_pp": 2.67,
+        "isolated_quantization_comparison": false,
+        "note": "Compared against 10-step BF16 reference (step count differs)."
+      },
+      {
+        "config": "VoxPocket v6.3 10-step Q8",
+        "bf16_ref_cer_pct": 13.11,
+        "native_q8_cer_pct": 17.11,
+        "delta_pp": 4.0,
+        "isolated_quantization_comparison": true,
+        "note": "Matched 10-step comparison; exceeds <= 1 pp threshold."
+      },
+      {
+        "config": "VoxCPM2 10-step Q8",
+        "bf16_ref_cer_pct": 10.56,
+        "native_q8_cer_pct": 13.56,
+        "delta_pp": 3.0,
+        "isolated_quantization_comparison": true,
+        "note": "Matched 10-step comparison; exceeds <= 1 pp threshold."
+      }
+    ]
+  },
   "original_stage_c_threshold_reconciliation": [
     {
       "metric": "Startup on SSD",
@@ -31,22 +74,22 @@
       "status": "FAIL_REQUIRES_ADR_OR_TIER_RETIREMENT"
     },
     {
-      "metric": "Target CPU RTF (Q8_0 5-step, 8 threads)",
+      "metric": "Target low-profile CPU RTF (i5-8250U)",
       "target": "<= 4.0x",
-      "measured": "3.6546x (2-cue spot check, WS 2.524 GiB)",
-      "status": "PASS_SPOT_CHECK"
+      "measured": "i5-8250U UNMEASURED (dev laptop 8-thread spot-check was 3.6546x, WS 2.524 GiB)",
+      "status": "UNMEASURED_TARGET_HARDWARE"
     },
     {
       "metric": "Low-profile Q4_K working set",
       "target": "<= 2 GB",
-      "measured": "unmeasured for v6.3 Q4_K (Q8_0 CPU WS was 2.524 GiB)",
+      "measured": "unmeasured for v6.3 Q4_K (dev Q8_0 CPU WS was 2.524 GiB)",
       "status": "UNMEASURED_REQUIRES_Q4K_OR_ADR"
     },
     {
-      "metric": "CER regression vs F16",
+      "metric": "CER regression vs full-precision BF16/F16",
       "target": "<= 1 pp",
-      "measured": "+6.11 pp (5-step) / +2.55 pp (10-step) literal CER under reference-only conditioning",
-      "status": "OPEN_PENDING_NORMALIZED_CER_AND_LISTENING"
+      "measured": "+4.00 pp (v6.3 10-step matched), +3.00 pp (VoxCPM2 10-step matched), +2.67 pp (v6.3 5-step vs 10-step BF16)",
+      "status": "FAIL_OPEN_PENDING_NORMALIZATION_AND_LISTENING"
     },
     {
       "metric": "Endurance (100 valid sequential WAVs)",
@@ -61,10 +104,28 @@
       "status": "PASS"
     },
     {
+      "metric": "Post-exit GPU VRAM release",
+      "target": "full release on exit",
+      "measured": "0 MiB before -> 2001 MiB active -> 0 MiB after exit (2001 MiB released)",
+      "status": "PASS"
+    },
+    {
       "metric": "Native Khmer blind listening panel",
       "target": "3 native Khmer listeners",
-      "measured": "108 blinded WAVs + blank scoring sheets prepared; human ratings pending",
+      "measured": "108-WAV profile pack + 72-WAV BF16-vs-Q8 pack prepared with full rubric; human ratings pending",
       "status": "PENDING_HUMAN_PANEL"
+    },
+    {
+      "metric": "Khmer number/currency semantic accuracy",
+      "target": "human semantic verification",
+      "measured": "6/6 normalized cues synthesized valid WAVs; spoken semantic correctness pending human review",
+      "status": "SYNTH_VALID_SEMANTIC_PENDING"
+    },
+    {
+      "metric": "Duration alignment",
+      "target": "measured vs target cue windows",
+      "measured": "unmeasured",
+      "status": "UNMEASURED"
     },
     {
       "metric": "Playback/export GPU contention",
@@ -97,6 +158,13 @@
     "peak_ws_gib": 0.894,
     "crashes": 0,
     "ooms": 0
+  },
+  "post_exit_vram_release": {
+    "vram_before_mib": 0,
+    "vram_active_mib": 2001,
+    "vram_after_exit_mib": 0,
+    "released_mib": 2001,
+    "full_release_verified": true
   },
   "normalization_checks": [
     {
@@ -161,7 +229,7 @@
     "post_recovery_wall_s": 1.548,
     "passed": true
   },
-  "cpu_q8_spot_check": {
+  "cpu_dev_workstation_spot_check": {
     "threads": 8,
     "ready_s": 1.068,
     "cues_tested": 2,
@@ -170,7 +238,7 @@
     "weighted_cpu_rtf": 3.6546,
     "peak_ws_gib": 2.524
   },
-  "blind_listening_pack": {
+  "blind_listening_pack_profiles": {
     "listeners": 3,
     "cues_per_listener": 12,
     "profiles_blinded": [
@@ -179,7 +247,38 @@
       "voxcpm2_10step"
     ],
     "total_blinded_wavs": 108,
+    "rubric_fields": [
+      "speaker_match_1_to_5",
+      "intelligibility_1_to_5",
+      "semantic_accuracy_1_to_5",
+      "artifacts_1_to_5",
+      "naturalness_1_to_5",
+      "emotion_match_1_to_5",
+      "preferred_sample",
+      "notes"
+    ],
     "human_ratings_status": "pending-native-khmer-panel",
     "key_sha256": "f7fe0a41ef6a3675d22d7afbcabe24f1d116f9b97fd22c2c5cccc2d728f7844f"
+  },
+  "blind_listening_pack_bf16_vs_q8": {
+    "listeners": 3,
+    "cues_per_listener": 12,
+    "profiles_blinded": [
+      "v63_bf16_10step_ref",
+      "v63_q8_10step_native"
+    ],
+    "total_blinded_wavs": 72,
+    "rubric_fields": [
+      "speaker_match_1_to_5",
+      "intelligibility_1_to_5",
+      "semantic_accuracy_1_to_5",
+      "artifacts_1_to_5",
+      "naturalness_1_to_5",
+      "emotion_match_1_to_5",
+      "preferred_sample",
+      "notes"
+    ],
+    "human_ratings_status": "pending-native-khmer-panel",
+    "key_sha256": "4eb298dd7234fcb471f78083f6904813cf082e8c869c2a89c0eaa7886473dea0"
   }
 }
