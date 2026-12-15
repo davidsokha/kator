@@ -40,7 +40,7 @@ Automated provenance captures OS, CPU, RAM, GPU adapter/driver, Chrome version/f
 
 ## What It Measures & Enforces (`perf09-evaluator.mjs`)
 
-- **Cold startup median:** Median across `>= 3` comparable runs excluding fixture generation/seeding (`<= 2,000 ms`).
+- **Cold startup median:** Median across `>= 3` comparable runs from stopped processes to a visible project and a confirmed timeline selection (`<= 2,000 ms`). Before timing, the harness seeds one clip and prepares its verified proxy. It switches to the seek workload after timing. The OS cache is left as found. Add `--startup-trace` to a diagnostic run to retain local Chrome traces of navigation, snapshot parsing, rendering and readiness. Review trace contents before sharing them.
 - **Private resident memory:** `WorkingSetPrivate` on Windows or `/proc/<pid>/smaps_rollup` on Linux in decimal MB:
   - Initial idle on small paused project (`singleTrack60s`, no active jobs, `60 s` stabilization + `30 s` sampling; `<= 300 MB` idle)
   - Post-seek idle, post-close, and post-reopen medians retained separately as resource-retention evidence
