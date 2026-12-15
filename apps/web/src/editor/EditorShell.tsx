@@ -64,6 +64,7 @@ import { MediaPanel } from './MediaPanel.js';
 import type { ClipEditHandlers } from './PreviewTransform.js';
 import { ProjectStart, type ProjectStartProps } from './ProjectStart.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
+import type { ProxyPreparationApi } from './proxy-preparation.js';
 import type { TemplateImageLoader } from './template-overlay.js';
 import type { SeekIntent } from './preview-seek-scheduler.js';
 import { AgentPanel } from './AgentPanel.js';
@@ -179,6 +180,8 @@ export interface EditorShellProps {
   readonly transcripts?: TranscriptApi | undefined;
   /** Lists and chooses a video's audio track (Matroska files). */
   readonly audioTracks?: AudioTrackApi | undefined;
+  /** Builds and reports preview proxies for the monitor. */
+  readonly proxyPreparation?: ProxyPreparationApi | undefined;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly requestedSettings?:
     { readonly section: SettingsSectionId; readonly seq: number } | undefined;
@@ -617,6 +620,7 @@ export function EditorShell({
   importing,
   transcripts,
   audioTracks,
+  proxyPreparation,
   agentSettings,
   requestedSettings,
 }: EditorShellProps) {
@@ -1494,6 +1498,7 @@ export function EditorShell({
                   >
                     <main className="kator-center-column" aria-label="Editor workspace">
                       <PreviewMonitor
+                        proxyPreparation={proxyPreparation}
                         project={draftedPreview}
                         isDraftingCaptionStyle={draft?.kind === 'captionStyle'}
                         playhead={previewPlayhead}

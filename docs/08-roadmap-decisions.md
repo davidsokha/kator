@@ -61,6 +61,7 @@ Advanced color grading, native NLE, native playback/compositing engines, mobile 
 | D26 | Baseline | Media preparation extends existing import, derived-cache, job-slot, caption-command and script-table paths. Source transcripts are derived analysis with an immutable acquired record and a separate human review overlay; they are never canonical composition ([ADR-M1-01](#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14)) | A feature that needs writable timeline semantics in the transcript; storage lifecycle failures in M1-E |
 | D27 | Baseline | M1 uses FFmpeg and TypeScript only. Local speech recognition and subtitle OCR are separate benchmark-gated research spikes with no dependency until a follow-on ADR; translation needs explicit per-use provider consent ([ADR-M1-01](#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14)) | Research A/B evidence on license, egress, accuracy and reference-hardware cost |
 | D28 | Baseline | Matroska (`.mkv`) video joins the supported media registry in a separate implementation PR before Trial 1A. Container support does not imply codec support: playback stays proxy-first, export stays on verified originals through FFmpeg, multi-audio sources need an explicit stored audio-stream choice, and AVI and MPEG-TS stay deferred ([ADR-M1-02](#adr-m1-02--matroska-mkv-import-owner-approved-2026-12-14)) | Real MKV evidence shows proxy timing, audio sync or export cannot meet the existing gates; Trial 1A footage needs another container |
+| D29 | Baseline | Long-source preview readiness (owner-approved 2026-12-15): an opt-in extended derived-cache profile of 2 GiB on physical storage (the 512 MiB default is kept), an early capacity estimate, and a background proxy-preparation lifecycle with real progress, cancel and retry. Range-based proxies are deferred ([ADR-M1-03](#adr-m1-03--long-source-preview-readiness-owner-approved-2026-12-15)) | A real source that fits neither profile, an unloaded-machine build time that still blocks editing, or evidence that segmented proxies are needed for multi-hour footage |
 
 ## Risk register and unresolved questions
 
@@ -451,3 +452,23 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 **Risks and open items:** the exact field name, migration and unsupported-version wording of the asset-record change (resolved in the implementation PR: `selectedAudioStream` and `container`, optional additive fields, `schemaVersion` stays 1; see [media preparation section 11](media-preparation.md#11-matroska-mkv-import-adr-m1-02-implementation)); whether proxy build time on long MKV sources fits the low-profile budget (the existing media-proxy timing failures are a known open Gate 6 item and are not addressed here); Matroska files with timestamp gaps or negative starts may be refused at first.
 
 **Revisit:** when the implementation PR produces real evidence, or when Trial 1A footage needs AVI, MPEG-TS or a codec outside H.264.
+
+## ADR-M1-03 — Long-source preview readiness (owner-approved 2026-12-15)
+
+**Status:** Accepted by the owner as direction on 2026-12-15, after Trial 1A phase A ([evidence](evidence/trial-1a/phase-a.md)). No new dependency, composition format, gate threshold or gate status. It extends the existing derived-media cache, job slot and AbortSignal cancellation; it adds no scheduler, cache index or subsystem. Implementation notes and evidence: [media preparation section 12](media-preparation.md#12-long-source-preview-readiness-adr-m1-03).
+
+**Problem:** A real 65-minute 1080p episode needs a 990 MiB preview proxy. The default cache budget is 512 MiB, so the build ran about 9.5 minutes before failing with nothing usable, and the proxy route held a request open for the whole build (about 7 minutes when it fit). The cache also lived in the OS temporary directory, which is RAM-backed on some systems.
+
+**Decision:**
+
+- **Keep the 512 MiB standard profile as the default.** Add an opt-in **extended profile of 2 GiB**, selected with `KATOR_MEDIA_CACHE_PROFILE=extended`, on physical storage only: `<runtimeDir>/derived/proxy`, or a per-project folder under `KATOR_MEDIA_CACHE_DIR`. It is refused, with the standard profile used and a closed reason reported, when that folder is RAM-backed, inside the project folder or cannot be created. RAM-backed detection is Linux only; elsewhere the result is "unknown", not "verified physical".
+- **One total budget.** A single artifact never bypasses it. The existing lease-aware LRU eviction and mandatory disk-headroom check are unchanged.
+- **Early capacity estimate.** A conservative size estimate (the measured episode's bytes per second of source plus 25 percent) refuses before anything is queued or encoded when a source is very unlikely to fit the budget or the free space. The real output limit is still enforced while FFmpeg writes; the estimate never replaces it.
+- **Background proxy preparation.** `queued`, `preparing`, `generating` (FFmpeg's own progress), `verifying`, `ready`, or `failed` / `cancelled`. Duplicate requests join one build, a build can be cancelled (FFmpeg is killed and the temporary file removed) and retried. The proxy route never holds a request for a whole build.
+- **Proxy quality unchanged:** the 540p short-GOP profile.
+- **Original verification is unchanged.** Repeated hashing is measured before it is optimized, on an unloaded machine first. Size and modification time are hints, not proof. Before and after final export the full SHA-256 stays.
+- **Deferred:** range-based or segmented proxies, which add seeking, timestamp mapping, cache identity and transition complexity, until the simpler approach is shown insufficient.
+
+**Consequences and open items:** the extended profile is configuration, not a UI setting. A source that needs more than 2 GiB still fails early with a clear message. Build time on an unloaded machine is still to be measured. The combined cache budget across all derived artifact types remains deferred to native resource governance ([ADR-D01](adr-d01-native-desktop.md)); this decision only raises the proxy ceiling by choice.
+
+**Revisit:** when a source exceeds the extended profile, when measured build time on an unloaded machine is still too long to start editing, or when multi-hour footage needs segmented proxies.

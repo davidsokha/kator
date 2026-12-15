@@ -210,6 +210,42 @@ describe('preview media errors', () => {
     expect(props.onPlaybackStop).toHaveBeenCalled();
   });
 
+  it('plays the original when the server cannot build a proxy, but waits while it builds', async () => {
+    const failing = {
+      state: 'failed',
+      progress: null,
+      error: 'PROXY_PTS_DRIFT',
+      cacheProfile: 'standard',
+    } as const;
+    const building = { state: 'generating', progress: 0.3, cacheProfile: 'standard' } as const;
+    // While the proxy builds there is no video element and no request for the original.
+    const pending = renderPreview({
+      proxyPreparation: {
+        prepare: () => Promise.resolve(building),
+        status: () => Promise.resolve(building),
+        cancel: () => Promise.resolve(building),
+      },
+    });
+    await act(async () => undefined);
+    expect(pending.view.container.querySelector('video')).toBeNull();
+    expect(screen.getByRole('progressbar')).toBeTruthy();
+    cleanup();
+    // A proxy that cannot be built (for example variable frame rate) falls back to the original.
+    const { view } = renderPreview({
+      proxyPreparation: {
+        prepare: () => Promise.resolve(failing),
+        status: () => Promise.resolve(failing),
+        cancel: () => Promise.resolve(failing),
+      },
+    });
+    await act(async () => undefined);
+    await act(async () => undefined);
+    expect(view.container.querySelector('video')?.getAttribute('src')).toBe(
+      PROJECT.media[0]!.previewUrl,
+    );
+    expect(screen.queryByText('Try again')).toBeNull();
+  });
+
   it('tries again when the media URL changes, for example after a fresh grant', () => {
     const { props, view } = renderPreview();
     // Fail proxy then original
