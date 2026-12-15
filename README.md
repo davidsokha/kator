@@ -68,7 +68,15 @@ pnpm package:runtime   # build and stage build/runtime with resolved workspace d
 pnpm verify:runtime    # launch the staged runtime and check static editor + authenticated API
 ```
 
-`node apps/server/dist/kator.js --editor` also serves the built `apps/web/dist` assets directly after `pnpm build`. The Vite dev server remains available only for browser development and the Playwright regression suite; it is not started by the `kator` runtime. The browser connection bootstrap is explicitly opted into by the local launcher and disabled by default for headless or agent-only server use.
+`node apps/server/dist/kator.js --editor` also serves the built `apps/web/dist` assets directly after `pnpm build`. The Vite dev server remains available only for browser development and the Playwright regression suite; it is not started by the `kator` runtime. The browser connection bootstrap is explicitly opted into by the local launcher and disabled by default for headless or agent-only server use. The Tauri shell in [apps/desktop](apps/desktop/README.md) additionally passes `--no-connection-bootstrap` and hands the sidecar connection to the WebView through its initialization script.
+
+The experimental native shell (PR B) builds and verifies on Windows with Rust 1.92+ and WebView2:
+
+```sh
+pnpm desktop:build
+pnpm desktop:test
+pnpm verify:desktop
+```
 
 Run the production-served browser smoke test against the built editor with:
 

@@ -26,10 +26,11 @@ const USAGE = `Usage:
   kator <project-folder>                          Open an existing project
 
 Options:
-  --media <folder>     Media to import into a new project. Files are linked, never copied or changed.
-  --editor             Accepted for compatibility. The editor is always served by Kator.
-  --port <number>      Server and editor port (default 4173)
-  --web-port <number>  Deprecated compatibility option; the editor shares --port
+  --media <folder>             Media to import into a new project. Files are linked, never copied or changed.
+  --editor                     Accepted for compatibility. The editor is always served by Kator.
+  --port <number>              Server and editor port (default 4173)
+  --web-port <number>          Deprecated compatibility option; the editor shares --port
+  --no-connection-bootstrap    Serve the editor without the unauthenticated HTTP connection bootstrap
 `;
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -48,6 +49,7 @@ async function main(): Promise<void> {
       media: { type: 'string' },
       port: { type: 'string' },
       'web-port': { type: 'string' },
+      'no-connection-bootstrap': { type: 'boolean' },
       editor: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
@@ -139,7 +141,7 @@ async function main(): Promise<void> {
     token,
     [port],
     webRoot ?? undefined,
-    Boolean(webRoot),
+    Boolean(webRoot) && !values['no-connection-bootstrap'],
   );
   const handle = await startLocalServer(
     serverConfig,

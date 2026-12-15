@@ -9,4 +9,6 @@ docs/
 *.md
 apps/web/e2e/.results/
 apps/web/e2e/.results-production/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/schemas/
 packages/kator-core/src/template-font.ts

@@ -24,5 +24,7 @@ tests/gate-3-harness/.out/
 # Browser regression (apps/web/e2e): run output only; baselines live in e2e/__screenshots__
 apps/web/e2e/.results/
 apps/web/e2e/.results-production/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/schemas/
 playwright-report/
 test-results/

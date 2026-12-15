@@ -42,6 +42,66 @@ async function stopChild(child: ChildProcess): Promise<void> {
   });
 }
 
+test('accepts the Tauri-injected connection with HTTP bootstrap disabled', async ({ page }) => {
+  if (!fs.existsSync(KATOR_SERVER) || !fs.existsSync(WEB_INDEX)) {
+    throw new Error('Build the workspace with "pnpm build" before running the production E2E test');
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-desktop-handoff-e2e-'));
+  const stateDir = path.join(root, 'state');
+  const port = await freePort();
+  let child: ChildProcess | null = null;
+  try {
+    child = spawn(
+      process.execPath,
+      [KATOR_SERVER, '--port', String(port), '--editor', '--no-connection-bootstrap'],
+      {
+        cwd: REPO_ROOT,
+        env: {
+          ...process.env,
+          KATOR_STATE_DIR: stateDir,
+          KATOR_PROJECTS_DIR: path.join(root, 'projects'),
+          KATOR_MEDIA_ROOTS: path.join(root, 'projects'),
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    let stderr = '';
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    const editorUrl = await new Promise<string>((resolve, reject) => {
+      let stdout = '';
+      const timer = setTimeout(() => reject(new Error(`Startup timed out: ${stderr}`)), 20_000);
+      child!.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString();
+        const match = /Open the editor at (http:\/\/127\.0\.0\.1:\d+)/.exec(stdout);
+        if (match?.[1]) {
+          clearTimeout(timer);
+          resolve(match[1]);
+        }
+      });
+      child!.once('exit', (code) => {
+        clearTimeout(timer);
+        reject(new Error(`Kator exited early (${String(code)}): ${stderr}`));
+      });
+    });
+    const connection = JSON.parse(
+      fs.readFileSync(path.join(stateDir, 'connection.json'), 'utf8'),
+    ) as { serverUrl: string; projectId: string; token: string };
+    expect((await fetch(`${editorUrl}/__kator-dev-server/connection.json`)).status).toBe(404);
+
+    await page.addInitScript((injected) => {
+      (window as unknown as { __KATOR_BOOTSTRAP__?: unknown }).__KATOR_BOOTSTRAP__ = injected;
+    }, connection);
+    await page.goto(editorUrl);
+    await expect(page.getByLabel('Project name')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Create project' })).toBeVisible();
+  } finally {
+    if (child) await stopChild(child);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('serves the built editor from the local server and edits a project', async ({ page }) => {
   if (!fs.existsSync(KATOR_SERVER) || !fs.existsSync(WEB_INDEX)) {
     throw new Error('Build the workspace with "pnpm build" before running the production E2E test');
