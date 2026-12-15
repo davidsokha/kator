@@ -90,7 +90,7 @@ describe('production web assets', () => {
     fs.writeFileSync(path.join(webRoot, 'assets', 'app.js'), 'console.log("kator");\n');
 
     const token = createLoopbackCapabilityToken();
-    const config = createDefaultServerConfig(0, token, [], webRoot);
+    const config = createDefaultServerConfig(0, token, [], webRoot, true);
     const handle = await startLocalServer(config);
     try {
       const rootResponse = await fetch(`${handle.url}/`);
@@ -163,6 +163,38 @@ describe('production web assets', () => {
       }
     } finally {
       await handle.close();
+    }
+  });
+
+  it('keeps the connection bootstrap disabled without an explicit opt-in', async () => {
+    const root = scratch();
+    const webRoot = path.join(root, 'dist');
+    fs.mkdirSync(webRoot, { recursive: true });
+    fs.writeFileSync(path.join(webRoot, 'index.html'), '<div id="root"></div>');
+    const token = createLoopbackCapabilityToken();
+    const configs = [
+      createDefaultServerConfig(0, token, []),
+      createDefaultServerConfig(0, token, [], webRoot),
+      createDefaultServerConfig(0, token, [], undefined, true),
+    ];
+    for (const config of configs) {
+      const handle = await startLocalServer(config);
+      try {
+        for (const route of [LEGACY_CONNECTION_BOOTSTRAP_ROUTE, CONNECTION_BOOTSTRAP_ROUTE]) {
+          const response = await fetch(`${handle.url}${route}`);
+          expect(response.status).toBe(404);
+          expect(await response.text()).not.toContain(token);
+        }
+        const health = await fetch(`${handle.url}/health`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        expect(health.status).toBe(200);
+        if (config.webRoot) {
+          expect((await fetch(`${handle.url}/`)).status).toBe(200);
+        }
+      } finally {
+        await handle.close();
+      }
     }
   });
 });

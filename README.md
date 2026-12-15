@@ -68,7 +68,15 @@ pnpm package:runtime   # build and stage build/runtime with resolved workspace d
 pnpm verify:runtime    # launch the staged runtime and check static editor + authenticated API
 ```
 
-`node apps/server/dist/kator.js --editor` also serves the built `apps/web/dist` assets directly after `pnpm build`. The Vite dev server remains available only for browser development and the Playwright regression suite; it is not started by the `kator` runtime.
+`node apps/server/dist/kator.js --editor` also serves the built `apps/web/dist` assets directly after `pnpm build`. The Vite dev server remains available only for browser development and the Playwright regression suite; it is not started by the `kator` runtime. The browser connection bootstrap is explicitly opted into by the local launcher and disabled by default for headless or agent-only server use.
+
+Run the production-served browser smoke test against the built editor with:
+
+```sh
+pnpm --filter @kator/web test:e2e:production
+```
+
+Set `KATOR_E2E_BROWSER_CHANNEL=chrome` to use an installed Chrome instead of Playwright's bundled Chromium.
 
 Files directly inside the media folder are linked in place. Video and image clips are placed end to end at the first video's frame rate; audio files are registered but not placed automatically. More media can be added later with Import in the editor. Runtime and recovery state live outside the project folder (`KATOR_STATE_DIR` overrides the location). Preview proxies for long or Matroska sources are built in the background with visible progress. They are kept in a 512 MiB cache in the operating system temporary folder by default. Set `KATOR_MEDIA_CACHE_PROFILE=extended` to use a 2 GiB cache on physical storage under the runtime folder (or `KATOR_MEDIA_CACHE_DIR` for another root outside the project; each project gets its own folder under it). A RAM-backed or in-project location is refused and the default is used. The launcher defaults to manual editing. To enable Codex or Claude for a controlled source run, use the [native provider launcher instructions](tests/gate-3-harness/README.md#launch-kator-with-native-provider-profiles). The editor lists the providers configured by the connected server. The controlled launcher allows two turns per provider per launch, including resume, with a 25-second timeout per turn. Sending a prompt still requires consent in the editor.
 

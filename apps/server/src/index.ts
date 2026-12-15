@@ -179,6 +179,11 @@ export interface ServerRuntimeConfig {
   readonly allowedOriginsPorts: readonly number[];
   /** Built React assets served read-only by this local server. */
   readonly webRoot?: string | undefined;
+  /**
+   * Explicit opt-in for the same-origin connection bootstrap. Only the local browser runtime
+   * launcher enables it together with webRoot; headless server and agent runtimes keep it off.
+   */
+  readonly connectionBootstrap?: boolean | undefined;
 }
 
 export interface LocalServerHandle {
@@ -195,6 +200,7 @@ export function createDefaultServerConfig(
   capabilityToken = createLoopbackCapabilityToken(),
   allowedOriginsPorts: readonly number[] = [port, 5173],
   webRoot?: string,
+  connectionBootstrap = false,
 ): ServerRuntimeConfig {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`Invalid TCP port: ${String(port)}`);
@@ -205,6 +211,7 @@ export function createDefaultServerConfig(
     capabilityToken,
     allowedOriginsPorts,
     ...(webRoot ? { webRoot: path.resolve(webRoot) } : {}),
+    ...(connectionBootstrap ? { connectionBootstrap: true } : {}),
   };
 }
 
@@ -1561,10 +1568,15 @@ export function handleLocalRequest(
     return;
   }
 
-  // The built editor is served by this same loopback origin. The bootstrap route below is the
-  // only unauthenticated data response; the client still needs its capability token for RPC.
+  // The built editor is served by this same loopback origin. The bootstrap route is the only
+  // unauthenticated data response, and only when the launcher explicitly opts into serving both
+  // the static editor and its bootstrap. Headless and agent-facing servers keep it disabled.
   const requestPath = req.url?.split('?')[0] ?? '/';
   if (CONNECTION_BOOTSTRAP_ROUTES.has(requestPath)) {
+    if (!config.webRoot || config.connectionBootstrap !== true) {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
       return;

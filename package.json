@@ -14,7 +14,7 @@
     "fmt:check": "prettier --check .",
     "build": "pnpm -r --if-present build",
     "typecheck": "pnpm -r --if-present typecheck",
-    "test": "pnpm -r --if-present test",
+    "test": "pnpm -r --if-present test && node --test scripts/runtime-packaging.test.mjs",
     "start": "pnpm build && node apps/server/dist/kator.js --editor",
     "kator": "pnpm build && node apps/server/dist/kator.js",
     "package:runtime": "pnpm build && node scripts/package-runtime.mjs",

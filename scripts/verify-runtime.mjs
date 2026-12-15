@@ -4,6 +4,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sha256File } from './runtime-cache.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const runtimeRoot = path.resolve(process.argv[2] ?? path.join(repoRoot, 'build', 'runtime'));
@@ -33,6 +34,22 @@ for (const packageName of manifest.workspacePackages) {
 }
 if (fs.existsSync(path.join(runtimeRoot, 'node_modules', 'vite'))) {
   throw new Error('The runtime unexpectedly includes Vite');
+}
+for (const tool of ['node', 'git']) {
+  const expected = manifest.toolVerification?.[tool];
+  if (!expected || !manifest.bundledTools?.[tool]) continue;
+  const binaryPath = path.resolve(
+    runtimeRoot,
+    tool,
+    ...String(expected.binaryRelativePath).split('/'),
+  );
+  if (!binaryPath.startsWith(`${runtimeRoot}${path.sep}`)) {
+    throw new Error(`Recorded ${tool} binary path escapes the runtime root`);
+  }
+  if (!fs.existsSync(binaryPath)) throw new Error(`Staged ${tool} binary is missing`);
+  if (sha256File(binaryPath) !== expected.binarySha256) {
+    throw new Error(`Staged ${tool} binary does not match its pinned digest`);
+  }
 }
 
 const nodeExecutable = path.join(

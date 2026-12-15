@@ -5,6 +5,13 @@ import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import {
+  sha256File,
+  toolCacheDirectory,
+  TOOL_METADATA_FILE,
+  verifyPreparedTool,
+  writeToolMetadata,
+} from './runtime-cache.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,10 +20,6 @@ const args = process.argv.slice(2);
 function argValue(name, fallback) {
   const index = args.indexOf(name);
   return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
-}
-
-function sha256File(filePath) {
-  return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
 async function downloadVerified(url, destination, expectedSha256) {
@@ -98,55 +101,92 @@ function findFile(directory, predicate, maxDepth = 4, depth = 0) {
   return null;
 }
 
-async function prepareNode(pin, cacheRoot, downloadsDir, force) {
-  const target = path.join(cacheRoot, 'node');
-  if (!force && fs.existsSync(path.join(target, 'node.exe'))) return;
+function ensureVerifiedArchive(pin, downloadsDir, label, force) {
   const archive = path.join(downloadsDir, pin.archiveName);
-  if (force || !fs.existsSync(archive) || sha256File(archive) !== pin.sha256) {
-    console.log(`Downloading Node.js ${pin.version} (${pin.archiveName})...`);
-    await downloadVerified(pin.url, archive, pin.sha256);
-  } else {
+  if (!force && fs.existsSync(archive) && sha256File(archive) === pin.sha256) {
     console.log(`Using verified cached ${pin.archiveName}`);
+    return archive;
   }
-  const extractDir = path.join(downloadsDir, `extract-node-${process.pid}`);
-  extractZip(archive, extractDir);
-  const nodeExe = findFile(extractDir, (name) => name === 'node.exe', 2);
-  if (!nodeExe) throw new Error(`node.exe was not found in ${pin.archiveName}`);
-  const sourceDir = path.dirname(nodeExe);
-  fs.rmSync(target, { recursive: true, force: true });
-  fs.mkdirSync(target, { recursive: true });
-  fs.copyFileSync(nodeExe, path.join(target, 'node.exe'));
-  const license = path.join(sourceDir, 'LICENSE');
-  if (fs.existsSync(license)) fs.copyFileSync(license, path.join(target, 'LICENSE'));
-  fs.rmSync(extractDir, { recursive: true, force: true });
+  console.log(`Downloading ${label} ${pin.version} (${pin.archiveName})...`);
+  return downloadVerified(pin.url, archive, pin.sha256).then(() => archive);
 }
 
-async function prepareGit(pin, cacheRoot, downloadsDir, force) {
-  const target = path.join(cacheRoot, 'git');
-  if (!force && fs.existsSync(path.join(target, 'cmd', 'git.exe'))) return;
-  const archive = path.join(downloadsDir, pin.archiveName);
-  if (force || !fs.existsSync(archive) || sha256File(archive) !== pin.sha256) {
-    console.log(`Downloading MinGit ${pin.version} (${pin.archiveName})...`);
-    await downloadVerified(pin.url, archive, pin.sha256);
-  } else {
-    console.log(`Using verified cached ${pin.archiveName}`);
+async function prepareNode(pin, target, cacheRoot, downloadsDir, force) {
+  const cacheDir = toolCacheDirectory(cacheRoot, 'node', pin);
+  if (!force) {
+    const cached = verifyPreparedTool(cacheDir, { target, tool: 'node', pin });
+    if (cached.ok) {
+      console.log(`Using verified Node.js ${pin.version} cache`);
+      return cacheDir;
+    }
   }
+  const archive = await ensureVerifiedArchive(pin, downloadsDir, 'Node.js', force);
+  const extractDir = path.join(downloadsDir, `extract-node-${process.pid}`);
+  try {
+    extractZip(archive, extractDir);
+    const nodeExe = findFile(extractDir, (name) => name === 'node.exe', 2);
+    if (!nodeExe) throw new Error(`node.exe was not found in ${pin.archiveName}`);
+    const sourceDir = path.dirname(nodeExe);
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.copyFileSync(nodeExe, path.join(cacheDir, 'node.exe'));
+    const license = path.join(sourceDir, 'LICENSE');
+    if (fs.existsSync(license)) fs.copyFileSync(license, path.join(cacheDir, 'LICENSE'));
+    fs.rmSync(path.join(cacheDir, TOOL_METADATA_FILE), { force: true });
+    writeToolMetadata(cacheDir, {
+      target,
+      tool: 'node',
+      pin,
+      binaryRelativePath: 'node.exe',
+    });
+    const verified = verifyPreparedTool(cacheDir, { target, tool: 'node', pin });
+    if (!verified.ok) throw new Error(`Prepared Node.js failed verification: ${verified.reason}`);
+    return cacheDir;
+  } finally {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  }
+}
+
+async function prepareGit(pin, target, cacheRoot, downloadsDir, force) {
+  const cacheDir = toolCacheDirectory(cacheRoot, 'git', pin);
+  if (!force) {
+    const cached = verifyPreparedTool(cacheDir, { target, tool: 'git', pin });
+    if (cached.ok) {
+      console.log(`Using verified MinGit ${pin.version} cache`);
+      return cacheDir;
+    }
+  }
+  const archive = await ensureVerifiedArchive(pin, downloadsDir, 'MinGit', force);
   const extractDir = path.join(downloadsDir, `extract-git-${process.pid}`);
-  extractZip(archive, extractDir);
-  const gitExe = findFile(
-    extractDir,
-    (name, fullPath) =>
-      name === 'git.exe' &&
-      (path.basename(path.dirname(fullPath)) === 'cmd' ||
-        path.basename(path.dirname(fullPath)) === 'bin'),
-    3,
-  );
-  if (!gitExe) throw new Error(`git.exe was not found in ${pin.archiveName}`);
-  const gitRoot = path.dirname(path.dirname(gitExe));
-  fs.rmSync(target, { recursive: true, force: true });
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.cpSync(gitRoot, target, { recursive: true, dereference: true });
-  fs.rmSync(extractDir, { recursive: true, force: true });
+  try {
+    extractZip(archive, extractDir);
+    const gitExe = findFile(
+      extractDir,
+      (name, fullPath) =>
+        name === 'git.exe' &&
+        (path.basename(path.dirname(fullPath)) === 'cmd' ||
+          path.basename(path.dirname(fullPath)) === 'bin'),
+      3,
+    );
+    if (!gitExe) throw new Error(`git.exe was not found in ${pin.archiveName}`);
+    const gitRoot = path.dirname(path.dirname(gitExe));
+    const relativeGitExe = path.relative(gitRoot, gitExe).split(path.sep).join('/');
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(cacheDir), { recursive: true });
+    fs.cpSync(gitRoot, cacheDir, { recursive: true, dereference: true });
+    fs.rmSync(path.join(cacheDir, TOOL_METADATA_FILE), { force: true });
+    writeToolMetadata(cacheDir, {
+      target,
+      tool: 'git',
+      pin,
+      binaryRelativePath: relativeGitExe,
+    });
+    const verified = verifyPreparedTool(cacheDir, { target, tool: 'git', pin });
+    if (!verified.ok) throw new Error(`Prepared MinGit failed verification: ${verified.reason}`);
+    return cacheDir;
+  } finally {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  }
 }
 
 const target = argValue('--target', `${process.platform}-${process.arch}`);
@@ -161,8 +201,8 @@ const cacheRoot = path.join(repoRoot, 'build', 'runtime-deps', target);
 const downloadsDir = path.join(cacheRoot, '_downloads');
 fs.mkdirSync(cacheRoot, { recursive: true });
 
-await prepareNode(pinSet.node, cacheRoot, downloadsDir, force);
-await prepareGit(pinSet.git, cacheRoot, downloadsDir, force);
+const nodeCacheDir = await prepareNode(pinSet.node, target, cacheRoot, downloadsDir, force);
+const gitCacheDir = await prepareGit(pinSet.git, target, cacheRoot, downloadsDir, force);
 
 const metadata = {
   schemaVersion: 1,
@@ -173,11 +213,13 @@ const metadata = {
       version: pinSet.node.version,
       archive: pinSet.node.archiveName,
       sha256: pinSet.node.sha256,
+      cacheDirectory: path.relative(repoRoot, nodeCacheDir),
     },
     git: {
       version: pinSet.git.version,
       archive: pinSet.git.archiveName,
       sha256: pinSet.git.sha256,
+      cacheDirectory: path.relative(repoRoot, gitCacheDir),
     },
   },
 };

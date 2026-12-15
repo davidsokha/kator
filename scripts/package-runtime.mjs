@@ -2,7 +2,14 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  sha256File,
+  toolCacheDirectory,
+  TOOL_METADATA_FILE,
+  verifyPreparedTool,
+} from './runtime-cache.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
+import { resetStagingDirectory, validateStagingTarget } from './runtime-staging.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -20,6 +27,14 @@ function copyInto(source, destination) {
   if (!fs.existsSync(source)) throw new Error(`Missing build input: ${source}`);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.cpSync(source, destination, { recursive: true });
+}
+
+function copyPreparedTool(source, destination) {
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.cpSync(source, destination, {
+    recursive: true,
+    filter: (candidate) => path.basename(candidate) !== TOOL_METADATA_FILE,
+  });
 }
 
 const workspaceVersions = Object.fromEntries(
@@ -54,13 +69,8 @@ const allowMissingTools = args.includes('--allow-missing-tools');
 const ffmpegDirArg = argValue('--ffmpeg-dir', '');
 const pins = RUNTIME_TARGETS[target];
 
-if (
-  outDir === path.parse(outDir).root ||
-  outDir === repoRoot ||
-  repoRoot.startsWith(`${outDir}${path.sep}`)
-) {
-  throw new Error(`Refusing to package into ${outDir}`);
-}
+// Refuse unsafe or unrelated targets before touching build inputs or deleting anything.
+validateStagingTarget(outDir, repoRoot);
 
 requireFile(
   path.join(repoRoot, 'apps', 'web', 'dist', 'index.html'),
@@ -79,8 +89,7 @@ requireFile(
   'Build @kator/core first with "pnpm build"',
 );
 
-fs.rmSync(outDir, { recursive: true, force: true });
-fs.mkdirSync(outDir, { recursive: true });
+resetStagingDirectory(outDir, repoRoot, target);
 
 // Mirror the workspace layout so the server's relative asset, font and web-root lookups work
 // unchanged without pnpm symlinks, Vite or the source tree.
@@ -119,11 +128,19 @@ for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
 
 const cacheRoot = path.join(repoRoot, 'build', 'runtime-deps', target);
 const bundledTools = { node: null, git: null, ffmpeg: null };
+const toolVerification = { node: null, git: null };
+
+function verifiedPreparedTool(tool) {
+  if (!pins) return null;
+  const pin = pins[tool];
+  const cacheDir = toolCacheDirectory(cacheRoot, tool, pin);
+  const inspected = verifyPreparedTool(cacheDir, { target, tool, pin });
+  return inspected.ok ? inspected : null;
+}
 
 if (pins && !allowMissingTools) {
-  const nodeCached = fs.existsSync(path.join(cacheRoot, 'node', 'node.exe'));
-  const gitCached = fs.existsSync(path.join(cacheRoot, 'git', 'cmd', 'git.exe'));
-  if (!nodeCached || !gitCached) {
+  const missing = ['node', 'git'].filter((tool) => !verifiedPreparedTool(tool));
+  if (missing.length > 0) {
     const prepared = spawnSync(
       process.execPath,
       [path.join(repoRoot, 'scripts', 'prepare-runtime-tools.mjs'), '--target', target],
@@ -136,21 +153,39 @@ if (pins && !allowMissingTools) {
     }
   }
 }
-const nodeCache = path.join(cacheRoot, 'node');
-const gitCache = path.join(cacheRoot, 'git');
-const hasNode = fs.existsSync(path.join(nodeCache, 'node.exe'));
-const hasGit = fs.existsSync(path.join(gitCache, 'cmd', 'git.exe'));
-if (pins && (!hasNode || !hasGit) && allowMissingTools) {
-  console.warn('Warning: packaging without all pinned runtime tools (--allow-missing-tools).');
+
+function stagePinnedTool(tool, runtimeDirectory) {
+  if (!pins) return;
+  const pin = pins[tool];
+  const verified = verifiedPreparedTool(tool);
+  if (!verified) {
+    if (allowMissingTools) {
+      console.warn(`Warning: packaging without verified pinned ${tool} (--allow-missing-tools).`);
+      return;
+    }
+    throw new Error(`Refusing to package unverified or missing pinned ${tool} for ${target}`);
+  }
+  copyPreparedTool(verified.cacheDir, path.join(outDir, runtimeDirectory));
+  const stagedBinaryPath = path.join(
+    outDir,
+    runtimeDirectory,
+    ...verified.metadata.binaryRelativePath.split('/'),
+  );
+  const stagedSha256 = sha256File(stagedBinaryPath);
+  if (stagedSha256 !== verified.metadata.binarySha256) {
+    throw new Error(`Staged ${tool} binary does not match its verified cache digest`);
+  }
+  bundledTools[tool] = pin.version;
+  toolVerification[tool] = {
+    version: pin.version,
+    archiveSha256: pin.sha256,
+    binaryRelativePath: verified.metadata.binaryRelativePath,
+    binarySha256: stagedSha256,
+  };
 }
-if (hasNode) {
-  fs.cpSync(nodeCache, path.join(outDir, 'node'), { recursive: true });
-  bundledTools.node = pins?.node.version ?? 'bundled';
-}
-if (hasGit) {
-  fs.cpSync(gitCache, path.join(outDir, 'git'), { recursive: true });
-  bundledTools.git = pins?.git.version ?? 'bundled';
-}
+
+stagePinnedTool('node', 'node');
+stagePinnedTool('git', 'git');
 
 const ffmpegSource = ffmpegDirArg
   ? path.resolve(ffmpegDirArg)
@@ -176,6 +211,7 @@ const manifest = {
   webRoot: 'apps/web/dist',
   workspacePackages: ['@kator/contracts', '@kator/core'],
   bundledTools,
+  toolVerification,
 };
 fs.writeFileSync(
   path.join(outDir, 'runtime-manifest.json'),

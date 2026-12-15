@@ -134,10 +134,13 @@ async function main(): Promise<void> {
   const token = createLoopbackCapabilityToken();
   let connectionFile = '';
   let serverUrl = '';
-  const serverConfig = {
-    ...createDefaultServerConfig(port, token, [port]),
-    ...(webRoot ? { webRoot } : {}),
-  };
+  const serverConfig = createDefaultServerConfig(
+    port,
+    token,
+    [port],
+    webRoot ?? undefined,
+    Boolean(webRoot),
+  );
   const handle = await startLocalServer(
     serverConfig,
     manager
