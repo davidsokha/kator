@@ -49,6 +49,105 @@ import {
 /** v3 sizes upright footage by its width, so a phone-shaped source is 540x960, not 304x540. */
 export const PROXY_ALGORITHM_VERSION = 'kator-proxy-v3';
 export const CONTACT_SHEET_ALGORITHM_VERSION = 'kator-sheet-v1';
+/** Scrub sheet sampled by one accurate seek per tile in the verified preview proxy. */
+export const PROXY_SCRUB_SHEET_VERSION = 'kator-scrub-seek-v1';
+/**
+ * Sources longer than this get their editor scrub sheet from the preview proxy. Shorter ones keep
+ * the full-decode sheet, whose minimum 0.5 s interval keeps its sampling offset under 0.25 s.
+ */
+export const PROXY_SCRUB_SHEET_MIN_DURATION_SECONDS = 30;
+/**
+ * Fixed limits for one proxy scrub sheet, sized from the 65-minute Trial 1A episode (60 seeks in
+ * 10.5 to 11.8 s under load). They do not grow with the footage: the work is 60 short seeks.
+ */
+export const PROXY_SCRUB_TILE_TIMEOUT_MS = 5_000;
+export const PROXY_SCRUB_SHEET_TIMEOUT_MS = 60_000;
+
+/** Tile layout of the editor's scrub sheet: at most 60 tiles, 10 per row, every `intervalSeconds`. */
+export function scrubSheetLayout(durationSeconds: number): {
+  readonly durationSeconds: number;
+  readonly intervalSeconds: number;
+  readonly frameCount: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly tileWidth: number;
+  readonly tileHeight: number;
+} {
+  const duration = Math.max(0.5, durationSeconds);
+  const maxFrames = 60;
+  const intervalSeconds = Math.max(0.5, Math.ceil((duration / maxFrames) * 2) / 2);
+  const frameCount = Math.min(maxFrames, Math.max(1, Math.ceil(duration / intervalSeconds)));
+  const cols = Math.min(10, frameCount);
+  return {
+    durationSeconds: duration,
+    intervalSeconds,
+    frameCount,
+    cols,
+    rows: Math.ceil(frameCount / cols),
+    tileWidth: 160,
+    tileHeight: 90,
+  };
+}
+
+/**
+ * One scrub tile: the first proxy frame at or after `seconds` (accurate input seek), with its
+ * decoded time logged against the proxy's own clock (`-copyts`), scaled into the tile box.
+ */
+export function buildProxyScrubTileArgs(input: {
+  readonly proxyPath: string;
+  readonly seconds: number;
+  readonly outputPath: string;
+  readonly tileWidth: number;
+  readonly tileHeight: number;
+}): string[] {
+  const w = String(input.tileWidth);
+  const h = String(input.tileHeight);
+  return [
+    '-hide_banner',
+    '-nostats',
+    '-v',
+    'info',
+    '-nostdin',
+    '-y',
+    '-protocol_whitelist',
+    'file',
+    '-ss',
+    input.seconds.toFixed(3),
+    '-i',
+    input.proxyPath,
+    '-copyts',
+    '-map',
+    '0:v:0',
+    '-vf',
+    `showinfo,scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`,
+    '-frames:v',
+    '1',
+    input.outputPath,
+  ];
+}
+
+/** The decoded time of the first frame FFmpeg's `showinfo` logged, or null when none was. */
+export function firstShowinfoTime(stderr: string): number | null {
+  const match =
+    /\[Parsed_showinfo_\d+ @ [^\]]+\] n:\s*\d+ pts:\s*-?\d+ pts_time:(-?[0-9.]+(?:e[-+]?\d+)?)/.exec(
+      stderr,
+    );
+  return match?.[1] !== undefined ? Number(match[1]) : null;
+}
+
+/**
+ * True when a tile meant for `targetSeconds` shows the right frame: the first frame at or after
+ * the target, so it lies less than one frame period after it.
+ */
+export function scrubTileTimeMatches(
+  decodedSeconds: number | null,
+  targetSeconds: number,
+  frameRate: number,
+): boolean {
+  if (decodedSeconds === null || !Number.isFinite(decodedSeconds)) return false;
+  const framePeriod = 1 / (frameRate > 0 ? frameRate : 30);
+  return decodedSeconds >= targetSeconds - 0.0005 && decodedSeconds - targetSeconds < framePeriod;
+}
 const MAX_PROBE_OUTPUT_BYTES = 16 * 1024 * 1024;
 /** Agent frame sheets; v2 verifies decoded frame timestamps, so v1 sheets are never reused. */
 export const FRAME_SHEET_VERSION = 'frames-v2';
@@ -885,10 +984,18 @@ export class MediaProxyManager {
   readonly #ffmpegBin: string;
 
   #running = 0;
-  readonly #waiting: { readonly resolve: () => void; readonly reject: (err: Error) => void }[] = [];
+  readonly #waiting: {
+    readonly resolve: () => void;
+    readonly reject: (err: Error) => void;
+    readonly cleanup: () => void;
+  }[] = [];
   readonly #inflight = new Map<
     string,
-    { readonly promise: Promise<string>; readonly signal: AbortSignal | undefined }
+    {
+      readonly promise: Promise<string>;
+      readonly aborter: AbortController;
+      activeConsumers: number;
+    }
   >();
   readonly #leaseCounts = new Map<string, number>();
   readonly #activeControllers = new Set<AbortController>();
@@ -991,11 +1098,36 @@ export class MediaProxyManager {
     externalSignal: AbortSignal | undefined,
     kind: MediaJobKind,
   ): Promise<T> {
+    if (externalSignal?.aborted) {
+      throw new Error('FFmpeg job aborted');
+    }
     if (this.#running >= this.#maxConcurrentJobs) {
       if (this.#waiting.length >= this.#maxQueuedJobs) {
         throw new Error('MEDIA_JOB_QUEUE_FULL');
       }
-      await new Promise<void>((resolve, reject) => this.#waiting.push({ resolve, reject }));
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          const idx = this.#waiting.indexOf(waiter);
+          if (idx >= 0) this.#waiting.splice(idx, 1);
+          waiter.cleanup();
+          reject(new Error('FFmpeg job aborted'));
+        };
+        const waiter = {
+          resolve: () => {
+            waiter.cleanup();
+            resolve();
+          },
+          reject: (err: Error) => {
+            waiter.cleanup();
+            reject(err);
+          },
+          cleanup: () => {
+            externalSignal?.removeEventListener('abort', onAbort);
+          },
+        };
+        externalSignal?.addEventListener('abort', onAbort, { once: true });
+        this.#waiting.push(waiter);
+      });
     }
     const controller = new AbortController();
     const onExternalAbort = () => controller.abort();
@@ -1063,6 +1195,95 @@ export class MediaProxyManager {
     return total;
   }
 
+  async #waitForSettledOrAbort(
+    promise: Promise<unknown>,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    if (!signal) {
+      await promise.catch(() => undefined);
+      return;
+    }
+    if (signal.aborted) throw new Error('FFmpeg job aborted');
+    await new Promise<void>((resolve, reject) => {
+      let done = false;
+      const onAbort = () => {
+        if (done) return;
+        done = true;
+        reject(new Error('FFmpeg job aborted'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      const settle = () => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      promise.then(settle, settle);
+    });
+  }
+
+  #awaitInflight(
+    flight: {
+      readonly promise: Promise<string>;
+      readonly aborter: AbortController;
+      activeConsumers: number;
+    },
+    signal: AbortSignal | undefined,
+  ): Promise<string> {
+    flight.activeConsumers += 1;
+    if (!signal) {
+      return flight.promise.finally(() => {
+        flight.activeConsumers = Math.max(0, flight.activeConsumers - 1);
+      });
+    }
+    if (signal.aborted) {
+      flight.activeConsumers -= 1;
+      if (flight.activeConsumers === 0) {
+        flight.aborter.abort();
+      }
+      return Promise.reject(new Error('FFmpeg job aborted'));
+    }
+    return new Promise<string>((resolve, reject) => {
+      let settled = false;
+      let abortedByCaller = false;
+      const onAbort = () => {
+        if (settled || abortedByCaller) return;
+        abortedByCaller = true;
+        flight.activeConsumers = Math.max(0, flight.activeConsumers - 1);
+        if (flight.activeConsumers === 0) {
+          // Last consumer: abort the shared build and wait for FFmpeg/temp/slot cleanup before settling.
+          flight.aborter.abort();
+          return;
+        }
+        settled = true;
+        reject(new Error('FFmpeg job aborted'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      flight.promise.then(
+        (result) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          if (!abortedByCaller) {
+            flight.activeConsumers = Math.max(0, flight.activeConsumers - 1);
+            resolve(result);
+          } else {
+            reject(new Error('FFmpeg job aborted'));
+          }
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          if (!abortedByCaller) {
+            flight.activeConsumers = Math.max(0, flight.activeConsumers - 1);
+          }
+          reject(err);
+        },
+      );
+    });
+  }
+
   /**
    * Shared derived-media generation lifecycle for both proxies and contact sheets:
    * 1. Check disk headroom and remaining aggregate cache budget (after leased files)
@@ -1080,6 +1301,13 @@ export class MediaProxyManager {
     readonly signal?: AbortSignal | undefined;
     /** What the job is for, so a queued preview can say what it is waiting behind. */
     readonly kind: MediaJobKind;
+    /**
+     * `source` (default) re-checks the original's SHA-256 before generating. `leased-proxy` is for
+     * work read only from a verified preview proxy the caller holds a lease on: the proxy was
+     * checked against the original's timing and frames when it was published, so the original is
+     * not hashed again.
+     */
+    readonly integrity?: 'source' | 'leased-proxy';
     /** Quick work a person is waiting for; it must not queue behind a long proxy job. */
     readonly interactive?: boolean;
     /** `queued` before a job slot is held, `preparing` once it is (disk, capacity and original checks). */
@@ -1091,17 +1319,18 @@ export class MediaProxyManager {
     ) => Promise<void>;
   }): Promise<string> {
     if (fs.existsSync(input.finalPath)) return input.finalPath;
+    if (input.signal?.aborted) throw new Error('FFmpeg job aborted');
     const existing = this.#inflight.get(input.finalPath);
     if (existing) {
-      try {
-        return await existing.promise;
-      } catch (err) {
-        // A disconnect must not fail a newer caller that requested the same artifact.
-        if (!existing.signal?.aborted || input.signal?.aborted) throw err;
+      if (existing.aborter.signal.aborted) {
+        // The previous build's last consumer already abandoned it; wait for cleanup before retrying.
+        await this.#waitForSettledOrAbort(existing.promise, input.signal);
         return this.#generateDerivedAtomically(input);
       }
+      return this.#awaitInflight(existing, input.signal);
     }
 
+    const aborter = new AbortController();
     const produce = async (jobSignal: AbortSignal): Promise<string> => {
       if (fs.existsSync(input.finalPath)) return input.finalPath;
       input.onPhase?.('preparing');
@@ -1110,9 +1339,13 @@ export class MediaProxyManager {
       if (remainingCapacity <= 0) {
         throw new Error('INSUFFICIENT_CACHE_BUDGET');
       }
-      const intact = await verifyFileSha256(input.sourcePath, input.fingerprint, jobSignal);
-      if (jobSignal.aborted) throw new Error('FFmpeg job aborted');
-      if (!intact) throw new Error('ORIGINAL_MEDIA_CHANGED');
+      if (input.integrity === 'leased-proxy') {
+        if (!fs.existsSync(input.sourcePath)) throw new Error('PREVIEW_PROXY_NOT_READY');
+      } else {
+        const intact = await verifyFileSha256(input.sourcePath, input.fingerprint, jobSignal);
+        if (jobSignal.aborted) throw new Error('FFmpeg job aborted');
+        if (!intact) throw new Error('ORIGINAL_MEDIA_CHANGED');
+      }
 
       const tmpPath = path.join(
         this.#cacheDir,
@@ -1144,14 +1377,15 @@ export class MediaProxyManager {
     input.onPhase?.('queued');
     const promise = (
       input.interactive
-        ? this.#withInteractiveSlot(produce, input.signal)
-        : this.#withSlot(produce, input.signal, input.kind)
+        ? this.#withInteractiveSlot(produce, aborter.signal)
+        : this.#withSlot(produce, aborter.signal, input.kind)
     ).finally(() => {
       this.#inflight.delete(input.finalPath);
     });
 
-    this.#inflight.set(input.finalPath, { promise, signal: input.signal });
-    return promise;
+    const flight = { promise, aborter, activeConsumers: 0 };
+    this.#inflight.set(input.finalPath, flight);
+    return this.#awaitInflight(flight, input.signal);
   }
 
   /** The cache path of this proxy, whether or not it has been built yet. */
@@ -1359,14 +1593,15 @@ export class MediaProxyManager {
     readonly durationSeconds: number;
     readonly signal?: AbortSignal;
   }): Promise<ContactSheetMetadata> {
-    const duration = Math.max(0.5, input.durationSeconds);
-    const maxFrames = 60;
-    const intervalSeconds = Math.max(0.5, Math.ceil((duration / maxFrames) * 2) / 2);
-    const frameCount = Math.min(maxFrames, Math.max(1, Math.ceil(duration / intervalSeconds)));
-    const cols = Math.min(10, frameCount);
-    const rows = Math.ceil(frameCount / cols);
-    const tileWidth = 160;
-    const tileHeight = 90;
+    const {
+      durationSeconds: duration,
+      intervalSeconds,
+      frameCount,
+      cols,
+      rows,
+      tileWidth,
+      tileHeight,
+    } = scrubSheetLayout(input.durationSeconds);
     const { key, imagePath } = await this.#ensureSheet({
       ...input,
       kind: 'contact-sheet',
@@ -1389,6 +1624,138 @@ export class MediaProxyManager {
       durationSeconds: duration,
       imagePath,
     };
+  }
+
+  /**
+   * The editor's scrub sheet for a long source, read from its verified preview proxy: one
+   * accurate seek per tile, at exactly `k * intervalSeconds`, in the shared job slot.
+   *
+   * - The cache key is the proxy's own identity (its file name carries the source fingerprint,
+   *   proxy profile and audio choice), the layout and `PROXY_SCRUB_SHEET_VERSION`.
+   * - The proxy is leased for the whole build. A proxy that is missing or evicted refuses with
+   *   `PREVIEW_PROXY_NOT_READY`; the original is never decoded instead, and not hashed again.
+   * - Each tile's decoded time is checked to be the first frame at or after its target
+   *   (`SCRUB_TILE_TIME_MISMATCH` otherwise). Fixed limits: `PROXY_SCRUB_TILE_TIMEOUT_MS` per
+   *   FFmpeg run and `PROXY_SCRUB_SHEET_TIMEOUT_MS` for the sheet (`SCRUB_SHEET_TIMED_OUT`).
+   * - Cancellation kills the running FFmpeg and is checked between tiles. Tiles are written to a
+   *   private scratch folder that is always removed; the sheet is published atomically.
+   */
+  async ensureProxyScrubSheet(input: {
+    readonly proxyPath: string;
+    readonly durationSeconds: number;
+    readonly frameRate: number;
+    readonly signal?: AbortSignal | undefined;
+    readonly tileTimeoutMs?: number | undefined;
+    readonly sheetTimeoutMs?: number | undefined;
+  }): Promise<ContactSheetMetadata> {
+    const layout = scrubSheetLayout(input.durationSeconds);
+    const proxyIdentity = path.basename(input.proxyPath);
+    const key = buildDerivedCacheKey({
+      fingerprint: proxyIdentity,
+      profile: `scrub-${String(layout.tileWidth)}x${String(layout.tileHeight)}-${String(layout.cols)}x${String(layout.rows)}-${String(layout.intervalSeconds)}s`,
+      algorithmVersion: PROXY_SCRUB_SHEET_VERSION,
+    });
+    const finalPath = path.join(this.#cacheDir, `kator-sheet-${key}.jpg`);
+    const metadata: ContactSheetMetadata = {
+      key,
+      fingerprint: proxyIdentity,
+      intervalSeconds: layout.intervalSeconds,
+      cols: layout.cols,
+      rows: layout.rows,
+      tileWidth: layout.tileWidth,
+      tileHeight: layout.tileHeight,
+      frameCount: layout.frameCount,
+      durationSeconds: layout.durationSeconds,
+      imagePath: finalPath,
+    };
+    if (fs.existsSync(finalPath)) return metadata;
+    if (input.signal?.aborted) throw new Error('FFmpeg job aborted');
+
+    const releaseProxy = this.acquireLease(input.proxyPath);
+    try {
+      if (!fs.existsSync(input.proxyPath)) throw new Error('PREVIEW_PROXY_NOT_READY');
+      const tileTimeoutMs = input.tileTimeoutMs ?? PROXY_SCRUB_TILE_TIMEOUT_MS;
+      const sheetTimeoutMs = input.sheetTimeoutMs ?? PROXY_SCRUB_SHEET_TIMEOUT_MS;
+      await this.#generateDerivedAtomically({
+        finalPath,
+        tmpPrefix: `kator-sheet-${key}`,
+        ext: 'jpg',
+        kind: 'contact-sheet',
+        integrity: 'leased-proxy',
+        sourcePath: input.proxyPath,
+        fingerprint: proxyIdentity,
+        signal: input.signal,
+        produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
+          const limit = new AbortController();
+          const onJobAbort = () => limit.abort();
+          jobSignal.addEventListener('abort', onJobAbort, { once: true });
+          const timer = setTimeout(() => limit.abort(), sheetTimeoutMs);
+          const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-scrub-'));
+          const fail = (error: unknown): never => {
+            if (jobSignal.aborted) throw new Error('FFmpeg job aborted');
+            if (limit.signal.aborted) throw new Error('SCRUB_SHEET_TIMED_OUT');
+            throw error;
+          };
+          try {
+            for (let k = 0; k < layout.frameCount; k += 1) {
+              if (limit.signal.aborted) fail(new Error('FFmpeg job aborted'));
+              const target = k * layout.intervalSeconds;
+              const stderr = await runFfmpeg(
+                buildProxyScrubTileArgs({
+                  proxyPath: input.proxyPath,
+                  seconds: target,
+                  outputPath: path.join(scratch, `tile-${String(k).padStart(2, '0')}.png`),
+                  tileWidth: layout.tileWidth,
+                  tileHeight: layout.tileHeight,
+                }),
+                {
+                  ffmpegBin: this.#ffmpegBin,
+                  signal: limit.signal,
+                  timeoutMs: tileTimeoutMs,
+                  captureStderrBytes: 64 * 1024,
+                },
+              ).catch(fail);
+              if (!scrubTileTimeMatches(firstShowinfoTime(stderr), target, input.frameRate)) {
+                throw new Error('SCRUB_TILE_TIME_MISMATCH');
+              }
+            }
+            await runFfmpeg(
+              [
+                '-v',
+                'error',
+                '-nostdin',
+                '-y',
+                '-framerate',
+                '1',
+                '-i',
+                path.join(scratch, 'tile-%02d.png'),
+                '-vf',
+                `tile=${String(layout.cols)}x${String(layout.rows)}`,
+                '-frames:v',
+                '1',
+                '-q:v',
+                '6',
+                tmpPath,
+              ],
+              {
+                ffmpegBin: this.#ffmpegBin,
+                signal: limit.signal,
+                timeoutMs: tileTimeoutMs,
+                maxOutputPath: tmpPath,
+                maxOutputBytes: remainingCapacityBytes,
+              },
+            ).catch(fail);
+          } finally {
+            clearTimeout(timer);
+            jobSignal.removeEventListener('abort', onJobAbort);
+            fs.rmSync(scratch, { recursive: true, force: true });
+          }
+        },
+      });
+      return metadata;
+    } finally {
+      releaseProxy();
+    }
   }
 
   /**

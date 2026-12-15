@@ -212,6 +212,8 @@ describe('preview first, scrubbing thumbnails after', () => {
       await tick();
       await tick(0);
       expect(requested.filter((url) => url.includes('/contact-sheet')).length).toBe(1);
+      // The clip plays from its proxy, so the sheet is the one read from that proxy.
+      expect(requested.find((url) => url.includes('/contact-sheet'))).toContain('source=proxy');
     } finally {
       vi.unstubAllGlobals();
     }

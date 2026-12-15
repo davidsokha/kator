@@ -1,6 +1,6 @@
 # Scrub thumbnails for long sources: extraction spike
 
-Status: research only; nothing here changes Kator. Owner-approved on 2026-12-15 after [Trial 1A phase B](../evidence/trial-1a/phase-b.md), finding 7: the editor's scrub contact sheet for a full episode never completes, because sampling the whole file takes longer than the fixed 120 s FFmpeg limit.
+Status: research completed. The owner approved approach C (the [implementation and validation](#implementation-and-validation-approach-c) is below), and this optimization workstream is now frozen. Owner-approved on 2026-12-15 after [Trial 1A phase B](../evidence/trial-1a/phase-b.md), finding 7: the editor's scrub contact sheet for a full episode never completes, because sampling the whole file takes longer than the fixed 120 s FFmpeg limit.
 
 Scope: the editor's scrub contact sheet (`ensureContactSheet`, 60 tiles of 160x90). The agent's frame-accurate `get_contact_sheet` tool and frame sheets are out of scope and unchanged.
 
@@ -68,3 +68,45 @@ Build the editor's scrub contact sheet by seeking per tile in the verified previ
 - Whether one FFmpeg process with 60 seeking inputs beats 61 processes. This was not measured.
 - The behaviour on the Gate 6 reference Windows machine. This is not measured.
 - The timing on an idle machine. This is not measured.
+
+## Implementation and validation (approach C)
+
+Owner-approved on 2026-12-15, with these constraints:
+- Use the existing verified proxy, one accurate seek per tile, and at most 60 tiles at k × interval.
+- Run the seeks one after another in the existing job slot.
+- The cache identity is the proxy's identity, the sampling parameters and the algorithm version.
+- Lease the proxy throughout the build, terminate the running FFmpeg on cancel, and also check for a cancel between tiles.
+- Publish atomically, and don't hash the original again.
+- Never fall back to decoding the original.
+- Fixed limits: 5 s per tile and 60 s per sheet.
+- The agent tool and short or non-proxy sources are unchanged.
+
+The design is in [media preparation §12](../media-preparation.md#12-long-source-preview-readiness-adr-m1-03).
+
+**Real-episode run.** Same episode and the same machine. The real launcher and editor ran with the extended profile, on a new project with an empty cache, at load average 4.4 to 13 from other sessions' work. Single observations. FFmpeg job kinds were read from the process table every 100 ms, and command lines were not kept.
+
+| Check | Result |
+| --- | --- |
+| Sheet ordering | Requested when the preview was ready. Its FFmpeg ran after the preview's (preview encode ended 645.5 s; tile seeks 722.8 to 733.0 s) |
+| Generation time, request to metadata | 10.9 s (cold run); 15.6 s (second cold run, after the proxy was rebuilt) |
+| Shared-slot occupancy | About 10.2 s, from first tile seek to end of tiling, cold run |
+| Tiles | 60, as a 1600x540 sheet; each tile's decoded time was checked in Kator to be within one frame after k × 65.5 s |
+| Tiles against the original | All 60 served tiles match the exact frame at k × 65.5 s from the original: minimum 30.6 dB, median 35.9 dB, none below 30 dB. Against the frame half an interval later, where today's full-decode sheet looks, the median is 13.5 dB. Every tile is closer to its exact frame |
+| Scrubbing in the editor | Sheet tiles shown in 20 of 20 samples during each ruler drag. With the timeline fitted, the drag crossed tiles 0 and 1 (2 distinct tiles) |
+| Exact-frame handoff on release | Overlay removed. The video settled at 19.8125 s for a playhead at 19.8115 s, and at 79.2468 s for 79.2458 s: 1 ms, within one frame (41.7 ms) |
+| Warm reopen | Metadata in 10 ms and the image in under 1 ms from cache; no sheet FFmpeg ran |
+| Proxy and sheet evicted | 409 `PREVIEW_PROXY_NOT_READY` in 12 ms; no decode of the original started |
+
+- **Unit and integration tests** (`proxy-scrub-sheet.test.ts`, with real FFmpeg on a synthetic short-GOP proxy):
+  - layout;
+  - the one-frame timing rule;
+  - building, single publication and reuse;
+  - a sheet kept after its proxy is evicted;
+  - refusal without a proxy;
+  - refusal of a wrongly timed tile (the test fails when the timing check is removed);
+  - cancellation and the fixed sheet limit, leaving no sheet, temporary file or scratch folder.
+- **Web tests.** The proxy-sourced sheet is requested for proxy-played clips, Matroska included.
+- **Measurement gaps.** The first two drags in the run missed the ruler and are not counted. The ruler of a 65-minute episode is 187,752 px wide at default zoom, and 46,956 px after "Fit timeline to view". The driver aimed at a fraction of that width, which was off screen. The later drags stayed within the visible part.
+- **Not done.** An idle-machine measurement, and the Windows reference machine.
+- **Observation, not changed.** "Fit timeline to view" does not fit a 65-minute episode in the window.
+

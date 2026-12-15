@@ -28,13 +28,17 @@ export function deriveProxyUrl(previewUrl: string | undefined): string | undefin
 export function deriveContactSheetUrl(
   previewUrl: string | undefined,
   meta = false,
+  fromProxy = false,
 ): string | undefined {
   if (!previewUrl) return undefined;
   const match = SERVER_MEDIA_PATH.exec(previewUrl);
   if (!match) return undefined;
-  const base = previewUrl.replace(SERVER_MEDIA_PATH, '$1/contact-sheet$2');
-  if (!meta) return base;
-  return base.includes('?') ? `${base}&meta=1` : `${base}?meta=1`;
+  let url = previewUrl.replace(SERVER_MEDIA_PATH, '$1/contact-sheet$2');
+  // A clip played from its preview proxy asks for the sheet read from that proxy; the server uses
+  // it for long sources only and otherwise keeps the full-decode sheet.
+  if (fromProxy) url = url.includes('?') ? `${url}&source=proxy` : `${url}?source=proxy`;
+  if (!meta) return url;
+  return url.includes('?') ? `${url}&meta=1` : `${url}?meta=1`;
 }
 
 export interface ContactSheetDescriptor {

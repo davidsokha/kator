@@ -720,6 +720,9 @@ export function PreviewMonitor({
   // otherwise hold the picture back for minutes. A sheet already built is used at once.
   const activeMediaId = active?.media?.id;
   const activePreviewPending = Boolean(activePendingProxyUrl);
+  // Played from a preview proxy: the low-spec proxy of a non-Matroska clip, or a Matroska clip,
+  // whose preview address already is the proxy.
+  const sheetFromProxy = usingProxy || parseProxyUrl(activeOriginalUrl) !== null;
   useEffect(() => {
     if (
       !lowSpecProfile ||
@@ -739,8 +742,8 @@ export function PreviewMonitor({
       setActiveContactSheet(null);
       return undefined;
     }
-    const metaUrl = deriveContactSheetUrl(activeOriginalUrl, true);
-    const imageUrl = deriveContactSheetUrl(activeOriginalUrl, false);
+    const metaUrl = deriveContactSheetUrl(activeOriginalUrl, true, sheetFromProxy);
+    const imageUrl = deriveContactSheetUrl(activeOriginalUrl, false, sheetFromProxy);
     if (!metaUrl || !imageUrl || typeof fetch !== 'function') {
       setActiveContactSheet(null);
       return undefined;
@@ -793,6 +796,7 @@ export function PreviewMonitor({
     active?.media?.kind,
     contactSheetCache,
     activePreviewPending,
+    sheetFromProxy,
   ]);
 
   // Preload contact-sheet image so video decoding is only suppressed once the sheet is actually ready.
