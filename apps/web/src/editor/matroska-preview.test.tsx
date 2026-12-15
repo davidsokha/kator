@@ -132,6 +132,12 @@ describe('Matroska preview', () => {
     );
     expect(deriveContactSheetUrl(proxy)).toContain('/media/asset-01/contact-sheet');
     expect(deriveContactSheetUrl(proxy)).not.toContain('/proxy');
+    // A clip played from its proxy asks for the sheet read from that proxy; others do not.
+    expect(deriveContactSheetUrl(GRANT, true, true)).toBe(
+      'http://127.0.0.1:4173/api/projects/p/media/asset-01/contact-sheet?grant=g1&source=proxy&meta=1',
+    );
+    expect(deriveContactSheetUrl(GRANT, false, true)).toContain('source=proxy');
+    expect(deriveContactSheetUrl(GRANT, true)).not.toContain('source=proxy');
   });
 });
 

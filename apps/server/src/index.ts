@@ -67,6 +67,7 @@ import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media
 import {
   MEDIA_CONTACT_SHEET_ROUTE,
   MEDIA_PROXY_ROUTE,
+  PROXY_SCRUB_SHEET_MIN_DURATION_SECONDS,
   type MediaProxyManager,
   cancelProjectMediaJobsAndWait,
   projectMediaManager,
@@ -1705,13 +1706,28 @@ export function handleLocalRequest(
           asset.duration.rateNumerator
         : 10;
     const manager = proxyManagerFor(runtime, projectId);
+    // A long clip the editor plays from its preview proxy gets a scrub sheet read from that proxy
+    // (one seek per tile). It is never made from the original instead: without a ready proxy the
+    // answer is 409. Short sources, and clips played from the original, keep the full-decode sheet.
+    const fromProxy =
+      url.searchParams.get('source') === 'proxy' &&
+      assetDurationSeconds > PROXY_SCRUB_SHEET_MIN_DURATION_SECONDS;
     void (async () => {
       try {
-        const sheet = await manager.ensureContactSheet({
-          sourcePath: asset.locator,
-          fingerprint: asset.sha256,
-          durationSeconds: Math.max(0.5, assetDurationSeconds),
-        });
+        const sheet = fromProxy
+          ? await (async () => {
+              const request = await proxyRequestFor(runtime, asset);
+              return manager.ensureProxyScrubSheet({
+                proxyPath: manager.proxyPath(request),
+                durationSeconds: assetDurationSeconds,
+                frameRate: request.fps ?? 30,
+              });
+            })()
+          : await manager.ensureContactSheet({
+              sourcePath: asset.locator,
+              fingerprint: asset.sha256,
+              durationSeconds: Math.max(0.5, assetDurationSeconds),
+            });
         if (res.destroyed || res.writableEnded) return;
         if (url.searchParams.get('meta') === '1') {
           writeJson(res, 200, {
@@ -1736,9 +1752,13 @@ export function handleLocalRequest(
           contentType: 'image/jpeg',
           acquireLease: (p) => manager.acquireLease(p),
         });
-      } catch {
+      } catch (error) {
         if (!res.headersSent && !res.destroyed) {
-          writeJson(res, 503, { error: 'CONTACT_SHEET_UNAVAILABLE' });
+          if (error instanceof Error && error.message === 'PREVIEW_PROXY_NOT_READY') {
+            writeJson(res, 409, { error: 'PREVIEW_PROXY_NOT_READY' });
+          } else {
+            writeJson(res, 503, { error: 'CONTACT_SHEET_UNAVAILABLE' });
+          }
         }
       }
     })();
