@@ -69,7 +69,6 @@ afterEach(() => {
 
 describe('PR B tokens and CSS consistency', () => {
   const tokensCss = fs.readFileSync(path.resolve(__dirname, 'tokens.css'), 'utf8');
-  const shellCss = fs.readFileSync(path.resolve(__dirname, 'shell.css'), 'utf8');
   const primitivesCss = fs.readFileSync(path.resolve(__dirname, 'primitives.css'), 'utf8');
   const galleryCss = fs.readFileSync(path.resolve(__dirname, 'gallery/gallery.css'), 'utf8');
   const editorCss = fs.readFileSync(path.resolve(__dirname, '../editor/editor.css'), 'utf8');
@@ -92,15 +91,20 @@ describe('PR B tokens and CSS consistency', () => {
     expect(readToken(tokensCss, '--kator-z-modal')).toBe('300');
     expect(readToken(tokensCss, '--kator-z-toast')).toBe('400');
     expect(tokensCss).not.toContain('--kator-statusbar-height');
+    expect(tokensCss).not.toContain('--kator-graphite');
   });
 
-  it('removes conflicting button, input, and shell layout rules from shell.css', () => {
-    expect(shellCss).not.toMatch(/\.kator-input\b/);
-    expect(shellCss).not.toMatch(/\.kator-btn\b/);
-    expect(shellCss).not.toMatch(/\.kator-statusbar\b/);
-    expect(shellCss).not.toMatch(/\.kator-shell\b/);
+  it('removes legacy shell.css and conflicting button, input, and statusbar rules', () => {
+    expect(fs.existsSync(path.resolve(__dirname, 'shell.css'))).toBe(false);
     expect(primitivesCss).toMatch(/\.kator-section__body\[hidden\]\s*\{[^}]*display:\s*none;/);
     expect(primitivesCss).not.toMatch(/\.kator-modal\s+\.kator-segmented\b/);
+    expect(primitivesCss).not.toMatch(/\.kator-surface-box\b/);
+    expect(editorCss).not.toMatch(/\.kator-surface-box\b/);
+    expect(editorCss).not.toMatch(/\.kator-chat-proposal__status\b/);
+    expect(editorCss).not.toMatch(/\.kator-agent-section\b/);
+    expect(editorCss).not.toMatch(/\.kator-chat-settings\b/);
+    expect(editorCss).not.toMatch(/\.kator-preview-transport__fps\b/);
+    expect(primitivesCss).not.toMatch(/\.kator-empty-state--centered\b/);
     expect(editorCss).not.toMatch(/\.kator-header-export-btn\b/);
     expect(editorCss).not.toMatch(/\.kator-header-icon-toggle\b/);
     expect(editorCss).not.toMatch(/\.kator-media-view-switch\b/);
@@ -114,7 +118,6 @@ describe('PR B tokens and CSS consistency', () => {
 
     for (const [name, content] of [
       ['primitives.css', primitivesCss],
-      ['shell.css', shellCss],
       ['gallery.css', galleryCss],
       ['editor.css', editorCss],
       ['reel.css', reelCss],
@@ -134,7 +137,6 @@ describe('PR B tokens and CSS consistency', () => {
       /^\s*(\.(?:kator-btn|kator-input|kator-select|kator-number-input|kator-tabs|kator-segmented|kator-search-field|kator-popover|kator-section|kator-inline-error|kator-notice|kator-progress|kator-badge|kator-panel-header|kator-empty|kator-modal|kator-menu-item|kator-context-menu|kator-statusbar|kator-shell)[a-z0-9_-]*)\b/gm;
 
     for (const [name, content] of [
-      ['shell.css', shellCss],
       ['editor.css', editorCss],
       ['reel.css', reelCss],
     ] as const) {

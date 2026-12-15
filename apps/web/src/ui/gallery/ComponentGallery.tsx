@@ -346,7 +346,7 @@ export function ComponentGallery() {
             <Section title="Collapsible section · ផ្នែកបើកបិទ" defaultOpen>
               <ContextMenuGroup items={() => menuItems}>
                 <ContextMenuTrigger payload="clip">
-                  <div className="kator-surface-box">
+                  <div className="kator-gallery__surface">
                     Right-click area (last menu action: {contextSelection})
                   </div>
                 </ContextMenuTrigger>

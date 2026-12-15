@@ -7,7 +7,7 @@ import type {
 } from '@kator/contracts';
 import type { SessionSnapshotResponse } from '../agent-client.js';
 import { ArrowRightIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, StopIcon } from '../ui/icons.js';
-import { Button, IconButton, Select, type SelectOption } from '../ui/primitives.js';
+import { Button, IconButton, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
 
 export interface ChatToolCallSummary {
   readonly name: string;
@@ -211,10 +211,18 @@ function ProposalCard({
     <section className="kator-chat-proposal" aria-label="Proposed edit">
       <div className="kator-chat-proposal__head">
         <strong>Proposed edit</strong>
-        <span className={`kator-chat-proposal__status kator-chat-proposal__status--${status}`}>
-          {status === 'applied' ? <CheckIcon size={12} /> : null}
-          {PROPOSAL_STATUS_TEXT[status]}
-        </span>
+        <StatusBadge
+          tone={
+            status === 'applied'
+              ? 'success'
+              : status === 'stale' || status === 'invalid'
+                ? 'warning'
+                : status === 'reviewable'
+                  ? 'info'
+                  : 'neutral'
+          }
+          label={PROPOSAL_STATUS_TEXT[status]}
+        />
       </div>
       {proposal.status === 'invalid' ? (
         <p className="kator-chat-proposal__note">{invalidReason(proposal)}</p>
