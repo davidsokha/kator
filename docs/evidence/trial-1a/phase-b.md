@@ -121,7 +121,7 @@ The original's full SHA-256 was identical before and after the run. Each check t
 7. **The full-episode contact sheet never completes on this machine.** Found in the follow-up below.
    - The about 120 s that the sheet held the slot in finding 1 was its fixed FFmpeg time limit. Sheets use the 120 s default, while the proxy's limit grows with the footage.
    - The same FFmpeg command, run on its own at load average 7 to 12, took 203 s and succeeded (60 tiles, interval 65.5 s).
-   - In the editor the sheet is therefore killed every time, and the route answers 503 `CONTACT_SHEET_UNAVAILABLE` after about 2 to 3 minutes. The monitor asks once and does not ask again for that clip, so scrubbing this episode never shows sheet tiles. This was already so before the follow-up change and is not changed here.
+   - In the editor the sheet is therefore killed every time, and the route answers 503 `CONTACT_SHEET_UNAVAILABLE` after about 2 to 3 minutes. The monitor asks once and does not ask again for that clip, so scrubbing this episode never shows sheet tiles. This was already so before the follow-up change and is not changed here. The owner chose not to extend the limit. The approved extraction spike is [scrub thumbnails for long sources](../../research/scrub-thumbnails.md): seeking per tile in the verified proxy took about 11 s. It also found that today's tiles show the picture about half an interval later than the editor's mapping assumes.
 
 ## Follow-up: preview first (owner-approved 2026-12-15)
 
