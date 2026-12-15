@@ -43,6 +43,13 @@ import { PictureMasks } from './PictureMasks.js';
 import { PreviewTransform, type ClipEditHandlers } from './PreviewTransform.js';
 import { framedPictureStyle, pictureRect, rectStyle } from './picture-layout.js';
 import {
+  parseProxyUrl,
+  ProxyPreparationPanel,
+  useProxyPreparation,
+  type ProxyPreparationApi,
+  type ProxyPreparationView,
+} from './proxy-preparation.js';
+import {
   ContactSheetCache,
   deriveContactSheetUrl,
   deriveProxyUrl,
@@ -66,6 +73,8 @@ import {
 } from './workspace-store.js';
 
 export interface PreviewMonitorProps {
+  /** Builds and reports preview proxies. Absent in fixtures and tests, where proxies count as ready. */
+  readonly proxyPreparation?: ProxyPreparationApi | undefined;
   readonly project: WorkspaceProjectView | null;
   readonly playhead: RationalTime;
   readonly projectDuration: RationalTime;
@@ -172,7 +181,7 @@ function findActiveClipsOnTrackKind(
 
 const PREPARING_NOTICE_DELAY_MS = 800;
 
-function resolveClipPreviewUrl(
+function resolveRawClipPreviewUrl(
   media: MediaItemView | undefined,
   missing: boolean | undefined,
   lowSpecProfile: boolean,
@@ -197,6 +206,24 @@ function resolveClipPreviewUrl(
     previewUrl: usingProxy ? candidateProxyUrl : originalUrl,
     usingProxy,
   };
+}
+
+/**
+ * The preview URL a clip plays now. A proxy URL is held back until the server reports that proxy
+ * ready, so a video element never waits on a build; `pendingProxyUrl` names the one being awaited.
+ */
+function resolveClipPreviewUrl(
+  media: MediaItemView | undefined,
+  missing: boolean | undefined,
+  lowSpecProfile: boolean,
+  failedProxyUrls: ReadonlySet<string>,
+  proxies: ProxyPreparationView,
+): ReturnType<typeof resolveRawClipPreviewUrl> & { pendingProxyUrl: string | undefined } {
+  const raw = resolveRawClipPreviewUrl(media, missing, lowSpecProfile, failedProxyUrls);
+  if (raw.previewUrl && !proxies.isReady(raw.previewUrl)) {
+    return { ...raw, previewUrl: undefined, pendingProxyUrl: raw.previewUrl };
+  }
+  return { ...raw, pendingProxyUrl: undefined };
 }
 
 /**
@@ -360,6 +387,7 @@ const MuteButton = memo(function MuteButton({
 
 /** Neutral-surround preview monitor with playable video, scrub bar, transport controls, and rational timecode. */
 export function PreviewMonitor({
+  proxyPreparation,
   project,
   playhead,
   projectDuration,
@@ -462,12 +490,59 @@ export function PreviewMonitor({
   const active = activeVisualClips[0] ?? null;
   const primaryZIndex = active ? (zOrder?.get(active.clip.id) ?? 0) : 0;
   const extraVisualClips = activeVisualClips.slice(1);
+  // Proxies are built in the background: ask for the ones the visible clips need, and hold their
+  // video elements back until the server says each is ready.
+  const wantedClips = [
+    resolveRawClipPreviewUrl(active?.media, active?.clip.missing, lowSpecProfile, failedProxyUrls),
+    ...extraVisualClips.map((layer) =>
+      layer.clip.missing || layer.media?.kind !== 'video'
+        ? undefined
+        : resolveRawClipPreviewUrl(
+            layer.media,
+            layer.clip.missing,
+            lowSpecProfile,
+            failedProxyUrls,
+          ),
+    ),
+  ];
+  const proxyUrlsWanted = wantedClips.map((wanted) => wanted?.previewUrl);
+  const proxies = useProxyPreparation(proxyUrlsWanted, proxyPreparation);
+  // A non-Matroska proxy the server could not build (for example variable frame rate) falls back
+  // to the original, as a failed proxy request always did. A person's own Stop does not.
+  const failedProxyKey = wantedClips
+    .flatMap((wanted) =>
+      wanted?.usingProxy && wanted.candidateProxyUrl ? [wanted.candidateProxyUrl] : [],
+    )
+    .filter((url) => proxies.statusOf(url)?.state === 'failed')
+    .join('\n');
+  useEffect(() => {
+    if (!failedProxyKey) return;
+    setFailedProxyUrls((prev) => {
+      const next = new Set(prev);
+      for (const url of failedProxyKey.split('\n')) {
+        if (next.has(url)) continue;
+        if (next.size >= 64) {
+          const oldest = next.values().next().value;
+          if (oldest !== undefined) next.delete(oldest);
+        }
+        next.add(url);
+      }
+      return next;
+    });
+  }, [failedProxyKey]);
   const {
     originalUrl: activeOriginalUrl,
     candidateProxyUrl,
     previewUrl: activePreviewUrl,
     usingProxy,
-  } = resolveClipPreviewUrl(active?.media, active?.clip.missing, lowSpecProfile, failedProxyUrls);
+    pendingProxyUrl: activePendingProxyUrl,
+  } = resolveClipPreviewUrl(
+    active?.media,
+    active?.clip.missing,
+    lowSpecProfile,
+    failedProxyUrls,
+    proxies,
+  );
   const mediaFailed = Boolean(activePreviewUrl && failedPreviewUrl === activePreviewUrl);
   const isVideoClip = Boolean(activePreviewUrl && !mediaFailed && active?.media?.kind === 'video');
   const activeClipStartSec = active?.startSeconds ?? 0;
@@ -491,8 +566,13 @@ export function PreviewMonitor({
         })
         .sort((a, b) => rationalTimeToSeconds(a.startTime) - rationalTimeToSeconds(b.startTime))
         .map((clip) => project.media.find((media) => media.id === clip.mediaId))
-        .find((media) => media?.kind === 'video' && media.previewUrl !== activePreviewUrl)
-        ?.previewUrl;
+        .find(
+          (media) =>
+            media?.kind === 'video' &&
+            media.previewUrl !== activePreviewUrl &&
+            // A proxy is only requested for a clip that is on screen, never warmed ahead.
+            !parseProxyUrl(media.previewUrl),
+        )?.previewUrl;
 
   const pictureHidden = Boolean(active?.trackHidden);
   const videoMuted = muted || Boolean(active?.trackMuted);
@@ -560,7 +640,10 @@ export function PreviewMonitor({
             item.clip.id === selectedClipId &&
             !item.clip.locked &&
             !item.clip.missing &&
-            !item.trackHidden,
+            !item.trackHidden &&
+            // There is no picture to reframe by dragging while its preview is being prepared, and
+            // the drag layer would cover the panel's buttons.
+            !(activePendingProxyUrl && item.clip.id === active?.clip.id),
         )
       : undefined;
 
@@ -576,6 +659,8 @@ export function PreviewMonitor({
 
   function handleMediaError() {
     seekScheduler.onError();
+    // A proxy reported ready may have been evicted since: ask the server again before failing.
+    if (activePreviewUrl && proxies.revalidate(activePreviewUrl)) return;
     if (usingProxy && candidateProxyUrl) {
       // Controlled fallback to original media when proxy is unavailable or refused (e.g. VFR).
       setFailedProxyUrls((prev) => {
@@ -630,7 +715,14 @@ export function PreviewMonitor({
 
   // Lazily load bounded contact-sheet metadata for the active video asset on low profile.
   // Keyed by activeOriginalUrl (includes projectId, assetId, and grant) and aborted on cleanup.
+  // The sheet only helps scrubbing, so it is not asked for while this clip's preview proxy is still
+  // on its way: on the server both share one FFmpeg slot, and a full-length source's sheet would
+  // otherwise hold the picture back for minutes. A sheet already built is used at once.
   const activeMediaId = active?.media?.id;
+  const activePreviewPending = Boolean(activePendingProxyUrl);
+  // Played from a preview proxy: the low-spec proxy of a non-Matroska clip, or a Matroska clip,
+  // whose preview address already is the proxy.
+  const sheetFromProxy = usingProxy || parseProxyUrl(activeOriginalUrl) !== null;
   useEffect(() => {
     if (
       !lowSpecProfile ||
@@ -646,8 +738,12 @@ export function PreviewMonitor({
       setActiveContactSheet(cached);
       return undefined;
     }
-    const metaUrl = deriveContactSheetUrl(activeOriginalUrl, true);
-    const imageUrl = deriveContactSheetUrl(activeOriginalUrl, false);
+    if (activePreviewPending) {
+      setActiveContactSheet(null);
+      return undefined;
+    }
+    const metaUrl = deriveContactSheetUrl(activeOriginalUrl, true, sheetFromProxy);
+    const imageUrl = deriveContactSheetUrl(activeOriginalUrl, false, sheetFromProxy);
     if (!metaUrl || !imageUrl || typeof fetch !== 'function') {
       setActiveContactSheet(null);
       return undefined;
@@ -693,7 +789,15 @@ export function PreviewMonitor({
     return () => {
       ac.abort();
     };
-  }, [lowSpecProfile, activeMediaId, activeOriginalUrl, active?.media?.kind, contactSheetCache]);
+  }, [
+    lowSpecProfile,
+    activeMediaId,
+    activeOriginalUrl,
+    active?.media?.kind,
+    contactSheetCache,
+    activePreviewPending,
+    sheetFromProxy,
+  ]);
 
   // Preload contact-sheet image so video decoding is only suppressed once the sheet is actually ready.
   useEffect(() => {
@@ -809,6 +913,7 @@ export function PreviewMonitor({
       layer.clip.missing,
       lowSpecProfile,
       failedProxyUrls,
+      proxies,
     ).previewUrl;
     if (url) {
       activeFollowerUrls.push(`v:${layer.clip.id}:${url}`);
@@ -1199,6 +1304,13 @@ export function PreviewMonitor({
                     {timecode} · {fpsLabel}
                   </span>
                 </>
+              ) : activePendingProxyUrl && active ? (
+                <ProxyPreparationPanel
+                  status={proxies.statusOf(activePendingProxyUrl)}
+                  label={active.clip.label}
+                  onCancel={() => proxies.cancel(activePendingProxyUrl)}
+                  onRetry={() => proxies.retry(activePendingProxyUrl)}
+                />
               ) : activePreviewUrl && active?.media?.kind === 'image' ? (
                 <img
                   src={activePreviewUrl}
@@ -1405,6 +1517,7 @@ export function PreviewMonitor({
                   layer.clip.missing,
                   lowSpecProfile,
                   failedProxyUrls,
+                  proxies,
                 );
                 if (!resolved.previewUrl) return null;
                 return (
@@ -1421,6 +1534,7 @@ export function PreviewMonitor({
                     volume={clipGain(layer)}
                     pictureStyle={framedPictureStyle(layer.clip, layer.media, stage)}
                     onMediaError={(failedUrl) => {
+                      if (proxies.revalidate(failedUrl)) return;
                       if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
                         setFailedProxyUrls((prev) => {
                           if (prev.has(failedUrl)) return prev;

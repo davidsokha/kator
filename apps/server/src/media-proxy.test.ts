@@ -296,6 +296,8 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     const tinyBudgetManager = new MediaProxyManager({
       cacheDir: path.join(dir, 'tiny-cache'),
       maxBudgetBytes: 100,
+      // Exercise the real output limit; the early estimate has its own test below.
+      earlyCapacityEstimate: false,
     });
     await expect(
       tinyBudgetManager.ensureProxy({
@@ -305,6 +307,21 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
         forceSoftware: true,
       }),
     ).rejects.toThrow(/DERIVED_ARTIFACT_TOO_LARGE/);
+
+    // With the early estimate on, the same oversized request is refused before FFmpeg starts.
+    const estimatingManager = new MediaProxyManager({
+      cacheDir: path.join(dir, 'estimating-cache'),
+      maxBudgetBytes: 100,
+    });
+    await expect(
+      estimatingManager.ensureProxy({
+        sourcePath,
+        fingerprint: originalHash,
+        fps: 30,
+        forceSoftware: true,
+      }),
+    ).rejects.toThrow(/PROXY_ESTIMATE_EXCEEDS_CAPACITY/);
+    expect(fs.readdirSync(path.join(dir, 'estimating-cache'))).toEqual([]);
   });
 
   it('enforces HTTP security (405/403/401), byte ranges (206/416), and contact-sheet routes end to end', async () => {
@@ -356,6 +373,17 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
         `${server.url}/api/projects/${projectId}/media/${assetId}/proxy`,
       );
       expect(noGrantRes.status).toBe(401);
+
+      // The route never holds a request for a whole build: until the proxy is built it answers 202
+      // with the build's state, so wait for it to be ready before the byte-range checks.
+      const waitStarted = Date.now();
+      for (;;) {
+        const probe = await fetch(proxyUrl, { method: 'HEAD' });
+        if (probe.status === 200) break;
+        expect([200, 202]).toContain(probe.status);
+        expect(Date.now() - waitStarted).toBeLessThan(120_000);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
 
       // Concurrent subscribers: one disconnects mid-flight while the second still succeeds with 206.
       const abortSub = new AbortController();

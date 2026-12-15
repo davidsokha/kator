@@ -6,6 +6,7 @@ import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
   type EditRequest,
   type ProviderKind,
+  type MediaAssetRecord,
   type SelectedAudioStream,
   type ServerHealth,
   type TranscriptReviewErrorCode,
@@ -66,12 +67,15 @@ import { MEDIA_FRAMES_ROUTE, MediaFrameService, serveMediaFrames } from './media
 import {
   MEDIA_CONTACT_SHEET_ROUTE,
   MEDIA_PROXY_ROUTE,
+  PROXY_SCRUB_SHEET_MIN_DURATION_SECONDS,
   type MediaProxyManager,
   cancelProjectMediaJobsAndWait,
   projectMediaManager,
   serveDerivedFile,
 } from './media-proxy.js';
 import { MediaExportManager, type ExportJobState, type ExportRange } from './media-export.js';
+import { audioKeySuffix } from './playback-audio.js';
+import { ProxyPreparations, type ProxyPreparationRequest } from './proxy-preparation.js';
 import { probeFileForImport, projectRateFor, type ProbedFile } from './media-import.js';
 import {
   listFolder,
@@ -277,6 +281,104 @@ function mediaSignerFor(runtime: ServerProjectRuntime): MediaGrantSigner {
 
 function proxyManagerFor(runtime: ServerProjectRuntime, projectId: string): MediaProxyManager {
   return projectMediaManager(runtime.projectManager, projectId);
+}
+
+// One proxy-preparation lifecycle per proxy manager: duplicate requests join one build, and the
+// editor reads its state instead of waiting on a request.
+/** How long a proxy request waits for a build that finishes quickly before it reports its state. */
+const PROXY_QUICK_WAIT_MS = 1_500;
+
+const proxyPreparationsByManager = new WeakMap<MediaProxyManager, ProxyPreparations>();
+
+function proxyPreparationsFor(manager: MediaProxyManager): ProxyPreparations {
+  let preparations = proxyPreparationsByManager.get(manager);
+  if (!preparations) {
+    preparations = new ProxyPreparations(manager);
+    proxyPreparationsByManager.set(manager, preparations);
+  }
+  return preparations;
+}
+
+/**
+ * What a preview proxy of this asset is built from. The audio is the one the asset plays
+ * (ADR-M1-02), so a Matroska original whose audio is not chosen yet throws `AudioSelectionError`
+ * here, for the status, prepare and serve paths alike.
+ */
+async function proxyRequestFor(
+  runtime: ServerProjectRuntime,
+  asset: MediaAssetRecord,
+): Promise<ProxyPreparationRequest> {
+  const audio = await resolvePlaybackAudio(asset, streamInventoryFor(runtime));
+  const fps =
+    asset.duration && asset.duration.rateDenominator > 0
+      ? asset.duration.rateNumerator / asset.duration.rateDenominator
+      : 30;
+  const durationSeconds =
+    asset.duration && asset.duration.rateNumerator > 0
+      ? (Number(asset.duration.ticks) * asset.duration.rateDenominator) /
+        asset.duration.rateNumerator
+      : undefined;
+  return {
+    key: `${asset.assetId}:${audioKeySuffix(audio)}`,
+    sourcePath: asset.locator,
+    fingerprint: asset.sha256,
+    fps,
+    audio,
+    durationHintSeconds:
+      durationSeconds !== undefined && Number.isFinite(durationSeconds)
+        ? durationSeconds
+        : undefined,
+  };
+}
+
+/**
+ * The audio choice a status belongs to, in the form the editor's proxy URL carries (`audio=`): the
+ * stream index, or `unset`. The editor ignores a status for another choice, so a build for the
+ * previous audio track is never taken for the new one.
+ */
+function proxyAudioKey(request: ProxyPreparationRequest): string {
+  return request.audio?.kind === 'stream' ? String(request.audio.streamIndex) : 'unset';
+}
+
+/** Prepare, status and cancel for one asset's preview proxy. Token-protected, not agent tools. */
+async function handleProxyPreparation(
+  req: IncomingMessage,
+  res: ServerResponse,
+  subPath: string,
+  runtime: ServerProjectRuntime,
+  url: URL,
+): Promise<void> {
+  const projectId = runtime.projectManager.readState().metadata.projectId;
+  let assetId: string;
+  if (req.method === 'GET') {
+    assetId = url.searchParams.get('assetId') ?? '';
+  } else {
+    const body = await readJsonBody(req);
+    assetId = typeof body['assetId'] === 'string' ? body['assetId'] : '';
+  }
+  const asset = runtime.projectManager
+    .readState()
+    .metadata.assets.find((item) => item.assetId === assetId);
+  if (!asset) {
+    throw new ServerOperationError('MISSING_ASSET', 'Unknown media', 404);
+  }
+  try {
+    const request = await proxyRequestFor(runtime, asset);
+    const preparations = proxyPreparationsFor(proxyManagerFor(runtime, projectId));
+    const status =
+      subPath === '/proxy-prepare'
+        ? preparations.prepare(request)
+        : subPath === '/proxy-cancel'
+          ? preparations.cancel(request)
+          : preparations.status(request);
+    writeJson(res, 200, { assetId, ...status, audio: proxyAudioKey(request) });
+  } catch (error) {
+    if (error instanceof AudioSelectionError) {
+      writeJson(res, 409, { error: error.code, candidates: error.candidates });
+      return;
+    }
+    throw error;
+  }
 }
 
 // One preview-frame service per runtime. Frames are cached under the machine-local runtime
@@ -934,6 +1036,14 @@ async function handleProjectApiRequest(
     return;
   }
 
+  if (
+    (subPath === '/proxy-status' && req.method === 'GET') ||
+    ((subPath === '/proxy-prepare' || subPath === '/proxy-cancel') && req.method === 'POST')
+  ) {
+    await handleProxyPreparation(req, res, subPath, runtime, url);
+    return;
+  }
+
   if (subPath === '/media-import' && req.method === 'GET') {
     writeJson(res, 200, { progress: importProgress.get(projectManager) ?? null });
     return;
@@ -1470,19 +1580,15 @@ export function handleLocalRequest(
       writeJson(res, 404, { error: 'NOT_FOUND' });
       return;
     }
-    const assetFps =
-      asset.duration && asset.duration.rateDenominator > 0
-        ? asset.duration.rateNumerator / asset.duration.rateDenominator
-        : 30;
     const manager = proxyManagerFor(runtime, projectId);
     void (async () => {
       let releaseLease: (() => void) | undefined;
       try {
         // The proxy carries the audio the asset plays (ADR-M1-02); a Matroska original whose
         // audio is not chosen yet is refused with a clear code, never built from a guess.
-        let audio: PlaybackAudio;
+        let request: ProxyPreparationRequest;
         try {
-          audio = await resolvePlaybackAudio(asset, streamInventoryFor(runtime));
+          request = await proxyRequestFor(runtime, asset);
         } catch (selectionError) {
           if (selectionError instanceof AudioSelectionError) {
             if (!res.headersSent && !res.destroyed) {
@@ -1495,12 +1601,41 @@ export function handleLocalRequest(
           }
           throw selectionError;
         }
-        const result = await manager.ensureProxyWithLease({
-          sourcePath: asset.locator,
-          fingerprint: asset.sha256,
-          fps: assetFps,
-          audio,
-        });
+        // This route never holds a request for a whole build. A built proxy is served; otherwise
+        // the build is started (or joined) and, after a short wait for a quick build, the caller
+        // gets its state (202) to poll. A failed build reports its closed code (503).
+        const preparations = proxyPreparationsFor(manager);
+        let result = manager.leaseReadyProxy(request);
+        if (!result) {
+          let status = preparations.prepare(request);
+          const deadline = Date.now() + PROXY_QUICK_WAIT_MS;
+          while (
+            status.state !== 'ready' &&
+            status.state !== 'failed' &&
+            status.state !== 'cancelled' &&
+            Date.now() < deadline &&
+            !res.destroyed
+          ) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            status = preparations.status(request);
+          }
+          // Only a proxy that is on disk and leased is served; this route never builds inline.
+          result = status.state === 'ready' ? manager.leaseReadyProxy(request) : null;
+          if (!result) {
+            if (res.headersSent || res.destroyed) return;
+            if (status.state === 'failed') {
+              writeJson(res, 503, { error: status.error ?? 'PROXY_UNAVAILABLE' });
+            } else {
+              res.setHeader('retry-after', '2');
+              const pending = status.state === 'ready' ? preparations.status(request) : status;
+              writeJson(res, pending.state === 'cancelled' ? 409 : 202, {
+                ...pending,
+                audio: proxyAudioKey(request),
+              });
+            }
+            return;
+          }
+        }
         releaseLease = result.releaseLease;
         if (res.destroyed || res.writableEnded) {
           releaseLease();
@@ -1571,14 +1706,38 @@ export function handleLocalRequest(
           asset.duration.rateNumerator
         : 10;
     const manager = proxyManagerFor(runtime, projectId);
+    // A long clip the editor plays from its preview proxy gets a scrub sheet read from that proxy
+    // (one seek per tile). It is never made from the original instead: without a ready proxy the
+    // answer is 409. Short sources, and clips played from the original, keep the full-decode sheet.
+    const fromProxy =
+      url.searchParams.get('source') === 'proxy' &&
+      assetDurationSeconds > PROXY_SCRUB_SHEET_MIN_DURATION_SECONDS;
+    const aborter = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) aborter.abort();
+    };
+    res.once('close', onClose);
+    if (res.destroyed || req.destroyed) aborter.abort();
     void (async () => {
       try {
-        const sheet = await manager.ensureContactSheet({
-          sourcePath: asset.locator,
-          fingerprint: asset.sha256,
-          durationSeconds: Math.max(0.5, assetDurationSeconds),
-        });
-        if (res.destroyed || res.writableEnded) return;
+        const sheet = fromProxy
+          ? await (async () => {
+              const request = await proxyRequestFor(runtime, asset);
+              if (aborter.signal.aborted) throw new Error('FFmpeg job aborted');
+              return manager.ensureProxyScrubSheet({
+                proxyPath: manager.proxyPath(request),
+                durationSeconds: assetDurationSeconds,
+                frameRate: request.fps ?? 30,
+                signal: aborter.signal,
+              });
+            })()
+          : await manager.ensureContactSheet({
+              sourcePath: asset.locator,
+              fingerprint: asset.sha256,
+              durationSeconds: Math.max(0.5, assetDurationSeconds),
+              signal: aborter.signal,
+            });
+        if (aborter.signal.aborted || res.destroyed || res.writableEnded) return;
         if (url.searchParams.get('meta') === '1') {
           writeJson(res, 200, {
             assetId,
@@ -1602,10 +1761,15 @@ export function handleLocalRequest(
           contentType: 'image/jpeg',
           acquireLease: (p) => manager.acquireLease(p),
         });
-      } catch {
-        if (!res.headersSent && !res.destroyed) {
+      } catch (error) {
+        if (aborter.signal.aborted || res.headersSent || res.destroyed || res.writableEnded) return;
+        if (error instanceof Error && error.message === 'PREVIEW_PROXY_NOT_READY') {
+          writeJson(res, 409, { error: 'PREVIEW_PROXY_NOT_READY' });
+        } else {
           writeJson(res, 503, { error: 'CONTACT_SHEET_UNAVAILABLE' });
         }
+      } finally {
+        res.off('close', onClose);
       }
     })();
     return;

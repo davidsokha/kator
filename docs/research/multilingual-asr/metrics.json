@@ -1,0 +1,205 @@
+{
+  "schema": 1,
+  "status": "standalone research benchmark only",
+  "benchmark_date": "2026-12-14",
+  "hardware": {
+    "os": "Windows 11",
+    "gpu": "NVIDIA GeForce RTX 3080 Laptop GPU",
+    "vram_mib": 8192,
+    "cpu_threads": 8
+  },
+  "dataset": {
+    "repo": "google/fleurs",
+    "revision": "70bb2e84b976",
+    "license": "cc-by-4.0",
+    "sample_rate_hz": 16000,
+    "splits": {
+      "zh": {
+        "fleurs_config": "cmn_hans_cn",
+        "clips": 25,
+        "audio_s": 298.86
+      },
+      "ko": {
+        "fleurs_config": "ko_kr",
+        "clips": 25,
+        "audio_s": 325.68
+      },
+      "en": {
+        "fleurs_config": "en_us",
+        "clips": 25,
+        "audio_s": 234.9
+      }
+    }
+  },
+  "upstream_revisions": {
+    "sensevoice_int8": {
+      "repo": "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+      "revision": "2365baeacb50",
+      "upstream_model": "FunAudioLLM/SenseVoiceSmall",
+      "upstream_revision": "3847d57b6bdf",
+      "license": "FunASR Model Open Source License Agreement v1.1 (commercial use permitted with attribution)"
+    },
+    "whisper_large_v3_turbo_ggml": {
+      "repo": "ggerganov/whisper.cpp",
+      "revision": "5359861c739e",
+      "runtime_release": "ggml-org/whisper.cpp b5907",
+      "license": "mit"
+    },
+    "qwen3_asr_0_6b": {
+      "repo": "Qwen/Qwen3-ASR-0.6B",
+      "revision": "5eb144179a02",
+      "license": "apache-2.0"
+    }
+  },
+  "artifacts": {
+    "sensevoice-int8/model.int8.onnx": {
+      "bytes": 239233841,
+      "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+    },
+    "sensevoice-int8/tokens.txt": {
+      "bytes": 315894,
+      "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
+    },
+    "whisper-ggml/ggml-large-v3-turbo-q5_0.bin": {
+      "bytes": 574041195,
+      "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+    },
+    "whisper-ggml/ggml-large-v3-turbo-q8_0.bin": {
+      "bytes": 874188075,
+      "sha256": "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"
+    },
+    "qwen3-asr-0.6b/model.safetensors": {
+      "bytes": 1876091704,
+      "sha256": "79d6cbd4c98c7bbffe9db2edac07f56cd6637d0d5944b27f6c2b8353840323ea"
+    }
+  },
+  "runs": {
+    "sensevoice_int8_cpu": {
+      "model": "FunAudioLLM/SenseVoiceSmall (sherpa-onnx INT8)",
+      "runtime": "sherpa-onnx CPU (8 threads)",
+      "subset_matched": true,
+      "footprint_mb": 228.15,
+      "load_s": 1.829,
+      "peak_ws_gb": 0.452,
+      "peak_vram_mb": 0,
+      "timestamps": "token/frame alignment + external VAD",
+      "languages": {
+        "zh": {
+          "clips": 25,
+          "audio_s": 298.86,
+          "wall_s": 9.308,
+          "rtf": 0.0311,
+          "cer_pct": 12.68,
+          "edits": 138,
+          "denom": 1088,
+          "emotions_detected": {
+            "<|NEUTRAL|>": 25
+          }
+        },
+        "ko": {
+          "clips": 25,
+          "audio_s": 325.68,
+          "wall_s": 10.159,
+          "rtf": 0.0312,
+          "cer_pct": 6.7,
+          "edits": 80,
+          "denom": 1194,
+          "emotions_detected": {
+            "<|NEUTRAL|>": 24,
+            "<|EMO_UNKNOWN|>": 1
+          }
+        },
+        "en": {
+          "clips": 25,
+          "audio_s": 234.9,
+          "wall_s": 7.326,
+          "rtf": 0.0312,
+          "wer_pct": 8.43,
+          "edits": 43,
+          "denom": 510,
+          "emotions_detected": {
+            "<|SAD|>": 1,
+            "<|NEUTRAL|>": 21,
+            "<|EMO_UNKNOWN|>": 3
+          }
+        }
+      }
+    },
+    "whisper_turbo_q5_0_cpu": {
+      "model": "openai/whisper-large-v3-turbo (q5_0 GGML, MIT)",
+      "runtime": "whisper.cpp b5907 CPU (8 threads)",
+      "subset_matched": false,
+      "footprint_mb": 547.45,
+      "peak_ws_gb": 0.873,
+      "peak_vram_mb": 0,
+      "timestamps": "supported upstream (segment/word SRT/JSON); accuracy unmeasured in this pass",
+      "languages": {
+        "zh": {
+          "clips": 24,
+          "audio_s": 287.52,
+          "note": "24 completed clips from interrupted 25-clip run (approximate ~1.20x CPU RTF; exact wall time not preserved for partial run)",
+          "literal_cer_pct": 12.38,
+          "no_gloss_cer_pct": 4.85
+        },
+        "ko": {
+          "clips": 5,
+          "audio_s": 64.02,
+          "wall_s": 71.018,
+          "rtf": 1.1093,
+          "cer_pct": 5.67,
+          "edits": 14,
+          "denom": 247
+        },
+        "en": {
+          "clips": 5,
+          "audio_s": 42.34,
+          "wall_s": 67.784,
+          "rtf": 1.6009,
+          "wer_pct": 9.47,
+          "edits": 9,
+          "denom": 95
+        }
+      }
+    },
+    "qwen3_asr_0_6b_cuda": {
+      "model": "Qwen/Qwen3-ASR-0.6B (Apache-2.0, BF16)",
+      "runtime": "PyTorch BF16 CUDA",
+      "subset_matched": true,
+      "footprint_mb": 1789.18,
+      "load_s": 4.993,
+      "vram_loaded_mb": 1939,
+      "peak_vram_mb": 2873,
+      "peak_ws_gb": 2.873,
+      "timestamps": "none (requires separate forced aligner or VAD)",
+      "languages": {
+        "zh": {
+          "clips": 25,
+          "audio_s": 298.86,
+          "wall_s": 31.827,
+          "rtf": 0.1065,
+          "cer_pct": 11.31,
+          "edits": 123,
+          "denom": 1088
+        },
+        "ko": {
+          "clips": 25,
+          "audio_s": 325.68,
+          "wall_s": 35.829,
+          "rtf": 0.11,
+          "cer_pct": 3.94,
+          "edits": 47,
+          "denom": 1194
+        },
+        "en": {
+          "clips": 25,
+          "audio_s": 234.9,
+          "wall_s": 24.982,
+          "rtf": 0.1064,
+          "wer_pct": 5.1,
+          "edits": 26,
+          "denom": 510
+        }
+      }
+    }
+  }
+}
