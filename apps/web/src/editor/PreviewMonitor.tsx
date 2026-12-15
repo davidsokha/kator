@@ -715,7 +715,11 @@ export function PreviewMonitor({
 
   // Lazily load bounded contact-sheet metadata for the active video asset on low profile.
   // Keyed by activeOriginalUrl (includes projectId, assetId, and grant) and aborted on cleanup.
+  // The sheet only helps scrubbing, so it is not asked for while this clip's preview proxy is still
+  // on its way: on the server both share one FFmpeg slot, and a full-length source's sheet would
+  // otherwise hold the picture back for minutes. A sheet already built is used at once.
   const activeMediaId = active?.media?.id;
+  const activePreviewPending = Boolean(activePendingProxyUrl);
   useEffect(() => {
     if (
       !lowSpecProfile ||
@@ -729,6 +733,10 @@ export function PreviewMonitor({
     const cached = contactSheetCache.get(activeOriginalUrl);
     if (cached) {
       setActiveContactSheet(cached);
+      return undefined;
+    }
+    if (activePreviewPending) {
+      setActiveContactSheet(null);
       return undefined;
     }
     const metaUrl = deriveContactSheetUrl(activeOriginalUrl, true);
@@ -778,7 +786,14 @@ export function PreviewMonitor({
     return () => {
       ac.abort();
     };
-  }, [lowSpecProfile, activeMediaId, activeOriginalUrl, active?.media?.kind, contactSheetCache]);
+  }, [
+    lowSpecProfile,
+    activeMediaId,
+    activeOriginalUrl,
+    active?.media?.kind,
+    contactSheetCache,
+    activePreviewPending,
+  ]);
 
   // Preload contact-sheet image so video decoding is only suppressed once the sheet is actually ready.
   useEffect(() => {

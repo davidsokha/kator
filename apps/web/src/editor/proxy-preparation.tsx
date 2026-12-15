@@ -92,7 +92,8 @@ export function useProxyPreparation(
         current &&
         current.state === status.state &&
         current.progress === status.progress &&
-        current.error === status.error
+        current.error === status.error &&
+        current.waitingFor === status.waitingFor
       ) {
         return prev;
       }
@@ -216,11 +217,32 @@ export function useProxyPreparation(
 
 const PHASE_TEXT: Readonly<Record<string, string>> = {
   idle: 'Starting the preview',
-  queued: 'Waiting for another preview to finish',
+  queued: 'Waiting for other media work to finish',
   preparing: 'Checking the original and the free space',
   generating: 'Making the preview',
   verifying: 'Checking the preview',
 };
+
+/** What a queued preview is waiting behind, by the server's closed set of job kinds. */
+const WAITING_TEXT: Readonly<Record<string, string>> = {
+  preview: 'Waiting for another preview to finish',
+  'contact-sheet': 'Waiting for scrubbing thumbnails to finish',
+  'frame-sheet': 'Waiting for frame thumbnails to finish',
+  'title-card': 'Waiting for a title card to finish',
+  caption: 'Waiting for a caption to finish',
+  waveform: 'Waiting for an audio waveform to finish',
+  'audio-extraction': 'Waiting for audio extraction to finish',
+  subtitles: 'Waiting for subtitle extraction to finish',
+};
+
+/** The line under the clip name while its preview is on its way. */
+export function proxyPhaseText(status: ProxyPreparationStatus | undefined): string {
+  const state = status?.state ?? 'idle';
+  if (state === 'queued' && status?.waitingFor) {
+    return WAITING_TEXT[status.waitingFor] ?? PHASE_TEXT['queued']!;
+  }
+  return PHASE_TEXT[state] ?? PHASE_TEXT['idle']!;
+}
 
 /** Plain wording for each closed failure code; no file names or paths. */
 export function proxyFailureText(status: ProxyPreparationStatus): string {
@@ -298,9 +320,7 @@ export function ProxyPreparationPanel({
         </>
       ) : (
         <>
-          <span className="kator-muted">
-            {PHASE_TEXT[state] ?? PHASE_TEXT['idle']}. You can keep editing.
-          </span>
+          <span className="kator-muted">{proxyPhaseText(status)}. You can keep editing.</span>
           <Progress
             ariaLabel="Preview preparation"
             value={typeof progress === 'number' ? progress * 100 : null}

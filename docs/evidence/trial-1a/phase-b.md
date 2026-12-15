@@ -118,13 +118,44 @@ The original's full SHA-256 was identical before and after the run. Each check t
 4. **The launcher's `--media` skips a symbolic link.** `scanMediaFolder` keeps only entries for which `isFile()` is true, so a folder holding a link to an original reports "No supported video or image files". It was not changed.
 5. **Opening an existing project with this episode takes about 10 s before the server listens**, compared with 0.2 s with no project. This matches re-verifying the 2.8 GB original, which is by design. The cause was not measured separately.
 6. **Seek-latency measurement gap.** The driver captured seek latency for only 2 of 6 seeks. Positions and frames were verified for all six. This is a gap in the measurement, not an observed editor fault.
+7. **The full-episode contact sheet never completes on this machine.** Found in the follow-up below.
+   - The about 120 s that the sheet held the slot in finding 1 was its fixed FFmpeg time limit. Sheets use the 120 s default, while the proxy's limit grows with the footage.
+   - The same FFmpeg command, run on its own at load average 7 to 12, took 203 s and succeeded (60 tiles, interval 65.5 s).
+   - In the editor the sheet is therefore killed every time, and the route answers 503 `CONTACT_SHEET_UNAVAILABLE` after about 2 to 3 minutes. The monitor asks once and does not ask again for that clip, so scrubbing this episode never shows sheet tiles. This was already so before the follow-up change and is not changed here.
+
+## Follow-up: preview first (owner-approved 2026-12-15)
+
+The owner approved two changes for finding 1. The monitor now asks for a clip's contact sheet only after that clip's preview is ready. The shared job slot reports which kind of job it is running, so the queued line names it. Design and limits are in [media preparation §12](../../media-preparation.md#12-long-source-preview-readiness-adr-m1-03).
+
+**Method.** Same machine, same episode and extended profile. The project and cache were new, and the server and editor were built from the change's branch. The episode was placed once through the editor, and the run went to a playable picture with no Stop. Load average was 12 to 19 from other sessions' builds and CI runners, which were not stopped.
+- **FFmpeg job kinds** were read from the process table each 250 ms and kept only as labels. Command lines were not recorded.
+- **One run only.**
+
+| | Phase B run 2 (before) | Follow-up (after) |
+| --- | --- | --- |
+| `queued`, from the clip being placed | 166.3 s, behind the contact sheet then the waveform | **21.2 s**, behind the waveform only |
+| Queued wording | "Waiting for another preview to finish" | "Waiting for an audio waveform to finish" |
+| `preparing` | 13.0 s | 41.8 s |
+| `generating` | 362.0 s (after a retry) | 376.8 s |
+| `verifying` to a playable picture | 76.7 s | 69.5 s |
+| Placed to playable picture | about 621 s (sum of the phases above, not one observed run) | **509.5 s**, one observed run |
+| Shared-slot order | contact sheet, waveform, preview | waveform (33.9 to 54.4 s), preview (96.6 to 472.7 s), contact sheet (561.4 to 681.4 s) |
+
+- **Queue.** Queue time fell from 166 to 175 s to 21 s. The contact sheet's FFmpeg started after the preview's ended and after the picture was on screen.
+- **Preparation.** Preparation took 42 s rather than 13 s. The filmstrip's own decode (33.9 to 93.7 s, in its separate slot) now overlaps the original's SHA-256 check, where in Phase B it overlapped the queue. Higher load is another possible cause. It was not separated.
+- **Unchanged.** The filmstrip and the waveform are unchanged. The waveform still runs first because the timeline asks for it on mount; it held the slot for 21 s here, under load.
+- **Scrubbing after the picture.** A 20-step drag on the timeline ruler, after the sheet job had ended, showed no sheet tiles, and the video stayed mounted and playable. Two warm reopens confirmed the cause is finding 7, not the reorder:
+  - The sheet's metadata request never completed in the editor.
+  - The same request made directly returned 503 `CONTACT_SHEET_UNAVAILABLE` after 168 s.
+  - The required check "contact-sheet scrubbing still works after the proxy is ready" therefore **could not be shown for this episode**. Its precondition, a sheet that builds, fails on `main` too.
+- **Tests.** The unit test `preview first, scrubbing thumbnails after` shows that the sheet request waits for a ready proxy and follows it. It fails when the deferral is removed. The browser tests' short sources keep their existing sheet coverage.
 
 ## Phase B checklist
 
 | Item | Status |
 | --- | --- |
 | Prepare the full-length proxy through the editor | Done (twice, cold) |
-| Progress and editor responsiveness | Done; queue-wait finding 1 |
+| Progress and editor responsiveness | Done; queue-wait finding 1, addressed in the follow-up |
 | Cancel, cleanup and retry | Done |
 | Seeking at the start, 25 %, 50 %, 75 % and near the end | Positions and frames verified; latency available for 2 of 6 |
 | Playback | No dropped frames in headless Chromium; presented A/V sync not measured |

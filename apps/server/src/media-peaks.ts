@@ -80,7 +80,7 @@ const cache = new Map<string, PeaksResult>();
 const inflight = new Map<string, Promise<PeaksResult>>();
 
 function withDecodeSlot<T>(task: () => Promise<T>): Promise<T> {
-  return withSharedMediaJobSlot(task);
+  return withSharedMediaJobSlot(task, { kind: 'waveform' });
 }
 
 function decodePeaks(

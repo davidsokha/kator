@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { MockProviderAdapter } from './agent/mock-adapter.js';
 import { SessionManager } from './agent/session-manager.js';
 import { createDefaultServerConfig, startLocalServer } from './index.js';
@@ -236,6 +237,33 @@ describe('proxy preparation lifecycle (no FFmpeg)', () => {
     expect(preparations.status({ ...REQUEST, key: 'asset-01:a2' }).state).toBe('ready');
     built.path = null;
     expect(preparations.status({ ...REQUEST, key: 'asset-01:a2' }).state).toBe('idle');
+  });
+
+  it('says which kind of job a queued preview is waiting behind, and nothing else', async () => {
+    let releaseSheet: () => void = () => undefined;
+    const sheetGate = new Promise<void>((resolve) => (releaseSheet = resolve));
+    const sheet = withSharedMediaJobSlot(() => sheetGate, { kind: 'contact-sheet' });
+    let releaseBuild: () => void = () => undefined;
+    const buildGate = new Promise<void>((resolve) => (releaseBuild = resolve));
+    const { manager } = fakeManager(async ({ onPhase }) => {
+      onPhase('queued');
+      await buildGate;
+      onPhase('preparing');
+      return '/cache/p.mp4';
+    });
+    const preparations = new ProxyPreparations(manager);
+    expect(preparations.prepare(REQUEST)).toMatchObject({
+      state: 'queued',
+      waitingFor: 'contact-sheet',
+    });
+    releaseSheet();
+    await sheet;
+    // The slot is free: no reason is invented.
+    expect(preparations.status(REQUEST).waitingFor).toBeUndefined();
+    releaseBuild();
+    await preparations.settled(REQUEST);
+    // A reason is reported only while queued.
+    expect(preparations.status(REQUEST).waitingFor).toBeUndefined();
   });
 
   it('reports a built proxy as ready without a job', () => {

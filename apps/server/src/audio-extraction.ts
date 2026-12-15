@@ -678,7 +678,7 @@ export class AudioExtractionStore {
           this.#evict();
         }
       },
-      { signal },
+      { signal, kind: 'audio-extraction' },
     ).catch((error: unknown) => {
       if (error instanceof AudioExtractionError) throw error;
       const message = error instanceof Error ? error.message : '';
