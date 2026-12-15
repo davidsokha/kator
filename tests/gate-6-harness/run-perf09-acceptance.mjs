@@ -786,7 +786,8 @@ async function prepareProjectForStartup(projectDir) {
 
 async function waitForEditorReady(cdp, connectionPayload, profile) {
   let submitted = false;
-  for (let i = 0; i < 75; i += 1) {
+  const deadline = performance.now() + 75 * 150;
+  for (let i = 0; profile ? performance.now() < deadline : i < 75; i += 1) {
     const state = await cdp.eval(`(() => {
       const dialog = document.querySelector('.kator-settings-dialog');
       const r = document.querySelector('.kator-timeline-ruler__lane');
@@ -850,7 +851,7 @@ async function waitForEditorReady(cdp, connectionPayload, profile) {
       submitted = true;
       if (profile) profile.connectSubmittedAtMs = performance.now();
     } else if (state && state.width > 100) return state;
-    await sleep(150);
+    await sleep(profile ? 16 : 150);
   }
   throw new Error('Editor ruler or primary video did not mount');
 }
@@ -883,7 +884,8 @@ async function verifyStartupEditorInput(cdp) {
   for (const type of ['mousePressed', 'mouseReleased']) {
     await cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
   }
-  for (let attempt = 0; attempt < 75; attempt += 1) {
+  const deadline = performance.now() + 75 * 150;
+  do {
     const selected = await cdp.eval(
       `Array.from(document.querySelectorAll('.kator-timeline-clip[aria-selected="true"]')).some(clip => clip.dataset.clipId === ${JSON.stringify(id)})`,
     );
@@ -891,8 +893,8 @@ async function verifyStartupEditorInput(cdp) {
       await cdp.eval('performance.mark("perf09-editor-input-handled")');
       return;
     }
-    await sleep(150);
-  }
+    await sleep(16);
+  } while (performance.now() < deadline);
   throw new Error('Editor did not handle the startup timeline selection');
 }
 
