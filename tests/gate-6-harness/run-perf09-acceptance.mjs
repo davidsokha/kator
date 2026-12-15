@@ -754,38 +754,45 @@ async function prepareProjectForStartup(projectDir) {
 }
 
 async function waitForEditorReady(cdp, connectionPayload) {
-  await sleep(300);
-  await cdp.eval(`(() => {
-    const conn = ${JSON.stringify(connectionPayload)};
-    const inputs = Array.from(document.querySelectorAll('input'));
-    if (inputs.length >= 3) {
-      const setNative = (el, val) => {
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-        setter.call(el, val);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      };
-      const urlInput = inputs.find((i) => (i.value || '').includes('127.0.0.1') || (i.placeholder || '').includes('http'));
-      const projInput = inputs.find((i) => (i.placeholder || '').toLowerCase().includes('proj') || i.name === 'projectId' || i.id?.includes('project'));
-      const tokInput = inputs.find((i) => i.type === 'password' || (i.placeholder || '').toLowerCase().includes('token'));
-      if (urlInput) setNative(urlInput, conn.serverUrl);
-      if (projInput) setNative(projInput, conn.projectId);
-      if (tokInput) setNative(tokInput, conn.token);
-      const btn = Array.from(document.querySelectorAll('button')).find((b) => /connect|refresh/i.test(b.textContent || ''));
-      if (btn) btn.click();
-    }
-    return true;
-  })()`);
-
+  let submitted = false;
   for (let i = 0; i < 75; i += 1) {
-    const ready = await cdp.eval(`(() => {
+    const state = await cdp.eval(`(() => {
+      const dialog = document.querySelector('.kator-settings-dialog');
       const r = document.querySelector('.kator-timeline-ruler__lane');
       const v = document.querySelector('video.kator-preview-video');
-      if (!r || !v) return null;
-      const b = r.getBoundingClientRect();
-      return { left: b.left, top: b.top, width: b.width, height: b.height };
+      if (r && v) {
+        if (dialog) {
+          dialog.querySelector('button[aria-label="Close"]')?.click();
+          return null;
+        }
+        const b = r.getBoundingClientRect();
+        return { left: b.left, top: b.top, width: b.width, height: b.height };
+      }
+      if (${submitted}) return null;
+      if (!dialog) {
+        document.querySelector('button[aria-label="Connection settings"], button[aria-label="Settings"]')?.click();
+        return null;
+      }
+      const inputs = ['Server URL', 'Project ID', 'Capability token'].map((label) =>
+        dialog.querySelector('input[aria-label="' + label + '"]'),
+      );
+      if (inputs.some((input) => !input)) {
+        Array.from(dialog.querySelectorAll('nav[aria-label="Preferences"] button'))
+          .find((button) => button.textContent.trim() === 'Agents')?.click();
+        return null;
+      }
+      const conn = ${JSON.stringify(connectionPayload)};
+      const values = [conn.serverUrl, conn.projectId, conn.token];
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      inputs.forEach((input, index) => {
+        setter.call(input, values[index]);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      setTimeout(() => inputs[0].form.requestSubmit(), 0);
+      return 'submitted';
     })()`);
-    if (ready && ready.width > 100) return ready;
+    if (state === 'submitted') submitted = true;
+    else if (state && state.width > 100) return state;
     await sleep(150);
   }
   throw new Error('Editor ruler or primary video did not mount');
