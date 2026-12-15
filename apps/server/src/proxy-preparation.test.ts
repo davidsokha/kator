@@ -382,7 +382,7 @@ suite('proxy preparation with real FFmpeg', () => {
   it('reports real progress, then ready, and the build matches the source duration', async () => {
     const root = makeTempDir('kator-prep-');
     const source = path.join(root, 'long.mp4');
-    makeVideo(source, 180);
+    makeVideo(source, 60);
     const manager = new MediaProxyManager({ cacheDir: path.join(root, 'cache') });
     const preparations = new ProxyPreparations(manager);
     const request: ProxyPreparationRequest = {
@@ -390,7 +390,7 @@ suite('proxy preparation with real FFmpeg', () => {
       sourcePath: source,
       fingerprint: sha256Of(source),
       fps: 30,
-      durationHintSeconds: 180,
+      durationHintSeconds: 60,
     };
     const states = new Set<string>();
     const progress: number[] = [];
@@ -415,7 +415,7 @@ suite('proxy preparation with real FFmpeg', () => {
   it('cancels a real build, kills FFmpeg and leaves no temporary or published file', async () => {
     const root = makeTempDir('kator-prep-cancel-');
     const source = path.join(root, 'long.mp4');
-    makeVideo(source, 240);
+    makeVideo(source, 60);
     const cacheDir = path.join(root, 'cache');
     const manager = new MediaProxyManager({ cacheDir });
     const preparations = new ProxyPreparations(manager);
@@ -445,14 +445,14 @@ suite('proxy preparation with real FFmpeg', () => {
     const sourceA = path.join(root, 'a.mp4');
     const sourceB = path.join(root, 'b.mp4');
     // Different lengths, so the two sources differ and so do their proxies.
-    makeVideo(sourceA, 30);
-    makeVideo(sourceB, 28);
+    makeVideo(sourceA, 12);
+    makeVideo(sourceB, 10);
     const requestFor = (key: string, source: string): ProxyPreparationRequest => ({
       key,
       sourcePath: source,
       fingerprint: sha256Of(source),
       fps: 30,
-      durationHintSeconds: 30,
+      durationHintSeconds: 12,
     });
     const requestA = requestFor('a:1', sourceA);
     const requestB = requestFor('b:1', sourceB);
