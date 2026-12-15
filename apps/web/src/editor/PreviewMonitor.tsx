@@ -1,4 +1,12 @@
-import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import type { RationalTime } from '@kator/contracts';
 import { duckGainAt, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
 import {
@@ -30,6 +38,7 @@ import {
   PLAYBACK_DRIFT_RESYNC_SEC,
   clampMediaOffset,
   playMediaWithAutoplayFallback,
+  resolvePlaybackTarget,
   syncPlayingAudioDrift,
   type ActivePreviewClip,
 } from './PreviewLayers.js';
@@ -587,6 +596,9 @@ export function PreviewMonitor({
     activeAudioUrl && failedPreviewUrl !== activeAudioUrl && activeAudio?.media?.kind === 'audio',
   );
   const activeAudioOffset = (activeAudio?.sourceInSeconds ?? 0) + (activeAudio?.offsetSeconds ?? 0);
+  const activeAudioStartSeconds = activeAudio?.startSeconds ?? 0;
+  const activeAudioDurationSeconds = activeAudio?.durationSeconds ?? 0;
+  const activeAudioSourceInSeconds = activeAudio?.sourceInSeconds ?? 0;
   const activeAudioId = activeAudio?.clip.id ?? null;
   const transportDisabled = !project || durationSeconds <= 0;
 
@@ -600,6 +612,32 @@ export function PreviewMonitor({
   onPlaybackTickRef.current = onPlaybackTick;
   const onPlaybackStopRef = useRef(onPlaybackStop);
   onPlaybackStopRef.current = onPlaybackStop;
+
+  // Followers read the master timeline when a drift decision runs, not when the render that
+  // scheduled it was produced. A long frame otherwise leaves the target behind the master and
+  // can reverse a correction; see resolvePlaybackTarget.
+  const masterClockRef = useRef({
+    isVideoClip: false,
+    clipStartSeconds: 0,
+    sourceInSeconds: 0,
+    durationSeconds: 0,
+  });
+  masterClockRef.current = {
+    isVideoClip,
+    clipStartSeconds: activeClipStartSec,
+    sourceInSeconds: activeSourceInSec,
+    durationSeconds,
+  };
+  const readLiveTimelineSeconds = useCallback((): number | null => {
+    const clock = masterClockRef.current;
+    const video = videoRef.current;
+    if (!clock.isVideoClip || !video) return null;
+    if (video.paused || video.seeking || video.readyState < 2) return null;
+    return Math.min(
+      clock.durationSeconds,
+      Math.max(0, clock.clipStartSeconds + (video.currentTime - clock.sourceInSeconds)),
+    );
+  }, []);
 
   useEffect(() => {
     onVideoElementChange?.(isVideoClip ? videoRef.current : null);
@@ -1114,7 +1152,16 @@ export function PreviewMonitor({
     if (!audio || !activeAudioUrl || !isAudioClip) return;
     if (isPlaying && !isExplicitSeek) {
       if (!audio.paused && audio.readyState >= 2) {
-        const targetOffset = clampMediaOffset(audio, activeAudioOffset);
+        const targetOffset = clampMediaOffset(
+          audio,
+          resolvePlaybackTarget({
+            capturedOffsetSeconds: activeAudioOffset,
+            liveTimelineSeconds: readLiveTimelineSeconds(),
+            clipStartSeconds: activeAudioStartSeconds,
+            clipDurationSeconds: activeAudioDurationSeconds,
+            sourceInSeconds: activeAudioSourceInSeconds,
+          }),
+        );
         const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
         syncPlayingAudioDrift(audio, targetOffset, nowMs, lastAudioResyncMsRef);
       }
@@ -1137,7 +1184,18 @@ export function PreviewMonitor({
         }
       }
     }
-  }, [isPlaying, activeAudioOffset, seekVersion, seekIntent, activeAudioUrl, isAudioClip]);
+  }, [
+    isPlaying,
+    activeAudioOffset,
+    activeAudioStartSeconds,
+    activeAudioDurationSeconds,
+    activeAudioSourceInSeconds,
+    readLiveTimelineSeconds,
+    seekVersion,
+    seekIntent,
+    activeAudioUrl,
+    isAudioClip,
+  ]);
 
   // 4. Master-clock rAF loop: while playing a video clip, drive timeline playhead from video.currentTime.
   // (Wall-clock playback when no primary <video> is active is owned solely by EditorShell.)
@@ -1533,6 +1591,7 @@ export function PreviewMonitor({
                     zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
                     volume={clipGain(layer)}
                     pictureStyle={framedPictureStyle(layer.clip, layer.media, stage)}
+                    readLiveTimelineSeconds={readLiveTimelineSeconds}
                     onMediaError={(failedUrl) => {
                       if (proxies.revalidate(failedUrl)) return;
                       if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
@@ -1617,6 +1676,7 @@ export function PreviewMonitor({
                     seekVersion={seekVersion}
                     seekIntent={seekIntent}
                     volume={clipGain(audioItem)}
+                    readLiveTimelineSeconds={readLiveTimelineSeconds}
                   />
                 );
               })}

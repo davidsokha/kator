@@ -27,6 +27,42 @@ export function clampMediaOffset(mediaEl: HTMLMediaElement, offsetSeconds: numbe
   return clamped;
 }
 
+export interface PlaybackTargetInput {
+  /** Clip-relative offset captured from the playhead of the render that scheduled the correction. */
+  readonly capturedOffsetSeconds: number;
+  /** Timeline position read from the live master clock at decision time, or null when no clock is available. */
+  readonly liveTimelineSeconds: number | null;
+  readonly clipStartSeconds: number;
+  readonly clipDurationSeconds: number;
+  readonly sourceInSeconds: number;
+}
+
+/**
+ * Resolves a follower's clip-relative target when the correction decision runs.
+ *
+ * The render that schedules a drift correction captures the target from that render's
+ * playhead. A long frame or a delayed task separates that capture from the decision, so
+ * the master clock has advanced in the meantime. Comparing the follower against the
+ * captured offset then makes a follower that is actually behind the master look ahead
+ * (or the reverse), and the correction runs in the wrong direction. Reading the master
+ * timeline at decision time keeps the comparison against the clock the drift budget is
+ * measured on, while falling back to the captured offset whenever no live clock is
+ * available (no video master, paused/seeking master, or a position outside this clip).
+ */
+export function resolvePlaybackTarget(input: PlaybackTargetInput): number {
+  const { liveTimelineSeconds } = input;
+  if (liveTimelineSeconds === null || !Number.isFinite(liveTimelineSeconds)) {
+    return input.capturedOffsetSeconds;
+  }
+  const clipStart = input.clipStartSeconds;
+  const clipDuration = Math.max(0, input.clipDurationSeconds);
+  if (liveTimelineSeconds < clipStart) {
+    return input.capturedOffsetSeconds;
+  }
+  const elapsedIntoClip = Math.min(liveTimelineSeconds - clipStart, clipDuration);
+  return input.sourceInSeconds + elapsedIntoClip;
+}
+
 export function playMediaWithAutoplayFallback(
   mediaEl: HTMLMediaElement,
   onAutoplayMuted?: () => void,
@@ -106,10 +142,14 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   readonly isVideo: boolean;
   readonly previewUrl: string;
   readonly mediaOffset: number;
+  readonly clipStartSeconds: number;
+  readonly clipDurationSeconds: number;
+  readonly sourceInSeconds: number;
   readonly frameIntervalSeconds?: number | undefined;
   readonly isPlaying: boolean;
   readonly seekVersion: number;
   readonly seekIntent: SeekIntent;
+  readonly readLiveTimelineSeconds?: (() => number | null) | undefined;
   readonly onMediaError?: ((previewUrl: string) => void) | undefined;
 }) {
   const {
@@ -117,10 +157,14 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     isVideo,
     previewUrl,
     mediaOffset,
+    clipStartSeconds,
+    clipDurationSeconds,
+    sourceInSeconds,
     frameIntervalSeconds,
     isPlaying,
     seekVersion,
     seekIntent,
+    readLiveTimelineSeconds,
     onMediaError,
   } = options;
   const mediaRef = useRef<T | null>(null);
@@ -192,7 +236,16 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
 
     if (isPlaying && !isExplicitSeek) {
       if (!el.paused && el.readyState >= 2) {
-        const target = clampMediaOffset(el, mediaOffset);
+        const target = clampMediaOffset(
+          el,
+          resolvePlaybackTarget({
+            capturedOffsetSeconds: mediaOffset,
+            liveTimelineSeconds: readLiveTimelineSeconds?.() ?? null,
+            clipStartSeconds,
+            clipDurationSeconds,
+            sourceInSeconds,
+          }),
+        );
         const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
         if (isVideo && seekScheduler) {
           syncPlayingFollowerDrift(el, target, nowMs, lastResyncMsRef, (seekTarget) => {
@@ -238,6 +291,10 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     isVideo,
     isPlaying,
     mediaOffset,
+    clipStartSeconds,
+    clipDurationSeconds,
+    sourceInSeconds,
+    readLiveTimelineSeconds,
     seekVersion,
     seekIntent,
     previewUrl,
@@ -296,6 +353,8 @@ export interface OverlayVisualLayerProps {
   readonly volume?: number | undefined;
   /** Set for a reframed picture: its place and size on the stage. */
   readonly pictureStyle?: CSSProperties | null | undefined;
+  /** Reads the live master timeline position at drift-decision time; null when no media clock is available. */
+  readonly readLiveTimelineSeconds?: (() => number | null) | undefined;
   readonly onMediaError: (previewUrl: string) => void;
 }
 
@@ -314,6 +373,7 @@ export function OverlayVisualLayer({
   zIndex,
   volume = 1,
   pictureStyle,
+  readLiveTimelineSeconds,
   onMediaError,
 }: OverlayVisualLayerProps) {
   const isVideo = item.media?.kind === 'video';
@@ -326,10 +386,14 @@ export function OverlayVisualLayer({
     isVideo: true,
     previewUrl,
     mediaOffset: item.sourceInSeconds + item.offsetSeconds,
+    clipStartSeconds: item.startSeconds,
+    clipDurationSeconds: item.durationSeconds,
+    sourceInSeconds: item.sourceInSeconds,
     frameIntervalSeconds,
     isPlaying,
     seekVersion,
     seekIntent,
+    readLiveTimelineSeconds,
     onMediaError,
   });
 
@@ -385,6 +449,8 @@ export interface ExtraAudioLayerProps {
   readonly seekVersion: number;
   readonly seekIntent: SeekIntent;
   readonly volume?: number | undefined;
+  /** Reads the live master timeline position at drift-decision time; null when no media clock is available. */
+  readonly readLiveTimelineSeconds?: (() => number | null) | undefined;
 }
 
 /**
@@ -400,15 +466,20 @@ export function ExtraAudioLayer({
   seekVersion,
   seekIntent,
   volume = 1,
+  readLiveTimelineSeconds,
 }: ExtraAudioLayerProps) {
   const sync = useSecondaryMediaSync<HTMLAudioElement>({
     enabled: true,
     isVideo: false,
     previewUrl,
     mediaOffset: item.sourceInSeconds + item.offsetSeconds,
+    clipStartSeconds: item.startSeconds,
+    clipDurationSeconds: item.durationSeconds,
+    sourceInSeconds: item.sourceInSeconds,
     isPlaying,
     seekVersion,
     seekIntent,
+    readLiveTimelineSeconds,
   });
 
   useEffect(() => {
