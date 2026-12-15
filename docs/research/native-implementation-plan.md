@@ -2,9 +2,12 @@
 
 Phased implementation plan to transition Kator's validated research candidates (see [ai-stack-architecture.md](ai-stack-architecture.md)) into Python-free native workers integrated with Kator's existing Rust/Tauri process supervision, revision-aware command path, and project-local media architecture.
 
+**Architecture & sequencing boundary (ADR-D01 authoritative):**
+- **Research closure vs. product Phase 0:** The AI research closure ("AI Phase 0") is distinct from Kator's existing **product Phase 0 and Gates 1–6** (`docs/launch-checklist.md`). Per **ADR-D01**, production Rust/Tauri workspace integration follows product Phase 0 acceptance. Until Gate 6 closes, all native AI workers (starting with [rust-worker-feasibility.md](audio-separation/rust-worker-feasibility.md)) remain **isolated standalone feasibility crates** outside the 4-package TypeScript workspace (`apps/*`, `packages/*`).
+
 **Constraints (non-negotiable):**
 - Zero production Python or PyTorch dependencies.
-- Reuse Kator's existing Rust/Tauri job supervision, cancellation, and media-asset boundaries; do **not** introduce a general-purpose AI orchestration framework, database, plugin framework, or separate worker protocol per model.
+- Do **not** scaffold the production Rust/Tauri package tree or add native dependencies to `apps/*` / `packages/*` before product Phase 0 exit; once post-Phase 0 Tauri integration begins, reuse Kator's supervision, cancellation, and media-asset boundaries without introducing a general-purpose AI orchestration framework, database, plugin framework, or separate worker protocol per model.
 - All persistent timeline edits pass through Kator's revision-aware validated command path (reversible, no silent stale writes, no locked-property overwrites, originals preserved untouched).
 - All generated stems, transcripts, OCR cues, speaker clusters, and authorized voice references remain **private and project-local**; no undisclosed outbound network requests.
 - Existing Phase 0 launch gates and Stage C acceptance thresholds remain unchanged unless explicitly amended via an approved ADR.
