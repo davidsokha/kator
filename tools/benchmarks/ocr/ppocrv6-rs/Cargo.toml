@@ -1,0 +1,17 @@
+[package]
+name = "kator-ppocrv6-worker"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Standalone PP-OCRv6 Small ONNX subtitle extraction feasibility worker (isolated from Kator Phase 0 workspace)"
+
+[dependencies]
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic"] }
+sha2 = "=0.10.8"
+hex = "=0.4.3"
+serde = { version = "=1.0.219", features = ["derive"] }
+serde_json = "=1.0.140"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
