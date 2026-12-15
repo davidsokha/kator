@@ -984,10 +984,18 @@ export class MediaProxyManager {
   readonly #ffmpegBin: string;
 
   #running = 0;
-  readonly #waiting: { readonly resolve: () => void; readonly reject: (err: Error) => void }[] = [];
+  readonly #waiting: {
+    readonly resolve: () => void;
+    readonly reject: (err: Error) => void;
+    readonly cleanup: () => void;
+  }[] = [];
   readonly #inflight = new Map<
     string,
-    { readonly promise: Promise<string>; readonly signal: AbortSignal | undefined }
+    {
+      readonly promise: Promise<string>;
+      readonly aborter: AbortController;
+      activeConsumers: number;
+    }
   >();
   readonly #leaseCounts = new Map<string, number>();
   readonly #activeControllers = new Set<AbortController>();
@@ -1090,11 +1098,36 @@ export class MediaProxyManager {
     externalSignal: AbortSignal | undefined,
     kind: MediaJobKind,
   ): Promise<T> {
+    if (externalSignal?.aborted) {
+      throw new Error('FFmpeg job aborted');
+    }
     if (this.#running >= this.#maxConcurrentJobs) {
       if (this.#waiting.length >= this.#maxQueuedJobs) {
         throw new Error('MEDIA_JOB_QUEUE_FULL');
       }
-      await new Promise<void>((resolve, reject) => this.#waiting.push({ resolve, reject }));
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          const idx = this.#waiting.indexOf(waiter);
+          if (idx >= 0) this.#waiting.splice(idx, 1);
+          waiter.cleanup();
+          reject(new Error('FFmpeg job aborted'));
+        };
+        const waiter = {
+          resolve: () => {
+            waiter.cleanup();
+            resolve();
+          },
+          reject: (err: Error) => {
+            waiter.cleanup();
+            reject(err);
+          },
+          cleanup: () => {
+            externalSignal?.removeEventListener('abort', onAbort);
+          },
+        };
+        externalSignal?.addEventListener('abort', onAbort, { once: true });
+        this.#waiting.push(waiter);
+      });
     }
     const controller = new AbortController();
     const onExternalAbort = () => controller.abort();
@@ -1162,6 +1195,95 @@ export class MediaProxyManager {
     return total;
   }
 
+  async #waitForSettledOrAbort(
+    promise: Promise<unknown>,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    if (!signal) {
+      await promise.catch(() => undefined);
+      return;
+    }
+    if (signal.aborted) throw new Error('FFmpeg job aborted');
+    await new Promise<void>((resolve, reject) => {
+      let done = false;
+      const onAbort = () => {
+        if (done) return;
+        done = true;
+        reject(new Error('FFmpeg job aborted'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      const settle = () => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      promise.then(settle, settle);
+    });
+  }
+
+  #awaitInflight(
+    flight: {
+      readonly promise: Promise<string>;
+      readonly aborter: AbortController;
+      activeConsumers: number;
+    },
+    signal: AbortSignal | undefined,
+  ): Promise<string> {
+    flight.activeConsumers += 1;
+    if (!signal) {
+      return flight.promise.finally(() => {
+        flight.activeConsumers = Math.max(0, flight.activeConsumers - 1);
+      });
+    }
+    if (signal.aborted) {
+      flight.activeConsumers -= 1;
+      if (flight.activeConsumers === 0) {
+        flight.aborter.abort();
+      }
+      return Promise.reject(new Error('FFmpeg job aborted'));
+    }
+    return new Promise<string>((resolve, reject) => {
+      let settled = false;
+      let abortedByCaller = false;
+      const onAbort = () => {
+        if (settled || abortedByCaller) return;
+        abortedByCaller = true;
+        flight.activeConsumers = Math.max(0, flight.activeConsumers - 1);
+        if (flight.activeConsumers === 0) {
+          // Last consumer: abort the shared build and wait for FFmpeg/temp/slot cleanup before settling.
+          flight.aborter.abort();
+          return;
+        }
+        settled = true;
+        reject(new Error('FFmpeg job aborted'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      flight.promise.then(
+        (result) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          if (!abortedByCaller) {
+            flight.activeConsumers = Math.max(0, flight.activeConsumers - 1);
+            resolve(result);
+          } else {
+            reject(new Error('FFmpeg job aborted'));
+          }
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          if (!abortedByCaller) {
+            flight.activeConsumers = Math.max(0, flight.activeConsumers - 1);
+          }
+          reject(err);
+        },
+      );
+    });
+  }
+
   /**
    * Shared derived-media generation lifecycle for both proxies and contact sheets:
    * 1. Check disk headroom and remaining aggregate cache budget (after leased files)
@@ -1197,17 +1319,18 @@ export class MediaProxyManager {
     ) => Promise<void>;
   }): Promise<string> {
     if (fs.existsSync(input.finalPath)) return input.finalPath;
+    if (input.signal?.aborted) throw new Error('FFmpeg job aborted');
     const existing = this.#inflight.get(input.finalPath);
     if (existing) {
-      try {
-        return await existing.promise;
-      } catch (err) {
-        // A disconnect must not fail a newer caller that requested the same artifact.
-        if (!existing.signal?.aborted || input.signal?.aborted) throw err;
+      if (existing.aborter.signal.aborted) {
+        // The previous build's last consumer already abandoned it; wait for cleanup before retrying.
+        await this.#waitForSettledOrAbort(existing.promise, input.signal);
         return this.#generateDerivedAtomically(input);
       }
+      return this.#awaitInflight(existing, input.signal);
     }
 
+    const aborter = new AbortController();
     const produce = async (jobSignal: AbortSignal): Promise<string> => {
       if (fs.existsSync(input.finalPath)) return input.finalPath;
       input.onPhase?.('preparing');
@@ -1254,14 +1377,15 @@ export class MediaProxyManager {
     input.onPhase?.('queued');
     const promise = (
       input.interactive
-        ? this.#withInteractiveSlot(produce, input.signal)
-        : this.#withSlot(produce, input.signal, input.kind)
+        ? this.#withInteractiveSlot(produce, aborter.signal)
+        : this.#withSlot(produce, aborter.signal, input.kind)
     ).finally(() => {
       this.#inflight.delete(input.finalPath);
     });
 
-    this.#inflight.set(input.finalPath, { promise, signal: input.signal });
-    return promise;
+    const flight = { promise, aborter, activeConsumers: 0 };
+    this.#inflight.set(input.finalPath, flight);
+    return this.#awaitInflight(flight, input.signal);
   }
 
   /** The cache path of this proxy, whether or not it has been built yet. */
@@ -1545,6 +1669,7 @@ export class MediaProxyManager {
       imagePath: finalPath,
     };
     if (fs.existsSync(finalPath)) return metadata;
+    if (input.signal?.aborted) throw new Error('FFmpeg job aborted');
 
     const releaseProxy = this.acquireLease(input.proxyPath);
     try {

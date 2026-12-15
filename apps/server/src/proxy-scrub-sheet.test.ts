@@ -3,13 +3,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { SessionManager } from './agent/session-manager.js';
+import { createDefaultServerConfig, startLocalServer } from './index.js';
+import { activeSharedMediaJobKind, getSharedMediaJobStats } from './media-job-slot.js';
 import {
   MediaProxyManager,
   buildProxyScrubTileArgs,
   firstShowinfoTime,
+  projectMediaManager,
   scrubSheetLayout,
   scrubTileTimeMatches,
 } from './media-proxy.js';
+import { createProjectFromMedia } from './project-launch.js';
 
 const tempDirs: string[] = [];
 function makeTempDir(prefix: string): string {
@@ -64,7 +69,55 @@ function makeProxy(file: string, seconds: number): void {
 
 const scratchDirs = () =>
   fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('kator-scrub-')).length;
+const listScratchDirs = () =>
+  fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('kator-scrub-'));
 const leftovers = (dir: string) => fs.readdirSync(dir).filter((name) => name.includes('.tmp.'));
+
+async function waitUntil(
+  predicate: () => boolean,
+  timeoutMs = 15_000,
+  stepMs = 15,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, stepMs));
+  }
+  return predicate();
+}
+
+function makeClipWithAudio(file: string, seconds: number): void {
+  execFileSync(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      `testsrc2=size=320x180:rate=24000/1001:duration=${String(seconds)}`,
+      '-f',
+      'lavfi',
+      '-i',
+      `anullsrc=r=44100:cl=mono:duration=${String(seconds)}`,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      '-g',
+      '12',
+      '-bf',
+      '0',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      file,
+    ],
+    { stdio: 'ignore' },
+  );
+}
 
 describe('proxy scrub sheet: layout and timing checks', () => {
   it('keeps the existing layout: at most 60 tiles, 10 per row, a 0.5 s minimum interval', () => {
@@ -211,4 +264,239 @@ suite('proxy scrub sheet with real FFmpeg', () => {
     expect(leftovers(root)).toEqual([]);
     expect(scratchDirs()).toBe(scratchBefore);
   }, 60_000);
+
+  it('keeps a shared scrub-sheet build alive when one duplicate caller aborts and cancels only when all abort', async () => {
+    const root = makeTempDir('kator-scrub-dup-');
+    const proxyPath = path.join(root, 'kator-proxy-test.mp4');
+    makeProxy(proxyPath, 45);
+    const manager = new MediaProxyManager({ cacheDir: root });
+    const scratchBefore = new Set(listScratchDirs());
+
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const first = manager.ensureProxyScrubSheet({
+      proxyPath,
+      durationSeconds: 45,
+      frameRate: RATE,
+      signal: ac1.signal,
+    });
+    const second = manager.ensureProxyScrubSheet({
+      proxyPath,
+      durationSeconds: 45,
+      frameRate: RATE,
+      signal: ac2.signal,
+    });
+
+    const sawScratch = await waitUntil(() =>
+      listScratchDirs().some((name) => !scratchBefore.has(name)),
+    );
+    expect(sawScratch).toBe(true);
+    const initialScratch = listScratchDirs().find((name) => !scratchBefore.has(name));
+    expect(initialScratch).toBeDefined();
+
+    // Only the first caller leaves; the shared build keeps running in its existing scratch folder.
+    ac1.abort();
+    await expect(first).rejects.toThrow('aborted');
+    expect(fs.existsSync(path.join(os.tmpdir(), initialScratch!))).toBe(true);
+
+    const sheet = await second;
+    expect(fs.existsSync(sheet.imagePath)).toBe(true);
+    expect(leftovers(root)).toEqual([]);
+    expect(listScratchDirs().filter((name) => !scratchBefore.has(name))).toEqual([]);
+    expect(getSharedMediaJobStats()).toEqual({ running: 0, queued: 0 });
+
+    // Remove the published sheet and abort all concurrent callers: FFmpeg cancels and cleans up.
+    fs.rmSync(sheet.imagePath);
+    const ac3 = new AbortController();
+    const ac4 = new AbortController();
+    const third = manager.ensureProxyScrubSheet({
+      proxyPath,
+      durationSeconds: 45,
+      frameRate: RATE,
+      signal: ac3.signal,
+    });
+    const fourth = manager.ensureProxyScrubSheet({
+      proxyPath,
+      durationSeconds: 45,
+      frameRate: RATE,
+      signal: ac4.signal,
+    });
+    expect(await waitUntil(() => listScratchDirs().some((name) => !scratchBefore.has(name)))).toBe(
+      true,
+    );
+
+    ac3.abort();
+    await expect(third).rejects.toThrow('aborted');
+    expect(fs.readdirSync(root).filter((n) => n.startsWith('kator-sheet-'))).toEqual([]);
+
+    ac4.abort();
+    await expect(fourth).rejects.toThrow('aborted');
+    expect(fs.readdirSync(root).filter((n) => n.startsWith('kator-sheet-'))).toEqual([]);
+    expect(leftovers(root)).toEqual([]);
+    expect(listScratchDirs().filter((name) => !scratchBefore.has(name))).toEqual([]);
+    expect(getSharedMediaJobStats()).toEqual({ running: 0, queued: 0 });
+  }, 90_000);
+
+  it('route cancellation releases the job slot, cleans temp files, and does not interrupt valid consumers', async () => {
+    const dir = makeTempDir('kator-scrub-route-cancel-');
+    const mediaDir = path.join(dir, 'media');
+    const projectDir = path.join(dir, 'project');
+    const stateDir = path.join(dir, 'state');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    makeClipWithAudio(path.join(mediaDir, 'clip-a.mp4'), 35);
+    makeClipWithAudio(path.join(mediaDir, 'clip-b.mp4'), 35);
+
+    const created = createProjectFromMedia({ projectDir, mediaDir, stateDir });
+    const sessionManager = new SessionManager(created.manager, { adapters: [] });
+    const config = createDefaultServerConfig(0);
+    const server = await startLocalServer(config, {
+      projectManager: created.manager,
+      sessionManager,
+    });
+
+    try {
+      const projectId = created.metadata.projectId;
+      const grantsRes = await fetch(`${server.url}/api/projects/${projectId}/media-grants`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${config.capabilityToken}` },
+      });
+      expect(grantsRes.status).toBe(200);
+      const grantsJson = (await grantsRes.json()) as {
+        grants: { assetId: string; path: string }[];
+      };
+      const grantMap = new Map(
+        grantsJson.grants.map((g) => [
+          g.assetId,
+          new URL(g.path, server.url).searchParams.get('grant')!,
+        ]),
+      );
+      const assetA = created.metadata.assets.find(
+        (a) => path.basename(a.locator) === 'clip-a.mp4',
+      )!;
+      const assetB = created.metadata.assets.find(
+        (a) => path.basename(a.locator) === 'clip-b.mp4',
+      )!;
+      const grantA = grantMap.get(assetA.assetId)!;
+      const grantB = grantMap.get(assetB.assetId)!;
+      const proxyUrlA = `${server.url}/api/projects/${projectId}/media/${assetA.assetId}/proxy?grant=${grantA}`;
+      const proxyUrlB = `${server.url}/api/projects/${projectId}/media/${assetB.assetId}/proxy?grant=${grantB}`;
+      const sheetUrlA = `${server.url}/api/projects/${projectId}/media/${assetA.assetId}/contact-sheet?grant=${grantA}&source=proxy`;
+      const sheetUrlB = `${server.url}/api/projects/${projectId}/media/${assetB.assetId}/contact-sheet?grant=${grantB}&source=proxy`;
+
+      // Prepare both preview proxies first so only contact-sheet work competes for the job slot.
+      for (const proxyUrl of [proxyUrlA, proxyUrlB]) {
+        const deadline = Date.now() + 90_000;
+        for (;;) {
+          const probe = await fetch(proxyUrl, { method: 'HEAD' });
+          if (probe.status === 200) break;
+          expect([200, 202]).toContain(probe.status);
+          expect(Date.now()).toBeLessThan(deadline);
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      }
+
+      const pmgr = projectMediaManager(created.manager, projectId);
+      const cacheDir = pmgr.cacheConfig.cacheDir;
+      const scratchBefore = new Set(listScratchDirs());
+      expect(getSharedMediaJobStats()).toEqual({ running: 0, queued: 0 });
+      const proxyPathA = pmgr.peekProxy({
+        fingerprint: assetA.sha256,
+        fps:
+          assetA.duration && assetA.duration.rateDenominator > 0
+            ? assetA.duration.rateNumerator / assetA.duration.rateDenominator
+            : 30,
+      });
+      const proxyPathB = pmgr.peekProxy({
+        fingerprint: assetB.sha256,
+        fps:
+          assetB.duration && assetB.duration.rateDenominator > 0
+            ? assetB.duration.rateNumerator / assetB.duration.rateDenominator
+            : 30,
+      });
+      expect(proxyPathA).not.toBeNull();
+      expect(proxyPathB).not.toBeNull();
+
+      // 1. An abandoned request releases the shared slot, cleans temp files, and unblocks asset B.
+      const acA = new AbortController();
+      const reqA = fetch(`${sheetUrlA}&meta=1`, { signal: acA.signal });
+      expect(
+        await waitUntil(
+          () =>
+            activeSharedMediaJobKind() === 'contact-sheet' &&
+            pmgr.activeLeaseCount(proxyPathA!) === 1 &&
+            listScratchDirs().some((name) => !scratchBefore.has(name)),
+        ),
+      ).toBe(true);
+
+      const reqB = fetch(`${sheetUrlB}&meta=1`);
+      expect(await waitUntil(() => pmgr.activeLeaseCount(proxyPathB!) === 1)).toBe(true);
+
+      acA.abort();
+      await expect(reqA).rejects.toThrow();
+
+      const resB = await reqB;
+      expect(resB.status).toBe(200);
+      const metaB = (await resB.json()) as { assetId: string; frameCount: number };
+      expect(metaB.assetId).toBe(assetB.assetId);
+      expect(metaB.frameCount).toBe(35);
+
+      expect(
+        await waitUntil(() => {
+          const stats = getSharedMediaJobStats();
+          return (
+            stats.running === 0 &&
+            stats.queued === 0 &&
+            pmgr.activeLeaseCount(proxyPathA!) === 0 &&
+            pmgr.activeLeaseCount(proxyPathB!) === 0
+          );
+        }),
+      ).toBe(true);
+      const sheetsAfterA = fs.readdirSync(cacheDir).filter((n) => n.startsWith('kator-sheet-'));
+      // Only asset B's sheet was published; asset A's abandoned build was never published.
+      expect(sheetsAfterA).toHaveLength(1);
+      expect(leftovers(cacheDir)).toEqual([]);
+      expect(listScratchDirs().filter((name) => !scratchBefore.has(name))).toEqual([]);
+
+      // 2. Duplicate requests for the same asset share one build: aborting the first does not
+      //    interrupt the second consumer.
+      fs.rmSync(path.join(cacheDir, sheetsAfterA[0]!));
+
+      const dupAc1 = new AbortController();
+      const dup1 = fetch(`${sheetUrlB}&meta=1`, { signal: dupAc1.signal });
+      expect(
+        await waitUntil(
+          () =>
+            activeSharedMediaJobKind() === 'contact-sheet' &&
+            pmgr.activeLeaseCount(proxyPathB!) === 1 &&
+            listScratchDirs().some((name) => !scratchBefore.has(name)),
+        ),
+      ).toBe(true);
+
+      const dup2 = fetch(sheetUrlB);
+      expect(await waitUntil(() => pmgr.activeLeaseCount(proxyPathB!) === 2)).toBe(true);
+      expect(getSharedMediaJobStats().queued).toBe(0);
+
+      dupAc1.abort();
+      await expect(dup1).rejects.toThrow();
+
+      const dup2Res = await dup2;
+      expect(dup2Res.status).toBe(200);
+      expect(dup2Res.headers.get('content-type')).toBe('image/jpeg');
+      expect((await dup2Res.arrayBuffer()).byteLength).toBeGreaterThan(500);
+
+      expect(
+        await waitUntil(() => {
+          const stats = getSharedMediaJobStats();
+          return (
+            stats.running === 0 && stats.queued === 0 && pmgr.activeLeaseCount(proxyPathB!) === 0
+          );
+        }),
+      ).toBe(true);
+      expect(leftovers(cacheDir)).toEqual([]);
+      expect(listScratchDirs().filter((name) => !scratchBefore.has(name))).toEqual([]);
+    } finally {
+      await server.close();
+      created.manager.close();
+    }
+  }, 120_000);
 });

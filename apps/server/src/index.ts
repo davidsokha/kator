@@ -1712,23 +1712,32 @@ export function handleLocalRequest(
     const fromProxy =
       url.searchParams.get('source') === 'proxy' &&
       assetDurationSeconds > PROXY_SCRUB_SHEET_MIN_DURATION_SECONDS;
+    const aborter = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) aborter.abort();
+    };
+    res.once('close', onClose);
+    if (res.destroyed || req.destroyed) aborter.abort();
     void (async () => {
       try {
         const sheet = fromProxy
           ? await (async () => {
               const request = await proxyRequestFor(runtime, asset);
+              if (aborter.signal.aborted) throw new Error('FFmpeg job aborted');
               return manager.ensureProxyScrubSheet({
                 proxyPath: manager.proxyPath(request),
                 durationSeconds: assetDurationSeconds,
                 frameRate: request.fps ?? 30,
+                signal: aborter.signal,
               });
             })()
           : await manager.ensureContactSheet({
               sourcePath: asset.locator,
               fingerprint: asset.sha256,
               durationSeconds: Math.max(0.5, assetDurationSeconds),
+              signal: aborter.signal,
             });
-        if (res.destroyed || res.writableEnded) return;
+        if (aborter.signal.aborted || res.destroyed || res.writableEnded) return;
         if (url.searchParams.get('meta') === '1') {
           writeJson(res, 200, {
             assetId,
@@ -1753,13 +1762,14 @@ export function handleLocalRequest(
           acquireLease: (p) => manager.acquireLease(p),
         });
       } catch (error) {
-        if (!res.headersSent && !res.destroyed) {
-          if (error instanceof Error && error.message === 'PREVIEW_PROXY_NOT_READY') {
-            writeJson(res, 409, { error: 'PREVIEW_PROXY_NOT_READY' });
-          } else {
-            writeJson(res, 503, { error: 'CONTACT_SHEET_UNAVAILABLE' });
-          }
+        if (aborter.signal.aborted || res.headersSent || res.destroyed || res.writableEnded) return;
+        if (error instanceof Error && error.message === 'PREVIEW_PROXY_NOT_READY') {
+          writeJson(res, 409, { error: 'PREVIEW_PROXY_NOT_READY' });
+        } else {
+          writeJson(res, 503, { error: 'CONTACT_SHEET_UNAVAILABLE' });
         }
+      } finally {
+        res.off('close', onClose);
       }
     })();
     return;
