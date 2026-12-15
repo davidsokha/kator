@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -141,13 +142,17 @@ async function main(): Promise<void> {
   const token = createLoopbackCapabilityToken();
   let connectionFile = '';
   let serverUrl = '';
-  const serverConfig = createDefaultServerConfig(
-    port,
-    token,
-    [port],
-    webRoot ?? undefined,
-    Boolean(webRoot) && !desktopControl && !values['no-connection-bootstrap'],
-  );
+  const nativeGrantSecret = desktopControl ? randomBytes(32).toString('base64url') : undefined;
+  const serverConfig = {
+    ...createDefaultServerConfig(
+      port,
+      token,
+      [port],
+      webRoot ?? undefined,
+      Boolean(webRoot) && !desktopControl && !values['no-connection-bootstrap'],
+    ),
+    ...(nativeGrantSecret ? { nativeGrantSecret } : {}),
+  };
   const handle = await startLocalServer(
     serverConfig,
     manager
@@ -169,7 +174,12 @@ async function main(): Promise<void> {
   serverUrl = handle.url;
   if (desktopControl) {
     process.stdout.write(
-      `KATOR_DESKTOP_READY ${JSON.stringify({ serverUrl, projectId, token })}\n`,
+      `KATOR_DESKTOP_READY ${JSON.stringify({
+        serverUrl,
+        projectId,
+        token,
+        nativeGrantSecret,
+      })}\n`,
     );
   } else {
     connectionFile = writeConnectionFile(runtimeDir, { serverUrl, projectId, token });

@@ -139,7 +139,7 @@ function verifiedPreparedTool(tool) {
 }
 
 if (pins && !allowMissingTools) {
-  const missing = ['node', 'git'].filter((tool) => !verifiedPreparedTool(tool));
+  const missing = ['node', 'git', 'ffmpeg'].filter((tool) => !verifiedPreparedTool(tool));
   if (missing.length > 0) {
     const prepared = spawnSync(
       process.execPath,
@@ -175,23 +175,40 @@ function stagePinnedTool(tool, runtimeDirectory) {
   if (stagedSha256 !== verified.metadata.binarySha256) {
     throw new Error(`Staged ${tool} binary does not match its verified cache digest`);
   }
+  if (verified.metadata.companionBinaryRelativePath) {
+    const companionPath = path.join(
+      outDir,
+      runtimeDirectory,
+      ...verified.metadata.companionBinaryRelativePath.split('/'),
+    );
+    const companionSha256 = sha256File(companionPath);
+    if (companionSha256 !== verified.metadata.companionBinarySha256) {
+      throw new Error(`Staged ${tool} companion binary does not match its verified cache digest`);
+    }
+    toolVerification[tool] = {
+      version: pin.version,
+      archiveSha256: pin.sha256,
+      binaryRelativePath: verified.metadata.binaryRelativePath,
+      binarySha256: stagedSha256,
+      companionBinaryRelativePath: verified.metadata.companionBinaryRelativePath,
+      companionBinarySha256: companionSha256,
+    };
+  } else {
+    toolVerification[tool] = {
+      version: pin.version,
+      archiveSha256: pin.sha256,
+      binaryRelativePath: verified.metadata.binaryRelativePath,
+      binarySha256: stagedSha256,
+    };
+  }
   bundledTools[tool] = pin.version;
-  toolVerification[tool] = {
-    version: pin.version,
-    archiveSha256: pin.sha256,
-    binaryRelativePath: verified.metadata.binaryRelativePath,
-    binarySha256: stagedSha256,
-  };
 }
 
 stagePinnedTool('node', 'node');
 stagePinnedTool('git', 'git');
+stagePinnedTool('ffmpeg', 'ffmpeg');
 
-const ffmpegSource = ffmpegDirArg
-  ? path.resolve(ffmpegDirArg)
-  : fs.existsSync(path.join(cacheRoot, 'ffmpeg', 'bin'))
-    ? path.join(cacheRoot, 'ffmpeg')
-    : null;
+const ffmpegSource = !pins && ffmpegDirArg ? path.resolve(ffmpegDirArg) : null;
 if (ffmpegSource) {
   const ffmpegExe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
   const ffprobeExe = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';

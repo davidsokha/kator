@@ -29,7 +29,7 @@ The [2026-12-16 amendment to ADR-D01](adr-d01-native-desktop.md#amendment--exper
 
 - [ ] PR A — Production runtime: built static React assets served by the local server, same-origin connection bootstrap without Vite in the runtime path, packaged Node server/workspace artifacts and resolved runtime dependencies (pinned portable Node.js and Git for Windows). Commands, evidence and gaps: [desktop PR A evidence](evidence/desktop-pr-a.md).
 - [ ] PR B — Native shell: Tauri 2 window, Rust process supervision and authenticated local connection. Implemented as the experimental `apps/desktop` Tauri 2 shell with private stdout `KATOR_DESKTOP_READY` handoff, stdin orderly shutdown, port 0 binding, suspended-process Job Object assignment and graceful/crash/descendant cleanup checks on the `t3/desktop-native-shell` branch; review, merge and evidence record pending.
-- [ ] PR C — Native integration: file dialogs, drag-and-drop, application data directories, bundled media tools.
+- [ ] PR C — Native integration: native file dialogs (`tauri-plugin-dialog`), secret-gated native path grants and drag-and-drop, Tauri app local data state directory, and pinned bundled FFmpeg/FFprobe with shared DLLs. Implemented on the `t3/desktop-native-media` branch with desktop import/edit/save/export/reopen verification ([evidence](evidence/desktop-pr-c.md)); review, merge and evidence record pending.
 - [ ] PR D — Windows installer: installer, application icon, Start menu, CI build artifacts and clean Windows machine verification.
 
 ## Flagship workflow validation

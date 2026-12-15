@@ -60,7 +60,7 @@ pnpm kator "path/to/My Film.kator"
 
 ### Experimental desktop runtime staging (Windows x64 first)
 
-PR A stages the production runtime layout under `build/runtime` without Vite, pnpm workspace links or an installer. This is experimental packaging development permitted by the [ADR-D01 amendment](docs/adr-d01-native-desktop.md#amendment--experimental-desktop-packaging-2026-12-16); Gate 6 remains required for release approval. Pinned Node.js `22.23.2` and MinGit `2.56.1.2` archives are downloaded and checksum-verified by `pnpm runtime:tools`; the staged runtime is started with only its bundled Node.js and Git on a minimal `PATH`. Bundled FFmpeg/ffprobe and the Tauri shell are later slices (PR B–D).
+The production runtime stages under `build/runtime` without Vite, pnpm workspace links or an installer. This is experimental packaging development permitted by the [ADR-D01 amendment](docs/adr-d01-native-desktop.md#amendment--experimental-desktop-packaging-2026-12-16); Gate 6 remains required for release approval. Pinned Node.js `22.23.2`, MinGit `2.56.1.2` and FFmpeg/FFprobe `9.1-36-g6a99270c64` archives are downloaded and checksum-verified by `pnpm runtime:tools`; the staged runtime is started with only its bundled tools on a minimal `PATH`. The Tauri shell (PR B) and native media integration (PR C: native dialogs, drag-and-drop, application data directories and bundled media tools) are implemented; the Windows installer remains PR D.
 
 ```sh
 pnpm runtime:tools     # verify and cache pinned Node.js + MinGit archives for win32-x64
@@ -70,7 +70,7 @@ pnpm verify:runtime    # launch the staged runtime and check static editor + aut
 
 `node apps/server/dist/kator.js --editor` also serves the built `apps/web/dist` assets directly after `pnpm build`. The Vite dev server remains available only for browser development and the Playwright regression suite; it is not started by the `kator` runtime. The browser connection bootstrap is explicitly opted into by the local launcher and disabled by default for headless or agent-only server use. The Tauri shell in [apps/desktop](apps/desktop/README.md) additionally passes `--no-connection-bootstrap` and hands the sidecar connection to the WebView through its initialization script.
 
-The experimental native shell (PR B) builds and verifies on Windows with Rust 1.92+ and WebView2:
+The experimental native shell builds and verifies on Windows with Rust 1.94+ and WebView2:
 
 ```sh
 pnpm desktop:build

@@ -35,23 +35,25 @@ for (const packageName of manifest.workspacePackages) {
 if (fs.existsSync(path.join(runtimeRoot, 'node_modules', 'vite'))) {
   throw new Error('The runtime unexpectedly includes Vite');
 }
-for (const tool of ['node', 'git']) {
+for (const tool of ['node', 'git', 'ffmpeg']) {
   const expected = manifest.toolVerification?.[tool];
   if (!expected || !manifest.bundledTools?.[tool]) continue;
-  const binaryPath = path.resolve(
-    runtimeRoot,
-    tool,
-    ...String(expected.binaryRelativePath).split('/'),
-  );
-  if (!binaryPath.startsWith(`${runtimeRoot}${path.sep}`)) {
-    throw new Error(`Recorded ${tool} binary path escapes the runtime root`);
-  }
-  if (!fs.existsSync(binaryPath)) throw new Error(`Staged ${tool} binary is missing`);
-  if (sha256File(binaryPath) !== expected.binarySha256) {
-    throw new Error(`Staged ${tool} binary does not match its pinned digest`);
+  for (const [relativeField, shaField, label] of [
+    ['binaryRelativePath', 'binarySha256', `${tool} binary`],
+    ['companionBinaryRelativePath', 'companionBinarySha256', `${tool} companion binary`],
+  ]) {
+    const relative = expected[relativeField];
+    if (!relative) continue;
+    const binaryPath = path.resolve(runtimeRoot, tool, ...String(relative).split('/'));
+    if (!binaryPath.startsWith(`${runtimeRoot}${path.sep}`)) {
+      throw new Error(`Recorded ${label} path escapes the runtime root`);
+    }
+    if (!fs.existsSync(binaryPath)) throw new Error(`Staged ${label} is missing`);
+    if (sha256File(binaryPath) !== expected[shaField]) {
+      throw new Error(`Staged ${label} does not match its pinned digest`);
+    }
   }
 }
-
 const nodeExecutable = path.join(
   runtimeRoot,
   'node',
@@ -93,6 +95,36 @@ function freePort() {
       server.close((error) => (error ? reject(error) : resolve(port)));
     });
   });
+}
+
+function verifyFfmpeg() {
+  if (!manifest.bundledTools?.ffmpeg) return;
+  for (const [label, relativePath, expectedText] of [
+    ['ffmpeg', ['ffmpeg', 'bin', 'ffmpeg.exe'], 'ffmpeg version'],
+    ['ffprobe', ['ffmpeg', 'bin', 'ffprobe.exe'], 'ffprobe version'],
+  ]) {
+    const binaryPath = path.join(runtimeRoot, ...relativePath);
+    const version = spawnSync(binaryPath, ['-version'], {
+      env: controlledEnv,
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    if (version.status !== 0 || !version.stdout.includes(expectedText)) {
+      throw new Error(
+        `Bundled ${label} failed to run: ${version.stderr || version.error?.message}`,
+      );
+    }
+  }
+  for (const filter of ['ass', 'drawtext']) {
+    const help = spawnSync(
+      path.join(runtimeRoot, 'ffmpeg', 'bin', 'ffmpeg.exe'),
+      ['-hide_banner', '-h', `filter=${filter}`],
+      { env: controlledEnv, encoding: 'utf8', timeout: 10_000 },
+    );
+    if (help.status !== 0 || !help.stdout.includes(`Filter ${filter}`)) {
+      throw new Error(`Bundled FFmpeg lacks the ${filter} filter`);
+    }
+  }
 }
 
 function verifyGit() {
@@ -243,6 +275,7 @@ async function verifyServer() {
 
 try {
   verifyGit();
+  verifyFfmpeg();
   await verifyServer();
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });

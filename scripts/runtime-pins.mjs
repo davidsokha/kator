@@ -17,5 +17,11 @@ export const RUNTIME_TARGETS = {
       url: 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip',
       sha256: 'e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28',
     },
+    ffmpeg: {
+      version: '9.1-36-g6a99270c64',
+      archiveName: 'ffmpeg-n9.1-36-g6a99270c64-win64-gpl-shared-9.1.zip',
+      url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-15-12-47/ffmpeg-n9.1-36-g6a99270c64-win64-gpl-shared-9.1.zip',
+      sha256: '171a3a20c782dcb47131bd6c3b09398bae2ca4bbed8bc8a68bab425ea197869c',
+    },
   },
 };

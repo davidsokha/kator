@@ -1,12 +1,20 @@
+mod native;
 mod supervisor;
 
+use std::fs;
 use std::io;
+use std::path::PathBuf;
 use std::sync::Mutex;
-use supervisor::SidecarSupervisor;
-use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use supervisor::{ConnectionInfo, SidecarSupervisor};
+use tauri::{
+    AppHandle, DragDropEvent, Emitter, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
+};
 
-struct ShellState {
+pub(crate) struct ShellState {
     supervisor: Mutex<Option<SidecarSupervisor>>,
+    pub(crate) connection: ConnectionInfo,
+    pub(crate) native_grant_secret: String,
 }
 
 fn stop_supervisor(handle: &AppHandle) {
@@ -21,6 +29,15 @@ fn stop_supervisor(handle: &AppHandle) {
     }
 }
 
+fn resolve_state_dir(app: &tauri::App) -> Result<PathBuf, io::Error> {
+    if let Some(configured) = std::env::var_os("KATOR_STATE_DIR")
+        && !configured.is_empty()
+    {
+        return Ok(PathBuf::from(configured));
+    }
+    app.path().app_local_data_dir().map_err(io::Error::other)
+}
+
 /// Runs the Tauri desktop shell and its supervised local sidecar.
 ///
 /// # Panics
@@ -28,8 +45,18 @@ fn stop_supervisor(handle: &AppHandle) {
 /// Panics if Tauri cannot construct the application context or event loop.
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            native::pick_media_files,
+            native::pick_subtitle_file,
+            native::pick_project_folder
+        ])
         .setup(|app| {
-            let supervisor = SidecarSupervisor::start().map_err(io::Error::other)?;
+            let state_dir = resolve_state_dir(app).map_err(io::Error::other)?;
+            fs::create_dir_all(&state_dir).map_err(io::Error::other)?;
+            let supervisor = SidecarSupervisor::start(&state_dir).map_err(io::Error::other)?;
+            let connection = supervisor.connection().clone();
+            let native_grant_secret = supervisor.native_grant_secret().to_string();
             let url: Url = supervisor.server_url().parse().map_err(io::Error::other)?;
             let port = url.port_or_known_default();
             let initialization_script = supervisor
@@ -37,6 +64,8 @@ pub fn run() {
                 .map_err(io::Error::other)?;
             let _ = app.manage(ShellState {
                 supervisor: Mutex::new(Some(supervisor)),
+                connection,
+                native_grant_secret,
             });
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Kator")
@@ -51,10 +80,16 @@ pub fn run() {
                 .build()?;
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if matches!(event, WindowEvent::Destroyed) {
-                stop_supervisor(window.app_handle());
+        .on_window_event(|window, event| match event {
+            WindowEvent::Destroyed => stop_supervisor(window.app_handle()),
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                if let Ok(granted) = native::register_dropped_paths(window.app_handle(), paths)
+                    && !granted.is_empty()
+                {
+                    let _ = window.emit("kator://native-drop", granted);
+                }
             }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while building the Kator desktop shell");

@@ -46,6 +46,15 @@ export function verifyCapabilityToken(
   return timingSafeEqual(sha256Digest(match[1]), sha256Digest(expectedToken));
 }
 
+/** Constant-time verification for a shared opaque secret header. */
+export function verifyOpaqueSecret(
+  provided: string | undefined,
+  expected: string | undefined,
+): boolean {
+  if (!provided || !expected) return false;
+  return timingSafeEqual(sha256Digest(provided), sha256Digest(expected));
+}
+
 /** Rejects DNS-rebinding Host headers that do not match a local loopback host and expected port. */
 export function isAllowedHostHeader(hostHeader: string | undefined, expectedPort: number): boolean {
   if (!hostHeader) {
