@@ -798,6 +798,17 @@ async function waitForEditorReady(cdp, connectionPayload) {
   throw new Error('Editor ruler or primary video did not mount');
 }
 
+async function reloadEditor(cdp) {
+  const previous = await cdp.send('Page.getFrameTree');
+  await cdp.send('Page.reload', { ignoreCache: true });
+  for (let attempt = 0; attempt < 75; attempt += 1) {
+    const current = await cdp.send('Page.getFrameTree');
+    if (current.frameTree.frame.loaderId !== previous.frameTree.frame.loaderId) return;
+    await sleep(150);
+  }
+  throw new Error('Editor reload did not commit a new document');
+}
+
 async function waitForPrimaryMediaReady(cdp) {
   for (let w = 0; w < 150; w += 1) {
     const ready = await cdp.eval(
@@ -1747,7 +1758,7 @@ async function main() {
       if (run === STARTUP_RUNS - 1) {
         // Measure initial idle memory on the specified small paused project (no active jobs, before seek cohorts).
         await seedComposition(katorRun.connectionPayload, 'singleTrack60s');
-        await cdp.send('Page.reload', { ignoreCache: true });
+        await reloadEditor(cdp);
         await waitForEditorReady(cdp, katorRun.connectionPayload);
         await waitForPrimaryMediaReady(cdp);
         await sleep(IDLE_STABILIZE_SEC * 1000);
@@ -1765,7 +1776,7 @@ async function main() {
           await sleep(2000);
         }
         await seedComposition(katorRun.connectionPayload, 'seekStress');
-        await cdp.send('Page.reload', { ignoreCache: true });
+        await reloadEditor(cdp);
         rulerRect = await waitForEditorReady(cdp, katorRun.connectionPayload);
         await waitForPrimaryMediaReady(cdp);
       }
@@ -1950,7 +1961,7 @@ async function main() {
 
     // Dedicated 60 s single-track 540p/30fps workload + separated single-track memory accounting
     await seedComposition(katorRun.connectionPayload, 'singleTrack60s');
-    await cdp.send('Page.reload', { ignoreCache: true });
+    await reloadEditor(cdp);
     await waitForEditorReady(cdp, katorRun.connectionPayload);
     await installTelemetryHooks(cdp);
     const singleTrackResult = await runPlaybackWorkload(cdp, PLAYBACK_SECONDS, {
@@ -1969,7 +1980,7 @@ async function main() {
 
     // Dedicated 60 s multi-track 540p/30fps playback & sync workload
     await seedComposition(katorRun.connectionPayload, 'multiTrack60s');
-    await cdp.send('Page.reload', { ignoreCache: true });
+    await reloadEditor(cdp);
     await waitForEditorReady(cdp, katorRun.connectionPayload);
     await installTelemetryHooks(cdp);
     const multiTrackResult = await runPlaybackWorkload(cdp, PLAYBACK_SECONDS, {
@@ -2080,7 +2091,7 @@ async function main() {
           continue;
         }
 
-        await cdp.send('Page.reload', { ignoreCache: true });
+        await reloadEditor(cdp);
         const reopenedRuler = await waitForEditorReady(cdp, katorRun.connectionPayload);
         await waitForPrimaryMediaReady(cdp);
         await installTelemetryHooks(cdp);
