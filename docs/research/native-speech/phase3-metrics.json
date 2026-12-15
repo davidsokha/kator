@@ -83,6 +83,9 @@
       "rtf": 0.0339,
       "metric": "cer_pct",
       "error_rate_pct": 6.8,
+      "pr84_baseline_cer_pct": 5.88,
+      "delta_vs_pr84_pp": 0.92,
+      "within_0_5pp_parity_tolerance": false,
       "edits": 67,
       "denom": 986,
       "peak_isolated_ws_mib": 358.8,
@@ -148,6 +151,7 @@
       "peak_isolated_ws_mib": 504.7
     }
   },
+  "whisper_cuda_timestamp_scoring_method": "historical_many_to_one_overlap_see_pr97_for_strict_1to1",
   "whisper_cuda_independent_timestamp_accuracy": [
     {
       "fixture": "zh_drama_3spk",

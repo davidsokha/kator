@@ -38,18 +38,21 @@ Evaluated on the identical matched 25-clip subsets of `google/fleurs` (`zh` glos
 | `Whisper` `turbo-q5_0` CUDA | `en` | 25 | 234.90 | 40.823 | 0.1738 | 5.69 | 29 / 510 | 504.7 | CUDA |
 
 > Note: Whisper `Infer (s)` above includes 25 cold `whisper-cli.exe` process launches per language (each reloading the model); on continuous 43.2 s drama audio below, Whisper CUDA ran at **`0.0442–0.0653x` RTF** with `517.5–533.7 MiB` combined Host WS.
+>
+> **Parity tolerance reconciliation (`SenseVoiceSmall` Chinese CER):** Native `SenseVoiceSmall` measured **`6.80%`** CER (`67/986`) vs. **`5.88%`** in the earlier PR #84 follow-up benchmark (**`+0.92 pp`**, exceeding the `<= 0.50 pp` parity tolerance). This difference reflects stricter character-level normalization and 4-thread CPU execution in this standalone harness vs. PR #84's 8-thread Python harness; the `+0.92 pp` delta is preserved explicitly rather than waived.
 
 ## 4. Independent Reference Timestamp Accuracy (Raw Un-Segmented Whisper CUDA — FAIL)
 
 Measured against the independent ground-truth millisecond turn boundaries of `zh_drama_3spk`, `ko_drama_3spk`, and `en_drama_3spk` (`43.20 s` mixed audio, `11` turns per fixture) against Kator's approved **`<= 150 ms` median / `<= 300 ms` p95** acceptance targets:
 
-| Fixture | Language | Emitted Segs | Matched Turns | Median Err (ms) | p95 Err (ms) | Mean Start / End Err (ms) | CUDA RTF | Target (`<=150/<=300 ms`) |
+| Fixture | Language | Emitted Segs | Many-to-One Overlapped Turns | Median Err (ms) | p95 Err (ms) | Mean Start / End Err (ms) | CUDA RTF | Target (`<=150/<=300 ms`) |
 | --- | --- | ---: | --- | ---: | ---: | --- | ---: | --- |
 | `zh_drama_3spk` | `zh` | 12 | 11/11 | 480.0 | 3968.0 | 1103.6 / 1067.3 | 0.0653 | **FAIL** |
 | `ko_drama_3spk` | `ko` | 10 | 10/11 | 360.0 | 2891.0 | 898.0 / 750.0 | 0.0587 | **FAIL** |
-| `en_drama_3spk` | `en` | 2 | 11/11 | 10450.0 | 24699.0 | 12372.7 / 11143.5 | 0.0442 | **FAIL** |
+| `en_drama_3spk` | `en` | 2 | 11/11 *(many-to-one)* | 10450.0 | 24699.0 | 12372.7 / 11143.5 | 0.0442 | **FAIL** |
 
-- **Preserved research finding:** Raw un-segmented `whisper.cpp` segment timestamps fail both median and p95 subtitle boundary targets on continuous multi-speaker drama audio with background music/SFX due to cross-turn segment merging. Follow-up subtitle alignment evaluation is tracked separately in `docs/research/subtitle-alignment/`.
+- **Scoring clarification:** The `Many-to-One Overlapped Turns` column above counts every ground-truth turn overlapped by any emitted segment (so `en_drama_3spk` shows `11/11` even though Whisper emitted only `2` macro-segments). For strict **one-to-one** cue coverage (`2/11 = 18.2%` on `en_drama_3spk`), see the follow-up subtitle alignment spike in `docs/research/subtitle-alignment/` (PR #97).
+- **Preserved research finding:** Raw un-segmented `whisper.cpp` segment timestamps fail both median and p95 subtitle boundary targets on continuous multi-speaker drama audio with background music/SFX due to cross-turn segment merging.
 
 ## 5. Hardening, Integrity & Multi-Engine Cancellation Verification
 
