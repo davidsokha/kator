@@ -38,7 +38,7 @@ export const LAYOUT_LIMITS = {
   /** The same panel while it holds the script table. */
   scriptWidth: { default: 640, min: 400, max: 1100 },
   timelineHeight: { default: 300, min: 140, max: 480 },
-  timelineZoom: { default: 48, min: 12, max: 240 },
+  timelineZoom: { default: 48, min: 0.01, sliderMin: 12, max: 240 },
 } as const;
 
 export type MediaKind = 'video' | 'audio' | 'image';
@@ -489,6 +489,12 @@ export function clampNumber(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
+function clampTimelineZoom(value: number): number {
+  const { min, max } = LAYOUT_LIMITS.timelineZoom;
+  if (!Number.isFinite(value)) return LAYOUT_LIMITS.timelineZoom.default;
+  return Math.min(max, Math.max(min, value));
+}
+
 export function createInitialWorkspaceState(
   clientId = 'client-local-1',
   prefs?: Partial<WorkspaceLayoutPrefs>,
@@ -525,11 +531,7 @@ export function createInitialWorkspaceState(
         ? prefs.activeRightTab
         : 'inspector',
     previewZoom: 'fit',
-    timelineZoom: clampNumber(
-      prefs?.timelineZoom ?? LAYOUT_LIMITS.timelineZoom.default,
-      LAYOUT_LIMITS.timelineZoom.min,
-      LAYOUT_LIMITS.timelineZoom.max,
-    ),
+    timelineZoom: clampTimelineZoom(prefs?.timelineZoom ?? LAYOUT_LIMITS.timelineZoom.default),
     playhead: createRationalTime('0', 30000, 1001),
     isPlaying: false,
     mediaSelection: [],
@@ -610,6 +612,24 @@ function openInLeftColumn(
 }
 
 /** Pure state transition reducer for transient workspace interactions. */
+function stepTimelineZoom(current: number, delta: number): number {
+  const { sliderMin } = LAYOUT_LIMITS.timelineZoom;
+  let next: number;
+  if (delta > 0) {
+    next =
+      current >= sliderMin
+        ? current + delta
+        : Math.min(sliderMin, current * Math.pow(1.5, delta / 12));
+  } else if (delta < 0) {
+    if (current + delta >= sliderMin) next = current + delta;
+    else if (current > sliderMin) next = sliderMin;
+    else next = current / Math.pow(1.5, -delta / 12);
+  } else {
+    next = current;
+  }
+  return clampTimelineZoom(next);
+}
+
 export function workspaceReducer(
   state: WorkspaceUiState,
   action: WorkspaceAction,
@@ -674,20 +694,12 @@ export function workspaceReducer(
     case 'set_timeline_zoom':
       return {
         ...state,
-        timelineZoom: clampNumber(
-          action.pxPerSecond,
-          LAYOUT_LIMITS.timelineZoom.min,
-          LAYOUT_LIMITS.timelineZoom.max,
-        ),
+        timelineZoom: clampTimelineZoom(action.pxPerSecond),
       };
     case 'step_timeline_zoom':
       return {
         ...state,
-        timelineZoom: clampNumber(
-          state.timelineZoom + action.delta,
-          LAYOUT_LIMITS.timelineZoom.min,
-          LAYOUT_LIMITS.timelineZoom.max,
-        ),
+        timelineZoom: stepTimelineZoom(state.timelineZoom, action.delta),
       };
     case 'set_playhead': {
       const clamped = clampRationalNonNegative(
@@ -944,11 +956,7 @@ export function parseLayoutPrefs(raw: string | null | undefined): Partial<Worksp
       prefs.activeRightTab = record.activeRightTab;
     }
     if (typeof record.timelineZoom === 'number' && Number.isFinite(record.timelineZoom)) {
-      prefs.timelineZoom = clampNumber(
-        record.timelineZoom,
-        LAYOUT_LIMITS.timelineZoom.min,
-        LAYOUT_LIMITS.timelineZoom.max,
-      );
+      prefs.timelineZoom = clampTimelineZoom(record.timelineZoom);
     }
 
     return prefs;
