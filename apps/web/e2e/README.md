@@ -126,3 +126,7 @@ The sidebar motion follow-up uses the same working-tree base and Chromium fixtur
 ## Matroska spec (`matroska.e2e.ts`)
 
 Generates its own `.mkv` in the test run directory with ffmpeg (H.264 video, two AAC audio streams with no default flag, no checked-in media), so provenance is the command in the spec. It asserts that the proxy is requested and the original never is, that a multi-audio file shows the choice-required state, that choosing a track makes exactly one revision, and that undo restores the unselected state. Evidence screenshots are written only when `KATOR_E2E_EVIDENCE_DIR` is set (see `docs/evidence/m1-mkv/`); they are not baselines and are not in `baselines.json`.
+
+## Long-source spec (`long-source.e2e.ts`)
+
+Generates a 15-minute 1280×720 `.mkv` with ffmpeg in the test run directory (no checked-in media) and checks asynchronous proxy preparation (ADR-M1-03): the monitor shows a real progress bar with no `<video>` while the proxy builds, the editor stays usable, Stop and Start again work, and the finished proxy plays without the original being requested. It takes about three minutes. Evidence screenshots are written only when `KATOR_E2E_EVIDENCE_DIR` is set; they are not baselines and are not in `baselines.json`.
