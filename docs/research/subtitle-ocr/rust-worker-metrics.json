@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "benchmark": "ppocrv6-small-standalone-rust-worker-feasibility",
   "scope": "isolated-rust-feasibility-outside-phase0-workspace",
   "date": "2026-12-15",
@@ -17,7 +17,8 @@
     "sha2_crate": "0.10.8",
     "ort_runtime_version": "1.32.0",
     "det_model_sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
-    "rec_model_sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+    "rec_model_sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+    "dict_sha256": "769e7fa79bb297b5f18d8dbd149e364a45bc61f2b3f574e5ea836f0b261c23a6"
   },
   "corpus_summary": {
     "corpus_duration_s": 44.0,
@@ -36,24 +37,24 @@
     "mean_start_err_ms": 6.2,
     "mean_end_err_ms": 6.2,
     "ocr_calls": 16,
-    "total_infer_s": 2.816,
-    "total_wall_s": 3.943,
-    "infer_s_per_min": 3.84,
-    "wall_s_per_min": 5.38,
+    "total_infer_s": 2.719,
+    "total_wall_s": 3.918,
+    "infer_s_per_min": 3.71,
+    "wall_s_per_min": 5.34,
     "target_s_per_min": 20.0,
-    "peak_isolated_ws_mib": 107.7,
+    "peak_isolated_ws_mib": 110.0,
     "device_vram_mib": 0
   },
   "videos": [
     {
       "video_id": "vid01_portrait_drama",
       "duration_s": 18.0,
-      "load_s": 0.232,
-      "infer_s": 1.409,
-      "wall_s": 1.787,
+      "load_s": 0.244,
+      "infer_s": 1.352,
+      "wall_s": 1.75,
       "frames_decoded": 180,
       "ocr_calls": 7,
-      "isolated_ws_mib": 107.7,
+      "isolated_ws_mib": 110.0,
       "gt_cues": 7,
       "emitted_cues": 7,
       "tp": 7,
@@ -68,12 +69,12 @@
     {
       "video_id": "vid02_landscape_trad",
       "duration_s": 14.0,
-      "load_s": 0.342,
-      "infer_s": 0.755,
-      "wall_s": 1.179,
+      "load_s": 0.247,
+      "infer_s": 0.75,
+      "wall_s": 1.145,
       "frames_decoded": 140,
       "ocr_calls": 4,
-      "isolated_ws_mib": 92.2,
+      "isolated_ws_mib": 94.6,
       "gt_cues": 4,
       "emitted_cues": 4,
       "tp": 4,
@@ -88,12 +89,12 @@
     {
       "video_id": "vid03_lowres_compressed",
       "duration_s": 12.0,
-      "load_s": 0.246,
-      "infer_s": 0.652,
-      "wall_s": 0.977,
+      "load_s": 0.263,
+      "infer_s": 0.617,
+      "wall_s": 1.023,
       "frames_decoded": 120,
       "ocr_calls": 5,
-      "isolated_ws_mib": 95.7,
+      "isolated_ws_mib": 86.9,
       "gt_cues": 5,
       "emitted_cues": 5,
       "tp": 5,
@@ -107,25 +108,53 @@
     }
   ],
   "hardening_negative_tests": {
-    "passed_count": 4,
-    "total_count": 4,
+    "passed_count": 8,
+    "total_count": 8,
     "cases": [
       "missing_det_sha256",
       "malformed_rec_sha256",
       "tampered_det_sha256",
+      "missing_dict_sha256",
+      "tampered_dict_sha256",
+      "invalid_numeric_cli",
+      "ffmpeg_nonzero_exit_corrupt_input",
       "no_overwrite_existing"
     ]
   },
   "cancellation_verified": {
-    "method": "external_cancel_file_mid_run",
+    "method": "stalled_decoder_external_cancel_file",
     "status": "cancelled",
     "exit_code": 130,
-    "cancel_response_s": 0.066,
+    "cancel_response_s": 0.028,
     "threshold_s": 1.0,
     "meets_sub_1s_target": true,
-    "frames_decoded": 9,
-    "ocr_calls": 1,
     "no_partial_output": true,
     "staging_cleaned": true
+  },
+  "pts_and_media_edge_cases": {
+    "incremental_o1_cue_collapsing": true,
+    "exclusive_no_overwrite_mechanism": "fs::hard_link + fs::remove_file",
+    "nonzero_start_offset": {
+      "passed": true,
+      "probed_start_ms": 11400,
+      "cue1_start_ms": 12600,
+      "expected_ms": 12600,
+      "cues": 4
+    },
+    "final_partial_cue_2550ms": {
+      "passed": true,
+      "cue1_end_ms": 2560,
+      "expected_max_ms": 2550
+    },
+    "display_rotation_90": {
+      "passed": true,
+      "tp": 4,
+      "edits": 0
+    },
+    "vfr_non_uniform_pts": {
+      "passed": true,
+      "tp": 4,
+      "edits": 0
+    }
   }
 }

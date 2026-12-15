@@ -17,10 +17,13 @@ use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::env;
 use std::fs::{self, File};
-use std::io::{BufReader, Read};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize, Clone)]
 struct SubtitleCue {
@@ -323,6 +326,86 @@ fn levenshtein_chars(a: &str, b: &str) -> usize {
     *prev.last().unwrap_or(&0)
 }
 
+struct ActiveCue {
+    start_ms: u64,
+    end_ms: u64,
+    best_text: String,
+    best_conf: f32,
+    last_norm: String,
+}
+
+fn parse_showinfo_pts_ms(line: &str) -> Option<u64> {
+    let idx = line.find("pts_time:")?;
+    let rest = &line[idx + "pts_time:".len()..];
+    let tok = rest.split_whitespace().next()?;
+    let secs: f64 = tok.parse().ok()?;
+    if !secs.is_finite() || secs < 0.0 {
+        return None;
+    }
+    Some((secs * 1000.0).round() as u64)
+}
+
+fn probe_stream_end_ms(input: &Path) -> Option<u64> {
+    let out = Command::new("ffprobe")
+        .args([
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=start_time,duration:format=start_time,duration",
+            "-of", "json",
+            input.to_str()?,
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let parse_f = |obj: &serde_json::Value, key: &str| -> Option<f64> {
+        obj.get(key)?.as_str()?.parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0)
+    };
+    let s0 = v.get("streams").and_then(|s| s.get(0));
+    let fmt = v.get("format");
+    let start = s0.and_then(|o| parse_f(o, "start_time")).or_else(|| fmt.and_then(|o| parse_f(o, "start_time"))).unwrap_or(0.0);
+    let dur = s0.and_then(|o| parse_f(o, "duration")).or_else(|| fmt.and_then(|o| parse_f(o, "duration")))?;
+    Some(((start + dur) * 1000.0).round() as u64)
+}
+
+fn parse_strict_usize(val: &str, name: &str, min: usize, max: usize, require_even: bool) -> usize {
+    let parsed = val.parse::<usize>().unwrap_or_else(|_| {
+        eprintln!("ERROR: {name} must be an integer in {min}..={max}, got '{val}'");
+        std::process::exit(2);
+    });
+    if parsed < min || parsed > max || (require_even && parsed % 2 != 0) {
+        eprintln!("ERROR: {name} out of range ({min}..={max}{}), got {parsed}", if require_even { ", even" } else { "" });
+        std::process::exit(2);
+    }
+    parsed
+}
+
+fn parse_strict_u32(val: &str, name: &str, min: u32, max: u32) -> u32 {
+    let parsed = val.parse::<u32>().unwrap_or_else(|_| {
+        eprintln!("ERROR: {name} must be an integer in {min}..={max}, got '{val}'");
+        std::process::exit(2);
+    });
+    if parsed < min || parsed > max {
+        eprintln!("ERROR: {name} out of range ({min}..={max}), got {parsed}");
+        std::process::exit(2);
+    }
+    parsed
+}
+
+fn parse_strict_f32(val: &str, name: &str, min: f32, max: f32) -> f32 {
+    let parsed = val.parse::<f32>().unwrap_or_else(|_| {
+        eprintln!("ERROR: {name} must be a finite number in {min}..={max}, got '{val}'");
+        std::process::exit(2);
+    });
+    if !parsed.is_finite() || parsed < min || parsed > max {
+        eprintln!("ERROR: {name} out of range ({min}..={max}), got {parsed}");
+        std::process::exit(2);
+    }
+    parsed
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut det_path: Option<PathBuf> = None;
@@ -330,8 +413,10 @@ fn main() {
     let mut rec_path: Option<PathBuf> = None;
     let mut rec_sha: Option<String> = None;
     let mut dict_path: Option<PathBuf> = None;
+    let mut dict_sha: Option<String> = None;
     let mut input_mp4: Option<PathBuf> = None;
     let mut out_json: Option<PathBuf> = None;
+    let mut ffmpeg_bin = "ffmpeg".to_string();
     let mut width: usize = 1280;
     let mut height: usize = 720;
     let mut fps: u32 = 10;
@@ -356,13 +441,15 @@ fn main() {
             "--rec" => rec_path = Some(PathBuf::from(next_val(&mut i, "--rec"))),
             "--rec-sha256" => rec_sha = Some(next_val(&mut i, "--rec-sha256").to_lowercase()),
             "--dict" => dict_path = Some(PathBuf::from(next_val(&mut i, "--dict"))),
+            "--dict-sha256" => dict_sha = Some(next_val(&mut i, "--dict-sha256").to_lowercase()),
             "--input" => input_mp4 = Some(PathBuf::from(next_val(&mut i, "--input"))),
             "--output" => out_json = Some(PathBuf::from(next_val(&mut i, "--output"))),
-            "--width" => width = next_val(&mut i, "--width").parse().unwrap_or(1280),
-            "--height" => height = next_val(&mut i, "--height").parse().unwrap_or(720),
-            "--fps" => fps = next_val(&mut i, "--fps").parse().unwrap_or(10),
-            "--threshold" => threshold = next_val(&mut i, "--threshold").parse().unwrap_or(2.0),
-            "--threads" => threads = next_val(&mut i, "--threads").parse().unwrap_or(8),
+            "--ffmpeg-bin" => ffmpeg_bin = next_val(&mut i, "--ffmpeg-bin"),
+            "--width" => width = parse_strict_usize(&next_val(&mut i, "--width"), "--width", 16, 8192, true),
+            "--height" => height = parse_strict_usize(&next_val(&mut i, "--height"), "--height", 16, 8192, true),
+            "--fps" => fps = parse_strict_u32(&next_val(&mut i, "--fps"), "--fps", 1, 60),
+            "--threshold" => threshold = parse_strict_f32(&next_val(&mut i, "--threshold"), "--threshold", 0.0, 255.0),
+            "--threads" => threads = parse_strict_usize(&next_val(&mut i, "--threads"), "--threads", 1, 64, false),
             "--cancel-file" => cancel_file = Some(PathBuf::from(next_val(&mut i, "--cancel-file"))),
             other => {
                 eprintln!("ERROR: unknown CLI argument: {other}");
@@ -372,15 +459,23 @@ fn main() {
         i += 1;
     }
 
-    let (Some(det_path), Some(det_sha), Some(rec_path), Some(rec_sha), Some(dict_path), Some(input_mp4), Some(out_json)) =
-        (det_path, det_sha, rec_path, rec_sha, dict_path, input_mp4, out_json)
+    let (
+        Some(det_path),
+        Some(det_sha),
+        Some(rec_path),
+        Some(rec_sha),
+        Some(dict_path),
+        Some(dict_sha),
+        Some(input_mp4),
+        Some(out_json),
+    ) = (det_path, det_sha, rec_path, rec_sha, dict_path, dict_sha, input_mp4, out_json)
     else {
-        eprintln!("Usage: kator-ppocrv6-worker --det <onnx> --det-sha256 <hex> --rec <onnx> --rec-sha256 <hex> --dict <txt> --input <mp4> --output <json>");
+        eprintln!("Usage: kator-ppocrv6-worker --det <onnx> --det-sha256 <hex> --rec <onnx> --rec-sha256 <hex> --dict <txt> --dict-sha256 <hex> --input <mp4> --output <json>");
         std::process::exit(2);
     };
 
-    // Mandatory SHA-256 verification for both det and rec models
-    for (label, p, exp) in [("det", &det_path, &det_sha), ("rec", &rec_path, &rec_sha)] {
+    // Mandatory 64-hex SHA-256 verification for det, rec, AND dictionary before loading
+    for (label, p, exp) in [("det", &det_path, &det_sha), ("rec", &rec_path, &rec_sha), ("dict", &dict_path, &dict_sha)] {
         if !is_valid_sha256_hex(exp) {
             eprintln!("ERROR: invalid 64-hex SHA-256 for {label}");
             std::process::exit(3);
@@ -400,7 +495,10 @@ fn main() {
         std::process::exit(6);
     }
 
-    let dict = load_dict(&dict_path).expect("load dict");
+    let dict = load_dict(&dict_path).unwrap_or_else(|e| {
+        eprintln!("ERROR: {e}");
+        std::process::exit(4);
+    });
 
     let t_ld = Instant::now();
     let mut det_sess = Session::builder()
@@ -421,92 +519,223 @@ fn main() {
         .expect("load rec onnx");
     let load_s = t_ld.elapsed().as_secs_f64();
 
-    // Stream ROI frames from FFmpeg (O(1) single-frame buffer!)
+    // Stream ROI frames from FFmpeg (O(1) single-frame buffer + O(1) incremental cue collapser)
     let y0 = ((height as f32 * 0.72) as usize) & !1;
     let ch = ((height as f32 * 0.24) as usize) & !1;
     let frame_bytes = width * ch * 3;
     let step_ms = (1000.0 / fps as f64).round() as u64;
+    let stream_end_ms = probe_stream_end_ms(&input_mp4);
 
     let t_run = Instant::now();
-    let mut child = Command::new("ffmpeg")
+    let mut child = Command::new(&ffmpeg_bin)
         .args([
-            "-hide_banner", "-loglevel", "error",
-            "-i", input_mp4.to_str().unwrap(),
-            "-vf", &format!("fps={fps},crop={width}:{ch}:0:{y0}"),
-            "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
+            "-hide_banner",
+            "-loglevel",
+            "info",
+            "-copyts",
+            "-i",
+            input_mp4.to_str().unwrap(),
+            "-vf",
+            &format!("fps={fps},crop={width}:{ch}:0:{y0},showinfo"),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgr24",
+            "-",
         ])
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn ffmpeg");
+        .unwrap_or_else(|e| {
+            eprintln!("ERROR: failed to spawn decoder '{ffmpeg_bin}': {e}");
+            std::process::exit(5);
+        });
 
     let mut stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+
+    // Background stderr reader extracts exact source PTS (pts_time) from showinfo without blocking FFmpeg
+    let (pts_tx, pts_rx) = mpsc::channel::<u64>();
+    let stderr_tail = Arc::new(Mutex::new(Vec::<String>::new()));
+    let stderr_tail_bg = Arc::clone(&stderr_tail);
+    let stderr_thread = thread::spawn(move || {
+        let reader = BufReader::new(stderr);
+        for line in reader.lines().map_while(Result::ok) {
+            if let Some(pts_ms) = parse_showinfo_pts_ms(&line) {
+                let _ = pts_tx.send(pts_ms);
+            } else if !line.trim().is_empty() {
+                if let Ok(mut tail) = stderr_tail_bg.lock() {
+                    if tail.len() >= 12 {
+                        tail.remove(0);
+                    }
+                    tail.push(line);
+                }
+            }
+        }
+    });
+
+    // Dedicated cancel watcher thread kills FFmpeg immediately even if stdout.read() is blocked/stalled
+    let child_arc: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(Some(child)));
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let done_flag = Arc::new(AtomicBool::new(false));
+    let cancel_thread = cancel_file.clone().map(|cf| {
+        let child_bg = Arc::clone(&child_arc);
+        let cflag = Arc::clone(&cancel_flag);
+        let dflag = Arc::clone(&done_flag);
+        thread::spawn(move || {
+            while !dflag.load(Ordering::Relaxed) {
+                if cf.exists() {
+                    cflag.store(true, Ordering::SeqCst);
+                    if let Ok(mut guard) = child_bg.lock() {
+                        if let Some(ref mut ch_proc) = *guard {
+                            let _ = ch_proc.kill();
+                        }
+                    }
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        })
+    });
+
     let mut frame_buf = vec![0u8; frame_bytes];
     let mut prev_sig: Option<Vec<u8>> = None;
     let mut last_txt = String::new();
     let mut last_conf = 0.0f32;
-    let mut frame_texts: Vec<(u64, String, f32)> = Vec::new();
+    let mut cues: Vec<SubtitleCue> = Vec::new();
+    let mut active_cue: Option<ActiveCue> = None;
     let mut frames_decoded = 0usize;
     let mut ocr_calls = 0usize;
-    let mut cancelled = false;
+    let mut io_err: Option<String> = None;
+    let mut truncated_frame = false;
 
     loop {
-        if cancel_file.as_ref().map(|p| p.exists()).unwrap_or(false) {
-            cancelled = true;
-            let _ = child.kill();
+        if cancel_flag.load(Ordering::SeqCst) {
             break;
         }
-        let mut filled = 0;
+        let mut filled = 0usize;
         while filled < frame_bytes {
             match stdout.read(&mut frame_buf[filled..]) {
                 Ok(0) => break,
                 Ok(n) => filled += n,
-                Err(_) => break,
+                Err(e) => {
+                    if !cancel_flag.load(Ordering::SeqCst) {
+                        io_err = Some(format!("decoder pipe read error: {e}"));
+                    }
+                    break;
+                }
             }
         }
+        if io_err.is_some() || cancel_flag.load(Ordering::SeqCst) {
+            break;
+        }
+        if filled == 0 {
+            break;
+        }
         if filled < frame_bytes {
+            truncated_frame = true;
             break;
         }
 
-        let t_ms = (frames_decoded as u64) * step_ms;
+        let t_ms = pts_rx.recv().unwrap_or_else(|_| (frames_decoded as u64) * step_ms);
         frames_decoded += 1;
 
         let sig = subtitle_signature(&frame_buf, width, ch);
         let active_cells = sig.iter().filter(|&&v| v > 25).count();
-        if active_cells < 12 {
+        let (cur_txt, cur_conf) = if active_cells < 12 {
             prev_sig = None;
             last_txt.clear();
             last_conf = 0.0;
-            frame_texts.push((t_ms, String::new(), 0.0));
-            continue;
-        }
-        let run_ocr = match prev_sig {
-            None => true,
-            Some(ref ps) => sig_mad(ps, &sig) >= threshold,
+            (String::new(), 0.0f32)
+        } else {
+            let run_ocr = match prev_sig {
+                None => true,
+                Some(ref ps) => sig_mad(ps, &sig) >= threshold,
+            };
+            if run_ocr {
+                let boxes = detect_boxes(&mut det_sess, &frame_buf, width, ch);
+                let mut parts = Vec::new();
+                let mut c_sum = 0.0f32;
+                let mut c_cnt = 0usize;
+                for b in boxes {
+                    let (txt, conf) = recognize_crop(&mut rec_sess, &dict, &frame_buf, width, ch, b);
+                    if conf >= 0.65 && !txt.is_empty() {
+                        parts.push(txt);
+                        c_sum += conf;
+                        c_cnt += 1;
+                    }
+                }
+                last_txt = parts.join("");
+                last_conf = if c_cnt > 0 { c_sum / c_cnt as f32 } else { 0.0 };
+                ocr_calls += 1;
+                prev_sig = Some(sig);
+            }
+            (last_txt.clone(), last_conf)
         };
-        if run_ocr {
-            let boxes = detect_boxes(&mut det_sess, &frame_buf, width, ch);
-            let mut parts = Vec::new();
-            let mut c_sum = 0.0f32;
-            let mut c_cnt = 0usize;
-            for b in boxes {
-                let (txt, conf) = recognize_crop(&mut rec_sess, &dict, &frame_buf, width, ch, b);
-                if conf >= 0.65 && !txt.is_empty() {
-                    parts.push(txt);
-                    c_sum += conf;
-                    c_cnt += 1;
+
+        // O(1) incremental cue collapsing (no frame_texts array retained!)
+        let nt = norm_zh(&cur_txt);
+        if nt.is_empty() {
+            if let Some(ac) = active_cue.take() {
+                if t_ms > ac.start_ms {
+                    cues.push(SubtitleCue {
+                        start_ms: ac.start_ms,
+                        end_ms: t_ms,
+                        text: ac.best_text,
+                        confidence: ac.best_conf,
+                    });
                 }
             }
-            last_txt = parts.join("");
-            last_conf = if c_cnt > 0 { c_sum / c_cnt as f32 } else { 0.0 };
-            ocr_calls += 1;
-            prev_sig = Some(sig);
+        } else if let Some(ref mut ac) = active_cue {
+            let max_l = ac.last_norm.chars().count().max(nt.chars().count()).max(1);
+            let sim = 1.0 - (levenshtein_chars(&ac.last_norm, &nt) as f64) / (max_l as f64);
+            if sim >= 0.78 {
+                ac.end_ms = t_ms + step_ms;
+                ac.last_norm = nt;
+                if cur_conf > ac.best_conf {
+                    ac.best_text = cur_txt;
+                    ac.best_conf = cur_conf;
+                }
+            } else {
+                let finished = active_cue.take().unwrap();
+                cues.push(SubtitleCue {
+                    start_ms: finished.start_ms,
+                    end_ms: t_ms,
+                    text: finished.best_text,
+                    confidence: finished.best_conf,
+                });
+                active_cue = Some(ActiveCue {
+                    start_ms: t_ms,
+                    end_ms: t_ms + step_ms,
+                    best_text: cur_txt,
+                    best_conf: cur_conf,
+                    last_norm: nt,
+                });
+            }
+        } else {
+            active_cue = Some(ActiveCue {
+                start_ms: t_ms,
+                end_ms: t_ms + step_ms,
+                best_text: cur_txt,
+                best_conf: cur_conf,
+                last_norm: nt,
+            });
         }
-        frame_texts.push((t_ms, last_txt.clone(), last_conf));
     }
-    let _ = child.wait();
 
-    if cancelled {
+    drop(stdout);
+    done_flag.store(true, Ordering::SeqCst);
+    let child_status = child_arc
+        .lock()
+        .unwrap()
+        .take()
+        .map(|mut c| c.wait());
+    let _ = stderr_thread.join();
+    if let Some(th) = cancel_thread {
+        let _ = th.join();
+    }
+
+    if cancel_flag.load(Ordering::SeqCst) {
         let rep = OcrOutput {
             status: "cancelled".to_string(),
             fps,
@@ -522,37 +751,43 @@ fn main() {
         std::process::exit(130);
     }
 
-    // Collapse consecutive similar frames into millisecond cues (Levenshtein >= 0.78)
-    let mut cues: Vec<SubtitleCue> = Vec::new();
-    let mut cur: Option<(u64, u64, Vec<(String, f32)>)> = None;
-    for (t_ms, txt, conf) in frame_texts {
-        let nt = norm_zh(&txt);
-        if nt.is_empty() {
-            if let Some((s, _, list)) = cur.take() {
-                let best = list.iter().max_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).unwrap();
-                cues.push(SubtitleCue { start_ms: s, end_ms: t_ms, text: best.0.clone(), confidence: best.1 });
-            }
-            continue;
-        }
-        if let Some((s, ref mut e, ref mut list)) = cur {
-            let prev_nt = norm_zh(&list.last().unwrap().0);
-            let max_l = prev_nt.chars().count().max(nt.chars().count()).max(1);
-            let sim = 1.0 - (levenshtein_chars(&prev_nt, &nt) as f64) / (max_l as f64);
-            if sim >= 0.78 {
-                *e = t_ms + step_ms;
-                list.push((txt, conf));
-            } else {
-                let best = list.iter().max_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).unwrap();
-                cues.push(SubtitleCue { start_ms: s, end_ms: t_ms, text: best.0.clone(), confidence: best.1 });
-                cur = Some((t_ms, t_ms + step_ms, vec![(txt, conf)]));
-            }
-        } else {
-            cur = Some((t_ms, t_ms + step_ms, vec![(txt, conf)]));
-        }
+    // P0: Fail closed on pipe I/O error, truncated frame, nonzero FFmpeg exit, or 0 decoded frames
+    if let Some(err_msg) = io_err {
+        eprintln!("ERROR: {err_msg}");
+        std::process::exit(5);
     }
-    if let Some((s, e, list)) = cur {
-        let best = list.iter().max_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).unwrap();
-        cues.push(SubtitleCue { start_ms: s, end_ms: e, text: best.0.clone(), confidence: best.1 });
+    if truncated_frame {
+        eprintln!("ERROR: truncated video frame read from decoder pipe");
+        std::process::exit(5);
+    }
+    match child_status {
+        Some(Ok(st)) if !st.success() => {
+            let tail = stderr_tail.lock().map(|v| v.join(" | ")).unwrap_or_default();
+            eprintln!("ERROR: decoder exited with status {:?}: {}", st.code(), tail);
+            std::process::exit(5);
+        }
+        Some(Err(e)) => {
+            eprintln!("ERROR: failed waiting for decoder: {e}");
+            std::process::exit(5);
+        }
+        _ => {}
+    }
+    if frames_decoded == 0 {
+        eprintln!("ERROR: decoder produced 0 frames");
+        std::process::exit(5);
+    }
+
+    if let Some(ac) = active_cue.take() {
+        let final_end = match stream_end_ms {
+            Some(se) if se > ac.start_ms => ac.end_ms.min(se),
+            _ => ac.end_ms,
+        };
+        cues.push(SubtitleCue {
+            start_ms: ac.start_ms,
+            end_ms: final_end,
+            text: ac.best_text,
+            confidence: ac.best_conf,
+        });
     }
 
     let total_s = t_run.elapsed().as_secs_f64();
@@ -568,7 +803,7 @@ fn main() {
         cues,
     };
 
-    // Unique staging file -> atomic rename (no overwrite)
+    // P0: Race-safe exclusive no-overwrite publication via hard_link + unlink
     if let Some(parent) = out_json.parent() {
         fs::create_dir_all(parent).expect("create parent dir");
     }
@@ -576,7 +811,12 @@ fn main() {
     let stage = out_json.with_extension(format!("stage-{}-{nanos}.json", std::process::id()));
     let body = serde_json::to_string_pretty(&rep).unwrap();
     fs::write(&stage, &body).expect("write staging json");
-    fs::rename(&stage, &out_json).expect("publish output json");
+    if let Err(e) = fs::hard_link(&stage, &out_json) {
+        let _ = fs::remove_file(&stage);
+        eprintln!("ERROR: exclusive publication to {:?} failed: {e}", out_json);
+        std::process::exit(6);
+    }
+    let _ = fs::remove_file(&stage);
     println!(
         "{}",
         serde_json::json!({

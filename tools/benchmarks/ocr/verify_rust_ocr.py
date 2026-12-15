@@ -43,8 +43,11 @@ def verify(metrics_path: Path = DEFAULT_METRICS, doc_path: Path = DEFAULT_DOC) -
     data = json.loads(raw_metrics)
     _check_finite(data, "rust_ocr_metrics", errors)
 
+    if data.get("schema_version") != 2:
+        errors.append(f"expected schema_version 2, got {data.get('schema_version')!r}")
+
     tc = data.get("pinned_toolchain_and_crates", {})
-    for key in ("det_model_sha256", "rec_model_sha256"):
+    for key in ("det_model_sha256", "rec_model_sha256", "dict_sha256"):
         if not SHA256_RE.match(str(tc.get(key, ""))):
             errors.append(f"invalid pinned {key}")
     if not (CRATE_DIR / "Cargo.lock").exists():
@@ -75,14 +78,19 @@ def verify(metrics_path: Path = DEFAULT_METRICS, doc_path: Path = DEFAULT_DOC) -
             errors.append(f"doc video row mismatch for {v['video_id']}: expected {expected_row}")
 
     neg = data.get("hardening_negative_tests", {})
-    if neg.get("passed_count") != 4 or neg.get("total_count") != 4:
-        errors.append("hardening_negative_tests must have 4/4 passed")
+    if neg.get("passed_count") != 8 or neg.get("total_count") != 8:
+        errors.append("hardening_negative_tests must have 8/8 passed")
 
     canc = data.get("cancellation_verified", {})
     if canc.get("exit_code") != 130 or canc.get("no_partial_output") is not True or canc.get("staging_cleaned") is not True:
         errors.append("cancellation_verified must confirm exit_code=130, no_partial_output, and staging_cleaned")
     if canc.get("threshold_s") != 1.0 or canc.get("meets_sub_1s_target") != (float(canc.get("cancel_response_s", 99.0)) < 1.0):
         errors.append("cancellation_verified threshold/status inconsistency")
+
+    pts = data.get("pts_and_media_edge_cases", {})
+    for key in ("nonzero_start_offset", "final_partial_cue_2550ms", "display_rotation_90", "vfr_non_uniform_pts"):
+        if not pts.get(key, {}).get("passed"):
+            errors.append(f"pts_and_media_edge_cases.{key} must pass")
 
     return errors
 
