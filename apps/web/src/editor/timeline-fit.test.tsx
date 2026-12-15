@@ -120,7 +120,7 @@ describe('computeFitTimelineZoom, computeRulerIntervals, and formatZoomLabel', (
 
     // 65-minute episode fitted into 900 px body (~0.188 px/s).
     const zoom65m = computeFitTimelineZoom(3907, 900)!;
-    expect(zoom65m).toBeCloseTo(736 / 3907, 5);
+    expect(zoom65m).toBeCloseTo(736 / 3911, 5);
     const intervals65m = computeRulerIntervals(zoom65m);
     expect(intervals65m.majorStep * zoom65m).toBeGreaterThanOrEqual(80);
     expect(intervals65m.tickStep * zoom65m).toBeGreaterThanOrEqual(16);
@@ -128,7 +128,7 @@ describe('computeFitTimelineZoom, computeRulerIntervals, and formatZoomLabel', (
 
     // 3-hour composition fitted into 900 px body (~0.068 px/s).
     const zoom3h = computeFitTimelineZoom(10800, 900)!;
-    expect(zoom3h).toBeCloseTo(736 / 10800, 5);
+    expect(zoom3h).toBeCloseTo(736 / 10804, 5);
     const intervals3h = computeRulerIntervals(zoom3h);
     expect(intervals3h.majorStep * zoom3h).toBeGreaterThanOrEqual(80);
     expect(intervals3h.tickStep * zoom3h).toBeGreaterThanOrEqual(16);
@@ -199,10 +199,12 @@ describe('TimelinePanel fit-to-view integration', () => {
     };
   }
 
-  it('fits a short clip cleanly and preserves normal editing', () => {
+  it('fits a short clip cleanly without horizontal overflow and preserves normal editing', () => {
     const short = mountFittedTimeline(10, 900);
-    expect(short.fittedZoom).toBeCloseTo(73.6, 2);
-    expect(screen.getByRole('button', { name: 'Reset timeline zoom' }).textContent).toBe('74px/s');
+    expect(short.fittedZoom).toBeCloseTo(736 / 18, 2);
+    const lane = short.container.querySelector('.kator-timeline-ruler__lane') as HTMLDivElement;
+    expect(parseFloat(lane.style.minWidth)).toBeLessThanOrEqual(764);
+    expect(screen.getByRole('button', { name: 'Reset timeline zoom' }).textContent).toBe('41px/s');
 
     const clipOne = screen.getByRole('button', { name: /^Clip 1 on V1/ });
     fireEvent.click(clipOne);
@@ -262,7 +264,9 @@ describe('TimelinePanel fit-to-view integration', () => {
     const sought = ep.onSeekTime.mock.calls.at(-1)![0];
     expect(sought.rateNumerator).toBe(24);
     expect(sought.rateDenominator).toBe(1);
-    expect(Math.abs(rationalTimeToSeconds(sought) - 3907 / 2)).toBeLessThan(1 / 24 + 1e-6);
+    expect(Math.abs(rationalTimeToSeconds(sought) - 368 / ep.fittedZoom)).toBeLessThan(
+      1 / 24 + 1e-6,
+    );
 
     // Clip editing via context menu remains functional while zoomed out.
     const clipTwo = screen.getByRole('button', { name: /^Clip 2 on V1/ });
@@ -280,7 +284,7 @@ describe('TimelinePanel fit-to-view integration', () => {
 
   it('fits a multi-hour composition with bounded readable ticks', () => {
     const multi = mountFittedTimeline(10800, 900, 12);
-    expect(multi.fittedZoom).toBeCloseTo(736 / 10800, 5);
+    expect(multi.fittedZoom).toBeCloseTo(736 / 10804, 5);
     const multiLane = multi.container.querySelector(
       '.kator-timeline-ruler__lane',
     ) as HTMLDivElement;

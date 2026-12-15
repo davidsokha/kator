@@ -161,8 +161,13 @@ const RULER_INTERVAL_STEPS: readonly {
   { major: 43200, minors: [7200, 14400, 43200] },
 ];
 
+/** Total ruler span in seconds, shared by both lane sizing and fit-to-view calculations. */
+export function computeRulerSeconds(durationSeconds: number): number {
+  return Math.max(18, Math.ceil(durationSeconds) + 4);
+}
+
 /**
- * Computes the timeline zoom (in px/s, fractional when needed) that fits `durationSeconds`
+ * Computes the timeline zoom (in px/s, fractional when needed) that fits the timeline ruler
  * inside `viewportBodyWidth`, or null when the viewport or duration is not measurable yet.
  */
 export function computeFitTimelineZoom(
@@ -172,7 +177,7 @@ export function computeFitTimelineZoom(
   const availableWidth =
     viewportBodyWidth - TRACK_HEADER_WIDTH - LANE_LEAD_PX * 2 - FIT_TRAIL_MARGIN_PX;
   if (!(durationSeconds > 0) || !(availableWidth > 0)) return null;
-  const raw = availableWidth / durationSeconds;
+  const raw = availableWidth / computeRulerSeconds(durationSeconds);
   return Math.min(LAYOUT_LIMITS.timelineZoom.max, Math.max(LAYOUT_LIMITS.timelineZoom.min, raw));
 }
 
@@ -1285,7 +1290,7 @@ export const TimelinePanel = memo(function TimelinePanel({
     [project],
   );
   const playheadSeconds = rationalTimeToSeconds(playhead);
-  const rulerSeconds = Math.max(18, Math.ceil(durationSeconds) + 4);
+  const rulerSeconds = computeRulerSeconds(durationSeconds);
   const { majorStep, tickStep } = computeRulerIntervals(zoomPxPerSecond);
   const laneMinWidth = rulerSeconds * zoomPxPerSecond + LANE_LEAD_PX * 2;
   const playheadPx = Math.max(0, playheadSeconds * zoomPxPerSecond) + LANE_LEAD_PX;

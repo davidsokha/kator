@@ -46,19 +46,11 @@ test.describe('timeline fit across durations', () => {
     const fitButton = page.getByRole('button', { name: 'Fit timeline to view' });
     const resetButton = page.getByRole('button', { name: 'Reset timeline zoom' });
 
-    // 1. Short clip (13 s default composition): fits cleanly, reset restores 48px/s.
+    // 1. Short clip (13 s default composition): fits cleanly without overflow, reset restores 48px/s.
     await expect(resetButton).toHaveText('48px/s');
     await fitButton.click();
     await expect(resetButton).not.toHaveText('48px/s');
-    const shortClipRight = await page.evaluate(() => {
-      const body = document.querySelector('.kator-timeline-body')!.getBoundingClientRect();
-      const lastClip = Array.from(document.querySelectorAll('.kator-timeline-clip')).at(-1)!;
-      return {
-        clipRight: lastClip.getBoundingClientRect().right,
-        bodyRight: body.right,
-      };
-    });
-    expect(shortClipRight.clipRight).toBeLessThanOrEqual(shortClipRight.bodyRight);
+    await assertRulerFitsWithoutLabelOverlap(page);
     await resetButton.click();
     await expect(resetButton).toHaveText('48px/s');
 
