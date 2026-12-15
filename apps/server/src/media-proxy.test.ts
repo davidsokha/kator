@@ -26,8 +26,18 @@ import { createProjectFromMedia } from './project-launch.js';
 import { SessionManager } from './agent/session-manager.js';
 
 const tempDirs: string[] = [];
+const cleanups: (() => Promise<void> | void)[] = [];
 
 vi.mock('node:child_process', { spy: true });
+
+function trackCleanup(fn: () => Promise<void> | void): void {
+  cleanups.push(fn);
+}
+
+function trackManager(manager: MediaProxyManager): MediaProxyManager {
+  trackCleanup(() => manager.cancelAllAndWait());
+  return manager;
+}
 
 function makeTempDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -52,6 +62,8 @@ function synthesizeTestClip(outPath: string, durationSec = 1): void {
       `sine=frequency=440:duration=${String(durationSec)}`,
       '-c:v',
       'libx264',
+      '-preset',
+      'ultrafast',
       '-pix_fmt',
       'yuv420p',
       '-c:a',
@@ -67,7 +79,11 @@ function synthesizeTestClip(outPath: string, durationSec = 1): void {
   }
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // Cancel active FFmpeg jobs and close HTTP servers before removing temp dirs.
+  for (const fn of cleanups.splice(0).reverse()) {
+    await fn();
+  }
   for (const dir of tempDirs.splice(0)) {
     try {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -203,9 +219,9 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       if (fixtureDir) fs.rmSync(fixtureDir, { recursive: true, force: true });
     });
 
-    it('generates and ffprobe-validates a 540p short-GOP proxy and rejects changed originals', async () => {
+    it('generates and ffprobe-validates a 540p short-GOP proxy with 0.5s keyframes', async () => {
       const cacheDir = makeTempDir('kator-proxy-real-');
-      const manager = new MediaProxyManager({ cacheDir, maxConcurrentJobs: 1 });
+      const manager = trackManager(new MediaProxyManager({ cacheDir, maxConcurrentJobs: 1 }));
 
       const proxyPath = await manager.ensureProxy({
         sourcePath,
@@ -280,6 +296,15 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
         expect(keyTimes[i]! - keyTimes[i - 1]!).toBeLessThanOrEqual(0.55);
       }
 
+      // Original must be byte-for-byte untouched.
+      const afterHash = createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
+      expect(afterHash).toBe(originalHash);
+    });
+
+    it('rejects malformed and changed original fingerprints without publishing', async () => {
+      const cacheDir = makeTempDir('kator-proxy-fingerprint-');
+      const manager = trackManager(new MediaProxyManager({ cacheDir, maxConcurrentJobs: 1 }));
+
       // Malformed fingerprint must fail closed (not return true).
       await expect(
         manager.ensureProxy({
@@ -289,10 +314,6 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
           forceSoftware: true,
         }),
       ).rejects.toThrow(/ORIGINAL_MEDIA_CHANGED/);
-
-      // Original must be byte-for-byte untouched.
-      const afterHash = createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
-      expect(afterHash).toBe(originalHash);
 
       // Changed original fingerprint must be refused before publishing.
       const wrongHash = '0'.repeat(64);
@@ -304,17 +325,20 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
           forceSoftware: true,
         }),
       ).rejects.toThrow(/ORIGINAL_MEDIA_CHANGED/);
+      expect(fs.readdirSync(cacheDir)).toEqual([]);
     });
 
     it('rejects an oversized proxy during output validation and at the early capacity check', async () => {
       const dir = makeTempDir('kator-proxy-oversize-');
       // Oversized artifact must be refused without publishing.
-      const tinyBudgetManager = new MediaProxyManager({
-        cacheDir: path.join(dir, 'tiny-cache'),
-        maxBudgetBytes: 100,
-        // Exercise the real output limit; the early estimate has its own test below.
-        earlyCapacityEstimate: false,
-      });
+      const tinyBudgetManager = trackManager(
+        new MediaProxyManager({
+          cacheDir: path.join(dir, 'tiny-cache'),
+          maxBudgetBytes: 100,
+          // Exercise the real output limit; the early estimate has its own test below.
+          earlyCapacityEstimate: false,
+        }),
+      );
       await expect(
         tinyBudgetManager.ensureProxy({
           sourcePath,
@@ -323,12 +347,15 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
           forceSoftware: true,
         }),
       ).rejects.toThrow(/DERIVED_ARTIFACT_TOO_LARGE/);
+      expect(fs.readdirSync(path.join(dir, 'tiny-cache'))).toEqual([]);
 
       // With the early estimate on, the same oversized request is refused before FFmpeg starts.
-      const estimatingManager = new MediaProxyManager({
-        cacheDir: path.join(dir, 'estimating-cache'),
-        maxBudgetBytes: 100,
-      });
+      const estimatingManager = trackManager(
+        new MediaProxyManager({
+          cacheDir: path.join(dir, 'estimating-cache'),
+          maxBudgetBytes: 100,
+        }),
+      );
       await expect(
         estimatingManager.ensureProxy({
           sourcePath,
@@ -341,13 +368,13 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     });
   });
 
-  it('enforces HTTP security (405/403/401), byte ranges (206/416), and contact-sheet routes end to end', async () => {
-    const dir = makeTempDir('kator-http-proxy-');
+  async function startMediaTestServer(prefix: string, durationSec: number) {
+    const dir = makeTempDir(prefix);
     const mediaDir = path.join(dir, 'media');
     const projectDir = path.join(dir, 'project');
     const stateDir = path.join(dir, 'state');
     fs.mkdirSync(mediaDir, { recursive: true });
-    synthesizeTestClip(path.join(mediaDir, 'clip-a.mp4'), 1);
+    synthesizeTestClip(path.join(mediaDir, 'clip-a.mp4'), durationSec);
 
     const created = createProjectFromMedia({ projectDir, mediaDir, stateDir });
     const sessionManager = new SessionManager(created.manager, { adapters: [] });
@@ -356,115 +383,124 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       projectManager: created.manager,
       sessionManager,
     });
+    const projectId = created.metadata.projectId;
+    const asset = created.metadata.assets[0]!;
+    const pmgr = trackManager(projectMediaManager(created.manager, projectId));
+    trackCleanup(() => created.manager.close());
+    trackCleanup(() => server.close());
 
-    try {
-      const projectId = created.metadata.projectId;
-      const assetId = created.metadata.assets[0]!.assetId;
+    // Obtain per-asset grant via authorized API.
+    const grantsRes = await fetch(`${server.url}/api/projects/${projectId}/media-grants`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${config.capabilityToken}` },
+    });
+    expect(grantsRes.status).toBe(200);
+    const grantsJson = (await grantsRes.json()) as {
+      grants: { assetId: string; path: string }[];
+    };
+    const grantUrl = new URL(grantsJson.grants[0]!.path, server.url);
+    const grant = grantUrl.searchParams.get('grant')!;
+    const proxyUrl = `${server.url}/api/projects/${projectId}/media/${asset.assetId}/proxy?grant=${grant}`;
+    const sheetUrl = `${server.url}/api/projects/${projectId}/media/${asset.assetId}/contact-sheet?grant=${grant}`;
 
-      // Obtain per-asset grant via authorized API.
-      const grantsRes = await fetch(`${server.url}/api/projects/${projectId}/media-grants`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${config.capabilityToken}` },
-      });
-      expect(grantsRes.status).toBe(200);
-      const grantsJson = (await grantsRes.json()) as {
-        grants: { assetId: string; path: string }[];
-      };
-      const grantUrl = new URL(grantsJson.grants[0]!.path, server.url);
-      const grant = grantUrl.searchParams.get('grant')!;
-      const proxyUrl = `${server.url}/api/projects/${projectId}/media/${assetId}/proxy?grant=${grant}`;
-      const sheetUrl = `${server.url}/api/projects/${projectId}/media/${assetId}/contact-sheet?grant=${grant}`;
+    return { server, created, pmgr, projectId, asset, proxyUrl, sheetUrl };
+  }
 
-      // 405 Method Not Allowed before FFmpeg
-      const postRes = await fetch(proxyUrl, { method: 'POST' });
-      expect(postRes.status).toBe(405);
+  it('enforces HTTP security (405/403/401) and byte ranges (206/416) on proxy routes', async () => {
+    const { server, pmgr, projectId, asset, proxyUrl } = await startMediaTestServer(
+      'kator-http-proxy-',
+      0.5,
+    );
 
-      // 403 Forbidden cross-site before FFmpeg
-      const crossSiteRes = await fetch(proxyUrl, {
-        headers: { 'sec-fetch-site': 'cross-site' },
-      });
-      expect(crossSiteRes.status).toBe(403);
+    // 405 Method Not Allowed before FFmpeg
+    const postRes = await fetch(proxyUrl, { method: 'POST' });
+    expect(postRes.status).toBe(405);
 
-      // 401 Unauthorized without grant
-      const noGrantRes = await fetch(
-        `${server.url}/api/projects/${projectId}/media/${assetId}/proxy`,
-      );
-      expect(noGrantRes.status).toBe(401);
+    // 403 Forbidden cross-site before FFmpeg
+    const crossSiteRes = await fetch(proxyUrl, {
+      headers: { 'sec-fetch-site': 'cross-site' },
+    });
+    expect(crossSiteRes.status).toBe(403);
 
-      // The route never holds a request for a whole build: until the proxy is built it answers 202
-      // with the build's state, so wait for it to be ready before the byte-range checks.
-      const waitStarted = Date.now();
-      for (;;) {
-        const probe = await fetch(proxyUrl, { method: 'HEAD' });
-        if (probe.status === 200) break;
-        expect([200, 202]).toContain(probe.status);
-        expect(Date.now() - waitStarted).toBeLessThan(120_000);
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
+    // 401 Unauthorized without grant
+    const noGrantRes = await fetch(
+      `${server.url}/api/projects/${projectId}/media/${asset.assetId}/proxy`,
+    );
+    expect(noGrantRes.status).toBe(401);
 
-      // Concurrent subscribers: one disconnects mid-flight while the second still succeeds with 206.
-      const abortSub = new AbortController();
-      const sub1 = fetch(proxyUrl, {
-        headers: { range: 'bytes=0-1023' },
-        signal: abortSub.signal,
-      }).catch(() => null);
-      abortSub.abort();
-      const [_, c1, c2] = await Promise.all([
-        sub1,
-        fetch(proxyUrl, { headers: { range: 'bytes=0-1023' } }),
-        fetch(proxyUrl, { headers: { range: 'bytes=0-1023' } }),
-      ]);
-      expect(c1.status).toBe(206);
-      expect(c2.status).toBe(206);
-      expect(c1.headers.get('content-type')).toBe('video/mp4');
-      expect((await c1.arrayBuffer()).byteLength).toBe(1024);
-      expect((await c2.arrayBuffer()).byteLength).toBe(1024);
-
-      // 416 Range Not Satisfiable on /proxy
-      const badRangeRes = await fetch(proxyUrl, {
-        headers: { range: 'bytes=99999999-100000000' },
-      });
-      expect(badRangeRes.status).toBe(416);
-
-      // HEAD on /proxy
-      const headRes = await fetch(proxyUrl, { method: 'HEAD' });
-      expect(headRes.status).toBe(200);
-
-      // Expired grant on /proxy (401)
-      const expiredSigner = new MediaGrantSigner(Buffer.from('other-secret-key-for-expired-test'));
-      const expiredGrant = expiredSigner.issue(projectId, assetId);
-      const expiredUrl = new URL(proxyUrl.toString());
-      expiredUrl.searchParams.set('grant', expiredGrant.grant);
-      const expiredRes = await fetch(expiredUrl);
-      expect(expiredRes.status).toBe(401);
-
-      // Verify zero leaked leases remain on the project's MediaProxyManager after HEAD, 416, 401,
-      // and aborted concurrent requests.
-      const pmgr = projectMediaManager(created.manager, projectId);
-      const proxyPath = await pmgr.ensureProxy({
-        sourcePath: created.metadata.assets[0]!.locator,
-        fingerprint: created.metadata.assets[0]!.sha256,
-        fps: 30,
-      });
-      await new Promise((r) => setTimeout(r, 30));
-      expect(pmgr.activeLeaseCount(proxyPath)).toBe(0);
-
-      // 200 JSON metadata on /contact-sheet?meta=1
-      const metaRes = await fetch(`${sheetUrl}&meta=1`);
-      expect(metaRes.status).toBe(200);
-      const metaJson = (await metaRes.json()) as { assetId: string; cols: number; rows: number };
-      expect(metaJson.assetId).toBe(assetId);
-      expect(metaJson.cols).toBeGreaterThanOrEqual(1);
-
-      // 200 JPEG on /contact-sheet
-      const imgRes = await fetch(sheetUrl);
-      expect(imgRes.status).toBe(200);
-      expect(imgRes.headers.get('content-type')).toBe('image/jpeg');
-      expect((await imgRes.arrayBuffer()).byteLength).toBeGreaterThan(500);
-    } finally {
-      await server.close();
-      created.manager.close();
+    // The route never holds a request for a whole build: until the proxy is built it answers 202
+    // with the build's state, so wait for it to be ready before the byte-range checks.
+    const waitStarted = Date.now();
+    for (;;) {
+      const probe = await fetch(proxyUrl, { method: 'HEAD' });
+      if (probe.status === 200) break;
+      expect([200, 202]).toContain(probe.status);
+      expect(Date.now() - waitStarted).toBeLessThan(120_000);
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
+
+    // Concurrent subscribers: one disconnects mid-flight while the second still succeeds with 206.
+    const abortSub = new AbortController();
+    const sub1 = fetch(proxyUrl, {
+      headers: { range: 'bytes=0-1023' },
+      signal: abortSub.signal,
+    }).catch(() => null);
+    abortSub.abort();
+    const [_, c1, c2] = await Promise.all([
+      sub1,
+      fetch(proxyUrl, { headers: { range: 'bytes=0-1023' } }),
+      fetch(proxyUrl, { headers: { range: 'bytes=0-1023' } }),
+    ]);
+    expect(c1.status).toBe(206);
+    expect(c2.status).toBe(206);
+    expect(c1.headers.get('content-type')).toBe('video/mp4');
+    expect((await c1.arrayBuffer()).byteLength).toBe(1024);
+    expect((await c2.arrayBuffer()).byteLength).toBe(1024);
+
+    // 416 Range Not Satisfiable on /proxy
+    const badRangeRes = await fetch(proxyUrl, {
+      headers: { range: 'bytes=99999999-100000000' },
+    });
+    expect(badRangeRes.status).toBe(416);
+
+    // HEAD on /proxy
+    const headRes = await fetch(proxyUrl, { method: 'HEAD' });
+    expect(headRes.status).toBe(200);
+
+    // Expired grant on /proxy (401)
+    const expiredSigner = new MediaGrantSigner(Buffer.from('other-secret-key-for-expired-test'));
+    const expiredGrant = expiredSigner.issue(projectId, asset.assetId);
+    const expiredUrl = new URL(proxyUrl.toString());
+    expiredUrl.searchParams.set('grant', expiredGrant.grant);
+    const expiredRes = await fetch(expiredUrl);
+    expect(expiredRes.status).toBe(401);
+
+    // Verify zero leaked leases remain on the project's MediaProxyManager after HEAD, 416, 401,
+    // and aborted concurrent requests.
+    const proxyPath = await pmgr.ensureProxy({
+      sourcePath: asset.locator,
+      fingerprint: asset.sha256,
+      fps: 30,
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(pmgr.activeLeaseCount(proxyPath)).toBe(0);
+  });
+
+  it('serves contact-sheet metadata and JPEG behind asset grants', async () => {
+    const { asset, sheetUrl } = await startMediaTestServer('kator-http-sheet-', 0.5);
+
+    // 200 JSON metadata on /contact-sheet?meta=1
+    const metaRes = await fetch(`${sheetUrl}&meta=1`);
+    expect(metaRes.status).toBe(200);
+    const metaJson = (await metaRes.json()) as { assetId: string; cols: number; rows: number };
+    expect(metaJson.assetId).toBe(asset.assetId);
+    expect(metaJson.cols).toBeGreaterThanOrEqual(1);
+
+    // 200 JPEG on /contact-sheet
+    const imgRes = await fetch(sheetUrl);
+    expect(imgRes.status).toBe(200);
+    expect(imgRes.headers.get('content-type')).toBe('image/jpeg');
+    expect((await imgRes.arrayBuffer()).byteLength).toBeGreaterThan(500);
   });
 
   it('preserves 29.97 fps fractional CFR, enforces aggregate leased cache capacity, and cleans up on cancelAll()', async () => {
@@ -492,7 +528,7 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     const hash = createHash('sha256').update(fs.readFileSync(ntscPath)).digest('hex');
 
     const cacheDir = path.join(dir, 'cache');
-    const manager = new MediaProxyManager({ cacheDir, maxConcurrentJobs: 1 });
+    const manager = trackManager(new MediaProxyManager({ cacheDir, maxConcurrentJobs: 1 }));
     const proxyPath = await manager.ensureProxy({
       sourcePath: ntscPath,
       fingerprint: hash,
@@ -519,10 +555,12 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
 
     // Aggregate budget: leasing a file that consumes the entire budget refuses new generation.
     const leasedCacheDir = path.join(dir, 'leased-cache');
-    const leasedManager = new MediaProxyManager({
-      cacheDir: leasedCacheDir,
-      maxBudgetBytes: 500,
-    });
+    const leasedManager = trackManager(
+      new MediaProxyManager({
+        cacheDir: leasedCacheDir,
+        maxBudgetBytes: 500,
+      }),
+    );
     const existingLeased = path.join(leasedCacheDir, 'kator-proxy-existing.mp4');
     fs.writeFileSync(existingLeased, Buffer.alloc(600));
     const release = leasedManager.acquireLease(existingLeased);
@@ -541,7 +579,7 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
 
     // Shutdown cancellation cleans up cleanly and leaves zero .tmp files.
     const shutdownDir = path.join(dir, 'shutdown-cache');
-    const shutdownManager = new MediaProxyManager({ cacheDir: shutdownDir });
+    const shutdownManager = trackManager(new MediaProxyManager({ cacheDir: shutdownDir }));
     const job = shutdownManager.ensureProxy({
       sourcePath: ntscPath,
       fingerprint: hash,
@@ -581,7 +619,9 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     );
     expect(offsetGen.status).toBe(0);
     const offsetHash = createHash('sha256').update(fs.readFileSync(offsetClip)).digest('hex');
-    const timingMgr = new MediaProxyManager({ cacheDir: path.join(dir, 'timing-cache') });
+    const timingMgr = trackManager(
+      new MediaProxyManager({ cacheDir: path.join(dir, 'timing-cache') }),
+    );
     await expect(
       timingMgr.ensureProxy({
         sourcePath: offsetClip,
@@ -610,10 +650,12 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     fs.writeFileSync(oldUnleased, Buffer.alloc(60_000));
     fs.utimesSync(oldUnleased, 1000, 1000);
 
-    const pressureMgr = new MediaProxyManager({
-      cacheDir: pressureDir,
-      maxBudgetBytes: 500_000,
-    });
+    const pressureMgr = trackManager(
+      new MediaProxyManager({
+        cacheDir: pressureDir,
+        maxBudgetBytes: 500_000,
+      }),
+    );
     const [leaseA, leaseB] = await Promise.all([
       pressureMgr.ensureProxyWithLease({
         sourcePath: cfrClip,
@@ -720,7 +762,7 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     synthesizeTestClip(longClip, 4);
     const longHash = createHash('sha256').update(fs.readFileSync(longClip)).digest('hex');
     const cancelDir = path.join(dir, 'active-cancel-cache');
-    const cancelMgr = new MediaProxyManager({ cacheDir: cancelDir });
+    const cancelMgr = trackManager(new MediaProxyManager({ cacheDir: cancelDir }));
     const activeJob = cancelMgr.ensureProxy({
       sourcePath: longClip,
       fingerprint: longHash,
