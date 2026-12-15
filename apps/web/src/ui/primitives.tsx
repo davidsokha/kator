@@ -488,6 +488,7 @@ export interface InputProps {
   readonly size?: ControlSize | undefined;
   readonly disabled?: boolean | undefined;
   readonly readOnly?: boolean | undefined;
+  readonly autoFocus?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
@@ -503,6 +504,7 @@ export function Input({
   size = 'sm',
   disabled,
   readOnly,
+  autoFocus,
   className,
 }: InputProps) {
   return (
@@ -518,6 +520,7 @@ export function Input({
       {...(type !== undefined ? { type } : {})}
       {...(disabled !== undefined ? { disabled } : {})}
       {...(readOnly !== undefined ? { readOnly } : {})}
+      {...(autoFocus ? { autoFocus: true } : {})}
     />
   );
 }
@@ -985,6 +988,7 @@ export interface SegmentedProps<T extends string> {
     readonly icon?: ReactNode | undefined;
     readonly ariaLabel?: string | undefined;
     readonly title?: string | undefined;
+    readonly disabled?: boolean | undefined;
   })[];
   readonly size?: ControlSize | undefined;
   readonly fit?: 'stretch' | 'content' | undefined;
@@ -1022,7 +1026,7 @@ export function Segmented<T extends string>({
           aria-label={option.ariaLabel}
           title={option.title}
           aria-pressed={option.value === value}
-          disabled={disabled}
+          disabled={disabled || option.disabled}
           onClick={() => onChange(option.value)}
         >
           {option.icon}

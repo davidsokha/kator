@@ -39,6 +39,21 @@ export function mediaTypeForPath(filePath: string): string | undefined {
   return MEDIA_TYPES[path.extname(filePath).toLowerCase()];
 }
 
+/**
+ * The media type of an asset for routes that only read it through FFmpeg (stream inventory,
+ * extracted audio, thumbnails, waveform). A Matroska original qualifies here, but it has no entry
+ * in the served-type table above on purpose: `serveProjectMedia` never sends its bytes to a media
+ * element (ADR-M1-02), so it is previewed through the proxy.
+ */
+export function derivableMediaType(asset: {
+  readonly aliasPath: string;
+  readonly locator: string;
+  readonly container?: string | undefined;
+}): string | undefined {
+  if (asset.container === 'matroska') return 'video/x-matroska';
+  return mediaTypeForPath(asset.aliasPath) ?? mediaTypeForPath(asset.locator);
+}
+
 export class MediaGrantSigner {
   readonly #key: Buffer;
 

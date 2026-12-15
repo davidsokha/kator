@@ -15,6 +15,7 @@ import {
 import { EmptyState, StatusBadge, Tabs, ToggleButton, type TabItem } from '../ui/primitives.js';
 import type { PlannedEdit } from './edit-planning.js';
 import { toFrames } from './edit-planning.js';
+import type { AudioTrackApi } from './AudioTrackSection.js';
 import { ClipInspector } from './ClipInspector.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { WorkspaceDraft } from './clip-draft.js';
@@ -49,6 +50,8 @@ export interface RightPanelProps {
   readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
   readonly editingDisabled?: boolean | undefined;
   readonly hasReviewableProposal?: boolean | undefined;
+  /** Lists and chooses a video's audio track (Matroska files, ADR-M1-02). */
+  readonly audioTracks?: AudioTrackApi | undefined;
 }
 
 const RIGHT_TABS: readonly TabItem<RightPanelTab>[] = [
@@ -96,6 +99,7 @@ const InspectorBody = memo(function InspectorBody({
   onSubmitEdit,
   onDraft,
   editingDisabled,
+  audioTracks,
 }: Pick<
   RightPanelProps,
   | 'project'
@@ -105,6 +109,7 @@ const InspectorBody = memo(function InspectorBody({
   | 'onSubmitEdit'
   | 'onDraft'
   | 'editingDisabled'
+  | 'audioTracks'
 >) {
   if (!project) {
     return (
@@ -130,7 +135,7 @@ const InspectorBody = memo(function InspectorBody({
     if (selectedClips.length > 1) {
       return (
         <div className="kator-inspector-stack">
-          <div className="kator-inspector-section kator-inspector-section--first">
+          <div className="kator-section kator-section--divided kator-section--first">
             <span className="kator-section-label">Selection</span>
             <dl className="kator-kv-list">
               <dt>Clips</dt>
@@ -188,6 +193,7 @@ const InspectorBody = memo(function InspectorBody({
             disabled={Boolean(editingDisabled)}
             onDraft={onDraft}
             onSubmitEdit={onSubmitEdit}
+            audioTracks={audioTracks}
           />
         ) : null}
 
@@ -251,7 +257,7 @@ const InspectorBody = memo(function InspectorBody({
     if (selectedMedia.length > 1) {
       return (
         <div className="kator-inspector-stack">
-          <div className="kator-inspector-section kator-inspector-section--first">
+          <div className="kator-section kator-section--divided kator-section--first">
             <span className="kator-section-label">Selection</span>
             <dl className="kator-kv-list">
               <dt>Items</dt>
@@ -324,6 +330,7 @@ export const RightPanel = memo(function RightPanel({
   onDraft,
   editingDisabled,
   hasReviewableProposal,
+  audioTracks,
 }: RightPanelProps) {
   const available = transcriptSlot ? RIGHT_TABS : RIGHT_TABS.filter((t) => t.id !== 'transcript');
   const tabs: readonly TabItem<RightPanelTab>[] = hasReviewableProposal
@@ -372,6 +379,7 @@ export const RightPanel = memo(function RightPanel({
           onSubmitEdit={onSubmitEdit}
           onDraft={onDraft}
           editingDisabled={editingDisabled}
+          audioTracks={audioTracks}
         />
       </div>
 

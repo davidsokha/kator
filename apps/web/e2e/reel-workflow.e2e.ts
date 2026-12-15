@@ -306,7 +306,7 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   expect(tableButton!.y).toBeLessThan(subtitlesTab!.y + subtitlesTab!.height / 2);
   await page.getByRole('button', { name: 'Table' }).click();
   const stylePanel = page.locator('.kator-captions__style');
-  await stylePanel.locator('summary').click();
+  await stylePanel.getByRole('button', { name: 'Style' }).click();
   const [styleBounds, tableBounds] = await Promise.all([
     stylePanel.boundingBox(),
     page.locator('.kator-captions').boundingBox(),

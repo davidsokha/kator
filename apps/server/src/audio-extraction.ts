@@ -16,7 +16,7 @@ import {
   type StreamInventory,
 } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
-import { type MediaGrantSigner, mediaTypeForPath } from './media-access.js';
+import { derivableMediaType, type MediaGrantSigner } from './media-access.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import {
   DEFAULT_MIN_DISK_HEADROOM_BYTES,
@@ -843,7 +843,7 @@ function authorizeAudioRequest(
     return null;
   }
   const asset = metadata.assets.find((item) => item.assetId === assetId);
-  if (!asset || !(mediaTypeForPath(asset.aliasPath) ?? mediaTypeForPath(asset.locator))) {
+  if (!asset || !derivableMediaType(asset)) {
     refuse(res, 404, 'NOT_FOUND');
     return null;
   }
@@ -861,6 +861,10 @@ function authorizeAudioRequest(
     }
     streamIndex = Number(streamParam);
   }
+  // Without an explicit stream, the asset's own audio choice is the default, so extraction hears
+  // what the editor plays. An explicit `stream` (transcribing another language track, say) wins
+  // and never changes the asset's choice (ADR-M1-02).
+  streamIndex ??= asset.selectedAudioStream?.streamIndex;
   return { asset, request: { profile, streamIndex } };
 }
 

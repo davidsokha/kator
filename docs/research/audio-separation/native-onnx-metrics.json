@@ -1,0 +1,309 @@
+{
+  "schema_version": 1,
+  "benchmark": "cinematic-audio-source-separation-native-onnx-spike",
+  "scope": "bounded-fp32-onnx-export-and-ort-feasibility",
+  "discovery_status": "closed",
+  "date": "2026-12-15",
+  "hardware": {
+    "os": "Windows 11",
+    "gpu": "NVIDIA GeForce RTX 3080 Laptop GPU (8192 MiB VRAM)",
+    "gpu_vram_mib": 8192,
+    "gpu_driver": "621.01",
+    "cpu_threads": 8
+  },
+  "runtime_versions": {
+    "pytorch": "2.8.0+cu128",
+    "onnx": "1.23.2",
+    "onnxruntime_gpu": "1.32.0",
+    "opset_version": 17
+  },
+  "archive_status": {
+    "dev_pc_sha256_verified": true,
+    "home_server_mirror_status": "pending-manual-sync (no network share mounted in agent environment)"
+  },
+  "selection": {
+    "selected_provisional_engine": "hdemucs-fp32-onnx",
+    "deferred_research_candidate": "dbs-tiger-dnr-fp32-onnx",
+    "rust_worker_validated": false,
+    "real_drama_listening_validated": false,
+    "open_acceptance_items": [
+      "Root-cause and resolve 0.0876-1.1020 dB M+E reconstruction drift in external STFT/iSTFT and overlap-add DSP wrapper.",
+      "Build and validate Python-free Rust/C++ ONNX Runtime worker against PyTorch reference waveforms across arbitrary durations and partial final chunks.",
+      "Complete real-drama listening validation."
+    ]
+  },
+  "models": [
+    {
+      "id": "hdemucs-fp32-onnx",
+      "status": "selected-provisional-feasibility-go",
+      "source_model": "torchaudio HDEMUCS_HIGH_MUSDB_PLUS (facebookresearch/demucs e976d93ecc38, archived)",
+      "license": "MIT",
+      "redistribution_notes": "MIT license compatible with Kator MIT; preserve upstream Meta/torchaudio copyright and license notices.",
+      "source_checkpoint": {
+        "artifact": "hdemucs_high_trained.pt",
+        "size_bytes": 334697255,
+        "size_mib": 319.19,
+        "sha256": "a004b2790d73ffeaa535db458a1a79b539dfdbafbccc31f275d07e632ebd7816"
+      },
+      "exported_onnx": {
+        "artifact": "hdemucs_high_fp32.onnx",
+        "size_bytes": 335508274,
+        "size_mib": 319.97,
+        "sha256": "12919bda2d7e9fa4fddd6c9800188ad0d30ca91e63ebe9dc9ea3beed0c3daab1",
+        "fixed_chunk_s": 10.0,
+        "input_shapes": {
+          "xt_in": [
+            1,
+            2,
+            441000
+          ],
+          "mag_in": [
+            1,
+            4,
+            2048,
+            431
+          ]
+        },
+        "output_shapes": {
+          "x_freq": [
+            1,
+            4,
+            4,
+            2048,
+            431
+          ],
+          "xt_out": [
+            1,
+            4,
+            2,
+            441000
+          ]
+        },
+        "export_s": 12.07,
+        "export_patches": [
+          "Externalized standard Hann STFT/iSTFT outside ONNX graph (real-valued CaC tensors only).",
+          "Replaced dynamic torch.eye in LocalState attention with constant tensor during fixed-shape trace to avoid unassigned EyeLike node in ORT CUDA."
+        ]
+      },
+      "neural_core_parity": {
+        "x_freq_max_abs_diff": 2.62e-05,
+        "xt_out_max_abs_diff": 7.67e-06,
+        "verified_against": "untouched PyTorch HDemucs core on identical STFT input"
+      },
+      "waveform_and_dsp_parity": {
+        "max_waveform_abs_diff": 0.0636639,
+        "max_dial_si_sdr_diff_db": 0.0023,
+        "min_me_si_sdr_diff_db": 0.0876,
+        "max_me_si_sdr_diff_db": 1.102,
+        "unresolved_me_drift_note": "0.0876-1.1020 dB M+E reconstruction drift originates in the research NumPy STFT/iSTFT/overlap-add wrapper (neural core itself matches PyTorch to 2.62e-05) and remains an open acceptance item."
+      },
+      "performance": {
+        "cuda_providers": [
+          "CUDAExecutionProvider",
+          "CPUExecutionProvider"
+        ],
+        "cuda_load_s": 2.282,
+        "cuda_mean_rtf_stereo": 0.085,
+        "cuda_min_rtf_stereo": 0.0651,
+        "cuda_max_rtf_stereo": 0.1208,
+        "cuda_device_vram_before_mib": 0,
+        "cuda_device_vram_after_mib": 2213,
+        "cpu_load_s": 0.624,
+        "cpu_zh_elapsed_s": 7.175,
+        "cpu_zh_rtf_stereo": 0.3745,
+        "peak_host_ws_gib": 6.607,
+        "cancel_after_1_chunk_s": 0.561
+      },
+      "fixtures": [
+        {
+          "id": "drama_zh_stereo",
+          "duration_s": 19.16,
+          "chunks": 3,
+          "cuda_elapsed_s": 2.315,
+          "cuda_rtf_stereo": 0.1208,
+          "sample_aligned": true,
+          "waveform_max_abs_diff": 0.0416291,
+          "waveform_rmse": 0.003566,
+          "dial_si_sdr_pt_db": 18.851,
+          "dial_si_sdr_onnx_db": 18.851,
+          "dial_si_sdr_diff_db": 0.0001,
+          "me_si_sdr_pt_db": 9.563,
+          "me_si_sdr_onnx_db": 9.987,
+          "me_si_sdr_diff_db": 0.4248
+        },
+        {
+          "id": "drama_ko_stereo",
+          "duration_s": 18.16,
+          "chunks": 3,
+          "cuda_elapsed_s": 2.037,
+          "cuda_rtf_stereo": 0.1122,
+          "sample_aligned": true,
+          "waveform_max_abs_diff": 0.0636639,
+          "waveform_rmse": 0.0058382,
+          "dial_si_sdr_pt_db": 19.264,
+          "dial_si_sdr_onnx_db": 19.265,
+          "dial_si_sdr_diff_db": 0.0008,
+          "me_si_sdr_pt_db": 9.771,
+          "me_si_sdr_onnx_db": 10.873,
+          "me_si_sdr_diff_db": 1.102
+        },
+        {
+          "id": "drama_en_stereo",
+          "duration_s": 16.64,
+          "chunks": 2,
+          "cuda_elapsed_s": 1.189,
+          "cuda_rtf_stereo": 0.0715,
+          "sample_aligned": true,
+          "waveform_max_abs_diff": 0.0441388,
+          "waveform_rmse": 0.0036556,
+          "dial_si_sdr_pt_db": 11.872,
+          "dial_si_sdr_onnx_db": 11.872,
+          "dial_si_sdr_diff_db": 0.0003,
+          "me_si_sdr_pt_db": 2.942,
+          "me_si_sdr_onnx_db": 3.03,
+          "me_si_sdr_diff_db": 0.0876
+        },
+        {
+          "id": "drama_km_angry",
+          "duration_s": 8.0,
+          "chunks": 1,
+          "cuda_elapsed_s": 0.596,
+          "cuda_rtf_stereo": 0.0745,
+          "sample_aligned": true,
+          "waveform_max_abs_diff": 0.0620249,
+          "waveform_rmse": 0.0044824,
+          "dial_si_sdr_pt_db": 17.302,
+          "dial_si_sdr_onnx_db": 17.303,
+          "dial_si_sdr_diff_db": 0.0003,
+          "me_si_sdr_pt_db": 7.241,
+          "me_si_sdr_onnx_db": 7.706,
+          "me_si_sdr_diff_db": 0.4648
+        },
+        {
+          "id": "drama_km_sad",
+          "duration_s": 8.8,
+          "chunks": 1,
+          "cuda_elapsed_s": 0.598,
+          "cuda_rtf_stereo": 0.0679,
+          "sample_aligned": true,
+          "waveform_max_abs_diff": 0.0174818,
+          "waveform_rmse": 0.0021481,
+          "dial_si_sdr_pt_db": 16.295,
+          "dial_si_sdr_onnx_db": 16.295,
+          "dial_si_sdr_diff_db": 0.0001,
+          "me_si_sdr_pt_db": 8.885,
+          "me_si_sdr_onnx_db": 9.022,
+          "me_si_sdr_diff_db": 0.1365
+        },
+        {
+          "id": "drama_km_whisper",
+          "duration_s": 7.04,
+          "chunks": 1,
+          "cuda_elapsed_s": 0.582,
+          "cuda_rtf_stereo": 0.0827,
+          "sample_aligned": true,
+          "waveform_max_abs_diff": 0.0228477,
+          "waveform_rmse": 0.0023388,
+          "dial_si_sdr_pt_db": 12.485,
+          "dial_si_sdr_onnx_db": 12.483,
+          "dial_si_sdr_diff_db": 0.0023,
+          "me_si_sdr_pt_db": 13.115,
+          "me_si_sdr_onnx_db": 13.521,
+          "me_si_sdr_diff_db": 0.406
+        },
+        {
+          "id": "drama_km_happy",
+          "duration_s": 8.8,
+          "chunks": 1,
+          "cuda_elapsed_s": 0.573,
+          "cuda_rtf_stereo": 0.0651,
+          "sample_aligned": true,
+          "waveform_max_abs_diff": 0.0365092,
+          "waveform_rmse": 0.0029389,
+          "dial_si_sdr_pt_db": 15.609,
+          "dial_si_sdr_onnx_db": 15.609,
+          "dial_si_sdr_diff_db": 0.0008,
+          "me_si_sdr_pt_db": 7.684,
+          "me_si_sdr_onnx_db": 7.886,
+          "me_si_sdr_diff_db": 0.2024
+        }
+      ]
+    },
+    {
+      "id": "dbs-tiger-dnr-fp32-onnx",
+      "status": "deferred-no-go-for-ort-production",
+      "source_model": "JusperLee/DBS-TIGER-DnR (hf 22da7d4cd3ea, code JusperLee/Dynamic-Band-Splitting ff526463a58e)",
+      "license": "Apache-2.0",
+      "redistribution_notes": "Apache-2.0 license compatible with Kator MIT; preserve upstream NOTICE/license if ever revisited.",
+      "source_checkpoint": {
+        "artifact": "model.safetensors",
+        "size_bytes": 4111836,
+        "size_mib": 3.92,
+        "sha256": "3d8205743f2a6f5a6704f5d4104d7cf5bf7bf02dab2fd728da31f4c69225cadb"
+      },
+      "exported_onnx": {
+        "artifact": "dbs_tiger_dnr_fp32.onnx",
+        "size_bytes": 102610261,
+        "size_mib": 97.86,
+        "sha256": "fdb9adb79efbb54956ad90fc07df8ef99ca71e4cc6d2db80bf142bfefb8c8a1a",
+        "fixed_chunk_s": 6.0,
+        "input_shapes": {
+          "spec_ri": [
+            1,
+            2,
+            1025,
+            517
+          ]
+        },
+        "output_shapes": {
+          "stems_ri": [
+            1,
+            3,
+            2,
+            1025,
+            517
+          ]
+        },
+        "export_s": 20.13,
+        "export_patches": [
+          "Externalized Hann STFT/iSTFT outside ONNX graph (real/imag tensors only).",
+          "Replaced F.adaptive_avg_pool1d with exact constant adaptive-avg-pool linear matrix.",
+          "Replaced scatter_reduce_(amax/amin) in PhysicsChunker.pool with exact dense [B, max_chunks, F] masked softmax/matmul and amin.",
+          "Replaced 1j complex phase-wrap in PhysicsChunker.physics_features with real-valued opset-17 atan2(sin(d), cos(d))."
+        ]
+      },
+      "neural_core_parity": {
+        "eager_wrapper_max_abs_diff": 1.19e-07,
+        "verified_against": "untouched PyTorch DBSTIGER on 6 s mono chunk"
+      },
+      "waveform_and_dsp_parity": {
+        "fixture_id": "drama_zh_stereo",
+        "waveform_max_abs_diff": 0.0032966,
+        "waveform_rmse": 6.21e-05,
+        "dial_si_sdr_pt_db": 22.255,
+        "dial_si_sdr_onnx_db": 22.255,
+        "dial_si_sdr_diff_db": 0.0002,
+        "me_si_sdr_pt_db": 13.573,
+        "me_si_sdr_onnx_db": 13.574,
+        "me_si_sdr_diff_db": 0.0002
+      },
+      "performance": {
+        "cuda_providers": [
+          "CUDAExecutionProvider",
+          "CPUExecutionProvider"
+        ],
+        "cuda_load_s": 5.959,
+        "cuda_zh_elapsed_s": 133.024,
+        "cuda_zh_duration_s": 19.16,
+        "cuda_zh_rtf_stereo": 6.9428,
+        "cuda_device_vram_before_mib": 203,
+        "cuda_device_vram_after_mib": 4317,
+        "cpu_load_s": 3.76,
+        "cpu_6s_mono_chunk_s": 15.964,
+        "cpu_est_stereo_2x_rtf": 10.643,
+        "cpu_peak_host_ws_gib": 3.645,
+        "deferral_reason": "10x CUDA slowdown vs PyTorch (6.9428x stereo RTF = ~416.6 s/min), 4317 MiB device VRAM, and 25x ONNX file bloat (97.86 MiB) due to unrolled shared dual-path blocks and ScatterND/GroupNorm overhead in ORT."
+      }
+    }
+  ]
+}

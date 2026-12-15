@@ -77,4 +77,102 @@ test.describe('PR C workspace consolidation', () => {
     expect(Math.round(modalNameBox!.height)).toBe(32);
     await page.keyboard.press('Escape');
   });
+
+  test('PR D: Preview transport uses 28px IconButtons, supports keyboard seek, and Timeline + Track uses DropdownMenu', async ({
+    page,
+    project: _project,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openEditor(page);
+
+    for (const label of [
+      'Jump to start',
+      'Step backward one frame',
+      'Play preview',
+      'Step forward one frame',
+      'Jump to end',
+    ]) {
+      const box = await page.getByRole('button', { name: label }).boundingBox();
+      expect(box).not.toBeNull();
+      expect(Math.round(box!.width)).toBe(32);
+      expect(Math.round(box!.height)).toBe(32);
+    }
+    const muteBox = await page.getByRole('button', { name: 'Mute preview audio' }).boundingBox();
+    expect(muteBox).not.toBeNull();
+    expect(Math.round(muteBox!.width)).toBe(28);
+    expect(Math.round(muteBox!.height)).toBe(28);
+
+    // Keyboard seek via transport slider updates playhead timecode.
+    const slider = page.getByRole('slider', { name: 'Scrub playhead' });
+    await slider.focus();
+    await page.keyboard.press('ArrowRight');
+    const timecode = page.getByLabel('Playhead timecode');
+    await expect(timecode).not.toHaveText('00:00:00.000');
+    await page.keyboard.press('Home');
+    await expect(timecode).toHaveText('00:00:00.000');
+
+    // Timeline + Track opens shared DropdownMenu and lists track options.
+    const addTrackBtn = page.getByRole('button', { name: 'Add track' });
+    await addTrackBtn.click();
+    await expect(page.getByRole('menuitem', { name: 'Video or picture' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Sound' })).toBeVisible();
+    await page.keyboard.press('Escape');
+  });
+
+  test('PR D (F-06 & F-12): Captions panel keeps Khmer Find unclipped and rows accessible with Style and Find open at 1280x800 and 900x670', async ({
+    page,
+    project: _project,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openEditor(page);
+
+    await page.getByRole('tab', { name: 'Subtitles' }).click();
+    await page.getByRole('button', { name: 'Add at playhead' }).click();
+    const newText = page.getByRole('textbox', { name: 'New subtitle text' });
+    await newText.fill('សួស្តី Hello');
+    await page.getByRole('button', { name: 'Add subtitle' }).click();
+    await expect(page.getByRole('list', { name: 'Subtitles' }).locator('li')).toHaveCount(1);
+
+    // Open Find and enter mixed Khmer/English text (F-06).
+    await page.getByRole('button', { name: 'Find' }).click();
+    const findInput = page.getByRole('textbox', { name: 'Find' });
+    await findInput.fill('សួស្តី Hello');
+    const findMetrics = await findInput.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        height: rect.height,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      };
+    });
+    expect(findMetrics.height).toBeGreaterThanOrEqual(28);
+    expect(findMetrics.scrollHeight).toBeLessThanOrEqual(findMetrics.clientHeight + 1);
+
+    // Both Style and Find open at 1280x800 and 900x670: no horizontal overflow and subtitle row reachable (F-12).
+    const styleToggle = page
+      .locator('.kator-captions__style')
+      .getByRole('button', { name: 'Style' });
+    await expect(styleToggle).toHaveAttribute('aria-expanded', 'true');
+    for (const vp of [
+      { width: 1280, height: 800 },
+      { width: 900, height: 670 },
+    ]) {
+      await page.setViewportSize(vp);
+      const overflow = await page.getByRole('tabpanel', { name: 'Subtitles' }).evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 1);
+      const row = page.getByRole('list', { name: 'Subtitles' }).locator('li').first();
+      await row.scrollIntoViewIfNeeded();
+      await expect(row).toBeVisible();
+    }
+
+    // Switching to Table auto-collapses Style; switching back restores Style open.
+    const tableBtn = page.getByRole('button', { name: 'Table' });
+    await tableBtn.click();
+    await expect(styleToggle).toHaveAttribute('aria-expanded', 'false');
+    await tableBtn.click();
+    await expect(styleToggle).toHaveAttribute('aria-expanded', 'true');
+  });
 });

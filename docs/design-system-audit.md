@@ -328,6 +328,11 @@ PR A (this audit, reproducibility manifest & contract)
   - `CaptionsPanel`: fix Khmer `Find` input clipping (`F-06`) without altering exported subtitle rendering parity, replace `<details>` with `Section`, unify `Find` inputs on `Input`, prevent side list crushing when `Style` + `Find` are open (`F-12`).
   - `AgentPanel` / `AgentChatPanel` / `ProposalReviewPanel` / `App.tsx`: adopt `PanelHeader` in `AgentPanel`, `StatusBadge` in `ProposalCard`, `Segmented` for `Before`/`After` (`F-07`), and replace `.kator-surface-box` + raw `button.kator-btn` in `App.tsx`.
   - Review changed screenshots incrementally.
+- **Documented PR D exceptions:**
+  - **Compact track-row toggles (`F-11`, `TimelinePanel.tsx` / `editor.css`)**: `.kator-track-toggle` remains `22×22px` so Lock/Hide/Mute/Remove toggles fit inside `40px` minimum-height track rows without clipping or crowding the track label, while preserving `:focus-visible` outlines and keyboard access.
+  - **Media stage scrub overlay (`F-14`, `PreviewMonitor.tsx`)**: The contact-sheet scrub overlay (`data-contact-sheet-overlay="true"`) retains fixed dark canvas colors (`#000`, `rgba(0, 0, 0, 0.85)`, `rgba(0, 0, 0, 0.75)`, `#e5e7eb`) because it renders directly on the black video stage regardless of light/dark UI theme.
+  - **Stage dimensions (`StageSettings.tsx`)**: Retains `.kator-field-box` paired `W`/`H` inputs with `<InlineError>` rather than `NumberField` so invalid cross-field dimensions (`16..7680px`) report explicit validation errors instead of clamping silently on blur.
+  - **Agent chat selection pill (`AgentChatPanel.tsx`)**: `.kator-chat-context-pill` is retained as a composer-scoped selection chip rather than `StatusBadge`, because it displays ephemeral clip/media context inside the prompt box rather than workflow status.
 
 ### PR E — Cleanup, documentation reconciliation & final quality gate
 - **Scope:**

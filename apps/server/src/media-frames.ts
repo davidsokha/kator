@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { ProjectMetadata } from '@kator/contracts';
 import { rationalTimeToSeconds } from '@kator/core';
-import { type MediaGrantSigner, mediaTypeForPath } from './media-access.js';
+import { derivableMediaType, type MediaGrantSigner } from './media-access.js';
 import {
   FRAMES_ALGORITHM_VERSION,
   filmstripArgs,
@@ -98,7 +98,7 @@ export class MediaFrameService {
   /** JPEG bytes for the asset, from the cache or made now. Throws `MediaFramesError`. */
   async get(asset: AssetRecord, request: MediaFrameRequest): Promise<Buffer> {
     if (this.#closed) throw new MediaFramesError(503, 'SHUTTING_DOWN');
-    const type = mediaTypeForPath(asset.aliasPath) ?? mediaTypeForPath(asset.locator) ?? '';
+    const type = derivableMediaType(asset) ?? '';
     const isVideo = type.startsWith('video/');
     if (!(isVideo || (request.kind === 'thumbnail' && type.startsWith('image/')))) {
       throw new MediaFramesError(404, 'NOT_FOUND');

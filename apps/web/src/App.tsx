@@ -14,6 +14,7 @@ import {
 import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
 import { EditorShell } from './editor/EditorShell.js';
+import type { AudioTrackApi } from './editor/AudioTrackSection.js';
 import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
@@ -58,7 +59,7 @@ import {
 import { KatorUiBridgeRegistry } from './ui/agent-bridge.js';
 import { NewChatIcon, SlidersIcon } from './ui/icons.js';
 import { createWindowClientId, startUiCommandLoop } from './ui/ui-command-loop.js';
-import { EmptyState, IconButton, StatusBadge, type SelectOption } from './ui/primitives.js';
+import { Button, EmptyState, IconButton, StatusBadge, type SelectOption } from './ui/primitives.js';
 
 /** The part of an accepted edit or restore response the editor shows immediately. */
 function isAcceptedMutation(
@@ -692,6 +693,44 @@ export function App() {
     return outcome;
   }
 
+  /**
+   * Chooses the audio track a video plays (ADR-M1-02). It is one revision on the same
+   * revision-checked path, refused when this window is behind. Undo restores the checkpoint before
+   * it, which also restores the earlier choice, like any other project-level change.
+   */
+  async function handleChooseAudioTrack(assetId: string, streamIndex: number): Promise<void> {
+    if (!client || !projectSnap) throw new Error('Open a project first.');
+    if (mutationInFlightRef.current || editQueueRef.current.length > 0) {
+      throw new Error('Wait for the last edit to finish saving, then choose the track again.');
+    }
+    const { projectId: activeProjectId, activeRevision } = projectSnap.metadata;
+    mutationInFlightRef.current = true;
+    try {
+      const outcome = await client.chooseAudioTrack(
+        activeProjectId,
+        activeRevision,
+        assetId,
+        streamIndex,
+      );
+      if (applyAcceptedState(outcome.result)) recordRestoreStep(activeRevision, outcome.result);
+    } finally {
+      mutationInFlightRef.current = false;
+    }
+    await handleRefreshProject();
+  }
+  const chooseAudioTrackRef = useRef(handleChooseAudioTrack);
+  chooseAudioTrackRef.current = handleChooseAudioTrack;
+  const audioTrackApi = useMemo<AudioTrackApi | undefined>(
+    () =>
+      client && transcriptProjectId
+        ? {
+            list: (assetId) => client.listAudioTracks(transcriptProjectId, assetId),
+            choose: (assetId, streamIndex) => chooseAudioTrackRef.current(assetId, streamIndex),
+          }
+        : undefined,
+    [client, transcriptProjectId],
+  );
+
   async function handleCancelSession() {
     if (!client || !projectSnap || !sessionSnap) return;
     setRpcError(null);
@@ -1284,16 +1323,16 @@ export function App() {
   const reviewSlot = (
     <div className="kator-stack">
       {hasUnreconciled && projectSnap ? (
-        <div className="kator-surface-box kator-stack" aria-label="Recovery reconciliation">
+        <div className="kator-proposal-card kator-stack" aria-label="Recovery reconciliation">
           <StatusBadge tone="danger" label="Unreconciled recovery state" />
           <div className="kator-muted">
             Writes are blocked until recovery journals ({projectSnap.unreconciledJournals.length})
             are reconciled.
           </div>
           <div className="kator-row">
-            <button
-              type="button"
-              className="kator-btn"
+            <Button
+              size="sm"
+              variant="secondary"
               disabled={!client}
               onClick={() => {
                 if (!client) return;
@@ -1304,10 +1343,10 @@ export function App() {
               }}
             >
               Rollback Recovery
-            </button>
-            <button
-              type="button"
-              className="kator-btn kator-btn--primary"
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
               disabled={!client}
               onClick={() => {
                 if (!client) return;
@@ -1318,7 +1357,7 @@ export function App() {
               }}
             >
               Complete Commit
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
@@ -1359,21 +1398,21 @@ export function App() {
       />
 
       {projectSnap && projectSnap.checkpoints.length > 0 ? (
-        <div className="kator-surface-box kator-stack" aria-label="Checkpoints">
+        <div className="kator-proposal-card kator-stack" aria-label="Checkpoints">
           <div className="kator-num">Checkpoints ({projectSnap.checkpoints.length})</div>
           {projectSnap.checkpoints.slice(0, 5).map((cp) => (
             <div key={cp.checkpointId} className="kator-row">
               <span className="kator-num">{cp.revisionId}</span>
-              <button
-                type="button"
-                className="kator-btn"
+              <Button
+                size="sm"
+                variant="secondary"
                 disabled={!client || hasUnreconciled || reviewPreviewMode === 'after'}
                 onClick={() => {
                   void handleRestoreRevision(cp.revisionId);
                 }}
               >
                 Restore
-              </button>
+              </Button>
             </div>
           ))}
         </div>
@@ -1635,6 +1674,7 @@ export function App() {
           : undefined
       }
       transcripts={transcriptApi}
+      audioTracks={audioTrackApi}
       agentSettings={agentSettingsConfig}
       requestedSettings={requestedSettings}
     />

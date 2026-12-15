@@ -18,6 +18,7 @@ export const SUPPORTED_MEDIA = {
   '.mp4': { kind: 'video' },
   '.webm': { kind: 'video' },
   '.mov': { kind: 'video' },
+  '.mkv': { kind: 'video' },
   '.mp3': { kind: 'audio' },
   '.wav': { kind: 'audio' },
   '.m4a': { kind: 'audio' },

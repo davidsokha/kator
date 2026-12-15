@@ -53,6 +53,7 @@ import {
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft } from './CaptionsPanel.js';
+import type { AudioTrackApi } from './AudioTrackSection.js';
 import { TranscriptPanel, type TranscriptApi } from './TranscriptPanel.js';
 import type { CaptionImageLoader } from './caption-overlay.js';
 import { applyDraft, type WorkspaceDraft } from './clip-draft.js';
@@ -176,6 +177,8 @@ export interface EditorShellProps {
     | undefined;
   /** Reading, reviewing and adding subtitles from a transcript; the tab is hidden without it. */
   readonly transcripts?: TranscriptApi | undefined;
+  /** Lists and chooses a video's audio track (Matroska files). */
+  readonly audioTracks?: AudioTrackApi | undefined;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly requestedSettings?:
     { readonly section: SettingsSectionId; readonly seq: number } | undefined;
@@ -613,6 +616,7 @@ export function EditorShell({
   projects,
   importing,
   transcripts,
+  audioTracks,
   agentSettings,
   requestedSettings,
 }: EditorShellProps) {
@@ -1556,6 +1560,7 @@ export function EditorShell({
                           scriptTable={state.scriptTable}
                           onScriptTableChange={handleScriptTable}
                           reviewSlot={reviewSlot}
+                          audioTracks={audioTracks}
                           transcriptSlot={
                             drafted && transcripts && transcriptOpened ? (
                               <TranscriptPanel

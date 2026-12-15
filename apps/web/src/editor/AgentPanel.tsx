@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from 'react';
-import { EmptyState, StatusBadge } from '../ui/primitives.js';
+import { EmptyState, PanelHeader, StatusBadge } from '../ui/primitives.js';
 
 export interface AgentPanelProps {
   /** Actions for the conversation, such as New chat and connection settings. */
@@ -11,10 +11,7 @@ export interface AgentPanelProps {
 export const AgentPanel = memo(function AgentPanel({ actions, children }: AgentPanelProps) {
   return (
     <aside className="kator-side-panel kator-agent-panel" aria-label="Agent panel">
-      <div className="kator-agent-panel__bar">
-        <h2 className="kator-agent-panel__title">Agent</h2>
-        <div className="kator-right-panel__actions">{actions}</div>
-      </div>
+      <PanelHeader title="Agent" actions={actions} />
       <div className="kator-agent-panel__body">
         {children ?? (
           <div className="kator-panel-body">

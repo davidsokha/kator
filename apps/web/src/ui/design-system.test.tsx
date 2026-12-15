@@ -123,12 +123,10 @@ describe('PR B tokens and CSS consistency', () => {
       expect(matches, `Unexpected raw color literals in ${name}`).toEqual([]);
     }
 
-    // Documented exceptions isolated to editor.css until PR C/D cleanup:
-    // - .kator-select--compact: ClipInspector compact trigger width (PR D)
-    // - .kator-section-label: InspectorSection label spacing (PR C/D)
+    // Documented exceptions isolated to editor.css until PR E cleanup:
+    // - .kator-section-label: form/fieldset label spacing (PR E)
     // - .kator-panel-header__actions (> .kator-btn--icon): @container narrow-rail hide rule
     const allowedTransitionalSelectors = new Set([
-      '.kator-select--compact',
       '.kator-section-label',
       '.kator-panel-header__actions',
     ]);
@@ -390,5 +388,30 @@ describe('PR C workspace consolidation parity', () => {
     const modalBtnClass = screen.getByRole('button', { name: 'Create project' }).className;
     expect(modalInputClass).toBe(standaloneInputClass);
     expect(modalBtnClass).toBe(standaloneBtnClass);
+  });
+});
+
+describe('PR D editing experience consolidation', () => {
+  it('F-07: Segmented supports per-option disabled state with unambiguous aria-pressed selection', () => {
+    const onChange = vi.fn();
+    render(
+      <Segmented
+        ariaLabel="Preview comparison"
+        value="before"
+        options={[
+          { value: 'before', label: 'Before' },
+          { value: 'after', label: 'After', disabled: true },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const beforeBtn = screen.getByRole('button', { name: 'Before' });
+    const afterBtn = screen.getByRole('button', { name: 'After' }) as HTMLButtonElement;
+    expect(beforeBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(beforeBtn.className).not.toContain('kator-btn--primary');
+    expect(afterBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(afterBtn.disabled).toBe(true);
+    fireEvent.click(afterBtn);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

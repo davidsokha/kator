@@ -1,5 +1,5 @@
-import { useId, useState, type ReactNode } from 'react';
-import { ChevronDownIcon } from '../ui/icons.js';
+import { useState, type ReactNode } from 'react';
+import { Section } from '../ui/primitives.js';
 
 const STORAGE_KEY = 'kator.inspector.sections';
 
@@ -32,10 +32,8 @@ export function InspectorSection({
   readonly defaultOpen?: boolean | undefined;
   readonly children: ReactNode;
 }) {
-  const bodyId = useId();
   const [open, setOpen] = useState(() => readOpenSections()[title] ?? defaultOpen);
-  const toggle = () => {
-    const next = !open;
+  const handleOpenChange = (next: boolean) => {
     setOpen(next);
     try {
       window.localStorage.setItem(
@@ -47,23 +45,14 @@ export function InspectorSection({
     }
   };
   return (
-    <section className="kator-inspector-section" aria-label={title}>
-      <div className="kator-inspector-row">
-        <button
-          type="button"
-          className="kator-inspector-section__toggle kator-section-label"
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={toggle}
-        >
-          <ChevronDownIcon size={12} className="kator-inspector-section__chevron" />
-          {title}
-        </button>
-        {open ? actions : null}
-      </div>
-      <div id={bodyId} className="kator-inspector-section__body" hidden={!open}>
-        {children}
-      </div>
-    </section>
+    <Section
+      title={title}
+      actions={actions}
+      open={open}
+      onOpenChange={handleOpenChange}
+      className="kator-section--divided"
+    >
+      {children}
+    </Section>
   );
 }

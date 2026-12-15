@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
-import { Select, type SelectOption } from '../ui/primitives.js';
+import { InlineError, Select, type SelectOption } from '../ui/primitives.js';
 import { InspectorSection } from './InspectorSection.js';
 import { planStageChange, type PlannedEdit } from './edit-planning.js';
 import { stageOf, type StageSize, type WorkspaceProjectView } from './workspace-store.js';
@@ -147,9 +147,7 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
         </label>
       </div>
       {error ? (
-        <p id={errorId} className="kator-stage-settings__error" role="alert">
-          {error}
-        </p>
+        <InlineError id={errorId}>{error}</InlineError>
       ) : (
         <p className="kator-stage-settings__note">
           Footage keeps its framing and is fitted inside the stage.
