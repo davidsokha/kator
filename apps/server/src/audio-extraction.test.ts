@@ -41,8 +41,39 @@ function ffmpeg(args: readonly string[]): void {
 }
 
 const tempDirs: string[] = [];
-afterEach(() => {
-  while (tempDirs.length) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+const activeStores: AudioExtractionStore[] = [];
+const cleanupHooks: Array<() => void | Promise<void>> = [];
+
+afterEach(async () => {
+  const cleanupErrors: unknown[] = [];
+  while (cleanupHooks.length) {
+    try {
+      await cleanupHooks.pop()!();
+    } catch (err) {
+      cleanupErrors.push(err);
+    }
+  }
+  const stores = activeStores.splice(0);
+  await Promise.all(
+    stores.map((s) =>
+      s.cancelAll().catch((err) => {
+        cleanupErrors.push(err);
+      }),
+    ),
+  );
+  while (tempDirs.length) {
+    try {
+      fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    } catch (err) {
+      cleanupErrors.push(err);
+    }
+  }
+  if (cleanupErrors.length > 0) {
+    throw new AggregateError(
+      cleanupErrors,
+      `audio-extraction test cleanup failed (${cleanupErrors.length} error(s))`,
+    );
+  }
 });
 
 function workspace() {
@@ -63,11 +94,13 @@ function newStore(
   cacheDir: string,
   options: Partial<ConstructorParameters<typeof AudioExtractionStore>[0]> = {},
 ) {
-  return new AudioExtractionStore({
+  const store = new AudioExtractionStore({
     cacheDir,
     inventory: new StreamInventoryStore({ cacheDir: null }),
     ...options,
   });
+  activeStores.push(store);
+  return store;
 }
 
 interface Wav {
@@ -794,16 +827,21 @@ describe.skipIf(!hasFfmpeg())('audio extraction with real FFmpeg', () => {
       const source = tone(dir);
       const slow = path.join(dir, 'ffmpeg-slow.sh');
       const gate = path.join(dir, 'slow-on');
+      const started = path.join(dir, 'slow-started');
       fs.writeFileSync(gate, '');
       fs.writeFileSync(
         slow,
-        `#!/bin/sh\nif [ -e "${gate}" ]; then case "$*" in *-map*) exec sleep 30;; esac; fi\nexec ffmpeg "$@"\n`,
+        `#!/bin/sh\nif [ -e "${gate}" ]; then case "$*" in *-map*) : > "${started}"; exec sleep 30;; esac; fi\nexec ffmpeg "$@"\n`,
         { mode: 0o755 },
       );
       const store = newStore(cacheDir, { ffmpegBin: slow });
       const running = store.prepare(assetFor(source), { profile: 'analysis-v1' });
       const outcome = running.catch((e: unknown) => e);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      const deadline = Date.now() + 2000;
+      while (!fs.existsSync(started) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(fs.existsSync(started)).toBe(true);
       await store.cancelAll();
       expect(((await outcome) as AudioExtractionError).code).toBe('AUDIO_CANCELLED');
       expect(cacheFiles(cacheDir)).toEqual([]);
@@ -837,6 +875,10 @@ describe.skipIf(!hasFfmpeg())('audio extraction with real FFmpeg', () => {
       const holders = Array.from({ length: 17 }, () =>
         withSharedMediaJobSlot(() => hold).catch(() => undefined),
       );
+      cleanupHooks.push(async () => {
+        release();
+        await Promise.all(holders);
+      });
       try {
         await expect(
           newStore(cacheDir).prepare(assetFor(source), { profile: 'analysis-v1' }),
