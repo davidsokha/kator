@@ -32,14 +32,24 @@ taskset -c 0,1 pnpm exec playwright test reliability-drift.e2e.ts --repeat-each=
 
 | Build | Repetitions | Passed | Failed | Wall time |
 | --- | ---: | ---: | ---: | ---: |
-| Fix branch `e85992f` | 30 | 30 | 0 | 418.9 s |
-| Baseline `origin/main` at `eeaab1f` | 30 | 30 | 0 | pending |
+| Fix branch `178fbec` | 30 | 30 | 0 | 418.9 s |
+| Baseline `origin/main` at `eeaab1f` | 30 | 24 | 6 | 423.3 s |
+
+The baseline failures all occurred in the early window after the settling boundary and all named `a2`, the extra audio layer, between 62.8 and 80.7 ms behind the master:
+
+| Sample | Failing follower | Peak drift |
+| --- | --- | ---: |
+| 1 | a2 | 76.1 ms |
+| 2 | a2 | 80.7 ms |
+| 3 | a2 | 62.8 ms |
+
+Both blocks used the same test file, assertions, fixture, host, WSL2 instance and two-CPU constraint. The only difference was the target resolution. This is the fail-before/pass-after comparison at the workload level; the 60 ms threshold and all assertions are unchanged.
 
 The threshold and assertions are unchanged; the same test asserts maximum sampled drift below 60 ms across v2, a1 and a2 after the settling window.
 
 ## Limitations
 
-- The E2E workload did not reproduce the recorded failure on either build in these 30-run blocks, so these runs bound the observed failure rate rather than prove absence of the defect at a different load. The earlier uncontrolled A/B block failed 2 of 16 traced repeats, and the decision signature there is the evidence for the mechanism.
+- The E2E workload reproduced the defect on the baseline (6 of 30) and not on the fix (0 of 30) under the same constraint. A zero-failure block does not prove absence at other loads; with 0 failures in 30 runs the exact binomial upper bound is about 11.4% at 95% confidence, and the recorded uncontrolled A/B block failed 2 of 16 traced repeats.
 - The target offset is now read from the master element at decision time, but no production telemetry records the resolved target; verification is by the unit tests, the E2E drift assertion and the unchanged correction policy.
 - Audio-only playback still uses the captured playhead offset because no media master clock exists in that path.
 - Physical reference-hardware qualification, the 10,000-seek block, two-hour endurance, sustained-load synchronization acceptance and the consent-gated live demonstration remain open.
