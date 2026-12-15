@@ -6,6 +6,7 @@ import type { ProjectMetadata } from '@kator/contracts';
 import { createRationalTime, SUPPORTED_MEDIA, toStageSide } from '@kator/core';
 import { initialAudioSelection } from './audio-selection.js';
 import { layoutDevTimeline, type DevTimelineSource } from './dev-timeline.js';
+import { resolveRuntimeTool } from './runtime-tools.js';
 import { probeStreamInventory, probeStreamInventorySync } from './stream-inventory.js';
 
 export type MediaKind = 'video' | 'audio' | 'image';
@@ -99,7 +100,7 @@ export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | nul
   try {
     report = JSON.parse(
       execFileSync(
-        'ffprobe',
+        resolveRuntimeTool('ffprobe'),
         ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', filePath],
         { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] },
       ),

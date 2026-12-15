@@ -18,6 +18,7 @@ import {
 import { createRationalTime } from '@kator/core';
 import { derivableMediaType, type MediaGrantSigner } from './media-access.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
+import { resolveRuntimeTool } from './runtime-tools.js';
 import {
   DEFAULT_MIN_DISK_HEADROOM_BYTES,
   assertDiskHeadroom,
@@ -375,7 +376,7 @@ export class AudioExtractionStore {
     this.#inventory = options.inventory;
     this.#budgetBytes = options.budgetBytes ?? DEFAULT_AUDIO_CACHE_BUDGET_BYTES;
     this.#minHeadroomBytes = options.minHeadroomBytes ?? DEFAULT_MIN_DISK_HEADROOM_BYTES;
-    this.#ffmpegBin = options.ffmpegBin ?? 'ffmpeg';
+    this.#ffmpegBin = options.ffmpegBin ?? resolveRuntimeTool('ffmpeg');
     this.#probe = options.ffprobe ?? probeStreamInventory;
     this.#timeoutMs = options.timeoutMs ?? null;
   }

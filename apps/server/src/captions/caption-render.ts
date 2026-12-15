@@ -11,6 +11,7 @@ import {
   isCaptionJoiner,
   isKhmerCodePoint,
 } from '@kator/core';
+import { resolveRuntimeTool } from '../runtime-tools.js';
 import { readFontMetrics, verifyTemplateFont, type FontMetrics } from '../templates/font-file.js';
 
 /**
@@ -315,7 +316,9 @@ export function captionRasterFingerprint(input: CaptionRasterInput): string {
 const assChecks = new Map<string, Promise<void>>();
 
 /** Confirms this FFmpeg can shape captions before one is drawn. Checked once per binary. */
-export function assertCaptionFilterAvailable(ffmpegBin = 'ffmpeg'): Promise<void> {
+export function assertCaptionFilterAvailable(
+  ffmpegBin = resolveRuntimeTool('ffmpeg'),
+): Promise<void> {
   let check = assChecks.get(ffmpegBin);
   if (!check) {
     check = new Promise<void>((resolve, reject) => {

@@ -29,6 +29,7 @@ import {
   type RoughCutRepairSummary,
 } from '@kator/core';
 import { resolveContainedPath } from '../security.js';
+import { resolveRuntimeTool } from '../runtime-tools.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
 import { selectionMatches } from '../audio-selection.js';
 import { sha256FileContents, type ImportedAsset } from '../media-import.js';
@@ -70,15 +71,30 @@ export function sha256Hex(content: string | Buffer): string {
   return createHash('sha256').update(content).digest('hex');
 }
 
+function gitEnvironment(gitBinary: string): NodeJS.ProcessEnv {
+  const gitDirectory = path.dirname(gitBinary);
+  const currentPath = process.env['PATH'] ?? '';
+  const env: NodeJS.ProcessEnv = {
+    PATH: currentPath ? `${gitDirectory}${path.delimiter}${currentPath}` : gitDirectory,
+    HOME: process.env['HOME'] ?? process.env['USERPROFILE'] ?? '/tmp',
+    GIT_TERMINAL_PROMPT: '0',
+  };
+  // Portable Git for Windows needs the Windows system directories; pass only non-secret
+  // machine settings so provider credentials never reach the Git child process.
+  for (const key of ['SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE'] as const) {
+    const value = process.env[key];
+    if (value) env[key] = value;
+  }
+  return env;
+}
+
 function runGit(projectDir: string, args: readonly string[]): string {
-  return execFileSync('git', [...args], {
+  const gitBinary = resolveRuntimeTool('git');
+  return execFileSync(gitBinary, [...args], {
     cwd: projectDir,
     encoding: 'utf8',
-    env: {
-      PATH: process.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
-      HOME: process.env['HOME'] ?? '/tmp',
-      GIT_TERMINAL_PROMPT: '0',
-    },
+    windowsHide: true,
+    env: gitEnvironment(gitBinary),
   }).trim();
 }
 

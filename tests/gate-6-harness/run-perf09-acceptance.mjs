@@ -486,7 +486,9 @@ async function startKatorServer(katorArgs) {
     kator.stdout.on('data', (chunk) => {
       buf += chunk.toString('utf8');
       const m =
-        buf.match(/KATOR_CONNECTION_FILE='([^']+)'/) || buf.match(/KATOR_CONNECTION_FILE=(\S+)/);
+        buf.match(/Connection file:\s*(.+)/) ||
+        buf.match(/KATOR_CONNECTION_FILE='([^']+)'/) ||
+        buf.match(/KATOR_CONNECTION_FILE=(\S+)/);
       if (m) {
         connectionFile = m[1].trim();
         clearTimeout(timer);

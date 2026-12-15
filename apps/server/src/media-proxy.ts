@@ -20,6 +20,7 @@ import {
 import { type MediaGrantSigner, parseByteRange } from './media-access.js';
 import { withSharedMediaJobSlot, type MediaJobKind } from './media-job-slot.js';
 import { audioKeySuffix, type PlaybackAudio } from './playback-audio.js';
+import { resolveRuntimeTool } from './runtime-tools.js';
 import { TEMPLATE_FONT_PATH, verifyTemplateFont } from './templates/font-file.js';
 import {
   KHMER_FONT,
@@ -387,7 +388,7 @@ function runFfmpeg(
     readonly onProgressSeconds?: ((seconds: number) => void) | undefined;
   } = {},
 ): Promise<string> {
-  const bin = options.ffmpegBin ?? 'ffmpeg';
+  const bin = options.ffmpegBin ?? resolveRuntimeTool('ffmpeg');
   const timeoutMs = options.timeoutMs ?? 120_000;
   return new Promise<string>((resolve, reject) => {
     if (options.signal?.aborted) {
@@ -604,7 +605,7 @@ export function assertSupportedSourceTiming(
     readonly timeoutMs?: number;
   } = {},
 ): Promise<{ readonly fps: number; readonly durationSeconds: number | null }> {
-  const bin = options.ffprobeBin ?? 'ffprobe';
+  const bin = options.ffprobeBin ?? resolveRuntimeTool('ffprobe');
   const timeoutMs = options.timeoutMs ?? 10_000;
   return new Promise<{ readonly fps: number; readonly durationSeconds: number | null }>(
     (resolve, reject) => {
@@ -743,7 +744,7 @@ function probeVideoFramePts(
     readonly packets?: boolean;
   } = {},
 ): Promise<number[]> {
-  const bin = options.ffprobeBin ?? 'ffprobe';
+  const bin = options.ffprobeBin ?? resolveRuntimeTool('ffprobe');
   const timeoutMs = options.timeoutMs ?? 15_000;
   return new Promise<number[]>((resolve, reject) => {
     if (options.signal?.aborted) {
@@ -1032,7 +1033,7 @@ export class MediaProxyManager {
       options.maxConcurrentJobs ?? DEFAULT_LOW_PROFILE_CONCURRENCY,
     );
     this.#maxQueuedJobs = Math.max(1, options.maxQueuedJobs ?? DEFAULT_MAX_QUEUED_JOBS);
-    this.#ffmpegBin = options.ffmpegBin ?? 'ffmpeg';
+    this.#ffmpegBin = options.ffmpegBin ?? resolveRuntimeTool('ffmpeg');
     fs.mkdirSync(this.#cacheDir, { recursive: true });
   }
 

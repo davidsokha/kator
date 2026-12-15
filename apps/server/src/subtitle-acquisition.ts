@@ -30,6 +30,7 @@ import {
 } from '@kator/core';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { sha256FileContents } from './media-import.js';
+import { resolveRuntimeTool } from './runtime-tools.js';
 
 /**
  * Subtitle acquisition (ADR-M1-01, M1-C): turns an external SRT/WebVTT/ASS file, or an embedded
@@ -240,7 +241,7 @@ let ffmpegVersion: Promise<string | null> | null = null;
 function readFfmpegVersion(): Promise<string | null> {
   ffmpegVersion ??= new Promise((resolve) => {
     execFile(
-      'ffmpeg',
+      resolveRuntimeTool('ffmpeg'),
       ['-version'],
       { encoding: 'utf8', timeout: 10_000, windowsHide: true },
       (error, out) => {
@@ -255,7 +256,7 @@ function readFfmpegVersion(): Promise<string | null> {
 function runExtraction(args: readonly string[], signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(
-      'ffmpeg',
+      resolveRuntimeTool('ffmpeg'),
       [...args],
       {
         timeout: EXTRACT_TIMEOUT_MS,

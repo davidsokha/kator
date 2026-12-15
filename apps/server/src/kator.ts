@@ -1,7 +1,5 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { launcherProviderOptions } from './agent/launcher-providers.js';
 import { SessionManager } from './agent/session-manager.js';
@@ -19,20 +17,19 @@ import {
   resolveStateDir,
   writeConnectionFile,
 } from './project-launch.js';
-
-const WEB_ROOT = fileURLToPath(new URL('../../web', import.meta.url));
-const VITE_BIN = path.join(WEB_ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
+import { assertRuntimeReady, isPackagedRuntime } from './runtime-tools.js';
+import { resolveWebAssetsRoot } from './web-assets.js';
 
 const USAGE = `Usage:
-  kator                                           Start, then create or open a project in the editor
+  kator                                           Start and open the editor to create or open a project
   kator <project-folder> --media <media-folder>   Create a project from the media in a folder
   kator <project-folder>                          Open an existing project
 
 Options:
   --media <folder>     Media to import into a new project. Files are linked, never copied or changed.
-  --editor             Also start the editor page, so one terminal is enough
-  --port <number>      Server port (default 4173)
-  --web-port <number>  Port the editor page is served from (default 5173)
+  --editor             Accepted for compatibility. The editor is always served by Kator.
+  --port <number>      Server and editor port (default 4173)
+  --web-port <number>  Deprecated compatibility option; the editor shares --port
 `;
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -62,7 +59,14 @@ async function main(): Promise<void> {
   const projectDir = positionals[0] ? path.resolve(positionals[0]) : null;
   if (!projectDir && values.media) throw new Error('--media needs a project folder to create.');
   const port = parsePort(values.port, 4173);
-  const webPort = parsePort(values['web-port'], 5173);
+  if (values['web-port'] !== undefined) parsePort(values['web-port'], 5173);
+  const webRoot = resolveWebAssetsRoot();
+  if (!webRoot && (values.editor || isPackagedRuntime())) {
+    throw new Error(
+      'Editor assets are missing. Build Kator with "pnpm build" before starting the local runtime.',
+    );
+  }
+  assertRuntimeReady();
   const stateDir = resolveStateDir();
   const providers = launcherProviderOptions();
 
@@ -130,8 +134,12 @@ async function main(): Promise<void> {
   const token = createLoopbackCapabilityToken();
   let connectionFile = '';
   let serverUrl = '';
+  const serverConfig = {
+    ...createDefaultServerConfig(port, token, [port]),
+    ...(webRoot ? { webRoot } : {}),
+  };
   const handle = await startLocalServer(
-    createDefaultServerConfig(port, token, [port, webPort]),
+    serverConfig,
     manager
       ? { projectManager: manager, sessionManager: createSessionManager(manager) }
       : undefined,
@@ -153,33 +161,18 @@ async function main(): Promise<void> {
   process.stdout.write(
     [
       `Kator server listening on ${handle.url}`,
-      '',
-      ...(values.editor
-        ? [`Open the editor at http://127.0.0.1:${String(webPort)}`]
-        : [
-            'Start the editor in another terminal:',
-            `  KATOR_CONNECTION_FILE='${connectionFile}' pnpm --filter @kator/web dev --port ${String(webPort)} --strictPort`,
-          ]),
+      webRoot
+        ? `Open the editor at ${handle.url}`
+        : 'Editor assets are not built. Run "pnpm build" to serve the editor.',
+      `Connection file: ${connectionFile}`,
       '',
     ].join('\n'),
   );
-
-  const editor = values.editor
-    ? // Vite itself, not `pnpm dev`: pnpm does not pass a stop signal on, which would leave the
-      // page running and its port taken after Kator has stopped.
-      spawn(process.execPath, [VITE_BIN, '--port', String(webPort), '--strictPort'], {
-        cwd: WEB_ROOT,
-        env: { ...process.env, KATOR_CONNECTION_FILE: connectionFile },
-        stdio: ['ignore', 'ignore', 'inherit'],
-      })
-    : undefined;
-  editor?.on('error', () => process.stderr.write('kator: the editor page could not start\n'));
 
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    editor?.kill('SIGTERM');
     const open = handle.currentRuntime();
     try {
       fs.rmSync(connectionFile, { force: true });
@@ -200,11 +193,6 @@ async function main(): Promise<void> {
         },
       );
   };
-  editor?.on('exit', () => {
-    if (shuttingDown) return;
-    process.stderr.write('kator: the editor page stopped, so Kator is closing.\n');
-    shutdown();
-  });
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

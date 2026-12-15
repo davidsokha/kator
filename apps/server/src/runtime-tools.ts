@@ -1,0 +1,127 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export type RuntimeToolName = 'node' | 'git' | 'ffmpeg' | 'ffprobe';
+
+export class RuntimeToolError extends Error {
+  override readonly name = 'RuntimeToolError';
+  readonly tool: RuntimeToolName;
+
+  constructor(tool: RuntimeToolName, message: string) {
+    super(message);
+    this.tool = tool;
+  }
+}
+
+const TOOL_ENV_OVERRIDES: Record<RuntimeToolName, string> = {
+  node: 'KATOR_NODE_BINARY',
+  git: 'KATOR_GIT_BINARY',
+  ffmpeg: 'KATOR_FFMPEG_BINARY',
+  ffprobe: 'KATOR_FFPROBE_BINARY',
+};
+
+function isExistingFile(candidate: string): boolean {
+  try {
+    return fs.statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The root of a staged production runtime or a source checkout. Both layouts keep the same
+ * relative paths (`apps/server`, `apps/web`, `node_modules/@kator/*`), so bundled paths resolve
+ * without using the caller's working directory.
+ */
+export function resolveRuntimeRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env['KATOR_RUNTIME_ROOT']?.trim();
+  if (configured) return path.resolve(configured);
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+}
+
+/**
+ * A staged runtime contains a manifest at its root. Setting KATOR_PACKAGED_RUNTIME explicitly
+ * overrides detection, which keeps tests and the Tauri supervisor from depending on the file.
+ */
+export function isPackagedRuntime(
+  env: NodeJS.ProcessEnv = process.env,
+  runtimeRoot: string = resolveRuntimeRoot(env),
+): boolean {
+  const flag = env['KATOR_PACKAGED_RUNTIME']?.trim();
+  if (flag === '1') return true;
+  if (flag === '0') return false;
+  return fs.existsSync(path.join(runtimeRoot, 'runtime-manifest.json'));
+}
+
+/** Candidate locations for a bundled tool, in priority order. */
+export function runtimeToolCandidates(
+  runtimeRoot: string,
+  tool: RuntimeToolName,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const executable = platform === 'win32' ? `${tool}.exe` : tool;
+  if (tool === 'git') {
+    return [
+      path.join(runtimeRoot, 'git', 'cmd', executable),
+      path.join(runtimeRoot, 'git', 'bin', executable),
+      path.join(runtimeRoot, 'bin', executable),
+    ];
+  }
+  if (tool === 'ffmpeg' || tool === 'ffprobe') {
+    return [
+      path.join(runtimeRoot, 'ffmpeg', 'bin', executable),
+      path.join(runtimeRoot, 'bin', executable),
+    ];
+  }
+  return [path.join(runtimeRoot, 'node', executable), path.join(runtimeRoot, 'bin', executable)];
+}
+
+/**
+ * Resolves an external tool: explicit environment override, then bundled runtime layout, then
+ * PATH only in a development checkout. A packaged runtime fails closed instead of silently using
+ * a developer machine's Node, Git or FFmpeg installation.
+ */
+export function resolveRuntimeTool(
+  tool: RuntimeToolName,
+  options: {
+    readonly env?: NodeJS.ProcessEnv;
+    readonly platform?: NodeJS.Platform;
+    readonly runtimeRoot?: string;
+    /** Test/development escape hatch; never used by the production launcher. */
+    readonly allowPathFallback?: boolean;
+  } = {},
+): string {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const overrideName = TOOL_ENV_OVERRIDES[tool];
+  const override = env[overrideName]?.trim();
+  if (override) {
+    if (!path.isAbsolute(override) || !isExistingFile(override)) {
+      throw new RuntimeToolError(
+        tool,
+        `${overrideName} must name an existing absolute ${tool} executable`,
+      );
+    }
+    return override;
+  }
+
+  const runtimeRoot = options.runtimeRoot ?? resolveRuntimeRoot(env);
+  for (const candidate of runtimeToolCandidates(runtimeRoot, tool, platform)) {
+    if (isExistingFile(candidate)) return path.resolve(candidate);
+  }
+
+  if (isPackagedRuntime(env, runtimeRoot) && options.allowPathFallback !== true) {
+    throw new RuntimeToolError(
+      tool,
+      `The bundled ${tool} executable is missing from this Kator runtime`,
+    );
+  }
+  return tool === 'node' ? process.execPath : tool;
+}
+
+/** Fails early when the packaged runtime cannot provide a required tool. */
+export function assertRuntimeReady(env: NodeJS.ProcessEnv = process.env): void {
+  if (!isPackagedRuntime(env)) return;
+  resolveRuntimeTool('git', { env });
+}

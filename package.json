@@ -15,8 +15,11 @@
     "build": "pnpm -r --if-present build",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
-    "start": "pnpm --filter @kator/server... build && node apps/server/dist/kator.js --editor",
-    "kator": "pnpm --filter @kator/server... build && node apps/server/dist/kator.js"
+    "start": "pnpm build && node apps/server/dist/kator.js --editor",
+    "kator": "pnpm build && node apps/server/dist/kator.js",
+    "package:runtime": "pnpm build && node scripts/package-runtime.mjs",
+    "runtime:tools": "node scripts/prepare-runtime-tools.mjs",
+    "verify:runtime": "node scripts/verify-runtime.mjs build/runtime"
   },
   "devDependencies": {
     "@types/node": "22.20.7",

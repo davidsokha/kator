@@ -28,6 +28,7 @@ import {
   type TemplateShot,
 } from '@kator/core';
 import { resolvePlaybackAudio, type PlaybackAudio } from './audio-selection.js';
+import { resolveRuntimeTool } from './runtime-tools.js';
 import { probeStreamInventory } from './stream-inventory.js';
 import {
   DEFAULT_MIN_DISK_HEADROOM_BYTES,
@@ -166,7 +167,7 @@ function probeHasAudioStream(
     readonly timeoutMs?: number;
   } = {},
 ): Promise<boolean> {
-  const bin = options.ffprobeBin ?? 'ffprobe';
+  const bin = options.ffprobeBin ?? resolveRuntimeTool('ffprobe');
   const timeoutMs = options.timeoutMs ?? 10_000;
   return new Promise<boolean>((resolve, reject) => {
     if (options.signal?.aborted) {
@@ -246,7 +247,7 @@ export function validateExportedMp4(
   readonly durationSeconds: number;
   readonly frameCount: number;
 }> {
-  const bin = options.ffprobeBin ?? 'ffprobe';
+  const bin = options.ffprobeBin ?? resolveRuntimeTool('ffprobe');
   // Every frame is decoded and counted, so the limit grows with the film.
   const timeoutMs = options.timeoutMs ?? mediaJobTimeoutMs(15_000, expected.totalDurationSec);
   return new Promise((resolve, reject) => {
@@ -812,7 +813,7 @@ function runExportFfmpeg(
     readonly cwd?: string | undefined;
   },
 ): Promise<void> {
-  const bin = options.ffmpegBin ?? 'ffmpeg';
+  const bin = options.ffmpegBin ?? resolveRuntimeTool('ffmpeg');
   return new Promise<void>((resolve, reject) => {
     if (options.signal.aborted) {
       reject(new Error('EXPORT_CANCELLED'));
@@ -902,7 +903,7 @@ export class MediaExportManager {
     this.#projectDir = options.projectDir;
     this.#media = options.media;
     this.#exportDir = options.exportDir;
-    this.#ffmpegBin = options.ffmpegBin ?? 'ffmpeg';
+    this.#ffmpegBin = options.ffmpegBin ?? resolveRuntimeTool('ffmpeg');
     fs.mkdirSync(this.#exportDir, { recursive: true });
   }
 

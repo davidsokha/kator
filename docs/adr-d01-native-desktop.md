@@ -1,6 +1,6 @@
 # ADR-D01 — Desktop and native infrastructure
 
-Date: 2026-12-11. Status: owner-approved strategic direction; implementation and release evidence pending. Supersedes D03 (Electron) and narrows D02/D14 after Phase 0. Does not change Phase 0 gates, current runtime or accepted evidence. See [ADR-D02](adr-d02-playback-feasibility.md).
+Date: 2026-12-11; amended 2026-12-16 (experimental desktop packaging). Status: owner-approved strategic direction; implementation and release evidence pending. Supersedes D03 (Electron) and narrows D02/D14 after Phase 0. The 2026-12-16 amendment permits experimental desktop packaging development while Gate 6 remains open; it does not relax any gate, performance, security or integrity threshold and does not authorize a release. See [ADR-D02](adr-d02-playback-feasibility.md).
 
 ## Decision
 
@@ -47,9 +47,24 @@ After Phase 0, run two bounded reference-hardware validation sessions (up to one
 
 References: [FFmpeg hardware and seek options](https://ffmpeg.org/ffmpeg.html), [FFmpeg filter documentation](https://ffmpeg.org/ffmpeg-filters.html), [libass](https://github.com/libass/libass), [Windows execution state](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate).
 
+## Amendment — experimental desktop packaging (2026-12-16)
+
+Owner-approved direction: experimental desktop packaging development may proceed now, in parallel with open Gate 6 work, without waiting for Gate 6 acceptance. Gate 6 remains required for any release approval, and no existing performance, security or integrity threshold is relaxed. The Phase 0 source application and accepted evidence remain the reference; packaging work must preserve the same server authority, revision path, grants, original-media rules and privacy commitments.
+
+The experimental packaging sequence is four focused slices, with no additional workspace package, renderer, media engine, cloud service, automatic updater or public release:
+
+| Slice | Scope | Acceptance |
+| --- | --- | --- |
+| A — Production runtime | Build static React assets, serve the editor and connection bootstrap from the local server without Vite, package the Node server and resolve runtime dependencies (including portable Git) | Runs without Vite or pnpm |
+| B — Native shell | Tauri 2 window, Rust process supervision and authenticated local connection | Launches and shuts down cleanly with no orphan processes |
+| C — Native integration | File dialogs, drag-and-drop, application data directories and bundled media tools | Import, edit, save and export |
+| D — Windows installer | Windows x64 installer, application icon, Start menu and CI build artifacts | Install and run on a clean Windows machine |
+
+Internal experimental artifacts are labeled as such and are not supported releases. Production containment, provider terms, binary/license notices, Gate 6 acceptance and the release prerequisites below still apply before any distribution.
+
 ## Delivery and acceptance
 
-After Phase 0: (1) Tauri shell + Node sidecar with source parity and supervised lifecycle; (2) native incremental import and resource handling, preserving [OpenCut audit](opencut-reuse-audit.md) slices; (3) minimal project library/open/close and relink/portability. Coordinate file picker/drop with packaging; keep the smallest vertical slice. No installer or runtime architecture changes on Phase 0 main before exit. Isolated ADR-D02 feasibility harness is permitted outside production workspace and CI.
+Under the 2026-12-16 amendment, slices (A)–(D) may be developed experimentally before Gate 6 closure; release acceptance still follows Phase 0: (1) Tauri shell + Node sidecar with source parity and supervised lifecycle; (2) native incremental import and resource handling, preserving [OpenCut audit](opencut-reuse-audit.md) slices; (3) minimal project library/open/close and relink/portability. Coordinate file picker/drop with packaging; keep the smallest vertical slice. No installer is published and no production runtime architecture is changed on Phase 0 main before exit beyond the approved experimental packaging work. Isolated ADR-D02 feasibility harness is permitted outside production workspace and CI.
 
 Release prerequisites: exact toolchain/runtime and binary pins, checksums, SBOM/third-party notices and license/codec audit; WebView2 installation mode and missing-runtime recovery; clean Windows install without developer tools; measure compressed installer, installed size, additional runtime download and cold/warm startup separately, including Node, FFmpeg, Git if required, provider dependencies and WebView2; verify Defender behavior on exact artifacts (no bypass or exclusions as acceptance); assess signing, offline operation, permissions, single writer, cancellation, crash recovery, original hashes and existing reference hardware budgets. No numeric installer cap is asserted until measured and reviewed. No supported release or automatic updater authorized by this ADR.
 
