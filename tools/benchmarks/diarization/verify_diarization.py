@@ -42,8 +42,8 @@ def verify(metrics_path: Path = DEFAULT_METRICS, readme_path: Path = DEFAULT_REA
     data = json.loads(raw_metrics)
     _check_finite(data, "diarization_metrics", errors)
 
-    if data.get("schema_version") != 1:
-        errors.append("schema_version must be 1")
+    if data.get("schema_version") != 2:
+        errors.append("schema_version must be 2")
 
     priv = data.get("privacy_and_scope", {})
     if priv.get("anonymous_project_local_labels") is not True:
@@ -51,7 +51,7 @@ def verify(metrics_path: Path = DEFAULT_METRICS, readme_path: Path = DEFAULT_REA
     if priv.get("face_recognition_used") is not False:
         errors.append("face_recognition_used must be false")
 
-    # 1. Verify all 5 upstream ONNX provenance SHA-256 hashes & MiB sizes
+    # 1. Verify all 5 upstream ONNX provenance SHA-256 hashes, MiB sizes, and licenses
     prov = data.get("upstream_provenance", [])
     if len(prov) < 5:
         errors.append(f"expected at least 5 upstream_provenance entries, got {len(prov)}")
@@ -65,8 +65,10 @@ def verify(metrics_path: Path = DEFAULT_METRICS, readme_path: Path = DEFAULT_REA
             errors.append(f"invalid size_bytes for {item.get('id')}: {sb!r}")
         elif sm != round(sb / 1048576, 2):
             errors.append(f"{item.get('id')}: size_mib={sm} != {round(sb / 1048576, 2)}")
+        if not item.get("weight_license") or not item.get("conversion_license"):
+            errors.append(f"{item.get('id')}: missing weight_license or conversion_license")
 
-    # 2. Verify pipelines, DER sum invariant, RTF recomputation, and README reconciliation
+    # 2. Verify pipelines, per-run invariants, ALL recomputed summary aggregates, and README reconciliation
     pipes = {p["id"]: p for p in data.get("pipelines", [])}
     if len(pipes) < 5:
         errors.append(f"expected 5 pipelines, got {len(pipes)}")
@@ -94,32 +96,61 @@ def verify(metrics_path: Path = DEFAULT_METRICS, readme_path: Path = DEFAULT_REA
             c = r["collar_025"]
             if any(c[m] < 0 for m in ("der_pct", "missed_pct", "false_alarm_pct", "confusion_pct")):
                 errors.append(f"{pid}/{k}: negative DER component")
+            if r.get("collar_000_der_pct", -1) < 0:
+                errors.append(f"{pid}/{k}: negative or missing collar_000_der_pct")
             sum_der = round(c["missed_pct"] + c["false_alarm_pct"] + c["confusion_pct"], 2)
             if abs(c["der_pct"] - sum_der) > 0.02:
                 errors.append(f"{pid}/{k}: der_pct={c['der_pct']} != M+FA+C={sum_der}")
+
+        # Recompute EVERY aggregate summary metric from individual runs
+        zke_mix = [r for r in runs if r["lang"] in ("zh", "ko", "en") and r["condition"] == "mixed"]
+        zke_hd = [r for r in runs if r["lang"] in ("zh", "ko", "en") and r["condition"] == "hdemucs"]
+        zke_all = zke_mix + zke_hd
+        agg_checks = [
+            ("mean_zke_mixed_der_pct", round(sum(r["collar_025"]["der_pct"] for r in zke_mix) / len(zke_mix), 2)),
+            ("mean_zke_hdemucs_der_pct", round(sum(r["collar_025"]["der_pct"] for r in zke_hd) / len(zke_hd), 2)),
+            ("zke_exact_speaker_count", sum(1 for r in zke_all if r["collar_025"]["exact_speaker_count"])),
+            ("zke_total_runs", len(zke_all)),
+            ("all_exact_speaker_count", sum(1 for r in runs if r["collar_025"]["exact_speaker_count"])),
+            ("all_total_runs", len(runs)),
+            (
+                "mean_zke_cross_scene_pct",
+                round(sum(r["collar_025"]["cross_scene_consistency_pct"] for r in zke_all) / len(zke_all), 1),
+            ),
+            (
+                "mean_zke_reassignments",
+                round(sum(r["collar_025"]["reassignments_needed"] for r in zke_all) / len(zke_all), 2),
+            ),
+            ("mean_all_rtf_cpu", round(sum(r["rtf_cpu"] for r in runs) / len(runs), 4)),
+        ]
+        for field, expected_val in agg_checks:
+            if p.get(field) != expected_val:
+                errors.append(f"{pid}: aggregate {field}={p.get(field)} != recomputed {expected_val}")
 
         # Reconcile summary table row in README.md
         expected_row = (
             f"| `{pid}` | {p['total_footprint_mib']:.2f} | {p['mean_zke_mixed_der_pct']:.2f} | "
             f"{p['mean_zke_hdemucs_der_pct']:.2f} | {p['zke_exact_speaker_count']}/{p['zke_total_runs']} | "
-            f"{p['mean_zke_cross_scene_pct']:.1f} | {p['mean_zke_reassignments']:.2f} | "
-            f"{p['mean_all_rtf_cpu']:.4f} | {p['peak_host_ws_gib']:.3f} |"
+            f"{p['all_exact_speaker_count']}/{p['all_total_runs']} | {p['mean_zke_cross_scene_pct']:.1f} | "
+            f"{p['mean_zke_reassignments']:.2f} | {p['mean_all_rtf_cpu']:.4f} | {p['peak_host_ws_gib']:.3f} |"
         )
         if expected_row not in raw_readme:
             errors.append(f"README summary row mismatch for {pid}: expected {expected_row}")
 
-    # 3. Reconcile selected pipeline per-fixture breakdown in README.md
+    # 3. Reconcile selected pipeline per-fixture breakdown (including 0ms collar DER) in README.md
     if "pyannote3_int8+campplus" in pipes:
         for r in pipes["pyannote3_int8+campplus"]["runs"]:
             c = r["collar_025"]
             expected_fx = (
                 f"| `{r['fixture_id']}` | `{r['condition']}` | {c['der_pct']:.2f} | "
-                f"{c['missed_pct']:.2f} | {c['false_alarm_pct']:.2f} | {c['confusion_pct']:.2f} | "
-                f"{c['pred_speakers']}/{c['gt_speakers']} | {c['cross_scene_consistency_pct']:.1f} | "
-                f"{c['reassignments_needed']} | {r['rtf_cpu']:.4f} |"
+                f"{r['collar_000_der_pct']:.2f} | {c['missed_pct']:.2f} | {c['false_alarm_pct']:.2f} | "
+                f"{c['confusion_pct']:.2f} | {c['pred_speakers']}/{c['gt_speakers']} | "
+                f"{c['cross_scene_consistency_pct']:.1f} | {c['reassignments_needed']} | {r['rtf_cpu']:.4f} |"
             )
             if expected_fx not in raw_readme:
-                errors.append(f"README selected breakdown row mismatch for {r['fixture_id']}/{r['condition']}: expected {expected_fx}")
+                errors.append(
+                    f"README selected breakdown row mismatch for {r['fixture_id']}/{r['condition']}: expected {expected_fx}"
+                )
 
     return errors
 

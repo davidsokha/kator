@@ -39,6 +39,18 @@ class VerifyDiarizationTests(unittest.TestCase):
         errs = self._run_with(m, self.readme)
         self.assertTrue(any("!= M+FA+C=" in e for e in errs))
 
+    def test_rejects_aggregate_summary_drift(self) -> None:
+        m = copy.deepcopy(self.metrics)
+        m["pipelines"][0]["mean_zke_mixed_der_pct"] = 12.34
+        errs = self._run_with(m, self.readme)
+        self.assertTrue(any("aggregate mean_zke_mixed_der_pct=" in e for e in errs))
+
+    def test_rejects_all_speaker_count_drift(self) -> None:
+        m = copy.deepcopy(self.metrics)
+        m["pipelines"][0]["all_exact_speaker_count"] = 8
+        errs = self._run_with(m, self.readme)
+        self.assertTrue(any("aggregate all_exact_speaker_count=" in e for e in errs))
+
     def test_rejects_rtf_mismatch(self) -> None:
         m = copy.deepcopy(self.metrics)
         m["pipelines"][0]["runs"][0]["rtf_cpu"] = 0.9999
