@@ -10,6 +10,7 @@ import {
   type TemplateLayout,
   type TemplateProps,
 } from '@kator/core';
+import { resolveRuntimeTool } from '../runtime-tools.js';
 
 /**
  * Rasterizes a core template layout with FFmpeg into a transparent PNG of the stage size. Text
@@ -132,7 +133,7 @@ const drawtextChecks = new Map<string, Promise<void>>();
  * Confirms this FFmpeg has `drawtext` with the options templates rely on (`textfile`,
  * `expansion`, `y_align`) before any template is drawn. Checked once per binary.
  */
-export function assertDrawtextAvailable(ffmpegBin = 'ffmpeg'): Promise<void> {
+export function assertDrawtextAvailable(ffmpegBin = resolveRuntimeTool('ffmpeg')): Promise<void> {
   let check = drawtextChecks.get(ffmpegBin);
   if (!check) {
     check = new Promise<void>((resolve, reject) => {

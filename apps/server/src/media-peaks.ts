@@ -7,6 +7,7 @@ import { derivableMediaType, type MediaGrantSigner } from './media-access.js';
 import { AudioSelectionError } from './audio-selection.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { audioKeySuffix, audioMapArg, type PlaybackAudio } from './playback-audio.js';
+import { resolveRuntimeTool } from './runtime-tools.js';
 
 /**
  * Waveform peaks for a project asset, computed once on the server.
@@ -96,7 +97,7 @@ function decodePeaks(
   return new Promise<PeaksResult>((resolve, reject) => {
     // Arguments only, no shell; the locator is an absolute path to a registered asset.
     const child = spawn(
-      'ffmpeg',
+      resolveRuntimeTool('ffmpeg'),
       [
         '-v',
         'error',

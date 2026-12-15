@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { ProjectMetadata } from '@kator/contracts';
 import { rationalTimeToSeconds } from '@kator/core';
 import { derivableMediaType, type MediaGrantSigner } from './media-access.js';
+import { resolveRuntimeTool } from './runtime-tools.js';
 import {
   FRAMES_ALGORITHM_VERSION,
   filmstripArgs,
@@ -81,7 +82,7 @@ export class MediaFrameService {
 
   constructor(options: MediaFrameServiceOptions) {
     this.#cacheDir = options.cacheDir ? path.resolve(options.cacheDir) : null;
-    this.#ffmpeg = options.ffmpegPath ?? 'ffmpeg';
+    this.#ffmpeg = options.ffmpegPath ?? resolveRuntimeTool('ffmpeg');
     this.#maxConcurrent = options.maxConcurrent ?? 2;
     this.#maxQueued = options.maxQueued ?? 32;
     this.#thumbnailTimeoutMs = options.thumbnailTimeoutMs ?? 15_000;

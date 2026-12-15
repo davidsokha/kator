@@ -8,4 +8,5 @@ docs/
 .github/ISSUE_TEMPLATE/
 *.md
 apps/web/e2e/.results/
+apps/web/e2e/.results-production/
 packages/kator-core/src/template-font.ts

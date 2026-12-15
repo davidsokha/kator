@@ -21,6 +21,7 @@ import { createRationalTime } from '@kator/core';
 import { derivableMediaType, type MediaGrantSigner } from './media-access.js';
 import { streamRotation } from './media-import.js';
 import { buildDerivedCacheKey } from './media-proxy.js';
+import { resolveRuntimeTool } from './runtime-tools.js';
 
 /**
  * Stream inventory (ADR-M1-01, M1-B): every relevant stream of a registered original, from one
@@ -317,7 +318,7 @@ export async function probeStreamInventory(
   const target = path.resolve(filePath);
   const stdout = await new Promise<string>((resolve, reject) => {
     execFile(
-      'ffprobe',
+      resolveRuntimeTool('ffprobe'),
       [
         '-v',
         'error',
@@ -383,7 +384,7 @@ export function probeStreamInventorySync(
   let stdout: string;
   try {
     stdout = execFileSync(
-      'ffprobe',
+      resolveRuntimeTool('ffprobe'),
       [
         '-v',
         'error',

@@ -12,7 +12,7 @@ Official identity: `kator.app` · [GitHub organization](https://github.com/kator
 
 ## Project status
 
-Experimental Phase 0 source-runnable prototype; no installer or supported release. Gates 1–5 are accepted; Gate 6 integrated acceptance remains open. See the [current gate status and evidence](docs/launch-checklist.md) for acceptance and outstanding blockers. The first milestone is an integrated import, agent proposal, manual refinement and verified MP4 export workflow; that complete editor workflow is not yet accepted.
+Experimental Phase 0 source-runnable prototype; experimental desktop packaging development is permitted by the 2026-12-16 amendment to [ADR-D01](docs/adr-d01-native-desktop.md), but no installer or supported release exists. Gates 1–5 are accepted; Gate 6 integrated acceptance remains open and is still required for release approval. See the [current gate status and evidence](docs/launch-checklist.md) for acceptance and outstanding blockers. The first milestone is an integrated import, agent proposal, manual refinement and verified MP4 export workflow; that complete editor workflow is not yet accepted.
 
 ## What works today
 
@@ -33,18 +33,18 @@ Experimental Phase 0 source-runnable prototype; no installer or supported releas
 - Scoped provider-to-UI routing; 31 owner-approved visual baselines in total (24 from Gate 4, seven from Gate 5).
 - Kator-owned, revision-bound FFmpeg MP4 export from registered originals and templates, with progress, cancellation and no-overwrite publication. Basic real-media and template export tests pass; exact frame counts, full composition parity and integrated acceptance remain outstanding.
 
-The isolated OpenFilm harness is historical feasibility evidence, not the active exporter. The bounded Gate 5 economy workflow is accepted; the complete integrated editor demonstration, provider use outside the restricted test gateway, physical hardware and security/privacy/recovery acceptance remain open. See the [launch checklist](docs/launch-checklist.md). Desktop packaging follows Phase 0: Tauri 2 with Rust infrastructure and a Node.js 22 sidecar is the target ([desktop ADR](docs/adr-d01-native-desktop.md)); [playback feasibility](docs/adr-d02-playback-feasibility.md) remains open.
+The isolated OpenFilm harness is historical feasibility evidence, not the active exporter. The bounded Gate 5 economy workflow is accepted; the complete integrated editor demonstration, provider use outside the restricted test gateway, physical hardware and security/privacy/recovery acceptance remain open. See the [launch checklist](docs/launch-checklist.md). Experimental desktop packaging now proceeds in parallel with open Gate 6 work under the [2026-12-16 amendment to ADR-D01](docs/adr-d01-native-desktop.md#amendment--experimental-desktop-packaging-2026-12-16): Tauri 2 with Rust infrastructure and a Node.js 22 sidecar remains the target; Gate 6 is still required for release approval. [Playback feasibility](docs/adr-d02-playback-feasibility.md) remains open.
 
 ## Run from source
 
-Requires Node.js 22 (at least 22.18.0), pnpm 11.20.0, Git, and FFmpeg with ffprobe on PATH. Subtitle preview and export require an FFmpeg build with libass. From the repository root:
+Building and developing from source require Node.js 22 (at least 22.18.0), pnpm 11.20.0, Git, and FFmpeg with ffprobe on PATH. Subtitle preview and export require an FFmpeg build with libass. From the repository root:
 
 ```sh
 pnpm install
 pnpm start
 ```
 
-Open the printed address, then create a project and import media there. New projects are saved in `~/Kator Projects` (`KATOR_PROJECTS_DIR` overrides it).
+`pnpm start` builds the workspace and runs the local server serving the production React assets; the editor is served by Kator at the printed address, with no Vite dev server or pnpm needed by the running application. Open that address, then create a project and import media there. New projects are saved in `~/Kator Projects` (`KATOR_PROJECTS_DIR` overrides it).
 
 To create a project from a whole folder instead:
 
@@ -52,11 +52,31 @@ To create a project from a whole folder instead:
 pnpm kator "path/to/My Film.kator" --media path/to/footage
 ```
 
-Use a new or empty project folder. Run the editor command printed by the server in a second terminal, using the same shell/environment variable syntax appropriate to your OS, and open the printed browser address. Keep both processes running. To reopen later:
+Use a new or empty project folder. Kator creates the project and serves the editor itself; open the printed editor address. Keep that process running. To reopen later:
 
 ```sh
 pnpm kator "path/to/My Film.kator"
 ```
+
+### Experimental desktop runtime staging (Windows x64 first)
+
+PR A stages the production runtime layout under `build/runtime` without Vite, pnpm workspace links or an installer. This is experimental packaging development permitted by the [ADR-D01 amendment](docs/adr-d01-native-desktop.md#amendment--experimental-desktop-packaging-2026-12-16); Gate 6 remains required for release approval. Pinned Node.js `22.23.2` and MinGit `2.56.1.2` archives are downloaded and checksum-verified by `pnpm runtime:tools`; the staged runtime is started with only its bundled Node.js and Git on a minimal `PATH`. Bundled FFmpeg/ffprobe and the Tauri shell are later slices (PR B–D).
+
+```sh
+pnpm runtime:tools     # verify and cache pinned Node.js + MinGit archives for win32-x64
+pnpm package:runtime   # build and stage build/runtime with resolved workspace dependencies
+pnpm verify:runtime    # launch the staged runtime and check static editor + authenticated API
+```
+
+`node apps/server/dist/kator.js --editor` also serves the built `apps/web/dist` assets directly after `pnpm build`. The Vite dev server remains available only for browser development and the Playwright regression suite; it is not started by the `kator` runtime. The browser connection bootstrap is explicitly opted into by the local launcher and disabled by default for headless or agent-only server use.
+
+Run the production-served browser smoke test against the built editor with:
+
+```sh
+pnpm --filter @kator/web test:e2e:production
+```
+
+Set `KATOR_E2E_BROWSER_CHANNEL=chrome` to use an installed Chrome instead of Playwright's bundled Chromium.
 
 Files directly inside the media folder are linked in place. Video and image clips are placed end to end at the first video's frame rate; audio files are registered but not placed automatically. More media can be added later with Import in the editor. Runtime and recovery state live outside the project folder (`KATOR_STATE_DIR` overrides the location). Preview proxies for long or Matroska sources are built in the background with visible progress. They are kept in a 512 MiB cache in the operating system temporary folder by default. Set `KATOR_MEDIA_CACHE_PROFILE=extended` to use a 2 GiB cache on physical storage under the runtime folder (or `KATOR_MEDIA_CACHE_DIR` for another root outside the project; each project gets its own folder under it). A RAM-backed or in-project location is refused and the default is used. The launcher defaults to manual editing. To enable Codex or Claude for a controlled source run, use the [native provider launcher instructions](tests/gate-3-harness/README.md#launch-kator-with-native-provider-profiles). The editor lists the providers configured by the connected server. The controlled launcher allows two turns per provider per launch, including resume, with a 25-second timeout per turn. Sending a prompt still requires consent in the editor.
 

@@ -189,27 +189,30 @@ export function App() {
   const turnStartedAtRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!import.meta.env.DEV || typeof window === 'undefined') {
+    if (typeof window === 'undefined') {
       return undefined;
     }
 
     let cancelled = false;
-    const wantsLocalFixture = isLocalFixtureRequested(window.location.search, true);
+    if (import.meta.env.DEV) {
+      const wantsLocalFixture = isLocalFixtureRequested(window.location.search, true);
+      void fetch('/__kator-dev-media/manifest.json')
+        .then(async (response) => {
+          if (!response.ok) return null;
+          return (await response.json()) as { items?: DevLocalMediaEntry[] };
+        })
+        .then((payload) => {
+          if (cancelled || !payload || !Array.isArray(payload.items)) return;
+          setDevMediaEntries(payload.items);
+          if (wantsLocalFixture) {
+            setLocalFixture(buildLocalMediaWorkspaceView(payload.items));
+          }
+        })
+        .catch(() => {});
+    }
 
-    void fetch('/__kator-dev-media/manifest.json')
-      .then(async (response) => {
-        if (!response.ok) return null;
-        return (await response.json()) as { items?: DevLocalMediaEntry[] };
-      })
-      .then((payload) => {
-        if (cancelled || !payload || !Array.isArray(payload.items)) return;
-        setDevMediaEntries(payload.items);
-        if (wantsLocalFixture) {
-          setLocalFixture(buildLocalMediaWorkspaceView(payload.items));
-        }
-      })
-      .catch(() => {});
-
+    // Served by the Kator server itself in the packaged/production runtime (Vite serves the same
+    // same-origin route in development). The response carries the capability token to the page.
     void fetch('/__kator-dev-server/connection.json')
       .then(async (response) => {
         if (!response.ok) return null;

@@ -99,6 +99,11 @@ import {
   resolveContainedPath,
   verifyCapabilityToken,
 } from './security.js';
+import {
+  CONNECTION_BOOTSTRAP_ROUTES,
+  WEB_SECURITY_HEADERS,
+  tryServeWebAsset,
+} from './web-assets.js';
 
 export {
   assertLoopbackHost,
@@ -172,6 +177,13 @@ export interface ServerRuntimeConfig {
   readonly port: number;
   readonly capabilityToken: string;
   readonly allowedOriginsPorts: readonly number[];
+  /** Built React assets served read-only by this local server. */
+  readonly webRoot?: string | undefined;
+  /**
+   * Explicit opt-in for the same-origin connection bootstrap. Only the local browser runtime
+   * launcher enables it together with webRoot; headless server and agent runtimes keep it off.
+   */
+  readonly connectionBootstrap?: boolean | undefined;
 }
 
 export interface LocalServerHandle {
@@ -187,6 +199,8 @@ export function createDefaultServerConfig(
   port = 4173,
   capabilityToken = createLoopbackCapabilityToken(),
   allowedOriginsPorts: readonly number[] = [port, 5173],
+  webRoot?: string,
+  connectionBootstrap = false,
 ): ServerRuntimeConfig {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`Invalid TCP port: ${String(port)}`);
@@ -196,6 +210,8 @@ export function createDefaultServerConfig(
     port,
     capabilityToken,
     allowedOriginsPorts,
+    ...(webRoot ? { webRoot: path.resolve(webRoot) } : {}),
+    ...(connectionBootstrap ? { connectionBootstrap: true } : {}),
   };
 }
 
@@ -1550,6 +1566,63 @@ export function handleLocalRequest(
     res.writeHead(204, preflightHeaders);
     res.end();
     return;
+  }
+
+  // The built editor is served by this same loopback origin. The bootstrap route is the only
+  // unauthenticated data response, and only when the launcher explicitly opts into serving both
+  // the static editor and its bootstrap. Headless and agent-facing servers keep it disabled.
+  const requestPath = req.url?.split('?')[0] ?? '/';
+  if (CONNECTION_BOOTSTRAP_ROUTES.has(requestPath)) {
+    if (!config.webRoot || config.connectionBootstrap !== true) {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const fetchSite = req.headers['sec-fetch-site'];
+    const normalizedFetchSite =
+      typeof fetchSite === 'string' ? fetchSite.trim().toLowerCase() : undefined;
+    const origin = req.headers.origin?.trim().toLowerCase();
+    const expectedOrigin = `http://${req.headers.host?.trim().toLowerCase() ?? ''}`;
+    if (
+      (normalizedFetchSite !== undefined &&
+        normalizedFetchSite !== 'same-origin' &&
+        normalizedFetchSite !== 'none') ||
+      (origin !== undefined && origin !== '' && origin !== expectedOrigin)
+    ) {
+      writeJson(res, 403, { error: 'FORBIDDEN_ORIGIN' });
+      return;
+    }
+    const baseOrigin = `http://${formatLoopbackHostForUrl(config.host)}:${String(actualPort)}`;
+    const payload = JSON.stringify({
+      serverUrl: baseOrigin,
+      projectId: runtime?.projectManager.readState().metadata.projectId ?? '',
+      token: config.capabilityToken,
+    });
+    res.writeHead(200, {
+      ...WEB_SECURITY_HEADERS,
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-length': String(Buffer.byteLength(payload)),
+    });
+    if (req.method === 'HEAD') res.end();
+    else res.end(payload);
+    return;
+  }
+  if (config.webRoot) {
+    try {
+      if (tryServeWebAsset(req, res, config.webRoot)) return;
+    } catch (error) {
+      if (!res.headersSent) {
+        const message = redactSensitiveText(error instanceof Error ? error.message : String(error));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      } else {
+        res.destroy();
+      }
+      return;
+    }
   }
 
   // 540p short-GOP editing proxy using the same per-asset grant as the media route.
