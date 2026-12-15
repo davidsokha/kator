@@ -1,7 +1,6 @@
 import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import './ui/tokens.css';
-import './ui/shell.css';
 import './ui/primitives.css';
 import './editor/editor.css';
 import './editor/reel.css';

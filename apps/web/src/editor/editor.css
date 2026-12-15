@@ -1193,24 +1193,6 @@
   white-space: nowrap;
 }
 
-/* Agent grouped sections */
-.kator-agent-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kator-space-2);
-  padding: var(--kator-space-2);
-  border: none;
-  border-radius: var(--kator-radius-sm);
-  background-color: var(--kator-surface-base);
-}
-
-.kator-agent-section__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kator-space-2);
-}
-
 .kator-field .kator-select-trigger {
   border: 1px solid var(--kator-border-strong);
   background-color: var(--kator-surface-input);
@@ -1245,17 +1227,6 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
-}
-
-.kator-chat-settings {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kator-space-2);
-  padding: var(--kator-space-2) var(--kator-space-3) var(--kator-space-3);
-  background-color: var(--kator-surface-base);
-  flex-shrink: 0;
-  max-height: 280px;
-  overflow: auto;
 }
 
 .kator-chat-thread {
@@ -1449,23 +1420,6 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--kator-space-2);
-}
-
-.kator-chat-proposal__status {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--kator-size-base);
-  color: var(--kator-text-muted);
-}
-
-.kator-chat-proposal__status--applied {
-  color: var(--kator-status-success);
-}
-
-.kator-chat-proposal__status--stale,
-.kator-chat-proposal__status--invalid {
-  color: var(--kator-status-warning);
 }
 
 .kator-chat-proposal__summary {
@@ -2376,12 +2330,6 @@
 /* Tighter still: the total length gives way; the timeline shows it too. */
 @container (max-width: 400px) {
   .kator-preview-transport__side > .kator-muted {
-    display: none;
-  }
-}
-
-@container (max-width: 480px) {
-  .kator-preview-transport__fps {
     display: none;
   }
 }

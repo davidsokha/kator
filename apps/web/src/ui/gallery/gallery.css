@@ -109,6 +109,13 @@
   border: 1px solid var(--kator-border-subtle);
 }
 
+.kator-gallery__surface {
+  padding: var(--kator-space-2);
+  border-radius: var(--kator-radius-sm);
+  border: 1px solid var(--kator-border-subtle);
+  background-color: var(--kator-surface-base);
+}
+
 .kator-gallery__stage-mark {
   display: inline-flex;
   align-items: center;

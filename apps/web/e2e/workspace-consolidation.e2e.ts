@@ -117,6 +117,25 @@ test.describe('PR C workspace consolidation', () => {
     await expect(page.getByRole('menuitem', { name: 'Video or picture' })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Sound' })).toBeVisible();
     await page.keyboard.press('Escape');
+
+    // F-11: Compact 22x22px track-row toggles maintain >= 2px target spacing without overlap.
+    const toggles = page
+      .locator('.kator-timeline-track-header__toggles')
+      .first()
+      .locator('.kator-track-toggle');
+    const toggleCount = await toggles.count();
+    expect(toggleCount).toBeGreaterThanOrEqual(2);
+    const boxes = await Promise.all(
+      Array.from({ length: toggleCount }, (_, idx) => toggles.nth(idx).boundingBox()),
+    );
+    for (let i = 0; i < boxes.length; i += 1) {
+      const box = boxes[i]!;
+      expect(Math.round(box.width)).toBe(22);
+      expect(Math.round(box.height)).toBe(22);
+      if (i > 0) {
+        expect(box.x - (boxes[i - 1]!.x + boxes[i - 1]!.width)).toBeGreaterThanOrEqual(2);
+      }
+    }
   });
 
   test('PR D (F-06 & F-12): Captions panel keeps Khmer Find unclipped and rows accessible with Style and Find open at 1280x800 and 900x670', async ({

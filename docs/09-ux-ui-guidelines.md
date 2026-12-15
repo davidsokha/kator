@@ -52,7 +52,7 @@ Use semantic CSS variables for surface, text, muted text, input, hover, selectio
 | Weight | 400 reading and values, 500 controls and names, 600 titles, section labels and the main action; nothing heavier. Section labels are sentence case, not uppercase |
 | Numeric type | 14 px timecode; the interface font with tabular numerals, never a monospace font (owner decision 2026-12-13) |
 | Icons | 12 px tiny glyphs, 16 dense, 20 default, 24 emphasis, 32/48 empty states |
-| Controls | 28 px compact, 32 px default, 40 px prominent; larger hit targets where needed |
+| Controls | 28 px compact (`sm`), 32 px default (`md`), 40 px prominent (`lg`); `22×22 px` compact track-row toggles (`F-11`, `gap: 2px` inside `40 px` min-height track rows with `:focus-visible` outline) |
 | Motion | 120–160 ms for appropriate chrome transitions; respect reduced motion |
 
 Follow BRAND.md for Inter/system fallback and Khmer support; verify font licensing before bundling. Use the selected Phosphor React icon family (`2.1.10`) in its bold line weight, except playback transport controls (play, pause, stop, step, skip), which use the fill weight (owner decision 2026-12-13); do not otherwise mix icon styles or add redundant icon dependencies. Each icon-only control has an accessible name and a useful tooltip. Use spacing and tonal surfaces before borders. Panels are separated by a single 1 px low-contrast line (`--kator-border-subtle`), with a wider invisible grab area on resizable ones; do not add a second line inside a panel header or toolbar. Buttons have no visible border: fill shows the kind, hover and pressed state, and the focus outline stays (owner decision 2026-12-13). No colored state stripes (border-left/bottom, inset shadow bars or pseudo-element bars); use fill, text, icon or full outline. Timeline playheads, rulers, trim handles, waveforms and markers are functional geometry, not decorative state stripes. Focus rings must remain visible.
@@ -63,16 +63,16 @@ Keep reusable primitives in apps/web/src/ui/ during Phase 0. Wrap UI SDK beta AP
 
 | Family | Shared responsibilities |
 | --- | --- |
-| Button / IconButton / ToggleButton | Primary, secondary, ghost, danger; sizes, disabled/loading, accessible labels, pressed state |
-| Input / Select / ScrubbableNumber / ColorPicker | Labels, parsing, bounds, units, keyboard entry, validation, commit/cancel |
-| Tabs / Toolbar / CommandPalette | Common action registry and shortcuts; implement command palette only if needed |
-| Panel / PanelHeader / SplitPane | Resize limits, collapse, persistence, accessible resize alternative |
-| Dialog / Popover / Tooltip / ContextMenu | Focus trap for modal dialogs, Escape, close policy, focus restoration, viewport positioning |
-| Toast / Progress / StatusIndicator | Real backend events, compact feedback, accessible live announcements |
-| Timeline / Clip / TrackHeader / Transport / TimecodeInput | Domain-specific controls; reuse existing editor first |
-| AgentThread / ToolExecution / ApprovalRequest / RevisionDiff | Persistent session presentation, meaningful actions, proposals and conflicts |
+| Button / IconButton / ToggleButton | Primary, secondary, ghost, danger, export; `sm`/`md`/`lg` (`28`/`32`/`40 px`), disabled/loading, accessible labels, pressed state |
+| Input / SearchField / Select / NumberInput / NumberField / RangeField / CheckField | Labels, parsing, bounds, units, Khmer-safe line-height (`1.5`), keyboard entry, validation, commit/cancel |
+| Tabs / Segmented / DropdownMenu | `underline`/`segmented`/`bar` tabs, per-option disabled `Segmented`, keyboard-accessible menus |
+| PanelHeader / SplitHandle / Section / `.kator-spacer` | Resize limits, collapse persistence, accessible resize alternative, divided collapsible sections |
+| Modal / Popover / ContextMenuGroup | Focus trap for modal dialogs, Escape arbitration, focus restoration, viewport positioning |
+| StatusBadge / InlineError / Notice / Progress / EmptyState | Real backend events, compact feedback, accessible live announcements |
+| Timeline / Clip / TrackHeader / PreviewMonitor / Transport | Domain-specific controls; reuse existing editor first |
+| AgentChatPanel / ProposalReviewPanel | Persistent session presentation, meaningful actions, `Segmented` Before/After review, proposals and conflicts |
 
-Use semantic HTML and native controls when sufficient. Avoid nested interactive elements, arbitrary inline layout overrides and feature-local duplicates. Dynamic coordinate styles for timeline positions are allowed. Native shortcuts, browser accessibility and supported UI SDK behaviors are preferred to reimplementing generic interaction logic.
+Use semantic HTML and native controls when sufficient. Avoid nested interactive elements, arbitrary inline layout overrides and feature-local duplicates. Dynamic coordinate styles for timeline positions are allowed. Native shortcuts, browser accessibility and supported UI SDK behaviors are preferred to reimplementing generic interaction logic. A dev-only component gallery (`?gallery=1`, gated behind `import.meta.env.DEV`) and automated CSS guardrails in `apps/web/src/ui/design-system.test.tsx` enforce token usage and prevent bare primitive selector duplication outside `primitives.css`.
 
 ## 5. Editing interaction contract
 
