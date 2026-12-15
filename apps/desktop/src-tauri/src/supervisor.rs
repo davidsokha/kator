@@ -1,17 +1,17 @@
 use serde::{Deserialize, Serialize};
 use std::env;
-use std::fs;
-use std::io::{BufRead, BufReader};
-use std::net::TcpListener;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
+const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const STDERR_TAIL_LIMIT: usize = 8 * 1024;
+const DESKTOP_READY_PREFIX: &str = "KATOR_DESKTOP_READY ";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,13 +21,14 @@ pub struct ConnectionInfo {
     pub token: String,
 }
 
-/// Owns the single Node.js sidecar and its Windows Job Object. Dropping or stopping it closes
-/// the job, which terminates any process tree the sidecar created, even if the shell crashes.
+/// Owns the single Node.js sidecar and its Windows Job Object. Stopping asks the server over
+/// stdin to run its orderly shutdown callback first, then force-kills on a bounded timeout.
+/// Dropping the job handle also terminates any remaining process tree if the shell crashes.
 pub struct SidecarSupervisor {
     child: Child,
+    stdin: Option<ChildStdin>,
     job: Option<JobHandle>,
     connection: ConnectionInfo,
-    connection_file: PathBuf,
     stopped: bool,
 }
 
@@ -65,37 +66,22 @@ impl SidecarSupervisor {
             ));
         }
 
-        let port = reserve_loopback_port()?;
         let mut command = Command::new(&node);
         command
             .arg(&server_entry)
+            // Port 0 lets the OS assign a free port without a reserve/release race.
             .arg("--port")
-            .arg(port.to_string())
+            .arg("0")
             .arg("--editor")
             .arg("--no-connection-bootstrap")
+            .arg("--desktop-control")
             .env("KATOR_RUNTIME_ROOT", &runtime_root)
             .env("KATOR_PACKAGED_RUNTIME", "1")
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("Could not start the bundled Node.js sidecar: {error}"))?;
-        let job = match JobHandle::create().and_then(|job| job.assign(&child).map(|()| job)) {
-            Ok(job) => job,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error);
-            }
-        };
+        let (mut child, job) = spawn_in_job(&mut command)?;
+        let stdin = child.stdin.take();
 
         let stderr_tail = Arc::new(Mutex::new(String::new()));
         let stderr = child.stderr.take();
@@ -134,19 +120,38 @@ impl SidecarSupervisor {
             }
         });
 
-        let mut announced_url: Option<String> = None;
-        let mut connection_file: Option<PathBuf> = None;
         loop {
             match line_receiver.recv_timeout(READY_TIMEOUT) {
                 Ok(line) => {
-                    if let Some(value) = line.strip_prefix("Kator server listening on ") {
-                        announced_url = Some(value.trim().to_string());
-                    } else if let Some(value) = line.strip_prefix("Connection file: ") {
-                        connection_file = Some(PathBuf::from(value.trim()));
+                    let Some(payload) = line.strip_prefix(DESKTOP_READY_PREFIX) else {
+                        continue;
+                    };
+                    let connection: ConnectionInfo = match serde_json::from_str(payload) {
+                        Ok(connection) => connection,
+                        Err(error) => {
+                            stop_child(&mut child);
+                            return Err(format!("Invalid sidecar ready message: {error}"));
+                        }
+                    };
+                    let loopback_url = connection
+                        .server_url
+                        .strip_prefix("http://127.0.0.1:")
+                        .and_then(|port| port.parse::<u16>().ok())
+                        .is_some_and(|port| port > 0);
+                    if !loopback_url || connection.token.trim().is_empty() {
+                        stop_child(&mut child);
+                        return Err(
+                            "The sidecar ready message is not an authenticated loopback endpoint"
+                                .to_string(),
+                        );
                     }
-                    if announced_url.is_some() && connection_file.is_some() {
-                        break;
-                    }
+                    return Ok(Self {
+                        child,
+                        stdin,
+                        job: Some(job),
+                        connection,
+                        stopped: false,
+                    });
                 }
                 Err(error) => {
                     let _ = child.kill();
@@ -171,43 +176,6 @@ impl SidecarSupervisor {
                 }
             }
         }
-
-        let connection_file =
-            connection_file.ok_or_else(|| "Missing connection file".to_string())?;
-        let raw = match fs::read_to_string(&connection_file) {
-            Ok(raw) => raw,
-            Err(error) => {
-                stop_child(&mut child, &connection_file);
-                return Err(format!(
-                    "Could not read the sidecar connection file: {error}"
-                ));
-            }
-        };
-        let connection: ConnectionInfo = match serde_json::from_str(&raw) {
-            Ok(connection) => connection,
-            Err(error) => {
-                stop_child(&mut child, &connection_file);
-                return Err(format!("Invalid sidecar connection file: {error}"));
-            }
-        };
-        let local_loopback = connection.server_url.starts_with("http://127.0.0.1:");
-        let url_matches = announced_url
-            .as_deref()
-            .is_none_or(|announced| announced == connection.server_url);
-        if !local_loopback || connection.token.trim().is_empty() || !url_matches {
-            stop_child(&mut child, &connection_file);
-            return Err(
-                "The sidecar connection is not an authenticated loopback endpoint".to_string(),
-            );
-        }
-
-        Ok(Self {
-            child,
-            job: Some(job),
-            connection,
-            connection_file,
-            stopped: false,
-        })
     }
 
     pub fn server_url(&self) -> &str {
@@ -223,11 +191,31 @@ impl SidecarSupervisor {
             return;
         }
         self.stopped = true;
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let mut exited_cleanly = false;
+        if let Some(mut stdin) = self.stdin.take() {
+            let _ = stdin.write_all(b"shutdown\n");
+            let _ = stdin.flush();
+            drop(stdin);
+            let deadline = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT;
+            while Instant::now() < deadline {
+                match self.child.try_wait() {
+                    Ok(Some(_)) => {
+                        exited_cleanly = true;
+                        break;
+                    }
+                    Ok(None) => thread::sleep(Duration::from_millis(25)),
+                    Err(_) => break,
+                }
+            }
+        } else if matches!(self.child.try_wait(), Ok(Some(_))) {
+            exited_cleanly = true;
+        }
+        if !exited_cleanly {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
         // Closing the job handle terminates any remaining descendant processes.
         self.job.take();
-        let _ = fs::remove_file(&self.connection_file);
     }
 }
 
@@ -237,10 +225,9 @@ impl Drop for SidecarSupervisor {
     }
 }
 
-fn stop_child(child: &mut Child, connection_file: &Path) {
+fn stop_child(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
-    let _ = fs::remove_file(connection_file);
 }
 
 fn initialization_script_for(connection: &ConnectionInfo) -> Result<String, String> {
@@ -255,13 +242,89 @@ fn initialization_script_for(connection: &ConnectionInfo) -> Result<String, Stri
     ))
 }
 
-fn reserve_loopback_port() -> Result<u16, String> {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|error| format!("Could not reserve a loopback port: {error}"))?;
-    listener
-        .local_addr()
-        .map(|address| address.port())
-        .map_err(|error| format!("Could not read the reserved loopback port: {error}"))
+fn spawn_in_job(command: &mut Command) -> Result<(Child, JobHandle), String> {
+    let job = JobHandle::create()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_SUSPENDED: u32 = 0x0000_0004;
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    }
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return Err(format!(
+                "Could not start the bundled Node.js sidecar: {error}"
+            ));
+        }
+    };
+    if let Err(error) = job.assign(&child).and_then(|()| resume_process(child.id())) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
+    }
+    Ok((child, job))
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn resume_process(pid: u32) -> Result<(), String> {
+    use std::mem::size_of;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+    // SAFETY: snapshot/thread handles are checked and closed on every path; THREADENTRY32 is
+    // initialized with its required size before enumeration.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
+            return Err(format!(
+                "Could not enumerate the suspended sidecar threads: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let mut entry: THREADENTRY32 = std::mem::zeroed();
+        entry.dwSize = u32::try_from(size_of::<THREADENTRY32>())
+            .map_err(|_| "Thread entry is too large".to_string())?;
+        let mut found = Thread32First(snapshot, &raw mut entry) != 0;
+        let mut resumed = 0_u32;
+        while found {
+            if entry.th32OwnerProcessID == pid {
+                let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+                if thread.is_null() {
+                    let error = std::io::Error::last_os_error();
+                    CloseHandle(snapshot);
+                    return Err(format!(
+                        "Could not open the suspended sidecar thread: {error}"
+                    ));
+                }
+                let previous = ResumeThread(thread);
+                CloseHandle(thread);
+                if previous == u32::MAX {
+                    let error = std::io::Error::last_os_error();
+                    CloseHandle(snapshot);
+                    return Err(format!("Could not resume the sidecar process: {error}"));
+                }
+                resumed += 1;
+            }
+            entry.dwSize = u32::try_from(size_of::<THREADENTRY32>())
+                .map_err(|_| "Thread entry is too large".to_string())?;
+            found = Thread32Next(snapshot, &raw mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+        if resumed == 0 {
+            return Err("No suspended sidecar thread was found to resume".to_string());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn resume_process(_pid: u32) -> Result<(), String> {
+    Ok(())
 }
 
 fn resolve_runtime_root() -> Result<PathBuf, String> {
@@ -415,6 +478,7 @@ impl Drop for JobHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn scratch_dir(label: &str) -> PathBuf {
@@ -428,6 +492,33 @@ mod tests {
         ));
         fs::create_dir_all(&directory).expect("create scratch directory");
         directory
+    }
+
+    #[allow(unsafe_code)]
+    fn process_is_alive(pid: u32) -> bool {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::CloseHandle;
+            use windows_sys::Win32::System::Threading::{
+                GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            };
+            // SAFETY: opens the process for a bounded exit-code query and closes the handle.
+            unsafe {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if handle.is_null() {
+                    return false;
+                }
+                let mut code = 0_u32;
+                let ok = GetExitCodeProcess(handle, &raw mut code);
+                CloseHandle(handle);
+                ok != 0 && code == 259
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = pid;
+            false
+        }
     }
 
     #[test]
@@ -468,5 +559,40 @@ mod tests {
             .expect("missing node must fail");
         assert!(error.contains("Bundled Node.js is missing"));
         fs::remove_dir_all(directory).expect("cleanup scratch directory");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn job_object_kills_descendant_processes_on_close() {
+        let mut command = Command::new("powershell.exe");
+        command
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Process powershell -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 30' -PassThru | Select-Object -ExpandProperty Id",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let (mut child, job) = spawn_in_job(&mut command).expect("spawn managed parent");
+        let stdout = child.stdout.take().expect("parent stdout");
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read descendant pid");
+        let descendant_pid: u32 = line.trim().parse().expect("valid descendant pid");
+        let _ = child.wait();
+        assert!(
+            process_is_alive(descendant_pid),
+            "descendant should be running before the job closes"
+        );
+        drop(job);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && process_is_alive(descendant_pid) {
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            !process_is_alive(descendant_pid),
+            "closing the job object must reap descendant processes"
+        );
     }
 }

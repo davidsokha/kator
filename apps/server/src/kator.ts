@@ -36,7 +36,7 @@ Options:
 function parsePort(value: string | undefined, fallback: number): number {
   if (value === undefined) return fallback;
   const port = Number(value);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`Invalid port: ${value}`);
   }
   return port;
@@ -50,6 +50,7 @@ async function main(): Promise<void> {
       port: { type: 'string' },
       'web-port': { type: 'string' },
       'no-connection-bootstrap': { type: 'boolean' },
+      'desktop-control': { type: 'boolean' },
       editor: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
@@ -58,6 +59,10 @@ async function main(): Promise<void> {
     process.stdout.write(USAGE);
     process.exit(values.help ? 0 : 2);
   }
+  const desktopControl = values['desktop-control'] === true;
+  const status = (text: string) => {
+    (desktopControl ? process.stderr : process.stdout).write(text);
+  };
   const projectDir = positionals[0] ? path.resolve(positionals[0]) : null;
   if (!projectDir && values.media) throw new Error('--media needs a project folder to create.');
   const port = parsePort(values.port, 4173);
@@ -91,19 +96,19 @@ async function main(): Promise<void> {
     ({ manager, runtimeDir } = opened);
     projectId = opened.metadata.projectId;
     const { available, missing, changed } = opened.originals;
-    process.stdout.write(
+    status(
       `Opened "${opened.metadata.name}" at ${opened.metadata.activeRevision}: ${String(available)} original(s) verified`,
     );
-    if (missing > 0) process.stdout.write(`, ${String(missing)} missing`);
-    if (changed > 0) process.stdout.write(`, ${String(changed)} changed since import`);
-    process.stdout.write('.\n');
+    if (missing > 0) status(`, ${String(missing)} missing`);
+    if (changed > 0) status(`, ${String(changed)} changed since import`);
+    status('.\n');
     if (missing > 0 || changed > 0) {
-      process.stdout.write(
+      status(
         'Missing or changed media stays in the project and shows as unavailable in the editor.\n',
       );
     }
     if (opened.unreconciled > 0) {
-      process.stdout.write(
+      status(
         `${String(opened.unreconciled)} interrupted operation(s) need reconciling before new edits are accepted.\n`,
       );
     }
@@ -120,11 +125,11 @@ async function main(): Promise<void> {
     });
     ({ manager, runtimeDir } = created);
     projectId = created.metadata.projectId;
-    process.stdout.write(
+    status(
       `Created "${created.metadata.name}" with ${String(created.metadata.assets.length)} linked original(s).\n`,
     );
     if (created.skipped > 0) {
-      process.stdout.write(
+      status(
         `Skipped ${String(created.skipped)} file(s) that ffprobe could not read; no metadata was invented for them.\n`,
       );
     }
@@ -141,7 +146,7 @@ async function main(): Promise<void> {
     token,
     [port],
     webRoot ?? undefined,
-    Boolean(webRoot) && !values['no-connection-bootstrap'],
+    Boolean(webRoot) && !desktopControl && !values['no-connection-bootstrap'],
   );
   const handle = await startLocalServer(
     serverConfig,
@@ -152,6 +157,7 @@ async function main(): Promise<void> {
       library,
       createSessionManager,
       onProjectOpened: (opened) => {
+        if (desktopControl) return;
         connectionFile = writeConnectionFile(runtimeDir, {
           serverUrl,
           projectId: opened.metadata.projectId,
@@ -161,28 +167,35 @@ async function main(): Promise<void> {
     },
   );
   serverUrl = handle.url;
-  connectionFile = writeConnectionFile(runtimeDir, { serverUrl, projectId, token });
-
-  process.stdout.write(
-    [
-      `Kator server listening on ${handle.url}`,
-      webRoot
-        ? `Open the editor at ${handle.url}`
-        : 'Editor assets are not built. Run "pnpm build" to serve the editor.',
-      `Connection file: ${connectionFile}`,
-      '',
-    ].join('\n'),
-  );
+  if (desktopControl) {
+    process.stdout.write(
+      `KATOR_DESKTOP_READY ${JSON.stringify({ serverUrl, projectId, token })}\n`,
+    );
+  } else {
+    connectionFile = writeConnectionFile(runtimeDir, { serverUrl, projectId, token });
+    process.stdout.write(
+      [
+        `Kator server listening on ${handle.url}`,
+        webRoot
+          ? `Open the editor at ${handle.url}`
+          : 'Editor assets are not built. Run "pnpm build" to serve the editor.',
+        `Connection file: ${connectionFile}`,
+        '',
+      ].join('\n'),
+    );
+  }
 
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
     const open = handle.currentRuntime();
-    try {
-      fs.rmSync(connectionFile, { force: true });
-    } catch {
-      // The file is recreated on the next start.
+    if (connectionFile) {
+      try {
+        fs.rmSync(connectionFile, { force: true });
+      } catch {
+        // The file is recreated on the next start.
+      }
     }
     void handle
       .close()
@@ -200,6 +213,23 @@ async function main(): Promise<void> {
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  if (desktopControl) {
+    process.stdin.setEncoding('utf8');
+    let controlBuffer = '';
+    process.stdin.on('data', (chunk: string) => {
+      controlBuffer += chunk;
+      let newline = controlBuffer.indexOf('\n');
+      while (newline >= 0) {
+        const command = controlBuffer.slice(0, newline).trim();
+        controlBuffer = controlBuffer.slice(newline + 1);
+        if (command === 'shutdown') shutdown();
+        newline = controlBuffer.indexOf('\n');
+      }
+    });
+    process.stdin.on('end', shutdown);
+    process.stdin.on('error', shutdown);
+    process.stdin.resume();
+  }
 }
 
 main().catch((err: unknown) => {

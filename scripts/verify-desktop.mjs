@@ -53,34 +53,6 @@ function isAlive(pid) {
   }
 }
 
-async function waitForConnection(stateDir, timeoutMs = 25_000) {
-  const connectionFile = path.join(stateDir, 'connection.json');
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fs.existsSync(connectionFile)) {
-      try {
-        return { connectionFile, connection: JSON.parse(fs.readFileSync(connectionFile, 'utf8')) };
-      } catch {
-        // The server writes the file atomically; retry if a reader catches a transient state.
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`Timed out waiting for sidecar connection file: ${connectionFile}`);
-}
-
-function sidecarPid(appPid) {
-  const output = powershell(
-    `$children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$env:KATOR_VERIFY_APP_PID AND Name='node.exe'" | Select-Object -ExpandProperty ProcessId; $children -join ','`,
-    { KATOR_VERIFY_APP_PID: String(appPid) },
-  );
-  const first = output
-    .split(',')
-    .map((value) => Number.parseInt(value.trim(), 10))
-    .find((value) => Number.isInteger(value) && value > 0);
-  return first ?? null;
-}
-
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -98,9 +70,9 @@ function freePort() {
   });
 }
 
-async function waitForWebview(debugPort, serverUrl) {
+async function waitForWebview(debugPort) {
   let target = null;
-  for (let attempt = 0; attempt < 100 && !target; attempt += 1) {
+  for (let attempt = 0; attempt < 150 && !target; attempt += 1) {
     try {
       const response = await fetch(`http://127.0.0.1:${String(debugPort)}/json`);
       if (response.ok) {
@@ -110,7 +82,7 @@ async function waitForWebview(debugPort, serverUrl) {
             (candidate) =>
               candidate.type === 'page' &&
               typeof candidate.url === 'string' &&
-              candidate.url.startsWith(serverUrl) &&
+              /^http:\/\/127\.0\.0\.1:\d+/.test(candidate.url) &&
               typeof candidate.webSocketDebuggerUrl === 'string',
           ) ?? null;
       }
@@ -156,21 +128,39 @@ async function waitForWebview(debugPort, serverUrl) {
       );
     });
   try {
-    let connected = false;
-    for (let attempt = 0; attempt < 100 && !connected; attempt += 1) {
-      connected = Boolean(
-        await evaluate(
-          "document.body.innerText.includes('Create project') && document.querySelectorAll('input').length > 0",
-        ),
-      );
-      if (!connected) await new Promise((resolve) => setTimeout(resolve, 100));
+    let state = null;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      state = await evaluate(`({
+        connection: window.__KATOR_BOOTSTRAP__ ?? null,
+        connected: document.body.innerText.includes('Create project') && document.querySelectorAll('input').length > 0
+      })`);
+      if (state?.connected && state.connection?.token && state.connection?.serverUrl) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    if (!connected) {
+    if (!state?.connected || !state.connection?.token || !state.connection?.serverUrl) {
       throw new Error('The Tauri WebView did not connect through the injected bootstrap');
     }
+    return state.connection;
   } finally {
     socket.close();
   }
+}
+
+async function waitForSidecarPid(appPid, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const output = powershell(
+      `$children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$env:KATOR_VERIFY_APP_PID AND Name='node.exe'" | Select-Object -ExpandProperty ProcessId; $children -join ','`,
+      { KATOR_VERIFY_APP_PID: String(appPid) },
+    );
+    const first = output
+      .split(',')
+      .map((value) => Number.parseInt(value.trim(), 10))
+      .find((value) => Number.isInteger(value) && value > 0);
+    if (first) return first;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('No supervised node.exe sidecar process was found');
 }
 
 async function launch(stateDir) {
@@ -212,18 +202,22 @@ async function verifyGracefulShutdown() {
   const stateDir = path.join(scratch, 'graceful-state');
   fs.mkdirSync(stateDir, { recursive: true });
   const { child, debugPort, stderr } = await launch(stateDir);
-  let appPid = child.pid;
+  const appPid = child.pid;
   let nodePid = null;
   try {
-    const { connectionFile, connection } = await waitForConnection(stateDir);
+    const connection = await waitForWebview(debugPort);
     if (!connection.token || !/^http:\/\/127\.0\.0\.1:\d+$/.test(connection.serverUrl)) {
-      throw new Error('The desktop sidecar did not produce an authenticated loopback connection');
+      throw new Error('The desktop shell did not receive an authenticated loopback connection');
+    }
+    if (fs.existsSync(path.join(stateDir, 'connection.json'))) {
+      throw new Error('Desktop mode wrote a shared connection.json file');
     }
     const health = await fetch(`${connection.serverUrl}/health`, {
       headers: { authorization: `Bearer ${connection.token}` },
     });
-    if (health.status !== 200)
+    if (health.status !== 200) {
       throw new Error(`Sidecar health check failed (${String(health.status)})`);
+    }
     const index = await fetch(`${connection.serverUrl}/`);
     if (index.status !== 200 || !(await index.text()).includes('<div id="root"></div>')) {
       throw new Error('The desktop sidecar did not serve the built editor');
@@ -234,10 +228,8 @@ async function verifyGracefulShutdown() {
         `Tauri sidecar exposed HTTP connection bootstrap (${String(bootstrap.status)})`,
       );
     }
-    await waitForWebview(debugPort, connection.serverUrl);
-    console.log('WebView connected through the injected bootstrap with HTTP bootstrap disabled.');
-    nodePid = sidecarPid(appPid);
-    if (!nodePid) throw new Error('No supervised node.exe sidecar process was found');
+    console.log('WebView connected through the private handoff with HTTP bootstrap disabled.');
+    nodePid = await waitForSidecarPid(appPid);
     if (!isAlive(nodePid)) throw new Error('Sidecar was not alive before close');
 
     // Wait for the WebView window to exist, then close it like a user clicking the title-bar X.
@@ -246,10 +238,11 @@ async function verifyGracefulShutdown() {
       { KATOR_VERIFY_APP_PID: String(appPid) },
     );
     await waitForExit(child);
-    if (isAlive(nodePid))
+    if (isAlive(nodePid)) {
       throw new Error(`Sidecar process ${String(nodePid)} survived window close`);
-    if (fs.existsSync(connectionFile)) {
-      throw new Error('Connection file was not removed after graceful shutdown');
+    }
+    if (fs.existsSync(path.join(stateDir, 'connection.json'))) {
+      throw new Error('Desktop mode wrote a shared connection.json file');
     }
     console.log('Graceful window close: desktop exited and the sidecar process tree was reaped.');
   } catch (error) {
@@ -275,9 +268,7 @@ async function verifyCrashCleanup() {
   const appPid = child.pid;
   let nodePid = null;
   try {
-    await waitForConnection(stateDir);
-    nodePid = sidecarPid(appPid);
-    if (!nodePid) throw new Error('No supervised node.exe sidecar process was found');
+    nodePid = await waitForSidecarPid(appPid);
     powershell(`Stop-Process -Id $env:KATOR_VERIFY_APP_PID -Force`, {
       KATOR_VERIFY_APP_PID: String(appPid),
     });
