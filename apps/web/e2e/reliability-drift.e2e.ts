@@ -301,6 +301,54 @@ test.describe('Gate 6 G6-D: single-frame identity and short multi-track synchron
       await expect(page.locator('audio[data-preview-audio-layer="extra"]')).toHaveCount(1);
       await waitForMediaSettled(page);
 
+      if (process.env['KATOR_SYNC_TRACE'] === '1') {
+        await page.evaluate(() => {
+          const stage = document.querySelector('.kator-preview-stage')!;
+          const media = Array.from(stage.querySelectorAll<HTMLMediaElement>('video, audio'));
+          const clocks = () =>
+            media.map((el) => ({
+              time: el.currentTime,
+              rate: el.playbackRate,
+              ready: el.readyState,
+              paused: el.paused,
+              seeking: el.seeking,
+            }));
+          const trace: unknown[] = [];
+          const started = performance.now();
+          const record = (event: string, details: object = {}) => {
+            if (trace.length < 400)
+              trace.push({ ms: performance.now() - started, event, ...details });
+          };
+          const listener = (event: Event) =>
+            record(event.type, {
+              layer: media.indexOf(event.currentTarget as HTMLMediaElement),
+              clocks: clocks(),
+            });
+          const events = ['play', 'playing', 'waiting', 'pause', 'seeking', 'seeked', 'ratechange'];
+          for (const el of media) for (const event of events) el.addEventListener(event, listener);
+          let mutations = 0;
+          const observer = new MutationObserver((records) => {
+            mutations += records.length;
+          });
+          observer.observe(stage, { subtree: true, childList: true, attributes: true });
+          let previous = started;
+          let frame = requestAnimationFrame(function sample(now) {
+            record('animation-frame', { gapMs: now - previous, mutations, clocks: clocks() });
+            previous = now;
+            mutations = 0;
+            frame = requestAnimationFrame(sample);
+          });
+          Object.assign(window, {
+            stopGate6SyncTrace: () => {
+              cancelAnimationFrame(frame);
+              observer.disconnect();
+              for (const el of media)
+                for (const event of events) el.removeEventListener(event, listener);
+              return trace;
+            },
+          });
+        });
+      }
       await page.getByRole('button', { name: 'Play preview' }).click();
       const driftReport = await page.evaluate(async () => {
         const samples: Array<{ t: number; kind: string; drift: number }> = [];
@@ -369,6 +417,18 @@ test.describe('Gate 6 G6-D: single-frame identity and short multi-track synchron
           worst: samples.filter((s) => Math.abs(s.drift) >= 0.05),
         };
       });
+      if (process.env['KATOR_SYNC_TRACE'] === '1') {
+        const trace = await page.evaluate(() => {
+          const stop = (window as Window & { stopGate6SyncTrace?: () => unknown[] })
+            .stopGate6SyncTrace;
+          if (!stop) throw new Error('Synchronization trace was not initialized');
+          return stop();
+        });
+        await test.info().attach('sync-clocks', {
+          body: JSON.stringify({ driftReport, trace }),
+          contentType: 'application/json',
+        });
+      }
       await page.getByRole('button', { name: 'Pause preview' }).click();
       expect(driftReport.skippedMasterAfterSettle, JSON.stringify(driftReport)).toBe(0);
       expect(

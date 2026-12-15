@@ -753,7 +753,7 @@ async function prepareProjectForStartup(projectDir) {
   return assetIds;
 }
 
-async function waitForEditorReady(cdp, connectionPayload) {
+async function waitForEditorReady(cdp, connectionPayload, profile) {
   let submitted = false;
   for (let i = 0; i < 75; i += 1) {
     const state = await cdp.eval(`(() => {
@@ -770,8 +770,10 @@ async function waitForEditorReady(cdp, connectionPayload) {
       }
       if (${submitted}) return null;
       if (!dialog) {
-        document.querySelector('button[aria-label="Connection settings"], button[aria-label="Settings"]')?.click();
-        return null;
+        const settings = document.querySelector('button[aria-label="Connection settings"], button[aria-label="Settings"]');
+        if (!settings) return null;
+        settings.click();
+        return 'app-mounted';
       }
       const inputs = ['Server URL', 'Project ID', 'Capability token'].map((label) =>
         dialog.querySelector('input[aria-label="' + label + '"]'),
@@ -791,8 +793,11 @@ async function waitForEditorReady(cdp, connectionPayload) {
       setTimeout(() => inputs[0].form.requestSubmit(), 0);
       return 'submitted';
     })()`);
-    if (state === 'submitted') submitted = true;
-    else if (state && state.width > 100) return state;
+    if (state === 'app-mounted' && profile) profile.appMountedAtMs ??= performance.now();
+    if (state === 'submitted') {
+      submitted = true;
+      if (profile) profile.connectSubmittedAtMs = performance.now();
+    } else if (state && state.width > 100) return state;
     await sleep(150);
   }
   throw new Error('Editor ruler or primary video did not mount');
@@ -1617,6 +1622,7 @@ async function main() {
   );
 
   const coldStartupRunsMs = [];
+  const startupProfiles = [];
   const cohortRunStats = [];
   const telemetryAcc = {
     coldSeekLatenciesMs: [],
@@ -1694,7 +1700,11 @@ async function main() {
         gpuProcessRestarts: observedGpuPids.size ? Math.max(0, observedGpuPids.size - 1) : null,
         serverExitedEarly: katorRun?.hasExitedEarly() ?? null,
       },
-      startup: { coldStartupRunsMs, coldStartupMedianMs: percentile(coldStartupRunsMs, 50) },
+      startup: {
+        coldStartupRunsMs,
+        coldStartupMedianMs: percentile(coldStartupRunsMs, 50),
+        startupProfiles,
+      },
       cohortRuns: cohortRunStats,
       memoryPrivateWorkingSetMb: {
         source: memorySource,
@@ -1722,6 +1732,7 @@ async function main() {
     let rulerRect = null;
     for (let run = 0; run < STARTUP_RUNS; run += 1) {
       const t0 = Date.now();
+      const startedAtMs = performance.now();
       katorRun = await startKatorServer([
         projectDir,
         '--port',
@@ -1730,6 +1741,7 @@ async function main() {
         String(WEB_PORT),
       ]);
       connectionRef.current = katorRun.connectionPayload;
+      const serverReadyAtMs = performance.now();
 
       chrome = spawn(
         CHROME_PATH,
@@ -1740,6 +1752,7 @@ async function main() {
         if (code !== null && code !== 0) browserCrashed = true;
       });
       cdp = await connectCdp(CDP_PORT);
+      const browserReadyAtMs = performance.now();
       await cdp.send('Page.enable');
       await cdp.send('Runtime.enable');
       await cdp.send('Inspector.enable');
@@ -1751,8 +1764,36 @@ async function main() {
           // ignore
         }
       }
-      rulerRect = await waitForEditorReady(cdp, katorRun.connectionPayload);
+      const profile = {};
+      rulerRect = await waitForEditorReady(cdp, katorRun.connectionPayload, profile);
       coldStartupRunsMs.push(Date.now() - t0);
+      const editorReadyAtMs = performance.now();
+      const { serverUrl, projectId } = katorRun.connectionPayload;
+      const snapshotUrl = `${serverUrl}/api/projects/${encodeURIComponent(projectId)}`;
+      const pageProfile = await cdp.eval(`(() => {
+        const navigation = performance.getEntriesByType('navigation')[0];
+        const snapshot = performance.getEntriesByName(${JSON.stringify(snapshotUrl)}).at(-1);
+        return {
+          navigationDomInteractiveMs: navigation?.domInteractive ?? null,
+          navigationDomContentLoadedMs: navigation?.domContentLoadedEventEnd ?? null,
+          snapshotRequestMs: snapshot?.duration ?? null,
+        };
+      })()`);
+      startupProfiles.push({
+        serverReadinessMs: serverReadyAtMs - startedAtMs,
+        browserLaunchToCdpMs: browserReadyAtMs - serverReadyAtMs,
+        cdpToAppMountMs:
+          profile.appMountedAtMs == null ? null : profile.appMountedAtMs - browserReadyAtMs,
+        appMountToConnectMs:
+          profile.connectSubmittedAtMs == null || profile.appMountedAtMs == null
+            ? null
+            : profile.connectSubmittedAtMs - profile.appMountedAtMs,
+        connectToEditorReadyMs:
+          profile.connectSubmittedAtMs == null
+            ? null
+            : editorReadyAtMs - profile.connectSubmittedAtMs,
+        ...pageProfile,
+      });
       await waitForPrimaryMediaReady(cdp);
 
       if (run === STARTUP_RUNS - 1) {
@@ -2176,6 +2217,7 @@ async function main() {
       startup: {
         coldStartupRunsMs,
         coldStartupMedianMs: percentile(coldStartupRunsMs, 50),
+        startupProfiles,
       },
       cohortRuns: cohortRunStats,
       memoryPrivateWorkingSetMb: {
