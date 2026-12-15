@@ -20,11 +20,13 @@
     "package:runtime": "pnpm build && node scripts/package-runtime.mjs",
     "runtime:tools": "node scripts/prepare-runtime-tools.mjs",
     "verify:runtime": "node scripts/verify-runtime.mjs build/runtime",
-    "desktop:build": "cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml",
-    "desktop:test": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "desktop:build": "pnpm package:runtime && cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "desktop:test": "pnpm package:runtime && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "desktop:installer": "pnpm package:runtime && pnpm exec tauri build --config apps/desktop/src-tauri/tauri.conf.json --ci",
     "verify:desktop": "node scripts/verify-desktop.mjs"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
     "@types/node": "22.20.7",
     "prettier": "3.10.2",
     "typescript": "5.9.3",
