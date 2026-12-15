@@ -335,7 +335,8 @@ PR A (this audit, reproducibility manifest & contract)
   - **Agent chat status & context pill (`AgentChatPanel.tsx`)**: `.kator-chat-proposal__status` is migrated to shared `<StatusBadge>` in PR E; `.kator-chat-context-pill` is retained as a composer-scoped selection chip rather than `StatusBadge` because it displays ephemeral clip/media context inside the prompt box rather than workflow status.
 
 ### PR E — Cleanup, documentation reconciliation & final quality gate
-- **Completed:**
+- **Completed** (evidence: [docs/evidence/design-system-pre/verification.md](evidence/design-system-pre/verification.md)):
   - Deleted `apps/web/src/ui/shell.css` (migrating base reset and active `.kator-muted`/`.kator-num`/`.kator-stack`/`.kator-row`/`.kator-field` utilities into `primitives.css`, removing `.kator-surface-box`), migrated `.kator-chat-proposal__status` onto `<StatusBadge>`, and removed obsolete `.kator-chat-proposal__status*` CSS from `editor.css`.
+  - Removed the remaining unconsumed selectors/tokens: `.kator-agent-section*`, `.kator-chat-settings`, `.kator-preview-transport__fps`, `.kator-empty-state--centered` and `--kator-graphite` from `tokens.css` (brand source `assets/brand/tokens.css` unchanged).
   - Reconciled [`docs/09-ux-ui-guidelines.md`](09-ux-ui-guidelines.md) with the implemented primitive inventory, `22×22px` compact track-toggle exception (`F-11`), dev-only `?gallery=1` playground, and CSS consistency guardrails.
-  - Verified dark/light themes, Khmer typography, `22×22px` track-toggle spacing (`>= 2px` gap), CSS token/selector guardrails, production bundle exclusion of the dev gallery, unit/performance/playback-isolation suites, and Playwright Chromium E2E suites.
+  - Verified dark/light themes, Khmer typography, `22×22px` track-toggle spacing (`>= 2px` gap), CSS token/selector guardrails, production bundle exclusion of the dev gallery, `40/40` approved baselines, unit/server/performance/playback-isolation suites (`43` web files / `295` tests; `37` server files / `363` tests plus `3` skipped files), and all `75` Playwright Chromium E2E tests.
