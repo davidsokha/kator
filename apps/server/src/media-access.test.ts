@@ -142,9 +142,11 @@ describe('server media route', () => {
     const { pm, clipPath } = setupProject();
     const sm = new SessionManager(pm, { adapters: [new MockProviderAdapter()] });
     const config = createDefaultServerConfig(0);
-    const server = await startLocalServer(config, { projectManager: pm, sessionManager: sm });
-    const base = `${server.url}/api/projects/proj-media`;
+    let stopServer: (() => Promise<void>) | undefined;
     try {
+      const server = await startLocalServer(config, { projectManager: pm, sessionManager: sm });
+      stopServer = server.close;
+      const base = `${server.url}/api/projects/proj-media`;
       // Issuing grants needs the capability token.
       expect((await request(`${base}/media-grants`, { method: 'POST' })).status).toBe(401);
       const issued = await request(`${base}/media-grants`, {
@@ -215,7 +217,11 @@ describe('server media route', () => {
       expect(fs.readFileSync(clipPath).equals(CLIP_BYTES)).toBe(true);
       expect(fs.statSync(clipPath).mode & 0o222).toBe(0);
     } finally {
-      await server.close();
+      try {
+        await stopServer?.();
+      } finally {
+        pm.close();
+      }
     }
   });
 });

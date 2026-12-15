@@ -1,9 +1,9 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultServerConfig, startLocalServer } from './index.js';
 import {
   MediaProxyManager,
@@ -26,6 +26,8 @@ import { createProjectFromMedia } from './project-launch.js';
 import { SessionManager } from './agent/session-manager.js';
 
 const tempDirs: string[] = [];
+
+vi.mock('node:child_process', { spy: true });
 
 function makeTempDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -621,18 +623,18 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
 
       // The source's container timestamps settle a match, so a source that is slow to decode
       // cannot run out of time: only the proxy is decoded here.
-      const probeLog = path.join(dir, 'probe.log');
-      const probeShim = path.join(dir, 'ffprobe-shim.sh');
-      fs.writeFileSync(probeShim, `#!/bin/sh\necho "$*" >> '${probeLog}'\nexec ffprobe "$@"\n`, {
-        mode: 0o755,
-      });
-      await verifyFramePtsEquivalence(cfrClip, leaseA.filePath, { ffprobeBin: probeShim });
-      const probes = fs.readFileSync(probeLog, 'utf8').trim().split('\n');
-      expect(probes).toHaveLength(2);
-      expect(probes[0]).toContain('frame=pts_time');
-      expect(probes[0]).toContain(leaseA.filePath);
-      expect(probes[1]).toContain('packet=pts_time');
-      expect(probes[1]).toContain(cfrClip);
+      const probe = vi.mocked(spawn);
+      probe.mockClear();
+      try {
+        await verifyFramePtsEquivalence(cfrClip, leaseA.filePath);
+        const probes = probe.mock.calls.filter(([command]) => command === 'ffprobe');
+        expect(probes.map(([, args]) => args)).toEqual([
+          expect.arrayContaining(['frame=pts_time', leaseA.filePath]),
+          expect.arrayContaining(['packet=pts_time', cfrClip]),
+        ]);
+      } finally {
+        probe.mockClear();
+      }
 
       // Exact frame-count check: 29-frame clip vs 30-frame clip must fail (even +/-1 frame).
       const clip29 = path.join(dir, 'cfr-29frames.mp4');
@@ -675,7 +677,11 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
           '-i',
           'testsrc=duration=1:size=640x360:rate=30',
           '-vf',
-          'setpts=if(eq(N\\,0)+eq(N\\,29)\\,PTS\\,PTS+0.05/TB)',
+          'settb=1/90000,setpts=PTS+0.05*sin(PI*N/29)/TB',
+          '-fps_mode',
+          'passthrough',
+          '-enc_time_base',
+          '1:90000',
           '-c:v',
           'libx264',
           '-pix_fmt',
