@@ -6,7 +6,7 @@ Date: 2026-12-16. Code: `main` at `22b0a53` (built via `pnpm build`). This recor
 
 - Same episode as phases A and B: one commercial streaming series episode in Matroska (`H.264` `1920x1080` at `24000/1001` fps, one `AAC` stereo audio stream, six SubRip text subtitle streams, `3906.653 s`, `2,808,122,851` bytes), linked read-only in place from the owner's mounted drive.
 - **No written rights statement has been provided.** Recorded as owner-directed local use only; permission for public use or release is not established.
-- **Khmer translations:** No live provider calls ran (`KATOR_LIVE_PROVIDER_CONSENT` unset). Thirty English cues covering a `75.993 s` (`~76 s`) interrogation dialogue scene were translated into Khmer in-session (`0` `captionTextProblem` errors) so the real transcript-review, `libass` shaping, and export paths ran end to end. **Human review of the Khmer captions remains open.**
+- **Khmer translations:** No live provider calls ran (`KATOR_LIVE_PROVIDER_CONSENT` unset). Thirty English cues covering a `75.993 s` (`~76 s`) interrogation dialogue scene were translated into Khmer in-session (`0` `captionTextProblem` errors) so the real transcript-review, `libass` shaping, and export paths ran end to end. The `Reviewed` state exercised in the Transcript UI is **product review state, not human linguistic approval**; it was set in the same automated session. **Human review of the Khmer captions remains open.**
 - Project state and the extended proxy cache were written to physical `ext4` outside the repository; the exported MP4 and draft JSON were kept locally outside the repository for owner review. No file name, path, hash, subtitle text, frame, or audio is committed here.
 
 ## Environment and method
@@ -24,15 +24,15 @@ Date: 2026-12-16. Code: `main` at `22b0a53` (built via `pnpm build`). This recor
 | 1. Confirm documented footage rights | **Open (owner)** | Owner-directed local drive path only; no written rights statement provided |
 | 2. Select and review acquired transcript | **Passed** | Imported in place (`9.1 s`); inventory `84 ms`; acquired `eng` non-SDH (`693 ms`, `815` cues, `0` caption-font problems) |
 | 3. Choose 60–90 s narrative segment | **Passed** | Isolated `75.993 s` (`1,822` frames at `24000/1001` fps) scene with `30` non-overlapping dialogue cues |
-| 4. Prepare and review Khmer translations | **Drafted (review open)** | Translated 30 cues in-session (0 live provider calls); edited & marked `Reviewed` in Transcript UI (`67.1 s` cold concurrent / `4.2–5.9 s` warm) |
+| 4. Prepare and review Khmer translations | **Drafted (human review open)** | Translated 30 cues in-session (`0` live provider calls); edited and toggled the Transcript UI `Reviewed` state (`67.1 s` cold concurrent / `4.2–5.9 s` warm). UI review state is not human linguistic approval; human review remains open |
 | 5. Apply timed Khmer captions | **Passed** | Applied `Add 30 subtitles` from Transcript tab into `t-captions` (`firstDraftMs: 25.4 s` warm reopen) |
 | 6. Reframe to `1080 × 1920` | **Passed (friction noted)** | Applied `Fill frame`, `Zoom: 128%`, `X: -4.0%` in Inspector; alternating reverse-shots show per-shot split/pan is needed (finding 3) |
 | 7. Apply source-space subtitle mask | **Passed** | Applied `Cover subtitles` -> `Black` (`drawbox=96:864:1728:140` in export) |
 | 8. Perform manual corrections | **Passed** | Script-table speaker labels, `Subtitle 30 end` edit (`1:15.20` -> `1:15.50`), `Ctrl+Z` / `Ctrl+Shift+Z` verified; `Kator Caption Khmer` webfont loaded |
 | 9. Verify locks and stale-proposal refusal | **Passed** | `Lock V1` -> `409 LOCKED_PROPERTY`; stale `/commands` -> `409 STALE_REVISION`; staged proposal after manual edit (`rev-0023` -> `rev-0024`) -> `409 STALE_REVISION` |
-| 10. Export and inspect finished MP4 | **Passed** | Exported `1080x1920` MP4 in `266.9 s` (`45,538,338` bytes, `75.993 s`, `1,822` H.264 frames + `3,564` stereo `48 kHz` AAC frames, `start_time: 0.000000`); Khmer glyphs shaped cleanly |
-| 11. Verify original SHA-256 and egress | **Passed** | Original `2.8 GB` MKV SHA-256 identical (`12.0 s` before, `12.7 s` after); `0` non-loopback process sockets (`19` sampled across `kator`, Vite, Chromium) and `0` non-loopback browser requests |
-| 12. Record first-draft and last-mile times | **Passed** | Recorded below |
+| 10. Export and inspect finished MP4 | **Passed (technical)** | Exported `1080x1920` MP4 in `266.9 s` (`45,538,338` bytes, `75.993 s`, `1,822` H.264 frames + `3,564` stereo `48 kHz` AAC frames, `start_time: 0.000000`); Khmer glyphs shaped cleanly in inspected frames. Technical export passed; publishable editorial quality remains unverified |
+| 11. Verify original SHA-256 and egress | **Observed during monitoring** | Original `2.8 GB` MKV SHA-256 identical (`12.0 s` before, `12.7 s` after); no non-loopback sockets or browser requests were observed during monitoring (`19` loopback/listening sockets sampled across `kator`, Vite, Chromium). This is a bounded observation, not exhaustive proof of zero egress |
+| 12. Record first-draft and last-mile times | **Passed** | Recorded below; draft assembly excludes translation, human review, proxy preparation and export |
 
 ## Measured timings
 
@@ -43,7 +43,7 @@ Date: 2026-12-16. Code: `main` at `22b0a53` (built via `pnpm build`). This recor
 | Reopen `kator.js --editor` to listening | `9.6 s` | Consistent with phase B |
 | Cold extended proxy build (`preparing` -> `generating` -> `verifying` -> `ready`) | `437.8 s` (`7m 18s`) | Concurrent 30-cue Khmer review (`67.1 s`) completed without UI freeze |
 | Warm proxy reuse on reopen | `1.1 s` | `990 MiB` cached proxy reused |
-| First-draft assembly (warm reopen -> isolate 76 s clip + drag to `0:00` + `Add 30 subtitles`) | `25.4 s` | Excludes cold `437.8 s` proxy build & manual typing; `8.6 s` when already isolated |
+| First-draft assembly (warm reopen -> isolate 76 s clip + drag to `0:00` + `Add 30 subtitles`) | `25.4 s` | Warm-reopen UI assembly only; **excludes translation, human review, proxy preparation (`437.8 s` cold), and export (`266.9 s`)**; `8.6 s` when already isolated |
 | Last-mile UI pass (reframe + mask + script table + undo/redo + lock & stale checks) | `50.8 s` | End-to-end automated UI interaction |
 | Authoritative FFmpeg `1080x1920` MP4 export | `266.9 s` (`4m 27s`) | `45.5 MB`, decodes from `0:00` to `28:02` before encoding `76 s` output |
 | Post-run original SHA-256 | `12.7 s` | Identical to baseline |
@@ -59,6 +59,8 @@ Date: 2026-12-16. Code: `main` at `22b0a53` (built via `pnpm build`). This recor
 ## Not done (Trial 1A stays open)
 
 - Owner written rights confirmation for the footage.
-- Human review/sign-off of the drafted Khmer captions.
+- Human review/sign-off of the drafted Khmer captions (the Transcript UI `Reviewed` flag is not linguistic approval).
+- Explicit caption overlap resolution: not exercised here, because the selected `30` cues do not overlap; remains outstanding for Trial 1A.
+- Publishable editorial finishing quality and visible-window A/V synchronization review of the exported reel.
 - Multi-split per-shot reframing refinement if a publishable cut is desired beyond this end-to-end validation pass.
 - Windows reference-hardware verification and visible-window A/V sync measurement remain open (tracked independently in Gate 6).
