@@ -341,6 +341,7 @@
     "exit_code": 130,
     "cancel_response_s": 0.575,
     "cold_first_chunk_cancel_response_s": 1.033,
+    "cold_first_chunk_meets_sub_1s_target": false,
     "loading_cancel_response_s": 0.797,
     "hashing_cancel_wall_s": 0.029,
     "threshold_s": 1.0,
@@ -360,12 +361,14 @@
     "exclusive_no_overwrite_mechanism": "fs::hard_link + fs::remove_file",
     "owned_artifact_only_rollback": true,
     "concurrent_external_sentinel_preserved": true,
-    "interrupt_after_dialogue_publish_clean_rollback": true,
-    "interrupt_after_me_bed_publish_clean_rollback": true
+    "injected_interrupt_after_dialogue_publish_clean_rollback": true,
+    "injected_interrupt_after_me_bed_publish_clean_rollback": true,
+    "abrupt_sigkill_between_publish_steps_note": "Injected rollback is not equivalent to abrupt SIGKILL between hard_link steps; callers must treat outputs without pair_complete.json as incomplete."
   },
   "crash_recovery_verified": {
     "method": "sigkill_mid_run_then_worker_cleanup_stale_staging_flag",
     "cli_flag": "--cleanup-stale-staging",
+    "verifies_owner_metadata_and_inactive_pid": true,
     "leftover_staging_dirs_cleaned": 1,
     "restart_pair_complete": true
   },

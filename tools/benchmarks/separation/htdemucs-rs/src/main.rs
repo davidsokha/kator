@@ -105,17 +105,60 @@ fn rollback_owned(owned: &[PathBuf], stage_dir: &Path) -> bool {
     fs::remove_dir_all(stage_dir).is_ok()
 }
 
-/// Remove abandoned `.kator-stage-*` directories owned by previous crashed runs.
+#[cfg(windows)]
+fn is_pid_alive(pid: u32) -> bool {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+        fn GetExitCodeProcess(handle: *mut std::ffi::c_void, exit_code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+    }
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let mut code: u32 = 0;
+        let ok = GetExitCodeProcess(h, &mut code);
+        CloseHandle(h);
+        ok != 0 && code == STILL_ACTIVE
+    }
+}
+
+#[cfg(not(windows))]
+fn is_pid_alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// Remove abandoned `.kator-stage-*` directories ONLY when `.kator-owner.json` confirms
+/// exclusive `kator-htdemucs-worker` ownership AND the recorded owning PID is no longer active.
 fn cleanup_stale_staging_dirs(out_dir: &Path) -> usize {
     let mut cleaned = 0usize;
     if let Ok(entries) = fs::read_dir(out_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if name.starts_with(".kator-stage-") && fs::remove_dir_all(&path).is_ok() {
-                        cleaned += 1;
-                    }
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.starts_with(".kator-stage-") {
+                continue;
+            }
+            let owner_path = path.join(".kator-owner.json");
+            let Ok(owner_raw) = fs::read_to_string(&owner_path) else {
+                continue;
+            };
+            let Ok(owner_val) = serde_json::from_str::<serde_json::Value>(&owner_raw) else {
+                continue;
+            };
+            let worker_ok = owner_val.get("worker").and_then(|v| v.as_str()) == Some("kator-htdemucs-worker");
+            let owner_pid = owner_val.get("pid").and_then(|v| v.as_u64()).and_then(|p| u32::try_from(p).ok());
+            if let (true, Some(pid)) = (worker_ok, owner_pid) {
+                if !is_pid_alive(pid) && fs::remove_dir_all(&path).is_ok() {
+                    cleaned += 1;
                 }
             }
         }
@@ -613,10 +656,17 @@ fn main() {
         );
     }
 
-    // Create unique owned staging directory
+    // Create unique owned staging directory with explicit ownership metadata
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let stage_dir = out_dir.join(format!(".kator-stage-{}-{nanos}", std::process::id()));
     fs::create_dir_all(&stage_dir).expect("create staging dir");
+    let owner_meta = serde_json::json!({
+        "worker": "kator-htdemucs-worker",
+        "pid": std::process::id(),
+        "created_nanos": nanos
+    });
+    fs::write(stage_dir.join(".kator-owner.json"), serde_json::to_string(&owner_meta).unwrap())
+        .expect("write staging owner metadata");
     let stage_dial = stage_dir.join("dialogue.wav");
     let stage_me = stage_dir.join("me_bed.wav");
 
