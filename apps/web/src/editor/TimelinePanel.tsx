@@ -137,6 +137,83 @@ const SNAP_PX = 8;
 
 const TRACK_HEADER_WIDTH = 136;
 const LANE_LEAD_PX = 12;
+const FIT_TRAIL_MARGIN_PX = 4;
+const MIN_MAJOR_TICK_PX = 80;
+const MIN_MINOR_TICK_PX = 16;
+
+const RULER_INTERVAL_STEPS: readonly {
+  readonly major: number;
+  readonly minors: readonly number[];
+}[] = [
+  { major: 10, minors: [2, 5, 10] },
+  { major: 15, minors: [5, 15] },
+  { major: 30, minors: [5, 10, 15, 30] },
+  { major: 60, minors: [15, 30, 60] },
+  { major: 120, minors: [30, 60, 120] },
+  { major: 300, minors: [60, 150, 300] },
+  { major: 600, minors: [120, 300, 600] },
+  { major: 900, minors: [300, 900] },
+  { major: 1800, minors: [300, 600, 900, 1800] },
+  { major: 3600, minors: [600, 900, 1800, 3600] },
+  { major: 7200, minors: [1800, 3600, 7200] },
+  { major: 14400, minors: [3600, 7200, 14400] },
+  { major: 21600, minors: [3600, 7200, 21600] },
+  { major: 43200, minors: [7200, 14400, 43200] },
+];
+
+/** Total ruler span in seconds, shared by both lane sizing and fit-to-view calculations. */
+export function computeRulerSeconds(durationSeconds: number): number {
+  return Math.max(18, Math.ceil(durationSeconds) + 4);
+}
+
+/**
+ * Computes the timeline zoom (in px/s, fractional when needed) that fits the timeline ruler
+ * inside `viewportBodyWidth`, or null when the viewport or duration is not measurable yet.
+ */
+export function computeFitTimelineZoom(
+  durationSeconds: number,
+  viewportBodyWidth: number,
+): number | null {
+  const availableWidth =
+    viewportBodyWidth - TRACK_HEADER_WIDTH - LANE_LEAD_PX * 2 - FIT_TRAIL_MARGIN_PX;
+  if (!(durationSeconds > 0) || !(availableWidth > 0)) return null;
+  const raw = availableWidth / computeRulerSeconds(durationSeconds);
+  return Math.min(LAYOUT_LIMITS.timelineZoom.max, Math.max(LAYOUT_LIMITS.timelineZoom.min, raw));
+}
+
+/**
+ * Picks major label and minor tick intervals in seconds so normal zoom keeps its existing cadence
+ * while zoomed-out long timelines never crowd or overlap ruler labels.
+ */
+export function computeRulerIntervals(zoomPxPerSecond: number): {
+  readonly majorStep: number;
+  readonly tickStep: number;
+} {
+  if (zoomPxPerSecond >= 72) return { majorStep: 1, tickStep: 0.5 };
+  if (zoomPxPerSecond > 24) return { majorStep: 2, tickStep: 1 };
+  if (zoomPxPerSecond >= 12) return { majorStep: 5, tickStep: 1 };
+
+  const safeZoom = Math.max(LAYOUT_LIMITS.timelineZoom.min, zoomPxPerSecond);
+  for (const step of RULER_INTERVAL_STEPS) {
+    if (step.major * safeZoom >= MIN_MAJOR_TICK_PX) {
+      const tickStep =
+        step.minors.find((minor) => minor * safeZoom >= MIN_MINOR_TICK_PX) ?? step.major;
+      return { majorStep: step.major, tickStep };
+    }
+  }
+  let majorStep = 43200;
+  while (majorStep * safeZoom < MIN_MAJOR_TICK_PX) {
+    majorStep *= 2;
+  }
+  return { majorStep, tickStep: majorStep / 2 };
+}
+
+export function formatZoomLabel(pxPerSecond: number): string {
+  if (pxPerSecond >= 10) return `${String(Math.round(pxPerSecond))}px/s`;
+  if (pxPerSecond >= 1) return `${String(Number(pxPerSecond.toFixed(1)))}px/s`;
+  if (pxPerSecond >= 0.05) return `${String(Number(pxPerSecond.toFixed(2)))}px/s`;
+  return `${String(Number(pxPerSecond.toFixed(3)))}px/s`;
+}
 
 function getSelectionMode(event: MouseEvent<HTMLButtonElement>): SelectionMode {
   if (event.shiftKey) return 'range';
@@ -145,8 +222,13 @@ function getSelectionMode(event: MouseEvent<HTMLButtonElement>): SelectionMode {
 }
 
 function formatRulerTime(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
+  const whole = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(whole / 3600);
+  const mins = Math.floor((whole % 3600) / 60);
+  const secs = whole % 60;
+  if (hours > 0) {
+    return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
@@ -172,29 +254,39 @@ const TimelineRulerTicks = memo(function TimelineRulerTicks({
   zoomPxPerSecond,
   majorStep,
   tickStep,
+  laneMinWidth,
 }: {
   readonly rulerSeconds: number;
   readonly zoomPxPerSecond: number;
   readonly majorStep: number;
   readonly tickStep: number;
+  readonly laneMinWidth: number;
 }) {
   const tickMarks = useMemo(() => {
     const tickCount = Math.floor(rulerSeconds / tickStep) + 1;
     return Array.from({ length: tickCount }, (_, index) => Number((index * tickStep).toFixed(2)));
   }, [rulerSeconds, tickStep]);
+  const zoomedOut = zoomPxPerSecond < LAYOUT_LIMITS.timelineZoom.sliderMin;
 
   return (
     <>
       {tickMarks.map((sec) => {
         const isMajor = Number.isInteger(sec) && sec % majorStep === 0;
+        const leftPx = sec * zoomPxPerSecond + LANE_LEAD_PX;
+        const alignEndLeft =
+          zoomedOut && isMajor && laneMinWidth - leftPx < 64 && majorStep * zoomPxPerSecond >= 115;
         return (
           <span
             key={sec}
             className={`kator-timeline-tick kator-num ${isMajor ? 'kator-timeline-tick--major' : 'kator-timeline-tick--minor'}`}
-            style={{ left: `${sec * zoomPxPerSecond + LANE_LEAD_PX}px` }}
+            style={{ left: `${leftPx}px` }}
           >
             {isMajor ? (
-              <span className="kator-timeline-tick__label">{formatRulerTime(sec)}</span>
+              <span
+                className={`kator-timeline-tick__label${alignEndLeft ? ' kator-timeline-tick__label--end' : ''}`}
+              >
+                {formatRulerTime(sec)}
+              </span>
             ) : null}
           </span>
         );
@@ -289,7 +381,7 @@ const TimelineTracks = memo(function TimelineTracks({
   zoomPxPerSecond,
   playheadRef,
   onZoomStep,
-  onZoomReset,
+  onFitToView,
   selectedClipIdSet,
   orderedClipIds,
   onSelectClip,
@@ -309,7 +401,7 @@ const TimelineTracks = memo(function TimelineTracks({
   readonly proposalDiff?: TimelineProposalDiff | null | undefined;
   readonly project: WorkspaceProjectView;
   readonly onZoomStep: (delta: number) => void;
-  readonly onZoomReset: () => void;
+  readonly onFitToView: () => void;
   readonly onSubmitEdit: TimelinePanelProps['onSubmitEdit'];
   readonly editingDisabled: boolean;
   readonly tracks: readonly TimelineTrackView[];
@@ -647,7 +739,7 @@ const TimelineTracks = memo(function TimelineTracks({
       {
         id: 'fit-timeline',
         label: 'Fit timeline',
-        onSelect: () => onZoomReset(),
+        onSelect: () => onFitToView(),
       },
       {
         id: 'zoom-in',
@@ -1198,9 +1290,8 @@ export const TimelinePanel = memo(function TimelinePanel({
     [project],
   );
   const playheadSeconds = rationalTimeToSeconds(playhead);
-  const rulerSeconds = Math.max(18, Math.ceil(durationSeconds) + 4);
-  const majorStep = zoomPxPerSecond >= 72 ? 1 : zoomPxPerSecond <= 24 ? 5 : 2;
-  const tickStep = zoomPxPerSecond >= 72 ? 0.5 : 1;
+  const rulerSeconds = computeRulerSeconds(durationSeconds);
+  const { majorStep, tickStep } = computeRulerIntervals(zoomPxPerSecond);
   const laneMinWidth = rulerSeconds * zoomPxPerSecond + LANE_LEAD_PX * 2;
   const playheadPx = Math.max(0, playheadSeconds * zoomPxPerSecond) + LANE_LEAD_PX;
   const fpsNumerator = project?.fpsNumerator ?? 30000;
@@ -1215,20 +1306,14 @@ export const TimelinePanel = memo(function TimelinePanel({
     rafId: number;
   }>({ active: false, rect: null, pendingX: null, rafId: 0 });
 
-  function handleFitToView() {
-    const bodyWidth = bodyRef.current?.clientWidth ?? 0;
-    const availableWidth = bodyWidth - TRACK_HEADER_WIDTH - LANE_LEAD_PX - 24;
-    if (durationSeconds > 0 && availableWidth > 0) {
-      const targetZoom = Math.round(availableWidth / durationSeconds);
-      const clamped = Math.min(
-        LAYOUT_LIMITS.timelineZoom.max,
-        Math.max(LAYOUT_LIMITS.timelineZoom.min, targetZoom),
-      );
-      onZoomChange(clamped);
+  const handleFitToView = useCallback(() => {
+    const fitted = computeFitTimelineZoom(durationSeconds, bodyRef.current?.clientWidth ?? 0);
+    if (fitted !== null) {
+      onZoomChange(fitted);
       return;
     }
     onZoomReset();
-  }
+  }, [durationSeconds, onZoomChange, onZoomReset]);
 
   function seekFromClientX(clientX: number, rect: DOMRect, intent: SeekIntent = 'commit') {
     if (!project) return;
@@ -1381,13 +1466,14 @@ export const TimelinePanel = memo(function TimelinePanel({
             type="range"
             className="kator-timeline-zoom-slider"
             aria-label="Timeline zoom"
-            min={LAYOUT_LIMITS.timelineZoom.min}
+            aria-valuetext={formatZoomLabel(zoomPxPerSecond)}
+            min={LAYOUT_LIMITS.timelineZoom.sliderMin}
             max={LAYOUT_LIMITS.timelineZoom.max}
             step={4}
-            value={zoomPxPerSecond}
+            value={Math.max(LAYOUT_LIMITS.timelineZoom.sliderMin, zoomPxPerSecond)}
             style={
               {
-                '--kator-slider-pct': `${Math.min(100, Math.max(0, ((zoomPxPerSecond - LAYOUT_LIMITS.timelineZoom.min) / (LAYOUT_LIMITS.timelineZoom.max - LAYOUT_LIMITS.timelineZoom.min)) * 100))}%`,
+                '--kator-slider-pct': `${Math.min(100, Math.max(0, ((zoomPxPerSecond - LAYOUT_LIMITS.timelineZoom.sliderMin) / (LAYOUT_LIMITS.timelineZoom.max - LAYOUT_LIMITS.timelineZoom.sliderMin)) * 100))}%`,
               } as CSSProperties
             }
             onChange={(event) => onZoomChange(Number(event.target.value))}
@@ -1410,7 +1496,7 @@ export const TimelinePanel = memo(function TimelinePanel({
             title="Reset timeline zoom"
             onClick={onZoomReset}
           >
-            {zoomPxPerSecond}px/s
+            {formatZoomLabel(zoomPxPerSecond)}
           </Button>
           <Button
             size="sm"
@@ -1471,6 +1557,7 @@ export const TimelinePanel = memo(function TimelinePanel({
                   zoomPxPerSecond={zoomPxPerSecond}
                   majorStep={majorStep}
                   tickStep={tickStep}
+                  laneMinWidth={laneMinWidth}
                 />
                 <div
                   ref={hoverGuideRef}
@@ -1498,7 +1585,7 @@ export const TimelinePanel = memo(function TimelinePanel({
               project={project}
               playheadRef={playheadRef}
               onZoomStep={onZoomStep}
-              onZoomReset={onZoomReset}
+              onFitToView={handleFitToView}
               onSubmitEdit={onSubmitEdit}
               editingDisabled={editingDisabled}
               tracks={rows}

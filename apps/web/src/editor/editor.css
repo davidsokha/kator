@@ -703,6 +703,7 @@
   flex: 1 1 auto;
   height: 100%;
   min-width: 320px;
+  overflow: hidden;
   cursor: pointer;
   touch-action: none;
   user-select: none;
@@ -744,6 +745,11 @@
   display: block;
   padding: 3px 0 0 5px;
   line-height: 1;
+}
+
+.kator-timeline-tick__label--end {
+  padding: 3px 5px 0 0;
+  transform: translateX(-100%);
 }
 
 .kator-timeline-tick--minor {
