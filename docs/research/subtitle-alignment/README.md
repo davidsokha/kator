@@ -10,10 +10,13 @@ Evaluated across **6 independently annotated multi-speaker fixtures** (`60` grou
 - **Original controlled drama corpus (`3` fixtures, `33` turns):** `zh_drama_3spk`, `ko_drama_3spk`, `en_drama_3spk` (`43.20 s` each, `3` speakers, `11` turns, including `0.8 s` overlap + `3.0 s` music/SFX scene cut).
 - **Held-out controlled corpus (`3` fixtures, `27` turns):** `heldout_zh_3spk`, `heldout_ko_3spk`, `heldout_en_3spk` synthesized from disjoint `FLEURS` clips (`[15..23]`, zero speaker overlap with the original 3 fixtures) with `0.35–0.55 s` rapid turn gaps, `2.5 s` music/SFX scene cut, and `-26 dB` background ambience.
 
-Three configurations:
+Three configurations (note: `config1` uses `Whisper Q5_0 CUDA`, while `config2` and `config3` use `SenseVoiceSmall CPU`, so differences between `config1` and `config2`/`config3` reflect **both segmentation and ASR engine changes**, not segmentation alone):
 1. **`config1_raw_whisper`:** Raw un-segmented `whisper-cli` (`ggml-large-v3-turbo-q5_0.bin`, CUDA `-oj`).
 2. **`config2_vad_sensevoice`:** Speaker-agnostic speech-activity intervals extracted from existing `pyannote3_int8` (`min_duration_off=0.15 s`) + `SenseVoiceSmall` CPU transcription with exact source-offset restoration.
 3. **`config3_vad_diar_token`:** Diarization-informed speaker turns (`pyannote3_int8 + 3dspeaker_campplus`, `min_duration_off=0.15 s`) + `SenseVoiceSmall` native token-level onset/offset tightening + anonymous project-local speaker labels (`same_speaker_overlaps = 0`).
+
+- **Reproducible scoring procedure:** Strict 1-to-1 greedy maximum-overlap matching (`>= 200 ms` overlap) is implemented in [score_alignment.py](../../../tools/benchmarks/speech/score_alignment.py).
+- **Transcription accuracy (CER/WER) caveat:** Alignment-stage CER/WER is **unavailable / not established** in this spike because the original controlled drama fixtures lack turn-level text annotations and held-out turns were length-capped to `3.6 s` for drama pacing. Do not infer transcription accuracy parity under segmentation from this table.
 
 ## 2. Exact Median & p95 Results (Unrelaxed `<= 150 ms` / `<= 300 ms` Targets)
 
@@ -54,14 +57,13 @@ Three configurations:
 
 ## 3. Honest Findings & Decision Recommendation
 
-1. **Audio-only segmentation (`C2`/`C3`) dramatically outperforms raw Whisper (`C1`),** cutting median boundary error from `230–6580 ms` down to **`78–170 ms` (`C2`) / `86.5–159.5 ms` (`C3`)** on most scenes and raising original-drama coverage to **`90.9–100.0%`**.
-2. **None of the three audio-only configurations pass the strict `<= 300 ms` p95 target (`906.8–3955.1 ms` p95).** Two concrete failure modes remain:
-   - Pyannote's 10 s sliding-window segmentation (`pyannote3_int8`) still misses low-energy speech turns against `-26 dB` ambience (`heldout_en` `33.3%` coverage) and merges occasional overlapping/rapid turns (`merged_turns = 1–2`), inflating p95 into `1–3.9 s`.
+1. **Audio-only segmentation + SenseVoice (`C2`/`C3`) substantially reduces boundary error vs. raw Whisper (`C1`),** raising aggregate 1-to-1 turn coverage from `28/60` (`46.7%`) to `44/60` (`73.3%`) and `48/60` (`80.0%`), though at the cost of increased duplicate cues (`3 -> 13 -> 19`). Because `C1` uses Whisper while `C2`/`C3` use SenseVoice, these differences combine segmentation and ASR-engine effects.
+2. **Audio-only alignment remains unqualified (`0/6` fixtures pass the strict `<= 300 ms` p95 target; best p95 = `906.8 ms`).** Two concrete failure modes remain:
+   - Pyannote's 10 s sliding-window segmentation (`pyannote3_int8`) still misses low-energy speech turns against `-26 dB` ambience (`heldout_en` `33.3%` coverage) and merges occasional overlapping/rapid turns (`merged_turns = 1–2`), inflating p95 into `0.9–3.9 s`.
    - `SenseVoiceSmall` CTC token timestamps do not eliminate window-level misses/merges when upstream segmentation drops or merges a turn.
-3. **Hard-subbed video path (flagship Chinese short-drama workflow):** On hard-subbed footage, Kator's already-verified **`PP-OCRv6 Small` native Rust worker** (PR #94) delivers **`6.2 ms` mean start/end error (`16/16` cues, `0.00%` CER)** — orders of magnitude tighter than audio-only alignment. Using OCR cue intervals as primary timing anchors on hard-subbed drama clips solves the flagship workflow immediately without adding a new audio model.
-4. **Audio-only path (no burned-in subtitles):** Because all three existing-engine configurations failed the `<= 300 ms` p95 target on both original and held-out corpora, audio-only subtitle timing should either:
-   - Surface uncertain/merged boundaries for manual editor review in the draft timeline, **or**
-   - Propose a narrow follow-up ADR to evaluate a dedicated lightweight VAD (`Silero VAD v5`, `~2 MiB`, MIT) + CTC forced-alignment pass if unattended `< 300 ms` p95 audio-only timing is required.
+   - Timing accuracy (`<= 150 ms` median / `<= 300 ms` p95) and cue completeness (`matched_1to1`, `missed`, `duplicates`, `merged`) are tracked as **separate requirements** — both must pass for unattended audio-only qualification.
+3. **OCR-first path (controlled-corpus feasibility, pending real-drama validation):** On the 44-second controlled synthetic hard-subbed corpus, Kator's verified **`PP-OCRv6 Small` native Rust worker** (PR #94) achieved **`6.2 ms` mean start/end error (`16/16` cues, `0.00%` CER)**. This makes OCR-first the most promising timing anchor for hard-subbed short-drama footage, **qualified strictly as controlled-corpus feasibility pending real-drama validation**; note also that OCR intervals reflect visual on-screen subtitle timing, not exact spoken-word boundaries for dubbing.
+4. **Deferral decision:** Defer `Silero VAD` and dedicated forced-alignment models until real localization trials demonstrate that audio-only timing is a significant user bottleneck justifying a narrow ADR.
 
 ## Verification
 

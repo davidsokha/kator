@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_METRICS = ROOT / "docs" / "research" / "subtitle-alignment" / "alignment-spike-metrics.json"
 DEFAULT_DOC = ROOT / "docs" / "research" / "subtitle-alignment" / "README.md"
+SCORER_SCRIPT = ROOT / "tools" / "benchmarks" / "speech" / "score_alignment.py"
 LOCAL_PATH_RE = re.compile(r"(?:[A-Za-z]:\\|/Users/|/home/)")
 
 
@@ -37,8 +38,14 @@ def verify(metrics_path: Path = DEFAULT_METRICS, doc_path: Path = DEFAULT_DOC) -
         if LOCAL_PATH_RE.search(text):
             errors.append(f"{label} contains a local filesystem path")
 
+    if not SCORER_SCRIPT.exists():
+        errors.append("missing reproducible scoring script tools/benchmarks/speech/score_alignment.py")
+
     data = json.loads(raw_metrics)
     _check_finite(data, "alignment_spike", errors)
+
+    if data.get("alignment_stage_cer_wer_status") != "unavailable_not_established":
+        errors.append("alignment_stage_cer_wer_status must explicitly be 'unavailable_not_established'")
 
     targets = data.get("targets", {})
     if targets.get("median_err_ms") != 150.0 or targets.get("p95_err_ms") != 300.0:
@@ -53,6 +60,15 @@ def verify(metrics_path: Path = DEFAULT_METRICS, doc_path: Path = DEFAULT_DOC) -
         if corpora != {"original_drama", "heldout"}:
             errors.append(f"{cfg}: must cover both original_drama and heldout corpora, got {corpora}")
         for r in rows:
+            gt_n = int(r.get("gt_turns", 0))
+            matched_n = int(r.get("matched_1to1", 0))
+            missed_n = int(r.get("missed_turns", -1))
+            if missed_n != gt_n - matched_n:
+                errors.append(f"{cfg}/{r['fixture']}: missed_turns={missed_n} != gt_turns - matched_1to1 ({gt_n - matched_n})")
+            exp_cov = round(100.0 * matched_n / max(1, gt_n), 1)
+            if abs(float(r.get("coverage_pct", -1.0)) - exp_cov) > 0.11:
+                errors.append(f"{cfg}/{r['fixture']}: coverage_pct={r.get('coverage_pct')} != {exp_cov}")
+
             med = float(r.get("median_err_ms", 9999.0))
             p95 = float(r.get("p95_err_ms", 9999.0))
             exp_pass = (med <= 150.0 and p95 <= 300.0)

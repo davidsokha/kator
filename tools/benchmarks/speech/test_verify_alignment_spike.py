@@ -1,4 +1,4 @@
-"""Unit and negative tests for tools/benchmarks/speech/verify_alignment_spike.py."""
+"""Unit and negative tests for tools/benchmarks/speech/verify_alignment_spike.py and score_alignment.py."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from score_alignment import score_alignment_1to1
 from verify_alignment_spike import DEFAULT_DOC, DEFAULT_METRICS, verify
 
 
@@ -26,6 +27,22 @@ class VerifyAlignmentSpikeTests(unittest.TestCase):
 
     def test_repo_artifacts_pass(self) -> None:
         self.assertEqual(verify(), [])
+
+    def test_scorer_1to1_exact_and_merged(self) -> None:
+        gt = [{"start_s": 1.0, "end_s": 2.0}, {"start_s": 2.5, "end_s": 3.5}]
+        # Single macro cue covering both turns -> 1 matched, 1 missed, 1 merged
+        pred = [{"start_ms": 1000, "end_ms": 3500, "speaker": "SPEAKER_00"}]
+        res = score_alignment_1to1(gt, pred)
+        self.assertEqual(res["matched_1to1"], 1)
+        self.assertEqual(res["missed_turns"], 1)
+        self.assertEqual(res["merged_turns"], 1)
+        self.assertFalse(res["passes_full_coverage"])
+
+    def test_rejects_coverage_arithmetic_drift(self) -> None:
+        m = copy.deepcopy(self.metrics)
+        m["results"]["config1_raw_whisper"][0]["coverage_pct"] = 99.9
+        errs = self._run_with(m, self.doc)
+        self.assertTrue(any("coverage_pct=" in e for e in errs))
 
     def test_rejects_relaxed_thresholds(self) -> None:
         m = copy.deepcopy(self.metrics)

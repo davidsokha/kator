@@ -1,4 +1,8 @@
 {
+  "schema_version": 2,
+  "alignment_stage_cer_wer_status": "unavailable_not_established",
+  "scoring_script": "tools/benchmarks/speech/score_alignment.py",
+  "engine_confounder_note": "config1 uses Whisper Q5_0 CUDA while config2 and config3 use SenseVoiceSmall CPU; differences combine segmentation and ASR engine changes.",
   "startup_s": 7.965,
   "harness_peak_ws_mib": 1052.7,
   "targets": {
