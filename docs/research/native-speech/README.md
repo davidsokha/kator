@@ -2,49 +2,15 @@
 
 Isolated standalone native Rust feasibility implementation (`kator-speech-worker`) and benchmark verification covering Kator's Phase 3 speech engines with **zero Python at inference time**:
 
-1. **`SenseVoiceSmall` INT8 CPU ASR** via native `sherpa-onnx-c-api` (`2.0.4`, Apache-2.0)
-2. **`Pyannote 3` INT8 + `CAM++` CPU Speaker Diarization** via native `sherpa-onnx-c-api` (`2.0.4`, Apache-2.0)
-3. **`Whisper Large v3 Turbo` `Q5_0` CUDA ASR** via native `whisper-cli` (`b5907`, MIT)
+1. **`SenseVoiceSmall` INT8 CPU ASR** via pinned typed `#[repr(C)]` FFI bindings (`src/sherpa_ffi.rs`) to native `sherpa-onnx-c-api` (`2.0.4`, Apache-2.0) with compile-time layout assertions and strict null-pointer validation.
+2. **`Pyannote 3` INT8 + `CAM++` CPU Speaker Diarization** via the same typed `sherpa-onnx-c-api` bindings (`2.0.4`, Apache-2.0).
+3. **`Whisper Large v3 Turbo` `Q5_0` CUDA ASR** via native `whisper-cli` (`b5907`, MIT) with strict JSON parsing and interval validation.
 
-> **Architecture boundary (ADR-D01):** This worker (`tools/benchmarks/speech/kator-speech-rs/`) is an **isolated feasibility crate** outside Kator's 4-package Phase 0 TypeScript workspace (`apps/*`, `packages/*`). No production workspace dependencies, Tauri shell scaffolding, or editor UI changes are introduced.
+> **Architecture boundary (ADR-D01):** This worker (`tools/benchmarks/speech/kator-speech-rs/`) is an **isolated feasibility crate** outside Kator's 4-package Phase 0 TypeScript workspace (`apps/*`, `packages/*`). No production workspace dependencies, Tauri shell scaffolding, or editor UI changes are introduced. Maximum supported single-buffer CPU input is explicitly bounded to **`3600 s` (1 hour / `~220 MiB` float32 PCM)**.
 
 ## 1. Minimal Standalone Transcript & Project-Local Speaker Draft Contracts (v1)
 
-Both ASR engines emit the same minimal standalone **Transcript Draft Contract** (`contract: "kator-transcript-draft"`, `schema_version: 1`) using exact integer millisecond boundaries:
-
-```json
-{
-  "schema_version": 1,
-  "contract": "kator-transcript-draft",
-  "engine": "sensevoice-small-int8-cpu | whisper-large-v3-turbo-q5_0-cuda",
-  "device": "cpu | cuda",
-  "audio_duration_ms": 43200,
-  "load_s": 0.846,
-  "infer_s": 1.742,
-  "rtf": 0.0302,
-  "segments": [
-    { "start_ms": 1500, "end_ms": 5300, "text": "...", "language": "zh", "emotion": "NEUTRAL" }
-  ]
-}
-```
-
-Diarization emits the minimal **Project-Local Speaker Draft Contract** (`contract: "kator-speaker-draft"`, `schema_version: 1`) using strictly anonymous, project-local speaker IDs (`SPEAKER_00`, `SPEAKER_01`, ... — no biometric identity):
-
-```json
-{
-  "schema_version": 1,
-  "contract": "kator-speaker-draft",
-  "engine": "pyannote3-int8-campplus-cpu",
-  "device": "cpu",
-  "speaker_scope": "anonymous-project-local",
-  "audio_duration_ms": 43200,
-  "speaker_count": 3,
-  "speakers": ["SPEAKER_00", "SPEAKER_01", "SPEAKER_02"],
-  "segments": [
-    { "start_ms": 1500, "end_ms": 5300, "speaker_id": "SPEAKER_00" }
-  ]
-}
-```
+Both ASR engines emit the same minimal standalone **Transcript Draft Contract** (`contract: "kator-transcript-draft"`, `schema_version: 1`) enforcing valid, ordered, bounded millisecond intervals (`start_ms < end_ms <= audio_duration_ms`, non-decreasing `start_ms`, never zero-length). Diarization emits the minimal **Project-Local Speaker Draft Contract** (`contract: "kator-speaker-draft"`, `schema_version: 1`, `speaker_scope: "anonymous-project-local"`, `SPEAKER_00`, ...).
 
 ## 2. Native `Pyannote 3 INT8 + CAM++` CPU Diarization Parity (4 Threads, 0 VRAM)
 
@@ -52,57 +18,51 @@ Evaluated on the 3 controlled multilingual 3-speaker drama fixtures (`43.20 s` e
 
 | Fixture | Duration (s) | Load (s) | Infer (s) | CPU RTF | Isolated WS (MiB) | Pred/GT Spks | 250ms DER (%) | 0ms DER (%) | Cross-Scene (%) |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
-| `zh_drama_3spk` | 43.2 | 0.846 | 3.345 | 0.0774 | 140.5 | 3/3 | 31.27 | 39.77 | 80.0 |
-| `ko_drama_3spk` | 43.2 | 0.899 | 3.348 | 0.0775 | 143.5 | 3/3 | 32.54 | 41.18 | 100.0 |
-| `en_drama_3spk` | 43.2 | 0.773 | 3.418 | 0.0791 | 140.0 | 3/3 | 27.26 | 37.17 | 100.0 |
+| `zh_drama_3spk` | 43.2 | 1.010 | 3.344 | 0.0774 | 140.0 | 3/3 | 31.27 | 39.77 | 80.0 |
+| `ko_drama_3spk` | 43.2 | 0.774 | 3.475 | 0.0804 | 143.2 | 3/3 | 32.54 | 41.18 | 100.0 |
+| `en_drama_3spk` | 43.2 | 0.764 | 3.342 | 0.0774 | 139.9 | 3/3 | 27.26 | 37.17 | 100.0 |
 
-- **Result:** Exact bit-for-bit DER parity with the PR #90 Python `sherpa-onnx` baseline (`31.27%`, `32.54%`, `27.26%` at 250 ms collar; `3/3` speakers on all 3 scenes), faster (`0.0774–0.0791x` RTF vs. `0.1021–0.1495x`), lighter (`140.0–143.5 MiB` isolated Host WS), and `0 MiB` GPU VRAM.
+- **Result:** Exact **metric parity** with the PR #90 `sherpa-onnx` baseline (`31.27%`, `32.54%`, `27.26%` at 250 ms collar; `3/3` speakers on all 3 scenes), `0.0774–0.0804x` CPU RTF, `139.9–143.2 MiB` isolated Host WS, and `0 MiB` GPU VRAM.
 
-## 3. Native ASR Feasibility (`SenseVoiceSmall` CPU vs. `Whisper Large v3 Turbo Q5_0` CUDA)
+## 3. Complete Matched 25×3 FLEURS Native ASR Corpus (`75` Clips)
 
-Evaluated on the first 5 clips per language (`15` clips total) of `FLEURS` (`zh` gloss-stripped CER, `ko` CER, `en` WER; cold-process native invocations):
+Evaluated on the identical matched 25-clip subsets of `google/fleurs` (`zh` gloss-stripped CER, `ko` CER, `en` WER; cold-process native invocations):
 
-| Engine | Language | Clips | Duration (s) | Infer (s) | RTF | Error Rate (%) | Edits / Denom | Peak WS (MiB) | VRAM (MiB) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
-| `SenseVoiceSmall` INT8 CPU (4t) | `zh` | 5 | 57.60 | 1.742 | 0.0302 | 10.45 | 21 / 201 | 348.4 | 0 |
-| `SenseVoiceSmall` INT8 CPU (4t) | `ko` | 5 | 64.02 | 1.916 | 0.0299 | 8.91 | 22 / 247 | 343.9 | 0 |
-| `SenseVoiceSmall` INT8 CPU (4t) | `en` | 5 | 42.34 | 1.292 | 0.0305 | 9.47 | 9 / 95 | 338.6 | 0 |
-| `Whisper` `turbo-q5_0` CUDA | `zh` | 5 | 57.60 | 8.506 | 0.1477 | 0.50 | 1 / 201 | — | CUDA |
-| `Whisper` `turbo-q5_0` CUDA | `ko` | 5 | 64.02 | 7.987 | 0.1248 | 5.67 | 14 / 247 | — | CUDA |
-| `Whisper` `turbo-q5_0` CUDA | `en` | 5 | 42.34 | 7.251 | 0.1713 | 9.47 | 9 / 95 | — | CUDA |
+| Engine | Language | Clips | Duration (s) | Infer (s) | RTF | Error Rate (%) | Edits / Denom | Peak WS (MiB) | VRAM |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| `SenseVoiceSmall` INT8 CPU (4t) | `zh` | 25 | 298.86 | 10.141 | 0.0339 | 6.80 | 67 / 986 | 358.8 | 0 MiB |
+| `SenseVoiceSmall` INT8 CPU (4t) | `ko` | 25 | 325.68 | 14.954 | 0.0459 | 6.53 | 78 / 1194 | 354.3 | 0 MiB |
+| `SenseVoiceSmall` INT8 CPU (4t) | `en` | 25 | 234.90 | 8.005 | 0.0341 | 8.24 | 42 / 510 | 356.8 | 0 MiB |
+| `Whisper` `turbo-q5_0` CUDA | `zh` | 25 | 298.86 | 61.360 | 0.2053 | 4.67 | 46 / 986 | 506.7 | CUDA |
+| `Whisper` `turbo-q5_0` CUDA | `ko` | 25 | 325.68 | 54.676 | 0.1679 | 3.43 | 41 / 1194 | 506.4 | CUDA |
+| `Whisper` `turbo-q5_0` CUDA | `en` | 25 | 234.90 | 40.823 | 0.1738 | 5.69 | 29 / 510 | 504.7 | CUDA |
 
-> Note: Whisper `Infer (s)` above reflects 5 cold `whisper-cli.exe` process launches (each including model load); on continuous 43.2 s audio below, Whisper CUDA ran at **`0.0411–0.0551x` RTF**.
+> Note: Whisper `Infer (s)` above includes 25 cold `whisper-cli.exe` process launches per language (each reloading the model); on continuous 43.2 s drama audio below, Whisper CUDA ran at **`0.0442–0.0653x` RTF** with `517.5–533.7 MiB` combined Host WS.
 
-## 4. Independent Reference Timestamp Accuracy (Raw Un-Segmented Whisper CUDA)
+## 4. Independent Reference Timestamp Accuracy (Raw Un-Segmented Whisper CUDA — FAIL)
 
-Measured against the independent ground-truth millisecond turn boundaries of `zh_drama_3spk`, `ko_drama_3spk`, and `en_drama_3spk` (`43.20 s` mixed audio with background music/SFX, `11` turns per fixture):
+Measured against the independent ground-truth millisecond turn boundaries of `zh_drama_3spk`, `ko_drama_3spk`, and `en_drama_3spk` (`43.20 s` mixed audio, `11` turns per fixture) against Kator's approved **`<= 150 ms` median / `<= 300 ms` p95** acceptance targets:
 
-| Fixture | Language | Emitted Segs | Matched Turns | Mean Start Err (ms) | Mean End Err (ms) | p90 Boundary Err (ms) | CUDA RTF | Meets Tight Subtitle Target? |
-| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
-| `zh_drama_3spk` | `zh` | 12 | 11/11 | 1103.6 | 1067.3 | 1900 | 0.0551 | **No** (cross-turn merging) |
-| `ko_drama_3spk` | `ko` | 10 | 10/11 | 898.0 | 750.0 | 2660 | 0.0515 | **No** (cross-turn merging) |
-| `en_drama_3spk` | `en` | 2 | 11/11 | 12372.7 | 11143.5 | 20789 | 0.0411 | **No** (macro-segment merge) |
+| Fixture | Language | Emitted Segs | Matched Turns | Median Err (ms) | p95 Err (ms) | Mean Start / End Err (ms) | CUDA RTF | Target (`<=150/<=300 ms`) |
+| --- | --- | ---: | --- | ---: | ---: | --- | ---: | --- |
+| `zh_drama_3spk` | `zh` | 12 | 11/11 | 480.0 | 3968.0 | 1103.6 / 1067.3 | 0.0653 | **FAIL** |
+| `ko_drama_3spk` | `ko` | 10 | 10/11 | 360.0 | 2891.0 | 898.0 / 750.0 | 0.0587 | **FAIL** |
+| `en_drama_3spk` | `en` | 2 | 11/11 | 10450.0 | 24699.0 | 12372.7 / 11143.5 | 0.0442 | **FAIL** |
 
-- **Critical architectural finding (reported honestly):** Raw un-segmented `whisper.cpp` segment timestamps (`-oj`) on continuous multi-speaker drama audio with background music/SFX merge adjacent turns across short pauses (emitting as few as `2` macro-segments across `11` English turns), producing `750–12,373 ms` mean boundary error.
-- **Required next step for subtitle timing:** Do **not** rely on raw un-segmented Whisper segment boundaries for Kator's subtitle timeline. Segment audio first using VAD / diarization turn boundaries (or word-level DTW alignment) before transcribing individual speech turns.
+- **Preserved research finding:** Raw un-segmented `whisper.cpp` segment timestamps fail both median and p95 subtitle boundary targets on continuous multi-speaker drama audio with background music/SFX due to cross-turn segment merging. Follow-up subtitle alignment evaluation is tracked separately in `docs/research/subtitle-alignment/`.
 
-## 5. Hardening, Integrity & Cancellation Verification
+## 5. Hardening, Integrity & Multi-Engine Cancellation Verification
 
-- **Negative integrity & contract tests (`5/5 PASS`):**
-  1. Tampered `SenseVoiceSmall` SHA-256 rejected (`rc=3`) before loading.
-  2. Tampered `Pyannote 3` SHA-256 rejected (`rc=3`) before loading.
-  3. Tampered `Whisper Q5_0` SHA-256 rejected (`rc=3`) before spawning `whisper-cli`.
-  4. Existing `--output` JSON refused without overwrite (`rc=6`, race-safe `fs::hard_link` + `fs::remove_file`).
-  5. Invalid `--threads 0` rejected (`rc=2`).
-- **Mid-run asynchronous cancellation (`--cancel-file` on `whisper-cuda`):** Watcher thread terminated `whisper-cli.exe` in **`0.082 s`** (`rc=130`, honestly passing `< 1.0 s`), left zero partial output (`no_partial_output: true`), and cleaned the staging directory (`staging_cleaned: true`).
+- **Negative integrity & contract tests (`6/6 PASS`):** tampered SHA-256 rejected (`rc=3`) on all 3 engines, existing output refused without overwrite (`rc=6`, race-safe `fs::hard_link`), invalid `--threads 0` rejected (`rc=2`), and malformed Whisper JSON rejected (`rc=5`, never silently published as empty silence).
+- **Multi-engine cancellation (`3/3 PASS`, `rc=130`):**
+  - `sensevoice`: `0.032 s`, `rc=130`, no output written.
+  - `diarize`: `0.806 s`, `rc=130`, no output written.
+  - `whisper-cuda`: `0.099 s` (`< 1.0 s`), `rc=130`, zero partial output, staging cleaned.
 
 ## 6. Reproducible Native Build & Verification
 
 ```bash
-# Build pinned standalone speech worker (Rust 1.100.0 + Cargo.lock)
 cargo build --release --locked --manifest-path tools/benchmarks/speech/kator-speech-rs/Cargo.toml
-
-# Run offline evidence verifier and unit/negative tests
 python tools/benchmarks/speech/verify_native_speech.py
 python -m unittest discover -s tools/benchmarks/speech -v
 ```

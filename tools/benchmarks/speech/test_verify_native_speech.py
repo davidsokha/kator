@@ -33,11 +33,17 @@ class VerifyNativeSpeechTests(unittest.TestCase):
         errs = self._run_with(m, self.doc)
         self.assertTrue(any("invalid pinned sensevoice_model_sha256" in e for e in errs))
 
-    def test_rejects_dishonest_timestamp_pass_claim(self) -> None:
+    def test_rejects_dishonest_median_p95_pass_claim(self) -> None:
         m = copy.deepcopy(self.metrics)
-        m["whisper_cuda_independent_timestamp_accuracy"][0]["meets_tight_subtitle_boundary_target"] = True
+        m["whisper_cuda_independent_timestamp_accuracy"][0]["meets_150ms_median_300ms_p95_target"] = True
         errs = self._run_with(m, self.doc)
-        self.assertTrue(any("cannot claim tight subtitle boundary pass" in e for e in errs))
+        self.assertTrue(any("meets_150ms_median_300ms_p95_target" in e for e in errs))
+
+    def test_rejects_incomplete_asr_subset(self) -> None:
+        m = copy.deepcopy(self.metrics)
+        m["sensevoice_25x3_fleurs"]["zh"]["clips"] = 5
+        errs = self._run_with(m, self.doc)
+        self.assertTrue(any("expected 25 clips" in e for e in errs))
 
     def test_rejects_local_path_leak(self) -> None:
         bad_doc = self.doc + "\nPath: E:\\Kator\\speech.exe\n"

@@ -11,12 +11,18 @@
 //! - Cooperative `--cancel-file` polling (exit code 130) with immediate child termination.
 //! - Race-safe exclusive no-overwrite JSON publication (`fs::hard_link` + `fs::remove_file`).
 
+mod sherpa_ffi;
+
 use hound::{SampleFormat, WavReader};
 use libloading::{Library, Symbol};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use sherpa_ffi::{
+    SherpaOnnxOfflineRecognizerConfig, SherpaOnnxOfflineRecognizerResult,
+    SherpaOnnxOfflineSpeakerDiarizationConfig, SherpaOnnxOfflineSpeakerDiarizationSegment,
+};
 use std::env;
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_void, CStr, CString};
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -25,6 +31,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Maximum supported input audio duration for single-buffer CPU speech processing (1 hour = ~220 MiB f32 PCM).
+const MAX_INPUT_DURATION_S: usize = 3600;
+const MAX_INPUT_SAMPLES_16K: usize = MAX_INPUT_DURATION_S * 16000;
 
 // =========================================================================
 // Minimal Standalone Transcript & Project-Local Speaker Draft Contracts (v1)
@@ -152,7 +162,14 @@ fn read_mono_16k_wav(path: &Path, cancel_file: &Option<PathBuf>, subcmd: &str) -
         );
         std::process::exit(5);
     }
-    let mut samples = Vec::new();
+    let declared_samples = reader.len() as usize;
+    if declared_samples > MAX_INPUT_SAMPLES_16K {
+        eprintln!(
+            "ERROR: input WAV duration exceeds maximum supported bound ({MAX_INPUT_DURATION_S} s / {MAX_INPUT_SAMPLES_16K} samples)"
+        );
+        std::process::exit(5);
+    }
+    let mut samples = Vec::with_capacity(declared_samples.min(MAX_INPUT_SAMPLES_16K));
     match (spec.sample_format, spec.bits_per_sample) {
         (SampleFormat::Int, 16) => {
             for (idx, s) in reader.samples::<i16>().enumerate() {
@@ -241,21 +258,17 @@ fn parse_strict_f32(val: &str, name: &str, min: f32, max: f32) -> f32 {
     parsed
 }
 
-fn write_u32_at(buf: &mut [u8], off: usize, v: u32) {
-    buf[off..off + 4].copy_from_slice(&v.to_ne_bytes());
-}
-
-fn write_i32_at(buf: &mut [u8], off: usize, v: i32) {
-    buf[off..off + 4].copy_from_slice(&v.to_ne_bytes());
-}
-
-fn write_f32_at(buf: &mut [u8], off: usize, v: f32) {
-    buf[off..off + 4].copy_from_slice(&v.to_ne_bytes());
-}
-
-fn write_ptr_at(buf: &mut [u8], off: usize, ptr: *const c_char) {
-    let addr = ptr as usize;
-    buf[off..off + std::mem::size_of::<usize>()].copy_from_slice(&addr.to_ne_bytes());
+fn validate_segment_interval(start_ms: u64, end_ms: u64, audio_dur_ms: u64, prev_start_ms: u64) -> Result<(u64, u64), String> {
+    if start_ms > audio_dur_ms || end_ms > audio_dur_ms {
+        return Err(format!("segment [{start_ms}, {end_ms}] exceeds audio_duration_ms={audio_dur_ms}"));
+    }
+    if end_ms <= start_ms {
+        return Err(format!("non-positive segment interval [{start_ms}, {end_ms}]"));
+    }
+    if start_ms < prev_start_ms {
+        return Err(format!("out-of-order segment start_ms={start_ms} < previous {prev_start_ms}"));
+    }
+    Ok((start_ms, end_ms))
 }
 
 fn resolve_sherpa_dll(cli_dll: Option<PathBuf>) -> PathBuf {
@@ -347,13 +360,13 @@ fn run_sensevoice(args: &[String]) {
     let t_ld = Instant::now();
     let (_ort_guard, lib) = load_sherpa_library(&dll_path);
 
-    type CreateFn = unsafe extern "C" fn(*const c_void) -> *const c_void;
+    type CreateFn = unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizerConfig) -> *const c_void;
     type DestroyFn = unsafe extern "C" fn(*const c_void);
     type CreateStreamFn = unsafe extern "C" fn(*const c_void) -> *const c_void;
     type AcceptWavFn = unsafe extern "C" fn(*const c_void, i32, *const f32, i32);
     type DecodeFn = unsafe extern "C" fn(*const c_void, *const c_void);
-    type GetResFn = unsafe extern "C" fn(*const c_void) -> *const u8;
-    type DestroyResFn = unsafe extern "C" fn(*const u8);
+    type GetResFn = unsafe extern "C" fn(*const c_void) -> *const SherpaOnnxOfflineRecognizerResult;
+    type DestroyResFn = unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizerResult);
 
     let c_model = CString::new(model.to_str().unwrap()).unwrap();
     let c_tokens = CString::new(tokens.to_str().unwrap()).unwrap();
@@ -361,20 +374,17 @@ fn run_sensevoice(args: &[String]) {
     let c_lang = CString::new(language.as_str()).unwrap();
     let c_decode = CString::new("greedy_search").unwrap();
 
-    // Exact ABI layout verified against sherpa-onnx 2.0.4 c-api.h (RECOG_SIZE = 640)
-    #[repr(C, align(8))]
-    struct AlignedRecogCfg([u8; 640]);
-    let mut cfg = AlignedRecogCfg([0u8; 640]);
-    write_i32_at(&mut cfg.0, 0, 16000); // feat_config.sample_rate
-    write_i32_at(&mut cfg.0, 4, 80);    // feat_config.feature_dim
-    write_ptr_at(&mut cfg.0, 104, c_tokens.as_ptr());
-    write_i32_at(&mut cfg.0, 112, threads);
-    write_i32_at(&mut cfg.0, 116, 0);   // debug = 0
-    write_ptr_at(&mut cfg.0, 120, c_provider.as_ptr());
-    write_ptr_at(&mut cfg.0, 160, c_model.as_ptr());
-    write_ptr_at(&mut cfg.0, 168, c_lang.as_ptr());
-    write_i32_at(&mut cfg.0, 176, 1);   // use_itn = 1
-    write_ptr_at(&mut cfg.0, 544, c_decode.as_ptr());
+    let mut cfg = SherpaOnnxOfflineRecognizerConfig::default();
+    cfg.feat_config.sample_rate = 16000;
+    cfg.feat_config.feature_dim = 80;
+    cfg.model_config.tokens = c_tokens.as_ptr();
+    cfg.model_config.num_threads = threads;
+    cfg.model_config.debug = 0;
+    cfg.model_config.provider = c_provider.as_ptr();
+    cfg.model_config.sense_voice.model = c_model.as_ptr();
+    cfg.model_config.sense_voice.language = c_lang.as_ptr();
+    cfg.model_config.sense_voice.use_itn = 1;
+    cfg.decoding_method = c_decode.as_ptr();
 
     let (text_str, lang_opt, emo_opt, start_ms, end_ms, load_s, infer_s) = unsafe {
         let create_rec: Symbol<CreateFn> = lib.get(b"SherpaOnnxCreateOfflineRecognizer\0").unwrap();
@@ -386,7 +396,7 @@ fn run_sensevoice(args: &[String]) {
         let get_res: Symbol<GetResFn> = lib.get(b"SherpaOnnxGetOfflineStreamResult\0").unwrap();
         let destroy_res: Symbol<DestroyResFn> = lib.get(b"SherpaOnnxDestroyOfflineRecognizerResult\0").unwrap();
 
-        let rec = create_rec(cfg.0.as_ptr() as *const c_void);
+        let rec = create_rec(&cfg);
         if rec.is_null() {
             eprintln!("ERROR: SherpaOnnxCreateOfflineRecognizer returned NULL");
             std::process::exit(4);
@@ -399,40 +409,61 @@ fn run_sensevoice(args: &[String]) {
 
         let t_inf = Instant::now();
         let stream = create_stream(rec);
+        if stream.is_null() {
+            destroy_rec(rec);
+            eprintln!("ERROR: SherpaOnnxCreateOfflineStream returned NULL");
+            std::process::exit(4);
+        }
         accept_wav(stream, sr as i32, samples.as_ptr(), samples.len() as i32);
         decode_stream(rec, stream);
         let res_ptr = get_res(stream);
         let infer_s = t_inf.elapsed().as_secs_f64();
+        if res_ptr.is_null() {
+            destroy_stream(stream);
+            destroy_rec(rec);
+            eprintln!("ERROR: SherpaOnnxGetOfflineStreamResult returned NULL");
+            std::process::exit(4);
+        }
 
-        // Read res.json (offset 40) and res.text (offset 0)
-        let json_ptr = *(res_ptr.add(40) as *const *const c_char);
-        let text_ptr = *(res_ptr.add(0) as *const *const c_char);
-        let raw_text = if !text_ptr.is_null() {
-            CStr::from_ptr(text_ptr).to_string_lossy().trim().to_string()
+        let res_ref = &*res_ptr;
+        let raw_text = if !res_ref.text.is_null() {
+            CStr::from_ptr(res_ref.text).to_string_lossy().trim().to_string()
         } else {
             String::new()
         };
-        let raw_json = if !json_ptr.is_null() {
-            CStr::from_ptr(json_ptr).to_string_lossy().to_string()
+        let raw_json = if !res_ref.json.is_null() {
+            CStr::from_ptr(res_ref.json).to_string_lossy().to_string()
         } else {
-            "{}".to_string()
+            destroy_res(res_ptr);
+            destroy_stream(stream);
+            destroy_rec(rec);
+            eprintln!("ERROR: SherpaOnnxOfflineRecognizerResult.json was NULL");
+            std::process::exit(5);
         };
 
         destroy_res(res_ptr);
         destroy_stream(stream);
         destroy_rec(rec);
 
-        let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap_or_default();
+        let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap_or_else(|e| {
+            eprintln!("ERROR: malformed JSON from sherpa-onnx recognizer: {e}");
+            std::process::exit(5);
+        });
         let lang = parsed.get("lang").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string());
         let emo = parsed.get("emotion").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string());
         let ts_arr = parsed.get("timestamps").and_then(|v| v.as_array());
-        let (s_ms, e_ms) = if let Some(arr) = ts_arr {
-            let first = arr.first().and_then(|v| v.as_f64()).map(|x| (x * 1000.0).round() as u64);
-            let last = arr.last().and_then(|v| v.as_f64()).map(|x| (x * 1000.0).round() as u64);
-            (first.unwrap_or(0), last.map(|x| x.max(first.unwrap_or(0))).unwrap_or(audio_dur_ms).min(audio_dur_ms))
+        let (mut s_ms, mut e_ms) = if let Some(arr) = ts_arr {
+            let first = arr.first().and_then(|v| v.as_f64()).filter(|x| x.is_finite() && *x >= 0.0).map(|x| (x * 1000.0).round() as u64);
+            let last = arr.last().and_then(|v| v.as_f64()).filter(|x| x.is_finite() && *x >= 0.0).map(|x| (x * 1000.0).round() as u64);
+            (first.unwrap_or(0).min(audio_dur_ms), last.unwrap_or(audio_dur_ms).min(audio_dur_ms))
         } else {
             (0, audio_dur_ms)
         };
+        // Never emit a zero-length segment for non-empty speech
+        if e_ms <= s_ms {
+            s_ms = 0;
+            e_ms = audio_dur_ms.max(1);
+        }
         (raw_text, lang, emo, s_ms, e_ms, load_s, infer_s)
     };
 
@@ -480,14 +511,6 @@ fn run_sensevoice(args: &[String]) {
 // =========================================================================
 // Subcommand 2: Pyannote 3 INT8 + CAM++ CPU Diarization via sherpa-onnx-c-api.dll
 // =========================================================================
-
-#[repr(C)]
-struct SherpaDiarSegment {
-    start: f32,
-    end: f32,
-    speaker: i32,
-    confidence: f32,
-}
 
 fn run_diarize(args: &[String]) {
     let mut seg_model: Option<PathBuf> = None;
@@ -551,35 +574,32 @@ fn run_diarize(args: &[String]) {
     let t_ld = Instant::now();
     let (_ort_guard, lib) = load_sherpa_library(&dll_path);
 
-    type CreateDiarFn = unsafe extern "C" fn(*const c_void) -> *const c_void;
+    type CreateDiarFn = unsafe extern "C" fn(*const SherpaOnnxOfflineSpeakerDiarizationConfig) -> *const c_void;
     type DestroyDiarFn = unsafe extern "C" fn(*const c_void);
     type ProcessFn = unsafe extern "C" fn(*const c_void, *const f32, i32) -> *const c_void;
     type GetNumSegFn = unsafe extern "C" fn(*const c_void) -> i32;
-    type SortSegFn = unsafe extern "C" fn(*const c_void) -> *const SherpaDiarSegment;
-    type DestroySegFn = unsafe extern "C" fn(*const SherpaDiarSegment);
+    type SortSegFn = unsafe extern "C" fn(*const c_void) -> *const SherpaOnnxOfflineSpeakerDiarizationSegment;
+    type DestroySegFn = unsafe extern "C" fn(*const SherpaOnnxOfflineSpeakerDiarizationSegment);
     type DestroyResFn = unsafe extern "C" fn(*const c_void);
 
     let c_seg = CString::new(seg_model.to_str().unwrap()).unwrap();
     let c_emb = CString::new(emb_model.to_str().unwrap()).unwrap();
     let c_prov = CString::new("cpu").unwrap();
 
-    // Exact ABI layout verified against sherpa-onnx 2.0.4 c-api.h (DIAR_SIZE = 80)
-    #[repr(C, align(8))]
-    struct AlignedDiarCfg([u8; 80]);
-    let mut cfg = AlignedDiarCfg([0u8; 80]);
-    write_ptr_at(&mut cfg.0, 0, c_seg.as_ptr());
-    write_f32_at(&mut cfg.0, 8, 0.0);     // default window_shift_ratio (0.1)
-    write_i32_at(&mut cfg.0, 16, threads);
-    write_i32_at(&mut cfg.0, 20, 0);      // debug = 0
-    write_ptr_at(&mut cfg.0, 24, c_prov.as_ptr());
-    write_ptr_at(&mut cfg.0, 32, c_emb.as_ptr());
-    write_i32_at(&mut cfg.0, 40, threads);
-    write_i32_at(&mut cfg.0, 44, 0);      // debug = 0
-    write_ptr_at(&mut cfg.0, 48, c_prov.as_ptr());
-    write_i32_at(&mut cfg.0, 56, -1);     // num_clusters = -1 (auto)
-    write_f32_at(&mut cfg.0, 60, threshold);
-    write_f32_at(&mut cfg.0, 68, 0.30);   // min_duration_on
-    write_f32_at(&mut cfg.0, 72, 0.50);   // min_duration_off
+    let mut cfg = SherpaOnnxOfflineSpeakerDiarizationConfig::default();
+    cfg.segmentation.pyannote.model = c_seg.as_ptr();
+    cfg.segmentation.pyannote.window_shift_ratio = 0.0;
+    cfg.segmentation.num_threads = threads;
+    cfg.segmentation.debug = 0;
+    cfg.segmentation.provider = c_prov.as_ptr();
+    cfg.embedding.model = c_emb.as_ptr();
+    cfg.embedding.num_threads = threads;
+    cfg.embedding.debug = 0;
+    cfg.embedding.provider = c_prov.as_ptr();
+    cfg.clustering.num_clusters = -1;
+    cfg.clustering.threshold = threshold;
+    cfg.min_duration_on = 0.30;
+    cfg.min_duration_off = 0.50;
 
     let (segments, speakers, load_s, infer_s) = unsafe {
         let create_sd: Symbol<CreateDiarFn> = lib.get(b"SherpaOnnxCreateOfflineSpeakerDiarization\0").unwrap();
@@ -590,7 +610,7 @@ fn run_diarize(args: &[String]) {
         let destroy_seg: Symbol<DestroySegFn> = lib.get(b"SherpaOnnxOfflineSpeakerDiarizationDestroySegment\0").unwrap();
         let destroy_res: Symbol<DestroyResFn> = lib.get(b"SherpaOnnxOfflineSpeakerDiarizationDestroyResult\0").unwrap();
 
-        let sd = create_sd(cfg.0.as_ptr() as *const c_void);
+        let sd = create_sd(&cfg);
         if sd.is_null() {
             eprintln!("ERROR: SherpaOnnxCreateOfflineSpeakerDiarization returned NULL");
             std::process::exit(4);
@@ -604,23 +624,52 @@ fn run_diarize(args: &[String]) {
         let t_inf = Instant::now();
         let res = process(sd, samples.as_ptr(), samples.len() as i32);
         let infer_s = t_inf.elapsed().as_secs_f64();
+        if res.is_null() {
+            destroy_sd(sd);
+            eprintln!("ERROR: SherpaOnnxOfflineSpeakerDiarizationProcess returned NULL");
+            std::process::exit(4);
+        }
 
-        let n = get_n(res).max(0) as usize;
-        let seg_ptr = sort_seg(res);
+        let n_raw = get_n(res);
+        if n_raw < 0 {
+            destroy_res(res);
+            destroy_sd(sd);
+            eprintln!("ERROR: invalid negative diarization segment count: {n_raw}");
+            std::process::exit(5);
+        }
+        let n = n_raw as usize;
+        let seg_ptr = if n > 0 { sort_seg(res) } else { std::ptr::null() };
+        if n > 0 && seg_ptr.is_null() {
+            destroy_res(res);
+            destroy_sd(sd);
+            eprintln!("ERROR: SherpaOnnxOfflineSpeakerDiarizationResultSortByStartTime returned NULL for n={n}");
+            std::process::exit(4);
+        }
+
         let mut out_segs = Vec::with_capacity(n);
         let mut spk_set = std::collections::BTreeSet::new();
         for idx in 0..n {
             let s = &*seg_ptr.add(idx);
+            if !s.start.is_finite() || !s.end.is_finite() || s.start < 0.0 || s.end <= s.start {
+                continue;
+            }
+            let start_ms = (s.start as f64 * 1000.0).round() as u64;
+            let end_ms = ((s.end as f64 * 1000.0).round() as u64).min(audio_dur_ms);
+            if end_ms <= start_ms {
+                continue;
+            }
             let spk_label = format!("SPEAKER_{:02}", s.speaker.max(0));
             spk_set.insert(spk_label.clone());
             out_segs.push(SpeakerSegment {
-                start_ms: (s.start.max(0.0) as f64 * 1000.0).round() as u64,
-                end_ms: ((s.end.max(0.0) as f64 * 1000.0).round() as u64).min(audio_dur_ms),
+                start_ms,
+                end_ms,
                 speaker_id: spk_label,
             });
         }
 
-        destroy_seg(seg_ptr);
+        if !seg_ptr.is_null() {
+            destroy_seg(seg_ptr);
+        }
         destroy_res(res);
         destroy_sd(sd);
         (out_segs, spk_set.into_iter().collect::<Vec<_>>(), load_s, infer_s)
@@ -805,24 +854,45 @@ fn run_whisper_cuda(args: &[String]) {
     });
     let _ = fs::remove_dir_all(&stage_dir);
 
-    let v: serde_json::Value = serde_json::from_str(&raw_str).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&raw_str).unwrap_or_else(|e| {
+        eprintln!("ERROR: malformed whisper-cli JSON output: {e}");
+        std::process::exit(5);
+    });
+    let arr = v
+        .get("transcription")
+        .and_then(|t| t.as_array())
+        .unwrap_or_else(|| {
+            eprintln!("ERROR: whisper-cli JSON missing required 'transcription' array");
+            std::process::exit(5);
+        });
     let mut segments = Vec::new();
-    if let Some(arr) = v.get("transcription").and_then(|t| t.as_array()) {
-        for item in arr {
-            let txt = item.get("text").and_then(|s| s.as_str()).unwrap_or("").trim().to_string();
-            if txt.is_empty() {
-                continue;
-            }
-            let from_ms = item.get("offsets").and_then(|o| o.get("from")).and_then(|n| n.as_u64()).unwrap_or(0);
-            let to_ms = item.get("offsets").and_then(|o| o.get("to")).and_then(|n| n.as_u64()).unwrap_or(from_ms);
-            segments.push(TranscriptSegment {
-                start_ms: from_ms,
-                end_ms: to_ms.min(audio_dur_ms),
-                text: txt,
-                language: Some(language.clone()),
-                emotion: None,
-            });
+    let mut prev_start_ms: u64 = 0;
+    for item in arr {
+        let txt = item.get("text").and_then(|s| s.as_str()).unwrap_or("").trim().to_string();
+        if txt.is_empty() {
+            continue;
         }
+        let Some(from_ms) = item.get("offsets").and_then(|o| o.get("from")).and_then(|n| n.as_u64()) else {
+            eprintln!("ERROR: whisper-cli segment missing valid offsets.from");
+            std::process::exit(5);
+        };
+        let Some(to_ms_raw) = item.get("offsets").and_then(|o| o.get("to")).and_then(|n| n.as_u64()) else {
+            eprintln!("ERROR: whisper-cli segment missing valid offsets.to");
+            std::process::exit(5);
+        };
+        let to_ms = to_ms_raw.min(audio_dur_ms);
+        let (s_ms, e_ms) = validate_segment_interval(from_ms, to_ms, audio_dur_ms, prev_start_ms).unwrap_or_else(|e| {
+            eprintln!("ERROR: invalid whisper segment interval: {e}");
+            std::process::exit(5);
+        });
+        prev_start_ms = s_ms;
+        segments.push(TranscriptSegment {
+            start_ms: s_ms,
+            end_ms: e_ms,
+            text: txt,
+            language: Some(language.clone()),
+            emotion: None,
+        });
     }
 
     let dur_s = (audio_dur_ms as f64) / 1000.0;
@@ -856,8 +926,6 @@ fn main() {
         eprintln!("Usage: kator-speech-worker <sensevoice|diarize|whisper-cuda> [options]");
         std::process::exit(2);
     }
-    // Unused helper guard
-    let _ = write_u32_at;
     match args[1].as_str() {
         "sensevoice" => run_sensevoice(&args[2..]),
         "diarize" => run_diarize(&args[2..]),

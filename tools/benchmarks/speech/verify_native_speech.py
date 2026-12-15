@@ -43,6 +43,9 @@ def verify(metrics_path: Path = DEFAULT_METRICS, doc_path: Path = DEFAULT_DOC) -
     data = json.loads(raw_metrics)
     _check_finite(data, "phase3_metrics", errors)
 
+    if data.get("schema_version") != 2:
+        errors.append(f"expected schema_version 2, got {data.get('schema_version')!r}")
+
     tc = data.get("pinned_toolchain_and_artifacts", {})
     for key in (
         "sensevoice_model_sha256",
@@ -58,6 +61,8 @@ def verify(metrics_path: Path = DEFAULT_METRICS, doc_path: Path = DEFAULT_DOC) -
         errors.append("missing Cargo.lock in tools/benchmarks/speech/kator-speech-rs/")
     if not (CRATE_DIR / "rust-toolchain.toml").exists():
         errors.append("missing rust-toolchain.toml in tools/benchmarks/speech/kator-speech-rs/")
+    if not (CRATE_DIR / "src" / "sherpa_ffi.rs").exists():
+        errors.append("missing typed src/sherpa_ffi.rs bindings")
 
     # 1. Diarization rows + exact 3/3 speaker count + 0 VRAM
     diar = data.get("diarization_native_cpu", [])
@@ -76,23 +81,38 @@ def verify(metrics_path: Path = DEFAULT_METRICS, doc_path: Path = DEFAULT_DOC) -
         if expected_row not in raw_doc:
             errors.append(f"doc diarization row mismatch for {d['fixture']}: expected {expected_row}")
 
-    # 2. Whisper independent timestamp accuracy honesty check
+    # 2. Complete matched 25x3 FLEURS ASR reconciliation
+    for engine_key in ("sensevoice_25x3_fleurs", "whisper_cuda_25x3_fleurs"):
+        block = data.get(engine_key, {})
+        for lang in ("zh", "ko", "en"):
+            entry = block.get(lang, {})
+            if entry.get("clips") != 25:
+                errors.append(f"{engine_key}.{lang}: expected 25 clips, got {entry.get('clips')}")
+            recomp = round(100.0 * entry.get("edits", 0) / max(1, entry.get("denom", 0)), 2)
+            if abs(recomp - entry.get("error_rate_pct", -1)) > 0.02:
+                errors.append(f"{engine_key}.{lang}: error_rate_pct drift ({entry.get('error_rate_pct')} vs {recomp})")
+
+    # 3. Whisper independent timestamp accuracy: enforce exact <=150 ms median / <=300 ms p95 honesty
     wh_ts = data.get("whisper_cuda_independent_timestamp_accuracy", [])
     if len(wh_ts) != 3:
         errors.append(f"expected 3 whisper timestamp fixtures, got {len(wh_ts)}")
     for row in wh_ts:
-        if row.get("mean_start_err_ms", 0) > 500 and row.get("meets_tight_subtitle_boundary_target") is True:
-            errors.append(f"whisper_ts/{row['fixture']}: cannot claim tight subtitle boundary pass when error > 500ms")
+        med = float(row.get("median_boundary_err_ms", 9999.0))
+        p95 = float(row.get("p95_boundary_err_ms", 9999.0))
+        expected_pass = (med <= 150.0 and p95 <= 300.0 and row.get("matched_turns") == row.get("gt_turns"))
+        if row.get("meets_150ms_median_300ms_p95_target") != expected_pass:
+            errors.append(
+                f"whisper_ts/{row['fixture']}: meets_150ms_median_300ms_p95_target={row.get('meets_150ms_median_300ms_p95_target')} inconsistent with med={med} p95={p95}"
+            )
 
-    # 3. Hardening negative tests & cancellation
+    # 4. Hardening negative tests & multi-engine cancellation
     neg = data.get("hardening_negative_tests", {})
-    if neg.get("passed_count") != 5 or neg.get("total_count") != 5:
-        errors.append("hardening_negative_tests must have 5/5 passed")
+    if neg.get("passed_count") != 6 or neg.get("total_count") != 6:
+        errors.append("hardening_negative_tests must have 6/6 passed")
     canc = data.get("cancellation_verified", {})
-    if canc.get("exit_code") != 130 or canc.get("no_partial_output") is not True or canc.get("staging_cleaned") is not True:
-        errors.append("cancellation_verified must confirm exit_code=130, no_partial_output, and staging_cleaned")
-    if canc.get("threshold_s") != 1.0 or canc.get("meets_sub_1s_target") != (float(canc.get("cancel_response_s", 99.0)) < 1.0):
-        errors.append("cancellation_verified threshold/status inconsistency")
+    for eng in ("sensevoice", "diarize", "whisper_cuda"):
+        if not canc.get(eng, {}).get("passed") or canc.get(eng, {}).get("exit_code") != 130:
+            errors.append(f"cancellation_verified.{eng} must pass with exit_code=130")
 
     return errors
 
