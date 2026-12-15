@@ -32,11 +32,13 @@ const N_FREQ: usize = 2048;
 #[derive(Serialize)]
 struct WorkerReport {
     status: String,
+    cancelled_phase: Option<String>,
     requested_device: String,
     active_device: String,
     fallback_triggered: bool,
     fallback_reason: Option<String>,
     model_sha256_verified: bool,
+    cleaned_stale_staging_dirs: usize,
     input_samples: usize,
     output_samples: usize,
     sample_aligned: bool,
@@ -59,23 +61,114 @@ struct PairCompletionManifest {
     me_bed_file: String,
 }
 
+enum OpError {
+    Cancelled,
+    Message(String),
+}
+
 fn is_valid_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn sha256_file(path: &Path) -> Result<String, String> {
-    let f = File::open(path).map_err(|e| format!("open model failed: {e}"))?;
+fn sha256_file_cancellable(path: &Path, cancel_file: &Option<PathBuf>) -> Result<String, OpError> {
+    let f = File::open(path).map_err(|e| OpError::Message(format!("open model failed: {e}")))?;
     let mut reader = BufReader::with_capacity(1 << 20, f);
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("read model failed: {e}"))?;
+        if is_cancelled(cancel_file) {
+            return Err(OpError::Cancelled);
+        }
+        let n = reader.read(&mut buf).map_err(|e| OpError::Message(format!("read model failed: {e}")))?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
     }
     Ok(hex::encode(hasher.finalize()))
+}
+
+/// Race-safe exclusive no-overwrite publication using atomic hard_link + unlink.
+/// Never overwrites an existing destination file and only records ownership after hard_link succeeds.
+fn publish_exclusive(src: &Path, dst: &Path, owned: &mut Vec<PathBuf>) -> Result<(), String> {
+    fs::hard_link(src, dst).map_err(|e| format!("exclusive publish {:?} -> {:?} failed: {e}", src, dst))?;
+    owned.push(dst.to_path_buf());
+    fs::remove_file(src).map_err(|e| format!("unlink staging {:?} failed: {e}", src))?;
+    Ok(())
+}
+
+/// Clean up ONLY files published by this worker plus its own staging directory.
+fn rollback_owned(owned: &[PathBuf], stage_dir: &Path) -> bool {
+    for p in owned {
+        let _ = fs::remove_file(p);
+    }
+    fs::remove_dir_all(stage_dir).is_ok()
+}
+
+/// Remove abandoned `.kator-stage-*` directories owned by previous crashed runs.
+fn cleanup_stale_staging_dirs(out_dir: &Path) -> usize {
+    let mut cleaned = 0usize;
+    if let Ok(entries) = fs::read_dir(out_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if name.starts_with(".kator-stage-") && fs::remove_dir_all(&path).is_ok() {
+                        cleaned += 1;
+                    }
+                }
+            }
+        }
+    }
+    if cleaned > 0 {
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "event": "stale_staging_cleaned",
+                "cleaned_staging_dirs": cleaned
+            })
+        );
+    }
+    cleaned
+}
+
+fn exit_cancelled(
+    phase: &str,
+    requested_device: String,
+    active_device: String,
+    fallback_triggered: bool,
+    fallback_reason: Option<String>,
+    model_sha256_verified: bool,
+    cleaned_stale_staging_dirs: usize,
+    input_samples: usize,
+    chunks_total: usize,
+    chunks_completed: usize,
+    load_s: f64,
+    infer_s: f64,
+    staging_cleaned: bool,
+) -> ! {
+    let rep = WorkerReport {
+        status: "cancelled".to_string(),
+        cancelled_phase: Some(phase.to_string()),
+        requested_device,
+        active_device,
+        fallback_triggered,
+        fallback_reason,
+        model_sha256_verified,
+        cleaned_stale_staging_dirs,
+        input_samples,
+        output_samples: 0,
+        sample_aligned: false,
+        chunks_total,
+        chunks_completed,
+        load_s: (load_s * 1000.0).round() / 1000.0,
+        infer_s: (infer_s * 1000.0).round() / 1000.0,
+        rtf_stereo: 0.0,
+        pair_complete: false,
+        staging_cleaned,
+    };
+    println!("{}", serde_json::to_string(&rep).unwrap());
+    std::process::exit(130);
 }
 
 fn reflect_pad_1d(x: &[f32], pad_l: usize, pad_r: usize) -> Vec<f32> {
@@ -184,21 +277,27 @@ fn hdemucs_istft(x_freq: &[f32], le: usize, length: usize, win: &[f32], planner:
 }
 
 /// Pass 1: O(1)-memory streaming scan to compute exact global mean, std(ddof=1), sample count,
-/// and reject non-finite or malformed WAV inputs.
-fn scan_global_stats(path: &Path) -> Result<(usize, f32, f32), String> {
-    let mut reader = WavReader::open(path).map_err(|e| format!("open input wav failed: {e}"))?;
+/// reject non-finite or malformed WAV inputs, and poll cancellation every 1 s of audio.
+fn scan_global_stats(path: &Path, cancel_file: &Option<PathBuf>) -> Result<(usize, f32, f32), OpError> {
+    let mut reader = WavReader::open(path).map_err(|e| OpError::Message(format!("open input wav failed: {e}")))?;
     let spec = reader.spec();
     if spec.sample_rate != SR as u32 || spec.channels != 2 {
-        return Err(format!("expected 44100 Hz stereo WAV, got {} Hz {} ch", spec.sample_rate, spec.channels));
+        return Err(OpError::Message(format!(
+            "expected 44100 Hz stereo WAV, got {} Hz {} ch",
+            spec.sample_rate, spec.channels
+        )));
     }
 
     let mut count: usize = 0;
     let mut mean: f64 = 0.0;
     let mut m2: f64 = 0.0;
 
-    let mut update = |sl: f32, sr: f32| -> Result<(), String> {
+    let mut update = |sl: f32, sr: f32| -> Result<(), OpError> {
+        if count % SR == 0 && is_cancelled(cancel_file) {
+            return Err(OpError::Cancelled);
+        }
         if !sl.is_finite() || !sr.is_finite() {
-            return Err(format!("non-finite audio sample detected at frame {count}"));
+            return Err(OpError::Message(format!("non-finite audio sample detected at frame {count}")));
         }
         let m = 0.5 * (sl as f64 + sr as f64);
         count += 1;
@@ -213,24 +312,31 @@ fn scan_global_stats(path: &Path) -> Result<(usize, f32, f32), String> {
         (SampleFormat::Int, 16) => {
             let mut it = reader.samples::<i16>();
             while let Some(sl_res) = it.next() {
-                let sl = sl_res.map_err(|e| e.to_string())? as f32 / 32768.0;
-                let sr = it.next().ok_or("truncated stereo frame")?.map_err(|e| e.to_string())? as f32 / 32768.0;
+                let sl = sl_res.map_err(|e| OpError::Message(e.to_string()))? as f32 / 32768.0;
+                let sr = it
+                    .next()
+                    .ok_or_else(|| OpError::Message("truncated stereo frame".to_string()))?
+                    .map_err(|e| OpError::Message(e.to_string()))? as f32
+                    / 32768.0;
                 update(sl, sr)?;
             }
         }
         (SampleFormat::Float, 32) => {
             let mut it = reader.samples::<f32>();
             while let Some(sl_res) = it.next() {
-                let sl = sl_res.map_err(|e| e.to_string())?;
-                let sr = it.next().ok_or("truncated stereo frame")?.map_err(|e| e.to_string())?;
+                let sl = sl_res.map_err(|e| OpError::Message(e.to_string()))?;
+                let sr = it
+                    .next()
+                    .ok_or_else(|| OpError::Message("truncated stereo frame".to_string()))?
+                    .map_err(|e| OpError::Message(e.to_string()))?;
                 update(sl, sr)?;
             }
         }
-        _ => return Err(format!("unsupported WAV format: {:?}", spec)),
+        _ => return Err(OpError::Message(format!("unsupported WAV format: {:?}", spec))),
     }
 
     if count < 2 {
-        return Err("input WAV must contain at least 2 stereo frames".to_string());
+        return Err(OpError::Message("input WAV must contain at least 2 stereo frames".to_string()));
     }
     let std = ((m2 / ((count - 1) as f64)).sqrt() as f32) + 1e-8;
     Ok((count, mean as f32, std))
@@ -288,6 +394,8 @@ fn main() {
     let mut device = "auto".to_string();
     let mut cpu_threads: usize = 8;
     let mut cancel_file: Option<PathBuf> = None;
+    let mut cleanup_stale_staging = false;
+    let mut fail_after_publish_step: Option<u8> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -315,6 +423,16 @@ fn main() {
                 }
             }
             "--cancel-file" => cancel_file = Some(PathBuf::from(next_val(&mut i, "--cancel-file"))),
+            "--cleanup-stale-staging" => cleanup_stale_staging = true,
+            "--fail-after-publish-step" => {
+                let v = next_val(&mut i, "--fail-after-publish-step");
+                let step = v.parse::<u8>().unwrap_or(0);
+                if step != 1 && step != 2 {
+                    eprintln!("ERROR: --fail-after-publish-step must be 1 or 2, got {v}");
+                    std::process::exit(2);
+                }
+                fail_after_publish_step = Some(step);
+            }
             other => {
                 eprintln!("ERROR: unknown CLI argument: {other}");
                 std::process::exit(2);
@@ -329,11 +447,11 @@ fn main() {
     }
 
     let (Some(model_path), Some(input_wav), Some(out_dir)) = (model_path, input_wav, out_dir) else {
-        eprintln!("Usage: kator-htdemucs-worker --model <onnx> --sha256 <64-hex> --input <wav> --out-dir <dir> [--device auto|cuda|cpu] [--threads 8] [--cancel-file <path>]");
+        eprintln!("Usage: kator-htdemucs-worker --model <onnx> --sha256 <64-hex> --input <wav> --out-dir <dir> [--device auto|cuda|cpu] [--threads 8] [--cancel-file <path>] [--cleanup-stale-staging]");
         std::process::exit(2);
     };
 
-    // P0: Mandatory 64-hex SHA-256 verification before loading model
+    // P0: Mandatory 64-hex SHA-256 verification before loading model (with cancellation polling)
     let Some(expected_sha256) = expected_sha256 else {
         eprintln!("ERROR: --sha256 is mandatory and cannot be omitted");
         std::process::exit(3);
@@ -342,20 +460,31 @@ fn main() {
         eprintln!("ERROR: --sha256 must be a 64-character hex digest, got '{expected_sha256}'");
         std::process::exit(3);
     }
-    let actual_sha = sha256_file(&model_path).unwrap_or_else(|e| {
-        eprintln!("ERROR: {e}");
-        std::process::exit(3);
-    });
+    let actual_sha = match sha256_file_cancellable(&model_path, &cancel_file) {
+        Ok(h) => h,
+        Err(OpError::Cancelled) => {
+            exit_cancelled("hashing", device, "none".to_string(), false, None, false, 0, 0, 0, 0, 0.0, 0.0, true);
+        }
+        Err(OpError::Message(e)) => {
+            eprintln!("ERROR: {e}");
+            std::process::exit(3);
+        }
+    };
     if actual_sha != expected_sha256 {
         eprintln!("ERROR: SHA-256 mismatch: expected {expected_sha256}, got {actual_sha}");
         std::process::exit(3);
     }
 
-    // P0: Enforce no-overwrite publication before doing any work
+    // P0: Create output dir, optionally clean stale staging dirs, and enforce no-overwrite before work
     fs::create_dir_all(&out_dir).unwrap_or_else(|e| {
         eprintln!("ERROR: create out-dir failed: {e}");
         std::process::exit(6);
     });
+    let cleaned_stale_staging_dirs = if cleanup_stale_staging {
+        cleanup_stale_staging_dirs(&out_dir)
+    } else {
+        0
+    };
     let final_dial = out_dir.join("dialogue.wav");
     let final_me = out_dir.join("me_bed.wav");
     let final_manifest = out_dir.join("pair_complete.json");
@@ -364,34 +493,49 @@ fn main() {
         std::process::exit(6);
     }
 
-    // Pass 1: O(1)-memory global normalization stats + finite check
-    let (total_samples, mean, std) = scan_global_stats(&input_wav).unwrap_or_else(|e| {
-        eprintln!("ERROR: {e}");
-        std::process::exit(5);
-    });
+    // Pass 1: O(1)-memory global normalization stats + finite check (with cancellation polling)
+    let (total_samples, mean, std) = match scan_global_stats(&input_wav, &cancel_file) {
+        Ok(v) => v,
+        Err(OpError::Cancelled) => {
+            exit_cancelled(
+                "scanning",
+                device,
+                "none".to_string(),
+                false,
+                None,
+                true,
+                cleaned_stale_staging_dirs,
+                0,
+                0,
+                0,
+                0.0,
+                0.0,
+                true,
+            );
+        }
+        Err(OpError::Message(e)) => {
+            eprintln!("ERROR: {e}");
+            std::process::exit(5);
+        }
+    };
     let chunks_total = (total_samples + STRIDE - 1) / STRIDE;
 
     if is_cancelled(&cancel_file) {
-        let rep = WorkerReport {
-            status: "cancelled".to_string(),
-            requested_device: device,
-            active_device: "none".to_string(),
-            fallback_triggered: false,
-            fallback_reason: None,
-            model_sha256_verified: true,
-            input_samples: total_samples,
-            output_samples: 0,
-            sample_aligned: false,
+        exit_cancelled(
+            "preflight",
+            device,
+            "none".to_string(),
+            false,
+            None,
+            true,
+            cleaned_stale_staging_dirs,
+            total_samples,
             chunks_total,
-            chunks_completed: 0,
-            load_s: 0.0,
-            infer_s: 0.0,
-            rtf_stereo: 0.0,
-            pair_complete: false,
-            staging_cleaned: true,
-        };
-        println!("{}", serde_json::to_string(&rep).unwrap());
-        return;
+            0,
+            0.0,
+            0.0,
+            true,
+        );
     }
 
     // Load ORT session with real observable CUDA-to-CPU fallback
@@ -450,6 +594,24 @@ fn main() {
         }
     };
     let load_s = t_ld.elapsed().as_secs_f64();
+
+    if is_cancelled(&cancel_file) {
+        exit_cancelled(
+            "loading",
+            device,
+            active_device,
+            fallback_triggered,
+            fallback_reason,
+            true,
+            cleaned_stale_staging_dirs,
+            total_samples,
+            chunks_total,
+            0,
+            load_s,
+            0.0,
+            true,
+        );
+    }
 
     // Create unique owned staging directory
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -604,39 +766,25 @@ fn main() {
         drop(dial_writer);
         drop(me_writer);
         let cleaned = fs::remove_dir_all(&stage_dir).is_ok();
-        let rep = WorkerReport {
-            status: "cancelled".to_string(),
-            requested_device: device,
+        exit_cancelled(
+            "inference",
+            device,
             active_device,
             fallback_triggered,
             fallback_reason,
-            model_sha256_verified: true,
-            input_samples: total_samples,
-            output_samples: 0,
-            sample_aligned: false,
+            true,
+            cleaned_stale_staging_dirs,
+            total_samples,
             chunks_total,
             chunks_completed,
-            load_s: (load_s * 1000.0).round() / 1000.0,
-            infer_s: (infer_s * 1000.0).round() / 1000.0,
-            rtf_stereo: 0.0,
-            pair_complete: false,
-            staging_cleaned: cleaned,
-        };
-        println!("{}", serde_json::to_string(&rep).unwrap());
-        return;
+            load_s,
+            infer_s,
+            cleaned,
+        );
     }
 
     dial_writer.finalize().expect("finalize dialogue");
     me_writer.finalize().expect("finalize me_bed");
-
-    // Atomic pair-level publication (no overwrite; rollback on failure)
-    if let Err(e) = fs::rename(&stage_dial, &final_dial).and_then(|_| fs::rename(&stage_me, &final_me)) {
-        let _ = fs::remove_file(&final_dial);
-        let _ = fs::remove_file(&final_me);
-        let _ = fs::remove_dir_all(&stage_dir);
-        eprintln!("ERROR: pair publication failed: {e}");
-        std::process::exit(6);
-    }
 
     let manifest = PairCompletionManifest {
         pair_complete: true,
@@ -648,16 +796,57 @@ fn main() {
     };
     let stage_manifest = stage_dir.join("pair_complete.json");
     fs::write(&stage_manifest, serde_json::to_string_pretty(&manifest).unwrap()).expect("write manifest");
-    fs::rename(&stage_manifest, &final_manifest).expect("publish manifest");
+
+    // Race-safe exclusive no-overwrite publication with owned-artifact-only rollback
+    let mut owned_published: Vec<PathBuf> = Vec::new();
+    let publish_steps: [(&Path, &Path, u8); 3] = [
+        (&stage_dial, &final_dial, 1),
+        (&stage_me, &final_me, 2),
+        (&stage_manifest, &final_manifest, 3),
+    ];
+
+    for (src, dst, step_num) in publish_steps {
+        if is_cancelled(&cancel_file) {
+            let cleaned = rollback_owned(&owned_published, &stage_dir);
+            exit_cancelled(
+                "publication",
+                device,
+                active_device,
+                fallback_triggered,
+                fallback_reason,
+                true,
+                cleaned_stale_staging_dirs,
+                total_samples,
+                chunks_total,
+                chunks_completed,
+                load_s,
+                infer_s,
+                cleaned,
+            );
+        }
+        if let Err(e) = publish_exclusive(src, dst, &mut owned_published) {
+            rollback_owned(&owned_published, &stage_dir);
+            eprintln!("ERROR: {e}");
+            std::process::exit(6);
+        }
+        if fail_after_publish_step == Some(step_num) {
+            rollback_owned(&owned_published, &stage_dir);
+            eprintln!("ERROR: injected publication interruption after step {step_num}; rolled back owned artifacts");
+            std::process::exit(7);
+        }
+    }
+
     let staging_cleaned = fs::remove_dir_all(&stage_dir).is_ok();
 
     let rep = WorkerReport {
         status: "ok".to_string(),
+        cancelled_phase: None,
         requested_device: device,
         active_device,
         fallback_triggered,
         fallback_reason,
         model_sha256_verified: true,
+        cleaned_stale_staging_dirs,
         input_samples: total_samples,
         output_samples: samples_written,
         sample_aligned: samples_written == total_samples,

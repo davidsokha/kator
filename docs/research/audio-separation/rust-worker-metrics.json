@@ -338,15 +338,34 @@
   "cancellation_verified": {
     "method": "external_cancel_file_mid_run",
     "status": "cancelled",
-    "cancel_response_s": 0.637,
+    "exit_code": 130,
+    "cancel_response_s": 0.575,
+    "cold_first_chunk_cancel_response_s": 1.033,
+    "loading_cancel_response_s": 0.797,
+    "hashing_cancel_wall_s": 0.029,
     "threshold_s": 1.0,
     "meets_sub_1s_target": true,
-    "chunks_completed": 2,
+    "chunks_completed": 3,
     "chunks_total": 7,
-    "staging_cleaned": true
+    "staging_cleaned": true,
+    "phases_polled": [
+      "hashing",
+      "scanning",
+      "loading",
+      "inference",
+      "publication"
+    ]
+  },
+  "publication_and_crash_recovery_verified": {
+    "exclusive_no_overwrite_mechanism": "fs::hard_link + fs::remove_file",
+    "owned_artifact_only_rollback": true,
+    "concurrent_external_sentinel_preserved": true,
+    "interrupt_after_dialogue_publish_clean_rollback": true,
+    "interrupt_after_me_bed_publish_clean_rollback": true
   },
   "crash_recovery_verified": {
-    "method": "sigkill_mid_run_then_restart",
+    "method": "sigkill_mid_run_then_worker_cleanup_stale_staging_flag",
+    "cli_flag": "--cleanup-stale-staging",
     "leftover_staging_dirs_cleaned": 1,
     "restart_pair_complete": true
   },
