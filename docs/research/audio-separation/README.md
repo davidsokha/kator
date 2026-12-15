@@ -2,7 +2,7 @@
 
 Standalone feasibility benchmark of local cinematic audio source separation (`Dialogue / Music / SFX` and `Dialogue / M+E`) for Kator's dubbing workflow. All measurements were collected outside the Kator workspace (`apps/*`, `packages/*`) with zero production dependencies added and zero launch gates modified.
 
-> **Native deployment status:** Neither selected candidate (`DBS-TIGER-DnR` nor `HTDemucs`) has demonstrated Python-free native runtime deployment in this benchmark. Both remain **provisional research candidates** pending native ONNX export verification and real-drama listening validation.
+> **Native deployment status (superseded by follow-up spike):** Neither selected candidate (`DBS-TIGER-DnR` nor `HTDemucs`) had demonstrated Python-free native runtime deployment in this initial benchmark. See **[native-onnx-spike.md](native-onnx-spike.md)** for the completed FP32 ONNX native deployment spike, which selected **`HTDemucs FP32 ONNX`** as Kator's single provisional separation engine (**Feasibility GO**), deferred `DBS-TIGER-DnR`, and closed broad audio separation model discovery.
 
 ## Scope and Fixtures
 
