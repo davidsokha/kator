@@ -45,16 +45,35 @@ const activeStores: AudioExtractionStore[] = [];
 const cleanupHooks: Array<() => void | Promise<void>> = [];
 
 afterEach(async () => {
+  const cleanupErrors: unknown[] = [];
   while (cleanupHooks.length) {
     try {
       await cleanupHooks.pop()!();
-    } catch {
-      // Best-effort cleanup so a timed-out test never poisons shared slots for later tests.
+    } catch (err) {
+      cleanupErrors.push(err);
     }
   }
   const stores = activeStores.splice(0);
-  await Promise.all(stores.map((s) => s.cancelAll().catch(() => undefined)));
-  while (tempDirs.length) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  await Promise.all(
+    stores.map((s) =>
+      s.cancelAll().catch((err) => {
+        cleanupErrors.push(err);
+      }),
+    ),
+  );
+  while (tempDirs.length) {
+    try {
+      fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    } catch (err) {
+      cleanupErrors.push(err);
+    }
+  }
+  if (cleanupErrors.length > 0) {
+    throw new AggregateError(
+      cleanupErrors,
+      `audio-extraction test cleanup failed (${cleanupErrors.length} error(s))`,
+    );
+  }
 });
 
 function workspace() {
@@ -822,6 +841,7 @@ describe.skipIf(!hasFfmpeg())('audio extraction with real FFmpeg', () => {
       while (!fs.existsSync(started) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
+      expect(fs.existsSync(started)).toBe(true);
       await store.cancelAll();
       expect(((await outcome) as AudioExtractionError).code).toBe('AUDIO_CANCELLED');
       expect(cacheFiles(cacheDir)).toEqual([]);
