@@ -1,6 +1,6 @@
 # Kator — Native AI Worker Implementation Readiness Plan
 
-Phased implementation plan to transition Kator's validated research candidates (see [ai-stack-architecture.md](ai-stack-architecture.md)) into Python-free native workers integrated with Kator's existing Rust/Tauri process supervision, revision-aware command path, and project-local media architecture.
+Phased implementation plan to transition Kator's validated research candidates (see [ai-stack-architecture.md](ai-stack-architecture.md)) into Python-free native workers integrated with Kator's **planned post-Phase-0 Rust/Tauri foundation** (process supervision, revision-aware command path, and project-local media architecture).
 
 > **Standalone AI Feasibility Research Status: CLOSED (2026-12-15).** Broad model discovery and standalone engine optimization are closed and the model inventory is **frozen** (no new model packages or runtime families approved). All five core localization capabilities have demonstrated Python-free native feasibility outside the 4-package Phase 0 workspace (PRs #92, #93, #94, #95, #97). Remaining work focuses on human/real-media validation (Khmer listening panel, authorized real-drama trial, physical low-profile hardware) and product delivery (independent Gate 6 acceptance -> Tauri/Rust desktop foundation).
 
@@ -27,7 +27,7 @@ Based on the bounded subtitle alignment spike ([subtitle-alignment/README.md](su
 | Multilingual ASR (CPU/GPU) | `SenseVoiceSmall INT8` CPU / `Whisper Turbo Q5_0` CUDA | **Demonstrated** (PR #95) | `SenseVoice` ZH CER `+0.92 pp` delta vs PR #84 (`> 0.5 pp`), physical low-profile hardware, FunASR v1.1 redistribution review |
 | Speaker diarization | `Pyannote 3 INT8 + CAM++` (`28.44 MiB`, CPU) | **Demonstrated** (PR #95) | Real-drama footage validation, manual character-merge/reassignment UX |
 | Audio-only subtitle alignment | Existing engines only | **Unqualified / Failed** (PR #97) | `0/6` pass `<= 300 ms` p95; OCR-first adopted; Silero VAD / forced alignment deferred |
-| Khmer TTS | `VoxPocket v6.3 Q8_0` / `VoxCPM2 Q8_0` | **Partial Stage C3** (PR #93 merged) | **3-listener native Khmer blind panel**, semantic accuracy, duration alignment, playback/export GPU contention, physical `i5-8250U` / `Q4_K` check, distribution rights clearance |
+| Khmer TTS | `VoxPocket v6.3 Q8_0` / `VoxCPM2 Q8_0` | **Partial Stage C3** (PR #93 merged) | **Failed speed/CER criteria retained:** `v6.3` 10-step (`0.6471x`) and `VoxCPM2` (`0.8302x`) miss `<= 0.60x` CUDA RTF; step-matched BF16-vs-Q8 CER (`+4.00 pp` / `+3.00 pp`) exceeds `<= 1 pp` (non-isolated runtime/conditioning). **Pending:** 3-listener native Khmer blind panel, semantic accuracy, duration alignment, playback/export GPU contention, physical `i5-8250U` / `Q4_K` check, distribution rights clearance |
 | Production integration | Rust / Tauri desktop foundation | **Post-Phase-0** (ADR-D01) | Independent Gate 6 acceptance, home-server research archive backups, authorized real-drama end-to-end trial |
 
 **Constraints (non-negotiable):**
@@ -52,23 +52,16 @@ Every native worker binary or in-process Rust library adheres to one minimal con
 
 ## Parallel Delivery Sequence & PR Boundaries
 
-After **Phase 0 (Research Closure — PRs #82, #89, #90, #91 merged & backups archived)**, **Track A (Native Media AI)** and **Track B (Speech AI)** can execute in parallel before converging in **Phase 5**:
+Standalone native feasibility (PRs #82, #89, #90, #91, #92, #93, #94, #95, #97) is merged on `main`; **home-server mirroring of local research archives remains pending manual operator sync**. Post-Phase-0 production integration proceeds in parallel tracks before converging in **Phase 5**:
 
 - **Track A — Native Media AI:** Phase 1 (`HTDemucs` DSP parity & worker) -> Phase 2 (`PP-OCRv6` native OCR worker)
 - **Track B — Speech AI:** Phase 3 (`ASR` & `Diarization` contracts + shared `sherpa-onnx` / `whisper.cpp` workers) || Phase 4 (`Khmer TTS` Stage C3 validation & `voxcpm-server-ref` supervision)
 - **Convergence:** Phase 5 (Minimal reversible editor integration & authorized real-drama end-to-end trial)
 
-### Phase 1 — HTDemucs Native DSP Parity & Separation Worker (`Separate dialogue`, Track A)
-- **Depends on:** [native-onnx-spike.md](audio-separation/native-onnx-spike.md), `hdemucs_high_fp32.onnx` (`319.97 MiB`, MIT).
-- **Scope:**
-  - Root-cause the `0.0876–1.1020 dB` M+E reconstruction drift before changing any architecture.
-  - Implement native Rust STFT/iSTFT (`rustfft`), overlap-add chunking (`10 s` stereo window, `10%` overlap), stereo channel preservation, and partial final-chunk handling reproducing `torchaudio.models.HDemucs` exactly.
-  - Run `hdemucs_high_fp32.onnx` via Rust `ort` (CUDA with observable, cancellable CPU fallback) under Kator's job supervisor.
-  - Bypass separation automatically when imported media already provides discrete dialogue and M+E tracks.
-- **Acceptance criteria:**
-  - Waveform parity against pinned PyTorch `HDEMUCS_HIGH_MUSDB_PLUS` reference achieves `max_abs_diff < 1e-3` and dialogue/M+E SI-SDR diff `< 0.05 dB` across arbitrary durations (including `< 10 s` and non-multiple-of-10 s clips).
-  - Exact sample alignment (`len(out) == len(in)`), cooperative cancellation within `< 1.0 s` with zero leaked staging files, measured total device VRAM (`<= 2.5 GiB` on 8 GiB GPU) and isolated worker Host WS, plus CPU-only low-profile qualification.
-- **PR boundary:** Standalone native worker crate + parity tests (no editor UI wiring).
+### Phase 1 — HTDemucs Native DSP Parity & Separation Worker (`Separate dialogue`, Track A) — *Standalone Feasibility Merged (PR #92)*
+- **Depends on:** [native-onnx-spike.md](audio-separation/native-onnx-spike.md), [rust-worker-feasibility.md](audio-separation/rust-worker-feasibility.md), `hdemucs_high_fp32.onnx` (`319.97 MiB`, MIT).
+- **Status:** Historical `0.0876–1.1020 dB` M+E drift **resolved** against deterministic PyTorch CPU FP32 (`0.00003–0.00246 dB` across all 7 fixtures, PR #92). Standalone O(1)-streaming Rust worker (`kator-htdemucs-worker`) demonstrated `1.232 GiB` flat Host WS across 1/10/30 min stereo (`2.55 s/min` sustained GPU) and `0.575 s` steady-state cancel (`1.033 s` cold first-chunk cancel miss and abrupt publish-crash caller reconciliation preserved open).
+- **Remaining before production integration:** Physical low-profile hardware qualification, automatic bypass when imported media already provides discrete dialogue and M+E tracks, and post-Phase-0 Tauri supervision wiring.
 
 ### Phase 2 — PP-OCRv6 Small Native Subtitle Extraction Worker (Track A)
 - **Depends on:** [subtitle-ocr/README.md](subtitle-ocr/README.md), `PP-OCRv6 Small` det+rec ONNX (`29.60 MiB`, Apache-2.0), shared `ort` dependency from Phase 1.
@@ -109,7 +102,7 @@ After **Phase 0 (Research Closure — PRs #82, #89, #90, #91 merged & backups ar
 - **PR boundary:** Stage C3 research evidence PR, followed by supervised TTS worker PR.
 
 ### Phase 5 — Minimal Localization Editor Integration & Real-Drama End-to-End Trial
-- **Depends on:** Phases 1–4 passing standalone parity, resource-release, and hardware gates; authorized real drama test footage.
+- **Depends on:** Product Phase 0 Gate 6 acceptance, post-Phase-0 Tauri/Rust foundation, standalone worker readiness for the selected path, and authorized real drama test footage. **Unqualified audio-only subtitle alignment (PR #97) does not block validation of the OCR-first or embedded-subtitle localization path.**
 - **Scope:**
   - Expose minimal, reversible localization actions in the editor UI: `Separate dialogue` (1 action, no tier selector), `Extract subtitles / transcribe`, editable `Dialogue & characters` draft table (1-click character merge, per-cue reassignment, manual overlap handling, per-character authorized TTS voice assignment), and optional SHA-256-verified model download dialog.
   - Run a full end-to-end localization trial on **authorized real drama footage** (separating dialogue, transcribing/OCR, diarizing + manual character cleanup, synthesizing Khmer dubbing, mixing with preserved M+E bed, exporting MP4).
