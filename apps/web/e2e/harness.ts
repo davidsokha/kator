@@ -360,6 +360,9 @@ export async function waitForMediaSettled(page: Page): Promise<void> {
                 clip.querySelector('.kator-timeline-clip__audio-strip'),
             ) &&
             images.every((img) => img.complete) &&
+            // A proxy-backed clip shows a progress panel instead of a <video> until the
+            // server has built its preview proxy (ADR-M1-03), so wait for that too.
+            !document.querySelector('.kator-preview-proxy') &&
             videos.every((video) => !video.currentSrc || video.readyState >= 2)
           );
         }),

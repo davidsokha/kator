@@ -1065,6 +1065,13 @@
   font-weight: 600;
 }
 
+/* Said over a black monitor while a preview proxy is built in the background. */
+.kator-preview-proxy {
+  width: min(100%, 320px);
+  pointer-events: auto;
+  z-index: 22;
+}
+
 /* The table's pane sets its width; the compact-window cap is for the side list. */
 .kator-side-panel--right:has(.kator-captions[data-table]) {
   max-width: none;

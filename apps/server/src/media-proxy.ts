@@ -12,6 +12,11 @@ import {
   layoutTemplate,
   type TemplateProps,
 } from '@kator/core';
+import {
+  resolveMediaCacheConfig,
+  STANDARD_CACHE_BUDGET_BYTES,
+  type MediaCacheConfig,
+} from './media-cache-config.js';
 import { type MediaGrantSigner, parseByteRange } from './media-access.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { audioKeySuffix, type PlaybackAudio } from './playback-audio.js';
@@ -49,8 +54,23 @@ const MAX_PROBE_OUTPUT_BYTES = 16 * 1024 * 1024;
 export const FRAME_SHEET_VERSION = 'frames-v2';
 export const DEFAULT_PROXY_MAX_HEIGHT = 540;
 export const DEFAULT_GOP_SECONDS = 0.5;
-export const DEFAULT_CACHE_BUDGET_BYTES = 512 * 1024 * 1024; // 512 MiB
+export const DEFAULT_CACHE_BUDGET_BYTES = STANDARD_CACHE_BUDGET_BYTES; // 512 MiB
 export const DEFAULT_MIN_DISK_HEADROOM_BYTES = 128 * 1024 * 1024; // 128 MiB
+
+/**
+ * Conservative size estimate for the 540p short-GOP proxy, used to refuse early when a source is
+ * very unlikely to fit. It is a heuristic: the one full-length drama episode measured produced
+ * 265,602 bytes per second of source, and this is that figure plus 25 percent. It never replaces
+ * the real output limit, which stays enforced while FFmpeg writes.
+ */
+export const PROXY_ESTIMATED_BYTES_PER_SECOND = 332_000;
+
+export function estimateProxyBytes(durationSeconds: number): number {
+  return Math.ceil(Math.max(0, durationSeconds) * PROXY_ESTIMATED_BYTES_PER_SECOND);
+}
+
+/** The stages a proxy build reports, in order. `ready` and failures are the manager's to add. */
+export type ProxyBuildPhase = 'queued' | 'preparing' | 'generating' | 'verifying';
 export const DEFAULT_LOW_PROFILE_CONCURRENCY = 1;
 export const DEFAULT_MAX_QUEUED_JOBS = 8;
 
@@ -114,6 +134,8 @@ export function buildProxyFfmpegArgs(input: {
    * and attachment streams, so a bitmap subtitle track can never fail the build.
    */
   readonly audio?: PlaybackAudio | undefined;
+  /** Ask FFmpeg for machine-readable progress on stdout (`-progress pipe:1`). Off by default. */
+  readonly progress?: boolean | undefined;
 }): string[] {
   const gop = computeShortGopFrames(input.fps ?? 30);
   const maxHeight = input.maxHeight ?? DEFAULT_PROXY_MAX_HEIGHT;
@@ -150,6 +172,7 @@ export function buildProxyFfmpegArgs(input: {
     '-v',
     'error',
     '-nostdin',
+    ...(input.progress ? ['-progress', 'pipe:1', '-nostats'] : []),
     '-y',
     '-protocol_whitelist',
     'file',
@@ -261,6 +284,8 @@ function runFfmpeg(
     readonly captureStderrBytes?: number | undefined;
     /** Working directory, so filter arguments can name scratch files by relative name. */
     readonly cwd?: string | undefined;
+    /** Called with the encoded duration in seconds from `-progress pipe:1` output. */
+    readonly onProgressSeconds?: ((seconds: number) => void) | undefined;
   } = {},
 ): Promise<string> {
   const bin = options.ffmpegBin ?? 'ffmpeg';
@@ -271,9 +296,21 @@ function runFfmpeg(
       return;
     }
     const child = spawn(bin, [...args], {
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', options.onProgressSeconds ? 'pipe' : 'ignore', 'pipe'],
       ...(options.cwd ? { cwd: options.cwd } : {}),
     });
+    if (options.onProgressSeconds) {
+      const report = options.onProgressSeconds;
+      let carry = '';
+      child.stdout?.on('data', (chunk: Buffer) => {
+        const lines = (carry + chunk.toString('utf8')).split('\n');
+        carry = lines.pop() ?? '';
+        for (const line of lines) {
+          const match = /^out_time_us=(\d+)$/.exec(line.trim());
+          if (match) report(Number(match[1]) / 1_000_000);
+        }
+      });
+    }
     const stderrChunks: Buffer[] = [];
     const captured: Buffer[] = [];
     let capturedBytes = 0;
@@ -326,7 +363,7 @@ function runFfmpeg(
           }, 250)
         : null;
 
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
       if (stderrChunks.length < 16) stderrChunks.push(chunk);
       const room = (options.captureStderrBytes ?? 0) - capturedBytes;
       if (room > 0) {
@@ -837,7 +874,10 @@ export function enforceCacheBudget(
 }
 
 export class MediaProxyManager {
+  /** The cache profile in effect and, if the extended one was refused, why. */
+  readonly cacheConfig: MediaCacheConfig;
   readonly #cacheDir: string;
+  readonly #earlyEstimate: boolean;
   readonly #maxBudgetBytes: number;
   readonly #minHeadroomBytes: number;
   readonly #maxConcurrentJobs: number;
@@ -862,7 +902,21 @@ export class MediaProxyManager {
     readonly maxConcurrentJobs?: number;
     readonly maxQueuedJobs?: number;
     readonly ffmpegBin?: string;
+    /** How the cache was chosen, for reporting. Defaults to the standard profile. */
+    readonly cacheConfig?: MediaCacheConfig;
+    /**
+     * Refuse early on the size estimate (default). Turning it off leaves only the real output
+     * limit, which is how that limit is exercised in tests; production keeps it on.
+     */
+    readonly earlyCapacityEstimate?: boolean;
   }) {
+    this.#earlyEstimate = options.earlyCapacityEstimate ?? true;
+    this.cacheConfig = options.cacheConfig ?? {
+      requestedProfile: 'standard',
+      profile: 'standard',
+      cacheDir: options.cacheDir,
+      maxBudgetBytes: options.maxBudgetBytes ?? DEFAULT_CACHE_BUDGET_BYTES,
+    };
     this.#cacheDir = options.cacheDir;
     this.#maxBudgetBytes = options.maxBudgetBytes ?? DEFAULT_CACHE_BUDGET_BYTES;
     this.#minHeadroomBytes = options.minHeadroomBytes ?? DEFAULT_MIN_DISK_HEADROOM_BYTES;
@@ -1024,6 +1078,8 @@ export class MediaProxyManager {
     readonly signal?: AbortSignal | undefined;
     /** Quick work a person is waiting for; it must not queue behind a long proxy job. */
     readonly interactive?: boolean;
+    /** `queued` before a job slot is held, `preparing` once it is (disk, capacity and original checks). */
+    readonly onPhase?: ((phase: ProxyBuildPhase) => void) | undefined;
     readonly produce: (
       tmpPath: string,
       jobSignal: AbortSignal,
@@ -1044,6 +1100,7 @@ export class MediaProxyManager {
 
     const produce = async (jobSignal: AbortSignal): Promise<string> => {
       if (fs.existsSync(input.finalPath)) return input.finalPath;
+      input.onPhase?.('preparing');
       assertDiskHeadroom(this.#cacheDir, this.#minHeadroomBytes);
       const remainingCapacity = this.#maxBudgetBytes - this.#leasedBytes();
       if (remainingCapacity <= 0) {
@@ -1080,6 +1137,7 @@ export class MediaProxyManager {
         releaseFinal();
       }
     };
+    input.onPhase?.('queued');
     const promise = (
       input.interactive
         ? this.#withInteractiveSlot(produce, input.signal)
@@ -1092,6 +1150,62 @@ export class MediaProxyManager {
     return promise;
   }
 
+  /** The cache path of this proxy, whether or not it has been built yet. */
+  proxyPath(input: {
+    readonly fingerprint: string;
+    readonly fps?: number | undefined;
+    readonly audio?: PlaybackAudio | undefined;
+  }): string {
+    const gop = computeShortGopFrames(input.fps ?? 30);
+    const key = buildDerivedCacheKey({
+      fingerprint: input.fingerprint,
+      profile: `540p-h264-g${String(gop)}${audioKeySuffix(input.audio ?? { kind: 'legacy' })}`,
+      algorithmVersion: PROXY_ALGORITHM_VERSION,
+    });
+    return path.join(this.#cacheDir, `kator-proxy-${key}.mp4`);
+  }
+
+  /** The built proxy's path, or null while it does not exist. Never starts a build. */
+  peekProxy(input: Parameters<MediaProxyManager['proxyPath']>[0]): string | null {
+    const filePath = this.proxyPath(input);
+    return fs.existsSync(filePath) ? filePath : null;
+  }
+
+  /**
+   * Leases a proxy that is already built, or returns null when it is not (or no longer) on disk.
+   * It never builds. The lease is taken before the existence check, so the file cannot be evicted
+   * between the check and serving it.
+   */
+  leaseReadyProxy(
+    input: Parameters<MediaProxyManager['proxyPath']>[0],
+  ): { readonly filePath: string; readonly releaseLease: () => void } | null {
+    const filePath = this.proxyPath(input);
+    const releaseLease = this.acquireLease(filePath);
+    if (fs.existsSync(filePath)) return { filePath, releaseLease };
+    releaseLease();
+    return null;
+  }
+
+  /** What this manager's cache can hold: the budget, and where it lives. */
+  get cacheBudgetBytes(): number {
+    return this.#maxBudgetBytes;
+  }
+
+  /**
+   * Refuses early when a proxy of this source is likely not to fit the cache budget or the free
+   * disk space. The estimate is a conservative heuristic; the real limit is still enforced while
+   * FFmpeg writes.
+   */
+  #assertEstimateFits(
+    durationSeconds: number,
+    capacityBytes: number = this.#maxBudgetBytes - this.#leasedBytes(),
+  ): void {
+    if (!this.#earlyEstimate) return;
+    const estimate = estimateProxyBytes(durationSeconds);
+    if (estimate > capacityBytes) throw new Error('PROXY_ESTIMATE_EXCEEDS_CAPACITY');
+    assertDiskHeadroom(this.#cacheDir, this.#minHeadroomBytes + estimate);
+  }
+
   /**
    * Returns the path to a 540p short-GOP proxy, generating it atomically if not yet cached.
    * Cancelled or failed jobs wait for FFmpeg termination, clean up temp files, and never publish partial output.
@@ -1099,19 +1213,23 @@ export class MediaProxyManager {
   async ensureProxy(input: {
     readonly sourcePath: string;
     readonly fingerprint: string;
-    readonly fps?: number;
+    readonly fps?: number | undefined;
     readonly forceSoftware?: boolean;
     readonly signal?: AbortSignal;
     /** The audio the proxy carries; part of the cache key so another choice builds another file. */
-    readonly audio?: PlaybackAudio;
+    readonly audio?: PlaybackAudio | undefined;
+    /** The source's recorded duration, for refusing early before anything is queued. */
+    readonly durationHintSeconds?: number | undefined;
+    /** Build stages as they happen. Only the caller that starts a build is told. */
+    readonly onPhase?: ((phase: ProxyBuildPhase) => void) | undefined;
+    /** Fraction of the source encoded so far, from FFmpeg's own progress output. */
+    readonly onProgress?: ((fraction: number) => void) | undefined;
   }): Promise<string> {
-    const gop = computeShortGopFrames(input.fps ?? 30);
-    const key = buildDerivedCacheKey({
-      fingerprint: input.fingerprint,
-      profile: `540p-h264-g${String(gop)}${audioKeySuffix(input.audio ?? { kind: 'legacy' })}`,
-      algorithmVersion: PROXY_ALGORITHM_VERSION,
-    });
-    const finalPath = path.join(this.#cacheDir, `kator-proxy-${key}.mp4`);
+    const finalPath = this.proxyPath(input);
+    if (!fs.existsSync(finalPath) && input.durationHintSeconds !== undefined) {
+      this.#assertEstimateFits(input.durationHintSeconds);
+    }
+    const key = path.basename(finalPath, '.mp4').replace('kator-proxy-', '');
     return this.#generateDerivedAtomically({
       finalPath,
       tmpPrefix: `kator-proxy-${key}`,
@@ -1119,9 +1237,23 @@ export class MediaProxyManager {
       sourcePath: input.sourcePath,
       fingerprint: input.fingerprint,
       signal: input.signal,
+      onPhase: input.onPhase,
       produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
         const timing = await assertSupportedSourceTiming(input.sourcePath, { signal: jobSignal });
-        const encodeTimeoutMs = mediaJobTimeoutMs(120_000, timing.durationSeconds);
+        // A Matroska video stream states no duration of its own, so the recorded one stands in for
+        // the estimate, the time limit and the progress fraction.
+        const duration = timing.durationSeconds ?? input.durationHintSeconds ?? null;
+        if (duration !== null) {
+          // Refuse before spending minutes on an artifact that cannot fit.
+          this.#assertEstimateFits(duration, remainingCapacityBytes);
+        }
+        const encodeTimeoutMs = mediaJobTimeoutMs(120_000, duration);
+        const onProgressSeconds =
+          input.onProgress && duration !== null && duration > 0
+            ? (seconds: number) =>
+                input.onProgress?.(Math.min(0.999, Math.max(0, seconds / duration)))
+            : undefined;
+        input.onPhase?.('generating');
         const effectiveFps = input.fps ?? timing.fps;
         const encoder: VideoEncoderBackend = input.forceSoftware
           ? 'libx264'
@@ -1132,6 +1264,7 @@ export class MediaProxyManager {
           encoder,
           fps: effectiveFps,
           audio: input.audio,
+          progress: onProgressSeconds !== undefined,
         });
         try {
           await runFfmpeg(args, {
@@ -1140,6 +1273,7 @@ export class MediaProxyManager {
             timeoutMs: encodeTimeoutMs,
             maxOutputPath: tmpPath,
             maxOutputBytes: remainingCapacityBytes,
+            onProgressSeconds,
           });
         } catch (err) {
           if (encoder !== 'libx264' && !jobSignal.aborted) {
@@ -1149,6 +1283,7 @@ export class MediaProxyManager {
               encoder: 'libx264',
               fps: effectiveFps,
               audio: input.audio,
+              progress: onProgressSeconds !== undefined,
             });
             await runFfmpeg(swArgs, {
               ffmpegBin: this.#ffmpegBin,
@@ -1156,12 +1291,14 @@ export class MediaProxyManager {
               timeoutMs: encodeTimeoutMs,
               maxOutputPath: tmpPath,
               maxOutputBytes: remainingCapacityBytes,
+              onProgressSeconds,
             });
           } else {
             throw err;
           }
         }
         // Validate output proxy timing and per-frame PTS equivalence before atomic publication.
+        input.onPhase?.('verifying');
         const proxyTiming = await assertSupportedSourceTiming(tmpPath, { signal: jobSignal });
         if (
           timing.durationSeconds !== null &&
@@ -1475,8 +1612,16 @@ export function projectMediaManager(owner: object, projectId: string): MediaProx
   let manager = projectMediaManagers.get(owner);
   if (!manager) {
     const safeProjectId = projectId.replace(/[^A-Za-z0-9._-]/g, '_');
+    const located = owner as { readonly runtimeDir?: unknown; readonly projectDir?: unknown };
+    const config = resolveMediaCacheConfig({
+      projectId: safeProjectId,
+      runtimeDir: typeof located.runtimeDir === 'string' ? located.runtimeDir : undefined,
+      projectDir: typeof located.projectDir === 'string' ? located.projectDir : undefined,
+    });
     manager = new MediaProxyManager({
-      cacheDir: path.join(os.tmpdir(), 'kator-derived-cache', safeProjectId),
+      cacheDir: config.cacheDir,
+      maxBudgetBytes: config.maxBudgetBytes,
+      cacheConfig: config,
     });
     projectMediaManagers.set(owner, manager);
   }
