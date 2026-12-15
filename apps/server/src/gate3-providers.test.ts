@@ -100,7 +100,8 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
   it.skipIf(!detectBubblewrapSupport())(
     'keeps the canonical project and originals outside the provider mount namespace',
     () => {
-      const { root, projectDir, runtimeDir } = setupProject();
+      const { root, projectDir, runtimeDir, pm } = setupProject();
+      pm.close();
       const protectedPath = path.join(projectDir, 'must-not-be-visible.txt');
       fs.writeFileSync(protectedPath, 'private canonical project marker');
       const sandbox = prepareProviderSandbox({
@@ -140,7 +141,8 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
   );
 
   it('leaves host credential files untouched and removes canonical paths from context', () => {
-    const { root, projectDir, runtimeDir } = setupProject();
+    const { root, projectDir, runtimeDir, pm } = setupProject();
+    pm.close();
     const home = path.join(root, 'host-home');
     const config = path.join(home, '.codex');
     const secretTarget = path.join(config, 'auth.json');
@@ -177,7 +179,8 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
   });
 
   it('fails closed for live providers until runtime execution uses the restricted Docker gateway', () => {
-    const { root, projectDir, runtimeDir } = setupProject();
+    const { root, projectDir, runtimeDir, pm } = setupProject();
+    pm.close();
     expect(() =>
       prepareProviderSandbox({
         runtimeDir,
@@ -195,7 +198,8 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
   });
 
   it('never forwards an API key with a native sign-in profile', () => {
-    const { root, projectDir, runtimeDir } = setupProject();
+    const { root, projectDir, runtimeDir, pm } = setupProject();
+    pm.close();
     for (const provider of ['codex', 'claude'] as const) {
       expect(() =>
         prepareProviderSandbox({
@@ -221,7 +225,8 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
   });
 
   it('does not chmod or remove an external sentinel reached through a sandbox symlink during cleanup', () => {
-    const { root, projectDir, runtimeDir } = setupProject();
+    const { root, projectDir, runtimeDir, pm } = setupProject();
+    pm.close();
     const sentinelDir = path.join(root, 'outside-sandbox');
     const sentinel = path.join(sentinelDir, 'sentinel.txt');
     fs.mkdirSync(sentinelDir, { mode: 0o700 });
