@@ -2,8 +2,33 @@
 
 Phased implementation plan to transition Kator's validated research candidates (see [ai-stack-architecture.md](ai-stack-architecture.md)) into Python-free native workers integrated with Kator's existing Rust/Tauri process supervision, revision-aware command path, and project-local media architecture.
 
+> **Standalone AI Feasibility Research Status: CLOSED (2026-12-15).** Broad model discovery and standalone engine optimization are closed and the model inventory is **frozen** (no new model packages or runtime families approved). All five core localization capabilities have demonstrated Python-free native feasibility outside the 4-package Phase 0 workspace (PRs #92, #93, #94, #95, #97). Remaining work focuses on human/real-media validation (Khmer listening panel, authorized real-drama trial, physical low-profile hardware) and product delivery (independent Gate 6 acceptance -> Tauri/Rust desktop foundation).
+
 **Architecture & sequencing boundary (ADR-D01 authoritative):**
-- **Research closure vs. product Phase 0:** The AI research closure ("AI Phase 0") is distinct from Kator's existing **product Phase 0 and Gates 1–6** (`docs/launch-checklist.md`). Per **ADR-D01**, production Rust/Tauri workspace integration follows product Phase 0 acceptance. Until Gate 6 closes, all native AI workers (starting with [rust-worker-feasibility.md](audio-separation/rust-worker-feasibility.md)) remain **isolated standalone feasibility crates** outside the 4-package TypeScript workspace (`apps/*`, `packages/*`).
+- **Research closure vs. product Phase 0:** Standalone AI feasibility closure is strictly independent of Kator's existing **product Phase 0 and Gates 1–6** (`docs/launch-checklist.md`). Per **ADR-D01**, production Rust/Tauri workspace integration follows product Phase 0 acceptance. Until Gate 6 closes, all native AI workers remain **isolated standalone feasibility crates** outside the 4-package TypeScript workspace (`apps/*`, `packages/*`).
+
+## Subtitle-Source Selection Decision (OCR-First)
+
+Based on the bounded subtitle alignment spike ([subtitle-alignment/README.md](subtitle-alignment/README.md)), where all three audio-only configurations failed the unrelaxed `<= 300 ms` p95 boundary target (`0/6` fixtures passing; best p95 `906.8 ms`), Kator adopts an **OCR-first subtitle-source hierarchy**:
+
+1. **Priority 1 — Validated embedded or external text subtitles (`SRT`, `ASS`, `VTT`):** Inspect and validate existing subtitle streams/files first.
+2. **Priority 2 — Burned-in subtitle OCR (`PP-OCRv6 Small`, CPU):** Extract visible subtitle text and on-screen timing anchors (`6.2 ms` mean error on the 44 s controlled corpus; real-drama validation pending). **Caveat:** OCR display intervals reflect visual on-screen subtitle timing, **not** exact spoken-word boundaries for dubbing.
+3. **Priority 3 — Audio-only transcription drafts (`SenseVoiceSmall` CPU / `Whisper Large v3 Turbo Q5_0` CUDA + `Pyannote 3 + CAM++` diarization):** Generate an editable draft and explicitly flag uncertain or merged boundaries for manual editor correction.
+
+- Use ASR and diarization as corroborating evidence alongside OCR where useful, keeping every cue and boundary editable in the single transcript draft.
+- **Deferred alignment models:** `Silero VAD` and dedicated forced-alignment models are **explicitly deferred** unless real-drama localization trials demonstrate that audio-only timing is a significant user bottleneck justifying a narrow ADR.
+
+## Consolidated Research Readiness & Open Acceptance Gates
+
+| Capability | Pinned Candidate | Native Feasibility | Remaining Open Acceptance Requirements |
+| --- | --- | --- | --- |
+| Audio separation | `HTDemucs FP32 ONNX` (`319.97 MiB`, MIT) | **Demonstrated** (PR #92 merged) | Cold first-chunk cancel (`1.033 s` vs `< 1.0 s`), abrupt publish-crash caller reconciliation, physical low-profile hardware |
+| Chinese subtitle OCR | `PP-OCRv6 Small` (`29.60 MiB`, Apache-2.0) | **Demonstrated** (PR #94 merged) | Real-world wild drama footage (stylized fonts, watermarks), physical low-profile hardware |
+| Multilingual ASR (CPU/GPU) | `SenseVoiceSmall INT8` CPU / `Whisper Turbo Q5_0` CUDA | **Demonstrated** (PR #95) | `SenseVoice` ZH CER `+0.92 pp` delta vs PR #84 (`> 0.5 pp`), physical low-profile hardware, FunASR v1.1 redistribution review |
+| Speaker diarization | `Pyannote 3 INT8 + CAM++` (`28.44 MiB`, CPU) | **Demonstrated** (PR #95) | Real-drama footage validation, manual character-merge/reassignment UX |
+| Audio-only subtitle alignment | Existing engines only | **Unqualified / Failed** (PR #97) | `0/6` pass `<= 300 ms` p95; OCR-first adopted; Silero VAD / forced alignment deferred |
+| Khmer TTS | `VoxPocket v6.3 Q8_0` / `VoxCPM2 Q8_0` | **Partial Stage C3** (PR #93 merged) | **3-listener native Khmer blind panel**, semantic accuracy, duration alignment, playback/export GPU contention, physical `i5-8250U` / `Q4_K` check, distribution rights clearance |
+| Production integration | Rust / Tauri desktop foundation | **Post-Phase-0** (ADR-D01) | Independent Gate 6 acceptance, home-server research archive backups, authorized real-drama end-to-end trial |
 
 **Constraints (non-negotiable):**
 - Zero production Python or PyTorch dependencies.
