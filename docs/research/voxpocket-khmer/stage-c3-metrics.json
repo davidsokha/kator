@@ -41,16 +41,18 @@
         "bf16_ref_cer_pct": 13.11,
         "native_q8_cer_pct": 17.11,
         "delta_pp": 4.0,
-        "isolated_quantization_comparison": true,
-        "note": "Matched 10-step comparison; exceeds <= 1 pp threshold."
+        "step_matched": true,
+        "isolated_quantization_comparison": false,
+        "note": "Step-matched 10-step comparison, but not fully isolated from Python-vs-C++ runtime and reference-conditioning differences (e.g., reference-audio silence trimming); exceeds <= 1 pp threshold."
       },
       {
         "config": "VoxCPM2 10-step Q8",
         "bf16_ref_cer_pct": 10.56,
         "native_q8_cer_pct": 13.56,
         "delta_pp": 3.0,
-        "isolated_quantization_comparison": true,
-        "note": "Matched 10-step comparison; exceeds <= 1 pp threshold."
+        "step_matched": true,
+        "isolated_quantization_comparison": false,
+        "note": "Step-matched 10-step comparison, but not fully isolated from Python-vs-C++ runtime and reference-conditioning differences (e.g., reference-audio silence trimming); exceeds <= 1 pp threshold."
       }
     ]
   },

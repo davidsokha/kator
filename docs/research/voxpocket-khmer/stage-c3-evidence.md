@@ -15,7 +15,7 @@ Every original measurable threshold from [stage-c-validation.md](stage-c-validat
 | Weighted cached CUDA RTF (`v6.3` 10-step / `VoxCPM2`) | `<= 0.60x` | `0.6471x` / `0.8302x` (Stage C2) | **FAIL_REQUIRES_ADR_OR_TIER_RETIREMENT** |
 | Target low-profile CPU RTF (`i5-8250U`) | `<= 4.0x` | Physical `i5-8250U` **UNMEASURED** (dev workstation 8-thread spot-check was `3.6546x`, `1.068 s` ready, `2.524 GiB` peak WS) | **UNMEASURED_TARGET_HARDWARE** |
 | Low-profile `Q4_K` working set | `<= 2 GB` | Unmeasured for `v6.3 Q4_K` (dev `Q8_0` CPU peak WS was `2.524 GiB`, exceeding `2 GB`) | **UNMEASURED_REQUIRES_Q4K_OR_ADR** |
-| CER regression vs. full-precision BF16/F16 | `<= 1 pp` | `+4.00 pp` (`v6.3` 10-step matched), `+3.00 pp` (`VoxCPM2` 10-step matched), `+2.67 pp` (`v6.3` 5-step vs. 10-step BF16 — not isolated quantization) | **FAIL_OPEN_PENDING_NORMALIZATION_AND_LISTENING** |
+| CER regression vs. full-precision BF16/F16 | `<= 1 pp` | `+4.00 pp` (`v6.3` 10-step matched), `+3.00 pp` (`VoxCPM2` 10-step matched), `+2.67 pp` (`v6.3` 5-step vs. 10-step BF16) — step-matched rows still combine quantization with Python-vs-C++ reference-conditioning differences | **FAIL_OPEN_PENDING_NORMALIZATION_AND_LISTENING** |
 | Endurance (`100` valid sequential WAVs) | `100` valid WAVs | `100/100` valid finite non-silent WAVs; peak VRAM `2965 MiB`, peak WS `0.894 GiB` | **PASS** |
 | Crashes, OOMs, and orphan workers | `0` | `crashes=0`, `ooms=0`, `orphans=0` (including forceful kill/restart test) | **PASS** |
 | Post-exit GPU VRAM release | Full release on exit | `0 MiB` before -> `2001 MiB` active -> `0 MiB` after exit (`2001 MiB` released) | **PASS** |
@@ -28,12 +28,13 @@ Every original measurable threshold from [stage-c-validation.md](stage-c-validat
 
 Previous Stage C2 measurements must be separated cleanly into (a) **full-precision BF16 vs. native Q8** comparisons and (b) **stock vs. patched reference-only native server** deltas:
 
-| Configuration | BF16 Ref CER (%) | Native Q8 CER (%) | Diff vs. BF16 (pp) | Isolated Quantization Comparison? |
+| Configuration | BF16 Ref CER (%) | Native Q8 CER (%) | Diff vs. BF16 (pp) | Step-Matched / Quantization Isolation |
 | --- | ---: | ---: | ---: | --- |
-| `VoxPocket v6.3` 5-step Q8 | 13.11 | 15.78 | +2.67 | No (compared against 10-step BF16 reference) |
-| `VoxPocket v6.3` 10-step Q8 | 13.11 | 17.11 | +4.00 | Yes (matched 10-step; exceeds `<= 1 pp` target) |
-| `VoxCPM2` 10-step Q8 | 10.56 | 13.56 | +3.00 | Yes (matched 10-step; exceeds `<= 1 pp` target) |
+| `VoxPocket v6.3` 5-step Q8 | 13.11 | 15.78 | +2.67 | Not step-matched (5-step vs. 10-step BF16) and not isolated quantization |
+| `VoxPocket v6.3` 10-step Q8 | 13.11 | 17.11 | +4.00 | Step-matched (10-step), **not** isolated quantization (Python vs. C++ conditioning/silence-trimming differ); exceeds `<= 1 pp` target |
+| `VoxCPM2` 10-step Q8 | 10.56 | 13.56 | +3.00 | Step-matched (10-step), **not** isolated quantization (Python vs. C++ conditioning/silence-trimming differ); exceeds `<= 1 pp` target |
 
+- **Conditioning-pipeline caveat:** Even when inference step counts match (`10` steps), comparing the Python BF16 reference against native `voxcpm.cpp` Q8 does not fully isolate weight quantization from runtime and reference-conditioning pipeline differences (notably reference-audio silence trimming).
 - Separately, switching from the stock native server to the patched reference-only server shifted literal CER by `+6.11 pp` (`9.67% -> 15.78%` on `v6.3` 5-step) and `+2.55 pp` (`14.56% -> 17.11%` on `v6.3` 10-step) — those are server-conditioning deltas, **not** full-precision quantization regressions.
 
 ## 3. Endurance (100 Sequential WAVs), Post-Exit VRAM & Recovery
