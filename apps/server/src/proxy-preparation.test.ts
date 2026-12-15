@@ -159,14 +159,19 @@ describe('proxy preparation lifecycle (no FFmpeg)', () => {
 
   it('cancels a running build, reports it, and starts a fresh build on retry', async () => {
     const signals: AbortSignal[] = [];
+    const built = { path: null as string | null };
     const { manager, calls } = fakeManager(
       ({ signal, onPhase }) =>
         new Promise<string>((resolve, reject) => {
           signals.push(signal);
           onPhase('generating');
           signal.addEventListener('abort', () => reject(new Error('FFmpeg job aborted')));
-          if (calls() === 2) resolve('done');
+          if (calls() === 2) {
+            built.path = 'done';
+            resolve('done');
+          }
         }),
+      built,
     );
     const preparations = new ProxyPreparations(manager);
     preparations.prepare(REQUEST);
@@ -182,12 +187,14 @@ describe('proxy preparation lifecycle (no FFmpeg)', () => {
 
   it('reports a failure by closed code only and offers a retry', async () => {
     let attempt = 0;
+    const built = { path: null as string | null };
     const { manager } = fakeManager(async () => {
       attempt += 1;
       if (attempt === 1) throw new Error('DERIVED_ARTIFACT_TOO_LARGE');
       if (attempt === 2) throw new Error('ffmpeg exited with code 1: /private/path/to/clip.mkv');
+      built.path = 'ok';
       return 'ok';
-    });
+    }, built);
     const preparations = new ProxyPreparations(manager);
     preparations.prepare(REQUEST);
     await preparations.settled(REQUEST);
@@ -204,6 +211,31 @@ describe('proxy preparation lifecycle (no FFmpeg)', () => {
     preparations.prepare(REQUEST);
     await preparations.settled(REQUEST);
     expect(preparations.status(REQUEST).state).toBe('ready');
+  });
+
+  it('treats an evicted proxy as not ready and rebuilds it, whatever the old job said', async () => {
+    const built = { path: null as string | null };
+    const { manager, calls } = fakeManager(async ({ onPhase }) => {
+      onPhase('generating');
+      await Promise.resolve();
+      built.path = '/cache/p.mp4';
+      return '/cache/p.mp4';
+    }, built);
+    const preparations = new ProxyPreparations(manager);
+    preparations.prepare(REQUEST);
+    await preparations.settled(REQUEST);
+    expect(preparations.status(REQUEST).state).toBe('ready');
+    // The cache evicts the file: the finished job must not keep reporting ready.
+    built.path = null;
+    expect(preparations.status(REQUEST).state).toBe('idle');
+    expect(preparations.prepare(REQUEST).state).toBe('generating');
+    expect(calls()).toBe(2);
+    await preparations.settled(REQUEST);
+    expect(preparations.status(REQUEST).state).toBe('ready');
+    // Another audio choice is another key: its status never borrows this build's.
+    expect(preparations.status({ ...REQUEST, key: 'asset-01:a2' }).state).toBe('ready');
+    built.path = null;
+    expect(preparations.status({ ...REQUEST, key: 'asset-01:a2' }).state).toBe('idle');
   });
 
   it('reports a built proxy as ready without a job', () => {
@@ -279,6 +311,64 @@ describe('media cache profile', () => {
     }
   });
 
+  it('gives each project its own folder under a shared configured root', () => {
+    // Physical storage beside the package (the OS temp folder may be RAM-backed), removed after.
+    const root = path.join(process.cwd(), `.kator-cache-shared-test-${String(process.pid)}`);
+    try {
+      const shared = path.join(root, 'shared-cache');
+      const env = { KATOR_MEDIA_CACHE_PROFILE: 'extended', KATOR_MEDIA_CACHE_DIR: shared };
+      const projectDir = path.join(os.tmpdir(), 'elsewhere');
+      const one = resolveMediaCacheConfig({ projectId: 'p-one', projectDir, env });
+      const two = resolveMediaCacheConfig({ projectId: 'p-two', projectDir, env });
+      if (isRamBackedDirectory(root)) {
+        expect(one.fallbackReason).toBe('RAM_BACKED_LOCATION');
+        return;
+      }
+      expect(one).toMatchObject({
+        profile: 'extended',
+        cacheDir: path.join(shared, 'kator-proxy', 'p-one'),
+      });
+      expect(two).toMatchObject({
+        profile: 'extended',
+        cacheDir: path.join(shared, 'kator-proxy', 'p-two'),
+      });
+      // Neither project's eviction can see the other's files: the folders do not nest.
+      expect(path.relative(one.cacheDir, two.cacheDir).startsWith('..')).toBe(true);
+      expect(path.relative(two.cacheDir, one.cacheDir).startsWith('..')).toBe(true);
+      expect(fs.existsSync(one.cacheDir) && fs.existsSync(two.cacheDir)).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a configured root that is a symbolic link into the project folder', () => {
+    const root = makeTempDir('kator-cache-link-');
+    const projectDir = path.join(root, 'project');
+    fs.mkdirSync(path.join(projectDir, 'cache-here'), { recursive: true });
+    const link = path.join(root, 'innocent-looking-cache');
+    fs.symlinkSync(path.join(projectDir, 'cache-here'), link);
+    const linked = resolveMediaCacheConfig({
+      projectId: 'p1',
+      projectDir,
+      env: { KATOR_MEDIA_CACHE_PROFILE: 'extended', KATOR_MEDIA_CACHE_DIR: link },
+    });
+    expect(linked).toMatchObject({ profile: 'standard', fallbackReason: 'INSIDE_PROJECT_FOLDER' });
+    // Nothing was created inside the project.
+    expect(fs.readdirSync(path.join(projectDir, 'cache-here'))).toEqual([]);
+    // The project folder reached through a link is still the project folder.
+    const projectLink = path.join(root, 'project-link');
+    fs.symlinkSync(projectDir, projectLink);
+    const viaLink = resolveMediaCacheConfig({
+      projectId: 'p1',
+      projectDir: projectLink,
+      env: {
+        KATOR_MEDIA_CACHE_PROFILE: 'extended',
+        KATOR_MEDIA_CACHE_DIR: path.join(projectDir, 'cache-here'),
+      },
+    });
+    expect(viaLink).toMatchObject({ profile: 'standard', fallbackReason: 'INSIDE_PROJECT_FOLDER' });
+  });
+
   it('estimates conservatively from the measured episode and the size limit is not replaced', () => {
     // 3906.653 s produced 1,037,597,578 bytes; the estimate is that rate plus a margin.
     expect(PROXY_ESTIMATED_BYTES_PER_SECOND * 3906.653).toBeGreaterThan(1_037_597_578);
@@ -349,6 +439,68 @@ suite('proxy preparation with real FFmpeg', () => {
     await preparations.settled(request);
     expect(preparations.status(request).state).toBe('ready');
   }, 180_000);
+
+  it('rebuilds an evicted proxy asynchronously with progress, never reporting it ready meanwhile', async () => {
+    const root = makeTempDir('kator-prep-evict-');
+    const sourceA = path.join(root, 'a.mp4');
+    const sourceB = path.join(root, 'b.mp4');
+    // Different lengths, so the two sources differ and so do their proxies.
+    makeVideo(sourceA, 30);
+    makeVideo(sourceB, 28);
+    const requestFor = (key: string, source: string): ProxyPreparationRequest => ({
+      key,
+      sourcePath: source,
+      fingerprint: sha256Of(source),
+      fps: 30,
+      durationHintSeconds: 30,
+    });
+    const requestA = requestFor('a:1', sourceA);
+    const requestB = requestFor('b:1', sourceB);
+    // Measure one proxy, then allow room for one and a half: B's arrival must evict A.
+    const probe = new MediaProxyManager({ cacheDir: path.join(root, 'probe') });
+    const oneProxyBytes = fs.statSync(await probe.ensureProxy(requestA)).size;
+    const cacheDir = path.join(root, 'cache');
+    const manager = new MediaProxyManager({
+      cacheDir,
+      maxBudgetBytes: Math.floor(oneProxyBytes * 1.5),
+      earlyCapacityEstimate: false,
+    });
+    const preparations = new ProxyPreparations(manager);
+    preparations.prepare(requestA);
+    await preparations.settled(requestA);
+    expect(preparations.status(requestA).state).toBe('ready');
+    preparations.prepare(requestB);
+    await preparations.settled(requestB);
+    expect(preparations.status(requestB).state).toBe('ready');
+    expect(manager.peekProxy(requestA)).toBeNull();
+
+    // Revisit A: not ready, and the route's serving path finds nothing to lease or build inline.
+    expect(preparations.status(requestA).state).toBe('idle');
+    expect(manager.leaseReadyProxy(requestA)).toBeNull();
+    expect(fs.readdirSync(cacheDir).filter((f) => f.includes('.tmp.'))).toEqual([]);
+    const states = new Set<string>();
+    const progress: number[] = [];
+    preparations.prepare(requestA);
+    for (let i = 0; i < 8000; i += 1) {
+      const status = preparations.status(requestA);
+      states.add(status.state);
+      if (status.progress !== null) progress.push(status.progress);
+      // Ready is only ever reported for a file that exists.
+      if (status.state === 'ready') {
+        expect(manager.peekProxy(requestA)).not.toBeNull();
+        break;
+      }
+      expect(['queued', 'preparing', 'generating', 'verifying']).toContain(status.state);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(preparations.status(requestA).state).toBe('ready');
+    expect(states.has('generating')).toBe(true);
+    expect(progress.length).toBeGreaterThan(0);
+    // A leased proxy cannot be evicted while it is served.
+    const lease = manager.leaseReadyProxy(requestA);
+    expect(lease?.filePath).toBe(manager.peekProxy(requestA));
+    lease?.releaseLease();
+  }, 240_000);
 
   it('refuses a source that cannot fit before queueing or encoding anything', async () => {
     const root = makeTempDir('kator-prep-estimate-');
@@ -455,6 +607,18 @@ suite('proxy preparation routes', () => {
       });
       expect(served.status).toBe(206);
       expect(served.headers.get('content-type')).toBe('video/mp4');
+      await served.arrayBuffer();
+
+      // Evicted (removed from the cache): the status says so, with the audio choice it is for.
+      const projectId = String(created.body['projectId']);
+      const cacheDir = path.join(os.tmpdir(), 'kator-derived-cache', projectId);
+      for (const file of fs.readdirSync(cacheDir)) {
+        if (file.startsWith('kator-proxy-')) fs.rmSync(path.join(cacheDir, file));
+      }
+      expect((await api(`${base}/proxy-status?assetId=asset-01`)).body).toMatchObject({
+        state: 'idle',
+        audio: 'unset',
+      });
     } finally {
       await handle.close();
       handle.currentRuntime()?.projectManager.close();

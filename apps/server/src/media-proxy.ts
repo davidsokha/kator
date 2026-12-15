@@ -1171,6 +1171,21 @@ export class MediaProxyManager {
     return fs.existsSync(filePath) ? filePath : null;
   }
 
+  /**
+   * Leases a proxy that is already built, or returns null when it is not (or no longer) on disk.
+   * It never builds. The lease is taken before the existence check, so the file cannot be evicted
+   * between the check and serving it.
+   */
+  leaseReadyProxy(
+    input: Parameters<MediaProxyManager['proxyPath']>[0],
+  ): { readonly filePath: string; readonly releaseLease: () => void } | null {
+    const filePath = this.proxyPath(input);
+    const releaseLease = this.acquireLease(filePath);
+    if (fs.existsSync(filePath)) return { filePath, releaseLease };
+    releaseLease();
+    return null;
+  }
+
   /** What this manager's cache can hold: the budget, and where it lives. */
   get cacheBudgetBytes(): number {
     return this.#maxBudgetBytes;

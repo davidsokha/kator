@@ -85,7 +85,10 @@ export class ProxyPreparations {
     };
   }
 
-  /** Current state. A built proxy is always `ready`, whatever the job record says. */
+  /**
+   * Current state. A built proxy is always `ready`, whatever the job record says, and a proxy that
+   * was built but has since been evicted is `idle` again, so the next request rebuilds it.
+   */
   status(request: ProxyPreparationRequest): ProxyPreparationStatus {
     const job = this.#jobs.get(request.key);
     if (
@@ -97,8 +100,13 @@ export class ProxyPreparations {
     ) {
       return this.#report(job.state, job);
     }
+    // Ready is a property of the file on disk, not of a past job: an evicted proxy is not ready.
     if (this.#manager.peekProxy(request)) return this.#report('ready');
-    return job ? this.#report(job.state, job) : this.#report('idle');
+    if (!job || job.state === 'ready') {
+      if (job) this.#jobs.delete(request.key);
+      return this.#report('idle');
+    }
+    return this.#report(job.state, job);
   }
 
   /**

@@ -659,6 +659,8 @@ export function PreviewMonitor({
 
   function handleMediaError() {
     seekScheduler.onError();
+    // A proxy reported ready may have been evicted since: ask the server again before failing.
+    if (activePreviewUrl && proxies.revalidate(activePreviewUrl)) return;
     if (usingProxy && candidateProxyUrl) {
       // Controlled fallback to original media when proxy is unavailable or refused (e.g. VFR).
       setFailedProxyUrls((prev) => {
@@ -1513,6 +1515,7 @@ export function PreviewMonitor({
                     volume={clipGain(layer)}
                     pictureStyle={framedPictureStyle(layer.clip, layer.media, stage)}
                     onMediaError={(failedUrl) => {
+                      if (proxies.revalidate(failedUrl)) return;
                       if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
                         setFailedProxyUrls((prev) => {
                           if (prev.has(failedUrl)) return prev;

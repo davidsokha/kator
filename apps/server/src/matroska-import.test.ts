@@ -137,6 +137,19 @@ function makeMatroska(
 }
 
 /** Dominant frequency of the first second of an audio stream, from zero crossings. */
+/**
+ * The proxy route never holds a request for a whole build (ADR-M1-03): it answers 202 while the
+ * proxy is prepared. Asks again until it is served or refused.
+ */
+async function fetchProxy(url: string): Promise<Response> {
+  for (;;) {
+    const response = await fetch(url);
+    if (response.status !== 202) return response;
+    await response.arrayBuffer();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 function frequencyOf(file: string, selector: string): number {
   const result = spawnSync(
     'ffmpeg',
@@ -595,7 +608,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
       expect(await listing()).toMatchObject({ state: 'selected', selectedIndex: 2 });
 
       // Playback: the proxy carries the chosen track (880 Hz), only video and audio, no subtitles.
-      const proxyRes = await fetch(`${mediaUrl}/proxy?grant=${grant}`);
+      const proxyRes = await fetchProxy(`${mediaUrl}/proxy?grant=${grant}`);
       expect(proxyRes.status).toBe(200);
       expect(proxyRes.headers.get('content-type')).toBe('video/mp4');
       const proxyFile = path.join(root, 'proxy-choice-2.mp4');
@@ -652,7 +665,8 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
         streamIndex: 2,
         codecName: 'aac',
       });
-      const proxyRes1 = await fetch(`${mediaUrl}/proxy?grant=${grant}`);
+      const proxyRes1 = await fetchProxy(`${mediaUrl}/proxy?grant=${grant}`);
+      expect(proxyRes1.status).toBe(200);
       const proxyFile1 = path.join(root, 'proxy-choice-1.mp4');
       fs.writeFileSync(proxyFile1, Buffer.from(await proxyRes1.arrayBuffer()));
       expect(Math.abs(frequencyOf(proxyFile1, '0:a:0') - 440)).toBeLessThan(25);
@@ -912,7 +926,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
         })
       ).json()) as { grants: { path: string }[] };
       const grant = new URL(grants.grants[0]!.path, server.url).searchParams.get('grant')!;
-      const proxyRes = await fetch(`${api}/media/${asset.assetId}/proxy?grant=${grant}`);
+      const proxyRes = await fetchProxy(`${api}/media/${asset.assetId}/proxy?grant=${grant}`);
       expect(proxyRes.status).toBe(200);
       const file = path.join(root, 'silent-proxy.mp4');
       fs.writeFileSync(file, Buffer.from(await proxyRes.arrayBuffer()));

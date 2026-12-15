@@ -21,6 +21,8 @@ export interface ProxyTarget {
   /** One build per asset and audio choice, so a new audio track is a new build. */
   readonly key: string;
   readonly assetId: string;
+  /** The audio choice in the URL: a stream index, or `unset`. */
+  readonly audio: string;
 }
 
 /** The asset and audio choice behind a proxy URL, or null for any other URL. */
@@ -29,7 +31,7 @@ export function parseProxyUrl(url: string | undefined): ProxyTarget | null {
   const match = PROXY_URL.exec(url);
   if (!match?.[1]) return null;
   const audio = new URLSearchParams(match[2] ?? '').get('audio') ?? 'unset';
-  return { key: `${match[1]}|${audio}`, assetId: match[1] };
+  return { key: `${match[1]}|${audio}`, assetId: match[1], audio };
 }
 
 function failed(error: unknown): ProxyPreparationStatus {
@@ -50,6 +52,12 @@ export interface ProxyPreparationView {
   statusOf(url: string | undefined): ProxyPreparationStatus | undefined;
   retry(url: string | undefined): void;
   cancel(url: string | undefined): void;
+  /**
+   * The video could not load a proxy this view had as ready, for example because the cache
+   * evicted it. Asks the server again, once per ready report; false when it already did, so the
+   * caller handles the error as a real failure.
+   */
+  revalidate(url: string | undefined): boolean;
 }
 
 /**
@@ -65,6 +73,7 @@ export function useProxyPreparation(
   );
   const running = useRef(new Map<string, { stop: boolean }>());
   const stoppedByPerson = useRef(new Set<string>());
+  const revalidated = useRef(new Set<string>());
   const apiRef = useRef(api);
   apiRef.current = api;
   const targets = new Map<string, ProxyTarget>();
@@ -75,6 +84,8 @@ export function useProxyPreparation(
   const targetKeys = [...targets.keys()].sort().join(',');
 
   const record = useCallback((key: string, status: ProxyPreparationStatus) => {
+    // A build that is actually running again shows the eviction was real: allow another re-check.
+    if (status.state !== 'ready') revalidated.current.delete(key);
     setStatuses((prev) => {
       const current = prev.get(key);
       if (
@@ -102,6 +113,9 @@ export function useProxyPreparation(
             ? apiRef.current?.prepare(target.assetId)
             : apiRef.current?.status(target.assetId));
           while (status && !handle.stop) {
+            // A status for another audio choice (it changed meanwhile) is never taken for this
+            // one; the editor moves to the new choice's URL instead.
+            if (status.audio !== undefined && status.audio !== target.audio) break;
             record(target.key, status);
             if (TERMINAL.has(status.state)) break;
             await new Promise((resolve) => setTimeout(resolve, POLL_MS));
@@ -117,6 +131,23 @@ export function useProxyPreparation(
     },
     [record],
   );
+
+  // Ready describes a file the server may evict later, so it is not remembered for a clip that
+  // leaves the screen: coming back asks the server again.
+  useEffect(() => {
+    const wanted = new Set(targetKeys.split(','));
+    for (const key of revalidated.current) if (!wanted.has(key)) revalidated.current.delete(key);
+    setStatuses((prev) => {
+      let next: Map<string, ProxyPreparationStatus> | undefined;
+      for (const [key, status] of prev) {
+        if (status.state === 'ready' && !wanted.has(key)) {
+          next ??= new Map(prev);
+          next.delete(key);
+        }
+      }
+      return next ?? prev;
+    });
+  }, [targetKeys]);
 
   useEffect(() => {
     if (!api) return;
@@ -157,6 +188,19 @@ export function useProxyPreparation(
         next.delete(target.key);
         return next;
       });
+    },
+    revalidate(url) {
+      const target = parseProxyUrl(url);
+      if (!target || !apiRef.current) return false;
+      if (statuses.get(target.key)?.state !== 'ready') return false;
+      if (revalidated.current.has(target.key)) return false;
+      revalidated.current.add(target.key);
+      setStatuses((prev) => {
+        const next = new Map(prev);
+        next.delete(target.key);
+        return next;
+      });
+      return true;
     },
     cancel(url) {
       const target = parseProxyUrl(url);

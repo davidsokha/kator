@@ -270,6 +270,8 @@ export interface ProxyPreparationStatus {
   /** Fraction of the source encoded (0 to 1), from FFmpeg. Null unless `generating`. */
   readonly progress: number | null;
   readonly error?: string;
+  /** The audio choice this status is for, as the proxy URL's `audio=` carries it. */
+  readonly audio?: string;
   readonly cacheProfile: 'standard' | 'extended';
   readonly cacheFallbackReason?: string;
 }

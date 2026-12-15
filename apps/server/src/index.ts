@@ -330,6 +330,15 @@ async function proxyRequestFor(
   };
 }
 
+/**
+ * The audio choice a status belongs to, in the form the editor's proxy URL carries (`audio=`): the
+ * stream index, or `unset`. The editor ignores a status for another choice, so a build for the
+ * previous audio track is never taken for the new one.
+ */
+function proxyAudioKey(request: ProxyPreparationRequest): string {
+  return request.audio?.kind === 'stream' ? String(request.audio.streamIndex) : 'unset';
+}
+
 /** Prepare, status and cancel for one asset's preview proxy. Token-protected, not agent tools. */
 async function handleProxyPreparation(
   req: IncomingMessage,
@@ -361,7 +370,7 @@ async function handleProxyPreparation(
         : subPath === '/proxy-cancel'
           ? preparations.cancel(request)
           : preparations.status(request);
-    writeJson(res, 200, { assetId, ...status });
+    writeJson(res, 200, { assetId, ...status, audio: proxyAudioKey(request) });
   } catch (error) {
     if (error instanceof AudioSelectionError) {
       writeJson(res, 409, { error: error.code, candidates: error.candidates });
@@ -1595,9 +1604,9 @@ export function handleLocalRequest(
         // the build is started (or joined) and, after a short wait for a quick build, the caller
         // gets its state (202) to poll. A failed build reports its closed code (503).
         const preparations = proxyPreparationsFor(manager);
-        let status = preparations.status(request);
-        if (status.state !== 'ready') {
-          status = preparations.prepare(request);
+        let result = manager.leaseReadyProxy(request);
+        if (!result) {
+          let status = preparations.prepare(request);
           const deadline = Date.now() + PROXY_QUICK_WAIT_MS;
           while (
             status.state !== 'ready' &&
@@ -1609,23 +1618,23 @@ export function handleLocalRequest(
             await new Promise((resolve) => setTimeout(resolve, 50));
             status = preparations.status(request);
           }
-        }
-        if (status.state !== 'ready') {
-          if (res.headersSent || res.destroyed) return;
-          if (status.state === 'failed') {
-            writeJson(res, 503, { error: status.error ?? 'PROXY_UNAVAILABLE' });
-          } else {
-            res.setHeader('retry-after', '2');
-            writeJson(res, status.state === 'cancelled' ? 409 : 202, { ...status });
+          // Only a proxy that is on disk and leased is served; this route never builds inline.
+          result = status.state === 'ready' ? manager.leaseReadyProxy(request) : null;
+          if (!result) {
+            if (res.headersSent || res.destroyed) return;
+            if (status.state === 'failed') {
+              writeJson(res, 503, { error: status.error ?? 'PROXY_UNAVAILABLE' });
+            } else {
+              res.setHeader('retry-after', '2');
+              const pending = status.state === 'ready' ? preparations.status(request) : status;
+              writeJson(res, pending.state === 'cancelled' ? 409 : 202, {
+                ...pending,
+                audio: proxyAudioKey(request),
+              });
+            }
+            return;
           }
-          return;
         }
-        const result = await manager.ensureProxyWithLease({
-          sourcePath: request.sourcePath,
-          fingerprint: request.fingerprint,
-          ...(request.fps !== undefined ? { fps: request.fps } : {}),
-          ...(request.audio ? { audio: request.audio } : {}),
-        });
         releaseLease = result.releaseLease;
         if (res.destroyed || res.writableEnded) {
           releaseLease();

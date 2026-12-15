@@ -69,6 +69,28 @@ const status = (
   ...extra,
 });
 
+function propsWith(
+  api: ProxyPreparationApi,
+  overrides: Partial<PreviewMonitorProps> = {},
+): PreviewMonitorProps {
+  return {
+    proxyPreparation: api,
+    project: PROJECT,
+    playhead: createRationalTime('0', 24, 1),
+    projectDuration: createRationalTime('480', 24, 1),
+    isPlaying: false,
+    zoom: 'fit',
+    onTogglePlay: vi.fn(),
+    onStepFrames: vi.fn(),
+    onSeekTime: vi.fn(),
+    onJumpStart: vi.fn(),
+    onJumpEnd: vi.fn(),
+    onZoomChange: vi.fn(),
+    onPlaybackStop: vi.fn(),
+    ...overrides,
+  };
+}
+
 function renderWith(api: ProxyPreparationApi) {
   const props: PreviewMonitorProps = {
     proxyPreparation: api,
@@ -97,10 +119,11 @@ async function tick(ms = 1000) {
 
 describe('proxy URLs', () => {
   it('names the asset and the audio choice, and ignores every other address', () => {
-    expect(parseProxyUrl(PROXY)).toEqual({ key: 'm1|2', assetId: 'm1' });
+    expect(parseProxyUrl(PROXY)).toEqual({ key: 'm1|2', assetId: 'm1', audio: '2' });
     expect(parseProxyUrl(PROXY.replace('&audio=2', ''))).toEqual({
       key: 'm1|unset',
       assetId: 'm1',
+      audio: 'unset',
     });
     expect(parseProxyUrl('http://127.0.0.1:4173/api/projects/proj/media/m1?grant=g')).toBeNull();
     expect(parseProxyUrl(undefined)).toBeNull();
@@ -232,6 +255,88 @@ describe('preview while a proxy is prepared', () => {
     await tick(0);
     expect(screen.getByRole('alert').textContent).toContain('Choose one in the inspector');
     expect(view.container.querySelector('video')).toBeNull();
+  });
+
+  it('asks again when a clip comes back on screen, so an evicted proxy is never taken as ready', async () => {
+    vi.useFakeTimers();
+    let current = status('ready', { audio: '2' });
+    const api: ProxyPreparationApi = {
+      prepare: vi.fn(() => Promise.resolve(current)),
+      status: vi.fn(() => Promise.resolve(current)),
+      cancel: vi.fn(),
+    };
+    const view = render(<PreviewMonitor {...propsWith(api)} />);
+    await tick(0);
+    expect(view.container.querySelector('video.kator-preview-video')).not.toBeNull();
+    // The playhead leaves the clip (a gap after it); meanwhile the cache evicts the proxy.
+    view.rerender(
+      <PreviewMonitor {...propsWith(api, { playhead: createRationalTime('300', 24, 1) })} />,
+    );
+    await tick(0);
+    current = status('generating', { progress: 0.2, audio: '2' });
+    view.rerender(<PreviewMonitor {...propsWith(api)} />);
+    // Until the server answers, the clip is not taken as ready: no video request is made.
+    expect(view.container.querySelector('video.kator-preview-video')).toBeNull();
+    await tick(0);
+    expect(api.prepare).toHaveBeenCalledTimes(2);
+    expect(view.container.querySelector('video.kator-preview-video')).toBeNull();
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('20');
+  });
+
+  it('asks again once when the video cannot load a proxy it had as ready', async () => {
+    vi.useFakeTimers();
+    let current = status('ready', { audio: '2' });
+    const api: ProxyPreparationApi = {
+      prepare: vi.fn(() => Promise.resolve(current)),
+      status: vi.fn(() => Promise.resolve(current)),
+      cancel: vi.fn(),
+    };
+    const view = render(<PreviewMonitor {...propsWith(api)} />);
+    await tick(0);
+    // Evicted while on screen: the request fails, and the monitor asks instead of failing.
+    current = status('generating', { progress: 0.5, audio: '2' });
+    fireEvent.error(view.container.querySelector('video.kator-preview-video')!);
+    await tick(0);
+    expect(api.prepare).toHaveBeenCalledTimes(2);
+    expect(view.container.querySelector('video.kator-preview-video')).toBeNull();
+    expect(screen.queryByText('Media unavailable')).toBeNull();
+    current = status('ready', { audio: '2' });
+    await tick();
+    expect(view.container.querySelector('video.kator-preview-video')).not.toBeNull();
+    // The rebuild proved the eviction, so a later eviction is handled the same way.
+    fireEvent.error(view.container.querySelector('video.kator-preview-video')!);
+    await tick(0);
+    expect(api.prepare).toHaveBeenCalledTimes(3);
+    // The server says ready again, yet the video still fails: a real failure, not a loop.
+    fireEvent.error(view.container.querySelector('video.kator-preview-video')!);
+    await tick(0);
+    expect(api.prepare).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('Media unavailable')).not.toBeNull();
+  });
+
+  it('never takes a status for another audio choice as this one', async () => {
+    vi.useFakeTimers();
+    // The server already has the new choice (stream 1); this URL still carries stream 2.
+    const api: ProxyPreparationApi = {
+      prepare: vi.fn(() => Promise.resolve(status('ready', { audio: '1' }))),
+      status: vi.fn(() => Promise.resolve(status('ready', { audio: '1' }))),
+      cancel: vi.fn(),
+    };
+    const view = render(<PreviewMonitor {...propsWith(api)} />);
+    await tick(0);
+    await tick();
+    expect(view.container.querySelector('video.kator-preview-video')).toBeNull();
+    // The project view catches up with the new choice: its URL is ready and plays.
+    const chosen = PROXY.replace('audio=2', 'audio=1');
+    const project: WorkspaceProjectView = {
+      ...PROJECT,
+      media: [{ ...PROJECT.media[0]!, audioStreamIndex: 1, previewUrl: chosen }],
+    };
+    view.rerender(<PreviewMonitor {...propsWith(api, { project })} />);
+    await tick(0);
+    expect(view.container.querySelector('video.kator-preview-video')?.getAttribute('src')).toBe(
+      chosen,
+    );
   });
 
   it('plays without waiting when there is no preparation API, as in fixtures', () => {
