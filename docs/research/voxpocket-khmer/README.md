@@ -10,5 +10,6 @@ This is a separate research track for the [Short-Drama → Khmer Reel workflow](
 - [Offline checks and optional reproduction](../../../tools/benchmarks/voxpocket/README.md)
 - [Attribution and distribution review](license-review.md)
 - [Bounded Stage C plan](stage-c-validation.md)
+- [Next-generation Khmer TTS follow-up benchmark (Stages C1 & C2: VoxPocket v6.3 & VoxCPM2)](nextgen-khmer-benchmark.md) and [sanitized Stage C1/C2 measurements](nextgen-metrics.json)
 
-Run `python tools/benchmarks/voxpocket/evidence.py` from the repository root with Python 3.11. The check requires no packages or network. Keep recordings, voice features, model files, binaries, logs and listening material outside the checkout. The proposed Hugging Face package remains private pending explicit release approval.
+Run `python tools/benchmarks/voxpocket/evidence.py` from the repository root to verify preserved Stage B (`VoxPocket v5`) evidence, and `python tools/benchmarks/voxpocket/verify_nextgen.py` to reconcile Stage C1/C2 (`VoxPocket v6.3` & `VoxCPM2`) evidence. Both checks require Python 3.11+ standard library only (no packages or network). Keep recordings, voice features, model files, binaries, logs and listening material outside the checkout. The proposed Hugging Face package remains private pending explicit release approval.
