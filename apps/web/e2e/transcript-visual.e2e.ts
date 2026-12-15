@@ -2,7 +2,15 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, newProject, openEditor, runDir, test, type KatorProject } from './harness.js';
+import {
+  expect,
+  newProject,
+  openEditor,
+  runDir,
+  test,
+  waitForMediaSettled,
+  type KatorProject,
+} from './harness.js';
 
 /**
  * Screenshot fixtures for the Transcript tab (M1-E, docs/09-ux-ui-guidelines.md §8). Each
@@ -86,6 +94,8 @@ async function blur(page: Page): Promise<void> {
 
 async function openTab(page: Page): Promise<void> {
   await openEditor(page);
+  // The preview shows its picture only once the proxy is built (ADR-M1-03).
+  await waitForMediaSettled(page);
   await page.getByRole('tab', { name: 'Transcript' }).click();
   await expect(page.getByRole('region', { name: 'Read subtitles' })).toBeVisible();
 }

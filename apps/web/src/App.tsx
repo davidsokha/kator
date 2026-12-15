@@ -15,6 +15,7 @@ import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentC
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
 import { EditorShell } from './editor/EditorShell.js';
 import type { AudioTrackApi } from './editor/AudioTrackSection.js';
+import type { ProxyPreparationApi } from './editor/proxy-preparation.js';
 import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
@@ -726,6 +727,18 @@ export function App() {
         ? {
             list: (assetId) => client.listAudioTracks(transcriptProjectId, assetId),
             choose: (assetId, streamIndex) => chooseAudioTrackRef.current(assetId, streamIndex),
+          }
+        : undefined,
+    [client, transcriptProjectId],
+  );
+
+  const proxyPreparationApi = useMemo<ProxyPreparationApi | undefined>(
+    () =>
+      client && transcriptProjectId
+        ? {
+            prepare: (assetId) => client.prepareProxy(transcriptProjectId, assetId),
+            status: (assetId) => client.proxyStatus(transcriptProjectId, assetId),
+            cancel: (assetId) => client.cancelProxy(transcriptProjectId, assetId),
           }
         : undefined,
     [client, transcriptProjectId],
@@ -1675,6 +1688,7 @@ export function App() {
       }
       transcripts={transcriptApi}
       audioTracks={audioTrackApi}
+      proxyPreparation={proxyPreparationApi}
       agentSettings={agentSettingsConfig}
       requestedSettings={requestedSettings}
     />

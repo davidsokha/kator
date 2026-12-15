@@ -79,8 +79,10 @@ test('plays a Matroska file through its proxy, asks for the audio track, and pla
   try {
     // Every request the page makes for the episode: the original must never be one of them.
     const requested: string[] = [];
+    const prepared: string[] = [];
     page.on('request', (request) => {
       if (/\/media\/asset-01(\/|\?|$)/.test(request.url())) requested.push(request.url());
+      if (/\/proxy-prepare$/.test(request.url())) prepared.push(request.url());
     });
 
     await openEditor(page, { expectProject: false });
@@ -96,14 +98,14 @@ test('plays a Matroska file through its proxy, asks for the audio track, and pla
     expect(registered.metadata.assets[0]?.selectedAudioStream).toBeUndefined();
     const base = await project.revision();
 
-    // Until a track is chosen the proxy is refused, and the preview says so. The page asked for
-    // the proxy, not the original.
-    await expect(page.getByText(/could not prepare a preview of this file/i)).toBeVisible({
+    // Until a track is chosen no preview is built, and the monitor says so. The page asked the
+    // server to prepare a proxy, never for the original.
+    await expect(
+      page.getByText(/Choose one in the inspector, and the preview starts/i),
+    ).toBeVisible({
       timeout: 20_000,
     });
-    expect(
-      requested.some((url) => /\/media\/asset-01\/proxy\?grant=.+&audio=unset$/.test(url)),
-    ).toBe(true);
+    expect(prepared.length).toBeGreaterThan(0);
 
     const video = page.locator('video.kator-preview-video');
     // With two tracks and no default, the inspector says so instead of guessing.
