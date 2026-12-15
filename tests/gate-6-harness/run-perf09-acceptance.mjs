@@ -637,6 +637,16 @@ async function seedComposition(conn, preset) {
         sourceOut: at25(250),
       },
     );
+  } else if (preset === 'startup') {
+    commands.push({
+      kind: 'insertClip',
+      clipId: 'p09-startup-v1',
+      mediaId: clip1.assetId,
+      trackId: 'v1',
+      at: at(0),
+      sourceIn: at(0),
+      sourceOut: at(240),
+    });
   } else if (preset === 'singleTrack60s') {
     commands.push(
       {
@@ -748,9 +758,30 @@ async function prepareProjectForStartup(projectDir) {
     '--web-port',
     String(WEB_PORT),
   ]);
-  const assetIds = await seedComposition(prepRun.connectionPayload, 'seekStress');
-  await stopProcess(prepRun.proc);
-  return assetIds;
+  try {
+    const connection = prepRun.connectionPayload;
+    const assetIds = await seedComposition(connection, 'startup');
+    const assetId = assetIds.clip1Id;
+    let result = await apiJson(connection, '/proxy-prepare', {
+      method: 'POST',
+      body: JSON.stringify({ assetId }),
+    });
+    const deadline = performance.now() + 60_000;
+    while (
+      result.status === 200 &&
+      ['queued', 'preparing', 'generating', 'verifying'].includes(result.body?.state) &&
+      performance.now() < deadline
+    ) {
+      await sleep(200);
+      result = await apiJson(connection, '/proxy-status?assetId=' + encodeURIComponent(assetId));
+    }
+    if (result.status !== 200 || result.body?.state !== 'ready') {
+      throw new Error('The startup fixture did not have a verified proxy before timing');
+    }
+    return assetIds;
+  } finally {
+    await stopProcess(prepRun.proc);
+  }
 }
 
 async function waitForEditorReady(cdp, connectionPayload, profile) {
@@ -761,6 +792,9 @@ async function waitForEditorReady(cdp, connectionPayload, profile) {
       const r = document.querySelector('.kator-timeline-ruler__lane');
       const v = document.querySelector('video.kator-preview-video');
       if (r && v) {
+        if (!performance.getEntriesByName('perf09-preview-mounted').length) {
+          performance.mark('perf09-preview-mounted');
+        }
         if (dialog) {
           dialog.querySelector('button[aria-label="Close"]')?.click();
           return null;
@@ -772,6 +806,7 @@ async function waitForEditorReady(cdp, connectionPayload, profile) {
       if (!dialog) {
         const settings = document.querySelector('button[aria-label="Connection settings"], button[aria-label="Settings"]');
         if (!settings) return null;
+        performance.mark('perf09-settings-open');
         settings.click();
         return 'app-mounted';
       }
@@ -784,13 +819,30 @@ async function waitForEditorReady(cdp, connectionPayload, profile) {
         return null;
       }
       const conn = ${JSON.stringify(connectionPayload)};
+      if (${Boolean(profile?.traceEnabled)}) {
+        const snapshot = conn.serverUrl + '/api/projects/' + encodeURIComponent(conn.projectId);
+        const json = Response.prototype.json;
+        Response.prototype.json = async function () {
+          if (this.url !== snapshot) return json.call(this);
+          Response.prototype.json = json;
+          performance.mark('perf09-snapshot-json-start');
+          try {
+            return await json.call(this);
+          } finally {
+            performance.mark('perf09-snapshot-json-ready');
+          }
+        };
+      }
       const values = [conn.serverUrl, conn.projectId, conn.token];
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
       inputs.forEach((input, index) => {
         setter.call(input, values[index]);
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
-      setTimeout(() => inputs[0].form.requestSubmit(), 0);
+      setTimeout(() => {
+        performance.mark('perf09-connect-submit');
+        inputs[0].form.requestSubmit();
+      }, 0);
       return 'submitted';
     })()`);
     if (state === 'app-mounted' && profile) profile.appMountedAtMs ??= performance.now();
@@ -812,6 +864,36 @@ async function reloadEditor(cdp) {
     await sleep(150);
   }
   throw new Error('Editor reload did not commit a new document');
+}
+
+async function verifyStartupEditorInput(cdp) {
+  const target = await cdp.eval(`(() => {
+    const project = document.querySelector('.kator-project-status__name');
+    const clip = document.querySelector('.kator-timeline-clip[data-clip-id][aria-selected="false"]');
+    if (!project?.textContent.trim() || !project.getClientRects().length || !clip) return null;
+    const rect = clip.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    if (!clip.contains(document.elementFromPoint(x, y))) return null;
+    return { x, y, id: clip.dataset.clipId };
+  })()`);
+  if (!target)
+    throw new Error('Project metadata and an interactive timeline clip were not visible');
+  const { x, y, id } = target;
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  }
+  for (let attempt = 0; attempt < 75; attempt += 1) {
+    const selected = await cdp.eval(
+      `Array.from(document.querySelectorAll('.kator-timeline-clip[aria-selected="true"]')).some(clip => clip.dataset.clipId === ${JSON.stringify(id)})`,
+    );
+    if (selected) {
+      await cdp.eval('performance.mark("perf09-editor-input-handled")');
+      return;
+    }
+    await sleep(150);
+  }
+  throw new Error('Editor did not handle the startup timeline selection');
 }
 
 async function waitForPrimaryMediaReady(cdp) {
@@ -1731,7 +1813,6 @@ async function main() {
   try {
     let rulerRect = null;
     for (let run = 0; run < STARTUP_RUNS; run += 1) {
-      const t0 = Date.now();
       const startedAtMs = performance.now();
       katorRun = await startKatorServer([
         projectDir,
@@ -1743,9 +1824,25 @@ async function main() {
       connectionRef.current = katorRun.connectionPayload;
       const serverReadyAtMs = performance.now();
 
+      const traceFile = args.includes('--startup-trace')
+        ? path.join(OUT_DIR, `perf09-startup-${run + 1}.json`)
+        : null;
+      const traceFlags = traceFile
+        ? [
+            '--trace-startup=devtools.timeline,blink.user_timing,loading',
+            '--trace-startup-format=json',
+            '--trace-startup-duration=8',
+            `--trace-startup-file=${traceFile}`,
+          ]
+        : [];
       chrome = spawn(
         CHROME_PATH,
-        [...chromeFlags, `--user-data-dir=${userDataDir}`, `http://127.0.0.1:${WEB_PORT}/`],
+        [
+          ...chromeFlags,
+          ...traceFlags,
+          `--user-data-dir=${userDataDir}`,
+          `http://127.0.0.1:${WEB_PORT}/`,
+        ],
         { stdio: 'ignore' },
       );
       chrome.on('exit', (code) => {
@@ -1764,10 +1861,13 @@ async function main() {
           // ignore
         }
       }
-      const profile = {};
+      const profile = { traceEnabled: Boolean(traceFile) };
       rulerRect = await waitForEditorReady(cdp, katorRun.connectionPayload, profile);
-      coldStartupRunsMs.push(Date.now() - t0);
+      await verifyStartupEditorInput(cdp);
       const editorReadyAtMs = performance.now();
+      coldStartupRunsMs.push(Math.round(editorReadyAtMs - startedAtMs));
+      await waitForPrimaryMediaReady(cdp);
+      await cdp.eval('performance.mark("perf09-primary-media-ready")');
       const { serverUrl, projectId } = katorRun.connectionPayload;
       const snapshotUrl = `${serverUrl}/api/projects/${encodeURIComponent(projectId)}`;
       const pageProfile = await cdp.eval(`(() => {
@@ -1777,9 +1877,14 @@ async function main() {
           navigationDomInteractiveMs: navigation?.domInteractive ?? null,
           navigationDomContentLoadedMs: navigation?.domContentLoadedEventEnd ?? null,
           snapshotRequestMs: snapshot?.duration ?? null,
+          pageMilestonesMs: Object.fromEntries([
+            ...performance.getEntriesByType('paint'),
+            ...performance.getEntriesByType('mark').filter((entry) => entry.name.startsWith('perf09-')),
+          ].map((entry) => [entry.name, entry.startTime])),
         };
       })()`);
       startupProfiles.push({
+        trace: traceFile ? path.basename(traceFile) : null,
         serverReadinessMs: serverReadyAtMs - startedAtMs,
         browserLaunchToCdpMs: browserReadyAtMs - serverReadyAtMs,
         cdpToAppMountMs:
@@ -1794,8 +1899,6 @@ async function main() {
             : editorReadyAtMs - profile.connectSubmittedAtMs,
         ...pageProfile,
       });
-      await waitForPrimaryMediaReady(cdp);
-
       if (run === STARTUP_RUNS - 1) {
         // Measure initial idle memory on the specified small paused project (no active jobs, before seek cohorts).
         await seedComposition(katorRun.connectionPayload, 'singleTrack60s');
@@ -1816,11 +1919,12 @@ async function main() {
           }
           await sleep(2000);
         }
-        await seedComposition(katorRun.connectionPayload, 'seekStress');
-        await reloadEditor(cdp);
-        rulerRect = await waitForEditorReady(cdp, katorRun.connectionPayload);
-        await waitForPrimaryMediaReady(cdp);
       }
+
+      await seedComposition(katorRun.connectionPayload, 'seekStress');
+      await reloadEditor(cdp);
+      rulerRect = await waitForEditorReady(cdp, katorRun.connectionPayload);
+      await waitForPrimaryMediaReady(cdp);
 
       await installTelemetryHooks(cdp);
       if (provenance.displayRefreshHz === undefined) {
@@ -1847,6 +1951,11 @@ async function main() {
       });
 
       if (run < STARTUP_RUNS - 1) {
+        await seedComposition(katorRun.connectionPayload, 'startup');
+        if (traceFile) {
+          // Give Chrome's bounded eight-second trace time to flush outside the startup measurement.
+          await sleep(Math.max(0, 8250 - (performance.now() - serverReadyAtMs)));
+        }
         cdp.close();
         cdp = null;
         await stopProcess(chrome);
