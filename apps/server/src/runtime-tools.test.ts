@@ -96,6 +96,7 @@ describe('runtime tool resolution', () => {
     ).toBe(path.resolve(ffprobe));
     expect(() => assertRuntimeReady(packagedEnv)).not.toThrow();
     fs.rmSync(ffprobe);
+    if (hostFfprobe !== ffprobe) fs.rmSync(hostFfprobe);
     expect(() => assertRuntimeReady(packagedEnv)).toThrow(RuntimeToolError);
   });
 
