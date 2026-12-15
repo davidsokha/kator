@@ -1,9 +1,9 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDefaultServerConfig, startLocalServer } from './index.js';
 import {
   MediaProxyManager,
@@ -26,6 +26,8 @@ import { createProjectFromMedia } from './project-launch.js';
 import { SessionManager } from './agent/session-manager.js';
 
 const tempDirs: string[] = [];
+
+vi.mock('node:child_process', { spy: true });
 
 function makeTempDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -185,143 +187,158 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
     expect(result.hardware).toBe(false);
   });
 
-  it('generates and ffprobe-validates a 540p short-GOP proxy, rejects changed originals and oversized outputs', async () => {
-    const dir = makeTempDir('kator-proxy-real-');
-    const sourcePath = path.join(dir, 'source-720p.mp4');
-    const cacheDir = path.join(dir, 'cache');
-    synthesizeTestClip(sourcePath, 2);
+  describe('real 720p source', () => {
+    let fixtureDir: string;
+    let sourcePath: string;
+    let originalHash: string;
 
-    const originalHash = createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
-    const manager = new MediaProxyManager({ cacheDir, maxConcurrentJobs: 1 });
-
-    const proxyPath = await manager.ensureProxy({
-      sourcePath,
-      fingerprint: originalHash,
-      fps: 30,
-      forceSoftware: true,
+    beforeAll(() => {
+      fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-proxy-source-'));
+      sourcePath = path.join(fixtureDir, 'source-720p.mp4');
+      synthesizeTestClip(sourcePath, 2);
+      originalHash = createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
     });
-    expect(fs.existsSync(proxyPath)).toBe(true);
 
-    // Real ffprobe verification of resolution, B-frames, audio stream, and duration.
-    const probe = spawnSync(
-      'ffprobe',
-      [
-        '-v',
-        'error',
-        '-show_entries',
-        'stream=codec_type,codec_name,width,height,has_b_frames,r_frame_rate,duration',
-        '-of',
-        'json',
-        proxyPath,
-      ],
-      { encoding: 'utf8' },
-    );
-    expect(probe.status).toBe(0);
-    const parsed = JSON.parse(probe.stdout) as {
-      streams: {
-        codec_type: string;
-        codec_name: string;
-        width?: number;
-        height?: number;
-        has_b_frames?: number;
-        duration?: string;
-      }[];
-    };
-    const videoStream = parsed.streams.find((s) => s.codec_type === 'video');
-    const audioStream = parsed.streams.find((s) => s.codec_type === 'audio');
-    expect(videoStream?.codec_name).toBe('h264');
-    expect(videoStream?.width).toBe(960);
-    expect(videoStream?.height).toBe(540);
-    expect(videoStream?.has_b_frames).toBe(0);
-    expect(audioStream?.codec_name).toBe('aac');
-    expect(Math.abs(Number(videoStream?.duration ?? 0) - 2.0)).toBeLessThan(0.1);
-    expect(
-      Math.abs(Number(videoStream?.duration ?? 0) - Number(audioStream?.duration ?? 0)),
-    ).toBeLessThan(0.08);
-
-    // Verify actual keyframe intervals (~0.5s at 30fps = every 15 frames) via packet K-flags.
-    const kfProbe = spawnSync(
-      'ffprobe',
-      [
-        '-v',
-        'error',
-        '-select_streams',
-        'v:0',
-        '-show_entries',
-        'packet=pts_time,flags',
-        '-of',
-        'csv=p=0',
-        proxyPath,
-      ],
-      { encoding: 'utf8' },
-    );
-    expect(kfProbe.status).toBe(0);
-    const keyTimes = kfProbe.stdout
-      .trim()
-      .split(/\r?\n/)
-      .filter((line) => line.includes('K'))
-      .map((line) => Number(line.split(',')[0]))
-      .filter((n) => Number.isFinite(n));
-    expect(keyTimes.length).toBeGreaterThanOrEqual(3);
-    for (let i = 1; i < keyTimes.length; i += 1) {
-      expect(keyTimes[i]! - keyTimes[i - 1]!).toBeLessThanOrEqual(0.55);
-    }
-
-    // Malformed fingerprint must fail closed (not return true).
-    await expect(
-      manager.ensureProxy({
-        sourcePath,
-        fingerprint: 'not-a-valid-sha256',
-        fps: 30,
-        forceSoftware: true,
-      }),
-    ).rejects.toThrow(/ORIGINAL_MEDIA_CHANGED/);
-
-    // Original must be byte-for-byte untouched.
-    const afterHash = createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
-    expect(afterHash).toBe(originalHash);
-
-    // Changed original fingerprint must be refused before publishing.
-    const wrongHash = '0'.repeat(64);
-    await expect(
-      manager.ensureProxy({
-        sourcePath,
-        fingerprint: wrongHash,
-        fps: 30,
-        forceSoftware: true,
-      }),
-    ).rejects.toThrow(/ORIGINAL_MEDIA_CHANGED/);
-
-    // Oversized artifact must be refused without publishing.
-    const tinyBudgetManager = new MediaProxyManager({
-      cacheDir: path.join(dir, 'tiny-cache'),
-      maxBudgetBytes: 100,
-      // Exercise the real output limit; the early estimate has its own test below.
-      earlyCapacityEstimate: false,
+    afterAll(() => {
+      if (fixtureDir) fs.rmSync(fixtureDir, { recursive: true, force: true });
     });
-    await expect(
-      tinyBudgetManager.ensureProxy({
+
+    it('generates and ffprobe-validates a 540p short-GOP proxy and rejects changed originals', async () => {
+      const cacheDir = makeTempDir('kator-proxy-real-');
+      const manager = new MediaProxyManager({ cacheDir, maxConcurrentJobs: 1 });
+
+      const proxyPath = await manager.ensureProxy({
         sourcePath,
         fingerprint: originalHash,
         fps: 30,
         forceSoftware: true,
-      }),
-    ).rejects.toThrow(/DERIVED_ARTIFACT_TOO_LARGE/);
+      });
+      expect(fs.existsSync(proxyPath)).toBe(true);
 
-    // With the early estimate on, the same oversized request is refused before FFmpeg starts.
-    const estimatingManager = new MediaProxyManager({
-      cacheDir: path.join(dir, 'estimating-cache'),
-      maxBudgetBytes: 100,
+      // Real ffprobe verification of resolution, B-frames, audio stream, and duration.
+      const probe = spawnSync(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-show_entries',
+          'stream=codec_type,codec_name,width,height,has_b_frames,r_frame_rate,duration',
+          '-of',
+          'json',
+          proxyPath,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(probe.status).toBe(0);
+      const parsed = JSON.parse(probe.stdout) as {
+        streams: {
+          codec_type: string;
+          codec_name: string;
+          width?: number;
+          height?: number;
+          has_b_frames?: number;
+          duration?: string;
+        }[];
+      };
+      const videoStream = parsed.streams.find((s) => s.codec_type === 'video');
+      const audioStream = parsed.streams.find((s) => s.codec_type === 'audio');
+      expect(videoStream?.codec_name).toBe('h264');
+      expect(videoStream?.width).toBe(960);
+      expect(videoStream?.height).toBe(540);
+      expect(videoStream?.has_b_frames).toBe(0);
+      expect(audioStream?.codec_name).toBe('aac');
+      expect(Math.abs(Number(videoStream?.duration ?? 0) - 2.0)).toBeLessThan(0.1);
+      expect(
+        Math.abs(Number(videoStream?.duration ?? 0) - Number(audioStream?.duration ?? 0)),
+      ).toBeLessThan(0.08);
+
+      // Verify actual keyframe intervals (~0.5s at 30fps = every 15 frames) via packet K-flags.
+      const kfProbe = spawnSync(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-select_streams',
+          'v:0',
+          '-show_entries',
+          'packet=pts_time,flags',
+          '-of',
+          'csv=p=0',
+          proxyPath,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(kfProbe.status).toBe(0);
+      const keyTimes = kfProbe.stdout
+        .trim()
+        .split(/\r?\n/)
+        .filter((line) => line.includes('K'))
+        .map((line) => Number(line.split(',')[0]))
+        .filter((n) => Number.isFinite(n));
+      expect(keyTimes.length).toBeGreaterThanOrEqual(3);
+      for (let i = 1; i < keyTimes.length; i += 1) {
+        expect(keyTimes[i]! - keyTimes[i - 1]!).toBeLessThanOrEqual(0.55);
+      }
+
+      // Malformed fingerprint must fail closed (not return true).
+      await expect(
+        manager.ensureProxy({
+          sourcePath,
+          fingerprint: 'not-a-valid-sha256',
+          fps: 30,
+          forceSoftware: true,
+        }),
+      ).rejects.toThrow(/ORIGINAL_MEDIA_CHANGED/);
+
+      // Original must be byte-for-byte untouched.
+      const afterHash = createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
+      expect(afterHash).toBe(originalHash);
+
+      // Changed original fingerprint must be refused before publishing.
+      const wrongHash = '0'.repeat(64);
+      await expect(
+        manager.ensureProxy({
+          sourcePath,
+          fingerprint: wrongHash,
+          fps: 30,
+          forceSoftware: true,
+        }),
+      ).rejects.toThrow(/ORIGINAL_MEDIA_CHANGED/);
     });
-    await expect(
-      estimatingManager.ensureProxy({
-        sourcePath,
-        fingerprint: originalHash,
-        fps: 30,
-        forceSoftware: true,
-      }),
-    ).rejects.toThrow(/PROXY_ESTIMATE_EXCEEDS_CAPACITY/);
-    expect(fs.readdirSync(path.join(dir, 'estimating-cache'))).toEqual([]);
+
+    it('rejects an oversized proxy during output validation and at the early capacity check', async () => {
+      const dir = makeTempDir('kator-proxy-oversize-');
+      // Oversized artifact must be refused without publishing.
+      const tinyBudgetManager = new MediaProxyManager({
+        cacheDir: path.join(dir, 'tiny-cache'),
+        maxBudgetBytes: 100,
+        // Exercise the real output limit; the early estimate has its own test below.
+        earlyCapacityEstimate: false,
+      });
+      await expect(
+        tinyBudgetManager.ensureProxy({
+          sourcePath,
+          fingerprint: originalHash,
+          fps: 30,
+          forceSoftware: true,
+        }),
+      ).rejects.toThrow(/DERIVED_ARTIFACT_TOO_LARGE/);
+
+      // With the early estimate on, the same oversized request is refused before FFmpeg starts.
+      const estimatingManager = new MediaProxyManager({
+        cacheDir: path.join(dir, 'estimating-cache'),
+        maxBudgetBytes: 100,
+      });
+      await expect(
+        estimatingManager.ensureProxy({
+          sourcePath,
+          fingerprint: originalHash,
+          fps: 30,
+          forceSoftware: true,
+        }),
+      ).rejects.toThrow(/PROXY_ESTIMATE_EXCEEDS_CAPACITY/);
+      expect(fs.readdirSync(path.join(dir, 'estimating-cache'))).toEqual([]);
+    });
   });
 
   it('enforces HTTP security (405/403/401), byte ranges (206/416), and contact-sheet routes end to end', async () => {
@@ -621,18 +638,18 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
 
       // The source's container timestamps settle a match, so a source that is slow to decode
       // cannot run out of time: only the proxy is decoded here.
-      const probeLog = path.join(dir, 'probe.log');
-      const probeShim = path.join(dir, 'ffprobe-shim.sh');
-      fs.writeFileSync(probeShim, `#!/bin/sh\necho "$*" >> '${probeLog}'\nexec ffprobe "$@"\n`, {
-        mode: 0o755,
-      });
-      await verifyFramePtsEquivalence(cfrClip, leaseA.filePath, { ffprobeBin: probeShim });
-      const probes = fs.readFileSync(probeLog, 'utf8').trim().split('\n');
-      expect(probes).toHaveLength(2);
-      expect(probes[0]).toContain('frame=pts_time');
-      expect(probes[0]).toContain(leaseA.filePath);
-      expect(probes[1]).toContain('packet=pts_time');
-      expect(probes[1]).toContain(cfrClip);
+      const probe = vi.mocked(spawn);
+      probe.mockClear();
+      try {
+        await verifyFramePtsEquivalence(cfrClip, leaseA.filePath);
+        const probes = probe.mock.calls.filter(([command]) => command === 'ffprobe');
+        expect(probes.map(([, args]) => args)).toEqual([
+          expect.arrayContaining(['frame=pts_time', leaseA.filePath]),
+          expect.arrayContaining(['packet=pts_time', cfrClip]),
+        ]);
+      } finally {
+        probe.mockClear();
+      }
 
       // Exact frame-count check: 29-frame clip vs 30-frame clip must fail (even +/-1 frame).
       const clip29 = path.join(dir, 'cfr-29frames.mp4');
@@ -675,7 +692,11 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
           '-i',
           'testsrc=duration=1:size=640x360:rate=30',
           '-vf',
-          'setpts=if(eq(N\\,0)+eq(N\\,29)\\,PTS\\,PTS+0.05/TB)',
+          'settb=1/90000,setpts=PTS+0.05*sin(PI*N/29)/TB',
+          '-fps_mode',
+          'passthrough',
+          '-enc_time_base',
+          '1:90000',
           '-c:v',
           'libx264',
           '-pix_fmt',
