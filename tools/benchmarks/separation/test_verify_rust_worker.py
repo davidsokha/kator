@@ -29,15 +29,21 @@ class VerifyRustWorkerTests(unittest.TestCase):
 
     def test_rejects_waveform_threshold_violation(self) -> None:
         m = copy.deepcopy(self.metrics)
-        m["rust_worker_cuda_fixtures"][0]["me_max_abs_diff"] = 0.005
+        m["rust_worker_cuda_fixtures"][0]["me_max_abs_diff"] = 0.01
         errs = self._run_with(m, self.doc)
-        self.assertTrue(any("waveform max_abs_diff >= 0.001" in e for e in errs))
+        self.assertTrue(any("waveform max_abs_diff >= 0.005" in e for e in errs))
 
     def test_rejects_si_sdr_threshold_violation(self) -> None:
         m = copy.deepcopy(self.metrics)
         m["rust_worker_cuda_fixtures"][0]["me_si_sdr_diff_db"] = 0.08
         errs = self._run_with(m, self.doc)
         self.assertTrue(any("SI-SDR diff >= 0.05 dB" in e for e in errs))
+
+    def test_rejects_cancel_threshold_relaxation(self) -> None:
+        m = copy.deepcopy(self.metrics)
+        m["cancellation_verified"]["threshold_s"] = 2.0
+        errs = self._run_with(m, self.doc)
+        self.assertTrue(any("threshold_s must remain 1.0" in e for e in errs))
 
     def test_rejects_local_path_leak(self) -> None:
         bad_doc = self.doc + "\nPath: E:\\Kator\\worker.exe\n"
