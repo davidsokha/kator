@@ -63,6 +63,8 @@ describe('runtime tool resolution', () => {
     touch(git);
     touch(ffmpeg);
     touch(node);
+    const hostGit = path.join(root, 'git', 'cmd', process.platform === 'win32' ? 'git.exe' : 'git');
+    if (hostGit !== git) touch(hostGit);
     const packagedEnv = { KATOR_PACKAGED_RUNTIME: '1', KATOR_RUNTIME_ROOT: root };
     expect(
       resolveRuntimeTool('git', { env: packagedEnv, runtimeRoot: root, platform: 'win32' }),
