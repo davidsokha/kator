@@ -6,7 +6,7 @@ for rel in required:
     assert (root / rel).is_file(), rel
 numbers = sorted(int(p.name[:2]) for p in (root / 'docs').glob('[0-9][0-9]-*.md'))
 assert numbers == list(range(1, 13)), numbers
-IGNORED_DIRS = {'node_modules', '.git', 'dist', 'build', 'coverage'}
+IGNORED_DIRS = {'node_modules', '.git', 'dist', 'build', 'coverage', 'target'}
 for p in root.rglob('*.md'):
     if any(part in IGNORED_DIRS or part.startswith('.vite') for part in p.parts):
         continue

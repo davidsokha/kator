@@ -78,6 +78,14 @@ pnpm desktop:test
 pnpm verify:desktop
 ```
 
+To build the experimental Windows x64 NSIS installer (`apps/desktop/src-tauri/target/release/bundle/nsis/Kator_0.1.0-alpha.1_x64-setup.exe`):
+
+```sh
+pnpm desktop:installer
+```
+
+The installer bundles the staged runtime as `runtime/` beside the installed executable and installs per-user without requiring Node.js, pnpm, Rust, Git or FFmpeg on the machine. It is an experimental, unsigned internal build: Gate 6, signing, Defender behavior and the final license/SBOM review remain release prerequisites, and no automatic updater is included. Uninstalling removes installed application files and leaves user project folders untouched.
+
 Run the production-served browser smoke test against the built editor with:
 
 ```sh

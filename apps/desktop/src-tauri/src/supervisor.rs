@@ -369,15 +369,16 @@ fn resolve_runtime_root() -> Result<PathBuf, String> {
         exe_dir.join("resources").join("runtime"),
         exe_dir.join("runtime"),
     ];
-    #[cfg(debug_assertions)]
-    candidates.push(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("..")
-            .join("build")
-            .join("runtime"),
-    );
+    if cfg!(debug_assertions) {
+        candidates.push(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join("..")
+                .join("build")
+                .join("runtime"),
+        );
+    }
     let mut attempted = Vec::new();
     for candidate in candidates {
         attempted.push(candidate.display().to_string());

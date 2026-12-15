@@ -32,6 +32,8 @@ pnpm verify:desktop
 
 `pnpm verify:desktop` launches the built shell, reads the private handoff through WebView2, checks the authenticated sidecar endpoints, disabled HTTP bootstrap and absence of a shared `connection.json`, generates a synthetic clip with the bundled FFmpeg, imports/inserts/trims/exports an MP4 through the desktop sidecar using bundled tools, reopens the saved project after restart, closes the window normally and verifies the Node sidecar exits, then repeats with a forced shell termination to verify Job Object cleanup.
 
+`pnpm desktop:installer` builds the per-user NSIS installer with the staged runtime copied to `runtime/` beside the installed executable. The installer is unsigned and experimental; it has no automatic updater and uninstalling leaves user project folders untouched. The Windows CI workflow (`.github/workflows/desktop-windows.yml`) builds and uploads the installer artifact on pushes, tags and relevant pull requests.
+
 Development runtime override:
 
 ```powershell
