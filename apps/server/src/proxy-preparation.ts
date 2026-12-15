@@ -1,4 +1,5 @@
 import type { MediaCacheFallbackReason, MediaCacheProfile } from './media-cache-config.js';
+import { activeSharedMediaJobKind, type MediaJobKind } from './media-job-slot.js';
 import type { MediaProxyManager, ProxyBuildPhase } from './media-proxy.js';
 import type { PlaybackAudio } from './playback-audio.js';
 
@@ -41,6 +42,11 @@ export interface ProxyPreparationStatus {
   /** Fraction of the source encoded, from FFmpeg's own output. Null unless `generating`. */
   readonly progress: number | null;
   readonly error?: ProxyPreparationFailure;
+  /**
+   * While `queued`: the kind of media job holding the shared slot, from a closed set, when there
+   * is one. It says what the preview is waiting behind; it does not change the order.
+   */
+  readonly waitingFor?: MediaJobKind;
   /** Which cache profile is in effect, and why the extended one was refused, if it was. */
   readonly cacheProfile: MediaCacheProfile;
   readonly cacheFallbackReason?: MediaCacheFallbackReason;
@@ -76,10 +82,12 @@ export class ProxyPreparations {
 
   #report(state: ProxyPreparationState, job?: Job): ProxyPreparationStatus {
     const { profile, fallbackReason } = this.#manager.cacheConfig;
+    const waitingFor = state === 'queued' ? activeSharedMediaJobKind() : null;
     return {
       state,
       progress: state === 'generating' ? (job?.progress ?? null) : null,
       ...(job?.error ? { error: job.error } : {}),
+      ...(waitingFor ? { waitingFor } : {}),
       cacheProfile: profile,
       ...(fallbackReason ? { cacheFallbackReason: fallbackReason } : {}),
     };

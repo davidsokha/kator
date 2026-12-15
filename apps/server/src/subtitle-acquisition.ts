@@ -332,7 +332,7 @@ export async function acquireEmbeddedSubtitle(input: {
             ],
             input.signal,
           ),
-        input.signal ? { signal: input.signal } : {},
+        { kind: 'subtitles', signal: input.signal },
       );
     } catch (error) {
       // A full queue, a cancelled job or any tool failure is reported by closed code only.

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { getSharedMediaJobStats, withSharedMediaJobSlot } from './media-job-slot.js';
+import {
+  activeSharedMediaJobKind,
+  getSharedMediaJobStats,
+  withSharedMediaJobSlot,
+} from './media-job-slot.js';
 
 describe('Gate 6 / Track D shared media-job slot', () => {
   it('enforces max concurrency 1, strict FIFO ordering, cancellation removal, and queue saturation', async () => {
@@ -58,6 +62,42 @@ describe('Gate 6 / Track D shared media-job slot', () => {
     expect(r3).toBe('r3');
     expect(maxActive).toBe(1);
     expect(order).toEqual(['j1-start', 'j1-end', 'j3']);
+    expect(getSharedMediaJobStats()).toEqual({ running: 0, queued: 0 });
+  });
+
+  it('labels the job holding the slot by kind, through handoff, failure and cancellation', async () => {
+    expect(activeSharedMediaJobKind()).toBeNull();
+    let releaseSheet!: () => void;
+    const sheetGate = new Promise<void>((r) => (releaseSheet = r));
+    const sheet = withSharedMediaJobSlot(() => sheetGate, { kind: 'contact-sheet' });
+    const seen: (string | null)[] = [];
+    const ac = new AbortController();
+    const cancelled = withSharedMediaJobSlot(async () => undefined, {
+      kind: 'waveform',
+      signal: ac.signal,
+    });
+    const preview = withSharedMediaJobSlot(
+      async () => {
+        seen.push(activeSharedMediaJobKind());
+        throw new Error('boom');
+      },
+      { kind: 'preview' },
+    );
+    // Queued jobs never label the slot; only the running one does.
+    expect(activeSharedMediaJobKind()).toBe('contact-sheet');
+    ac.abort();
+    await expect(cancelled).rejects.toThrow('aborted');
+    expect(activeSharedMediaJobKind()).toBe('contact-sheet');
+    releaseSheet();
+    await sheet;
+    await expect(preview).rejects.toThrow('boom');
+    expect(seen).toEqual(['preview']);
+    expect(activeSharedMediaJobKind()).toBeNull();
+    // An unlabelled job holds the slot without a label.
+    await withSharedMediaJobSlot(async () => {
+      seen.push(activeSharedMediaJobKind());
+    });
+    expect(seen).toEqual(['preview', null]);
     expect(getSharedMediaJobStats()).toEqual({ running: 0, queued: 0 });
   });
 });

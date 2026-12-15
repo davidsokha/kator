@@ -4,7 +4,12 @@ import { createRationalTime } from '@kator/core';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ProxyPreparationStatus } from '../agent-client.js';
 import { PreviewMonitor, type PreviewMonitorProps } from './PreviewMonitor.js';
-import { parseProxyUrl, proxyFailureText, type ProxyPreparationApi } from './proxy-preparation.js';
+import {
+  parseProxyUrl,
+  proxyFailureText,
+  proxyPhaseText,
+  type ProxyPreparationApi,
+} from './proxy-preparation.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 beforeAll(() => {
@@ -156,11 +161,68 @@ describe('proxy URLs', () => {
   });
 });
 
+describe('what a queued preview waits behind', () => {
+  it('names the job holding the slot, and stays general when the server does not say', () => {
+    expect(proxyPhaseText(status('queued', { waitingFor: 'contact-sheet' }))).toBe(
+      'Waiting for scrubbing thumbnails to finish',
+    );
+    expect(proxyPhaseText(status('queued', { waitingFor: 'waveform' }))).toBe(
+      'Waiting for an audio waveform to finish',
+    );
+    expect(proxyPhaseText(status('queued', { waitingFor: 'preview' }))).toBe(
+      'Waiting for another preview to finish',
+    );
+    expect(proxyPhaseText(status('queued'))).toBe('Waiting for other media work to finish');
+    // An unknown kind is never shown raw.
+    expect(proxyPhaseText(status('queued', { waitingFor: 'something-new' }))).toBe(
+      'Waiting for other media work to finish',
+    );
+    // Only a queued preview reports what it waits behind.
+    expect(proxyPhaseText(status('generating', { waitingFor: 'waveform' }))).toBe(
+      'Making the preview',
+    );
+  });
+});
+
+describe('preview first, scrubbing thumbnails after', () => {
+  it('asks for the contact sheet only once the preview proxy is ready', async () => {
+    vi.useFakeTimers();
+    const requested: string[] = [];
+    const fetchStub = vi.fn((input: RequestInfo | URL) => {
+      requested.push(String(input));
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    try {
+      let current = status('queued', { waitingFor: 'waveform' });
+      const api: ProxyPreparationApi = {
+        prepare: vi.fn(() => Promise.resolve(current)),
+        status: vi.fn(() => Promise.resolve(current)),
+        cancel: vi.fn(),
+      };
+      renderWith(api);
+      await tick(0);
+      await tick();
+      expect(api.prepare).toHaveBeenCalledWith('m1');
+      expect(requested.filter((url) => url.includes('/contact-sheet'))).toEqual([]);
+      current = status('generating', { progress: 0.5 });
+      await tick();
+      expect(requested.filter((url) => url.includes('/contact-sheet'))).toEqual([]);
+      current = status('ready');
+      await tick();
+      await tick(0);
+      expect(requested.filter((url) => url.includes('/contact-sheet')).length).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('preview while a proxy is prepared', () => {
   it('shows real progress, mounts no video until ready, then plays the proxy', async () => {
     vi.useFakeTimers();
     const states = [
-      status('queued'),
+      status('queued', { waitingFor: 'contact-sheet' }),
       status('preparing'),
       status('generating', { progress: 0.42 }),
       status('verifying'),
@@ -175,7 +237,8 @@ describe('preview while a proxy is prepared', () => {
     const view = renderWith(api);
     await tick(0);
     expect(api.prepare).toHaveBeenCalledWith('m1');
-    expect(screen.getByText(/Waiting for another preview/)).not.toBeNull();
+    // The queued line names the job actually holding the slot, not a guess.
+    expect(screen.getByText(/Waiting for scrubbing thumbnails to finish/)).not.toBeNull();
     expect(view.container.querySelector('video')).toBeNull();
     await tick();
     expect(screen.getByText(/Checking the original/)).not.toBeNull();

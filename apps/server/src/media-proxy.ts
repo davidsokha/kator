@@ -18,7 +18,7 @@ import {
   type MediaCacheConfig,
 } from './media-cache-config.js';
 import { type MediaGrantSigner, parseByteRange } from './media-access.js';
-import { withSharedMediaJobSlot } from './media-job-slot.js';
+import { withSharedMediaJobSlot, type MediaJobKind } from './media-job-slot.js';
 import { audioKeySuffix, type PlaybackAudio } from './playback-audio.js';
 import { TEMPLATE_FONT_PATH, verifyTemplateFont } from './templates/font-file.js';
 import {
@@ -988,7 +988,8 @@ export class MediaProxyManager {
 
   async #withSlot<T>(
     task: (signal: AbortSignal) => Promise<T>,
-    externalSignal?: AbortSignal,
+    externalSignal: AbortSignal | undefined,
+    kind: MediaJobKind,
   ): Promise<T> {
     if (this.#running >= this.#maxConcurrentJobs) {
       if (this.#waiting.length >= this.#maxQueuedJobs) {
@@ -1007,6 +1008,7 @@ export class MediaProxyManager {
     const jobPromise = withSharedMediaJobSlot(() => task(controller.signal), {
       maxQueued: this.#maxQueuedJobs,
       signal: controller.signal,
+      kind,
     });
     this.#activeJobPromises.add(jobPromise);
     try {
@@ -1076,6 +1078,8 @@ export class MediaProxyManager {
     readonly sourcePath: string;
     readonly fingerprint: string;
     readonly signal?: AbortSignal | undefined;
+    /** What the job is for, so a queued preview can say what it is waiting behind. */
+    readonly kind: MediaJobKind;
     /** Quick work a person is waiting for; it must not queue behind a long proxy job. */
     readonly interactive?: boolean;
     /** `queued` before a job slot is held, `preparing` once it is (disk, capacity and original checks). */
@@ -1141,7 +1145,7 @@ export class MediaProxyManager {
     const promise = (
       input.interactive
         ? this.#withInteractiveSlot(produce, input.signal)
-        : this.#withSlot(produce, input.signal)
+        : this.#withSlot(produce, input.signal, input.kind)
     ).finally(() => {
       this.#inflight.delete(input.finalPath);
     });
@@ -1234,6 +1238,7 @@ export class MediaProxyManager {
       finalPath,
       tmpPrefix: `kator-proxy-${key}`,
       ext: 'mp4',
+      kind: 'preview',
       sourcePath: input.sourcePath,
       fingerprint: input.fingerprint,
       signal: input.signal,
@@ -1364,6 +1369,7 @@ export class MediaProxyManager {
     const tileHeight = 90;
     const { key, imagePath } = await this.#ensureSheet({
       ...input,
+      kind: 'contact-sheet',
       profile: `sheet-${String(tileWidth)}x${String(tileHeight)}-${String(cols)}x${String(rows)}-${String(intervalSeconds)}s`,
       sampling: { intervalSeconds },
       cols,
@@ -1415,6 +1421,7 @@ export class MediaProxyManager {
     const rate = input.videoRate;
     return this.#ensureSheet({
       ...input,
+      kind: 'frame-sheet',
       profile: `${FRAME_SHEET_VERSION}-${String(input.tileWidth)}x${String(input.tileHeight)}-${String(cols)}x${String(rows)}-${input.frameNumbers.join('.')}${rate ? `-r${String(rate.rateNumerator)}/${String(rate.rateDenominator)}` : ''}`,
       sampling: { frameNumbers: input.frameNumbers, logSelectedFrames: Boolean(rate) },
       cols,
@@ -1469,6 +1476,7 @@ export class MediaProxyManager {
       finalPath,
       tmpPrefix: `kator-template-${key}`,
       ext: 'png',
+      kind: 'title-card',
       sourcePath: TEMPLATE_FONT_PATH,
       fingerprint: TEMPLATE_FONT.sha256,
       signal: input.signal,
@@ -1517,6 +1525,7 @@ export class MediaProxyManager {
       finalPath,
       tmpPrefix: `kator-caption-${key}`,
       ext: 'png',
+      kind: 'caption',
       sourcePath: KHMER_FONT.path,
       fingerprint: KHMER_FONT.sha256,
       signal: input.signal,
@@ -1547,6 +1556,7 @@ export class MediaProxyManager {
   }
 
   async #ensureSheet(input: {
+    readonly kind: 'contact-sheet' | 'frame-sheet';
     readonly sourcePath: string;
     readonly fingerprint: string;
     readonly profile: string;
@@ -1574,6 +1584,7 @@ export class MediaProxyManager {
       finalPath,
       tmpPrefix: `kator-sheet-${key}`,
       ext: 'jpg',
+      kind: input.kind,
       sourcePath: input.sourcePath,
       fingerprint: input.fingerprint,
       signal: input.signal,
