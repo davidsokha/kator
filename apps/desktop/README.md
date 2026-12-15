@@ -10,11 +10,18 @@ Tauri 2 native window and Rust supervisor for the staged Kator production runtim
 4. Opens the Kator window at the local server origin and restricts navigation to that origin.
 5. On normal window close/exit, sends `shutdown` over the sidecar's stdin so Node runs its orderly shutdown callback, waits up to five seconds, force-kills only if that deadline expires, and closes the Job Object (reaping any descendant processes). A shell crash closes the job handle and the stdin pipe, reaping the sidecar tree.
 
-The TypeScript server remains the only project and runtime-state authority; Rust supervises process lifecycle and hands the authenticated connection to the trusted WebView.
+### Native media integration (PR C)
+
+- The staged runtime bundles pinned FFmpeg/FFprobe (`ffmpeg-9.1-36-g6a99270c64-win64-gpl-shared-9.1`, with its shared DLLs and license notices) alongside Node.js and MinGit; `KATOR_PACKAGED_RUNTIME=1` resolves all bundled tools from the runtime layout and fails closed if one is missing.
+- Native dialogs (`pick_media_files`, `pick_subtitle_file`, `pick_project_folder`) run in Rust through `tauri-plugin-dialog`. Selected paths are registered with the local server through the authenticated `/api/library/native-grants` route using a per-launch secret that is passed only to Rust over the private stdout handoff and never exposed to the WebView. The existing browser folder browser remains available in the browser runtime.
+- Native drag-and-drop registers dropped paths through the same secret-protected grant route and emits `kator://native-drop`; the editor imports them into the open project. The WebView can only request grants for paths the user chose through a native dialog/drop.
+- On first run, runtime state uses Tauri's `app_local_data_dir()` (overridable with `KATOR_STATE_DIR`). User projects remain in the existing `~/Kator Projects` location (`KATOR_PROJECTS_DIR` overrides it); FFmpeg/FFprobe, Git and Node are resolved from the staged runtime rather than developer PATH.
+
+The TypeScript server remains the only project and runtime-state authority; Rust supervises process lifecycle, native dialog/drop grants and hands the authenticated connection to the trusted WebView.
 
 ## Commands
 
-From the repository root (requires Rust 1.92+ with the MSVC toolchain, WebView2, and the staged runtime):
+From the repository root (requires Rust 1.94+ with the MSVC toolchain, WebView2, and the staged runtime):
 
 ```sh
 pnpm package:runtime
@@ -23,7 +30,7 @@ pnpm desktop:test
 pnpm verify:desktop
 ```
 
-`pnpm verify:desktop` launches the built shell, reads the private handoff through WebView2, checks the authenticated sidecar endpoints, disabled HTTP bootstrap and absence of a shared `connection.json`, closes the window normally and verifies the Node sidecar exits, then repeats with a forced shell termination to verify Job Object cleanup.
+`pnpm verify:desktop` launches the built shell, reads the private handoff through WebView2, checks the authenticated sidecar endpoints, disabled HTTP bootstrap and absence of a shared `connection.json`, generates a synthetic clip with the bundled FFmpeg, imports/inserts/trims/exports an MP4 through the desktop sidecar using bundled tools, reopens the saved project after restart, closes the window normally and verifies the Node sidecar exits, then repeats with a forced shell termination to verify Job Object cleanup.
 
 Development runtime override:
 
@@ -32,4 +39,4 @@ $env:KATOR_RUNTIME_ROOT = (Resolve-Path build/runtime).Path
 apps/desktop/src-tauri/target/debug/kator-desktop.exe
 ```
 
-If `KATOR_STATE_DIR` is not set, the server uses the existing per-user Kator state location. FFmpeg/FFprobe bundling and native dialogs/drop/application data directories remain PR C; installer generation remains PR D.
+If `KATOR_STATE_DIR` is not set, the shell uses Tauri's `app_local_data_dir()`. Installer generation remains PR D.

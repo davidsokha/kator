@@ -187,7 +187,7 @@ export interface OpenedLibraryProject {
 export class ProjectLibrary {
   readonly #stateDir: string;
   readonly #projectsDir: string;
-  readonly #roots: readonly string[];
+  readonly #roots: string[];
 
   constructor(
     options: {
@@ -202,7 +202,7 @@ export class ProjectLibrary {
       path.resolve(
         process.env['KATOR_PROJECTS_DIR']?.trim() || path.join(os.homedir(), 'Kator Projects'),
       );
-    this.#roots = options.roots ?? browseRoots();
+    this.#roots = [...(options.roots ?? browseRoots())];
   }
 
   get projectsDir(): string {
@@ -211,6 +211,46 @@ export class ProjectLibrary {
 
   get roots(): readonly string[] {
     return this.#roots;
+  }
+
+  /**
+   * Adds explicitly user-selected native dialog/drop paths to this process's browse grants.
+   * The native shell calls the authenticated, secret-protected grant route after the OS dialog;
+   * agent tools cannot request this route. Exact files are granted as exact roots.
+   */
+  grantPaths(paths: readonly string[]): string[] {
+    if (!Array.isArray(paths) || paths.length === 0 || paths.length > 200) {
+      throw new ServerOperationError(
+        'PERMISSION_DENIED',
+        'Choose between 1 and 200 native paths',
+        403,
+      );
+    }
+    const added: string[] = [];
+    for (const item of paths) {
+      if (typeof item !== 'string' || !path.isAbsolute(item) || item.includes('\0')) {
+        throw new ServerOperationError('PERMISSION_DENIED', 'Native paths must be absolute', 403);
+      }
+      let real: string;
+      try {
+        real = fs.realpathSync(item);
+      } catch {
+        throw new ServerOperationError(
+          'MISSING_ASSET',
+          'That file or folder no longer exists',
+          404,
+        );
+      }
+      const stat = fs.statSync(real);
+      if (!stat.isFile() && !stat.isDirectory()) {
+        throw new ServerOperationError('PERMISSION_DENIED', 'Unsupported native path', 403);
+      }
+      if (!this.#roots.includes(real)) {
+        this.#roots.push(real);
+        added.push(real);
+      }
+    }
+    return added;
   }
 
   get #recentFile(): string {

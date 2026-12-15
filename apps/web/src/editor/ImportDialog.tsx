@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { MediaImportProgress } from '../agent-client.js';
+import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
 import { FolderOpenIcon } from '../ui/icons.js';
 import { Button, CheckField, InlineError, Modal, Notice } from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
@@ -36,12 +37,13 @@ export function ImportDialog({
   const [notice, setNotice] = useState<string | null>(null);
   const placeOnTimeline = place ?? timelineEmpty;
 
-  async function run() {
+  async function importPaths(paths: readonly string[]) {
+    if (paths.length === 0) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const outcome = await onImport(selected, placeOnTimeline);
+      const outcome = await onImport(paths, placeOnTimeline);
       setSelected([]);
       if (outcome.unreadable.length === 0) {
         onClose();
@@ -57,7 +59,21 @@ export function ImportDialog({
     }
   }
 
+  async function chooseNativeFiles() {
+    setBusy(true);
+    setError(null);
+    try {
+      const paths = await invokeDesktop<string[]>('pick_media_files');
+      setBusy(false);
+      await importPaths(paths);
+    } catch (err) {
+      setBusy(false);
+      setError(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
+    }
+  }
+
   const count = selected.length;
+  const desktopAvailable = isDesktopShell();
   return (
     <Modal
       open={open}
@@ -83,11 +99,22 @@ export function ImportDialog({
                 ? 'Importing…'
                 : ''}
           </span>
+          {desktopAvailable ? (
+            <Button
+              size="md"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void chooseNativeFiles()}
+            >
+              <FolderOpenIcon size={16} />
+              Choose files
+            </Button>
+          ) : null}
           <Button
             size="md"
             variant="primary"
             disabled={busy || count === 0}
-            onClick={() => void run()}
+            onClick={() => void importPaths(selected)}
           >
             <FolderOpenIcon size={16} />
             {count === 0 ? 'Import' : `Import ${String(count)} ${count === 1 ? 'file' : 'files'}`}

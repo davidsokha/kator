@@ -59,12 +59,28 @@ describe('runtime tool resolution', () => {
     const root = scratch();
     const git = path.join(root, 'git', 'cmd', 'git.exe');
     const ffmpeg = path.join(root, 'ffmpeg', 'bin', 'ffmpeg.exe');
+    const ffprobe = path.join(root, 'ffmpeg', 'bin', 'ffprobe.exe');
     const node = path.join(root, 'node', 'node.exe');
     touch(git);
     touch(ffmpeg);
+    touch(ffprobe);
     touch(node);
     const hostGit = path.join(root, 'git', 'cmd', process.platform === 'win32' ? 'git.exe' : 'git');
     if (hostGit !== git) touch(hostGit);
+    const hostFfmpeg = path.join(
+      root,
+      'ffmpeg',
+      'bin',
+      process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
+    );
+    const hostFfprobe = path.join(
+      root,
+      'ffmpeg',
+      'bin',
+      process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe',
+    );
+    if (hostFfmpeg !== ffmpeg) touch(hostFfmpeg);
+    if (hostFfprobe !== ffprobe) touch(hostFfprobe);
     const packagedEnv = { KATOR_PACKAGED_RUNTIME: '1', KATOR_RUNTIME_ROOT: root };
     expect(
       resolveRuntimeTool('git', { env: packagedEnv, runtimeRoot: root, platform: 'win32' }),
@@ -75,10 +91,12 @@ describe('runtime tool resolution', () => {
     expect(
       resolveRuntimeTool('node', { env: packagedEnv, runtimeRoot: root, platform: 'win32' }),
     ).toBe(path.resolve(node));
-    expect(() =>
+    expect(
       resolveRuntimeTool('ffprobe', { env: packagedEnv, runtimeRoot: root, platform: 'win32' }),
-    ).toThrow(RuntimeToolError);
+    ).toBe(path.resolve(ffprobe));
     expect(() => assertRuntimeReady(packagedEnv)).not.toThrow();
+    fs.rmSync(ffprobe);
+    expect(() => assertRuntimeReady(packagedEnv)).toThrow(RuntimeToolError);
   });
 
   it('detects a packaged runtime from its manifest and keeps PATH fallback for development', () => {

@@ -42,7 +42,13 @@ function allowedBinaryRelativePaths(tool, target) {
   if (tool === 'git') {
     return windows ? ['cmd/git.exe', 'bin/git.exe'] : ['cmd/git', 'bin/git'];
   }
+  if (tool === 'ffmpeg') return [windows ? 'bin/ffmpeg.exe' : 'bin/ffmpeg'];
   throw new Error(`Unsupported pinned runtime tool: ${tool}`);
+}
+
+function companionRelativePath(tool, target) {
+  if (tool !== 'ffmpeg') return null;
+  return target.startsWith('win32-') ? 'bin/ffprobe.exe' : 'bin/ffprobe';
 }
 
 function isWithin(root, candidate) {
@@ -50,7 +56,10 @@ function isWithin(root, candidate) {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
-export function writeToolMetadata(cacheDir, { target, tool, pin, binaryRelativePath }) {
+export function writeToolMetadata(
+  cacheDir,
+  { target, tool, pin, binaryRelativePath, companionBinaryRelativePath },
+) {
   const binaryPath = path.resolve(cacheDir, binaryRelativePath);
   if (!isWithin(path.resolve(cacheDir), binaryPath)) {
     throw new Error(`Prepared binary escapes its cache directory: ${binaryRelativePath}`);
@@ -66,6 +75,16 @@ export function writeToolMetadata(cacheDir, { target, tool, pin, binaryRelativeP
     binaryRelativePath: binaryRelativePath.split(path.sep).join('/'),
     binarySha256: sha256File(binaryPath),
   };
+  if (companionBinaryRelativePath) {
+    const companionPath = path.resolve(cacheDir, companionBinaryRelativePath);
+    if (!isWithin(path.resolve(cacheDir), companionPath)) {
+      throw new Error(
+        `Prepared companion binary escapes its cache directory: ${companionBinaryRelativePath}`,
+      );
+    }
+    metadata.companionBinaryRelativePath = companionBinaryRelativePath.split(path.sep).join('/');
+    metadata.companionBinarySha256 = sha256File(companionPath);
+  }
   fs.writeFileSync(
     path.join(cacheDir, TOOL_METADATA_FILE),
     `${JSON.stringify(metadata, null, 2)}\n`,
@@ -113,6 +132,38 @@ export function verifyPreparedTool(cacheDir, { target, tool, pin }) {
     const actualBinarySha256 = sha256File(binaryPath);
     if (actualBinarySha256 !== metadata.binarySha256) {
       return { ok: false, reason: 'prepared binary digest does not match its metadata' };
+    }
+    const companionRelative = companionRelativePath(tool, target);
+    if (companionRelative) {
+      const recordedCompanion = String(metadata.companionBinaryRelativePath ?? '').replaceAll(
+        '\\',
+        '/',
+      );
+      if (recordedCompanion !== companionRelative) {
+        return {
+          ok: false,
+          reason: 'companion binary path does not match the current runtime pin',
+        };
+      }
+      const companionPath = path.resolve(cacheDir, ...companionRelative.split('/'));
+      if (!isWithin(path.resolve(cacheDir), companionPath)) {
+        return { ok: false, reason: 'companion binary path escapes the cache directory' };
+      }
+      let companionStat;
+      try {
+        companionStat = fs.lstatSync(companionPath);
+      } catch {
+        return { ok: false, reason: 'prepared companion binary is missing' };
+      }
+      if (!companionStat.isFile() || companionStat.isSymbolicLink()) {
+        return { ok: false, reason: 'prepared companion binary is not a regular file' };
+      }
+      if (sha256File(companionPath) !== metadata.companionBinarySha256) {
+        return {
+          ok: false,
+          reason: 'prepared companion binary digest does not match its metadata',
+        };
+      }
     }
     return {
       ok: true,

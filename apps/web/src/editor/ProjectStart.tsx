@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { LibraryResponse } from '../agent-client.js';
+import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
 import { FolderOpenIcon } from '../ui/icons.js';
 import { Button, InlineError, Input, Modal } from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
@@ -55,7 +56,15 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
     void run(() => onCreate({ name: name.trim(), width: chosen.width, height: chosen.height }));
   }
 
+  function chooseNativeProject() {
+    void run(async () => {
+      const path = await invokeDesktop<string | null>('pick_project_folder');
+      if (path) await onOpen(path);
+    });
+  }
+
   const recent = library?.projects.filter((item) => item.path !== library.projectPath) ?? [];
+  const desktopAvailable = isDesktopShell();
 
   return (
     <div className="kator-start">
@@ -105,6 +114,12 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
       <section className="kator-start__recent" aria-label="Recent projects">
         <div className="kator-start__recent-head">
           <h2 className="kator-start__heading">Recent</h2>
+          {desktopAvailable ? (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={chooseNativeProject}>
+              <FolderOpenIcon size={16} />
+              <span>Choose folder</span>
+            </Button>
+          ) : null}
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBrowsing(true)}>
             <FolderOpenIcon size={16} />
             <span>Open folder</span>

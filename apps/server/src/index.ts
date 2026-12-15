@@ -98,6 +98,7 @@ import {
   redactSensitiveText,
   resolveContainedPath,
   verifyCapabilityToken,
+  verifyOpaqueSecret,
 } from './security.js';
 import {
   CONNECTION_BOOTSTRAP_ROUTES,
@@ -114,6 +115,7 @@ export {
   redactSensitiveText,
   resolveContainedPath,
   verifyCapabilityToken,
+  verifyOpaqueSecret,
 };
 export {
   ProjectManager,
@@ -184,6 +186,8 @@ export interface ServerRuntimeConfig {
    * launcher enables it together with webRoot; headless server and agent runtimes keep it off.
    */
   readonly connectionBootstrap?: boolean | undefined;
+  /** Secret known only to the native shell for registering explicitly user-selected paths. */
+  readonly nativeGrantSecret?: string | undefined;
 }
 
 export interface LocalServerHandle {
@@ -1998,6 +2002,43 @@ export function handleLocalRequest(
 
   if (req.method === 'GET' && url.pathname === '/health') {
     writeJson(res, 200, createServerHealthPayload(config));
+    return;
+  }
+
+  if (url.pathname === '/api/library/native-grants' && req.method === 'POST') {
+    const secretHeader = req.headers['x-kator-native-grant'];
+    if (
+      !switcher ||
+      !verifyOpaqueSecret(
+        typeof secretHeader === 'string' ? secretHeader : undefined,
+        config.nativeGrantSecret,
+      )
+    ) {
+      writeJson(res, 403, { error: 'PERMISSION_DENIED' });
+      return;
+    }
+    void readJsonBody(req)
+      .then((body) => {
+        const paths = body['paths'];
+        if (
+          !Array.isArray(paths) ||
+          !paths.every((item): item is string => typeof item === 'string')
+        ) {
+          throw new ServerOperationError(
+            'PERMISSION_DENIED',
+            'Native paths must be a list of absolute strings',
+            403,
+          );
+        }
+        writeJson(res, 200, { roots: switcher.library.grantPaths(paths) });
+      })
+      .catch((err: unknown) => {
+        if (err instanceof ServerOperationError) {
+          writeJson(res, err.statusCode, { error: err.code, message: err.message });
+          return;
+        }
+        writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+      });
     return;
   }
 

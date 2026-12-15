@@ -12,6 +12,7 @@ import {
   type SessionSnapshotResponse,
 } from './agent-client.js';
 import { readInjectedConnection } from './desktop-connection.js';
+import { getDesktopBridge } from './desktop-native.js';
 import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
 import { EditorShell } from './editor/EditorShell.js';
@@ -700,6 +701,34 @@ export function App() {
     }
     return outcome;
   }
+
+  const importMediaForDropRef = useRef(handleImportMedia);
+  importMediaForDropRef.current = handleImportMedia;
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return undefined;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void bridge
+      .listen<string[]>('kator://native-drop', (event) => {
+        const paths = Array.isArray(event.payload)
+          ? event.payload.filter((item) => typeof item === 'string')
+          : [];
+        if (paths.length === 0) return;
+        void importMediaForDropRef.current(paths, false).catch((err: unknown) => {
+          setRpcError(err instanceof Error ? err.message : String(err));
+        });
+      })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   /**
    * Chooses the audio track a video plays (ADR-M1-02). It is one revision on the same

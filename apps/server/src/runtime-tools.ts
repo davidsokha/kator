@@ -123,5 +123,7 @@ export function resolveRuntimeTool(
 /** Fails early when the packaged runtime cannot provide a required tool. */
 export function assertRuntimeReady(env: NodeJS.ProcessEnv = process.env): void {
   if (!isPackagedRuntime(env)) return;
-  resolveRuntimeTool('git', { env });
+  for (const tool of ['git', 'ffmpeg', 'ffprobe'] as const) {
+    resolveRuntimeTool(tool, { env });
+  }
 }

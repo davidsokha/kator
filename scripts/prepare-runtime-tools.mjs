@@ -147,6 +147,60 @@ async function prepareNode(pin, target, cacheRoot, downloadsDir, force) {
   }
 }
 
+async function prepareFfmpeg(pin, target, cacheRoot, downloadsDir, force) {
+  const cacheDir = toolCacheDirectory(cacheRoot, 'ffmpeg', pin);
+  if (!force) {
+    const cached = verifyPreparedTool(cacheDir, { target, tool: 'ffmpeg', pin });
+    if (cached.ok) {
+      console.log(`Using verified FFmpeg ${pin.version} cache`);
+      return cacheDir;
+    }
+  }
+  const archive = await ensureVerifiedArchive(pin, downloadsDir, 'FFmpeg', force);
+  const extractDir = path.join(downloadsDir, `extract-ffmpeg-${process.pid}`);
+  try {
+    extractZip(archive, extractDir);
+    const ffmpegExe = findFile(
+      extractDir,
+      (name, fullPath) => name === 'ffmpeg.exe' && path.basename(path.dirname(fullPath)) === 'bin',
+      4,
+    );
+    const ffprobeExe = findFile(
+      extractDir,
+      (name, fullPath) => name === 'ffprobe.exe' && path.basename(path.dirname(fullPath)) === 'bin',
+      4,
+    );
+    if (!ffmpegExe || !ffprobeExe) {
+      throw new Error(`ffmpeg.exe or ffprobe.exe was not found in ${pin.archiveName}`);
+    }
+    const binDir = path.dirname(ffmpegExe);
+    const sourceRoot = path.dirname(binDir);
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.cpSync(binDir, path.join(cacheDir, 'bin'), {
+      recursive: true,
+      dereference: true,
+      filter: (candidate) => path.basename(candidate) !== 'ffplay.exe',
+    });
+    for (const notice of ['LICENSE.txt', 'README.txt']) {
+      const source = path.join(sourceRoot, notice);
+      if (fs.existsSync(source)) fs.copyFileSync(source, path.join(cacheDir, notice));
+    }
+    writeToolMetadata(cacheDir, {
+      target,
+      tool: 'ffmpeg',
+      pin,
+      binaryRelativePath: 'bin/ffmpeg.exe',
+      companionBinaryRelativePath: 'bin/ffprobe.exe',
+    });
+    const verified = verifyPreparedTool(cacheDir, { target, tool: 'ffmpeg', pin });
+    if (!verified.ok) throw new Error(`Prepared FFmpeg failed verification: ${verified.reason}`);
+    return cacheDir;
+  } finally {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  }
+}
+
 async function prepareGit(pin, target, cacheRoot, downloadsDir, force) {
   const cacheDir = toolCacheDirectory(cacheRoot, 'git', pin);
   if (!force) {
@@ -203,6 +257,7 @@ fs.mkdirSync(cacheRoot, { recursive: true });
 
 const nodeCacheDir = await prepareNode(pinSet.node, target, cacheRoot, downloadsDir, force);
 const gitCacheDir = await prepareGit(pinSet.git, target, cacheRoot, downloadsDir, force);
+const ffmpegCacheDir = await prepareFfmpeg(pinSet.ffmpeg, target, cacheRoot, downloadsDir, force);
 
 const metadata = {
   schemaVersion: 1,
@@ -220,6 +275,12 @@ const metadata = {
       archive: pinSet.git.archiveName,
       sha256: pinSet.git.sha256,
       cacheDirectory: path.relative(repoRoot, gitCacheDir),
+    },
+    ffmpeg: {
+      version: pinSet.ffmpeg.version,
+      archive: pinSet.ffmpeg.archiveName,
+      sha256: pinSet.ffmpeg.sha256,
+      cacheDirectory: path.relative(repoRoot, ffmpegCacheDir),
     },
   },
 };

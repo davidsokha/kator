@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -172,7 +173,7 @@ async function launch(stateDir) {
       KATOR_RUNTIME_ROOT: runtimeRoot,
       KATOR_STATE_DIR: stateDir,
       KATOR_PROJECTS_DIR: path.join(scratch, 'projects'),
-      KATOR_MEDIA_ROOTS: path.join(scratch, 'projects'),
+      KATOR_MEDIA_ROOTS: scratch,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${String(debugPort)}`,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -196,6 +197,201 @@ async function waitForExit(child, timeoutMs = 10_000) {
       resolve();
     });
   });
+}
+
+function sha256(filePath) {
+  return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+async function api(connection, method, endpoint, body) {
+  const response = await fetch(`${connection.serverUrl}${endpoint}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${connection.token}`,
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`${method} ${endpoint} failed (${String(response.status)}): ${text}`);
+  }
+  return text ? JSON.parse(text) : null;
+}
+
+function createSyntheticClip() {
+  const mediaDir = path.join(scratch, 'media');
+  fs.mkdirSync(mediaDir, { recursive: true });
+  const clip = path.join(mediaDir, 'desktop-input.mp4');
+  const ffmpeg = path.join(runtimeRoot, 'ffmpeg', 'bin', 'ffmpeg.exe');
+  const result = spawnSync(
+    ffmpeg,
+    [
+      '-hide_banner',
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc=size=320x180:rate=30:duration=1',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:sample_rate=44100:duration=1',
+      '-map',
+      '0:v',
+      '-map',
+      '1:a',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      '-pix_fmt',
+      'yuv420p',
+      '-threads',
+      '1',
+      '-g',
+      '30',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '64k',
+      '-shortest',
+      clip,
+    ],
+    { encoding: 'utf8', timeout: 30_000 },
+  );
+  if (result.status !== 0) {
+    throw new Error(`Bundled FFmpeg could not create the synthetic clip: ${result.stderr}`);
+  }
+  return clip;
+}
+
+async function verifyMediaWorkflow(connection) {
+  const clip = createSyntheticClip();
+  const originalHash = sha256(clip);
+  const created = await api(connection, 'POST', '/api/library/create', {
+    name: 'Desktop Media Check',
+    width: 640,
+    height: 360,
+  });
+  const projectId = created.projectId;
+  const snapshot = await api(connection, 'GET', `/api/projects/${encodeURIComponent(projectId)}`);
+  const imported = await api(
+    connection,
+    'POST',
+    `/api/projects/${encodeURIComponent(projectId)}/media`,
+    {
+      requestId: 'desktop-import-1',
+      baseRevision: snapshot.metadata.activeRevision,
+      paths: [clip],
+    },
+  );
+  const asset = imported.result.metadata.assets[0];
+  const importedRevision = imported.result.metadata.activeRevision;
+  if (!asset) throw new Error('The desktop sidecar did not register the imported clip');
+  const inserted = await api(
+    connection,
+    'POST',
+    `/api/projects/${encodeURIComponent(projectId)}/commands`,
+    {
+      projectId,
+      baseRevision: importedRevision,
+      requestId: 'desktop-insert-1',
+      actor: 'human',
+      commands: [
+        {
+          kind: 'insertClip',
+          clipId: 'clip-desktop-1',
+          mediaId: asset.assetId,
+          trackId: 'v1',
+          at: { ticks: '0', rateNumerator: 30, rateDenominator: 1 },
+          sourceIn: { ticks: '0', rateNumerator: 30, rateDenominator: 1 },
+          sourceOut: asset.duration,
+        },
+      ],
+    },
+  );
+  const edited = await api(
+    connection,
+    'POST',
+    `/api/projects/${encodeURIComponent(projectId)}/commands`,
+    {
+      projectId,
+      baseRevision: inserted.revisionId,
+      requestId: 'desktop-trim-1',
+      actor: 'human',
+      commands: [
+        {
+          kind: 'trim',
+          clipId: 'clip-desktop-1',
+          sourceIn: { ticks: '0', rateNumerator: 30, rateDenominator: 1 },
+          sourceOut: { ticks: '15', rateNumerator: 30, rateDenominator: 1 },
+        },
+      ],
+    },
+  );
+  const startedExport = await api(
+    connection,
+    'POST',
+    `/api/projects/${encodeURIComponent(projectId)}/export`,
+    { baseRevision: edited.revisionId, outputFilename: 'desktop-check.mp4' },
+  );
+  let exportJob = null;
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    exportJob = await api(
+      connection,
+      'GET',
+      `/api/projects/${encodeURIComponent(projectId)}/export/${encodeURIComponent(startedExport.jobId)}`,
+    );
+    if (
+      exportJob.status === 'completed' ||
+      exportJob.status === 'failed' ||
+      exportJob.status === 'cancelled'
+    ) {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (
+    exportJob?.status !== 'completed' ||
+    !exportJob.outputPath ||
+    !fs.existsSync(exportJob.outputPath)
+  ) {
+    throw new Error(`Desktop export did not complete: ${JSON.stringify(exportJob)}`);
+  }
+  if (fs.statSync(exportJob.outputPath).size <= 0) throw new Error('Desktop export is empty');
+  if (sha256(clip) !== originalHash) throw new Error('The imported original was modified');
+  const probe = spawnSync(
+    path.join(runtimeRoot, 'ffmpeg', 'bin', 'ffprobe.exe'),
+    [
+      '-v',
+      'error',
+      '-show_entries',
+      'format=format_name,duration',
+      '-of',
+      'json',
+      exportJob.outputPath,
+    ],
+    { encoding: 'utf8', timeout: 15_000 },
+  );
+  if (probe.status !== 0 || !probe.stdout.includes('mp4')) {
+    throw new Error(`Exported file did not probe as MP4: ${probe.stderr || probe.stdout}`);
+  }
+  console.log(
+    `Desktop media workflow: imported, inserted, trimmed, saved revision ${edited.revisionId} and exported ${path.basename(exportJob.outputPath)} with bundled tools.`,
+  );
+  const currentLibrary = await api(connection, 'GET', '/api/library');
+  return { projectPath: currentLibrary.projectPath, projectId, revisionId: edited.revisionId };
+}
+
+async function closeWindow(appPid, child) {
+  powershell(
+    `$p = Get-Process -Id $env:KATOR_VERIFY_APP_PID -ErrorAction Stop; for ($i = 0; $i -lt 100 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 100; $p.Refresh() }; if ($p.MainWindowHandle -eq 0) { throw 'Desktop window did not appear' }; if (-not $p.CloseMainWindow()) { throw 'CloseMainWindow failed' }`,
+    { KATOR_VERIFY_APP_PID: String(appPid) },
+  );
+  await waitForExit(child);
 }
 
 async function verifyGracefulShutdown() {
@@ -229,15 +425,12 @@ async function verifyGracefulShutdown() {
       );
     }
     console.log('WebView connected through the private handoff with HTTP bootstrap disabled.');
+    const workflow = await verifyMediaWorkflow(connection);
     nodePid = await waitForSidecarPid(appPid);
     if (!isAlive(nodePid)) throw new Error('Sidecar was not alive before close');
 
-    // Wait for the WebView window to exist, then close it like a user clicking the title-bar X.
-    powershell(
-      `$p = Get-Process -Id $env:KATOR_VERIFY_APP_PID -ErrorAction Stop; for ($i = 0; $i -lt 100 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 100; $p.Refresh() }; if ($p.MainWindowHandle -eq 0) { throw 'Desktop window did not appear' }; if (-not $p.CloseMainWindow()) { throw 'CloseMainWindow failed' }`,
-      { KATOR_VERIFY_APP_PID: String(appPid) },
-    );
-    await waitForExit(child);
+    // Close the window like a user clicking the title-bar X.
+    await closeWindow(appPid, child);
     if (isAlive(nodePid)) {
       throw new Error(`Sidecar process ${String(nodePid)} survived window close`);
     }
@@ -245,6 +438,7 @@ async function verifyGracefulShutdown() {
       throw new Error('Desktop mode wrote a shared connection.json file');
     }
     console.log('Graceful window close: desktop exited and the sidecar process tree was reaped.');
+    return { stateDir, ...workflow };
   } catch (error) {
     if (child.exitCode === null) child.kill('SIGKILL');
     if (nodePid && isAlive(nodePid)) {
@@ -252,6 +446,46 @@ async function verifyGracefulShutdown() {
         process.kill(nodePid, 'SIGKILL');
       } catch {
         // Best-effort cleanup of the test process.
+      }
+    }
+    const details = stderr().trim();
+    throw new Error(
+      `${error instanceof Error ? error.message : String(error)}${details ? `\n${details}` : ''}`,
+    );
+  }
+}
+
+async function verifyReopen({ stateDir, projectPath, revisionId }) {
+  const { child, debugPort, stderr } = await launch(stateDir);
+  const appPid = child.pid;
+  let nodePid = null;
+  try {
+    const connection = await waitForWebview(debugPort);
+    const library = await api(connection, 'GET', '/api/library');
+    if (!library.projects.some((item) => item.path === projectPath && item.available)) {
+      throw new Error('The saved project is missing from the recent library after restart');
+    }
+    const opened = await api(connection, 'POST', '/api/library/open', { path: projectPath });
+    const snapshot = await api(
+      connection,
+      'GET',
+      `/api/projects/${encodeURIComponent(opened.projectId)}`,
+    );
+    const clips = snapshot.document.tracks.flatMap((track) => track.clips.map((clip) => clip.id));
+    if (!clips.includes('clip-desktop-1') || snapshot.metadata.activeRevision !== revisionId) {
+      throw new Error('Reopened project did not retain its saved clip and revision');
+    }
+    nodePid = await waitForSidecarPid(appPid);
+    await closeWindow(appPid, child);
+    if (isAlive(nodePid)) throw new Error('Sidecar survived close after reopen');
+    console.log(`Reopen: saved project and clip restored at ${revisionId} after restart.`);
+  } catch (error) {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    if (nodePid && isAlive(nodePid)) {
+      try {
+        process.kill(nodePid, 'SIGKILL');
+      } catch {
+        // Best-effort cleanup.
       }
     }
     const details = stderr().trim();
@@ -292,7 +526,8 @@ async function verifyCrashCleanup() {
 }
 
 try {
-  await verifyGracefulShutdown();
+  const reopened = await verifyGracefulShutdown();
+  await verifyReopen(reopened);
   await verifyCrashCleanup();
   console.log(`Desktop shell verified: ${executable}`);
 } finally {

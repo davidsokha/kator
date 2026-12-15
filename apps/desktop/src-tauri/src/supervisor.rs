@@ -21,6 +21,15 @@ pub struct ConnectionInfo {
     pub token: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopReady {
+    server_url: String,
+    project_id: String,
+    token: String,
+    native_grant_secret: String,
+}
+
 /// Owns the single Node.js sidecar and its Windows Job Object. Stopping asks the server over
 /// stdin to run its orderly shutdown callback first, then force-kills on a bounded timeout.
 /// Dropping the job handle also terminates any remaining process tree if the shell crashes.
@@ -29,17 +38,18 @@ pub struct SidecarSupervisor {
     stdin: Option<ChildStdin>,
     job: Option<JobHandle>,
     connection: ConnectionInfo,
+    native_grant_secret: String,
     stopped: bool,
 }
 
 impl SidecarSupervisor {
-    pub fn start() -> Result<Self, String> {
+    pub fn start(state_dir: &Path) -> Result<Self, String> {
         let runtime_root = resolve_runtime_root()?;
-        Self::start_from_runtime_root(&runtime_root)
+        Self::start_from_runtime_root(&runtime_root, state_dir)
     }
 
     #[allow(clippy::too_many_lines)]
-    fn start_from_runtime_root(runtime_root: &Path) -> Result<Self, String> {
+    fn start_from_runtime_root(runtime_root: &Path, state_dir: &Path) -> Result<Self, String> {
         let runtime_root = dunce::canonicalize(runtime_root)
             .map_err(|error| format!("Kator runtime root is unavailable: {error}"))?;
         let manifest = runtime_root.join("runtime-manifest.json");
@@ -77,6 +87,7 @@ impl SidecarSupervisor {
             .arg("--desktop-control")
             .env("KATOR_RUNTIME_ROOT", &runtime_root)
             .env("KATOR_PACKAGED_RUNTIME", "1")
+            .env("KATOR_STATE_DIR", state_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -126,19 +137,22 @@ impl SidecarSupervisor {
                     let Some(payload) = line.strip_prefix(DESKTOP_READY_PREFIX) else {
                         continue;
                     };
-                    let connection: ConnectionInfo = match serde_json::from_str(payload) {
-                        Ok(connection) => connection,
+                    let ready: DesktopReady = match serde_json::from_str(payload) {
+                        Ok(ready) => ready,
                         Err(error) => {
                             stop_child(&mut child);
                             return Err(format!("Invalid sidecar ready message: {error}"));
                         }
                     };
-                    let loopback_url = connection
+                    let loopback_url = ready
                         .server_url
                         .strip_prefix("http://127.0.0.1:")
                         .and_then(|port| port.parse::<u16>().ok())
                         .is_some_and(|port| port > 0);
-                    if !loopback_url || connection.token.trim().is_empty() {
+                    if !loopback_url
+                        || ready.token.trim().is_empty()
+                        || ready.native_grant_secret.trim().is_empty()
+                    {
                         stop_child(&mut child);
                         return Err(
                             "The sidecar ready message is not an authenticated loopback endpoint"
@@ -149,7 +163,12 @@ impl SidecarSupervisor {
                         child,
                         stdin,
                         job: Some(job),
-                        connection,
+                        connection: ConnectionInfo {
+                            server_url: ready.server_url,
+                            project_id: ready.project_id,
+                            token: ready.token,
+                        },
+                        native_grant_secret: ready.native_grant_secret,
                         stopped: false,
                     });
                 }
@@ -176,6 +195,14 @@ impl SidecarSupervisor {
                 }
             }
         }
+    }
+
+    pub fn connection(&self) -> &ConnectionInfo {
+        &self.connection
+    }
+
+    pub fn native_grant_secret(&self) -> &str {
+        &self.native_grant_secret
     }
 
     pub fn server_url(&self) -> &str {
@@ -553,8 +580,10 @@ mod tests {
     #[test]
     fn sidecar_start_fails_closed_without_a_bundled_node_or_server() {
         let directory = scratch_dir("missing-server");
+        let state_dir = directory.join("state");
+        fs::create_dir_all(&state_dir).expect("state directory");
         fs::write(directory.join("runtime-manifest.json"), "{}\n").expect("write manifest");
-        let error = SidecarSupervisor::start_from_runtime_root(&directory)
+        let error = SidecarSupervisor::start_from_runtime_root(&directory, &state_dir)
             .err()
             .expect("missing node must fail");
         assert!(error.contains("Bundled Node.js is missing"));
