@@ -19,7 +19,10 @@
     "kator": "pnpm build && node apps/server/dist/kator.js",
     "package:runtime": "pnpm build && node scripts/package-runtime.mjs",
     "runtime:tools": "node scripts/prepare-runtime-tools.mjs",
-    "verify:runtime": "node scripts/verify-runtime.mjs build/runtime"
+    "verify:runtime": "node scripts/verify-runtime.mjs build/runtime",
+    "desktop:build": "cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "desktop:test": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "verify:desktop": "node scripts/verify-desktop.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.7",

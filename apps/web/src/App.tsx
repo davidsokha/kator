@@ -11,6 +11,7 @@ import {
   type ProjectSnapshotResponse,
   type SessionSnapshotResponse,
 } from './agent-client.js';
+import { readInjectedConnection } from './desktop-connection.js';
 import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
 import { EditorShell } from './editor/EditorShell.js';
@@ -211,17 +212,20 @@ export function App() {
         .catch(() => {});
     }
 
-    // Served by the Kator server itself in the packaged/production runtime (Vite serves the same
-    // same-origin route in development). The response carries the capability token to the page.
-    void fetch('/__kator-dev-server/connection.json')
-      .then(async (response) => {
-        if (!response.ok) return null;
-        return (await response.json()) as {
-          serverUrl?: string;
-          projectId?: string | null;
-          token?: string;
-        };
-      })
+    // The Tauri shell injects the supervised sidecar connection before page scripts run. The
+    // browser runtime falls back to the same-origin route served by Kator (or Vite in development).
+    const loadConnection = async () => {
+      const injected = readInjectedConnection(window);
+      if (injected) return injected;
+      const response = await fetch('/__kator-dev-server/connection.json');
+      if (!response.ok) return null;
+      return (await response.json()) as {
+        serverUrl?: string;
+        projectId?: string | null;
+        token?: string;
+      };
+    };
+    void loadConnection()
       .then(async (conn) => {
         if (cancelled || !conn?.serverUrl || !conn.token) return;
         const alignedServerUrl = alignLoopbackServerUrl(conn.serverUrl, window.location.hostname);

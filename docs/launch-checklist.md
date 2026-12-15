@@ -28,7 +28,7 @@ This is the current gate-status index. Historical evidence retains its original 
 The [2026-12-16 amendment to ADR-D01](adr-d01-native-desktop.md#amendment--experimental-desktop-packaging-2026-12-16) permits experimental packaging development while Gate 6 remains open. No installer, automatic updater or supported release is authorized; Gate 6 and the release prerequisites remain mandatory.
 
 - [ ] PR A — Production runtime: built static React assets served by the local server, same-origin connection bootstrap without Vite in the runtime path, packaged Node server/workspace artifacts and resolved runtime dependencies (pinned portable Node.js and Git for Windows). Commands, evidence and gaps: [desktop PR A evidence](evidence/desktop-pr-a.md).
-- [ ] PR B — Native shell: Tauri 2 window, Rust process supervision, authenticated local connection.
+- [ ] PR B — Native shell: Tauri 2 window, Rust process supervision and authenticated local connection. Implemented as the experimental `apps/desktop` Tauri 2 shell with private stdout `KATOR_DESKTOP_READY` handoff, stdin orderly shutdown, port 0 binding, suspended-process Job Object assignment and graceful/crash/descendant cleanup checks on the `t3/desktop-native-shell` branch; review, merge and evidence record pending.
 - [ ] PR C — Native integration: file dialogs, drag-and-drop, application data directories, bundled media tools.
 - [ ] PR D — Windows installer: installer, application icon, Start menu, CI build artifacts and clean Windows machine verification.
 
