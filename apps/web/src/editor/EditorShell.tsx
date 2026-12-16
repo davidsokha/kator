@@ -32,6 +32,7 @@ import {
   TerminalIcon,
   UndoIcon,
 } from '../ui/icons.js';
+import { useI18n } from '../i18n/index.js';
 import { useThemePreference, type ResolvedTheme } from '../ui/theme.js';
 import {
   Button,
@@ -87,6 +88,7 @@ import {
   isTextEntryTarget,
   resolveEditShortcut,
   resolveEditorShortcut,
+  resolveLogicalKey,
   type EditIntent,
 } from './shortcuts.js';
 
@@ -98,6 +100,7 @@ function pickKeyFields(event: globalThis.KeyboardEvent) {
     ctrlKey: event.ctrlKey,
     metaKey: event.metaKey,
     shiftKey: event.shiftKey,
+    isComposing: event.isComposing,
     target: event.target,
   };
 }
@@ -231,10 +234,13 @@ function saveStateOf(connected: boolean, pendingEdits: number): SaveState {
   return pendingEdits > 0 ? 'saving' : 'saved';
 }
 
-const SAVE_STATE_TEXT: Record<SaveState, string> = {
-  offline: 'Not connected',
-  saving: 'Saving…',
-  saved: 'Saved',
+const SAVE_STATE_KEYS: Record<
+  SaveState,
+  'header.save.offline' | 'header.save.saving' | 'header.save.saved'
+> = {
+  offline: 'header.save.offline',
+  saving: 'header.save.saving',
+  saved: 'header.save.saved',
 };
 
 /**
@@ -254,11 +260,12 @@ function ProjectStatus({
   readonly pendingEdits: number;
   readonly serverStatusLabel: string;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const state = saveStateOf(connected, pendingEdits);
 
   if (!project) {
-    return <span className="kator-project-status__empty">Home</span>;
+    return <span className="kator-project-status__empty">{t('header.home')}</span>;
   }
   const fps = project.fpsNumerator / project.fpsDenominator;
   const fpsText = Number.isInteger(fps) ? String(fps) : fps.toFixed(3);
@@ -271,11 +278,11 @@ function ProjectStatus({
         onOpenChange={setOpen}
         side="bottom"
         align="center"
-        ariaLabel="Project details"
+        ariaLabel={t('header.projectDetails')}
         triggerVariant="ghost"
         triggerSize="sm"
         triggerClassName="kator-project-status__button"
-        triggerTitle="Project details"
+        triggerTitle={t('header.projectDetails')}
         triggerLabel={
           <>
             <span className="kator-project-status__name">{project.projectName}</span>
@@ -285,18 +292,23 @@ function ProjectStatus({
       >
         <div className="kator-project-status__details">
           <dl className="kator-kv-list">
-            <dt>Connection</dt>
+            <dt>{t('header.connection')}</dt>
             <dd>{serverStatusLabel.replace(/^Server:\s*/, '')}</dd>
-            <dt>Revision</dt>
+            <dt>{t('header.revision')}</dt>
             <dd className="kator-num">{project.revision}</dd>
-            <dt>Format</dt>
-            <dd className="kator-num">film.html · Schema v{PHASE_0_PROJECT_SCHEMA_VERSION}</dd>
-            <dt>Frame rate</dt>
-            <dd className="kator-num">{fpsText} fps</dd>
-            <dt>Contents</dt>
+            <dt>{t('header.format')}</dt>
+            <dd className="kator-num">
+              {t('header.formatValue', { version: PHASE_0_PROJECT_SCHEMA_VERSION })}
+            </dd>
+            <dt>{t('header.frameRate')}</dt>
+            <dd className="kator-num">{t('header.fpsValue', { fps: fpsText })}</dd>
+            <dt>{t('header.contents')}</dt>
             <dd>
-              {project.media.length} media · {project.clips.length} clips · {project.tracks.length}{' '}
-              tracks
+              {t('header.contentsSummary', {
+                mediaCount: project.media.length,
+                clipCount: project.clips.length,
+                trackCount: project.tracks.length,
+              })}
             </dd>
           </dl>
           {onSwitchProject ? (
@@ -309,7 +321,7 @@ function ProjectStatus({
                 onSwitchProject();
               }}
             >
-              New or open project
+              {t('header.newOrOpenProject')}
             </Button>
           ) : null}
         </div>
@@ -346,7 +358,7 @@ function ProjectStatus({
             <CheckIcon size={14} />
           )}
         </span>
-        {SAVE_STATE_TEXT[state]}
+        {t(SAVE_STATE_KEYS[state])}
       </span>
     </div>
   );
@@ -410,6 +422,7 @@ const EditorHeader = memo(function EditorHeader({
   onToggleHome,
   onOpenDialog,
 }: EditorHeaderProps) {
+  const { t } = useI18n();
   const desktopShell = isDesktopShell();
   return (
     <ContextMenuGroup<'header'>
@@ -418,14 +431,14 @@ const EditorHeader = memo(function EditorHeader({
         const entries: ContextMenuEntry[] = [
           {
             id: 'undo',
-            label: 'Undo',
+            label: t('header.undo'),
             shortcut: 'Ctrl+Z',
             disabled: !canUndo,
             onSelect: () => onUndo?.(),
           },
           {
             id: 'redo',
-            label: 'Redo',
+            label: t('header.redo'),
             shortcut: 'Ctrl+Shift+Z',
             disabled: !canRedo,
             onSelect: () => onRedo?.(),
@@ -435,7 +448,7 @@ const EditorHeader = memo(function EditorHeader({
         if (projects) {
           entries.push({
             id: 'projects',
-            label: 'Projects…',
+            label: t('header.projects'),
             onSelect: () => {
               projects.onRefresh();
               onOpenDialog('projects');
@@ -445,14 +458,14 @@ const EditorHeader = memo(function EditorHeader({
         if (canImport) {
           entries.push({
             id: 'import',
-            label: 'Import media…',
+            label: t('header.importMedia'),
             onSelect: onOpenImport,
           });
         }
         if (project) {
           entries.push({
             id: 'export',
-            label: 'Export…',
+            label: t('header.exportEllipsis'),
             disabled: !onExport && !onCancelExport && exportState?.status !== 'completed',
             onSelect: () => onOpenDialog('export'),
           });
@@ -461,7 +474,7 @@ const EditorHeader = memo(function EditorHeader({
           { type: 'separator', id: 'sep-header-2' },
           {
             id: 'settings',
-            label: 'Settings…',
+            label: t('header.settingsEllipsis'),
             shortcut: 'Ctrl+,',
             onSelect: () => {
               onOpenDialog('settings');
@@ -482,8 +495,8 @@ const EditorHeader = memo(function EditorHeader({
                 <Button
                   variant="ghost"
                   size="sm"
-                  aria-label={`Back to ${project.projectName}`}
-                  title={`Back to ${project.projectName}`}
+                  aria-label={t('header.backToProject', { name: project.projectName })}
+                  title={t('header.backToProject', { name: project.projectName })}
                   onClick={onToggleHome}
                 >
                   <ArrowLeftIcon size={16} />
@@ -493,8 +506,8 @@ const EditorHeader = memo(function EditorHeader({
                 <IconButton
                   variant="ghost"
                   size="sm"
-                  aria-label="Home"
-                  title="Home"
+                  aria-label={t('header.home')}
+                  title={t('header.home')}
                   onClick={onToggleHome}
                 >
                   <HomeIcon size={18} />
@@ -508,11 +521,11 @@ const EditorHeader = memo(function EditorHeader({
                   variant="ghost"
                   size="sm"
                   className="kator-sidebar-trigger"
-                  aria-label="Toggle sidebar"
+                  aria-label={t('header.toggleSidebar')}
                   aria-expanded={sidebarOpen}
                   aria-controls={sidebarOpen ? sidebarId : undefined}
-                  aria-description={agentBusy ? 'Agent is working' : undefined}
-                  title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+                  aria-description={agentBusy ? t('header.agentWorking') : undefined}
+                  title={sidebarOpen ? t('header.hideSidebar') : t('header.showSidebar')}
                   onClick={() => onToggleSidebar()}
                 >
                   <PanelLeftIcon size={18} />
@@ -524,8 +537,8 @@ const EditorHeader = memo(function EditorHeader({
                   variant="ghost"
                   size="sm"
                   disabled={!canUndo}
-                  aria-label="Undo"
-                  title="Undo (Ctrl+Z)"
+                  aria-label={t('header.undo')}
+                  title={t('header.undoTitle')}
                   onClick={onUndo}
                 >
                   <UndoIcon size={18} />
@@ -534,8 +547,8 @@ const EditorHeader = memo(function EditorHeader({
                   variant="ghost"
                   size="sm"
                   disabled={!canRedo}
-                  aria-label="Redo"
-                  title="Redo (Ctrl+Shift+Z)"
+                  aria-label={t('header.redo')}
+                  title={t('header.redoTitle')}
                   onClick={onRedo}
                 >
                   <RedoIcon size={18} />
@@ -569,8 +582,8 @@ const EditorHeader = memo(function EditorHeader({
             <IconButton
               variant="ghost"
               size="sm"
-              aria-label="Settings"
-              title="Settings (Ctrl+,)"
+              aria-label={t('header.settings')}
+              title={t('header.settingsTitle')}
               aria-haspopup="dialog"
               onClick={() => {
                 onOpenDialog('settings');
@@ -583,14 +596,16 @@ const EditorHeader = memo(function EditorHeader({
                 {exportState?.status === 'completed' ? (
                   <span
                     title={
-                      exportState.outputPath ? `Saved to ${exportState.outputPath}` : undefined
+                      exportState.outputPath
+                        ? t('header.exportSavedTo', { path: exportState.outputPath })
+                        : undefined
                     }
                   >
-                    <StatusBadge tone="success" label="Exported" />
+                    <StatusBadge tone="success" label={t('export.exported')} />
                   </span>
                 ) : exportState?.status === 'failed' ? (
                   <span title={exportState.error}>
-                    <StatusBadge tone="danger" label="Export failed" />
+                    <StatusBadge tone="danger" label={t('header.exportFailedBadge')} />
                   </span>
                 ) : null}
                 <Button
@@ -605,12 +620,16 @@ const EditorHeader = memo(function EditorHeader({
                   }
                   aria-haspopup="dialog"
                   onClick={() => onOpenDialog('export')}
-                  title={project ? 'Export an MP4 from the original files' : 'Open a project first'}
+                  title={
+                    project ? t('header.exportFromOriginalsTitle') : t('header.openProjectFirst')
+                  }
                 >
                   <DownloadIcon size={18} />
                   {exportState?.status === 'running'
-                    ? `Exporting ${String(Math.round(exportState.progress * 100))}%`
-                    : 'Export'}
+                    ? t('header.exportingPercent', {
+                        pct: Math.round(exportState.progress * 100),
+                      })
+                    : t('header.export')}
                 </Button>
               </>
             ) : null}
@@ -633,25 +652,26 @@ const SidebarTabs = memo(function SidebarTabs({
   readonly agentBusy: boolean | undefined;
   readonly onSelect: (view: 'media' | 'agent') => void;
 }) {
+  const { t } = useI18n();
   return (
     <Tabs
-      ariaLabel="Sidebar views"
+      ariaLabel={t('shell.sidebarTabsAria')}
       activeId={view}
       onSelect={onSelect}
       items={[
         {
           id: 'media',
-          label: 'Media',
+          label: t('shell.tab.media'),
           panelId: `${sidebarId}-media`,
           icon: <FilmIcon size={14} />,
         },
         {
           id: 'agent',
-          label: 'Agent',
+          label: t('shell.tab.agent'),
           panelId: `${sidebarId}-agent`,
           icon: <TerminalIcon size={14} />,
           dot: agentBusy,
-          dotLabel: 'Agent is working',
+          dotLabel: t('header.agentWorking'),
         },
       ]}
     />
@@ -1177,6 +1197,7 @@ export function EditorShell({
     setSettingsSection(requestedSettings.section);
     setOpenDialog('settings');
   }, [requestedSettings]);
+  const { t } = useI18n();
   const {
     preference: themePreference,
     resolvedTheme,
@@ -1338,7 +1359,7 @@ export function EditorShell({
       intent.kind === 'insert_media'
         ? media
           ? planPlaceMedia(project, media.id, toFrames(state.playhead, project))
-          : { ok: false as const, reason: 'Select one item in the media panel to add it.' }
+          : { ok: false as const, reason: t('shell.selectMediaToInsert') }
         : planEditIntent(project, intent, state.playhead, state.timelineSelection);
     if (!plan.ok) {
       setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
@@ -1407,14 +1428,15 @@ export function EditorShell({
       if ((event.ctrlKey || event.metaKey) && !event.altKey) {
         const target = event.target as HTMLElement | null;
         if (!isTextEntryTarget(target)) {
-          if (event.key === ',' && !event.shiftKey && openDialogRef.current === null) {
+          const logicalKey = resolveLogicalKey(event);
+          if (logicalKey === ',' && !event.shiftKey && openDialogRef.current === null) {
             event.preventDefault();
             setSettingsSection('general');
             setOpenDialog('settings');
             return;
           }
           if (openDialogRef.current === null && !target?.closest?.('[aria-modal="true"]')) {
-            const key = event.key.toLowerCase();
+            const key = logicalKey.toLowerCase();
             if (key === 'z' && !event.shiftKey && historyRef.current.canUndo) {
               event.preventDefault();
               historyRef.current.onUndo?.();
@@ -1515,7 +1537,7 @@ export function EditorShell({
       />
 
       {(!project || showHome) && projects ? (
-        <main className="kator-start-page" aria-label="Choose a project">
+        <main className="kator-start-page" aria-label={t('shell.chooseProjectAria')}>
           <ProjectStart
             library={projects.library}
             listFolder={projects.listFolder}
@@ -1532,7 +1554,7 @@ export function EditorShell({
       ) : (
         <ResizableGroup
           orientation="horizontal"
-          ariaLabel="Sidebar and workspace layout"
+          ariaLabel={t('shell.sidebarLayoutAria')}
           autoSaveId={`kator-${clientId}-columns`}
           className="kator-editor-columns"
         >
@@ -1597,7 +1619,7 @@ export function EditorShell({
           {sidebarOpen ? (
             <ResizableDivider
               orientation="vertical"
-              label="Resize sidebar"
+              label={t('shell.resizeSidebar')}
               className="kator-sidebar-divider"
             />
           ) : null}
@@ -1608,14 +1630,14 @@ export function EditorShell({
           >
             <ResizableGroup
               orientation="vertical"
-              ariaLabel="Workspace vertical layout"
+              ariaLabel={t('shell.verticalLayoutAria')}
               autoSaveId={`kator-${clientId}-vertical`}
               className="kator-editor-workspace"
             >
               <ResizablePane id={`${clientId}-top`} minSize="30%" className="kator-resizable-pane">
                 <ResizableGroup
                   orientation="horizontal"
-                  ariaLabel="Workspace panels layout"
+                  ariaLabel={t('shell.panelsLayoutAria')}
                   autoSaveId={`kator-${clientId}-top`}
                   className="kator-editor-top-row"
                 >
@@ -1624,7 +1646,10 @@ export function EditorShell({
                     minSize="30%"
                     className="kator-resizable-pane"
                   >
-                    <main className="kator-center-column" aria-label="Editor workspace">
+                    <main
+                      className="kator-center-column"
+                      aria-label={t('shell.editorWorkspaceAria')}
+                    >
                       <PreviewMonitor
                         proxyPreparation={proxyPreparation}
                         project={draftedPreview}
@@ -1666,7 +1691,7 @@ export function EditorShell({
                           canImport && canSubmitEdits ? (
                             <Button variant="primary" onClick={handleOpenImport}>
                               <FolderOpenIcon size={14} />
-                              Import media
+                              {t('import.title')}
                             </Button>
                           ) : undefined
                         }
@@ -1676,7 +1701,7 @@ export function EditorShell({
 
                   {!state.inspectorCollapsed ? (
                     <>
-                      <ResizableDivider orientation="vertical" label="Resize inspector panel" />
+                      <ResizableDivider orientation="vertical" label={t('shell.resizeInspector')} />
                       <ResizablePane
                         key={scriptTable ? 'script' : 'inspector'}
                         id={`${clientId}-${scriptTable ? 'script' : 'inspector'}`}
@@ -1740,7 +1765,7 @@ export function EditorShell({
                 </ResizableGroup>
               </ResizablePane>
 
-              <ResizableDivider orientation="horizontal" label="Resize timeline height" />
+              <ResizableDivider orientation="horizontal" label={t('shell.resizeTimeline')} />
 
               <ResizablePane
                 id={`${clientId}-timeline`}
@@ -1808,7 +1833,7 @@ export function EditorShell({
         <Modal
           open
           onClose={() => setOpenDialog(null)}
-          title="Projects"
+          title={t('header.projectsTitle')}
           size="lg"
           className="kator-projects-dialog"
         >

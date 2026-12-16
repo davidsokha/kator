@@ -72,12 +72,26 @@ fn register_selected(app: &AppHandle, paths: &[String]) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn pick_media_files(app: AppHandle) -> Result<Vec<String>, String> {
+pub async fn pick_media_files(
+    app: AppHandle,
+    title: Option<String>,
+    filter_name: Option<String>,
+) -> Result<Vec<String>, String> {
+    let dialog_title = title
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Import media");
+    let dialog_filter = filter_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Media");
     let picked = app
         .dialog()
         .file()
-        .set_title("Import media")
-        .add_filter("Media", MEDIA_EXTENSIONS)
+        .set_title(dialog_title)
+        .add_filter(dialog_filter, MEDIA_EXTENSIONS)
         .blocking_pick_files();
     let Some(files) = picked else {
         return Ok(Vec::new());
@@ -94,12 +108,26 @@ pub async fn pick_media_files(app: AppHandle) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub async fn pick_subtitle_file(app: AppHandle) -> Result<Vec<String>, String> {
+pub async fn pick_subtitle_file(
+    app: AppHandle,
+    title: Option<String>,
+    filter_name: Option<String>,
+) -> Result<Vec<String>, String> {
+    let dialog_title = title
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Choose a subtitle file");
+    let dialog_filter = filter_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Subtitles");
     let picked = app
         .dialog()
         .file()
-        .set_title("Choose a subtitle file")
-        .add_filter("Subtitles", SUBTITLE_EXTENSIONS)
+        .set_title(dialog_title)
+        .add_filter(dialog_filter, SUBTITLE_EXTENSIONS)
         .blocking_pick_files();
     let Some(files) = picked else {
         return Ok(Vec::new());
@@ -116,11 +144,19 @@ pub async fn pick_subtitle_file(app: AppHandle) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub async fn pick_project_folder(app: AppHandle) -> Result<Option<String>, String> {
+pub async fn pick_project_folder(
+    app: AppHandle,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    let dialog_title = title
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Open Kator project folder");
     let picked = app
         .dialog()
         .file()
-        .set_title("Open Kator project folder")
+        .set_title(dialog_title)
         .blocking_pick_folder();
     let Some(folder) = picked else {
         return Ok(None);

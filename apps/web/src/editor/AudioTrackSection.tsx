@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { AudioTrackListing } from '../agent-client.js';
+import { translate, type SupportedLocale, useI18n } from '../i18n/index.js';
 import { InlineError, Notice, Select } from '../ui/primitives.js';
 import type { MediaItemView } from './workspace-store.js';
 
@@ -12,13 +13,19 @@ export interface AudioTrackApi {
 
 const NOT_CHOSEN = 'not-chosen';
 
-function trackLabel(track: AudioTrackListing['tracks'][number], position: number): string {
+function trackLabel(
+  track: AudioTrackListing['tracks'][number],
+  position: number,
+  locale: SupportedLocale,
+): string {
   const parts = [
-    `Track ${String(position + 1)}`,
-    track.language ?? 'language not set',
-    track.codecName ?? 'unknown format',
-    ...(track.channels === null ? [] : [`${String(track.channels)} ch`]),
-    ...(track.isDefault ? ['marked default'] : []),
+    translate(locale, 'audio.trackItem', { num: position + 1 }),
+    track.language ?? translate(locale, 'audio.langUnset'),
+    track.codecName ?? translate(locale, 'audio.formatUnknown'),
+    ...(track.channels === null
+      ? []
+      : [translate(locale, 'audio.channels', { count: track.channels })]),
+    ...(track.isDefault ? [translate(locale, 'audio.markedDefault')] : []),
   ];
   return parts.join(' · ');
 }
@@ -37,6 +44,7 @@ export function AudioTrackSection({
   readonly api: AudioTrackApi;
   readonly disabled: boolean;
 }) {
+  const { locale, t } = useI18n();
   const [listing, setListing] = useState<AudioTrackListing | null>(null);
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,15 +69,11 @@ export function AudioTrackSection({
   }, [api, media.id, choiceKey]);
 
   if (failed) {
-    return (
-      <InlineError>
-        The audio tracks of this file could not be read. Check that it is available.
-      </InlineError>
-    );
+    return <InlineError>{t('audio.readFailed')}</InlineError>;
   }
-  if (!listing) return <p className="kator-muted">Reading the audio tracks…</p>;
+  if (!listing) return <p className="kator-muted">{t('audio.reading')}</p>;
   if (listing.state === 'no-audio' || listing.tracks.length === 0) {
-    return <p className="kator-muted">This file has no audio.</p>;
+    return <p className="kator-muted">{t('audio.noAudio')}</p>;
   }
 
   const choose = (value: string) => {
@@ -80,16 +84,18 @@ export function AudioTrackSection({
       () => setSaving(false),
       (err: unknown) => {
         setSaving(false);
-        setError(err instanceof Error ? err.message : 'The audio track could not be changed.');
+        setError(err instanceof Error ? err.message : t('audio.changeFailed'));
       },
     );
   };
 
   const options = [
-    ...(listing.selectedIndex === null ? [{ value: NOT_CHOSEN, label: 'Choose a track…' }] : []),
+    ...(listing.selectedIndex === null
+      ? [{ value: NOT_CHOSEN, label: t('audio.chooseTrack') }]
+      : []),
     ...listing.tracks.map((track, position) => ({
       value: String(track.index),
-      label: trackLabel(track, position),
+      label: trackLabel(track, position, locale),
     })),
   ];
   const needsChoice = listing.state === 'choice-required' || listing.state === 'invalid';
@@ -97,21 +103,16 @@ export function AudioTrackSection({
   return (
     <>
       {listing.state === 'choice-required' ? (
-        <Notice tone="warning">
-          This file has several audio tracks and none is chosen, so it plays without sound until you
-          choose one. Language is not used to guess.
-        </Notice>
+        <Notice tone="warning">{t('audio.choiceRequired')}</Notice>
       ) : null}
       {listing.state === 'invalid' ? (
-        <Notice tone="warning">
-          The chosen track no longer matches this file. Choose a track again.
-        </Notice>
+        <Notice tone="warning">{t('audio.invalidChoice')}</Notice>
       ) : null}
       {listing.tracks.length === 1 && !needsChoice ? (
-        <p className="kator-muted">{trackLabel(listing.tracks[0]!, 0)}</p>
+        <p className="kator-muted">{trackLabel(listing.tracks[0]!, 0, locale)}</p>
       ) : (
         <Select
-          ariaLabel="Audio track"
+          ariaLabel={t('audio.trackAria')}
           value={listing.selectedIndex === null ? NOT_CHOSEN : String(listing.selectedIndex)}
           options={options}
           disabled={disabled || saving}

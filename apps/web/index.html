@@ -19,6 +19,29 @@
           document.documentElement.dataset.theme = resolved;
           document.documentElement.style.colorScheme = resolved;
         } catch (_) {}
+        try {
+          var langPref = localStorage.getItem('kator.settings.locale');
+          var resolvedLang = 'en';
+          if (langPref === 'km' || langPref === 'en') {
+            resolvedLang = langPref;
+          } else if (langPref === 'system') {
+            var list =
+              Array.isArray(navigator.languages) && navigator.languages.length > 0
+                ? navigator.languages
+                : [navigator.language];
+            for (var i = 0; i < list.length; i++) {
+              var tag = String(list[i] || '')
+                .trim()
+                .toLowerCase()
+                .split(/[-_]/)[0];
+              if (tag === 'km' || tag === 'en') {
+                resolvedLang = tag;
+                break;
+              }
+            }
+          }
+          document.documentElement.lang = resolvedLang;
+        } catch (_) {}
       })();
     </script>
   </head>

@@ -18,6 +18,13 @@ import {
   type TranscriptSourceChoice,
   type TranscriptSummary,
 } from '../agent-client.js';
+import {
+  translate,
+  truncateGraphemes,
+  useI18n,
+  type MessageKey,
+  type SupportedLocale,
+} from '../i18n/index.js';
 import { CaptionsIcon } from '../ui/icons.js';
 import {
   Button,
@@ -61,46 +68,43 @@ export interface TranscriptApi {
 
 const PAGE = 100;
 
-const ERROR_TEXT: Readonly<Record<string, string>> = {
-  ASSET_NOT_FOUND: 'That video is not in the project any more.',
-  SUBTITLE_FILE_UNAVAILABLE: 'That file could not be read.',
-  SUBTITLE_FILE_TOO_LARGE: 'That file is too large to be a subtitle file.',
-  SUBTITLE_ENCODING_UNSUPPORTED:
-    'That file is not saved as UTF-8 or UTF-16 text. Save it as UTF-8 and choose it again.',
-  SUBTITLE_FORMAT_UNSUPPORTED: 'Choose an .srt, .vtt or .ass file.',
-  SUBTITLE_FORMAT_INVALID: 'That file does not look like a subtitle file.',
-  SUBTITLE_NO_CUES: 'No subtitles were found in that file.',
-  SUBTITLE_OFFSET_INVALID: 'The time shift must be a whole number of milliseconds, up to a day.',
-  SUBTITLE_STREAM_NOT_FOUND: 'That track is not in the video.',
-  SUBTITLE_STREAM_UNSUPPORTED:
-    'That track holds pictures of text (as on a disc), which Kator cannot read.',
-  SUBTITLE_EXTRACTION_FAILED: 'Kator could not read that track.',
-  SUBTITLE_EXTRACTION_TIMEOUT: 'Reading that track took too long and was stopped.',
-  REVIEW_TRANSCRIPT_STALE:
-    'The video or subtitle file changed since this transcript was read, so it is read-only. Read it again to continue.',
-  REVIEW_VERSION_CONFLICT:
-    'This review changed somewhere else. It was reloaded: repeat your change.',
-  REVIEW_UNSUPPORTED_VERSION: 'This review was saved by a newer version of Kator.',
-  REVIEW_STORAGE_UNAVAILABLE: 'The review could not be saved on this computer.',
-  REVIEW_BASE_MISMATCH: 'This review belongs to a different version of the transcript.',
-  REVIEW_INVALID: 'That change could not be saved.',
-  REVIEW_TRANSCRIPT_NOT_FOUND: 'That transcript is not available any more. Read it again.',
+const ERROR_TEXT_KEYS: Readonly<Record<string, MessageKey>> = {
+  ASSET_NOT_FOUND: 'transcript.error.ASSET_NOT_FOUND',
+  SUBTITLE_FILE_UNAVAILABLE: 'transcript.error.SUBTITLE_FILE_UNAVAILABLE',
+  SUBTITLE_FILE_TOO_LARGE: 'transcript.error.SUBTITLE_FILE_TOO_LARGE',
+  SUBTITLE_ENCODING_UNSUPPORTED: 'transcript.error.SUBTITLE_ENCODING_UNSUPPORTED',
+  SUBTITLE_FORMAT_UNSUPPORTED: 'transcript.error.SUBTITLE_FORMAT_UNSUPPORTED',
+  SUBTITLE_FORMAT_INVALID: 'transcript.error.SUBTITLE_FORMAT_INVALID',
+  SUBTITLE_NO_CUES: 'transcript.error.SUBTITLE_NO_CUES',
+  SUBTITLE_OFFSET_INVALID: 'transcript.error.SUBTITLE_OFFSET_INVALID',
+  SUBTITLE_STREAM_NOT_FOUND: 'transcript.error.SUBTITLE_STREAM_NOT_FOUND',
+  SUBTITLE_STREAM_UNSUPPORTED: 'transcript.error.SUBTITLE_STREAM_UNSUPPORTED',
+  SUBTITLE_EXTRACTION_FAILED: 'transcript.error.SUBTITLE_EXTRACTION_FAILED',
+  SUBTITLE_EXTRACTION_TIMEOUT: 'transcript.error.SUBTITLE_EXTRACTION_TIMEOUT',
+  REVIEW_TRANSCRIPT_STALE: 'transcript.error.REVIEW_TRANSCRIPT_STALE',
+  REVIEW_VERSION_CONFLICT: 'transcript.error.REVIEW_VERSION_CONFLICT',
+  REVIEW_UNSUPPORTED_VERSION: 'transcript.error.REVIEW_UNSUPPORTED_VERSION',
+  REVIEW_STORAGE_UNAVAILABLE: 'transcript.error.REVIEW_STORAGE_UNAVAILABLE',
+  REVIEW_BASE_MISMATCH: 'transcript.error.REVIEW_BASE_MISMATCH',
+  REVIEW_INVALID: 'transcript.error.REVIEW_INVALID',
+  REVIEW_TRANSCRIPT_NOT_FOUND: 'transcript.error.REVIEW_TRANSCRIPT_NOT_FOUND',
 };
 
 /** Plain-language text for a refused call, never the server's own wording or any path. */
-export function describeTranscriptError(error: unknown): string {
+export function describeTranscriptError(error: unknown, locale: SupportedLocale = 'en'): string {
   if (error instanceof KatorRpcError) {
-    return ERROR_TEXT[error.code] ?? 'That did not work. Try again.';
+    const key = ERROR_TEXT_KEYS[error.code];
+    return key ? translate(locale, key) : translate(locale, 'common.genericError');
   }
-  return 'That did not work. Try again.';
+  return translate(locale, 'common.genericError');
 }
 
-const STATUS_LABEL: Readonly<Record<TranscriptStatus, string | null>> = {
+const STATUS_LABEL_KEYS: Readonly<Record<TranscriptStatus, MessageKey | null>> = {
   current: null,
-  'asset-changed': 'Video changed',
-  'asset-missing': 'Video removed',
-  'source-file-changed': 'File changed',
-  'source-file-missing': 'File missing',
+  'asset-changed': 'transcript.status.assetChanged',
+  'asset-missing': 'transcript.status.assetMissing',
+  'source-file-changed': 'transcript.status.fileChanged',
+  'source-file-missing': 'transcript.status.fileMissing',
 };
 
 function sourceName(summary: TranscriptSummary): string {
@@ -110,8 +114,7 @@ function sourceName(summary: TranscriptSummary): string {
 }
 
 function snippet(text: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  return [...flat].length > 28 ? `${[...flat].slice(0, 27).join('')}…` : flat;
+  return truncateGraphemes(text, 28);
 }
 
 function optionLabel(option: OverlapResolution, overlap: UnresolvedOverlap): string {
@@ -142,6 +145,7 @@ function ReadSubtitles({
   readonly onAssetChange: (assetId: string) => void;
   readonly onAcquired: (transcriptId: string) => void;
 }) {
+  const { locale, t } = useI18n();
   const videos = project.media.filter((item) => item.kind !== 'image');
   const [tracks, setTracks] = useState<readonly SubtitleSource[] | null>(null);
   const [track, setTrack] = useState<number | null>(null);
@@ -182,7 +186,7 @@ function ReadSubtitles({
       setShift('');
       onAcquired(out.transcript.transcriptId);
     } catch (err) {
-      setError(describeTranscriptError(err));
+      setError(describeTranscriptError(err, locale));
     } finally {
       setBusy(null);
     }
@@ -340,7 +344,9 @@ function ReadSubtitles({
             />
           </label>
         </div>
-        {!shiftOk ? <InlineError>{ERROR_TEXT['SUBTITLE_OFFSET_INVALID']}</InlineError> : null}
+        {!shiftOk ? (
+          <InlineError>{t('transcript.error.SUBTITLE_OFFSET_INVALID')}</InlineError>
+        ) : null}
         {error ? <InlineError>{error}</InlineError> : null}
       </Modal>
     </div>
@@ -453,6 +459,7 @@ export interface TranscriptPanelProps {
  * subtitles. Reading and reviewing never change the project; adding is one ordinary subtitle edit.
  */
 export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: TranscriptPanelProps) {
+  const { locale, t } = useI18n();
   const firstVideo = project.media.find((item) => item.kind === 'video') ?? project.media[0];
   const [assetId, setAssetId] = useState(firstVideo?.id ?? '');
   const [list, setList] = useState<readonly TranscriptSummary[] | null>(null);
@@ -479,9 +486,9 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
       setList(await api.list());
       setListError(null);
     } catch (err) {
-      setListError(describeTranscriptError(err));
+      setListError(describeTranscriptError(err, locale));
     }
-  }, [api]);
+  }, [api, locale]);
   useEffect(() => {
     void refreshList();
   }, [refreshList]);
@@ -500,10 +507,10 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
       } catch (err) {
         if (loadRequest.current !== mine) return;
         setLoaded(null);
-        setLoadError(describeTranscriptError(err));
+        setLoadError(describeTranscriptError(err, locale));
       }
     },
-    [api],
+    [api, locale],
   );
   useEffect(() => {
     setShown(PAGE);
@@ -533,7 +540,7 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
       const out = await api.saveReview(transcript.transcriptId, loaded.review.version, edits);
       setLoaded({ ...loaded, review: out.review });
     } catch (err) {
-      setNotice(describeTranscriptError(err));
+      setNotice(describeTranscriptError(err, locale));
       // A conflict or a changed source: show what is stored now.
       void load(transcript.transcriptId);
     } finally {
@@ -669,7 +676,8 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
         {list && list.length > 0 ? (
           <ul className="kator-transcript__list" aria-label="Transcripts">
             {list.map((item) => {
-              const label = STATUS_LABEL[item.status];
+              const labelKey = STATUS_LABEL_KEYS[item.status];
+              const label = labelKey ? t(labelKey) : null;
               const media = project.media.find((entry) => entry.id === item.assetId);
               return (
                 <li key={item.transcriptId}>

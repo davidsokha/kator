@@ -12,6 +12,7 @@ import {
 } from 'react';
 import type { RationalTime } from '@kator/contracts';
 import { rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
+import { useI18n } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
   EyeIcon,
@@ -416,6 +417,7 @@ const TimelineTracks = memo(function TimelineTracks({
   readonly orderedClipIds: readonly string[];
   readonly onSelectClip: TimelinePanelProps['onSelectClip'];
 }) {
+  const { t, tPlural } = useI18n();
   const laneStyle = useMemo(() => ({ minWidth: `${laneMinWidth}px` }), [laneMinWidth]);
   const speakers = useMemo(
     () => speakerColors(project.clips.flatMap((clip) => (clip.caption ? [clip.caption] : []))),
@@ -629,40 +631,43 @@ const TimelineTracks = memo(function TimelineTracks({
       return [
         {
           id: 'split',
-          label: 'Split at playhead',
+          label: t('timeline.ctx.splitAtPlayhead'),
           shortcut: 'S',
           icon: <ScissorsIcon size={14} />,
           ...action({ kind: 'split' }),
         },
         {
           id: 'trim-start',
-          label: 'Trim start to playhead',
+          label: t('timeline.ctx.trimStart'),
           shortcut: 'Q',
           ...action({ kind: 'trim_to_playhead', edge: 'start' }),
         },
         {
           id: 'trim-end',
-          label: 'Trim end to playhead',
+          label: t('timeline.ctx.trimEnd'),
           shortcut: 'W',
           ...action({ kind: 'trim_to_playhead', edge: 'end' }),
         },
         { type: 'separator', id: 'sep-clip-1' },
         {
           id: 'nudge-left',
-          label: 'Nudge left 1 frame',
+          label: t('timeline.ctx.nudgeLeft'),
           shortcut: ',',
           ...action({ kind: 'nudge', frames: -1 }),
         },
         {
           id: 'nudge-right',
-          label: 'Nudge right 1 frame',
+          label: t('timeline.ctx.nudgeRight'),
           shortcut: '.',
           ...action({ kind: 'nudge', frames: 1 }),
         },
         { type: 'separator', id: 'sep-clip-2' },
         {
           id: 'remove',
-          label: removeIds.length > 1 ? `Remove ${String(removeIds.length)} clips` : 'Remove',
+          label:
+            removeIds.length > 1
+              ? t('timeline.ctx.removeClips', { count: removeIds.length })
+              : t('timeline.ctx.remove'),
           shortcut: 'Del',
           tone: 'danger',
           ...action({ kind: 'remove' }, removeIds),
@@ -676,7 +681,7 @@ const TimelineTracks = memo(function TimelineTracks({
       const entries: ContextMenuEntry[] = [
         {
           id: 'toggle-lock',
-          label: track.locked ? 'Unlock track' : 'Lock track',
+          label: track.locked ? t('timeline.ctx.unlockTrack') : t('timeline.ctx.lockTrack'),
           icon: track.locked ? <UnlockIcon size={14} /> : <LockIcon size={14} />,
           disabled: !canEdit,
           onSelect: () => toggleTrackFlag(track.id, 'locked', !track.locked),
@@ -685,7 +690,7 @@ const TimelineTracks = memo(function TimelineTracks({
       if (track.kind !== 'audio') {
         entries.push({
           id: 'toggle-hide',
-          label: track.hidden ? 'Show track' : 'Hide track',
+          label: track.hidden ? t('timeline.ctx.showTrack') : t('timeline.ctx.hideTrack'),
           icon: track.hidden ? <EyeIcon size={14} /> : <EyeOffIcon size={14} />,
           disabled: !canEdit,
           onSelect: () => toggleTrackFlag(track.id, 'hidden', !track.hidden),
@@ -694,7 +699,7 @@ const TimelineTracks = memo(function TimelineTracks({
       if (track.kind !== 'overlay' && track.kind !== 'captions') {
         entries.push({
           id: 'toggle-mute',
-          label: track.muted ? 'Unmute track' : 'Mute track',
+          label: track.muted ? t('timeline.ctx.unmuteTrack') : t('timeline.ctx.muteTrack'),
           icon: track.muted ? <VolumeIcon size={14} /> : <VolumeXIcon size={14} />,
           disabled: !canEdit,
           onSelect: () => toggleTrackFlag(track.id, 'muted', !track.muted),
@@ -704,14 +709,14 @@ const TimelineTracks = memo(function TimelineTracks({
         { type: 'separator', id: 'sep-track-1' },
         {
           id: 'add-video',
-          label: 'Add video track',
+          label: t('timeline.addTrack.video'),
           icon: <PlusIcon size={14} />,
           disabled: !canEdit,
           onSelect: () => submitPlan(planAddTrack(project, 'video')),
         },
         {
           id: 'add-audio',
-          label: 'Add audio track',
+          label: t('timeline.addTrack.audio'),
           icon: <PlusIcon size={14} />,
           disabled: !canEdit,
           onSelect: () => submitPlan(planAddTrack(project, 'audio')),
@@ -722,7 +727,7 @@ const TimelineTracks = memo(function TimelineTracks({
           { type: 'separator', id: 'sep-track-2' },
           {
             id: 'remove-track',
-            label: 'Remove empty track',
+            label: t('timeline.removeEmptyTrack'),
             tone: 'danger',
             disabled: !canEdit,
             onSelect: () => submitPlan(planRemoveTrack(project, track.id)),
@@ -735,32 +740,32 @@ const TimelineTracks = memo(function TimelineTracks({
     return [
       {
         id: 'fit-timeline',
-        label: 'Fit timeline',
+        label: t('timeline.fitTimeline'),
         onSelect: () => onFitToView(),
       },
       {
         id: 'zoom-in',
-        label: 'Zoom in',
+        label: t('timeline.zoomIn'),
         icon: <ZoomInIcon size={14} />,
         onSelect: () => onZoomStep(12),
       },
       {
         id: 'zoom-out',
-        label: 'Zoom out',
+        label: t('timeline.zoomOut'),
         icon: <ZoomOutIcon size={14} />,
         onSelect: () => onZoomStep(-12),
       },
       { type: 'separator', id: 'sep-lane-1' },
       {
         id: 'lane-add-video',
-        label: 'Add video track',
+        label: t('timeline.addTrack.video'),
         icon: <PlusIcon size={14} />,
         disabled: !canEdit,
         onSelect: () => submitPlan(planAddTrack(project, 'video')),
       },
       {
         id: 'lane-add-audio',
-        label: 'Add audio track',
+        label: t('timeline.addTrack.audio'),
         icon: <PlusIcon size={14} />,
         disabled: !canEdit,
         onSelect: () => submitPlan(planAddTrack(project, 'audio')),
@@ -792,13 +797,13 @@ const TimelineTracks = memo(function TimelineTracks({
               >
                 <span
                   className="kator-track-badge"
-                  title={`${parsedLabel.name} · ${String(trackClips.length)} ${trackClips.length === 1 ? 'clip' : 'clips'}`}
+                  title={`${track.kind === 'captions' ? t('timeline.subtitlesTrack') : parsedLabel.name} · ${tPlural('timeline.clipCount', trackClips.length)}`}
                 >
                   {parsedLabel.code}
                 </span>
                 <div className="kator-timeline-track-header__toggles">
                   <TrackToggle
-                    label={`Lock ${parsedLabel.code}`}
+                    label={t('timeline.lockTrack', { code: parsedLabel.code })}
                     pressed={track.locked}
                     disabled={!canEdit}
                     tone="warning"
@@ -808,7 +813,7 @@ const TimelineTracks = memo(function TimelineTracks({
                   </TrackToggle>
                   {track.kind !== 'audio' ? (
                     <TrackToggle
-                      label={`Hide ${parsedLabel.code}`}
+                      label={t('timeline.hideTrack', { code: parsedLabel.code })}
                       pressed={Boolean(track.hidden)}
                       disabled={!canEdit}
                       onPressedChange={(next) => toggleTrackFlag(track.id, 'hidden', next)}
@@ -820,7 +825,7 @@ const TimelineTracks = memo(function TimelineTracks({
                   )}
                   {track.kind !== 'overlay' && track.kind !== 'captions' ? (
                     <TrackToggle
-                      label={`Mute ${parsedLabel.code}`}
+                      label={t('timeline.muteTrack', { code: parsedLabel.code })}
                       pressed={track.muted}
                       disabled={!canEdit}
                       onPressedChange={(next) => toggleTrackFlag(track.id, 'muted', next)}
@@ -834,8 +839,8 @@ const TimelineTracks = memo(function TimelineTracks({
                     <button
                       type="button"
                       className="kator-track-toggle"
-                      aria-label={`Remove empty track ${parsedLabel.code}`}
-                      title="Remove this empty track"
+                      aria-label={t('timeline.removeEmptyTrackAria', { code: parsedLabel.code })}
+                      title={t('timeline.removeEmptyTrackTitle')}
                       disabled={!canEdit}
                       onClick={() => {
                         const plan = planRemoveTrack(project, track.id);
@@ -852,12 +857,12 @@ const TimelineTracks = memo(function TimelineTracks({
                 <div
                   role="separator"
                   aria-orientation="horizontal"
-                  aria-label={`Resize ${parsedLabel.code} track height`}
+                  aria-label={t('timeline.resizeTrackAria', { code: parsedLabel.code })}
                   aria-valuemin={TRACK_HEIGHT_MIN}
                   aria-valuemax={TRACK_HEIGHT_MAX}
                   aria-valuenow={rowHeight}
                   tabIndex={0}
-                  title="Drag to resize the track. Double-click to reset."
+                  title={t('timeline.resizeTrackTitle')}
                   className="kator-timeline-track-resize"
                   onPointerDown={(event) => startRowResize(event, track.id, rowHeight)}
                   onDoubleClick={() => setTrackHeight(track.id, null)}
@@ -988,7 +993,13 @@ const TimelineTracks = memo(function TimelineTracks({
                         data-speaker={speakerColor ? 'true' : undefined}
                         aria-selected={selected}
                         data-clip-id={clip.id}
-                        aria-label={`${clip.label} on ${track.label}${clip.locked ? ', locked' : ''}${clip.missing ? ', missing media' : ''}`}
+                        aria-label={t('timeline.clipAria', {
+                          label: clip.label,
+                          track:
+                            track.kind === 'captions' ? t('timeline.subtitlesTrack') : track.label,
+                          locked: clip.locked ? t('timeline.clipLockedSuffix') : '',
+                          missing: clip.missing ? t('timeline.clipMissingSuffix') : '',
+                        })}
                         data-movable={canMove ? 'true' : undefined}
                         data-compact={compact ? 'true' : undefined}
                         data-proposal-diff={diffKind}
@@ -1045,17 +1056,17 @@ const TimelineTracks = memo(function TimelineTracks({
                               {clip.locked ? (
                                 <span
                                   className="kator-track-flag kator-track-flag--warning"
-                                  title="Locked"
+                                  title={t('timeline.locked')}
                                 >
                                   <LockIcon size={11} />
-                                  <span className="kator-sr-only">Locked</span>
+                                  <span className="kator-sr-only">{t('timeline.locked')}</span>
                                 </span>
                               ) : null}
                               {clip.missing ? (
                                 <StatusBadge
                                   tone="danger"
                                   icon={<AlertTriangleIcon size={11} />}
-                                  label="Missing"
+                                  label={t('timeline.missing')}
                                 />
                               ) : null}
                             </span>
@@ -1121,9 +1132,9 @@ const TimelineTracks = memo(function TimelineTracks({
 });
 
 const ADDABLE_TRACKS = [
-  { kind: 'video', label: 'Video or picture' },
-  { kind: 'audio', label: 'Sound' },
-  { kind: 'overlay', label: 'Titles' },
+  { kind: 'video', labelKey: 'timeline.addTrackKind.video' },
+  { kind: 'audio', labelKey: 'timeline.addTrackKind.audio' },
+  { kind: 'overlay', labelKey: 'timeline.addTrackKind.overlay' },
 ] as const;
 
 /** Memoized, like the toggle below: the panel redraws on every playback frame. */
@@ -1136,10 +1147,11 @@ const AddTrackMenu = memo(function AddTrackMenu({
   readonly disabled: boolean;
   readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown> | void;
 }) {
+  const { t } = useI18n();
   return (
     <DropdownMenu
-      ariaLabel="Add track"
-      title="Add a track"
+      ariaLabel={t('timeline.addTrack')}
+      title={t('timeline.addTrack')}
       variant="ghost"
       size="sm"
       side="top"
@@ -1148,12 +1160,12 @@ const AddTrackMenu = memo(function AddTrackMenu({
       triggerLabel={
         <>
           <PlusIcon size={14} />
-          <span>Track</span>
+          <span>{t('timeline.trackButton')}</span>
         </>
       }
       items={ADDABLE_TRACKS.map((item) => ({
         id: item.kind,
-        label: item.label,
+        label: t(item.labelKey),
         onSelect: () => void onSubmitEdit(planAddTrack(project, item.kind)),
       }))}
     />
@@ -1167,14 +1179,15 @@ const SnapToggle = memo(function SnapToggle({
   readonly on: boolean;
   readonly onChange: (update: (on: boolean) => boolean) => void;
 }) {
+  const { t } = useI18n();
   return (
     <ToggleButton
       size="sm"
       variant="ghost"
       className="kator-btn--icon"
       pressed={on}
-      aria-label="Snapping"
-      title="Snap dragged clips to edges and the playhead"
+      aria-label={t('timeline.snappingAria')}
+      title={t('timeline.snappingTitle')}
       onClick={() => onChange((current) => !current)}
     >
       <MagnetIcon size={16} />
@@ -1201,6 +1214,7 @@ export const TimelinePanel = memo(function TimelinePanel({
   mediaDropTrackId = null,
   notice = null,
 }: TimelinePanelProps) {
+  const { t, tPlural } = useI18n();
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [titleComposerOpen, setTitleComposerOpen] = useState(false);
   const [snapping, setSnapping] = useState(true);
@@ -1338,18 +1352,22 @@ export const TimelinePanel = memo(function TimelinePanel({
     <section
       className="kator-timeline-region"
       style={height !== undefined ? { height: `${height}px` } : undefined}
-      aria-label="Timeline"
+      aria-label={t('timeline.aria')}
     >
       <div className="kator-timeline-toolbar">
-        <h2 className="kator-sr-only">Timeline</h2>
-        <div className="kator-timeline-toolbar__group" role="toolbar" aria-label="Edit tools">
+        <h2 className="kator-sr-only">{t('timeline.aria')}</h2>
+        <div
+          className="kator-timeline-toolbar__group"
+          role="toolbar"
+          aria-label={t('timeline.editToolsAria')}
+        >
           {onEditIntent ? (
             <Button
               size="sm"
               variant="ghost"
               className="kator-btn--icon"
-              aria-label="Split clip at playhead"
-              title="Split clip at playhead (S)"
+              aria-label={t('timeline.splitAria')}
+              title={t('timeline.splitTitle')}
               disabled={!project || editingDisabled}
               onClick={() => onEditIntent({ kind: 'split' })}
             >
@@ -1364,20 +1382,20 @@ export const TimelinePanel = memo(function TimelinePanel({
               triggerLabel={
                 <>
                   <TextTIcon size={15} />
-                  <span>Title</span>
+                  <span>{t('timeline.titleButton')}</span>
                 </>
               }
-              triggerAriaLabel="Add title"
-              triggerTitle="Add a title at the playhead"
+              triggerAriaLabel={t('right.addTitle')}
+              triggerTitle={t('timeline.addTitleTitle')}
               triggerDisabled={!project || editingDisabled}
-              ariaLabel="Add title"
+              ariaLabel={t('right.addTitle')}
               side="top"
             >
               {project ? (
                 <TemplateComposer
                   project={project}
                   frame={toFrames(playhead, project)}
-                  submitLabel="Insert at playhead"
+                  submitLabel={t('timeline.insertAtPlayhead')}
                   onSubmitEdit={onSubmitEdit}
                   onCancel={() => setTitleComposerOpen(false)}
                   disabled={editingDisabled}
@@ -1395,18 +1413,24 @@ export const TimelinePanel = memo(function TimelinePanel({
           <SnapToggle on={snapping} onChange={setSnapping} />
           <span className="kator-num kator-timeline-toolbar__summary">
             {project
-              ? `${formatTimebaseLabel(project.fpsNumerator, project.fpsDenominator)} · ${formatRulerTime(Math.round(durationSeconds))} · ${project.clips.length} ${project.clips.length === 1 ? 'clip' : 'clips'}`
-              : 'No project open'}
+              ? `${formatTimebaseLabel(project.fpsNumerator, project.fpsDenominator)} · ${formatRulerTime(Math.round(durationSeconds))} · ${tPlural('timeline.clipCount', project.clips.length)}`
+              : t('media.noProject')}
           </span>
-          {proposalDiff ? <StatusBadge tone="info" label="Previewing proposal" /> : null}
+          {proposalDiff ? (
+            <StatusBadge tone="info" label={t('timeline.previewingProposal')} />
+          ) : null}
         </div>
-        <div className="kator-timeline-toolbar__group" role="toolbar" aria-label="Timeline zoom">
+        <div
+          className="kator-timeline-toolbar__group"
+          role="toolbar"
+          aria-label={t('timeline.zoomToolbarAria')}
+        >
           <Button
             size="sm"
             variant="ghost"
             className="kator-btn--icon"
-            aria-label="Zoom out timeline"
-            title="Zoom out timeline (-)"
+            aria-label={t('timeline.zoomOutAria')}
+            title={t('timeline.zoomOutTitle')}
             onClick={() => onZoomStep(-12)}
           >
             <ZoomOutIcon size={16} />
@@ -1427,7 +1451,7 @@ export const TimelinePanel = memo(function TimelinePanel({
               <input
                 type="range"
                 className="kator-timeline-zoom-slider"
-                aria-label="Timeline zoom"
+                aria-label={t('timeline.zoomAria')}
                 aria-valuetext={formatZoomLabel(zoomPxPerSecond)}
                 min={0}
                 max={1000}
@@ -1450,8 +1474,8 @@ export const TimelinePanel = memo(function TimelinePanel({
             size="sm"
             variant="ghost"
             className="kator-btn--icon"
-            aria-label="Zoom in timeline"
-            title="Zoom in timeline (+)"
+            aria-label={t('timeline.zoomInAria')}
+            title={t('timeline.zoomInTitle')}
             onClick={() => onZoomStep(12)}
           >
             <ZoomInIcon size={16} />
@@ -1460,8 +1484,8 @@ export const TimelinePanel = memo(function TimelinePanel({
             size="sm"
             variant="ghost"
             className="kator-num kator-timeline-toolbar__zoom"
-            aria-label="Reset timeline zoom"
-            title="Reset timeline zoom"
+            aria-label={t('timeline.zoomResetAria')}
+            title={t('timeline.zoomResetTitle')}
             onClick={onZoomReset}
           >
             {formatZoomLabel(zoomPxPerSecond)}
@@ -1469,11 +1493,11 @@ export const TimelinePanel = memo(function TimelinePanel({
           <Button
             size="sm"
             variant="ghost"
-            aria-label="Fit timeline to view"
-            title="Fit sequence to view"
+            aria-label={t('timeline.zoomFitAria')}
+            title={t('timeline.zoomFitTitle')}
             onClick={handleFitToView}
           >
-            Fit
+            {t('timeline.fitButton')}
           </Button>
         </div>
       </div>
@@ -1496,15 +1520,17 @@ export const TimelinePanel = memo(function TimelinePanel({
         {!project ? (
           <div style={{ padding: 'var(--kator-space-3)' }}>
             <EmptyState
-              title="No timeline active"
-              description="Open a project to inspect tracks, rational timecode, and clips."
+              title={t('timeline.noTimeline')}
+              description={t('timeline.noTimelineDesc')}
             />
           </div>
         ) : (
           <div className="kator-timeline-canvas">
             <div className="kator-timeline-ruler">
               <div className="kator-timeline-track-corner" aria-hidden="true">
-                <span className="kator-timeline-track-corner__label">Tracks</span>
+                <span className="kator-timeline-track-corner__label">
+                  {t('timeline.tracksHeader')}
+                </span>
               </div>
               <div
                 className="kator-timeline-ruler__lane"

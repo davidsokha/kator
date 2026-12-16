@@ -1,5 +1,6 @@
 import { memo, type ReactNode } from 'react';
 import { rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
+import { useI18n } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
   AudioWaveformIcon,
@@ -54,36 +55,43 @@ export interface RightPanelProps {
   readonly audioTracks?: AudioTrackApi | undefined;
 }
 
-const RIGHT_TABS: readonly TabItem<RightPanelTab>[] = [
+const RIGHT_TAB_DEFS: readonly {
+  readonly id: RightPanelTab;
+  readonly labelKey:
+    'right.tab.inspector' | 'right.tab.captions' | 'right.tab.transcript' | 'right.tab.review';
+  readonly panelId: string;
+  readonly icon: ReactNode;
+}[] = [
   {
     id: 'inspector',
-    label: 'Inspector',
+    labelKey: 'right.tab.inspector',
     panelId: 'panel-inspector',
     icon: <SlidersIcon size={14} />,
   },
   {
     id: 'captions',
-    label: 'Subtitles',
+    labelKey: 'right.tab.captions',
     panelId: 'panel-captions',
     icon: <CaptionsIcon size={14} />,
   },
   {
     id: 'transcript',
-    label: 'Transcript',
+    labelKey: 'right.tab.transcript',
     panelId: 'panel-transcript',
     icon: <FileTextIcon size={14} />,
   },
-  { id: 'review', label: 'Review', panelId: 'panel-review', icon: <GitCompareIcon size={14} /> },
+  {
+    id: 'review',
+    labelKey: 'right.tab.review',
+    panelId: 'panel-review',
+    icon: <GitCompareIcon size={14} />,
+  },
 ];
 
-function formatMediaRate(numerator: number, denominator: number): string {
+function formatMediaRate(numerator: number, denominator: number, fpsTemplate: string): string {
   if (!denominator) return '—';
   const fps = numerator / denominator;
-  return `${Number.isInteger(fps) ? String(fps) : fps.toFixed(2)} fps`;
-}
-
-function formatKindLabel(kind: 'video' | 'audio' | 'image'): string {
-  return kind.charAt(0).toUpperCase() + kind.slice(1);
+  return fpsTemplate.replace('{fps}', Number.isInteger(fps) ? String(fps) : fps.toFixed(2));
 }
 
 function templateText(value: unknown): string {
@@ -111,13 +119,9 @@ const InspectorBody = memo(function InspectorBody({
   | 'editingDisabled'
   | 'audioTracks'
 >) {
+  const { t } = useI18n();
   if (!project) {
-    return (
-      <EmptyState
-        title="No project open"
-        description="Clip and stage properties appear here once a project is loaded."
-      />
-    );
+    return <EmptyState title={t('right.noProject')} description={t('right.noProjectDesc')} />;
   }
 
   if (activeSelectionContext === 'timeline' && timelineSelection.length > 0) {
@@ -126,8 +130,8 @@ const InspectorBody = memo(function InspectorBody({
       return (
         <div className="kator-inspector-stack">
           <EmptyState
-            title="Selection cleared"
-            description="The previously selected timeline item is no longer present in this revision."
+            title={t('right.selectionCleared')}
+            description={t('right.selectionClearedDesc')}
           />
         </div>
       );
@@ -141,13 +145,13 @@ const InspectorBody = memo(function InspectorBody({
       return (
         <div className="kator-inspector-stack">
           <div className="kator-section kator-section--divided kator-section--first">
-            <span className="kator-section-label">Selection</span>
+            <span className="kator-section-label">{t('right.selection')}</span>
             <dl className="kator-kv-list">
-              <dt>Clips</dt>
-              <dd>{selectedClips.length} selected (mixed values)</dd>
-              <dt>Tracks</dt>
+              <dt>{t('right.clips')}</dt>
+              <dd>{t('right.selectedMixed', { count: selectedClips.length })}</dd>
+              <dt>{t('right.tracks')}</dt>
               <dd className="kator-num">{trackCount}</dd>
-              <dt>Total duration</dt>
+              <dt>{t('right.totalDuration')}</dt>
               <dd className="kator-num">
                 {formatTimecode(
                   secondsToRationalTime(
@@ -157,7 +161,7 @@ const InspectorBody = memo(function InspectorBody({
                   ),
                 )}
               </dd>
-              <dt>Revision</dt>
+              <dt>{t('right.revision')}</dt>
               <dd className="kator-num">{project.revision}</dd>
             </dl>
           </div>
@@ -190,13 +194,13 @@ const InspectorBody = memo(function InspectorBody({
           </div>
           <div className="kator-inspector-header__badges">
             {clip.locked ? (
-              <StatusBadge tone="warning" icon={<LockIcon size={12} />} label="Locked" />
+              <StatusBadge tone="warning" icon={<LockIcon size={12} />} label={t('right.locked')} />
             ) : null}
             {clip.missing ? (
               <StatusBadge
                 tone="danger"
                 icon={<AlertTriangleIcon size={12} />}
-                label="Missing media"
+                label={t('right.missingMedia')}
               />
             ) : null}
           </div>
@@ -214,19 +218,19 @@ const InspectorBody = memo(function InspectorBody({
           />
         ) : null}
 
-        <InspectorSection title="Timing">
+        <InspectorSection title={t('right.timing')}>
           <dl className="kator-kv-list">
-            <dt>Start</dt>
+            <dt>{t('right.start')}</dt>
             <dd className="kator-num">{formatTimecode(clip.startTime)}</dd>
-            <dt>End</dt>
+            <dt>{t('right.end')}</dt>
             <dd className="kator-num">{formatTimecode(clipEndTime)}</dd>
-            <dt>Duration</dt>
-            <dd className="kator-num">{clipDurationSec} s</dd>
+            <dt>{t('right.duration')}</dt>
+            <dd className="kator-num">{t('right.secondsShort', { value: clipDurationSec })}</dd>
           </dl>
         </InspectorSection>
 
         {clip.template && onSubmitEdit ? (
-          <InspectorSection title="Title">
+          <InspectorSection title={t('right.titleSection')}>
             <TemplateComposer
               key={`${clip.id}:${JSON.stringify(clip.template.props ?? null)}`}
               project={project}
@@ -238,20 +242,20 @@ const InspectorBody = memo(function InspectorBody({
               initialSubtitle={templateText(clip.template.props?.['subtitle'])}
               initialAnchor={templateText(clip.template.props?.['anchor']) || undefined}
               initialDurationSeconds={clipDurationSec}
-              submitLabel="Update title"
+              submitLabel={t('right.updateTitle')}
               onSubmitEdit={onSubmitEdit}
               disabled={editingDisabled || clip.locked}
             />
           </InspectorSection>
         ) : null}
 
-        <InspectorSection title="Details" defaultOpen={false}>
+        <InspectorSection title={t('right.details')} defaultOpen={false}>
           <dl className="kator-kv-list">
-            <dt>Track</dt>
+            <dt>{t('right.track')}</dt>
             <dd>{clip.trackId.toUpperCase()}</dd>
-            <dt>Clip ID</dt>
+            <dt>{t('right.clipId')}</dt>
             <dd title={clip.id}>{clip.id}</dd>
-            <dt>Revision</dt>
+            <dt>{t('right.revision')}</dt>
             <dd>{project.revision}</dd>
           </dl>
         </InspectorSection>
@@ -265,8 +269,8 @@ const InspectorBody = memo(function InspectorBody({
       return (
         <div className="kator-inspector-stack">
           <EmptyState
-            title="Selection cleared"
-            description="The previously selected media item is no longer present."
+            title={t('right.selectionCleared')}
+            description={t('right.selectionClearedMediaDesc')}
           />
         </div>
       );
@@ -275,10 +279,10 @@ const InspectorBody = memo(function InspectorBody({
       return (
         <div className="kator-inspector-stack">
           <div className="kator-section kator-section--divided kator-section--first">
-            <span className="kator-section-label">Selection</span>
+            <span className="kator-section-label">{t('right.selection')}</span>
             <dl className="kator-kv-list">
-              <dt>Items</dt>
-              <dd>{selectedMedia.length} media items (mixed values)</dd>
+              <dt>{t('right.items')}</dt>
+              <dd>{t('right.mediaSelectedMixed', { count: selectedMedia.length })}</dd>
             </dl>
           </div>
         </div>
@@ -287,6 +291,18 @@ const InspectorBody = memo(function InspectorBody({
     const media = selectedMedia[0]!;
     const MediaKindIcon =
       media.kind === 'audio' ? AudioWaveformIcon : media.kind === 'image' ? ImageIcon : FilmIcon;
+    const kindLabel =
+      media.kind === 'audio'
+        ? t('right.kind.audio')
+        : media.kind === 'image'
+          ? t('right.kind.image')
+          : t('right.kind.video');
+    const mediaStatusLabel =
+      media.status === 'ready'
+        ? t('right.ready')
+        : media.status === 'missing'
+          ? t('media.status.missing')
+          : t('media.status.unreadable');
     return (
       <div className="kator-inspector-stack">
         <div className="kator-inspector-header">
@@ -296,21 +312,25 @@ const InspectorBody = memo(function InspectorBody({
           </div>
           <StatusBadge
             tone={media.status === 'ready' ? 'success' : 'danger'}
-            label={media.status === 'ready' ? 'Ready' : media.status}
+            label={mediaStatusLabel}
           />
         </div>
 
-        <InspectorSection title="Properties">
+        <InspectorSection title={t('right.properties')}>
           <dl className="kator-kv-list">
-            <dt>Duration</dt>
+            <dt>{t('right.duration')}</dt>
             <dd className="kator-num">{media.durationSeconds.toFixed(2)}s</dd>
-            <dt>Frame rate</dt>
+            <dt>{t('right.fps')}</dt>
             <dd className="kator-num">
-              {formatMediaRate(media.timebaseNumerator, media.timebaseDenominator)}
+              {formatMediaRate(
+                media.timebaseNumerator,
+                media.timebaseDenominator,
+                t('header.fpsValue'),
+              )}
             </dd>
-            <dt>Type</dt>
-            <dd>{formatKindLabel(media.kind)}</dd>
-            <dt>Media ID</dt>
+            <dt>{t('right.type')}</dt>
+            <dd>{kindLabel}</dd>
+            <dt>{t('right.mediaId')}</dt>
             <dd className="kator-num">{media.id}</dd>
           </dl>
         </InspectorSection>
@@ -321,10 +341,7 @@ const InspectorBody = memo(function InspectorBody({
   return (
     <div className="kator-inspector-stack">
       <StageSettings project={project} onSubmitEdit={onSubmitEdit} disabled={editingDisabled} />
-      <EmptyState
-        title="Nothing selected"
-        description="Select a clip to change its framing, covered areas and sound."
-      />
+      <EmptyState title={t('right.nothingSelected')} description={t('right.nothingSelectedDesc')} />
     </div>
   );
 });
@@ -349,22 +366,29 @@ export const RightPanel = memo(function RightPanel({
   hasReviewableProposal,
   audioTracks,
 }: RightPanelProps) {
-  const available = transcriptSlot ? RIGHT_TABS : RIGHT_TABS.filter((t) => t.id !== 'transcript');
+  const { t } = useI18n();
+  const rightTabs: readonly TabItem<RightPanelTab>[] = RIGHT_TAB_DEFS.map((def) => ({
+    id: def.id,
+    label: t(def.labelKey),
+    panelId: def.panelId,
+    icon: def.icon,
+  }));
+  const available = transcriptSlot ? rightTabs : rightTabs.filter((tab) => tab.id !== 'transcript');
   const tabs: readonly TabItem<RightPanelTab>[] = hasReviewableProposal
-    ? available.map((t) => (t.id === 'review' ? { ...t, dot: true } : t))
+    ? available.map((tab) => (tab.id === 'review' ? { ...tab, dot: true } : tab))
     : available;
   return (
     <aside
       className="kator-side-panel kator-side-panel--right"
       style={width !== undefined ? { width: `${width}px` } : undefined}
-      aria-label="Inspector panel"
+      aria-label={t('right.panelAria')}
     >
       <div className="kator-right-panel__bar">
         <Tabs
           items={tabs}
           activeId={activeTab}
           onSelect={onTabChange}
-          ariaLabel="Inspector, subtitles, transcript and review tabs"
+          ariaLabel={t('right.tabsListAria')}
         />
         {activeTab === 'captions' && project && onScriptTableChange ? (
           <ToggleButton
@@ -372,11 +396,11 @@ export const RightPanel = memo(function RightPanel({
             pressed={Boolean(scriptTable)}
             onPressedChange={onScriptTableChange}
             className="kator-right-panel__table"
-            aria-label="Table"
-            title={scriptTable ? 'Back to the side list' : 'Work on subtitles in a wide table'}
+            aria-label={t('right.wideTable')}
+            title={scriptTable ? t('right.tableBackToList') : t('right.tableOpenWide')}
           >
             <ListIcon size={14} />
-            <span>Table</span>
+            <span>{t('right.wideTable')}</span>
           </ToggleButton>
         ) : null}
       </div>
@@ -408,7 +432,7 @@ export const RightPanel = memo(function RightPanel({
         hidden={activeTab !== 'captions'}
       >
         {captionsSlot ?? (
-          <EmptyState title="No project open" description="Open a project to write subtitles." />
+          <EmptyState title={t('right.noProject')} description={t('right.captionsEmptyDesc')} />
         )}
       </div>
 
@@ -432,10 +456,7 @@ export const RightPanel = memo(function RightPanel({
         hidden={activeTab !== 'review'}
       >
         {reviewSlot ?? (
-          <EmptyState
-            title="No pending proposals"
-            description="Staged agent proposals will appear here with base revision, clip diffs, and lock conflicts before apply."
-          />
+          <EmptyState title={t('review.emptyTitle')} description={t('review.emptyDesc')} />
         )}
       </div>
     </aside>

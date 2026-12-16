@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { MediaImportProgress } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
+import { useI18n } from '../i18n/index.js';
 import { FolderOpenIcon } from '../ui/icons.js';
 import { Button, CheckField, InlineError, Modal, Notice } from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
@@ -30,6 +31,7 @@ export function ImportDialog({
   progress,
   onImport,
 }: ImportDialogProps) {
+  const { t, tPlural } = useI18n();
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [place, setPlace] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,7 +52,9 @@ export function ImportDialog({
         return;
       }
       setNotice(
-        `Not imported, because Kator could not read ${outcome.unreadable.length === 1 ? 'it' : 'them'}: ${outcome.unreadable.join(', ')}.`,
+        tPlural('import.unreadable', outcome.unreadable.length, {
+          names: outcome.unreadable.join(', '),
+        }),
       );
     } catch (err) {
       setError(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
@@ -63,7 +67,10 @@ export function ImportDialog({
     setBusy(true);
     setError(null);
     try {
-      const paths = await invokeDesktop<string[]>('pick_media_files');
+      const paths = await invokeDesktop<string[]>('pick_media_files', {
+        title: t('native.pickMediaTitle'),
+        filterName: t('native.pickMediaFilter'),
+      });
       setBusy(false);
       await importPaths(paths);
     } catch (err) {
@@ -80,23 +87,27 @@ export function ImportDialog({
       onClose={() => {
         if (!busy) onClose();
       }}
-      title="Import media"
-      description="Link video, audio, and images from your computer. Originals stay in place."
+      title={t('import.title')}
+      description={t('import.description')}
       size="lg"
       className="kator-browser-dialog kator-import-dialog"
       footer={
         <>
           <CheckField
-            label="Place on the timeline, in the order chosen"
+            label={t('import.placeOnTimeline')}
             checked={placeOnTimeline}
             disabled={busy}
             onChange={setPlace}
           />
           <span className="kator-spacer kator-import-dialog__status" role="status">
             {busy && progress
-              ? `Reading ${progress.name} (${String(progress.done + 1)} of ${String(progress.total)})`
+              ? t('import.readingProgress', {
+                  name: progress.name,
+                  done: progress.done + 1,
+                  total: progress.total,
+                })
               : busy
-                ? 'Importing…'
+                ? t('import.importing')
                 : ''}
           </span>
           {desktopAvailable ? (
@@ -107,7 +118,7 @@ export function ImportDialog({
               onClick={() => void chooseNativeFiles()}
             >
               <FolderOpenIcon size={16} />
-              Choose files
+              {t('import.chooseFiles')}
             </Button>
           ) : null}
           <Button
@@ -117,7 +128,7 @@ export function ImportDialog({
             onClick={() => void importPaths(selected)}
           >
             <FolderOpenIcon size={16} />
-            {count === 0 ? 'Import' : `Import ${String(count)} ${count === 1 ? 'file' : 'files'}`}
+            {count === 0 ? t('import.action') : tPlural('import.actionCount', count)}
           </Button>
         </>
       }

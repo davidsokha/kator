@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { useI18n } from '../i18n/index.js';
 import { InlineError, Select, type SelectOption } from '../ui/primitives.js';
 import { InspectorSection } from './InspectorSection.js';
 import { planStageChange, type PlannedEdit } from './edit-planning.js';
@@ -7,17 +8,13 @@ import { stageOf, type StageSize, type WorkspaceProjectView } from './workspace-
 type PresetId =
   'original' | 'landscape' | 'vertical' | 'square' | 'portrait' | 'classic' | 'custom';
 
-const PRESETS: readonly {
-  id: Exclude<PresetId, 'original' | 'custom'>;
-  label: string;
-  size: StageSize;
-}[] = [
-  { id: 'landscape', label: 'Landscape 16:9', size: { width: 1920, height: 1080 } },
-  { id: 'vertical', label: 'Vertical 9:16', size: { width: 1080, height: 1920 } },
-  { id: 'square', label: 'Square 1:1', size: { width: 1080, height: 1080 } },
-  { id: 'portrait', label: 'Portrait 4:5', size: { width: 1080, height: 1350 } },
-  { id: 'classic', label: 'Classic 4:3', size: { width: 1440, height: 1080 } },
-];
+const PRESETS = [
+  { id: 'landscape', labelKey: 'stage.preset.landscape', size: { width: 1920, height: 1080 } },
+  { id: 'vertical', labelKey: 'stage.preset.vertical', size: { width: 1080, height: 1920 } },
+  { id: 'square', labelKey: 'stage.preset.square', size: { width: 1080, height: 1080 } },
+  { id: 'portrait', labelKey: 'stage.preset.portrait', size: { width: 1080, height: 1350 } },
+  { id: 'classic', labelKey: 'stage.preset.classic', size: { width: 1440, height: 1080 } },
+] as const;
 
 const sameSize = (a: StageSize, b: StageSize) => a.width === b.width && a.height === b.height;
 const sizeText = (s: StageSize) => `${String(s.width)} × ${String(s.height)}`;
@@ -34,6 +31,7 @@ export interface StageSettingsProps {
  * saves a new revision. Footage keeps its framing and is fitted inside the stage.
  */
 export function StageSettings({ project, onSubmitEdit, disabled = false }: StageSettingsProps) {
+  const { t } = useI18n();
   const stage = stageOf(project);
   const original = project.originalStage ?? null;
   const [width, setWidth] = useState(String(stage.width));
@@ -55,11 +53,19 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
 
   const options: SelectOption<PresetId>[] = [
     ...(original
-      ? [{ value: 'original' as const, label: `Original · ${sizeText(original)}` }]
+      ? [
+          {
+            value: 'original' as const,
+            label: t('stage.preset.original', { size: sizeText(original) }),
+          },
+        ]
       : []),
-    ...PRESETS.map((p) => ({ value: p.id, label: `${p.label} · ${sizeText(p.size)}` })),
+    ...PRESETS.map((p) => ({
+      value: p.id,
+      label: `${t(p.labelKey)} · ${sizeText(p.size)}`,
+    })),
     ...(presetId === 'custom'
-      ? [{ value: 'custom' as const, label: `Custom · ${sizeText(stage)}` }]
+      ? [{ value: 'custom' as const, label: t('stage.preset.custom', { size: sizeText(stage) }) }]
       : []),
   ];
 
@@ -103,9 +109,9 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
   }
 
   return (
-    <InspectorSection title="Stage">
+    <InspectorSection title={t('stage.title')}>
       <Select
-        ariaLabel="Stage size"
+        ariaLabel={t('stage.sizeAria')}
         value={presetId}
         options={options}
         onChange={onPresetChange}
@@ -114,11 +120,11 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
       />
       <div className="kator-field-pair">
         <label className="kator-field-box">
-          <span className="kator-field-box__note">W</span>
+          <span className="kator-field-box__note">{t('stage.widthLabel')}</span>
           <input
             className="kator-num"
             inputMode="numeric"
-            aria-label="Stage width in pixels"
+            aria-label={t('stage.widthAria')}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errorId : undefined}
             value={width}
@@ -127,14 +133,14 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
             onBlur={commitFields}
             onKeyDown={onFieldKeyDown}
           />
-          <span className="kator-field-box__note">px</span>
+          <span className="kator-field-box__note">{t('stage.unitPx')}</span>
         </label>
         <label className="kator-field-box">
-          <span className="kator-field-box__note">H</span>
+          <span className="kator-field-box__note">{t('stage.heightLabel')}</span>
           <input
             className="kator-num"
             inputMode="numeric"
-            aria-label="Stage height in pixels"
+            aria-label={t('stage.heightAria')}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errorId : undefined}
             value={height}
@@ -143,15 +149,13 @@ export function StageSettings({ project, onSubmitEdit, disabled = false }: Stage
             onBlur={commitFields}
             onKeyDown={onFieldKeyDown}
           />
-          <span className="kator-field-box__note">px</span>
+          <span className="kator-field-box__note">{t('stage.unitPx')}</span>
         </label>
       </div>
       {error ? (
         <InlineError id={errorId}>{error}</InlineError>
       ) : (
-        <p className="kator-stage-settings__note">
-          Footage keeps its framing and is fitted inside the stage.
-        </p>
+        <p className="kator-stage-settings__note">{t('stage.note')}</p>
       )}
     </InspectorSection>
   );

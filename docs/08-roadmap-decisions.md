@@ -472,3 +472,21 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 **Consequences and open items:** the extended profile is configuration, not a UI setting. A source that needs more than 2 GiB still fails early with a clear message. Build time on an unloaded machine is still to be measured. The combined cache budget across all derived artifact types remains deferred to native resource governance ([ADR-D01](adr-d01-native-desktop.md)); this decision only raises the proxy ceiling by choice.
 
 **Revisit:** when a source exceeds the extended profile, when measured build time on an unloaded machine is still too long to start editing, or when multi-hour footage needs segmented proxies.
+
+## ADR-L10N-01 — Multi-language UI localization with Khmer first (2026-12-16)
+
+**Status:** Owner-directed localization track (2026-12-16) proceeding without blocking or relaxing Gate 6 acceptance, thresholds, or the 40 approved `en-US` visual baselines. No new workspace package or third-party i18n dependency is introduced.
+
+**Problem:** [Project lifecycle §5](11-project-lifecycle.md#5-language-and-portability) kept Phase 0 English-first while requiring translatable UI separation and Khmer readiness. With the Short-Drama → Khmer Reel flagship workflow ([ADR-P1-01](#adr-p1-01--short-drama-reel-editing-in-the-existing-composition-and-export-path)) and experimental desktop shell active, Khmer (`km`) editors need a native Khmer interface and keyboard-layout-resilient shortcuts without altering persisted canonical compositions, server authority, or Phase 0 visual baselines.
+
+**Decision:**
+
+- **Typed in-repo i18n in `apps/web/src/i18n/`.** Bundle offline locale catalogs (`en` and `km` first) with compile-time key/placeholder checks and standard browser `Intl.PluralRules`, `Intl.NumberFormat`, `Intl.DateTimeFormat`, and `Intl.Segmenter` APIs. No remote translation fetch and no third-party i18n runtime dependency.
+- **Transient user preference.** Store `LocalePreference` (`'system' | 'en' | 'km'`) in `localStorage` under `kator.settings.locale` (matching `kator.settings.theme`), defaulting to `'en'` when unset or when system locale is not Khmer, and applying `document.documentElement.lang` pre-paint. Switching languages never writes `film.html`, `project.json`, or Git revisions.
+- **Canonical invariants preserved.** Composition serialization, `EditCommand` payloads, template IDs/rendering (`Inter-SemiBold.ttf`), server error codes, diagnostic closed enums, and user-authored captions/transcripts stay invariant and are never auto-translated. Server/Core error codes and structured conflicts are mapped to localized prose in `apps/web`.
+- **Khmer typography and Western numerals.** Bundle `NotoSansKhmer-Regular.ttf` (400) alongside `NotoSansKhmer-Bold.ttf` (700) from the same audited `fonts-noto-core` OFL-1.1 source (`apps/server/assets/fonts/`), scoped via `unicode-range` so Latin rendering and `en-US` visual baselines remain unchanged. Apply `:root:lang(km)` line-height adjustments (`--kator-line-height-tight` / `--kator-line-height-ui`) to avoid vertical clipping of Khmer subscripts, and format all editor numbers/timecodes with Western digits (`km-u-nu-latn`, `0–9`) per owner decision.
+- **Physical-key fallback for non-Latin keyboards.** Editing shortcuts match `event.key` first and fall back to `event.code` (`KeyS`, `KeyI`, `KeyQ`, `KeyW`, `KeyZ`, `KeyY`, etc.) when OS keyboard layouts emit non-Latin characters outside text inputs.
+
+**Consequences and open items:** Native human linguistic review of the `km` catalog, full panel-by-panel extraction across all remaining views, and localized Windows NSIS installer strings remain incremental work items until complete; missing keys fall back safely to `en`.
+
+**Revisit:** when adding a third UI language, adopting an external translation workflow (`.po`/XLIFF), or expanding Phase 0 templates beyond Latin `Inter-SemiBold.ttf`.

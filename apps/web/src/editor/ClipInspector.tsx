@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ClipFraming, ClipMask } from '@kator/contracts';
 import { DEFAULT_FRAMING, FRAMING_ZOOM_MAX, FRAMING_ZOOM_MIN, MAX_CLIP_MASKS } from '@kator/core';
+import { useI18n } from '../i18n/index.js';
 import { PlusIcon, TrashIcon } from '../ui/icons.js';
 import {
   Button,
@@ -56,6 +57,7 @@ export function ClipInspector({
   onSubmitEdit,
   audioTracks,
 }: ClipInspectorProps) {
+  const { t } = useI18n();
   const media = project.media.find((item) => item.id === clip.mediaId);
   const framing = clip.framing ?? DEFAULT_FRAMING;
   const masks = clip.masks ?? [];
@@ -87,7 +89,7 @@ export function ClipInspector({
     <>
       {hasPicture && media?.width ? (
         <InspectorSection
-          title="Framing"
+          title={t('inspector.framing')}
           actions={
             <Button
               size="sm"
@@ -95,22 +97,22 @@ export function ClipInspector({
               disabled={locked || !clip.framing}
               onClick={() => send(planFraming([clip.id], null))}
             >
-              Reset
+              {t('common.reset')}
             </Button>
           }
         >
           <Segmented
-            ariaLabel="Framing"
+            ariaLabel={t('inspector.framing')}
             value={framing.mode}
             disabled={locked}
             options={[
-              { value: 'fit', label: 'Whole picture' },
-              { value: 'fill', label: 'Fill frame' },
+              { value: 'fit', label: t('inspector.wholePicture') },
+              { value: 'fill', label: t('inspector.fillFrame') },
             ]}
             onChange={(mode) => commitFraming({ ...framing, mode, zoom: 1, x: 0, y: 0 })}
           />
           <RangeField
-            label="Zoom"
+            label={t('inspector.zoom')}
             value={Math.round(framing.zoom * 100)}
             min={FRAMING_ZOOM_MIN * 100}
             max={Math.min(400, FRAMING_ZOOM_MAX * 100)}
@@ -123,14 +125,14 @@ export function ClipInspector({
           <div className="kator-field-pair">
             {(
               [
-                ['X', 'Left–right', 'x'],
-                ['Y', 'Up–down', 'y'],
+                [t('inspector.axisX'), t('inspector.leftRight'), 'x'],
+                [t('inspector.axisY'), t('inspector.upDown'), 'y'],
               ] as const
             ).map(([label, name, axis]) => (
               <NumberField
                 key={axis}
                 label={label}
-                ariaLabel={`${name}, exact value`}
+                ariaLabel={t('common.exactValue', { label: name })}
                 value={Math.round(framing[axis] * 1000) / 10}
                 digits={1}
                 min={-150}
@@ -142,7 +144,7 @@ export function ClipInspector({
               />
             ))}
           </div>
-          <p className="kator-inspector-hint">Drag the picture in the preview to move it.</p>
+          <p className="kator-inspector-hint">{t('inspector.dragHint')}</p>
           {siblings.length > 0 ? (
             <Button
               size="sm"
@@ -157,7 +159,9 @@ export function ClipInspector({
                 )
               }
             >
-              {`Use on ${siblings.length === 1 ? 'the other clip' : `all ${String(siblings.length + 1)} clips`} on this track`}
+              {siblings.length === 1
+                ? t('inspector.useFramingOther')
+                : t('inspector.useFramingAll', { count: siblings.length + 1 })}
             </Button>
           ) : null}
         </InspectorSection>
@@ -165,7 +169,7 @@ export function ClipInspector({
 
       {hasPicture && media?.width ? (
         <InspectorSection
-          title="Covered areas"
+          title={t('inspector.coveredAreas')}
           defaultOpen={masks.length > 0}
           actions={
             <Button
@@ -186,26 +190,24 @@ export function ClipInspector({
               }
             >
               <PlusIcon size={14} />
-              <span>Cover subtitles</span>
+              <span>{t('inspector.coverSubtitles')}</span>
             </Button>
           }
         >
           {masks.length === 0 ? (
-            <p className="kator-inspector-hint">
-              Hide subtitles or a logo that are part of the picture.
-            </p>
+            <p className="kator-inspector-hint">{t('inspector.coverHintEmpty')}</p>
           ) : (
             <>
               <ul className="kator-mask-list">
                 {masks.map((mask, index) => (
                   <li key={index} className="kator-mask-list__row">
                     <Segmented
-                      ariaLabel={`Covered area ${String(index + 1)} style`}
+                      ariaLabel={t('inspector.maskStyleAria', { index: index + 1 })}
                       value={mask.mode}
                       disabled={locked}
                       options={[
-                        { value: 'blur', label: 'Blur' },
-                        { value: 'solid', label: 'Black' },
+                        { value: 'blur', label: t('inspector.maskBlur') },
+                        { value: 'solid', label: t('inspector.maskBlack') },
                       ]}
                       onChange={(mode) =>
                         send(
@@ -230,8 +232,8 @@ export function ClipInspector({
                       }
                     />
                     <IconButton
-                      aria-label={`Remove covered area ${String(index + 1)}`}
-                      title="Remove"
+                      aria-label={t('inspector.maskRemoveAria', { index: index + 1 })}
+                      title={t('common.remove')}
                       disabled={locked}
                       onClick={() =>
                         send(
@@ -247,7 +249,7 @@ export function ClipInspector({
                   </li>
                 ))}
               </ul>
-              <p className="kator-inspector-hint">Drag or resize the outline in the preview.</p>
+              <p className="kator-inspector-hint">{t('inspector.maskDragHint')}</p>
               {siblings.length > 0 ? (
                 <Button
                   size="sm"
@@ -257,7 +259,9 @@ export function ClipInspector({
                     send(planMasks(siblings.map((other) => other.id).slice(0, 100), masks))
                   }
                 >
-                  {`Cover ${siblings.length === 1 ? 'the other clip' : `all ${String(siblings.length + 1)} clips`} the same way`}
+                  {siblings.length === 1
+                    ? t('inspector.maskApplyOther')
+                    : t('inspector.maskApplyAll', { count: siblings.length + 1 })}
                 </Button>
               ) : null}
             </>
@@ -266,14 +270,14 @@ export function ClipInspector({
       ) : null}
 
       {hasSound ? (
-        <InspectorSection title="Sound">
+        <InspectorSection title={t('inspector.sound')}>
           {audioTracks &&
           media?.kind === 'video' &&
           (media.container === 'matroska' || media.audioStreamIndex !== undefined) ? (
             <AudioTrackSection media={media} api={audioTracks} disabled={disabled} />
           ) : null}
           <RangeField
-            label="Volume"
+            label={t('inspector.volume')}
             value={volume}
             min={0}
             max={100}
@@ -284,7 +288,7 @@ export function ClipInspector({
             onCommit={(next) => send(planClipAudio(clip.id, next, duckOthers))}
           />
           <CheckField
-            label="Lower other tracks while this plays"
+            label={t('inspector.duckOthers')}
             checked={duckOthers !== null}
             disabled={locked}
             onChange={(on) => send(planClipAudio(clip.id, volume, on ? DEFAULT_DUCK : null))}
@@ -314,6 +318,7 @@ function MaskFields({
   readonly disabled: boolean;
   readonly onCommit: (mask: ClipMask) => void;
 }) {
+  const { t } = useI18n();
   const fields = [
     ['X', 'x'],
     ['Y', 'y'],
@@ -326,7 +331,7 @@ function MaskFields({
         <NumberField
           key={key}
           label={label}
-          ariaLabel={`Covered area ${String(index + 1)} ${key}, percent`}
+          ariaLabel={t('inspector.maskFieldAria', { index: index + 1, axis: key })}
           value={Math.round(mask[key] * 100)}
           disabled={disabled}
           onCommit={(percent) => {
@@ -354,10 +359,11 @@ function DuckLevel({
   readonly disabled: boolean;
   readonly onCommit: (level: number) => void;
 }) {
+  const { t } = useI18n();
   const [value, setValue] = useState(level);
   return (
     <RangeField
-      label="Others at"
+      label={t('inspector.othersAt')}
       value={value}
       min={0}
       max={100}
