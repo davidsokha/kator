@@ -1468,7 +1468,7 @@ export function App() {
               ? [...projectSnap.checkpoints].reverse()
               : [...projectSnap.checkpoints].reverse().slice(0, 8)
             ).map((cp) => {
-              const isCurrent = cp.revisionId === projectSnap.metadata.revision;
+              const isCurrent = cp.revisionId === projectSnap.metadata.activeRevision;
               return (
                 <div key={cp.checkpointId} className="kator-checkpoints__row">
                   <span className="kator-num kator-checkpoints__rev">
