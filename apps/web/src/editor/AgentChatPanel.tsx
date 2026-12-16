@@ -158,10 +158,26 @@ export function formatWorkedSummary(durationMs: number | undefined, steps: numbe
   return parts.join(' · ');
 }
 
-function formatUsage(usage: AgentUsageMetrics): string {
+function formatTokenCount(n: number | null | undefined): string {
+  if (typeof n !== 'number') return 'unavailable';
+  if (n < 1000) return String(n);
+  return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k`;
+}
+
+/**
+ * This turn's tokens. Cached prompt tokens are shown apart from new ones: every model call sends
+ * the whole conversation again, and most of it comes from the provider's cache at a fraction of
+ * the price, so one combined figure overstates what a turn cost.
+ */
+export function formatUsage(usage: AgentUsageMetrics): string {
   if (!usage.available) return 'Token usage unavailable';
-  const fmt = (n: number | null | undefined) => (typeof n === 'number' ? String(n) : 'unavailable');
-  return `Tokens: ${fmt(usage.inputTokens)} in, ${fmt(usage.outputTokens)} out`;
+  const output = `${formatTokenCount(usage.outputTokens)} out`;
+  const cached = usage.cachedInputTokens;
+  if (typeof usage.inputTokens === 'number' && typeof cached === 'number' && cached > 0) {
+    const fresh = Math.max(0, usage.inputTokens - cached);
+    return `Tokens: ${formatTokenCount(fresh)} new + ${formatTokenCount(cached)} cached in, ${output}`;
+  }
+  return `Tokens: ${formatTokenCount(usage.inputTokens)} in, ${output}`;
 }
 
 const PROPOSAL_STATUS_TEXT: Record<ProposalRecord['status'], string> = {

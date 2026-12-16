@@ -986,6 +986,8 @@ export function buildNativeTurnResult(input: {
   readonly exitCode: number | null;
   readonly latencyMs: number;
   readonly inputTokens: number | null;
+  /** The part of `inputTokens` read from the provider's prompt cache. */
+  readonly cachedInputTokens?: number | null;
   readonly outputTokens: number | null;
   readonly costUsd?: number | null;
   /** Only when the provider's conversation store outlives this process. */
@@ -1006,6 +1008,7 @@ export function buildNativeTurnResult(input: {
     usage: {
       available,
       inputTokens: input.inputTokens,
+      cachedInputTokens: input.cachedInputTokens ?? null,
       outputTokens: input.outputTokens,
       estimatedCostUsd: input.costUsd ?? null,
       latencyMs: input.latencyMs,

@@ -7,6 +7,7 @@ import type { SessionSnapshotResponse } from '../agent-client.js';
 import {
   AgentChatPanel,
   formatWorkedDuration,
+  formatUsage,
   formatWorkedSummary,
   turnReply,
   type AgentChatPanelProps,
@@ -88,6 +89,23 @@ describe('worked summary', () => {
     expect(formatWorkedDuration(undefined)).toBeNull();
     expect(formatWorkedSummary(undefined, 3)).toBe('Worked · 3 steps');
     expect(formatWorkedSummary(3100, 1)).toBe('Worked 3s · 1 step');
+  });
+
+  it('shows cached prompt tokens apart from new ones, compactly', () => {
+    const usage = { available: true, estimatedCostUsd: null, latencyMs: null };
+    expect(
+      formatUsage({ ...usage, inputTokens: 56_336, cachedInputTokens: 37_454, outputTokens: 125 }),
+    ).toBe('Tokens: 19k new + 37k cached in, 125 out');
+    expect(
+      formatUsage({ ...usage, inputTokens: 1_234, cachedInputTokens: 0, outputTokens: 640 }),
+    ).toBe('Tokens: 1.2k in, 640 out');
+    // Records written before cached tokens were reported keep the plain total.
+    expect(formatUsage({ ...usage, inputTokens: 900, outputTokens: null })).toBe(
+      'Tokens: 900 in, unavailable out',
+    );
+    expect(formatUsage({ ...usage, available: false, inputTokens: null, outputTokens: null })).toBe(
+      'Token usage unavailable',
+    );
   });
 });
 

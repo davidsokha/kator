@@ -244,6 +244,8 @@ export class ClaudeCliAdapter implements ProviderAdapter {
             : (number(usage['input_tokens']) ?? 0) +
               (number(usage['cache_creation_input_tokens']) ?? 0) +
               (number(usage['cache_read_input_tokens']) ?? 0),
+        cachedInputTokens:
+          number(usage['input_tokens']) === null ? null : number(usage['cache_read_input_tokens']),
         outputTokens: number(usage['output_tokens']),
         // The CLI's own estimate; a subscription sign-in is not billed per request.
         costUsd: number(final['total_cost_usd']),

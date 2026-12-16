@@ -422,7 +422,12 @@ const next = () => {
   if (step) return send({ id: step.id, method: 'item/tool/call', params: { threadId: thread, turnId: turn, callId: step.id, tool: step.tool, arguments: step.args } });
   send({ method: 'item/agentMessage/delta', params: { delta: 'Done.' } });
   send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: 'Done.' } } });
-  send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 210, outputTokens: 48 } } } });
+  if (!resumed) send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 210, outputTokens: 48 } } } });
+  else {
+    // Thread totals include the first turn (210 in, 48 out); each update also names its request.
+    send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 1210, cachedInputTokens: 800, outputTokens: 58 }, last: { inputTokens: 1000, cachedInputTokens: 800, outputTokens: 10 } } } });
+    send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 2410, cachedInputTokens: 1900, outputTokens: 70 }, last: { inputTokens: 1200, cachedInputTokens: 1100, outputTokens: 12 } } } });
+  }
   send({ method: 'turn/completed', params: { threadId: thread, turn: { id: turn, status: 'completed' } } });
 };
 for await (const line of readline.createInterface({ input: process.stdin })) {
@@ -644,6 +649,10 @@ await input.next();
       const codexResumed = await sm.waitForSessionSettled(codexSess.sessionId);
       expect(codexResumed.status).toBe('completed');
       expect(codexResumed.threadId).toBe('codex-thread-99');
+      // This turn only, not the thread's running total, with the cached part reported.
+      expect(codexResumed.usage.inputTokens).toBe(2200);
+      expect(codexResumed.usage.cachedInputTokens).toBe(1900);
+      expect(codexResumed.usage.outputTokens).toBe(22);
       expect(
         fs
           .readFileSync(codexLog, 'utf8')
@@ -710,6 +719,7 @@ await input.next();
       expect(claudeResumed.threadId).toBe(claudeDone.threadId);
       // Cached prompt tokens count as input.
       expect(claudeResumed.usage.inputTokens).toBe(1106);
+      expect(claudeResumed.usage.cachedInputTokens).toBe(1000);
       expect(claudeResumed.usage.outputTokens).toBe(20);
       const resumedArgv = fs
         .readFileSync(claudeLog, 'utf8')

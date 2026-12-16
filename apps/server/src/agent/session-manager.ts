@@ -711,6 +711,7 @@ export class SessionManager {
         this.emit(session.sessionId, 'usage.recorded', {
           available: result.usage.available,
           inputTokens: result.usage.inputTokens,
+          cachedInputTokens: result.usage.cachedInputTokens ?? null,
           outputTokens: result.usage.outputTokens,
         });
         this.emit(session.sessionId, 'session.completed', {

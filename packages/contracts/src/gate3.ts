@@ -311,7 +311,13 @@ export interface ProposalRecord {
 
 export interface AgentUsageMetrics {
   readonly available: boolean;
+  /** All prompt tokens of the turn, cached ones included. */
   readonly inputTokens: number | null;
+  /**
+   * The part of `inputTokens` served from the provider's prompt cache (billed at a fraction of
+   * new input). Absent on records written before it was reported; null when not reported.
+   */
+  readonly cachedInputTokens?: number | null;
   readonly outputTokens: number | null;
   readonly estimatedCostUsd: number | null;
   readonly latencyMs: number | null;
