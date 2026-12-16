@@ -11,7 +11,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ProviderKind } from '@kator/contracts';
 import { ServerOperationError } from '../project/project-manager.js';
-import { buildScrubbedProviderEnv, type OsSandboxMode } from './provider-adapter.js';
+import {
+  buildScrubbedProviderEnv,
+  type LocalProviderProfile,
+  type OsSandboxMode,
+} from './provider-adapter.js';
 
 export interface SandboxLaunchSpec {
   readonly command: string;
@@ -85,7 +89,26 @@ export function detectBubblewrapSupport(forceRefresh = false): boolean {
   return cachedBwrapSupport;
 }
 
-function resolveExecutableOnPath(command: string, pathEnv: string | undefined): string | null {
+function isDirectory(target: string): boolean {
+  try {
+    return fs.statSync(target).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isFile(target: string): boolean {
+  try {
+    return fs.statSync(target).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function resolveExecutableOnPath(
+  command: string,
+  pathEnv: string | undefined,
+): string | null {
   if (path.isAbsolute(command) || command.includes(path.sep)) {
     return fs.existsSync(command) ? path.resolve(command) : null;
   }
@@ -158,6 +181,7 @@ export function prepareProviderSandbox(input: {
   readonly allowLiveExecution: boolean;
   readonly hostEnv?: NodeJS.ProcessEnv;
   readonly dockerRuntime?: ProviderDockerRuntime | undefined;
+  readonly localProfile?: LocalProviderProfile | undefined;
   readonly acceptProviderBillingRisk?: boolean | undefined;
   readonly mounts?: readonly SandboxMount[] | undefined;
   /**
@@ -168,6 +192,7 @@ export function prepareProviderSandbox(input: {
 }): PreparedProviderSandbox {
   const hostEnv = input.hostEnv ?? process.env;
   const docker = input.dockerRuntime;
+  const localProfile = input.localProfile;
   const mounts = input.mounts ?? [];
   for (const mount of mounts) {
     if (
@@ -181,15 +206,49 @@ export function prepareProviderSandbox(input: {
   // Native sign-in: the provider's own profile volume. API-key mode stays an explicit opt-in.
   const profileVolume = docker?.profileVolumes?.[input.provider];
   const nativeProfile = Boolean(profileVolume);
-  if (nativeProfile && input.passProviderAuthEnv) {
+  if ((nativeProfile || localProfile) && input.passProviderAuthEnv) {
     throw new ServerOperationError(
       'PERMISSION_DENIED',
       'Native sign-in never forwards a provider API key',
       403,
     );
   }
+  if (localProfile) {
+    if (docker) {
+      throw new ServerOperationError(
+        'PERMISSION_DENIED',
+        'A local provider profile cannot be combined with the Docker gateway',
+        403,
+      );
+    }
+    if (localProfile.kind !== input.provider) {
+      throw new ServerOperationError(
+        'PERMISSION_DENIED',
+        'Local provider profile does not match the provider',
+        403,
+      );
+    }
+    if (!path.isAbsolute(localProfile.configDir) || !isDirectory(localProfile.configDir)) {
+      throw new ServerOperationError(
+        'PROVIDER_UNAVAILABLE',
+        'Local provider sign-in folder is missing',
+        400,
+      );
+    }
+    if (
+      localProfile.configFile !== undefined &&
+      (!path.isAbsolute(localProfile.configFile) || !isFile(localProfile.configFile))
+    ) {
+      throw new ServerOperationError(
+        'PROVIDER_UNAVAILABLE',
+        'Local provider configuration file is missing',
+        400,
+      );
+    }
+  }
   if (
     input.allowLiveExecution &&
+    !localProfile &&
     (!docker ||
       docker.offlineFixture ||
       (!nativeProfile && (!input.acceptProviderBillingRisk || !input.passProviderAuthEnv)))
@@ -202,7 +261,7 @@ export function prepareProviderSandbox(input: {
   }
   if (docker) assertProviderDockerRuntime(docker);
   const credentialName = input.provider === 'codex' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY';
-  if (input.allowLiveExecution && !nativeProfile && !hostEnv[credentialName]) {
+  if (input.allowLiveExecution && !nativeProfile && !localProfile && !hostEnv[credentialName]) {
     throw new ServerOperationError(
       'PROVIDER_CONSENT_REQUIRED',
       'Dedicated provider API key required',
@@ -221,6 +280,13 @@ export function prepareProviderSandbox(input: {
     useOsSandbox = true;
   } else if (!docker && input.osSandboxMode === 'auto') {
     useOsSandbox = detectBubblewrapSupport();
+  }
+  if (localProfile && !useOsSandbox) {
+    throw new ServerOperationError(
+      'PERMISSION_DENIED',
+      'Local provider profiles require OS-level sandbox containment (bubblewrap)',
+      403,
+    );
   }
 
   const sandboxParent = path.join(input.runtimeDir, 'sandboxes');
@@ -377,7 +443,7 @@ export function prepareProviderSandbox(input: {
           {
             homeDir: containerHomeDir,
             tmpDir: containerTmpDir,
-            configDir: containerConfigDir,
+            ...(localProfile ? {} : { configDir: containerConfigDir }),
             pathOverride: useOsSandbox
               ? '/sandbox/bin:/sandbox/node/bin:/usr/local/bin:/usr/bin:/bin'
               : undefined,
@@ -607,6 +673,14 @@ export function prepareProviderSandbox(input: {
         );
         for (const mount of mounts) {
           bwrapArgs.push(mount.writable ? '--bind' : '--ro-bind', mount.source, mount.target);
+        }
+        if (localProfile) {
+          const profileTarget =
+            localProfile.kind === 'codex' ? '/sandbox/home/.codex' : '/sandbox/home/.claude';
+          bwrapArgs.push('--bind', localProfile.configDir, profileTarget);
+          if (localProfile.configFile) {
+            bwrapArgs.push('--bind', localProfile.configFile, '/sandbox/home/.claude.json');
+          }
         }
 
         let containerCommand = '';

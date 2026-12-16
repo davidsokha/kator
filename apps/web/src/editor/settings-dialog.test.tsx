@@ -106,23 +106,163 @@ describe('SettingsDialog in EditorShell', () => {
     expect(within(dialog).getByText('Settings')).toBeTruthy();
   });
 
-  it('validates loopback URLs, supports draft discard, and blocks apply while busy', () => {
-    expect(validateLoopbackServerUrl('https://evil.example:4173').ok).toBe(false);
-    expect(validateLoopbackServerUrl('http://127.0.0.1:4173/extra').ok).toBe(true);
-
-    const onApply = vi.fn(async () => {});
+  it('asks for a project on Providers and never for a server address or token', () => {
     const agentSettings: AgentSettingsConfig = {
       serverUrl: 'http://127.0.0.1:4173',
-      projectId: 'proj-settings',
-      token: 'secret-token',
+      provider: null,
+      model: '',
+      providerOptions: [],
+      connected: false,
+      serverReachable: true,
+      busyReason: null,
+    };
+    render(
+      <EditorShell
+        agentSettings={agentSettings}
+        requestedSettings={{ section: 'agents', seq: 1 }}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).getByText('No project open')).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        'Open a project to choose the provider and model its agent will use.',
+      ),
+    ).toBeTruthy();
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Server URL' })).toBeNull();
+    expect(
+      within(dialog).queryByRole('textbox', { hidden: true, name: 'Capability token' }),
+    ).toBeNull();
+  });
+
+  it('explains an empty provider list instead of offering controls', () => {
+    const agentSettings: AgentSettingsConfig = {
+      serverUrl: 'http://127.0.0.1:4173',
+      provider: null,
+      model: '',
+      providerOptions: [],
+      connected: true,
+      serverReachable: true,
+      busyReason: null,
+    };
+    render(
+      <EditorShell
+        agentSettings={agentSettings}
+        requestedSettings={{ section: 'agents', seq: 1 }}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).getByText('No provider available')).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        'Kator did not find a signed-in Claude Code or Codex CLI that it can run on this computer. Install one and sign in with its own login, then restart Kator.',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(dialog).queryByRole('combobox', { hidden: true, name: 'Agent provider' }),
+    ).toBeNull();
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
+  });
+
+  it('keeps the automatic server status separate from the provider choices', () => {
+    const agentSettings: AgentSettingsConfig = {
+      serverUrl: 'http://127.0.0.1:4173',
       provider: 'mock',
       model: 'mock-v1',
-      providerOptions: [{ value: 'mock', label: 'Mock' }],
+      providerOptions: [{ value: 'mock', label: 'Mock (CI)' }],
       connected: true,
+      serverReachable: true,
       busyReason: null,
-      onApply,
     };
+    render(
+      <EditorShell
+        initialProject={PROJECT}
+        agentSettings={agentSettings}
+        requestedSettings={{ section: 'agents', seq: 1 }}
+      />,
+    );
 
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).getByText('Runs on this computer and sends nothing out.')).toBeTruthy();
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Server URL' })).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Server' }));
+    expect(
+      within(dialog).getByText(
+        'Kator connects to its local server automatically. There is nothing to configure here.',
+      ),
+    ).toBeTruthy();
+    expect(within(dialog).getByText('http://127.0.0.1:4173')).toBeTruthy();
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
+    expect(within(dialog).queryByRole('combobox', { hidden: true })).toBeNull();
+  });
+
+  it('shows reported reasoning levels and applies reasoning changes', () => {
+    const onReasoningChange = vi.fn();
+    const agentSettings: AgentSettingsConfig = {
+      serverUrl: 'http://127.0.0.1:4173',
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      modelOptions: [
+        {
+          id: 'claude-opus-5-5',
+          label: 'Claude Opus 5.5',
+          isDefault: true,
+          defaultReasoningEffort: 'medium',
+          reasoningEfforts: [
+            { id: 'low', label: 'Low' },
+            { id: 'medium', label: 'Medium' },
+            { id: 'high', label: 'High' },
+          ],
+        },
+      ],
+      reasoningEffort: 'medium',
+      reasoningOptions: [
+        { id: 'low', label: 'Low' },
+        { id: 'medium', label: 'Medium' },
+        { id: 'high', label: 'High' },
+      ],
+      providerOptions: [{ value: 'claude', label: 'Claude Code CLI' }],
+      connected: true,
+      serverReachable: true,
+      busyReason: null,
+      onReasoningChange,
+    };
+    render(
+      <EditorShell
+        initialProject={PROJECT}
+        agentSettings={agentSettings}
+        requestedSettings={{ section: 'agents', seq: 1 }}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).getByText(/Claude Opus 5.5 ·/)).toBeTruthy();
+    expect(
+      within(dialog).getByText('How much effort Claude Code CLI spends before replying.'),
+    ).toBeTruthy();
+    const reasoning = within(dialog).getByRole('combobox', {
+      hidden: true,
+      name: 'Reasoning',
+    });
+    expect(reasoning.textContent).toContain('Medium');
+    expect(onReasoningChange).not.toHaveBeenCalled();
+  });
+
+  it('applies a model change immediately and blocks changes while busy', () => {
+    const onModelChange = vi.fn();
+    const agentSettings: AgentSettingsConfig = {
+      serverUrl: 'http://127.0.0.1:4173',
+      provider: 'mock',
+      model: 'mock-v1',
+      providerOptions: [{ value: 'mock', label: 'Mock (CI)' }],
+      connected: true,
+      serverReachable: true,
+      busyReason: null,
+      onModelChange,
+    };
     const { rerender } = render(
       <EditorShell
         initialProject={PROJECT}
@@ -132,28 +272,13 @@ describe('SettingsDialog in EditorShell', () => {
     );
 
     const dialog = screen.getByRole('dialog', { hidden: true });
-    const serverInput = within(dialog).getByRole('textbox', {
+    const modelInput = within(dialog).getByRole('textbox', {
       hidden: true,
-      name: 'Server URL',
+      name: 'Model',
     }) as HTMLInputElement;
-    fireEvent.input(serverInput, { target: { value: 'https://remote.example:4173' } });
-    fireEvent.change(serverInput, { target: { value: 'https://remote.example:4173' } });
-    fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Connect & Apply' }));
-
-    expect(onApply).not.toHaveBeenCalled();
-    expect(within(dialog).getByRole('alert', { hidden: true }).textContent).toContain('loopback');
-
-    fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Discard changes' }));
-    expect(serverInput.value).toBe('http://127.0.0.1:4173');
-
-    fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Connect & Apply' }));
-    expect(onApply).toHaveBeenCalledWith({
-      serverUrl: 'http://localhost:4173',
-      projectId: 'proj-settings',
-      token: 'secret-token',
-      provider: 'mock',
-      model: 'mock-v1',
-    });
+    fireEvent.input(modelInput, { target: { value: 'next-model' } });
+    fireEvent.change(modelInput, { target: { value: 'next-model' } });
+    expect(onModelChange).toHaveBeenLastCalledWith('next-model');
 
     rerender(
       <EditorShell
@@ -162,11 +287,7 @@ describe('SettingsDialog in EditorShell', () => {
         requestedSettings={{ section: 'agents', seq: 2 }}
       />,
     );
-    const applyBtn = within(dialog).getByRole('button', {
-      hidden: true,
-      name: 'Connect & Apply',
-    }) as HTMLButtonElement;
-    expect(applyBtn.disabled).toBe(true);
+    expect(modelInput.disabled).toBe(true);
     expect(within(dialog).getByText('Turn in progress.')).toBeTruthy();
   });
 

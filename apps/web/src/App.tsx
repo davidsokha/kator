@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { EditCommand, ProjectMetadata, ProposalRecord, ProviderKind } from '@kator/contracts';
+import type {
+  EditCommand,
+  ProjectMetadata,
+  ProposalRecord,
+  ProviderCatalogEntry,
+  ProviderKind,
+} from '@kator/contracts';
 import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 import {
   KatorAgentRpcClient,
-  alignLoopbackServerUrl,
   canApproveProposal,
   validateLoopbackServerUrl,
   type LibraryResponse,
@@ -14,7 +19,12 @@ import {
 import { readInjectedConnection } from './desktop-connection.js';
 import { getDesktopBridge } from './desktop-native.js';
 import { useI18n } from './i18n/index.js';
-import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
+import {
+  AgentChatPanel,
+  turnReply,
+  type ChatTurnMessage,
+  type PendingPermissionRequest,
+} from './editor/AgentChatPanel.js';
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
 import { EditorShell } from './editor/EditorShell.js';
 import type { AudioTrackApi } from './editor/AudioTrackSection.js';
@@ -23,9 +33,12 @@ import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
+import { CheckpointList } from './editor/CheckpointList.js';
+import { readAgentPreferences, saveAgentPreferences } from './editor/agent-preferences.js';
+import { clearChatHistory, readChatHistory, saveChatHistory } from './editor/chat-history.js';
+import { groupAssistantDeltas } from './editor/turn-deltas.js';
 import type {
   AgentSettingsConfig,
-  AgentSettingsDraft,
   LocalAiApi,
   SettingsSectionId,
 } from './editor/SettingsDialog.js';
@@ -62,7 +75,7 @@ import {
   type WorkspaceProjectView,
 } from './editor/workspace-store.js';
 import { KatorUiBridgeRegistry } from './ui/agent-bridge.js';
-import { NewChatIcon, SlidersIcon } from './ui/icons.js';
+import { NewChatIcon } from './ui/icons.js';
 import { createWindowClientId, startUiCommandLoop } from './ui/ui-command-loop.js';
 import { Button, EmptyState, IconButton, StatusBadge, type SelectOption } from './ui/primitives.js';
 
@@ -111,6 +124,11 @@ const PROVIDER_OPTIONS: readonly SelectOption<ProviderKind>[] = [
   { value: 'claude', label: 'Claude Code CLI' },
 ];
 
+/** The model a provider starts with before the person chooses one. Only the mock has a fixed model. */
+function defaultModelForProvider(provider: ProviderKind): string {
+  return provider === 'mock' ? 'mock-v1' : '';
+}
+
 export function App() {
   const { t, locale } = useI18n();
   useEffect(() => {
@@ -118,11 +136,27 @@ export function App() {
       document.title = locale === 'km' ? 'Kator — កាត់ត' : 'Kator — Phase 0 Workspace';
     }
   }, [locale]);
-  const [selection, setSelection] = useState<{ provider: ProviderKind; model: string } | null>(
-    null,
+  const initialPreferences = useMemo(readAgentPreferences, []);
+  const [providerChoice, setProviderChoice] = useState<ProviderKind | null>(
+    initialPreferences.provider,
   );
+  // The model last chosen for each provider, kept as a local preference so a reload or hot
+  // update does not reset it. Switching provider restores its own, so a Claude model is never
+  // sent to Codex between messages.
+  const [modelsByProvider, setModelsByProvider] = useState<Partial<Record<ProviderKind, string>>>(
+    initialPreferences.models,
+  );
+  const [reasoningByProvider, setReasoningByProvider] = useState<
+    Partial<Record<ProviderKind, string>>
+  >(initialPreferences.reasoning);
+  useEffect(() => {
+    saveAgentPreferences({
+      provider: providerChoice,
+      models: modelsByProvider,
+      reasoning: reasoningByProvider,
+    });
+  }, [providerChoice, modelsByProvider, reasoningByProvider]);
   const [prompt, setPrompt] = useState('');
-  const [consentedProvider, setConsentedProvider] = useState<ProviderKind | null>(null);
   const [serverUrl, setServerUrl] = useState('http://127.0.0.1:4173');
   const [token, setToken] = useState('');
   const [projectId, setProjectId] = useState('');
@@ -131,12 +165,51 @@ export function App() {
     projectSnap?.availableProviders?.includes(option.value),
   );
   const provider =
-    providerOptions.find((option) => option.value === selection?.provider)?.value ??
+    providerOptions.find((option) => option.value === providerChoice)?.value ??
     providerOptions[0]?.value ??
     null;
-  const model =
-    selection?.provider === provider ? selection.model : provider === 'mock' ? 'mock-v1' : '';
-  const consentGranted = provider !== null && consentedProvider === provider;
+  const providerCatalog: readonly ProviderCatalogEntry[] = projectSnap?.providerCatalog ?? [];
+  const providerModelOptions = useMemo(
+    () =>
+      provider ? (providerCatalog.find((entry) => entry.provider === provider)?.models ?? []) : [],
+    [provider, providerCatalog],
+  );
+  const catalogDefaultModel =
+    providerModelOptions.find((option) => option.isDefault === true) ?? providerModelOptions[0];
+  const model = provider
+    ? (modelsByProvider[provider] ?? catalogDefaultModel?.id ?? defaultModelForProvider(provider))
+    : '';
+  const selectedModelOption = providerModelOptions.find((option) => option.id === model);
+  const reasoningOptions = selectedModelOption?.reasoningEfforts ?? [];
+  const storedReasoning = provider ? reasoningByProvider[provider] : undefined;
+  const reasoningEffort =
+    storedReasoning && reasoningOptions.some((option) => option.id === storedReasoning)
+      ? storedReasoning
+      : selectedModelOption?.defaultReasoningEffort &&
+          reasoningOptions.some(
+            (option) => option.id === selectedModelOption.defaultReasoningEffort,
+          )
+        ? selectedModelOption.defaultReasoningEffort
+        : (reasoningOptions[0]?.id ?? '');
+  // Shared by the chat composer and Settings, so both change the agent the same way.
+  // Choosing a provider and model is the opt-in; there is no separate approval click.
+  const handleProviderChange = useCallback((nextProvider: ProviderKind) => {
+    setProviderChoice(nextProvider);
+  }, []);
+  const handleModelChange = useCallback(
+    (nextModel: string) => {
+      if (!provider) return;
+      setModelsByProvider((prev) => ({ ...prev, [provider]: nextModel }));
+    },
+    [provider],
+  );
+  const handleReasoningChange = useCallback(
+    (nextReasoning: string) => {
+      if (!provider) return;
+      setReasoningByProvider((prev) => ({ ...prev, [provider]: nextReasoning }));
+    },
+    [provider],
+  );
   const [sessionSnap, setSessionSnap] = useState<SessionSnapshotResponse | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatTurnMessage[]>([]);
   const [turnStartedAtMs, setTurnStartedAtMs] = useState<number | null>(null);
@@ -168,7 +241,7 @@ export function App() {
   const [requestedSettings, setRequestedSettings] = useState<
     { readonly section: SettingsSectionId; readonly seq: number } | undefined
   >(undefined);
-  const openAgentSettings = useCallback(() => {
+  const openAgentProviders = useCallback(() => {
     setRequestedSettings((prev) => ({ section: 'agents', seq: (prev?.seq ?? 0) + 1 }));
   }, []);
   // The server's latest accepted state while edits are queued.
@@ -183,7 +256,6 @@ export function App() {
   const [library, setLibrary] = useState<LibraryResponse | null>(null);
   const [importProgress, setImportProgress] = useState<MediaImportProgress | null>(null);
   const [exportJobId, setExportJobId] = useState<string | null>(null);
-  const [showAllCheckpoints, setShowAllCheckpoints] = useState(false);
   const [exportState, setExportState] = useState<ExportState>({ status: 'idle', progress: 0 });
   const [serverMediaUrls, setServerMediaUrls] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
@@ -198,6 +270,8 @@ export function App() {
   const lastGrantRetryRef = useRef(0);
   const lastProcessedSeqRef = useRef(0);
   const turnStartedAtRef = useRef<number | null>(null);
+  const chatHistoryOwnerRef = useRef<string | null>(null);
+  const pendingChatHistoryRef = useRef<readonly ChatTurnMessage[] | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -238,11 +312,14 @@ export function App() {
     void loadConnection()
       .then(async (conn) => {
         if (cancelled || !conn?.serverUrl || !conn.token) return;
-        const alignedServerUrl = alignLoopbackServerUrl(conn.serverUrl, window.location.hostname);
-        setServerUrl(alignedServerUrl);
+        // The capability token only ever goes to a loopback server, whoever supplied the URL.
+        const urlCheck = validateLoopbackServerUrl(conn.serverUrl);
+        if (!urlCheck.ok) return;
+        const autoServerUrl = urlCheck.url;
+        setServerUrl(autoServerUrl);
         setToken(conn.token);
         const autoClient = new KatorAgentRpcClient({
-          baseUrl: alignedServerUrl,
+          baseUrl: autoServerUrl,
           capabilityToken: conn.token,
         });
         const show = async (id: string) => {
@@ -281,6 +358,56 @@ export function App() {
         : null,
     [token, serverUrl],
   );
+  const chatProjectId = projectSnap?.metadata.projectId ?? null;
+
+  // Keep each project's chat bubbles across reloads; the server still owns sessions and events.
+  useEffect(() => {
+    if (!chatProjectId) {
+      chatHistoryOwnerRef.current = null;
+      pendingChatHistoryRef.current = null;
+      setChatMessages([]);
+      setSessionSnap(null);
+      lastProcessedSeqRef.current = 0;
+      return;
+    }
+    if (chatHistoryOwnerRef.current === chatProjectId) return;
+    chatHistoryOwnerRef.current = chatProjectId;
+    const restored = readChatHistory(chatProjectId);
+    pendingChatHistoryRef.current = restored;
+    setChatMessages(restored);
+    setSessionSnap(null);
+    lastProcessedSeqRef.current = 0;
+  }, [chatProjectId]);
+
+  useEffect(() => {
+    if (!chatProjectId || chatHistoryOwnerRef.current !== chatProjectId) return;
+    if (pendingChatHistoryRef.current !== null) {
+      if (chatMessages === pendingChatHistoryRef.current) pendingChatHistoryRef.current = null;
+      return;
+    }
+    saveChatHistory(chatProjectId, chatMessages);
+  }, [chatProjectId, chatMessages]);
+
+  // Reattach the latest server session so a reloaded chat keeps its thread/proposal context.
+  useEffect(() => {
+    if (!client || !chatProjectId || !projectSnap) return undefined;
+    const latest = [...projectSnap.sessions].sort(
+      (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+    )[0];
+    if (!latest) return undefined;
+    let cancelled = false;
+    void client
+      .getSessionSnapshot(chatProjectId, latest.sessionId, 0)
+      .then((detail) => {
+        if (cancelled) return;
+        setSessionSnap(detail);
+        lastProcessedSeqRef.current = detail.session.lastSeq;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [client, chatProjectId]);
 
   const localAiApi = useMemo<LocalAiApi | undefined>(
     () =>
@@ -432,7 +559,6 @@ export function App() {
       readonly seq: number;
       readonly timestamp: string;
     }> = [];
-    const thinkingSteps: string[] = [];
     let completionText = '';
     let proposalId: string | undefined;
 
@@ -443,8 +569,6 @@ export function App() {
           seq: evt.seq,
           timestamp: evt.timestamp,
         });
-      } else if (evt.type === 'assistant.delta' && typeof evt.payload['text'] === 'string') {
-        thinkingSteps.push(evt.payload['text']);
       } else if (evt.type === 'proposal.staged' && typeof evt.payload['proposalId'] === 'string') {
         proposalId = evt.payload['proposalId'];
       } else if (evt.type === 'session.completed') {
@@ -455,6 +579,15 @@ export function App() {
           proposalId = evt.payload['proposalId'];
         }
       }
+    }
+    // Deltas arrive token by token; join them into readable notes and drop the final streamed
+    // text when it is just the completion reply shown below.
+    const thinkingSteps = groupAssistantDeltas(turnEvents);
+    if (
+      thinkingSteps.length > 0 &&
+      thinkingSteps[thinkingSteps.length - 1]!.trim() === completionText.trim()
+    ) {
+      thinkingSteps.pop();
     }
 
     const reply = turnReply({
@@ -549,8 +682,17 @@ export function App() {
 
   async function handleSendMessage(overridePrompt?: string) {
     const text = (overridePrompt ?? prompt).trim();
-    if (!client || !projectId.trim() || !provider || !model.trim() || !consentGranted || !text)
+    if (
+      !client ||
+      !projectId.trim() ||
+      !provider ||
+      (provider === 'mock' && !model.trim()) ||
+      !text
+    ) {
       return;
+    }
+    // The thread shows what was typed; the agent also gets what is selected in the editor.
+    const agentPrompt = selectionContext ? `${text}\n\n${selectionContext}` : text;
     setRpcError(null);
     setPrompt('');
     const startedAt = Date.now();
@@ -580,8 +722,9 @@ export function App() {
       if (canResume && sessionSnap) {
         lastProcessedSeqRef.current = sessionSnap.session.lastSeq;
         await client.resumeSession(targetProjectId, sessionSnap.session.sessionId, {
-          prompt: text,
-          consentGranted,
+          prompt: agentPrompt,
+          ...(reasoningEffort ? { reasoningEffort } : {}),
+          consentGranted: true,
           uiClientId,
         });
         const detail = await client.getSessionSnapshot(
@@ -601,8 +744,9 @@ export function App() {
           projectId: targetProjectId,
           provider,
           model,
-          prompt: text,
-          consentGranted,
+          ...(reasoningEffort ? { reasoningEffort } : {}),
+          prompt: agentPrompt,
+          consentGranted: true,
           uiClientId,
         });
         const detail = await client.getSessionSnapshot(targetProjectId, sess.sessionId, 0);
@@ -620,13 +764,22 @@ export function App() {
     }
   }
 
-  function handleNewChat() {
+  function resetChatState() {
     setSessionSnap(null);
     setChatMessages([]);
     setRpcError(null);
     turnStartedAtRef.current = null;
     setTurnStartedAtMs(null);
     lastProcessedSeqRef.current = 0;
+  }
+
+  function handleNewChat() {
+    const activeProjectId = projectSnap?.metadata.projectId ?? projectId;
+    if (activeProjectId) {
+      clearChatHistory(activeProjectId);
+      pendingChatHistoryRef.current = null;
+    }
+    resetChatState();
   }
 
   async function refreshLibrary() {
@@ -653,7 +806,7 @@ export function App() {
     setSelectedProposalId(null);
     setExportJobId(null);
     setExportState({ status: 'idle', progress: 0 });
-    handleNewChat();
+    resetChatState();
     setProjectId(openedId);
     setProjectSnap(snap);
     void refreshLibrary();
@@ -1279,6 +1432,7 @@ export function App() {
           projectSnapshotToWorkspaceView({
             metadata: snapMetadata,
             document: activeComparison.proposedDocument,
+            ...(snapTemplateProps ? { templateProps: snapTemplateProps } : {}),
           }),
           serverMediaUrls,
         ),
@@ -1310,44 +1464,85 @@ export function App() {
   const liveTurnEvents = sessionSnap
     ? sessionSnap.events.filter((e) => e.seq > lastProcessedSeqRef.current)
     : [];
+  const pendingPermission = useMemo<PendingPermissionRequest | null>(() => {
+    if (!sessionSnap || sessionSnap.session.status !== 'awaiting_permission') return null;
+    const pending = new Map<string, PendingPermissionRequest>();
+    for (const event of sessionSnap.events) {
+      const permissionId =
+        typeof event.payload['permissionId'] === 'string' ? event.payload['permissionId'] : null;
+      if (!permissionId) continue;
+      if (event.type === 'permission.requested') {
+        pending.set(permissionId, {
+          permissionId,
+          toolName: typeof event.payload['toolName'] === 'string' ? event.payload['toolName'] : '',
+          summary: typeof event.payload['summary'] === 'string' ? event.payload['summary'] : '',
+        });
+      } else if (event.type === 'permission.resolved') {
+        pending.delete(permissionId);
+      }
+    }
+    const requests = [...pending.values()];
+    return requests[requests.length - 1] ?? null;
+  }, [sessionSnap]);
+
+  async function handleResolvePermission(permissionId: string, approved: boolean) {
+    if (!client || !projectId.trim() || !sessionSnap) return;
+    setRpcError(null);
+    try {
+      await client.resolvePermission(projectId.trim(), permissionId, approved);
+      const detail = await client.getSessionSnapshot(
+        projectId.trim(),
+        sessionSnap.session.sessionId,
+        0,
+      );
+      setSessionSnap(detail);
+      if (detail.session.status !== 'running' && detail.session.status !== 'awaiting_permission') {
+        appendSettledTurnMessage(detail);
+      }
+    } catch (err) {
+      setRpcError(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   const agentRunning =
     sessionSnap?.session.status === 'running' ||
     sessionSnap?.session.status === 'awaiting_permission';
   const agentActions = (
-    <>
-      <IconButton
-        aria-label={t('agent.newChat')}
-        title={t('agent.newChat')}
-        disabled={agentRunning || (chatMessages.length === 0 && !sessionSnap)}
-        onClick={handleNewChat}
-      >
-        <NewChatIcon size={16} />
-      </IconButton>
-      <IconButton
-        aria-label={t('agent.connectionSettings')}
-        title={t('agent.connectionSettings')}
-        onClick={openAgentSettings}
-      >
-        <SlidersIcon size={16} />
-      </IconButton>
-    </>
+    <IconButton
+      aria-label={t('agent.newChat')}
+      title={t('agent.newChat')}
+      disabled={agentRunning || (chatMessages.length === 0 && !sessionSnap)}
+      onClick={handleNewChat}
+    >
+      <NewChatIcon size={16} />
+    </IconButton>
   );
 
   const [selectionContextLabel, setSelectionContextLabel] = useState<string | null>(null);
+  const [selectionContext, setSelectionContext] = useState<string | null>(null);
+  const handleSelectionSummaryChange = useCallback(
+    (label: string | null, reference: string | null) => {
+      setSelectionContextLabel(label);
+      setSelectionContext(reference);
+    },
+    [],
+  );
 
   const agentSlot = (
     <AgentChatPanel
-      onOpenConnectionSettings={openAgentSettings}
+      onOpenAgentSettings={openAgentProviders}
+      pendingPermission={pendingPermission}
+      onResolvePermission={(permissionId, approved) =>
+        void handleResolvePermission(permissionId, approved)
+      }
       providerOptions={providerOptions}
       provider={provider}
       model={model}
+      modelOptions={providerModelOptions}
+      reasoningEffort={reasoningEffort}
       prompt={prompt}
-      consentGranted={consentGranted}
       selectionContextLabel={selectionContextLabel}
-      serverUrl={serverUrl}
-      projectId={projectId}
-      token={token}
+      mediaOptions={workspaceProject?.media}
       connected={Boolean(projectSnap)}
       activeRevision={activeRevision}
       hasUnreconciled={hasUnreconciled}
@@ -1360,27 +1555,10 @@ export function App() {
         rpcError ??
         (mediaGrantError ? t('agent.previewMediaUnavailable', { error: mediaGrantError }) : null)
       }
-      onProviderChange={(nextProvider) => {
-        setSelection({ provider: nextProvider, model: nextProvider === 'mock' ? 'mock-v1' : '' });
-        setConsentedProvider(null);
-      }}
-      onModelChange={(model) => {
-        if (provider) setSelection({ provider, model });
-      }}
+      onProviderChange={handleProviderChange}
+      onModelChange={handleModelChange}
+      onReasoningChange={handleReasoningChange}
       onPromptChange={setPrompt}
-      onConsentChange={(allowed) => setConsentedProvider(allowed ? provider : null)}
-      onServerUrlChange={(value) => {
-        setServerUrl(value);
-        setConsentedProvider(null);
-      }}
-      onProjectIdChange={(value) => {
-        setProjectId(value);
-        setConsentedProvider(null);
-      }}
-      onTokenChange={(value) => {
-        setToken(value);
-        setConsentedProvider(null);
-      }}
       onRefreshProject={() => void handleRefreshProject()}
       onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
       onCancelSession={() => void handleCancelSession()}
@@ -1471,57 +1649,13 @@ export function App() {
         }}
       />
 
-      {projectSnap && projectSnap.checkpoints.length > 0 ? (
-        <section
-          className="kator-checkpoints"
-          aria-label={t('review.checkpoints', { count: projectSnap.checkpoints.length })}
-        >
-          <div className="kator-checkpoints__header">
-            <span className="kator-section-label">
-              {t('review.checkpoints', { count: projectSnap.checkpoints.length })}
-            </span>
-            {projectSnap.checkpoints.length > 8 ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setShowAllCheckpoints((prev) => !prev)}
-              >
-                {showAllCheckpoints ? t('review.showRecent') : t('review.showAll')}
-              </Button>
-            ) : null}
-          </div>
-          <div className="kator-checkpoints__list">
-            {(showAllCheckpoints
-              ? [...projectSnap.checkpoints].reverse()
-              : [...projectSnap.checkpoints].reverse().slice(0, 8)
-            ).map((cp) => {
-              const isCurrent = cp.revisionId === projectSnap.metadata.activeRevision;
-              return (
-                <div key={cp.checkpointId} className="kator-checkpoints__row">
-                  <span className="kator-num kator-checkpoints__rev">
-                    {cp.revisionId}
-                    {isCurrent ? (
-                      <span className="kator-muted">{t('review.currentCheckpoint')}</span>
-                    ) : null}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={
-                      isCurrent || !client || hasUnreconciled || reviewPreviewMode === 'after'
-                    }
-                    data-agent-confirm="Restores this checkpoint and replaces later project changes"
-                    onClick={() => {
-                      void handleRestoreRevision(cp.revisionId);
-                    }}
-                  >
-                    {t('common.restore')}
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+      {projectSnap ? (
+        <CheckpointList
+          checkpoints={projectSnap.checkpoints}
+          activeRevision={projectSnap.metadata.activeRevision}
+          disabled={!client || hasUnreconciled || reviewPreviewMode === 'after'}
+          onRestore={(revisionId) => void handleRestoreRevision(revisionId)}
+        />
       ) : null}
     </div>
   );
@@ -1659,58 +1793,33 @@ export function App() {
   );
 
   const agentBusyReason = agentRunning
-    ? t('settings.agents.busyTurn')
+    ? 'Stop or wait for the current agent turn before changing the agent.'
     : pendingEdits > 0 || mutationInFlightRef.current || editQueueRef.current.length > 0
-      ? t('settings.agents.busyEdits')
+      ? 'Wait for pending edits to finish saving before changing the agent.'
       : exportState.status === 'running' || Boolean(exportJobId)
-        ? t('settings.agents.busyExport')
+        ? 'Wait for the export to finish or cancel it before changing the agent.'
         : importProgress !== null
-          ? t('settings.agents.busyImport')
+          ? 'Wait for the media import to finish before changing the agent.'
           : hasUnreconciled
-            ? t('settings.agents.busyRecovery')
+            ? 'Reconcile recovery state before changing the agent.'
             : null;
 
+  // The connection is established automatically; Settings only reports it. Provider and model
+  // apply immediately, exactly as they do from the chat composer.
   const agentSettingsConfig: AgentSettingsConfig = {
     serverUrl,
-    projectId,
-    token,
     provider,
     model,
+    modelOptions: providerModelOptions,
+    reasoningEffort,
+    reasoningOptions,
     providerOptions,
     connected: Boolean(projectSnap),
+    serverReachable: Boolean(client),
     busyReason: agentBusyReason,
-    onApply: async (draft: AgentSettingsDraft) => {
-      if (agentBusyReason) {
-        throw new Error(agentBusyReason);
-      }
-      const urlCheck = validateLoopbackServerUrl(draft.serverUrl);
-      if (!urlCheck.ok) {
-        throw new Error(urlCheck.error);
-      }
-      const nextServerUrl = urlCheck.url;
-      const nextProjectId = draft.projectId.trim();
-      const nextToken = draft.token;
-      const connectionChanged =
-        nextServerUrl !== serverUrl || nextProjectId !== projectId || nextToken !== token;
-      const providerChanged = draft.provider !== provider;
-
-      if (connectionChanged || providerChanged) {
-        setConsentedProvider(null);
-      }
-      setServerUrl(nextServerUrl);
-      setProjectId(nextProjectId);
-      setToken(nextToken);
-      if (draft.provider) {
-        setSelection({ provider: draft.provider, model: draft.model });
-      }
-      setRpcError(null);
-      const nextClient = new KatorAgentRpcClient({
-        baseUrl: nextServerUrl,
-        capabilityToken: nextToken,
-      });
-      const snap = await nextClient.getProjectSnapshot(nextServerUrl ? nextProjectId : '');
-      setProjectSnap(snap);
-    },
+    onProviderChange: handleProviderChange,
+    onModelChange: handleModelChange,
+    onReasoningChange: handleReasoningChange,
   };
 
   return (
@@ -1719,7 +1828,7 @@ export function App() {
       previewProject={proposedWorkspaceProject}
       onRightTabChange={handleRightTabChange}
       requestedRightTab={requestedRightTab}
-      onSelectionSummaryChange={setSelectionContextLabel}
+      onSelectionSummaryChange={handleSelectionSummaryChange}
       hasReviewableProposal={Boolean(activeProposal && activeProposal.status === 'reviewable')}
       agentSlot={agentSlot}
       agentBusy={agentRunning}

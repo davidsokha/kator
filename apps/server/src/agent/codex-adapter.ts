@@ -79,8 +79,11 @@ export class CodexCliAdapter implements ProviderAdapter {
   ): Promise<ProviderTurnResult> {
     const startMs = Date.now();
     const { executable, usesOverride } = assertAuthorizedCliInvocation('codex', ctx);
-    const effort = ctx.policy.codexReasoningEffort;
-    if (effort !== undefined && !['low', 'medium', 'high', 'xhigh'].includes(effort)) {
+    const effort = ctx.reasoningEffort ?? ctx.policy.codexReasoningEffort;
+    if (
+      effort !== undefined &&
+      !['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'].includes(effort)
+    ) {
       throw new ServerOperationError(
         'UNSUPPORTED_MUTATION',
         'Unsupported codex reasoning effort',
@@ -104,6 +107,7 @@ export class CodexCliAdapter implements ProviderAdapter {
         (ctx.policy.allowLiveExecution || !usesOverride ? 'required' : 'auto'),
       allowLiveExecution: ctx.policy.allowLiveExecution,
       dockerRuntime: docker,
+      localProfile: ctx.policy.localProfiles?.codex,
       acceptProviderBillingRisk: ctx.policy.acceptProviderBillingRisk,
       stateDir: statePlan.stateDir,
     });
@@ -161,7 +165,10 @@ export class CodexCliAdapter implements ProviderAdapter {
       let message = '';
       let deltas = 0;
       let inputTokens: number | null = null;
+      let cachedInputTokens: number | null = null;
       let outputTokens: number | null = null;
+      // Thread totals before this turn: a resumed thread's totals include its earlier turns.
+      let turnBaseline: { input: number; cached: number; output: number } | null = null;
       const fail = (code: 'PROVIDER_UNAVAILABLE' | 'PERMISSION_DENIED', text: string) =>
         new ServerOperationError(code, text, code === 'PERMISSION_DENIED' ? 403 : 502);
       const request = (
@@ -180,7 +187,7 @@ export class CodexCliAdapter implements ProviderAdapter {
             'turn/start',
             {
               threadId,
-              model: ctx.model,
+              ...(ctx.model ? { model: ctx.model } : {}),
               ...(effort ? { effort } : {}),
               input: [
                 {
@@ -202,7 +209,7 @@ export class CodexCliAdapter implements ProviderAdapter {
         );
 
       const threadParams = {
-        model: ctx.model,
+        ...(ctx.model ? { model: ctx.model } : {}),
         cwd: sandbox.containerWorkspaceDir,
         sandbox: 'read-only',
         approvalPolicy: 'never',
@@ -322,11 +329,25 @@ export class CodexCliAdapter implements ProviderAdapter {
             return;
           }
           if (method === 'thread/tokenUsage/updated') {
-            // Thread totals: on a resumed thread they include earlier turns.
+            // `total` is the thread's running sum (earlier turns included on a resumed thread);
+            // `last` is the request that produced this update. This turn's usage is the total
+            // minus what the thread had used before the turn's first request.
             const tokenUsage = params['tokenUsage'] as Record<string, unknown> | undefined;
             const total = (tokenUsage?.['total'] ?? {}) as Record<string, unknown>;
-            if (typeof total['inputTokens'] === 'number') inputTokens = total['inputTokens'];
-            if (typeof total['outputTokens'] === 'number') outputTokens = total['outputTokens'];
+            const last = (tokenUsage?.['last'] ?? {}) as Record<string, unknown>;
+            const count = (from: Record<string, unknown>, key: string) =>
+              typeof from[key] === 'number' ? from[key] : null;
+            const totalInput = count(total, 'inputTokens');
+            const totalCached = count(total, 'cachedInputTokens');
+            const totalOutput = count(total, 'outputTokens');
+            turnBaseline ??= {
+              input: (totalInput ?? 0) - (count(last, 'inputTokens') ?? totalInput ?? 0),
+              cached: (totalCached ?? 0) - (count(last, 'cachedInputTokens') ?? totalCached ?? 0),
+              output: (totalOutput ?? 0) - (count(last, 'outputTokens') ?? totalOutput ?? 0),
+            };
+            if (totalInput !== null) inputTokens = totalInput - turnBaseline.input;
+            if (totalCached !== null) cachedInputTokens = totalCached - turnBaseline.cached;
+            if (totalOutput !== null) outputTokens = totalOutput - turnBaseline.output;
             return;
           }
           if (method === 'turn/completed') {
@@ -362,6 +383,7 @@ export class CodexCliAdapter implements ProviderAdapter {
         latencyMs: Date.now() - startMs,
         resumable: statePlan.resumable,
         inputTokens,
+        cachedInputTokens,
         outputTokens,
       });
     } finally {

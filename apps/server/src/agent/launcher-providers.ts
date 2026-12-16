@@ -1,11 +1,25 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { ClaudeCliAdapter } from './claude-adapter.js';
 import { CodexCliAdapter } from './codex-adapter.js';
 import { assertProviderDockerRuntime, type ProviderDockerRuntime } from './docker-provider.js';
-import type { ProviderAdapter, ProviderRuntimePolicy } from './provider-adapter.js';
+import type {
+  LocalProviderProfile,
+  ProviderAdapter,
+  ProviderRuntimePolicy,
+} from './provider-adapter.js';
+import { detectBubblewrapSupport, resolveExecutableOnPath } from './sandbox.js';
 
 export const NATIVE_ACCEPTANCE_TIMEOUT_MS = 25_000;
 export const NATIVE_ACCEPTANCE_MAX_TURNS = 2;
+
+const GATEWAY_ENV = [
+  'KATOR_PROVIDER_PROFILE_VOLUMES',
+  'KATOR_PROVIDER_NETWORK_ID',
+  'KATOR_PROVIDER_GATEWAY_IPV4',
+  'KATOR_PROVIDER_IMAGE_ID',
+] as const;
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name];
@@ -13,13 +27,133 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
   return value;
 }
 
+function offline(): { adapters: ProviderAdapter[]; policy: ProviderRuntimePolicy } {
+  return { adapters: [], policy: { allowLiveExecution: false } };
+}
+
+function isDirectory(target: string): boolean {
+  try {
+    return fs.statSync(target).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isFile(target: string): boolean {
+  try {
+    return fs.statSync(target).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function realPath(target: string): string {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+/**
+ * Finds the host user's own signed-in CLI profile. Kator mounts the existing profile into the OS
+ * sandbox; the provider keeps its own sign-in and Kator never reads or forwards credentials.
+ */
+export function detectLocalProviderProfile(
+  provider: 'codex' | 'claude',
+  env: NodeJS.ProcessEnv = process.env,
+): LocalProviderProfile | undefined {
+  const home = env['HOME']?.trim() || os.homedir();
+  if (provider === 'codex') {
+    const configured = env['CODEX_HOME']?.trim();
+    const configDir = configured ? path.resolve(configured) : path.join(home, '.codex');
+    if (!isDirectory(configDir) || !isFile(path.join(configDir, 'auth.json'))) return undefined;
+    return { kind: 'codex', configDir: realPath(configDir) };
+  }
+  const configured = env['CLAUDE_CONFIG_DIR']?.trim();
+  const configDir = configured ? path.resolve(configured) : path.join(home, '.claude');
+  const configFile = configured
+    ? path.join(configDir, '.claude.json')
+    : path.join(home, '.claude.json');
+  if (!isDirectory(configDir) || !isFile(path.join(configDir, '.credentials.json'))) {
+    return undefined;
+  }
+  const resolvedDir = realPath(configDir);
+  return isFile(configFile)
+    ? { kind: 'claude', configDir: resolvedDir, configFile: realPath(configFile) }
+    : { kind: 'claude', configDir: resolvedDir };
+}
+
+function resolveLocalBinary(
+  provider: 'codex' | 'claude',
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const overrideName = provider === 'codex' ? 'KATOR_CODEX_BINARY' : 'KATOR_CLAUDE_BINARY';
+  const override = env[overrideName]?.trim();
+  if (override) {
+    if (!path.isAbsolute(override)) throw new Error(`${overrideName} must be an absolute path`);
+    return override;
+  }
+  return resolveExecutableOnPath(provider, env['PATH']) ?? undefined;
+}
+
+/** Local signed-in CLIs on Linux, contained by bubblewrap; no Docker gateway or env setup. */
+function localProviderOptions(env: NodeJS.ProcessEnv): {
+  adapters: ProviderAdapter[];
+  policy: ProviderRuntimePolicy;
+} {
+  if (env['KATOR_LOCAL_PROVIDERS'] === '0') return offline();
+  if (process.platform !== 'linux' || !detectBubblewrapSupport()) return offline();
+
+  const adapters: ProviderAdapter[] = [];
+  const localProfiles: Partial<Record<'codex' | 'claude', LocalProviderProfile>> = {};
+  let codexExecutablePath: string | undefined;
+  let claudeExecutablePath: string | undefined;
+
+  const codexProfile = detectLocalProviderProfile('codex', env);
+  if (codexProfile) {
+    const binary = resolveLocalBinary('codex', env);
+    if (binary) {
+      adapters.push(new CodexCliAdapter());
+      localProfiles.codex = codexProfile;
+      codexExecutablePath = binary;
+    }
+  }
+  const claudeProfile = detectLocalProviderProfile('claude', env);
+  if (claudeProfile) {
+    const binary = resolveLocalBinary('claude', env);
+    if (binary) {
+      adapters.push(new ClaudeCliAdapter());
+      localProfiles.claude = claudeProfile;
+      claudeExecutablePath = binary;
+    }
+  }
+  if (adapters.length === 0) return offline();
+  return {
+    adapters,
+    policy: {
+      allowLiveExecution: true,
+      osSandboxMode: 'required',
+      passProviderAuthEnv: false,
+      localProfiles,
+      ...(codexExecutablePath ? { codexExecutablePath } : {}),
+      ...(claudeExecutablePath ? { claudeExecutablePath } : {}),
+    },
+  };
+}
+
 /** Reads trusted launcher settings. HTTP requests cannot choose a binary, gateway or profile. */
 export function launcherProviderOptions(env: NodeJS.ProcessEnv = process.env): {
   adapters: ProviderAdapter[];
   policy: ProviderRuntimePolicy;
 } {
-  if (env['KATOR_LIVE_PROVIDER_CONSENT'] !== '1') {
-    return { adapters: [], policy: { allowLiveExecution: false } };
+  const consent = env['KATOR_LIVE_PROVIDER_CONSENT'];
+  if (consent === '0') return offline();
+  if (consent !== '1') {
+    if (GATEWAY_ENV.some((name) => env[name])) {
+      throw new Error('Gateway providers require KATOR_LIVE_PROVIDER_CONSENT=1');
+    }
+    return localProviderOptions(env);
   }
 
   let rawProfiles: unknown;

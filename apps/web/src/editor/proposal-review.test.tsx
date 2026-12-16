@@ -140,15 +140,18 @@ describe('ProposalReviewPanel', () => {
     );
 
     expect(screen.getByText('Ready to review')).toBeTruthy();
-    expect(screen.getByText(/45\.00s · 8 clips/)).toBeTruthy();
-    expect(screen.getByText(/30\.00s · 6 clips \(−15\.00s\)/)).toBeTruthy();
+    expect(screen.getByText('45.0s · 8 clips')).toBeTruthy();
+    expect(screen.getByText('30.0s · 6 clips')).toBeTruthy();
+    expect(screen.getByText('−15.0s')).toBeTruthy();
     expect(screen.getByText(/\+ seg-1 on v1/)).toBeTruthy();
     expect(screen.getByText(/− old-1 from v1/)).toBeTruthy();
     expect(screen.getByText(/Move keep-1/)).toBeTruthy();
     expect(screen.getByText(/Trim keep-1/)).toBeTruthy();
     expect(screen.getByText(/Template added: editorial_title/)).toBeTruthy();
-    expect(screen.getByText(/Warning \(VERY_SHORT_CLIP\)/)).toBeTruthy();
-    expect(screen.getByText(/Automatic repair: Clamped segment 1/)).toBeTruthy();
+    expect(screen.getByText('Clip "seg-1" is very short (0.33s)')).toBeTruthy();
+    const details = screen.getByText(/Details · 1 automatic fix/).closest('details');
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain('Clamped segment 1');
 
     fireEvent.click(screen.getByRole('button', { name: 'After' }));
     expect(onPreviewModeChange).toHaveBeenCalledWith('after');
@@ -192,6 +195,36 @@ describe('ProposalReviewPanel', () => {
     expect((screen.getByRole('button', { name: 'Reject' }) as HTMLButtonElement).disabled).toBe(
       false,
     );
+  });
+
+  it('shows an accepted proposal from its own diff, without stale advice or actions', () => {
+    render(
+      <ProposalReviewPanel
+        proposal={{ ...BASE_PROPOSAL, status: 'applied' }}
+        // What the server returns afterwards: a comparison against the already-changed project.
+        comparison={{
+          ...BASE_COMPARISON,
+          stale: true,
+          currentRevision: 'rev-4',
+          beforeDuration: f(900),
+          beforeClipCount: 6,
+        }}
+        activeRevision="rev-4"
+        hasUnreconciled={false}
+        previewMode="before"
+        onPreviewModeChange={vi.fn()}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Accepted')).toBeTruthy();
+    expect(screen.queryByText(/project has changed/)).toBeNull();
+    expect(screen.queryByText('Out of date')).toBeNull();
+    expect(screen.getByText('45.0s')).toBeTruthy();
+    expect(screen.getByText('30.0s')).toBeTruthy();
+    expect(screen.queryByText('Changes')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Approve changes' })).toBeNull();
   });
 
   it('blocks approval while comparison is loading or failed, and supports retry', () => {

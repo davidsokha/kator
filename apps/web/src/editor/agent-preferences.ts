@@ -1,0 +1,76 @@
+import type { ProviderKind } from '@kator/contracts';
+
+const STORAGE_KEY = 'kator.agent.preferences';
+const PROVIDER_KINDS: readonly ProviderKind[] = ['mock', 'codex', 'claude'];
+const REASONING_ID_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
+
+export interface AgentPreferences {
+  readonly provider: ProviderKind | null;
+  readonly models: Partial<Record<ProviderKind, string>>;
+  readonly reasoning: Partial<Record<ProviderKind, string>>;
+}
+
+export function defaultAgentPreferences(): AgentPreferences {
+  return { provider: null, models: { mock: 'mock-v1' }, reasoning: {} };
+}
+
+function isProviderKind(value: unknown): value is ProviderKind {
+  return typeof value === 'string' && (PROVIDER_KINDS as readonly string[]).includes(value);
+}
+
+function readStringMap(
+  value: unknown,
+  sanitize: (text: string) => string | null,
+): Partial<Record<ProviderKind, string>> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: Partial<Record<ProviderKind, string>> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!isProviderKind(key) || typeof raw !== 'string') continue;
+    const cleaned = sanitize(raw.trim());
+    if (cleaned) result[key] = cleaned;
+  }
+  return result;
+}
+
+/** The provider, model and reasoning chosen per provider, kept locally like other view prefs. */
+export function readAgentPreferences(storage: Storage | null = safeStorage()): AgentPreferences {
+  if (!storage) return defaultAgentPreferences();
+  try {
+    const raw: unknown = JSON.parse(storage.getItem(STORAGE_KEY) ?? 'null');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultAgentPreferences();
+    const record = raw as Record<string, unknown>;
+    const models = readStringMap(record['models'], (text) =>
+      text.length > 0 && text.length <= 200 ? text : null,
+    );
+    const reasoning = readStringMap(record['reasoning'], (text) =>
+      REASONING_ID_RE.test(text) ? text : null,
+    );
+    return {
+      provider: isProviderKind(record['provider']) ? record['provider'] : null,
+      models: { mock: 'mock-v1', ...models },
+      reasoning,
+    };
+  } catch {
+    return defaultAgentPreferences();
+  }
+}
+
+export function saveAgentPreferences(
+  preferences: AgentPreferences,
+  storage: Storage | null = safeStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(preferences));
+  } catch {
+    // Storage can be unavailable (private window); the choice still applies for now.
+  }
+}
+
+function safeStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}

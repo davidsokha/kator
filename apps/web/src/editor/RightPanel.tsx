@@ -66,25 +66,25 @@ const RIGHT_TAB_DEFS: readonly {
     id: 'inspector',
     labelKey: 'right.tab.inspector',
     panelId: 'panel-inspector',
-    icon: <SlidersIcon size={14} />,
+    icon: <SlidersIcon size={16} />,
   },
   {
     id: 'captions',
     labelKey: 'right.tab.captions',
     panelId: 'panel-captions',
-    icon: <CaptionsIcon size={14} />,
+    icon: <CaptionsIcon size={16} />,
   },
   {
     id: 'transcript',
     labelKey: 'right.tab.transcript',
     panelId: 'panel-transcript',
-    icon: <FileTextIcon size={14} />,
+    icon: <FileTextIcon size={16} />,
   },
   {
     id: 'review',
     labelKey: 'right.tab.review',
     panelId: 'panel-review',
-    icon: <GitCompareIcon size={14} />,
+    icon: <GitCompareIcon size={16} />,
   },
 ];
 
@@ -399,7 +399,7 @@ export const RightPanel = memo(function RightPanel({
             aria-label={t('right.wideTable')}
             title={scriptTable ? t('right.tableBackToList') : t('right.tableOpenWide')}
           >
-            <ListIcon size={14} />
+            <ListIcon size={16} />
             <span>{t('right.wideTable')}</span>
           </ToggleButton>
         ) : null}

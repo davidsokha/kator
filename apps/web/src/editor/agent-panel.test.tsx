@@ -110,14 +110,13 @@ describe('left column', () => {
     expect(trigger.getAttribute('aria-description')).toBe('Agent is working');
   });
 
-  it('offers the connection settings before any project is open', () => {
+  it('asks for a project instead of showing a dead composer', () => {
     render(<App />);
     selectView('Agent');
-    expect(screen.getByText('Not connected to a project.')).toBeTruthy();
-    expect(screen.getByRole('textbox', { name: 'Message the agent' })).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Connection settings' })[0]!);
-    const dialog = screen.getByRole('dialog', { hidden: true });
-    expect(dialog.textContent).toContain('Server connection');
+    expect(screen.getByRole('heading', { name: 'No project open', level: 2 })).toBeTruthy();
+    expect(screen.getByText('Open or create a project from Home to start a session.')).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Connection settings' })).toBeNull();
   });
 });
 

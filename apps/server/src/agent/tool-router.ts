@@ -27,6 +27,7 @@ import {
   originalIsPresent,
   resolveShotCandidate,
 } from './media-context.js';
+import { buildProjectSummary } from './project-summary.js';
 import { isUiAgentToolName, parseUiToolCall } from './ui-client-hub.js';
 
 /** Sends a validated UI command to the window bound to the session. */
@@ -237,18 +238,12 @@ export class ScopedProjectToolRouter {
 
     if (normalizedTool === 'get_project_summary') {
       return {
-        result: {
-          projectId: metadata.projectId,
-          name: metadata.name,
-          activeRevision: metadata.activeRevision,
-          timebase: metadata.defaultTimebase,
-          tracks: document.tracks.map((t) => ({
-            id: t.id,
-            locked: t.locked,
-            clipCount: t.clips.length,
-          })),
-          locks: metadata.locks,
-        },
+        result: buildProjectSummary({
+          projectDir: this.projectManager.projectDir,
+          metadata,
+          document,
+          cursor: args['cursor'],
+        }),
       };
     }
 

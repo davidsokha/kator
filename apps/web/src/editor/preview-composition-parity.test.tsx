@@ -115,6 +115,112 @@ describe('G6-C PreviewMonitor composition parity', () => {
     expect(container.querySelectorAll('[data-preview-audio-layer="extra"]')).toHaveLength(0);
   });
 
+  it('preloads the next clip in a standby slot while playing and swaps it in at the cut', () => {
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video')],
+      clips: [
+        {
+          ...makeClip('c1', 'v1', 'm-v1', 'one', 0, 30),
+          sourceIn: t(0),
+          sourceOut: t(30),
+        },
+        {
+          ...makeClip('c2', 'v1', 'm-v1', 'two', 30, 30),
+          sourceIn: t(60),
+          sourceOut: t(90),
+        },
+      ],
+    });
+    const renderPlaying = (playhead: ReturnType<typeof t>) =>
+      render(
+        <PreviewMonitor
+          project={project}
+          playhead={playhead}
+          projectDuration={t(60)}
+          isPlaying
+          zoom="fit"
+          onTogglePlay={() => undefined}
+          onStepFrames={() => undefined}
+          onSeekTime={() => undefined}
+          onJumpStart={() => undefined}
+          onJumpEnd={() => undefined}
+          onZoomChange={() => undefined}
+        />,
+      );
+    const { container, rerender } = renderPlaying(t(10));
+    const standby = container.querySelector<HTMLVideoElement>('video[data-preview-standby="c2"]');
+    expect(container.querySelectorAll('video')).toHaveLength(2);
+    expect(standby).not.toBeNull();
+    expect(standby!.className).toContain('kator-preview-video--standby');
+    const active = container.querySelector<HTMLVideoElement>(
+      'video:not(.kator-preview-video--standby)',
+    );
+    expect(active?.getAttribute('src')).toBe('/media/v1.mp4');
+
+    rerender(
+      <PreviewMonitor
+        project={project}
+        playhead={t(35)}
+        projectDuration={t(60)}
+        isPlaying
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />,
+    );
+    // The pre-seeked standby becomes the active element instead of seeking the old one.
+    const nowActive = container.querySelector<HTMLVideoElement>(
+      'video:not(.kator-preview-video--standby)',
+    );
+    expect(nowActive).toBe(standby);
+    expect(container.querySelectorAll('video')).toHaveLength(1);
+  });
+
+  it('keeps both playback slots in DOM order across a cut and waits the standby at its preroll start', () => {
+    const project = baseProject({
+      tracks: [makeTrack('v1', 'V1', 'video')],
+      clips: [
+        { ...makeClip('c1', 'v1', 'm-v1', 'one', 0, 30), sourceIn: t(0), sourceOut: t(30) },
+        { ...makeClip('c2', 'v1', 'm-v1', 'two', 30, 30), sourceIn: t(60), sourceOut: t(90) },
+        { ...makeClip('c3', 'v1', 'm-v1', 'three', 60, 30), sourceIn: t(120), sourceOut: t(150) },
+      ],
+    });
+    const monitor = (playhead: ReturnType<typeof t>) => (
+      <PreviewMonitor
+        project={project}
+        playhead={playhead}
+        projectDuration={t(90)}
+        isPlaying
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />
+    );
+    const { container, rerender } = render(monitor(t(10)));
+    const [first, second] = Array.from(container.querySelectorAll('video'));
+    expect(second?.dataset.previewStandby).toBe('c2');
+    // The hidden standby waits ahead of the in point (2 s) so it can run up to it before the cut.
+    Object.defineProperty(second!, 'readyState', { configurable: true, value: 1 });
+    second!.dispatchEvent(new Event('loadedmetadata'));
+    rerender(monitor(t(11)));
+    expect(second!.currentTime).toBeCloseTo(1.4, 5);
+
+    rerender(monitor(t(35)));
+    // Same two elements in the same order: a playing <video> is never moved in the DOM.
+    const after = Array.from(container.querySelectorAll('video'));
+    expect(after).toEqual([first, second]);
+    expect(second!.className).not.toContain('kator-preview-video--standby');
+    expect(first!.dataset.previewStandby).toBe('c3');
+  });
+
   it('stacks overlapping video and transparent image layers in track order and mixes independent audio tracks', () => {
     const project = baseProject({
       tracks: [

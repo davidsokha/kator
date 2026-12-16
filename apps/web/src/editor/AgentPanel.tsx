@@ -3,7 +3,7 @@ import { useI18n } from '../i18n/index.js';
 import { EmptyState, PanelHeader, StatusBadge } from '../ui/primitives.js';
 
 export interface AgentPanelProps {
-  /** Actions for the conversation, such as New chat and connection settings. */
+  /** Actions for the conversation, such as starting a new chat. */
   readonly actions?: ReactNode | undefined;
   readonly children?: ReactNode | undefined;
 }

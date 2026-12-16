@@ -1,14 +1,23 @@
+import { usePlaybackTime, type PlaybackClock } from './playback-clock.js';
 import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from 'react';
 import type { RationalTime } from '@kator/contracts';
-import { duckGainAt, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
+import {
+  addRationalTime,
+  compareRationalTime,
+  convertRationalTime,
+  duckGainAt,
+  rationalTimeToSeconds,
+  secondsToRationalTime,
+} from '@kator/core';
 import { useI18n } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
@@ -102,6 +111,8 @@ export interface PreviewMonitorProps {
   readonly onJumpEnd: () => void;
   readonly onZoomChange: (zoom: PreviewZoomMode) => void;
   readonly onPlaybackTick?: ((time: RationalTime) => void) | undefined;
+  /** While playing, the playhead is read from this clock instead of `playhead`. */
+  readonly playbackClock?: PlaybackClock | undefined;
   readonly onPlaybackStop?: (() => void) | undefined;
   readonly onVideoElementChange?: ((element: HTMLVideoElement | null) => void) | undefined;
   readonly onAudioElementChange?: ((element: HTMLAudioElement | null) => void) | undefined;
@@ -120,6 +131,29 @@ export interface PreviewMonitorProps {
 }
 
 const COORDINATED_START_TIMEOUT_MS = 500;
+
+/**
+ * The incoming clip's standby video starts this long before its cut, hidden and muted, so that its
+ * decoder and clock are already running when it becomes the picture. A paused element takes about
+ * 100 ms to present its next frame after play(), which showed as a frozen first frame at each cut.
+ */
+const STANDBY_PREROLL_SECONDS = 0.6;
+/** Extra lead for play() start-up, so the prerolled element reaches its in point on time. */
+const STANDBY_STARTUP_SECONDS = 0.1;
+/** At the cut, a prerolled standby further than this from its in point is seeked there first. */
+const HANDOFF_TOLERANCE_SECONDS = 0.06;
+
+interface StandbyClip {
+  readonly clipId: string;
+  readonly url: string;
+  /** The clip's in point in its media. */
+  readonly offsetSeconds: number;
+  /** Where the hidden standby waits before its preroll starts. */
+  readonly prerollStartSeconds: number;
+  /** Starts exactly where the active clip ends, so the cut can hand over without React. */
+  readonly contiguous: boolean;
+  readonly frameStyle: CSSProperties | null;
+}
 
 function isMediaElementReadyForStart(el: HTMLMediaElement): boolean {
   if (Boolean(el.error)) return true;
@@ -431,7 +465,8 @@ const MuteButton = memo(function MuteButton({
 export function PreviewMonitor({
   proxyPreparation,
   project,
-  playhead,
+  playhead: committedPlayhead,
+  playbackClock,
   projectDuration,
   isPlaying,
   zoom,
@@ -458,6 +493,7 @@ export function PreviewMonitor({
   inspectorOpen,
   onToggleInspector,
 }: PreviewMonitorProps) {
+  const playhead = usePlaybackTime(playbackClock, committedPlayhead, isPlaying);
   const { t } = useI18n();
   const zoomOptions: readonly SelectOption<PreviewZoomMode>[] = [
     { value: 'fit', label: t('preview.zoomFit') },
@@ -467,6 +503,15 @@ export function PreviewMonitor({
     { value: '200%', label: '200%' },
   ];
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoSlotRefs = useRef<[HTMLVideoElement | null, HTMLVideoElement | null]>([null, null]);
+  const activeSlotRef = useRef<0 | 1>(0);
+  const preparedSlotRef = useRef<{ readonly clipId: string; readonly slot: 0 | 1 } | null>(null);
+  const setVideoSlot0 = useCallback((element: HTMLVideoElement | null) => {
+    videoSlotRefs.current[0] = element;
+  }, []);
+  const setVideoSlot1 = useCallback((element: HTMLVideoElement | null) => {
+    videoSlotRefs.current[1] = element;
+  }, []);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const startGenerationRef = useRef(0);
@@ -629,6 +674,8 @@ export function PreviewMonitor({
 
   const pictureHidden = Boolean(active?.trackHidden);
   const videoMuted = muted || Boolean(active?.trackMuted);
+  const videoMutedRef = useRef(videoMuted);
+  videoMutedRef.current = videoMuted;
 
   const activeAudioClips = findActiveClipsOnTrackKind(project, playhead, playheadSeconds, 'audio');
   const activeAudio = activeAudioClips[0] ?? null;
@@ -646,6 +693,75 @@ export function PreviewMonitor({
   const activeAudioId = activeAudio?.clip.id ?? null;
   const transportDisabled = !project || durationSeconds <= 0;
 
+  // Double-buffer the primary video: while playing, the next clip on the same picture track is
+  // loaded and pre-seeked in the other slot. At a cut the slots swap instead of seeking the
+  // playing element to a new source time, so the next clip starts without a seek stall.
+  const primaryVideoClips = (() => {
+    if (!project || !active || !isVideoClip) return [];
+    const mediaById = new Map(project.media.map((item) => [item.id, item]));
+    return project.clips
+      .filter(
+        (clip) =>
+          clip.trackId === active.clip.trackId &&
+          !clip.template &&
+          !clip.missing &&
+          mediaById.get(clip.mediaId)?.kind === 'video',
+      )
+      .sort(
+        (a, b) =>
+          rationalTimeToSeconds(a.startTime) - rationalTimeToSeconds(b.startTime) ||
+          a.id.localeCompare(b.id),
+      );
+  })();
+  const activeVideoIndex = activeClipId
+    ? primaryVideoClips.findIndex((clip) => clip.id === activeClipId)
+    : -1;
+  const preparedSlot = preparedSlotRef.current;
+  let activeSlot: 0 | 1 = activeSlotRef.current;
+  if (isPlaying && preparedSlot && preparedSlot.clipId === activeClipId) {
+    activeSlot = preparedSlot.slot;
+    activeSlotRef.current = activeSlot;
+  }
+  const standbySlot: 0 | 1 = activeSlot === 0 ? 1 : 0;
+  let standbyInfo: StandbyClip | null = null;
+  if (isPlaying && isVideoClip && activeVideoIndex >= 0) {
+    const nextClip = primaryVideoClips[activeVideoIndex + 1];
+    if (nextClip) {
+      const nextMedia = project?.media.find((item) => item.id === nextClip.mediaId);
+      const resolved = resolveClipPreviewUrl(
+        nextMedia,
+        nextClip.missing,
+        lowSpecProfile,
+        failedProxyUrls,
+        proxies,
+      );
+      if (resolved.previewUrl && !resolved.pendingProxyUrl) {
+        const offsetSeconds = nextClip.sourceIn ? rationalTimeToSeconds(nextClip.sourceIn) : 0;
+        // Within a frame counts as contiguous: the playhead moves in whole frames, so a sub-frame
+        // gap between a source cut and the next clip is never shown as black.
+        const gapSeconds =
+          rationalTimeToSeconds(nextClip.startTime) - (activeClipStartSec + activeClipDurSec);
+        const contiguous = gapSeconds >= -frameStep / 2 && gapSeconds < frameStep + 1e-6;
+        standbyInfo = {
+          clipId: nextClip.id,
+          url: resolved.previewUrl,
+          offsetSeconds,
+          prerollStartSeconds: contiguous
+            ? Math.max(0, offsetSeconds - STANDBY_PREROLL_SECONDS)
+            : offsetSeconds,
+          contiguous,
+          frameStyle: framedPictureStyle(nextClip, nextMedia, stage),
+        };
+      }
+    }
+  }
+  const standbyRef = useRef<(StandbyClip & { readonly slot: 0 | 1 }) | null>(null);
+  standbyRef.current = standbyInfo ? { ...standbyInfo, slot: standbySlot } : null;
+  // The clip whose video was handed over at its cut by the playback loop. It is already playing at
+  // the right place, so the render that follows must not seek it to the (older) React playhead.
+  const handoffClipIdRef = useRef<string | null>(null);
+  if (!isPlaying) handoffClipIdRef.current = null;
+  const handedOff = handoffClipIdRef.current !== null && handoffClipIdRef.current === activeClipId;
   const offsetRef = useRef(activeOffset);
   offsetRef.current = activeOffset;
   const audioOffsetRef = useRef(activeAudioOffset);
@@ -688,7 +804,7 @@ export function PreviewMonitor({
     return () => {
       onVideoElementChange?.(null);
     };
-  }, [activePreviewUrl, isVideoClip, onVideoElementChange]);
+  }, [activePreviewUrl, isVideoClip, onVideoElementChange, activeSlot]);
 
   useEffect(() => {
     onAudioElementChange?.(isAudioClip ? audioRef.current : null);
@@ -707,9 +823,11 @@ export function PreviewMonitor({
   };
   const primaryGain = clipGain(active);
   const audioGain = clipGain(activeAudio);
+  const primaryGainRef = useRef(primaryGain);
+  primaryGainRef.current = primaryGain;
   useEffect(() => {
     if (videoRef.current) videoRef.current.volume = primaryGain;
-  }, [primaryGain, activePreviewUrl, isVideoClip]);
+  }, [primaryGain, activePreviewUrl, isVideoClip, activeSlot]);
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = audioGain;
   }, [audioGain, activeAudioUrl, isAudioClip]);
@@ -767,15 +885,75 @@ export function PreviewMonitor({
   }
 
   function advanceToNextClipOrStop() {
-    const nextSec = Math.min(durationSeconds, activeClipStartSec + activeClipDurSec + 0.001);
-    if (nextSec >= durationSeconds) {
+    if (!active) return;
+    // The first timeline frame at or after the clip's exact end, so the playhead always leaves the
+    // clip. Rounding to the nearest frame could land back inside a clip that ends between frames
+    // (a source cut on a 1/1000 s grid), which left playback waiting for a clip change that never
+    // came while the video ran on.
+    const clipEnd = addRationalTime(active.clip.startTime, active.clip.durationTime);
+    const next = convertRationalTime(clipEnd, fpsNumerator, fpsDenominator, 'ceil');
+    if (compareRationalTime(next, projectDuration) >= 0) {
       onPlaybackTickRef.current?.(projectDuration);
       onPlaybackStopRef.current?.();
       return;
     }
-    onPlaybackTickRef.current?.(
-      secondsToRationalTime(nextSec, fpsNumerator, fpsDenominator, 'round'),
-    );
+    onPlaybackTickRef.current?.(next);
+  }
+
+  /**
+   * Runs the hidden incoming video up to its in point: it starts playing just before the cut and its
+   * rate is nudged so it arrives in step with the outgoing clip's last frame.
+   */
+  function prerollStandby(element: HTMLVideoElement, standby: StandbyClip, remaining: number) {
+    const lead = standby.offsetSeconds - standby.prerollStartSeconds;
+    if (lead <= 0 || element.seeking || element.readyState < 2) return;
+    if (remaining > lead + STANDBY_STARTUP_SECONDS) {
+      // Not yet due, or the playhead went back: wait at the preroll start.
+      if (!element.paused) {
+        element.pause();
+        element.playbackRate = 1;
+        element.currentTime = standby.prerollStartSeconds;
+      }
+      return;
+    }
+    if (element.paused) {
+      element.muted = true;
+      void element.play()?.catch(() => {});
+      return;
+    }
+    const drift = element.currentTime - (standby.offsetSeconds - remaining);
+    element.playbackRate = Math.min(1.5, Math.max(0.75, 1 - drift * 3));
+  }
+
+  /**
+   * Makes the prepared standby the picture at the cut, directly on the elements, so the incoming
+   * clip neither waits for a React render nor starts cold. The render that follows only confirms it.
+   */
+  function handOffToStandby(
+    outgoing: HTMLVideoElement,
+    incoming: HTMLVideoElement,
+    standby: StandbyClip & { readonly slot: 0 | 1 },
+  ) {
+    incoming.playbackRate = 1;
+    if (Math.abs(incoming.currentTime - standby.offsetSeconds) > HANDOFF_TOLERANCE_SECONDS) {
+      try {
+        incoming.currentTime = clampMediaOffset(incoming, standby.offsetSeconds);
+      } catch {
+        // Ignore seek errors; the render that follows realigns.
+      }
+    }
+    incoming.muted = videoMutedRef.current;
+    incoming.volume = primaryGainRef.current;
+    incoming.style.zIndex = outgoing.style.zIndex;
+    incoming.style.opacity = '';
+    incoming.classList.remove('kator-preview-video--standby');
+    outgoing.style.opacity = '0';
+    outgoing.pause();
+    outgoing.muted = true;
+    if (incoming.paused) playMediaElement(incoming);
+    activeSlotRef.current = standby.slot;
+    videoRef.current = incoming;
+    handoffClipIdRef.current = standby.clipId;
   }
 
   const activeVideoFrameIntervalSeconds =
@@ -931,6 +1109,19 @@ export function PreviewMonitor({
   }
   const mountedVideoUrl = activeScrubTile ? stableVideoUrlRef.current : activePreviewUrl;
 
+  const slotUrls: [string | undefined, string | undefined] = [undefined, undefined];
+  if (isVideoClip && mountedVideoUrl) slotUrls[activeSlot] = mountedVideoUrl;
+  if (standbyInfo) slotUrls[standbySlot] = standbyInfo.url;
+
+  useLayoutEffect(() => {
+    videoRef.current = videoSlotRefs.current[activeSlot] ?? null;
+    const other = videoSlotRefs.current[activeSlot === 0 ? 1 : 0];
+    if (other) {
+      other.pause();
+      other.muted = true;
+    }
+  }, [activeSlot, activePreviewUrl, isVideoClip]);
+
   // Keep the approximate overlay visible across the scrub->commit transition until the
   // committed frame is presented (or a short safety timeout expires).
   useEffect(() => {
@@ -978,15 +1169,68 @@ export function PreviewMonitor({
   // so cross-asset scrubbing with a ready contact sheet never tears down the still-mounted video.
   useEffect(() => {
     seekScheduler.setSource(mountedVideoUrl);
-    const video = videoRef.current;
-    if (video && mountedVideoUrl && video.getAttribute('src') !== mountedVideoUrl) {
-      video.src = mountedVideoUrl;
-    }
     return () => {
       seekScheduler.invalidate();
-      teardownMediaElement(video);
     };
   }, [mountedVideoUrl, seekScheduler]);
+
+  useEffect(() => {
+    const element = videoSlotRefs.current[0];
+    const url = slotUrls[0];
+    if (!element) return undefined;
+    if (!url) {
+      teardownMediaElement(element);
+      return undefined;
+    }
+    if (element.getAttribute('src') !== url) element.src = url;
+    return () => {
+      teardownMediaElement(element);
+    };
+  }, [slotUrls[0]]);
+
+  useEffect(() => {
+    const element = videoSlotRefs.current[1];
+    const url = slotUrls[1];
+    if (!element) return undefined;
+    if (!url) {
+      teardownMediaElement(element);
+      return undefined;
+    }
+    if (element.getAttribute('src') !== url) element.src = url;
+    return () => {
+      teardownMediaElement(element);
+    };
+  }, [slotUrls[1]]);
+
+  const standbyClipId = standbyInfo?.clipId;
+  const standbyOffset = standbyInfo?.prerollStartSeconds;
+  const standbyUrl = standbyInfo?.url;
+  useEffect(() => {
+    if (!standbyClipId || !standbyUrl) return undefined;
+    const element = videoSlotRefs.current[standbySlot];
+    if (!element) return undefined;
+    element.muted = true;
+    element.playbackRate = 1;
+    const apply = () => {
+      try {
+        element.currentTime = clampMediaOffset(element, standbyOffset ?? 0);
+      } catch {
+        // Ignore seek errors before metadata is ready.
+      }
+    };
+    if (element.readyState >= 1) {
+      apply();
+      return undefined;
+    }
+    element.addEventListener('loadedmetadata', apply, { once: true });
+    return () => element.removeEventListener('loadedmetadata', apply);
+  }, [standbySlot, standbyClipId, standbyOffset, standbyUrl]);
+
+  useEffect(() => {
+    preparedSlotRef.current = standbyInfo
+      ? { clipId: standbyInfo.clipId, slot: standbySlot }
+      : null;
+  }, [standbyInfo?.clipId, standbySlot]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -1027,13 +1271,18 @@ export function PreviewMonitor({
   const requiresCoordinatedStart = isPlaying && isVideoClip && hasActiveFollowerMedia;
   const masterPlaying = isPlaying && (!requiresCoordinatedStart || coordinatedStartReady);
 
+  // A cut handed over by the playback loop keeps the followers running: the incoming video is
+  // already playing in step, so it is not a new coordinated start.
+  const coordinatedMasterKeyRef = useRef(activePreviewUrl);
+  if (!handedOff) coordinatedMasterKeyRef.current = activePreviewUrl;
+  const coordinatedMasterKey = coordinatedMasterKeyRef.current;
   useEffect(() => {
     startGenerationRef.current += 1;
     setCoordinatedStartReady(false);
   }, [
     isPlaying,
     requiresCoordinatedStart,
-    activePreviewUrl,
+    coordinatedMasterKey,
     activeFollowerMembershipKey,
     currentProjectId,
   ]);
@@ -1107,7 +1356,7 @@ export function PreviewMonitor({
     if (!video || !activePreviewUrl || !isVideoClip) return;
     const targetOffset = clampMediaOffset(video, offsetRef.current);
     if (masterPlaying) {
-      if (video.readyState >= 1 && Math.abs(video.currentTime - targetOffset) > 0.1) {
+      if (!handedOff && video.readyState >= 1 && Math.abs(video.currentTime - targetOffset) > 0.1) {
         requestVideoSeek(video, targetOffset);
       }
       if (video.paused) {
@@ -1116,17 +1365,17 @@ export function PreviewMonitor({
     } else {
       video.pause();
     }
-  }, [activePreviewUrl, isVideoClip, masterPlaying]);
+  }, [activePreviewUrl, isVideoClip, masterPlaying, activeSlot]);
 
   // 1b. Moving to another clip of the same file keeps the same video element. If that clip does
   // not continue exactly where the last one stopped (after a trim, or out of order), seek to it.
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !activePreviewUrl || !isVideoClip || !masterPlaying) return;
+    if (!video || !activePreviewUrl || !isVideoClip || !masterPlaying || handedOff) return;
     if (video.readyState >= 1 && Math.abs(video.currentTime - offsetRef.current) > 0.1) {
       requestVideoSeek(video, offsetRef.current);
     }
-  }, [activeClipId]);
+  }, [activeClipId, activeSlot]);
 
   const followersPlaying = masterPlaying && !(isVideoClip && primaryBuffering);
 
@@ -1261,15 +1510,28 @@ export function PreviewMonitor({
     }
 
     let rafId = 0;
+    const clipOutSec = activeSourceInSec + activeClipDurSec;
 
     function tick() {
       const video = videoRef.current;
       if (!video) return;
 
+      const standby = standbyRef.current;
+      const standbyEl = standby?.contiguous ? videoSlotRefs.current[standby.slot] : null;
+      const incoming = standby && standbyEl && standbyEl !== video ? standbyEl : null;
+      if (incoming && standby && !video.paused) {
+        prerollStandby(incoming, standby, clipOutSec - video.currentTime);
+      }
+
+      // The cut is due once the playhead would round into the next clip. Waiting longer let the
+      // reported time reach the next clip first, which switched clips without handing over.
       if (
         video.ended ||
-        (activeClipDurSec > 0 && video.currentTime >= activeSourceInSec + activeClipDurSec - 0.02)
+        (activeClipDurSec > 0 && video.currentTime >= clipOutSec - frameStep / 2)
       ) {
+        if (incoming && standby && incoming.readyState >= 2) {
+          handOffToStandby(video, incoming, standby);
+        }
         advanceToNextClipOrStop();
         return;
       }
@@ -1298,6 +1560,7 @@ export function PreviewMonitor({
     durationSeconds,
     fpsNumerator,
     fpsDenominator,
+    frameStep,
     projectDuration,
   ]);
 
@@ -1453,88 +1716,109 @@ export function PreviewMonitor({
                     onError={handleMediaError}
                   />
                 ) : activePreviewUrl ? (
-                  <video
-                    key={mountedVideoUrl}
-                    ref={videoRef}
-                    src={mountedVideoUrl}
-                    crossOrigin="anonymous"
-                    // No thumbnail poster: browsers keep a poster up while a paused video sits on its
-                    // first frame, so the monitor would show a small sample of a later frame instead
-                    // of the frame at the playhead.
-                    muted={videoMuted}
-                    data-hidden={pictureHidden ? 'true' : undefined}
-                    playsInline
-                    preload={lowSpecProfile ? 'metadata' : 'auto'}
-                    className="kator-preview-video"
-                    style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
-                    onPlay={(event) => {
-                      const video = event.currentTarget;
-                      if (
-                        !video.seeking &&
-                        !seekScheduler.inFlight &&
-                        seekScheduler.pendingTarget === null
-                      ) {
-                        setPrimaryBuffering(false);
-                      }
-                      resumeSharedAudioContext();
-                    }}
-                    onWaiting={() => setPrimaryBuffering(true)}
-                    onSeeking={() => setPrimaryBuffering(true)}
-                    onLoadedData={() => setLoadedVideoUrl(mountedVideoUrl)}
-                    onCanPlay={(event) => {
-                      const video = event.currentTarget;
-                      if (
-                        !video.seeking &&
-                        !seekScheduler.inFlight &&
-                        seekScheduler.pendingTarget === null
-                      ) {
-                        setPrimaryBuffering(false);
-                      }
-                    }}
-                    onLoadedMetadata={(event) => {
-                      const video = event.currentTarget;
-                      if (video !== videoRef.current) return;
-                      seekScheduler.onLoadedMetadata(
-                        video,
-                        offsetRef.current,
-                        seekScheduler.generation,
+                  // Slots render in a fixed order: reordering would move a playing <video> in the DOM.
+                  ([0, 1] as const).map((slot) => {
+                    if (slot !== activeSlot && !standbyInfo) return null;
+                    if (slot !== activeSlot) {
+                      return (
+                        <video
+                          key={`video-slot-${String(slot)}`}
+                          ref={slot === 0 ? setVideoSlot0 : setVideoSlot1}
+                          crossOrigin="anonymous"
+                          muted
+                          playsInline
+                          preload="auto"
+                          aria-hidden="true"
+                          data-preview-standby={standbyInfo?.clipId}
+                          className="kator-preview-video kator-preview-video--standby"
+                          style={{ ...standbyInfo?.frameStyle, opacity: 0, zIndex: 0 }}
+                        />
                       );
-                      if (masterPlaying && video.paused) {
-                        playMediaElement(video);
-                      }
-                    }}
-                    onSeeked={(event) => {
-                      const video = event.currentTarget;
-                      if (video !== videoRef.current) return;
-                      const gen = seekScheduler.generation;
-                      const expectedSeekVersion = latestSeekVersionRef.current;
-                      seekScheduler.onSeeked(video, gen);
-                      if (
-                        !video.seeking &&
-                        !seekScheduler.inFlight &&
-                        seekScheduler.pendingTarget === null
-                      ) {
-                        setPrimaryBuffering(false);
-                      }
-                      if (awaitingCommittedFrame && !activeScrubTile) {
-                        window.requestAnimationFrame(() => {
+                    }
+                    return (
+                      <video
+                        key={`video-slot-${String(slot)}`}
+                        ref={slot === 0 ? setVideoSlot0 : setVideoSlot1}
+                        crossOrigin="anonymous"
+                        // No thumbnail poster: browsers keep a poster up while a paused video sits on its
+                        // first frame, so the monitor would show a small sample of a later frame instead
+                        // of the frame at the playhead.
+                        muted={videoMuted}
+                        data-hidden={pictureHidden ? 'true' : undefined}
+                        playsInline
+                        preload={lowSpecProfile ? 'metadata' : 'auto'}
+                        className="kator-preview-video"
+                        style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
+                        onPlay={(event) => {
+                          const video = event.currentTarget;
                           if (
-                            seekScheduler.generation !== gen ||
-                            latestSeekVersionRef.current !== expectedSeekVersion
+                            !video.seeking &&
+                            !seekScheduler.inFlight &&
+                            seekScheduler.pendingTarget === null
                           ) {
-                            return;
+                            setPrimaryBuffering(false);
                           }
-                          setAwaitingCommittedFrame(false);
-                        });
-                      }
-                    }}
-                    onEnded={() => {
-                      if (isPlaying) {
-                        advanceToNextClipOrStop();
-                      }
-                    }}
-                    onError={handleMediaError}
-                  />
+                          resumeSharedAudioContext();
+                        }}
+                        onWaiting={() => setPrimaryBuffering(true)}
+                        onSeeking={() => setPrimaryBuffering(true)}
+                        onLoadedData={() => setLoadedVideoUrl(mountedVideoUrl)}
+                        onCanPlay={(event) => {
+                          const video = event.currentTarget;
+                          if (
+                            !video.seeking &&
+                            !seekScheduler.inFlight &&
+                            seekScheduler.pendingTarget === null
+                          ) {
+                            setPrimaryBuffering(false);
+                          }
+                        }}
+                        onLoadedMetadata={(event) => {
+                          const video = event.currentTarget;
+                          if (video !== videoRef.current) return;
+                          seekScheduler.onLoadedMetadata(
+                            video,
+                            offsetRef.current,
+                            seekScheduler.generation,
+                          );
+                          if (masterPlaying && video.paused) {
+                            playMediaElement(video);
+                          }
+                        }}
+                        onSeeked={(event) => {
+                          const video = event.currentTarget;
+                          if (video !== videoRef.current) return;
+                          const gen = seekScheduler.generation;
+                          const expectedSeekVersion = latestSeekVersionRef.current;
+                          seekScheduler.onSeeked(video, gen);
+                          if (
+                            !video.seeking &&
+                            !seekScheduler.inFlight &&
+                            seekScheduler.pendingTarget === null
+                          ) {
+                            setPrimaryBuffering(false);
+                          }
+                          if (awaitingCommittedFrame && !activeScrubTile) {
+                            window.requestAnimationFrame(() => {
+                              if (
+                                seekScheduler.generation !== gen ||
+                                latestSeekVersionRef.current !== expectedSeekVersion
+                              ) {
+                                return;
+                              }
+                              setAwaitingCommittedFrame(false);
+                            });
+                          }
+                        }}
+                        onEnded={() => {
+                          if (isPlaying) {
+                            advanceToNextClipOrStop();
+                          }
+                        }}
+                        onError={handleMediaError}
+                      />
+                    );
+                  })
                 ) : active?.clip.missing ? (
                   <>
                     <StatusBadge

@@ -165,11 +165,13 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   const settings = page.getByRole('dialog', { name: 'Settings' });
   const settingsSearch = settings.getByRole('searchbox', { name: 'Search settings' });
   await expect(settingsSearch).toHaveAttribute('placeholder', 'Search');
-  const preferences = settings.getByRole('navigation', { name: 'Preferences' });
+  const preferences = settings.getByRole('navigation', { name: 'Settings sections' });
   await expect(preferences.getByRole('button', { name: 'General' })).toHaveAttribute(
     'aria-current',
     'page',
   );
+  await expect(preferences.getByText('Connections')).toBeVisible();
+  await expect(preferences.getByText('Agents')).toBeVisible();
   await expect(
     settings.getByRole('navigation', { name: 'Resources' }).getByRole('link', { name: 'GitHub' }),
   ).toBeVisible();
@@ -204,11 +206,12 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   const settingsBounds = await settings.boundingBox();
   await settingsSearch.fill('missing preference');
   await expect(settings.getByText('No settings match.')).toBeVisible();
-  await settingsSearch.fill('project id');
-  await expect(settings.getByRole('button', { name: 'Agents', exact: true })).toBeVisible();
+  await settingsSearch.fill('provider');
+  await expect(settings.getByRole('button', { name: 'Providers', exact: true })).toBeVisible();
   await expect(settings.getByRole('button', { name: 'General', exact: true })).toHaveCount(0);
   await settingsSearch.press('Enter');
-  await expect(settings.getByRole('textbox', { name: 'Server URL' })).toBeVisible();
+  await expect(settings.getByRole('heading', { name: 'Providers', exact: true })).toBeVisible();
+  await expect(settings.getByRole('textbox', { name: 'Server URL' })).toHaveCount(0);
   expect(await settings.boundingBox()).toEqual(settingsBounds);
   await settings.getByRole('button', { name: 'General', exact: true }).click();
   await shot(page, '02b-settings');
@@ -216,7 +219,7 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
     await page.setViewportSize({ width: 900, height: 670 });
     await shot(page, '02c-settings-compact');
     const compactBounds = await settings.boundingBox();
-    await settings.getByRole('button', { name: 'Agents', exact: true }).click();
+    await settings.getByRole('button', { name: 'Providers', exact: true }).click();
     expect(await settings.boundingBox()).toEqual(compactBounds);
     await shot(page, '02d-agents-compact');
     await page.setViewportSize({ width: 520, height: 670 });
@@ -258,6 +261,8 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   await expect(page.getByLabel('Left–right, exact value')).not.toHaveValue('0.0');
 
   // Cover the burned-in subtitles.
+  const coveredAreas = page.getByRole('button', { name: 'Covered areas' });
+  if ((await coveredAreas.getAttribute('aria-expanded')) === 'false') await coveredAreas.click();
   await page.getByRole('button', { name: 'Cover subtitles' }).click();
   await saved(page);
   await page.getByRole('button', { name: 'Black', exact: true }).click();

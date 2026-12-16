@@ -1,0 +1,42 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest';
+import {
+  defaultAgentPreferences,
+  readAgentPreferences,
+  saveAgentPreferences,
+} from './agent-preferences.js';
+
+describe('agent preferences', () => {
+  it('round-trips the selected provider, model and reasoning per provider', () => {
+    window.localStorage.clear();
+    saveAgentPreferences({
+      provider: 'claude',
+      models: { mock: 'mock-v1', claude: 'claude-opus-5-5', codex: 'gpt-6-luna' },
+      reasoning: { claude: 'high', codex: 'medium' },
+    });
+    expect(readAgentPreferences()).toEqual({
+      provider: 'claude',
+      models: { mock: 'mock-v1', claude: 'claude-opus-5-5', codex: 'gpt-6-luna' },
+      reasoning: { claude: 'high', codex: 'medium' },
+    });
+  });
+
+  it('ignores malformed or unknown stored values', () => {
+    window.localStorage.setItem(
+      'kator.agent.preferences',
+      JSON.stringify({
+        provider: 'other',
+        models: { claude: 'claude-opus-5-5', codex: 42, unknown: 'x' },
+        reasoning: { claude: 'High!', codex: 'low' },
+      }),
+    );
+    expect(readAgentPreferences()).toEqual({
+      provider: null,
+      models: { mock: 'mock-v1', claude: 'claude-opus-5-5' },
+      reasoning: { codex: 'low' },
+    });
+
+    window.localStorage.setItem('kator.agent.preferences', 'not json');
+    expect(readAgentPreferences()).toEqual(defaultAgentPreferences());
+  });
+});

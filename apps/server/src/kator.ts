@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { launcherProviderOptions } from './agent/launcher-providers.js';
+import { loadProviderCatalog } from './agent/provider-catalog.js';
 import { SessionManager } from './agent/session-manager.js';
 import {
   createDefaultServerConfig,
@@ -68,7 +69,11 @@ async function main(): Promise<void> {
   const projectDir = positionals[0] ? path.resolve(positionals[0]) : null;
   if (!projectDir && values.media) throw new Error('--media needs a project folder to create.');
   const port = parsePort(values.port, 4173);
-  if (values['web-port'] !== undefined) parsePort(values['web-port'], 5173);
+  // Deprecated: the packaged editor is same-origin, but the Vite dev server and the browser
+  // regression harness still call the API from their own loopback port.
+  const webPort =
+    values['web-port'] !== undefined ? parsePort(values['web-port'], 5173) : undefined;
+  const allowedOriginsPorts = webPort !== undefined && webPort !== port ? [port, webPort] : [port];
   const webRoot = resolveWebAssetsRoot();
   if (!webRoot && (values.editor || isPackagedRuntime())) {
     throw new Error(
@@ -78,6 +83,7 @@ async function main(): Promise<void> {
   assertRuntimeReady();
   const stateDir = resolveStateDir();
   const providers = launcherProviderOptions();
+  const providerCatalog = await loadProviderCatalog(providers.policy);
 
   const library = new ProjectLibrary({ stateDir });
 
@@ -139,7 +145,14 @@ async function main(): Promise<void> {
 
   if (manager && projectDir) library.remember(projectDir, manager.readState().metadata.name);
 
-  const createSessionManager = (target: ProjectManager) => new SessionManager(target, providers);
+  const createSessionManager = (target: ProjectManager) =>
+    new SessionManager(target, {
+      ...providers,
+      providerCatalog,
+      // Local signed-in runs stage edits directly: the proposal review card is the approval step.
+      // The controlled Docker gateway keeps its explicit per-tool permission prompt.
+      ...(providers.policy.localProfiles ? { autoApprovePermissions: true } : {}),
+    });
   const token = createLoopbackCapabilityToken();
   let connectionFile = '';
   let serverUrl = '';
@@ -148,7 +161,7 @@ async function main(): Promise<void> {
     ...createDefaultServerConfig(
       port,
       token,
-      [port],
+      allowedOriginsPorts,
       webRoot ?? undefined,
       Boolean(webRoot) && !desktopControl && !values['no-connection-bootstrap'],
     ),

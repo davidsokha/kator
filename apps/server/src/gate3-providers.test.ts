@@ -140,6 +140,81 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
     },
   );
 
+  it.skipIf(!detectBubblewrapSupport())(
+    'mounts a local signed-in profile without forwarding API keys or config overrides',
+    () => {
+      const { root, projectDir, runtimeDir, pm } = setupProject();
+      pm.close();
+      const profileRoot = path.join(root, 'profile');
+      const claudeDir = path.join(profileRoot, '.claude');
+      const claudeConfig = path.join(profileRoot, '.claude.json');
+      fs.mkdirSync(claudeDir, { recursive: true });
+      fs.writeFileSync(path.join(claudeDir, '.credentials.json'), '{"signedIn":true}\n');
+      fs.writeFileSync(claudeConfig, '{"signedIn":true}\n');
+      const localProfile = {
+        kind: 'claude' as const,
+        configDir: fs.realpathSync(claudeDir),
+        configFile: fs.realpathSync(claudeConfig),
+      };
+      expect(() =>
+        prepareProviderSandbox({
+          runtimeDir,
+          projectDir,
+          sessionId: 'local-profile-api-key',
+          provider: 'claude',
+          projectSummary: {},
+          shotsSummary: {},
+          passProviderAuthEnv: true,
+          osSandboxMode: 'required',
+          allowLiveExecution: true,
+          localProfile,
+          hostEnv: { PATH: '/usr/bin:/bin', HOME: path.join(root, 'host-home') },
+        }),
+      ).toThrow(/never forwards a provider API key/);
+
+      const sandbox = prepareProviderSandbox({
+        runtimeDir,
+        projectDir,
+        sessionId: 'local-profile-test',
+        provider: 'claude',
+        projectSummary: {},
+        shotsSummary: {},
+        passProviderAuthEnv: false,
+        osSandboxMode: 'required',
+        allowLiveExecution: true,
+        localProfile,
+        hostEnv: {
+          PATH: '/usr/bin:/bin',
+          HOME: path.join(root, 'host-home'),
+          ANTHROPIC_API_KEY: 'sk-ant-unused',
+        },
+      });
+      try {
+        const launch = sandbox.buildLaunchSpec(process.execPath, [
+          '-e',
+          `const fs=require('node:fs');process.stdout.write(JSON.stringify({home:process.env.HOME,configDir:process.env.CLAUDE_CONFIG_DIR??null,apiKey:process.env.ANTHROPIC_API_KEY??null,creds:fs.readFileSync('/sandbox/home/.claude/.credentials.json','utf8').trim(),config:fs.readFileSync('/sandbox/home/.claude.json','utf8').trim()}))`,
+        ]);
+        const output = execFileSync(launch.command, [...launch.args], {
+          cwd: launch.cwd,
+          env: launch.env,
+          encoding: 'utf8',
+          timeout: 10_000,
+        });
+        expect(JSON.parse(output)).toEqual({
+          home: '/sandbox/home',
+          configDir: null,
+          apiKey: null,
+          creds: '{"signedIn":true}',
+          config: '{"signedIn":true}',
+        });
+        expect(launch.containedWithOsSandbox).toBe(true);
+        expect(launch.networkEgressRestricted).toBe(false);
+      } finally {
+        sandbox.cleanup();
+      }
+    },
+  );
+
   it('leaves host credential files untouched and removes canonical paths from context', () => {
     const { root, projectDir, runtimeDir, pm } = setupProject();
     pm.close();
@@ -347,7 +422,12 @@ const next = () => {
   if (step) return send({ id: step.id, method: 'item/tool/call', params: { threadId: thread, turnId: turn, callId: step.id, tool: step.tool, arguments: step.args } });
   send({ method: 'item/agentMessage/delta', params: { delta: 'Done.' } });
   send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: 'Done.' } } });
-  send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 210, outputTokens: 48 } } } });
+  if (!resumed) send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 210, outputTokens: 48 } } } });
+  else {
+    // Thread totals include the first turn (210 in, 48 out); each update also names its request.
+    send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 1210, cachedInputTokens: 800, outputTokens: 58 }, last: { inputTokens: 1000, cachedInputTokens: 800, outputTokens: 10 } } } });
+    send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 2410, cachedInputTokens: 1900, outputTokens: 70 }, last: { inputTokens: 1200, cachedInputTokens: 1100, outputTokens: 12 } } } });
+  }
   send({ method: 'turn/completed', params: { threadId: thread, turn: { id: turn, status: 'completed' } } });
 };
 for await (const line of readline.createInterface({ input: process.stdin })) {
@@ -415,6 +495,23 @@ await input.next();
     try {
       const sm = new SessionManager(pm, {
         adapters: [new CodexCliAdapter(), new ClaudeCliAdapter()],
+        providerCatalog: [
+          {
+            provider: 'codex',
+            models: [
+              {
+                id: 'gpt-test',
+                label: 'GPT Test',
+                isDefault: true,
+                defaultReasoningEffort: 'low',
+                reasoningEfforts: [
+                  { id: 'low', label: 'Low' },
+                  { id: 'high', label: 'High' },
+                ],
+              },
+            ],
+          },
+        ],
         policy: {
           allowLiveExecution: false,
           codexExecutablePath: codexStub,
@@ -447,6 +544,12 @@ await input.next();
         });
       expect(await (await get('')).json()).toMatchObject({
         availableProviders: ['codex', 'claude'],
+        providerCatalog: [
+          {
+            provider: 'codex',
+            models: [{ id: 'gpt-test', label: 'GPT Test', defaultReasoningEffort: 'low' }],
+          },
+        ],
       });
       expect((await post('/ui-clients', { clientId })).ok).toBe(true);
       const seek = async () => {
@@ -479,6 +582,7 @@ await input.next();
       const codexRequest = {
         provider: 'codex',
         model: 'gpt-test',
+        reasoningEffort: 'high',
         prompt: 'Trim clip-01',
         uiClientId: clientId,
         consentGranted: true,
@@ -494,6 +598,7 @@ await input.next();
       const codexDone = await sm.waitForSessionSettled(codexSess.sessionId);
       expect(codexDone.status).toBe('completed');
       expect(codexDone.threadId).toBe('codex-thread-99');
+      expect(codexDone.reasoningEffort).toBe('high');
       expect(codexDone.providerResumable).toBe(true);
       expect(codexDone.usage.available).toBe(true);
       expect(codexDone.usage.inputTokens).toBe(210);
@@ -530,7 +635,7 @@ await input.next();
         'ui_open_tab',
       ]);
       const turnStart = codexEntries.find((entry) => entry['in']?.method === 'turn/start');
-      expect(turnStart!['in'].params).toMatchObject({ model: 'gpt-test', effort: 'low' });
+      expect(turnStart!['in'].params).toMatchObject({ model: 'gpt-test', effort: 'high' });
       const toolReplies = codexEntries.filter(
         (entry) => entry['in'] && entry['in'].id !== undefined && !entry['in'].method,
       );
@@ -544,6 +649,10 @@ await input.next();
       const codexResumed = await sm.waitForSessionSettled(codexSess.sessionId);
       expect(codexResumed.status).toBe('completed');
       expect(codexResumed.threadId).toBe('codex-thread-99');
+      // This turn only, not the thread's running total, with the cached part reported.
+      expect(codexResumed.usage.inputTokens).toBe(2200);
+      expect(codexResumed.usage.cachedInputTokens).toBe(1900);
+      expect(codexResumed.usage.outputTokens).toBe(22);
       expect(
         fs
           .readFileSync(codexLog, 'utf8')
@@ -554,6 +663,7 @@ await input.next();
       const startedClaude = await post('/sessions', {
         provider: 'claude',
         model: 'claude-test',
+        reasoningEffort: 'max',
         prompt: 'Trim clip-01',
         uiClientId: clientId,
         consentGranted: true,
@@ -565,6 +675,7 @@ await input.next();
       const claudeDone = await sm.waitForSessionSettled(claudeSess.sessionId);
       expect(claudeDone.status).toBe('completed');
       expect(claudeDone.threadId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(claudeDone.reasoningEffort).toBe('max');
       expect(claudeDone.providerResumable).toBe(true);
       // Unavailable metrics remain available=false, null (not fabricated zero)
       expect(claudeDone.usage.available).toBe(false);
@@ -580,7 +691,7 @@ await input.next();
       expect(claudeArgv).toContain('--strict-mcp-config');
       expect(claudeArgv).not.toContain('--bare');
       expect(claudeArgv[claudeArgv.indexOf('--permission-mode') + 1]).toBe('dontAsk');
-      expect(claudeArgv[claudeArgv.indexOf('--effort') + 1]).toBe('medium');
+      expect(claudeArgv[claudeArgv.indexOf('--effort') + 1]).toBe('max');
       expect(claudeArgv[claudeArgv.indexOf('--session-id') + 1]).toBe(claudeDone.threadId);
       expect(claudeEntries[0]!['env']).toEqual({ ENABLE_TOOL_SEARCH: 'false' });
       expect(claudeEntries[0]!['envKeys']).not.toContain('ANTHROPIC_API_KEY');
@@ -608,6 +719,7 @@ await input.next();
       expect(claudeResumed.threadId).toBe(claudeDone.threadId);
       // Cached prompt tokens count as input.
       expect(claudeResumed.usage.inputTokens).toBe(1106);
+      expect(claudeResumed.usage.cachedInputTokens).toBe(1000);
       expect(claudeResumed.usage.outputTokens).toBe(20);
       const resumedArgv = fs
         .readFileSync(claudeLog, 'utf8')
@@ -617,6 +729,7 @@ await input.next();
         .filter((entry) => entry['argv'])
         .at(-1)!['argv'] as string[];
       expect(resumedArgv[resumedArgv.indexOf('--resume') + 1]).toBe(claudeDone.threadId);
+      expect(resumedArgv[resumedArgv.indexOf('--effort') + 1]).toBe('max');
 
       for (const [provider, sessionId] of [
         ['codex', codexSess.sessionId],

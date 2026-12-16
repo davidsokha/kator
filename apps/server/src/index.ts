@@ -1012,6 +1012,9 @@ async function handleProjectApiRequest(
       proposals: projectManager.store.listProposals(metadata.projectId),
       sessions: projectManager.store.listSessions(metadata.projectId),
       availableProviders: sessionManager.availableProviders(),
+      ...(sessionManager.getProviderCatalog().length > 0
+        ? { providerCatalog: sessionManager.getProviderCatalog() }
+        : {}),
       unreconciledJournals: projectManager.store.getOpenRecoveryJournals(metadata.projectId),
     });
     return;
@@ -1295,6 +1298,9 @@ async function handleProjectApiRequest(
     const session = sessionManager.startSession({
       provider: (body['provider'] as ProviderKind) ?? 'mock',
       model: typeof body['model'] === 'string' ? body['model'] : 'mock-default',
+      ...(typeof body['reasoningEffort'] === 'string'
+        ? { reasoningEffort: body['reasoningEffort'] }
+        : {}),
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
       consentGranted: body['consentGranted'] === true,
       ...(typeof body['sessionId'] === 'string' ? { sessionId: body['sessionId'] } : {}),
@@ -1309,6 +1315,9 @@ async function handleProjectApiRequest(
     const body = await readJsonBody(req);
     const resumed = sessionManager.resumeSession(decodeRouteSegment(resumeMatch[1]), {
       prompt: typeof body['prompt'] === 'string' ? body['prompt'] : '',
+      ...(typeof body['reasoningEffort'] === 'string'
+        ? { reasoningEffort: body['reasoningEffort'] }
+        : {}),
       consentGranted: body['consentGranted'] === true,
       ...(typeof body['uiClientId'] === 'string' ? { uiClientId: body['uiClientId'] } : {}),
     });

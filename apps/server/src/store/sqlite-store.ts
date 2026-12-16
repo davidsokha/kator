@@ -29,6 +29,7 @@ interface RawSessionRow {
   project_id: string;
   provider: AgentSessionRecord['provider'];
   model: string;
+  reasoning_effort: string | null;
   thread_id: string;
   base_revision: string;
   status: AgentSessionStatus;
@@ -134,6 +135,7 @@ export class KatorSqliteStore {
         project_id TEXT NOT NULL,
         provider TEXT NOT NULL,
         model TEXT NOT NULL,
+        reasoning_effort TEXT,
         thread_id TEXT NOT NULL,
         base_revision TEXT NOT NULL,
         status TEXT NOT NULL,
@@ -232,6 +234,9 @@ export class KatorSqliteStore {
     if (!colNames.has('provider_session_ref')) {
       this.db.exec('ALTER TABLE sessions ADD COLUMN provider_session_ref TEXT;');
     }
+    if (!colNames.has('reasoning_effort')) {
+      this.db.exec('ALTER TABLE sessions ADD COLUMN reasoning_effort TEXT;');
+    }
   }
 
   private mapSession(row: RawSessionRow): AgentSessionRecord {
@@ -240,6 +245,7 @@ export class KatorSqliteStore {
       projectId: row.project_id,
       provider: row.provider,
       model: row.model,
+      ...(row.reasoning_effort ? { reasoningEffort: row.reasoning_effort } : {}),
       threadId: row.thread_id,
       baseRevision: row.base_revision,
       status: row.status,
@@ -259,16 +265,17 @@ export class KatorSqliteStore {
     const info = this.db
       .prepare(
         `INSERT OR IGNORE INTO sessions (
-          session_id, project_id, provider, model, thread_id, base_revision,
+          session_id, project_id, provider, model, reasoning_effort, thread_id, base_revision,
           status, consent_granted, provider_resumable, provider_session_ref, last_seq,
           error_code, error_message, usage_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         session.sessionId,
         session.projectId,
         session.provider,
         session.model,
+        session.reasoningEffort ?? null,
         session.threadId,
         session.baseRevision,
         session.status,
@@ -289,12 +296,13 @@ export class KatorSqliteStore {
     this.db
       .prepare(
         `INSERT INTO sessions (
-          session_id, project_id, provider, model, thread_id, base_revision,
+          session_id, project_id, provider, model, reasoning_effort, thread_id, base_revision,
           status, consent_granted, provider_resumable, provider_session_ref, last_seq,
           error_code, error_message, usage_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_id) DO UPDATE SET
           thread_id = excluded.thread_id,
+          reasoning_effort = excluded.reasoning_effort,
           status = excluded.status,
           provider_resumable = excluded.provider_resumable,
           provider_session_ref = excluded.provider_session_ref,
@@ -309,6 +317,7 @@ export class KatorSqliteStore {
         session.projectId,
         session.provider,
         session.model,
+        session.reasoningEffort ?? null,
         session.threadId,
         session.baseRevision,
         session.status,

@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react';
 import type { DiagnosticEntry, ProposalRecord, RationalTime, SafeScalar } from '@kator/contracts';
 import { rationalTimeToSeconds, type ProposalComparison } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
+import { AlertTriangleIcon, ChevronDownIcon } from '../ui/icons.js';
 import { Button, EmptyState, Segmented, StatusBadge } from '../ui/primitives.js';
 
 export type ReviewLoadState = 'idle' | 'loading' | 'loaded' | 'error';
@@ -63,10 +65,32 @@ function fmtSec(time: RationalTime): string {
   return `${rationalTimeToSeconds(time).toFixed(2)}s`;
 }
 
+function fmtLength(seconds: number): string {
+  if (!Number.isFinite(seconds)) return 'unknown';
+  const tenths = Math.round(Math.abs(seconds) * 10);
+  if (tenths < 600) return `${(tenths / 10).toFixed(1)}s`;
+  const whole = Math.round(Math.abs(seconds));
+  return `${String(Math.floor(whole / 60))}m ${String(whole % 60).padStart(2, '0')}s`;
+}
+
 function fmtDelta(deltaSeconds: number): string {
-  if (!Number.isFinite(deltaSeconds) || Math.abs(deltaSeconds) < 0.005) return '0.00s';
-  const sign = deltaSeconds > 0 ? '+' : '−';
-  return `${sign}${Math.abs(deltaSeconds).toFixed(2)}s`;
+  if (!Number.isFinite(deltaSeconds) || Math.abs(deltaSeconds) < 0.05) return 'same length';
+  return `${deltaSeconds > 0 ? '+' : '−'}${fmtLength(deltaSeconds)}`;
+}
+
+function Notice({
+  tone,
+  children,
+}: {
+  readonly tone: 'warning' | 'danger';
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className={`kator-review__notice kator-review__notice--${tone}`}>
+      <AlertTriangleIcon size={16} />
+      <div>{children}</div>
+    </div>
+  );
 }
 
 function fmtTemplateProps(props?: Readonly<Record<string, SafeScalar>>): string {
@@ -109,10 +133,12 @@ export function ProposalReviewPanel({
     return <EmptyState title={t('review.emptyTitle')} description={t('review.emptyDesc')} />;
   }
 
+  // Only an open proposal can go out of date. An accepted one is behind the current revision by
+  // definition, and the comparison is made against the current project.
+  const isOpen = proposal.status === 'reviewable';
   const isStale =
     proposal.status === 'stale' ||
-    (proposal.status === 'reviewable' && proposal.baseRevision !== activeRevision) ||
-    Boolean(comparison?.stale);
+    (isOpen && (proposal.baseRevision !== activeRevision || Boolean(comparison?.stale)));
   const displayStatus: ProposalRecord['status'] =
     proposal.status === 'reviewable' && isStale ? 'stale' : proposal.status;
   const badge = STATUS_BADGE_KEYS[displayStatus];
@@ -136,9 +162,12 @@ export function ProposalReviewPanel({
     validationErrors.length === 0;
   const canReject = !disabled && proposal.status === 'reviewable';
 
-  const beforeDur = comparison?.beforeDuration ?? proposal.diff.beforeDuration;
-  const afterDur = comparison?.afterDuration ?? proposal.diff.afterDuration;
-  const deltaSec = comparison?.deltaSeconds ?? proposal.diff.deltaSeconds;
+  // The comparison is against the current project, so once a proposal is settled its own diff is
+  // the only record of what "before" was.
+  const liveComparison = isOpen ? comparison : null;
+  const beforeDur = liveComparison?.beforeDuration ?? proposal.diff.beforeDuration;
+  const afterDur = liveComparison?.afterDuration ?? proposal.diff.afterDuration;
+  const deltaSec = liveComparison?.deltaSeconds ?? proposal.diff.deltaSeconds;
   const { errors, warnings, repairs } = splitDiagnostics(proposal.diff.diagnostics);
 
   const hasAnyChanges =
@@ -156,124 +185,146 @@ export function ProposalReviewPanel({
       comparison.stageChange !== null);
 
   return (
-    <section className="kator-proposal-card kator-stack" aria-label={t('review.cardAria')}>
-      <div className="kator-proposal-card__header">
-        <strong>{t('review.title')}</strong>
+    <section className="kator-review" aria-label={t('review.cardAria')}>
+      <header className="kator-review__header">
         <StatusBadge tone={badge.tone} label={t(badge.labelKey)} />
-      </div>
+        <h3 className="kator-review__title">{proposal.summary}</h3>
+      </header>
 
-      <div>{proposal.summary}</div>
-      <div className="kator-muted kator-num">
-        {t('review.baseRevision', {
-          proposalId: proposal.proposalId,
-          revision: proposal.baseRevision,
-        })}
-      </div>
-
-      <div className="kator-proposal-metrics">
-        <div className="kator-proposal-metric">
-          <span className="kator-section-label">{t('review.before')}</span>
-          <span className="kator-num">
-            {fmtSec(beforeDur)}
-            {comparison ? ` · ${tPlural('review.clipCount', comparison.beforeClipCount)}` : ''}
-          </span>
+      <dl className="kator-review__stats">
+        <div>
+          <dt>{t('review.before')}</dt>
+          <dd>
+            {fmtLength(rationalTimeToSeconds(beforeDur))}
+            {liveComparison
+              ? ` · ${tPlural('review.clipCount', liveComparison.beforeClipCount)}`
+              : ''}
+          </dd>
         </div>
-        <div className="kator-proposal-metric">
-          <span className="kator-section-label">{t('review.proposed')}</span>
-          <span className="kator-num">
-            {fmtSec(afterDur)}
-            {comparison ? ` · ${tPlural('review.clipCount', comparison.afterClipCount)}` : ''} (
-            {fmtDelta(deltaSec)})
-          </span>
+        <div>
+          <dt>After</dt>
+          <dd>
+            {fmtLength(rationalTimeToSeconds(afterDur))}
+            {liveComparison
+              ? ` · ${tPlural('review.clipCount', liveComparison.afterClipCount)}`
+              : ''}
+            <span className="kator-review__delta">{fmtDelta(deltaSec)}</span>
+          </dd>
         </div>
-      </div>
+      </dl>
 
-      {proposal.status === 'reviewable' ? (
-        <Segmented
-          size="sm"
-          ariaLabel={t('review.previewComparisonAria')}
-          value={previewMode}
-          options={[
-            { value: 'before', label: t('review.previewBefore') },
-            { value: 'after', label: t('review.previewAfter'), disabled: !canPreviewAfter },
-          ]}
-          onChange={onPreviewModeChange}
-        />
+      {isStale ? (
+        <div role="status">
+          <Notice tone="warning">
+            The project has changed since this was proposed, so it can’t be accepted.{' '}
+            {isOpen ? 'Reject it and ask the agent again.' : 'Ask the agent for a new one.'}
+          </Notice>
+        </div>
       ) : null}
 
-      {reviewLoadState === 'loading' ? (
-        <div className="kator-muted" role="status">
+      {isOpen && reviewLoadState === 'loading' ? (
+        <div className="kator-review__hint" role="status">
           {t('review.loading')}
         </div>
       ) : null}
 
-      {reviewLoadState === 'error' ? (
-        <div className="kator-stack" role="alert">
-          <div className="kator-muted">
-            {t('review.comparisonUnavailable', {
-              detail: reviewError ? `: ${reviewError}` : '.',
-            })}{' '}
+      {isOpen && reviewLoadState === 'error' ? (
+        <div role="alert">
+          <Notice tone="danger">
+            {t('review.comparisonUnavailable', { detail: reviewError ? `: ${reviewError}` : '.' })}{' '}
             {t('review.approvalDisabledUntilLoad')}
+            {onRetryReview ? (
+              <div className="kator-review__retry">
+                <Button size="sm" variant="secondary" onClick={onRetryReview}>
+                  {t('review.retryComparison')}
+                </Button>
+              </div>
+            ) : null}
+          </Notice>
+        </div>
+      ) : null}
+
+      {isOpen && lockConflicts.length > 0 ? (
+        <div aria-label={t('review.lockConflicts', { count: lockConflicts.length })}>
+          <Notice tone="danger">
+            <strong>{t('review.lockConflicts', { count: lockConflicts.length })}</strong>
+            <ul className="kator-review__list">
+              {lockConflicts.map((c, idx) => (
+                <li key={`${c.clipId}-${String(idx)}`}>{c.reason}</li>
+              ))}
+            </ul>
+          </Notice>
+        </div>
+      ) : null}
+
+      {isOpen && validationErrors.length > 0 ? (
+        <div aria-label={t('review.validationErrors', { count: validationErrors.length })}>
+          <Notice tone="danger">
+            <strong>{t('review.validationErrors', { count: validationErrors.length })}</strong>
+            <ul className="kator-review__list">
+              {validationErrors.map((msg, idx) => (
+                <li key={`verr-${String(idx)}`}>{msg}</li>
+              ))}
+            </ul>
+          </Notice>
+        </div>
+      ) : null}
+
+      {errors.map((e, i) => (
+        <Notice key={`err-${String(i)}`} tone="danger">
+          {e.message}
+        </Notice>
+      ))}
+      {warnings.map((w, i) => (
+        <Notice key={`warn-${String(i)}`} tone="warning">
+          {w.message}
+        </Notice>
+      ))}
+
+      {isOpen ? (
+        <>
+          <Segmented
+            size="sm"
+            ariaLabel={t('review.previewComparisonAria')}
+            value={previewMode}
+            options={[
+              { value: 'before', label: t('review.previewBefore') },
+              { value: 'after', label: t('review.previewAfter'), disabled: !canPreviewAfter },
+            ]}
+            onChange={onPreviewModeChange}
+          />
+          <div className="kator-review__actions">
+            <Button
+              size="md"
+              variant="primary"
+              disabled={!canApprove}
+              data-agent-confirm="Applies the staged proposal and creates a new project revision"
+              onClick={onApprove}
+            >
+              {t('review.approveChanges')}
+            </Button>
+            <Button
+              size="md"
+              variant="secondary"
+              disabled={!canReject}
+              data-agent-confirm="Rejects the staged proposal"
+              onClick={() => onReject('Rejected in review panel')}
+            >
+              {t('review.reject')}
+            </Button>
           </div>
-          {onRetryReview ? (
-            <div>
-              <Button size="sm" variant="secondary" onClick={onRetryReview}>
-                {t('review.retryComparison')}
-              </Button>
-            </div>
-          ) : null}
-        </div>
+        </>
       ) : null}
 
-      {isStale ? (
-        <div className="kator-muted" role="status">
-          {t('review.staleNotice', {
-            activeRevision,
-            baseRevision: proposal.baseRevision,
-          })}
-        </div>
-      ) : null}
-
-      {lockConflicts.length > 0 ? (
-        <div
-          className="kator-stack"
-          aria-label={t('review.lockConflicts', { count: lockConflicts.length })}
-        >
-          <strong>{t('review.lockConflicts', { count: lockConflicts.length })}</strong>
-          <ul className="kator-stack" style={{ margin: 0, paddingLeft: '1.1rem' }}>
-            {lockConflicts.map((c, idx) => (
-              <li key={`${c.clipId}-${String(idx)}`} className="kator-muted">
-                {c.reason}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-
-      {validationErrors.length > 0 ? (
-        <div
-          className="kator-stack"
-          aria-label={t('review.validationErrors', { count: validationErrors.length })}
-        >
-          <strong>{t('review.validationErrors', { count: validationErrors.length })}</strong>
-          <ul className="kator-stack" style={{ margin: 0, paddingLeft: '1.1rem' }}>
-            {validationErrors.map((msg, idx) => (
-              <li key={`verr-${String(idx)}`} className="kator-muted">
-                {msg}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-
-      {comparisonReady &&
+      {isOpen &&
+      comparisonReady &&
       !isStale &&
       lockConflicts.length === 0 &&
       validationErrors.length === 0 ? (
-        <div className="kator-stack" aria-label={t('review.changes')}>
-          <strong>{t('review.changes')}</strong>
+        <div className="kator-review__changes" aria-label={t('review.changes')}>
+          <span className="kator-section-label">{t('review.changes')}</span>
           {!hasAnyChanges ? (
-            <div className="kator-muted">{t('review.noChanges')}</div>
+            <div className="kator-review__hint">{t('review.noChanges')}</div>
           ) : (
             <ul className="kator-proposal-changes">
               {comparison.addedClips.map((c) => (
@@ -365,48 +416,29 @@ export function ProposalReviewPanel({
         </div>
       ) : null}
 
-      {errors.length > 0 || warnings.length > 0 || repairs.length > 0 ? (
-        <div className="kator-stack" aria-label="Proposal diagnostics">
-          {errors.map((e, i) => (
-            <div key={`err-${String(i)}`} className="kator-muted">
-              Error ({e.code}): {e.message}
-            </div>
-          ))}
-          {warnings.map((w, i) => (
-            <div key={`warn-${String(i)}`} className="kator-muted">
-              Warning ({w.code}): {w.message}
-            </div>
-          ))}
-          {repairs.map((r, i) => (
-            <div key={`rep-${String(i)}`} className="kator-muted">
-              Automatic repair: {r.message}
-            </div>
-          ))}
+      <details className="kator-review__details">
+        <summary>
+          <span>
+            Details
+            {repairs.length > 0
+              ? ` · ${String(repairs.length)} automatic ${repairs.length === 1 ? 'fix' : 'fixes'}`
+              : ''}
+          </span>
+          <ChevronDownIcon size={12} />
+        </summary>
+        <div className="kator-review__details-body">
+          {repairs.length > 0 ? (
+            <ul className="kator-review__list">
+              {repairs.map((r, i) => (
+                <li key={`rep-${String(i)}`}>{r.message}</li>
+              ))}
+            </ul>
+          ) : null}
+          <p>
+            {proposal.proposalId} · based on {proposal.baseRevision}
+          </p>
         </div>
-      ) : null}
-
-      {proposal.status === 'reviewable' ? (
-        <div className="kator-row">
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={!canApprove}
-            data-agent-confirm="Applies the staged proposal and creates a new project revision"
-            onClick={onApprove}
-          >
-            {t('review.approveChanges')}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!canReject}
-            data-agent-confirm="Rejects the staged proposal"
-            onClick={() => onReject('Rejected in review panel')}
-          >
-            {t('review.reject')}
-          </Button>
-        </div>
-      ) : null}
+      </details>
     </section>
   );
 }

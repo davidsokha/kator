@@ -51,6 +51,12 @@
     var(--kator-surface-input)
   );
   --kator-focus-ring: var(--kator-accent);
+  /* The chat composer shows focus as its own 1px outline, at 3:1 or more against the panel. */
+  --kator-composer-focus-border: color-mix(
+    in srgb,
+    var(--kator-text-muted) 65%,
+    var(--kator-surface-control)
+  );
   --kator-focus-offset: 2px;
 
   /* Text & accent */
@@ -64,6 +70,8 @@
   --kator-on-export: var(--kator-carbon);
   --kator-mark-k: var(--kator-chalk);
   --kator-mark-chevron: var(--kator-lime);
+  /* Provider brand mark in the agent model picker only. */
+  --kator-provider-claude: #d97757;
   /* Dark plate behind small controls and labels laid over a picture. */
   --kator-overlay-plate: rgba(17, 17, 17, 0.82);
   --kator-on-overlay: #f0f0f0;
@@ -91,6 +99,9 @@
   --kator-status-danger: #f08a8a;
   --kator-status-danger-bg: #331e1e;
   --kator-status-danger-border: #7a3939;
+  --kator-status-danger-solid: #e5484d;
+  --kator-status-danger-solid-hover: #f2555a;
+  --kator-on-danger: #ffffff;
   --kator-window-close-hover: #e81123;
   --kator-window-close-active: #c50f1f;
   --kator-window-close-fg: #ffffff;
@@ -157,6 +168,7 @@
   --kator-radius-md: 6px;
   --kator-radius-lg: 8px;
   --kator-radius-dialog: 16px;
+  --kator-radius-composer: 16px;
   --kator-control-sm: 28px;
   --kator-control-md: 32px;
   --kator-control-lg: 40px;
@@ -218,6 +230,9 @@
   --kator-status-danger: #991b1b;
   --kator-status-danger-bg: #fceaea;
   --kator-status-danger-border: #e09696;
+  --kator-status-danger-solid: #c62828;
+  --kator-status-danger-solid-hover: #b71c1c;
+  --kator-on-danger: #ffffff;
   --kator-status-info: #1e4f7a;
   --kator-status-info-bg: #e8f2fb;
   --kator-status-info-border: #8cb8de;

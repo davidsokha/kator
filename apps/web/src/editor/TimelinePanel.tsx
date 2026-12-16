@@ -13,6 +13,7 @@ import {
 import type { RationalTime } from '@kator/contracts';
 import { rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
+import { usePlaybackTicks, type PlaybackClock } from './playback-clock.js';
 import {
   AlertTriangleIcon,
   EyeIcon,
@@ -89,6 +90,9 @@ export interface TimelinePanelProps {
   readonly height?: number | undefined;
   readonly zoomPxPerSecond: number;
   readonly playhead: RationalTime;
+  /** While playing, the playhead marker follows this clock without rendering the timeline. */
+  readonly playbackClock?: PlaybackClock | undefined;
+  readonly isPlaying?: boolean | undefined;
   readonly selectedClipIds: readonly string[];
   readonly proposalDiff?: TimelineProposalDiff | null | undefined;
   readonly onZoomStep: (delta: number) => void;
@@ -1207,6 +1211,8 @@ export const TimelinePanel = memo(function TimelinePanel({
   height,
   zoomPxPerSecond,
   playhead,
+  playbackClock,
+  isPlaying = false,
   selectedClipIds,
   proposalDiff,
   onZoomStep,
@@ -1224,10 +1230,12 @@ export const TimelinePanel = memo(function TimelinePanel({
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [titleComposerOpen, setTitleComposerOpen] = useState(false);
   const [snapping, setSnapping] = useState(true);
+  const following = Boolean(playbackClock && isPlaying);
   const playheadRef = useRef(playhead);
-  playheadRef.current = playhead;
+  playheadRef.current = following && playbackClock ? playbackClock.get() : playhead;
   const playheadFrameRef = useRef(0);
-  playheadFrameRef.current = project ? toFrames(playhead, project) : 0;
+  playheadFrameRef.current = project ? toFrames(playheadRef.current, project) : 0;
+  const playheadMarkerRefs = useRef<(HTMLDivElement | null)[]>([null, null, null]);
   const rows = useMemo(() => timelineRows(project?.tracks ?? []), [project?.tracks]);
   // Shift-click ranges run the way the rows read: top to bottom.
   const orderedClipIds = useMemo(() => {
@@ -1263,6 +1271,16 @@ export const TimelinePanel = memo(function TimelinePanel({
   const { majorStep, tickStep } = computeRulerIntervals(zoomPxPerSecond);
   const laneMinWidth = rulerSeconds * zoomPxPerSecond + LANE_LEAD_PX * 2;
   const playheadPx = Math.max(0, playheadSeconds * zoomPxPerSecond) + LANE_LEAD_PX;
+  // During playback the markers move directly; the timeline renders again only when it stops.
+  usePlaybackTicks(playbackClock, following, (time) => {
+    playheadRef.current = time;
+    playheadFrameRef.current = project ? toFrames(time, project) : 0;
+    const px = Math.max(0, rationalTimeToSeconds(time) * zoomPxPerSecond) + LANE_LEAD_PX;
+    const transform = `translate3d(${String(px)}px, 0, 0)`;
+    for (const marker of playheadMarkerRefs.current) {
+      if (marker) marker.style.transform = transform;
+    }
+  });
   const fpsNumerator = project?.fpsNumerator ?? 30000;
   const fpsDenominator = project?.fpsDenominator ?? 1001;
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -1283,6 +1301,22 @@ export const TimelinePanel = memo(function TimelinePanel({
     }
     onZoomReset();
   }, [durationSeconds, onZoomChange, onZoomReset]);
+
+  // A proposal preview has a different length; fit it while previewing and restore the prior
+  // zoom when leaving, so a long project's proposed cut is not a tiny cluster at the left edge.
+  const previewing = Boolean(proposalDiff);
+  const previewZoomBeforeRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (previewing) {
+      if (previewZoomBeforeRef.current !== null) return;
+      previewZoomBeforeRef.current = zoomPxPerSecond;
+      handleFitToView();
+    } else if (previewZoomBeforeRef.current !== null) {
+      const saved = previewZoomBeforeRef.current;
+      previewZoomBeforeRef.current = null;
+      onZoomChange(saved);
+    }
+  }, [previewing, handleFitToView, zoomPxPerSecond, onZoomChange]);
 
   function seekFromClientX(clientX: number, rect: DOMRect, intent: SeekIntent = 'commit') {
     if (!project) return;
@@ -1401,7 +1435,7 @@ export const TimelinePanel = memo(function TimelinePanel({
               {project ? (
                 <TemplateComposer
                   project={project}
-                  frame={toFrames(playhead, project)}
+                  frame={playheadFrameRef.current}
                   submitLabel={t('timeline.insertAtPlayhead')}
                   onSubmitEdit={onSubmitEdit}
                   onCancel={() => setTitleComposerOpen(false)}
@@ -1566,11 +1600,17 @@ export const TimelinePanel = memo(function TimelinePanel({
                   aria-hidden="true"
                 />
                 <div
+                  ref={(el) => {
+                    playheadMarkerRefs.current[0] = el;
+                  }}
                   className="kator-timeline-playhead-cap"
                   title="Drag to scrub playhead"
                   style={{ transform: `translate3d(${playheadPx}px, 0, 0)` }}
                 />
                 <div
+                  ref={(el) => {
+                    playheadMarkerRefs.current[1] = el;
+                  }}
                   className="kator-timeline-playhead"
                   style={{ transform: `translate3d(${playheadPx}px, 0, 0)` }}
                   aria-hidden="true"
@@ -1603,6 +1643,9 @@ export const TimelinePanel = memo(function TimelinePanel({
               <div className="kator-timeline-track-header" />
             </div>
             <div
+              ref={(el) => {
+                playheadMarkerRefs.current[2] = el;
+              }}
               className="kator-timeline-playhead-line"
               style={{ transform: `translate3d(${playheadPx}px, 0, 0)` }}
               aria-hidden="true"

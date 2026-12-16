@@ -61,7 +61,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
   ): Promise<ProviderTurnResult> {
     const startMs = Date.now();
     const { executable, usesOverride } = assertAuthorizedCliInvocation('claude', ctx);
-    const effort = ctx.policy.claudeReasoningEffort;
+    const effort = ctx.reasoningEffort ?? ctx.policy.claudeReasoningEffort;
     if (effort !== undefined && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) {
       throw new ServerOperationError(
         'UNSUPPORTED_MUTATION',
@@ -93,6 +93,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
           (ctx.policy.allowLiveExecution || !usesOverride ? 'required' : 'auto'),
         allowLiveExecution: ctx.policy.allowLiveExecution,
         dockerRuntime: ctx.policy.dockerRuntime,
+        localProfile: ctx.policy.localProfiles?.claude,
         acceptProviderBillingRisk: ctx.policy.acceptProviderBillingRisk,
         stateDir: statePlan.stateDir,
         mounts: [
@@ -243,6 +244,8 @@ export class ClaudeCliAdapter implements ProviderAdapter {
             : (number(usage['input_tokens']) ?? 0) +
               (number(usage['cache_creation_input_tokens']) ?? 0) +
               (number(usage['cache_read_input_tokens']) ?? 0),
+        cachedInputTokens:
+          number(usage['input_tokens']) === null ? null : number(usage['cache_read_input_tokens']),
         outputTokens: number(usage['output_tokens']),
         // The CLI's own estimate; a subscription sign-in is not billed per request.
         costUsd: number(final['total_cost_usd']),
