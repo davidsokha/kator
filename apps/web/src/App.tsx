@@ -18,7 +18,12 @@ import {
 } from './agent-client.js';
 import { readInjectedConnection } from './desktop-connection.js';
 import { getDesktopBridge } from './desktop-native.js';
-import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
+import {
+  AgentChatPanel,
+  turnReply,
+  type ChatTurnMessage,
+  type PendingPermissionRequest,
+} from './editor/AgentChatPanel.js';
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
 import { EditorShell } from './editor/EditorShell.js';
 import type { AudioTrackApi } from './editor/AudioTrackSection.js';
@@ -1357,6 +1362,45 @@ export function App() {
   const liveTurnEvents = sessionSnap
     ? sessionSnap.events.filter((e) => e.seq > lastProcessedSeqRef.current)
     : [];
+  const pendingPermission = useMemo<PendingPermissionRequest | null>(() => {
+    if (!sessionSnap || sessionSnap.session.status !== 'awaiting_permission') return null;
+    const pending = new Map<string, PendingPermissionRequest>();
+    for (const event of sessionSnap.events) {
+      const permissionId =
+        typeof event.payload['permissionId'] === 'string' ? event.payload['permissionId'] : null;
+      if (!permissionId) continue;
+      if (event.type === 'permission.requested') {
+        pending.set(permissionId, {
+          permissionId,
+          toolName: typeof event.payload['toolName'] === 'string' ? event.payload['toolName'] : '',
+          summary: typeof event.payload['summary'] === 'string' ? event.payload['summary'] : '',
+        });
+      } else if (event.type === 'permission.resolved') {
+        pending.delete(permissionId);
+      }
+    }
+    const requests = [...pending.values()];
+    return requests[requests.length - 1] ?? null;
+  }, [sessionSnap]);
+
+  async function handleResolvePermission(permissionId: string, approved: boolean) {
+    if (!client || !projectId.trim() || !sessionSnap) return;
+    setRpcError(null);
+    try {
+      await client.resolvePermission(projectId.trim(), permissionId, approved);
+      const detail = await client.getSessionSnapshot(
+        projectId.trim(),
+        sessionSnap.session.sessionId,
+        0,
+      );
+      setSessionSnap(detail);
+      if (detail.session.status !== 'running' && detail.session.status !== 'awaiting_permission') {
+        appendSettledTurnMessage(detail);
+      }
+    } catch (err) {
+      setRpcError(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   const agentRunning =
     sessionSnap?.session.status === 'running' ||
@@ -1377,6 +1421,10 @@ export function App() {
   const agentSlot = (
     <AgentChatPanel
       onOpenAgentSettings={openAgentProviders}
+      pendingPermission={pendingPermission}
+      onResolvePermission={(permissionId, approved) =>
+        void handleResolvePermission(permissionId, approved)
+      }
       providerOptions={providerOptions}
       provider={provider}
       model={model}

@@ -145,7 +145,13 @@ async function main(): Promise<void> {
   if (manager && projectDir) library.remember(projectDir, manager.readState().metadata.name);
 
   const createSessionManager = (target: ProjectManager) =>
-    new SessionManager(target, { ...providers, providerCatalog });
+    new SessionManager(target, {
+      ...providers,
+      providerCatalog,
+      // Local signed-in runs stage edits directly: the proposal review card is the approval step.
+      // The controlled Docker gateway keeps its explicit per-tool permission prompt.
+      ...(providers.policy.localProfiles ? { autoApprovePermissions: true } : {}),
+    });
   const token = createLoopbackCapabilityToken();
   let connectionFile = '';
   let serverUrl = '';

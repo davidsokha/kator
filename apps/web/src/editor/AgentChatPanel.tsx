@@ -73,9 +73,18 @@ export function turnReply(input: {
   };
 }
 
+export interface PendingPermissionRequest {
+  readonly permissionId: string;
+  readonly toolName: string;
+  readonly summary: string;
+}
+
 export interface AgentChatPanelProps {
   /** Opens Settings -> Providers for the rest of the agent configuration. */
   readonly onOpenAgentSettings?: (() => void) | undefined;
+  /** A tool waiting for the person's explicit allow or decline. */
+  readonly pendingPermission?: PendingPermissionRequest | null | undefined;
+  readonly onResolvePermission?: ((permissionId: string, approved: boolean) => void) | undefined;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
   readonly provider: ProviderKind | null;
   readonly model: string;
@@ -305,6 +314,8 @@ function WorkTrace({
 
 export function AgentChatPanel({
   onOpenAgentSettings,
+  pendingPermission,
+  onResolvePermission,
   providerOptions,
   provider,
   model,
@@ -615,6 +626,32 @@ export function AgentChatPanel({
             );
           })
         )}
+
+        {pendingPermission ? (
+          <div className="kator-chat-permission" role="group" aria-label="Agent permission request">
+            <p className="kator-chat-permission__title">Allow the agent to stage this edit?</p>
+            <p className="kator-chat-permission__summary">{pendingPermission.summary}</p>
+            <p className="kator-chat-permission__hint">
+              Staged edits still need your review before they change the project.
+            </p>
+            <div className="kator-chat-permission__actions">
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => onResolvePermission?.(pendingPermission.permissionId, true)}
+              >
+                Allow
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => onResolvePermission?.(pendingPermission.permissionId, false)}
+              >
+                Decline
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         {isRunning ? (
           <div className="kator-chat-reply kator-chat-live" role="status">

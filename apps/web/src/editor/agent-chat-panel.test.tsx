@@ -188,6 +188,24 @@ describe('AgentChatPanel', () => {
     expect(screen.queryByRole('button', { name: 'Review changes' })).toBeNull();
   });
 
+  it('offers Allow and Decline when a tool permission request is pending', () => {
+    const onResolvePermission = vi.fn();
+    renderPanel({
+      pendingPermission: {
+        permissionId: 'perm-1',
+        toolName: 'propose_revision',
+        summary: 'claude: Trim the intro',
+      },
+      onResolvePermission,
+    });
+    expect(screen.getByRole('group', { name: 'Agent permission request' })).toBeTruthy();
+    expect(screen.getByText('claude: Trim the intro')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    expect(onResolvePermission).toHaveBeenCalledWith('perm-1', true);
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    expect(onResolvePermission).toHaveBeenCalledWith('perm-1', false);
+  });
+
   it('sends without a separate permission step and names where messages go', () => {
     const props = renderPanel({
       provider: 'claude',
