@@ -1007,6 +1007,54 @@ export const EN_MESSAGES = {
   'settings.localAi.removeModalBtn': 'Remove model',
   'settings.localAi.removeModalHint':
     'You can install it again from a verified package. Models with unresolved rights stay unavailable until their review is cleared.',
+  // OCR burned-in subtitles and transcript storage
+  'transcript.source.ocr': 'Burned-in subtitles (OCR)',
+  'transcript.ocr.legend': 'Burned-in subtitles',
+  'transcript.ocr.checking': 'Checking the local OCR model and worker.',
+  'transcript.ocr.checkFailed': 'Could not check the local OCR model and worker. Try again.',
+  'transcript.ocr.modelMissing':
+    'PP-OCRv6 Small is not installed. Install it in Settings → Local AI to read burned-in subtitles.',
+  'transcript.ocr.problem.workerMissing':
+    'The local OCR worker is missing from this Kator installation. Install or repair Kator with OCR support, then try again.',
+  'transcript.ocr.problem.mediaTools':
+    "Kator's bundled media tools are incomplete. Repair or reinstall Kator, then try again.",
+  'transcript.ocr.problem.unavailable':
+    'The local OCR worker is not available on this computer. Repair or reinstall Kator, then try again.',
+  'transcript.ocr.hint':
+    'PP-OCRv6 Small reads text inside the subtitle area you choose on the video. Drag the box on the preview, or test one frame at the playhead before reading the whole video. Timing is approximate; review the lines before adding them.',
+  'transcript.ocr.regionBadge': 'Area: {w}% × {h}%',
+  'transcript.ocr.languageAria': 'OCR language',
+  'transcript.ocr.testSampleBtn': 'Test at playhead',
+  'transcript.ocr.testingSample': 'Reading sample…',
+  'transcript.ocr.resetAreaBtn': 'Reset area',
+  'transcript.ocr.sampleTitle': 'Sample at {time}',
+  'transcript.ocr.sampleConfidence': 'Confidence {percent}%',
+  'transcript.ocr.sampleEmpty': 'No text found in this area at this time.',
+  'transcript.ocr.readBtn': 'Read burned-in subtitles',
+  'preview.ocrRegionAria': 'Subtitle OCR area',
+  'preview.ocrRegionLabel': 'Subtitles',
+  'preview.ocrRegionTitle': 'Drag to move · corner handle or Shift+arrows to resize · arrows move',
+  'transcript.readingOcr': 'Reading burned-in subtitles… Check the header task list to stop it.',
+  'transcript.error.OCR_MODEL_NOT_INSTALLED':
+    'Install PP-OCRv6 Small in Settings → Local AI first.',
+  'transcript.error.OCR_SOURCE_UNSUPPORTED': 'This video cannot be read for burned-in subtitles.',
+  'transcript.error.OCR_WORKER_UNAVAILABLE':
+    'The local OCR worker is not available on this computer.',
+  'transcript.error.OCR_QUEUE_FULL':
+    'The background queue is full. Try again after another task finishes.',
+  'transcript.error.OCR_FAILED': 'Kator could not read burned-in subtitles in this video.',
+  'transcript.error.OCR_TIMEOUT': 'Reading burned-in subtitles took too long and was stopped.',
+  'transcript.error.OCR_CANCELLED': 'Reading burned-in subtitles was stopped.',
+  'transcript.error.OCR_INVALID_OUTPUT':
+    'The local OCR worker returned results Kator could not read.',
+  'transcript.error.OCR_SOURCE_CHANGED': 'The video changed while it was being read.',
+  'transcript.error.OCR_NO_CUES': 'No burned-in subtitles were found in the bottom of this video.',
+  'transcript.error.OCR_REGION_INVALID':
+    'The subtitle area is invalid. Move or reset it and try again.',
+  'transcript.error.OCR_SAMPLE_TIME_INVALID':
+    'The playhead is outside this video. Move it and try again.',
+  'transcript.error.TRANSCRIPT_STORAGE_UNAVAILABLE':
+    'The transcript could not be saved on this computer. Free some space and try again.',
 } as const;
 
 export type MessageKey = keyof typeof EN_MESSAGES;

@@ -527,6 +527,8 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 
 **Consequences and open items:** Visual approval of candidate mockups remains open; no screenshot is registered as an automated baseline. The prototype's export, import, removal, playback and progress are simulations. Audio-only timing still requires manual correction, general translation still needs the consent-based agent/manual/import workflow, and TTS integration remains conditional on Stage C3 acceptance. The prototype's on-demand contextual drawer at narrow widths should map to the existing Inspector tab in production.
 
+**Implementation update (2026-12-16, PR A-C):** PR A implements Settings → Local AI model management with a separate `.kator-owned.json` ownership marker and verified removal boundaries. PR B adds the narrow native OCR supervisor on the shared background slot, closed task states and the shared header task popover. PR C wires verified `PP-OCRv6 Small` into the existing Transcript panel as a reviewable source transcript; it uses the worker's fixed bottom subtitle band and optional user language tag, does not bundle the worker binary yet, and leaves real-footage accuracy, hardware qualification, drag-region/sample UI and Trial 1B/Research B acceptance open. See [local model management](local-ai-model-management.md), [task supervision](local-ai-task-supervision.md) and [OCR integration](local-ai-ocr.md).
+
 **Revisit:** when owner visual approval or the first production PR changes a surface, or if implementation evidence shows the reuse boundary or task interface needs a different shape.
 
 ## ADR-L10N-01 — Multi-language UI localization with Khmer first (2026-12-16)

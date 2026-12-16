@@ -7,10 +7,12 @@ import {
   type LocalTaskErrorCode,
   type LocalTaskStatus,
   type LocalTasksResponse,
+  type OcrRegion,
   type OcrWorkerProblem,
 } from '@kator/contracts';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { mediaJobTimeoutMs } from './media-proxy.js';
+import { ocrPixelRegion, parseOcrRegion } from './ocr-region.js';
 import { resolveRuntimeRoot, resolveRuntimeTool } from './runtime-tools.js';
 
 /**
@@ -61,6 +63,10 @@ export interface OcrWorkerRequest {
   readonly width: number;
   readonly height: number;
   readonly threads?: number | undefined;
+  /** Normalized percentage subtitle region; omitted uses the worker's legacy bottom band. */
+  readonly region?: OcrRegion | undefined;
+  /** Source-relative millisecond position for one-frame sample recognition instead of a full read. */
+  readonly sampleAtMs?: number | undefined;
   readonly models: {
     readonly det: OcrWorkerModelArtifact;
     readonly rec: OcrWorkerModelArtifact;
@@ -82,10 +88,17 @@ export interface OcrWorkerCue {
   readonly confidence: number;
 }
 
+export interface OcrWorkerSample {
+  readonly text: string;
+  readonly confidence: number | null;
+}
+
 export interface OcrWorkerOutput {
   readonly cues: readonly OcrWorkerCue[];
   readonly framesDecoded: number;
   readonly ocrCalls: number;
+  /** Present only for one-frame sample requests. */
+  readonly sample?: OcrWorkerSample | undefined;
 }
 
 export type OcrTaskOutcome =
@@ -333,6 +346,7 @@ function parseWorkerOutput(
   raw: unknown,
   durationSeconds: number | null,
   sourceStartMs: number,
+  sampleMode: boolean,
 ): OcrWorkerOutput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
@@ -343,6 +357,28 @@ function parseWorkerOutput(
   const ocrCalls = clampCueInt(record['ocr_calls']);
   if (framesDecoded === null || framesDecoded <= 0 || ocrCalls === null) {
     throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
+  }
+  if (sampleMode) {
+    const text = record['sample_text'];
+    const confidence = record['sample_confidence'];
+    if (
+      typeof text !== 'string' ||
+      text.length > MAX_CUE_TEXT_LENGTH ||
+      (confidence !== null &&
+        (typeof confidence !== 'number' ||
+          !Number.isFinite(confidence) ||
+          confidence < 0 ||
+          confidence > 1)) ||
+      (text.length > 0 && confidence === null)
+    ) {
+      throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
+    }
+    return {
+      cues: [],
+      framesDecoded,
+      ocrCalls,
+      sample: { text, confidence: confidence as number | null },
+    };
   }
   const rawCues = record['cues'];
   if (!Array.isArray(rawCues) || rawCues.length > MAX_CUES) {
@@ -539,6 +575,21 @@ export class LocalTaskSupervisor {
     }
     if (request.confirmOutput !== undefined && typeof request.confirmOutput !== 'function') {
       throw invalid();
+    }
+    if (request.region !== undefined) {
+      const region = parseOcrRegion(request.region);
+      if (!region || !ocrPixelRegion(region, request.width, request.height)) throw invalid();
+    }
+    if (request.sampleAtMs !== undefined) {
+      if (
+        typeof request.sampleAtMs !== 'number' ||
+        !Number.isSafeInteger(request.sampleAtMs) ||
+        request.sampleAtMs < 0 ||
+        (request.durationSeconds !== null &&
+          request.sampleAtMs > Math.ceil(request.durationSeconds * 1000))
+      ) {
+        throw invalid();
+      }
     }
     const threads = request.threads ?? DEFAULT_THREADS;
     if (!Number.isInteger(threads) || threads < 1 || threads > 64) throw invalid();
@@ -762,6 +813,23 @@ export class LocalTaskSupervisor {
         String(record.request.threads ?? DEFAULT_THREADS),
         '--cancel-file',
         cancelFile,
+        ...(record.request.region
+          ? (() => {
+              const pixel = ocrPixelRegion(
+                record.request.region,
+                record.request.width,
+                record.request.height,
+              );
+              if (!pixel) throw new LocalTaskError('LOCAL_TASK_INVALID_REQUEST');
+              return [
+                '--roi',
+                `${String(pixel.x)},${String(pixel.y)},${String(pixel.w)},${String(pixel.h)}`,
+              ];
+            })()
+          : []),
+        ...(record.request.sampleAtMs !== undefined
+          ? ['--sample-ms', String(record.request.sampleAtMs)]
+          : []),
       ];
       const child = spawn(worker.bin, args, {
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -854,6 +922,7 @@ export class LocalTaskSupervisor {
         outputPath,
         record.request.durationSeconds,
         sourceStartMs,
+        record.request.sampleAtMs !== undefined,
       );
       if (record.request.confirmOutput) {
         let problem: LocalTaskErrorCode | null;
@@ -887,6 +956,7 @@ export class LocalTaskSupervisor {
     outputPath: string,
     durationSeconds: number | null,
     sourceStartMs: number,
+    sampleMode: boolean,
   ): Promise<OcrWorkerOutput> {
     let stat: fs.Stats;
     try {
@@ -903,7 +973,7 @@ export class LocalTaskSupervisor {
     } catch {
       throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
     }
-    return parseWorkerOutput(raw, durationSeconds, sourceStartMs);
+    return parseWorkerOutput(raw, durationSeconds, sourceStartMs, sampleMode);
   }
 
   #requestRuntimeCancel(record: TaskRecord): void {

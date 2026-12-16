@@ -9,6 +9,9 @@ import type {
   LocalModelsResponse,
   LocalTaskStatus,
   LocalTasksResponse,
+  OcrReadiness,
+  OcrRegion,
+  OcrSampleResult,
   PermissionRequestRecord,
   ProjectMetadata,
   ProposalRecord,
@@ -237,7 +240,8 @@ export interface TranscriptSummary {
   readonly assetId: string;
   readonly origin:
     | { readonly kind: 'external-file'; readonly format: string; readonly sourceName: string }
-    | { readonly kind: 'embedded'; readonly streamIndex: number; readonly codecName: string };
+    | { readonly kind: 'embedded'; readonly streamIndex: number; readonly codecName: string }
+    | { readonly kind: 'ocr'; readonly engine: string };
   readonly language: { readonly tag: string | null; readonly basis: string };
   readonly cueCount: number;
   readonly dropped: number;
@@ -265,7 +269,12 @@ export type TranscriptSourceChoice =
       /** Shifts every cue by this many milliseconds; may be negative. */
       readonly offsetMs?: number | undefined;
     }
-  | { readonly kind: 'embedded'; readonly streamIndex: number };
+  | { readonly kind: 'embedded'; readonly streamIndex: number }
+  | {
+      readonly kind: 'ocr';
+      readonly language?: string | undefined;
+      readonly region?: OcrRegion | undefined;
+    };
 
 /** A refused RPC call, keeping the server's error code and HTTP status. */
 /** The stages of a preview proxy build as the server reports them. */
@@ -503,6 +512,11 @@ export class KatorAgentRpcClient {
     );
   }
 
+  /** Whether the installed OCR model and native worker dependencies are ready. */
+  getOcrReadiness(): Promise<OcrReadiness> {
+    return this.request('GET', '/api/local-ai/ocr-readiness');
+  }
+
   /** Recent local processing tasks; no task payload or source path is returned. */
   listLocalTasks(): Promise<LocalTasksResponse> {
     return this.request('GET', '/api/local-tasks');
@@ -605,6 +619,24 @@ export class KatorAgentRpcClient {
           }
         : source;
     return this.request('POST', this.transcriptsPath(projectId), { assetId, source: wire });
+  }
+
+  /** Recognizes one frame from a chosen OCR region; nothing is stored. */
+  recognizeOcrSample(
+    projectId: string,
+    assetId: string,
+    input: {
+      readonly atMs: number;
+      readonly region: OcrRegion;
+      readonly language?: string | undefined;
+    },
+  ): Promise<OcrSampleResult> {
+    return this.request('POST', `${this.transcriptsPath(projectId)}/ocr-sample`, {
+      assetId,
+      atMs: input.atMs,
+      region: input.region,
+      ...(input.language ? { language: input.language } : {}),
+    });
   }
 
   getTranscriptReview(

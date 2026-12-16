@@ -127,11 +127,11 @@ for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
 }
 
 const cacheRoot = path.join(repoRoot, 'build', 'runtime-deps', target);
-const bundledTools = { node: null, git: null, ffmpeg: null };
+const bundledTools = { node: null, git: null, ffmpeg: null, onnxruntime: null, ocrWorker: null };
 const toolVerification = { node: null, git: null };
 
 function verifiedPreparedTool(tool) {
-  if (!pins) return null;
+  if (!pins || !pins[tool]) return null;
   const pin = pins[tool];
   const cacheDir = toolCacheDirectory(cacheRoot, tool, pin);
   const inspected = verifyPreparedTool(cacheDir, { target, tool, pin });
@@ -139,7 +139,9 @@ function verifiedPreparedTool(tool) {
 }
 
 if (pins && !allowMissingTools) {
-  const missing = ['node', 'git', 'ffmpeg'].filter((tool) => !verifiedPreparedTool(tool));
+  const missing = ['node', 'git', 'ffmpeg', 'onnxruntime'].filter(
+    (tool) => !verifiedPreparedTool(tool),
+  );
   if (missing.length > 0) {
     const prepared = spawnSync(
       process.execPath,
@@ -208,6 +210,89 @@ stagePinnedTool('node', 'node');
 stagePinnedTool('git', 'git');
 stagePinnedTool('ffmpeg', 'ffmpeg');
 
+function buildOcrWorker(workerPin) {
+  const crateDir = path.join(repoRoot, workerPin.crateDir);
+  requireFile(path.join(crateDir, 'Cargo.toml'), 'The native OCR worker crate is missing');
+  requireFile(path.join(crateDir, 'Cargo.lock'), 'The native OCR worker lockfile is missing');
+  requireFile(
+    path.join(crateDir, 'rust-toolchain.toml'),
+    'The native OCR worker toolchain pin is missing',
+  );
+  const cargo = process.env['KATOR_CARGO_BINARY']?.trim() || 'cargo';
+  const build = spawnSync(cargo, ['build', '--release', '--locked'], {
+    cwd: crateDir,
+    stdio: 'inherit',
+  });
+  if (build.error) {
+    throw new Error(`Could not run Cargo to build the native OCR worker: ${build.error.message}`);
+  }
+  if (build.status !== 0) {
+    throw new Error(`The pinned native OCR worker build failed (exit ${String(build.status)})`);
+  }
+  const binary = path.join(crateDir, 'target', 'release', workerPin.binaryName);
+  requireFile(binary, 'The native OCR worker build did not produce its binary');
+  return binary;
+}
+
+function stageOcrWorker() {
+  if (!pins) return null;
+  const workerPin = pins.ocrWorker;
+  const ortPin = pins.onnxruntime;
+  if (allowMissingTools) {
+    console.warn(
+      'Warning: packaging without the native OCR worker or ONNX Runtime (--allow-missing-tools).',
+    );
+    return null;
+  }
+  const workerBuild = buildOcrWorker(workerPin);
+  const ort = verifiedPreparedTool('onnxruntime');
+  if (!ort) {
+    throw new Error(`Refusing to package unverified or missing pinned onnxruntime for ${target}`);
+  }
+  const workersDir = path.join(outDir, 'workers');
+  fs.mkdirSync(workersDir, { recursive: true });
+  const workerTarget = path.join(workersDir, workerPin.binaryName);
+  fs.copyFileSync(workerBuild, workerTarget);
+
+  const ortSource = path.join(ort.cacheDir, ...ort.metadata.binaryRelativePath.split('/'));
+  const ortTarget = path.join(workersDir, path.basename(ortSource));
+  fs.copyFileSync(ortSource, ortTarget);
+
+  const licenseRelativePaths = ['LICENSE'];
+  for (const [sourceName, stagedName] of [
+    ['LICENSE.txt', 'ONNX-RUNTIME-LICENSE.txt'],
+    ['ThirdPartyNotices.txt', 'ONNX-RUNTIME-THIRD-PARTY-NOTICES.txt'],
+  ]) {
+    const source = path.join(ort.cacheDir, sourceName);
+    requireFile(source, `The verified ONNX Runtime cache is missing ${sourceName}`);
+    fs.copyFileSync(source, path.join(workersDir, stagedName));
+    licenseRelativePaths.push(`workers/${stagedName}`);
+  }
+
+  const workerSha256 = sha256File(workerTarget);
+  const onnxRuntimeSha256 = sha256File(ortTarget);
+  bundledTools.onnxruntime = ortPin.version;
+  bundledTools.ocrWorker = workerPin.version;
+  return {
+    schemaVersion: 1,
+    crate: 'kator-ppocrv6-worker',
+    version: workerPin.version,
+    rustToolchain: workerPin.toolchain,
+    crateLockSha256: sha256File(path.join(repoRoot, workerPin.crateDir, 'Cargo.lock')),
+    binaryRelativePath: `workers/${workerPin.binaryName}`,
+    binarySha256: workerSha256,
+    onnxRuntime: {
+      version: ortPin.version,
+      archiveSha256: ortPin.sha256,
+      binaryRelativePath: `workers/${path.basename(ortTarget)}`,
+      binarySha256: onnxRuntimeSha256,
+    },
+    licenseRelativePaths,
+  };
+}
+
+const ocrWorker = stageOcrWorker();
+
 const ffmpegSource = !pins && ffmpegDirArg ? path.resolve(ffmpegDirArg) : null;
 if (ffmpegSource) {
   const ffmpegExe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
@@ -229,6 +314,7 @@ const manifest = {
   workspacePackages: ['@kator/contracts', '@kator/core'],
   bundledTools,
   toolVerification,
+  ...(ocrWorker ? { ocrWorker } : {}),
 };
 fs.writeFileSync(
   path.join(outDir, 'runtime-manifest.json'),
@@ -237,5 +323,5 @@ fs.writeFileSync(
 
 console.log(`Packaged Kator runtime ${target} at ${outDir}`);
 console.log(
-  `Bundled tools: node=${String(bundledTools.node)}, git=${String(bundledTools.git)}, ffmpeg=${String(bundledTools.ffmpeg)}`,
+  `Bundled tools: node=${String(bundledTools.node)}, git=${String(bundledTools.git)}, ffmpeg=${String(bundledTools.ffmpeg)}, onnxruntime=${String(bundledTools.onnxruntime)}, ocrWorker=${String(bundledTools.ocrWorker)}`,
 );
