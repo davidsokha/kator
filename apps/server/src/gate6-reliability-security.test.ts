@@ -362,6 +362,8 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
           '</body></html>',
       });
 
+      const prevStreamCopy = process.env['KATOR_EXPORT_STREAM_COPY'];
+      process.env['KATOR_EXPORT_STREAM_COPY'] = 'off';
       const exp = new MediaExportManager({ exportDir });
       try {
         const state = pm.readState();
@@ -464,6 +466,8 @@ describe('Gate 6 G6-D: integrated reliability, security, and lifecycle cleanup',
         expect(done3?.error).toContain('ORIGINAL_MEDIA_CHANGED');
         expect(fs.existsSync(path.join(exportDir, 'tampered-out.mp4'))).toBe(false);
       } finally {
+        if (prevStreamCopy === undefined) delete process.env['KATOR_EXPORT_STREAM_COPY'];
+        else process.env['KATOR_EXPORT_STREAM_COPY'] = prevStreamCopy;
         await exp.cancelAllAndWait();
         pm.close();
       }

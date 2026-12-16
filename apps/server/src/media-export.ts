@@ -1616,7 +1616,7 @@ function runExportFfmpeg(
       if (pendingError) {
         finish(pendingError);
       } else if (code === 0) {
-        options.onProgress(1);
+        options.onProgress(0.99);
         finish();
       } else {
         const msg = Buffer.concat(stderrChunks).toString('utf8').trim();
