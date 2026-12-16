@@ -678,16 +678,16 @@ describe('Gate 6 / Track C (PERF-03 / PERF-04) media-proxy', () => {
       expect(ptsCheck.frameCount).toBe(30);
       expect(ptsCheck.maxDriftSeconds).toBeLessThanOrEqual(0.025);
 
-      // The source's container timestamps settle a match, so a source that is slow to decode
-      // cannot run out of time: only the proxy is decoded here.
+      // Container packet timestamps settle a match for both source and `-bf 0` proxy in parallel
+      // without decoding every frame; decoded `frame=pts_time` runs only on fallback.
       const probe = vi.mocked(spawn);
       probe.mockClear();
       try {
         await verifyFramePtsEquivalence(cfrClip, leaseA.filePath);
         const probes = probe.mock.calls.filter(([command]) => command === 'ffprobe');
         expect(probes.map(([, args]) => args)).toEqual([
-          expect.arrayContaining(['frame=pts_time', leaseA.filePath]),
           expect.arrayContaining(['packet=pts_time', cfrClip]),
+          expect.arrayContaining(['packet=pts_time', leaseA.filePath]),
         ]);
       } finally {
         probe.mockClear();
