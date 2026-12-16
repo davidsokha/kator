@@ -6,7 +6,12 @@ import { Desktop } from '@phosphor-icons/react/dist/ssr/Desktop';
 import { Sun } from '@phosphor-icons/react/dist/ssr/Sun';
 import { Moon } from '@phosphor-icons/react/dist/ssr/Moon';
 import { ClosedCaptioning } from '@phosphor-icons/react/dist/ssr/ClosedCaptioning';
+import { Cpu } from '@phosphor-icons/react/dist/ssr/Cpu';
+import { DotsThree } from '@phosphor-icons/react/dist/ssr/DotsThree';
 import { FileText } from '@phosphor-icons/react/dist/ssr/FileText';
+import { Microphone } from '@phosphor-icons/react/dist/ssr/Microphone';
+import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
+import { Translate } from '@phosphor-icons/react/dist/ssr/Translate';
 import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { MagnetStraight } from '@phosphor-icons/react/dist/ssr/MagnetStraight';
 import { Crop } from '@phosphor-icons/react/dist/ssr/Crop';
@@ -846,5 +851,59 @@ export function CaretUpIcon({ size = 16, className, style }: IconProps) {
 export function GearIcon({ size = 16, className, style }: IconProps) {
   return (
     <Gear size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function CpuIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Cpu size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function MicrophoneIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Microphone
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function PencilIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <PencilSimple
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function TranslateIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Translate
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function DotsThreeIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <DotsThree
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }

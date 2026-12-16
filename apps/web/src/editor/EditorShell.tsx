@@ -82,6 +82,7 @@ import { RightPanel } from './RightPanel.js';
 import {
   SettingsDialog,
   type AgentSettingsConfig,
+  type LocalAiApi,
   type SettingsSectionId,
 } from './SettingsDialog.js';
 import { TimelinePanel } from './TimelinePanel.js';
@@ -194,6 +195,8 @@ export interface EditorShellProps {
     | undefined;
   /** Reading, reviewing and adding subtitles from a transcript; the tab is hidden without it. */
   readonly transcripts?: TranscriptApi | undefined;
+  /** Settings → Local AI model management; the section is hidden without it. */
+  readonly localAiApi?: LocalAiApi | undefined;
   /** Lists and chooses a video's audio track (Matroska files). */
   readonly audioTracks?: AudioTrackApi | undefined;
   /** Builds and reports preview proxies for the monitor. */
@@ -532,6 +535,7 @@ const EditorHeader = memo(function EditorHeader({
                   disabled={!canUndo}
                   aria-label="Undo"
                   title="Undo (Ctrl+Z)"
+                  data-agent-confirm="Reverses the last edit and creates a new project revision"
                   onClick={onUndo}
                 >
                   <UndoIcon size={18} />
@@ -542,6 +546,7 @@ const EditorHeader = memo(function EditorHeader({
                   disabled={!canRedo}
                   aria-label="Redo"
                   title="Redo (Ctrl+Shift+Z)"
+                  data-agent-confirm="Re-applies a reversed edit and creates a new project revision"
                   onClick={onRedo}
                 >
                   <RedoIcon size={18} />
@@ -697,6 +702,7 @@ export function EditorShell({
   projects,
   importing,
   transcripts,
+  localAiApi,
   audioTracks,
   proxyPreparation,
   agentSettings,
@@ -1001,6 +1007,7 @@ export function EditorShell({
       clientId: bridgeClientId,
       projectId: project?.projectId ?? null,
       connected: true,
+      allow: () => false,
       tools: {
         seek: (seconds) => uiToolHandlersRef.current!.seek(seconds),
         select_clip: (clipId) => uiToolHandlersRef.current!.select_clip(clipId),
@@ -1933,6 +1940,7 @@ export function EditorShell({
           resolvedTheme={resolvedTheme}
           onThemePreferenceChange={setThemePreference}
           agentSettings={agentSettings}
+          localAiApi={localAiApi}
         />
       ) : null}
       <div

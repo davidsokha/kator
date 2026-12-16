@@ -11,6 +11,7 @@ import {
   startLocalServer,
 } from './index.js';
 import { ProjectLibrary } from './project-library.js';
+import { LocalModelManager } from './local-models.js';
 import type { ProjectManager } from './project/project-manager.js';
 import {
   createProjectFromMedia,
@@ -173,6 +174,7 @@ async function main(): Promise<void> {
       : undefined,
     {
       library,
+      localModels: new LocalModelManager({ modelsDir: path.join(stateDir, 'models') }),
       createSessionManager,
       onProjectOpened: (opened) => {
         if (desktopControl) return;

@@ -81,6 +81,7 @@ export function CheckpointList({
                   variant="secondary"
                   aria-label={`Restore ${cp.revisionId}`}
                   disabled={disabled}
+                  data-agent-confirm="Restores this checkpoint and replaces later project changes"
                   onClick={() => onRestore(cp.revisionId)}
                 >
                   Restore

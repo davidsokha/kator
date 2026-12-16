@@ -278,13 +278,20 @@ export function ProposalReviewPanel({
             onChange={onPreviewModeChange}
           />
           <div className="kator-review__actions">
-            <Button size="md" variant="primary" disabled={!canApprove} onClick={onApprove}>
+            <Button
+              size="md"
+              variant="primary"
+              disabled={!canApprove}
+              data-agent-confirm="Applies the staged proposal and creates a new project revision"
+              onClick={onApprove}
+            >
               Approve changes
             </Button>
             <Button
               size="md"
               variant="secondary"
               disabled={!canReject}
+              data-agent-confirm="Rejects the staged proposal"
               onClick={() => onReject('Rejected in review panel')}
             >
               Reject

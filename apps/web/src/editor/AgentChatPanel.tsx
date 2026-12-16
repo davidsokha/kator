@@ -293,7 +293,12 @@ function ProposalCard({
           <Button size="sm" variant="primary" onClick={onReview}>
             Review changes
           </Button>
-          <Button size="sm" variant="secondary" onClick={onReject}>
+          <Button
+            size="sm"
+            variant="secondary"
+            data-agent-confirm="Rejects the staged proposal"
+            onClick={onReject}
+          >
             Reject
           </Button>
         </div>
@@ -1178,6 +1183,7 @@ export function AgentChatPanel({
                   size="md"
                   className="kator-chat-send"
                   disabled={!canSend}
+                  data-agent-confirm="Sends the prompt to the selected agent provider"
                   onClick={send}
                 >
                   <ArrowUpIcon size={16} />
