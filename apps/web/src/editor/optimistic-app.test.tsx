@@ -59,7 +59,8 @@ class FakeServer {
   readonly prompts: string[] = [];
   readonly restores: { target: string; expectedRevision: string }[] = [];
   private readonly checkpoints = new Map([[this.rev, this.html]]);
-  private readonly held: Array<() => void> = [];
+  /** Answers a held request; the promise settles once the app has read the reply. */
+  private readonly held: Array<() => Promise<void>> = [];
 
   get rev() {
     return `rev-${String(this.revision).padStart(4, '0')}`;
@@ -78,10 +79,15 @@ class FakeServer {
     };
   }
 
-  /** Lets the oldest held /commands response through. */
+  /**
+   * Lets the oldest held /commands response through. Waits for the request to arrive and for the
+   * app to read the reply: neither is guaranteed to take one tick on a loaded machine.
+   */
   async release() {
+    await waitFor(() => expect(this.held.length).toBeGreaterThan(0));
+    const answer = this.held.shift()!;
     await act(async () => {
-      this.held.shift()?.();
+      await answer();
       await new Promise((r) => setTimeout(r, 0));
     });
   }
@@ -125,11 +131,24 @@ class FakeServer {
     if (url.endsWith('/commands')) {
       const request = JSON.parse(String(init?.body)) as EditRequest;
       this.received.push(request);
-      await new Promise<void>((resolve) => this.held.push(resolve));
+      let markRead!: () => void;
+      const read = new Promise<void>((resolve) => (markRead = resolve));
+      await new Promise<void>((resolve) =>
+        this.held.push(() => {
+          resolve();
+          return read;
+        }),
+      );
+      const reply = (body: unknown, status = 200) => {
+        const response = json(body, status);
+        const parse = response.json.bind(response);
+        response.json = () => parse().finally(markRead);
+        return response;
+      };
       if (this.refuseNext) {
         const message = this.refuseNext;
         this.refuseNext = null;
-        return json({ error: 'LOCKED_PROPERTY', message }, 409);
+        return reply({ error: 'LOCKED_PROPERTY', message }, 409);
       }
       try {
         const compiled = validateAndCompileEditBatch({
@@ -141,7 +160,7 @@ class FakeServer {
         this.html = compiled.nextHtml;
         this.revision += 1;
         this.checkpoints.set(this.rev, this.html);
-        return json({
+        return reply({
           revisionId: this.rev,
           metadata: metadata(this.rev),
           document: parseFilmComposition(this.html, TB),
@@ -150,7 +169,7 @@ class FakeServer {
         });
       } catch (err) {
         const e = err as { code?: string; message: string };
-        return json({ error: e.code ?? 'RPC_ERROR', message: e.message }, 409);
+        return reply({ error: e.code ?? 'RPC_ERROR', message: e.message }, 409);
       }
     }
     return new Response('{}', { status: 404 });
@@ -191,7 +210,7 @@ describe('edits show before the server answers', () => {
     press('.');
     const afterOne = leftOf('clip-01');
     expect(afterOne).not.toBe(start);
-    expect(server.pending).toBe(1);
+    await waitFor(() => expect(server.pending).toBe(1));
 
     press('.');
     const afterTwo = leftOf('clip-01');
