@@ -2144,6 +2144,16 @@
   border-radius: var(--kator-radius-lg);
 }
 
+.kator-chat-stop {
+  background-color: var(--kator-status-danger-solid);
+  color: var(--kator-on-danger);
+}
+
+.kator-chat-stop:hover:not(:disabled) {
+  background-color: var(--kator-status-danger-solid-hover);
+  color: var(--kator-on-danger);
+}
+
 .kator-kv-list {
   align-items: center;
   display: grid;

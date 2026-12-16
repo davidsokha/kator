@@ -73,6 +73,9 @@
   --kator-status-danger: #f08a8a;
   --kator-status-danger-bg: #331e1e;
   --kator-status-danger-border: #7a3939;
+  --kator-status-danger-solid: #e5484d;
+  --kator-status-danger-solid-hover: #f2555a;
+  --kator-on-danger: #ffffff;
   --kator-window-close-hover: #e81123;
   --kator-window-close-active: #c50f1f;
   --kator-window-close-fg: #ffffff;
@@ -199,6 +202,9 @@
   --kator-status-danger: #991b1b;
   --kator-status-danger-bg: #fceaea;
   --kator-status-danger-border: #e09696;
+  --kator-status-danger-solid: #c62828;
+  --kator-status-danger-solid-hover: #b71c1c;
+  --kator-on-danger: #ffffff;
   --kator-status-info: #1e4f7a;
   --kator-status-info-bg: #e8f2fb;
   --kator-status-info-border: #8cb8de;

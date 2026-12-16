@@ -963,7 +963,7 @@ export function AgentChatPanel({
                   title="Stop"
                   variant="secondary"
                   size="md"
-                  className="kator-chat-send"
+                  className="kator-chat-send kator-chat-stop"
                   onClick={onCancelSession}
                 >
                   <StopIcon size={16} />
