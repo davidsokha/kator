@@ -65,17 +65,17 @@ function fmtSec(time: RationalTime): string {
   return `${rationalTimeToSeconds(time).toFixed(2)}s`;
 }
 
-function fmtLength(seconds: number): string {
-  if (!Number.isFinite(seconds)) return 'unknown';
+function fmtLength(seconds: number, unknownLabel: string): string {
+  if (!Number.isFinite(seconds)) return unknownLabel;
   const tenths = Math.round(Math.abs(seconds) * 10);
   if (tenths < 600) return `${(tenths / 10).toFixed(1)}s`;
   const whole = Math.round(Math.abs(seconds));
   return `${String(Math.floor(whole / 60))}m ${String(whole % 60).padStart(2, '0')}s`;
 }
 
-function fmtDelta(deltaSeconds: number): string {
-  if (!Number.isFinite(deltaSeconds) || Math.abs(deltaSeconds) < 0.05) return 'same length';
-  return `${deltaSeconds > 0 ? '+' : '−'}${fmtLength(deltaSeconds)}`;
+function fmtDelta(deltaSeconds: number, sameLabel: string): string {
+  if (!Number.isFinite(deltaSeconds) || Math.abs(deltaSeconds) < 0.05) return sameLabel;
+  return `${deltaSeconds > 0 ? '+' : '−'}${fmtLength(deltaSeconds, '')}`;
 }
 
 function Notice({
@@ -195,20 +195,22 @@ export function ProposalReviewPanel({
         <div>
           <dt>{t('review.before')}</dt>
           <dd>
-            {fmtLength(rationalTimeToSeconds(beforeDur))}
+            {fmtLength(rationalTimeToSeconds(beforeDur), t('review.lengthUnknown'))}
             {liveComparison
               ? ` · ${tPlural('review.clipCount', liveComparison.beforeClipCount)}`
               : ''}
           </dd>
         </div>
         <div>
-          <dt>After</dt>
+          <dt>{t('review.previewAfter')}</dt>
           <dd>
-            {fmtLength(rationalTimeToSeconds(afterDur))}
+            {fmtLength(rationalTimeToSeconds(afterDur), t('review.lengthUnknown'))}
             {liveComparison
               ? ` · ${tPlural('review.clipCount', liveComparison.afterClipCount)}`
               : ''}
-            <span className="kator-review__delta">{fmtDelta(deltaSec)}</span>
+            <span className="kator-review__delta">
+              {fmtDelta(deltaSec, t('review.sameLength'))}
+            </span>
           </dd>
         </div>
       </dl>
@@ -216,8 +218,7 @@ export function ProposalReviewPanel({
       {isStale ? (
         <div role="status">
           <Notice tone="warning">
-            The project has changed since this was proposed, so it can’t be accepted.{' '}
-            {isOpen ? 'Reject it and ask the agent again.' : 'Ask the agent for a new one.'}
+            {t(isOpen ? 'review.changedSinceOpen' : 'review.changedSinceClosed')}
           </Notice>
         </div>
       ) : null}
@@ -329,31 +330,50 @@ export function ProposalReviewPanel({
             <ul className="kator-proposal-changes">
               {comparison.addedClips.map((c) => (
                 <li key={`add-${c.clipId}`} className="kator-num">
-                  + {c.clipId} on {c.trackId} ({c.templateId ?? c.sourcePath} @ {fmtSec(c.at)},{' '}
-                  {fmtSec(c.duration)})
+                  {t('review.change.added', {
+                    clip: c.clipId,
+                    track: c.trackId,
+                    source: c.templateId ?? c.sourcePath,
+                    at: fmtSec(c.at),
+                    duration: fmtSec(c.duration),
+                  })}
                 </li>
               ))}
               {comparison.removedClips.map((c) => (
                 <li key={`rem-${c.clipId}`} className="kator-num">
-                  − {c.clipId} from {c.trackId} ({c.templateId ?? c.sourcePath} @ {fmtSec(c.at)},{' '}
-                  {fmtSec(c.duration)})
+                  {t('review.change.removed', {
+                    clip: c.clipId,
+                    track: c.trackId,
+                    source: c.templateId ?? c.sourcePath,
+                    at: fmtSec(c.at),
+                    duration: fmtSec(c.duration),
+                  })}
                 </li>
               ))}
               {comparison.movedClips.map((m) => (
                 <li key={`mov-${m.clipId}`} className="kator-num">
-                  Move {m.clipId}: {m.fromTrackId}@{fmtSec(m.beforeAt)} → {m.toTrackId}@
-                  {fmtSec(m.afterAt)}
+                  {t('review.change.move', {
+                    clip: m.clipId,
+                    from: `${m.fromTrackId}@${fmtSec(m.beforeAt)}`,
+                    to: `${m.toTrackId}@${fmtSec(m.afterAt)}`,
+                  })}
                 </li>
               ))}
-              {comparison.trimmedClips.map((t) => (
-                <li key={`trm-${t.clipId}`} className="kator-num">
-                  Trim {t.clipId}: {fmtSec(t.beforeSourceIn)}–{fmtSec(t.beforeSourceOut)} →{' '}
-                  {fmtSec(t.afterSourceIn)}–{fmtSec(t.afterSourceOut)}
+              {comparison.trimmedClips.map((trim) => (
+                <li key={`trm-${trim.clipId}`} className="kator-num">
+                  {t('review.change.trim', {
+                    clip: trim.clipId,
+                    before: `${fmtSec(trim.beforeSourceIn)}–${fmtSec(trim.beforeSourceOut)}`,
+                    after: `${fmtSec(trim.afterSourceIn)}–${fmtSec(trim.afterSourceOut)}`,
+                  })}
                 </li>
               ))}
               {comparison.templateChanges.map((tc) => (
                 <li key={`tpl-${tc.clipId}-${tc.kind}`} className="kator-num">
-                  Template {tc.kind}: {tc.templateId} ({tc.clipId})
+                  {t(`review.change.template.${tc.kind}`, {
+                    template: tc.templateId,
+                    clip: tc.clipId,
+                  })}
                   {tc.kind === 'updated' && tc.beforeProps
                     ? ` [${fmtTemplateProps(tc.beforeProps)}] → [${fmtTemplateProps(tc.afterProps)}]`
                     : tc.afterProps
@@ -365,50 +385,77 @@ export function ProposalReviewPanel({
               ))}
               {comparison.trackChanges.map((tr) => (
                 <li key={`trk-${tr.trackId}-${tr.kind}`} className="kator-num">
-                  Track {tr.trackId}: {tr.kind} {String(tr.before)} → {String(tr.after)}
+                  {t('review.change.track', {
+                    track: tr.trackId,
+                    kind: tr.kind,
+                    before: String(tr.before),
+                    after: String(tr.after),
+                  })}
                 </li>
               ))}
               {comparison.trackListChanges.map((tr) => (
                 <li key={`tl-${tr.trackId}-${tr.kind}`} className="kator-num">
                   {tr.kind === 'added'
-                    ? `+ Track ${tr.trackId}`
+                    ? t('review.change.trackAdded', { track: tr.trackId })
                     : tr.kind === 'removed'
-                      ? `− Track ${tr.trackId}`
-                      : 'Subtitle style changed'}
+                      ? t('review.change.trackRemoved', { track: tr.trackId })
+                      : t('review.change.captionStyle')}
                 </li>
               ))}
               {comparison.settingChanges.map((sc) => (
                 <li key={`set-${sc.clipId}-${sc.setting}`} className="kator-num">
-                  {t(SETTING_LABEL_KEYS[sc.setting])} of {sc.clipId}: {sc.before} → {sc.after}
+                  {t('review.change.setting', {
+                    setting: t(SETTING_LABEL_KEYS[sc.setting]),
+                    clip: sc.clipId,
+                    before: sc.before,
+                    after: sc.after,
+                  })}
                 </li>
               ))}
               {comparison.captionChanges.slice(0, MAX_CAPTION_CHANGES).map((cc) => (
                 <li key={`cap-${cc.clipId}`}>
                   {cc.before && cc.after
-                    ? `Subtitle “${cc.before.text}” (${captionSpan(cc.before)}) → “${cc.after.text}” (${captionSpan(cc.after)})`
+                    ? t('review.change.captionChanged', {
+                        before: cc.before.text,
+                        beforeSpan: captionSpan(cc.before),
+                        after: cc.after.text,
+                        afterSpan: captionSpan(cc.after),
+                      })
                     : cc.after
-                      ? `+ Subtitle “${cc.after.text}” (${captionSpan(cc.after)})`
+                      ? t('review.change.captionAdded', {
+                          text: cc.after.text,
+                          span: captionSpan(cc.after),
+                        })
                       : cc.before
-                        ? `− Subtitle “${cc.before.text}” (${captionSpan(cc.before)})`
+                        ? t('review.change.captionRemoved', {
+                            text: cc.before.text,
+                            span: captionSpan(cc.before),
+                          })
                         : null}
                 </li>
               ))}
               {comparison.captionChanges.length > MAX_CAPTION_CHANGES ? (
                 <li className="kator-muted">
-                  and {comparison.captionChanges.length - MAX_CAPTION_CHANGES} more subtitle changes
+                  {t('review.change.moreCaptions', {
+                    count: comparison.captionChanges.length - MAX_CAPTION_CHANGES,
+                  })}
                 </li>
               ) : null}
               {comparison.overrideChanges.map((ov) => (
                 <li key={`ovr-${ov.clipId}-${ov.elementId}-${ov.property}`} className="kator-num">
-                  Override {ov.clipId}.{ov.elementId}.{ov.property}: {ov.beforeValue ?? '(unset)'} →{' '}
-                  {ov.afterValue}
+                  {t('review.change.override', {
+                    target: `${ov.clipId}.${ov.elementId}.${ov.property}`,
+                    before: String(ov.beforeValue ?? t('review.change.unset')),
+                    after: String(ov.afterValue),
+                  })}
                 </li>
               ))}
               {comparison.stageChange ? (
                 <li className="kator-num">
-                  Stage: {comparison.stageChange.before.width}×
-                  {comparison.stageChange.before.height} → {comparison.stageChange.after.width}×
-                  {comparison.stageChange.after.height}
+                  {t('review.change.stage', {
+                    before: `${comparison.stageChange.before.width}×${comparison.stageChange.before.height}`,
+                    after: `${comparison.stageChange.after.width}×${comparison.stageChange.after.height}`,
+                  })}
                 </li>
               ) : null}
             </ul>
@@ -419,10 +466,8 @@ export function ProposalReviewPanel({
       <details className="kator-review__details">
         <summary>
           <span>
-            Details
-            {repairs.length > 0
-              ? ` · ${String(repairs.length)} automatic ${repairs.length === 1 ? 'fix' : 'fixes'}`
-              : ''}
+            {t('review.details')}
+            {repairs.length > 0 ? ` · ${tPlural('review.autoFixCount', repairs.length)}` : ''}
           </span>
           <ChevronDownIcon size={12} />
         </summary>
@@ -435,7 +480,10 @@ export function ProposalReviewPanel({
             </ul>
           ) : null}
           <p>
-            {proposal.proposalId} · based on {proposal.baseRevision}
+            {t('review.detailsBasedOn', {
+              proposalId: proposal.proposalId,
+              revision: proposal.baseRevision,
+            })}
           </p>
         </div>
       </details>
