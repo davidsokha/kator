@@ -1629,6 +1629,11 @@
   color: var(--kator-text-primary);
 }
 
+.kator-chat-trace__notes li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .kator-chat-trace__done {
   color: var(--kator-status-success);
   flex-shrink: 0;

@@ -698,7 +698,7 @@ export function AgentChatPanel({
                         <span className="kator-chat-model__value">{modelDisplayLabel}</span>
                         {hasCatalog && activeReasoningLabel ? (
                           <span className="kator-chat-model__reasoning">
-                            {activeReasoningLabel}
+                            {`· ${activeReasoningLabel}`}
                           </span>
                         ) : null}
                         <ChevronDownIcon size={12} className="kator-chat-model__chevron" />

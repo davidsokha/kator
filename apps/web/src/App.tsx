@@ -27,6 +27,7 @@ import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
+import { groupAssistantDeltas } from './editor/turn-deltas.js';
 import type { AgentSettingsConfig, SettingsSectionId } from './editor/SettingsDialog.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
 import {
@@ -463,7 +464,6 @@ export function App() {
       readonly seq: number;
       readonly timestamp: string;
     }> = [];
-    const thinkingSteps: string[] = [];
     let completionText = '';
     let proposalId: string | undefined;
 
@@ -474,8 +474,6 @@ export function App() {
           seq: evt.seq,
           timestamp: evt.timestamp,
         });
-      } else if (evt.type === 'assistant.delta' && typeof evt.payload['text'] === 'string') {
-        thinkingSteps.push(evt.payload['text']);
       } else if (evt.type === 'proposal.staged' && typeof evt.payload['proposalId'] === 'string') {
         proposalId = evt.payload['proposalId'];
       } else if (evt.type === 'session.completed') {
@@ -486,6 +484,15 @@ export function App() {
           proposalId = evt.payload['proposalId'];
         }
       }
+    }
+    // Deltas arrive token by token; join them into readable notes and drop the final streamed
+    // text when it is just the completion reply shown below.
+    const thinkingSteps = groupAssistantDeltas(turnEvents);
+    if (
+      thinkingSteps.length > 0 &&
+      thinkingSteps[thinkingSteps.length - 1]!.trim() === completionText.trim()
+    ) {
+      thinkingSteps.pop();
     }
 
     const reply = turnReply({
