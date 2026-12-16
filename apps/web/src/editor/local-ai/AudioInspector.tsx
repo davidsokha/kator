@@ -4,6 +4,7 @@ import {
   FilmIcon,
   PauseIcon,
   PlayIcon,
+  UndoIcon,
   VolumeIcon,
   VolumeXIcon,
 } from '../../ui/icons.js';
@@ -39,6 +40,7 @@ export interface AudioInspectorProps {
   ) => void;
   readonly onPreviewComponent: (component: SeparationComponent) => void;
   readonly onAddToTimeline: () => void;
+  readonly onRestoreOriginal: () => void;
   readonly clipId: string;
 }
 
@@ -58,6 +60,7 @@ export function AudioInspector({
   onMixChange,
   onPreviewComponent,
   onAddToTimeline,
+  onRestoreOriginal,
   clipId,
 }: AudioInspectorProps) {
   return (
@@ -116,6 +119,26 @@ export function AudioInspector({
                 Separate dialogue
               </Button>
             </>
+          ) : null}
+
+          {separationDone && separationApplied ? (
+            <div className="kator-la-separation__done" role="status">
+              <div className="kator-la-separation__done-row">
+                <StatusBadge
+                  tone="success"
+                  icon={<CheckIcon size={12} />}
+                  label="Added to timeline"
+                />
+                <Button size="sm" variant="secondary" onClick={onRestoreOriginal}>
+                  <UndoIcon size={14} />
+                  Restore original soundtrack
+                </Button>
+              </div>
+              <p className="kator-la-hint">
+                Music &amp; effects is on A2; the original soundtrack on A1 is muted. Restoring
+                removes A2 and unmutes A1.
+              </p>
+            </div>
           ) : null}
 
           {separationDone
@@ -181,30 +204,16 @@ export function AudioInspector({
               })
             : null}
 
-          {separationDone ? (
-            separationApplied ? (
-              <div className="kator-la-separation__done" role="status">
-                <StatusBadge
-                  tone="success"
-                  icon={<CheckIcon size={12} />}
-                  label="Added to timeline"
-                />
-                <p className="kator-la-hint">
-                  Music &amp; effects is on A2. The original soundtrack on A1 is muted so both never
-                  play together.
-                </p>
-              </div>
-            ) : (
-              <div className="kator-la-separation__apply">
-                <Button variant="primary" size="md" onClick={onAddToTimeline}>
-                  <AudioWaveformIcon size={16} />
-                  Add separated audio to timeline
-                </Button>
-                <p className="kator-la-hint">
-                  Adds Music &amp; effects to A2 and mutes the original soundtrack on A1.
-                </p>
-              </div>
-            )
+          {separationDone && !separationApplied ? (
+            <div className="kator-la-separation__apply">
+              <Button variant="primary" size="md" onClick={onAddToTimeline}>
+                <AudioWaveformIcon size={16} />
+                Add separated audio to timeline
+              </Button>
+              <p className="kator-la-hint">
+                Adds Music &amp; effects to A2 and mutes the original soundtrack on A1.
+              </p>
+            </div>
           ) : null}
         </div>
       </InspectorSection>

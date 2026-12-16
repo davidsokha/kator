@@ -25,8 +25,9 @@ export function isPrototypeScene(value: string | null | undefined): value is Pro
   return SCENES.some((scene) => scene.id === value);
 }
 
-export type LineStatus =
-  'ready' | 'changed' | 'too-long' | 'missing-voice' | 'failed' | 'needs-review';
+export type GenerationStatus = 'ready' | 'changed' | 'too-long' | 'missing-voice' | 'failed';
+
+export type LineStatus = GenerationStatus | 'needs-review';
 
 export const LINE_STATUS_LABEL: Readonly<Record<LineStatus, string>> = {
   ready: 'Ready',
@@ -77,12 +78,21 @@ export interface DialogueLine {
   readonly characterId: string | null;
   readonly original: string;
   readonly translated: string;
-  readonly status: LineStatus;
+  /** Audio generation state. Never overwritten by translation review changes. */
+  readonly generation: GenerationStatus;
+  /** Translation/timing review, tracked independently from audio generation. */
+  readonly review: 'current' | 'needs-review';
   /** When non-null, the line has accepted speech audio for a previous text/voice pair. */
   readonly generated: {
     readonly text: string;
     readonly voiceId: string;
   } | null;
+}
+
+/** The status shown in the table and filters, combining review and audio state. */
+export function displayStatus(line: DialogueLine): LineStatus {
+  if (line.translated.trim() === '' || line.review === 'needs-review') return 'needs-review';
+  return line.generation;
 }
 
 export const INITIAL_CHARACTERS: readonly Character[] = [
@@ -108,7 +118,8 @@ export const INITIAL_LINES: readonly DialogueLine[] = [
     characterId: 'mei',
     original: '你去哪儿？',
     translated: 'អ្នកទៅណា?',
-    status: 'ready',
+    generation: 'ready',
+    review: 'current',
     generated: { text: 'អ្នកទៅណា?', voiceId: 'dara' },
   },
   {
@@ -118,7 +129,8 @@ export const INITIAL_LINES: readonly DialogueLine[] = [
     characterId: 'chen',
     original: '我不知道。',
     translated: 'ខ្ញុំមិនដឹងទេ។',
-    status: 'changed',
+    generation: 'changed',
+    review: 'current',
     generated: { text: 'ខ្ញុំមិនដឹងទេ។', voiceId: 'dara' },
   },
   {
@@ -128,7 +140,8 @@ export const INITIAL_LINES: readonly DialogueLine[] = [
     characterId: 'speaker-3',
     original: '等一下！',
     translated: 'ចាំបន្តិច!',
-    status: 'missing-voice',
+    generation: 'missing-voice',
+    review: 'current',
     generated: null,
   },
   {
@@ -138,7 +151,8 @@ export const INITIAL_LINES: readonly DialogueLine[] = [
     characterId: 'mei',
     original: '别回头。',
     translated: 'កុំបែរក្រោយ។',
-    status: 'ready',
+    generation: 'ready',
+    review: 'current',
     generated: { text: 'កុំបែរក្រោយ។', voiceId: 'dara' },
   },
   {
@@ -148,7 +162,8 @@ export const INITIAL_LINES: readonly DialogueLine[] = [
     characterId: 'chen',
     original: '他会找到我们的。',
     translated: 'គាត់នឹងរកឃើញយើង។',
-    status: 'too-long',
+    generation: 'too-long',
+    review: 'current',
     generated: { text: 'គាត់នឹងរកឃើញយើង។', voiceId: 'vanna' },
   },
   {
@@ -158,7 +173,8 @@ export const INITIAL_LINES: readonly DialogueLine[] = [
     characterId: 'mei',
     original: '快走！',
     translated: 'ទៅលឿន!',
-    status: 'ready',
+    generation: 'ready',
+    review: 'current',
     generated: { text: 'ទៅលឿន!', voiceId: 'dara' },
   },
   {
@@ -168,7 +184,8 @@ export const INITIAL_LINES: readonly DialogueLine[] = [
     characterId: 'speaker-3',
     original: '船要开了。',
     translated: 'ទូកនឹងចេញហើយ។',
-    status: 'needs-review',
+    generation: 'missing-voice',
+    review: 'needs-review',
     generated: null,
   },
   {
@@ -178,7 +195,8 @@ export const INITIAL_LINES: readonly DialogueLine[] = [
     characterId: 'chen',
     original: '我们走吧。',
     translated: 'តោះទៅ។',
-    status: 'failed',
+    generation: 'failed',
+    review: 'current',
     generated: null,
   },
 ];
@@ -198,16 +216,61 @@ export const FILTER_OPTIONS: readonly {
 ];
 
 export function lineHasTimingIssue(line: DialogueLine): boolean {
-  return line.status === 'too-long' || line.status === 'needs-review';
+  const status = displayStatus(line);
+  return status === 'too-long' || status === 'needs-review';
 }
 
 export function lineNeedsAttention(line: DialogueLine): boolean {
-  return line.status !== 'ready' || line.translated.trim() === '';
+  return displayStatus(line) !== 'ready' || line.translated.trim() === '';
+}
+
+/** Apply a completed voice task without overwriting translation review or newer text. */
+export function completeVoiceTask(
+  lines: readonly DialogueLine[],
+  targets: readonly VoiceLineTarget[],
+  characters: readonly Character[],
+): DialogueLine[] {
+  const byLine = new Map(targets.map((target) => [target.lineId, target]));
+  return lines.map((line) => {
+    const target = byLine.get(line.id);
+    if (!target) return line;
+    const character = characters.find((item) => item.id === line.characterId);
+    if (line.translated !== target.text || character?.voiceId !== target.voiceId) {
+      return {
+        ...line,
+        generation: line.generated ? ('changed' as const) : line.generation,
+      };
+    }
+    return {
+      ...line,
+      generation: target.status,
+      generated: { text: target.text, voiceId: target.voiceId },
+    };
+  });
+}
+
+export function voiceModelGateReason(models: readonly LocalModel[]): string | null {
+  const model = models.find((item) => item.id === 'tts-standard');
+  if (!model?.installed) {
+    return 'Khmer voice generation needs the VoxPocket model. Install it in Settings → Local AI.';
+  }
+  if (model.acceptance !== 'accepted') {
+    return 'Khmer voice generation is disabled until Stage C3 acceptance and distribution rights are cleared. You can still assign voices and review lines.';
+  }
+  return null;
+}
+
+export function referenceGateReason(character: Character): string | null {
+  if (character.reference && !character.reference.authorized) {
+    return `Authorize the reference audio for ${character.name} before generating speech.`;
+  }
+  return null;
 }
 
 // ---- Local model inventory (research register, not distribution approval) -----------------------
 
 export type ModelState = 'installed' | 'available' | 'experimental' | 'rights-review';
+export type ModelAcceptance = 'accepted' | 'pending';
 
 export interface LocalModel {
   readonly id: string;
@@ -218,6 +281,7 @@ export interface LocalModel {
   readonly licenseNote?: string;
   readonly state: ModelState;
   readonly installed: boolean;
+  readonly acceptance: ModelAcceptance;
   readonly installDescription: string;
   readonly stateNote?: string;
 }
@@ -231,6 +295,7 @@ export const INITIAL_MODELS: readonly LocalModel[] = [
     license: 'Apache-2.0',
     state: 'installed',
     installed: true,
+    acceptance: 'accepted',
     installDescription: 'read subtitles burned into your video',
   },
   {
@@ -242,6 +307,7 @@ export const INITIAL_MODELS: readonly LocalModel[] = [
     licenseNote: 'Redistribution review pending',
     state: 'available',
     installed: false,
+    acceptance: 'accepted',
     installDescription: 'transcribe speech into an editable draft',
   },
   {
@@ -252,6 +318,7 @@ export const INITIAL_MODELS: readonly LocalModel[] = [
     license: 'MIT',
     state: 'available',
     installed: false,
+    acceptance: 'accepted',
     installDescription: 'transcribe speech with higher accuracy',
   },
   {
@@ -262,6 +329,7 @@ export const INITIAL_MODELS: readonly LocalModel[] = [
     license: 'MIT + Apache-2.0',
     state: 'installed',
     installed: true,
+    acceptance: 'accepted',
     installDescription: 'group dialogue by anonymous speaker',
   },
   {
@@ -272,6 +340,7 @@ export const INITIAL_MODELS: readonly LocalModel[] = [
     license: 'MIT',
     state: 'installed',
     installed: true,
+    acceptance: 'accepted',
     installDescription: 'separate dialogue from music and effects',
   },
   {
@@ -282,6 +351,7 @@ export const INITIAL_MODELS: readonly LocalModel[] = [
     license: 'Upstream terms · attribution required',
     state: 'experimental',
     installed: true,
+    acceptance: 'pending',
     installDescription: 'generate Khmer dialogue speech',
     stateNote: 'Installed from a verified local archive · Stage C3 acceptance pending',
   },
@@ -293,6 +363,7 @@ export const INITIAL_MODELS: readonly LocalModel[] = [
     license: 'Upstream terms · distribution rights unresolved',
     state: 'experimental',
     installed: false,
+    acceptance: 'pending',
     installDescription: 'generate higher-quality Khmer dialogue speech',
     stateNote: 'Not available yet · quality and performance acceptance pending',
   },
@@ -331,7 +402,7 @@ export interface VoiceLineTarget {
   readonly lineId: string;
   readonly text: string;
   readonly voiceId: string;
-  readonly status: LineStatus;
+  readonly status: GenerationStatus;
 }
 
 export interface PrototypeTask {
@@ -344,6 +415,8 @@ export interface PrototypeTask {
   readonly detail: string;
   readonly modelId?: string;
   readonly lineTargets?: readonly VoiceLineTarget[];
+  readonly identifySpeakers?: boolean | undefined;
+  readonly speakerAssignments?: Readonly<Record<string, string | null>> | undefined;
   readonly dependsOn?: string;
   readonly error?: string;
 }

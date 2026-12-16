@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangleIcon,
   CheckIcon,
   CloseIcon,
+  PanelRightIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
@@ -14,7 +15,9 @@ import {
   CheckField,
   DropdownMenu,
   EmptyState,
+  IconButton,
   Input,
+  Notice,
   Section,
   Segmented,
   Select,
@@ -24,17 +27,20 @@ import {
 } from '../../ui/primitives.js';
 import { formatClock } from '../clock.js';
 import {
+  displayStatus,
   FILTER_OPTIONS,
   findVoice,
   formatShortTime,
   lineHasTimingIssue,
   lineNeedsAttention,
+  referenceGateReason,
   VOICE_OPTIONS,
   type Character,
   type DialogueFilter,
   type DialogueLine,
   type LineStatus,
 } from './data.js';
+import { useCollapsedRailLayout } from './responsive.js';
 
 export type DialogueViewMode = 'dialogue' | 'subtitles';
 
@@ -46,6 +52,7 @@ interface DialogueViewProps {
   readonly previewingLineId: string | null;
   readonly playingVoiceId: string | null;
   readonly generatingLineIds: ReadonlySet<string>;
+  readonly voiceModelGate: string | null;
   readonly onSelectLine: (lineId: string) => void;
   readonly onPreviewLine: (lineId: string) => void;
   readonly onChangeLine: (
@@ -62,6 +69,8 @@ interface DialogueViewProps {
   readonly onRegenerateChanged: () => void;
   readonly onGenerateCharacter: (characterId: string) => void;
   readonly onOpenTranslation: () => void;
+  readonly onMarkReviewed: (lineId: string) => void;
+  readonly onChangeReferenceAuthorized: (characterId: string, authorized: boolean) => void;
 }
 
 function statusBadge(status: LineStatus) {
@@ -122,6 +131,7 @@ export function DialogueView({
   previewingLineId,
   playingVoiceId,
   generatingLineIds,
+  voiceModelGate,
   onSelectLine,
   onPreviewLine,
   onChangeLine,
@@ -135,10 +145,18 @@ export function DialogueView({
   onRegenerateChanged,
   onGenerateCharacter,
   onOpenTranslation,
+  onMarkReviewed,
+  onChangeReferenceAuthorized,
 }: DialogueViewProps) {
   const [viewMode, setViewMode] = useState<DialogueViewMode>('dialogue');
   const [lineFilter, setLineFilter] = useState<DialogueFilter>('all');
   const [characterFilter, setCharacterFilter] = useState('all');
+  const collapsedRailLayout = useCollapsedRailLayout();
+  const [railOpen, setRailOpen] = useState(!collapsedRailLayout);
+
+  useEffect(() => {
+    setRailOpen(!collapsedRailLayout);
+  }, [collapsedRailLayout]);
 
   const characterById = useMemo(
     () => new Map(characters.map((character) => [character.id, character])),
@@ -172,16 +190,18 @@ export function DialogueView({
   const selectedLine = lines.find((line) => line.id === selectedLineId) ?? null;
   const hasAssignedVoice = (line: DialogueLine) =>
     Boolean(line.characterId && characterById.get(line.characterId)?.voiceId);
-  const missingCount = lines.filter(
+  const missingCandidates = lines.filter(
     (line) =>
       line.generated === null &&
-      line.status !== 'missing-voice' &&
+      line.generation !== 'missing-voice' &&
       line.translated.trim() !== '' &&
       hasAssignedVoice(line),
-  ).length;
-  const changedCount = lines.filter(
-    (line) => line.generated !== null && line.status === 'changed' && hasAssignedVoice(line),
-  ).length;
+  );
+  const changedCandidates = lines.filter(
+    (line) => line.generated !== null && line.generation === 'changed' && hasAssignedVoice(line),
+  );
+  const missingCount = missingCandidates.length;
+  const changedCount = changedCandidates.length;
   const selectedCharacter = selectedCharacterId
     ? (characterById.get(selectedCharacterId) ?? null)
     : null;
@@ -202,11 +222,33 @@ export function DialogueView({
     ? lines.filter((line) => line.characterId === selectedCharacter.id)
     : [];
   const selectedCharacterVoice = selectedCharacter ? findVoice(selectedCharacter.voiceId) : null;
-  const selectedCharacterNeedsGeneration = selectedCharacter
-    ? selectedCharacterLines.filter(
-        (line) => line.status !== 'ready' && line.translated.trim() !== '',
-      ).length
-    : 0;
+  const selectedCharacterGenerationCandidates = selectedCharacterLines.filter(
+    (line) => line.generation !== 'ready' && line.translated.trim() !== '',
+  );
+  const selectedCharacterNeedsGeneration = selectedCharacterGenerationCandidates.length;
+
+  function referenceBlock(candidateLines: readonly DialogueLine[]): string | null {
+    for (const line of candidateLines) {
+      const character = line.characterId ? characterById.get(line.characterId) : null;
+      if (!character) continue;
+      const reason = referenceGateReason(character);
+      if (reason) return reason;
+    }
+    return null;
+  }
+
+  const selectedLineGate = referenceBlock(selectedLine ? [selectedLine] : []) ?? voiceModelGate;
+  const selectedCharacterRefGate = selectedCharacter
+    ? referenceGateReason(selectedCharacter)
+    : null;
+  const missingGate = referenceBlock(missingCandidates) ?? voiceModelGate;
+  const changedGate = referenceBlock(changedCandidates) ?? voiceModelGate;
+  const characterGate = referenceBlock(selectedCharacterGenerationCandidates) ?? voiceModelGate;
+  const gateMessage =
+    selectedLineGate ?? selectedCharacterRefGate ?? missingGate ?? changedGate ?? null;
+  const canMarkReviewed = Boolean(
+    selectedLine && selectedLine.review === 'needs-review' && selectedLine.translated.trim() !== '',
+  );
 
   const mergeItems: readonly ContextMenuEntry[] = selectedCharacter
     ? characters
@@ -219,7 +261,11 @@ export function DialogueView({
     : [];
 
   return (
-    <div className="kator-la-dialogue" data-view={viewMode}>
+    <div
+      className="kator-la-dialogue"
+      data-view={viewMode}
+      data-rail={railOpen ? 'open' : 'closed'}
+    >
       <div className="kator-la-dialogue__toolbar">
         <Segmented
           ariaLabel="Subtitle view"
@@ -264,6 +310,20 @@ export function DialogueView({
             onChange={setCharacterFilter}
           />
         </div>
+        <ToggleButton
+          size="sm"
+          variant="ghost"
+          pressed={railOpen}
+          onPressedChange={setRailOpen}
+          aria-controls="kator-la-character-rail"
+          title={railOpen ? 'Collapse character controls' : 'Show character controls'}
+        >
+          <PanelRightIcon size={14} />
+          <span>
+            Character
+            {selectedCharacter ? ` · ${selectedCharacter.name}` : ''}
+          </span>
+        </ToggleButton>
         <Button size="sm" variant="secondary" onClick={onOpenTranslation}>
           <TranslateIcon size={14} />
           Translate…
@@ -302,6 +362,8 @@ export function DialogueView({
                       className="kator-la-table__row"
                       data-selected={selected ? 'true' : undefined}
                       data-line-id={line.id}
+                      data-generation={line.generation}
+                      data-review={line.review}
                       onClick={() => onSelectLine(line.id)}
                     >
                       <td className="kator-la-table__time">
@@ -334,6 +396,7 @@ export function DialogueView({
                           onSelectCharacter={(id) => {
                             onSelectLine(line.id);
                             onSelectCharacter(id);
+                            setRailOpen(true);
                           }}
                         />
                       </td>
@@ -375,7 +438,7 @@ export function DialogueView({
                         {generating ? (
                           <StatusBadge tone="info" label="Generating…" />
                         ) : (
-                          statusBadge(line.status)
+                          statusBadge(displayStatus(line))
                         )}
                       </td>
                     </tr>
@@ -427,6 +490,7 @@ export function DialogueView({
                           onSelectCharacter={(id) => {
                             onSelectLine(line.id);
                             onSelectCharacter(id);
+                            setRailOpen(true);
                           }}
                         />
                       </td>
@@ -444,7 +508,7 @@ export function DialogueView({
                           }
                         />
                       </td>
-                      <td className="kator-la-table__status">{statusBadge(line.status)}</td>
+                      <td className="kator-la-table__status">{statusBadge(displayStatus(line))}</td>
                     </tr>
                   );
                 })}
@@ -453,13 +517,28 @@ export function DialogueView({
           )}
         </div>
 
-        {viewMode === 'dialogue' ? (
-          <aside className="kator-la-character" aria-label="Character inspector">
+        {viewMode === 'dialogue' && railOpen ? (
+          <aside
+            id="kator-la-character-rail"
+            className="kator-la-character"
+            aria-label="Character inspector"
+          >
             {selectedCharacter ? (
               <>
                 <div className="kator-la-character__head">
-                  <span className="kator-section-label">Character</span>
-                  <h3 className="kator-la-character__name">{selectedCharacter.name}</h3>
+                  <div>
+                    <span className="kator-section-label">Character</span>
+                    <h3 className="kator-la-character__name">{selectedCharacter.name}</h3>
+                  </div>
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Collapse character"
+                    title="Collapse character controls"
+                    onClick={() => setRailOpen(false)}
+                  >
+                    <PanelRightIcon size={16} />
+                  </IconButton>
                 </div>
                 <label className="kator-la-character__field">
                   <span className="kator-section-label">Display name</span>
@@ -481,19 +560,19 @@ export function DialogueView({
                 <div className="kator-la-character__reference">
                   <span className="kator-section-label">Reference audio</span>
                   {selectedCharacter.reference ? (
-                    <span className="kator-la-reference">
-                      <span>
+                    <div className="kator-la-character__reference-auth">
+                      <span className="kator-la-reference">
                         {selectedCharacter.reference.name} ·{' '}
                         {selectedCharacter.reference.seconds.toFixed(1)} s
                       </span>
-                      <StatusBadge
-                        tone={selectedCharacter.reference.authorized ? 'success' : 'warning'}
-                        icon={<CheckIcon size={12} />}
-                        label={
-                          selectedCharacter.reference.authorized ? 'Authorized' : 'Needs consent'
+                      <CheckField
+                        label="Authorized for this project"
+                        checked={selectedCharacter.reference.authorized}
+                        onChange={(checked) =>
+                          onChangeReferenceAuthorized(selectedCharacter.id, checked)
                         }
                       />
-                    </span>
+                    </div>
                   ) : (
                     <span className="kator-muted">None · built-in voice</span>
                   )}
@@ -523,13 +602,19 @@ export function DialogueView({
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={!selectedCharacter.voiceId || selectedCharacterNeedsGeneration === 0}
+                    disabled={
+                      !selectedCharacter.voiceId ||
+                      selectedCharacterNeedsGeneration === 0 ||
+                      Boolean(characterGate)
+                    }
                     title={
-                      !selectedCharacter.voiceId
-                        ? 'Assign a voice first.'
-                        : selectedCharacterNeedsGeneration === 0
-                          ? 'All lines for this character are ready.'
-                          : 'Generate lines that need audio for this character'
+                      characterGate
+                        ? characterGate
+                        : !selectedCharacter.voiceId
+                          ? 'Assign a voice first.'
+                          : selectedCharacterNeedsGeneration === 0
+                            ? 'All lines for this character are ready.'
+                            : 'Generate lines that need audio for this character'
                     }
                     onClick={() => onGenerateCharacter(selectedCharacter.id)}
                   >
@@ -573,6 +658,12 @@ export function DialogueView({
         ) : null}
       </div>
 
+      {viewMode === 'dialogue' && gateMessage ? (
+        <div className="kator-la-dialogue__gate">
+          <Notice tone="warning">{gateMessage}</Notice>
+        </div>
+      ) : null}
+
       {viewMode === 'dialogue' ? (
         <div className="kator-la-dialogue__actions">
           <div className="kator-la-dialogue__selection">
@@ -585,11 +676,22 @@ export function DialogueView({
                   · {formatShortTime(selectedLine.start)}
                 </span>
                 <span className="kator-muted">
-                  {selectedLine.translated.trim()
-                    ? statusBadge(selectedLine.status)
-                    : statusBadge('needs-review')}
+                  {statusBadge(displayStatus(selectedLine))}
                   {selectedLine.characterId && !selectedLineVoice ? ' · Needs a voice' : ''}
+                  {selectedLine.review === 'needs-review' && selectedLine.generated
+                    ? ` · Audio ${selectedLine.generation === 'too-long' ? 'too long' : selectedLine.generation}`
+                    : ''}
                 </span>
+                {canMarkReviewed ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title="Keep the translation and mark its review complete"
+                    onClick={() => onMarkReviewed(selectedLine.id)}
+                  >
+                    Mark reviewed
+                  </Button>
+                ) : null}
               </>
             ) : (
               <span className="kator-muted">Select a line to generate its dialogue.</span>
@@ -599,11 +701,15 @@ export function DialogueView({
             <Button
               size="sm"
               variant="primary"
-              disabled={!selectedLineCanGenerate || generatingLineIds.size > 0}
+              disabled={
+                !selectedLineCanGenerate || generatingLineIds.size > 0 || Boolean(selectedLineGate)
+              }
               title={
-                selectedLine && !selectedLineCanGenerate
-                  ? 'Give this line a translation and an assigned voice first.'
-                  : 'Generate speech for the selected line'
+                selectedLineGate
+                  ? selectedLineGate
+                  : selectedLine && !selectedLineCanGenerate
+                    ? 'Give this line a translation and an assigned voice first.'
+                    : 'Generate speech for the selected line'
               }
               onClick={onGenerateSelected}
             >
@@ -612,11 +718,13 @@ export function DialogueView({
             <Button
               size="sm"
               variant="secondary"
-              disabled={missingCount === 0 || generatingLineIds.size > 0}
+              disabled={missingCount === 0 || generatingLineIds.size > 0 || Boolean(missingGate)}
               title={
-                missingCount === 0
-                  ? 'Every line with a voice has audio.'
-                  : 'Generate lines that do not have current audio'
+                missingGate
+                  ? missingGate
+                  : missingCount === 0
+                    ? 'Every line with a voice has audio.'
+                    : 'Generate lines that do not have current audio'
               }
               onClick={onGenerateMissing}
             >
@@ -626,8 +734,8 @@ export function DialogueView({
             <Button
               size="sm"
               variant="secondary"
-              disabled={changedCount === 0 || generatingLineIds.size > 0}
-              title="Regenerate lines whose text or voice changed"
+              disabled={changedCount === 0 || generatingLineIds.size > 0 || Boolean(changedGate)}
+              title={changedGate ? changedGate : 'Regenerate lines whose text or voice changed'}
               onClick={onRegenerateChanged}
             >
               Regenerate changed ({changedCount})

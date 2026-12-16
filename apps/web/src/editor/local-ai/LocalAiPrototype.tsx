@@ -39,21 +39,25 @@ import {
 } from '../../ui/primitives.js';
 import { AudioInspector, type SeparationComponent, type SeparationMix } from './AudioInspector.js';
 import {
+  completeVoiceTask,
   INITIAL_CHARACTERS,
   INITIAL_LINES,
   INITIAL_MODELS,
+  referenceGateReason,
   SCENES,
   TIMELINE_DURATION,
+  voiceModelGateReason,
   type Character,
   type DialogueLine,
+  type GenerationStatus,
   type HardwarePreference,
-  type LineStatus,
   type LocalModel,
   type PrototypeScene,
   type PrototypeTask,
   type VoiceLineTarget,
 } from './data.js';
 import { DialogueView } from './DialogueView.js';
+import { useNarrowLayout } from './responsive.js';
 import { InstallDialog } from './InstallDialog.js';
 import { LocalAiSettings } from './LocalAiSettings.js';
 import { PreviewStage, type OcrRegion, type PreviewMode } from './PreviewStage.js';
@@ -240,12 +244,17 @@ function defaultForScene(scene: PrototypeScene): Exclude<PrototypeScene, 'settin
 export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypeProps) {
   const startScene = defaultForScene(initialScene);
   const startView = viewDefaultsFor(startScene);
+  const narrowLayout = useNarrowLayout();
 
   const [scene, setScene] = useState<PrototypeScene>(initialScene);
   const [settingsOpen, setSettingsOpen] = useState(initialScene === 'settings');
   const editorSceneRef = useRef<Exclude<PrototypeScene, 'settings'>>(startScene);
   const [rightTab, setRightTab] = useState<RightTab>(startView.rightTab);
-  const [leftOpen, setLeftOpen] = useState(true);
+  const [leftOpen, setLeftOpen] = useState(!narrowLayout);
+
+  useEffect(() => {
+    setLeftOpen(!narrowLayout);
+  }, [narrowLayout]);
 
   const [characters, setCharacters] = useState<Character[]>(() => [...INITIAL_CHARACTERS]);
   const [lines, setLines] = useState<DialogueLine[]>(() => [...INITIAL_LINES]);
@@ -292,7 +301,12 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
   const [tasksOpen, setTasksOpen] = useState(false);
 
   const [contextInstallTargetId, setContextInstallTargetId] = useState<string | null>(null);
-  const pendingContinueRef = useRef<{ kind: 'transcribe' | 'ocr'; title: string } | null>(null);
+  const pendingContinueRef = useRef<{
+    readonly kind: 'transcribe' | 'ocr';
+    readonly title: string;
+    readonly identifySpeakers?: boolean;
+    readonly speakerAssignments?: Readonly<Record<string, string | null>>;
+  } | null>(null);
   const [translationOpen, setTranslationOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exported, setExported] = useState(false);
@@ -354,6 +368,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
 
   const fastInstalled = models.find((model) => model.id === 'asr-fast')?.installed ?? false;
   const accurateInstalled = models.find((model) => model.id === 'asr-accurate')?.installed ?? false;
+  const voiceModelGate = useMemo(() => voiceModelGateReason(models), [models]);
 
   const showOcrRegion =
     scene === 'media' && rightTab === 'transcript' && ocrSource === 'burned' && !settingsOpen;
@@ -468,9 +483,47 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
       }
       case 'transcribe': {
         setTranscriptHasDraft(true);
-        setTranscriptNotice(
-          'Draft transcript ready · 8 lines. Review speaker labels and timing before dubbing.',
-        );
+        if (task.identifySpeakers === false) {
+          setLines((previous) =>
+            previous.map((line) => ({
+              ...line,
+              characterId: null,
+              generation: 'missing-voice' as const,
+            })),
+          );
+          setSelectedCharacterId(null);
+          setTranscriptNotice(
+            'Draft transcript ready · 8 lines · speakers not identified. Assign characters before generating voices.',
+          );
+        } else {
+          if (task.speakerAssignments) {
+            const assignments = task.speakerAssignments;
+            setLines((previous) =>
+              previous.map((line) => {
+                if (!(line.id in assignments)) return line;
+                const characterId = assignments[line.id] ?? null;
+                const character = charactersRef.current.find((item) => item.id === characterId);
+                const voiceId = character?.voiceId ?? null;
+                let generation: GenerationStatus;
+                if (!voiceId) {
+                  generation = 'missing-voice';
+                } else if (
+                  line.generated &&
+                  line.generated.voiceId === voiceId &&
+                  line.generated.text === line.translated
+                ) {
+                  generation = line.id === 'line-5' ? 'too-long' : 'ready';
+                } else {
+                  generation = 'changed';
+                }
+                return { ...line, characterId, generation };
+              }),
+            );
+          }
+          setTranscriptNotice(
+            'Draft transcript ready · 8 lines · 3 speakers grouped. Review labels and timing before dubbing.',
+          );
+        }
         break;
       }
       case 'separate': {
@@ -480,22 +533,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
       case 'voices': {
         if (!task.lineTargets) break;
         setLines((previous) =>
-          previous.map((line) => {
-            const target = task.lineTargets?.find((item) => item.lineId === line.id);
-            if (!target) return line;
-            const character = charactersRef.current.find((item) => item.id === line.characterId);
-            if (line.translated !== target.text || character?.voiceId !== target.voiceId) {
-              return {
-                ...line,
-                status: line.generated ? ('changed' as const) : line.status,
-              };
-            }
-            return {
-              ...line,
-              status: target.status,
-              generated: { text: target.text, voiceId: target.voiceId },
-            };
-          }),
+          completeVoiceTask(previous, task.lineTargets ?? [], charactersRef.current),
         );
         break;
       }
@@ -641,7 +679,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
     setContextInstallTargetId(null);
     pendingContinueRef.current = null;
     setRightTab('transcript');
-    setLeftOpen(true);
+    setLeftOpen(!narrowLayout);
     setSelectedMediaId('media-episode');
     setMediaSearch('');
     setMediaView('grid');
@@ -723,7 +761,12 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
 
   function downloadModel(
     modelId: string,
-    continueWith?: { readonly kind: 'transcribe' | 'ocr'; readonly title: string },
+    continueWith?: {
+      readonly kind: 'transcribe' | 'ocr';
+      readonly title: string;
+      readonly identifySpeakers?: boolean;
+      readonly speakerAssignments?: Readonly<Record<string, string | null>>;
+    },
   ) {
     const model = modelsRef.current.find((item) => item.id === modelId);
     if (!model || model.installed) return;
@@ -741,6 +784,8 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
         detail: 'Waiting for model…',
         progress: 0,
         dependsOn: installTaskId,
+        identifySpeakers: continueWith.identifySpeakers,
+        speakerAssignments: continueWith.speakerAssignments,
       });
     }
   }
@@ -781,8 +826,16 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
         speechProfile === 'fast'
           ? 'Creating fast draft transcript'
           : 'Creating accurate draft transcript';
+      const speakerAssignments = Object.fromEntries(
+        linesRef.current.map((line) => [line.id, line.characterId]),
+      );
       if (!model.installed) {
-        pendingContinueRef.current = { kind: 'transcribe', title };
+        pendingContinueRef.current = {
+          kind: 'transcribe',
+          title,
+          identifySpeakers,
+          speakerAssignments,
+        };
         setContextInstallTargetId(modelId);
         return;
       }
@@ -791,6 +844,8 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
         title,
         detail: 'Listening to speech',
         progress: 0,
+        identifySpeakers,
+        speakerAssignments,
       });
     }
   }
@@ -829,32 +884,48 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
         if (line.id !== lineId) return line;
         const next = { ...line, ...patch };
         const voiceId = voiceOfCharacter(next.characterId);
-        let status: LineStatus = line.status;
+        let generation: GenerationStatus = line.generation;
+        let review = line.review;
         if (
           patch.original !== undefined &&
           patch.original !== line.original &&
           patch.translated === undefined
         ) {
-          // The translation may no longer match the new original line, but the old Khmer audio
-          // is still valid for the unchanged Khmer text.
-          status = voiceId ? 'needs-review' : 'missing-voice';
+          // The translation may no longer match the new original line. Keep the accepted audio
+          // and generation state; only translation review is flagged.
+          review = 'needs-review';
         }
         if (patch.translated !== undefined && patch.translated !== line.translated) {
           if (patch.translated.trim() === '') {
-            status = 'needs-review';
+            generation = line.generated ? 'changed' : line.generation;
           } else if (!voiceId) {
-            status = 'missing-voice';
-          } else if (
-            next.generated &&
-            (next.generated.text !== patch.translated || next.generated.voiceId !== voiceId)
-          ) {
-            status = 'changed';
+            generation = 'missing-voice';
           } else {
-            status = 'changed';
+            generation = 'changed';
           }
         }
-        return { ...next, status };
+        return { ...next, generation, review };
       }),
+    );
+  }
+
+  function handleChangeReferenceAuthorized(characterId: string, authorized: boolean) {
+    setCharacters((previous) =>
+      previous.map((character) =>
+        character.id === characterId && character.reference
+          ? { ...character, reference: { ...character.reference, authorized } }
+          : character,
+      ),
+    );
+  }
+
+  function handleMarkReviewed(lineId: string) {
+    setLines((previous) =>
+      previous.map((line) =>
+        line.id === lineId && line.translated.trim() !== ''
+          ? { ...line, review: 'current' as const }
+          : line,
+      ),
     );
   }
 
@@ -879,19 +950,20 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
     setLines((previous) =>
       previous.map((line) => {
         if (line.characterId !== characterId) return line;
-        if (!voiceId) return { ...line, status: 'missing-voice' };
+        if (!voiceId) return { ...line, generation: 'missing-voice' as const };
         if (line.generated) {
+          const matches =
+            line.generated.voiceId === voiceId && line.generated.text === line.translated;
           return {
             ...line,
-            status:
-              line.generated.voiceId === voiceId && line.generated.text === line.translated
-                ? line.status === 'too-long'
-                  ? 'too-long'
-                  : 'ready'
-                : 'changed',
+            generation: matches
+              ? line.generation === 'too-long'
+                ? ('too-long' as const)
+                : ('ready' as const)
+              : ('changed' as const),
           };
         }
-        return { ...line, status: 'changed' };
+        return { ...line, generation: 'changed' as const };
       }),
     );
   }
@@ -905,7 +977,9 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
       previous.map((line) => {
         if (line.characterId !== sourceId) return line;
         const next = { ...line, characterId: targetId };
-        if (!target.voiceId) return { ...next, status: 'missing-voice' };
+        if (!target.voiceId) {
+          return { ...next, generation: 'missing-voice' as const };
+        }
         if (
           line.generated &&
           line.generated.voiceId === target.voiceId &&
@@ -913,7 +987,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
         ) {
           return next;
         }
-        return { ...next, status: 'changed' };
+        return { ...next, generation: 'changed' as const };
       }),
     );
   }
@@ -926,12 +1000,14 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
 
   function startVoiceTask(candidateLines: readonly DialogueLine[]) {
     if (tasksRef.current.some((task) => task.kind === 'voices')) return;
+    if (voiceModelGateReason(modelsRef.current)) return;
     const targets: VoiceLineTarget[] = [];
     for (const line of candidateLines) {
       if (line.translated.trim() === '') continue;
       const character = charactersRef.current.find((item) => item.id === line.characterId);
       const voiceId = character?.voiceId;
-      if (!voiceId) continue;
+      if (!character || !voiceId) continue;
+      if (referenceGateReason(character)) return;
       targets.push({
         lineId: line.id,
         text: line.translated,
@@ -959,7 +1035,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
     const candidates = linesRef.current.filter(
       (line) =>
         line.generated === null &&
-        line.status !== 'missing-voice' &&
+        line.generation !== 'missing-voice' &&
         line.translated.trim() !== '' &&
         voiceOfCharacter(line.characterId),
     );
@@ -969,7 +1045,9 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
   function handleRegenerateChanged() {
     const candidates = linesRef.current.filter(
       (line) =>
-        line.generated !== null && line.status === 'changed' && voiceOfCharacter(line.characterId),
+        line.generated !== null &&
+        line.generation === 'changed' &&
+        voiceOfCharacter(line.characterId),
     );
     startVoiceTask(candidates);
   }
@@ -980,7 +1058,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
     const candidates = linesRef.current.filter(
       (line) =>
         line.characterId === characterId &&
-        line.status !== 'ready' &&
+        line.generation !== 'ready' &&
         line.translated.trim() !== '',
     );
     startVoiceTask(candidates);
@@ -1018,6 +1096,20 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
     setMix((previous) => ({
       ...previous,
       dialogue: { ...previous.dialogue, muted: true, solo: false },
+      music: { ...previous.music, solo: false },
+    }));
+    setPreviewComponent(null);
+  }
+
+  function handleRestoreOriginal() {
+    setSeparationApplied(false);
+    setAudioMix((previous) => ({
+      ...previous,
+      A1: { muted: false, solo: false },
+    }));
+    setMix((previous) => ({
+      ...previous,
+      dialogue: { ...previous.dialogue, muted: false, solo: false },
       music: { ...previous.music, solo: false },
     }));
     setPreviewComponent(null);
@@ -1503,6 +1595,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
                   previewingLineId={isPlaying ? previewingLineId : null}
                   playingVoiceId={playingVoiceId}
                   generatingLineIds={generatingLineIds}
+                  voiceModelGate={voiceModelGate}
                   onSelectLine={handleSelectLine}
                   onPreviewLine={handlePreviewLine}
                   onChangeLine={handleChangeLine}
@@ -1516,6 +1609,8 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
                   onRegenerateChanged={handleRegenerateChanged}
                   onGenerateCharacter={handleGenerateCharacter}
                   onOpenTranslation={() => setTranslationOpen(true)}
+                  onMarkReviewed={handleMarkReviewed}
+                  onChangeReferenceAuthorized={handleChangeReferenceAuthorized}
                 />
               ) : null}
 
@@ -1533,6 +1628,7 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
                     setPreviewComponent((previous) => (previous === component ? null : component))
                   }
                   onAddToTimeline={handleAddSeparation}
+                  onRestoreOriginal={handleRestoreOriginal}
                   clipId="clip-episode-03"
                 />
               ) : null}

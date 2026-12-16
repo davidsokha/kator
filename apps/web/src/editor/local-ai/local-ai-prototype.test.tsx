@@ -2,6 +2,14 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { LocalAiPrototype } from './LocalAiPrototype.js';
+import {
+  completeVoiceTask,
+  INITIAL_CHARACTERS,
+  INITIAL_LINES,
+  referenceGateReason,
+  voiceModelGateReason,
+  INITIAL_MODELS,
+} from './data.js';
 import { isDevLocalAiPrototypeRequested, prototypeSceneFromSearch } from './route.js';
 
 beforeAll(() => {
@@ -137,30 +145,106 @@ describe('Local AI prototype interaction flows', () => {
     );
   });
 
-  it('generates changed voices, cancels cleanly, and completes a regeneration', () => {
-    vi.useFakeTimers();
-    render(<LocalAiPrototype initialScene="voices" />);
+  it('keeps translation review independent from audio generation and preserves accepted audio', () => {
+    render(<LocalAiPrototype initialScene="dialogue" />);
+    const line4 = document.querySelector('[data-line-id="line-4"]')!;
+    expect(line4.getAttribute('data-generation')).toBe('ready');
+    expect(line4.getAttribute('data-review')).toBe('current');
+    expect(document.querySelectorAll('.kator-la-clip--a3')).toHaveLength(5);
 
-    fireEvent.click(screen.getByRole('button', { name: /Regenerate changed \(1\)/ }));
-    expect(screen.getByText('Processing · 1 task')).toBeTruthy();
-    const line2 = document.querySelector('[data-line-id="line-2"]');
-    expect(line2?.textContent).toContain('Generating');
-    advance(300);
-    fireEvent.click(screen.getByRole('button', { name: /Background tasks, 1 active/ }));
-    fireEvent.click(
-      within(screen.getByRole('dialog', { name: 'Background tasks' })).getByRole('button', {
-        name: 'Cancel Generating Khmer voices',
-      }),
+    fireEvent.change(screen.getByLabelText('Original text at 00:21'), {
+      target: { value: '不要回头。' },
+    });
+    expect(line4.textContent).toContain('Needs review');
+    expect(line4.getAttribute('data-generation')).toBe('ready');
+    expect(line4.getAttribute('data-review')).toBe('needs-review');
+    expect(document.querySelectorAll('.kator-la-clip--a3')).toHaveLength(5);
+
+    fireEvent.click(line4);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+    expect(line4.textContent).toContain('Ready');
+    expect(line4.getAttribute('data-generation')).toBe('ready');
+    expect(line4.getAttribute('data-review')).toBe('current');
+
+    // A completed generation task never overwrites translation review or newer manual text.
+    const base = [{ ...INITIAL_LINES[3]!, review: 'needs-review' as const }];
+    const generated = completeVoiceTask(
+      base,
+      [{ lineId: 'line-4', text: base[0]!.translated, voiceId: 'dara', status: 'ready' }],
+      INITIAL_CHARACTERS,
     );
-    expect(document.querySelector('[data-line-id="line-2"]')?.textContent).toContain('Changed');
+    expect(generated[0]!.review).toBe('needs-review');
+    expect(generated[0]!.generation).toBe('ready');
 
-    fireEvent.click(screen.getByRole('button', { name: /Regenerate changed \(1\)/ }));
-    advance(3000);
-    expect(screen.queryByText(/Processing ·/)).toBeNull();
-    expect(document.querySelector('[data-line-id="line-2"]')?.textContent).toContain('Ready');
+    const corrected = [{ ...base[0]!, translated: 'កុំបែរ!' }];
+    const stale = completeVoiceTask(
+      corrected,
+      [{ lineId: 'line-4', text: base[0]!.translated, voiceId: 'dara', status: 'ready' }],
+      INITIAL_CHARACTERS,
+    );
+    expect(stale[0]!.translated).toBe('កុំបែរ!');
+    expect(stale[0]!.generation).toBe('changed');
+    expect(stale[0]!.generated?.text).toBe(base[0]!.translated);
   });
 
-  it('keeps the original soundtrack muted once separated audio is added', () => {
+  it('enforces voice generation prerequisites and exposes reference authorization', () => {
+    render(<LocalAiPrototype initialScene="voices" />);
+
+    // VoxPocket's Stage C3 acceptance is pending, so generation stays disabled.
+    expect(screen.getByText(/disabled until Stage C3 acceptance/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Generate selected/ })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(screen.getByRole('button', { name: /Regenerate changed/ })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(screen.getByRole('button', { name: /Generate lines/ })).toHaveProperty('disabled', true);
+    expect(voiceModelGateReason(INITIAL_MODELS)).toMatch(/Stage C3 acceptance/);
+
+    // Selecting a character with an authorized reference shows the model gate; revoking the
+    // authorization replaces it with the specific reference action.
+    fireEvent.click(document.querySelector('[data-line-id="line-1"]')!);
+    const authorized = screen.getByRole('checkbox', { name: 'Authorized for this project' });
+    expect(authorized).toHaveProperty('checked', true);
+    fireEvent.click(authorized);
+    expect(authorized).toHaveProperty('checked', false);
+    expect(
+      screen.getByText(/Authorize the reference audio for Mei before generating/),
+    ).toBeTruthy();
+    expect(referenceGateReason(INITIAL_CHARACTERS[0]!)).toBeNull();
+    expect(
+      referenceGateReason({
+        ...INITIAL_CHARACTERS[0]!,
+        reference: { ...INITIAL_CHARACTERS[0]!.reference!, authorized: false },
+      }),
+    ).toMatch(/Authorize the reference audio for Mei/);
+  });
+
+  it('applies the Identify speakers preference to simulated transcription', () => {
+    vi.useFakeTimers();
+    render(<LocalAiPrototype initialScene="media" />);
+
+    fireEvent.click(screen.getByText('Speech recognition'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Identify speakers' }));
+    fireEvent.click(screen.getByRole('button', { name: /Create draft transcript/ }));
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'Install fast transcription?' })).getByRole(
+        'button',
+        { name: /Download and continue/ },
+      ),
+    );
+    advance(10000);
+    expect(screen.getByText(/speakers not identified/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Subtitles/ }));
+    expect(document.querySelectorAll('[data-line-id]')).toHaveLength(8);
+    expect(document.querySelector('[data-line-id="line-1"]')?.textContent).toContain('Unassigned');
+    expect(document.querySelector('[data-line-id="line-1"]')?.textContent).not.toContain('Mei');
+  });
+
+  it('restores the original soundtrack and unlocks its controls', () => {
     render(<LocalAiPrototype initialScene="audio" />);
     expect(document.querySelectorAll('.kator-la-clip--a2')).toHaveLength(0);
 
@@ -173,6 +257,44 @@ describe('Local AI prototype interaction flows', () => {
         name: /Original soundtrack muted while separated audio is in use/,
       }),
     ).toHaveProperty('disabled', true);
+
+    fireEvent.click(screen.getByRole('button', { name: /Restore original soundtrack/ }));
+    expect(document.querySelectorAll('.kator-la-clip--a2')).toHaveLength(0);
+    expect(timeline.textContent).not.toContain('Original soundtrack · muted');
+    const mute = within(timeline).getByRole('button', { name: 'Mute Original soundtrack' });
+    expect(mute).toHaveProperty('disabled', false);
+    expect(mute.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: /Add separated audio to timeline/ })).toBeTruthy();
+  });
+
+  it('toggles the character rail and collapses it when the layout is narrow', () => {
+    const originalMatchMedia = window.matchMedia;
+    try {
+      render(<LocalAiPrototype initialScene="dialogue" />);
+      expect(screen.getByRole('complementary', { name: 'Character inspector' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: /Collapse character/ }));
+      expect(screen.queryByRole('complementary', { name: 'Character inspector' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Character · Mei/ }));
+      expect(screen.getByRole('complementary', { name: 'Character inspector' })).toBeTruthy();
+      cleanup();
+
+      window.matchMedia = ((query: string) => ({
+        matches: query.includes('max-width: 1200px') || query.includes('max-width: 1400px'),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      })) as unknown as typeof window.matchMedia;
+      render(<LocalAiPrototype initialScene="dialogue" />);
+      expect(screen.queryByRole('complementary', { name: 'Character inspector' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Character · Mei/ }));
+      expect(screen.getByRole('complementary', { name: 'Character inspector' })).toBeTruthy();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 
   it('explains the translation gap and requires explicit consent before using an agent', () => {
