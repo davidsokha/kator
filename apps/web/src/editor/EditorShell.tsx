@@ -1171,6 +1171,20 @@ export function EditorShell({
     setOpenDialog(dialog);
   }, []);
   const handleToggleSidebar = useCallback(() => dispatch({ type: 'toggle_sidebar' }), []);
+  // Stable, so the memoized header is not rendered again on every playback frame.
+  const handleToggleHome = useMemo(
+    () =>
+      projects
+        ? () => {
+            setShowHome((prev) => {
+              const next = !prev;
+              if (next) projects.onRefresh();
+              return next;
+            });
+          }
+        : undefined,
+    [projects],
+  );
   const handleToggleInspector = useCallback(
     () => dispatch({ type: 'toggle_inspector_collapsed' }),
     [],
@@ -1270,6 +1284,22 @@ export function EditorShell({
     onCancel: () => setDraft(null),
   }));
   const drafted = useMemo(() => applyDraft(project, draft), [project, draft]);
+  // Memoized so the inspector panel is not rendered again on every playback frame.
+  const transcriptSlot = useMemo(
+    () =>
+      drafted && transcripts && transcriptOpened ? (
+        <TranscriptPanel
+          key={drafted.projectId}
+          project={drafted}
+          api={transcripts}
+          disabled={!canSubmitEdits}
+          onSubmitEdit={submitEdit}
+        />
+      ) : drafted && transcripts ? (
+        <></>
+      ) : undefined,
+    [drafted, transcripts, transcriptOpened, canSubmitEdits, submitEdit],
+  );
   const draftedPreview = useMemo(
     () => applyDraft(activePreviewProject, draft),
     [activePreviewProject, draft],
@@ -1518,17 +1548,7 @@ export function EditorShell({
         onToggleSidebar={handleToggleSidebar}
         onToggleInspector={handleToggleInspector}
         showHome={showHome}
-        onToggleHome={
-          projects
-            ? () => {
-                setShowHome((prev) => {
-                  const next = !prev;
-                  if (next) projects.onRefresh();
-                  return next;
-                });
-              }
-            : undefined
-        }
+        onToggleHome={handleToggleHome}
         onOpenDialog={handleOpenDialog}
       />
 
@@ -1714,19 +1734,7 @@ export function EditorShell({
                           onScriptTableChange={handleScriptTable}
                           reviewSlot={reviewSlot}
                           audioTracks={audioTracks}
-                          transcriptSlot={
-                            drafted && transcripts && transcriptOpened ? (
-                              <TranscriptPanel
-                                key={drafted.projectId}
-                                project={drafted}
-                                api={transcripts}
-                                disabled={!canSubmitEdits}
-                                onSubmitEdit={submitEdit}
-                              />
-                            ) : drafted && transcripts ? (
-                              <></>
-                            ) : undefined
-                          }
+                          transcriptSlot={transcriptSlot}
                           captionsSlot={
                             drafted && state.activeRightTab === 'captions' ? (
                               <CaptionsPanel
