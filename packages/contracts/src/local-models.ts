@@ -196,11 +196,13 @@ export const LOCAL_MODEL_INVENTORY: readonly LocalModelPackage[] = [
   },
 ];
 
-export type LocalModelState = 'not-installed' | 'installed' | 'invalid';
+export type LocalModelState = 'not-installed' | 'installed' | 'invalid' | 'unmanaged';
 
 export interface LocalModelStatus {
   readonly package: LocalModelPackage;
   readonly state: LocalModelState;
+  /** True only when Kator's own ownership marker is present in the folder. */
+  readonly owned: boolean;
   /** Null until installed; between 0 and totalBytes if files are incomplete. */
   readonly installedBytes: number | null;
   readonly installedAt: string | null;

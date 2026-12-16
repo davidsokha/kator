@@ -34,12 +34,22 @@ is discarded if any digest or size differs. Extra files are ignored.
 - Staging: `<modelsDir>/.staging/<modelId>-<random>/` on the same filesystem, published by a
   directory rename only after all artifacts and `.kator-model.json` verify. Failures and
   cancellation remove staging; no partial installation is published.
+- `.kator-owned.json` records Kator installation ownership (`schema: 1`, `modelId`) and is written
+  only when a verified package is published. It is independent of verification: a failed `verify`
+  removes only `.kator-model.json`, so a corrupted Kator installation stays owned and removable.
 - `.kator-model.json` records schema 1, package id, verification time, total bytes and the expected
-  artifact list. Listing marks files as `installed` only when the marker matches the package and
-  every artifact exists as a regular file with the exact size; missing or changed files become
-  `invalid` with a plain problem message. Extra or foreign files are not silently deleted.
-- Removal deletes only `<modelsDir>/<modelId>` and is explicit/confirmed in the UI. Source packages
-  and project media are never changed.
+  artifact list. Listing marks files as `installed` only when ownership and verification markers
+  match the package and every artifact exists as a regular file with the exact size; missing or
+  changed files become `invalid` with a plain problem message. A folder without a matching
+  ownership marker is reported as `unmanaged` and left untouched.
+- Removal deletes only `<modelsDir>/<modelId>` after confirming the ownership marker matches and
+  the folder contains only expected artifact paths and Kator markers. Unmanaged folders, links,
+  and folders with unrelated or unexpected files are refused with `MODEL_UNOWNED` (409) without
+  deleting anything; an owned installation with missing or corrupted artifacts remains removable.
+- Import, verify, and remove acquire a per-model lock before their first asynchronous operation and
+  release it in `finally` on success or failure. Concurrent operations on the same model are
+  refused with `MODEL_BUSY` (409).
+- Removal is explicit/confirmed in the UI. Source packages and project media are never changed.
 
 ## API and UI
 
@@ -48,10 +58,10 @@ Machine-level authenticated loopback routes in `apps/server/src/index.ts`, backe
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/api/models` | GET | Inventory with `not-installed` / `installed` / `invalid` state, model folder and free disk space |
+| `/api/models` | GET | Inventory with `not-installed` / `installed` / `invalid` / `unmanaged` state, ownership flag, model folder and free disk space |
 | `/api/models/import` | POST | `{ modelId, sourceDir }` — validate a browsable folder, stream-verify and install |
-| `/api/models/verify` | POST | `{ modelId }` — re-hash installed artifacts and refresh verification time; mismatch removes the marker and reports `invalid` |
-| `/api/models/remove` | POST | `{ modelId }` — remove the owned installation folder |
+| `/api/models/verify` | POST | `{ modelId }` — re-hash owned installed artifacts and refresh verification time; mismatch removes only the verification marker and reports `invalid` |
+| `/api/models/remove` | POST | `{ modelId }` — remove only the owned installation folder whose contents are all expected artifacts/markers; refuses unmanaged folders or unrelated files |
 
 The package folder must be inside the existing browsable roots (home folder and mounted drives,
 or explicitly granted native paths). Importing and removing require confirmation attributes in
@@ -59,11 +69,13 @@ the UI and never create project revisions. All routes require the loopback capab
 and allowed origin/Host checks; no model file contents or source paths are logged.
 
 **Settings → Local AI** in `SettingsDialog` shows the inventory with size, licence, experimental or
-unavailable state, installed/needs-attention badges, and actions:
+unavailable state, installed/needs-attention/unmanaged badges, and actions:
 
-- **Install…** opens the existing folder browser (`FileBrowser` folder mode) and explains that a
-  copy is verified by size and SHA-256 before installation.
+- **Install from folder…** opens the existing folder browser (`FileBrowser` folder mode) and explains
+  that a copy is verified by size and SHA-256 before installation.
 - **Verify** re-checks installed files; **Remove…** confirms removal of the copied files only.
+  Invalid owned installations offer **Remove files…**; unmanaged folders show a warning and no
+  install or remove action.
 - Storage folder and free space are shown in the section; model names appear only here.
 
 No automatic network download is exposed yet because verified release URLs and distribution

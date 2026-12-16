@@ -421,9 +421,10 @@ export function SettingsDialog({
                         const pkg = status.package;
                         const installed = status.state === 'installed';
                         const invalid = status.state === 'invalid';
+                        const unmanaged = status.state === 'unmanaged';
                         const experimental =
                           pkg.acceptance === 'pending' || pkg.distribution !== 'cleared';
-                        const canInstall = pkg.installable && !installed && !invalid;
+                        const canInstall = pkg.installable && !installed && !invalid && !unmanaged;
                         const busy = modelBusy === pkg.id;
                         return (
                           <div
@@ -473,13 +474,24 @@ export function SettingsDialog({
                                   label="Needs attention"
                                 />
                               ) : null}
+                              {unmanaged ? (
+                                <StatusBadge
+                                  tone="warning"
+                                  icon={<AlertTriangleIcon size={12} />}
+                                  label="Unmanaged folder"
+                                />
+                              ) : null}
                               {experimental ? (
                                 <StatusBadge tone="warning" label="Experimental" />
                               ) : null}
-                              {!installed && !invalid && !pkg.installable ? (
+                              {!installed && !invalid && !unmanaged && !pkg.installable ? (
                                 <StatusBadge tone="neutral" label="Unavailable" />
                               ) : null}
-                              {!installed && !invalid && pkg.installable && !experimental ? (
+                              {!installed &&
+                              !invalid &&
+                              !unmanaged &&
+                              pkg.installable &&
+                              !experimental ? (
                                 <StatusBadge tone="neutral" label="Not installed" />
                               ) : null}
                               {installed ? (
@@ -508,7 +520,7 @@ export function SettingsDialog({
                                   </Button>
                                 </>
                               ) : null}
-                              {invalid ? (
+                              {invalid && status.owned ? (
                                 <Button
                                   size="sm"
                                   variant="ghost"
@@ -528,7 +540,7 @@ export function SettingsDialog({
                                     setImportTarget(pkg);
                                   }}
                                 >
-                                  Install…
+                                  Install from folder…
                                 </Button>
                               ) : null}
                             </div>

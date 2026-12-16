@@ -31,6 +31,7 @@ export const KATOR_ERROR_CODES = [
   'MODEL_INVALID',
   'MODEL_HASH_MISMATCH',
   'MODEL_BUSY',
+  'MODEL_UNOWNED',
 ] as const;
 
 export type KatorErrorCode = (typeof KATOR_ERROR_CODES)[number];

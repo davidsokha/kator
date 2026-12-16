@@ -209,6 +209,7 @@ function modelsResponse(installed: boolean): LocalModelsResponse {
       {
         package: OCR_PACKAGE,
         state: installed ? 'installed' : 'not-installed',
+        owned: installed,
         installedBytes: installed ? OCR_PACKAGE.totalBytes : null,
         installedAt: installed ? '2026-12-16T00:00:00.000Z' : null,
         directory: 'C:/Kator/models/pp-ocrv6-small',
@@ -217,6 +218,7 @@ function modelsResponse(installed: boolean): LocalModelsResponse {
       {
         package: UNAVAILABLE_PACKAGE,
         state: 'not-installed',
+        owned: false,
         installedBytes: null,
         installedAt: null,
         directory: 'C:/Kator/models/voxcpm2',
@@ -269,12 +271,14 @@ describe('SettingsDialog Local AI model management', () => {
     expect(unavailableRow?.textContent).toContain('Experimental');
     expect(
       within(unavailableRow as HTMLElement).queryByRole('button', {
-        name: 'Install…',
+        name: 'Install from folder…',
         hidden: true,
       }),
     ).toBeNull();
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Install…', hidden: true }));
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Install from folder…', hidden: true }),
+    );
     await waitFor(() =>
       expect(
         screen
@@ -347,6 +351,46 @@ describe('SettingsDialog Local AI model management', () => {
     );
     const dialog = screen.getAllByRole('dialog', { hidden: true }).at(-1)!;
     expect(within(dialog).queryByRole('button', { name: 'Local AI', hidden: true })).toBeNull();
+  });
+
+  it('shows unmanaged folders without offering remove or install actions', async () => {
+    const base = modelsResponse(false);
+    const unmanaged: LocalModelsResponse = {
+      ...base,
+      models: [
+        {
+          ...base.models[0]!,
+          state: 'unmanaged',
+          owned: false,
+          problem: 'This folder was not installed by Kator and is left untouched.',
+        },
+      ],
+    };
+    const api: LocalAiApi = {
+      list: vi.fn<LocalAiApi['list']>().mockResolvedValue(unmanaged),
+      importPackage: vi.fn<LocalAiApi['importPackage']>(),
+      verify: vi.fn<LocalAiApi['verify']>(),
+      remove: vi.fn<LocalAiApi['remove']>(),
+      listFolder: vi.fn<LocalAiApi['listFolder']>(),
+    };
+    render(
+      <SettingsDialog
+        open
+        initialSection="local-ai"
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+        localAiApi={api}
+      />,
+    );
+    const dialog = screen.getAllByRole('dialog', { hidden: true }).at(-1)!;
+    await waitFor(() => expect(within(dialog).getByText('Unmanaged folder')).toBeTruthy());
+    const row = within(dialog).getByText('PP-OCRv6 Small').closest('.kator-local-model')!;
+    expect(row.textContent).toContain('not installed by Kator');
+    for (const name of ['Install from folder…', 'Verify', 'Remove…', 'Remove files…']) {
+      expect(within(row as HTMLElement).queryByRole('button', { name, hidden: true })).toBeNull();
+    }
   });
 
   it('reports load errors in the Local AI section', async () => {
