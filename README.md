@@ -122,6 +122,16 @@ Kator owns its editor UI, using pinned UI SDK wrappers and Phosphor icons. Kator
 | [12 — Release and maintenance](docs/12-release-maintenance.md) | Upstream governance, packaging, updates and support |
 | [AGENTS.md](AGENTS.md) | Working rules for coding agents implementing this specification |
 
+## Local AI UX prototype (development only)
+
+A development-only interactive prototype for the Local AI editor experience is available in Vite
+development mode at `/?local-ai=1` (`&scene=media|dialogue|audio|voices|settings`). It uses
+representative synthetic data and shared design tokens; it connects no worker, model or provider
+and is not part of the production editor. Start `pnpm --filter @kator/web dev` from the repository
+root and open the printed address with `?local-ai=1`. See
+[Local AI UX prototype](docs/local-ai-ux-prototype.md) for the five scenes, decisions and known
+gaps.
+
 ## Development checks
 
 ```sh

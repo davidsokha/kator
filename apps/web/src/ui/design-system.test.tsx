@@ -73,6 +73,10 @@ describe('PR B tokens and CSS consistency', () => {
   const galleryCss = fs.readFileSync(path.resolve(__dirname, 'gallery/gallery.css'), 'utf8');
   const editorCss = fs.readFileSync(path.resolve(__dirname, '../editor/editor.css'), 'utf8');
   const reelCss = fs.readFileSync(path.resolve(__dirname, '../editor/reel.css'), 'utf8');
+  const localAiCss = fs.readFileSync(
+    path.resolve(__dirname, '../editor/local-ai/local-ai.css'),
+    'utf8',
+  );
 
   it('defines canonical sizing, spacing, icon, motion, and overlay z-index tokens', () => {
     expect(readToken(tokensCss, '--kator-control-sm')).toBe('28px');
@@ -121,6 +125,7 @@ describe('PR B tokens and CSS consistency', () => {
       ['gallery.css', galleryCss],
       ['editor.css', editorCss],
       ['reel.css', reelCss],
+      ['local-ai.css', localAiCss],
     ] as const) {
       const matches = cssWithoutComments(content).match(colorLiteral) ?? [];
       expect(matches, `Unexpected raw color literals in ${name}`).toEqual([]);
