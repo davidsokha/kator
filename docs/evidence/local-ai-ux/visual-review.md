@@ -24,10 +24,10 @@ folder were refreshed at 1600 × 1000 after the fixes below.
 
 | Condition | Scene | Center width | Right width | Preview stage | Timeline height | Dialogue table (client/scroll) | Character rail | Settings modal |
 | --- | --- | ---: | ---: | --- | ---: | --- | --- | --- |
-| 1366 × 768 | Media | 766 | 350 | 699 × 393 | 235 | — | — | — |
-| 1366 × 768 | Dialogue / Dubbing | 456 | 660 | 424 × 239 | 235 | 659 / 659 | collapsed | — |
-| 1366 × 768 | Separation | 776 | 340 | 699 × 393 | 235 | — | — | — |
-| 1366 × 768 | Local AI | 766 | 350 | 699 × 393 | 235 | — | — | 840 × 720 |
+| 1366 × 768 | Media | 766 | 350 | 683 × 384 | 244 | — | — | — |
+| 1366 × 768 | Dialogue / Dubbing | 456 | 660 | 424 × 239 | 244 | 659 / 659 | collapsed | — |
+| 1366 × 768 | Separation | 776 | 340 | 683 × 384 | 244 | — | — | — |
+| 1366 × 768 | Local AI | 766 | 350 | 683 × 384 | 244 | — | — | 840 × 720 |
 | 1920 × 1080 | Media | 1272 | 368 | 1065 × 599 | 341 | — | — | — |
 | 1920 × 1080 | Dialogue / Dubbing | 860 | 780 | 828 × 466 | 341 | 559 / 559 | 220 | — |
 | 1920 × 1080 | Separation | 1280 | 360 | 1065 × 599 | 341 | — | — | — |
@@ -40,10 +40,10 @@ folder were refreshed at 1600 × 1000 after the fixes below.
 | 125% · 1536 × 864 | Dialogue / Dubbing | 476 | 780 | 444 × 250 | 267 | 559 / 559 | 220 | — |
 | 125% · 1536 × 864 | Separation | 896 | 360 | 812 × 457 | 267 | — | — | — |
 | 125% · 1536 × 864 | Local AI | 888 | 368 | 812 × 457 | 267 | — | — | 840 × 816 |
-| 125% · 1093 × 614 | Media | 761 | 332 | 455 × 256 | 218 | — | — | — |
-| 125% · 1093 × 614 | Dialogue / Dubbing | 473 | 620 | 441 × 248 | 218 | 619 / 619 | collapsed (drawer) | — |
-| 125% · 1093 × 614 | Separation | 773 | 320 | 455 × 256 | 218 | — | — | — |
-| 125% · 1093 × 614 | Local AI | 761 | 332 | 455 × 256 | 218 | — | — | 840 × 566 |
+| 125% · 1093 × 614 | Media | 761 | 332 | 416 × 234 | 240 | — | — | — |
+| 125% · 1093 × 614 | Dialogue / Dubbing | 473 | 620 | 416 × 234 | 240 | 619 / 619 | collapsed (drawer) | — |
+| 125% · 1093 × 614 | Separation | 773 | 320 | 416 × 234 | 240 | — | — | — |
+| 125% · 1093 × 614 | Local AI | 761 | 332 | 416 × 234 | 240 | — | — | 840 × 566 |
 
 All 25 captures reported zero document horizontal or vertical overflow and no page errors. No panel
 or action overflowed the workspace.
@@ -76,8 +76,8 @@ or action overflowed the workspace.
 
 ### Preview size
 
-- Preview stage is 16:9 and scales with available center space: 699 × 393 at 1366 media/audio,
-  424 × 239 at 1366 dialogue, 828 × 466 at 1920 dialogue, 444 × 250 at 125% on 1920, 441 × 248 at
+- Preview stage is 16:9 and scales with available center space: 683 × 384 at 1366 media/audio,
+  424 × 239 at 1366 dialogue, 828 × 466 at 1920 dialogue, 444 × 250 at 125% on 1920, 416 × 234 at
   125% on 1366. The monitor never collapses or overflows.
 - The dialogue layout now collapses the character rail at ≤ 1400 px and uses a 660 px right panel
   (620 px below 1200 px), improving the 1366 dialogue preview from 324 × 182 to 424 × 239.
@@ -86,8 +86,9 @@ or action overflowed the workspace.
 
 ### Timeline visibility
 
-- Timeline stays visible with every track row at all conditions: 235 px at 1366, 341 px at 1920,
-  463 px at 2560, 267 px at 125% on 1920, 218 px at 125% on 1366.
+- Timeline stays visible with every track row at all conditions: 244 px at 1366, 341 px at 1920,
+  463 px at 2560, 267 px at 125% on 1920, 240 px at 125% on 1366. The five-track separation state
+  (S1, V1, A1, A2, A3) fits at every condition, including A3 at 1093 × 614.
 - At ≤ 1200 px the track rows tighten to 32 px and the long hint hides so V1, S1, A1, A2 and A3 all
   stay on screen without vertical clipping.
 - Generated speech clips remain ordinary trimmed/labelled audio clips; waveform/filmstrip
@@ -121,6 +122,21 @@ or action overflowed the workspace.
    notice.
 6. Settings modal height was increased so the full inventory and hardware preferences are visible
    together at desktop heights.
+
+## Second visual review corrections
+
+The owner inspected all 25 captures at `bf21555` and returned three visual findings plus one copy
+recommendation. All were corrected and every primary mockup and review capture was refreshed:
+
+| Finding | Correction | Verification |
+| --- | --- | --- |
+| P1 — default OCR rectangle sat above the Chinese subtitle text | Default OCR region is `{ x: 29, y: 75, w: 42, h: 19 }`, enclosing the subtitle with padding at every condition. | The subtitle bounding box is fully inside the region in all five media captures; measured padding is 23 px top / 15 px bottom at 1366, 41 px top / 24 px bottom at 1920, 75 px / 33 px at 2560, 29 px / 18 px at 125% on 1920 and 6 px / 9 px at 125% on 1366. |
+| P1 — A3 Khmer dialogue track clipped at 1093 × 614 | Base timeline minimum raised to 244 px; compact timeline minimum raised to 240 px with 32 px rows. Responsive media rules were moved after base rules so compact overrides actually apply. | All track rows are inside the timeline in every capture; in the 1093 × 614 separation capture the last row bottom is 219 px inside the 240 px timeline (previously 241 px against 218 px). |
+| P2 — `Unassigned` voice label touched the `Missing voice` badge at 125% | Empty Voice cells now show `None` (with title `No voice assigned`) instead of `Unassigned`. | Measured gap from the voice text to the status badge is 43 px at 1093 × 614 (48 px at 1366, 36 px at 1920/2560 and 125% on 1920). |
+| Copy — internal acceptance terminology in user-facing text | Generation notice now reads: “Khmer voice generation isn't available yet. You can still assign voices and review dialogue.” Settings model notes, notice and Advanced voice hint use plain availability wording. | Technical Stage C3 acceptance details remain in documentation and decision records only; the prototype tests assert the new notice. |
+
+The 1366 × 768 and Windows 125% captures were inspected again after the corrections; the design
+decisions are unchanged.
 
 ## Open items
 

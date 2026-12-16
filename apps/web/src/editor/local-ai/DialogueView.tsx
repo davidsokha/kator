@@ -431,7 +431,9 @@ export function DialogueView({
                         {voice ? (
                           <span>{voice.name}</span>
                         ) : (
-                          <span className="kator-muted">Unassigned</span>
+                          <span className="kator-muted" title="No voice assigned">
+                            None
+                          </span>
                         )}
                       </td>
                       <td className="kator-la-table__status">
@@ -643,8 +645,7 @@ export function DialogueView({
                     onChange={() => {}}
                   />
                   <p className="kator-la-character__hint">
-                    Higher-quality Khmer speech stays experimental until quality and speed
-                    acceptance is complete.
+                    Higher-quality Khmer speech stays experimental and is not available yet.
                   </p>
                 </Section>
               </>

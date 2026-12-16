@@ -103,7 +103,7 @@ const RIGHT_TABS: readonly TabItem<RightTab>[] = [
   { id: 'review', label: 'Review', panelId: 'la-panel-review', icon: <GitCompareIcon size={14} /> },
 ];
 
-const DEFAULT_OCR_REGION: OcrRegion = { x: 17, y: 68, w: 66, h: 16 };
+const DEFAULT_OCR_REGION: OcrRegion = { x: 29, y: 75, w: 42, h: 19 };
 
 const DEFAULT_MIX: SeparationMix = {
   dialogue: { volume: 1, muted: false, solo: false },

@@ -190,8 +190,8 @@ describe('Local AI prototype interaction flows', () => {
   it('enforces voice generation prerequisites and exposes reference authorization', () => {
     render(<LocalAiPrototype initialScene="voices" />);
 
-    // VoxPocket's Stage C3 acceptance is pending, so generation stays disabled.
-    expect(screen.getByText(/disabled until Stage C3 acceptance/)).toBeTruthy();
+    expect(screen.getByText(/Khmer voice generation isn't available yet/)).toBeTruthy();
+    expect(screen.getByText(/still assign voices and review dialogue/)).toBeTruthy();
     expect(screen.getByRole('button', { name: /Generate selected/ })).toHaveProperty(
       'disabled',
       true,
@@ -201,7 +201,9 @@ describe('Local AI prototype interaction flows', () => {
       true,
     );
     expect(screen.getByRole('button', { name: /Generate lines/ })).toHaveProperty('disabled', true);
-    expect(voiceModelGateReason(INITIAL_MODELS)).toMatch(/Stage C3 acceptance/);
+    expect(voiceModelGateReason(INITIAL_MODELS)).toBe(
+      "Khmer voice generation isn't available yet. You can still assign voices and review dialogue.",
+    );
 
     // Selecting a character with an authorized reference shows the model gate; revoking the
     // authorization replaces it with the specific reference action.

@@ -288,9 +288,8 @@ export function LocalAiSettings({
                   </ul>
                   <p className="kator-settings__hint">{MODEL_INVENTORY_NOTE}</p>
                   <Notice tone="warning">
-                    Models with unresolved redistribution rights stay unavailable for bundled or
-                    hosted distribution until cleared. VoxCPM2 stays experimental until its quality
-                    and performance requirements are accepted.
+                    Experimental voice models and models with unresolved distribution rights stay
+                    unavailable until those reviews are cleared. VoxCPM2 remains experimental.
                   </Notice>
                 </div>
 

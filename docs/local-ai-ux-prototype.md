@@ -55,9 +55,29 @@ Sizes, licences and model names come from the frozen research inventory in
 | Speaker identification preference did not affect processing | Simulated transcription captures the toggle and current speaker assignments at task start. With **Identify speakers** off, completion clears line assignments and reports that speakers were not identified; with it on, captured groupings and a grouping notice are restored. |
 | Generation could overwrite review when original text changed | `DialogueLine` now tracks `review` (`current` / `needs-review`) independently from `generation`. Editing the original flags review only; **Mark reviewed** clears it; `completeVoiceTask` never overwrites review or newer manually corrected text, and keeps previously accepted audio until replacement. |
 | Original soundtrack stayed locked after separation | Separation now shows **Restore original soundtrack** beside the added status. Restoring removes A2 from the timeline, unmutes A1 and unlocks its mute/solo toggles. |
-| Voice generation prerequisites were not enforced | Generation checks that the voice model is installed, accepted and that each character reference is authorized. Because VoxPocket acceptance is pending, the actions are disabled with an explicit Stage C3 notice; revoking Mei's reference switches the notice to the authorization action. |
+| Voice generation prerequisites were not enforced | Generation checks that the voice model is installed, accepted and that each character reference is authorized. Because VoxPocket acceptance is pending, the actions are disabled with a plain-language availability notice; revoking Mei's reference switches the notice to the authorization action. Internal Stage C3 acceptance details stay in documentation and decision records, not user-facing copy. |
 | Character rail consumed 200–220 px | The rail is collapsible on wide screens and defaults collapsed at ≤ 1400 px, where it opens as an on-demand contextual drawer; the right panel narrows to 660/620 px and the dialogue preview grows accordingly. |
 | Translation and generation preservation | Accepted audio clips remain on A3 while text/review changes; stale or cancelled generation never replaces them; manual Khmer text stays intact when a task completes. |
+
+## Second visual review corrections (owner review, 2026-12-16)
+
+The conditional GO review identified three visual issues and one wording recommendation; all were
+corrected without changing the accepted design decisions:
+
+- **OCR default region** now sits around the subtitle text with padding (`{ x: 29, y: 75, w: 42,
+  h: 19 }`); the subtitle stayed fully inside the region with padding at every captured condition.
+- **Compact timeline height** increased (base minimum 244 px, compact 240 px with 32 px rows) and
+  responsive rules were moved after base definitions so compact overrides apply; all five tracks
+  including A3 are visible at 1093 × 614.
+- **Empty voice label** in the table is now `None` (title `No voice assigned`), leaving 36–48 px
+  between the voice text and the status badge across conditions.
+- **User-facing copy** replaced internal acceptance terminology with the suggested plain wording:
+  “Khmer voice generation isn't available yet. You can still assign voices and review dialogue.”
+  Model notes, settings notice and Advanced voice hint were simplified; technical acceptance
+  details remain in `/docs` only.
+
+The three primary mockups and all 25 review captures were refreshed after these corrections; see
+[`visual-review.md`](evidence/local-ai-ux/visual-review.md).
 
 Translation still has no local general-translation model. The **Translate…** dialog offers the
 configured Codex/Claude connection with explicit consent, subtitle-file import, or manual editing,

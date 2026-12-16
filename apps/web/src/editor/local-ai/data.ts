@@ -255,7 +255,7 @@ export function voiceModelGateReason(models: readonly LocalModel[]): string | nu
     return 'Khmer voice generation needs the VoxPocket model. Install it in Settings → Local AI.';
   }
   if (model.acceptance !== 'accepted') {
-    return 'Khmer voice generation is disabled until Stage C3 acceptance and distribution rights are cleared. You can still assign voices and review lines.';
+    return "Khmer voice generation isn't available yet. You can still assign voices and review dialogue.";
   }
   return null;
 }
@@ -353,7 +353,8 @@ export const INITIAL_MODELS: readonly LocalModel[] = [
     installed: true,
     acceptance: 'pending',
     installDescription: 'generate Khmer dialogue speech',
-    stateNote: 'Installed from a verified local archive · Stage C3 acceptance pending',
+    stateNote:
+      'Installed from a verified local archive · not available for dialogue generation yet',
   },
   {
     id: 'tts-advanced',
@@ -365,7 +366,7 @@ export const INITIAL_MODELS: readonly LocalModel[] = [
     installed: false,
     acceptance: 'pending',
     installDescription: 'generate higher-quality Khmer dialogue speech',
-    stateNote: 'Not available yet · quality and performance acceptance pending',
+    stateNote: 'Not available yet · still experimental',
   },
 ];
 
