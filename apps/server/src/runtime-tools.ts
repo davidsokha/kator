@@ -14,6 +14,48 @@ export class RuntimeToolError extends Error {
   }
 }
 
+export const WINDOWS_PROVIDER_SANDBOX_ENV = 'KATOR_WINDOWS_SANDBOX_BINARY';
+
+/**
+ * Locates the Windows AppContainer launcher staged beside the runtime or built from the checkout.
+ * Local signed-in providers on Windows fail closed without it.
+ */
+export function resolveWindowsProviderSandbox(
+  env: NodeJS.ProcessEnv = process.env,
+  runtimeRoot: string = resolveRuntimeRoot(env),
+): string | null {
+  const override = env[WINDOWS_PROVIDER_SANDBOX_ENV]?.trim();
+  if (override) {
+    if (!path.isAbsolute(override) || !isExistingFile(override)) {
+      throw new RuntimeToolError(
+        'node',
+        `${WINDOWS_PROVIDER_SANDBOX_ENV} must name an existing absolute launcher executable`,
+      );
+    }
+    return path.resolve(override);
+  }
+  const candidates = [
+    path.join(runtimeRoot, 'provider-sandbox', 'kator-provider-sandbox.exe'),
+    path.join(
+      runtimeRoot,
+      'tools',
+      'windows-provider-sandbox',
+      'target',
+      'release',
+      'kator-provider-sandbox.exe',
+    ),
+    path.join(
+      runtimeRoot,
+      'tools',
+      'windows-provider-sandbox',
+      'target',
+      'debug',
+      'kator-provider-sandbox.exe',
+    ),
+  ];
+  return candidates.find(isExistingFile) ?? null;
+}
+
 const TOOL_ENV_OVERRIDES: Record<RuntimeToolName, string> = {
   node: 'KATOR_NODE_BINARY',
   git: 'KATOR_GIT_BINARY',

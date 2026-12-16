@@ -8,7 +8,9 @@ import {
   isPackagedRuntime,
   resolveRuntimeRoot,
   resolveRuntimeTool,
+  resolveWindowsProviderSandbox,
   runtimeToolCandidates,
+  WINDOWS_PROVIDER_SANDBOX_ENV,
 } from './runtime-tools.js';
 
 const scratchDirs: string[] = [];
@@ -114,6 +116,38 @@ describe('runtime tool resolution', () => {
     expect(resolveRuntimeTool('node', { env: {}, runtimeRoot: developmentRoot })).toBe(
       process.execPath,
     );
+  });
+
+  it('locates the Windows provider sandbox helper in a packaged runtime or checkout', () => {
+    const packaged = scratch();
+    const staged = path.join(packaged, 'provider-sandbox', 'kator-provider-sandbox.exe');
+    touch(staged);
+    expect(resolveWindowsProviderSandbox({}, packaged)).toBe(path.resolve(staged));
+
+    const checkout = scratch();
+    const built = path.join(
+      checkout,
+      'tools',
+      'windows-provider-sandbox',
+      'target',
+      'release',
+      'kator-provider-sandbox.exe',
+    );
+    touch(built);
+    expect(resolveWindowsProviderSandbox({}, checkout)).toBe(path.resolve(built));
+
+    const override = path.join(checkout, 'custom-helper.exe');
+    touch(override);
+    expect(
+      resolveWindowsProviderSandbox({ [WINDOWS_PROVIDER_SANDBOX_ENV]: override }, packaged),
+    ).toBe(path.resolve(override));
+    expect(() =>
+      resolveWindowsProviderSandbox(
+        { [WINDOWS_PROVIDER_SANDBOX_ENV]: path.join(checkout, 'missing.exe') },
+        packaged,
+      ),
+    ).toThrow(RuntimeToolError);
+    expect(resolveWindowsProviderSandbox({}, scratch())).toBeNull();
   });
 
   it('validates explicit absolute tool overrides', () => {

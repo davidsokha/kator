@@ -17,6 +17,16 @@ const REASONING_LABELS: Readonly<Record<string, string>> = {
   persistent: 'Persistent',
 };
 
+/** Variables a native Windows CLI needs to find the system and its own profile. */
+function windowsProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (process.platform !== 'win32') return {};
+  return Object.fromEntries(
+    ['SystemRoot', 'windir', 'USERPROFILE', 'TEMP', 'TMP'].flatMap((name) =>
+      env[name] ? [[name, env[name]]] : [],
+    ),
+  );
+}
+
 function reasoningOption(id: string, description?: string): ProviderReasoningOption {
   return {
     id,
@@ -182,6 +192,7 @@ export function probeCodexModelCatalog(input: {
 }): Promise<readonly ProviderModelOption[]> {
   const hostEnv = input.env ?? process.env;
   const env: NodeJS.ProcessEnv = {
+    ...windowsProbeEnv(hostEnv),
     PATH: hostEnv['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
     HOME: hostEnv['HOME'] ?? os.homedir(),
     LANG: hostEnv['LANG'] ?? 'C.UTF-8',
@@ -213,7 +224,7 @@ export function probeCodexModelCatalog(input: {
         '--disable',
         'apps',
       ],
-      { env, cwd: os.homedir(), stdio: ['pipe', 'pipe', 'ignore'] },
+      { env, cwd: os.homedir(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true },
     );
     const timer = setTimeout(() => finish([]), input.timeoutMs ?? 6000);
     const send = (message: unknown) => {
@@ -264,7 +275,9 @@ export function probeCodexModelCatalog(input: {
 function probeClaudeVersion(executable: string, env: NodeJS.ProcessEnv): string | undefined {
   try {
     const output = execFileSync(executable, ['--version'], {
+      windowsHide: true,
       env: {
+        ...windowsProbeEnv(env),
         PATH: env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
         HOME: env['HOME'] ?? os.homedir(),
         LANG: env['LANG'] ?? 'C.UTF-8',

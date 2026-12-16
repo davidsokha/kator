@@ -75,6 +75,9 @@ test('prepared ONNX Runtime cache verifies its pinned library and runtime pin', 
   assert.match(pins.onnxruntime.sha256, /^[0-9a-f]{64}$/);
   assert.equal(pins.ocrWorker.version, '0.1.0');
   assert.equal(pins.ocrWorker.toolchain, '1.100.0');
+  assert.equal(pins.providerSandbox.version, '0.1.0');
+  assert.equal(pins.providerSandbox.toolchain, '1.100.0');
+  assert.equal(pins.providerSandbox.binaryName, 'kator-provider-sandbox.exe');
 
   const pin = pins.onnxruntime;
   const cacheDir = toolCacheDirectory(root, 'onnxruntime', pin);

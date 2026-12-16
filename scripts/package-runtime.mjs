@@ -293,6 +293,55 @@ function stageOcrWorker() {
 
 const ocrWorker = stageOcrWorker();
 
+function buildRustCrate(pin, label) {
+  const crateDir = path.join(repoRoot, pin.crateDir);
+  requireFile(path.join(crateDir, 'Cargo.toml'), `The ${label} crate is missing`);
+  requireFile(path.join(crateDir, 'Cargo.lock'), `The ${label} lockfile is missing`);
+  requireFile(path.join(crateDir, 'rust-toolchain.toml'), `The ${label} toolchain pin is missing`);
+  const cargo = process.env['KATOR_CARGO_BINARY']?.trim() || 'cargo';
+  const build = spawnSync(cargo, ['build', '--release', '--locked'], {
+    cwd: crateDir,
+    stdio: 'inherit',
+  });
+  if (build.error) {
+    throw new Error(`Could not run Cargo to build ${label}: ${build.error.message}`);
+  }
+  if (build.status !== 0) {
+    throw new Error(`The pinned ${label} build failed (exit ${String(build.status)})`);
+  }
+  const binary = path.join(crateDir, 'target', 'release', pin.binaryName);
+  requireFile(binary, `The ${label} build did not produce its binary`);
+  return binary;
+}
+
+function stageProviderSandbox() {
+  const pin = pins?.providerSandbox;
+  if (!pin) return null;
+  if (allowMissingTools) {
+    console.warn(
+      'Warning: packaging without the Windows provider sandbox helper (--allow-missing-tools).',
+    );
+    return null;
+  }
+  const built = buildRustCrate(pin, 'Windows provider sandbox helper');
+  const helperDir = path.join(outDir, 'provider-sandbox');
+  fs.mkdirSync(helperDir, { recursive: true });
+  const helperTarget = path.join(helperDir, pin.binaryName);
+  fs.copyFileSync(built, helperTarget);
+  bundledTools.providerSandbox = pin.version;
+  return {
+    schemaVersion: 1,
+    crate: 'kator-provider-sandbox',
+    version: pin.version,
+    rustToolchain: pin.toolchain,
+    crateLockSha256: sha256File(path.join(repoRoot, pin.crateDir, 'Cargo.lock')),
+    binaryRelativePath: `provider-sandbox/${pin.binaryName}`,
+    binarySha256: sha256File(helperTarget),
+  };
+}
+
+const providerSandbox = stageProviderSandbox();
+
 const ffmpegSource = !pins && ffmpegDirArg ? path.resolve(ffmpegDirArg) : null;
 if (ffmpegSource) {
   const ffmpegExe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
@@ -315,6 +364,7 @@ const manifest = {
   bundledTools,
   toolVerification,
   ...(ocrWorker ? { ocrWorker } : {}),
+  ...(providerSandbox ? { windowsProviderSandbox: providerSandbox } : {}),
 };
 fs.writeFileSync(
   path.join(outDir, 'runtime-manifest.json'),
@@ -323,5 +373,5 @@ fs.writeFileSync(
 
 console.log(`Packaged Kator runtime ${target} at ${outDir}`);
 console.log(
-  `Bundled tools: node=${String(bundledTools.node)}, git=${String(bundledTools.git)}, ffmpeg=${String(bundledTools.ffmpeg)}, onnxruntime=${String(bundledTools.onnxruntime)}, ocrWorker=${String(bundledTools.ocrWorker)}`,
+  `Bundled tools: node=${String(bundledTools.node)}, git=${String(bundledTools.git)}, ffmpeg=${String(bundledTools.ffmpeg)}, onnxruntime=${String(bundledTools.onnxruntime)}, ocrWorker=${String(bundledTools.ocrWorker)}, providerSandbox=${String(bundledTools.providerSandbox)}`,
 );

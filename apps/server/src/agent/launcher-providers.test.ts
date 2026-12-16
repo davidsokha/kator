@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assertProviderDockerRuntime } from './docker-provider.js';
-import { launcherProviderOptions } from './launcher-providers.js';
-import { detectBubblewrapSupport } from './sandbox.js';
+import { launcherProviderOptions, resolveWindowsNativeProvider } from './launcher-providers.js';
+import { detectBubblewrapSupport, resolveExecutableOnPath } from './sandbox.js';
 
 vi.mock('./docker-provider.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./docker-provider.js')>()),
@@ -144,6 +144,111 @@ describe('provider settings used by pnpm kator', () => {
       expect(() =>
         launcherProviderOptions({ ...env, KATOR_PROVIDER_NETWORK_ID: 'a'.repeat(64) }),
       ).toThrow(/KATOR_LIVE_PROVIDER_CONSENT=1/);
+    },
+  );
+
+  it('resolves npm .cmd shims to the native Windows CLI executable', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-win-shim-'));
+    tempDirs.push(root);
+    const shimDir = path.join(root, 'npm');
+    const binDir = path.join(
+      shimDir,
+      'node_modules',
+      '@openai',
+      'codex',
+      'node_modules',
+      '@openai',
+      'codex-win32-x64',
+      'vendor',
+      'x86_64-pc-windows-msvc',
+      'bin',
+    );
+    fs.mkdirSync(binDir, { recursive: true });
+    const native = path.join(binDir, 'codex.exe');
+    fs.writeFileSync(native, 'native codex');
+    const shim = path.join(shimDir, 'codex.cmd');
+    fs.writeFileSync(shim, '@ECHO off\r\n');
+    expect(resolveWindowsNativeProvider('codex', shim)).toBe(fs.realpathSync(native));
+    expect(resolveWindowsNativeProvider('codex', path.join(root, 'missing.cmd'))).toBeUndefined();
+
+    const direct = path.join(root, 'claude.EXE');
+    fs.writeFileSync(direct, 'native claude');
+    expect(resolveWindowsNativeProvider('claude', direct)).toBe(fs.realpathSync(direct));
+    expect(resolveWindowsNativeProvider('claude', shim)).toBeUndefined();
+  });
+
+  it('finds Windows executables through PATHEXT without a shell', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-win-path-'));
+    tempDirs.push(root);
+    const first = path.join(root, 'first');
+    const second = path.join(root, 'second');
+    fs.mkdirSync(first);
+    fs.mkdirSync(second);
+    fs.writeFileSync(path.join(second, 'claude.EXE'), 'native claude');
+    expect(
+      resolveExecutableOnPath('claude', `${first};${second}`, {
+        platform: 'win32',
+        pathExt: '.EXE;.CMD',
+      }),
+    ).toBe(path.join(second, 'claude.EXE'));
+    expect(
+      resolveExecutableOnPath('claude', first, { platform: 'win32', pathExt: '.EXE;.CMD' }),
+    ).toBeNull();
+  });
+
+  it.skipIf(process.platform !== 'win32')(
+    'registers signed-in Windows CLIs with the AppContainer helper',
+    () => {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-local-provider-win-'));
+      tempDirs.push(home);
+      const bin = path.join(home, 'bin');
+      const claudeDir = path.join(home, '.claude');
+      const codexDir = path.join(home, '.codex');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.mkdirSync(claudeDir, { recursive: true });
+      fs.mkdirSync(codexDir, { recursive: true });
+      fs.writeFileSync(path.join(claudeDir, '.credentials.json'), '{}\n');
+      fs.writeFileSync(path.join(home, '.claude.json'), '{}\n');
+      fs.writeFileSync(path.join(codexDir, 'auth.json'), '{}\n');
+      for (const name of ['claude.exe', 'codex.exe']) {
+        fs.writeFileSync(path.join(bin, name), 'stub');
+      }
+      const helper = path.join(home, 'kator-provider-sandbox.exe');
+      fs.writeFileSync(helper, 'helper');
+      const env: NodeJS.ProcessEnv = {
+        USERPROFILE: home,
+        HOME: home,
+        PATH: bin,
+        PATHEXT: '.exe;.cmd;.bat',
+        KATOR_WINDOWS_SANDBOX_BINARY: helper,
+        KATOR_RUNTIME_ROOT: home,
+      };
+      const options = launcherProviderOptions(env);
+      expect(options.adapters.map((adapter) => adapter.kind)).toEqual(['codex', 'claude']);
+      expect(options.policy).toMatchObject({
+        allowLiveExecution: true,
+        osSandboxMode: 'required',
+        passProviderAuthEnv: false,
+        windowsSandboxExecutable: path.resolve(helper),
+        codexExecutablePath: path.resolve(bin, 'codex.exe'),
+        claudeExecutablePath: path.resolve(bin, 'claude.exe'),
+      });
+      expect(options.policy.localProfiles?.codex?.configDir).toBe(fs.realpathSync(codexDir));
+      expect(options.policy.localProfiles?.claude?.configFile).toBe(
+        fs.realpathSync(path.join(home, '.claude.json')),
+      );
+      expect(launcherProviderOptions({ ...env, KATOR_WINDOWS_SANDBOX_BINARY: '' })).toEqual({
+        adapters: [],
+        policy: { allowLiveExecution: false },
+      });
+      expect(launcherProviderOptions({ ...env, KATOR_LOCAL_PROVIDERS: '0' })).toEqual({
+        adapters: [],
+        policy: { allowLiveExecution: false },
+      });
+      fs.rmSync(path.join(claudeDir, '.credentials.json'));
+      expect(launcherProviderOptions(env).adapters.map((adapter) => adapter.kind)).toEqual([
+        'codex',
+      ]);
     },
   );
 

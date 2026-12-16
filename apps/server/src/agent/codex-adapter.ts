@@ -110,6 +110,7 @@ export class CodexCliAdapter implements ProviderAdapter {
       localProfile: ctx.policy.localProfiles?.codex,
       acceptProviderBillingRisk: ctx.policy.acceptProviderBillingRisk,
       stateDir: statePlan.stateDir,
+      windowsSandboxExecutable: ctx.policy.windowsSandboxExecutable,
     });
 
     try {

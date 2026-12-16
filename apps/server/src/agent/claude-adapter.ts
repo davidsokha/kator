@@ -32,7 +32,7 @@ const ALLOWED_TOOLS = KATOR_NATIVE_TOOLS.map((tool) => `mcp__kator__${tool.name}
  * Kator-owned adapter for the unmodified Claude Code CLI in stream-json mode. The CLI has no
  * built-in tools; Kator's tools arrive over the documented `--mcp-config` stdio route through a
  * relay to Kator's 0600 socket. Kator assigns the native session id and resumes it with
- * `--resume`. Claude Code keeps its own sign-in; Kator never reads or forwards credentials.
+ * `--resume`. Claude Code keeps its own sign-in; Kator never forwards credentials.
  */
 export class ClaudeCliAdapter implements ProviderAdapter {
   readonly kind = 'claude' as const;
@@ -71,15 +71,18 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     }
 
     const statePlan = nativeStatePlan(ctx);
-    // Short host path: Unix socket paths are limited to about 108 bytes.
+    const isWindows = process.platform === 'win32';
+    // Short host path: Unix socket paths are limited to about 108 bytes. Windows uses named pipes.
     const bridgeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-mcp-'));
     const socketDir = path.join(bridgeDir, 'socket');
     const relayPath = path.join(bridgeDir, 'kator-mcp-relay.mjs');
     let sandbox: ReturnType<typeof prepareProviderSandbox> | undefined;
     let mcp: Awaited<ReturnType<typeof startKatorMcpSocket>> | undefined;
     try {
-      fs.mkdirSync(socketDir, { mode: 0o700 });
-      fs.writeFileSync(relayPath, KATOR_MCP_RELAY_SOURCE, { mode: 0o444 });
+      if (!isWindows) {
+        fs.mkdirSync(socketDir, { mode: 0o700 });
+        fs.writeFileSync(relayPath, KATOR_MCP_RELAY_SOURCE, { mode: 0o444 });
+      }
       sandbox = prepareProviderSandbox({
         runtimeDir: ctx.sandboxRuntimeDir,
         projectDir: ctx.canonicalProjectDir,
@@ -96,15 +99,30 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         localProfile: ctx.policy.localProfiles?.claude,
         acceptProviderBillingRisk: ctx.policy.acceptProviderBillingRisk,
         stateDir: statePlan.stateDir,
-        mounts: [
-          { source: relayPath, target: RELAY_TARGET },
-          { source: socketDir, target: SOCKET_DIR_TARGET, writable: true },
-        ],
+        windowsSandboxExecutable: ctx.policy.windowsSandboxExecutable,
+        mounts: isWindows
+          ? []
+          : [
+              { source: relayPath, target: RELAY_TARGET },
+              { source: socketDir, target: SOCKET_DIR_TARGET, writable: true },
+            ],
       });
 
       const state: NativeTurnState = { toolCalls: 0 };
+      const relayForProvider = isWindows
+        ? sandbox.writeReadOnlyFile('kator-mcp-relay.mjs', KATOR_MCP_RELAY_SOURCE)
+        : sandbox.pathFor(RELAY_TARGET);
+      const mcpBridge = isWindows
+        ? (() => {
+            const id = randomUUID();
+            return {
+              hostPipe: `\\\\.\\pipe\\kator-mcp-host-${id}`,
+              containerPipe: `\\\\.\\pipe\\kator-mcp-ac-${id}`,
+            };
+          })()
+        : undefined;
       mcp = await startKatorMcpSocket(
-        path.join(socketDir, 'kator-mcp.sock'),
+        mcpBridge ? mcpBridge.hostPipe : path.join(socketDir, 'kator-mcp.sock'),
         KATOR_NATIVE_TOOLS,
         (name, args) => callNativeKatorTool(ctx, state, name, args),
       );
@@ -128,8 +146,12 @@ export class ClaudeCliAdapter implements ProviderAdapter {
               type: 'stdio',
               command: 'node',
               args: [
-                sandbox.pathFor(RELAY_TARGET),
-                path.posix.join(sandbox.pathFor(SOCKET_DIR_TARGET), 'kator-mcp.sock'),
+                // Node resolves its entry script through the drive root, which an AppContainer cannot read.
+                ...(isWindows ? ['--preserve-symlinks-main'] : []),
+                relayForProvider,
+                mcpBridge
+                  ? mcpBridge.containerPipe
+                  : path.posix.join(sandbox.pathFor(SOCKET_DIR_TARGET), 'kator-mcp.sock'),
               ],
             },
           },
@@ -141,7 +163,16 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         'dontAsk',
         ...sessionArgs,
       ];
-      const launchSpec = sandbox.buildLaunchSpec(executable, args);
+      const launchSpec = sandbox.buildLaunchSpec(executable, args, {
+        ...(mcpBridge
+          ? {
+              windowsPipeBridge: {
+                hostPipe: mcpBridge.hostPipe,
+                containerPipe: mcpBridge.containerPipe,
+              },
+            }
+          : {}),
+      });
       assertSafeAdapterInvocation({
         provider: 'claude',
         rawArgs: args,

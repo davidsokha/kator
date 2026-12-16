@@ -867,8 +867,13 @@ export function nativeStatePlan(ctx: ProviderTurnContext): {
       stateDir: undefined,
       resumable: Boolean(docker.profileVolumes?.[ctx.provider as 'codex' | 'claude']),
     };
-  if (ctx.provider !== 'mock' && ctx.policy.localProfiles?.[ctx.provider]) {
-    // The signed-in host profile keeps the native conversation state across turns.
+  if (
+    ctx.provider !== 'mock' &&
+    ctx.policy.localProfiles?.[ctx.provider] &&
+    process.platform !== 'win32'
+  ) {
+    // The signed-in host profile keeps the native conversation state across turns. A Windows
+    // AppContainer never sees that profile, so it keeps its state in the directory below.
     return { stateDir: undefined, resumable: true };
   }
   const stateDir = path.join(
