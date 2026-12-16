@@ -145,3 +145,25 @@ it('scopes insert/remove shortcuts to editable workspace contexts and ignores he
     expect(resolveEditShortcut({ key, ctrlKey: true }, 30, 1)).toBeNull();
   }
 });
+
+it('falls back to physical event.code when OS keyboard layout is Khmer Unicode', () => {
+  const ctx = createContext();
+
+  expect(resolveEditShortcut({ key: 'ស', code: 'KeyS' }, 30, 1)).toEqual({ kind: 'split' });
+  expect(resolveEditShortcut({ key: 'ិ', code: 'KeyI' }, 30, 1)).toEqual({ kind: 'insert_media' });
+  expect(resolveEditShortcut({ key: 'ឆ', code: 'KeyQ' }, 30, 1)).toEqual({
+    kind: 'trim_to_playhead',
+    edge: 'start',
+  });
+  expect(resolveEditShortcut({ key: 'ឹ', code: 'KeyW' }, 30, 1)).toEqual({
+    kind: 'trim_to_playhead',
+    edge: 'end',
+  });
+  expect(resolveEditorShortcut({ key: 'ស', code: 'KeyS', isComposing: true }, ctx)).toBeNull();
+  expect(resolveEditorShortcut({ key: 'ស', code: 'BracketLeft' }, ctx)).toEqual({
+    type: 'toggle_media_collapsed',
+  });
+  expect(
+    resolveEditShortcut({ key: 'ស', code: 'KeyS', target: { tagName: 'INPUT' } }, 30, 1),
+  ).toBeNull();
+});

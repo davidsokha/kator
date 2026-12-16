@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { DiagnosticEntry, ProposalRecord, RationalTime, SafeScalar } from '@kator/contracts';
 import { rationalTimeToSeconds, type ProposalComparison } from '@kator/core';
+import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon, ChevronDownIcon } from '../ui/icons.js';
 import { Button, EmptyState, Segmented, StatusBadge } from '../ui/primitives.js';
 
@@ -21,23 +22,38 @@ export interface ProposalReviewPanelProps {
   readonly disabled?: boolean | undefined;
 }
 
-const STATUS_BADGE: Record<
+const STATUS_BADGE_KEYS: Record<
   ProposalRecord['status'],
-  { readonly label: string; readonly tone: 'neutral' | 'info' | 'success' | 'warning' | 'danger' }
+  {
+    readonly labelKey:
+      | 'review.status.draft'
+      | 'review.status.invalid'
+      | 'review.status.reviewable'
+      | 'review.status.applied'
+      | 'review.status.rejected'
+      | 'review.status.stale';
+    readonly tone: 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+  }
 > = {
-  draft: { label: 'Being prepared', tone: 'neutral' },
-  invalid: { label: 'Invalid', tone: 'danger' },
-  reviewable: { label: 'Ready to review', tone: 'info' },
-  applied: { label: 'Accepted', tone: 'success' },
-  rejected: { label: 'Rejected', tone: 'neutral' },
-  stale: { label: 'Out of date', tone: 'warning' },
+  draft: { labelKey: 'review.status.draft', tone: 'neutral' },
+  invalid: { labelKey: 'review.status.invalid', tone: 'danger' },
+  reviewable: { labelKey: 'review.status.reviewable', tone: 'info' },
+  applied: { labelKey: 'review.status.applied', tone: 'success' },
+  rejected: { labelKey: 'review.status.rejected', tone: 'neutral' },
+  stale: { labelKey: 'review.status.stale', tone: 'warning' },
 };
 
-const SETTING_LABEL: Record<ProposalComparison['settingChanges'][number]['setting'], string> = {
-  framing: 'Framing',
-  masks: 'Covered areas',
-  volume: 'Volume',
-  ducking: 'Lowering other tracks',
+const SETTING_LABEL_KEYS: Record<
+  ProposalComparison['settingChanges'][number]['setting'],
+  | 'review.setting.framing'
+  | 'review.setting.masks'
+  | 'review.setting.volume'
+  | 'review.setting.ducking'
+> = {
+  framing: 'review.setting.framing',
+  masks: 'review.setting.masks',
+  volume: 'review.setting.volume',
+  ducking: 'review.setting.ducking',
 };
 const MAX_CAPTION_CHANGES = 40;
 
@@ -112,13 +128,9 @@ export function ProposalReviewPanel({
   onReject,
   disabled = false,
 }: ProposalReviewPanelProps) {
+  const { t, tPlural } = useI18n();
   if (!proposal) {
-    return (
-      <EmptyState
-        title="No pending proposals"
-        description="When the agent proposes an edit, you can compare and accept it here."
-      />
-    );
+    return <EmptyState title={t('review.emptyTitle')} description={t('review.emptyDesc')} />;
   }
 
   // Only an open proposal can go out of date. An accepted one is behind the current revision by
@@ -129,7 +141,7 @@ export function ProposalReviewPanel({
     (isOpen && (proposal.baseRevision !== activeRevision || Boolean(comparison?.stale)));
   const displayStatus: ProposalRecord['status'] =
     proposal.status === 'reviewable' && isStale ? 'stale' : proposal.status;
-  const badge = STATUS_BADGE[displayStatus];
+  const badge = STATUS_BADGE_KEYS[displayStatus];
   const lockConflicts = comparison?.lockConflicts ?? [];
   const validationErrors = comparison?.validationErrors ?? [];
   const comparisonReady = reviewLoadState === 'loaded' && comparison !== null;
@@ -173,25 +185,29 @@ export function ProposalReviewPanel({
       comparison.stageChange !== null);
 
   return (
-    <section className="kator-review" aria-label="Staged proposal review">
+    <section className="kator-review" aria-label={t('review.cardAria')}>
       <header className="kator-review__header">
-        <StatusBadge tone={badge.tone} label={badge.label} />
+        <StatusBadge tone={badge.tone} label={t(badge.labelKey)} />
         <h3 className="kator-review__title">{proposal.summary}</h3>
       </header>
 
       <dl className="kator-review__stats">
         <div>
-          <dt>Before</dt>
+          <dt>{t('review.before')}</dt>
           <dd>
             {fmtLength(rationalTimeToSeconds(beforeDur))}
-            {liveComparison ? ` · ${String(liveComparison.beforeClipCount)} clips` : ''}
+            {liveComparison
+              ? ` · ${tPlural('review.clipCount', liveComparison.beforeClipCount)}`
+              : ''}
           </dd>
         </div>
         <div>
           <dt>After</dt>
           <dd>
             {fmtLength(rationalTimeToSeconds(afterDur))}
-            {liveComparison ? ` · ${String(liveComparison.afterClipCount)} clips` : ''}
+            {liveComparison
+              ? ` · ${tPlural('review.clipCount', liveComparison.afterClipCount)}`
+              : ''}
             <span className="kator-review__delta">{fmtDelta(deltaSec)}</span>
           </dd>
         </div>
@@ -208,19 +224,19 @@ export function ProposalReviewPanel({
 
       {isOpen && reviewLoadState === 'loading' ? (
         <div className="kator-review__hint" role="status">
-          Loading revision comparison…
+          {t('review.loading')}
         </div>
       ) : null}
 
       {isOpen && reviewLoadState === 'error' ? (
         <div role="alert">
           <Notice tone="danger">
-            Comparison unavailable{reviewError ? `: ${reviewError}` : '.'} Approval is disabled
-            until the comparison loads.
+            {t('review.comparisonUnavailable', { detail: reviewError ? `: ${reviewError}` : '.' })}{' '}
+            {t('review.approvalDisabledUntilLoad')}
             {onRetryReview ? (
               <div className="kator-review__retry">
                 <Button size="sm" variant="secondary" onClick={onRetryReview}>
-                  Retry comparison
+                  {t('review.retryComparison')}
                 </Button>
               </div>
             ) : null}
@@ -229,9 +245,9 @@ export function ProposalReviewPanel({
       ) : null}
 
       {isOpen && lockConflicts.length > 0 ? (
-        <div aria-label="Lock conflicts">
+        <div aria-label={t('review.lockConflicts', { count: lockConflicts.length })}>
           <Notice tone="danger">
-            <strong>Lock conflicts ({lockConflicts.length})</strong>
+            <strong>{t('review.lockConflicts', { count: lockConflicts.length })}</strong>
             <ul className="kator-review__list">
               {lockConflicts.map((c, idx) => (
                 <li key={`${c.clipId}-${String(idx)}`}>{c.reason}</li>
@@ -242,9 +258,9 @@ export function ProposalReviewPanel({
       ) : null}
 
       {isOpen && validationErrors.length > 0 ? (
-        <div aria-label="Validation errors">
+        <div aria-label={t('review.validationErrors', { count: validationErrors.length })}>
           <Notice tone="danger">
-            <strong>Validation errors ({validationErrors.length})</strong>
+            <strong>{t('review.validationErrors', { count: validationErrors.length })}</strong>
             <ul className="kator-review__list">
               {validationErrors.map((msg, idx) => (
                 <li key={`verr-${String(idx)}`}>{msg}</li>
@@ -269,11 +285,11 @@ export function ProposalReviewPanel({
         <>
           <Segmented
             size="sm"
-            ariaLabel="Preview comparison"
+            ariaLabel={t('review.previewComparisonAria')}
             value={previewMode}
             options={[
-              { value: 'before', label: 'Before' },
-              { value: 'after', label: 'After', disabled: !canPreviewAfter },
+              { value: 'before', label: t('review.previewBefore') },
+              { value: 'after', label: t('review.previewAfter'), disabled: !canPreviewAfter },
             ]}
             onChange={onPreviewModeChange}
           />
@@ -285,7 +301,7 @@ export function ProposalReviewPanel({
               data-agent-confirm="Applies the staged proposal and creates a new project revision"
               onClick={onApprove}
             >
-              Approve changes
+              {t('review.approveChanges')}
             </Button>
             <Button
               size="md"
@@ -294,7 +310,7 @@ export function ProposalReviewPanel({
               data-agent-confirm="Rejects the staged proposal"
               onClick={() => onReject('Rejected in review panel')}
             >
-              Reject
+              {t('review.reject')}
             </Button>
           </div>
         </>
@@ -305,10 +321,10 @@ export function ProposalReviewPanel({
       !isStale &&
       lockConflicts.length === 0 &&
       validationErrors.length === 0 ? (
-        <div className="kator-review__changes" aria-label="Proposal changes">
-          <span className="kator-section-label">Changes</span>
+        <div className="kator-review__changes" aria-label={t('review.changes')}>
+          <span className="kator-section-label">{t('review.changes')}</span>
           {!hasAnyChanges ? (
-            <div className="kator-review__hint">No composition changes.</div>
+            <div className="kator-review__hint">{t('review.noChanges')}</div>
           ) : (
             <ul className="kator-proposal-changes">
               {comparison.addedClips.map((c) => (
@@ -363,7 +379,7 @@ export function ProposalReviewPanel({
               ))}
               {comparison.settingChanges.map((sc) => (
                 <li key={`set-${sc.clipId}-${sc.setting}`} className="kator-num">
-                  {SETTING_LABEL[sc.setting]} of {sc.clipId}: {sc.before} → {sc.after}
+                  {t(SETTING_LABEL_KEYS[sc.setting])} of {sc.clipId}: {sc.before} → {sc.after}
                 </li>
               ))}
               {comparison.captionChanges.slice(0, MAX_CAPTION_CHANGES).map((cc) => (

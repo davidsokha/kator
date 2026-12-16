@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RationalTime } from '@kator/contracts';
 import { rationalTimeToSeconds, subtractRationalTime, templateOpacity } from '@kator/core';
+import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon } from '../ui/icons.js';
 import { StatusBadge } from '../ui/primitives.js';
 import {
@@ -155,6 +156,7 @@ export function TemplateOverlays({
   readonly loadImage?: TemplateImageLoader | undefined;
   readonly zIndexByClipId?: ReadonlyMap<string, number> | undefined;
 }) {
+  const { t } = useI18n();
   const [images, setImages] = useState<ReadonlyMap<string, ImageEntry>>(() => new Map());
   const imagesRef = useRef(images);
   imagesRef.current = images;
@@ -310,19 +312,22 @@ export function TemplateOverlays({
           <StatusBadge
             tone="danger"
             icon={<AlertTriangleIcon size={12} />}
-            label={`Template unavailable: ${status.label}`}
+            label={t('overlay.templateUnavailable', { label: status.label })}
           />
         </div>
       ) : omitted > 0 ? (
         <div className="kator-preview-template-status" role="status">
           <StatusBadge
             tone="warning"
-            label={`Preview shows the top ${String(MAX_LOADED_TEMPLATES)} of ${String(active.length)} overlapping templates; export draws all`}
+            label={t('overlay.templatesCapped', {
+              limit: MAX_LOADED_TEMPLATES,
+              total: active.length,
+            })}
           />
         </div>
       ) : pending ? (
         <div className="kator-preview-template-status" role="status">
-          <StatusBadge tone="neutral" label="Preparing template" />
+          <StatusBadge tone="neutral" label={t('overlay.preparingTemplate')} />
         </div>
       ) : null}
     </>

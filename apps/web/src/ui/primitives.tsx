@@ -53,6 +53,7 @@ import {
 } from '@ui-sdk/react/select';
 import { Tabs as UiTabs, TabsList as UiTabsList, TabsTab as UiTabsTab } from '@ui-sdk/react/tabs';
 import { Toggle as UiToggle } from '@ui-sdk/react/toggle';
+import { useI18n } from '../i18n/index.js';
 import { CheckIcon, ChevronDownIcon, CloseIcon, SearchIcon } from './icons.js';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'export';
@@ -214,6 +215,7 @@ export function Tabs<T extends string>({
   variant = 'underline',
   className,
 }: TabsProps<T>) {
+  const { t } = useI18n();
   const variantClass = variant === 'underline' ? '' : `kator-tabs--${variant}`;
   return (
     <UiTabs
@@ -240,7 +242,10 @@ export function Tabs<T extends string>({
             {item.icon}
             <span>{item.label}</span>
             {item.dot ? (
-              <span className="kator-tab__dot" aria-label={item.dotLabel ?? 'Pending review'} />
+              <span
+                className="kator-tab__dot"
+                aria-label={item.dotLabel ?? t('common.pendingReview')}
+              />
             ) : null}
           </UiTabsTab>
         ))}
@@ -544,12 +549,15 @@ export function SearchField({
   ariaLabel,
   value,
   onValueChange,
-  placeholder = 'Search…',
+  placeholder,
   size = 'sm',
-  clearLabel = 'Clear search',
+  clearLabel,
   disabled,
   className,
 }: SearchFieldProps) {
+  const { t } = useI18n();
+  const resolvedPlaceholder = placeholder ?? t('common.searchEllipsis');
+  const resolvedClearLabel = clearLabel ?? t('common.clearSearch');
   const showClear = value.length > 0 && !disabled;
   return (
     <div
@@ -565,7 +573,7 @@ export function SearchField({
         type="search"
         ariaLabel={ariaLabel}
         value={value}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         size={size}
         disabled={disabled}
         onValueChange={onValueChange}
@@ -579,8 +587,8 @@ export function SearchField({
       {showClear ? (
         <IconButton
           size="sm"
-          aria-label={clearLabel}
-          title={clearLabel}
+          aria-label={resolvedClearLabel}
+          title={resolvedClearLabel}
           className="kator-search-field__clear"
           onClick={() => onValueChange('')}
         >
@@ -618,6 +626,7 @@ export function NumberInput({
   unit,
   className,
 }: NumberInputProps) {
+  const { t } = useI18n();
   return (
     <UiNumberInput
       value={value}
@@ -646,13 +655,13 @@ export function NumberInput({
         {!readOnly ? (
           <>
             <UiNumberInputDecrement
-              aria-label={`Decrease ${ariaLabel}`}
+              aria-label={t('common.decreaseValue', { label: ariaLabel })}
               className="kator-number-input__step"
             >
               -
             </UiNumberInputDecrement>
             <UiNumberInputIncrement
-              aria-label={`Increase ${ariaLabel}`}
+              aria-label={t('common.increaseValue', { label: ariaLabel })}
               className="kator-number-input__step"
             >
               +
@@ -758,6 +767,7 @@ export function Modal({
   children,
   footer,
 }: ModalProps) {
+  const { t } = useI18n();
   return (
     <UiDialog
       open={open}
@@ -782,8 +792,8 @@ export function Modal({
           </div>
           <IconButton
             className="kator-modal__close"
-            aria-label="Close"
-            title="Close (Esc)"
+            aria-label={t('common.close')}
+            title={t('common.closeEsc')}
             onClick={onClose}
           >
             <CloseIcon size={18} />
@@ -825,6 +835,7 @@ export function RangeField({
   onChange,
   onCommit,
 }: RangeFieldProps) {
+  const { t } = useI18n();
   const pending = useRef<number | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
   const clamp = (next: number) => Math.min(max, Math.max(min, next));
@@ -871,7 +882,7 @@ export function RangeField({
         <input
           className="kator-num"
           inputMode="decimal"
-          aria-label={`${label}, exact value`}
+          aria-label={t('common.exactValue', { label })}
           value={typed ?? value.toFixed(digits)}
           disabled={disabled}
           onChange={(event) => setTyped(event.target.value)}

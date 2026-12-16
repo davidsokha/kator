@@ -18,6 +18,7 @@ import {
 } from './agent-client.js';
 import { readInjectedConnection } from './desktop-connection.js';
 import { getDesktopBridge } from './desktop-native.js';
+import { useI18n } from './i18n/index.js';
 import {
   AgentChatPanel,
   turnReply,
@@ -129,6 +130,12 @@ function defaultModelForProvider(provider: ProviderKind): string {
 }
 
 export function App() {
+  const { t, locale } = useI18n();
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.title = locale === 'km' ? 'Kator — កាត់ត' : 'Kator — Phase 0 Workspace';
+    }
+  }, [locale]);
   const initialPreferences = useMemo(readAgentPreferences, []);
   const [providerChoice, setProviderChoice] = useState<ProviderKind | null>(
     initialPreferences.provider,
@@ -1502,8 +1509,8 @@ export function App() {
     sessionSnap?.session.status === 'awaiting_permission';
   const agentActions = (
     <IconButton
-      aria-label="New chat"
-      title="New chat"
+      aria-label={t('agent.newChat')}
+      title={t('agent.newChat')}
       disabled={agentRunning || (chatMessages.length === 0 && !sessionSnap)}
       onClick={handleNewChat}
     >
@@ -1545,7 +1552,8 @@ export function App() {
       liveEvents={liveTurnEvents}
       turnStartedAtMs={turnStartedAtMs}
       rpcError={
-        rpcError ?? (mediaGrantError ? `Preview media unavailable: ${mediaGrantError}` : null)
+        rpcError ??
+        (mediaGrantError ? t('agent.previewMediaUnavailable', { error: mediaGrantError }) : null)
       }
       onProviderChange={handleProviderChange}
       onModelChange={handleModelChange}
@@ -1566,11 +1574,10 @@ export function App() {
   const reviewSlot = (
     <div className="kator-stack">
       {hasUnreconciled && projectSnap ? (
-        <div className="kator-proposal-card kator-stack" aria-label="Recovery reconciliation">
-          <StatusBadge tone="danger" label="Unreconciled recovery state" />
+        <div className="kator-proposal-card kator-stack" aria-label={t('review.recoveryAria')}>
+          <StatusBadge tone="danger" label={t('review.unreconciledBadge')} />
           <div className="kator-muted">
-            Writes are blocked until recovery journals ({projectSnap.unreconciledJournals.length})
-            are reconciled.
+            {t('review.unreconciledHint', { count: projectSnap.unreconciledJournals.length })}
           </div>
           <div className="kator-row">
             <Button
@@ -1586,7 +1593,7 @@ export function App() {
                   .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
               }}
             >
-              Rollback Recovery
+              {t('review.rollbackRecovery')}
             </Button>
             <Button
               size="sm"
@@ -1601,7 +1608,7 @@ export function App() {
                   .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
               }}
             >
-              Complete Commit
+              {t('review.completeCommit')}
             </Button>
           </div>
         </div>
@@ -1844,12 +1851,11 @@ export function App() {
       onRedo={stableRedo}
       onSubmitEdit={stableSubmitEdit}
       editingDisabled={!client || !projectSnap || hasUnreconciled}
-      editError={
-        editError ??
-        (hasUnreconciled ? 'Editing is paused until the interrupted operation is resolved.' : null)
-      }
+      editError={editError ?? (hasUnreconciled ? t('shell.editingPausedRecovery') : null)}
       serverStatusLabel={
-        projectSnap ? `Server: connected (${activeRevision})` : 'Server: disconnected'
+        projectSnap
+          ? t('header.connectionConnected', { revision: activeRevision })
+          : t('header.connectionDisconnected')
       }
       connected={Boolean(projectSnap)}
       pendingEdits={pendingEdits}

@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n/index.js';
 
 export interface AudioLevelMeterProps {
   readonly videoElement: HTMLVideoElement | null;
@@ -123,6 +124,7 @@ export const AudioLevelMeter = memo(function AudioLevelMeter({
   isPlaying,
   muted,
 }: AudioLevelMeterProps) {
+  const { t } = useI18n();
   const leftBarRef = useRef<HTMLDivElement | null>(null);
   const rightBarRef = useRef<HTMLDivElement | null>(null);
   const leftMaskRef = useRef<HTMLDivElement | null>(null);
@@ -315,8 +317,8 @@ export const AudioLevelMeter = memo(function AudioLevelMeter({
   return (
     <aside
       className="kator-audio-meter"
-      aria-label="Master audio level meter"
-      title="Master stereo dB meter (click to reset clip indicators)"
+      aria-label={t('meter.aria')}
+      title={t('meter.title')}
       onClick={handleResetClip}
     >
       <div className="kator-audio-meter__body">
@@ -325,7 +327,7 @@ export const AudioLevelMeter = memo(function AudioLevelMeter({
             ref={leftMeterRef}
             className="kator-audio-meter__channel"
             role="meter"
-            aria-label="Left channel level"
+            aria-label={t('meter.leftAria')}
             aria-valuemin={MIN_DB}
             aria-valuemax={MAX_DB}
             aria-valuenow={MIN_DB}
@@ -345,7 +347,7 @@ export const AudioLevelMeter = memo(function AudioLevelMeter({
             ref={rightMeterRef}
             className="kator-audio-meter__channel"
             role="meter"
-            aria-label="Right channel level"
+            aria-label={t('meter.rightAria')}
             aria-valuemin={MIN_DB}
             aria-valuemax={MAX_DB}
             aria-valuenow={MIN_DB}

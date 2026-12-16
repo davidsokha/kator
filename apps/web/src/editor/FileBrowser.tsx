@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { FolderEntry, FolderListing } from '../agent-client.js';
+import { useI18n } from '../i18n/index.js';
 import {
   AudioWaveformIcon,
   CaptionsIcon,
@@ -61,6 +62,7 @@ export function FileBrowser({
   onFolderChange,
   disabled = false,
 }: FileBrowserProps) {
+  const { t, formatBytes: formatFileBytes } = useI18n();
   const [listing, setListing] = useState<FolderListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -142,7 +144,7 @@ export function FileBrowser({
       <div className="kator-browser__bar">
         {listing && listing.roots.length > 1 ? (
           <Select
-            ariaLabel="Drive"
+            ariaLabel={t('browser.drive')}
             size="sm"
             value={currentRoot}
             options={listing.roots.map((root) => ({ value: root.path, label: root.name }))}
@@ -153,15 +155,15 @@ export function FileBrowser({
         <IconButton
           size="sm"
           variant="ghost"
-          aria-label="Up one folder"
-          title="Up one folder"
+          aria-label={t('browser.upOneFolder')}
+          title={t('browser.upOneFolder')}
           disabled={disabled || !listing?.parent}
           onClick={() => listing?.parent && open(listing.parent)}
         >
           <CaretUpIcon size={16} />
         </IconButton>
         <span className="kator-browser__path" title={listing?.path}>
-          {listing ? <bdi>{listing.path}</bdi> : 'Location'}
+          {listing ? <bdi>{listing.path}</bdi> : t('browser.location')}
         </span>
         {mode === 'media' && files.length > 1 ? (
           <Button
@@ -176,7 +178,7 @@ export function FileBrowser({
               )
             }
           >
-            {allChosen ? 'Clear' : 'Select all'}
+            {allChosen ? t('browser.clear') : t('browser.selectAll')}
           </Button>
         ) : null}
       </div>
@@ -184,10 +186,14 @@ export function FileBrowser({
       <ul
         ref={listRef}
         className="kator-browser__list"
-        aria-label={listing ? `Contents of ${listing.name}` : 'Folder contents'}
+        aria-label={
+          listing ? t('browser.contentsOf', { name: listing.name }) : t('browser.folderContents')
+        }
         aria-busy={loading}
       >
-        {!listing && loading ? <li className="kator-browser__empty">Opening folder…</li> : null}
+        {!listing && loading ? (
+          <li className="kator-browser__empty">{t('browser.openingFolder')}</li>
+        ) : null}
         {entries.map((entry) => {
           const order = selected.indexOf(entry.path);
           const isFile = entry.type === 'media';
@@ -209,14 +215,14 @@ export function FileBrowser({
                 <EntryIcon entry={entry} />
                 <span className="kator-browser__name">{entry.name}</span>
                 {isFile && entry.sizeBytes !== undefined ? (
-                  <span className="kator-num kator-muted">{formatBytes(entry.sizeBytes)}</span>
+                  <span className="kator-num kator-muted">{formatFileBytes(entry.sizeBytes)}</span>
                 ) : null}
                 {isFile ? (
                   <span className="kator-browser__check" aria-hidden="true">
                     {order >= 0 ? <CheckIcon size={12} /> : null}
                   </span>
                 ) : entry.type === 'project' && mode === 'project' ? (
-                  <span className="kator-muted">Open project</span>
+                  <span className="kator-muted">{t('browser.openProject')}</span>
                 ) : (
                   <ChevronRightIcon size={16} />
                 )}
@@ -227,17 +233,15 @@ export function FileBrowser({
         {listing && !loading && entries.length === 0 ? (
           <li className="kator-browser__empty">
             {mode === 'media'
-              ? 'No video, sound or pictures in this folder.'
+              ? t('browser.emptyMedia')
               : mode === 'subtitle'
-                ? 'No subtitle files (.srt, .vtt or .ass) in this folder.'
-                : 'No folders in here.'}
+                ? t('browser.emptySubtitle')
+                : t('browser.emptyProject')}
           </li>
         ) : null}
       </ul>
       {listing?.truncated ? (
-        <p className="kator-muted">
-          Only the first {entries.length} items are listed. Open a smaller folder to see the rest.
-        </p>
+        <p className="kator-muted">{t('browser.truncated', { count: entries.length })}</p>
       ) : null}
     </div>
   );

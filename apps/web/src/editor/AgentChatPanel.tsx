@@ -15,6 +15,13 @@ import type {
 } from '@kator/contracts';
 import type { SessionSnapshotResponse } from '../agent-client.js';
 import {
+  formatLocalizedDuration,
+  translate,
+  translatePlural,
+  useI18n,
+  type SupportedLocale,
+} from '../i18n/index.js';
+import {
   ArrowRightIcon,
   ArrowUpIcon,
   CheckIcon,
@@ -59,16 +66,22 @@ export interface ChatTurnMessage {
  * The reply text for a finished turn. A failed turn always shows its error, never its last
  * progress note, so it cannot be mistaken for a turn that finished.
  */
-export function turnReply(input: {
-  readonly status: string;
-  readonly errorMessage?: string | null | undefined;
-  readonly completionText: string;
-  readonly notes: readonly string[];
-}): { readonly text: string; readonly failed: boolean } {
+export function turnReply(
+  input: {
+    readonly status: string;
+    readonly errorMessage?: string | null | undefined;
+    readonly completionText: string;
+    readonly notes: readonly string[];
+  },
+  locale: SupportedLocale = 'en',
+): { readonly text: string; readonly failed: boolean } {
   if (input.status === 'failed') {
-    return { text: input.errorMessage || 'Agent turn failed.', failed: true };
+    return { text: input.errorMessage || translate(locale, 'agent.turnFailed'), failed: true };
   }
-  const fallback = input.status === 'cancelled' ? 'Session cancelled.' : 'Turn completed.';
+  const fallback =
+    input.status === 'cancelled'
+      ? translate(locale, 'agent.sessionCancelled')
+      : translate(locale, 'agent.turnCompleted');
   return {
     text: input.completionText || input.notes[input.notes.length - 1] || fallback,
     failed: false,
@@ -134,44 +147,59 @@ export interface AgentChatPanelProps {
   readonly onRejectProposal: (proposalId: string) => void;
 }
 
-const SUGGESTIONS = [
-  'Cut a 30s vertical reel with titles',
-  'Make the intro shorter',
-  'Cut a 15-second version',
+const SUGGESTION_KEYS = [
+  'agent.suggestion.reel',
+  'agent.suggestion.intro',
+  'agent.suggestion.cut15',
 ] as const;
 
-const TOOL_LABELS: Record<string, string> = {
-  get_project_summary: 'Read the project',
-  find_shots: 'Looked through the shots',
-  get_contact_sheet: 'Looked at a contact sheet',
-  propose_revision: 'Proposed an edit',
-  assemble_rough_cut: 'Assembled a rough cut',
-};
+const TOOL_LABEL_KEYS = {
+  get_project_summary: 'agent.tool.get_project_summary',
+  find_shots: 'agent.tool.find_shots',
+  get_contact_sheet: 'agent.tool.get_contact_sheet',
+  propose_revision: 'agent.tool.propose_revision',
+  assemble_rough_cut: 'agent.tool.assemble_rough_cut',
+  apply_template: 'agent.tool.apply_template',
+  lint_sequence: 'agent.tool.lint_sequence',
+  get_revision: 'agent.tool.get_revision',
+  seek_preview: 'agent.tool.seek_preview',
+  select_clip: 'agent.tool.select_clip',
+  select_media: 'agent.tool.select_media',
+  open_panel: 'agent.tool.open_panel',
+} as const;
 
 const COMPOSER_MAX_HEIGHT_PX = 160;
 
-function describeToolName(toolName: string): string {
-  return TOOL_LABELS[toolName] ?? toolName;
+function describeToolName(toolName: string, locale: SupportedLocale): string {
+  const key = TOOL_LABEL_KEYS[toolName as keyof typeof TOOL_LABEL_KEYS];
+  return key ? translate(locale, key) : toolName;
 }
 
 /** "41s", "3m 06s"; null when the duration is unknown, so nothing is shown instead of 0. */
-export function formatWorkedDuration(ms: number | undefined): string | null {
-  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return null;
-  const totalSeconds = Math.round(ms / 1000);
-  if (totalSeconds < 60) return `${String(totalSeconds)}s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  return `${String(minutes)}m ${String(totalSeconds % 60).padStart(2, '0')}s`;
+export function formatWorkedDuration(
+  ms: number | undefined,
+  locale: SupportedLocale = 'en',
+): string | null {
+  return formatLocalizedDuration(locale, ms);
 }
 
-function plural(count: number, word: string): string {
-  return `${String(count)} ${word}${count === 1 ? '' : 's'}`;
-}
-
-export function formatWorkedSummary(durationMs: number | undefined, steps: number): string {
-  const duration = formatWorkedDuration(durationMs);
-  const parts = [duration ? `Worked ${duration}` : 'Worked'];
-  if (steps > 0) parts.push(plural(steps, 'step'));
-  return parts.join(' · ');
+export function formatWorkedSummary(
+  durationMs: number | undefined,
+  steps: number,
+  locale: SupportedLocale = 'en',
+): string {
+  const duration = formatWorkedDuration(durationMs, locale);
+  const stepText = steps > 0 ? translatePlural(locale, 'agent.stepCount', steps) : '';
+  if (duration && stepText) {
+    return translate(locale, 'agent.workedWithDuration', { duration, steps: stepText });
+  }
+  if (duration) {
+    return locale === 'km' ? `បានធ្វើការ ${duration}` : `Worked ${duration}`;
+  }
+  if (stepText) {
+    return translate(locale, 'agent.workedNoDuration', { steps: stepText });
+  }
+  return locale === 'km' ? 'បានធ្វើការ' : 'Worked';
 }
 
 function formatTokenCount(n: number | null | undefined): string {
@@ -196,34 +224,46 @@ export function formatUsage(usage: AgentUsageMetrics): string {
   return `Tokens: ${formatTokenCount(usage.inputTokens)} in, ${output}`;
 }
 
-const PROPOSAL_STATUS_TEXT: Record<ProposalRecord['status'], string> = {
-  draft: 'Being prepared',
-  invalid: 'Not valid',
-  reviewable: 'Ready to review',
-  applied: 'Accepted',
-  rejected: 'Rejected',
-  stale: 'Out of date',
+const PROPOSAL_STATUS_KEYS: Record<
+  ProposalRecord['status'],
+  | 'review.status.draft'
+  | 'agent.proposalStatus.invalid'
+  | 'review.status.reviewable'
+  | 'review.status.applied'
+  | 'review.status.rejected'
+  | 'review.status.stale'
+> = {
+  draft: 'review.status.draft',
+  invalid: 'agent.proposalStatus.invalid',
+  reviewable: 'review.status.reviewable',
+  applied: 'review.status.applied',
+  rejected: 'review.status.rejected',
+  stale: 'review.status.stale',
 };
 
-function describeLengthChange(deltaSeconds: number): string {
-  if (!Number.isFinite(deltaSeconds) || deltaSeconds === 0) return 'length unchanged';
+function describeLengthChange(deltaSeconds: number, locale: SupportedLocale): string {
+  if (!Number.isFinite(deltaSeconds) || deltaSeconds === 0) {
+    return translate(locale, 'agent.lengthUnchanged');
+  }
   const sign = deltaSeconds > 0 ? '+' : '−';
-  return `length ${sign}${Math.abs(deltaSeconds).toFixed(1)}s`;
+  const delta = `${sign}${Math.abs(deltaSeconds).toFixed(1)}s`;
+  return translate(locale, 'agent.lengthDelta', { delta });
 }
 
-const DIAGNOSTIC_TEXT: Partial<Record<string, string>> = {
-  SOURCE_RANGE_OUT_OF_BOUNDS: "it goes past the end of a clip's source media",
-  LOCKED_PROPERTY: 'a lock protects a clip it changes',
-  STALE_REVISION: 'the project changed first',
-  MISSING_ASSET: 'a clip or media file it refers to is missing',
-};
+const DIAGNOSTIC_KEY_MAP = {
+  SOURCE_RANGE_OUT_OF_BOUNDS: 'agent.diag.SOURCE_RANGE_OUT_OF_BOUNDS',
+  LOCKED_PROPERTY: 'agent.diag.LOCKED_PROPERTY',
+  STALE_REVISION: 'agent.diag.STALE_REVISION',
+  MISSING_ASSET: 'agent.diag.MISSING_ASSET',
+} as const;
 
 /** Why an invalid proposal cannot be applied, from its first diagnostic. */
-function invalidReason(proposal: ProposalRecord): string {
+function invalidReason(proposal: ProposalRecord, locale: SupportedLocale): string {
   const first = proposal.diff.diagnostics[0];
-  if (!first) return "This edit can't be applied.";
-  const reason = DIAGNOSTIC_TEXT[first.code] ?? first.message;
-  return `This edit can't be applied: ${reason}.`;
+  if (!first) return translate(locale, 'agent.cannotApply');
+  const key = DIAGNOSTIC_KEY_MAP[first.code as keyof typeof DIAGNOSTIC_KEY_MAP];
+  const reason = key ? translate(locale, key) : first.message;
+  return translate(locale, 'agent.cannotApplyReason', { reason });
 }
 
 /** Why a proposal cannot be accepted right now, in plain words; null when it can. */
@@ -231,11 +271,12 @@ function blockedReason(
   proposal: ProposalRecord,
   activeRevision: string,
   hasUnreconciled: boolean,
+  locale: SupportedLocale,
 ): string | null {
   if (proposal.status !== 'reviewable') return null;
-  if (hasUnreconciled) return 'Editing is paused until the interrupted operation is resolved.';
+  if (hasUnreconciled) return translate(locale, 'shell.editingPausedRecovery');
   if (proposal.baseRevision !== activeRevision) {
-    return 'The project changed after this was proposed, so it can no longer be accepted as is.';
+    return translate(locale, 'agent.staleProposal');
   }
   return null;
 }
@@ -253,18 +294,19 @@ function ProposalCard({
   readonly onReview: () => void;
   readonly onReject: () => void;
 }) {
+  const { locale, t, tPlural } = useI18n();
   const clipCount = proposal.diff.affectedClipIds.length;
   const repairs = proposal.diff.diagnostics.filter(
     (d) => d.code === 'REPAIR_APPLIED' || d.severity === 'info',
   ).length;
   const warnings = proposal.diff.diagnostics.length - repairs;
-  const blocked = blockedReason(proposal, activeRevision, hasUnreconciled);
+  const blocked = blockedReason(proposal, activeRevision, hasUnreconciled, locale);
   const status = proposal.status === 'reviewable' && blocked ? 'stale' : proposal.status;
 
   return (
-    <section className="kator-chat-proposal" aria-label="Proposed edit">
+    <section className="kator-chat-proposal" aria-label={t('agent.proposedEdit')}>
       <div className="kator-chat-proposal__head">
-        <strong>Proposed edit</strong>
+        <strong>{t('agent.proposedEdit')}</strong>
         <StatusBadge
           tone={
             status === 'applied'
@@ -275,23 +317,26 @@ function ProposalCard({
                   ? 'info'
                   : 'neutral'
           }
-          label={PROPOSAL_STATUS_TEXT[status]}
+          label={t(PROPOSAL_STATUS_KEYS[status])}
         />
       </div>
       {proposal.status === 'invalid' ? (
-        <p className="kator-chat-proposal__note">{invalidReason(proposal)}</p>
+        <p className="kator-chat-proposal__note">{invalidReason(proposal, locale)}</p>
       ) : (
         <p className="kator-chat-proposal__summary">
-          Changes {plural(clipCount, 'clip')} · {describeLengthChange(proposal.diff.deltaSeconds)}
-          {warnings > 0 ? ` · ${plural(warnings, 'warning')}` : ''}
-          {repairs > 0 ? ` · ${plural(repairs, 'repair')}` : ''}
+          {t('agent.proposalSummary', {
+            clips: tPlural('agent.clipCount', clipCount),
+            length: describeLengthChange(proposal.diff.deltaSeconds, locale),
+            warnings: warnings > 0 ? ` · ${tPlural('agent.warningCount', warnings)}` : '',
+            repairs: repairs > 0 ? ` · ${tPlural('agent.repairCount', repairs)}` : '',
+          })}
         </p>
       )}
       {blocked ? <p className="kator-chat-proposal__note">{blocked}</p> : null}
       {proposal.status === 'reviewable' ? (
         <div className="kator-chat-proposal__actions">
           <Button size="sm" variant="primary" onClick={onReview}>
-            Review changes
+            {t('agent.reviewChanges')}
           </Button>
           <Button
             size="sm"
@@ -299,11 +344,13 @@ function ProposalCard({
             data-agent-confirm="Rejects the staged proposal"
             onClick={onReject}
           >
-            Reject
+            {t('review.reject')}
           </Button>
         </div>
       ) : null}
-      <p className="kator-chat-proposal__meta">Based on {proposal.baseRevision}</p>
+      <p className="kator-chat-proposal__meta">
+        {t('agent.basedOn', { revision: proposal.baseRevision })}
+      </p>
     </section>
   );
 }
@@ -319,6 +366,7 @@ function WorkTrace({
   readonly summary: string;
   readonly usage: string | null;
 }) {
+  const { locale, t } = useI18n();
   return (
     <details className="kator-chat-trace">
       <summary className="kator-chat-trace__summary">
@@ -327,17 +375,17 @@ function WorkTrace({
       </summary>
       <div className="kator-chat-trace__body">
         {tools.length > 0 ? (
-          <ul className="kator-chat-trace__list" aria-label="Steps">
+          <ul className="kator-chat-trace__list" aria-label={t('agent.stepsAria')}>
             {tools.map((tool) => (
               <li key={tool.seq} title={tool.name}>
                 <CheckIcon size={12} className="kator-chat-trace__done" />
-                {describeToolName(tool.name)}
+                {describeToolName(tool.name, locale)}
               </li>
             ))}
           </ul>
         ) : null}
         {steps.length > 0 ? (
-          <ul className="kator-chat-trace__notes" aria-label="Agent notes">
+          <ul className="kator-chat-trace__notes" aria-label={t('agent.notesAria')}>
             {steps.map((step, idx) => (
               <li key={idx}>{step}</li>
             ))}
@@ -381,6 +429,7 @@ export function AgentChatPanel({
   onReviewProposal,
   onRejectProposal,
 }: AgentChatPanelProps) {
+  const { locale, t, tPlural } = useI18n();
   const [elapsedMs, setElapsedMs] = useState(0);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [modelDraft, setModelDraft] = useState(model);
@@ -499,7 +548,7 @@ export function AgentChatPanel({
     .map((evt) => ({ seq: evt.seq, name: String(evt.payload['toolName']) }));
   const latestActivity =
     liveTools.length > 0
-      ? describeToolName(liveTools[liveTools.length - 1]!.name)
+      ? describeToolName(liveTools[liveTools.length - 1]!.name, locale)
       : liveNotes[liveNotes.length - 1];
 
   const availableMedia = mediaOptions ?? [];
@@ -571,20 +620,17 @@ export function AgentChatPanel({
 
   return (
     <div className="kator-chat-panel">
-      <div className="kator-chat-thread" role="log" aria-label="Agent chat">
+      <div className="kator-chat-thread" role="log" aria-label={t('agent.chatAria')}>
         {messages.length === 0 && !isRunning ? (
           <div className="kator-chat-empty">
             {connectionReady ? (
               <>
                 <h2 className="kator-chat-empty__title">
-                  {provider ? 'Edit with the agent' : 'No agent providers available'}
+                  {provider ? t('agent.emptyTitle') : t('agent.noProviders')}
                 </h2>
                 {provider ? (
                   <>
-                    <p>
-                      Describe the cut or pacing you want. The agent proposes it, and you accept or
-                      reject.
-                    </p>
+                    <p>{t('agent.emptyDesc')}</p>
                     <p
                       className="kator-chat-empty__meta"
                       title={`${providerLabel(provider)} · ${reasoningValue}`}
@@ -592,17 +638,20 @@ export function AgentChatPanel({
                       {`${providerLabel(provider)} · ${reasoningValue}`}
                     </p>
                     <div className="kator-chat-suggestions" aria-label="Suggested prompts">
-                      {SUGGESTIONS.map((text) => (
-                        <button
-                          key={text}
-                          type="button"
-                          className="kator-chat-suggestion"
-                          onClick={() => applySuggestion(text)}
-                        >
-                          <span>{text}</span>
-                          <ArrowRightIcon size={12} className="kator-chat-suggestion__arrow" />
-                        </button>
-                      ))}
+                      {SUGGESTION_KEYS.map((key) => {
+                        const text = t(key);
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            className="kator-chat-suggestion"
+                            onClick={() => applySuggestion(text)}
+                          >
+                            <span>{text}</span>
+                            <ArrowRightIcon size={12} className="kator-chat-suggestion__arrow" />
+                          </button>
+                        );
+                      })}
                     </div>
                   </>
                 ) : (
@@ -647,7 +696,7 @@ export function AgentChatPanel({
                   <WorkTrace
                     steps={notes}
                     tools={tools}
-                    summary={formatWorkedSummary(msg.durationMs, stepCount)}
+                    summary={formatWorkedSummary(msg.durationMs, stepCount, locale)}
                     usage={isLast ? usageText : null}
                   />
                 ) : null}
@@ -719,9 +768,11 @@ export function AgentChatPanel({
             <div className="kator-chat-live__line">
               <span className="kator-chat-live__dot" aria-hidden="true" />
               <span>
-                {awaitingPermission ? 'Waiting for permission' : 'Working'}
-                {formatWorkedDuration(elapsedMs) ? ` ${formatWorkedDuration(elapsedMs)!}` : ''}
-                {liveTools.length > 0 ? ` · ${plural(liveTools.length, 'step')}` : ''}
+                {awaitingPermission ? t('agent.awaitingPermission') : t('agent.working')}
+                {formatWorkedDuration(elapsedMs, locale)
+                  ? ` ${formatWorkedDuration(elapsedMs, locale)!}`
+                  : ''}
+                {liveTools.length > 0 ? ` · ${tPlural('agent.stepCount', liveTools.length)}` : ''}
               </span>
             </div>
             {latestActivity ? <p className="kator-chat-live__activity">{latestActivity}</p> : null}
@@ -777,8 +828,8 @@ export function AgentChatPanel({
               ref={textareaRef}
               className="kator-chat-textarea"
               rows={1}
-              aria-label="Message the agent"
-              placeholder="Describe what to change…"
+              aria-label={t('agent.messageAria')}
+              placeholder={t('agent.describeChange')}
               value={prompt}
               onChange={(e) => onPromptChange(e.target.value)}
               onKeyDown={handleComposerKeyDown}
@@ -891,7 +942,7 @@ export function AgentChatPanel({
                       <div
                         className="kator-chat-model-rail"
                         role="group"
-                        aria-label="Agent provider"
+                        aria-label={t('agent.providerAria')}
                       >
                         {providerOptions.map((option) => (
                           <IconButton
@@ -1166,7 +1217,7 @@ export function AgentChatPanel({
               ) : null}
               {isRunning ? (
                 <IconButton
-                  aria-label="Stop the agent"
+                  aria-label={t('agent.stopAria')}
                   title="Stop"
                   variant="secondary"
                   size="md"
@@ -1178,7 +1229,7 @@ export function AgentChatPanel({
               ) : (
                 <IconButton
                   aria-label="Send"
-                  title="Send (Enter)"
+                  title={t('agent.sendTitle')}
                   variant="primary"
                   size="md"
                   className="kator-chat-send"

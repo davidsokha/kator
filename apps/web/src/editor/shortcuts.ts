@@ -72,6 +72,7 @@ export interface ShortcutKeyEventLike {
   readonly ctrlKey?: boolean;
   readonly metaKey?: boolean;
   readonly altKey?: boolean;
+  readonly isComposing?: boolean;
   readonly defaultPrevented?: boolean;
   readonly repeat?: boolean;
   readonly target?: EventTarget | ShortcutTargetLike | null;
@@ -217,24 +218,69 @@ export function isPlayPauseKey(
   return true;
 }
 
+function isLatinKey(key: string): boolean {
+  return key.length === 1 && /^[\u0020-\u007e]$/.test(key);
+}
+
+/**
+ * Resolves a physical keyboard code fallback when OS layouts (e.g. Khmer Unicode) emit non-Latin
+ * characters outside text fields. Latin layouts keep `event.key` priority (QWERTZ/AZERTY safe).
+ */
+export function resolveLogicalKey(
+  event: Pick<ShortcutKeyEventLike, 'key' | 'code' | 'shiftKey'>,
+): string {
+  if (isLatinKey(event.key) || event.key.length > 1) return event.key;
+  switch (event.code) {
+    case 'KeyI':
+      return 'i';
+    case 'KeyS':
+      return 's';
+    case 'KeyQ':
+      return 'q';
+    case 'KeyW':
+      return 'w';
+    case 'KeyZ':
+      return 'z';
+    case 'KeyY':
+      return 'y';
+    case 'BracketLeft':
+      return '[';
+    case 'BracketRight':
+      return ']';
+    case 'Backslash':
+      return '\\';
+    case 'Comma':
+      return event.shiftKey ? '<' : ',';
+    case 'Period':
+      return event.shiftKey ? '>' : '.';
+    case 'Equal':
+      return '=';
+    case 'Minus':
+      return '-';
+    default:
+      return event.key;
+  }
+}
+
 /** Resolves a keyboard event into a transient WorkspaceAction without overriding OS shortcuts. */
 export function resolveEditorShortcut(
   event: ShortcutKeyEventLike,
   context: ShortcutContext,
 ): WorkspaceAction | null {
-  if (event.defaultPrevented) return null;
+  if (event.defaultPrevented || event.isComposing) return null;
   if (event.altKey || event.ctrlKey || event.metaKey) return null;
-  const effectiveKey = event.code === 'Space' && event.key === ' ' ? 'Space' : event.key;
+  const logicalKey = resolveLogicalKey(event);
+  const effectiveKey = event.code === 'Space' && event.key === ' ' ? 'Space' : logicalKey;
   if (shouldSuppressShortcut(event.target, effectiveKey)) return null;
 
   const { state, fpsNumerator, fpsDenominator, projectDuration } = context;
   const framesPerSecond = Math.max(1, Math.round(fpsNumerator / fpsDenominator));
 
-  if (event.key === ' ' || event.code === 'Space') {
+  if (logicalKey === ' ' || event.code === 'Space') {
     return { type: 'toggle_playing' };
   }
 
-  if (event.key === 'Escape') {
+  if (logicalKey === 'Escape') {
     if (state.isPlaying) {
       return { type: 'toggle_playing', playing: false };
     }
@@ -244,7 +290,7 @@ export function resolveEditorShortcut(
     return null;
   }
 
-  if (event.key === 'ArrowLeft') {
+  if (logicalKey === 'ArrowLeft') {
     return {
       type: 'step_playhead_frames',
       frames: event.shiftKey ? -framesPerSecond : -1,
@@ -254,7 +300,7 @@ export function resolveEditorShortcut(
     };
   }
 
-  if (event.key === 'ArrowRight') {
+  if (logicalKey === 'ArrowRight') {
     return {
       type: 'step_playhead_frames',
       frames: event.shiftKey ? framesPerSecond : 1,
@@ -264,37 +310,37 @@ export function resolveEditorShortcut(
     };
   }
 
-  if (event.key === 'Home') {
+  if (logicalKey === 'Home') {
     return {
       type: 'set_playhead',
       time: createRationalTime('0', fpsNumerator, fpsDenominator),
     };
   }
 
-  if (event.key === 'End') {
+  if (logicalKey === 'End') {
     return {
       type: 'set_playhead',
       time: projectDuration,
     };
   }
 
-  if (event.key === '[') {
+  if (logicalKey === '[') {
     return { type: 'toggle_media_collapsed' };
   }
 
-  if (event.key === ']') {
+  if (logicalKey === ']') {
     return { type: 'toggle_inspector_collapsed' };
   }
 
-  if (event.key === '\\') {
+  if (logicalKey === '\\') {
     return { type: 'toggle_agent_collapsed' };
   }
 
-  if (event.key === '+' || event.key === '=') {
+  if (logicalKey === '+' || logicalKey === '=') {
     return { type: 'step_timeline_zoom', delta: 12 };
   }
 
-  if (event.key === '-' || event.key === '_') {
+  if (logicalKey === '-' || logicalKey === '_') {
     return { type: 'step_timeline_zoom', delta: -12 };
   }
 
@@ -311,19 +357,20 @@ export function resolveEditShortcut(
   fpsNumerator: number,
   fpsDenominator: number,
 ): EditIntent | null {
-  if (event.defaultPrevented || event.ctrlKey || event.metaKey) return null;
-  if (shouldSuppressShortcut(event.target, event.key)) return null;
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey) return null;
+  const logicalKey = resolveLogicalKey(event);
+  if (shouldSuppressShortcut(event.target, logicalKey)) return null;
   if (event.altKey) return null;
-  if (event.key === 'Delete' || event.key === 'Backspace')
+  if (logicalKey === 'Delete' || logicalKey === 'Backspace')
     return event.repeat ? null : { kind: 'remove' };
   const second = Math.max(1, Math.round(fpsNumerator / fpsDenominator));
   // Comma and period nudge by a frame; with Shift they arrive as < and > and nudge by a second.
-  if (event.key === ',') return { kind: 'nudge', frames: -1 };
-  if (event.key === '.') return { kind: 'nudge', frames: 1 };
-  if (event.key === '<') return { kind: 'nudge', frames: -second };
-  if (event.key === '>') return { kind: 'nudge', frames: second };
+  if (logicalKey === ',') return { kind: 'nudge', frames: -1 };
+  if (logicalKey === '.') return { kind: 'nudge', frames: 1 };
+  if (logicalKey === '<') return { kind: 'nudge', frames: -second };
+  if (logicalKey === '>') return { kind: 'nudge', frames: second };
   if (event.shiftKey) return null;
-  const key = event.key.toLowerCase();
+  const key = logicalKey.toLowerCase();
   if (key === 'i') return { kind: 'insert_media' };
   if (key === 's') return { kind: 'split' };
   if (key === 'q') return { kind: 'trim_to_playhead', edge: 'start' };

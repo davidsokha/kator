@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProxyPreparationStatus } from '../agent-client.js';
+import { translate, useI18n, type MessageKey, type SupportedLocale } from '../i18n/index.js';
 import { Button, InlineError, Progress } from '../ui/primitives.js';
 
 /**
@@ -215,70 +216,80 @@ export function useProxyPreparation(
   };
 }
 
-const PHASE_TEXT: Readonly<Record<string, string>> = {
-  idle: 'Starting the preview',
-  queued: 'Waiting for other media work to finish',
-  preparing: 'Checking the original and the free space',
-  generating: 'Making the preview',
-  verifying: 'Checking the preview',
+const PHASE_KEYS: Readonly<Record<string, MessageKey>> = {
+  idle: 'proxy.phase.idle',
+  queued: 'proxy.phase.queued',
+  preparing: 'proxy.phase.preparing',
+  generating: 'proxy.phase.generating',
+  verifying: 'proxy.phase.verifying',
 };
 
 /** What a queued preview is waiting behind, by the server's closed set of job kinds. */
-const WAITING_TEXT: Readonly<Record<string, string>> = {
-  preview: 'Waiting for another preview to finish',
-  'contact-sheet': 'Waiting for scrubbing thumbnails to finish',
-  'frame-sheet': 'Waiting for frame thumbnails to finish',
-  'title-card': 'Waiting for a title card to finish',
-  caption: 'Waiting for a caption to finish',
-  waveform: 'Waiting for an audio waveform to finish',
-  'audio-extraction': 'Waiting for audio extraction to finish',
-  subtitles: 'Waiting for subtitle extraction to finish',
+const WAITING_KEYS: Readonly<Record<string, MessageKey>> = {
+  preview: 'proxy.wait.preview',
+  'contact-sheet': 'proxy.wait.contactSheet',
+  'frame-sheet': 'proxy.wait.frameSheet',
+  'title-card': 'proxy.wait.titleCard',
+  caption: 'proxy.wait.caption',
+  waveform: 'proxy.wait.waveform',
+  'audio-extraction': 'proxy.wait.audioExtraction',
+  subtitles: 'proxy.wait.subtitles',
 };
 
 /** The line under the clip name while its preview is on its way. */
-export function proxyPhaseText(status: ProxyPreparationStatus | undefined): string {
+export function proxyPhaseText(
+  status: ProxyPreparationStatus | undefined,
+  locale: SupportedLocale = 'en',
+): string {
   const state = status?.state ?? 'idle';
   if (state === 'queued' && status?.waitingFor) {
-    return WAITING_TEXT[status.waitingFor] ?? PHASE_TEXT['queued']!;
+    const waitingKey = WAITING_KEYS[status.waitingFor];
+    return translate(locale, waitingKey ?? 'proxy.phase.queued');
   }
-  return PHASE_TEXT[state] ?? PHASE_TEXT['idle']!;
+  const phaseKey = PHASE_KEYS[state];
+  return translate(locale, phaseKey ?? 'proxy.phase.idle');
 }
 
 /** Plain wording for each closed failure code; no file names or paths. */
-export function proxyFailureText(status: ProxyPreparationStatus): string {
+export function proxyFailureText(
+  status: ProxyPreparationStatus,
+  locale: SupportedLocale = 'en',
+): string {
   const profileHint =
     status.cacheFallbackReason === 'RAM_BACKED_LOCATION'
-      ? ' The extended cache was not used because its folder is in memory; choose a folder on disk with KATOR_MEDIA_CACHE_DIR.'
+      ? translate(locale, 'proxy.cacheHint.ram')
       : status.cacheFallbackReason === 'INSIDE_PROJECT_FOLDER'
-        ? ' The extended cache was not used because its folder is inside the project; choose another with KATOR_MEDIA_CACHE_DIR.'
+        ? translate(locale, 'proxy.cacheHint.insideProject')
         : status.cacheFallbackReason === 'LOCATION_UNAVAILABLE'
-          ? ' The extended cache was not used because its folder could not be created.'
+          ? translate(locale, 'proxy.cacheHint.unavailable')
           : '';
   switch (status.error) {
     case 'DERIVED_ARTIFACT_TOO_LARGE':
     case 'PROXY_ESTIMATE_EXCEEDS_CAPACITY':
-      return `This source is too long for the preview cache.${
+      return translate(
+        locale,
         status.cacheProfile === 'standard'
-          ? ' Start Kator with KATOR_MEDIA_CACHE_PROFILE=extended to allow 2 GiB.'
-          : ' Free some space or edit a shorter source.'
-      }${profileHint}`;
+          ? 'proxy.err.tooLargeStandard'
+          : 'proxy.err.tooLargeExtended',
+        { hint: profileHint },
+      );
     case 'INSUFFICIENT_DISK_SPACE':
     case 'INSUFFICIENT_CACHE_BUDGET':
-      return 'There is not enough free disk space for the preview. Free some space and try again.';
+      return translate(locale, 'proxy.err.diskSpace');
     case 'MEDIA_JOB_QUEUE_FULL':
-      return 'Too many previews are waiting. Try again in a moment.';
+      return translate(locale, 'proxy.err.queueFull');
     case 'ORIGINAL_MEDIA_CHANGED':
-      return 'The original file changed since it was imported, so Kator will not preview it.';
+      return translate(locale, 'proxy.err.originalChanged');
     case 'UNSUPPORTED_NONZERO_START_TIME':
     case 'UNSUPPORTED_AUDIO_START_OFFSET':
     case 'SOURCE_TIMING_UNAVAILABLE':
     case 'UNSUPPORTED_VFR_TIMING':
-      return 'This file has timing Kator cannot reproduce exactly, so it is not previewed.';
+      return translate(locale, 'proxy.err.timingUnsupported');
     case 'AUDIO_CHOICE_REQUIRED':
     case 'AUDIO_SELECTION_INVALID':
-      return 'This file has several audio tracks. Choose one in the inspector, and the preview starts.';
+      return translate(locale, 'proxy.err.audioChoice');
     default:
-      return 'Kator could not prepare a preview of this file. The file may use a format Kator cannot decode, or may have moved.';
+      return translate(locale, 'proxy.err.generic');
   }
 }
 
@@ -301,6 +312,7 @@ export function ProxyPreparationPanel({
   readonly onCancel: () => void;
   readonly onRetry: () => void;
 }) {
+  const { locale, t } = useI18n();
   const answered = status !== undefined;
   const [graceOver, setGraceOver] = useState(answered);
   useEffect(() => {
@@ -330,28 +342,30 @@ export function ProxyPreparationPanel({
       <strong title={label}>{label}</strong>
       {state === 'failed' && status ? (
         <>
-          <InlineError>{proxyFailureText(status)}</InlineError>
+          <InlineError>{proxyFailureText(status, locale)}</InlineError>
           <Button size="sm" onClick={onRetry}>
-            Try again
+            {t('proxy.tryAgain')}
           </Button>
         </>
       ) : state === 'cancelled' ? (
         <>
-          <span className="kator-muted">Preview preparation was stopped.</span>
+          <span className="kator-muted">{t('proxy.stopped')}</span>
           <Button size="sm" onClick={onRetry}>
-            Start again
+            {t('proxy.startAgain')}
           </Button>
         </>
       ) : (
         <>
-          <span className="kator-muted">{proxyPhaseText(status)}. You can keep editing.</span>
+          <span className="kator-muted">
+            {t('proxy.keepEditing', { phase: proxyPhaseText(status, locale) })}
+          </span>
           <Progress
-            ariaLabel="Preview preparation"
+            ariaLabel={t('proxy.progressAria')}
             value={typeof progress === 'number' ? progress * 100 : null}
           />
           {waiting ? (
             <Button size="sm" variant="secondary" onClick={onCancel}>
-              Stop
+              {t('proxy.stop')}
             </Button>
           ) : null}
         </>

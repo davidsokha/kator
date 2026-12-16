@@ -1,6 +1,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { ClipFraming, ClipMask } from '@kator/contracts';
 import { DEFAULT_FRAMING, FRAMING_ZOOM_MIN, MASK_MIN_SIDE } from '@kator/core';
+import { useI18n } from '../i18n/index.js';
 import { pictureRect, rectStyle, visibleRect } from './picture-layout.js';
 import type { MediaItemView, StageSize, TimelineClipView } from './workspace-store.js';
 
@@ -87,6 +88,7 @@ export function PreviewTransform({
   readonly stage: StageSize;
   readonly handlers: ClipEditHandlers;
 }) {
+  const { t } = useI18n();
   const rootRef = useRef<HTMLDivElement | null>(null);
   /** What is being dragged: the picture, or a covered area by its number. */
   const [active, setActive] = useState<'picture' | number | null>(null);
@@ -154,7 +156,7 @@ export function PreviewTransform({
       ref={rootRef}
       className="kator-transform"
       data-transform-clip={clip.id}
-      title="Drag to reframe"
+      title={t('transform.reframeTitle')}
       onPointerDown={(event) => {
         const box = stageBox();
         startDrag(
@@ -187,7 +189,7 @@ export function PreviewTransform({
             <div
               key={index}
               className="kator-transform__mask"
-              title="Drag to move this covered area"
+              title={t('transform.maskTitle')}
               style={{
                 left: `${String(mask.x * 100)}%`,
                 top: `${String(mask.y * 100)}%`,
@@ -217,7 +219,7 @@ export function PreviewTransform({
             key={corner}
             className={`kator-transform__corner kator-transform__corner--${corner}`}
             data-picture-corner={corner}
-            title="Drag to zoom"
+            title={t('transform.zoomTitle')}
             onPointerDown={(event) => {
               const box = stageBox();
               const from = {
