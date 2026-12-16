@@ -470,6 +470,8 @@ export function App() {
             saveReview: (id, version, edits) =>
               client.saveTranscriptReview(transcriptProjectId, id, version, edits),
             ocrReadiness: () => client.getOcrReadiness(),
+            ocrSample: (assetId, input) =>
+              client.recognizeOcrSample(transcriptProjectId, assetId, input),
           }
         : undefined,
     [client, transcriptProjectId],

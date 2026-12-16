@@ -46,6 +46,17 @@ struct OcrOutput {
     cues: Vec<SubtitleCue>,
 }
 
+#[derive(Serialize)]
+struct OcrSampleOutput {
+    status: String,
+    sample_text: String,
+    sample_confidence: Option<f32>,
+    frames_decoded: usize,
+    ocr_calls: usize,
+    load_s: f64,
+    total_s: f64,
+}
+
 fn is_valid_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -56,7 +67,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("read failed: {e}"))?;
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("read failed: {e}"))?;
         if n == 0 {
             break;
         }
@@ -140,7 +153,11 @@ fn subtitle_signature(bgr: &[u8], w: usize, h: usize) -> Vec<u8> {
 }
 
 fn sig_mad(a: &[u8], b: &[u8]) -> f32 {
-    let sum: u64 = a.iter().zip(b.iter()).map(|(&x, &y)| (x as i32 - y as i32).unsigned_abs() as u64).sum();
+    let sum: u64 = a
+        .iter()
+        .zip(b.iter())
+        .map(|(&x, &y)| (x as i32 - y as i32).unsigned_abs() as u64)
+        .sum();
     (sum as f64 / a.len().max(1) as f64) as f32
 }
 
@@ -160,11 +177,20 @@ fn bilinear_sample(bgr: &[u8], w: usize, h: usize, fx: f32, fy: f32, c: usize) -
     top * (1.0 - dy) + bot * dy
 }
 
-fn detect_boxes(det_sess: &mut Session, bgr: &[u8], w: usize, h: usize) -> Vec<(usize, usize, usize, usize)> {
+fn detect_boxes(
+    det_sess: &mut Session,
+    bgr: &[u8],
+    w: usize,
+    h: usize,
+) -> Vec<(usize, usize, usize, usize)> {
     // Resize to multiples of 32 (max side <= 960)
     let limit = 960.0f32;
     let max_side = w.max(h) as f32;
-    let ratio = if max_side > limit { limit / max_side } else { 1.0 };
+    let ratio = if max_side > limit {
+        limit / max_side
+    } else {
+        1.0
+    };
     let rw = (((w as f32 * ratio) / 32.0).round() as usize * 32).max(32);
     let rh = (((h as f32 * ratio) / 32.0).round() as usize * 32).max(32);
 
@@ -231,8 +257,12 @@ fn detect_boxes(det_sess: &mut Session, bgr: &[u8], w: usize, h: usize) -> Vec<(
                 let pad_x = (bh * 0.45).max(4.0);
                 let x0 = (((min_x as f32 - pad_x).max(0.0)) * (w as f32 / rw as f32)) as usize;
                 let y0 = (((min_y as f32 - pad_y).max(0.0)) * (h as f32 / rh as f32)) as usize;
-                let x1 = ((((max_x as f32 + pad_x).min(rw as f32)) * (w as f32 / rw as f32)).ceil() as usize).min(w);
-                let y1 = ((((max_y as f32 + pad_y).min(rh as f32)) * (h as f32 / rh as f32)).ceil() as usize).min(h);
+                let x1 = ((((max_x as f32 + pad_x).min(rw as f32)) * (w as f32 / rw as f32)).ceil()
+                    as usize)
+                    .min(w);
+                let y1 = ((((max_y as f32 + pad_y).min(rh as f32)) * (h as f32 / rh as f32)).ceil()
+                    as usize)
+                    .min(h);
                 if x1 > x0 + 4 && y1 > y0 + 4 && bw > 2.0 {
                     boxes.push((x0, y0, x1, y1));
                 }
@@ -244,7 +274,14 @@ fn detect_boxes(det_sess: &mut Session, bgr: &[u8], w: usize, h: usize) -> Vec<(
     boxes
 }
 
-fn recognize_crop(rec_sess: &mut Session, dict: &[String], bgr: &[u8], w: usize, h: usize, b: (usize, usize, usize, usize)) -> (String, f32) {
+fn recognize_crop(
+    rec_sess: &mut Session,
+    dict: &[String],
+    bgr: &[u8],
+    w: usize,
+    h: usize,
+    b: (usize, usize, usize, usize),
+) -> (String, f32) {
     let (x0, y0, x1, y1) = b;
     let cw = x1 - x0;
     let ch = y1 - y0;
@@ -285,7 +322,7 @@ fn recognize_crop(rec_sess: &mut Session, dict: &[String], bgr: &[u8], w: usize,
             }
         }
         // Softmax probability of best token if logits are unnormalized; PaddleOCR rec outputs softmax probs
-        let prob = if best_v >= 0.0 && best_v <= 1.0001 {
+        let prob = if (0.0..=1.0001).contains(&best_v) {
             best_v
         } else {
             let sum_exp: f32 = row.iter().map(|&v| (v - best_v).exp()).sum();
@@ -300,8 +337,37 @@ fn recognize_crop(rec_sess: &mut Session, dict: &[String], bgr: &[u8], w: usize,
         }
         prev_idx = best_i;
     }
-    let mean_conf = if conf_cnt > 0 { conf_sum / conf_cnt as f32 } else { 0.0 };
+    let mean_conf = if conf_cnt > 0 {
+        conf_sum / conf_cnt as f32
+    } else {
+        0.0
+    };
     (text.trim().to_string(), mean_conf)
+}
+
+fn recognize_region(
+    det_sess: &mut Session,
+    rec_sess: &mut Session,
+    dict: &[String],
+    bgr: &[u8],
+    w: usize,
+    h: usize,
+) -> (String, f32) {
+    let boxes = detect_boxes(det_sess, bgr, w, h);
+    let mut parts = Vec::new();
+    let mut c_sum = 0.0f32;
+    let mut c_cnt = 0usize;
+    for b in boxes {
+        let (txt, conf) = recognize_crop(rec_sess, dict, bgr, w, h, b);
+        if conf >= 0.65 && !txt.is_empty() {
+            parts.push(txt);
+            c_sum += conf;
+            c_cnt += 1;
+        }
+    }
+    let text = parts.join("");
+    let conf = if c_cnt > 0 { c_sum / c_cnt as f32 } else { 0.0 };
+    (text, conf)
 }
 
 fn norm_zh(s: &str) -> String {
@@ -348,10 +414,14 @@ fn parse_showinfo_pts_ms(line: &str) -> Option<u64> {
 fn probe_stream_end_ms(input: &Path, ffprobe_bin: &str) -> Option<u64> {
     let out = Command::new(ffprobe_bin)
         .args([
-            "-v", "error",
-            "-select_streams", "v:0",
-            "-show_entries", "stream=start_time,duration:format=start_time,duration",
-            "-of", "json",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=start_time,duration:format=start_time,duration",
+            "-of",
+            "json",
             input.to_str()?,
         ])
         .output()
@@ -361,12 +431,21 @@ fn probe_stream_end_ms(input: &Path, ffprobe_bin: &str) -> Option<u64> {
     }
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let parse_f = |obj: &serde_json::Value, key: &str| -> Option<f64> {
-        obj.get(key)?.as_str()?.parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0)
+        obj.get(key)?
+            .as_str()?
+            .parse::<f64>()
+            .ok()
+            .filter(|x| x.is_finite() && *x >= 0.0)
     };
     let s0 = v.get("streams").and_then(|s| s.get(0));
     let fmt = v.get("format");
-    let start = s0.and_then(|o| parse_f(o, "start_time")).or_else(|| fmt.and_then(|o| parse_f(o, "start_time"))).unwrap_or(0.0);
-    let dur = s0.and_then(|o| parse_f(o, "duration")).or_else(|| fmt.and_then(|o| parse_f(o, "duration")))?;
+    let start = s0
+        .and_then(|o| parse_f(o, "start_time"))
+        .or_else(|| fmt.and_then(|o| parse_f(o, "start_time")))
+        .unwrap_or(0.0);
+    let dur = s0
+        .and_then(|o| parse_f(o, "duration"))
+        .or_else(|| fmt.and_then(|o| parse_f(o, "duration")))?;
     Some(((start + dur) * 1000.0).round() as u64)
 }
 
@@ -376,7 +455,10 @@ fn parse_strict_usize(val: &str, name: &str, min: usize, max: usize, require_eve
         std::process::exit(2);
     });
     if parsed < min || parsed > max || (require_even && parsed % 2 != 0) {
-        eprintln!("ERROR: {name} out of range ({min}..={max}{}), got {parsed}", if require_even { ", even" } else { "" });
+        eprintln!(
+            "ERROR: {name} out of range ({min}..={max}{}), got {parsed}",
+            if require_even { ", even" } else { "" }
+        );
         std::process::exit(2);
     }
     parsed
@@ -406,6 +488,131 @@ fn parse_strict_f32(val: &str, name: &str, min: f32, max: f32) -> f32 {
     parsed
 }
 
+fn parse_strict_u64(val: &str, name: &str, max: u64) -> u64 {
+    let parsed = val.parse::<u64>().unwrap_or_else(|_| {
+        eprintln!("ERROR: {name} must be an integer in 0..={max}, got '{val}'");
+        std::process::exit(2);
+    });
+    if parsed > max {
+        eprintln!("ERROR: {name} out of range (0..={max}), got {parsed}");
+        std::process::exit(2);
+    }
+    parsed
+}
+
+fn parse_roi(val: &str, width: usize, height: usize) -> (usize, usize, usize, usize) {
+    let parts: Vec<&str> = val.split(',').collect();
+    if parts.len() != 4 {
+        eprintln!("ERROR: --roi must be x,y,w,h, got '{val}'");
+        std::process::exit(2);
+    }
+    let parse = |raw: &str, name: &str| -> usize {
+        raw.parse::<usize>().unwrap_or_else(|_| {
+            eprintln!("ERROR: --roi {name} must be a non-negative integer, got '{raw}'");
+            std::process::exit(2);
+        })
+    };
+    let x = parse(parts[0], "x");
+    let y = parse(parts[1], "y");
+    let w = parse(parts[2], "w");
+    let h = parse(parts[3], "h");
+    if w < 2 || h < 2 || x + w > width || y + h > height {
+        eprintln!(
+            "ERROR: --roi {x},{y},{w},{h} must fit inside {width}x{height} with at least 2x2 pixels"
+        );
+        std::process::exit(2);
+    }
+    (x, y, w, h)
+}
+
+fn decode_sample_frame(
+    ffmpeg_bin: &str,
+    input: &Path,
+    sample_ms: u64,
+    roi: (usize, usize, usize, usize),
+) -> Result<Vec<u8>, String> {
+    let (x, y, w, h) = roi;
+    let frame_bytes = w
+        .checked_mul(h)
+        .and_then(|px| px.checked_mul(3))
+        .ok_or_else(|| "sample frame size overflow".to_string())?;
+    let seconds = format!("{:.3}", sample_ms as f64 / 1000.0);
+    let input_text = input
+        .to_str()
+        .ok_or_else(|| "input path is not valid UTF-8".to_string())?;
+    let crop = format!("crop={w}:{h}:{x}:{y}");
+    let mut child = Command::new(ffmpeg_bin)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-ss",
+            &seconds,
+            "-i",
+            input_text,
+            "-frames:v",
+            "1",
+            "-vf",
+            &crop,
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgr24",
+            "-",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to spawn sample decoder '{ffmpeg_bin}': {e}"))?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "sample stdout missing".to_string())?;
+    let mut frame = vec![0u8; frame_bytes];
+    let mut filled = 0usize;
+    while filled < frame_bytes {
+        match stdout.read(&mut frame[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) => return Err(format!("sample decoder read failed: {e}")),
+        }
+    }
+    drop(stdout);
+    let status = child
+        .wait()
+        .map_err(|e| format!("failed waiting for sample decoder: {e}"))?;
+    if !status.success() {
+        return Err(format!(
+            "sample decoder exited with status {:?}",
+            status.code()
+        ));
+    }
+    if filled < frame_bytes {
+        return Err("sample decoder produced no complete frame".to_string());
+    }
+    Ok(frame)
+}
+
+fn publish_exclusive<T: Serialize>(out_json: &Path, value: &T) {
+    if let Some(parent) = out_json.parent() {
+        fs::create_dir_all(parent).expect("create parent dir");
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let stage = out_json.with_extension(format!("stage-{}-{nanos}.json", std::process::id()));
+    let body = serde_json::to_string_pretty(value).unwrap();
+    fs::write(&stage, &body).expect("write staging json");
+    if let Err(e) = fs::hard_link(&stage, out_json) {
+        let _ = fs::remove_file(&stage);
+        eprintln!("ERROR: exclusive publication to {:?} failed: {e}", out_json);
+        std::process::exit(6);
+    }
+    let _ = fs::remove_file(&stage);
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut det_path: Option<PathBuf> = None;
@@ -425,6 +632,8 @@ fn main() {
     let mut threads: usize = 8;
     let mut cancel_file: Option<PathBuf> = None;
     let mut check_runtime = false;
+    let mut roi_arg: Option<String> = None;
+    let mut sample_ms: Option<u64> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -448,13 +657,32 @@ fn main() {
             "--output" => out_json = Some(PathBuf::from(next_val(&mut i, "--output"))),
             "--ffmpeg-bin" => ffmpeg_bin = next_val(&mut i, "--ffmpeg-bin"),
             "--ffprobe-bin" => ffprobe_bin = next_val(&mut i, "--ffprobe-bin"),
-            "--width" => width = parse_strict_usize(&next_val(&mut i, "--width"), "--width", 16, 8192, true),
-            "--height" => height = parse_strict_usize(&next_val(&mut i, "--height"), "--height", 16, 8192, true),
+            "--width" => {
+                width = parse_strict_usize(&next_val(&mut i, "--width"), "--width", 16, 8192, true)
+            }
+            "--height" => {
+                height =
+                    parse_strict_usize(&next_val(&mut i, "--height"), "--height", 16, 8192, true)
+            }
             "--fps" => fps = parse_strict_u32(&next_val(&mut i, "--fps"), "--fps", 1, 60),
-            "--threshold" => threshold = parse_strict_f32(&next_val(&mut i, "--threshold"), "--threshold", 0.0, 255.0),
-            "--threads" => threads = parse_strict_usize(&next_val(&mut i, "--threads"), "--threads", 1, 64, false),
+            "--threshold" => {
+                threshold =
+                    parse_strict_f32(&next_val(&mut i, "--threshold"), "--threshold", 0.0, 255.0)
+            }
+            "--threads" => {
+                threads =
+                    parse_strict_usize(&next_val(&mut i, "--threads"), "--threads", 1, 64, false)
+            }
             "--cancel-file" => cancel_file = Some(PathBuf::from(next_val(&mut i, "--cancel-file"))),
             "--check-runtime" => check_runtime = true,
+            "--roi" => roi_arg = Some(next_val(&mut i, "--roi")),
+            "--sample-ms" => {
+                sample_ms = Some(parse_strict_u64(
+                    &next_val(&mut i, "--sample-ms"),
+                    "--sample-ms",
+                    7 * 24 * 60 * 60 * 1000,
+                ))
+            }
             other => {
                 eprintln!("ERROR: unknown CLI argument: {other}");
                 std::process::exit(2);
@@ -485,14 +713,20 @@ fn main() {
         Some(dict_sha),
         Some(input_mp4),
         Some(out_json),
-    ) = (det_path, det_sha, rec_path, rec_sha, dict_path, dict_sha, input_mp4, out_json)
+    ) = (
+        det_path, det_sha, rec_path, rec_sha, dict_path, dict_sha, input_mp4, out_json,
+    )
     else {
-        eprintln!("Usage: kator-ppocrv6-worker --det <onnx> --det-sha256 <hex> --rec <onnx> --rec-sha256 <hex> --dict <txt> --dict-sha256 <hex> --input <mp4> --output <json> [--ffmpeg-bin <ffmpeg>] [--ffprobe-bin <ffprobe>] [--check-runtime]");
+        eprintln!("Usage: kator-ppocrv6-worker --det <onnx> --det-sha256 <hex> --rec <onnx> --rec-sha256 <hex> --dict <txt> --dict-sha256 <hex> --input <mp4> --output <json> [--ffmpeg-bin <ffmpeg>] [--ffprobe-bin <ffprobe>] [--roi <x,y,w,h>] [--sample-ms <ms>] [--check-runtime]");
         std::process::exit(2);
     };
 
     // Mandatory 64-hex SHA-256 verification for det, rec, AND dictionary before loading
-    for (label, p, exp) in [("det", &det_path, &det_sha), ("rec", &rec_path, &rec_sha), ("dict", &dict_path, &dict_sha)] {
+    for (label, p, exp) in [
+        ("det", &det_path, &det_sha),
+        ("rec", &rec_path, &rec_sha),
+        ("dict", &dict_path, &dict_sha),
+    ] {
         if !is_valid_sha256_hex(exp) {
             eprintln!("ERROR: invalid 64-hex SHA-256 for {label}");
             std::process::exit(3);
@@ -508,7 +742,10 @@ fn main() {
     }
 
     if out_json.exists() {
-        eprintln!("ERROR: output file already exists: {:?}; refusing to overwrite", out_json);
+        eprintln!(
+            "ERROR: output file already exists: {:?}; refusing to overwrite",
+            out_json
+        );
         std::process::exit(6);
     }
 
@@ -536,11 +773,63 @@ fn main() {
         .expect("load rec onnx");
     let load_s = t_ld.elapsed().as_secs_f64();
 
-    // Stream ROI frames from FFmpeg (O(1) single-frame buffer + O(1) incremental cue collapser)
-    let y0 = ((height as f32 * 0.72) as usize) & !1;
-    let ch = ((height as f32 * 0.24) as usize) & !1;
-    let frame_bytes = width * ch * 3;
+    let roi = match roi_arg {
+        Some(spec) => parse_roi(&spec, width, height),
+        None => {
+            let y0 = ((height as f32 * 0.72) as usize) & !1;
+            let ch = ((height as f32 * 0.24) as usize) & !1;
+            if ch < 2 {
+                eprintln!("ERROR: default subtitle band is empty for height {height}");
+                std::process::exit(2);
+            }
+            (0, y0, width, ch)
+        }
+    };
+    let (roi_x, roi_y, roi_w, roi_h) = roi;
     let step_ms = (1000.0 / fps as f64).round() as u64;
+
+    if let Some(sample_ms) = sample_ms {
+        let t_run = Instant::now();
+        let frame =
+            decode_sample_frame(&ffmpeg_bin, &input_mp4, sample_ms, roi).unwrap_or_else(|e| {
+                eprintln!("ERROR: {e}");
+                std::process::exit(5);
+            });
+        let (raw_text, raw_conf) =
+            recognize_region(&mut det_sess, &mut rec_sess, &dict, &frame, roi_w, roi_h);
+        let text = raw_text.trim().to_string();
+        let has_text = !text.is_empty();
+        let rep = OcrSampleOutput {
+            status: "ok".to_string(),
+            sample_text: text,
+            sample_confidence: if has_text {
+                Some((raw_conf * 10000.0).round() / 10000.0)
+            } else {
+                None
+            },
+            frames_decoded: 1,
+            ocr_calls: if has_text { 1 } else { 0 },
+            load_s: (load_s * 1000.0).round() / 1000.0,
+            total_s: (t_run.elapsed().as_secs_f64() * 1000.0).round() / 1000.0,
+        };
+        publish_exclusive(&out_json, &rep);
+        println!(
+            "{}",
+            serde_json::json!({
+                "status": rep.status,
+                "frames_decoded": rep.frames_decoded,
+                "ocr_calls": rep.ocr_calls,
+                "sample_text": rep.sample_text,
+                "sample_confidence": rep.sample_confidence,
+                "load_s": rep.load_s,
+                "total_s": rep.total_s
+            })
+        );
+        return;
+    }
+
+    // Stream ROI frames from FFmpeg (O(1) single-frame buffer + O(1) incremental cue collapser)
+    let frame_bytes = roi_w * roi_h * 3;
     let stream_end_ms = probe_stream_end_ms(&input_mp4, &ffprobe_bin);
 
     let t_run = Instant::now();
@@ -553,7 +842,7 @@ fn main() {
             "-i",
             input_mp4.to_str().unwrap(),
             "-vf",
-            &format!("fps={fps},crop={width}:{ch}:0:{y0},showinfo"),
+            &format!("fps={fps},crop={roi_w}:{roi_h}:{roi_x}:{roi_y},showinfo"),
             "-f",
             "rawvideo",
             "-pix_fmt",
@@ -676,7 +965,7 @@ fn main() {
         }
         frames_decoded += 1;
 
-        let sig = subtitle_signature(&frame_buf, width, ch);
+        let sig = subtitle_signature(&frame_buf, roi_w, roi_h);
         let active_cells = sig.iter().filter(|&&v| v > 25).count();
         let (cur_txt, cur_conf) = if active_cells < 12 {
             prev_sig = None;
@@ -689,20 +978,16 @@ fn main() {
                 Some(ref ps) => sig_mad(ps, &sig) >= threshold,
             };
             if run_ocr {
-                let boxes = detect_boxes(&mut det_sess, &frame_buf, width, ch);
-                let mut parts = Vec::new();
-                let mut c_sum = 0.0f32;
-                let mut c_cnt = 0usize;
-                for b in boxes {
-                    let (txt, conf) = recognize_crop(&mut rec_sess, &dict, &frame_buf, width, ch, b);
-                    if conf >= 0.65 && !txt.is_empty() {
-                        parts.push(txt);
-                        c_sum += conf;
-                        c_cnt += 1;
-                    }
-                }
-                last_txt = parts.join("");
-                last_conf = if c_cnt > 0 { c_sum / c_cnt as f32 } else { 0.0 };
+                let (txt, conf) = recognize_region(
+                    &mut det_sess,
+                    &mut rec_sess,
+                    &dict,
+                    &frame_buf,
+                    roi_w,
+                    roi_h,
+                );
+                last_txt = txt;
+                last_conf = conf;
                 ocr_calls += 1;
                 prev_sig = Some(sig);
             }
@@ -761,11 +1046,7 @@ fn main() {
 
     drop(stdout);
     done_flag.store(true, Ordering::SeqCst);
-    let child_status = child_arc
-        .lock()
-        .unwrap()
-        .take()
-        .map(|mut c| c.wait());
+    let child_status = child_arc.lock().unwrap().take().map(|mut c| c.wait());
     let _ = stderr_thread.join();
     if let Some(th) = cancel_thread {
         let _ = th.join();
@@ -802,8 +1083,15 @@ fn main() {
     }
     match child_status {
         Some(Ok(st)) if !st.success() => {
-            let tail = stderr_tail.lock().map(|v| v.join(" | ")).unwrap_or_default();
-            eprintln!("ERROR: decoder exited with status {:?}: {}", st.code(), tail);
+            let tail = stderr_tail
+                .lock()
+                .map(|v| v.join(" | "))
+                .unwrap_or_default();
+            eprintln!(
+                "ERROR: decoder exited with status {:?}: {}",
+                st.code(),
+                tail
+            );
             std::process::exit(5);
         }
         Some(Err(e)) => {
@@ -847,7 +1135,10 @@ fn main() {
     if let Some(parent) = out_json.parent() {
         fs::create_dir_all(parent).expect("create parent dir");
     }
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let stage = out_json.with_extension(format!("stage-{}-{nanos}.json", std::process::id()));
     let body = serde_json::to_string_pretty(&rep).unwrap();
     fs::write(&stage, &body).expect("write staging json");

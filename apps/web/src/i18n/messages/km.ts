@@ -993,9 +993,19 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transcript.ocr.problem.unavailable':
     'កម្មករ OCR ក្នុងម៉ាស៊ីនមិនអាចប្រើបានទេ។ សូមជួសជុល ឬដំឡើង Kator ឡើងវិញ រួចព្យាយាមម្ដងទៀត។',
   'transcript.ocr.hint':
-    'PP-OCRv6 Small អានអត្ថបទនៅផ្នែកខាងក្រោមនៃវីដេអូនេះ។ ពេលវេលាគឺប្រហាក់ប្រហែល; សូមពិនិត្យបន្ទាត់ទាំងនេះមុនពេលបន្ថែម។',
+    'PP-OCRv6 Small អានអត្ថបទក្នុងតំបន់អក្សររត់ដែលអ្នកជ្រើសនៅលើវីដេអូ។ អូសប្រអប់នៅលើមុខសាកល្បង ឬសាកល្បងស៊ុមមួយនៅពេលបច្ចុប្បន្ន មុនពេលអានវីដេអូទាំងមូល។ ពេលវេលាគឺប្រហាក់ប្រហែល; សូមពិនិត្យបន្ទាត់ទាំងនេះមុនពេលបន្ថែម។',
+  'transcript.ocr.regionBadge': 'តំបន់៖ {w}% × {h}%',
   'transcript.ocr.languageAria': 'ភាសា OCR',
+  'transcript.ocr.testSampleBtn': 'សាកល្បងនៅពេលបច្ចុប្បន្ន',
+  'transcript.ocr.testingSample': 'កំពុងអានគំរូ…',
+  'transcript.ocr.resetAreaBtn': 'កំណត់តំបន់ឡើងវិញ',
+  'transcript.ocr.sampleTitle': 'គំរូនៅ {time}',
+  'transcript.ocr.sampleConfidence': 'ភាពជឿជាក់ {percent}%',
+  'transcript.ocr.sampleEmpty': 'រកមិនឃើញអក្សរក្នុងតំបន់នេះនៅពេលនេះទេ។',
   'transcript.ocr.readBtn': 'អានអក្សររត់ដុតក្នុងវីដេអូ',
+  'preview.ocrRegionAria': 'តំបន់ OCR អក្សររត់',
+  'preview.ocrRegionLabel': 'អក្សររត់',
+  'preview.ocrRegionTitle': 'អូសដើម្បីផ្លាស់ទី · អូសជ្រុង ឬ Shift+សញ្ញាព្រួញដើម្បីប្តូរទំហំ · សញ្ញាព្រួញផ្លាស់ទី',
   'transcript.readingOcr': 'កំពុងអានអក្សររត់ដុតក្នុងវីដេអូ… ពិនិត្យបញ្ជីការងារនៅផ្នែកខាងលើដើម្បីបញ្ឈប់វា។',
   'transcript.error.OCR_MODEL_NOT_INSTALLED':
     'សូមដំឡើង PP-OCRv6 Small នៅក្នុងការកំណត់ → Local AI ជាមុនសិន។',
@@ -1009,6 +1019,9 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transcript.error.OCR_INVALID_OUTPUT': 'កម្មករ OCR ក្នុងម៉ាស៊ីនបានផ្ញើលទ្ធផលដែល Kator មិនអាចអានបាន។',
   'transcript.error.OCR_SOURCE_CHANGED': 'វីដេអូបានផ្លាស់ប្ដូរពេលកំពុងអានវា។',
   'transcript.error.OCR_NO_CUES': 'រកមិនឃើញអក្សររត់ដុតក្នុងផ្នែកខាងក្រោមនៃវីដេអូនេះទេ។',
+  'transcript.error.OCR_REGION_INVALID': 'តំបន់អក្សររត់មិនត្រឹមត្រូវទេ។ សូមផ្លាស់ទី ឬកំណត់វាឡើងវិញ រួចព្យាយាមម្ដងទៀត។',
+  'transcript.error.OCR_SAMPLE_TIME_INVALID':
+    'ពេលបច្ចុប្បន្នស្ថិតនៅក្រៅវីដេអូនេះ។ សូមផ្លាស់ទីវា រួចព្យាយាមម្ដងទៀត។',
   'transcript.error.TRANSCRIPT_STORAGE_UNAVAILABLE':
     'មិនអាចរក្សាទុកប្រតិចារឹកនៅលើកុំព្យូទ័រនេះបានទេ។ សូមបង្កើនទំហំទំនេរ រួចព្យាយាមម្ដងទៀត។',
 };

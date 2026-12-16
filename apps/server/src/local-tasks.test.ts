@@ -89,6 +89,26 @@ if (mode === 'invalid-output') {
   fs.writeFileSync(output, '{"status":"ok","frames_decoded":0,"ocr_calls":0,"cues":[]}');
   process.exit(0);
 }
+function writeSample(text, confidence, ocrCalls) {
+  fs.writeFileSync(output, JSON.stringify({
+    status: 'ok', frames_decoded: 1, ocr_calls: ocrCalls,
+    sample_text: text, sample_confidence: confidence, load_s: 0.1, total_s: 0.2,
+  }));
+}
+if (mode === 'sample-args') {
+  if (flags['--roi'] !== '64,180,320,90') process.exit(9);
+  if (flags['--sample-ms'] !== '2500') process.exit(9);
+  writeSample('hello', 0.75, 1);
+  process.exit(0);
+}
+if (mode === 'sample-empty') {
+  writeSample('', null, 0);
+  process.exit(0);
+}
+if (mode === 'sample-invalid') {
+  writeSample('broken', null, 1);
+  process.exit(0);
+}
 if (mode === 'unordered') {
   writeOutput([
     { start_ms: 2000, end_ms: 3000, text: 'second', confidence: 0.9 },
@@ -207,6 +227,56 @@ describe('LocalTaskSupervisor OCR worker supervision', () => {
     await supervisor.close();
   });
 
+  it('forwards the pixel ROI and sample time and validates one-frame sample output', async () => {
+    const root = tempDir('task-sample');
+    const request = await makeRequest(root, {
+      width: 640,
+      height: 360,
+      durationSeconds: 20,
+      region: { x: 10, y: 50, w: 50, h: 25 },
+      sampleAtMs: 2500,
+    });
+    const supervisor = supervisorFor(root, await writeWorker(root, 'sample-args'));
+    expect(await supervisor.submitOcr(request).settled).toEqual({
+      ok: true,
+      output: {
+        cues: [],
+        framesDecoded: 1,
+        ocrCalls: 1,
+        sample: { text: 'hello', confidence: 0.75 },
+      },
+    });
+    expect(supervisor.list().tasks[0]).toMatchObject({ state: 'completed', errorCode: null });
+    await supervisor.close();
+
+    const emptyRoot = tempDir('task-sample-empty');
+    const emptyRequest = await makeRequest(emptyRoot, { sampleAtMs: 0 });
+    const empty = supervisorFor(emptyRoot, await writeWorker(emptyRoot, 'sample-empty'));
+    expect(await empty.submitOcr(emptyRequest).settled).toEqual({
+      ok: true,
+      output: {
+        cues: [],
+        framesDecoded: 1,
+        ocrCalls: 0,
+        sample: { text: '', confidence: null },
+      },
+    });
+    await empty.close();
+
+    const invalidRoot = tempDir('task-sample-invalid');
+    const invalidRequest = await makeRequest(invalidRoot, { sampleAtMs: 0 });
+    const invalid = supervisorFor(invalidRoot, await writeWorker(invalidRoot, 'sample-invalid'));
+    expect(await invalid.submitOcr(invalidRequest).settled).toEqual({
+      ok: false,
+      errorCode: 'LOCAL_TASK_INVALID_OUTPUT',
+    });
+    expect(invalid.list().tasks[0]).toMatchObject({
+      state: 'failed',
+      errorCode: 'LOCAL_TASK_INVALID_OUTPUT',
+    });
+    await invalid.close();
+  });
+
   it('reports progress only from real worker progress lines', async () => {
     const root = tempDir('task-progress');
     const request = await makeRequest(root);
@@ -228,6 +298,19 @@ describe('LocalTaskSupervisor OCR worker supervision', () => {
     const worker = await writeWorker(root, 'success');
     const supervisor = supervisorFor(root, worker);
     expect(() => supervisor.submitOcr({ ...request, width: 1279 })).toThrow(LocalTaskError);
+    for (const invalid of [
+      { region: { x: -1, y: 0, w: 10, h: 10 } },
+      { region: { x: 0, y: 0, w: 0, h: 10 } },
+      { region: { x: 80, y: 0, w: 30, h: 10 } },
+      { region: { x: 0, y: 0, w: 10, h: '10' } },
+      { sampleAtMs: -1 },
+      { sampleAtMs: 1.5 },
+      { sampleAtMs: 20001 },
+    ]) {
+      expect(() =>
+        supervisor.submitOcr({ ...request, ...(invalid as Partial<OcrWorkerRequest>) }),
+      ).toThrow(expect.objectContaining({ code: 'LOCAL_TASK_INVALID_REQUEST' }));
+    }
     try {
       supervisor.submitOcr({
         ...request,

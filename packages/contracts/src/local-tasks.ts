@@ -38,6 +38,24 @@ export interface OcrReadiness {
   readonly workerProblem: OcrWorkerProblem | null;
 }
 
+/** Normalized percentage rectangle on the source picture (0..100, origin top-left). */
+export interface OcrRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** Default subtitle area: around the lower-centre subtitle band used by the design review. */
+export const DEFAULT_OCR_REGION: OcrRegion = { x: 29, y: 75, w: 42, h: 19 };
+
+export interface OcrSampleResult {
+  readonly atMs: number;
+  readonly region: OcrRegion;
+  readonly text: string;
+  readonly confidence: number | null;
+}
+
 export interface LocalTaskStatus {
   readonly taskId: string;
   readonly kind: LocalTaskKind;

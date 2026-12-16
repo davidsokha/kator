@@ -10,6 +10,8 @@ import type {
   LocalTaskStatus,
   LocalTasksResponse,
   OcrReadiness,
+  OcrRegion,
+  OcrSampleResult,
   PermissionRequestRecord,
   ProjectMetadata,
   ProposalRecord,
@@ -268,7 +270,11 @@ export type TranscriptSourceChoice =
       readonly offsetMs?: number | undefined;
     }
   | { readonly kind: 'embedded'; readonly streamIndex: number }
-  | { readonly kind: 'ocr'; readonly language?: string | undefined };
+  | {
+      readonly kind: 'ocr';
+      readonly language?: string | undefined;
+      readonly region?: OcrRegion | undefined;
+    };
 
 /** A refused RPC call, keeping the server's error code and HTTP status. */
 /** The stages of a preview proxy build as the server reports them. */
@@ -613,6 +619,24 @@ export class KatorAgentRpcClient {
           }
         : source;
     return this.request('POST', this.transcriptsPath(projectId), { assetId, source: wire });
+  }
+
+  /** Recognizes one frame from a chosen OCR region; nothing is stored. */
+  recognizeOcrSample(
+    projectId: string,
+    assetId: string,
+    input: {
+      readonly atMs: number;
+      readonly region: OcrRegion;
+      readonly language?: string | undefined;
+    },
+  ): Promise<OcrSampleResult> {
+    return this.request('POST', `${this.transcriptsPath(projectId)}/ocr-sample`, {
+      assetId,
+      atMs: input.atMs,
+      region: input.region,
+      ...(input.language ? { language: input.language } : {}),
+    });
   }
 
   getTranscriptReview(

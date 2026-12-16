@@ -81,6 +81,8 @@ export const SUBTITLE_ERROR_STATUS: Readonly<Record<SubtitleAcquisitionErrorCode
   OCR_INVALID_OUTPUT: 422,
   OCR_SOURCE_CHANGED: 409,
   OCR_NO_CUES: 422,
+  OCR_REGION_INVALID: 400,
+  OCR_SAMPLE_TIME_INVALID: 400,
   TRANSCRIPT_STORAGE_UNAVAILABLE: 503,
 };
 
@@ -149,6 +151,11 @@ function transcriptIdFor(assetSha256: string, origin: TranscriptOrigin): string 
             origin.model.detSha256,
             origin.model.recSha256,
             origin.model.dictSha256,
+            ...(origin.region
+              ? [
+                  `${String(origin.region.x)},${String(origin.region.y)},${String(origin.region.w)},${String(origin.region.h)}`,
+                ]
+              : []),
           ];
   return `tr-${sha256Text(['kator-transcript-v1', assetSha256, origin.parserVersion, ...identity].join('\0')).slice(0, 32)}`;
 }
