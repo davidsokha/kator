@@ -9,6 +9,7 @@ import type {
   PermissionRequestRecord,
   ProjectMetadata,
   ProposalRecord,
+  ProviderCatalogEntry,
   ProviderKind,
   RecoveryJournalRecord,
   SafeScalar,
@@ -30,6 +31,8 @@ export interface ProjectSnapshotResponse {
   readonly proposals: readonly ProposalRecord[];
   readonly sessions: readonly AgentSessionRecord[];
   readonly availableProviders?: readonly ProviderKind[];
+  /** Models and reasoning levels reported by the server for its available providers. */
+  readonly providerCatalog?: readonly ProviderCatalogEntry[];
   readonly unreconciledJournals: readonly RecoveryJournalRecord[];
 }
 
@@ -410,6 +413,7 @@ export class KatorAgentRpcClient {
     readonly projectId: string;
     readonly provider: ProviderKind;
     readonly model: string;
+    readonly reasoningEffort?: string;
     readonly prompt: string;
     readonly consentGranted: boolean;
     readonly sessionId?: string;
@@ -419,6 +423,7 @@ export class KatorAgentRpcClient {
     return this.request('POST', `/api/projects/${encodeURIComponent(input.projectId)}/sessions`, {
       provider: input.provider,
       model: input.model,
+      ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
       prompt: input.prompt,
       consentGranted: input.consentGranted,
       ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
@@ -431,6 +436,7 @@ export class KatorAgentRpcClient {
     sessionId: string,
     input: {
       readonly prompt: string;
+      readonly reasoningEffort?: string;
       readonly consentGranted: boolean;
       readonly uiClientId?: string;
     },

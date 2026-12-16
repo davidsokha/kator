@@ -8,6 +8,7 @@ import {
   validateAndCompileEditBatch,
 } from '@kator/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ProjectSnapshotResponse } from '../agent-client.js';
 import { App } from '../App.js';
 
 const TB = { rateNumerator: 30, rateDenominator: 1 };
@@ -53,6 +54,7 @@ class FakeServer {
   revision = 1;
   refuseNext: string | null = null;
   availableProviders: ProviderKind[] = [];
+  providerCatalog: ProjectSnapshotResponse['providerCatalog'] = [];
   readonly received: EditRequest[] = [];
   readonly restores: { target: string; expectedRevision: string }[] = [];
   private readonly checkpoints = new Map([[this.rev, this.html]]);
@@ -70,6 +72,7 @@ class FakeServer {
       proposals: [],
       sessions: [],
       availableProviders: this.availableProviders,
+      ...(this.providerCatalog ? { providerCatalog: this.providerCatalog } : {}),
       unreconciledJournals: [],
     };
   }
@@ -353,5 +356,33 @@ describe('provider availability from the connected server', () => {
     expect(screen.queryByText('Mock (CI)')).toBeNull();
     expect(screen.getByRole('button', { name: 'Model: default' })).toBeTruthy();
     expect(screen.getByText('Claude Code CLI · Default model')).toBeTruthy();
+  });
+
+  it('shows the catalog model and reasoning by default', async () => {
+    server.availableProviders = ['claude'];
+    server.providerCatalog = [
+      {
+        provider: 'claude',
+        models: [
+          {
+            id: 'claude-opus-5-5',
+            label: 'Claude Opus 5.5',
+            isDefault: true,
+            defaultReasoningEffort: 'medium',
+            reasoningEfforts: [
+              { id: 'low', label: 'Low' },
+              { id: 'medium', label: 'Medium' },
+              { id: 'high', label: 'High' },
+            ],
+          },
+        ],
+      },
+    ];
+    await openProjectAndSelect('clip-01');
+    fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+    expect(
+      screen.getByRole('button', { name: 'Model: Claude Opus 5.5, reasoning Medium' }),
+    ).toBeTruthy();
+    expect(screen.getByText('Claude Code CLI · Claude Opus 5.5 · Medium')).toBeTruthy();
   });
 });

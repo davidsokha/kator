@@ -10,6 +10,7 @@ import {
   type KatorErrorCode,
   type PermissionRequestRecord,
   type ProposalRecord,
+  type ProviderCatalogEntry,
   type ProviderKind,
   type SessionContinuityMode,
 } from '@kator/contracts';
@@ -32,6 +33,17 @@ interface RunningTurnHandle {
 }
 
 const SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
+const REASONING_EFFORT_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
+
+function normalizeReasoningEffort(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (!REASONING_EFFORT_RE.test(trimmed)) {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Invalid reasoning effort', 400);
+  }
+  return trimmed;
+}
 
 export interface SessionContinuitySnapshot {
   readonly mode: SessionContinuityMode;
@@ -64,6 +76,7 @@ export class SessionManager {
   >();
   private readonly autoApprovePermissions: boolean;
   private readonly policy: ProviderRuntimePolicy;
+  private readonly providerCatalog: readonly ProviderCatalogEntry[];
   private readonly usedTurns = new Map<ProviderKind, number>();
   private readonly onToolExecution?:
     | ((event: {
@@ -80,6 +93,8 @@ export class SessionManager {
     options: {
       readonly adapters: readonly ProviderAdapter[];
       readonly policy?: ProviderRuntimePolicy;
+      /** Model and reasoning choices reported by the launcher for its available providers. */
+      readonly providerCatalog?: readonly ProviderCatalogEntry[];
       readonly autoApprovePermissions?: boolean;
       readonly uiClients?: UiClientHub;
       readonly diagnostics?: DiagnosticsStore;
@@ -115,8 +130,14 @@ export class SessionManager {
       return this.uiClients.dispatch(target, command);
     });
     this.policy = options.policy ?? { allowLiveExecution: false };
+    this.providerCatalog = options.providerCatalog ?? [];
     this.autoApprovePermissions = options.autoApprovePermissions ?? false;
     this.recoverInterruptedSessions();
+  }
+
+  /** Models and reasoning levels reported for the available providers in this server run. */
+  getProviderCatalog(): readonly ProviderCatalogEntry[] {
+    return this.providerCatalog;
   }
 
   availableProviders(): readonly ProviderKind[] {
@@ -232,6 +253,7 @@ export class SessionManager {
   startSession(input: {
     readonly provider: ProviderKind;
     readonly model: string;
+    readonly reasoningEffort?: string;
     readonly prompt: string;
     readonly consentGranted: boolean;
     readonly sessionId?: string;
@@ -262,6 +284,7 @@ export class SessionManager {
       );
     }
 
+    const reasoningEffort = normalizeReasoningEffort(input.reasoningEffort);
     const { metadata } = this.projectManager.readState();
     const now = new Date().toISOString();
     const record: AgentSessionRecord = {
@@ -269,6 +292,7 @@ export class SessionManager {
       projectId: metadata.projectId,
       provider: input.provider,
       model: input.model,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
       threadId: input.threadId ?? `thread-${randomUUID().slice(0, 8)}`,
       baseRevision: metadata.activeRevision,
       status: 'running',
@@ -301,6 +325,7 @@ export class SessionManager {
     this.emit(sessionId, 'session.started', {
       provider: input.provider,
       model: input.model,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
       baseRevision: metadata.activeRevision,
     });
 
@@ -320,6 +345,7 @@ export class SessionManager {
     sessionId: string,
     input: {
       readonly prompt: string;
+      readonly reasoningEffort?: string;
       readonly consentGranted: boolean;
       readonly uiClientId?: string;
     },
@@ -362,10 +388,16 @@ export class SessionManager {
       );
     }
 
+    const requestedEffort =
+      input.reasoningEffort !== undefined
+        ? normalizeReasoningEffort(input.reasoningEffort)
+        : existing.reasoningEffort;
+    const { reasoningEffort: _previousEffort, ...existingWithoutEffort } = existing;
     const { metadata } = this.projectManager.readState();
     const now = new Date().toISOString();
     const resumedRecord: AgentSessionRecord = {
-      ...existing,
+      ...existingWithoutEffort,
+      ...(requestedEffort ? { reasoningEffort: requestedEffort } : {}),
       baseRevision: metadata.activeRevision,
       status: 'running',
       updatedAt: now,
@@ -376,6 +408,7 @@ export class SessionManager {
     this.emit(sessionId, 'session.resumed', {
       continuityMode: 'provider_resumed',
       providerSessionRef: existing.providerSessionRef,
+      ...(requestedEffort ? { reasoningEffort: requestedEffort } : {}),
       baseRevision: metadata.activeRevision,
     });
 
@@ -564,6 +597,9 @@ export class SessionManager {
         projectId: session.projectId,
         provider: session.provider,
         model: session.model,
+        ...(session.reasoningEffort !== undefined
+          ? { reasoningEffort: session.reasoningEffort }
+          : {}),
         threadId: session.threadId,
         baseRevision: session.baseRevision,
         prompt,

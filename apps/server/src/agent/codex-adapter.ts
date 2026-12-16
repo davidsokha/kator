@@ -79,8 +79,11 @@ export class CodexCliAdapter implements ProviderAdapter {
   ): Promise<ProviderTurnResult> {
     const startMs = Date.now();
     const { executable, usesOverride } = assertAuthorizedCliInvocation('codex', ctx);
-    const effort = ctx.policy.codexReasoningEffort;
-    if (effort !== undefined && !['low', 'medium', 'high', 'xhigh'].includes(effort)) {
+    const effort = ctx.reasoningEffort ?? ctx.policy.codexReasoningEffort;
+    if (
+      effort !== undefined &&
+      !['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'].includes(effort)
+    ) {
       throw new ServerOperationError(
         'UNSUPPORTED_MUTATION',
         'Unsupported codex reasoning effort',

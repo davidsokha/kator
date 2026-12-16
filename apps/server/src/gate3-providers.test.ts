@@ -490,6 +490,23 @@ await input.next();
     try {
       const sm = new SessionManager(pm, {
         adapters: [new CodexCliAdapter(), new ClaudeCliAdapter()],
+        providerCatalog: [
+          {
+            provider: 'codex',
+            models: [
+              {
+                id: 'gpt-test',
+                label: 'GPT Test',
+                isDefault: true,
+                defaultReasoningEffort: 'low',
+                reasoningEfforts: [
+                  { id: 'low', label: 'Low' },
+                  { id: 'high', label: 'High' },
+                ],
+              },
+            ],
+          },
+        ],
         policy: {
           allowLiveExecution: false,
           codexExecutablePath: codexStub,
@@ -522,6 +539,12 @@ await input.next();
         });
       expect(await (await get('')).json()).toMatchObject({
         availableProviders: ['codex', 'claude'],
+        providerCatalog: [
+          {
+            provider: 'codex',
+            models: [{ id: 'gpt-test', label: 'GPT Test', defaultReasoningEffort: 'low' }],
+          },
+        ],
       });
       expect((await post('/ui-clients', { clientId })).ok).toBe(true);
       const seek = async () => {
@@ -554,6 +577,7 @@ await input.next();
       const codexRequest = {
         provider: 'codex',
         model: 'gpt-test',
+        reasoningEffort: 'high',
         prompt: 'Trim clip-01',
         uiClientId: clientId,
         consentGranted: true,
@@ -569,6 +593,7 @@ await input.next();
       const codexDone = await sm.waitForSessionSettled(codexSess.sessionId);
       expect(codexDone.status).toBe('completed');
       expect(codexDone.threadId).toBe('codex-thread-99');
+      expect(codexDone.reasoningEffort).toBe('high');
       expect(codexDone.providerResumable).toBe(true);
       expect(codexDone.usage.available).toBe(true);
       expect(codexDone.usage.inputTokens).toBe(210);
@@ -605,7 +630,7 @@ await input.next();
         'ui_open_tab',
       ]);
       const turnStart = codexEntries.find((entry) => entry['in']?.method === 'turn/start');
-      expect(turnStart!['in'].params).toMatchObject({ model: 'gpt-test', effort: 'low' });
+      expect(turnStart!['in'].params).toMatchObject({ model: 'gpt-test', effort: 'high' });
       const toolReplies = codexEntries.filter(
         (entry) => entry['in'] && entry['in'].id !== undefined && !entry['in'].method,
       );
@@ -629,6 +654,7 @@ await input.next();
       const startedClaude = await post('/sessions', {
         provider: 'claude',
         model: 'claude-test',
+        reasoningEffort: 'max',
         prompt: 'Trim clip-01',
         uiClientId: clientId,
         consentGranted: true,
@@ -640,6 +666,7 @@ await input.next();
       const claudeDone = await sm.waitForSessionSettled(claudeSess.sessionId);
       expect(claudeDone.status).toBe('completed');
       expect(claudeDone.threadId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(claudeDone.reasoningEffort).toBe('max');
       expect(claudeDone.providerResumable).toBe(true);
       // Unavailable metrics remain available=false, null (not fabricated zero)
       expect(claudeDone.usage.available).toBe(false);
@@ -655,7 +682,7 @@ await input.next();
       expect(claudeArgv).toContain('--strict-mcp-config');
       expect(claudeArgv).not.toContain('--bare');
       expect(claudeArgv[claudeArgv.indexOf('--permission-mode') + 1]).toBe('dontAsk');
-      expect(claudeArgv[claudeArgv.indexOf('--effort') + 1]).toBe('medium');
+      expect(claudeArgv[claudeArgv.indexOf('--effort') + 1]).toBe('max');
       expect(claudeArgv[claudeArgv.indexOf('--session-id') + 1]).toBe(claudeDone.threadId);
       expect(claudeEntries[0]!['env']).toEqual({ ENABLE_TOOL_SEARCH: 'false' });
       expect(claudeEntries[0]!['envKeys']).not.toContain('ANTHROPIC_API_KEY');
@@ -692,6 +719,7 @@ await input.next();
         .filter((entry) => entry['argv'])
         .at(-1)!['argv'] as string[];
       expect(resumedArgv[resumedArgv.indexOf('--resume') + 1]).toBe(claudeDone.threadId);
+      expect(resumedArgv[resumedArgv.indexOf('--effort') + 1]).toBe('max');
 
       for (const [provider, sessionId] of [
         ['codex', codexSess.sessionId],

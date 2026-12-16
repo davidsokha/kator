@@ -190,6 +190,57 @@ describe('SettingsDialog in EditorShell', () => {
     expect(within(dialog).queryByRole('combobox', { hidden: true })).toBeNull();
   });
 
+  it('shows reported reasoning levels and applies reasoning changes', () => {
+    const onReasoningChange = vi.fn();
+    const agentSettings: AgentSettingsConfig = {
+      serverUrl: 'http://127.0.0.1:4173',
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      modelOptions: [
+        {
+          id: 'claude-opus-5-5',
+          label: 'Claude Opus 5.5',
+          isDefault: true,
+          defaultReasoningEffort: 'medium',
+          reasoningEfforts: [
+            { id: 'low', label: 'Low' },
+            { id: 'medium', label: 'Medium' },
+            { id: 'high', label: 'High' },
+          ],
+        },
+      ],
+      reasoningEffort: 'medium',
+      reasoningOptions: [
+        { id: 'low', label: 'Low' },
+        { id: 'medium', label: 'Medium' },
+        { id: 'high', label: 'High' },
+      ],
+      providerOptions: [{ value: 'claude', label: 'Claude Code CLI' }],
+      connected: true,
+      serverReachable: true,
+      busyReason: null,
+      onReasoningChange,
+    };
+    render(
+      <EditorShell
+        initialProject={PROJECT}
+        agentSettings={agentSettings}
+        requestedSettings={{ section: 'agents', seq: 1 }}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).getByText(/Claude Opus 5.5 ·/)).toBeTruthy();
+    expect(
+      within(dialog).getByText('How much effort Claude Code CLI spends before replying.'),
+    ).toBeTruthy();
+    const reasoning = within(dialog).getByRole('combobox', {
+      hidden: true,
+      name: 'Reasoning',
+    });
+    expect(reasoning.textContent).toContain('Medium');
+    expect(onReasoningChange).not.toHaveBeenCalled();
+  });
+
   it('applies a model change immediately and blocks changes while busy', () => {
     const onModelChange = vi.fn();
     const agentSettings: AgentSettingsConfig = {

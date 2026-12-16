@@ -2,6 +2,29 @@ import type { KatorErrorCode, PHASE_0_PROJECT_SCHEMA_VERSION, RationalTime } fro
 
 export type ProviderKind = 'mock' | 'codex' | 'claude';
 
+/** One reasoning level a provider model accepts, as reported by the provider or its catalog. */
+export interface ProviderReasoningOption {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+}
+
+/** One model a provider can run, with the reasoning levels it actually supports. */
+export interface ProviderModelOption {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly isDefault?: boolean;
+  readonly defaultReasoningEffort?: string;
+  readonly reasoningEfforts: readonly ProviderReasoningOption[];
+}
+
+/** Reported model choices for one available provider; never a guessed or fabricated list. */
+export interface ProviderCatalogEntry {
+  readonly provider: ProviderKind;
+  readonly models: readonly ProviderModelOption[];
+}
+
 export type EditActor = 'human' | 'agent';
 
 export type ProposalStatus = 'draft' | 'invalid' | 'reviewable' | 'applied' | 'rejected' | 'stale';
@@ -299,6 +322,8 @@ export interface AgentSessionRecord {
   readonly projectId: string;
   readonly provider: ProviderKind;
   readonly model: string;
+  /** Explicit provider reasoning level for this session; absent means the provider default. */
+  readonly reasoningEffort?: string;
   readonly threadId: string;
   readonly baseRevision: string;
   readonly status: AgentSessionStatus;

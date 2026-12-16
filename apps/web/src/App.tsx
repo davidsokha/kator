@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { EditCommand, ProjectMetadata, ProposalRecord, ProviderKind } from '@kator/contracts';
+import type {
+  EditCommand,
+  ProjectMetadata,
+  ProposalRecord,
+  ProviderCatalogEntry,
+  ProviderKind,
+} from '@kator/contracts';
 import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 import {
   KatorAgentRpcClient,
@@ -116,6 +122,9 @@ export function App() {
   const [modelsByProvider, setModelsByProvider] = useState<Partial<Record<ProviderKind, string>>>({
     mock: 'mock-v1',
   });
+  const [reasoningByProvider, setReasoningByProvider] = useState<
+    Partial<Record<ProviderKind, string>>
+  >({});
   const [prompt, setPrompt] = useState('');
   const [serverUrl, setServerUrl] = useState('http://127.0.0.1:4173');
   const [token, setToken] = useState('');
@@ -128,7 +137,29 @@ export function App() {
     providerOptions.find((option) => option.value === providerChoice)?.value ??
     providerOptions[0]?.value ??
     null;
-  const model = provider ? (modelsByProvider[provider] ?? defaultModelForProvider(provider)) : '';
+  const providerCatalog: readonly ProviderCatalogEntry[] = projectSnap?.providerCatalog ?? [];
+  const providerModelOptions = useMemo(
+    () =>
+      provider ? (providerCatalog.find((entry) => entry.provider === provider)?.models ?? []) : [],
+    [provider, providerCatalog],
+  );
+  const catalogDefaultModel =
+    providerModelOptions.find((option) => option.isDefault === true) ?? providerModelOptions[0];
+  const model = provider
+    ? (modelsByProvider[provider] ?? catalogDefaultModel?.id ?? defaultModelForProvider(provider))
+    : '';
+  const selectedModelOption = providerModelOptions.find((option) => option.id === model);
+  const reasoningOptions = selectedModelOption?.reasoningEfforts ?? [];
+  const storedReasoning = provider ? reasoningByProvider[provider] : undefined;
+  const reasoningEffort =
+    storedReasoning && reasoningOptions.some((option) => option.id === storedReasoning)
+      ? storedReasoning
+      : selectedModelOption?.defaultReasoningEffort &&
+          reasoningOptions.some(
+            (option) => option.id === selectedModelOption.defaultReasoningEffort,
+          )
+        ? selectedModelOption.defaultReasoningEffort
+        : (reasoningOptions[0]?.id ?? '');
   // Shared by the chat composer and Settings, so both change the agent the same way.
   // Choosing a provider and model is the opt-in; there is no separate approval click.
   const handleProviderChange = useCallback((nextProvider: ProviderKind) => {
@@ -138,6 +169,13 @@ export function App() {
     (nextModel: string) => {
       if (!provider) return;
       setModelsByProvider((prev) => ({ ...prev, [provider]: nextModel }));
+    },
+    [provider],
+  );
+  const handleReasoningChange = useCallback(
+    (nextReasoning: string) => {
+      if (!provider) return;
+      setReasoningByProvider((prev) => ({ ...prev, [provider]: nextReasoning }));
     },
     [provider],
   );
@@ -581,6 +619,7 @@ export function App() {
         lastProcessedSeqRef.current = sessionSnap.session.lastSeq;
         await client.resumeSession(targetProjectId, sessionSnap.session.sessionId, {
           prompt: text,
+          ...(reasoningEffort ? { reasoningEffort } : {}),
           consentGranted: true,
           uiClientId,
         });
@@ -601,6 +640,7 @@ export function App() {
           projectId: targetProjectId,
           provider,
           model,
+          ...(reasoningEffort ? { reasoningEffort } : {}),
           prompt: text,
           consentGranted: true,
           uiClientId,
@@ -1333,6 +1373,8 @@ export function App() {
       providerOptions={providerOptions}
       provider={provider}
       model={model}
+      modelOptions={providerModelOptions}
+      reasoningEffort={reasoningEffort}
       prompt={prompt}
       selectionContextLabel={selectionContextLabel}
       connected={Boolean(projectSnap)}
@@ -1348,6 +1390,7 @@ export function App() {
       }
       onProviderChange={handleProviderChange}
       onModelChange={handleModelChange}
+      onReasoningChange={handleReasoningChange}
       onPromptChange={setPrompt}
       onRefreshProject={() => void handleRefreshProject()}
       onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
@@ -1637,12 +1680,16 @@ export function App() {
     serverUrl,
     provider,
     model,
+    modelOptions: providerModelOptions,
+    reasoningEffort,
+    reasoningOptions,
     providerOptions,
     connected: Boolean(projectSnap),
     serverReachable: Boolean(client),
     busyReason: agentBusyReason,
     onProviderChange: handleProviderChange,
     onModelChange: handleModelChange,
+    onReasoningChange: handleReasoningChange,
   };
 
   return (

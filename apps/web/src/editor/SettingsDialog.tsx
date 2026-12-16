@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ProviderKind } from '@kator/contracts';
+import type { ProviderKind, ProviderModelOption, ProviderReasoningOption } from '@kator/contracts';
 import {
   DarkThemeIcon,
   LightThemeIcon,
@@ -69,6 +69,9 @@ export interface AgentSettingsConfig {
   readonly serverUrl: string;
   readonly provider: ProviderKind | null;
   readonly model: string;
+  readonly modelOptions?: readonly ProviderModelOption[] | undefined;
+  readonly reasoningEffort?: string | undefined;
+  readonly reasoningOptions?: readonly ProviderReasoningOption[] | undefined;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
   /** A project is open and its snapshot is loaded. */
   readonly connected: boolean;
@@ -78,6 +81,7 @@ export interface AgentSettingsConfig {
   readonly busyReason: string | null;
   readonly onProviderChange?: ((provider: ProviderKind) => void) | undefined;
   readonly onModelChange?: ((model: string) => void) | undefined;
+  readonly onReasoningChange?: ((effort: string) => void) | undefined;
 }
 
 export interface SettingsDialogProps {
@@ -132,6 +136,10 @@ export function SettingsDialog({
     agentSettings?.providerOptions.find((option) => option.value === provider)?.label ??
     provider ??
     'the provider';
+  const selectedModelOption = agentSettings?.modelOptions?.find(
+    (option) => option.id === agentSettings.model,
+  );
+  const reasoningOptions = agentSettings?.reasoningOptions ?? [];
 
   return (
     <Modal
@@ -330,9 +338,30 @@ export function SettingsDialog({
                       <span className="kator-settings__hint">
                         {provider === 'mock'
                           ? 'The mock provider uses a fixed model.'
-                          : `Passed to ${providerLabel} when set; blank uses its default. Changing it keeps the current session.`}
+                          : `${selectedModelOption ? `${selectedModelOption.label} · ` : ''}Passed to ${providerLabel} when set; blank uses its default. Changing it keeps the current session.`}
                       </span>
                     </label>
+                    {reasoningOptions.length > 0 ? (
+                      <div className="kator-settings__row">
+                        <div className="kator-settings__row-copy">
+                          <span className="kator-settings__row-label">Reasoning</span>
+                          <span className="kator-muted">
+                            {`How much effort ${providerLabel} spends before replying.`}
+                          </span>
+                        </div>
+                        <Select
+                          ariaLabel="Reasoning"
+                          size="md"
+                          value={agentSettings?.reasoningEffort ?? ''}
+                          options={reasoningOptions.map((option) => ({
+                            value: option.id,
+                            label: option.label,
+                          }))}
+                          disabled={agentLocked}
+                          onChange={(next) => agentSettings?.onReasoningChange?.(next)}
+                        />
+                      </div>
+                    ) : null}
                   </div>
                   <p className="kator-settings__hint">
                     Changes apply to your next message. Changing the provider resets consent and

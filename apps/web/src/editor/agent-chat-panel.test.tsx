@@ -302,6 +302,63 @@ describe('AgentChatPanel', () => {
     expect(props.onModelChange).toHaveBeenCalledWith('');
   });
 
+  it('shows catalog models and reasoning levels in the picker', () => {
+    const onReasoningChange = vi.fn();
+    const props = renderPanel({
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      modelOptions: [
+        {
+          id: 'claude-opus-5-5',
+          label: 'Claude Opus 5.5',
+          isDefault: true,
+          defaultReasoningEffort: 'medium',
+          reasoningEfforts: [
+            { id: 'low', label: 'Low' },
+            { id: 'medium', label: 'Medium' },
+            { id: 'high', label: 'High' },
+          ],
+        },
+        {
+          id: 'claude-sonnet-5-5',
+          label: 'Claude Sonnet 5.5',
+          defaultReasoningEffort: 'high',
+          reasoningEfforts: [
+            { id: 'low', label: 'Low' },
+            { id: 'high', label: 'High' },
+          ],
+        },
+      ],
+      reasoningEffort: 'medium',
+      onReasoningChange,
+    });
+    expect(
+      screen.getByRole('button', { name: 'Model: Claude Opus 5.5, reasoning Medium' }),
+    ).toBeTruthy();
+    expect(screen.getByText('Claude Code CLI · Claude Opus 5.5 · Medium')).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Model: Claude Opus 5.5, reasoning Medium' }),
+    );
+    const search = screen.getByRole('searchbox', { name: 'Search models' });
+    fireEvent.change(search, { target: { value: 'sonnet' } });
+    fireEvent.input(search, { target: { value: 'sonnet' } });
+    expect(screen.queryByRole('button', { name: 'Claude Opus 5.5' })).toBeNull();
+    fireEvent.change(search, { target: { value: '' } });
+    fireEvent.input(search, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Claude Sonnet 5.5' }));
+    expect(props.onModelChange).toHaveBeenCalledWith('claude-sonnet-5-5');
+    fireEvent.click(screen.getByRole('button', { name: 'High' }));
+    expect(onReasoningChange).toHaveBeenCalledWith('high');
+
+    fireEvent.click(screen.getByRole('button', { name: /Custom model/ }));
+    const input = screen.getByRole('textbox', { name: 'Model name' }) as HTMLInputElement;
+    fireEvent.input(input, { target: { value: 'claude-custom' } });
+    fireEvent.change(input, { target: { value: 'claude-custom' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use model' }));
+    expect(props.onModelChange).toHaveBeenCalledWith('claude-custom');
+  });
+
   it('says that changing provider starts a new session', () => {
     const idle = {
       session: { status: 'idle', provider: 'claude', usage: { available: false } },

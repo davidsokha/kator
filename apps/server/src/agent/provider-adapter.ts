@@ -56,6 +56,8 @@ export interface ProviderTurnContext {
   readonly projectId: string;
   readonly provider: ProviderKind;
   readonly model: string;
+  /** Chosen reasoning level for this turn; absent lets the provider use its default. */
+  readonly reasoningEffort?: string | undefined;
   readonly threadId: string;
   readonly baseRevision: string;
   readonly prompt: string;

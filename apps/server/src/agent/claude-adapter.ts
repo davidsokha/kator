@@ -61,7 +61,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
   ): Promise<ProviderTurnResult> {
     const startMs = Date.now();
     const { executable, usesOverride } = assertAuthorizedCliInvocation('claude', ctx);
-    const effort = ctx.policy.claudeReasoningEffort;
+    const effort = ctx.reasoningEffort ?? ctx.policy.claudeReasoningEffort;
     if (effort !== undefined && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) {
       throw new ServerOperationError(
         'UNSUPPORTED_MUTATION',

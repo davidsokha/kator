@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { launcherProviderOptions } from './agent/launcher-providers.js';
+import { loadProviderCatalog } from './agent/provider-catalog.js';
 import { SessionManager } from './agent/session-manager.js';
 import {
   createDefaultServerConfig,
@@ -81,6 +82,7 @@ async function main(): Promise<void> {
   assertRuntimeReady();
   const stateDir = resolveStateDir();
   const providers = launcherProviderOptions();
+  const providerCatalog = await loadProviderCatalog(providers.policy);
 
   const library = new ProjectLibrary({ stateDir });
 
@@ -142,7 +144,8 @@ async function main(): Promise<void> {
 
   if (manager && projectDir) library.remember(projectDir, manager.readState().metadata.name);
 
-  const createSessionManager = (target: ProjectManager) => new SessionManager(target, providers);
+  const createSessionManager = (target: ProjectManager) =>
+    new SessionManager(target, { ...providers, providerCatalog });
   const token = createLoopbackCapabilityToken();
   let connectionFile = '';
   let serverUrl = '';
