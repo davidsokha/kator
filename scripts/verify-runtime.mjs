@@ -79,6 +79,8 @@ const controlledEnv = {
   KATOR_RUNTIME_ROOT: runtimeRoot,
   KATOR_PACKAGED_RUNTIME: '1',
 };
+// The packaged worker must resolve its sibling ONNX Runtime library, not a host override.
+delete controlledEnv.ORT_DYLIB_PATH;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -124,6 +126,53 @@ function verifyFfmpeg() {
     if (help.status !== 0 || !help.stdout.includes(`Filter ${filter}`)) {
       throw new Error(`Bundled FFmpeg lacks the ${filter} filter`);
     }
+  }
+}
+
+function verifyOcrWorker() {
+  const worker = manifest.ocrWorker;
+  if (!worker) {
+    if (manifest.target === 'win32-x64') {
+      throw new Error('The Windows x64 runtime must include the pinned native OCR worker');
+    }
+    return;
+  }
+  const requireRegularFile = (relativePath, label) => {
+    const fullPath = requireInside(relativePath);
+    const stat = fs.lstatSync(fullPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`${label} is not a regular file: ${relativePath}`);
+    }
+    return fullPath;
+  };
+  const binaryPath = requireRegularFile(worker.binaryRelativePath, 'OCR worker binary');
+  if (sha256File(binaryPath) !== worker.binarySha256) {
+    throw new Error('Staged OCR worker binary does not match its pinned digest');
+  }
+  const onnx = worker.onnxRuntime;
+  if (!onnx) throw new Error('The bundled OCR worker is missing its ONNX Runtime record');
+  const onnxPath = requireRegularFile(onnx.binaryRelativePath, 'ONNX Runtime library');
+  if (sha256File(onnxPath) !== onnx.binarySha256) {
+    throw new Error('Staged ONNX Runtime library does not match its pinned digest');
+  }
+  if (
+    path.dirname(binaryPath) !== path.dirname(onnxPath) ||
+    path.basename(onnxPath).toLowerCase() !== 'onnxruntime.dll'
+  ) {
+    throw new Error('The bundled ONNX Runtime library must sit beside the OCR worker');
+  }
+  for (const relativePath of worker.licenseRelativePaths ?? []) {
+    requireInside(relativePath);
+  }
+  const check = spawnSync(binaryPath, ['--check-runtime'], {
+    env: controlledEnv,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (check.status !== 0 || !check.stdout.includes('kator-ppocrv6-worker runtime ok')) {
+    throw new Error(
+      `Bundled OCR worker could not load its ONNX Runtime library: ${check.stderr || check.error?.message || check.stdout}`,
+    );
   }
 }
 
@@ -276,6 +325,7 @@ async function verifyServer() {
 try {
   verifyGit();
   verifyFfmpeg();
+  verifyOcrWorker();
   await verifyServer();
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });

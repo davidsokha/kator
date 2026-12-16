@@ -71,6 +71,19 @@ export const SUBTITLE_ERROR_STATUS: Readonly<Record<SubtitleAcquisitionErrorCode
   SUBTITLE_STREAM_UNSUPPORTED: 422,
   SUBTITLE_EXTRACTION_FAILED: 422,
   SUBTITLE_EXTRACTION_TIMEOUT: 504,
+  OCR_MODEL_NOT_INSTALLED: 409,
+  OCR_SOURCE_UNSUPPORTED: 422,
+  OCR_WORKER_UNAVAILABLE: 503,
+  OCR_QUEUE_FULL: 503,
+  OCR_FAILED: 422,
+  OCR_TIMEOUT: 504,
+  OCR_CANCELLED: 503,
+  OCR_INVALID_OUTPUT: 422,
+  OCR_SOURCE_CHANGED: 409,
+  OCR_NO_CUES: 422,
+  OCR_REGION_INVALID: 400,
+  OCR_SAMPLE_TIME_INVALID: 400,
+  TRANSCRIPT_STORAGE_UNAVAILABLE: 503,
 };
 
 export interface AcquisitionAsset {
@@ -128,17 +141,39 @@ function transcriptIdFor(assetSha256: string, origin: TranscriptOrigin): string 
             ? `${origin.offset.ticks}/${String(origin.offset.rateNumerator)}/${String(origin.offset.rateDenominator)}`
             : '',
         ]
-      : ['stream', String(origin.streamIndex), origin.codecName];
+      : origin.kind === 'embedded'
+        ? ['stream', String(origin.streamIndex), origin.codecName]
+        : [
+            'ocr',
+            origin.engine,
+            origin.engineVersion,
+            origin.model.id,
+            origin.model.detSha256,
+            origin.model.recSha256,
+            origin.model.dictSha256,
+            ...(origin.region
+              ? [
+                  `${String(origin.region.x)},${String(origin.region.y)},${String(origin.region.w)},${String(origin.region.h)}`,
+                ]
+              : []),
+          ];
   return `tr-${sha256Text(['kator-transcript-v1', assetSha256, origin.parserVersion, ...identity].join('\0')).slice(0, 32)}`;
 }
 
-function buildTranscript(input: {
+function buildTranscriptFrom(input: {
   readonly asset: { readonly assetId: string; readonly sha256: string };
   readonly origin: TranscriptOrigin;
   readonly language: TranscriptLanguage;
-  readonly parsed: ParsedSubtitles;
+  readonly timePrecision: { readonly rateNumerator: number; readonly rateDenominator: number };
+  readonly cues: readonly {
+    readonly start: RationalTime;
+    readonly end: RationalTime;
+    readonly text: string;
+    readonly speaker: string | null;
+  }[];
+  readonly report: SourceTranscript['report'];
 }): SourceTranscript {
-  const cues: TranscriptCue[] = input.parsed.cues.map((cue, position) => ({
+  const cues: TranscriptCue[] = input.cues.map((cue, position) => ({
     cueId: `cue-${String(position + 1).padStart(5, '0')}`,
     ordinal: position + 1,
     start: cue.start,
@@ -147,7 +182,7 @@ function buildTranscript(input: {
     speaker: cue.speaker,
   }));
   const asset = { assetId: input.asset.assetId, sha256: input.asset.sha256 };
-  const timePrecision = input.parsed.precision;
+  const timePrecision = input.timePrecision;
   return {
     schemaVersion: SOURCE_TRANSCRIPT_SCHEMA_VERSION,
     transcriptId: transcriptIdFor(asset.sha256, input.origin),
@@ -157,7 +192,7 @@ function buildTranscript(input: {
     language: input.language,
     timePrecision,
     cues,
-    report: input.parsed.report,
+    report: input.report,
     contentHash: sha256Text(
       JSON.stringify({
         asset,
@@ -168,6 +203,53 @@ function buildTranscript(input: {
       }),
     ),
   };
+}
+
+function buildTranscript(input: {
+  readonly asset: { readonly assetId: string; readonly sha256: string };
+  readonly origin: TranscriptOrigin;
+  readonly language: TranscriptLanguage;
+  readonly parsed: ParsedSubtitles;
+}): SourceTranscript {
+  return buildTranscriptFrom({
+    asset: input.asset,
+    origin: input.origin,
+    language: input.language,
+    timePrecision: input.parsed.precision,
+    cues: input.parsed.cues,
+    report: input.parsed.report,
+  });
+}
+
+/** Builds an immutable OCR transcript from validated worker cues; timestamps are source milliseconds. */
+export function buildOcrTranscript(input: {
+  readonly asset: { readonly assetId: string; readonly sha256: string };
+  readonly origin: Extract<TranscriptOrigin, { kind: 'ocr' }>;
+  readonly language: TranscriptLanguage;
+  readonly cues: readonly {
+    readonly startMs: number;
+    readonly endMs: number;
+    readonly text: string;
+  }[];
+}): SourceTranscript {
+  return buildTranscriptFrom({
+    asset: input.asset,
+    origin: input.origin,
+    language: input.language,
+    timePrecision: { rateNumerator: 1000, rateDenominator: 1 },
+    cues: input.cues.map((cue) => ({
+      start: createRationalTime(BigInt(cue.startMs), 1000, 1),
+      end: createRationalTime(BigInt(cue.endMs), 1000, 1),
+      text: cue.text,
+      speaker: null,
+    })),
+    report: {
+      dropped: 0,
+      ignoredConstructs: {},
+      warnings: ['OCR timing reflects when subtitles appear on screen, not spoken-word timing.'],
+      truncated: false,
+    },
+  });
 }
 
 function parseOrRefuse(run: () => ParsedSubtitles): ParsedSubtitles {
@@ -390,7 +472,9 @@ export interface StoredTranscript {
 export function sourceKeyFor(origin: TranscriptOrigin, locator: string | null): string {
   return origin.kind === 'external-file'
     ? `file:${locator ?? ''}`
-    : `stream:${String(origin.streamIndex)}`;
+    : origin.kind === 'embedded'
+      ? `stream:${String(origin.streamIndex)}`
+      : `ocr:${origin.engine}`;
 }
 
 const TRANSCRIPT_ID_PATTERN = /^tr-[0-9a-f]{32}$/;
@@ -447,8 +531,11 @@ export class TranscriptStore {
       transcript,
       acquiredAt: existing?.acquiredAt ?? new Date().toISOString(),
     };
+    if (this.#dir && !this.#writeFile(path.join(this.#dir, `${id}.json`), stored)) {
+      // Report failure instead of returning a transcript that is not on disk.
+      throw new SubtitleAcquisitionError('TRANSCRIPT_STORAGE_UNAVAILABLE');
+    }
     this.#memory.set(id, stored);
-    if (this.#dir) this.#writeFile(path.join(this.#dir, `${id}.json`), stored);
     return stored;
   }
 

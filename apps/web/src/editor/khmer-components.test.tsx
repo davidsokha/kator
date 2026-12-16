@@ -49,6 +49,9 @@ const TRANSCRIPT_API: TranscriptApi = {
   saveReview: async () => {
     throw new Error('unused');
   },
+  ocrSample: async () => {
+    throw new Error('unused');
+  },
 };
 
 describe('Remaining editor components localized in Khmer (km)', () => {
