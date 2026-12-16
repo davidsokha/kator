@@ -78,11 +78,14 @@ import { audioKeySuffix } from './playback-audio.js';
 import { ProxyPreparations, type ProxyPreparationRequest } from './proxy-preparation.js';
 import { probeFileForImport, projectRateFor, type ProbedFile } from './media-import.js';
 import {
+  browseRoots,
   listFolder,
   resolveBrowsable,
   type OpenedLibraryProject,
   type ProjectLibrary,
 } from './project-library.js';
+import { LocalModelManager } from './local-models.js';
+import { resolveStateDir } from './project-launch.js';
 import {
   findTemplateClip,
   readTemplateProps,
@@ -126,6 +129,7 @@ export {
   type ProjectOpenResult,
 } from './project/project-manager.js';
 export { KatorSqliteStore, type StoredJournalDetails } from './store/sqlite-store.js';
+export { LocalModelManager } from './local-models.js';
 export { ScopedProjectToolRouter } from './agent/tool-router.js';
 export {
   MEDIA_GRANT_TTL_SECONDS,
@@ -1523,6 +1527,7 @@ export function handleLocalRequest(
   actualPort: number,
   runtime?: ServerProjectRuntime,
   switcher?: ProjectSwitcher,
+  localModels?: LocalModelManager,
 ): void {
   if (!isAllowedHostHeader(req.headers.host, actualPort)) {
     writeJson(res, 403, { error: 'FORBIDDEN_HOST' });
@@ -2098,6 +2103,18 @@ export function handleLocalRequest(
     return;
   }
 
+  if (localModels && url.pathname.startsWith('/api/models')) {
+    void handleLocalModelsRequest(req, res, url, localModels, switcher).catch((err: unknown) => {
+      if (err instanceof ServerOperationError) {
+        writeJson(res, err.statusCode, { error: err.code, message: err.message });
+        return;
+      }
+      const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+      writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+    });
+    return;
+  }
+
   const isLibraryRequest = switcher !== undefined && /^\/api\/library(?:\/|$)/.test(url.pathname);
   if (isLibraryRequest || (runtime && url.pathname.startsWith('/api/projects/'))) {
     void (
@@ -2136,8 +2153,57 @@ export interface LibraryOptions {
   readonly library: ProjectLibrary;
   /** Builds the agent sessions for a project opened from the editor. */
   readonly createSessionManager: (manager: ProjectManager) => SessionManager;
+  /** Machine-level local model store; defaults to the app state directory's `models` folder. */
+  readonly localModels?: LocalModelManager | undefined;
   /** Called after a switch, so the editor's connection file names the open project. */
   readonly onProjectOpened?: (opened: OpenedLibraryProject) => void;
+}
+
+async function handleLocalModelsRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  manager: LocalModelManager,
+  switcher: ProjectSwitcher | undefined,
+): Promise<void> {
+  if (url.pathname === '/api/models' && req.method === 'GET') {
+    writeJson(res, 200, await manager.list());
+    return;
+  }
+  if (url.pathname === '/api/models/import' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const modelId = body['modelId'];
+    const sourceDir = body['sourceDir'];
+    if (typeof modelId !== 'string' || !modelId.trim()) {
+      throw new ServerOperationError('MODEL_INVALID', 'Choose a model to install.', 400);
+    }
+    if (typeof sourceDir !== 'string' || !sourceDir.trim()) {
+      throw new ServerOperationError('MODEL_INVALID', 'Choose the model package folder.', 400);
+    }
+    const roots = switcher?.library.roots ?? browseRoots();
+    const resolved = resolveBrowsable(sourceDir, roots);
+    writeJson(res, 200, await manager.importPackage(modelId, resolved));
+    return;
+  }
+  if (url.pathname === '/api/models/verify' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const modelId = body['modelId'];
+    if (typeof modelId !== 'string' || !modelId.trim()) {
+      throw new ServerOperationError('MODEL_INVALID', 'Choose a model to verify.', 400);
+    }
+    writeJson(res, 200, await manager.verifyPackage(modelId));
+    return;
+  }
+  if (url.pathname === '/api/models/remove' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const modelId = body['modelId'];
+    if (typeof modelId !== 'string' || !modelId.trim()) {
+      throw new ServerOperationError('MODEL_INVALID', 'Choose a model to remove.', 400);
+    }
+    writeJson(res, 200, await manager.removePackage(modelId));
+    return;
+  }
+  writeJson(res, 404, { error: 'NOT_FOUND' });
 }
 
 /** Starts a loopback-only Phase 0 health & RPC server with zero external egress. */
@@ -2172,8 +2238,11 @@ export async function startLocalServer(
       }
     : undefined;
 
+  const localModels =
+    libraryOptions?.localModels ??
+    new LocalModelManager({ modelsDir: path.join(resolveStateDir(), 'models') });
   const server = http.createServer((req, res) => {
-    handleLocalRequest(req, res, config, actualPort, runtime, switcher);
+    handleLocalRequest(req, res, config, actualPort, runtime, switcher, localModels);
   });
 
   await new Promise<void>((resolve, reject) => {

@@ -17,12 +17,14 @@ export type ListFolder = (dir?: string, files?: 'media' | 'subtitle') => Promise
 
 export interface FileBrowserProps {
   readonly listFolder: ListFolder;
-  /** `media` picks files; `subtitle` picks one subtitle file; `project` opens a project folder. */
-  readonly mode: 'media' | 'project' | 'subtitle';
+  /** `media` picks files; `subtitle` picks one subtitle file; `project` opens a project folder; `folder` chooses a folder. */
+  readonly mode: 'media' | 'project' | 'subtitle' | 'folder';
   /** Chosen file paths, in the order they were chosen. */
   readonly selected?: readonly string[] | undefined;
   readonly onSelectedChange?: ((paths: readonly string[]) => void) | undefined;
   readonly onOpenProject?: ((path: string) => void) | undefined;
+  /** Called with the folder currently shown, including when it changes. */
+  readonly onFolderChange?: ((path: string) => void) | undefined;
   readonly disabled?: boolean | undefined;
 }
 
@@ -31,6 +33,7 @@ const lastFolder: Record<FileBrowserProps['mode'], string | undefined> = {
   media: undefined,
   project: undefined,
   subtitle: undefined,
+  folder: undefined,
 };
 
 export function formatBytes(bytes: number): string {
@@ -55,6 +58,7 @@ export function FileBrowser({
   selected = [],
   onSelectedChange,
   onOpenProject,
+  onFolderChange,
   disabled = false,
 }: FileBrowserProps) {
   const [listing, setListing] = useState<FolderListing | null>(null);
@@ -97,10 +101,15 @@ export function FileBrowser({
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
   }, [listing?.path]);
+  useEffect(() => {
+    if (listing) onFolderChange?.(listing.path);
+  }, [listing?.path]);
 
-  const entries = (listing?.entries ?? []).filter(
-    (entry) => mode !== 'project' || entry.type !== 'media',
-  );
+  const entries = (listing?.entries ?? []).filter((entry) => {
+    if (mode === 'project') return entry.type !== 'media';
+    if (mode === 'folder') return entry.type !== 'media';
+    return true;
+  });
   const files = entries.filter((entry) => entry.type === 'media').map((entry) => entry.path);
   const allChosen = files.length > 0 && files.every((path) => selected.includes(path));
 
