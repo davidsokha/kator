@@ -431,6 +431,7 @@ export const MediaPanel = memo(function MediaPanel({
                               className="kator-media-card__insert"
                               aria-label={`Insert ${item.name} at playhead`}
                               title="Add to timeline (I)"
+                              data-agent-confirm={`Adds ${item.name} to the timeline at the playhead`}
                               onClick={() => onInsertMedia(item.id)}
                             >
                               <PlusIcon size={12} />

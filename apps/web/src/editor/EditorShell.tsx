@@ -526,6 +526,7 @@ const EditorHeader = memo(function EditorHeader({
                   disabled={!canUndo}
                   aria-label="Undo"
                   title="Undo (Ctrl+Z)"
+                  data-agent-confirm="Reverses the last edit and creates a new project revision"
                   onClick={onUndo}
                 >
                   <UndoIcon size={18} />
@@ -536,6 +537,7 @@ const EditorHeader = memo(function EditorHeader({
                   disabled={!canRedo}
                   aria-label="Redo"
                   title="Redo (Ctrl+Shift+Z)"
+                  data-agent-confirm="Re-applies a reversed edit and creates a new project revision"
                   onClick={onRedo}
                 >
                   <RedoIcon size={18} />
@@ -936,6 +938,7 @@ export function EditorShell({
       clientId: bridgeClientId,
       projectId: project?.projectId ?? null,
       connected: true,
+      allow: () => false,
       tools: {
         seek: (seconds) => uiToolHandlersRef.current!.seek(seconds),
         select_clip: (clipId) => uiToolHandlersRef.current!.select_clip(clipId),

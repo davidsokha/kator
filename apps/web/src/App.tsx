@@ -1384,6 +1384,7 @@ export function App() {
               size="sm"
               variant="secondary"
               disabled={!client}
+              data-agent-confirm="Rolls back the unreconciled recovery journal"
               onClick={() => {
                 if (!client) return;
                 void client
@@ -1398,6 +1399,7 @@ export function App() {
               size="sm"
               variant="primary"
               disabled={!client}
+              data-agent-confirm="Completes the unreconciled recovery commit"
               onClick={() => {
                 if (!client) return;
                 void client
@@ -1481,6 +1483,7 @@ export function App() {
                     disabled={
                       isCurrent || !client || hasUnreconciled || reviewPreviewMode === 'after'
                     }
+                    data-agent-confirm="Restores this checkpoint and replaces later project changes"
                     onClick={() => {
                       void handleRestoreRevision(cp.revisionId);
                     }}
