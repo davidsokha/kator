@@ -282,6 +282,13 @@ export function proxyFailureText(status: ProxyPreparationStatus): string {
   }
 }
 
+/**
+ * How long the monitor stays blank for the server's first answer before saying it is waiting. A
+ * proxy that is already built answers in milliseconds (for example when playback starts again from
+ * the beginning), and a panel shown for those few frames reads as the preview failing to start.
+ */
+const FIRST_ANSWER_GRACE_MS = 400;
+
 /** What stands in for the picture while its proxy is not ready: real state, real progress. */
 export function ProxyPreparationPanel({
   status,
@@ -294,9 +301,26 @@ export function ProxyPreparationPanel({
   readonly onCancel: () => void;
   readonly onRetry: () => void;
 }) {
+  const answered = status !== undefined;
+  const [graceOver, setGraceOver] = useState(answered);
+  useEffect(() => {
+    if (answered) return undefined;
+    const timer = setTimeout(() => setGraceOver(true), FIRST_ANSWER_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [answered]);
   const state = status?.state ?? 'idle';
   const progress = status?.progress;
   const waiting = !TERMINAL.has(state);
+  if (!answered && !graceOver) {
+    return (
+      <div
+        className="kator-preview-onboarding kator-preview-proxy"
+        role="status"
+        aria-busy="true"
+        data-proxy-state="pending"
+      />
+    );
+  }
   return (
     <div
       className="kator-preview-onboarding kator-preview-proxy"

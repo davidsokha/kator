@@ -221,6 +221,31 @@ describe('preview first, scrubbing thumbnails after', () => {
 });
 
 describe('preview while a proxy is prepared', () => {
+  it('stays blank for a quick first answer, and says it is waiting only when the answer is late', async () => {
+    vi.useFakeTimers();
+    let answer: ((value: ProxyPreparationStatus) => void) | undefined;
+    const api: ProxyPreparationApi = {
+      prepare: vi.fn(
+        () =>
+          new Promise<ProxyPreparationStatus>((resolve) => {
+            answer = resolve;
+          }),
+      ),
+      status: vi.fn(() => Promise.resolve(status('ready'))),
+      cancel: vi.fn(),
+    };
+    const view = renderWith(api);
+    await tick(0);
+    // A ready proxy answers in milliseconds: no waiting panel flashes over the picture meanwhile.
+    expect(screen.queryByText(/Starting the preview/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    await tick(400);
+    expect(screen.getByText(/Starting the preview/)).not.toBeNull();
+    answer?.(status('ready'));
+    await tick(0);
+    expect(view.container.querySelector('video.kator-preview-video')).not.toBeNull();
+  });
+
   it('shows real progress, mounts no video until ready, then plays the proxy', async () => {
     vi.useFakeTimers();
     const states = [
