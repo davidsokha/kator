@@ -211,46 +211,41 @@ export function PreviewTransform({
           );
         })}
       </div>
-      {shown ? (
-        <div className="kator-transform__visible" style={rectStyle(shown, stage)}>
-          {CORNERS.map((corner) => (
-            <span
-              key={corner}
-              className={`kator-transform__corner kator-transform__corner--${corner}`}
-              data-picture-corner={corner}
-              title="Drag to zoom"
-              onPointerDown={(event) => {
-                const box = stageBox();
-                const from = {
-                  x: shown.x + (corner.includes('e') ? shown.width : 0) - (rect.x + rect.width / 2),
-                  y:
-                    shown.y +
-                    (corner.includes('s') ? shown.height : 0) -
-                    (rect.y + rect.height / 2),
-                };
-                startDrag(
-                  event,
-                  'picture',
-                  box?.width ?? 0,
-                  box?.height ?? 0,
-                  (dx, dy) =>
-                    scaleFraming(
-                      framing,
-                      from,
-                      { x: dx * stage.width, y: dy * stage.height },
-                      stage.width,
-                    ),
-                  (value) => handlers.onDraftFraming(clip.id, value),
-                  (value) => handlers.onCommitFraming(clip.id, value),
-                );
-              }}
-            />
-          ))}
-          <span className="kator-transform__size kator-num" data-active={active === 'picture'}>
-            {`${String(rect.width)} × ${String(rect.height)} · ${String(Math.round(framing.zoom * 100))}%`}
-          </span>
-        </div>
-      ) : null}
+      <div className="kator-transform__visible" style={rectStyle(rect, stage)}>
+        {CORNERS.map((corner) => (
+          <span
+            key={corner}
+            className={`kator-transform__corner kator-transform__corner--${corner}`}
+            data-picture-corner={corner}
+            title="Drag to zoom"
+            onPointerDown={(event) => {
+              const box = stageBox();
+              const from = {
+                x: (corner.includes('e') ? rect.width : 0) - rect.width / 2,
+                y: (corner.includes('s') ? rect.height : 0) - rect.height / 2,
+              };
+              startDrag(
+                event,
+                'picture',
+                box?.width ?? 0,
+                box?.height ?? 0,
+                (dx, dy) =>
+                  scaleFraming(
+                    framing,
+                    from,
+                    { x: dx * stage.width, y: dy * stage.height },
+                    stage.width,
+                  ),
+                (value) => handlers.onDraftFraming(clip.id, value),
+                (value) => handlers.onCommitFraming(clip.id, value),
+              );
+            }}
+          />
+        ))}
+        <span className="kator-transform__size kator-num" data-active={active === 'picture'}>
+          {`${String(rect.width)} × ${String(rect.height)} · ${String(Math.round(framing.zoom * 100))}%`}
+        </span>
+      </div>
     </div>
   );
 }

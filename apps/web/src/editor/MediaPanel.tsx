@@ -1,4 +1,10 @@
-import { memo, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  memo,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   AlertTriangleIcon,
   AudioWaveformIcon,
@@ -43,6 +49,9 @@ export interface MediaPanelProps {
     orderedIds: readonly string[],
   ) => void;
   readonly onInsertMedia?: ((mediaId: string) => void) | undefined;
+  /** Starts pointer-driven dragging from a media card to the timeline. */
+  readonly onMediaPointerDown?:
+    ((mediaId: string, event: ReactPointerEvent<HTMLButtonElement>) => void) | undefined;
   /** Opens the import dialog. */
   readonly onImport?: (() => void) | undefined;
 }
@@ -99,7 +108,13 @@ function MediaThumb({ item }: { readonly item: MediaItemView }) {
   const url = item.status === 'ready' ? item.thumbnailUrl : undefined;
   if (!url || failedUrl === url) return <MediaThumbIcon item={item} />;
   return (
-    <img src={url} alt="" className="kator-media-thumb__img" onError={() => setFailedUrl(url)} />
+    <img
+      src={url}
+      alt=""
+      className="kator-media-thumb__img"
+      draggable={false}
+      onError={() => setFailedUrl(url)}
+    />
   );
 }
 
@@ -114,6 +129,7 @@ export const MediaPanel = memo(function MediaPanel({
   onViewModeChange,
   onSelectMedia,
   onInsertMedia,
+  onMediaPointerDown,
   onImport,
 }: MediaPanelProps) {
   const [kindFilter, setKindFilter] = useState<MediaKindFilter>('all');
@@ -366,14 +382,12 @@ export const MediaPanel = memo(function MediaPanel({
                             aria-selected={selected}
                             className="kator-media-card"
                             title="Drag to the timeline, or select and press I to add it."
-                            draggable={item.status === 'ready'}
-                            onDragStart={(event) => {
-                              event.dataTransfer.setData(
-                                'application/x-kator-media',
-                                JSON.stringify({ projectId: project.projectId, mediaId: item.id }),
-                              );
-                              event.dataTransfer.effectAllowed = 'copy';
+                            onPointerDown={(event) => {
+                              if (item.status === 'ready') {
+                                onMediaPointerDown?.(item.id, event);
+                              }
                             }}
+                            onDragStart={(event) => event.preventDefault()}
                             onClick={(event) =>
                               onSelectMedia(item.id, getSelectionMode(event), orderedIds)
                             }

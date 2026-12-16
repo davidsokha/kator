@@ -809,11 +809,6 @@ a.kator-btn {
 
 .kator-modal {
   --kator-modal-inset: var(--kator-space-6);
-  --kator-modal-control-border: color-mix(
-    in srgb,
-    var(--kator-text-muted) 65%,
-    var(--kator-surface-input)
-  );
   position: fixed;
   inset: 0;
   display: flex;

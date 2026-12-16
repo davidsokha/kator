@@ -21,7 +21,7 @@
 
 .kator-editor-header {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: var(--kator-space-3);
   padding: 0 var(--kator-space-3);
@@ -50,6 +50,57 @@
 
 .kator-editor-header__right {
   justify-self: end;
+}
+
+/* Frameless desktop shell: the header is the titlebar, with native-style window controls
+   flush to the right edge. Browser builds never render these elements. */
+.kator-editor-header--desktop .kator-editor-header__right {
+  align-self: stretch;
+}
+
+.kator-window-controls {
+  display: flex;
+  flex-shrink: 0;
+  align-self: stretch;
+  height: 100%;
+  margin-inline-start: var(--kator-space-1);
+  margin-inline-end: calc(-1 * var(--kator-space-3));
+}
+
+.kator-window-control {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  color: var(--kator-text-primary);
+  font: inherit;
+  cursor: default;
+}
+
+.kator-window-control:hover {
+  background-color: var(--kator-surface-hover);
+}
+
+.kator-window-control:active {
+  background-color: var(--kator-surface-selected);
+}
+
+.kator-window-control:focus-visible {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: -2px;
+}
+
+.kator-window-control--close:hover {
+  background-color: var(--kator-window-close-hover);
+  color: var(--kator-window-close-fg);
+}
+
+.kator-window-control--close:active {
+  background-color: var(--kator-window-close-active);
+  color: var(--kator-window-close-fg);
 }
 
 .kator-header-brand {
@@ -141,10 +192,6 @@
   overflow: hidden;
 }
 
-.kator-sidebar-pane .kator-workspace-sidebar {
-  min-inline-size: var(--kator-media-width);
-}
-
 .kator-sidebar-tabs {
   flex: none;
   padding: var(--kator-space-2) var(--kator-space-3);
@@ -191,6 +238,36 @@
   min-height: 0;
   background-color: var(--kator-surface-elevated);
   overflow: hidden;
+}
+
+.kator-side-panel--left {
+  animation: kator-panel-enter-left var(--kator-duration-normal) cubic-bezier(0.2, 0, 0, 1);
+}
+
+.kator-side-panel--right {
+  animation: kator-panel-enter-right var(--kator-duration-normal) cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes kator-panel-enter-left {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes kator-panel-enter-right {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .kator-side-panel--left,
@@ -288,7 +365,9 @@
 
 .kator-media-items--grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  /* Fixed card width so resizing the sidebar reflows columns instead of stretching cards.
+     At the 240px sidebar minimum the content width fits two 96px cards with the 8px gap. */
+  grid-template-columns: repeat(auto-fill, 96px);
   align-content: start;
   gap: var(--kator-space-2);
 }
@@ -347,6 +426,7 @@
   font-family: inherit;
   font-size: var(--kator-size-base);
   cursor: pointer;
+  -webkit-user-drag: none;
   transition: background-color 120ms ease;
 }
 
@@ -370,6 +450,9 @@
   background-color: var(--kator-preview-surround);
   color: var(--kator-text-muted);
   overflow: hidden;
+  /* The card button owns pointer dragging; a nested image must not start a native drag. */
+  pointer-events: none;
+  -webkit-user-drag: none;
 }
 
 .kator-media-thumb__duration {
@@ -470,12 +553,63 @@
   white-space: nowrap;
 }
 
+/* Follows the pointer while dragging a media-bin item onto a timeline track lane. */
+.kator-media-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--kator-z-toast);
+  max-width: 200px;
+  padding: 6px var(--kator-space-2);
+  border: 1px solid var(--kator-border-strong);
+  border-radius: var(--kator-radius-sm);
+  background-color: var(--kator-surface-menu);
+  color: var(--kator-text-primary);
+  box-shadow: var(--kator-shadow-popover);
+  font-size: var(--kator-size-base);
+  font-weight: 500;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.kator-media-drag-ghost[data-active='false'] {
+  display: none;
+}
+
+/* Exact clip footprint in the target track lane while dragging from the media bin. */
+.kator-media-drop-preview {
+  position: fixed;
+  z-index: var(--kator-z-overlay);
+  display: flex;
+  align-items: flex-start;
+  padding: 4px 6px;
+  border: 1px dashed var(--kator-accent);
+  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--kator-accent) 16%, var(--kator-surface-base));
+  color: var(--kator-text-primary);
+  font-size: var(--kator-size-base);
+  font-weight: 500;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.kator-media-drop-preview[data-active='false'] {
+  display: none;
+}
+
 .kator-preview-viewport:focus {
   outline: none;
 }
 
 /* Preview Monitor */
 .kator-preview-region {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -520,6 +654,17 @@
   border-radius: 0;
   background-color: var(--kator-stage-canvas);
   text-align: center;
+  overflow: visible;
+}
+
+.kator-preview-stage__clip {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--kator-space-2);
   overflow: hidden;
 }
 
@@ -546,9 +691,58 @@
   background-color: var(--kator-surface-elevated);
 }
 
+.kator-preview-region__corner {
+  position: absolute;
+  top: var(--kator-space-2);
+  right: var(--kator-space-2);
+  z-index: 30;
+}
+
 .kator-preview-timecode {
   color: var(--kator-accent);
   font-size: var(--kator-size-base);
+}
+
+.kator-preview-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+}
+
+.kator-preview-volume__slider {
+  width: 64px;
+  height: 16px;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.kator-preview-volume__slider::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--kator-accent) 0%,
+    var(--kator-accent) var(--kator-slider-pct, 100%),
+    var(--kator-surface-control) var(--kator-slider-pct, 100%),
+    var(--kator-surface-control) 100%
+  );
+}
+
+.kator-preview-volume__slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -3.5px;
+  border-radius: 999px;
+  background-color: var(--kator-accent);
+  border: none;
+}
+
+.kator-preview-volume__slider:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .kator-scrub-slider {
@@ -2099,30 +2293,66 @@
 .kator-project-status__state {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-shrink: 0;
   color: var(--kator-text-muted);
   font-size: var(--kator-size-base);
   white-space: nowrap;
 }
 
-.kator-project-status__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background-color: var(--kator-text-muted);
+.kator-project-status__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--kator-text-muted);
 }
 
-.kator-project-status__state--saved .kator-project-status__dot {
-  background-color: var(--kator-status-success);
+.kator-project-status__state--saved .kator-project-status__icon {
+  color: var(--kator-status-success);
+  animation: kator-save-pop 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.kator-project-status__state--saving .kator-project-status__dot {
-  background-color: var(--kator-status-warning);
+.kator-project-status__state--saving .kator-project-status__icon {
+  color: var(--kator-status-warning);
+  animation: kator-save-spin 800ms linear infinite;
 }
 
-.kator-project-status__state--offline .kator-project-status__dot {
-  background-color: var(--kator-status-danger);
+.kator-project-status__state--offline .kator-project-status__icon {
+  color: var(--kator-status-danger);
+  animation: kator-save-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes kator-save-pop {
+  0% {
+    opacity: 0.4;
+    transform: scale(0.7);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes kator-save-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes kator-save-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
 }
 
 .kator-project-status__empty {
@@ -2145,7 +2375,46 @@
   justify-content: space-between;
   gap: var(--kator-space-2);
   padding: var(--kator-space-2);
+  border-bottom: 1px solid var(--kator-border-subtle);
   container: right-bar / inline-size;
+}
+
+.kator-checkpoints {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  padding-top: var(--kator-space-3);
+  border-top: 1px solid var(--kator-border-subtle);
+}
+
+.kator-checkpoints__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+}
+
+.kator-checkpoints__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+}
+
+.kator-checkpoints__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-1) var(--kator-space-2);
+  border-radius: var(--kator-radius-sm);
+}
+
+.kator-checkpoints__row:hover {
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-checkpoints__rev {
+  font-size: var(--kator-size-base);
 }
 
 /* At the panel's usual width the tabs leave room for the icon only; its name stays for tooltips. */

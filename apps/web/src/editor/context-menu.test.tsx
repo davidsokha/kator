@@ -146,6 +146,36 @@ describe('Timeline context menus', () => {
     });
   });
 
+  it('keeps the custom clip menu open while desktop chrome suppresses the browser menu', () => {
+    const invoke = vi.fn(async (command: string) =>
+      command === 'window_is_maximized' ? false : null,
+    );
+    Object.defineProperty(window, '__TAURI__', {
+      configurable: true,
+      value: {
+        core: { invoke },
+        event: { listen: async () => () => {} },
+      },
+    });
+    try {
+      const onSubmitEdit = vi.fn<NonNullable<EditorShellProps['onSubmitEdit']>>(async () => {});
+      render(<EditorShell initialProject={PROJECT} onSubmitEdit={onSubmitEdit} />);
+      const clip = screen.getByRole('button', { name: /Intro Clip/ });
+      fireEvent.contextMenu(clip);
+
+      const menu = screen.getByRole('menu', { hidden: true });
+      const removeItem = within(menu).getByRole('menuitem', { hidden: true, name: /Remove/ });
+      fireEvent.click(removeItem);
+      expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+
+      const nativeMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      document.body.dispatchEvent(nativeMenu);
+      expect(nativeMenu.defaultPrevented).toBe(true);
+    } finally {
+      Reflect.deleteProperty(window, '__TAURI__');
+    }
+  });
+
   it('opens Preview Monitor context menu and toggles safe zones', () => {
     render(<EditorShell initialProject={PROJECT} />);
 

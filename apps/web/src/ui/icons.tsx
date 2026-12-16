@@ -11,6 +11,7 @@ import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { MagnetStraight } from '@phosphor-icons/react/dist/ssr/MagnetStraight';
 import { Crop } from '@phosphor-icons/react/dist/ssr/Crop';
 import { CaretUp } from '@phosphor-icons/react/dist/ssr/CaretUp';
+import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
 import { ArrowUUpLeft } from '@phosphor-icons/react/dist/ssr/ArrowUUpLeft';
@@ -28,6 +29,7 @@ import { GitDiff } from '@phosphor-icons/react/dist/ssr/GitDiff';
 import { Image } from '@phosphor-icons/react/dist/ssr/Image';
 import { LockSimple } from '@phosphor-icons/react/dist/ssr/LockSimple';
 import { LockSimpleOpen } from '@phosphor-icons/react/dist/ssr/LockSimpleOpen';
+import { House } from '@phosphor-icons/react/dist/ssr/House';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { MagnifyingGlassMinus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassMinus';
 import { MagnifyingGlassPlus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassPlus';
@@ -571,6 +573,103 @@ export function TextTIcon({ size = 16, className, style }: IconProps) {
 export function CloseIcon({ size = 16, className, style }: IconProps) {
   return (
     <X size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+/** Window caption glyphs on a 16x16 grid with generous padding so they never clip. */
+export function MinimizeWindowIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      <path fill="currentColor" d="M2.5 7.5h11v1.25h-11z" />
+    </svg>
+  );
+}
+
+export function MaximizeWindowIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M2.5 2.5h11v11h-11v-11zm1.25 1.25v8.5h8.5v-8.5h-8.5z"
+      />
+    </svg>
+  );
+}
+
+export function RestoreWindowIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M5 2.5h8.5V11h-1.25V3.75H5V2.5zM2.5 5H11v8.5H2.5V5zm1.25 1.25v6h6v-6h-6z"
+      />
+    </svg>
+  );
+}
+
+export function CloseWindowIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.25" />
+    </svg>
+  );
+}
+
+export function ArrowLeftIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowLeft
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function HomeIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <House
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 

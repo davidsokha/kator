@@ -13,6 +13,7 @@ import {
   AlertTriangleIcon,
   CropIcon,
   KatorMark,
+  PanelRightIcon,
   PauseIcon,
   PlayIcon,
   SkipBackIcon,
@@ -113,6 +114,8 @@ export interface PreviewMonitorProps {
   readonly clipEditing?: ClipEditHandlers | undefined;
   /** What to do next while the timeline is empty, such as an Import button. */
   readonly emptyAction?: ReactNode | undefined;
+  readonly inspectorOpen?: boolean | undefined;
+  readonly onToggleInspector?: (() => void) | undefined;
 }
 
 const COORDINATED_START_TIMEOUT_MS = 500;
@@ -373,24 +376,60 @@ const TransportButtons = memo(function TransportButtons({
 
 const MuteButton = memo(function MuteButton({
   muted,
+  volume,
   disabled,
-  onChange,
+  onMutedChange,
+  onVolumeChange,
 }: {
   readonly muted: boolean;
+  readonly volume: number;
   readonly disabled: boolean;
-  readonly onChange: (update: (muted: boolean) => boolean) => void;
+  readonly onMutedChange: (update: (muted: boolean) => boolean) => void;
+  readonly onVolumeChange: (volume: number) => void;
 }) {
+  const effectiveVolume = muted ? 0 : Math.round(volume * 100);
   return (
-    <IconButton
-      size="sm"
-      variant="ghost"
-      disabled={disabled}
-      aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
-      title={muted ? 'Unmute preview audio' : 'Mute preview audio'}
-      onClick={() => onChange((prev) => !prev)}
-    >
-      {muted ? <VolumeXIcon size={16} /> : <VolumeIcon size={16} />}
-    </IconButton>
+    <div className="kator-preview-volume">
+      <IconButton
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+        aria-label={muted || effectiveVolume === 0 ? 'Unmute preview audio' : 'Mute preview audio'}
+        title={muted || effectiveVolume === 0 ? 'Unmute preview audio' : 'Mute preview audio'}
+        onClick={() => {
+          if (muted || volume === 0) {
+            if (volume === 0) onVolumeChange(1);
+            onMutedChange(() => false);
+          } else {
+            onMutedChange(() => true);
+          }
+        }}
+      >
+        {muted || effectiveVolume === 0 ? <VolumeXIcon size={16} /> : <VolumeIcon size={16} />}
+      </IconButton>
+      <input
+        type="range"
+        className="kator-preview-volume__slider"
+        aria-label="Preview volume"
+        aria-valuetext={`${String(effectiveVolume)}%`}
+        title={`Preview volume (${String(effectiveVolume)}%)`}
+        min={0}
+        max={100}
+        step={1}
+        disabled={disabled}
+        value={effectiveVolume}
+        style={
+          {
+            '--kator-slider-pct': `${String(effectiveVolume)}%`,
+          } as CSSProperties
+        }
+        onChange={(event) => {
+          const next = Number(event.target.value) / 100;
+          onVolumeChange(next);
+          onMutedChange(() => next <= 0);
+        }}
+      />
+    </div>
   );
 });
 
@@ -422,6 +461,8 @@ export function PreviewMonitor({
   selectedClipId,
   clipEditing,
   emptyAction,
+  inspectorOpen,
+  onToggleInspector,
 }: PreviewMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -440,6 +481,7 @@ export function PreviewMonitor({
   }
   const contactSheetCache = contactSheetCacheRef.current;
   const [muted, setMuted] = useState(false);
+  const [monitorVolume, setMonitorVolume] = useState(1);
   const [showSafeZones, setShowSafeZones] = useState(false);
   // The source URL that last failed to load. A new URL (for example a fresh grant) clears it.
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
@@ -653,11 +695,12 @@ export function PreviewMonitor({
     };
   }, [activeAudioUrl, isAudioClip, onAudioElementChange]);
 
-  // The same volume and ducking rule export uses, so the mix heard here is the mix exported.
+  // The same volume and ducking rule export uses, scaled by the local preview monitor volume.
   const clipGain = (item: ActivePreviewClip | null): number => {
-    if (!item) return 1;
+    if (!item) return monitorVolume;
     const others = (project?.duckSpans ?? []).filter((s) => s.trackId !== item.clip.trackId);
-    const gain = ((item.clip.volume ?? 100) / 100) * duckGainAt(others, playheadSeconds);
+    const gain =
+      ((item.clip.volume ?? 100) / 100) * duckGainAt(others, playheadSeconds) * monitorVolume;
     return Math.min(1, Math.max(0, gain));
   };
   const primaryGain = clipGain(active);
@@ -887,7 +930,7 @@ export function PreviewMonitor({
   const mountedVideoUrl = activeScrubTile ? stableVideoUrlRef.current : activePreviewUrl;
 
   // Keep the approximate overlay visible across the scrub->commit transition until the
-  // committed frame is presented (or a 1.5 s safety timeout expires).
+  // committed frame is presented (or a short safety timeout expires).
   useEffect(() => {
     if (activeScrubTile) {
       if (commitClearTimerRef.current !== null) {
@@ -898,10 +941,20 @@ export function PreviewMonitor({
       return undefined;
     }
     if (awaitingCommittedFrame) {
+      const video = videoRef.current;
+      if (
+        !video ||
+        (!video.seeking &&
+          Math.abs(video.currentTime - clampMediaOffset(video, offsetRef.current)) <=
+            Math.max(0.05, frameStep))
+      ) {
+        setAwaitingCommittedFrame(false);
+        return undefined;
+      }
       commitClearTimerRef.current = setTimeout(() => {
         commitClearTimerRef.current = null;
         setAwaitingCommittedFrame(false);
-      }, 1500);
+      }, 350);
       return () => {
         if (commitClearTimerRef.current !== null) {
           clearTimeout(commitClearTimerRef.current);
@@ -910,7 +963,7 @@ export function PreviewMonitor({
       };
     }
     return undefined;
-  }, [activeScrubTile, awaitingCommittedFrame]);
+  }, [activeScrubTile, awaitingCommittedFrame, frameStep]);
 
   const displayedScrubOverlay =
     activeScrubTile && activeContactSheet
@@ -1248,6 +1301,21 @@ export function PreviewMonitor({
 
   return (
     <section className="kator-preview-region" aria-label="Preview monitor">
+      {onToggleInspector ? (
+        <div className="kator-preview-region__corner">
+          <ToggleButton
+            variant="ghost"
+            size="sm"
+            className="kator-btn--icon"
+            pressed={Boolean(inspectorOpen)}
+            aria-label="Toggle inspector panel"
+            title="Toggle inspector panel (])"
+            onClick={() => onToggleInspector()}
+          >
+            <PanelRightIcon size={16} />
+          </ToggleButton>
+        </div>
+      ) : null}
       {nextVideoUrl ? (
         <video
           key={nextVideoUrl}
@@ -1337,349 +1405,356 @@ export function PreviewMonitor({
               }
               data-stage={`${String(stage.width)}x${String(stage.height)}`}
             >
-              {!project ? (
-                <div className="kator-preview-onboarding">
-                  <KatorMark size={28} />
-                  <strong className="kator-preview-onboarding__title">Not connected</strong>
-                  <span className="kator-muted">
-                    Start Kator with <code>pnpm start</code>, then reload this page.
-                  </span>
-                </div>
-              ) : mediaFailed && active ? (
-                <>
-                  <StatusBadge
-                    tone="danger"
-                    icon={<AlertTriangleIcon size={12} />}
-                    label="Media unavailable"
+              <div className="kator-preview-stage__clip">
+                {!project ? (
+                  <div className="kator-preview-onboarding">
+                    <KatorMark size={28} />
+                    <strong className="kator-preview-onboarding__title">Not connected</strong>
+                    <span className="kator-muted">
+                      Start Kator with <code>pnpm start</code>, then reload this page.
+                    </span>
+                  </div>
+                ) : mediaFailed && active ? (
+                  <>
+                    <StatusBadge
+                      tone="danger"
+                      icon={<AlertTriangleIcon size={12} />}
+                      label="Media unavailable"
+                    />
+                    <strong>{active.clip.label}</strong>
+                    <span className="kator-muted" role="status">
+                      {active.media?.container === 'matroska'
+                        ? 'Kator could not prepare a preview of this file. If it has several audio tracks, choose one in the inspector; otherwise the file may use a format Kator cannot decode, or may have moved.'
+                        : "Kator could not load this clip's media. It retries automatically; if this persists, check that the original file is still available."}
+                    </span>
+                    <span className="kator-num">
+                      {timecode} · {fpsLabel}
+                    </span>
+                  </>
+                ) : activePendingProxyUrl && active ? (
+                  <ProxyPreparationPanel
+                    status={proxies.statusOf(activePendingProxyUrl)}
+                    label={active.clip.label}
+                    onCancel={() => proxies.cancel(activePendingProxyUrl)}
+                    onRetry={() => proxies.retry(activePendingProxyUrl)}
                   />
-                  <strong>{active.clip.label}</strong>
-                  <span className="kator-muted" role="status">
-                    {active.media?.container === 'matroska'
-                      ? 'Kator could not prepare a preview of this file. If it has several audio tracks, choose one in the inspector; otherwise the file may use a format Kator cannot decode, or may have moved.'
-                      : "Kator could not load this clip's media. It retries automatically; if this persists, check that the original file is still available."}
-                  </span>
-                  <span className="kator-num">
-                    {timecode} · {fpsLabel}
-                  </span>
-                </>
-              ) : activePendingProxyUrl && active ? (
-                <ProxyPreparationPanel
-                  status={proxies.statusOf(activePendingProxyUrl)}
-                  label={active.clip.label}
-                  onCancel={() => proxies.cancel(activePendingProxyUrl)}
-                  onRetry={() => proxies.retry(activePendingProxyUrl)}
-                />
-              ) : activePreviewUrl && active?.media?.kind === 'image' ? (
-                <img
-                  src={activePreviewUrl}
-                  alt={active.clip.label}
-                  className="kator-preview-video kator-preview-video--image"
-                  style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
-                  data-hidden={pictureHidden ? 'true' : undefined}
-                  onError={handleMediaError}
-                />
-              ) : activePreviewUrl ? (
-                <video
-                  key={mountedVideoUrl}
-                  ref={videoRef}
-                  src={mountedVideoUrl}
-                  crossOrigin="anonymous"
-                  // No thumbnail poster: browsers keep a poster up while a paused video sits on its
-                  // first frame, so the monitor would show a small sample of a later frame instead
-                  // of the frame at the playhead.
-                  muted={videoMuted}
-                  data-hidden={pictureHidden ? 'true' : undefined}
-                  playsInline
-                  preload={lowSpecProfile ? 'metadata' : 'auto'}
-                  className="kator-preview-video"
-                  style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
-                  onPlay={(event) => {
-                    const video = event.currentTarget;
-                    if (
-                      !video.seeking &&
-                      !seekScheduler.inFlight &&
-                      seekScheduler.pendingTarget === null
-                    ) {
-                      setPrimaryBuffering(false);
-                    }
-                    resumeSharedAudioContext();
-                  }}
-                  onWaiting={() => setPrimaryBuffering(true)}
-                  onSeeking={() => setPrimaryBuffering(true)}
-                  onLoadedData={() => setLoadedVideoUrl(mountedVideoUrl)}
-                  onCanPlay={(event) => {
-                    const video = event.currentTarget;
-                    if (
-                      !video.seeking &&
-                      !seekScheduler.inFlight &&
-                      seekScheduler.pendingTarget === null
-                    ) {
-                      setPrimaryBuffering(false);
-                    }
-                  }}
-                  onLoadedMetadata={(event) => {
-                    const video = event.currentTarget;
-                    if (video !== videoRef.current) return;
-                    seekScheduler.onLoadedMetadata(
-                      video,
-                      offsetRef.current,
-                      seekScheduler.generation,
-                    );
-                    if (masterPlaying && video.paused) {
-                      playMediaElement(video);
-                    }
-                  }}
-                  onSeeked={(event) => {
-                    const video = event.currentTarget;
-                    if (video !== videoRef.current) return;
-                    const gen = seekScheduler.generation;
-                    const expectedSeekVersion = latestSeekVersionRef.current;
-                    seekScheduler.onSeeked(video, gen);
-                    if (
-                      !video.seeking &&
-                      !seekScheduler.inFlight &&
-                      seekScheduler.pendingTarget === null
-                    ) {
-                      setPrimaryBuffering(false);
-                    }
-                    if (awaitingCommittedFrame && !activeScrubTile) {
-                      const expectedTarget = clampMediaOffset(video, offsetRef.current);
-                      const frameTolerance = Math.max(0.02, frameStep * 0.6);
-                      const rvfc = (
-                        video as HTMLVideoElement & {
-                          requestVideoFrameCallback?: (
-                            cb: (_now: number, meta?: { mediaTime?: number }) => void,
-                          ) => number;
-                        }
-                      ).requestVideoFrameCallback;
-                      if (typeof rvfc === 'function') {
-                        rvfc.call(video, (_now, meta) => {
+                ) : activePreviewUrl && active?.media?.kind === 'image' ? (
+                  <img
+                    src={activePreviewUrl}
+                    alt={active.clip.label}
+                    className="kator-preview-video kator-preview-video--image"
+                    style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
+                    data-hidden={pictureHidden ? 'true' : undefined}
+                    onError={handleMediaError}
+                  />
+                ) : activePreviewUrl ? (
+                  <video
+                    key={mountedVideoUrl}
+                    ref={videoRef}
+                    src={mountedVideoUrl}
+                    crossOrigin="anonymous"
+                    // No thumbnail poster: browsers keep a poster up while a paused video sits on its
+                    // first frame, so the monitor would show a small sample of a later frame instead
+                    // of the frame at the playhead.
+                    muted={videoMuted}
+                    data-hidden={pictureHidden ? 'true' : undefined}
+                    playsInline
+                    preload={lowSpecProfile ? 'metadata' : 'auto'}
+                    className="kator-preview-video"
+                    style={{ ...activeFrameStyle, zIndex: primaryZIndex }}
+                    onPlay={(event) => {
+                      const video = event.currentTarget;
+                      if (
+                        !video.seeking &&
+                        !seekScheduler.inFlight &&
+                        seekScheduler.pendingTarget === null
+                      ) {
+                        setPrimaryBuffering(false);
+                      }
+                      resumeSharedAudioContext();
+                    }}
+                    onWaiting={() => setPrimaryBuffering(true)}
+                    onSeeking={() => setPrimaryBuffering(true)}
+                    onLoadedData={() => setLoadedVideoUrl(mountedVideoUrl)}
+                    onCanPlay={(event) => {
+                      const video = event.currentTarget;
+                      if (
+                        !video.seeking &&
+                        !seekScheduler.inFlight &&
+                        seekScheduler.pendingTarget === null
+                      ) {
+                        setPrimaryBuffering(false);
+                      }
+                    }}
+                    onLoadedMetadata={(event) => {
+                      const video = event.currentTarget;
+                      if (video !== videoRef.current) return;
+                      seekScheduler.onLoadedMetadata(
+                        video,
+                        offsetRef.current,
+                        seekScheduler.generation,
+                      );
+                      if (masterPlaying && video.paused) {
+                        playMediaElement(video);
+                      }
+                    }}
+                    onSeeked={(event) => {
+                      const video = event.currentTarget;
+                      if (video !== videoRef.current) return;
+                      const gen = seekScheduler.generation;
+                      const expectedSeekVersion = latestSeekVersionRef.current;
+                      seekScheduler.onSeeked(video, gen);
+                      if (
+                        !video.seeking &&
+                        !seekScheduler.inFlight &&
+                        seekScheduler.pendingTarget === null
+                      ) {
+                        setPrimaryBuffering(false);
+                      }
+                      if (awaitingCommittedFrame && !activeScrubTile) {
+                        window.requestAnimationFrame(() => {
                           if (
                             seekScheduler.generation !== gen ||
                             latestSeekVersionRef.current !== expectedSeekVersion
                           ) {
                             return;
                           }
-                          if (
-                            meta?.mediaTime === undefined ||
-                            Math.abs(meta.mediaTime - expectedTarget) <= frameTolerance
-                          ) {
-                            setAwaitingCommittedFrame(false);
-                          }
+                          setAwaitingCommittedFrame(false);
                         });
-                      } else {
-                        setAwaitingCommittedFrame(false);
                       }
-                    }
-                  }}
-                  onEnded={() => {
-                    if (isPlaying) {
-                      advanceToNextClipOrStop();
-                    }
-                  }}
-                  onError={handleMediaError}
-                />
-              ) : active?.clip.missing ? (
-                <>
-                  <StatusBadge
-                    tone="danger"
-                    icon={<AlertTriangleIcon size={12} />}
-                    label="Missing media"
+                    }}
+                    onEnded={() => {
+                      if (isPlaying) {
+                        advanceToNextClipOrStop();
+                      }
+                    }}
+                    onError={handleMediaError}
                   />
-                  <strong>{active.clip.label}</strong>
-                  <span className="kator-num">
-                    {timecode} · {fpsLabel}
-                  </span>
-                </>
-              ) : project.clips.length === 0 ? (
-                <div className="kator-preview-onboarding">
-                  <strong className="kator-preview-onboarding__title">The timeline is empty</strong>
-                  <span className="kator-muted">
-                    {project.media.length === 0
-                      ? 'Import your episode to start.'
-                      : 'Add a clip from the media panel.'}
-                  </span>
-                  {emptyAction}
-                </div>
-              ) : null}
-              {isVideoClip &&
-              mountedVideoUrl &&
-              !pictureHidden &&
-              loadedVideoUrl !== mountedVideoUrl ? (
-                <PreparingNotice key={`preparing-${mountedVideoUrl}`} />
-              ) : null}
-              {active && !pictureHidden && !mediaFailed ? (
-                <PictureMasks
-                  clip={active.clip}
-                  media={active.media}
-                  stage={stage}
-                  zIndex={primaryZIndex}
-                />
-              ) : null}
-              {displayedScrubOverlay ? (
-                <div
-                  data-contact-sheet-overlay="true"
-                  aria-label="Approximate scrub preview"
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    pointerEvents: 'none',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: activeRect ? '#000' : 'rgba(0, 0, 0, 0.85)',
-                  }}
-                >
-                  {activeRect ? (
-                    // A reframed clip is scrubbed in the same place it plays.
-                    <div
-                      style={{
-                        position: 'absolute',
-                        ...rectStyle(activeRect, stage),
-                        backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
-                        ...sheetTilePosition(displayedScrubOverlay.tile),
-                      }}
+                ) : active?.clip.missing ? (
+                  <>
+                    <StatusBadge
+                      tone="danger"
+                      icon={<AlertTriangleIcon size={12} />}
+                      label="Missing media"
                     />
-                  ) : (
-                    <div
-                      style={{
-                        width: `${String(displayedScrubOverlay.tile.tileWidth)}px`,
-                        height: `${String(displayedScrubOverlay.tile.tileHeight)}px`,
-                        backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
-                        backgroundPosition: `-${String(displayedScrubOverlay.tile.offsetX)}px -${String(displayedScrubOverlay.tile.offsetY)}px`,
-                        backgroundSize: `${String(displayedScrubOverlay.tile.sheetWidth)}px ${String(displayedScrubOverlay.tile.sheetHeight)}px`,
-                        backgroundRepeat: 'no-repeat',
-                        transform: 'scale(2)',
-                      }}
-                    />
-                  )}
-                  <span
+                    <strong>{active.clip.label}</strong>
+                    <span className="kator-num">
+                      {timecode} · {fpsLabel}
+                    </span>
+                  </>
+                ) : project.clips.length === 0 ? (
+                  <div className="kator-preview-onboarding">
+                    <strong className="kator-preview-onboarding__title">
+                      The timeline is empty
+                    </strong>
+                    <span className="kator-muted">
+                      {project.media.length === 0
+                        ? 'Import your episode to start.'
+                        : 'Add a clip from the media panel.'}
+                    </span>
+                    {emptyAction}
+                  </div>
+                ) : null}
+                {isVideoClip &&
+                mountedVideoUrl &&
+                !pictureHidden &&
+                loadedVideoUrl !== mountedVideoUrl ? (
+                  <PreparingNotice key={`preparing-${mountedVideoUrl}`} />
+                ) : null}
+                {active && !pictureHidden && !mediaFailed ? (
+                  <PictureMasks
+                    clip={active.clip}
+                    media={active.media}
+                    stage={stage}
+                    zIndex={primaryZIndex}
+                  />
+                ) : null}
+                {displayedScrubOverlay ? (
+                  <div
+                    data-contact-sheet-overlay="true"
+                    aria-label="Approximate scrub preview"
                     style={{
                       position: 'absolute',
-                      top: '8px',
-                      right: '8px',
-                      padding: '2px 6px',
-                      fontSize: 'var(--kator-size-small)',
-                      borderRadius: '3px',
-                      backgroundColor: 'rgba(0, 0, 0, 0.75)',
-                      color: '#e5e7eb',
+                      inset: 0,
+                      pointerEvents: 'none',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: activeRect ? '#000' : 'rgba(0, 0, 0, 0.85)',
                     }}
                   >
-                    Scrub preview
-                  </span>
-                </div>
-              ) : null}
-              {extraVisualClips.map((layer, index) => {
-                const resolved = resolveClipPreviewUrl(
-                  layer.media,
-                  layer.clip.missing,
-                  lowSpecProfile,
-                  failedProxyUrls,
-                  proxies,
-                );
-                if (!resolved.previewUrl) return null;
-                return (
-                  <OverlayVisualLayer
-                    key={layer.clip.id}
-                    item={layer}
-                    previewUrl={resolved.previewUrl}
-                    isPlaying={followersPlaying}
-                    muted={muted}
-                    lowSpecProfile={lowSpecProfile}
-                    seekVersion={seekVersion}
-                    seekIntent={seekIntent}
-                    zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
-                    volume={clipGain(layer)}
-                    pictureStyle={framedPictureStyle(layer.clip, layer.media, stage)}
-                    readLiveTimelineSeconds={readLiveTimelineSeconds}
-                    onMediaError={(failedUrl) => {
-                      if (proxies.revalidate(failedUrl)) return;
-                      if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
-                        setFailedProxyUrls((prev) => {
-                          if (prev.has(failedUrl)) return prev;
-                          const next = new Set(prev);
-                          if (next.size >= 64) {
-                            const oldest = next.values().next().value;
-                            if (oldest !== undefined) next.delete(oldest);
-                          }
-                          next.add(failedUrl);
-                          return next;
-                        });
+                    {activeRect ? (
+                      // A reframed clip is scrubbed in the same place it plays.
+                      <div
+                        style={{
+                          position: 'absolute',
+                          ...rectStyle(activeRect, stage),
+                          backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
+                          ...sheetTilePosition(displayedScrubOverlay.tile),
+                        }}
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          width: `${String(displayedScrubOverlay.tile.tileWidth)}px`,
+                          height: `${String(displayedScrubOverlay.tile.tileHeight)}px`,
+                          backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
+                          backgroundPosition: `-${String(displayedScrubOverlay.tile.offsetX)}px -${String(displayedScrubOverlay.tile.offsetY)}px`,
+                          backgroundSize: `${String(displayedScrubOverlay.tile.sheetWidth)}px ${String(displayedScrubOverlay.tile.sheetHeight)}px`,
+                          backgroundRepeat: 'no-repeat',
+                          transform: 'scale(2)',
+                        }}
+                      />
+                    )}
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: '8px',
+                        right: '8px',
+                        padding: '2px 6px',
+                        fontSize: 'var(--kator-size-small)',
+                        borderRadius: '3px',
+                        backgroundColor: 'rgba(0, 0, 0, 0.75)',
+                        color: '#e5e7eb',
+                      }}
+                    >
+                      Scrub preview
+                    </span>
+                  </div>
+                ) : null}
+                {extraVisualClips.map((layer, index) => {
+                  const resolved = resolveClipPreviewUrl(
+                    layer.media,
+                    layer.clip.missing,
+                    lowSpecProfile,
+                    failedProxyUrls,
+                    proxies,
+                  );
+                  if (!resolved.previewUrl) return null;
+                  return (
+                    <OverlayVisualLayer
+                      key={layer.clip.id}
+                      item={layer}
+                      previewUrl={resolved.previewUrl}
+                      isPlaying={followersPlaying}
+                      muted={muted}
+                      lowSpecProfile={lowSpecProfile}
+                      seekVersion={seekVersion}
+                      seekIntent={seekIntent}
+                      zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
+                      volume={clipGain(layer)}
+                      pictureStyle={framedPictureStyle(layer.clip, layer.media, stage)}
+                      readLiveTimelineSeconds={readLiveTimelineSeconds}
+                      onMediaError={(failedUrl) => {
+                        if (proxies.revalidate(failedUrl)) return;
+                        if (resolved.usingProxy && resolved.candidateProxyUrl === failedUrl) {
+                          setFailedProxyUrls((prev) => {
+                            if (prev.has(failedUrl)) return prev;
+                            const next = new Set(prev);
+                            if (next.size >= 64) {
+                              const oldest = next.values().next().value;
+                              if (oldest !== undefined) next.delete(oldest);
+                            }
+                            next.add(failedUrl);
+                            return next;
+                          });
+                        }
+                      }}
+                    />
+                  );
+                })}
+                {extraVisualClips.map((layer, index) =>
+                  layer.trackHidden ? null : (
+                    <PictureMasks
+                      key={`mask-${layer.clip.id}`}
+                      clip={layer.clip}
+                      media={layer.media}
+                      stage={stage}
+                      zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
+                    />
+                  ),
+                )}
+                {project ? (
+                  <TemplateOverlays
+                    project={project}
+                    playhead={playhead}
+                    loadImage={loadTemplateImage}
+                    zIndexByClipId={zOrder}
+                  />
+                ) : null}
+                {project?.tracks.some((track) => track.kind === 'captions') ? (
+                  <CaptionOverlay
+                    project={project}
+                    playhead={playhead}
+                    loadImage={loadCaptionImage}
+                    isDraftingStyle={isDraftingCaptionStyle}
+                  />
+                ) : null}
+                {activeAudioUrl && isAudioClip ? (
+                  <audio
+                    key={activeAudioUrl}
+                    ref={audioRef}
+                    src={activeAudioUrl}
+                    crossOrigin="anonymous"
+                    muted={audioMuted}
+                    preload={lowSpecProfile ? 'metadata' : 'auto'}
+                    onPlay={resumeSharedAudioContext}
+                    onLoadedMetadata={(event) => {
+                      const audio = event.currentTarget;
+                      const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
+                      if (Math.abs(audio.currentTime - targetOffset) > 0.001) {
+                        try {
+                          audio.currentTime = targetOffset;
+                        } catch {
+                          // Ignore seek error.
+                        }
+                      }
+                      if (followersPlaying && audio.paused) {
+                        playMediaElement(audio);
                       }
                     }}
                   />
-                );
-              })}
-              {extraVisualClips.map((layer, index) =>
-                layer.trackHidden ? null : (
-                  <PictureMasks
-                    key={`mask-${layer.clip.id}`}
-                    clip={layer.clip}
-                    media={layer.media}
-                    stage={stage}
-                    zIndex={zOrder?.get(layer.clip.id) ?? index + 1}
-                  />
-                ),
-              )}
-              {project ? (
-                <TemplateOverlays
-                  project={project}
-                  playhead={playhead}
-                  loadImage={loadTemplateImage}
-                  zIndexByClipId={zOrder}
-                />
-              ) : null}
-              {project?.tracks.some((track) => track.kind === 'captions') ? (
-                <CaptionOverlay
-                  project={project}
-                  playhead={playhead}
-                  loadImage={loadCaptionImage}
-                  isDraftingStyle={isDraftingCaptionStyle}
-                />
-              ) : null}
-              {activeAudioUrl && isAudioClip ? (
-                <audio
-                  key={activeAudioUrl}
-                  ref={audioRef}
-                  src={activeAudioUrl}
-                  crossOrigin="anonymous"
-                  muted={audioMuted}
-                  preload={lowSpecProfile ? 'metadata' : 'auto'}
-                  onPlay={resumeSharedAudioContext}
-                  onLoadedMetadata={(event) => {
-                    const audio = event.currentTarget;
-                    const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
-                    if (Math.abs(audio.currentTime - targetOffset) > 0.001) {
-                      try {
-                        audio.currentTime = targetOffset;
-                      } catch {
-                        // Ignore seek error.
-                      }
-                    }
-                    if (followersPlaying && audio.paused) {
-                      playMediaElement(audio);
-                    }
-                  }}
-                />
-              ) : null}
-              {extraAudioClips.map((audioItem) => {
-                const url = !audioItem.clip.missing ? audioItem.media?.previewUrl : undefined;
-                if (!url || audioItem.media?.kind !== 'audio') return null;
-                return (
-                  <ExtraAudioLayer
-                    key={audioItem.clip.id}
-                    item={audioItem}
-                    previewUrl={url}
-                    isPlaying={followersPlaying}
-                    muted={muted}
-                    lowSpecProfile={lowSpecProfile}
-                    seekVersion={seekVersion}
-                    seekIntent={seekIntent}
-                    volume={clipGain(audioItem)}
-                    readLiveTimelineSeconds={readLiveTimelineSeconds}
-                  />
-                );
-              })}
+                ) : null}
+                {extraAudioClips.map((audioItem) => {
+                  const url = !audioItem.clip.missing ? audioItem.media?.previewUrl : undefined;
+                  if (!url || audioItem.media?.kind !== 'audio') return null;
+                  return (
+                    <ExtraAudioLayer
+                      key={audioItem.clip.id}
+                      item={audioItem}
+                      previewUrl={url}
+                      isPlaying={followersPlaying}
+                      muted={muted}
+                      lowSpecProfile={lowSpecProfile}
+                      seekVersion={seekVersion}
+                      seekIntent={seekIntent}
+                      volume={clipGain(audioItem)}
+                      readLiveTimelineSeconds={readLiveTimelineSeconds}
+                    />
+                  );
+                })}
+                {project && showSafeZones ? (
+                  <div
+                    className={`kator-preview-safezones ${stage.height > stage.width ? 'kator-preview-safezones--reel' : ''}`.trim()}
+                    aria-hidden="true"
+                  >
+                    <div className="kator-preview-safezones__frame">
+                      <span className="kator-preview-safezones__tag">
+                        {stage.height > stage.width
+                          ? 'Reels guide · check in the app'
+                          : 'Title-safe guide (90%)'}
+                      </span>
+                    </div>
+                    {stage.height > stage.width ? (
+                      <>
+                        <div className="kator-preview-safezones__reel-top" />
+                        <div className="kator-preview-safezones__reel-right" />
+                        <div className="kator-preview-safezones__reel-bottom" />
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
               {editable && clipEditing ? (
                 <PreviewTransform
                   clip={editable.clip}
@@ -1687,27 +1762,6 @@ export function PreviewMonitor({
                   stage={stage}
                   handlers={clipEditing}
                 />
-              ) : null}
-              {project && showSafeZones ? (
-                <div
-                  className={`kator-preview-safezones ${stage.height > stage.width ? 'kator-preview-safezones--reel' : ''}`.trim()}
-                  aria-hidden="true"
-                >
-                  <div className="kator-preview-safezones__frame">
-                    <span className="kator-preview-safezones__tag">
-                      {stage.height > stage.width
-                        ? 'Reels guide · check in the app'
-                        : 'Title-safe guide (90%)'}
-                    </span>
-                  </div>
-                  {stage.height > stage.width ? (
-                    <>
-                      <div className="kator-preview-safezones__reel-top" />
-                      <div className="kator-preview-safezones__reel-right" />
-                      <div className="kator-preview-safezones__reel-bottom" />
-                    </>
-                  ) : null}
-                </div>
               ) : null}
             </div>
           </div>
@@ -1774,7 +1828,13 @@ export function PreviewMonitor({
               options={ZOOM_OPTIONS}
               onChange={onZoomChange}
             />
-            <MuteButton muted={muted} disabled={transportDisabled} onChange={setMuted} />
+            <MuteButton
+              muted={muted}
+              volume={monitorVolume}
+              disabled={transportDisabled}
+              onMutedChange={setMuted}
+              onVolumeChange={setMonitorVolume}
+            />
           </div>
         </div>
       </div>

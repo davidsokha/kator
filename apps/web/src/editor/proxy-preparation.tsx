@@ -303,7 +303,7 @@ export function ProxyPreparationPanel({
       role="status"
       data-proxy-state={state}
     >
-      <strong>{label}</strong>
+      <strong title={label}>{label}</strong>
       {state === 'failed' && status ? (
         <>
           <InlineError>{proxyFailureText(status)}</InlineError>
@@ -326,7 +326,7 @@ export function ProxyPreparationPanel({
             value={typeof progress === 'number' ? progress * 100 : null}
           />
           {waiting ? (
-            <Button size="sm" onClick={onCancel}>
+            <Button size="sm" variant="secondary" onClick={onCancel}>
               Stop
             </Button>
           ) : null}

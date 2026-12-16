@@ -218,6 +218,86 @@ test.describe('PR A.1 critical usability regressions', () => {
     expect(await downloadLink.getAttribute('href')).toMatch(/download=1/);
   });
 
+  test('F-07: media sidebar at its minimum width keeps its controls unclipped', async ({
+    page,
+    project: _project,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openEditor(page);
+
+    const divider = await box(page.getByRole('separator', { name: 'Resize sidebar' }));
+    await page.mouse.move(divider.x + divider.width / 2, divider.y + divider.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(divider.x - 160, divider.y + divider.height / 2, { steps: 8 });
+    await page.mouse.up();
+
+    const panel = page.getByRole('complementary', { name: 'Media panel' });
+    const panelBox = await box(panel);
+    expect(panelBox.width).toBeGreaterThanOrEqual(239);
+    expect(panelBox.width).toBeLessThanOrEqual(241);
+
+    const geometry = await page.evaluate(() => {
+      const pane = document.querySelector('.kator-sidebar-pane');
+      const sidebar = document.querySelector('.kator-workspace-sidebar');
+      const mediaPanel = document.querySelector('.kator-side-panel--left');
+      return {
+        paneWidth: pane?.getBoundingClientRect().width ?? 0,
+        sidebarWidth: sidebar?.getBoundingClientRect().width ?? 0,
+        panelWidth: mediaPanel?.getBoundingClientRect().width ?? 0,
+        panelClipped: (mediaPanel?.scrollWidth ?? 0) > (mediaPanel?.clientWidth ?? 0) + 1,
+      };
+    });
+    expect(geometry.panelWidth).toBeCloseTo(panelBox.width, 0);
+    expect(geometry.sidebarWidth).toBeCloseTo(geometry.paneWidth, 0);
+    expect(geometry.panelWidth).toBeCloseTo(geometry.paneWidth, 0);
+    expect(geometry.panelClipped).toBe(false);
+
+    for (const locator of [
+      page.getByRole('button', { name: 'Import media' }),
+      page.getByRole('searchbox', { name: 'Search media' }),
+      page.getByRole('button', { name: 'Grid view' }),
+      page.getByRole('button', { name: 'List view' }),
+    ]) {
+      await expect(locator).toBeVisible();
+      const rect = await box(locator);
+      expect(rect.x).toBeGreaterThanOrEqual(panelBox.x - 0.5);
+      expect(rect.x + rect.width).toBeLessThanOrEqual(panelBox.x + panelBox.width + 0.5);
+    }
+  });
+
+  test('F-08: media grid cards keep a fixed width while the sidebar resizes', async ({
+    page,
+    project: _project,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openEditor(page);
+
+    const cards = page.locator('.kator-media-items--grid .kator-media-card');
+    const card = cards.first();
+    const initial = await box(card);
+    expect(initial.width).toBeCloseTo(96, 0);
+
+    const divider = page.getByRole('separator', { name: 'Resize sidebar' });
+    const dragSidebar = async (dx: number) => {
+      const rect = await box(divider);
+      await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(rect.x + dx, rect.y + rect.height / 2, { steps: 8 });
+      await page.mouse.up();
+    };
+
+    await dragSidebar(160);
+    const wider = await box(card);
+    expect(wider.width).toBeCloseTo(initial.width, 0);
+
+    await dragSidebar(-220);
+    const narrower = await box(card);
+    expect(narrower.width).toBeCloseTo(initial.width, 0);
+    const second = await box(cards.nth(1));
+    expect(second.y).toBeCloseTo(narrower.y, 0);
+    expect(second.x).toBeGreaterThan(narrower.x + narrower.width);
+  });
+
   test('F-05: light-mode disconnected KatorMark keeps chalk/lime contrast on the dark stage', async ({
     page,
   }) => {

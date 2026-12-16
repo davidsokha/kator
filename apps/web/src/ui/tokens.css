@@ -26,6 +26,12 @@
   /* Borders & focus */
   --kator-border-subtle: rgba(255, 255, 255, 0.06);
   --kator-border-strong: rgba(255, 255, 255, 0.12);
+  /* Dialog form fields keep a 3:1 border-to-fill boundary without the brighter 65% mix. */
+  --kator-modal-control-border: color-mix(
+    in srgb,
+    var(--kator-text-muted) 50%,
+    var(--kator-surface-input)
+  );
   --kator-focus-ring: var(--kator-accent);
   --kator-focus-offset: 2px;
 
@@ -67,6 +73,9 @@
   --kator-status-danger: #f08a8a;
   --kator-status-danger-bg: #331e1e;
   --kator-status-danger-border: #7a3939;
+  --kator-window-close-hover: #e81123;
+  --kator-window-close-active: #c50f1f;
+  --kator-window-close-fg: #ffffff;
   --kator-status-info: #89bde8;
   --kator-status-info-bg: #1c2833;
   --kator-status-info-border: #385975;
@@ -163,6 +172,11 @@
 
   --kator-border-subtle: rgba(0, 0, 0, 0.08);
   --kator-border-strong: rgba(0, 0, 0, 0.16);
+  --kator-modal-control-border: color-mix(
+    in srgb,
+    var(--kator-text-muted) 65%,
+    var(--kator-surface-input)
+  );
 
   --kator-text-primary: #171717;
   --kator-text-muted: #575757;

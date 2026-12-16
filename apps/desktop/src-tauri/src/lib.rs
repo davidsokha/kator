@@ -1,6 +1,3 @@
-mod native;
-mod supervisor;
-
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -10,6 +7,10 @@ use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder,
     WindowEvent,
 };
+
+mod native;
+mod supervisor;
+mod window;
 
 pub(crate) struct ShellState {
     supervisor: Mutex<Option<SidecarSupervisor>>,
@@ -38,6 +39,15 @@ fn resolve_state_dir(app: &tauri::App) -> Result<PathBuf, io::Error> {
     app.path().app_local_data_dir().map_err(io::Error::other)
 }
 
+fn focus_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 /// Runs the Tauri desktop shell and its supervised local sidecar.
 ///
 /// # Panics
@@ -45,11 +55,19 @@ fn resolve_state_dir(app: &tauri::App) -> Result<PathBuf, io::Error> {
 /// Panics if Tauri cannot construct the application context or event loop.
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            focus_main_window(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             native::pick_media_files,
             native::pick_subtitle_file,
-            native::pick_project_folder
+            native::pick_project_folder,
+            window::window_minimize,
+            window::window_toggle_maximize,
+            window::window_is_maximized,
+            window::window_close,
+            window::window_set_background_color
         ])
         .setup(|app| {
             let state_dir = resolve_state_dir(app).map_err(io::Error::other)?;
@@ -69,6 +87,8 @@ pub fn run() {
             });
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Kator")
+                .decorations(false)
+                .background_color(tauri::window::Color(19, 19, 19, 255))
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(900.0, 670.0)
                 .initialization_script(initialization_script)

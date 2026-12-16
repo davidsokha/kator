@@ -1,3 +1,14 @@
 fn main() {
-    tauri_build::build();
+    let attributes =
+        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
+            "pick_media_files",
+            "pick_subtitle_file",
+            "pick_project_folder",
+            "window_minimize",
+            "window_toggle_maximize",
+            "window_is_maximized",
+            "window_close",
+            "window_set_background_color",
+        ]));
+    tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

@@ -55,7 +55,6 @@ import {
   pixelsToFrames,
   planAddTrack,
   planEditIntent,
-  planInsertMedia,
   planMove,
   planRemoveTrack,
   planTrackFlag,
@@ -109,6 +108,8 @@ export interface TimelinePanelProps {
   readonly editingDisabled?: boolean | undefined;
   /** Requests a toolbar edit (split at the playhead). */
   readonly onEditIntent?: ((intent: { readonly kind: 'split' }) => void) | undefined;
+  /** Track lane currently highlighted as a target for a media-bin drag. */
+  readonly mediaDropTrackId?: string | null | undefined;
   /** Why the last edit was refused, if it was. */
   readonly notice?: string | null | undefined;
 }
@@ -392,9 +393,11 @@ const TimelineTracks = memo(function TimelineTracks({
   proposalDiff,
   playheadFrameRef,
   snapping,
+  mediaDropTrackId,
 }: {
   /** Read during a drag or from the menu only, so a moving playhead does not redraw the tracks. */
   readonly playheadFrameRef: { readonly current: number };
+  readonly mediaDropTrackId?: string | null | undefined;
   readonly playheadRef: { readonly current: RationalTime };
   readonly snapping: boolean;
   readonly onNotice: (message: string | null) => void;
@@ -428,12 +431,6 @@ const TimelineTracks = memo(function TimelineTracks({
     length: number;
   } | null>(null);
   const [, setWaveformRevision] = useState(0);
-  const [dropTrack, setDropTrack] = useState<string | null>(null);
-  useEffect(() => {
-    const clear = () => setDropTrack(null);
-    window.addEventListener('dragend', clear);
-    return () => window.removeEventListener('dragend', clear);
-  }, []);
   const canEdit = Boolean(onSubmitEdit) && !editingDisabled;
   const [trackHeights, setTrackHeights] = useState<Record<string, number>>(readTrackHeights);
 
@@ -879,57 +876,8 @@ const TimelineTracks = memo(function TimelineTracks({
               <div
                 className="kator-timeline-track-lane"
                 style={laneStyle}
-                data-drop-target={dropTrack === track.id ? 'true' : undefined}
-                onDragLeave={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-                    setDropTrack(null);
-                }}
-                onDragOver={(event) => {
-                  if (
-                    canEdit &&
-                    !track.locked &&
-                    event.dataTransfer.types.includes('application/x-kator-media')
-                  ) {
-                    event.preventDefault();
-                    setDropTrack(track.id);
-                    event.dataTransfer.dropEffect = 'copy';
-                  }
-                }}
-                onDrop={(event) => {
-                  setDropTrack(null);
-                  if (!canEdit || !onSubmitEdit) return;
-                  onNotice(null);
-                  event.preventDefault();
-                  try {
-                    const data: unknown = JSON.parse(
-                      event.dataTransfer.getData('application/x-kator-media'),
-                    );
-                    if (
-                      !data ||
-                      typeof data !== 'object' ||
-                      !('projectId' in data) ||
-                      data.projectId !== project.projectId ||
-                      !('mediaId' in data) ||
-                      typeof data.mediaId !== 'string'
-                    )
-                      return;
-                    const frame = Math.max(
-                      0,
-                      pixelsToFrames(
-                        event.clientX -
-                          event.currentTarget.getBoundingClientRect().left -
-                          LANE_LEAD_PX,
-                        zoomPxPerSecond,
-                        project,
-                      ),
-                    );
-                    const plan = planInsertMedia(project, data.mediaId, track.id, frame);
-                    if (plan.ok) void onSubmitEdit(plan);
-                    else onNotice(plan.reason);
-                  } catch {
-                    /* Foreign or malformed drag data never becomes an edit. */
-                  }
-                }}
+                data-media-drop-track-id={track.id}
+                data-drop-target={mediaDropTrackId === track.id ? 'true' : undefined}
                 onClick={(event) => {
                   if (event.target === event.currentTarget) {
                     onSelectClip(undefined, 'clear', orderedClipIds);
@@ -1250,6 +1198,7 @@ export const TimelinePanel = memo(function TimelinePanel({
   onSubmitEdit,
   editingDisabled = false,
   onEditIntent,
+  mediaDropTrackId = null,
   notice = null,
 }: TimelinePanelProps) {
   const [dropNotice, setDropNotice] = useState<string | null>(null);
@@ -1462,22 +1411,41 @@ export const TimelinePanel = memo(function TimelinePanel({
           >
             <ZoomOutIcon size={16} />
           </Button>
-          <input
-            type="range"
-            className="kator-timeline-zoom-slider"
-            aria-label="Timeline zoom"
-            aria-valuetext={formatZoomLabel(zoomPxPerSecond)}
-            min={LAYOUT_LIMITS.timelineZoom.sliderMin}
-            max={LAYOUT_LIMITS.timelineZoom.max}
-            step={4}
-            value={Math.max(LAYOUT_LIMITS.timelineZoom.sliderMin, zoomPxPerSecond)}
-            style={
-              {
-                '--kator-slider-pct': `${Math.min(100, Math.max(0, ((zoomPxPerSecond - LAYOUT_LIMITS.timelineZoom.sliderMin) / (LAYOUT_LIMITS.timelineZoom.max - LAYOUT_LIMITS.timelineZoom.sliderMin)) * 100))}%`,
-              } as CSSProperties
-            }
-            onChange={(event) => onZoomChange(Number(event.target.value))}
-          />
+          {(() => {
+            const sliderMin = Math.min(
+              1,
+              zoomPxPerSecond > LAYOUT_LIMITS.timelineZoom.min
+                ? zoomPxPerSecond
+                : LAYOUT_LIMITS.timelineZoom.min,
+            );
+            const sliderMax = LAYOUT_LIMITS.timelineZoom.max;
+            const logSpan = Math.log(sliderMax / sliderMin);
+            const clampedZoom = Math.min(sliderMax, Math.max(sliderMin, zoomPxPerSecond));
+            const sliderValue =
+              logSpan > 0 ? Math.round((Math.log(clampedZoom / sliderMin) / logSpan) * 1000) : 0;
+            return (
+              <input
+                type="range"
+                className="kator-timeline-zoom-slider"
+                aria-label="Timeline zoom"
+                aria-valuetext={formatZoomLabel(zoomPxPerSecond)}
+                min={0}
+                max={1000}
+                step={1}
+                value={sliderValue}
+                style={
+                  {
+                    '--kator-slider-pct': `${String(sliderValue / 10)}%`,
+                  } as CSSProperties
+                }
+                onChange={(event) => {
+                  const pos = Number(event.target.value);
+                  const nextZoom = sliderMin * Math.pow(sliderMax / sliderMin, pos / 1000);
+                  onZoomChange(nextZoom);
+                }}
+              />
+            );
+          })()}
           <Button
             size="sm"
             variant="ghost"
@@ -1589,6 +1557,7 @@ export const TimelinePanel = memo(function TimelinePanel({
               onSubmitEdit={onSubmitEdit}
               editingDisabled={editingDisabled}
               tracks={rows}
+              mediaDropTrackId={mediaDropTrackId}
               clipsByTrackId={clipsByTrackId}
               mediaById={mediaById}
               laneMinWidth={laneMinWidth}

@@ -22,10 +22,16 @@
 
 .kator-start {
   display: grid;
-  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
-  gap: 56px;
+  grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+  gap: 40px;
   align-items: start;
-  width: min(820px, 100%);
+  width: min(880px, 100%);
+}
+
+.kator-start-page .kator-start__new {
+  padding: var(--kator-space-5);
+  border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-elevated);
 }
 
 .kator-start__heading {
@@ -103,7 +109,25 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--kator-space-2);
   min-height: var(--kator-control-sm);
+}
+
+.kator-start__recent-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+}
+
+.kator-start__empty {
+  padding: var(--kator-space-5);
+  border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-elevated);
+  text-align: center;
+}
+
+.kator-start__empty p {
+  margin: 0;
 }
 
 .kator-start__where {
@@ -134,12 +158,16 @@
   justify-content: flex-end;
   gap: 4px;
   min-height: 96px;
-  padding: var(--kator-space-2) 2px;
+  padding: var(--kator-space-2) 4px;
   border: 1px solid transparent;
   border-radius: var(--kator-radius-md);
+  background-color: var(--kator-surface-subtle);
   font-size: var(--kator-size-base);
   text-align: center;
   cursor: pointer;
+  transition:
+    background-color var(--kator-duration-fast) var(--kator-ease-standard),
+    border-color var(--kator-duration-fast) var(--kator-ease-standard);
 }
 
 .kator-start__format input {
@@ -151,10 +179,11 @@
 }
 
 .kator-start__format:hover {
-  background-color: var(--kator-surface-subtle);
+  background-color: var(--kator-surface-hover);
 }
 
 .kator-start__format:has(input:checked) {
+  border-color: var(--kator-border-strong);
   background-color: var(--kator-surface-selected);
 }
 
@@ -179,7 +208,8 @@
 .kator-start__list {
   display: flex;
   flex-direction: column;
-  margin: 0 calc(-1 * var(--kator-space-2));
+  gap: var(--kator-space-2);
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -187,34 +217,60 @@
 .kator-start__project {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--kator-space-3);
   width: 100%;
-  min-height: var(--kator-control-lg);
-  padding: 0 var(--kator-space-2);
+  padding: var(--kator-space-3);
   border: none;
-  border-radius: var(--kator-radius-sm);
-  background: transparent;
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-surface-elevated);
   color: var(--kator-text-primary);
   font: inherit;
   font-size: var(--kator-size-title);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--kator-duration-fast) var(--kator-ease-standard);
 }
 
-.kator-start__project > .kator-muted {
+.kator-start__project-icon {
+  display: grid;
+  place-items: center;
   flex: none;
-  font-size: var(--kator-size-base);
+  width: 32px;
+  height: 32px;
+  border-radius: var(--kator-radius-sm);
+  background-color: var(--kator-surface-subtle);
+  color: var(--kator-text-muted);
+}
+
+.kator-start__project-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .kator-start__project-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 500;
+}
+
+.kator-start__project-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--kator-size-small);
+}
+
+.kator-start__project-date {
+  flex: none;
+  font-size: var(--kator-size-base);
 }
 
 .kator-start__project:hover:not(:disabled) {
-  background-color: var(--kator-surface-control);
+  background-color: var(--kator-surface-hover);
 }
 
 .kator-start__project:disabled {
@@ -950,7 +1006,7 @@
 
 .kator-transform__picture {
   position: absolute;
-  outline: 1px solid color-mix(in srgb, var(--kator-accent) 70%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--kator-accent) 85%, transparent);
   outline-offset: -1px;
 }
 
@@ -961,7 +1017,6 @@
 }
 
 .kator-transform__visible > .kator-transform__corner {
-  margin: 5px;
   pointer-events: auto;
 }
 
@@ -997,13 +1052,16 @@
   cursor: move;
 }
 
-/* 10 px squares with a 24 px target around them. */
+/* 8 px rounded corner handles centered on each vertex, with a 24 px hit target. */
 .kator-transform__corner {
   position: absolute;
-  width: 10px;
-  height: 10px;
-  border: 1px solid var(--kator-surface-base);
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
   background-color: var(--kator-accent);
+  box-shadow:
+    0 0 0 1px var(--kator-surface-base),
+    0 1px 3px var(--kator-backdrop-scrim);
 }
 
 .kator-transform__corner::before {
@@ -1013,26 +1071,26 @@
 }
 
 .kator-transform__corner--nw {
-  top: -5px;
-  left: -5px;
+  top: -4px;
+  left: -4px;
   cursor: nwse-resize;
 }
 
 .kator-transform__corner--ne {
-  top: -5px;
-  right: -5px;
+  top: -4px;
+  right: -4px;
   cursor: nesw-resize;
 }
 
 .kator-transform__corner--sw {
-  bottom: -5px;
-  left: -5px;
+  bottom: -4px;
+  left: -4px;
   cursor: nesw-resize;
 }
 
 .kator-transform__corner--se {
-  right: -5px;
-  bottom: -5px;
+  right: -4px;
+  bottom: -4px;
   cursor: nwse-resize;
 }
 
@@ -1067,9 +1125,29 @@
 
 /* Said over a black monitor while a preview proxy is built in the background. */
 .kator-preview-proxy {
-  width: min(100%, 320px);
+  width: min(100%, 300px);
+  gap: var(--kator-space-2);
   pointer-events: auto;
   z-index: 22;
+}
+
+.kator-preview-proxy > strong {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kator-preview-proxy .kator-progress__label {
+  flex-wrap: nowrap;
+  gap: var(--kator-space-2);
+  text-align: left;
+}
+
+.kator-preview-proxy .kator-progress__label > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The table's pane sets its width; the compact-window cap is for the side list. */
