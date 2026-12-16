@@ -481,3 +481,27 @@ test('foreign media drops and cancelled media drags create no revision', async (
   await page.mouse.up();
   await expectNoRevision(project, before);
 });
+
+test.describe('preview monitor', () => {
+  for (const size of [
+    { width: 900, height: 670 },
+    { width: 1280, height: 800 },
+    { width: 1920, height: 1080 },
+  ]) {
+    test(`the inspector toggle stays clear of the picture at ${String(size.width)}x${String(size.height)}`, async ({
+      page,
+      project,
+    }) => {
+      await page.setViewportSize(size);
+      await openEditor(page);
+      expect(await project.revision()).toBe('rev-0001');
+      const toggle = await page
+        .getByRole('button', { name: 'Toggle inspector panel' })
+        .boundingBox();
+      // The viewport, not the stage: a zoomed stage can scroll to any point inside it.
+      const viewport = await page.locator('.kator-preview-viewport').boundingBox();
+      if (!toggle || !viewport) throw new Error('Preview monitor is not laid out');
+      expect(toggle.y + toggle.height).toBeLessThanOrEqual(viewport.y);
+    });
+  }
+});
