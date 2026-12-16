@@ -62,6 +62,7 @@ export type ControlSize = 'sm' | 'md' | 'lg';
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   readonly variant?: ButtonVariant;
   readonly size?: ButtonSize;
+  readonly 'data-agent-confirm'?: string | undefined;
 }
 
 export function buttonClassName(

@@ -397,6 +397,7 @@ export function SettingsDialog({
                     size="md"
                     variant="primary"
                     disabled={agentApplying || Boolean(agentSettings.busyReason)}
+                    data-agent-confirm="Changes the connected server and agent provider settings for this session"
                   >
                     {agentApplying ? 'Connecting…' : 'Connect & Apply'}
                   </Button>

@@ -362,13 +362,20 @@ export function ProposalReviewPanel({
 
       {proposal.status === 'reviewable' ? (
         <div className="kator-row">
-          <Button size="sm" variant="primary" disabled={!canApprove} onClick={onApprove}>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!canApprove}
+            data-agent-confirm="Applies the staged proposal and creates a new project revision"
+            onClick={onApprove}
+          >
             Approve changes
           </Button>
           <Button
             size="sm"
             variant="secondary"
             disabled={!canReject}
+            data-agent-confirm="Rejects the staged proposal"
             onClick={() => onReject('Rejected in review panel')}
           >
             Reject
