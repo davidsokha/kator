@@ -9,7 +9,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import type { RationalTime } from '@kator/contracts';
+import type { OcrRegion, RationalTime } from '@kator/contracts';
 import {
   addRationalTime,
   compareRationalTime,
@@ -60,6 +60,7 @@ import {
 } from './template-overlay.js';
 import { CaptionOverlay, type CaptionImageLoader } from './caption-overlay.js';
 import { PictureMasks } from './PictureMasks.js';
+import { OcrRegionOverlay } from './OcrRegionOverlay.js';
 import { PreviewTransform, type ClipEditHandlers } from './PreviewTransform.js';
 import { framedPictureStyle, pictureRect, rectStyle } from './picture-layout.js';
 import {
@@ -128,6 +129,10 @@ export interface PreviewMonitorProps {
   readonly emptyAction?: ReactNode | undefined;
   readonly inspectorOpen?: boolean | undefined;
   readonly onToggleInspector?: (() => void) | undefined;
+  /** Normalized OCR subtitle area shown when the Transcript tab is open. */
+  readonly ocrRegion?: OcrRegion | undefined;
+  readonly ocrRegionActive?: boolean | undefined;
+  readonly onOcrRegionChange?: ((region: OcrRegion) => void) | undefined;
 }
 
 const COORDINATED_START_TIMEOUT_MS = 500;
@@ -492,6 +497,9 @@ export function PreviewMonitor({
   emptyAction,
   inspectorOpen,
   onToggleInspector,
+  ocrRegion,
+  ocrRegionActive = false,
+  onOcrRegionChange,
 }: PreviewMonitorProps) {
   const playhead = usePlaybackTime(playbackClock, committedPlayhead, isPlaying);
   const { t } = useI18n();
@@ -834,6 +842,10 @@ export function PreviewMonitor({
 
   const activeFrameStyle = active ? framedPictureStyle(active.clip, active.media, stage) : null;
   const activeRect = active?.clip.framing ? pictureRect(active.clip, active.media, stage) : null;
+  // The OCR area is normalized to the source picture, so lay its overlay over the picture rect
+  // (contained or reframed) rather than the whole stage when letterboxed.
+  const ocrPictureRect = active ? pictureRect(active.clip, active.media, stage) : null;
+  const ocrPictureStyle = ocrPictureRect ? rectStyle(ocrPictureRect, stage) : undefined;
   const editable =
     clipEditing && !isPlaying && selectedClipId
       ? activeVisualClips.find(
@@ -2022,6 +2034,11 @@ export function PreviewMonitor({
                     />
                   );
                 })}
+                {project && ocrRegionActive && ocrRegion && onOcrRegionChange ? (
+                  <div className="kator-preview-ocr-frame" style={ocrPictureStyle}>
+                    <OcrRegionOverlay region={ocrRegion} onChange={onOcrRegionChange} />
+                  </div>
+                ) : null}
                 {project && showSafeZones ? (
                   <div
                     className={`kator-preview-safezones ${stage.height > stage.width ? 'kator-preview-safezones--reel' : ''}`.trim()}

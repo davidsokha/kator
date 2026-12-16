@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import type { LocalModelPackage, SourceTranscript } from '@kator/contracts';
+import {
+  DEFAULT_OCR_REGION,
+  type LocalModelPackage,
+  type SourceTranscript,
+} from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { MockProviderAdapter } from './agent/mock-adapter.js';
 import { SessionManager } from './agent/session-manager.js';
@@ -22,6 +26,7 @@ import {
   OCR_PARSER_VERSION,
   acquireOcrSubtitle,
   ocrModelAvailable,
+  recognizeOcrSample,
 } from './ocr-acquisition.js';
 import { ProjectLibrary } from './project-library.js';
 import { SubtitleAcquisitionError, sourceKeyFor } from './subtitle-acquisition.js';
@@ -100,7 +105,7 @@ async function installOcrModels(
 async function writeFakeWorker(
   root: string,
   pkg: LocalModelPackage,
-  mode: 'success' | 'no-cues' | 'fail' | 'mutate',
+  mode: 'success' | 'no-cues' | 'fail' | 'mutate' | 'invalid-sample',
   dimensions: { readonly width: number; readonly height: number },
 ): Promise<string> {
   const script = path.join(root, `ocr-worker-${mode}.mjs`);
@@ -120,10 +125,22 @@ if (flags['--dict-sha256'] !== ${JSON.stringify(sha['v6_small_rec/dict.txt'])}) 
 if (flags['--width'] !== ${JSON.stringify(String(dimensions.width))}) process.exit(9);
 if (flags['--height'] !== ${JSON.stringify(String(dimensions.height))}) process.exit(9);
 if (flags['--threads'] !== '4') process.exit(9);
+if (flags['--roi'] !== undefined && !/^\\d+,\\d+,\\d+,\\d+$/.test(flags['--roi'])) process.exit(9);
 if (fs.existsSync(flags['--cancel-file'])) process.exit(130);
 const mode = ${JSON.stringify(mode)};
 if (mode === 'fail') process.exit(1);
 if (mode === 'mutate') fs.appendFileSync(flags['--input'], 'changed');
+if (flags['--sample-ms'] !== undefined) {
+  const empty = mode === 'no-cues';
+  const invalidSample = mode === 'invalid-sample';
+  fs.writeFileSync(flags['--output'], JSON.stringify({
+    status: 'ok', frames_decoded: 1, ocr_calls: empty || invalidSample ? 0 : 1,
+    sample_text: invalidSample ? 'broken' : empty ? '' : 'sample line',
+    sample_confidence: invalidSample ? null : empty ? null : 0.875,
+    load_s: 0.1, total_s: 0.2,
+  }));
+  process.exit(0);
+}
 const cues = mode === 'no-cues' ? [] : [
   { start_ms: 1200, end_ms: 2400, text: '你好', confidence: 0.9 },
   { start_ms: 2600, end_ms: 4000, text: '再见', confidence: 0.8 },
@@ -158,7 +175,7 @@ async function refusal(run: Promise<unknown>): Promise<SubtitleAcquisitionError>
 }
 
 async function setup(
-  mode: 'success' | 'no-cues' | 'fail' | 'mutate' = 'success',
+  mode: 'success' | 'no-cues' | 'fail' | 'mutate' | 'invalid-sample' = 'success',
   dimensions = { width: 640, height: 360 },
 ) {
   const root = tempDir('ocr-acquire');
@@ -208,6 +225,7 @@ describe('OCR transcript acquisition', () => {
       engine: 'kator-ppocrv6-worker',
       engineVersion: OCR_ENGINE_VERSION,
       parserVersion: OCR_PARSER_VERSION,
+      region: DEFAULT_OCR_REGION,
       model: {
         id: 'pp-ocrv6-small',
         detSha256: context.pkg.artifacts.find((item) => item.relativePath.includes('_det/'))
@@ -251,6 +269,174 @@ describe('OCR transcript acquisition', () => {
     expect(again.transcript).toEqual(acquired.transcript);
     expect(committed).toEqual([acquired.transcript, acquired.transcript]);
     await context.tasks.close();
+  });
+
+  it('records the chosen region in OCR origin and transcript identity', async () => {
+    const context = await setup('success');
+    const region = { x: 10, y: 50, w: 50, h: 25 };
+    const acquire = (chosen?: {
+      readonly x: number;
+      readonly y: number;
+      readonly w: number;
+      readonly h: number;
+    }) =>
+      acquireOcrSubtitle({
+        asset: context.asset,
+        durationSeconds: 12,
+        width: 640,
+        height: 360,
+        region: chosen,
+        models: context.models,
+        tasks: context.tasks,
+        commit: () => undefined,
+      });
+    const custom = await acquire(region);
+    const byDefault = await acquire();
+    expect(custom.transcript.origin).toMatchObject({ kind: 'ocr', region });
+    expect(byDefault.transcript.origin).toMatchObject({
+      kind: 'ocr',
+      region: DEFAULT_OCR_REGION,
+    });
+    expect(custom.transcript.transcriptId).not.toBe(byDefault.transcript.transcriptId);
+
+    const invalid = await refusal(acquire({ x: 80, y: 0, w: 30, h: 20 }));
+    expect(invalid.code).toBe('OCR_REGION_INVALID');
+    await context.tasks.close();
+  });
+
+  it('recognizes one sample frame from the chosen region without storing a transcript', async () => {
+    const context = await setup('success');
+    const region = { x: 10, y: 50, w: 50, h: 25 };
+    const sample = await recognizeOcrSample({
+      asset: context.asset,
+      durationSeconds: 12,
+      width: 640,
+      height: 360,
+      atMs: 2500.4,
+      region,
+      language: 'zh',
+      models: context.models,
+      tasks: context.tasks,
+    });
+    expect(sample).toEqual({
+      atMs: 2500,
+      region,
+      text: 'sample line',
+      confidence: 0.875,
+    });
+    expect(context.tasks.list().tasks[0]).toMatchObject({
+      state: 'completed',
+      errorCode: null,
+    });
+
+    // The chosen default area is used when the request omits one.
+    const defaultSample = await recognizeOcrSample({
+      asset: context.asset,
+      durationSeconds: 12,
+      width: 640,
+      height: 360,
+      atMs: 0,
+      models: context.models,
+      tasks: context.tasks,
+    });
+    expect(defaultSample).toMatchObject({ atMs: 0, region: DEFAULT_OCR_REGION });
+    await context.tasks.close();
+  });
+
+  it('reports an empty OCR sample as text-free rather than a failure', async () => {
+    const context = await setup('no-cues');
+    const sample = await recognizeOcrSample({
+      asset: context.asset,
+      durationSeconds: 12,
+      width: 640,
+      height: 360,
+      atMs: 1000,
+      models: context.models,
+      tasks: context.tasks,
+    });
+    expect(sample).toMatchObject({ text: '', confidence: null });
+    expect(context.tasks.list().tasks[0]).toMatchObject({
+      state: 'completed',
+      errorCode: null,
+    });
+    await context.tasks.close();
+  });
+
+  it('refuses invalid sample regions, times, output and source changes by code', async () => {
+    const context = await setup('success');
+    const base = {
+      asset: context.asset,
+      durationSeconds: 12,
+      width: 640,
+      height: 360,
+      atMs: 1000,
+      models: context.models,
+      tasks: context.tasks,
+    };
+    for (const region of [
+      null,
+      {},
+      { x: -1, y: 0, w: 10, h: 10 },
+      { x: 0, y: 0, w: 0, h: 10 },
+      { x: 80, y: 0, w: 30, h: 10 },
+      { x: 0, y: 0, w: 10, h: '20' },
+      { x: Number.NaN, y: 0, w: 10, h: 10 },
+    ]) {
+      expect((await refusal(recognizeOcrSample({ ...base, region }))).code).toBe(
+        'OCR_REGION_INVALID',
+      );
+    }
+    for (const atMs of [-1, 12001, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect((await refusal(recognizeOcrSample({ ...base, atMs }))).code).toBe(
+        'OCR_SAMPLE_TIME_INVALID',
+      );
+    }
+    expect(context.tasks.list().tasks).toEqual([]);
+    await context.tasks.close();
+
+    const invalidOutput = await setup('invalid-sample');
+    expect(
+      (
+        await refusal(
+          recognizeOcrSample({
+            asset: invalidOutput.asset,
+            durationSeconds: 12,
+            width: 640,
+            height: 360,
+            atMs: 1000,
+            models: invalidOutput.models,
+            tasks: invalidOutput.tasks,
+          }),
+        )
+      ).code,
+    ).toBe('OCR_INVALID_OUTPUT');
+    expect(invalidOutput.tasks.list().tasks[0]).toMatchObject({
+      state: 'failed',
+      errorCode: 'LOCAL_TASK_INVALID_OUTPUT',
+    });
+    await invalidOutput.tasks.close();
+
+    const mutated = await setup('mutate');
+    expect(
+      (
+        await refusal(
+          recognizeOcrSample({
+            asset: mutated.asset,
+            durationSeconds: 12,
+            width: 640,
+            height: 360,
+            atMs: 1000,
+            models: mutated.models,
+            tasks: mutated.tasks,
+          }),
+        )
+      ).code,
+    ).toBe('OCR_SOURCE_CHANGED');
+    expect(mutated.tasks.list().tasks[0]).toMatchObject({
+      state: 'failed',
+      errorCode: 'LOCAL_TASK_SOURCE_CHANGED',
+    });
+    await mutated.tasks.close();
   });
 
   it('fails the task before completion when transcript persistence fails', async () => {
@@ -452,20 +638,22 @@ describe.skipIf(!hasFfmpeg())('OCR transcript route', () => {
     });
     assetId = imported.body.importedIds[0]!;
 
+    const sampleRegion = { x: 10, y: 50, w: 50, h: 25 };
     const acquired = await api<{
       transcript: {
         transcriptId: string;
-        origin: { kind: string };
+        origin: { kind: string; region?: unknown };
         cues: Array<{ text: string; start: unknown }>;
       };
       status: string;
     }>(`${base}/transcripts`, {
       assetId,
-      source: { kind: 'ocr', language: 'zh' },
+      source: { kind: 'ocr', language: 'zh', region: sampleRegion },
     });
     expect(acquired.status).toBe(200);
     expect(acquired.body.status).toBe('current');
     expect(acquired.body.transcript.origin.kind).toBe('ocr');
+    expect(acquired.body.transcript.origin.region).toEqual(sampleRegion);
     expect(acquired.body.transcript.cues.map((cue) => cue.text)).toEqual(['你好', '再见']);
     expect(acquired.body.transcript.cues[0]!.start).toEqual(ms(1200));
 
@@ -479,6 +667,51 @@ describe.skipIf(!hasFfmpeg())('OCR transcript route', () => {
     });
     expect(JSON.stringify(listed.body)).not.toContain(root);
     expect(sha256Hex(fs.readFileSync(video))).toMatch(/^[0-9a-f]{64}$/);
+
+    // A playhead sample returns one recognized line and never stores a transcript.
+    const sample = await api<{
+      atMs: number;
+      region: unknown;
+      text: string;
+      confidence: number | null;
+    }>(`${base}/transcripts/ocr-sample`, {
+      assetId,
+      atMs: 2500,
+      region: sampleRegion,
+      language: 'zh',
+    });
+    expect(sample.status).toBe(200);
+    expect(sample.body).toEqual({
+      atMs: 2500,
+      region: sampleRegion,
+      text: 'sample line',
+      confidence: 0.875,
+    });
+    const sampleTasks = await api<{
+      tasks: Array<{ state: string; errorCode: string | null }>;
+    }>('/api/local-tasks');
+    expect(sampleTasks.body.tasks[0]).toMatchObject({ state: 'completed', errorCode: null });
+    const listedAfterSample = await api<{ transcripts: unknown[] }>(`${base}/transcripts`);
+    expect(listedAfterSample.body.transcripts).toHaveLength(1);
+
+    const badRegion = await api<{ error: string }>(`${base}/transcripts/ocr-sample`, {
+      assetId,
+      atMs: 2500,
+      region: { x: 80, y: 0, w: 40, h: 20 },
+    });
+    expect(badRegion.status).toBe(400);
+    expect(badRegion.body.error).toBe('OCR_REGION_INVALID');
+    const badTime = await api<{ error: string }>(`${base}/transcripts/ocr-sample`, {
+      assetId,
+      atMs: 5001,
+      region: sampleRegion,
+    });
+    expect(badTime.status).toBe(400);
+    expect(badTime.body.error).toBe('OCR_SAMPLE_TIME_INVALID');
+    const noSampleTask = await api<{ tasks: unknown[] }>('/api/local-tasks');
+    expect(noSampleTask.body.tasks).toHaveLength(2);
+    const listedAfterBadSample = await api<{ transcripts: unknown[] }>(`${base}/transcripts`);
+    expect(listedAfterBadSample.body.transcripts).toHaveLength(1);
 
     // A storage failure during confirmation must fail the task instead of completing it.
     const projectStates = path.join(root, 'state', 'projects');

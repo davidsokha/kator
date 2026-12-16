@@ -5,6 +5,8 @@ import type { RationalTime } from './index.js';
  * as acquired. It is derived analysis, immutable once acquired, and never composition content.
  * Human corrections and review state belong to a separate overlay (M1-E), not to this record.
  */
+import type { OcrRegion } from './local-tasks.js';
+
 export const SOURCE_TRANSCRIPT_SCHEMA_VERSION = 'kator.source-transcript.v1' as const;
 
 export type SubtitleFileFormat = 'srt' | 'vtt' | 'ass';
@@ -34,6 +36,8 @@ export type TranscriptOrigin =
       readonly engine: 'kator-ppocrv6-worker';
       readonly engineVersion: string;
       readonly parserVersion: string;
+      /** Normalized subtitle region used for the read; absent on earlier records. */
+      readonly region?: OcrRegion | undefined;
       readonly model: {
         readonly id: 'pp-ocrv6-small';
         readonly detSha256: string;
@@ -123,6 +127,8 @@ export const SUBTITLE_ACQUISITION_ERROR_CODES = [
   'OCR_INVALID_OUTPUT',
   'OCR_SOURCE_CHANGED',
   'OCR_NO_CUES',
+  'OCR_REGION_INVALID',
+  'OCR_SAMPLE_TIME_INVALID',
   /** A transcript could not be durably stored; acquisition reports failure, not success. */
   'TRANSCRIPT_STORAGE_UNAVAILABLE',
 ] as const;
