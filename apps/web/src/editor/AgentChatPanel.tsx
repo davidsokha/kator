@@ -488,7 +488,17 @@ export function AgentChatPanel({
                     </div>
                   </>
                 ) : (
-                  <p>You can keep editing manually.</p>
+                  <>
+                    <p>
+                      This server was started without an agent provider, so the agent is
+                      unavailable. You can keep editing manually.
+                    </p>
+                    {onOpenAgentSettings ? (
+                      <Button size="sm" variant="secondary" onClick={onOpenAgentSettings}>
+                        Provider settings
+                      </Button>
+                    ) : null}
+                  </>
                 )}
               </>
             ) : (

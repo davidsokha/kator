@@ -343,9 +343,18 @@ export function SettingsDialog({
                   ) : null}
                 </>
               ) : (
-                <p className="kator-settings__hint">
-                  No agent providers are configured by the connected server yet.
-                </p>
+                <div className="kator-settings__group">
+                  <h4 className="kator-settings__group-title">No provider enabled</h4>
+                  <p className="kator-settings__hint">
+                    This server run has no agent provider. Kator does not install, sign in to or
+                    enable Codex or Claude Code from this page.
+                  </p>
+                  <p className="kator-settings__hint">
+                    A source run can start Kator with a signed-in provider profile; see “Launch
+                    Kator with native provider profiles” in the README. Until then you can keep
+                    editing manually.
+                  </p>
+                </div>
               )}
             </section>
           ) : null}

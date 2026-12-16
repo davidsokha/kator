@@ -127,6 +127,36 @@ describe('SettingsDialog in EditorShell', () => {
     ).toBeNull();
   });
 
+  it('explains an empty provider list instead of offering controls', () => {
+    const agentSettings: AgentSettingsConfig = {
+      serverUrl: 'http://127.0.0.1:4173',
+      provider: null,
+      model: '',
+      providerOptions: [],
+      connected: true,
+      serverReachable: true,
+      busyReason: null,
+    };
+    render(
+      <EditorShell
+        agentSettings={agentSettings}
+        requestedSettings={{ section: 'agents', seq: 1 }}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).getByText('No provider enabled')).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        'This server run has no agent provider. Kator does not install, sign in to or enable Codex or Claude Code from this page.',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(dialog).queryByRole('combobox', { hidden: true, name: 'Agent provider' }),
+    ).toBeNull();
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
+  });
+
   it('keeps the automatic server status separate from the provider choices', () => {
     const agentSettings: AgentSettingsConfig = {
       serverUrl: 'http://127.0.0.1:4173',

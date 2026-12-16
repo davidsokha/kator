@@ -254,8 +254,19 @@ describe('AgentChatPanel', () => {
   });
 
   it('keeps the composer out of the panel when no provider is available', () => {
-    renderPanel({ provider: null, model: '' });
+    const props = renderPanel({
+      provider: null,
+      model: '',
+      onOpenAgentSettings: vi.fn(),
+    });
     expect(screen.getByRole('heading', { name: 'No agent providers available' })).toBeTruthy();
+    expect(
+      screen.getByText(
+        'This server was started without an agent provider, so the agent is unavailable. You can keep editing manually.',
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Provider settings' }));
+    expect(props.onOpenAgentSettings).toHaveBeenCalled();
     expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
   });
