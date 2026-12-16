@@ -386,6 +386,7 @@ export const RightPanel = memo(function RightPanel({
         role="tabpanel"
         aria-labelledby="tab-inspector"
         className="kator-tabpanel"
+        data-agent-confirm="Changes the selected clip or stage through the inspector"
         hidden={activeTab !== 'inspector'}
       >
         <InspectorBody
@@ -405,6 +406,7 @@ export const RightPanel = memo(function RightPanel({
         role="tabpanel"
         aria-labelledby="tab-captions"
         className="kator-tabpanel"
+        data-agent-confirm="Edits subtitle lines, timing, or styling"
         hidden={activeTab !== 'captions'}
       >
         {captionsSlot ?? (
@@ -418,6 +420,7 @@ export const RightPanel = memo(function RightPanel({
           role="tabpanel"
           aria-labelledby="tab-transcript"
           className="kator-tabpanel"
+          data-agent-confirm="Edits transcript sources, cues, or subtitle output"
           hidden={activeTab !== 'transcript'}
         >
           {transcriptSlot}
@@ -429,6 +432,7 @@ export const RightPanel = memo(function RightPanel({
         role="tabpanel"
         aria-labelledby="tab-review"
         className="kator-tabpanel"
+        data-agent-confirm="Approves, rejects, or restores project revisions"
         hidden={activeTab !== 'review'}
       >
         {reviewSlot ?? (

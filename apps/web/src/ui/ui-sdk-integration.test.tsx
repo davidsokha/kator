@@ -25,9 +25,10 @@ declare global {
 }
 
 let sharedAgent: ReturnType<typeof createAgent> | null = null;
+let approveConfirms = false;
 
 function getSharedAgent(): ReturnType<typeof createAgent> {
-  sharedAgent ??= createAgent();
+  sharedAgent ??= createAgent({ allow: (step) => !step.confirm || approveConfirms });
   return sharedAgent;
 }
 
@@ -54,6 +55,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  approveConfirms = false;
   cleanup();
 });
 
@@ -394,6 +396,77 @@ describe('UI SDK primitive wrappers and agent bridge (Gate 4)', () => {
       { tool: 'open_tab', tab: 'agent' },
     );
     expect(disconnectedWin2).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE' } });
+  });
+
+  it('gates data-agent-confirm controls behind allow', async () => {
+    const agent = getSharedAgent();
+    function ConfirmControl() {
+      const [count, setCount] = useState(0);
+      return (
+        <div>
+          <Button
+            data-agent-confirm="Deletes the project"
+            onClick={() => setCount((value) => value + 1)}
+          >
+            Delete project
+          </Button>
+          <output data-testid="confirm-count">{count}</output>
+        </div>
+      );
+    }
+
+    render(<ConfirmControl />);
+    const entry = agent.snapshot().find((component) => component.label === 'Delete project');
+    expect(entry?.confirm).toBe('Deletes the project');
+
+    approveConfirms = false;
+    const refused = await agent.act({
+      steps: [{ ref: 'Delete project', action: 'press' }],
+    });
+    expect(refused.ok).toBe(false);
+    expect(screen.getByTestId('confirm-count').textContent).toBe('0');
+
+    approveConfirms = true;
+    const allowed = await agent.act({
+      steps: [{ ref: 'Delete project', action: 'press' }],
+    });
+    expect(allowed.ok, allowed.error?.message).toBe(true);
+    expect(screen.getByTestId('confirm-count').textContent).toBe('1');
+  });
+
+  it('keeps EditorShell generic page actions refused and marks edit surfaces for confirmation', async () => {
+    const registry = new KatorUiBridgeRegistry();
+    const project: WorkspaceProjectView = {
+      projectId: 'proj-policy',
+      projectName: 'Policy Check',
+      revision: 'rev-0001',
+      fpsNumerator: 30000,
+      fpsDenominator: 1001,
+      media: [],
+      tracks: [{ id: 'v1', label: 'V1 Video', kind: 'video', locked: false, muted: false }],
+      clips: [],
+    };
+    render(
+      <EditorShell clientId="client-policy" initialProject={project} uiBridgeRegistry={registry} />,
+    );
+    const target = { clientId: 'client-policy', projectId: 'proj-policy' };
+
+    const snapshot = registry.dispatchSnapshot(target);
+    expect(snapshot.ok).toBe(true);
+    if (!snapshot.ok) return;
+    const timelineControl = snapshot.components.find(
+      (entry) => entry.label === 'Fit timeline to view',
+    );
+    expect(timelineControl?.confirm).toBeTruthy();
+
+    const refused = await registry.dispatchAct(target, {
+      steps: [{ ref: 'Fit timeline to view', action: 'press' }],
+    });
+    expect(refused.ok).toBe(true);
+    if (refused.ok) {
+      expect(refused.result?.ok).toBe(false);
+      expect(refused.result?.error?.message).toBeTruthy();
+    }
   });
 
   it('mounts UI SDK Resizable separators in EditorShell and supports keyboard resize', async () => {

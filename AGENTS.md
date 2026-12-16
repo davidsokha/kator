@@ -22,6 +22,14 @@ Read [privacy commitments](PRIVACY.md), [telemetry and diagnostics](docs/10-tele
 
 Read [UX/UI guidelines](docs/09-ux-ui-guidelines.md) and [brand guidelines](BRAND.md) before any UI change. The guideline owns workspace and interaction standards; BRAND.md owns identity. Use shared semantic tokens and on-demand primitives in apps/web/src/ui/; adapt existing upstream controls before creating replacements. No decorative colored border stripes, gratuitous gradients/glass effects, AI motifs, redundant cards/controls, hardcoded repeated UI colors or mixed icon styles. Functional timeline lines and visible focus outlines are allowed. Keep preview/timeline central and preserve keyboard, focus, recovery and real backend authority. No hover-only required actions or fake progress. Transient workspace state never creates project revisions. Follow the UI PR checklist and record screenshot evidence or explicit gaps; new visual baselines require review. No new package or timeline rewrite is implied by these guidelines.
 
+## UI SDK (mandatory)
+
+This project uses React and ui-sdk (`@ui-sdk/react` and `@ui-sdk/core`, pinned in `apps/web/package.json` and wrapped in `apps/web/src/ui/`). Before using or changing ui-sdk components or the agent bridge:
+
+- Follow the installed ui-sdk skill, or read the shipped copy at `apps/web/node_modules/@ui-sdk/core/skills/ui-sdk/SKILL.md` (version-matched to the pinned package).
+- Read `apps/web/node_modules/@ui-sdk/react/docs/llms.txt` for the available components, then the docs page for each component you touch. To build a custom component, search `apps/web/node_modules/@ui-sdk/react/docs/core.md` by heading and read `rendering.md` next to it.
+- Prefer shipped components and behaviors over hand-rolled `role=` controls, keep every control named, and write the agent-readiness test described in the skill's `agent-ready.md`. Put `data-agent-confirm` on destructive or persistent actions and keep generic page `act` refused unless a reviewed policy opts it in.
+
 ## Workflow for implementation tasks
 
 1. Identify the active gate and relevant decisions. Inspect existing code/upstream refs before adding dependencies.

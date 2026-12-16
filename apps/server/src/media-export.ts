@@ -3,7 +3,14 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { ClipMask, ProjectMetadata, StreamInventory, TemplateId } from '@kator/contracts';
+import type {
+  CaptionCue,
+  CaptionStyle,
+  ClipMask,
+  ProjectMetadata,
+  StreamInventory,
+  TemplateId,
+} from '@kator/contracts';
 import {
   DUCK_RAMP_SECONDS,
   MASK_COLOR,
@@ -91,6 +98,9 @@ export interface PlannedExportClip {
   readonly muted: boolean;
   readonly hidden: boolean;
   readonly hasAudio: boolean;
+  /** Source picture dimensions when known; lets export skip no-op scaling. */
+  readonly sourceWidth?: number;
+  readonly sourceHeight?: number;
   /**
    * The audio stream this clip's original plays, by absolute index (ADR-M1-02). Absent for
    * assets that keep FFmpeg's default pick (the first audio stream, as before).
@@ -139,6 +149,11 @@ export interface ExportRenderPlan {
   readonly rangeStartSec?: number;
   /** ASS script for the caption track, drawn over everything else. */
   readonly captionAss?: string;
+  /** Raw range-local caption cues + style so parallel chunks can emit per-chunk ASS scripts. */
+  readonly captionSpec?: {
+    readonly cues: readonly CaptionCue[];
+    readonly style: CaptionStyle;
+  };
   readonly clips: readonly PlannedExportClip[];
 }
 
@@ -153,6 +168,419 @@ const DEFAULT_EXPORT_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes hard ceiling
 /** Encoder threads: most of the machine, leaving two cores for the editor, and never under two. */
 export function exportThreadCount(cores = os.availableParallelism()): number {
   return Math.max(2, cores - 2);
+}
+
+export type ExportVideoEncoder =
+  'libx264' | 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_videotoolbox';
+
+const HW_ENCODER_CANDIDATES: readonly ExportVideoEncoder[] =
+  process.platform === 'darwin' ? ['h264_videotoolbox'] : ['h264_nvenc', 'h264_qsv', 'h264_amf'];
+
+const detectedEncoderCache = new Map<string, Promise<ExportVideoEncoder>>();
+
+function videoEncoderOutputArgs(encoder: ExportVideoEncoder): string[] {
+  switch (encoder) {
+    case 'h264_nvenc':
+      return ['-c:v', 'h264_nvenc', '-preset', 'p1', '-rc', 'vbr', '-cq', '19', '-b:v', '0'];
+    case 'h264_qsv':
+      return ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-global_quality', '19'];
+    case 'h264_amf':
+      return ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cqp', '-qp_i', '19', '-qp_p', '19'];
+    case 'h264_videotoolbox':
+      return ['-c:v', 'h264_videotoolbox', '-q:v', '65'];
+    case 'libx264':
+    default:
+      return ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18'];
+  }
+}
+
+function probeHardwareEncoder(ffmpegBin: string, encoder: ExportVideoEncoder): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const child = spawn(
+      ffmpegBin,
+      [
+        '-hide_banner',
+        '-v',
+        'error',
+        '-nostdin',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=256x256:r=30:d=0.1',
+        '-frames:v',
+        '1',
+        ...videoEncoderOutputArgs(encoder),
+        '-pix_fmt',
+        'yuv420p',
+        '-f',
+        'null',
+        '-',
+      ],
+      { stdio: 'ignore' },
+    );
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      done(false);
+    }, 5_000);
+    child.on('error', () => done(false));
+    child.on('close', (code) => done(code === 0));
+  });
+}
+
+/**
+ * Resolves the fastest verified H.264 encoder for `ffmpegBin` (cached once per binary).
+ * Set `KATOR_EXPORT_ENCODER=software` to force `libx264`.
+ */
+export function resolveExportVideoEncoder(
+  ffmpegBin = resolveRuntimeTool('ffmpeg'),
+): Promise<ExportVideoEncoder> {
+  const mode = (process.env['KATOR_EXPORT_ENCODER'] ?? 'auto').trim().toLowerCase();
+  if (mode === 'software' || mode === 'libx264') {
+    return Promise.resolve('libx264');
+  }
+  let cached = detectedEncoderCache.get(ffmpegBin);
+  if (!cached) {
+    cached = (async (): Promise<ExportVideoEncoder> => {
+      for (const candidate of HW_ENCODER_CANDIDATES) {
+        if (await probeHardwareEncoder(ffmpegBin, candidate)) {
+          return candidate;
+        }
+      }
+      return 'libx264';
+    })();
+    detectedEncoderCache.set(ffmpegBin, cached);
+  }
+  return cached;
+}
+
+function isHardwareDimensionsSupported(width: number, height: number): boolean {
+  return width >= 160 && height >= 160 && width <= 4096 && height <= 4096;
+}
+
+/**
+ * Decides how many parallel video chunks to use for an export.
+ * Set `KATOR_EXPORT_CHUNKS=1` to disable chunking or an integer `2..8` to override.
+ */
+export function resolveExportChunkCount(
+  totalDurationSec: number,
+  videoEncoder: ExportVideoEncoder,
+  cores = os.availableParallelism(),
+  options: { readonly multiClipOrFiltered?: boolean } = {},
+): number {
+  const raw = (process.env['KATOR_EXPORT_CHUNKS'] ?? 'auto').trim().toLowerCase();
+  if (raw === '1' || raw === 'off' || raw === 'false') return 1;
+  if (raw !== 'auto') {
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isInteger(parsed) && parsed >= 2 && totalDurationSec >= 2) {
+      return Math.min(8, parsed);
+    }
+    return 1;
+  }
+  if (cores < 4) return 1;
+  if (videoEncoder === 'libx264') {
+    if (totalDurationSec < 10) return 1;
+    const maxSw = Math.min(4, Math.max(2, Math.floor(exportThreadCount(cores) / 2)));
+    return Math.min(maxSw, Math.max(2, Math.floor(totalDurationSec / 5)));
+  }
+  // On hardware encoders (NVENC/QSV/AMF), splitting short clean single-clip timelines adds
+  // duplicate GOP decoding overhead; chunk when >= 24s or >= 10s with multiple clips/filters.
+  const minHwDur = options.multiClipOrFiltered ? 10 : 24;
+  if (totalDurationSec < minHwDur) return 1;
+  return 2;
+}
+
+function concatListPath(filePath: string): string {
+  return filePath.replaceAll('\\', '/').replaceAll("'", "'\\''");
+}
+
+function parseRationalRate(rate?: string): number {
+  if (!rate) return 0;
+  const parts = rate.split('/');
+  if (parts.length === 2) {
+    const num = Number(parts[0]);
+    const den = Number(parts[1]);
+    return den > 0 ? num / den : 0;
+  }
+  return Number(rate);
+}
+
+interface StreamCopyProbe {
+  readonly videoMatches: boolean;
+  readonly audioCopyable: boolean;
+}
+
+function probeStreamCopyEligibility(
+  filePath: string,
+  expected: {
+    readonly width: number;
+    readonly height: number;
+    readonly fps: number;
+    readonly audioStreamIndex?: number;
+    readonly needAudioCopy: boolean;
+  },
+  options: { readonly ffprobeBin?: string; readonly signal?: AbortSignal } = {},
+): Promise<StreamCopyProbe> {
+  const bin = options.ffprobeBin ?? resolveRuntimeTool('ffprobe');
+  return new Promise<StreamCopyProbe>((resolve) => {
+    if (options.signal?.aborted) {
+      resolve({ videoMatches: false, audioCopyable: false });
+      return;
+    }
+    const child = spawn(
+      bin,
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'stream=index,codec_type,codec_name,pix_fmt,width,height,r_frame_rate,avg_frame_rate,sample_rate,channels',
+        '-of',
+        'json',
+        filePath,
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const out: Buffer[] = [];
+    let settled = false;
+    const finish = (res: StreamCopyProbe) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      resolve(res);
+    };
+    const onAbort = () => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      finish({ videoMatches: false, audioCopyable: false });
+    };
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(onAbort, 5_000);
+    child.stdout.on('data', (c: Buffer) => out.push(c));
+    child.on('error', () => finish({ videoMatches: false, audioCopyable: false }));
+    child.on('close', (code) => {
+      if (code !== 0) {
+        finish({ videoMatches: false, audioCopyable: false });
+        return;
+      }
+      try {
+        const parsed = JSON.parse(Buffer.concat(out).toString('utf8')) as {
+          streams?: {
+            index?: number;
+            codec_type?: string;
+            codec_name?: string;
+            pix_fmt?: string;
+            width?: number;
+            height?: number;
+            r_frame_rate?: string;
+            avg_frame_rate?: string;
+            sample_rate?: string;
+            channels?: number;
+          }[];
+        };
+        const streams = parsed.streams ?? [];
+        const v = streams.find((s) => s.codec_type === 'video');
+        const rFps = parseRationalRate(v?.r_frame_rate);
+        const avgFps = parseRationalRate(v?.avg_frame_rate);
+        const videoMatches =
+          v?.codec_name === 'h264' &&
+          v.pix_fmt === 'yuv420p' &&
+          v.width === expected.width &&
+          v.height === expected.height &&
+          Math.abs(rFps - expected.fps) < 1e-3 &&
+          Math.abs(avgFps - expected.fps) < 1e-3;
+        let audioCopyable = false;
+        if (videoMatches && expected.needAudioCopy) {
+          const a =
+            expected.audioStreamIndex !== undefined
+              ? streams.find((s) => s.index === expected.audioStreamIndex)
+              : streams.find((s) => s.codec_type === 'audio');
+          audioCopyable =
+            a?.codec_type === 'audio' &&
+            a.codec_name === 'aac' &&
+            Number(a.sample_rate) === 48_000 &&
+            a.channels === 2;
+        }
+        finish({ videoMatches, audioCopyable });
+      } catch {
+        finish({ videoMatches: false, audioCopyable: false });
+      }
+    });
+  });
+}
+
+/**
+ * Builds lossless `-c:v copy` FFmpeg arguments when the entire export is a single clean,
+ * full-stage, unmasked, keyframe-0-aligned CFR H.264 clip matching the project grid.
+ * Returns `null` when re-encoding is required.
+ */
+export async function tryBuildStreamCopyArgs(
+  plan: ExportRenderPlan,
+  outputPath: string,
+  options: { readonly ffprobeBin?: string; readonly signal?: AbortSignal } = {},
+): Promise<string[] | null> {
+  const mode = (process.env['KATOR_EXPORT_STREAM_COPY'] ?? 'auto').trim().toLowerCase();
+  if (mode === '0' || mode === 'off' || mode === 'false') return null;
+  if (plan.captionAss) return null;
+
+  const rangeStart = plan.rangeStartSec ?? 0;
+  const rangeEnd = rangeStart + plan.totalDurationSec;
+  const activeVisual: PlannedExportClip[] = [];
+  const activeAudio: PlannedExportClip[] = [];
+  for (const item of plan.clips) {
+    const clipEnd = item.atSec + item.durationSec;
+    if (clipEnd <= rangeStart + 1e-6 || item.atSec >= rangeEnd - 1e-6) continue;
+    if (item.kind !== 'audio' && !item.hidden) activeVisual.push(item);
+    if (!item.muted && item.hasAudio) activeAudio.push(item);
+  }
+  if (activeVisual.length !== 1) return null;
+  const clip = activeVisual[0]!;
+  if (clip.kind !== 'video' || clip.frame || clip.masks?.length) return null;
+  if (activeAudio.some((a) => a !== clip)) return null;
+
+  const headTrim = Math.max(0, rangeStart - clip.atSec);
+  const tailTrim = Math.max(0, clip.atSec + clip.durationSec - rangeEnd);
+  const effectiveAt = Math.max(0, clip.atSec - rangeStart);
+  const effectiveSourceIn = clip.sourceInSec + headTrim;
+  const effectiveSourceOut = Math.max(effectiveSourceIn, clip.sourceOutSec - tailTrim);
+  const effectiveDuration = effectiveSourceOut - effectiveSourceIn;
+
+  // Must start cleanly at frame 0 (guaranteed IDR keyframe) and cover the full export duration.
+  if (effectiveAt > 1e-6 || effectiveSourceIn > 1e-6) return null;
+  if (Math.abs(effectiveDuration - plan.totalDurationSec) > 1e-4) return null;
+
+  const fps = plan.fpsNumerator / plan.fpsDenominator;
+  const hasOwnAudio = !clip.muted && clip.hasAudio;
+  const needAudioCopy =
+    hasOwnAudio && (clip.volume ?? 1) === 1 && !(clip.ducks && clip.ducks.length > 0);
+  const probe = await probeStreamCopyEligibility(
+    clip.sourcePath,
+    {
+      width: plan.width,
+      height: plan.height,
+      fps,
+      ...(clip.audioStreamIndex !== undefined ? { audioStreamIndex: clip.audioStreamIndex } : {}),
+      needAudioCopy,
+    },
+    options,
+  );
+  if (!probe.videoMatches) return null;
+
+  const totalDur = plan.totalDurationSec.toFixed(6);
+  const args: string[] = [
+    '-v',
+    'error',
+    '-nostdin',
+    '-y',
+    '-progress',
+    'pipe:1',
+    '-protocol_whitelist',
+    'file',
+    '-i',
+    clip.sourcePath,
+  ];
+  if (probe.audioCopyable) {
+    const audioMap =
+      clip.audioStreamIndex !== undefined ? `0:${String(clip.audioStreamIndex)}` : '0:a:0';
+    args.push(
+      '-map',
+      '0:v:0',
+      '-map',
+      audioMap,
+      '-sn',
+      '-dn',
+      '-t',
+      totalDur,
+      '-c:v',
+      'copy',
+      '-c:a',
+      'copy',
+      '-movflags',
+      '+faststart',
+      '-f',
+      'mp4',
+      outputPath,
+    );
+    return args;
+  }
+  if (!hasOwnAudio) {
+    args.push(
+      '-f',
+      'lavfi',
+      '-t',
+      totalDur,
+      '-i',
+      'anullsrc=channel_layout=stereo:sample_rate=48000',
+      '-map',
+      '0:v:0',
+      '-map',
+      '1:a:0',
+      '-sn',
+      '-dn',
+      '-t',
+      totalDur,
+      '-c:v',
+      'copy',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      '-movflags',
+      '+faststart',
+      '-f',
+      'mp4',
+      outputPath,
+    );
+    return args;
+  }
+  // Video stream copy + filtered/re-encoded AAC audio.
+  const audioSrc = audioInputLabel(0, clip);
+  const gain = gainFilter(clip, rangeStart, plan.totalDurationSec);
+  args.push(
+    '-filter_complex',
+    `[${audioSrc}]atrim=start=0:end=${totalDur},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${gain}[aout]`,
+    '-map',
+    '0:v:0',
+    '-map',
+    '[aout]',
+    '-sn',
+    '-dn',
+    '-t',
+    totalDur,
+    '-c:v',
+    'copy',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '192k',
+    '-ar',
+    '48000',
+    '-ac',
+    '2',
+    '-movflags',
+    '+faststart',
+    '-f',
+    'mp4',
+    outputPath,
+  );
+  return args;
 }
 
 /**
@@ -260,11 +688,9 @@ export function validateExportedMp4(
       [
         '-v',
         'error',
-        '-threads',
-        '0',
-        '-count_frames',
+        '-count_packets',
         '-show_entries',
-        'stream=codec_type,codec_name,width,height,r_frame_rate,duration,nb_read_frames',
+        'stream=codec_type,codec_name,width,height,r_frame_rate,duration,nb_frames,nb_read_packets',
         '-of',
         'json',
         filePath,
@@ -328,14 +754,15 @@ export function validateExportedMp4(
             height?: number;
             r_frame_rate?: string;
             duration?: string;
-            nb_read_frames?: string;
+            nb_frames?: string;
+            nb_read_packets?: string;
           }[];
         };
         const video = parsed.streams?.find((s) => s.codec_type === 'video');
         const audio = parsed.streams?.find((s) => s.codec_type === 'audio');
         const vDur = Number(video?.duration ?? 0);
         const aDur = Number(audio?.duration ?? 0);
-        const nbFrames = Number(video?.nb_read_frames ?? 0);
+        const nbFrames = Number(video?.nb_read_packets ?? video?.nb_frames ?? 0);
         const expectedFrames = Math.round(
           (expected.totalDurationSec * expected.fpsNumerator) / expected.fpsDenominator,
         );
@@ -420,6 +847,8 @@ export async function buildCompositionRenderPlan(
     ? { startSec: toFrame(options.range.startSec), endSec: toFrame(options.range.endSec) }
     : null;
   let captionAss: string | undefined;
+  let captionSpec:
+    { readonly cues: readonly CaptionCue[]; readonly style: CaptionStyle } | undefined;
   const outsideRange = (atSec: number, durationSec: number) =>
     range !== null && (atSec >= range.endSec || atSec + durationSec <= range.startSec);
 
@@ -430,13 +859,28 @@ export async function buildCompositionRenderPlan(
       const cues = captionTrackCues(track);
       for (const cue of cues) maxEndSec = Math.max(maxEndSec, cue.endMs / 1000);
       if (!hidden && cues.length) {
-        captionAss = buildCaptionAss({
-          cues,
-          style: captionTrackStyle(track),
-          width: doc.width,
-          height: doc.height,
-          fps,
-        });
+        const startMs = range ? Math.round(Math.max(0, range.startSec) * 1000) : 0;
+        const endMs = range ? Math.round(range.endSec * 1000) : Number.POSITIVE_INFINITY;
+        const visibleCues = range
+          ? cues
+              .filter((cue) => cue.endMs > startMs && cue.startMs < endMs)
+              .map((cue) => ({
+                ...cue,
+                startMs: Math.max(0, cue.startMs - startMs),
+                endMs: Math.min(endMs, cue.endMs) - startMs,
+              }))
+          : cues;
+        if (visibleCues.length) {
+          const style = captionTrackStyle(track);
+          captionSpec = { cues: visibleCues, style };
+          captionAss = buildCaptionAss({
+            cues: visibleCues,
+            style,
+            width: doc.width,
+            height: doc.height,
+            fps,
+          });
+        }
       }
     }
     for (const clip of track.clips) {
@@ -549,6 +993,9 @@ export async function buildCompositionRenderPlan(
         muted,
         hidden,
         hasAudio,
+        ...(asset.width > 0 && asset.height > 0
+          ? { sourceWidth: asset.width, sourceHeight: asset.height }
+          : {}),
         ...(audioStreamIndex !== undefined ? { audioStreamIndex } : {}),
       });
     }
@@ -569,6 +1016,7 @@ export async function buildCompositionRenderPlan(
     totalDurationSec: endSec - startSec,
     ...(startSec > 0 ? { rangeStartSec: startSec } : {}),
     ...(captionAss ? { captionAss } : {}),
+    ...(captionSpec ? { captionSpec } : {}),
     clips,
   };
 }
@@ -580,10 +1028,20 @@ function audioInputLabel(index: number, item: PlannedExportClip): string {
     : `${String(index)}:a`;
 }
 
-/** Clip volume and ducking, after the clip is placed so `t` is timeline time (see `duckGainAt`). */
-function gainFilter(item: PlannedExportClip): string {
+/** Clip volume and ducking, after the clip is placed so `t` is range-local time (see `duckGainAt`). */
+function gainFilter(
+  item: PlannedExportClip,
+  rangeStartSec = 0,
+  totalDurationSec = Number.POSITIVE_INFINITY,
+): string {
   const volume = item.volume ?? 1;
-  const ducks = item.ducks ?? [];
+  const ducks = (item.ducks ?? [])
+    .map((d) => ({
+      startSec: d.startSec - rangeStartSec,
+      endSec: d.endSec - rangeStartSec,
+      level: d.level,
+    }))
+    .filter((d) => d.endSec > 0 && d.startSec < totalDurationSec);
   if (volume === 1 && !ducks.length) return '';
   if (!ducks.length) return `,volume=${volume.toFixed(2)}`;
   const gain = ducks
@@ -596,20 +1054,68 @@ function gainFilter(item: PlannedExportClip): string {
   return `,volume=volume='${volume.toFixed(2)}*${gain}':eval=frame`;
 }
 
+interface ActiveExportClip {
+  readonly item: PlannedExportClip;
+  readonly inputIdx: number;
+  readonly effectiveAt: number;
+  readonly effectiveEnd: number;
+  readonly effectiveDuration: number;
+  readonly headTrim: number;
+  readonly effectiveSourceIn: number;
+  readonly effectiveSourceOut: number;
+  readonly seekSec: number;
+  readonly localIn: number;
+  readonly localOut: number;
+}
+
 /**
  * Compiles an `ExportRenderPlan` into deterministic FFmpeg filter_complex arguments:
- * - Black base canvas of `totalDurationSec` (preserves all timeline gaps)
- * - Track-ordered visual overlays (`overlay=enable='between(t,at,end)'`)
+ * - Range-local coordinates `[0, totalDurationSec]` (zero pre-range rendering)
+ * - Fast input seeking (`-ss` + `-t`) with preroll for frame-exact cuts
+ * - `trim` before spatial masks (`gblur`/`drawbox`) so masks never run on discarded frames
+ * - `concat` base layer for non-overlapping opaque video clips; `overlay` for upper layers
  * - Silent base audio + delayed clip audio mixed via `amix`
  */
-export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: string): string[] {
+export function buildCompositionFfmpegArgs(
+  plan: ExportRenderPlan,
+  outputPath: string,
+  options: {
+    readonly videoEncoder?: ExportVideoEncoder;
+    readonly mode?: 'both' | 'video' | 'audio';
+    readonly threads?: number;
+    readonly videoTrackTimescale?: number;
+  } = {},
+): string[] {
+  const mode = options.mode ?? 'both';
+  const includeVideo = mode !== 'audio';
+  const includeAudio = mode !== 'video';
   const args: string[] = ['-v', 'error', '-nostdin', '-y', '-progress', 'pipe:1'];
   const fpsExpr = `${String(plan.fpsNumerator)}/${String(plan.fpsDenominator)}`;
+  const fps = plan.fpsNumerator / plan.fpsDenominator;
   const rangeStart = plan.rangeStartSec ?? 0;
-  // The timeline is composed from zero to the end of the range, then cut.
-  const totalDur = (rangeStart + plan.totalDurationSec).toFixed(6);
+  const rangeEnd = rangeStart + plan.totalDurationSec;
+  const totalDur = plan.totalDurationSec.toFixed(6);
+  const totalFrames = Math.round(plan.totalDurationSec * fps);
+  const rangeStartTicks = Math.round(rangeStart * fps);
 
+  const activeClips: ActiveExportClip[] = [];
   for (const item of plan.clips) {
+    const needsVideo = includeVideo && item.kind !== 'audio' && !item.hidden;
+    const needsAudio = includeAudio && !item.muted && item.hasAudio;
+    if (!needsVideo && !needsAudio) continue;
+
+    const clipEnd = item.atSec + item.durationSec;
+    const headTrim = Math.max(0, rangeStart - item.atSec);
+    const tailTrim = Math.max(0, clipEnd - rangeEnd);
+    const effectiveAt = Math.max(0, item.atSec - rangeStart);
+    const effectiveSourceIn = item.sourceInSec + headTrim;
+    const effectiveSourceOut = Math.max(effectiveSourceIn, item.sourceOutSec - tailTrim);
+    const effectiveDuration = effectiveSourceOut - effectiveSourceIn;
+    if (effectiveDuration <= 1e-6) continue;
+
+    const inputIdx = activeClips.length;
+    let seekSec = 0;
+
     if (item.kind === 'image') {
       args.push(
         '-loop',
@@ -617,13 +1123,13 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
         '-framerate',
         fpsExpr,
         '-t',
-        item.durationSec.toFixed(6),
+        effectiveDuration.toFixed(6),
         '-i',
         item.sourcePath,
       );
     } else if (item.kind === 'template') {
       // Frames on the project grid in the template's own time, from 0 to the clip's end.
-      const length = Math.max(item.templateDurationSec ?? 0, item.sourceOutSec);
+      const length = Math.max(item.templateDurationSec ?? 0, effectiveSourceOut);
       args.push(
         '-loop',
         '1',
@@ -636,169 +1142,407 @@ export function buildCompositionFfmpegArgs(plan: ExportRenderPlan, outputPath: s
       );
     } else {
       // Originals are untrusted containers: only the local file protocol may be opened.
-      args.push('-protocol_whitelist', 'file', '-i', item.sourcePath);
+      // FFmpeg's input-side `-ss` performs frame-accurate seeking by default; seeking directly to
+      // `effectiveSourceIn` avoids stepping backwards across a keyframe into an entire prior GOP.
+      if (effectiveSourceIn > 1e-6) {
+        seekSec = effectiveSourceIn;
+      }
+      const readDur = effectiveSourceOut - seekSec + 0.1;
+      args.push('-protocol_whitelist', 'file');
+      if (!includeVideo) args.push('-discard:v', 'all');
+      if (!includeAudio) args.push('-discard:a', 'all');
+      if (includeVideo) {
+        const decThreads = Math.max(
+          2,
+          Math.floor(
+            (options.threads ?? exportThreadCount()) / Math.min(4, Math.max(1, plan.clips.length)),
+          ),
+        );
+        args.push('-threads', String(decThreads));
+      }
+      if (seekSec > 0) {
+        args.push('-ss', seekSec.toFixed(6));
+      }
+      args.push('-t', readDur.toFixed(6), '-i', item.sourcePath);
     }
+
+    activeClips.push({
+      item,
+      inputIdx,
+      effectiveAt,
+      effectiveEnd: effectiveAt + effectiveDuration,
+      effectiveDuration,
+      headTrim,
+      effectiveSourceIn,
+      effectiveSourceOut,
+      seekSec,
+      localIn: effectiveSourceIn - seekSec,
+      localOut: effectiveSourceOut - seekSec,
+    });
   }
 
   const filters: string[] = [];
-  // 1. Base black video canvas for full timeline duration (preserves gaps).
-  filters.push(
-    `color=c=black:s=${String(plan.width)}x${String(plan.height)}:r=${fpsExpr}:d=${totalDur},format=yuv420p[vbase]`,
-  );
+  const stageSize = `${String(plan.width)}:${String(plan.height)}`;
+  // 1 us epsilon prevents 6-decimal rounding (e.g. 2/30 -> 0.066667) from excluding the
+  // intended first frame or retaining an unintended final frame on half-open [at, end).
+  const bound = (sec: number) => Math.max(0, sec - 1e-6).toFixed(6);
 
-  let currentVideoLabel = 'vbase';
-  let overlayIdx = 0;
-
-  for (let i = 0; i < plan.clips.length; i += 1) {
-    const item = plan.clips[i]!;
-    if (item.kind === 'audio' || item.hidden) continue;
-
-    const prepared = `vprep${String(i)}`;
-    const nextComposite = `vcomp${String(overlayIdx++)}`;
-    // 1 us epsilon prevents 6-decimal rounding (e.g. 2/30 -> 0.066667) from excluding the
-    // intended first frame or retaining an unintended final frame on half-open [at, end).
-    const bound = (sec: number) => Math.max(0, sec - 1e-6).toFixed(6);
-    const startStr = bound(item.sourceInSec);
-    const endStr = bound(item.sourceOutSec);
-    const at = item.clip.at;
-    // Express placement in exact rational seconds / TB and round to integer ticks so
-    // decimal truncation (e.g. 1/30 -> 0.033333) never shifts placement back by one frame.
-    const atOffsetExpr = `round((${at.ticks}*${String(at.rateDenominator)}/${String(at.rateNumerator)})/TB)`;
-    const atBoundStr = bound(item.atSec);
-    const atEndStr = bound(item.atSec + item.durationSec);
-
-    if (item.kind === 'template') {
-      // Same opacity as `templateOpacity` in core: fade in from the template's start, out to
-      // its end, then cut this clip's slice and place it. Shown on the half-open [at, end).
-      const fade = (item.fadeSec ?? 0).toFixed(6);
-      const fadeOutStart = ((item.templateDurationSec ?? 0) - (item.fadeSec ?? 0)).toFixed(6);
-      filters.push(
-        `[${String(i)}:v]format=rgba,fade=t=in:st=0:d=${fade}:alpha=1,fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atOffsetExpr}[${prepared}]`,
-      );
-      filters.push(
-        `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
-      );
-      currentVideoLabel = nextComposite;
-      continue;
-    }
-
-    // Masks are drawn on the source picture, before it is scaled, so reframing never moves them
-    // off the subtitles they cover.
-    let input = `${String(i)}:v`;
-    (item.masks ?? []).forEach(({ rect, mode }, m) => {
-      const masked = `vmask${String(i)}x${String(m)}`;
+  const appendMasks = (inputLabel: string, clip: ActiveExportClip): string => {
+    let current = inputLabel;
+    (clip.item.masks ?? []).forEach(({ rect, mode }, m) => {
+      const masked = `vmask${String(clip.inputIdx)}x${String(m)}`;
       const size = `${String(rect.width)}:${String(rect.height)}`;
       const position = `${String(rect.x)}:${String(rect.y)}`;
       if (mode === 'solid') {
         filters.push(
-          `[${input}]drawbox=${position}:${size}:color=0x${MASK_COLOR}:t=fill[${masked}]`,
+          `[${current}]drawbox=${position}:${size}:color=0x${MASK_COLOR}:t=fill[${masked}]`,
         );
       } else {
+        const sigma = clip.item.maskSigma ?? 8;
+        // Downscale large blur regions before gblur and upscale back: ~6x-12x faster on CPU
+        // with visually equivalent Gaussian smoothing over subtitle bars.
+        let blurFilter: string;
+        if (rect.width >= 64 && rect.height >= 32 && sigma >= 4) {
+          const dw = Math.max(4, Math.round(rect.width / 4));
+          const dh = Math.max(4, Math.round(rect.height / 4));
+          blurFilter = `scale=${String(dw)}:${String(dh)}:flags=fast_bilinear,gblur=sigma=${(sigma / 4).toFixed(2)}:steps=1,scale=${size}:flags=bilinear`;
+        } else if (rect.width >= 32 && rect.height >= 16 && sigma >= 2) {
+          const dw = Math.max(4, Math.round(rect.width / 2));
+          const dh = Math.max(4, Math.round(rect.height / 2));
+          blurFilter = `scale=${String(dw)}:${String(dh)}:flags=fast_bilinear,gblur=sigma=${(sigma / 2).toFixed(2)}:steps=1,scale=${size}:flags=bilinear`;
+        } else {
+          blurFilter = `gblur=sigma=${String(sigma)}:steps=2`;
+        }
         filters.push(
-          `[${input}]split[${masked}a][${masked}b]`,
-          `[${masked}b]crop=${size}:${position},gblur=sigma=${String(item.maskSigma ?? 8)}:steps=2[${masked}c]`,
+          `[${current}]split[${masked}a][${masked}b]`,
+          `[${masked}b]crop=${size}:${position},${blurFilter}[${masked}c]`,
           `[${masked}a][${masked}c]overlay=${position}:format=auto[${masked}]`,
         );
       }
-      input = masked;
+      current = masked;
     });
+    return current;
+  };
 
-    const stageSize = `${String(plan.width)}:${String(plan.height)}`;
-    const fit = item.frame
-      ? `scale=${String(item.frame.width)}:${String(item.frame.height)}`
-      : `scale=${stageSize}:force_original_aspect_ratio=decrease,pad=${stageSize}:(ow-iw)/2:(oh-ih)/2`;
-    if (item.kind === 'video') {
-      filters.push(
-        `[${input}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS,fps=${fpsExpr},setpts=PTS-STARTPTS+${atOffsetExpr},${fit},format=yuv420p,setsar=1[${prepared}]`,
-      );
-    } else {
-      filters.push(
-        `[${input}]format=rgba,setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr},${fit}${item.frame ? '' : ':color=black@0'},setsar=1[${prepared}]`,
-      );
+  const fitFilterFor = (item: PlannedExportClip, isImage: boolean): string => {
+    if (item.frame) {
+      return `scale=${String(item.frame.width)}:${String(item.frame.height)}`;
+    }
+    if (!isImage && item.sourceWidth === plan.width && item.sourceHeight === plan.height) {
+      return '';
+    }
+    return `scale=${stageSize}:force_original_aspect_ratio=decrease,pad=${stageSize}:(ow-iw)/2:(oh-ih)/2${isImage ? ':color=black@0' : ''}`;
+  };
+
+  // Partition visual clips into a fast sequential `concat` base layer (non-overlapping opaque
+  // full-stage video clips) and an `overlay` layer for overlapping clips, images, templates,
+  // reframed clips, or sub-frame-aligned cuts.
+  const overlaps = (a: ActiveExportClip, b: ActiveExportClip): boolean =>
+    a.effectiveAt < b.effectiveEnd - 1e-6 && b.effectiveAt < a.effectiveEnd - 1e-6;
+
+  let currentVideoLabel = 'vbase';
+  if (includeVideo) {
+    interface BaseClipEntry {
+      readonly clip: ActiveExportClip;
+      readonly startFrame: number;
+      readonly endFrame: number;
+    }
+    const baseClips: BaseClipEntry[] = [];
+    const overlayClips: ActiveExportClip[] = [];
+
+    for (const clip of activeClips) {
+      if (clip.item.kind === 'audio' || clip.item.hidden) continue;
+      const startFrame = Math.round(clip.effectiveAt * fps);
+      const endFrame = Math.round(clip.effectiveEnd * fps);
+      const frameAligned =
+        endFrame > startFrame &&
+        startFrame >= 0 &&
+        endFrame <= totalFrames &&
+        Math.abs(clip.effectiveAt * fps - startFrame) < 1e-3 &&
+        Math.abs(clip.effectiveEnd * fps - endFrame) < 1e-3;
+      const canJoinBase =
+        clip.item.kind === 'video' &&
+        !clip.item.frame &&
+        frameAligned &&
+        !baseClips.some((b) => overlaps(b.clip, clip)) &&
+        !overlayClips.some((o) => overlaps(o, clip));
+      if (canJoinBase) {
+        baseClips.push({ clip, startFrame, endFrame });
+      } else {
+        overlayClips.push(clip);
+      }
     }
 
-    const origin = item.frame ? `${String(item.frame.x)}:${String(item.frame.y)}` : '0:0';
-    filters.push(
-      `[${currentVideoLabel}][${prepared}]overlay=${origin}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
-    );
-    currentVideoLabel = nextComposite;
+    // 1. Base video layer (`concat` of sequential clips + minimal gap segments, or black canvas).
+    if (baseClips.length === 0) {
+      filters.push(
+        `color=c=black:s=${String(plan.width)}x${String(plan.height)}:r=${fpsExpr}:d=${totalDur},format=yuv420p[vbase]`,
+      );
+    } else {
+      baseClips.sort((a, b) => a.startFrame - b.startFrame);
+      const segments: { readonly label: string; readonly filterIdx: number }[] = [];
+      let cursorFrame = 0;
+      let segIdx = 0;
+
+      const pushBlackGap = (gapFrames: number) => {
+        const label = `vseg${String(segIdx++)}`;
+        const gapDur = (gapFrames / fps).toFixed(6);
+        const filterIdx = filters.length;
+        filters.push(
+          `color=c=black:s=${String(plan.width)}x${String(plan.height)}:r=${fpsExpr}:d=${gapDur},trim=end_frame=${String(gapFrames)},format=yuv420p,setsar=1[${label}]`,
+        );
+        segments.push({ label, filterIdx });
+      };
+
+      for (const entry of baseClips) {
+        if (entry.startFrame > cursorFrame) {
+          pushBlackGap(entry.startFrame - cursorFrame);
+        }
+        const { clip } = entry;
+        const segFrames = entry.endFrame - entry.startFrame;
+        const startStr = bound(clip.localIn);
+        const endStr = bound(clip.localOut);
+
+        // Trim FIRST so spatial masks (gblur/drawbox) only process kept frames.
+        let srcLabel = `${String(clip.inputIdx)}:v`;
+        if (clip.item.masks?.length) {
+          const trimmed = `vtrim${String(clip.inputIdx)}`;
+          filters.push(
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS[${trimmed}]`,
+          );
+          srcLabel = appendMasks(trimmed, clip);
+        }
+        const fit = fitFilterFor(clip.item, false);
+        const fitPart = fit ? `,${fit}` : '';
+        const label = `vseg${String(segIdx++)}`;
+        const filterIdx = filters.length;
+        if (clip.item.masks?.length) {
+          filters.push(
+            `[${srcLabel}]fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,tpad=stop_mode=add:color=black:stop_duration=0.5,trim=end_frame=${String(segFrames)}[${label}]`,
+          );
+        } else {
+          filters.push(
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS,fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,tpad=stop_mode=add:color=black:stop_duration=0.5,trim=end_frame=${String(segFrames)}[${label}]`,
+          );
+        }
+        segments.push({ label, filterIdx });
+        cursorFrame = entry.endFrame;
+      }
+
+      if (totalFrames > cursorFrame) {
+        pushBlackGap(totalFrames - cursorFrame);
+      }
+
+      const exactGrid = `settb=${String(plan.fpsDenominator)}/${String(plan.fpsNumerator)},setpts=N`;
+      if (segments.length === 1) {
+        const only = segments[0]!;
+        filters[only.filterIdx] = filters[only.filterIdx]!.replace(
+          `[${only.label}]`,
+          `,${exactGrid}[vbase]`,
+        );
+      } else {
+        const concatInputs = segments.map((s) => `[${s.label}]`).join('');
+        filters.push(
+          `${concatInputs}concat=n=${String(segments.length)}:v=1:a=0,${exactGrid}[vbase]`,
+        );
+      }
+    }
+
+    let overlayIdx = 0;
+
+    for (const clip of overlayClips) {
+      const { item } = clip;
+      const prepared = `vprep${String(clip.inputIdx)}`;
+      const nextComposite = `vcomp${String(overlayIdx++)}`;
+      const startStr = bound(clip.localIn);
+      const endStr = bound(clip.localOut);
+      const at = item.clip.at;
+      // Express placement in exact rational seconds / TB and round to integer ticks so
+      // decimal truncation (e.g. 1/30 -> 0.033333) never shifts placement back by one frame.
+      const atOffsetExpr =
+        clip.headTrim > 0
+          ? '0'
+          : rangeStart > 0
+            ? `round(((${at.ticks}*${String(at.rateDenominator)}/${String(at.rateNumerator)})-(${String(rangeStartTicks)}*${String(plan.fpsDenominator)}/${String(plan.fpsNumerator)}))/TB)`
+            : `round((${at.ticks}*${String(at.rateDenominator)}/${String(at.rateNumerator)})/TB)`;
+      const atBoundStr = bound(clip.effectiveAt);
+      const atEndStr = bound(clip.effectiveEnd);
+
+      if (item.kind === 'template') {
+        // Same opacity as `templateOpacity` in core: fade in from the template's start, out to
+        // its end, then cut this clip's slice and place it. Shown on the half-open [at, end).
+        const fade = (item.fadeSec ?? 0).toFixed(6);
+        const fadeOutStart = ((item.templateDurationSec ?? 0) - (item.fadeSec ?? 0)).toFixed(6);
+        filters.push(
+          `[${String(clip.inputIdx)}:v]format=rgba,fade=t=in:st=0:d=${fade}:alpha=1,fade=t=out:st=${fadeOutStart}:d=${fade}:alpha=1,trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS+${atOffsetExpr}[${prepared}]`,
+        );
+        filters.push(
+          `[${currentVideoLabel}][${prepared}]overlay=0:0:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
+        );
+        currentVideoLabel = nextComposite;
+        continue;
+      }
+
+      const fit = fitFilterFor(item, item.kind === 'image');
+      const fitPart = fit ? `,${fit}` : '';
+      if (item.kind === 'video') {
+        // Trim FIRST so masks (gblur/drawbox) only run on kept frames, in source coordinates.
+        let srcLabel = `${String(clip.inputIdx)}:v`;
+        if (item.masks?.length) {
+          const trimmed = `vtrim${String(clip.inputIdx)}`;
+          filters.push(
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS[${trimmed}]`,
+          );
+          srcLabel = appendMasks(trimmed, clip);
+          filters.push(
+            `[${srcLabel}]fps=${fpsExpr},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=yuv420p,setsar=1[${prepared}]`,
+          );
+        } else {
+          filters.push(
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS,fps=${fpsExpr},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=yuv420p,setsar=1[${prepared}]`,
+          );
+        }
+      } else {
+        const maskedLabel = appendMasks(`${String(clip.inputIdx)}:v`, clip);
+        filters.push(
+          `[${maskedLabel}]format=rgba,setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr}${fitPart},setsar=1[${prepared}]`,
+        );
+      }
+
+      const origin = item.frame ? `${String(item.frame.x)}:${String(item.frame.y)}` : '0:0';
+      filters.push(
+        `[${currentVideoLabel}][${prepared}]overlay=${origin}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
+      );
+      currentVideoLabel = nextComposite;
+    }
+
+    if (plan.captionAss) {
+      filters.push(`[${currentVideoLabel}]${CAPTION_FILTER}[vcaptioned]`);
+      currentVideoLabel = 'vcaptioned';
+    }
   }
 
-  if (plan.captionAss) {
-    filters.push(`[${currentVideoLabel}]${CAPTION_FILTER}[vcaptioned]`);
-    currentVideoLabel = 'vcaptioned';
-  }
-  if (rangeStart > 0) {
-    filters.push(
-      `[${currentVideoLabel}]trim=start=${Math.max(0, rangeStart - 1e-6).toFixed(6)},setpts=PTS-STARTPTS[vrange]`,
-    );
-    currentVideoLabel = 'vrange';
-  }
-
-  // 2. Base silence audio + delayed active audio streams mixed via amix.
-  filters.push(
-    `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=${totalDur},asetpts=PTS-STARTPTS[abase]`,
-  );
-  const audioLabels: string[] = ['[abase]'];
-  for (let i = 0; i < plan.clips.length; i += 1) {
-    const item = plan.clips[i]!;
-    if (item.muted || !item.hasAudio) continue;
-    const aLabel = `a${String(i)}`;
-    const startStr = item.sourceInSec.toFixed(6);
-    const endStr = item.sourceOutSec.toFixed(6);
-    const delayMs = Math.max(0, Math.round(item.atSec * 1000));
-    const delayFilter = delayMs > 0 ? `,adelay=${String(delayMs)}|${String(delayMs)}` : '';
-    filters.push(
-      `[${audioInputLabel(i, item)}]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${delayFilter}${gainFilter(item)}[${aLabel}]`,
-    );
-    audioLabels.push(`[${aLabel}]`);
-  }
-
+  // 2. Sample-exact sequential `concat` base audio + `amix` only for overlapping audio clips.
   let finalAudioLabel = 'abase';
-  if (audioLabels.length > 1) {
-    filters.push(
-      `${audioLabels.join('')}amix=inputs=${String(audioLabels.length)}:duration=first:normalize=0[aout]`,
-    );
-    finalAudioLabel = 'aout';
-  }
-  if (rangeStart > 0) {
-    filters.push(
-      `[${finalAudioLabel}]atrim=start=${rangeStart.toFixed(6)},asetpts=PTS-STARTPTS[arange]`,
-    );
-    finalAudioLabel = 'arange';
+  if (includeAudio) {
+    const sampleRate = 48_000;
+    const totalSamples = Math.round(plan.totalDurationSec * sampleRate);
+    const baseAudioClips: {
+      readonly clip: ActiveExportClip;
+      readonly startSample: number;
+      readonly endSample: number;
+    }[] = [];
+    const mixAudioClips: ActiveExportClip[] = [];
+
+    for (const clip of activeClips) {
+      const { item } = clip;
+      if (item.muted || !item.hasAudio) continue;
+      const startSample = Math.max(0, Math.round(clip.effectiveAt * sampleRate));
+      const endSample = Math.min(totalSamples, Math.round(clip.effectiveEnd * sampleRate));
+      const canJoinBase =
+        endSample > startSample && !baseAudioClips.some((b) => overlaps(b.clip, clip));
+      if (canJoinBase) {
+        baseAudioClips.push({ clip, startSample, endSample });
+      } else {
+        mixAudioClips.push(clip);
+      }
+    }
+
+    if (baseAudioClips.length === 0) {
+      filters.push(
+        `anullsrc=channel_layout=stereo:sample_rate=${String(sampleRate)},atrim=duration=${totalDur},asetpts=PTS-STARTPTS[abase]`,
+      );
+    } else {
+      baseAudioClips.sort((a, b) => a.startSample - b.startSample);
+      const audioSegments: { readonly label: string; readonly filterIdx: number }[] = [];
+      let cursorSample = 0;
+      let aSegIdx = 0;
+
+      const pushSilenceGap = (gapSamples: number) => {
+        const label = `aseg${String(aSegIdx++)}`;
+        const filterIdx = filters.length;
+        filters.push(
+          `anullsrc=channel_layout=stereo:sample_rate=${String(sampleRate)},atrim=end_sample=${String(gapSamples)},asetpts=PTS-STARTPTS[${label}]`,
+        );
+        audioSegments.push({ label, filterIdx });
+      };
+
+      for (const entry of baseAudioClips) {
+        if (entry.startSample > cursorSample) {
+          pushSilenceGap(entry.startSample - cursorSample);
+        }
+        const { clip } = entry;
+        const segSamples = entry.endSample - entry.startSample;
+        const startStr = clip.localIn.toFixed(6);
+        const endStr = clip.localOut.toFixed(6);
+        const label = `aseg${String(aSegIdx++)}`;
+        const filterIdx = filters.length;
+        // Shift ducking spans into clip-local time because `asetpts=PTS-STARTPTS` starts at t=0.
+        const gain = gainFilter(clip.item, rangeStart + clip.effectiveAt, clip.effectiveDuration);
+        filters.push(
+          `[${audioInputLabel(clip.inputIdx, clip.item)}]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=${String(sampleRate)},aformat=channel_layouts=stereo${gain},apad=pad_len=${String(segSamples)},atrim=end_sample=${String(segSamples)},asetpts=PTS-STARTPTS[${label}]`,
+        );
+        audioSegments.push({ label, filterIdx });
+        cursorSample = entry.endSample;
+      }
+
+      if (totalSamples > cursorSample) {
+        pushSilenceGap(totalSamples - cursorSample);
+      }
+
+      if (audioSegments.length === 1) {
+        const only = audioSegments[0]!;
+        filters[only.filterIdx] = filters[only.filterIdx]!.replace(`[${only.label}]`, '[abase]');
+      } else {
+        const concatInputs = audioSegments.map((s) => `[${s.label}]`).join('');
+        filters.push(`${concatInputs}concat=n=${String(audioSegments.length)}:v=0:a=1[abase]`);
+      }
+    }
+
+    if (mixAudioClips.length > 0) {
+      const audioLabels: string[] = ['[abase]'];
+      for (const clip of mixAudioClips) {
+        const { item } = clip;
+        const aLabel = `a${String(clip.inputIdx)}`;
+        const startStr = clip.localIn.toFixed(6);
+        const endStr = clip.localOut.toFixed(6);
+        const delayMs = Math.max(0, Math.round(clip.effectiveAt * 1000));
+        const delayFilter = delayMs > 0 ? `,adelay=${String(delayMs)}|${String(delayMs)}` : '';
+        filters.push(
+          `[${audioInputLabel(clip.inputIdx, item)}]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=${String(sampleRate)},aformat=channel_layouts=stereo${delayFilter}${gainFilter(item, rangeStart, plan.totalDurationSec)}[${aLabel}]`,
+        );
+        audioLabels.push(`[${aLabel}]`);
+      }
+      filters.push(
+        `${audioLabels.join('')}amix=inputs=${String(audioLabels.length)}:duration=first:normalize=0[aout]`,
+      );
+      finalAudioLabel = 'aout';
+    }
   }
 
-  args.push(
-    '-filter_complex',
-    filters.join(';'),
-    '-map',
-    `[${currentVideoLabel}]`,
-    '-map',
-    `[${finalAudioLabel}]`,
-    '-threads',
-    String(exportThreadCount()),
-    '-c:v',
-    'libx264',
-    '-preset',
-    'medium',
-    '-crf',
-    '18',
-    '-pix_fmt',
-    'yuv420p',
-    '-c:a',
-    'aac',
-    '-b:a',
-    '192k',
-    '-ar',
-    '48000',
-    '-ac',
-    '2',
-    '-movflags',
-    '+faststart',
-    '-f',
-    'mp4',
-    outputPath,
-  );
+  const videoEncoder = options.videoEncoder ?? 'libx264';
+  const threads = options.threads ?? exportThreadCount();
+  args.push('-filter_complex', filters.join(';'));
+  if (includeVideo) args.push('-map', `[${currentVideoLabel}]`);
+  if (includeAudio) args.push('-map', `[${finalAudioLabel}]`);
+  args.push('-sn', '-dn', '-threads', String(threads));
+  if (includeVideo) {
+    args.push(...videoEncoderOutputArgs(videoEncoder), '-pix_fmt', 'yuv420p');
+    if (options.videoTrackTimescale) {
+      args.push('-video_track_timescale', String(options.videoTrackTimescale));
+    }
+  } else {
+    args.push('-vn');
+  }
+  if (includeAudio) {
+    args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2');
+  } else {
+    args.push('-an');
+  }
+  if (mode === 'both') {
+    args.push('-movflags', '+faststart');
+  }
+  args.push('-f', 'mp4', outputPath);
   return args;
 }
 
@@ -872,7 +1616,7 @@ function runExportFfmpeg(
       if (pendingError) {
         finish(pendingError);
       } else if (code === 0) {
-        options.onProgress(1);
+        options.onProgress(0.99);
         finish();
       } else {
         const msg = Buffer.concat(stderrChunks).toString('utf8').trim();
@@ -1021,38 +1765,310 @@ export class MediaExportManager {
           writeCaptionScratch(captionScratch, plan.captionAss);
         }
 
-        // Pre-export original-media SHA-256 verification (originals only, never proxies).
+        // Pre-export original-media SHA-256 verification (originals only, never proxies) in
+        // parallel with hardware encoder resolution.
         const uniqueOriginals = new Map<string, string>();
         for (const item of plan.clips) {
           if (item.kind !== 'template') uniqueOriginals.set(item.sourcePath, item.sha256);
         }
-        for (const [srcPath, expectedSha] of uniqueOriginals) {
-          const ok = await verifyFileSha256(srcPath, expectedSha, controller.signal);
-          if (controller.signal.aborted) throw new Error('EXPORT_CANCELLED');
-          if (!ok) throw new Error(`ORIGINAL_MEDIA_CHANGED:${path.basename(srcPath)}`);
-        }
-
-        const args = buildCompositionFfmpegArgs(plan, tmpPath);
-        await runExportFfmpeg(args, plan.totalDurationSec, {
-          ffmpegBin: this.#ffmpegBin,
-          signal: controller.signal,
-          cwd: captionScratch,
-          onProgress: (progress) => {
-            if (record.state.status === 'running') {
-              record.state = { ...record.state, progress };
+        const [detectedEncoder] = await Promise.all([
+          resolveExportVideoEncoder(this.#ffmpegBin),
+          (async () => {
+            for (const [srcPath, expectedSha] of uniqueOriginals) {
+              const ok = await verifyFileSha256(srcPath, expectedSha, controller.signal);
+              if (controller.signal.aborted) throw new Error('EXPORT_CANCELLED');
+              if (!ok) throw new Error(`ORIGINAL_MEDIA_CHANGED:${path.basename(srcPath)}`);
             }
-          },
-        });
+          })(),
+        ]);
 
-        // Post-export original-media SHA-256 verification.
-        for (const [srcPath, expectedSha] of uniqueOriginals) {
-          const ok = await verifyFileSha256(srcPath, expectedSha, controller.signal);
-          if (!ok) {
-            throw new Error(`ORIGINAL_MEDIA_MODIFIED_DURING_EXPORT:${path.basename(srcPath)}`);
+        const videoEncoder: ExportVideoEncoder =
+          detectedEncoder !== 'libx264' && isHardwareDimensionsSupported(plan.width, plan.height)
+            ? detectedEncoder
+            : 'libx264';
+
+        const updateProgress = (progress: number) => {
+          if (record.state.status === 'running') {
+            record.state = { ...record.state, progress };
+          }
+        };
+
+        const runSinglePass = async (encoder: ExportVideoEncoder) => {
+          const args = buildCompositionFfmpegArgs(plan, tmpPath, { videoEncoder: encoder });
+          await runExportFfmpeg(args, plan.totalDurationSec, {
+            ffmpegBin: this.#ffmpegBin,
+            signal: controller.signal,
+            cwd: captionScratch,
+            onProgress: updateProgress,
+          });
+        };
+
+        const runParallelChunked = async (encoder: ExportVideoEncoder, chunkCount: number) => {
+          const fps = plan.fpsNumerator / plan.fpsDenominator;
+          const totalFrames = Math.round(plan.totalDurationSec * fps);
+          if (totalFrames < chunkCount * 2) {
+            await runSinglePass(encoder);
+            return;
+          }
+          const chunkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-export-chunks-'));
+          try {
+            const baseRangeStart = plan.rangeStartSec ?? 0;
+            // Collect clip boundary frames inside (0, totalFrames) so chunk splits snap to
+            // existing cuts when nearby instead of splitting a clip in half and double-decoding it.
+            const cutFrames = new Set<number>();
+            for (const item of plan.clips) {
+              if (item.kind === 'audio' || item.hidden) continue;
+              for (const t of [
+                item.atSec - baseRangeStart,
+                item.atSec + item.durationSec - baseRangeStart,
+              ]) {
+                const f = Math.round(t * fps);
+                if (f > 0 && f < totalFrames) cutFrames.add(f);
+              }
+            }
+            const splitFrames: number[] = [0];
+            const idealStep = totalFrames / chunkCount;
+            const snapWindow = Math.round(idealStep * 0.25);
+            for (let k = 1; k < chunkCount; k += 1) {
+              const target = Math.round(k * idealStep);
+              let best = target;
+              let bestDist = snapWindow + 1;
+              for (const cf of cutFrames) {
+                const dist = Math.abs(cf - target);
+                if (
+                  dist < bestDist &&
+                  cf > splitFrames[splitFrames.length - 1]! &&
+                  cf < totalFrames
+                ) {
+                  best = cf;
+                  bestDist = dist;
+                }
+              }
+              splitFrames.push(best);
+            }
+            splitFrames.push(totalFrames);
+
+            const timescale =
+              plan.fpsNumerator < 1000 ? plan.fpsNumerator * 1000 : plan.fpsNumerator;
+            const perChunkThreads = Math.max(2, Math.floor(exportThreadCount() / chunkCount));
+
+            const chunkProgress = new Array<number>(chunkCount).fill(0);
+            const chunkDurations: number[] = [];
+            const chunkPaths: string[] = [];
+
+            const reportAggregateProgress = () => {
+              let weighted = 0;
+              for (let k = 0; k < chunkCount; k += 1) {
+                weighted += chunkProgress[k]! * chunkDurations[k]!;
+              }
+              const ratio = Math.min(0.96, weighted / Math.max(1e-6, plan.totalDurationSec));
+              updateProgress(Number(ratio.toFixed(3)));
+            };
+
+            const chunkTasks: Promise<void>[] = [];
+            for (let k = 0; k < chunkCount; k += 1) {
+              const f0 = splitFrames[k]!;
+              const f1 = splitFrames[k + 1]!;
+              const offsetSec = (f0 * plan.fpsDenominator) / plan.fpsNumerator;
+              const chunkDurSec = ((f1 - f0) * plan.fpsDenominator) / plan.fpsNumerator;
+              const chunkRangeStart = baseRangeStart + offsetSec;
+              const chunkPath = path.join(chunkDir, `chunk-${String(k)}.mp4`);
+              chunkPaths.push(chunkPath);
+              chunkDurations.push(chunkDurSec);
+
+              let chunkCaptionAss: string | undefined;
+              let chunkCaptionDir: string | undefined;
+              if (plan.captionSpec) {
+                const offsetMs = Math.round(offsetSec * 1000);
+                const endMs = Math.round((offsetSec + chunkDurSec) * 1000);
+                const visibleCues = plan.captionSpec.cues
+                  .filter((cue) => cue.endMs > offsetMs && cue.startMs < endMs)
+                  .map((cue) => ({
+                    ...cue,
+                    startMs: Math.max(0, cue.startMs - offsetMs),
+                    endMs: Math.min(endMs, cue.endMs) - offsetMs,
+                  }));
+                if (visibleCues.length) {
+                  chunkCaptionAss = buildCaptionAss({
+                    cues: visibleCues,
+                    style: plan.captionSpec.style,
+                    width: plan.width,
+                    height: plan.height,
+                    fps,
+                  });
+                  chunkCaptionDir = path.join(chunkDir, `cap-${String(k)}`);
+                  writeCaptionScratch(chunkCaptionDir, chunkCaptionAss);
+                }
+              }
+
+              const chunkPlan: ExportRenderPlan = {
+                width: plan.width,
+                height: plan.height,
+                fpsNumerator: plan.fpsNumerator,
+                fpsDenominator: plan.fpsDenominator,
+                totalDurationSec: chunkDurSec,
+                ...(chunkRangeStart > 0 ? { rangeStartSec: chunkRangeStart } : {}),
+                ...(chunkCaptionAss ? { captionAss: chunkCaptionAss } : {}),
+                clips: plan.clips,
+              };
+
+              const chunkArgs = buildCompositionFfmpegArgs(chunkPlan, chunkPath, {
+                videoEncoder: encoder,
+                mode: 'video',
+                threads: perChunkThreads,
+                videoTrackTimescale: timescale,
+              });
+
+              const idx = k;
+              chunkTasks.push(
+                runExportFfmpeg(chunkArgs, chunkDurSec, {
+                  ffmpegBin: this.#ffmpegBin,
+                  signal: controller.signal,
+                  cwd: chunkCaptionDir,
+                  onProgress: (p) => {
+                    chunkProgress[idx] = p;
+                    reportAggregateProgress();
+                  },
+                }),
+              );
+            }
+
+            // Encode one continuous AAC audio track in parallel so chunk boundaries have zero
+            // AAC priming drift or audio glitches.
+            const audioPath = path.join(chunkDir, 'audio.m4a');
+            const audioArgs = buildCompositionFfmpegArgs(plan, audioPath, {
+              mode: 'audio',
+              threads: 2,
+            });
+            chunkTasks.push(
+              runExportFfmpeg(audioArgs, plan.totalDurationSec, {
+                ffmpegBin: this.#ffmpegBin,
+                signal: controller.signal,
+                onProgress: () => {},
+              }),
+            );
+
+            await Promise.all(chunkTasks);
+
+            const listPath = path.join(chunkDir, 'concat.txt');
+            fs.writeFileSync(
+              listPath,
+              `${chunkPaths.map((p) => `file '${concatListPath(p)}'`).join('\n')}\n`,
+              'utf8',
+            );
+            const stitchArgs = [
+              '-v',
+              'error',
+              '-nostdin',
+              '-y',
+              '-progress',
+              'pipe:1',
+              '-f',
+              'concat',
+              '-safe',
+              '0',
+              '-i',
+              listPath,
+              '-i',
+              audioPath,
+              '-map',
+              '0:v:0',
+              '-map',
+              '1:a:0',
+              '-c',
+              'copy',
+              '-movflags',
+              '+faststart',
+              '-f',
+              'mp4',
+              tmpPath,
+            ];
+            await runExportFfmpeg(stitchArgs, plan.totalDurationSec, {
+              ffmpegBin: this.#ffmpegBin,
+              signal: controller.signal,
+              onProgress: () => updateProgress(0.99),
+            });
+          } finally {
+            fs.rmSync(chunkDir, { recursive: true, force: true });
+          }
+        };
+
+        let validated = false;
+        const streamCopyArgs = await tryBuildStreamCopyArgs(plan, tmpPath, {
+          signal: controller.signal,
+        });
+        if (streamCopyArgs) {
+          try {
+            await runExportFfmpeg(streamCopyArgs, plan.totalDurationSec, {
+              ffmpegBin: this.#ffmpegBin,
+              signal: controller.signal,
+              onProgress: updateProgress,
+            });
+            await validateExportedMp4(tmpPath, plan, { signal: controller.signal });
+            validated = true;
+          } catch {
+            if (controller.signal.aborted) {
+              throw new Error('EXPORT_CANCELLED');
+            }
+            // Stream-copy output did not satisfy exact frame/duration validation (e.g. non-keyframe
+            // trim boundary): discard temp file and fall back cleanly to full re-encode.
+            try {
+              if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+            } catch {
+              // Ignore cleanup errors before fallback.
+            }
           }
         }
 
-        await validateExportedMp4(tmpPath, plan, { signal: controller.signal });
+        if (!validated) {
+          const activeVisualClips = plan.clips.filter((c) => c.kind !== 'audio' && !c.hidden);
+          const multiClipOrFiltered =
+            activeVisualClips.length > 1 ||
+            Boolean(plan.captionAss) ||
+            activeVisualClips.some((c) => Boolean(c.masks?.length) || Boolean(c.frame));
+          const chunkCount = resolveExportChunkCount(
+            plan.totalDurationSec,
+            videoEncoder,
+            os.availableParallelism(),
+            { multiClipOrFiltered },
+          );
+          try {
+            if (chunkCount > 1) {
+              await runParallelChunked(videoEncoder, chunkCount);
+            } else {
+              await runSinglePass(videoEncoder);
+            }
+          } catch (encodeErr) {
+            if (controller.signal.aborted) {
+              throw encodeErr;
+            }
+            if (videoEncoder === 'libx264' && chunkCount <= 1) {
+              throw encodeErr;
+            }
+            // Chunked or hardware encode failed at runtime (e.g. NVENC session limit or driver
+            // issue): fall back transparently to single-pass software libx264 on a clean temp file.
+            try {
+              if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+            } catch {
+              // Ignore cleanup errors before fallback.
+            }
+            await runSinglePass('libx264');
+          }
+        }
+
+        // Post-export original-media SHA-256 verification (and MP4 validation when not already
+        // validated by the stream-copy fast path) in parallel.
+        await Promise.all([
+          (async () => {
+            for (const [srcPath, expectedSha] of uniqueOriginals) {
+              const ok = await verifyFileSha256(srcPath, expectedSha, controller.signal);
+              if (!ok) {
+                throw new Error(`ORIGINAL_MEDIA_MODIFIED_DURING_EXPORT:${path.basename(srcPath)}`);
+              }
+            }
+          })(),
+          ...(validated ? [] : [validateExportedMp4(tmpPath, plan, { signal: controller.signal })]),
+        ]);
         if (controller.signal.aborted) {
           throw new Error('EXPORT_CANCELLED');
         }

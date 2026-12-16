@@ -136,6 +136,17 @@ export function firstShowinfoTime(stderr: string): number | null {
   return match?.[1] !== undefined ? Number(match[1]) : null;
 }
 
+/** All decoded frame times logged by FFmpeg's `showinfo`, in order. */
+export function allShowinfoTimes(stderr: string): number[] {
+  const re =
+    /\[Parsed_showinfo_\d+ @ [^\]]+\] n:\s*\d+ pts:\s*-?\d+ pts_time:(-?[0-9.]+(?:e[-+]?\d+)?)/g;
+  const times: number[] = [];
+  for (let match = re.exec(stderr); match !== null; match = re.exec(stderr)) {
+    if (match[1] !== undefined) times.push(Number(match[1]));
+  }
+  return times;
+}
+
 /**
  * True when a tile meant for `targetSeconds` shows the right frame: the first frame at or after
  * the target, so it lies less than one frame period after it.
@@ -221,6 +232,76 @@ export function computeShortGopFrames(fps: number, gopSeconds = DEFAULT_GOP_SECO
   return Math.max(1, Math.round(safeFps * gopSeconds));
 }
 
+function proxyVideoEncoderArgs(encoder: VideoEncoderBackend): string[] {
+  switch (encoder) {
+    case 'h264_nvenc':
+      return [
+        '-c:v',
+        'h264_nvenc',
+        '-preset',
+        'p1',
+        '-tune',
+        'ull',
+        '-rc',
+        'constqp',
+        '-qp',
+        '26',
+        '-bf',
+        '0',
+      ];
+    case 'h264_qsv':
+      return ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-global_quality', '26', '-bf', '0'];
+    case 'h264_amf':
+      return [
+        '-c:v',
+        'h264_amf',
+        '-quality',
+        'speed',
+        '-rc',
+        'cqp',
+        '-qp_i',
+        '26',
+        '-qp_p',
+        '26',
+        '-bf',
+        '0',
+      ];
+    case 'h264_videotoolbox':
+      return ['-c:v', 'h264_videotoolbox', '-q:v', '55', '-bf', '0'];
+    case 'libx264':
+      return [
+        '-c:v',
+        'libx264',
+        '-preset',
+        'superfast',
+        '-tune',
+        'fastdecode',
+        '-crf',
+        '24',
+        '-bf',
+        '0',
+      ];
+    default:
+      return ['-c:v', encoder, '-bf', '0'];
+  }
+}
+
+/** Computes even-dimension 540p short-side proxy target dimensions. */
+function computeProxyDimensions(
+  width: number,
+  height: number,
+  maxShortSide = DEFAULT_PROXY_MAX_HEIGHT,
+): { readonly width: number; readonly height: number } {
+  if (height > width) {
+    const outW = Math.max(2, Math.floor(Math.min(maxShortSide, width) / 2) * 2);
+    const outH = Math.max(2, Math.round((height * outW) / width / 2) * 2);
+    return { width: outW, height: outH };
+  }
+  const outH = Math.max(2, Math.floor(Math.min(maxShortSide, height) / 2) * 2);
+  const outW = Math.max(2, Math.round((width * outH) / height / 2) * 2);
+  return { width: outW, height: outH };
+}
+
 /** Builds FFmpeg arguments for a 540p short-GOP H.264 editing proxy. */
 export function buildProxyFfmpegArgs(input: {
   readonly sourcePath: string;
@@ -236,17 +317,33 @@ export function buildProxyFfmpegArgs(input: {
   readonly audio?: PlaybackAudio | undefined;
   /** Ask FFmpeg for machine-readable progress on stdout (`-progress pipe:1`). Off by default. */
   readonly progress?: boolean | undefined;
+  /** Stream-copy audio when the source audio stream is already AAC. */
+  readonly copyAudio?: boolean | undefined;
+  /** Stream subset for parallel chunked proxy builds. */
+  readonly mode?: 'both' | 'video' | 'audio' | undefined;
+  /** Input-side seek and frame/duration bounds for chunked builds. */
+  readonly seekSec?: number | undefined;
+  readonly durationSec?: number | undefined;
+  readonly maxFrames?: number | undefined;
+  readonly videoTrackTimescale?: number | undefined;
+  readonly threads?: number | undefined;
+  /** When set with `h264_nvenc`, decodes and scales directly in CUDA VRAM (zero-copy). */
+  readonly cudaZeroCopy?: { readonly width: number; readonly height: number } | undefined;
 }): string[] {
+  const mode = input.mode ?? 'both';
+  const includeVideo = mode !== 'audio';
+  const includeAudio = mode !== 'video';
+  const useCudaZeroCopy =
+    includeVideo && input.encoder === 'h264_nvenc' && input.cudaZeroCopy !== undefined;
   const gop = computeShortGopFrames(input.fps ?? 30);
   const maxHeight = input.maxHeight ?? DEFAULT_PROXY_MAX_HEIGHT;
   // "540p" is the short side, so upright and wide footage keep the same number of pixels.
   const side = String(maxHeight);
-  const scaleFilter = `scale='if(gt(ih,iw),trunc(min(${side},iw)/2)*2,-2)':'if(gt(ih,iw),-2,min(${side},ih))'`;
+  const scaleFilter = useCudaZeroCopy
+    ? `scale_cuda=${String(input.cudaZeroCopy!.width)}:${String(input.cudaZeroCopy!.height)}:interp_algo=bilinear:format=nv12`
+    : `scale='if(gt(ih,iw),trunc(min(${side},iw)/2)*2,-2)':'if(gt(ih,iw),-2,min(${side},ih))'`;
 
-  const encoderArgs: string[] =
-    input.encoder === 'libx264'
-      ? ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'fastdecode', '-crf', '23', '-bf', '0']
-      : ['-c:v', input.encoder, '-bf', '0'];
+  const encoderArgs = proxyVideoEncoderArgs(input.encoder);
 
   const audio = input.audio ?? { kind: 'legacy' as const };
   // Matroska stores AAC priming as a negative audio start (about -23 ms). FFmpeg then moves every
@@ -255,18 +352,81 @@ export function buildProxyFfmpegArgs(input: {
   // Restarting the video clock at its own first frame keeps each frame on the source's timestamp.
   // The audio is left exactly as decoded, so it is never padded or stretched.
   const videoFilter = audio.kind === 'legacy' ? scaleFilter : `setpts=PTS-STARTPTS,${scaleFilter}`;
-  const mapping =
-    audio.kind === 'legacy'
-      ? []
-      : [
-          '-map',
-          '0:v:0',
-          ...(audio.kind === 'stream' ? ['-map', `0:${String(audio.streamIndex)}`] : ['-an']),
-          '-sn',
-          '-dn',
-          '-map_chapters',
-          '-1',
-        ];
+
+  const mapping: string[] = [];
+  if (mode === 'video') {
+    mapping.push('-map', '0:v:0', '-an', '-sn', '-dn', '-map_chapters', '-1');
+  } else if (mode === 'audio') {
+    if (audio.kind === 'stream') {
+      mapping.push('-map', `0:${String(audio.streamIndex)}`);
+    } else if (audio.kind === 'legacy') {
+      mapping.push('-map', '0:a:0');
+    }
+    mapping.push('-vn', '-sn', '-dn', '-map_chapters', '-1');
+  } else if (audio.kind !== 'legacy') {
+    mapping.push(
+      '-map',
+      '0:v:0',
+      ...(audio.kind === 'stream' ? ['-map', `0:${String(audio.streamIndex)}`] : ['-an']),
+      '-sn',
+      '-dn',
+      '-map_chapters',
+      '-1',
+    );
+  }
+
+  const inputOpts: string[] = ['-protocol_whitelist', 'file'];
+  if (useCudaZeroCopy) {
+    inputOpts.push('-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda');
+  }
+  if (!includeVideo) inputOpts.push('-discard:v', 'all');
+  if (!includeAudio) inputOpts.push('-discard:a', 'all');
+  if (input.threads !== undefined && !useCudaZeroCopy) {
+    inputOpts.push('-threads', String(input.threads));
+  }
+  if (input.seekSec !== undefined && input.seekSec > 0) {
+    inputOpts.push('-ss', input.seekSec.toFixed(6));
+  }
+  if (input.durationSec !== undefined && input.durationSec > 0) {
+    inputOpts.push('-t', input.durationSec.toFixed(6));
+  }
+
+  const outputOpts: string[] = [];
+  if (input.threads !== undefined) outputOpts.push('-threads', String(input.threads));
+  if (includeVideo) {
+    if (!useCudaZeroCopy) {
+      outputOpts.push('-sws_flags', 'fast_bilinear');
+    }
+    outputOpts.push('-vf', videoFilter);
+    if (!useCudaZeroCopy) {
+      outputOpts.push('-pix_fmt', 'yuv420p');
+    }
+    outputOpts.push(
+      ...encoderArgs,
+      '-g',
+      String(gop),
+      '-keyint_min',
+      String(gop),
+      '-sc_threshold',
+      '0',
+    );
+    if (input.maxFrames !== undefined && input.maxFrames > 0) {
+      outputOpts.push('-frames:v', String(input.maxFrames));
+    }
+    if (input.videoTrackTimescale !== undefined && input.videoTrackTimescale > 0) {
+      outputOpts.push('-video_track_timescale', String(input.videoTrackTimescale));
+    }
+  }
+  if (includeAudio && audio.kind !== 'none') {
+    if (input.copyAudio) {
+      outputOpts.push('-c:a', 'copy');
+    } else {
+      outputOpts.push('-c:a', 'aac', '-b:a', '128k');
+    }
+  }
+  if (mode === 'both') {
+    outputOpts.push('-movflags', '+faststart');
+  }
 
   return [
     '-v',
@@ -274,28 +434,11 @@ export function buildProxyFfmpegArgs(input: {
     '-nostdin',
     ...(input.progress ? ['-progress', 'pipe:1', '-nostats'] : []),
     '-y',
-    '-protocol_whitelist',
-    'file',
+    ...inputOpts,
     '-i',
     input.sourcePath,
     ...mapping,
-    '-vf',
-    videoFilter,
-    '-pix_fmt',
-    'yuv420p',
-    ...encoderArgs,
-    '-g',
-    String(gop),
-    '-keyint_min',
-    String(gop),
-    '-sc_threshold',
-    '0',
-    '-c:a',
-    'aac',
-    '-b:a',
-    '128k',
-    '-movflags',
-    '+faststart',
+    ...outputOpts,
     '-f',
     'mp4',
     input.outputPath,
@@ -502,7 +645,7 @@ export async function probeH264Encoder(
     options.candidates ??
     (process.platform === 'darwin'
       ? ['h264_videotoolbox']
-      : ['h264_qsv', 'h264_amf', 'h264_nvenc']);
+      : ['h264_nvenc', 'h264_qsv', 'h264_amf']);
 
   const tested: VideoEncoderBackend[] = [];
   for (const candidate of candidates) {
@@ -519,13 +662,12 @@ export async function probeH264Encoder(
           '-f',
           'lavfi',
           '-i',
-          'testsrc=duration=0.2:size=320x180:rate=30',
+          'color=c=black:s=256x256:r=30:d=0.1',
+          '-frames:v',
+          '1',
           '-pix_fmt',
           'yuv420p',
-          '-c:v',
-          candidate,
-          '-bf',
-          '0',
+          ...proxyVideoEncoderArgs(candidate),
           '-f',
           'null',
           '-',
@@ -560,7 +702,7 @@ export async function verifyFileSha256(
   if (signal?.aborted) return false;
   return new Promise<boolean>((resolve) => {
     const hash = createHash('sha256');
-    const stream = fs.createReadStream(filePath);
+    const stream = fs.createReadStream(filePath, { highWaterMark: 4 * 1024 * 1024 });
     const onAbort = () => {
       stream.destroy();
       resolve(false);
@@ -604,121 +746,146 @@ export function assertSupportedSourceTiming(
     readonly signal?: AbortSignal;
     readonly timeoutMs?: number;
   } = {},
-): Promise<{ readonly fps: number; readonly durationSeconds: number | null }> {
+): Promise<{
+  readonly fps: number;
+  readonly durationSeconds: number | null;
+  readonly width?: number;
+  readonly height?: number;
+  readonly audioStreams?: readonly { readonly index: number; readonly codecName: string }[];
+}> {
   const bin = options.ffprobeBin ?? resolveRuntimeTool('ffprobe');
   const timeoutMs = options.timeoutMs ?? 10_000;
-  return new Promise<{ readonly fps: number; readonly durationSeconds: number | null }>(
-    (resolve, reject) => {
-      if (options.signal?.aborted) {
-        reject(new Error('FFprobe job aborted'));
+  return new Promise<{
+    readonly fps: number;
+    readonly durationSeconds: number | null;
+    readonly width?: number;
+    readonly height?: number;
+    readonly audioStreams?: readonly { readonly index: number; readonly codecName: string }[];
+  }>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new Error('FFprobe job aborted'));
+      return;
+    }
+    const child = spawn(
+      bin,
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'stream=index,codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,start_time,duration',
+        '-of',
+        'json',
+        sourcePath,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let settled = false;
+    let pendingError: Error | null = null;
+
+    const finish = (
+      err?: Error,
+      value?: {
+        readonly fps: number;
+        readonly durationSeconds: number | null;
+        readonly width?: number;
+        readonly height?: number;
+        readonly audioStreams?: readonly { readonly index: number; readonly codecName: string }[];
+      },
+    ) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(value!);
+    };
+
+    const killAndWait = (err: Error) => {
+      if (pendingError) return;
+      pendingError = err;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(err);
+      }
+    };
+
+    const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => killAndWait(new Error('SOURCE_TIMING_PROBE_FAILED')), timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > MAX_PROBE_OUTPUT_BYTES) {
+        killAndWait(new Error('SOURCE_TIMING_PROBE_FAILED'));
         return;
       }
-      const child = spawn(
-        bin,
-        [
-          '-v',
-          'error',
-          '-select_streams',
-          'v:0',
-          '-show_entries',
-          'stream=r_frame_rate,avg_frame_rate,start_time,duration',
-          '-of',
-          'json',
-          sourcePath,
-        ],
-        { stdio: ['ignore', 'pipe', 'pipe'] },
-      );
-      const stdoutChunks: Buffer[] = [];
-      let stdoutBytes = 0;
-      let settled = false;
-      let pendingError: Error | null = null;
-
-      const finish = (
-        err?: Error,
-        value?: { readonly fps: number; readonly durationSeconds: number | null },
-      ) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        options.signal?.removeEventListener('abort', onAbort);
-        if (err) reject(err);
-        else resolve(value!);
-      };
-
-      const killAndWait = (err: Error) => {
-        if (pendingError) return;
-        pendingError = err;
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // Already exited.
-        }
-        if (child.exitCode !== null || child.signalCode !== null) {
-          finish(err);
-        }
-      };
-
-      const onAbort = () => killAndWait(new Error('FFprobe job aborted'));
-      options.signal?.addEventListener('abort', onAbort, { once: true });
-      const timer = setTimeout(
-        () => killAndWait(new Error('SOURCE_TIMING_PROBE_FAILED')),
-        timeoutMs,
-      );
-
-      child.stdout.on('data', (chunk: Buffer) => {
-        stdoutBytes += chunk.length;
-        if (stdoutBytes > MAX_PROBE_OUTPUT_BYTES) {
-          killAndWait(new Error('SOURCE_TIMING_PROBE_FAILED'));
-          return;
-        }
-        stdoutChunks.push(chunk);
-      });
-      child.on('error', () => finish(pendingError ?? new Error('SOURCE_TIMING_PROBE_FAILED')));
-      child.on('close', (code) => {
-        if (pendingError) {
-          finish(pendingError);
-          return;
-        }
-        if (code !== 0) {
+      stdoutChunks.push(chunk);
+    });
+    child.on('error', () => finish(pendingError ?? new Error('SOURCE_TIMING_PROBE_FAILED')));
+    child.on('close', (code) => {
+      if (pendingError) {
+        finish(pendingError);
+        return;
+      }
+      if (code !== 0) {
+        finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(Buffer.concat(stdoutChunks).toString('utf8')) as {
+          streams?: {
+            index?: number;
+            codec_type?: string;
+            codec_name?: string;
+            width?: number;
+            height?: number;
+            r_frame_rate?: string;
+            avg_frame_rate?: string;
+            start_time?: string;
+            duration?: string;
+          }[];
+        };
+        const streams = parsed.streams ?? [];
+        const stream = streams.find((s) => s.codec_type === 'video');
+        const audioStreams = streams
+          .filter((s) => s.codec_type === 'audio' && typeof s.index === 'number')
+          .map((s) => ({ index: s.index!, codecName: s.codec_name ?? '' }));
+        const rFps = parseFpsRational(stream?.r_frame_rate);
+        const avgFps = parseFpsRational(stream?.avg_frame_rate);
+        const startTime = stream?.start_time !== undefined ? Number(stream.start_time) : 0;
+        const duration = stream?.duration !== undefined ? Number(stream.duration) : NaN;
+        if (!rFps) {
           finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
           return;
         }
-        try {
-          const parsed = JSON.parse(Buffer.concat(stdoutChunks).toString('utf8')) as {
-            streams?: {
-              r_frame_rate?: string;
-              avg_frame_rate?: string;
-              start_time?: string;
-              duration?: string;
-            }[];
-          };
-          const stream = parsed.streams?.[0];
-          const rFps = parseFpsRational(stream?.r_frame_rate);
-          const avgFps = parseFpsRational(stream?.avg_frame_rate);
-          const startTime = stream?.start_time !== undefined ? Number(stream.start_time) : 0;
-          const duration = stream?.duration !== undefined ? Number(stream.duration) : NaN;
-          if (!rFps) {
-            finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
-            return;
-          }
-          if (Number.isFinite(startTime) && Math.abs(startTime) > 0.05) {
-            finish(new Error('UNSUPPORTED_NONZERO_START_TIME'));
-            return;
-          }
-          if (avgFps && Math.abs(rFps - avgFps) / rFps > 0.02) {
-            finish(new Error('UNSUPPORTED_VFR_TIMING'));
-            return;
-          }
-          finish(undefined, {
-            fps: avgFps ?? rFps,
-            durationSeconds: Number.isFinite(duration) && duration > 0 ? duration : null,
-          });
-        } catch {
-          finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
+        if (Number.isFinite(startTime) && Math.abs(startTime) > 0.05) {
+          finish(new Error('UNSUPPORTED_NONZERO_START_TIME'));
+          return;
         }
-      });
-    },
-  );
+        if (avgFps && Math.abs(rFps - avgFps) / rFps > 0.02) {
+          finish(new Error('UNSUPPORTED_VFR_TIMING'));
+          return;
+        }
+        finish(undefined, {
+          fps: avgFps ?? rFps,
+          durationSeconds: Number.isFinite(duration) && duration > 0 ? duration : null,
+          ...(typeof stream?.width === 'number' && stream.width > 0 ? { width: stream.width } : {}),
+          ...(typeof stream?.height === 'number' && stream.height > 0
+            ? { height: stream.height }
+            : {}),
+          audioStreams,
+        });
+      } catch {
+        finish(new Error('SOURCE_TIMING_PROBE_FAILED'));
+      }
+    });
+  });
 }
 
 /**
@@ -902,6 +1069,18 @@ export async function verifyFramePtsEquivalence(
   } = {},
 ): Promise<{ readonly frameCount: number; readonly maxDriftSeconds: number }> {
   const maxAllowed = options.maxDriftSeconds ?? 0.025;
+  // Fast path: proxies are encoded with `-bf 0` (no B-frames), so container packet timestamps
+  // match decoded frame timestamps 1:1 without decoding every frame of a long proxy.
+  try {
+    const [sourcePacketPts, proxyPacketPts] = await Promise.all([
+      probeVideoFramePts(sourcePath, { ...options, packets: true }),
+      probeVideoFramePts(proxyPath, { ...options, packets: true }),
+    ]);
+    return comparePts(sourcePacketPts, proxyPacketPts, maxAllowed);
+  } catch (err) {
+    if (options.signal?.aborted) throw err;
+  }
+  // Fallback: full decoded frame verification decides before rejecting.
   const proxyPts = await probeVideoFramePts(proxyPath, options);
   try {
     const containerPts = await probeVideoFramePts(sourcePath, { ...options, packets: true });
@@ -1479,7 +1658,16 @@ export class MediaProxyManager {
       signal: input.signal,
       onPhase: input.onPhase,
       produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
-        const timing = await assertSupportedSourceTiming(input.sourcePath, { signal: jobSignal });
+        const [timing, probedEncoder] = await Promise.all([
+          assertSupportedSourceTiming(input.sourcePath, { signal: jobSignal }),
+          input.forceSoftware
+            ? Promise.resolve<EncoderProbeResult>({
+                encoder: 'libx264',
+                hardware: false,
+                testedCandidates: [],
+              })
+            : this.getEncoder(jobSignal),
+        ]);
         // A Matroska video stream states no duration of its own, so the recorded one stands in for
         // the estimate, the time limit and the progress fraction.
         const duration = timing.durationSeconds ?? input.durationHintSeconds ?? null;
@@ -1495,18 +1683,37 @@ export class MediaProxyManager {
             : undefined;
         input.onPhase?.('generating');
         const effectiveFps = input.fps ?? timing.fps;
-        const encoder: VideoEncoderBackend = input.forceSoftware
-          ? 'libx264'
-          : (await this.getEncoder(jobSignal)).encoder;
-        const args = buildProxyFfmpegArgs({
-          sourcePath: input.sourcePath,
-          outputPath: tmpPath,
-          encoder,
-          fps: effectiveFps,
-          audio: input.audio,
-          progress: onProgressSeconds !== undefined,
-        });
-        try {
+        const encoder: VideoEncoderBackend = probedEncoder.encoder;
+        const audioStreams = timing.audioStreams ?? [];
+        const audioChoice = input.audio;
+        const selectedAudio =
+          audioChoice?.kind === 'none'
+            ? undefined
+            : audioChoice?.kind === 'stream'
+              ? audioStreams.find((s) => s.index === audioChoice.streamIndex)
+              : audioStreams[0];
+        const hasAudio = selectedAudio !== undefined;
+        const copyAudio = selectedAudio?.codecName === 'aac';
+
+        const cudaZeroCopy =
+          encoder === 'h264_nvenc' && timing.width && timing.height
+            ? computeProxyDimensions(timing.width, timing.height)
+            : undefined;
+
+        const runSinglePass = async (
+          enc: VideoEncoderBackend,
+          cuda?: { readonly width: number; readonly height: number },
+        ) => {
+          const args = buildProxyFfmpegArgs({
+            sourcePath: input.sourcePath,
+            outputPath: tmpPath,
+            encoder: enc,
+            fps: effectiveFps,
+            audio: input.audio,
+            copyAudio,
+            progress: onProgressSeconds !== undefined,
+            cudaZeroCopy: cuda,
+          });
           await runFfmpeg(args, {
             ffmpegBin: this.#ffmpegBin,
             signal: jobSignal,
@@ -1515,31 +1722,202 @@ export class MediaProxyManager {
             maxOutputBytes: remainingCapacityBytes,
             onProgressSeconds,
           });
-        } catch (err) {
-          if (encoder !== 'libx264' && !jobSignal.aborted) {
-            const swArgs = buildProxyFfmpegArgs({
-              sourcePath: input.sourcePath,
-              outputPath: tmpPath,
-              encoder: 'libx264',
-              fps: effectiveFps,
-              audio: input.audio,
-              progress: onProgressSeconds !== undefined,
-            });
-            await runFfmpeg(swArgs, {
+        };
+
+        const resolveProxyChunks = (): number => {
+          const raw = (process.env['KATOR_PROXY_CHUNKS'] ?? 'auto').trim().toLowerCase();
+          if (raw === '1' || raw === 'off' || raw === 'false') return 1;
+          if (duration === null || duration < 20) return 1;
+          if (Math.abs(effectiveFps - Math.round(effectiveFps)) > 1e-3) return 1;
+          const cores = os.availableParallelism();
+          if (cores < 4) return 1;
+          if (raw !== 'auto') {
+            const parsed = Number.parseInt(raw, 10);
+            if (Number.isInteger(parsed) && parsed >= 2) return Math.min(6, parsed);
+            return 1;
+          }
+          // Zero-copy CUDA saturates NVDEC + scale_cuda + NVENC fastest in a single uncontended
+          // pipeline; CPU libx264 scales across cores with 2-4 parallel chunks.
+          if (cudaZeroCopy) return 1;
+          return encoder === 'libx264' ? Math.min(4, Math.max(2, Math.floor((cores - 2) / 2))) : 2;
+        };
+
+        const runChunkedProxy = async (
+          enc: VideoEncoderBackend,
+          chunkCount: number,
+          cuda?: { readonly width: number; readonly height: number },
+        ) => {
+          const intFps = Math.round(effectiveFps);
+          const totalFrames = Math.round((duration ?? 0) * intFps);
+          if (totalFrames < chunkCount * 4) {
+            await runSinglePass(enc, cuda);
+            return;
+          }
+          const chunkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-proxy-chunks-'));
+          try {
+            const framesPerChunk = Math.floor(totalFrames / chunkCount);
+            const timescale = intFps < 1000 ? intFps * 1000 : intFps;
+            const perChunkThreads = Math.max(
+              2,
+              Math.floor((os.availableParallelism() - 2) / chunkCount),
+            );
+            const chunkSecDone = new Array<number>(chunkCount).fill(0);
+            const chunkPaths: string[] = [];
+            const tasks: Promise<unknown>[] = [];
+
+            for (let k = 0; k < chunkCount; k += 1) {
+              const f0 = k * framesPerChunk;
+              const f1 = k === chunkCount - 1 ? totalFrames : (k + 1) * framesPerChunk;
+              const chunkFrames = f1 - f0;
+              const offsetSec = f0 / intFps;
+              const chunkDurSec = chunkFrames / intFps;
+              const chunkPath = path.join(chunkDir, `chunk-${String(k)}.mp4`);
+              chunkPaths.push(chunkPath);
+              const idx = k;
+              const chunkArgs = buildProxyFfmpegArgs({
+                sourcePath: input.sourcePath,
+                outputPath: chunkPath,
+                encoder: enc,
+                fps: intFps,
+                audio: input.audio,
+                mode: 'video',
+                seekSec: offsetSec,
+                durationSec: chunkDurSec + 0.2,
+                maxFrames: chunkFrames,
+                videoTrackTimescale: timescale,
+                threads: perChunkThreads,
+                progress: onProgressSeconds !== undefined,
+                cudaZeroCopy: cuda,
+              });
+              tasks.push(
+                runFfmpeg(chunkArgs, {
+                  ffmpegBin: this.#ffmpegBin,
+                  signal: jobSignal,
+                  timeoutMs: encodeTimeoutMs,
+                  onProgressSeconds: onProgressSeconds
+                    ? (s) => {
+                        chunkSecDone[idx] = Math.min(chunkDurSec, s);
+                        const sum = chunkSecDone.reduce((a, b) => a + b, 0);
+                        onProgressSeconds(sum);
+                      }
+                    : undefined,
+                }),
+              );
+            }
+
+            const audioPath = path.join(chunkDir, 'audio.m4a');
+            if (hasAudio) {
+              const audioArgs = buildProxyFfmpegArgs({
+                sourcePath: input.sourcePath,
+                outputPath: audioPath,
+                encoder: enc,
+                fps: intFps,
+                audio: input.audio,
+                copyAudio,
+                mode: 'audio',
+                threads: 2,
+              });
+              tasks.push(
+                runFfmpeg(audioArgs, {
+                  ffmpegBin: this.#ffmpegBin,
+                  signal: jobSignal,
+                  timeoutMs: encodeTimeoutMs,
+                }),
+              );
+            }
+
+            await Promise.all(tasks);
+
+            const listPath = path.join(chunkDir, 'concat.txt');
+            const listContent = chunkPaths
+              .map((p) => `file '${p.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`)
+              .join('\n');
+            fs.writeFileSync(listPath, `${listContent}\n`, 'utf8');
+
+            const stitchArgs = [
+              '-v',
+              'error',
+              '-nostdin',
+              '-y',
+              '-f',
+              'concat',
+              '-safe',
+              '0',
+              '-i',
+              listPath,
+              ...(hasAudio
+                ? ['-i', audioPath, '-map', '0:v:0', '-map', '1:a:0']
+                : ['-map', '0:v:0']),
+              '-c',
+              'copy',
+              '-movflags',
+              '+faststart',
+              '-f',
+              'mp4',
+              tmpPath,
+            ];
+            await runFfmpeg(stitchArgs, {
               ffmpegBin: this.#ffmpegBin,
               signal: jobSignal,
               timeoutMs: encodeTimeoutMs,
               maxOutputPath: tmpPath,
               maxOutputBytes: remainingCapacityBytes,
-              onProgressSeconds,
             });
+          } finally {
+            fs.rmSync(chunkDir, { recursive: true, force: true });
+          }
+        };
+
+        const proxyChunks = resolveProxyChunks();
+        const runPreferred = async (
+          enc: VideoEncoderBackend,
+          chunks: number,
+          cuda?: { readonly width: number; readonly height: number },
+        ) => {
+          if (chunks > 1) {
+            await runChunkedProxy(enc, chunks, cuda);
+          } else {
+            await runSinglePass(enc, cuda);
+          }
+        };
+        try {
+          await runPreferred(encoder, proxyChunks, cudaZeroCopy);
+        } catch (err) {
+          if (jobSignal.aborted) throw err;
+          try {
+            if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+          } catch {
+            // Ignore cleanup errors before fallback.
+          }
+          if (cudaZeroCopy) {
+            // CUDA decode/scale_cuda failed (e.g. unsupported pixel format/codec): fall back to
+            // CPU-decode hardware encode before software libx264.
+            try {
+              await runPreferred(encoder, proxyChunks, undefined);
+            } catch (hwErr) {
+              if (jobSignal.aborted) throw hwErr;
+              try {
+                if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+              } catch {
+                // Ignore cleanup errors before fallback.
+              }
+              await runSinglePass('libx264');
+            }
+          } else if (encoder !== 'libx264' || proxyChunks > 1) {
+            await runSinglePass('libx264');
           } else {
             throw err;
           }
         }
-        // Validate output proxy timing and per-frame PTS equivalence before atomic publication.
+        // Validate output proxy timing and per-frame PTS equivalence in parallel before publish.
         input.onPhase?.('verifying');
-        const proxyTiming = await assertSupportedSourceTiming(tmpPath, { signal: jobSignal });
+        const [proxyTiming] = await Promise.all([
+          assertSupportedSourceTiming(tmpPath, { signal: jobSignal }),
+          verifyFramePtsEquivalence(input.sourcePath, tmpPath, {
+            signal: jobSignal,
+            timeoutMs: mediaJobTimeoutMs(15_000, timing.durationSeconds),
+          }),
+        ]);
         if (
           timing.durationSeconds !== null &&
           proxyTiming.durationSeconds !== null &&
@@ -1547,10 +1925,6 @@ export class MediaProxyManager {
         ) {
           throw new Error('PROXY_TIMING_MISMATCH');
         }
-        await verifyFramePtsEquivalence(input.sourcePath, tmpPath, {
-          signal: jobSignal,
-          timeoutMs: mediaJobTimeoutMs(15_000, timing.durationSeconds),
-        });
       },
     });
   }
@@ -1688,38 +2062,130 @@ export class MediaProxyManager {
         signal: input.signal,
         produce: async (tmpPath, jobSignal, remainingCapacityBytes) => {
           const limit = new AbortController();
+          let timedOut = false;
           const onJobAbort = () => limit.abort();
           jobSignal.addEventListener('abort', onJobAbort, { once: true });
-          const timer = setTimeout(() => limit.abort(), sheetTimeoutMs);
+          const timer = setTimeout(() => {
+            timedOut = true;
+            limit.abort();
+          }, sheetTimeoutMs);
           const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-scrub-'));
           const fail = (error: unknown): never => {
             if (jobSignal.aborted) throw new Error('FFmpeg job aborted');
-            if (limit.signal.aborted) throw new Error('SCRUB_SHEET_TIMED_OUT');
+            if (timedOut) throw new Error('SCRUB_SHEET_TIMED_OUT');
             throw error;
           };
           try {
-            for (let k = 0; k < layout.frameCount; k += 1) {
-              if (limit.signal.aborted) fail(new Error('FFmpeg job aborted'));
-              const target = k * layout.intervalSeconds;
-              const stderr = await runFfmpeg(
-                buildProxyScrubTileArgs({
-                  proxyPath: input.proxyPath,
-                  seconds: target,
-                  outputPath: path.join(scratch, `tile-${String(k).padStart(2, '0')}.png`),
-                  tileWidth: layout.tileWidth,
-                  tileHeight: layout.tileHeight,
-                }),
+            // Fast path: single-process keyframe-only scrub sheet (`-skip_frame nokey`).
+            // On Kator's 0.5s-GOP proxies, every tile target aligns with an I-frame; all decoded
+            // `showinfo` timestamps are still verified against `scrubTileTimeMatches` before use.
+            let singlePassOk = false;
+            try {
+              const w = String(layout.tileWidth);
+              const h = String(layout.tileHeight);
+              const step = Math.max(0.001, layout.intervalSeconds - 0.0005).toFixed(6);
+              const fastStderr = await runFfmpeg(
+                [
+                  '-hide_banner',
+                  '-nostats',
+                  '-v',
+                  'info',
+                  '-nostdin',
+                  '-y',
+                  '-protocol_whitelist',
+                  'file',
+                  '-skip_frame',
+                  'nokey',
+                  '-i',
+                  input.proxyPath,
+                  '-map',
+                  '0:v:0',
+                  '-sws_flags',
+                  'fast_bilinear',
+                  '-vf',
+                  `select='eq(n,0)+gte(t-prev_selected_t,${step})',showinfo,scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,tile=${String(layout.cols)}x${String(layout.rows)}`,
+                  '-vsync',
+                  '0',
+                  '-frames:v',
+                  '1',
+                  '-q:v',
+                  '6',
+                  tmpPath,
+                ],
                 {
                   ffmpegBin: this.#ffmpegBin,
                   signal: limit.signal,
-                  timeoutMs: tileTimeoutMs,
-                  captureStderrBytes: 64 * 1024,
+                  timeoutMs: sheetTimeoutMs,
+                  maxOutputPath: tmpPath,
+                  maxOutputBytes: remainingCapacityBytes,
+                  captureStderrBytes: 256 * 1024,
                 },
-              ).catch(fail);
-              if (!scrubTileTimeMatches(firstShowinfoTime(stderr), target, input.frameRate)) {
-                throw new Error('SCRUB_TILE_TIME_MISMATCH');
+              );
+              const times = allShowinfoTimes(fastStderr);
+              if (
+                times.length === layout.frameCount &&
+                times.every((t, k) =>
+                  scrubTileTimeMatches(t, k * layout.intervalSeconds, input.frameRate),
+                ) &&
+                fs.existsSync(tmpPath)
+              ) {
+                singlePassOk = true;
+              } else if (fs.existsSync(tmpPath)) {
+                fs.unlinkSync(tmpPath);
+              }
+            } catch (fastErr) {
+              if (jobSignal.aborted || timedOut) fail(fastErr);
+              try {
+                if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+              } catch {
+                // Ignore cleanup errors before fallback.
               }
             }
+            if (singlePassOk) return;
+
+            const workerCount = Math.min(
+              layout.frameCount,
+              Math.max(2, Math.min(6, os.availableParallelism() - 2)),
+            );
+            let nextTile = 0;
+            let firstError: unknown = null;
+            const runWorker = async () => {
+              while (!firstError) {
+                const k = nextTile++;
+                if (k >= layout.frameCount) return;
+                if (limit.signal.aborted) return;
+                const target = k * layout.intervalSeconds;
+                try {
+                  const stderr = await runFfmpeg(
+                    buildProxyScrubTileArgs({
+                      proxyPath: input.proxyPath,
+                      seconds: target,
+                      outputPath: path.join(scratch, `tile-${String(k).padStart(2, '0')}.png`),
+                      tileWidth: layout.tileWidth,
+                      tileHeight: layout.tileHeight,
+                    }),
+                    {
+                      ffmpegBin: this.#ffmpegBin,
+                      signal: limit.signal,
+                      timeoutMs: tileTimeoutMs,
+                      captureStderrBytes: 64 * 1024,
+                    },
+                  );
+                  if (!scrubTileTimeMatches(firstShowinfoTime(stderr), target, input.frameRate)) {
+                    throw new Error('SCRUB_TILE_TIME_MISMATCH');
+                  }
+                } catch (err) {
+                  if (!firstError) {
+                    firstError = err;
+                    limit.abort();
+                  }
+                  return;
+                }
+              }
+            };
+            await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+            if (firstError) fail(firstError);
+            if (limit.signal.aborted) fail(new Error('FFmpeg job aborted'));
             await runFfmpeg(
               [
                 '-v',
