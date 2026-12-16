@@ -32,6 +32,7 @@ import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
+import { readAgentPreferences, saveAgentPreferences } from './editor/agent-preferences.js';
 import { groupAssistantDeltas } from './editor/turn-deltas.js';
 import type { AgentSettingsConfig, SettingsSectionId } from './editor/SettingsDialog.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
@@ -122,15 +123,26 @@ function defaultModelForProvider(provider: ProviderKind): string {
 }
 
 export function App() {
-  const [providerChoice, setProviderChoice] = useState<ProviderKind | null>(null);
-  // The model last chosen for each provider this session. Switching provider restores its own,
-  // so a Claude model is never sent to Codex between messages.
-  const [modelsByProvider, setModelsByProvider] = useState<Partial<Record<ProviderKind, string>>>({
-    mock: 'mock-v1',
-  });
+  const initialPreferences = useMemo(readAgentPreferences, []);
+  const [providerChoice, setProviderChoice] = useState<ProviderKind | null>(
+    initialPreferences.provider,
+  );
+  // The model last chosen for each provider, kept as a local preference so a reload or hot
+  // update does not reset it. Switching provider restores its own, so a Claude model is never
+  // sent to Codex between messages.
+  const [modelsByProvider, setModelsByProvider] = useState<Partial<Record<ProviderKind, string>>>(
+    initialPreferences.models,
+  );
   const [reasoningByProvider, setReasoningByProvider] = useState<
     Partial<Record<ProviderKind, string>>
-  >({});
+  >(initialPreferences.reasoning);
+  useEffect(() => {
+    saveAgentPreferences({
+      provider: providerChoice,
+      models: modelsByProvider,
+      reasoning: reasoningByProvider,
+    });
+  }, [providerChoice, modelsByProvider, reasoningByProvider]);
   const [prompt, setPrompt] = useState('');
   const [serverUrl, setServerUrl] = useState('http://127.0.0.1:4173');
   const [token, setToken] = useState('');
