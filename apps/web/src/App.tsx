@@ -25,6 +25,7 @@ import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalRevi
 import type {
   AgentSettingsConfig,
   AgentSettingsDraft,
+  LocalAiApi,
   SettingsSectionId,
 } from './editor/SettingsDialog.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
@@ -272,6 +273,20 @@ export function App() {
         ? new KatorAgentRpcClient({ baseUrl: serverUrl, capabilityToken: token })
         : null,
     [token, serverUrl],
+  );
+
+  const localAiApi = useMemo<LocalAiApi | undefined>(
+    () =>
+      client
+        ? {
+            list: () => client.listLocalModels(),
+            importPackage: (modelId, sourceDir) => client.importLocalModel(modelId, sourceDir),
+            verify: (modelId) => client.verifyLocalModel(modelId),
+            remove: (modelId) => client.removeLocalModel(modelId),
+            listFolder: (dir) => client.listFolder(dir),
+          }
+        : undefined,
+    [client],
   );
 
   // Transcript calls of the open project; a new object only when the project or connection changes.
@@ -1764,6 +1779,7 @@ export function App() {
           : undefined
       }
       transcripts={transcriptApi}
+      localAiApi={localAiApi}
       audioTracks={audioTrackApi}
       proxyPreparation={proxyPreparationApi}
       agentSettings={agentSettingsConfig}

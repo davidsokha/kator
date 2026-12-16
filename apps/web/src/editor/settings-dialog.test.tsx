@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { LocalModelPackage, LocalModelsResponse } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateLoopbackServerUrl } from '../agent-client.js';
 import { EditorShell } from './EditorShell.js';
-import type { AgentSettingsConfig } from './SettingsDialog.js';
+import { SettingsDialog, type AgentSettingsConfig, type LocalAiApi } from './SettingsDialog.js';
 import { THEME_STORAGE_KEY } from '../ui/theme.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
@@ -159,5 +160,219 @@ describe('SettingsDialog in EditorShell', () => {
     }) as HTMLButtonElement;
     expect(applyBtn.disabled).toBe(true);
     expect(within(dialog).getByText('Turn in progress.')).toBeTruthy();
+  });
+});
+
+const OCR_PACKAGE: LocalModelPackage = {
+  id: 'pp-ocrv6-small',
+  capability: 'Subtitle recognition',
+  model: 'PP-OCRv6 Small',
+  runtime: 'ONNX Runtime (CPU)',
+  description: 'Read subtitles burned into a video.',
+  artifacts: [
+    {
+      relativePath: 'v6_small_det/inference.onnx',
+      bytes: 9_880_512,
+      sha256: 'd73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e',
+    },
+  ],
+  totalBytes: 9_880_512,
+  license: 'Apache-2.0',
+  distribution: 'cleared',
+  acceptance: 'accepted',
+  installable: true,
+};
+
+const UNAVAILABLE_PACKAGE: LocalModelPackage = {
+  id: 'voxcpm2',
+  capability: 'Advanced Khmer voice',
+  model: 'VoxCPM2 Q8_0',
+  runtime: 'VoxCPM.cpp',
+  description: 'Generate higher-quality Khmer dialogue speech.',
+  artifacts: [
+    {
+      relativePath: 'voxcpm2-Q8_0.gguf',
+      bytes: 2_637_762_784,
+      sha256: '20bd0220d9be0240ca7f723baf458e16ce8756c8012a7f19ae8f615d1a36c3e3',
+    },
+  ],
+  totalBytes: 2_637_762_784,
+  license: 'Upstream terms · distribution rights unresolved',
+  distribution: 'unresolved',
+  acceptance: 'pending',
+  installable: false,
+};
+
+function modelsResponse(installed: boolean): LocalModelsResponse {
+  return {
+    models: [
+      {
+        package: OCR_PACKAGE,
+        state: installed ? 'installed' : 'not-installed',
+        installedBytes: installed ? OCR_PACKAGE.totalBytes : null,
+        installedAt: installed ? '2026-12-16T00:00:00.000Z' : null,
+        directory: 'C:/Kator/models/pp-ocrv6-small',
+        problem: null,
+      },
+      {
+        package: UNAVAILABLE_PACKAGE,
+        state: 'not-installed',
+        installedBytes: null,
+        installedAt: null,
+        directory: 'C:/Kator/models/voxcpm2',
+        problem: null,
+      },
+    ],
+    storageDir: 'C:/Kator/models',
+    diskFreeBytes: 42 * 1024 * 1024 * 1024,
+  };
+}
+
+describe('SettingsDialog Local AI model management', () => {
+  it('lists verified models, imports a chosen folder, verifies and removes with confirmation', async () => {
+    const list = vi
+      .fn<LocalAiApi['list']>()
+      .mockResolvedValueOnce(modelsResponse(false))
+      .mockResolvedValue(modelsResponse(false));
+    const importPackage = vi
+      .fn<LocalAiApi['importPackage']>()
+      .mockResolvedValue(modelsResponse(true));
+    const verify = vi.fn<LocalAiApi['verify']>().mockResolvedValue(modelsResponse(true));
+    const remove = vi.fn<LocalAiApi['remove']>().mockResolvedValue(modelsResponse(false));
+    const listFolder = vi.fn<LocalAiApi['listFolder']>().mockResolvedValue({
+      path: 'C:/Users/Test/Downloads/ppocr-package',
+      name: 'ppocr-package',
+      parent: 'C:/Users/Test/Downloads',
+      entries: [],
+      truncated: false,
+      roots: [{ name: 'Test', path: 'C:/Users/Test' }],
+    });
+    const api: LocalAiApi = { list, importPackage, verify, remove, listFolder };
+    render(
+      <SettingsDialog
+        open
+        initialSection="local-ai"
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+        localAiApi={api}
+      />,
+    );
+    const dialog = screen.getAllByRole('dialog', { hidden: true }).at(-1)!;
+
+    await waitFor(() => expect(within(dialog).getByText('PP-OCRv6 Small')).toBeTruthy());
+    expect(within(dialog).getByText('VoxCPM2 Q8_0')).toBeTruthy();
+    expect(within(dialog).getByText(/C:\/Kator\/models/)).toBeTruthy();
+    const unavailableRow = within(dialog).getByText('VoxCPM2 Q8_0').closest('.kator-local-model');
+    expect(unavailableRow?.textContent).toContain('Unavailable');
+    expect(unavailableRow?.textContent).toContain('Experimental');
+    expect(
+      within(unavailableRow as HTMLElement).queryByRole('button', {
+        name: 'Install…',
+        hidden: true,
+      }),
+    ).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Install…', hidden: true }));
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('dialog', { hidden: true })
+          .some((item) => item.textContent?.includes('Install PP-OCRv6 Small')),
+      ).toBe(true),
+    );
+    const importDialog = screen
+      .getAllByRole('dialog', { hidden: true })
+      .filter((item) => item.textContent?.includes('Install PP-OCRv6 Small'))
+      .at(-1)!;
+    await waitFor(() =>
+      expect(
+        within(importDialog).getByRole('button', { name: 'Install and verify', hidden: true }),
+      ).toHaveProperty('disabled', false),
+    );
+    expect(importDialog.textContent).toContain('C:/Users/Test/Downloads/ppocr-package');
+    fireEvent.click(
+      within(importDialog).getByRole('button', { name: 'Install and verify', hidden: true }),
+    );
+    await waitFor(() =>
+      expect(importPackage).toHaveBeenCalledWith(
+        'pp-ocrv6-small',
+        'C:/Users/Test/Downloads/ppocr-package',
+      ),
+    );
+    await waitFor(() =>
+      expect(within(dialog).getByText('PP-OCRv6 Small installed and verified.')).toBeTruthy(),
+    );
+
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Verify', hidden: true }));
+    await waitFor(() => expect(verify).toHaveBeenCalledWith('pp-ocrv6-small'));
+    await waitFor(() => expect(within(dialog).getByText('PP-OCRv6 Small verified.')).toBeTruthy());
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove…', hidden: true }));
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('dialog', { hidden: true })
+          .some((item) => item.textContent?.includes('Remove PP-OCRv6 Small?')),
+      ).toBe(true),
+    );
+    const removeDialog = screen
+      .getAllByRole('dialog', { hidden: true })
+      .filter((item) => item.textContent?.includes('Remove PP-OCRv6 Small?'))
+      .at(-1)!;
+    expect(
+      within(removeDialog)
+        .getByRole('button', { name: 'Remove model', hidden: true })
+        .getAttribute('data-agent-confirm'),
+    ).toBeTruthy();
+    fireEvent.click(
+      within(removeDialog).getByRole('button', { name: 'Remove model', hidden: true }),
+    );
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('pp-ocrv6-small'));
+    await waitFor(() =>
+      expect(within(dialog).getByText('PP-OCRv6 Small removed from this computer.')).toBeTruthy(),
+    );
+  });
+
+  it('is hidden when no Local AI API is connected', () => {
+    render(
+      <SettingsDialog
+        open
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+      />,
+    );
+    const dialog = screen.getAllByRole('dialog', { hidden: true }).at(-1)!;
+    expect(within(dialog).queryByRole('button', { name: 'Local AI', hidden: true })).toBeNull();
+  });
+
+  it('reports load errors in the Local AI section', async () => {
+    const failing: LocalAiApi = {
+      list: vi.fn<LocalAiApi['list']>().mockRejectedValue(new Error('MODEL_INVALID: Bad package')),
+      importPackage: vi.fn<LocalAiApi['importPackage']>(),
+      verify: vi.fn<LocalAiApi['verify']>(),
+      remove: vi.fn<LocalAiApi['remove']>(),
+      listFolder: vi.fn<LocalAiApi['listFolder']>(),
+    };
+    render(
+      <SettingsDialog
+        open
+        initialSection="local-ai"
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+        localAiApi={failing}
+      />,
+    );
+    const dialog = screen.getAllByRole('dialog', { hidden: true }).at(-1)!;
+    await waitFor(() =>
+      expect(within(dialog).getByRole('alert', { hidden: true }).textContent).toContain(
+        'Bad package',
+      ),
+    );
   });
 });

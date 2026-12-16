@@ -79,6 +79,7 @@ import { RightPanel } from './RightPanel.js';
 import {
   SettingsDialog,
   type AgentSettingsConfig,
+  type LocalAiApi,
   type SettingsSectionId,
 } from './SettingsDialog.js';
 import { TimelinePanel } from './TimelinePanel.js';
@@ -188,6 +189,8 @@ export interface EditorShellProps {
     | undefined;
   /** Reading, reviewing and adding subtitles from a transcript; the tab is hidden without it. */
   readonly transcripts?: TranscriptApi | undefined;
+  /** Settings → Local AI model management; the section is hidden without it. */
+  readonly localAiApi?: LocalAiApi | undefined;
   /** Lists and chooses a video's audio track (Matroska files). */
   readonly audioTracks?: AudioTrackApi | undefined;
   /** Builds and reports preview proxies for the monitor. */
@@ -693,6 +696,7 @@ export function EditorShell({
   projects,
   importing,
   transcripts,
+  localAiApi,
   audioTracks,
   proxyPreparation,
   agentSettings,
@@ -1838,6 +1842,7 @@ export function EditorShell({
           resolvedTheme={resolvedTheme}
           onThemePreferenceChange={setThemePreference}
           agentSettings={agentSettings}
+          localAiApi={localAiApi}
         />
       ) : null}
       <div

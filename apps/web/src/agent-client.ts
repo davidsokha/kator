@@ -6,6 +6,7 @@ import type {
   CheckpointRecord,
   CueReviewEdit,
   EditRequest,
+  LocalModelsResponse,
   PermissionRequestRecord,
   ProjectMetadata,
   ProposalRecord,
@@ -506,6 +507,22 @@ export class KatorAgentRpcClient {
       ...(files === 'subtitle' ? ['files=subtitle'] : []),
     ].join('&');
     return this.request('GET', `/api/library/files${query ? `?${query}` : ''}`);
+  }
+
+  listLocalModels(): Promise<LocalModelsResponse> {
+    return this.request('GET', '/api/models');
+  }
+
+  importLocalModel(modelId: string, sourceDir: string): Promise<LocalModelsResponse> {
+    return this.request('POST', '/api/models/import', { modelId, sourceDir });
+  }
+
+  verifyLocalModel(modelId: string): Promise<LocalModelsResponse> {
+    return this.request('POST', '/api/models/verify', { modelId });
+  }
+
+  removeLocalModel(modelId: string): Promise<LocalModelsResponse> {
+    return this.request('POST', '/api/models/remove', { modelId });
   }
 
   private transcriptsPath(projectId: string): string {
