@@ -3773,3 +3773,69 @@
     justify-content: flex-start;
   }
 }
+
+/* Shared header task popover: live local worker tasks, cancellation and failed-task status. */
+.kator-local-tasks__trigger {
+  gap: 6px;
+}
+
+.kator-local-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-2);
+}
+
+.kator-local-tasks__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+  font-size: var(--kator-size-base);
+}
+
+.kator-local-tasks__head .kator-muted {
+  font-size: var(--kator-size-small);
+}
+
+.kator-local-tasks__message {
+  margin: 0;
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-secondary);
+}
+
+.kator-local-tasks__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+}
+
+.kator-local-task {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kator-local-task__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+  font-size: var(--kator-size-base);
+  font-weight: 500;
+}
+
+.kator-local-task__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+  font-size: var(--kator-size-small);
+}
+
+.kator-local-task__foot > span {
+  min-width: 0;
+}

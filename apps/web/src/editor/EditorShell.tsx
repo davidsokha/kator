@@ -69,6 +69,7 @@ import { applyDraft, type WorkspaceDraft } from './clip-draft.js';
 import { ExportDialog, type ExportOptions, type ExportState } from './ExportDialog.js';
 import type { ListFolder } from './FileBrowser.js';
 import { ImportDialog, type ImportDialogProps } from './ImportDialog.js';
+import { LocalTasksIndicator, type LocalTasksApi } from './LocalTasksIndicator.js';
 import { MediaPanel } from './MediaPanel.js';
 import { useMediaTimelineDrag } from './media-timeline-drag.js';
 import type { ClipEditHandlers } from './PreviewTransform.js';
@@ -204,6 +205,8 @@ export interface EditorShellProps {
   readonly audioTracks?: AudioTrackApi | undefined;
   /** Builds and reports preview proxies for the monitor. */
   readonly proxyPreparation?: ProxyPreparationApi | undefined;
+  /** Shared header background task status/cancel feed; hidden without it. */
+  readonly localTasksApi?: LocalTasksApi | undefined;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly requestedSettings?:
     { readonly section: SettingsSectionId; readonly seq: number } | undefined;
@@ -386,6 +389,7 @@ interface EditorHeaderProps extends Pick<
   | 'onUndo'
   | 'onRedo'
   | 'agentBusy'
+  | 'localTasksApi'
   | 'exportState'
   | 'onExport'
   | 'onCancelExport'
@@ -419,6 +423,7 @@ const EditorHeader = memo(function EditorHeader({
   sidebarId,
   sidebarOpen,
   agentBusy,
+  localTasksApi,
   inspectorOpen,
   exportState,
   onExport,
@@ -590,6 +595,7 @@ const EditorHeader = memo(function EditorHeader({
           </div>
 
           <div className="kator-editor-header__right">
+            <LocalTasksIndicator api={localTasksApi} />
             <IconButton
               variant="ghost"
               size="sm"
@@ -725,6 +731,7 @@ export function EditorShell({
   localAiApi,
   audioTracks,
   proxyPreparation,
+  localTasksApi,
   agentSettings,
   requestedSettings,
 }: EditorShellProps) {
@@ -1633,6 +1640,7 @@ export function EditorShell({
         sidebarId={sidebarId}
         sidebarOpen={sidebarOpen}
         agentBusy={agentBusy}
+        localTasksApi={localTasksApi}
         inspectorOpen={!state.inspectorCollapsed}
         exportState={exportState}
         onExport={onExport}

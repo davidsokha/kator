@@ -7,6 +7,8 @@ import type {
   CueReviewEdit,
   EditRequest,
   LocalModelsResponse,
+  LocalTaskStatus,
+  LocalTasksResponse,
   PermissionRequestRecord,
   ProjectMetadata,
   ProposalRecord,
@@ -499,6 +501,20 @@ export class KatorAgentRpcClient {
       'GET',
       `/api/projects/${encodeURIComponent(projectId)}/export/${encodeURIComponent(jobId)}`,
     );
+  }
+
+  /** Recent local processing tasks; no task payload or source path is returned. */
+  listLocalTasks(): Promise<LocalTasksResponse> {
+    return this.request('GET', '/api/local-tasks');
+  }
+
+  /** Stops a queued or running local processing task. */
+  async cancelLocalTask(taskId: string): Promise<LocalTaskStatus> {
+    const out = await this.request<{ task: LocalTaskStatus }>(
+      'POST',
+      `/api/local-tasks/${encodeURIComponent(taskId)}/cancel`,
+    );
+    return out.task;
   }
 
   /** The open project, where new ones go, and the ones opened before. */

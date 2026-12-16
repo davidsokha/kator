@@ -57,5 +57,6 @@ export * from './gate3.js';
 export * from './source-transcript.js';
 export * from './stream-inventory.js';
 export * from './audio-artifact.js';
+export * from './local-tasks.js';
 export * from './ui-transport.js';
 export * from './local-models.js';

@@ -1,0 +1,391 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { LocalTaskError, LocalTaskSupervisor, type OcrWorkerRequest } from './local-tasks.js';
+import { withSharedMediaJobSlot } from './media-job-slot.js';
+import { createDefaultServerConfig, startLocalServer } from './index.js';
+import { ProjectLibrary } from './project-library.js';
+import type { SessionManager } from './agent/session-manager.js';
+
+const tempDirs: string[] = [];
+
+function tempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `kator-${prefix}-`));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs = 4_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('Timed out waiting for condition.');
+}
+
+async function makeRequest(
+  root: string,
+  overrides: Partial<OcrWorkerRequest> = {},
+): Promise<OcrWorkerRequest> {
+  const files = ['input.mp4', 'det.onnx', 'rec.onnx', 'dict.txt'];
+  for (const name of files) await fsp.writeFile(path.join(root, name), `fixture-${name}`);
+  return {
+    assetId: 'asset-1',
+    inputPath: path.join(root, 'input.mp4'),
+    durationSeconds: 20,
+    width: 1280,
+    height: 720,
+    threads: 2,
+    models: {
+      det: { path: path.join(root, 'det.onnx'), sha256: 'a'.repeat(64) },
+      rec: { path: path.join(root, 'rec.onnx'), sha256: 'b'.repeat(64) },
+      dict: { path: path.join(root, 'dict.txt'), sha256: 'c'.repeat(64) },
+    },
+    ...overrides,
+  };
+}
+
+async function writeWorker(root: string, mode: string, extra = ''): Promise<string> {
+  const script = path.join(root, `worker-${mode}.mjs`);
+  const body = `import fs from 'node:fs';
+const args = process.argv.slice(2);
+const flags = {};
+for (let i = 0; i < args.length; i += 2) flags[args[i]] = args[i + 1];
+const output = flags['--output'];
+const cancelFile = flags['--cancel-file'];
+const mode = ${JSON.stringify(mode)};
+${extra}
+function writeOutput(cues = [{ start_ms: 1000, end_ms: 2500, text: '你好', confidence: 0.9 }]) {
+  fs.writeFileSync(output, JSON.stringify({
+    status: 'ok', fps: 10, change_threshold: 2, frames_decoded: 120, ocr_calls: 2,
+    emitted_cues: cues.length, load_s: 0.1, total_s: 0.2, cues,
+  }));
+}
+if (mode === 'success') {
+  if (fs.existsSync(cancelFile)) process.exit(130);
+  writeOutput();
+  console.log(JSON.stringify({ status: 'ok' }));
+  process.exit(0);
+}
+if (mode === 'fail') {
+  console.error('ERROR: secret path C:\\\\private\\\\file');
+  process.exit(1);
+}
+if (mode === 'invalid-output') {
+  fs.writeFileSync(output, '{"status":"ok","frames_decoded":0,"ocr_calls":0,"cues":[]}');
+  process.exit(0);
+}
+if (mode === 'slow-cancel') {
+  const timer = setInterval(() => {
+    if (fs.existsSync(cancelFile)) {
+      clearInterval(timer);
+      process.exit(130);
+    }
+  }, 20);
+}
+if (mode === 'hang') {
+  setInterval(() => {}, 1000);
+}
+if (mode === 'progress') {
+  console.log('KATOR_TASK_PROGRESS 0.5');
+  const gate = ${JSON.stringify(path.join(root, 'progress-gate'))};
+  const timer = setInterval(() => {
+    if (fs.existsSync(gate)) {
+      clearInterval(timer);
+      console.log('KATOR_TASK_PROGRESS 0.9');
+      writeOutput();
+      process.exit(0);
+    }
+  }, 20);
+}
+`;
+  await fsp.writeFile(script, body);
+  return script;
+}
+
+function supervisorFor(
+  root: string,
+  workerScript: string,
+  options: { timeoutMs?: number; cancelGraceMs?: number } = {},
+): LocalTaskSupervisor {
+  return new LocalTaskSupervisor({
+    taskDir: path.join(root, 'tasks'),
+    workerBin: process.execPath,
+    workerPrefixArgs: [workerScript],
+    ffmpegBin: process.execPath,
+    ...options,
+  });
+}
+
+describe('LocalTaskSupervisor OCR worker supervision', () => {
+  it('runs the OCR worker, validates its output, and removes staging files', async () => {
+    const root = tempDir('task-success');
+    const request = await makeRequest(root);
+    const worker = await writeWorker(root, 'success');
+    const supervisor = supervisorFor(root, worker);
+
+    const handle = supervisor.submitOcr(request);
+    expect(handle.task).toMatchObject({
+      kind: 'ocr',
+      assetId: 'asset-1',
+      state: 'queued',
+      progress: null,
+      errorCode: null,
+    });
+    expect(supervisor.list().tasks[0]).toMatchObject({
+      taskId: handle.task.taskId,
+      state: 'running',
+    });
+
+    const outcome = await handle.settled;
+    expect(outcome).toEqual({
+      ok: true,
+      output: {
+        cues: [{ startMs: 1000, endMs: 2500, text: '你好', confidence: 0.9 }],
+        framesDecoded: 120,
+        ocrCalls: 2,
+      },
+    });
+    expect(supervisor.list().tasks[0]).toMatchObject({
+      taskId: handle.task.taskId,
+      state: 'completed',
+      progress: null,
+      errorCode: null,
+    });
+    expect(supervisor.list().tasks[0]?.startedAt).toEqual(expect.any(String));
+    expect(supervisor.list().tasks[0]?.finishedAt).toEqual(expect.any(String));
+    expect(fs.existsSync(path.join(root, 'tasks', handle.task.taskId))).toBe(false);
+    await supervisor.close();
+  });
+
+  it('reports progress only from real worker progress lines', async () => {
+    const root = tempDir('task-progress');
+    const request = await makeRequest(root);
+    const worker = await writeWorker(root, 'progress');
+    const supervisor = supervisorFor(root, worker);
+
+    const handle = supervisor.submitOcr(request);
+    await waitFor(() => supervisor.list().tasks[0]?.progress === 0.5);
+    expect(supervisor.list().tasks[0]?.progress).toBe(0.5);
+    await fsp.writeFile(path.join(root, 'progress-gate'), 'go');
+    const outcome = await handle.settled;
+    expect(outcome.ok).toBe(true);
+    await supervisor.close();
+  });
+
+  it('rejects invalid requests and an unavailable worker before queueing', async () => {
+    const root = tempDir('task-invalid');
+    const request = await makeRequest(root);
+    const worker = await writeWorker(root, 'success');
+    const supervisor = supervisorFor(root, worker);
+    expect(() => supervisor.submitOcr({ ...request, width: 1279 })).toThrow(LocalTaskError);
+    try {
+      supervisor.submitOcr({
+        ...request,
+        models: { ...request.models, det: { ...request.models.det, sha256: 'not-a-hash' } },
+      });
+      throw new Error('expected refusal');
+    } catch (error) {
+      expect(error).toMatchObject({ code: 'LOCAL_TASK_INVALID_REQUEST' });
+    }
+    expect(supervisor.list().tasks).toEqual([]);
+
+    const missing = new LocalTaskSupervisor({
+      taskDir: path.join(root, 'tasks-missing'),
+      workerBin: path.join(root, 'missing-worker.exe'),
+      ffmpegBin: process.execPath,
+    });
+    expect(() => missing.submitOcr(request)).toThrow(
+      expect.objectContaining({ code: 'LOCAL_TASK_WORKER_UNAVAILABLE' }),
+    );
+    await missing.close();
+  });
+
+  it('fails closed for worker failures and malformed output without leaking stderr', async () => {
+    const root = tempDir('task-fail');
+    const request = await makeRequest(root);
+    const failing = supervisorFor(root, await writeWorker(root, 'fail'));
+    const failed = await failing.submitOcr(request).settled;
+    expect(failed).toEqual({ ok: false, errorCode: 'LOCAL_TASK_WORKER_FAILED' });
+    expect(JSON.stringify(failing.list())).not.toContain('secret');
+    expect(JSON.stringify(failing.list())).not.toContain('private');
+    await failing.close();
+
+    const invalid = supervisorFor(root, await writeWorker(root, 'invalid-output'));
+    const invalidOutcome = await invalid.submitOcr(request).settled;
+    expect(invalidOutcome).toEqual({ ok: false, errorCode: 'LOCAL_TASK_INVALID_OUTPUT' });
+    expect(invalid.list().tasks[0]).toMatchObject({
+      state: 'failed',
+      errorCode: 'LOCAL_TASK_INVALID_OUTPUT',
+    });
+    await invalid.close();
+  });
+
+  it('cancels a running worker through its cancel file and cleans staging', async () => {
+    const root = tempDir('task-cancel');
+    const request = await makeRequest(root);
+    const supervisor = supervisorFor(root, await writeWorker(root, 'slow-cancel'));
+    const handle = supervisor.submitOcr(request);
+    await waitFor(() => supervisor.list().tasks[0]?.state === 'running');
+    const cancelling = supervisor.cancel(handle.task.taskId);
+    expect(cancelling?.state).toBe('cancelling');
+    expect(await handle.settled).toEqual({ ok: false, errorCode: 'LOCAL_TASK_CANCELLED' });
+    expect(supervisor.list().tasks[0]).toMatchObject({
+      state: 'cancelled',
+      errorCode: 'LOCAL_TASK_CANCELLED',
+    });
+    expect(fs.existsSync(path.join(root, 'tasks', handle.task.taskId))).toBe(false);
+    await supervisor.close();
+  });
+
+  it('force-kills a worker that ignores cancellation and enforces timeouts', async () => {
+    const root = tempDir('task-kill');
+    const request = await makeRequest(root);
+    const hangWorker = await writeWorker(root, 'hang');
+    const cancelling = supervisorFor(root, hangWorker, { cancelGraceMs: 40 });
+    const cancelHandle = cancelling.submitOcr(request);
+    await waitFor(() => cancelling.list().tasks[0]?.state === 'running');
+    cancelling.cancel(cancelHandle.task.taskId);
+    expect(await cancelHandle.settled).toEqual({
+      ok: false,
+      errorCode: 'LOCAL_TASK_CANCELLED',
+    });
+    await cancelling.close();
+
+    const timingOut = supervisorFor(root, hangWorker, { timeoutMs: 80 });
+    expect(await timingOut.submitOcr(request).settled).toEqual({
+      ok: false,
+      errorCode: 'LOCAL_TASK_TIMEOUT',
+    });
+    expect(timingOut.list().tasks[0]).toMatchObject({
+      state: 'failed',
+      errorCode: 'LOCAL_TASK_TIMEOUT',
+    });
+    await timingOut.close();
+  });
+
+  it('uses the shared background slot, lets queued tasks cancel, and reports a full queue', async () => {
+    const root = tempDir('task-queue');
+    const request = await makeRequest(root);
+    const worker = await writeWorker(root, 'success');
+    const supervisor = supervisorFor(root, worker);
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const blocker = withSharedMediaJobSlot(() => gate, { kind: 'preview' });
+    const queued = supervisor.submitOcr(request);
+    await waitFor(() => supervisor.list().tasks[0]?.state === 'queued');
+    const cancelled = supervisor.cancel(queued.task.taskId);
+    expect(cancelled?.state).toBe('cancelling');
+    expect(await queued.settled).toEqual({ ok: false, errorCode: 'LOCAL_TASK_CANCELLED' });
+
+    const fillers: Promise<void>[] = [];
+    for (let index = 0; index < 16; index += 1) {
+      fillers.push(withSharedMediaJobSlot(async () => {}, { kind: 'preview' }));
+    }
+    const overflow = supervisor.submitOcr(request);
+    expect(await overflow.settled).toEqual({ ok: false, errorCode: 'LOCAL_TASK_QUEUE_FULL' });
+    expect(supervisor.list().tasks[0]).toMatchObject({
+      state: 'failed',
+      errorCode: 'LOCAL_TASK_QUEUE_FULL',
+    });
+    release();
+    await blocker;
+    await Promise.all(fillers);
+    await supervisor.close();
+  });
+
+  it('sweeps only stale task staging directories on startup', async () => {
+    const root = tempDir('task-stale');
+    const taskDir = path.join(root, 'tasks');
+    const stale = path.join(taskDir, 'task-0123456789abcdef');
+    const fresh = path.join(taskDir, 'task-fedcba9876543210');
+    await fsp.mkdir(path.join(stale, 'nested'), { recursive: true });
+    await fsp.writeFile(path.join(stale, 'nested', 'partial.json'), '{}');
+    await fsp.mkdir(fresh, { recursive: true });
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await fsp.utimes(stale, old, old);
+    const worker = await writeWorker(root, 'success');
+    const supervisor = new LocalTaskSupervisor({
+      taskDir,
+      workerBin: process.execPath,
+      workerPrefixArgs: [worker],
+      ffmpegBin: process.execPath,
+    });
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.existsSync(fresh)).toBe(true);
+    await supervisor.close();
+  });
+});
+
+describe('local task routes', () => {
+  it('authenticates, lists tasks and cancels a running task', async () => {
+    const root = tempDir('task-route');
+    const request = await makeRequest(root);
+    const supervisor = supervisorFor(root, await writeWorker(root, 'slow-cancel'));
+    const stateDir = tempDir('task-route-state');
+    const config = createDefaultServerConfig(0);
+    const handle = await startLocalServer(config, undefined, {
+      library: new ProjectLibrary({ stateDir, roots: [root] }),
+      createSessionManager: (() => {
+        throw new Error('No sessions are opened by the task API test.');
+      }) as unknown as () => SessionManager,
+      localTasks: supervisor,
+    });
+    const auth = { authorization: `Bearer ${config.capabilityToken}` };
+    try {
+      expect((await fetch(`${handle.url}/api/local-tasks`)).status).toBe(401);
+      const initial = await fetch(`${handle.url}/api/local-tasks`, { headers: auth });
+      expect(initial.status).toBe(200);
+      expect((await initial.json()) as unknown).toEqual({ tasks: [] });
+
+      const submitted = supervisor.submitOcr(request);
+      await waitFor(() => supervisor.list().tasks[0]?.state === 'running');
+      const listResponse = await fetch(`${handle.url}/api/local-tasks`, { headers: auth });
+      expect(listResponse.status).toBe(200);
+      const listed = (await listResponse.json()) as {
+        tasks: Array<{ taskId: string; state: string }>;
+      };
+      expect(listed.tasks[0]).toMatchObject({
+        taskId: submitted.task.taskId,
+        state: 'running',
+      });
+
+      const cancelResponse = await fetch(
+        `${handle.url}/api/local-tasks/${submitted.task.taskId}/cancel`,
+        { method: 'POST', headers: auth },
+      );
+      expect(cancelResponse.status).toBe(200);
+      expect(((await cancelResponse.json()) as { task: { state: string } }).task.state).toBe(
+        'cancelling',
+      );
+      expect(await submitted.settled).toEqual({
+        ok: false,
+        errorCode: 'LOCAL_TASK_CANCELLED',
+      });
+      const missing = await fetch(`${handle.url}/api/local-tasks/task-missing/cancel`, {
+        method: 'POST',
+        headers: auth,
+      });
+      expect(missing.status).toBe(404);
+      expect(((await missing.json()) as { error: string }).error).toBe('LOCAL_TASK_NOT_FOUND');
+    } finally {
+      await handle.close();
+    }
+  });
+});
