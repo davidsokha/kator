@@ -424,6 +424,7 @@ fn main() {
     let mut threshold: f32 = 2.0;
     let mut threads: usize = 8;
     let mut cancel_file: Option<PathBuf> = None;
+    let mut check_runtime = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -453,12 +454,26 @@ fn main() {
             "--threshold" => threshold = parse_strict_f32(&next_val(&mut i, "--threshold"), "--threshold", 0.0, 255.0),
             "--threads" => threads = parse_strict_usize(&next_val(&mut i, "--threads"), "--threads", 1, 64, false),
             "--cancel-file" => cancel_file = Some(PathBuf::from(next_val(&mut i, "--cancel-file"))),
+            "--check-runtime" => check_runtime = true,
             other => {
                 eprintln!("ERROR: unknown CLI argument: {other}");
                 std::process::exit(2);
             }
         }
         i += 1;
+    }
+
+    if check_runtime {
+        match ort::init().with_name("Kator").commit() {
+            Ok(_) => {
+                println!("kator-ppocrv6-worker runtime ok");
+                return;
+            }
+            Err(error) => {
+                eprintln!("ERROR: ONNX Runtime runtime check failed: {error}");
+                std::process::exit(4);
+            }
+        }
     }
 
     let (
@@ -472,7 +487,7 @@ fn main() {
         Some(out_json),
     ) = (det_path, det_sha, rec_path, rec_sha, dict_path, dict_sha, input_mp4, out_json)
     else {
-        eprintln!("Usage: kator-ppocrv6-worker --det <onnx> --det-sha256 <hex> --rec <onnx> --rec-sha256 <hex> --dict <txt> --dict-sha256 <hex> --input <mp4> --output <json> [--ffmpeg-bin <ffmpeg>] [--ffprobe-bin <ffprobe>]");
+        eprintln!("Usage: kator-ppocrv6-worker --det <onnx> --det-sha256 <hex> --rec <onnx> --rec-sha256 <hex> --dict <txt> --dict-sha256 <hex> --input <mp4> --output <json> [--ffmpeg-bin <ffmpeg>] [--ffprobe-bin <ffprobe>] [--check-runtime]");
         std::process::exit(2);
     };
 

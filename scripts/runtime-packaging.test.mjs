@@ -67,6 +67,49 @@ test('prepared tool cache is keyed by version and checksum and verifies its bina
   assert.match(changedPin.reason, /runtime pin/);
 });
 
+test('prepared ONNX Runtime cache verifies its pinned library and runtime pin', (t) => {
+  const root = scratch(t);
+  const target = 'win32-x64';
+  const pins = RUNTIME_TARGETS[target];
+  assert.equal(pins.onnxruntime.version, '1.32.0');
+  assert.match(pins.onnxruntime.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(pins.ocrWorker.version, '0.1.0');
+  assert.equal(pins.ocrWorker.toolchain, '1.100.0');
+
+  const pin = pins.onnxruntime;
+  const cacheDir = toolCacheDirectory(root, 'onnxruntime', pin);
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const libraryPath = path.join(cacheDir, 'onnxruntime.dll');
+  fs.writeFileSync(libraryPath, 'verified onnx runtime library');
+  writeToolMetadata(cacheDir, {
+    target,
+    tool: 'onnxruntime',
+    pin,
+    binaryRelativePath: 'onnxruntime.dll',
+  });
+  const verified = verifyPreparedTool(cacheDir, { target, tool: 'onnxruntime', pin });
+  assert.equal(verified.ok, true);
+  assert.equal(verified.metadata.binarySha256, sha256File(libraryPath));
+
+  fs.writeFileSync(libraryPath, 'tampered onnx runtime library');
+  const tampered = verifyPreparedTool(cacheDir, { target, tool: 'onnxruntime', pin });
+  assert.equal(tampered.ok, false);
+  assert.match(tampered.reason, /digest/);
+
+  fs.writeFileSync(libraryPath, 'verified onnx runtime library');
+  fs.mkdirSync(path.join(cacheDir, 'lib'), { recursive: true });
+  fs.copyFileSync(libraryPath, path.join(cacheDir, 'lib', 'onnxruntime.dll'));
+  writeToolMetadata(cacheDir, {
+    target,
+    tool: 'onnxruntime',
+    pin,
+    binaryRelativePath: 'lib/onnxruntime.dll',
+  });
+  const wrongPath = verifyPreparedTool(cacheDir, { target, tool: 'onnxruntime', pin });
+  assert.equal(wrongPath.ok, false);
+  assert.match(wrongPath.reason, /not valid for this tool/);
+});
+
 test('packaging refuses an unrelated existing directory and preserves its sentinel file', (t) => {
   const root = scratch(t);
   const unrelated = path.join(root, 'unrelated');

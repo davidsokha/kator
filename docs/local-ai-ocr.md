@@ -54,8 +54,12 @@ model, runtime dependency, translation, speaker identification or automatic capt
   text are never forwarded. A transcript store write failure throws this closed code instead of
   returning an unsaved transcript.
 - The worker binary is resolved by the supervisor (`KATOR_PPOCR_WORKER_BINARY`, packaged runtime
-  `workers/` or `bin/`, or a built checkout target). It is **not bundled** by the runtime packager
-  here; a missing worker fails closed with `OCR_WORKER_UNAVAILABLE`.
+  `workers/` or `bin/`, or a built checkout target). The experimental runtime packager builds the
+  pinned Rust worker and stages `workers/kator-ppocrv6-worker.exe` beside `workers/onnxruntime.dll`
+  from the pinned ONNX Runtime `1.32.0` archive, recording both SHA-256 digests in
+  `runtime-manifest.json`; `verify-runtime.mjs` checks them and runs the worker's
+  `--check-runtime` probe with an empty `PATH`. A missing worker or library still fails closed with
+  `OCR_WORKER_UNAVAILABLE`. Model files are installed separately in Settings → Local AI.
 
 ## UI
 
@@ -79,6 +83,13 @@ showing the missing-model guidance in the new section.
 - **Approximate timing:** OCR timestamps follow on-screen subtitle appearance, not exact spoken
   word boundaries. Lines still need human review before adding and timing can be corrected in the
   existing subtitle workflow.
+- **Packaged worker (PR D):** `scripts/package-runtime.mjs` builds the pinned worker crate with
+  Rust `1.100.0` and `--locked`, stages `workers/kator-ppocrv6-worker.exe` and the pinned ONNX
+  Runtime `1.32.0` `onnxruntime.dll` with its `LICENSE` and `ThirdPartyNotices` notices, and
+  records the worker, crate lockfile and runtime-library digests in `runtime-manifest.json`.
+  `verify-runtime.mjs` verifies those files beside the executable and runs the worker's
+  `--check-runtime` probe with the bundled library and an empty `PATH`. This is experimental
+  packaging evidence, not release approval; SBOM, codec and installer review remain open.
 - **Real media and hardware qualification:** accuracy on real drama footage, stylized fonts,
   watermarks, CPU contention and low-profile hardware remain unmeasured/open per
   [media preparation](media-preparation.md#9-research-a-and-b-gates-asr-and-ocr). This PR does not
