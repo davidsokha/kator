@@ -23,22 +23,25 @@ function readOpenSections(): Record<string, boolean> {
  */
 export function InspectorSection({
   title,
+  storageKey,
   actions,
   defaultOpen = true,
   children,
 }: {
   readonly title: string;
+  readonly storageKey?: string | undefined;
   readonly actions?: ReactNode | undefined;
   readonly defaultOpen?: boolean | undefined;
   readonly children: ReactNode;
 }) {
-  const [open, setOpen] = useState(() => readOpenSections()[title] ?? defaultOpen);
+  const key = storageKey ?? title;
+  const [open, setOpen] = useState(() => readOpenSections()[key] ?? defaultOpen);
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ ...readOpenSections(), [title]: next }),
+        JSON.stringify({ ...readOpenSections(), [key]: next }),
       );
     } catch {
       // Storage can be unavailable (private window); the choice still applies for now.

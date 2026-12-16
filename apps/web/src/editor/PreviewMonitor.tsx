@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { RationalTime } from '@kator/contracts';
 import { duckGainAt, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
+import { useI18n } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
   CropIcon,
@@ -130,15 +131,6 @@ function getStageMediaElements(stage: HTMLElement | null): HTMLMediaElement[] {
   return Array.from(stage.querySelectorAll<HTMLMediaElement>('video, audio'));
 }
 
-const ZOOM_OPTIONS: readonly SelectOption<PreviewZoomMode>[] = [
-  { value: 'fit', label: 'Fit' },
-  { value: '25%', label: '25%' },
-  { value: '50%', label: '50%' },
-  { value: '100%', label: '100% (actual size)' },
-  { value: '200%', label: '200%' },
-];
-
-/** Stage pixels per screen pixel for each fixed zoom; Fit sizes to the monitor instead. */
 const ZOOM_SCALE: Record<Exclude<PreviewZoomMode, 'fit'>, number> = {
   '25%': 0.25,
   '50%': 0.5,
@@ -244,6 +236,7 @@ function resolveClipPreviewUrl(
  * Quick loads never show it.
  */
 function PreparingNotice() {
+  const { t } = useI18n();
   const [shown, setShown] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setShown(true), PREPARING_NOTICE_DELAY_MS);
@@ -253,8 +246,8 @@ function PreparingNotice() {
     <div className="kator-preview-preparing" role="status">
       {shown ? (
         <span className="kator-preview-preparing__text">
-          <strong>Preparing preview…</strong>
-          <span>The first time takes longer. You can keep editing.</span>
+          <strong>{t('preview.preparingPreview')}</strong>
+          <span>{t('preview.preparingSub')}</span>
         </span>
       ) : null}
     </div>
@@ -283,21 +276,18 @@ const SafeZoneToggle = memo(function SafeZoneToggle({
   readonly portrait: boolean;
   readonly onChange: (update: (on: boolean) => boolean) => void;
 }) {
+  const { t } = useI18n();
   return (
     <ToggleButton
       size="sm"
       variant="ghost"
       pressed={on}
-      aria-label="Toggle safe zones"
-      title={
-        portrait
-          ? 'Show where Reels buttons and text cover the picture'
-          : 'Show the title-safe area (90%)'
-      }
+      aria-label={t('preview.toggleSafeZonesAria')}
+      title={portrait ? t('preview.safeZonesPortrait') : t('preview.safeZonesLandscape')}
       onClick={() => onChange((current) => !current)}
     >
       <CropIcon size={14} />
-      Safe
+      {t('preview.safeButton')}
     </ToggleButton>
   );
 });
@@ -316,14 +306,15 @@ const TransportButtons = memo(function TransportButtons({
   readonly isPlaying: boolean;
   readonly actions: TransportActions;
 }) {
+  const { t } = useI18n();
   return (
     <div className="kator-preview-transport__group">
       <IconButton
         size="md"
         variant="ghost"
         disabled={disabled}
-        aria-label="Jump to start"
-        title="Jump to start (Home)"
+        aria-label={t('preview.jumpStartAria')}
+        title={t('preview.jumpStartTitle')}
         onClick={actions.onJumpStart}
       >
         <SkipBackIcon size={16} />
@@ -332,8 +323,8 @@ const TransportButtons = memo(function TransportButtons({
         size="md"
         variant="ghost"
         disabled={disabled}
-        aria-label="Step backward one frame"
-        title="Step backward 1 frame (ArrowLeft)"
+        aria-label={t('preview.stepBackAria')}
+        title={t('preview.stepBackTitle')}
         onClick={() => actions.onStepFrames(-1)}
       >
         <StepBackIcon size={16} />
@@ -343,9 +334,9 @@ const TransportButtons = memo(function TransportButtons({
         variant="secondary"
         className="kator-preview-play"
         disabled={disabled}
-        aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
+        aria-label={isPlaying ? t('preview.pauseAria') : t('preview.playAria')}
         aria-pressed={isPlaying}
-        title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+        title={isPlaying ? t('preview.pauseTitle') : t('preview.playTitle')}
         onClick={actions.onTogglePlay}
       >
         {isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
@@ -354,8 +345,8 @@ const TransportButtons = memo(function TransportButtons({
         size="md"
         variant="ghost"
         disabled={disabled}
-        aria-label="Step forward one frame"
-        title="Step forward 1 frame (ArrowRight)"
+        aria-label={t('preview.stepForwardAria')}
+        title={t('preview.stepForwardTitle')}
         onClick={() => actions.onStepFrames(1)}
       >
         <StepForwardIcon size={16} />
@@ -364,8 +355,8 @@ const TransportButtons = memo(function TransportButtons({
         size="md"
         variant="ghost"
         disabled={disabled}
-        aria-label="Jump to end"
-        title="Jump to end (End)"
+        aria-label={t('preview.jumpEndAria')}
+        title={t('preview.jumpEndTitle')}
         onClick={actions.onJumpEnd}
       >
         <SkipForwardIcon size={16} />
@@ -387,6 +378,7 @@ const MuteButton = memo(function MuteButton({
   readonly onMutedChange: (update: (muted: boolean) => boolean) => void;
   readonly onVolumeChange: (volume: number) => void;
 }) {
+  const { t } = useI18n();
   const effectiveVolume = muted ? 0 : Math.round(volume * 100);
   return (
     <div className="kator-preview-volume">
@@ -394,8 +386,10 @@ const MuteButton = memo(function MuteButton({
         size="sm"
         variant="ghost"
         disabled={disabled}
-        aria-label={muted || effectiveVolume === 0 ? 'Unmute preview audio' : 'Mute preview audio'}
-        title={muted || effectiveVolume === 0 ? 'Unmute preview audio' : 'Mute preview audio'}
+        aria-label={
+          muted || effectiveVolume === 0 ? t('preview.unmuteAudio') : t('preview.muteAudio')
+        }
+        title={muted || effectiveVolume === 0 ? t('preview.unmuteAudio') : t('preview.muteAudio')}
         onClick={() => {
           if (muted || volume === 0) {
             if (volume === 0) onVolumeChange(1);
@@ -410,9 +404,9 @@ const MuteButton = memo(function MuteButton({
       <input
         type="range"
         className="kator-preview-volume__slider"
-        aria-label="Preview volume"
+        aria-label={t('preview.volumeAria')}
         aria-valuetext={`${String(effectiveVolume)}%`}
-        title={`Preview volume (${String(effectiveVolume)}%)`}
+        title={t('preview.volumeTitle', { volume: effectiveVolume })}
         min={0}
         max={100}
         step={1}
@@ -464,6 +458,14 @@ export function PreviewMonitor({
   inspectorOpen,
   onToggleInspector,
 }: PreviewMonitorProps) {
+  const { t } = useI18n();
+  const zoomOptions: readonly SelectOption<PreviewZoomMode>[] = [
+    { value: 'fit', label: t('preview.zoomFit') },
+    { value: '25%', label: '25%' },
+    { value: '50%', label: '50%' },
+    { value: '100%', label: t('preview.zoomActualSize') },
+    { value: '200%', label: '200%' },
+  ];
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -1300,7 +1302,7 @@ export function PreviewMonitor({
   ]);
 
   return (
-    <section className="kator-preview-region" aria-label="Preview monitor">
+    <section className="kator-preview-region" aria-label={t('preview.regionAria')}>
       {onToggleInspector ? (
         <div className="kator-preview-region__corner">
           <ToggleButton
@@ -1308,8 +1310,8 @@ export function PreviewMonitor({
             size="sm"
             className="kator-btn--icon"
             pressed={Boolean(inspectorOpen)}
-            aria-label="Toggle inspector panel"
-            title="Toggle inspector panel (])"
+            aria-label={t('preview.toggleInspectorAria')}
+            title={t('preview.toggleInspectorTitle')}
             onClick={() => onToggleInspector()}
           >
             <PanelRightIcon size={16} />
@@ -1335,7 +1337,7 @@ export function PreviewMonitor({
           return [
             {
               id: 'play-pause',
-              label: isPlaying ? 'Pause' : 'Play',
+              label: isPlaying ? t('preview.ctx.pause') : t('preview.ctx.play'),
               shortcut: 'Space',
               icon: isPlaying ? <PauseIcon size={14} /> : <PlayIcon size={14} />,
               disabled: transportDisabled,
@@ -1343,7 +1345,7 @@ export function PreviewMonitor({
             },
             {
               id: 'jump-start',
-              label: 'Jump to start',
+              label: t('preview.jumpStartAria'),
               shortcut: 'Home',
               icon: <SkipBackIcon size={14} />,
               disabled: transportDisabled,
@@ -1351,7 +1353,7 @@ export function PreviewMonitor({
             },
             {
               id: 'jump-end',
-              label: 'Jump to end',
+              label: t('preview.jumpEndAria'),
               shortcut: 'End',
               icon: <SkipForwardIcon size={14} />,
               disabled: transportDisabled,
@@ -1360,13 +1362,13 @@ export function PreviewMonitor({
             { type: 'separator', id: 'sep-preview-1' },
             {
               id: 'safe-zones',
-              label: showSafeZones ? 'Hide safe zones' : 'Show safe zones',
+              label: showSafeZones ? t('preview.safeZonesOn') : t('preview.safeZonesOff'),
               icon: <CropIcon size={14} />,
               onSelect: () => setShowSafeZones((prev) => !prev),
             },
             {
               id: 'mute-preview',
-              label: muted ? 'Unmute preview audio' : 'Mute preview audio',
+              label: muted ? t('preview.unmuteAudio') : t('preview.muteAudio'),
               icon: muted ? <VolumeIcon size={14} /> : <VolumeXIcon size={14} />,
               disabled: transportDisabled,
               onSelect: () => setMuted((prev) => !prev),
@@ -1374,13 +1376,13 @@ export function PreviewMonitor({
             { type: 'separator', id: 'sep-preview-2' },
             {
               id: 'zoom-fit',
-              label: 'Zoom: Fit',
+              label: t('preview.ctx.zoomFit'),
               disabled: zoom === 'fit',
               onSelect: () => onZoomChange('fit'),
             },
             {
               id: 'zoom-100',
-              label: 'Zoom: 100%',
+              label: t('preview.ctx.zoom100'),
               disabled: zoom === '100%',
               onSelect: () => onZoomChange('100%'),
             },
@@ -1409,9 +1411,12 @@ export function PreviewMonitor({
                 {!project ? (
                   <div className="kator-preview-onboarding">
                     <KatorMark size={28} />
-                    <strong className="kator-preview-onboarding__title">Not connected</strong>
+                    <strong className="kator-preview-onboarding__title">
+                      {t('preview.notConnectedTitle')}
+                    </strong>
                     <span className="kator-muted">
-                      Start Kator with <code>pnpm start</code>, then reload this page.
+                      {t('preview.notConnectedPrefix')} <code>pnpm start</code>
+                      {t('preview.notConnectedSuffix')}
                     </span>
                   </div>
                 ) : mediaFailed && active ? (
@@ -1419,13 +1424,13 @@ export function PreviewMonitor({
                     <StatusBadge
                       tone="danger"
                       icon={<AlertTriangleIcon size={12} />}
-                      label="Media unavailable"
+                      label={t('preview.mediaUnavailable')}
                     />
                     <strong>{active.clip.label}</strong>
                     <span className="kator-muted" role="status">
                       {active.media?.container === 'matroska'
-                        ? 'Kator could not prepare a preview of this file. If it has several audio tracks, choose one in the inspector; otherwise the file may use a format Kator cannot decode, or may have moved.'
-                        : "Kator could not load this clip's media. It retries automatically; if this persists, check that the original file is still available."}
+                        ? t('preview.mkvUnavailable')
+                        : t('preview.mediaLoadFailed')}
                     </span>
                     <span className="kator-num">
                       {timecode} · {fpsLabel}
@@ -1535,7 +1540,7 @@ export function PreviewMonitor({
                     <StatusBadge
                       tone="danger"
                       icon={<AlertTriangleIcon size={12} />}
-                      label="Missing media"
+                      label={t('preview.missingMedia')}
                     />
                     <strong>{active.clip.label}</strong>
                     <span className="kator-num">
@@ -1545,12 +1550,12 @@ export function PreviewMonitor({
                 ) : project.clips.length === 0 ? (
                   <div className="kator-preview-onboarding">
                     <strong className="kator-preview-onboarding__title">
-                      The timeline is empty
+                      {t('preview.emptyTimeline')}
                     </strong>
                     <span className="kator-muted">
                       {project.media.length === 0
-                        ? 'Import your episode to start.'
-                        : 'Add a clip from the media panel.'}
+                        ? t('preview.importEpisodeStart')
+                        : t('preview.addClipFromMedia')}
                     </span>
                     {emptyAction}
                   </div>
@@ -1572,7 +1577,7 @@ export function PreviewMonitor({
                 {displayedScrubOverlay ? (
                   <div
                     data-contact-sheet-overlay="true"
-                    aria-label="Approximate scrub preview"
+                    aria-label={t('preview.scrubPreviewAria')}
                     style={{
                       position: 'absolute',
                       inset: 0,
@@ -1774,7 +1779,7 @@ export function PreviewMonitor({
         <input
           type="range"
           className="kator-scrub-slider kator-preview-seek"
-          aria-label="Scrub playhead"
+          aria-label={t('preview.scrubPlayheadAria')}
           min={0}
           max={durationSeconds > 0 ? durationSeconds : 1}
           step={frameStep}
@@ -1792,15 +1797,22 @@ export function PreviewMonitor({
           }}
         />
 
-        <div className="kator-preview-transport" role="toolbar" aria-label="Preview transport">
+        <div
+          className="kator-preview-transport"
+          role="toolbar"
+          aria-label={t('preview.transportAria')}
+        >
           <div className="kator-preview-transport__side">
-            <span className="kator-num kator-preview-timecode" aria-label="Playhead timecode">
+            <span
+              className="kator-num kator-preview-timecode"
+              aria-label={t('preview.playheadTimecodeAria')}
+            >
               {timecode}
             </span>
             <span className="kator-muted" aria-hidden="true">
               /
             </span>
-            <span className="kator-num kator-muted" aria-label="Sequence duration">
+            <span className="kator-num kator-muted" aria-label={t('preview.sequenceDurationAria')}>
               {durationTimecode}
             </span>
           </div>
@@ -1821,11 +1833,11 @@ export function PreviewMonitor({
             ) : null}
             <ZoomSelect
               id="kator-preview-zoom"
-              ariaLabel="Preview zoom"
+              ariaLabel={t('preview.zoomAria')}
               size="sm"
               placement="top"
               value={zoom}
-              options={ZOOM_OPTIONS}
+              options={zoomOptions}
               onChange={onZoomChange}
             />
             <MuteButton

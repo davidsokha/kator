@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { CaptionStyle, RationalTime } from '@kator/contracts';
 import { DEFAULT_CAPTION_STYLE, rationalTimeToSeconds } from '@kator/core';
+import { useI18n } from '../i18n/index.js';
 import { AlertTriangleIcon } from '../ui/icons.js';
 import { StatusBadge } from '../ui/primitives.js';
 import { clipCoversTime, stageOf, type WorkspaceProjectView } from './workspace-store.js';
@@ -38,6 +39,7 @@ export function CaptionOverlay({
   readonly loadImage?: CaptionImageLoader | undefined;
   readonly isDraftingStyle?: boolean | undefined;
 }) {
+  const { t } = useI18n();
   const track = project.tracks.find((item) => item.kind === 'captions');
   const { width, height } = stageOf(project);
   const style = track?.captionStyle ?? DEFAULT_CAPTION_STYLE;
@@ -154,7 +156,7 @@ export function CaptionOverlay({
           <StatusBadge
             tone="danger"
             icon={<AlertTriangleIcon size={12} />}
-            label="Exact subtitle preview unavailable"
+            label={t('overlay.exactSubtitleUnavailable')}
           />
         </div>
       ) : null}

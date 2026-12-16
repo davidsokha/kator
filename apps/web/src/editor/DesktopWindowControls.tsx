@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { invokeDesktop } from '../desktop-native.js';
+import { useI18n } from '../i18n/index.js';
 import type { ResolvedTheme } from '../ui/theme.js';
 import {
   CloseWindowIcon,
@@ -22,6 +23,7 @@ export interface DesktopWindowControlsProps {
  * Also syncs the native window backdrop with the editor theme to prevent resize flicker.
  */
 export function DesktopWindowControls({ theme }: DesktopWindowControlsProps) {
+  const { t } = useI18n();
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -69,7 +71,7 @@ export function DesktopWindowControls({ theme }: DesktopWindowControlsProps) {
     <div
       className="kator-window-controls"
       role="group"
-      aria-label="Window controls"
+      aria-label={t('window.controls')}
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -78,8 +80,8 @@ export function DesktopWindowControls({ theme }: DesktopWindowControlsProps) {
       <button
         type="button"
         className="kator-window-control"
-        aria-label="Minimize"
-        title="Minimize"
+        aria-label={t('window.minimize')}
+        title={t('window.minimize')}
         onClick={() => {
           void invokeDesktop('window_minimize').catch(reportWindowError);
         }}
@@ -89,8 +91,8 @@ export function DesktopWindowControls({ theme }: DesktopWindowControlsProps) {
       <button
         type="button"
         className="kator-window-control"
-        aria-label={maximized ? 'Restore' : 'Maximize'}
-        title={maximized ? 'Restore' : 'Maximize'}
+        aria-label={maximized ? t('window.restore') : t('window.maximize')}
+        title={maximized ? t('window.restore') : t('window.maximize')}
         onClick={() => {
           void invokeDesktop<boolean>('window_toggle_maximize')
             .then((value) => setMaximized(Boolean(value)))
@@ -102,8 +104,8 @@ export function DesktopWindowControls({ theme }: DesktopWindowControlsProps) {
       <button
         type="button"
         className="kator-window-control kator-window-control--close"
-        aria-label="Close"
-        title="Close"
+        aria-label={t('window.close')}
+        title={t('window.close')}
         onClick={() => {
           void invokeDesktop('window_close').catch(reportWindowError);
         }}

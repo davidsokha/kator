@@ -2,10 +2,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { LocalModelPackage, LocalModelsResponse } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateLoopbackServerUrl } from '../agent-client.js';
 import { EditorShell } from './EditorShell.js';
 import { SettingsDialog, type AgentSettingsConfig, type LocalAiApi } from './SettingsDialog.js';
+import { I18nProvider, LOCALE_STORAGE_KEY, useLocalePreference } from '../i18n/index.js';
 import { THEME_STORAGE_KEY } from '../ui/theme.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
@@ -41,11 +42,18 @@ const PROJECT: WorkspaceProjectView = {
   ],
 };
 
+beforeAll(() => {
+  Element.prototype.getAnimations ??= () => [];
+  Element.prototype.scrollIntoView ??= () => {};
+  Element.prototype.checkVisibility ??= () => true;
+});
+
 describe('SettingsDialog in EditorShell', () => {
   beforeEach(() => {
     window.localStorage.clear();
     delete document.documentElement.dataset['theme'];
     document.documentElement.style.colorScheme = '';
+    document.documentElement.lang = 'en';
   });
 
   afterEach(() => cleanup());
@@ -160,6 +168,41 @@ describe('SettingsDialog in EditorShell', () => {
     }) as HTMLButtonElement;
     expect(applyBtn.disabled).toBe(true);
     expect(within(dialog).getByText('Turn in progress.')).toBeTruthy();
+  });
+
+  it('switches UI language to Khmer, persists local preference, and supports bilingual settings search', () => {
+    function LocalizedHarness() {
+      const { preference, resolvedLocale, setPreference } = useLocalePreference();
+      return (
+        <I18nProvider locale={resolvedLocale} preference={preference} setPreference={setPreference}>
+          <EditorShell initialProject={PROJECT} />
+        </I18nProvider>
+      );
+    }
+
+    render(<LocalizedHarness />);
+    expect(document.documentElement.lang).toBe('en');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    const searchBox = within(dialog).getByRole('searchbox', {
+      hidden: true,
+      name: 'Search settings',
+    });
+    fireEvent.change(searchBox, { target: { value: 'ភាសា' } });
+    expect(within(dialog).getByRole('button', { hidden: true, name: 'General' })).toBeTruthy();
+
+    const languageBtn = within(dialog).getByRole('combobox', {
+      hidden: true,
+      name: 'Language',
+    });
+    fireEvent.click(languageBtn);
+    fireEvent.click(screen.getByRole('option', { hidden: true, name: 'ខ្មែរ (Khmer)' }));
+
+    expect(document.documentElement.lang).toBe('km');
+    expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('km');
+    expect(within(dialog).getByText('ការកំណត់')).toBeTruthy();
+    expect(within(dialog).getByText('ភាសា')).toBeTruthy();
   });
 });
 

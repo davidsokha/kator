@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { TemplateId } from '@kator/contracts';
 import { templateFontCovers } from '@kator/core';
+import { useI18n } from '../i18n/index.js';
 import { Button, Input, NumberInput, Select, type SelectOption } from '../ui/primitives.js';
 import { planApplyTemplate, type PlannedEdit } from './edit-planning.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
@@ -32,18 +33,29 @@ export interface TemplateComposerProps {
   readonly disabled?: boolean | undefined;
 }
 
-const TEMPLATE_OPTIONS: readonly SelectOption<TemplateId>[] = [
-  { value: 'lower_third', label: 'Lower third' },
-  { value: 'editorial_title', label: 'Full-screen title' },
-  { value: 'callout', label: 'Callout' },
+const TEMPLATE_OPTION_DEFS: readonly {
+  readonly value: TemplateId;
+  readonly key: 'template.lowerThird' | 'template.editorialTitle' | 'template.callout';
+}[] = [
+  { value: 'lower_third', key: 'template.lowerThird' },
+  { value: 'editorial_title', key: 'template.editorialTitle' },
+  { value: 'callout', key: 'template.callout' },
 ];
 
-const ANCHOR_OPTIONS: readonly SelectOption<string>[] = [
-  { value: 'top_left', label: 'Top left' },
-  { value: 'top_right', label: 'Top right' },
-  { value: 'center', label: 'Center' },
-  { value: 'bottom_left', label: 'Bottom left' },
-  { value: 'bottom_right', label: 'Bottom right' },
+const ANCHOR_OPTION_DEFS: readonly {
+  readonly value: string;
+  readonly key:
+    | 'template.anchor.top_left'
+    | 'template.anchor.top_right'
+    | 'template.anchor.center'
+    | 'template.anchor.bottom_left'
+    | 'template.anchor.bottom_right';
+}[] = [
+  { value: 'top_left', key: 'template.anchor.top_left' },
+  { value: 'top_right', key: 'template.anchor.top_right' },
+  { value: 'center', key: 'template.anchor.center' },
+  { value: 'bottom_left', key: 'template.anchor.bottom_left' },
+  { value: 'bottom_right', key: 'template.anchor.bottom_right' },
 ];
 
 const TEXT_LIMITS: Record<TemplateId, { readonly text: number; readonly subtitle: number }> = {
@@ -68,6 +80,7 @@ export function TemplateComposer({
   onCancel,
   disabled = false,
 }: TemplateComposerProps) {
+  const { t } = useI18n();
   const [templateId, setTemplateId] = useState<TemplateId>(initialTemplateId);
   const [text, setText] = useState(initialText);
   const [subtitle, setSubtitle] = useState(initialSubtitle);
@@ -78,10 +91,18 @@ export function TemplateComposer({
   const scriptWarning = checkUnsupportedText(text) ?? checkUnsupportedText(subtitle);
   const scriptNotice =
     scriptWarning === 'khmer'
-      ? 'Titles cannot draw Khmer yet. Write Khmer text in the Subtitles tab.'
+      ? t('template.khmerNotice')
       : scriptWarning === 'other'
-        ? 'Titles can only draw Latin letters, digits and punctuation.'
+        ? t('template.latinNotice')
         : null;
+  const templateOptions: SelectOption<TemplateId>[] = TEMPLATE_OPTION_DEFS.map((o) => ({
+    value: o.value,
+    label: t(o.key),
+  }));
+  const anchorOptions: SelectOption<string>[] = ANCHOR_OPTION_DEFS.map((o) => ({
+    value: o.value,
+    label: t(o.key),
+  }));
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -112,12 +133,12 @@ export function TemplateComposer({
       onSubmit={handleSubmit}
     >
       <div className="kator-template-composer__field">
-        <span className="kator-section-label">Style</span>
+        <span className="kator-section-label">{t('template.style')}</span>
         <Select
-          ariaLabel="Title or subtitle style"
+          ariaLabel={t('template.styleAria')}
           size="sm"
           value={templateId}
-          options={TEMPLATE_OPTIONS}
+          options={templateOptions}
           onChange={setTemplateId}
           disabled={disabled}
         />
@@ -125,14 +146,18 @@ export function TemplateComposer({
 
       <label className="kator-template-composer__field">
         <div className="kator-template-composer__label-row">
-          <span className="kator-section-label">Text</span>
+          <span className="kator-section-label">{t('template.text')}</span>
           <span className="kator-num kator-muted">
             {text.length}/{limits.text}
           </span>
         </div>
         <Input
-          ariaLabel="Title or subtitle text"
-          placeholder={templateId === 'lower_third' ? 'Name or place' : 'Title text'}
+          ariaLabel={t('template.textAria')}
+          placeholder={
+            templateId === 'lower_third'
+              ? t('template.placeholderLowerThird')
+              : t('template.placeholderTitle')
+          }
           value={text}
           disabled={disabled}
           onValueChange={(v) => setText(v.slice(0, limits.text))}
@@ -141,14 +166,14 @@ export function TemplateComposer({
 
       <label className="kator-template-composer__field">
         <div className="kator-template-composer__label-row">
-          <span className="kator-section-label">Second line</span>
+          <span className="kator-section-label">{t('template.secondLine')}</span>
           <span className="kator-num kator-muted">
             {subtitle.length}/{limits.subtitle}
           </span>
         </div>
         <Input
-          ariaLabel="Secondary subtitle line"
-          placeholder="Optional"
+          ariaLabel={t('template.secondLineAria')}
+          placeholder={t('common.optional')}
           value={subtitle}
           disabled={disabled}
           onValueChange={(v) => setSubtitle(v.slice(0, limits.subtitle))}
@@ -158,12 +183,12 @@ export function TemplateComposer({
       <div className="kator-template-composer__row">
         {templateId === 'callout' ? (
           <div className="kator-template-composer__field">
-            <span className="kator-section-label">Anchor</span>
+            <span className="kator-section-label">{t('template.anchor')}</span>
             <Select
-              ariaLabel="Callout anchor"
+              ariaLabel={t('template.anchorAria')}
               size="sm"
               value={anchor}
-              options={ANCHOR_OPTIONS}
+              options={anchorOptions}
               onChange={setAnchor}
               disabled={disabled}
             />
@@ -171,9 +196,9 @@ export function TemplateComposer({
         ) : null}
 
         <div className="kator-template-composer__field">
-          <span className="kator-section-label">Duration</span>
+          <span className="kator-section-label">{t('template.duration')}</span>
           <NumberInput
-            ariaLabel="Title duration"
+            ariaLabel={t('template.durationAria')}
             value={durationSeconds}
             min={0.5}
             max={15}
@@ -200,7 +225,7 @@ export function TemplateComposer({
       <div className="kator-template-composer__actions">
         {onCancel ? (
           <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-            Cancel
+            {t('common.cancel')}
           </Button>
         ) : null}
         <Button

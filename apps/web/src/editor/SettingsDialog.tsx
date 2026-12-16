@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { LocalModelPackage, LocalModelsResponse, ProviderKind } from '@kator/contracts';
 import { validateLoopbackServerUrl } from '../agent-client.js';
+import { useI18n, type LocalePreference } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -25,7 +26,7 @@ import {
   type SelectOption,
 } from '../ui/primitives.js';
 import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
-import { FileBrowser, formatBytes, type ListFolder } from './FileBrowser.js';
+import { FileBrowser, type ListFolder } from './FileBrowser.js';
 
 export type SettingsSectionId = 'general' | 'agents' | 'local-ai';
 
@@ -38,23 +39,24 @@ export interface LocalAiApi {
   readonly listFolder: ListFolder;
 }
 
-const THEME_OPTIONS: SegmentedProps<ThemePreference>['options'] = [
-  { value: 'system', label: 'System', icon: <SystemThemeIcon size={16} /> },
-  { value: 'light', label: 'Light', icon: <LightThemeIcon size={16} /> },
-  { value: 'dark', label: 'Dark', icon: <DarkThemeIcon size={16} /> },
-];
-
-const SETTINGS_SECTIONS = [
-  { id: 'general', label: 'General', terms: 'appearance theme system light dark' },
+const SETTINGS_SECTION_DEFS = [
+  {
+    id: 'general',
+    labelKey: 'settings.section.general',
+    terms:
+      'general appearance theme system light dark language locale khmer english ទូទៅ រូបរាង ផ្ទៃពណ៌ ប្រព័ន្ធ ភ្លឺ ងងឹត ភាសា ខ្មែរ',
+  },
   {
     id: 'agents',
-    label: 'Agents',
-    terms: 'server connection url project id capability token provider model',
+    labelKey: 'settings.section.agents',
+    terms:
+      'agents server connection url project id capability token provider model ភ្នាក់ងារ ម៉ាស៊ីនមេ ថូខឹន គម្រោង ម៉ូដែល',
   },
   {
     id: 'local-ai',
-    label: 'Local AI',
-    terms: 'local ai offline model install verify remove import folder ocr speech voice storage',
+    labelKey: 'settings.section.localAi',
+    terms:
+      'local ai offline model install verify remove import folder ocr speech voice storage AI ក្នុងម៉ាស៊ីន ម៉ូដែល',
   },
 ] as const;
 
@@ -86,6 +88,8 @@ export interface SettingsDialogProps {
   readonly themePreference: ThemePreference;
   readonly resolvedTheme: ResolvedTheme;
   readonly onThemePreferenceChange: (preference: ThemePreference) => void;
+  readonly localePreference?: LocalePreference | undefined;
+  readonly onLocalePreferenceChange?: ((preference: LocalePreference) => void) | undefined;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly localAiApi?: LocalAiApi | undefined;
 }
@@ -95,11 +99,11 @@ function modelSizeLabel(bytes: number): string {
   return mib >= 1024 ? `${(mib / 1024).toFixed(2)} GiB` : `${mib.toFixed(2)} MiB`;
 }
 
-function modelErrorMessage(error: unknown): string {
+function modelErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error) {
     return error.message.replace(/^[A-Z_]+:\s*/, '');
   }
-  return 'That did not work. Try again.';
+  return fallback;
 }
 
 /** Workspace preferences dialog; changes apply immediately without creating project revisions. */
@@ -110,9 +114,21 @@ export function SettingsDialog({
   themePreference,
   resolvedTheme,
   onThemePreferenceChange,
+  localePreference: localePreferenceProp,
+  onLocalePreferenceChange: onLocalePreferenceChangeProp,
   agentSettings,
   localAiApi,
 }: SettingsDialogProps) {
+  const {
+    t,
+    locale,
+    preference: contextLocalePreference,
+    setPreference,
+    formatBytes: formatDiskBytes,
+  } = useI18n();
+  const localePreference = localePreferenceProp ?? contextLocalePreference;
+  const onLocalePreferenceChange = onLocalePreferenceChangeProp ?? setPreference;
+
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(initialSection);
   const [search, setSearch] = useState('');
 
@@ -152,7 +168,7 @@ export function SettingsDialog({
     try {
       setLocalModels(await localAiApi.list());
     } catch (err) {
-      setModelsError(modelErrorMessage(err));
+      setModelsError(modelErrorMessage(err, t('settings.localAi.genericError')));
     } finally {
       setModelsLoading(false);
     }
@@ -178,7 +194,7 @@ export function SettingsDialog({
       setLocalModels(await action());
       setModelsNotice(successMessage);
     } catch (err) {
-      setModelsError(modelErrorMessage(err));
+      setModelsError(modelErrorMessage(err, t('settings.localAi.genericError')));
     } finally {
       setModelBusy(null);
     }
@@ -193,7 +209,7 @@ export function SettingsDialog({
     await runModelAction(
       target.id,
       () => localAiApi.importPackage(target.id, folder),
-      `${target.model} installed and verified.`,
+      t('settings.localAi.installedNotice', { model: target.model }),
     );
   }
 
@@ -204,7 +220,7 @@ export function SettingsDialog({
     await runModelAction(
       target.id,
       () => localAiApi.remove(target.id),
-      `${target.model} removed from this computer.`,
+      t('settings.localAi.removedNotice', { model: target.model }),
     );
   }
 
@@ -219,14 +235,33 @@ export function SettingsDialog({
     setAgentApplying(false);
   }, [open, agentSettings]);
 
+  const themeOptions: SegmentedProps<ThemePreference>['options'] = [
+    { value: 'system', label: t('settings.theme.system'), icon: <SystemThemeIcon size={16} /> },
+    { value: 'light', label: t('settings.theme.light'), icon: <LightThemeIcon size={16} /> },
+    { value: 'dark', label: t('settings.theme.dark'), icon: <DarkThemeIcon size={16} /> },
+  ];
+
+  const languageOptions: SelectOption<LocalePreference>[] = [
+    { value: 'system', label: t('settings.language.system') },
+    { value: 'en', label: t('settings.language.en') },
+    { value: 'km', label: t('settings.language.km') },
+  ];
+
+  const resolvedThemeWord =
+    resolvedTheme === 'light' ? t('settings.theme.light') : t('settings.theme.dark');
+  const resolvedLanguageWord =
+    locale === 'km' ? t('settings.language.km') : t('settings.language.en');
+
   const words = search.trim().toLowerCase().split(/\s+/);
-  const sections = SETTINGS_SECTIONS.filter(
-    ({ id, terms }) =>
+  const sections = SETTINGS_SECTION_DEFS.filter(({ id, labelKey, terms }) => {
+    const label = t(labelKey).toLowerCase();
+    return (
       (id === 'general' ||
         (id === 'agents' && Boolean(agentSettings)) ||
         (id === 'local-ai' && Boolean(localAiApi))) &&
-      words.every((word) => `${id} ${terms}`.includes(word)),
-  );
+      words.every((word) => `${id} ${label} ${terms}`.includes(word))
+    );
+  });
 
   function selectSection(section: SettingsSectionId) {
     setActiveSection(section);
@@ -255,11 +290,11 @@ export function SettingsDialog({
       return;
     }
     if (!draftProjectId.trim()) {
-      setAgentError('Enter a project ID.');
+      setAgentError(t('settings.agents.enterProjectId'));
       return;
     }
     if (!draftToken.trim()) {
-      setAgentError('Enter the local capability token.');
+      setAgentError(t('settings.agents.enterToken'));
       return;
     }
     setAgentError(null);
@@ -284,17 +319,17 @@ export function SettingsDialog({
       <Modal
         open={open}
         onClose={onClose}
-        title="Settings"
+        title={t('settings.title')}
         hideTitle
         size="lg"
         className="kator-settings-dialog"
       >
         <div className="kator-settings">
-          <aside className="kator-settings__sidebar" aria-label="Settings sections">
+          <aside className="kator-settings__sidebar" aria-label={t('settings.sectionsLabel')}>
             <form
               className="kator-settings__search"
               role="search"
-              aria-label="Settings"
+              aria-label={t('settings.title')}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (sections.length === 1) selectSection(sections[0]!.id);
@@ -302,15 +337,15 @@ export function SettingsDialog({
             >
               <SearchField
                 size="lg"
-                ariaLabel="Search settings"
-                placeholder="Search"
+                ariaLabel={t('settings.searchLabel')}
+                placeholder={t('settings.searchPlaceholder')}
                 value={search}
                 onValueChange={setSearch}
               />
             </form>
-            <nav className="kator-settings__nav" aria-label="Preferences">
+            <nav className="kator-settings__nav" aria-label={t('settings.preferencesGroup')}>
               <p className="kator-settings__nav-label" aria-hidden="true">
-                Preferences
+                {t('settings.preferencesGroup')}
               </p>
               <div className="kator-settings__nav-items">
                 {sections.map((section) => (
@@ -328,19 +363,22 @@ export function SettingsDialog({
                     ) : (
                       <CpuIcon size={16} />
                     )}
-                    {section.label}
+                    {t(section.labelKey)}
                   </button>
                 ))}
                 {sections.length === 0 ? (
                   <p className="kator-settings__hint" role="status">
-                    No settings match.
+                    {t('settings.noMatches')}
                   </p>
                 ) : null}
               </div>
             </nav>
-            <nav className="kator-settings__nav kator-settings__links" aria-label="Resources">
+            <nav
+              className="kator-settings__nav kator-settings__links"
+              aria-label={t('settings.resourcesGroup')}
+            >
               <p className="kator-settings__nav-label" aria-hidden="true">
-                Resources
+                {t('settings.resourcesGroup')}
               </p>
               <a
                 className="kator-settings__link"
@@ -357,26 +395,47 @@ export function SettingsDialog({
             {activeSection === 'general' ? (
               <section className="kator-settings__section" aria-labelledby="kator-settings-general">
                 <h3 id="kator-settings-general" className="kator-settings__section-title">
-                  General
+                  {t('settings.section.general')}
                 </h3>
                 <div className="kator-settings__group">
-                  <h4 className="kator-settings__group-title">Appearance</h4>
+                  <h4 className="kator-settings__group-title">{t('settings.appearance')}</h4>
                   <div className="kator-settings__row">
                     <div className="kator-settings__row-copy">
-                      <span className="kator-settings__row-label">Theme</span>
+                      <span className="kator-settings__row-label">{t('settings.theme')}</span>
                       <span className="kator-muted">
                         {themePreference === 'system'
-                          ? `Following your system’s ${resolvedTheme} theme.`
-                          : 'Applies across the editor.'}
+                          ? t('settings.theme.followingSystem', {
+                              theme: resolvedThemeWord.toLowerCase(),
+                            })
+                          : t('settings.theme.appliesAcross')}
                       </span>
                     </div>
                     <Segmented
-                      ariaLabel="Theme"
+                      ariaLabel={t('settings.theme')}
                       size="lg"
                       fit="content"
                       value={themePreference}
-                      options={THEME_OPTIONS}
+                      options={themeOptions}
                       onChange={onThemePreferenceChange}
+                    />
+                  </div>
+                  <div className="kator-settings__row">
+                    <div className="kator-settings__row-copy">
+                      <span className="kator-settings__row-label">{t('settings.language')}</span>
+                      <span className="kator-muted">
+                        {localePreference === 'system'
+                          ? t('settings.language.followingSystem', {
+                              language: resolvedLanguageWord,
+                            })
+                          : t('settings.language.appliesAcross')}
+                      </span>
+                    </div>
+                    <Select
+                      ariaLabel={t('settings.language')}
+                      size="md"
+                      value={localePreference}
+                      options={languageOptions}
+                      onChange={onLocalePreferenceChange}
                     />
                   </div>
                 </div>
@@ -390,11 +449,11 @@ export function SettingsDialog({
               >
                 <div className="kator-settings__section-header">
                   <h3 id="kator-settings-local-ai" className="kator-settings__section-title">
-                    Local AI
+                    {t('settings.section.localAi')}
                   </h3>
                   {modelsLoading ? (
                     <span className="kator-settings__hint" role="status">
-                      Reading installed models.
+                      {t('settings.localAi.reading')}
                     </span>
                   ) : (
                     <Button
@@ -403,19 +462,18 @@ export function SettingsDialog({
                       disabled={Boolean(modelBusy)}
                       onClick={() => void loadLocalModels()}
                     >
-                      Refresh
+                      {t('settings.localAi.refresh')}
                     </Button>
                   )}
                 </div>
-                <p className="kator-settings__hint">
-                  Models stay on this computer and are used offline. Kator installs a copy only from
-                  a package whose files match the verified sizes and SHA-256 hashes.
-                </p>
+                <p className="kator-settings__hint">{t('settings.localAi.offlineHint')}</p>
                 {modelsError ? <InlineError>{modelsError}</InlineError> : null}
                 {modelsNotice ? <Notice tone="info">{modelsNotice}</Notice> : null}
                 {localModels ? (
                   <div className="kator-settings__group">
-                    <h4 className="kator-settings__group-title">Models</h4>
+                    <h4 className="kator-settings__group-title">
+                      {t('settings.localAi.modelsGroup')}
+                    </h4>
                     <div className="kator-local-models">
                       {localModels.models.map((status) => {
                         const pkg = status.package;
@@ -442,8 +500,7 @@ export function SettingsDialog({
                               </span>
                               {pkg.distribution === 'unresolved' ? (
                                 <span className="kator-settings__hint">
-                                  Not available for installation while distribution rights are
-                                  unresolved.
+                                  {t('settings.localAi.unresolvedRights')}
                                 </span>
                               ) : null}
                               {status.problem ? (
@@ -454,8 +511,8 @@ export function SettingsDialog({
                               {busy ? (
                                 <span className="kator-settings__hint" role="status">
                                   {installed
-                                    ? 'Verifying installed files.'
-                                    : 'Installing and verifying.'}
+                                    ? t('settings.localAi.verifyingFiles')
+                                    : t('settings.localAi.installingFiles')}
                                 </span>
                               ) : null}
                             </div>
@@ -464,35 +521,44 @@ export function SettingsDialog({
                                 <StatusBadge
                                   tone="success"
                                   icon={<CheckIcon size={12} />}
-                                  label="Installed"
+                                  label={t('settings.localAi.status.installed')}
                                 />
                               ) : null}
                               {invalid ? (
                                 <StatusBadge
                                   tone="warning"
                                   icon={<AlertTriangleIcon size={12} />}
-                                  label="Needs attention"
+                                  label={t('settings.localAi.status.needsAttention')}
                                 />
                               ) : null}
                               {unmanaged ? (
                                 <StatusBadge
                                   tone="warning"
                                   icon={<AlertTriangleIcon size={12} />}
-                                  label="Unmanaged folder"
+                                  label={t('settings.localAi.status.unmanaged')}
                                 />
                               ) : null}
                               {experimental ? (
-                                <StatusBadge tone="warning" label="Experimental" />
+                                <StatusBadge
+                                  tone="warning"
+                                  label={t('settings.localAi.status.experimental')}
+                                />
                               ) : null}
                               {!installed && !invalid && !unmanaged && !pkg.installable ? (
-                                <StatusBadge tone="neutral" label="Unavailable" />
+                                <StatusBadge
+                                  tone="neutral"
+                                  label={t('settings.localAi.status.unavailable')}
+                                />
                               ) : null}
                               {!installed &&
                               !invalid &&
                               !unmanaged &&
                               pkg.installable &&
                               !experimental ? (
-                                <StatusBadge tone="neutral" label="Not installed" />
+                                <StatusBadge
+                                  tone="neutral"
+                                  label={t('settings.localAi.status.notInstalled')}
+                                />
                               ) : null}
                               {installed ? (
                                 <>
@@ -504,11 +570,11 @@ export function SettingsDialog({
                                       void runModelAction(
                                         pkg.id,
                                         () => localAiApi.verify(pkg.id),
-                                        `${pkg.model} verified.`,
+                                        t('settings.localAi.verifiedNotice', { model: pkg.model }),
                                       )
                                     }
                                   >
-                                    Verify
+                                    {t('settings.localAi.verifyBtn')}
                                   </Button>
                                   <Button
                                     size="sm"
@@ -516,7 +582,7 @@ export function SettingsDialog({
                                     disabled={Boolean(modelBusy)}
                                     onClick={() => setRemoveTarget(pkg)}
                                   >
-                                    Remove…
+                                    {t('settings.localAi.removeBtn')}
                                   </Button>
                                 </>
                               ) : null}
@@ -527,7 +593,7 @@ export function SettingsDialog({
                                   disabled={Boolean(modelBusy)}
                                   onClick={() => setRemoveTarget(pkg)}
                                 >
-                                  Remove files…
+                                  {t('settings.localAi.removeFilesBtn')}
                                 </Button>
                               ) : null}
                               {canInstall ? (
@@ -540,7 +606,7 @@ export function SettingsDialog({
                                     setImportTarget(pkg);
                                   }}
                                 >
-                                  Install from folder…
+                                  {t('settings.localAi.installFromFolderBtn')}
                                 </Button>
                               ) : null}
                             </div>
@@ -549,15 +615,18 @@ export function SettingsDialog({
                       })}
                     </div>
                     <p className="kator-settings__hint kator-local-models__storage">
-                      Model folder: <bdi>{localModels.storageDir}</bdi>
+                      {t('settings.localAi.storageLabel')}
+                      <bdi>{localModels.storageDir}</bdi>
                       {localModels.diskFreeBytes !== null
-                        ? ` · ${formatBytes(localModels.diskFreeBytes)} free`
+                        ? t('settings.localAi.diskFreeSuffix', {
+                            size: formatDiskBytes(localModels.diskFreeBytes),
+                          })
                         : ''}
                     </p>
                   </div>
                 ) : !modelsLoading && !modelsError ? (
                   <Button size="sm" variant="secondary" onClick={() => void loadLocalModels()}>
-                    Load models
+                    {t('settings.localAi.loadModelsBtn')}
                   </Button>
                 ) : null}
               </section>
@@ -567,25 +636,30 @@ export function SettingsDialog({
               <section className="kator-settings__section" aria-labelledby="kator-settings-agents">
                 <div className="kator-settings__section-header">
                   <h3 id="kator-settings-agents" className="kator-settings__section-title">
-                    Agents
+                    {t('settings.section.agents')}
                   </h3>
                   <StatusBadge
                     tone={agentSettings.connected ? 'success' : 'neutral'}
-                    label={agentSettings.connected ? 'Connected' : 'Disconnected'}
+                    label={
+                      agentSettings.connected
+                        ? t('settings.agents.connected')
+                        : t('settings.agents.disconnected')
+                    }
                   />
                 </div>
                 <form className="kator-settings__form" onSubmit={(e) => void handleAgentSubmit(e)}>
                   <div className="kator-settings__group">
-                    <h4 className="kator-settings__group-title">Server connection</h4>
-                    <p className="kator-settings__hint">
-                      Tokens are kept in memory for this session only and are never written to
-                      browser storage.
-                    </p>
+                    <h4 className="kator-settings__group-title">
+                      {t('settings.agents.serverConnection')}
+                    </h4>
+                    <p className="kator-settings__hint">{t('settings.agents.tokenHint')}</p>
                     <div className="kator-settings__fields">
                       <label className="kator-field">
-                        <span className="kator-settings__row-label">Server URL</span>
+                        <span className="kator-settings__row-label">
+                          {t('settings.agents.serverUrl')}
+                        </span>
                         <Input
-                          ariaLabel="Server URL"
+                          ariaLabel={t('settings.agents.serverUrl')}
                           size="md"
                           value={draftServerUrl}
                           placeholder="http://127.0.0.1:4173"
@@ -594,9 +668,11 @@ export function SettingsDialog({
                         />
                       </label>
                       <label className="kator-field">
-                        <span className="kator-settings__row-label">Project ID</span>
+                        <span className="kator-settings__row-label">
+                          {t('settings.agents.projectId')}
+                        </span>
                         <Input
-                          ariaLabel="Project ID"
+                          ariaLabel={t('settings.agents.projectId')}
                           size="md"
                           value={draftProjectId}
                           placeholder="proj-..."
@@ -606,9 +682,11 @@ export function SettingsDialog({
                       </label>
                     </div>
                     <label className="kator-field">
-                      <span className="kator-settings__row-label">Capability token</span>
+                      <span className="kator-settings__row-label">
+                        {t('settings.agents.capabilityToken')}
+                      </span>
                       <Input
-                        ariaLabel="Capability token"
+                        ariaLabel={t('settings.agents.capabilityToken')}
                         size="md"
                         type="password"
                         value={draftToken}
@@ -619,18 +697,19 @@ export function SettingsDialog({
                   </div>
 
                   <div className="kator-settings__group">
-                    <h4 className="kator-settings__group-title">Provider and model</h4>
+                    <h4 className="kator-settings__group-title">
+                      {t('settings.agents.providerAndModel')}
+                    </h4>
                     {agentSettings.providerOptions.length > 0 && draftProvider ? (
                       <div className="kator-settings__row">
                         <div className="kator-settings__row-copy">
-                          <span className="kator-settings__row-label">Provider</span>
-                          <span className="kator-muted">
-                            Configured by the connected local server. Changing provider resets
-                            consent.
+                          <span className="kator-settings__row-label">
+                            {t('settings.agents.provider')}
                           </span>
+                          <span className="kator-muted">{t('settings.agents.providerHint')}</span>
                         </div>
                         <Select
-                          ariaLabel="Default agent provider"
+                          ariaLabel={t('settings.agents.defaultProviderAria')}
                           size="md"
                           value={draftProvider}
                           options={agentSettings.providerOptions}
@@ -644,17 +723,17 @@ export function SettingsDialog({
                         />
                       </div>
                     ) : (
-                      <p className="kator-settings__hint">
-                        No agent providers are configured by the connected server yet.
-                      </p>
+                      <p className="kator-settings__hint">{t('settings.agents.noProviders')}</p>
                     )}
                     <label className="kator-field">
-                      <span className="kator-settings__row-label">Model</span>
+                      <span className="kator-settings__row-label">
+                        {t('settings.agents.model')}
+                      </span>
                       <Input
-                        ariaLabel="Model"
+                        ariaLabel={t('settings.agents.model')}
                         size="md"
                         value={draftModel}
-                        placeholder="Model name"
+                        placeholder={t('settings.agents.modelPlaceholder')}
                         disabled={agentApplying}
                         onValueChange={setDraftModel}
                       />
@@ -683,7 +762,7 @@ export function SettingsDialog({
                         setAgentError(null);
                       }}
                     >
-                      Discard changes
+                      {t('settings.agents.discardChanges')}
                     </Button>
                     <Button
                       type="submit"
@@ -692,7 +771,9 @@ export function SettingsDialog({
                       disabled={agentApplying || Boolean(agentSettings.busyReason)}
                       data-agent-confirm="Changes the connected server and agent provider settings for this session"
                     >
-                      {agentApplying ? 'Connecting…' : 'Connect & Apply'}
+                      {agentApplying
+                        ? t('settings.agents.connecting')
+                        : t('settings.agents.connectApply')}
                     </Button>
                   </div>
                 </form>
@@ -711,17 +792,17 @@ export function SettingsDialog({
               setImportFolder(null);
             }
           }}
-          title={`Install ${importTarget.model}`}
-          description="Choose the folder containing the downloaded model files. Kator verifies every file's size and SHA-256 hash before installing a copy."
+          title={t('settings.localAi.installModalTitle', { model: importTarget.model })}
+          description={t('settings.localAi.installModalDesc')}
           size="lg"
           className="kator-browser-dialog kator-import-dialog"
           footer={
             <>
               <span className="kator-modal__spacer kator-settings__hint" role="status">
                 {modelBusy
-                  ? 'Installing and verifying.'
+                  ? t('settings.localAi.installingFiles')
                   : importFolder
-                    ? `Folder: ${importFolder}`
+                    ? t('settings.localAi.folderStatus', { folder: importFolder })
                     : ''}
               </span>
               <Button
@@ -732,7 +813,7 @@ export function SettingsDialog({
                   setImportFolder(null);
                 }}
               >
-                Cancel
+                {t('common.cancel')}
               </Button>
               <Button
                 variant="primary"
@@ -740,7 +821,7 @@ export function SettingsDialog({
                 data-agent-confirm="Installs this verified model package into Kator's local model folder"
                 onClick={() => void confirmImport()}
               >
-                Install and verify
+                {t('settings.localAi.installAndVerifyBtn')}
               </Button>
             </>
           }
@@ -760,8 +841,8 @@ export function SettingsDialog({
           onClose={() => {
             if (!modelBusy) setRemoveTarget(null);
           }}
-          title={`Remove ${removeTarget.model}?`}
-          description="Its local model files will be removed from this computer. Project media, originals and revisions are not touched."
+          title={t('settings.localAi.removeModalTitle', { model: removeTarget.model })}
+          description={t('settings.localAi.removeModalDesc')}
           size="sm"
           footer={
             <>
@@ -770,7 +851,7 @@ export function SettingsDialog({
                 disabled={Boolean(modelBusy)}
                 onClick={() => setRemoveTarget(null)}
               >
-                Cancel
+                {t('common.cancel')}
               </Button>
               <Button
                 variant="danger"
@@ -778,15 +859,12 @@ export function SettingsDialog({
                 data-agent-confirm="Removes the installed local model files from this computer"
                 onClick={() => void confirmRemove()}
               >
-                Remove model
+                {t('settings.localAi.removeModalBtn')}
               </Button>
             </>
           }
         >
-          <p className="kator-settings__hint">
-            You can install it again from a verified package. Models with unresolved rights stay
-            unavailable until their review is cleared.
-          </p>
+          <p className="kator-settings__hint">{t('settings.localAi.removeModalHint')}</p>
         </Modal>
       ) : null}
     </>

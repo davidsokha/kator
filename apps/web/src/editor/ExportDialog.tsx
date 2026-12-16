@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { secondsToRationalTime } from '@kator/core';
 import type { ExportRange } from '../agent-client.js';
+import { translate, type SupportedLocale, useI18n } from '../i18n/index.js';
 import { DownloadIcon } from '../ui/icons.js';
 import {
   Button,
@@ -52,21 +53,21 @@ export function exportFilename(raw: string): string | null {
 }
 
 /** A server error code as a sentence that says what to do; the code stays for a bug report. */
-export function exportErrorText(error: string | undefined): string {
+export function exportErrorText(error: string | undefined, locale: SupportedLocale = 'en'): string {
   const code = error ?? '';
-  if (!code) return 'Export failed. Check that the original files and disk space are available.';
-  const known: readonly (readonly [part: string, text: string])[] = [
-    ['INSUFFICIENT_DISK_SPACE', 'There is not enough free disk space. Free some and try again.'],
-    ['EXPORT_FILE_EXISTS', 'A file with this name already exists. Choose another name.'],
-    ['EXPORT_ALREADY_RUNNING', 'Another export is still running. Wait for it or cancel it.'],
-    ['STALE_REVISION', 'The project changed while the export was starting. Try again.'],
-    ['ORIGINAL_MEDIA_', 'An original file was changed or moved since it was imported.'],
-    ['EXPORT_OUTPUT_', 'The finished file did not pass its check, so it was not saved. Try again.'],
-  ];
+  if (!code) return translate(locale, 'export.error.default');
+  const known = [
+    ['INSUFFICIENT_DISK_SPACE', 'export.error.INSUFFICIENT_DISK_SPACE'],
+    ['EXPORT_FILE_EXISTS', 'export.error.EXPORT_FILE_EXISTS'],
+    ['EXPORT_ALREADY_RUNNING', 'export.error.EXPORT_ALREADY_RUNNING'],
+    ['STALE_REVISION', 'export.error.STALE_REVISION'],
+    ['ORIGINAL_MEDIA_', 'export.error.ORIGINAL_MEDIA_'],
+    ['EXPORT_OUTPUT_', 'export.error.EXPORT_OUTPUT_'],
+  ] as const;
   const match = known.find(([part]) => code.includes(part));
   return match
-    ? `${match[1]} (${/[A-Z][A-Z_]{5,}/.exec(code)?.[0] ?? match[0]})`
-    : `Export failed: ${code}`;
+    ? `${translate(locale, match[1])} (${/[A-Z][A-Z_]{5,}/.exec(code)?.[0] ?? match[0]})`
+    : translate(locale, 'export.error.withDetail', { detail: code });
 }
 
 export function ExportDialog({
@@ -79,6 +80,7 @@ export function ExportDialog({
   onExport,
   onCancelExport,
 }: ExportDialogProps) {
+  const { locale, t } = useI18n();
   const stage = stageOf(project);
   const [name, setName] = useState('');
   const [part, setPart] = useState<'whole' | 'range'>('whole');
@@ -107,15 +109,15 @@ export function ExportDialog({
       const startSec = parseClock(start);
       const endSec = parseClock(end);
       if (startSec === null || endSec === null) {
-        setError('Write times as minutes and seconds, such as 1:24.5.');
+        setError(t('export.error.invalidRange'));
         return;
       }
       if (endSec <= startSec) {
-        setError('The end must come after the start.');
+        setError(t('export.error.endBeforeStart'));
         return;
       }
       if (startSec >= durationSeconds) {
-        setError('The start is after the end of the timeline.');
+        setError(t('export.error.startAfterTimeline'));
         return;
       }
       range = { startSec, endSec: Math.min(endSec, durationSeconds) };
@@ -128,7 +130,7 @@ export function ExportDialog({
     <Modal
       open={open}
       onClose={onClose}
-      title="Export MP4"
+      title={t('export.title')}
       size="sm"
       className="kator-export-dialog"
       footer={
@@ -139,12 +141,12 @@ export function ExportDialog({
             disabled={!onCancelExport}
             onClick={() => onCancelExport?.()}
           >
-            Cancel Export
+            {t('export.cancelExport')}
           </Button>
         ) : (
           <>
             {durationSeconds <= 0 ? (
-              <p className="kator-export__empty">Add media to the timeline to export.</p>
+              <p className="kator-export__empty">{t('export.emptyTimeline')}</p>
             ) : null}
             <Button
               size="md"
@@ -155,10 +157,10 @@ export function ExportDialog({
             >
               <DownloadIcon size={16} />
               {status === 'failed'
-                ? 'Retry Export'
+                ? t('export.retryExport')
                 : status === 'completed'
-                  ? 'Export again'
-                  : 'Export'}
+                  ? t('export.exportAgain')
+                  : t('export.action')}
             </Button>
             {status === 'completed' && exportState?.fileUrl ? (
               <LinkButton
@@ -168,7 +170,7 @@ export function ExportDialog({
                 download
               >
                 <DownloadIcon size={16} />
-                Download
+                {t('export.download')}
               </LinkButton>
             ) : null}
           </>
@@ -177,10 +179,10 @@ export function ExportDialog({
     >
       <div className="kator-export" data-running={running ? 'true' : undefined}>
         <label className="kator-export__field">
-          <span className="kator-section-label">File name</span>
+          <span className="kator-section-label">{t('export.fileName')}</span>
           <span className="kator-export__filename">
             <Input
-              ariaLabel="File name"
+              ariaLabel={t('export.fileName')}
               size="md"
               placeholder={project.projectName}
               value={name}
@@ -193,15 +195,15 @@ export function ExportDialog({
           </span>
         </label>
         <div className="kator-export__field">
-          <span className="kator-section-label">Export range</span>
+          <span className="kator-section-label">{t('export.rangeLabel')}</span>
           <Segmented
-            ariaLabel="Part to export"
+            ariaLabel={t('export.partAria')}
             size="lg"
             value={part}
             disabled={running}
             options={[
-              { value: 'whole', label: 'Whole timeline' },
-              { value: 'range', label: 'Custom range' },
+              { value: 'whole', label: t('export.wholeTimeline') },
+              { value: 'range', label: t('export.customRange') },
             ]}
             onChange={setPart}
           />
@@ -210,15 +212,15 @@ export function ExportDialog({
           <div className="kator-export__range" aria-describedby={rangeHint}>
             {(
               [
-                ['Start', start, setStart],
-                ['End', end, setEnd],
+                ['start', t('export.start'), t('export.setStartToPlayhead'), start, setStart],
+                ['end', t('export.end'), t('export.setEndToPlayhead'), end, setEnd],
               ] as const
-            ).map(([label, value, set]) => (
-              <label key={label} className="kator-export__field">
+            ).map(([edge, label, playheadTitle, value, set]) => (
+              <label key={edge} className="kator-export__field">
                 <span className="kator-section-label">{label}</span>
                 <span className="kator-export__time">
                   <Input
-                    ariaLabel={`${label} time`}
+                    ariaLabel={t('export.timeAria', { edge: label })}
                     size="md"
                     className="kator-num"
                     value={value}
@@ -229,26 +231,26 @@ export function ExportDialog({
                     size="sm"
                     variant="ghost"
                     disabled={running}
-                    title={`Set the ${label.toLowerCase()} to the playhead`}
+                    title={playheadTitle}
                     onClick={() => set(formatClock(playheadSeconds))}
                   >
-                    At playhead
+                    {t('export.atPlayhead')}
                   </Button>
                 </span>
               </label>
             ))}
             <span id={rangeHint} className="kator-sr-only">
-              Minutes and seconds
+              {t('export.minutesAndSeconds')}
             </span>
           </div>
         ) : null}
         <dl className="kator-kv-list kator-export__summary">
-          <dt>Picture</dt>
+          <dt>{t('export.picture')}</dt>
           <dd className="kator-num">
             {stage.width} × {stage.height}
-            {isReel ? ' · 9:16 Vertical' : ''}
+            {isReel ? t('export.verticalTag') : ''}
           </dd>
-          <dt>Timeline</dt>
+          <dt>{t('export.timeline')}</dt>
           <dd className="kator-num">
             {formatTimecode(
               secondsToRationalTime(
@@ -258,30 +260,28 @@ export function ExportDialog({
                 'round',
               ),
             )}
-            {` · ${Number.isInteger(fps) ? String(fps) : fps.toFixed(2)} fps`}
+            {` · ${t('header.fpsValue', { fps: Number.isInteger(fps) ? String(fps) : fps.toFixed(2) })}`}
           </dd>
-          <dt>Sound</dt>
-          <dd>{hasAudio ? 'Included' : 'None on the timeline'}</dd>
+          <dt>{t('export.sound')}</dt>
+          <dd>{hasAudio ? t('export.soundIncluded') : t('export.soundNone')}</dd>
         </dl>
         {error ? <InlineError>{error}</InlineError> : null}
         {running ? (
           <div role="status">
             <Progress
-              ariaLabel="Export progress"
-              label={pct >= 100 ? 'Checking the file' : 'Rendering'}
+              ariaLabel={t('export.progressAria')}
+              label={pct >= 100 ? t('export.checkingFile') : t('export.rendering')}
               value={pct}
             />
           </div>
         ) : null}
         {status === 'failed' ? (
-          <InlineError>{exportErrorText(exportState?.error)}</InlineError>
+          <InlineError>{exportErrorText(exportState?.error, locale)}</InlineError>
         ) : null}
-        {status === 'cancelled' ? (
-          <Notice tone="info">Export cancelled. Nothing was saved.</Notice>
-        ) : null}
+        {status === 'cancelled' ? <Notice tone="info">{t('export.cancelled')}</Notice> : null}
         {status === 'completed' ? (
           <div className="kator-export__result" role="status">
-            <StatusBadge tone="success" label="Exported" />
+            <StatusBadge tone="success" label={t('export.exported')} />
             {exportState?.fileUrl ? (
               <video
                 className="kator-export__player"
@@ -289,12 +289,12 @@ export function ExportDialog({
                 controls
                 preload="metadata"
                 playsInline
-                aria-label="Exported video"
+                aria-label={t('export.exportedVideoAria')}
               />
             ) : null}
             {exportState?.outputPath ? (
               <p className="kator-muted kator-export__path">
-                Also saved at {exportState.outputPath}
+                {t('export.savedAt', { path: exportState.outputPath })}
               </p>
             ) : null}
           </div>

@@ -13,6 +13,7 @@ import {
 } from './agent-client.js';
 import { readInjectedConnection } from './desktop-connection.js';
 import { getDesktopBridge } from './desktop-native.js';
+import { useI18n } from './i18n/index.js';
 import { AgentChatPanel, turnReply, type ChatTurnMessage } from './editor/AgentChatPanel.js';
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
 import { EditorShell } from './editor/EditorShell.js';
@@ -111,6 +112,12 @@ const PROVIDER_OPTIONS: readonly SelectOption<ProviderKind>[] = [
 ];
 
 export function App() {
+  const { t, locale } = useI18n();
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.title = locale === 'km' ? 'Kator — កាត់ត' : 'Kator — Phase 0 Workspace';
+    }
+  }, [locale]);
   const [selection, setSelection] = useState<{ provider: ProviderKind; model: string } | null>(
     null,
   );
@@ -1310,16 +1317,16 @@ export function App() {
   const agentActions = (
     <>
       <IconButton
-        aria-label="New chat"
-        title="New chat"
+        aria-label={t('agent.newChat')}
+        title={t('agent.newChat')}
         disabled={agentRunning || (chatMessages.length === 0 && !sessionSnap)}
         onClick={handleNewChat}
       >
         <NewChatIcon size={16} />
       </IconButton>
       <IconButton
-        aria-label="Connection settings"
-        title="Connection settings"
+        aria-label={t('agent.connectionSettings')}
+        title={t('agent.connectionSettings')}
         onClick={openAgentSettings}
       >
         <SlidersIcon size={16} />
@@ -1350,7 +1357,8 @@ export function App() {
       liveEvents={liveTurnEvents}
       turnStartedAtMs={turnStartedAtMs}
       rpcError={
-        rpcError ?? (mediaGrantError ? `Preview media unavailable: ${mediaGrantError}` : null)
+        rpcError ??
+        (mediaGrantError ? t('agent.previewMediaUnavailable', { error: mediaGrantError }) : null)
       }
       onProviderChange={(nextProvider) => {
         setSelection({ provider: nextProvider, model: nextProvider === 'mock' ? 'mock-v1' : '' });
@@ -1388,11 +1396,10 @@ export function App() {
   const reviewSlot = (
     <div className="kator-stack">
       {hasUnreconciled && projectSnap ? (
-        <div className="kator-proposal-card kator-stack" aria-label="Recovery reconciliation">
-          <StatusBadge tone="danger" label="Unreconciled recovery state" />
+        <div className="kator-proposal-card kator-stack" aria-label={t('review.recoveryAria')}>
+          <StatusBadge tone="danger" label={t('review.unreconciledBadge')} />
           <div className="kator-muted">
-            Writes are blocked until recovery journals ({projectSnap.unreconciledJournals.length})
-            are reconciled.
+            {t('review.unreconciledHint', { count: projectSnap.unreconciledJournals.length })}
           </div>
           <div className="kator-row">
             <Button
@@ -1408,7 +1415,7 @@ export function App() {
                   .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
               }}
             >
-              Rollback Recovery
+              {t('review.rollbackRecovery')}
             </Button>
             <Button
               size="sm"
@@ -1423,7 +1430,7 @@ export function App() {
                   .catch((e) => setRpcError(e instanceof Error ? e.message : String(e)));
               }}
             >
-              Complete Commit
+              {t('review.completeCommit')}
             </Button>
           </div>
         </div>
@@ -1465,10 +1472,13 @@ export function App() {
       />
 
       {projectSnap && projectSnap.checkpoints.length > 0 ? (
-        <section className="kator-checkpoints" aria-label="Checkpoints">
+        <section
+          className="kator-checkpoints"
+          aria-label={t('review.checkpoints', { count: projectSnap.checkpoints.length })}
+        >
           <div className="kator-checkpoints__header">
             <span className="kator-section-label">
-              Checkpoints ({projectSnap.checkpoints.length})
+              {t('review.checkpoints', { count: projectSnap.checkpoints.length })}
             </span>
             {projectSnap.checkpoints.length > 8 ? (
               <Button
@@ -1476,7 +1486,7 @@ export function App() {
                 variant="ghost"
                 onClick={() => setShowAllCheckpoints((prev) => !prev)}
               >
-                {showAllCheckpoints ? 'Show recent' : 'Show all'}
+                {showAllCheckpoints ? t('review.showRecent') : t('review.showAll')}
               </Button>
             ) : null}
           </div>
@@ -1490,7 +1500,9 @@ export function App() {
                 <div key={cp.checkpointId} className="kator-checkpoints__row">
                   <span className="kator-num kator-checkpoints__rev">
                     {cp.revisionId}
-                    {isCurrent ? <span className="kator-muted"> · current</span> : null}
+                    {isCurrent ? (
+                      <span className="kator-muted">{t('review.currentCheckpoint')}</span>
+                    ) : null}
                   </span>
                   <Button
                     size="sm"
@@ -1503,7 +1515,7 @@ export function App() {
                       void handleRestoreRevision(cp.revisionId);
                     }}
                   >
-                    Restore
+                    {t('common.restore')}
                   </Button>
                 </div>
               );
@@ -1647,15 +1659,15 @@ export function App() {
   );
 
   const agentBusyReason = agentRunning
-    ? 'Stop or wait for the current agent turn before changing connection settings.'
+    ? t('settings.agents.busyTurn')
     : pendingEdits > 0 || mutationInFlightRef.current || editQueueRef.current.length > 0
-      ? 'Wait for pending edits to finish saving before changing connection settings.'
+      ? t('settings.agents.busyEdits')
       : exportState.status === 'running' || Boolean(exportJobId)
-        ? 'Wait for the export to finish or cancel it before changing connection settings.'
+        ? t('settings.agents.busyExport')
         : importProgress !== null
-          ? 'Wait for the media import to finish before changing connection settings.'
+          ? t('settings.agents.busyImport')
           : hasUnreconciled
-            ? 'Reconcile recovery state before changing connection settings.'
+            ? t('settings.agents.busyRecovery')
             : null;
 
   const agentSettingsConfig: AgentSettingsConfig = {
@@ -1730,12 +1742,11 @@ export function App() {
       onRedo={stableRedo}
       onSubmitEdit={stableSubmitEdit}
       editingDisabled={!client || !projectSnap || hasUnreconciled}
-      editError={
-        editError ??
-        (hasUnreconciled ? 'Editing is paused until the interrupted operation is resolved.' : null)
-      }
+      editError={editError ?? (hasUnreconciled ? t('shell.editingPausedRecovery') : null)}
       serverStatusLabel={
-        projectSnap ? `Server: connected (${activeRevision})` : 'Server: disconnected'
+        projectSnap
+          ? t('header.connectionConnected', { revision: activeRevision })
+          : t('header.connectionDisconnected')
       }
       connected={Boolean(projectSnap)}
       pendingEdits={pendingEdits}

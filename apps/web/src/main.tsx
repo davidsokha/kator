@@ -5,6 +5,7 @@ import './ui/primitives.css';
 import './editor/editor.css';
 import './editor/reel.css';
 import { App } from './App.js';
+import { I18nProvider, useLocalePreference } from './i18n/index.js';
 import { isDevGalleryRequested } from './ui/gallery/route.js';
 import {
   isDevLocalAiPrototypeRequested,
@@ -35,18 +36,27 @@ const showGallery = DevGallery !== null && isDevGalleryRequested(search, import.
 const showLocalAi =
   DevLocalAiPrototype !== null && isDevLocalAiPrototypeRequested(search, import.meta.env.DEV);
 
+function Root() {
+  const { preference, resolvedLocale, setPreference } = useLocalePreference();
+  return (
+    <I18nProvider locale={resolvedLocale} preference={preference} setPreference={setPreference}>
+      {showLocalAi && DevLocalAiPrototype ? (
+        <Suspense fallback={null}>
+          <DevLocalAiPrototype initialScene={prototypeSceneFromSearch(search)} />
+        </Suspense>
+      ) : showGallery && DevGallery ? (
+        <Suspense fallback={null}>
+          <DevGallery />
+        </Suspense>
+      ) : (
+        <App />
+      )}
+    </I18nProvider>
+  );
+}
+
 createRoot(rootElement).render(
   <StrictMode>
-    {showLocalAi && DevLocalAiPrototype ? (
-      <Suspense fallback={null}>
-        <DevLocalAiPrototype initialScene={prototypeSceneFromSearch(search)} />
-      </Suspense>
-    ) : showGallery && DevGallery ? (
-      <Suspense fallback={null}>
-        <DevGallery />
-      </Suspense>
-    ) : (
-      <App />
-    )}
+    <Root />
   </StrictMode>,
 );

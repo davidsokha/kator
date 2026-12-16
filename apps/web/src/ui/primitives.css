@@ -18,6 +18,11 @@ body,
   line-height: 1.4;
 }
 
+:root:lang(km) body,
+:root:lang(km) #root {
+  line-height: var(--kator-line-height-ui);
+}
+
 /* Browsers give form controls a font of their own. */
 button,
 input,

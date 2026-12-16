@@ -18,6 +18,13 @@ import {
   type TranscriptSourceChoice,
   type TranscriptSummary,
 } from '../agent-client.js';
+import {
+  translate,
+  truncateGraphemes,
+  useI18n,
+  type MessageKey,
+  type SupportedLocale,
+} from '../i18n/index.js';
 import { CaptionsIcon } from '../ui/icons.js';
 import {
   Button,
@@ -61,68 +68,68 @@ export interface TranscriptApi {
 
 const PAGE = 100;
 
-const ERROR_TEXT: Readonly<Record<string, string>> = {
-  ASSET_NOT_FOUND: 'That video is not in the project any more.',
-  SUBTITLE_FILE_UNAVAILABLE: 'That file could not be read.',
-  SUBTITLE_FILE_TOO_LARGE: 'That file is too large to be a subtitle file.',
-  SUBTITLE_ENCODING_UNSUPPORTED:
-    'That file is not saved as UTF-8 or UTF-16 text. Save it as UTF-8 and choose it again.',
-  SUBTITLE_FORMAT_UNSUPPORTED: 'Choose an .srt, .vtt or .ass file.',
-  SUBTITLE_FORMAT_INVALID: 'That file does not look like a subtitle file.',
-  SUBTITLE_NO_CUES: 'No subtitles were found in that file.',
-  SUBTITLE_OFFSET_INVALID: 'The time shift must be a whole number of milliseconds, up to a day.',
-  SUBTITLE_STREAM_NOT_FOUND: 'That track is not in the video.',
-  SUBTITLE_STREAM_UNSUPPORTED:
-    'That track holds pictures of text (as on a disc), which Kator cannot read.',
-  SUBTITLE_EXTRACTION_FAILED: 'Kator could not read that track.',
-  SUBTITLE_EXTRACTION_TIMEOUT: 'Reading that track took too long and was stopped.',
-  REVIEW_TRANSCRIPT_STALE:
-    'The video or subtitle file changed since this transcript was read, so it is read-only. Read it again to continue.',
-  REVIEW_VERSION_CONFLICT:
-    'This review changed somewhere else. It was reloaded: repeat your change.',
-  REVIEW_UNSUPPORTED_VERSION: 'This review was saved by a newer version of Kator.',
-  REVIEW_STORAGE_UNAVAILABLE: 'The review could not be saved on this computer.',
-  REVIEW_BASE_MISMATCH: 'This review belongs to a different version of the transcript.',
-  REVIEW_INVALID: 'That change could not be saved.',
-  REVIEW_TRANSCRIPT_NOT_FOUND: 'That transcript is not available any more. Read it again.',
+const ERROR_TEXT_KEYS: Readonly<Record<string, MessageKey>> = {
+  ASSET_NOT_FOUND: 'transcript.error.ASSET_NOT_FOUND',
+  SUBTITLE_FILE_UNAVAILABLE: 'transcript.error.SUBTITLE_FILE_UNAVAILABLE',
+  SUBTITLE_FILE_TOO_LARGE: 'transcript.error.SUBTITLE_FILE_TOO_LARGE',
+  SUBTITLE_ENCODING_UNSUPPORTED: 'transcript.error.SUBTITLE_ENCODING_UNSUPPORTED',
+  SUBTITLE_FORMAT_UNSUPPORTED: 'transcript.error.SUBTITLE_FORMAT_UNSUPPORTED',
+  SUBTITLE_FORMAT_INVALID: 'transcript.error.SUBTITLE_FORMAT_INVALID',
+  SUBTITLE_NO_CUES: 'transcript.error.SUBTITLE_NO_CUES',
+  SUBTITLE_OFFSET_INVALID: 'transcript.error.SUBTITLE_OFFSET_INVALID',
+  SUBTITLE_STREAM_NOT_FOUND: 'transcript.error.SUBTITLE_STREAM_NOT_FOUND',
+  SUBTITLE_STREAM_UNSUPPORTED: 'transcript.error.SUBTITLE_STREAM_UNSUPPORTED',
+  SUBTITLE_EXTRACTION_FAILED: 'transcript.error.SUBTITLE_EXTRACTION_FAILED',
+  SUBTITLE_EXTRACTION_TIMEOUT: 'transcript.error.SUBTITLE_EXTRACTION_TIMEOUT',
+  REVIEW_TRANSCRIPT_STALE: 'transcript.error.REVIEW_TRANSCRIPT_STALE',
+  REVIEW_VERSION_CONFLICT: 'transcript.error.REVIEW_VERSION_CONFLICT',
+  REVIEW_UNSUPPORTED_VERSION: 'transcript.error.REVIEW_UNSUPPORTED_VERSION',
+  REVIEW_STORAGE_UNAVAILABLE: 'transcript.error.REVIEW_STORAGE_UNAVAILABLE',
+  REVIEW_BASE_MISMATCH: 'transcript.error.REVIEW_BASE_MISMATCH',
+  REVIEW_INVALID: 'transcript.error.REVIEW_INVALID',
+  REVIEW_TRANSCRIPT_NOT_FOUND: 'transcript.error.REVIEW_TRANSCRIPT_NOT_FOUND',
 };
 
 /** Plain-language text for a refused call, never the server's own wording or any path. */
-export function describeTranscriptError(error: unknown): string {
+export function describeTranscriptError(error: unknown, locale: SupportedLocale = 'en'): string {
   if (error instanceof KatorRpcError) {
-    return ERROR_TEXT[error.code] ?? 'That did not work. Try again.';
+    const key = ERROR_TEXT_KEYS[error.code];
+    return key ? translate(locale, key) : translate(locale, 'common.genericError');
   }
-  return 'That did not work. Try again.';
+  return translate(locale, 'common.genericError');
 }
 
-const STATUS_LABEL: Readonly<Record<TranscriptStatus, string | null>> = {
+const STATUS_LABEL_KEYS: Readonly<Record<TranscriptStatus, MessageKey | null>> = {
   current: null,
-  'asset-changed': 'Video changed',
-  'asset-missing': 'Video removed',
-  'source-file-changed': 'File changed',
-  'source-file-missing': 'File missing',
+  'asset-changed': 'transcript.status.assetChanged',
+  'asset-missing': 'transcript.status.assetMissing',
+  'source-file-changed': 'transcript.status.fileChanged',
+  'source-file-missing': 'transcript.status.fileMissing',
 };
 
-function sourceName(summary: TranscriptSummary): string {
+function sourceName(summary: TranscriptSummary, t: ReturnType<typeof useI18n>['t']): string {
   return summary.origin.kind === 'external-file'
     ? summary.origin.sourceName
-    : `Track ${String(summary.origin.streamIndex)}`;
+    : t('transcript.trackLabel', { index: summary.origin.streamIndex });
 }
 
 function snippet(text: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  return [...flat].length > 28 ? `${[...flat].slice(0, 27).join('')}…` : flat;
+  return truncateGraphemes(text, 28);
 }
 
-function optionLabel(option: OverlapResolution, overlap: UnresolvedOverlap): string {
-  if (option.kind === 'join') return 'Join them as one subtitle on two lines';
+function optionLabel(
+  option: OverlapResolution,
+  overlap: UnresolvedOverlap,
+  t: ReturnType<typeof useI18n>['t'],
+): string {
+  if (option.kind === 'join') return t('transcript.opt.join');
   const target = option.target === overlap.earlier.id ? overlap.earlier : overlap.later;
   const first = target === overlap.earlier;
   const quoted = `“${snippet(target.text)}”`;
-  if (option.kind === 'skip') return `Leave out ${quoted}`;
+  if (option.kind === 'skip') return t('transcript.opt.skip', { quoted });
   return first
-    ? `Shorten ${quoted} to end at ${formatClock(overlap.later.startMs / 1000, 2)}`
-    : `Start ${quoted} at ${formatClock(overlap.earlier.endMs / 1000, 2)}`;
+    ? t('transcript.opt.shortenEnd', { quoted, time: formatClock(overlap.later.startMs / 1000, 2) })
+    : t('transcript.opt.startAt', { quoted, time: formatClock(overlap.earlier.endMs / 1000, 2) });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -142,6 +149,7 @@ function ReadSubtitles({
   readonly onAssetChange: (assetId: string) => void;
   readonly onAcquired: (transcriptId: string) => void;
 }) {
+  const { locale, t } = useI18n();
   const videos = project.media.filter((item) => item.kind !== 'image');
   const [tracks, setTracks] = useState<readonly SubtitleSource[] | null>(null);
   const [track, setTrack] = useState<number | null>(null);
@@ -182,7 +190,7 @@ function ReadSubtitles({
       setShift('');
       onAcquired(out.transcript.transcriptId);
     } catch (err) {
-      setError(describeTranscriptError(err));
+      setError(describeTranscriptError(err, locale));
     } finally {
       setBusy(null);
     }
@@ -193,11 +201,11 @@ function ReadSubtitles({
   return (
     <div className="kator-transcript__group">
       {videos.length === 0 ? (
-        <p className="kator-inspector-hint">Import a video first, then read its subtitles here.</p>
+        <p className="kator-inspector-hint">{t('transcript.importVideoFirst')}</p>
       ) : (
         <>
           <label className="kator-transcript__field">
-            <span className="kator-section-label">For this video</span>
+            <span className="kator-section-label">{t('transcript.forThisVideo')}</span>
             <select
               className="kator-input"
               value={assetId}
@@ -222,18 +230,18 @@ function ReadSubtitles({
               }}
             >
               <CaptionsIcon size={14} />
-              Subtitle file…
+              {t('transcript.subtitleFileBtn')}
             </Button>
           </div>
 
           <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
-            <legend className="kator-section-label">Tracks inside the video</legend>
+            <legend className="kator-section-label">{t('transcript.tracksInVideo')}</legend>
             {tracks === null ? (
               <p className="kator-inspector-hint" role="status">
-                Looking for subtitle tracks…
+                {t('transcript.lookingForTracks')}
               </p>
             ) : tracks.length === 0 ? (
-              <p className="kator-inspector-hint">This video has no subtitle tracks.</p>
+              <p className="kator-inspector-hint">{t('transcript.noSubtitleTracks')}</p>
             ) : (
               tracks.map((item) => (
                 <label key={item.index} className="kator-transcript__track">
@@ -245,14 +253,16 @@ function ReadSubtitles({
                     onChange={() => setTrack(item.index)}
                   />
                   <span>
-                    Track {item.index}
+                    {t('transcript.trackLabel', { index: item.index })}
                     {item.language ? ` · ${item.language}` : ''}
-                    {item.default ? ' · default' : ''}
-                    {item.forced ? ' · forced' : ''}
+                    {item.default ? ` · ${t('transcript.trackDefault')}` : ''}
+                    {item.forced ? ` · ${t('transcript.trackForced')}` : ''}
                   </span>
                   {!item.supported ? (
                     <span className="kator-muted">
-                      {item.class === 'bitmap' ? 'Pictures of text' : 'Not supported'}
+                      {item.class === 'bitmap'
+                        ? t('transcript.trackBitmap')
+                        : t('transcript.trackUnsupported')}
                     </span>
                   ) : null}
                 </label>
@@ -264,7 +274,7 @@ function ReadSubtitles({
                 disabled={track === null}
                 onClick={() => void read({ kind: 'embedded', streamIndex: track! }, 'track')}
               >
-                Read this track
+                {t('transcript.readThisTrack')}
               </Button>
             ) : null}
           </fieldset>
@@ -272,7 +282,7 @@ function ReadSubtitles({
       )}
       {busy ? (
         <p className="kator-inspector-hint" role="status">
-          Reading subtitles…
+          {t('transcript.readingSubtitles')}
         </p>
       ) : null}
       {error && !picking ? <InlineError>{error}</InlineError> : null}
@@ -282,14 +292,14 @@ function ReadSubtitles({
         onClose={() => {
           if (busy === null) setPicking(false);
         }}
-        title="Choose a subtitle file"
-        description="Kator reads the file and never changes it. The video's own picture is not touched."
+        title={t('transcript.pickerTitle')}
+        description={t('transcript.pickerDesc')}
         size="lg"
         className="kator-browser-dialog kator-import-dialog"
         footer={
           <>
             <span className="kator-modal__spacer" role="status">
-              {busy ? 'Reading…' : ''}
+              {busy ? t('transcript.readingShort') : ''}
             </span>
             <Button
               variant="primary"
@@ -306,7 +316,7 @@ function ReadSubtitles({
                 )
               }
             >
-              Read subtitles
+              {t('transcript.readSubtitlesBtn')}
             </Button>
           </>
         }
@@ -320,9 +330,9 @@ function ReadSubtitles({
         />
         <div className="kator-transcript__options">
           <label className="kator-transcript__field">
-            <span className="kator-section-label">Language (optional)</span>
+            <span className="kator-section-label">{t('transcript.languageOptional')}</span>
             <Input
-              ariaLabel="Language"
+              ariaLabel={t('transcript.languageAria')}
               placeholder="zh, en, km…"
               value={language}
               onValueChange={setLanguage}
@@ -330,9 +340,9 @@ function ReadSubtitles({
             />
           </label>
           <label className="kator-transcript__field">
-            <span className="kator-section-label">Shift times by (milliseconds)</span>
+            <span className="kator-section-label">{t('transcript.shiftLabel')}</span>
             <Input
-              ariaLabel="Shift times by milliseconds"
+              ariaLabel={t('transcript.shiftAria')}
               placeholder="0"
               value={shift}
               onValueChange={setShift}
@@ -340,7 +350,9 @@ function ReadSubtitles({
             />
           </label>
         </div>
-        {!shiftOk ? <InlineError>{ERROR_TEXT['SUBTITLE_OFFSET_INVALID']}</InlineError> : null}
+        {!shiftOk ? (
+          <InlineError>{t('transcript.error.SUBTITLE_OFFSET_INVALID')}</InlineError>
+        ) : null}
         {error ? <InlineError>{error}</InlineError> : null}
       </Modal>
     </div>
@@ -378,6 +390,7 @@ function CueRow({
   readonly onStatus: (cueId: string, status: CueReviewStatus) => void;
   readonly onReset: (cueId: string) => void;
 }) {
+  const { t } = useI18n();
   const language = tag ?? undefined;
   return (
     <li className="kator-transcript__cue" data-status={status}>
@@ -388,19 +401,23 @@ function CueRow({
         {status !== 'unreviewed' ? (
           <StatusBadge
             tone={status === 'reviewed' ? 'success' : 'neutral'}
-            label={status === 'reviewed' ? 'Reviewed' : 'Skipped'}
+            label={
+              status === 'reviewed'
+                ? t('transcript.cue.reviewedBadge')
+                : t('transcript.cue.skippedBadge')
+            }
           />
         ) : null}
       </div>
       {edited ? (
         <p className="kator-transcript__original kator-muted" lang={language}>
-          <span className="kator-section-label">As read</span> {acquired}
+          <span className="kator-section-label">{t('transcript.cue.asRead')}</span> {acquired}
         </p>
       ) : null}
       <textarea
         key={`${cueId}:${text}`}
         className="kator-input kator-transcript__text"
-        aria-label={`Text at ${formatClock(start, 2)}`}
+        aria-label={t('transcript.cue.textAtAria', { time: formatClock(start, 2) })}
         defaultValue={text}
         rows={Math.min(4, Math.max(1, text.split('\n').length))}
         disabled={readOnly}
@@ -417,7 +434,7 @@ function CueRow({
           disabled={readOnly}
           onPressedChange={(on) => onStatus(cueId, on ? 'reviewed' : 'unreviewed')}
         >
-          Reviewed
+          {t('transcript.cue.reviewedBadge')}
         </ToggleButton>
         <ToggleButton
           size="sm"
@@ -426,11 +443,11 @@ function CueRow({
           disabled={readOnly}
           onPressedChange={(on) => onStatus(cueId, on ? 'rejected' : 'unreviewed')}
         >
-          Skip
+          {t('transcript.cue.skipBtn')}
         </ToggleButton>
         {edited || status !== 'unreviewed' ? (
           <Button size="sm" variant="ghost" disabled={readOnly} onClick={() => onReset(cueId)}>
-            Reset
+            {t('transcript.cue.resetBtn')}
           </Button>
         ) : null}
       </div>
@@ -453,6 +470,7 @@ export interface TranscriptPanelProps {
  * subtitles. Reading and reviewing never change the project; adding is one ordinary subtitle edit.
  */
 export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: TranscriptPanelProps) {
+  const { locale, t, tPlural } = useI18n();
   const firstVideo = project.media.find((item) => item.kind === 'video') ?? project.media[0];
   const [assetId, setAssetId] = useState(firstVideo?.id ?? '');
   const [list, setList] = useState<readonly TranscriptSummary[] | null>(null);
@@ -479,9 +497,9 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
       setList(await api.list());
       setListError(null);
     } catch (err) {
-      setListError(describeTranscriptError(err));
+      setListError(describeTranscriptError(err, locale));
     }
-  }, [api]);
+  }, [api, locale]);
   useEffect(() => {
     void refreshList();
   }, [refreshList]);
@@ -500,10 +518,10 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
       } catch (err) {
         if (loadRequest.current !== mine) return;
         setLoaded(null);
-        setLoadError(describeTranscriptError(err));
+        setLoadError(describeTranscriptError(err, locale));
       }
     },
-    [api],
+    [api, locale],
   );
   useEffect(() => {
     setShown(PAGE);
@@ -533,7 +551,7 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
       const out = await api.saveReview(transcript.transcriptId, loaded.review.version, edits);
       setLoaded({ ...loaded, review: out.review });
     } catch (err) {
-      setNotice(describeTranscriptError(err));
+      setNotice(describeTranscriptError(err, locale));
       // A conflict or a changed source: show what is stored now.
       void load(transcript.transcriptId);
     } finally {
@@ -610,11 +628,11 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
   const addCount = application?.result.added.length ?? 0;
   const blockedBy = application
     ? application.result.unresolved.length > 0
-      ? `${String(application.result.unresolved.length)} overlap${application.result.unresolved.length === 1 ? '' : 's'} to decide`
+      ? tPlural('transcript.blocked.overlaps', application.result.unresolved.length)
       : application.result.tooMany
-        ? 'More than 1000 subtitles'
+        ? t('transcript.blocked.tooMany')
         : application.result.rejected.length > 0
-          ? 'A choice could not be applied'
+          ? t('transcript.blocked.rejected')
           : null
     : null;
 
@@ -630,8 +648,13 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
     try {
       await onSubmitEdit(plan);
       const decided = application.result.resolutions.length;
+      const overlapText = decided ? tPlural('transcript.addedOverlap', decided) : '';
       setApplyNotice(
-        `Added ${String(addCount)} ${addCount === 1 ? 'subtitle' : 'subtitles'}${decided ? `, deciding ${String(decided)} ${decided === 1 ? 'overlap' : 'overlaps'}` : ''}. Undo takes them back.`,
+        t('transcript.addedNoticeWorded', {
+          added: addCount,
+          unit: tPlural('transcript.addedUnit', addCount),
+          overlaps: overlapText,
+        }),
       );
       setResolutions({});
     } catch (err) {
@@ -643,7 +666,7 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
 
   return (
     <div className="kator-transcript">
-      <InspectorSection title="Read subtitles">
+      <InspectorSection title={t('transcript.section.readSubtitles')} storageKey="Read subtitles">
         <ReadSubtitles
           project={project}
           api={api}
@@ -658,18 +681,16 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
         />
       </InspectorSection>
 
-      <InspectorSection title="Transcripts">
+      <InspectorSection title={t('transcript.section.transcripts')} storageKey="Transcripts">
         {listError ? <InlineError>{listError}</InlineError> : null}
         {list && list.length === 0 ? (
-          <EmptyState
-            title="No transcripts yet"
-            description="Read a subtitle file or a track from a video. The original text is kept as read."
-          />
+          <EmptyState title={t('transcript.emptyTitle')} description={t('transcript.emptyDesc')} />
         ) : null}
         {list && list.length > 0 ? (
-          <ul className="kator-transcript__list" aria-label="Transcripts">
+          <ul className="kator-transcript__list" aria-label={t('transcript.listAria')}>
             {list.map((item) => {
-              const label = STATUS_LABEL[item.status];
+              const labelKey = STATUS_LABEL_KEYS[item.status];
+              const label = labelKey ? t(labelKey) : null;
               const media = project.media.find((entry) => entry.id === item.assetId);
               return (
                 <li key={item.transcriptId}>
@@ -679,9 +700,10 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
                     aria-pressed={selectedId === item.transcriptId}
                     onClick={() => setSelectedId(item.transcriptId)}
                   >
-                    <span className="kator-transcript__item-name">{sourceName(item)}</span>
+                    <span className="kator-transcript__item-name">{sourceName(item, t)}</span>
                     <span className="kator-muted">
-                      {media?.name ?? 'Removed video'} · {String(item.cueCount)} lines
+                      {media?.name ?? t('transcript.removedVideo')} ·{' '}
+                      {tPlural('transcript.linesCount', item.cueCount)}
                       {item.language.tag ? ` · ${item.language.tag}` : ''}
                     </span>
                     {label ? <StatusBadge tone="warning" label={label} /> : null}
@@ -697,26 +719,32 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
 
       {transcript ? (
         <>
-          <InspectorSection title="Review">
+          <InspectorSection title={t('transcript.section.review')} storageKey="Review">
             {status !== 'current' ? (
               <Notice tone="warning">
                 {status === 'asset-changed' || status === 'asset-missing'
-                  ? 'The video changed or was removed since this was read. '
-                  : 'The subtitle file changed or moved since this was read. '}
-                Your review is kept, but nothing more can be changed or added until you read it
-                again.
+                  ? t('transcript.staleAssetNotice')
+                  : t('transcript.staleFileNotice')}
               </Notice>
             ) : null}
             <p className="kator-inspector-hint" role="status">
-              {counts.reviewed} of {counts.total} reviewed
-              {counts.skipped ? ` · ${String(counts.skipped)} skipped` : ''}
+              {counts.skipped
+                ? t('transcript.reviewProgressSkipped', {
+                    reviewed: counts.reviewed,
+                    total: counts.total,
+                    skipped: counts.skipped,
+                  })
+                : t('transcript.reviewProgress', {
+                    reviewed: counts.reviewed,
+                    total: counts.total,
+                  })}
             </p>
-            <div className="kator-script-bar" role="group" aria-label="Show lines">
+            <div className="kator-script-bar" role="group" aria-label={t('captions.showLinesAria')}>
               {(
                 [
-                  ['all', `All ${String(counts.total)}`],
-                  ['todo', `${String(counts.todo)} to review`],
-                  ['skipped', `${String(counts.skipped)} skipped`],
+                  ['all', t('transcript.filterAll', { count: counts.total })],
+                  ['todo', t('transcript.filterTodo', { count: counts.todo })],
+                  ['skipped', t('transcript.filterSkipped', { count: counts.skipped })],
                 ] as const
               ).map(([id, label]) => (
                 <ToggleButton
@@ -733,7 +761,7 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
               ))}
             </div>
             {notice ? <InlineError>{notice}</InlineError> : null}
-            <ul className="kator-transcript__cues" aria-label="Transcript lines">
+            <ul className="kator-transcript__cues" aria-label={t('transcript.linesListAria')}>
               {rows.slice(0, shown).map((item) => (
                 <CueRow
                   key={item.cue.cueId}
@@ -754,25 +782,30 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
             </ul>
             {rows.length > shown ? (
               <Button size="sm" variant="ghost" onClick={() => setShown(shown + PAGE)}>
-                Show {Math.min(PAGE, rows.length - shown)} more of {rows.length - shown}
+                {t('transcript.showMore', {
+                  shown: Math.min(PAGE, rows.length - shown),
+                  remaining: rows.length - shown,
+                })}
               </Button>
             ) : null}
-            {rows.length === 0 ? <p className="kator-inspector-hint">Nothing here.</p> : null}
+            {rows.length === 0 ? (
+              <p className="kator-inspector-hint">{t('transcript.nothingHere')}</p>
+            ) : null}
           </InspectorSection>
 
-          <InspectorSection title="Add to subtitles">
+          <InspectorSection
+            title={t('transcript.section.addToSubtitles')}
+            storageKey="Add to subtitles"
+          >
             {status !== 'current' ? (
-              <p className="kator-inspector-hint">Read the transcript again to add its lines.</p>
+              <p className="kator-inspector-hint">{t('transcript.readAgainToAdd')}</p>
             ) : placements.length === 0 ? (
-              <p className="kator-inspector-hint">
-                Put this video on the timeline to add its lines as subtitles. Lines map to where the
-                video plays.
-              </p>
+              <p className="kator-inspector-hint">{t('transcript.putVideoOnTimeline')}</p>
             ) : (
               <>
                 {placements.length > 1 ? (
                   <fieldset className="kator-transcript__tracks">
-                    <legend className="kator-section-label">Where it plays</legend>
+                    <legend className="kator-section-label">{t('transcript.whereItPlays')}</legend>
                     {placements.map((placement) => (
                       <label key={placement.clipId} className="kator-transcript__track">
                         <input
@@ -786,7 +819,10 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
                           }}
                         />
                         <span>
-                          {placement.label} · from {formatClock(placement.startSeconds, 1)}
+                          {t('transcript.placementFrom', {
+                            label: placement.label,
+                            time: formatClock(placement.startSeconds, 1),
+                          })}
                         </span>
                       </label>
                     ))}
@@ -795,60 +831,64 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
                 {application ? (
                   <>
                     <p className="kator-inspector-hint" role="status">
-                      {addCount} {addCount === 1 ? 'subtitle' : 'subtitles'} would be added
+                      {tPlural('transcript.summaryAdd', addCount)}
                       {application.skipped.some((item) => item.reason === 'outside-clips')
-                        ? ` · ${String(application.skipped.filter((item) => item.reason === 'outside-clips').length)} fall outside the part of the video you use`
+                        ? ` · ${t('transcript.summaryOutside', {
+                            count: application.skipped.filter(
+                              (item) => item.reason === 'outside-clips',
+                            ).length,
+                          })}`
                         : ''}
                       {application.skipped.some((item) => item.reason === 'already-applied')
-                        ? ` · ${String(application.skipped.filter((item) => item.reason === 'already-applied').length)} already added`
+                        ? ` · ${t('transcript.summaryAlready', {
+                            count: application.skipped.filter(
+                              (item) => item.reason === 'already-applied',
+                            ).length,
+                          })}`
                         : ''}
                       {application.unreviewed
-                        ? ` · ${String(application.unreviewed)} not reviewed yet`
+                        ? ` · ${t('transcript.summaryUnreviewed', {
+                            count: application.unreviewed,
+                          })}`
                         : ''}
                       {application.rejected
-                        ? ` · ${String(application.rejected)} skipped in review`
+                        ? ` · ${t('transcript.summarySkipped', { count: application.rejected })}`
                         : ''}
                     </p>
                     {application.unreviewed > 0 ? (
-                      <p className="kator-inspector-hint">
-                        Only lines marked Reviewed are added. Check a line, then press Reviewed.
-                      </p>
+                      <p className="kator-inspector-hint">{t('transcript.reviewedHint')}</p>
                     ) : null}
                     {application.candidates.some((item) => item.notes.length > 0) ? (
-                      <p className="kator-inspector-hint">
-                        Times are rounded outward to whole frames. Some lines were cut to the clip's
-                        edges or lengthened to 0.1 s.
-                      </p>
+                      <p className="kator-inspector-hint">{t('transcript.roundingHint')}</p>
                     ) : null}
                     {application.leftOut.length > 0 ? (
                       <Notice tone="warning">
-                        {application.leftOut.length}{' '}
-                        {application.leftOut.length === 1 ? 'line is' : 'lines are'} left out
-                        because the subtitle font cannot draw{' '}
-                        {application.leftOut.length === 1 ? 'its' : 'their'} text (for example
-                        Chinese) or it cannot be used as it is. Write the text in the review above
-                        to include {application.leftOut.length === 1 ? 'it' : 'them'}.
+                        {tPlural('transcript.leftOut', application.leftOut.length)}
                       </Notice>
                     ) : null}
                     {application.result.unresolved.map((overlap) => (
                       <fieldset key={overlap.key} className="kator-transcript__overlap">
-                        <legend className="kator-section-label">Two lines overlap</legend>
+                        <legend className="kator-section-label">
+                          {t('transcript.overlapLegend')}
+                        </legend>
                         <p className="kator-inspector-hint">
                           <span className="kator-num">
                             {formatClock(overlap.earlier.startMs / 1000, 2)}
                           </span>{' '}
                           “{snippet(overlap.earlier.text)}”
-                          {overlap.earlier.isNew ? '' : ' (already in your subtitles)'}
+                          {overlap.earlier.isNew ? '' : t('transcript.alreadyInSubtitles')}
                           <br />
                           <span className="kator-num">
                             {formatClock(overlap.later.startMs / 1000, 2)}
                           </span>{' '}
                           “{snippet(overlap.later.text)}”
-                          {overlap.later.isNew ? '' : ' (already in your subtitles)'}
+                          {overlap.later.isNew ? '' : t('transcript.alreadyInSubtitles')}
                         </p>
                         <select
                           className="kator-input"
-                          aria-label={`How to resolve the overlap at ${formatClock(overlap.later.startMs / 1000, 2)}`}
+                          aria-label={t('transcript.resolveOverlapAria', {
+                            time: formatClock(overlap.later.startMs / 1000, 2),
+                          })}
                           value={
                             resolutions[overlap.key] ? JSON.stringify(resolutions[overlap.key]) : ''
                           }
@@ -862,29 +902,23 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
                             setResolutions(next);
                           }}
                         >
-                          <option value="">Choose what to do…</option>
+                          <option value="">{t('transcript.chooseWhatToDo')}</option>
                           {overlap.options.map((option) => (
                             <option key={JSON.stringify(option)} value={JSON.stringify(option)}>
-                              {optionLabel(option, overlap)}
+                              {optionLabel(option, overlap, t)}
                             </option>
                           ))}
                         </select>
                       </fieldset>
                     ))}
                     {application.result.rejected.length > 0 ? (
-                      <InlineError>
-                        That choice cannot be used here: it would leave a subtitle under 0.1 s or
-                        too long. Choose another.
-                      </InlineError>
+                      <InlineError>{t('transcript.rejectedDetail')}</InlineError>
                     ) : null}
                     {application.result.tooMany ? (
-                      <InlineError>
-                        A subtitle track holds at most 1000 subtitles. Skip some lines in the review
-                        first.
-                      </InlineError>
+                      <InlineError>{t('transcript.tooManyDetail')}</InlineError>
                     ) : null}
                     {track?.locked ? (
-                      <p className="kator-inspector-hint">Unlock the subtitle track first.</p>
+                      <p className="kator-inspector-hint">{t('transcript.unlockTrackFirst')}</p>
                     ) : null}
                     <div className="kator-transcript__row">
                       <Button
@@ -900,8 +934,8 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
                         onClick={() => void add()}
                       >
                         {addCount === 0
-                          ? 'Add to subtitles'
-                          : `Add ${String(addCount)} ${addCount === 1 ? 'subtitle' : 'subtitles'}`}
+                          ? t('transcript.section.addToSubtitles')
+                          : tPlural('transcript.addCountBtn', addCount)}
                       </Button>
                       {blockedBy ? <span className="kator-muted">{blockedBy}</span> : null}
                     </div>

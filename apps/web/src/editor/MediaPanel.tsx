@@ -5,6 +5,7 @@ import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { useI18n } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
   AudioWaveformIcon,
@@ -58,11 +59,15 @@ export interface MediaPanelProps {
 
 type MediaKindFilter = 'all' | 'video' | 'image' | 'audio';
 
-const MEDIA_FILTERS: readonly { readonly id: MediaKindFilter; readonly label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'video', label: 'Video' },
-  { id: 'image', label: 'Image' },
-  { id: 'audio', label: 'Audio' },
+const MEDIA_FILTERS: readonly {
+  readonly id: MediaKindFilter;
+  readonly labelKey:
+    'media.filter.all' | 'media.filter.video' | 'media.filter.image' | 'media.filter.audio';
+}[] = [
+  { id: 'all', labelKey: 'media.filter.all' },
+  { id: 'video', labelKey: 'media.filter.video' },
+  { id: 'image', labelKey: 'media.filter.image' },
+  { id: 'audio', labelKey: 'media.filter.audio' },
 ];
 
 function getSelectionMode(event: MouseEvent<HTMLButtonElement>): SelectionMode {
@@ -132,6 +137,7 @@ export const MediaPanel = memo(function MediaPanel({
   onMediaPointerDown,
   onImport,
 }: MediaPanelProps) {
+  const { t } = useI18n();
   const [kindFilter, setKindFilter] = useState<MediaKindFilter>('all');
   const allMedia = project?.media ?? [];
   const filtered = filterMedia(allMedia, searchQuery, kindFilter);
@@ -141,10 +147,10 @@ export const MediaPanel = memo(function MediaPanel({
     <aside
       className="kator-side-panel kator-side-panel--left"
       style={width !== undefined ? { width: `${width}px` } : undefined}
-      aria-label="Media panel"
+      aria-label={t('media.panelAria')}
     >
       <PanelHeader
-        title="Media"
+        title={t('media.title')}
         subtitle={project ? `${allMedia.length}` : '0'}
         actions={
           onImport ? (
@@ -152,12 +158,12 @@ export const MediaPanel = memo(function MediaPanel({
               size="sm"
               variant="secondary"
               className="kator-media-import"
-              aria-label="Import media"
-              title="Import video, sound or pictures"
+              aria-label={t('import.title')}
+              title={t('media.importTitle')}
               onClick={onImport}
             >
               <FolderOpenIcon size={16} />
-              Import
+              {t('header.import')}
             </Button>
           ) : null
         }
@@ -168,14 +174,14 @@ export const MediaPanel = memo(function MediaPanel({
           <div className="kator-media-controls">
             <SearchField
               size="sm"
-              ariaLabel="Search media"
-              placeholder="Search media..."
+              ariaLabel={t('media.searchAria')}
+              placeholder={t('media.searchPlaceholder')}
               value={searchQuery}
               disabled={!project}
               onValueChange={onSearchChange}
             />
             <Segmented
-              ariaLabel="Media view"
+              ariaLabel={t('media.viewAria')}
               size="md"
               fit="content"
               value={viewMode}
@@ -183,15 +189,15 @@ export const MediaPanel = memo(function MediaPanel({
                 {
                   value: 'grid',
                   label: '',
-                  ariaLabel: 'Grid view',
-                  title: 'Display media items as grid',
+                  ariaLabel: t('media.gridView'),
+                  title: t('media.gridViewTitle'),
                   icon: <LayoutGridIcon size={16} />,
                 },
                 {
                   value: 'list',
                   label: '',
-                  ariaLabel: 'List view',
-                  title: 'Display media items as list',
+                  ariaLabel: t('media.listView'),
+                  title: t('media.listViewTitle'),
                   icon: <ListIcon size={16} />,
                 },
               ]}
@@ -200,7 +206,7 @@ export const MediaPanel = memo(function MediaPanel({
           </div>
 
           {project && allMedia.length > 0 ? (
-            <div className="kator-media-filters" role="group" aria-label="Filter media by type">
+            <div className="kator-media-filters" role="group" aria-label={t('media.filterAria')}>
               {MEDIA_FILTERS.map((f) => {
                 const count =
                   f.id === 'all' ? allMedia.length : allMedia.filter((m) => m.kind === f.id).length;
@@ -214,7 +220,7 @@ export const MediaPanel = memo(function MediaPanel({
                     pressed={kindFilter === f.id}
                     onPressedChange={() => setKindFilter(f.id)}
                   >
-                    {f.label} <span className="kator-num">{count}</span>
+                    {t(f.labelKey)} <span className="kator-num">{count}</span>
                   </ToggleButton>
                 );
               })}
@@ -230,14 +236,14 @@ export const MediaPanel = memo(function MediaPanel({
             const viewEntries: ContextMenuEntry[] = [
               {
                 id: 'view-grid',
-                label: 'Grid view',
+                label: t('media.gridView'),
                 icon: <LayoutGridIcon size={16} />,
                 disabled: viewMode === 'grid',
                 onSelect: () => onViewModeChange('grid'),
               },
               {
                 id: 'view-list',
-                label: 'List view',
+                label: t('media.listView'),
                 icon: <ListIcon size={16} />,
                 disabled: viewMode === 'list',
                 onSelect: () => onViewModeChange('list'),
@@ -248,7 +254,7 @@ export const MediaPanel = memo(function MediaPanel({
               return [
                 {
                   id: 'insert-media',
-                  label: 'Insert at playhead',
+                  label: t('media.insertAtPlayhead'),
                   shortcut: 'I',
                   icon: <PlusIcon size={16} />,
                   disabled: !onInsertMedia || item.status !== 'ready',
@@ -263,7 +269,7 @@ export const MediaPanel = memo(function MediaPanel({
               emptyEntries.push(
                 {
                   id: 'import-media',
-                  label: 'Import media…',
+                  label: t('header.importMedia'),
                   icon: <FolderOpenIcon size={16} />,
                   onSelect: onImport,
                 },
@@ -283,29 +289,25 @@ export const MediaPanel = memo(function MediaPanel({
               }}
             >
               {!project ? (
-                <EmptyState
-                  title="No project open"
-                  description="Media appears here once a project is open."
-                />
+                <EmptyState title={t('media.noProject')} description={t('media.noProjectDesc')} />
               ) : allMedia.length === 0 ? (
-                <EmptyState
-                  title="No media yet"
-                  description="Import the episode, voiceover, music or pictures you want to use."
-                />
+                <EmptyState title={t('media.empty')} description={t('media.emptyDesc')} />
               ) : filtered.length === 0 ? (
                 <EmptyState
-                  title="No search matches"
+                  title={t('media.noMatches')}
                   description={
                     searchQuery.trim()
-                      ? `No media items match "${searchQuery}".`
-                      : `No ${kindFilter} items in project.`
+                      ? t('media.noMatchesQuery', { query: searchQuery })
+                      : t('media.noMatchesFilterType', {
+                          kind: t(`media.filter.${kindFilter}`).toLowerCase(),
+                        })
                   }
                 />
               ) : (
                 <div
                   className={`kator-media-items kator-media-items--${viewMode}`}
                   role="listbox"
-                  aria-label="Project media items"
+                  aria-label={t('media.listItemsAria')}
                   aria-multiselectable="true"
                   onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
                     const target = event.target;
@@ -381,7 +383,7 @@ export const MediaPanel = memo(function MediaPanel({
                             role="option"
                             aria-selected={selected}
                             className="kator-media-card"
-                            title="Drag to the timeline, or select and press I to add it."
+                            title={t('media.cardTitle')}
                             onPointerDown={(event) => {
                               if (item.status === 'ready') {
                                 onMediaPointerDown?.(item.id, event);
@@ -419,7 +421,11 @@ export const MediaPanel = memo(function MediaPanel({
                                 <StatusBadge
                                   tone="danger"
                                   icon={<AlertTriangleIcon size={12} />}
-                                  label={item.status === 'missing' ? 'Missing' : 'Unreadable'}
+                                  label={
+                                    item.status === 'missing'
+                                      ? t('media.status.missing')
+                                      : t('media.status.unreadable')
+                                  }
                                 />
                               ) : null}
                             </div>
@@ -429,8 +435,8 @@ export const MediaPanel = memo(function MediaPanel({
                               size="sm"
                               variant="ghost"
                               className="kator-media-card__insert"
-                              aria-label={`Insert ${item.name} at playhead`}
-                              title="Add to timeline (I)"
+                              aria-label={t('media.insertNamedAria', { name: item.name })}
+                              title={t('media.addTimelineTitle')}
                               data-agent-confirm={`Adds ${item.name} to the timeline at the playhead`}
                               onClick={() => onInsertMedia(item.id)}
                             >
