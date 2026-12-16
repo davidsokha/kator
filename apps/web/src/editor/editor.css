@@ -697,11 +697,10 @@
   background-color: var(--kator-surface-elevated);
 }
 
+/* A row of its own: floated over the viewport, the button covered the picture's corner. */
 .kator-preview-region__corner {
-  position: absolute;
-  top: var(--kator-space-2);
-  right: var(--kator-space-2);
-  z-index: 30;
+  align-self: flex-end;
+  margin: var(--kator-space-2) var(--kator-space-2) 0;
 }
 
 .kator-preview-timecode {
