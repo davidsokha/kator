@@ -1,16 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import type { ProviderKind } from '@kator/contracts';
-import { validateLoopbackServerUrl } from '../agent-client.js';
 import {
   DarkThemeIcon,
   LightThemeIcon,
+  PlugsConnectedIcon,
   SlidersIcon,
   SystemThemeIcon,
   TerminalIcon,
 } from '../ui/icons.js';
 import {
-  Button,
-  InlineError,
   Input,
   Modal,
   Notice,
@@ -24,7 +22,7 @@ import {
 import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
 import { PROVIDER_SUMMARY_TEXT } from './provider-guidance.js';
 
-export type SettingsSectionId = 'general' | 'agents';
+export type SettingsSectionId = 'general' | 'server' | 'agents';
 
 const THEME_OPTIONS: SegmentedProps<ThemePreference>['options'] = [
   { value: 'system', label: 'System', icon: <SystemThemeIcon size={16} /> },
@@ -32,48 +30,54 @@ const THEME_OPTIONS: SegmentedProps<ThemePreference>['options'] = [
   { value: 'dark', label: 'Dark', icon: <DarkThemeIcon size={16} /> },
 ];
 
-const SETTINGS_SECTIONS = [
-  { id: 'general', label: 'General', terms: 'appearance theme system light dark' },
+type SettingsGroup = 'Preferences' | 'Connections' | 'Agents';
+
+const SETTINGS_GROUPS: readonly SettingsGroup[] = ['Preferences', 'Connections', 'Agents'];
+
+/**
+ * The server connection is not configured here: Kator connects automatically. The Server page
+ * only reports the connection, and Providers holds the agent choices.
+ */
+const SETTINGS_SECTIONS: readonly {
+  readonly id: SettingsSectionId;
+  readonly label: string;
+  readonly group: SettingsGroup;
+  readonly terms: string;
+}[] = [
+  {
+    id: 'general',
+    label: 'General',
+    group: 'Preferences',
+    terms: 'appearance theme system light dark',
+  },
+  {
+    id: 'server',
+    label: 'Server',
+    group: 'Connections',
+    terms: 'connection status address local automatic',
+  },
   {
     id: 'agents',
-    label: 'Agents',
-    terms: 'server connection url project id capability token provider model',
+    label: 'Providers',
+    group: 'Agents',
+    terms: 'agent provider model codex claude mock',
   },
-] as const;
-
-export interface AgentSettingsDraft {
-  readonly serverUrl: string;
-  readonly projectId: string;
-  readonly token: string;
-  readonly provider: ProviderKind | null;
-  readonly model: string;
-}
+];
 
 export interface AgentSettingsConfig {
+  /** Address of the local server, shown read-only because the app connects automatically. */
   readonly serverUrl: string;
-  readonly projectId: string;
-  readonly token: string;
   readonly provider: ProviderKind | null;
   readonly model: string;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
-  /** The model last used for each provider this session, used when switching provider. */
-  readonly rememberedModels?: Readonly<Partial<Record<ProviderKind, string>>> | undefined;
+  /** A project is open and its snapshot is loaded. */
   readonly connected: boolean;
-  /** Non-null when active turns, pending edits, imports, exports, or recovery block switching. */
+  /** The local server answered; it may still have no project open. */
+  readonly serverReachable: boolean;
+  /** Non-null when a turn, pending edit, export, import or recovery blocks changing the agent. */
   readonly busyReason: string | null;
-  readonly onApply: (draft: AgentSettingsDraft) => Promise<void>;
-}
-
-/**
- * The model to show when the provider changes: this dialog's unsaved draft for that provider
- * first, then the model used earlier in the session, then the provider's fixed default.
- */
-export function modelForProviderSwitch(
-  next: ProviderKind,
-  drafts: Readonly<Partial<Record<ProviderKind, string>>>,
-  remembered: Readonly<Partial<Record<ProviderKind, string>>> | undefined,
-): string {
-  return drafts[next] ?? remembered?.[next] ?? (next === 'mock' ? 'mock-v1' : '');
+  readonly onProviderChange?: ((provider: ProviderKind) => void) | undefined;
+  readonly onModelChange?: ((model: string) => void) | undefined;
 }
 
 export interface SettingsDialogProps {
@@ -99,40 +103,11 @@ export function SettingsDialog({
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(initialSection);
   const [search, setSearch] = useState('');
 
-  const [draftServerUrl, setDraftServerUrl] = useState(agentSettings?.serverUrl ?? '');
-  const [draftProjectId, setDraftProjectId] = useState(agentSettings?.projectId ?? '');
-  const [draftToken, setDraftToken] = useState(agentSettings?.token ?? '');
-  const [draftProvider, setDraftProvider] = useState<ProviderKind | null>(
-    agentSettings?.provider ?? null,
-  );
-  const [draftModel, setDraftModel] = useState(agentSettings?.model ?? '');
-  // Unsaved model text per provider, so toggling the provider does not discard what was typed.
-  const [modelDrafts, setModelDrafts] = useState<Partial<Record<ProviderKind, string>>>({});
-  const [agentError, setAgentError] = useState<string | null>(null);
-  const [agentApplying, setAgentApplying] = useState(false);
-
   useEffect(() => {
     if (!open) return;
     setActiveSection(initialSection);
     setSearch('');
   }, [open, initialSection]);
-
-  // Forget unsaved per-provider model text between visits, not on every parent render.
-  useEffect(() => {
-    if (!open) return;
-    setModelDrafts({});
-  }, [open]);
-
-  useEffect(() => {
-    if (!open || !agentSettings) return;
-    setDraftServerUrl(agentSettings.serverUrl);
-    setDraftProjectId(agentSettings.projectId);
-    setDraftToken(agentSettings.token);
-    setDraftProvider(agentSettings.provider);
-    setDraftModel(agentSettings.model);
-    setAgentError(null);
-    setAgentApplying(false);
-  }, [open, agentSettings]);
 
   const words = search.trim().toLowerCase().split(/\s+/);
   const sections = SETTINGS_SECTIONS.filter(
@@ -146,59 +121,17 @@ export function SettingsDialog({
     setSearch('');
   }
 
-  function changeProvider(next: ProviderKind) {
-    if (draftProvider) {
-      setModelDrafts((prev) => ({ ...prev, [draftProvider]: draftModel }));
-    }
-    setDraftProvider(next);
-    setDraftModel(modelForProviderSwitch(next, modelDrafts, agentSettings?.rememberedModels));
-  }
-
-  const isAgentDirty = Boolean(
-    agentSettings &&
-    (draftServerUrl !== agentSettings.serverUrl ||
-      draftProjectId !== agentSettings.projectId ||
-      draftToken !== agentSettings.token ||
-      draftProvider !== agentSettings.provider ||
-      draftModel !== agentSettings.model),
-  );
-
-  async function handleAgentSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!agentSettings) return;
-    if (agentSettings.busyReason) {
-      setAgentError(agentSettings.busyReason);
-      return;
-    }
-    const urlCheck = validateLoopbackServerUrl(draftServerUrl);
-    if (!urlCheck.ok) {
-      setAgentError(urlCheck.error);
-      return;
-    }
-    if (!draftProjectId.trim()) {
-      setAgentError('Enter a project ID.');
-      return;
-    }
-    if (!draftToken.trim()) {
-      setAgentError('Enter the local capability token.');
-      return;
-    }
-    setAgentError(null);
-    setAgentApplying(true);
-    try {
-      await agentSettings.onApply({
-        serverUrl: urlCheck.url,
-        projectId: draftProjectId.trim(),
-        token: draftToken,
-        provider: draftProvider,
-        model: draftModel.trim(),
-      });
-    } catch (err) {
-      setAgentError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAgentApplying(false);
-    }
-  }
+  const connectionLabel = agentSettings?.connected
+    ? 'Connected'
+    : agentSettings?.serverReachable
+      ? 'No project open'
+      : 'Not connected';
+  const provider = agentSettings?.provider ?? null;
+  const agentLocked = Boolean(agentSettings?.busyReason);
+  const providerLabel =
+    agentSettings?.providerOptions.find((option) => option.value === provider)?.label ??
+    provider ??
+    'the provider';
 
   return (
     <Modal
@@ -210,7 +143,7 @@ export function SettingsDialog({
       className="kator-settings-dialog"
     >
       <div className="kator-settings">
-        <aside className="kator-settings__sidebar" aria-label="Settings sections">
+        <aside className="kator-settings__sidebar">
           <form
             className="kator-settings__search"
             role="search"
@@ -228,33 +161,43 @@ export function SettingsDialog({
               onValueChange={setSearch}
             />
           </form>
-          <nav className="kator-settings__nav" aria-label="Preferences">
-            <p className="kator-settings__nav-label" aria-hidden="true">
-              Preferences
-            </p>
-            <div className="kator-settings__nav-items">
-              {sections.map((section) => (
-                <button
-                  key={section.id}
-                  type="button"
-                  className="kator-settings__nav-item"
-                  aria-current={activeSection === section.id ? 'page' : undefined}
-                  onClick={() => selectSection(section.id)}
-                >
-                  {section.id === 'general' ? (
-                    <SlidersIcon size={16} />
-                  ) : (
-                    <TerminalIcon size={16} />
-                  )}
-                  {section.label}
-                </button>
-              ))}
-              {sections.length === 0 ? (
-                <p className="kator-settings__hint" role="status">
-                  No settings match.
-                </p>
-              ) : null}
-            </div>
+          <nav className="kator-settings__nav" aria-label="Settings sections">
+            {SETTINGS_GROUPS.map((group) => {
+              const groupSections = sections.filter((section) => section.group === group);
+              if (groupSections.length === 0) return null;
+              return (
+                <div key={group} className="kator-settings__nav-group">
+                  <p className="kator-settings__nav-label" aria-hidden="true">
+                    {group}
+                  </p>
+                  <div className="kator-settings__nav-items">
+                    {groupSections.map((section) => (
+                      <button
+                        key={section.id}
+                        type="button"
+                        className="kator-settings__nav-item"
+                        aria-current={activeSection === section.id ? 'page' : undefined}
+                        onClick={() => selectSection(section.id)}
+                      >
+                        {section.id === 'general' ? (
+                          <SlidersIcon size={16} />
+                        ) : section.id === 'server' ? (
+                          <PlugsConnectedIcon size={16} />
+                        ) : (
+                          <TerminalIcon size={16} />
+                        )}
+                        {section.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            {sections.length === 0 ? (
+              <p className="kator-settings__hint" role="status">
+                No settings match.
+              </p>
+            ) : null}
           </nav>
           <nav className="kator-settings__nav kator-settings__links" aria-label="Resources">
             <p className="kator-settings__nav-label" aria-hidden="true">
@@ -301,143 +244,109 @@ export function SettingsDialog({
             </section>
           ) : null}
 
+          {activeSection === 'server' && agentSettings ? (
+            <section className="kator-settings__section" aria-labelledby="kator-settings-server">
+              <div className="kator-settings__section-header">
+                <h3 id="kator-settings-server" className="kator-settings__section-title">
+                  Server
+                </h3>
+                <StatusBadge
+                  tone={agentSettings.connected ? 'success' : 'neutral'}
+                  label={connectionLabel}
+                />
+              </div>
+              <div className="kator-settings__group">
+                <h4 className="kator-settings__group-title">Local server</h4>
+                <p className="kator-settings__hint">
+                  Kator connects to its local server automatically. There is nothing to configure
+                  here.
+                </p>
+                <div className="kator-settings__row">
+                  <div className="kator-settings__row-copy">
+                    <span className="kator-settings__row-label">Address</span>
+                    <span className="kator-muted">
+                      {agentSettings.serverUrl || 'The server is not running.'}
+                    </span>
+                  </div>
+                </div>
+                {!agentSettings.connected ? (
+                  agentSettings.serverReachable ? (
+                    <p className="kator-settings__hint">
+                      No project is open. Open or create one to start a session.
+                    </p>
+                  ) : (
+                    <p className="kator-settings__hint">
+                      The local server is not answering. Restart Kator and reopen the project.
+                    </p>
+                  )
+                ) : null}
+              </div>
+            </section>
+          ) : null}
+
           {activeSection === 'agents' && agentSettings ? (
             <section className="kator-settings__section" aria-labelledby="kator-settings-agents">
               <div className="kator-settings__section-header">
                 <h3 id="kator-settings-agents" className="kator-settings__section-title">
-                  Agents
+                  Providers
                 </h3>
                 <StatusBadge
                   tone={agentSettings.connected ? 'success' : 'neutral'}
-                  label={agentSettings.connected ? 'Connected' : 'Disconnected'}
+                  label={connectionLabel}
                 />
               </div>
-              <form className="kator-settings__form" onSubmit={(e) => void handleAgentSubmit(e)}>
-                <div className="kator-settings__group">
-                  <h4 className="kator-settings__group-title">Server connection</h4>
-                  <p className="kator-settings__hint">
-                    Tokens are kept in memory for this session only and are never written to browser
-                    storage.
-                  </p>
-                  <div className="kator-settings__fields">
-                    <label className="kator-field">
-                      <span className="kator-settings__row-label">Server URL</span>
-                      <Input
-                        ariaLabel="Server URL"
-                        size="md"
-                        value={draftServerUrl}
-                        placeholder="http://127.0.0.1:4173"
-                        disabled={agentApplying}
-                        onValueChange={setDraftServerUrl}
-                      />
-                    </label>
-                    <label className="kator-field">
-                      <span className="kator-settings__row-label">Project ID</span>
-                      <Input
-                        ariaLabel="Project ID"
-                        size="md"
-                        value={draftProjectId}
-                        placeholder="proj-..."
-                        disabled={agentApplying}
-                        onValueChange={setDraftProjectId}
-                      />
-                    </label>
-                  </div>
-                  <label className="kator-field">
-                    <span className="kator-settings__row-label">Capability token</span>
-                    <Input
-                      ariaLabel="Capability token"
-                      size="md"
-                      type="password"
-                      value={draftToken}
-                      disabled={agentApplying}
-                      onValueChange={setDraftToken}
-                    />
-                  </label>
-                </div>
-
-                <div className="kator-settings__group">
-                  <h4 className="kator-settings__group-title">Provider and model</h4>
-                  {agentSettings.providerOptions.length > 0 && draftProvider ? (
+              {!agentSettings.connected ? (
+                <p className="kator-settings__hint">
+                  Open a project to choose the provider and model its agent will use.
+                </p>
+              ) : agentSettings.providerOptions.length > 0 && provider ? (
+                <>
+                  <div className="kator-settings__group">
+                    <h4 className="kator-settings__group-title">Agent</h4>
                     <div className="kator-settings__row">
                       <div className="kator-settings__row-copy">
                         <span className="kator-settings__row-label">Provider</span>
-                        <span className="kator-muted">
-                          Configured by the connected local server. Changing provider resets consent
-                          and starts a new session on your next message.
-                        </span>
-                        <span className="kator-muted">{PROVIDER_SUMMARY_TEXT[draftProvider]}</span>
+                        <span className="kator-muted">{PROVIDER_SUMMARY_TEXT[provider]}</span>
                       </div>
                       <Select
-                        ariaLabel="Default agent provider"
+                        ariaLabel="Agent provider"
                         size="md"
-                        value={draftProvider}
+                        value={provider}
                         options={agentSettings.providerOptions}
-                        disabled={agentApplying}
-                        onChange={changeProvider}
+                        disabled={agentLocked}
+                        onChange={(next) => agentSettings.onProviderChange?.(next)}
                       />
                     </div>
-                  ) : (
-                    <p className="kator-settings__hint">
-                      No agent providers are configured by the connected server yet.
-                    </p>
-                  )}
-                  <label className="kator-field">
-                    <span className="kator-settings__row-label">Model</span>
-                    <Input
-                      ariaLabel="Model"
-                      size="md"
-                      value={draftModel}
-                      placeholder="Model name"
-                      disabled={agentApplying}
-                      onValueChange={setDraftModel}
-                    />
-                    <span className="kator-settings__hint">
-                      {draftProvider && draftProvider !== 'mock'
-                        ? `Passed to ${
-                            agentSettings.providerOptions.find(
-                              (option) => option.value === draftProvider,
-                            )?.label ?? draftProvider
-                          }. Changing it keeps the current session.`
-                        : 'The mock provider uses a fixed model.'}
-                    </span>
-                  </label>
-                </div>
-
-                {agentSettings.busyReason ? (
-                  <Notice tone="warning">{agentSettings.busyReason}</Notice>
-                ) : null}
-                {agentError && agentError !== agentSettings.busyReason ? (
-                  <InlineError>{agentError}</InlineError>
-                ) : null}
-
-                <div className="kator-settings__actions">
-                  <Button
-                    type="button"
-                    size="md"
-                    variant="ghost"
-                    disabled={agentApplying || !isAgentDirty}
-                    onClick={() => {
-                      setDraftServerUrl(agentSettings.serverUrl);
-                      setDraftProjectId(agentSettings.projectId);
-                      setDraftToken(agentSettings.token);
-                      setDraftProvider(agentSettings.provider);
-                      setDraftModel(agentSettings.model);
-                      setAgentError(null);
-                    }}
-                  >
-                    Discard changes
-                  </Button>
-                  <Button
-                    type="submit"
-                    size="md"
-                    variant="primary"
-                    disabled={agentApplying || Boolean(agentSettings.busyReason)}
-                  >
-                    {agentApplying ? 'Connecting…' : 'Connect & Apply'}
-                  </Button>
-                </div>
-              </form>
+                    <label className="kator-field">
+                      <span className="kator-settings__row-label">Model</span>
+                      <Input
+                        ariaLabel="Model"
+                        size="md"
+                        value={agentSettings.model}
+                        placeholder="Model name"
+                        disabled={agentLocked}
+                        onValueChange={(value) => agentSettings.onModelChange?.(value)}
+                      />
+                      <span className="kator-settings__hint">
+                        {provider === 'mock'
+                          ? 'The mock provider uses a fixed model.'
+                          : `Passed to ${providerLabel}. Changing it keeps the current session.`}
+                      </span>
+                    </label>
+                  </div>
+                  <p className="kator-settings__hint">
+                    Changes apply to your next message. Changing the provider resets consent and
+                    starts a new session.
+                  </p>
+                  {agentSettings.busyReason ? (
+                    <Notice tone="warning">{agentSettings.busyReason}</Notice>
+                  ) : null}
+                </>
+              ) : (
+                <p className="kator-settings__hint">
+                  No agent providers are configured by the connected server yet.
+                </p>
+              )}
             </section>
           ) : null}
         </div>

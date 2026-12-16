@@ -1457,6 +1457,11 @@
   color: var(--kator-text-primary);
 }
 
+/* With no composer below it, the message sits in the middle of the panel instead of its foot. */
+.kator-chat-empty--centered {
+  margin-block: auto;
+}
+
 /* Provider and model the first message will use, so it is known before sending. */
 .kator-chat-empty__meta {
   font-size: var(--kator-size-small);
@@ -1820,6 +1825,8 @@
 
 .kator-chat-send {
   flex-shrink: 0;
+  /* Keep the send control at the trailing edge even when no model chip precedes it. */
+  margin-inline-start: auto;
   border-radius: var(--kator-radius-md);
 }
 
@@ -2812,6 +2819,16 @@
   gap: var(--kator-space-1);
 }
 
+.kator-settings__nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+}
+
+.kator-settings__nav-group + .kator-settings__nav-group {
+  margin-top: var(--kator-space-3);
+}
+
 .kator-settings__nav-label {
   margin: 0;
   padding-inline: var(--kator-space-3);
@@ -2931,12 +2948,6 @@
   border-top: 1px solid var(--kator-border-subtle);
 }
 
-.kator-settings__fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: var(--kator-space-3);
-}
-
 .kator-settings__hint {
   margin: 0;
   color: var(--kator-text-muted);
@@ -2955,21 +2966,6 @@
   font-size: var(--kator-size-large);
   font-weight: 500;
   color: var(--kator-text-primary);
-}
-
-.kator-settings__form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kator-space-4);
-}
-
-.kator-settings__actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--kator-space-2);
-  padding-top: var(--kator-space-2);
-  border-top: 1px solid var(--kator-border-subtle);
 }
 
 @media (max-width: 560px) {
@@ -3016,10 +3012,6 @@
 
   .kator-settings__section-header {
     padding-inline-end: 0;
-  }
-
-  .kator-settings__fields {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .kator-settings__row {

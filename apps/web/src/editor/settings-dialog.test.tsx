@@ -2,9 +2,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createRationalTime } from '@kator/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { validateLoopbackServerUrl } from '../agent-client.js';
 import { EditorShell } from './EditorShell.js';
-import { modelForProviderSwitch, type AgentSettingsConfig } from './SettingsDialog.js';
+import type { AgentSettingsConfig } from './SettingsDialog.js';
 import { THEME_STORAGE_KEY } from '../ui/theme.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
@@ -39,19 +38,6 @@ const PROJECT: WorkspaceProjectView = {
     },
   ],
 };
-
-describe('model for provider switch', () => {
-  it('prefers an unsaved draft, then the session model, then the fixed mock model', () => {
-    expect(
-      modelForProviderSwitch('claude', { claude: 'draft-model' }, { claude: 'remembered-model' }),
-    ).toBe('draft-model');
-    expect(modelForProviderSwitch('claude', {}, { claude: 'remembered-model' })).toBe(
-      'remembered-model',
-    );
-    expect(modelForProviderSwitch('mock', {}, undefined)).toBe('mock-v1');
-    expect(modelForProviderSwitch('codex', {}, undefined)).toBe('');
-  });
-});
 
 describe('SettingsDialog in EditorShell', () => {
   beforeEach(() => {
@@ -110,24 +96,48 @@ describe('SettingsDialog in EditorShell', () => {
     expect(within(dialog).getByText('Settings')).toBeTruthy();
   });
 
-  it('validates loopback URLs, supports draft discard, and blocks apply while busy', () => {
-    expect(validateLoopbackServerUrl('https://evil.example:4173').ok).toBe(false);
-    expect(validateLoopbackServerUrl('http://127.0.0.1:4173/extra').ok).toBe(true);
-
-    const onApply = vi.fn(async () => {});
+  it('asks for a project on Providers and never for a server address or token', () => {
     const agentSettings: AgentSettingsConfig = {
       serverUrl: 'http://127.0.0.1:4173',
-      projectId: 'proj-settings',
-      token: 'secret-token',
+      provider: null,
+      model: '',
+      providerOptions: [],
+      connected: false,
+      serverReachable: true,
+      busyReason: null,
+    };
+    render(
+      <EditorShell
+        agentSettings={agentSettings}
+        requestedSettings={{ section: 'agents', seq: 1 }}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).getByText('No project open')).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        'Open a project to choose the provider and model its agent will use.',
+      ),
+    ).toBeTruthy();
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Server URL' })).toBeNull();
+    expect(
+      within(dialog).queryByRole('textbox', { hidden: true, name: 'Capability token' }),
+    ).toBeNull();
+  });
+
+  it('keeps the automatic server status separate from the provider choices', () => {
+    const agentSettings: AgentSettingsConfig = {
+      serverUrl: 'http://127.0.0.1:4173',
       provider: 'mock',
       model: 'mock-v1',
-      providerOptions: [{ value: 'mock', label: 'Mock' }],
+      providerOptions: [{ value: 'mock', label: 'Mock (CI)' }],
       connected: true,
+      serverReachable: true,
       busyReason: null,
-      onApply,
     };
-
-    const { rerender } = render(
+    render(
       <EditorShell
         initialProject={PROJECT}
         agentSettings={agentSettings}
@@ -137,28 +147,47 @@ describe('SettingsDialog in EditorShell', () => {
 
     const dialog = screen.getByRole('dialog', { hidden: true });
     expect(within(dialog).getByText('Runs on this computer and sends nothing out.')).toBeTruthy();
-    const serverInput = within(dialog).getByRole('textbox', {
-      hidden: true,
-      name: 'Server URL',
-    }) as HTMLInputElement;
-    fireEvent.input(serverInput, { target: { value: 'https://remote.example:4173' } });
-    fireEvent.change(serverInput, { target: { value: 'https://remote.example:4173' } });
-    fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Connect & Apply' }));
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Server URL' })).toBeNull();
 
-    expect(onApply).not.toHaveBeenCalled();
-    expect(within(dialog).getByRole('alert', { hidden: true }).textContent).toContain('loopback');
+    fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Server' }));
+    expect(
+      within(dialog).getByText(
+        'Kator connects to its local server automatically. There is nothing to configure here.',
+      ),
+    ).toBeTruthy();
+    expect(within(dialog).getByText('http://127.0.0.1:4173')).toBeTruthy();
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
+    expect(within(dialog).queryByRole('combobox', { hidden: true })).toBeNull();
+  });
 
-    fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Discard changes' }));
-    expect(serverInput.value).toBe('http://127.0.0.1:4173');
-
-    fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Connect & Apply' }));
-    expect(onApply).toHaveBeenCalledWith({
-      serverUrl: 'http://localhost:4173',
-      projectId: 'proj-settings',
-      token: 'secret-token',
+  it('applies a model change immediately and blocks changes while busy', () => {
+    const onModelChange = vi.fn();
+    const agentSettings: AgentSettingsConfig = {
+      serverUrl: 'http://127.0.0.1:4173',
       provider: 'mock',
       model: 'mock-v1',
-    });
+      providerOptions: [{ value: 'mock', label: 'Mock (CI)' }],
+      connected: true,
+      serverReachable: true,
+      busyReason: null,
+      onModelChange,
+    };
+    const { rerender } = render(
+      <EditorShell
+        initialProject={PROJECT}
+        agentSettings={agentSettings}
+        requestedSettings={{ section: 'agents', seq: 1 }}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    const modelInput = within(dialog).getByRole('textbox', {
+      hidden: true,
+      name: 'Model',
+    }) as HTMLInputElement;
+    fireEvent.input(modelInput, { target: { value: 'next-model' } });
+    fireEvent.change(modelInput, { target: { value: 'next-model' } });
+    expect(onModelChange).toHaveBeenLastCalledWith('next-model');
 
     rerender(
       <EditorShell
@@ -167,11 +196,7 @@ describe('SettingsDialog in EditorShell', () => {
         requestedSettings={{ section: 'agents', seq: 2 }}
       />,
     );
-    const applyBtn = within(dialog).getByRole('button', {
-      hidden: true,
-      name: 'Connect & Apply',
-    }) as HTMLButtonElement;
-    expect(applyBtn.disabled).toBe(true);
+    expect(modelInput.disabled).toBe(true);
     expect(within(dialog).getByText('Turn in progress.')).toBeTruthy();
   });
 });

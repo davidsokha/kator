@@ -72,19 +72,14 @@ export function turnReply(input: {
 }
 
 export interface AgentChatPanelProps {
-  /** Opens the Settings -> Agents tab for server connection and model configuration. */
-  readonly onOpenConnectionSettings?: (() => void) | undefined;
-  readonly settingsOpen?: boolean | undefined;
-  readonly onSettingsOpenChange?: ((open: boolean) => void) | undefined;
+  /** Opens Settings -> Providers for the rest of the agent configuration. */
+  readonly onOpenAgentSettings?: (() => void) | undefined;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
   readonly provider: ProviderKind | null;
   readonly model: string;
   readonly prompt: string;
   readonly consentGranted: boolean;
   readonly selectionContextLabel?: string | null | undefined;
-  readonly serverUrl: string;
-  readonly projectId: string;
-  readonly token: string;
   readonly connected: boolean;
   readonly activeRevision: string;
   readonly hasUnreconciled: boolean;
@@ -305,17 +300,13 @@ function WorkTrace({
 }
 
 export function AgentChatPanel({
-  onOpenConnectionSettings,
-  onSettingsOpenChange,
+  onOpenAgentSettings,
   providerOptions,
   provider,
   model,
   prompt,
   consentGranted,
   selectionContextLabel,
-  serverUrl,
-  projectId,
-  token,
   connected,
   activeRevision,
   hasUnreconciled,
@@ -329,9 +320,6 @@ export function AgentChatPanel({
   onModelChange,
   onPromptChange,
   onConsentChange,
-  onServerUrlChange: _onServerUrlChange,
-  onProjectIdChange: _onProjectIdChange,
-  onTokenChange: _onTokenChange,
   onRefreshProject: _onRefreshProject,
   onSendMessage,
   onCancelSession,
@@ -391,8 +379,8 @@ export function AgentChatPanel({
     el.style.height = `${String(Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT_PX))}px`;
   }, [prompt]);
 
-  const connectionReady =
-    connected && Boolean(token.trim()) && Boolean(serverUrl.trim()) && Boolean(projectId.trim());
+  // The app connects itself; a connected project is all the chat needs.
+  const connectionReady = connected;
   const canSend =
     connectionReady &&
     provider !== null &&
@@ -400,6 +388,8 @@ export function AgentChatPanel({
     consentGranted &&
     Boolean(prompt.trim()) &&
     !isRunning;
+  // Without a project or a provider there is nothing to type into, so no dead composer is shown.
+  const showComposer = connectionReady && provider !== null;
 
   // Put the cursor in the composer when the thread is new and nothing else has focus.
   useEffect(() => {
@@ -468,7 +458,7 @@ export function AgentChatPanel({
     <div className="kator-chat-panel">
       <div className="kator-chat-thread" role="log" aria-label="Agent chat">
         {messages.length === 0 && !isRunning ? (
-          <div className="kator-chat-empty">
+          <div className={`kator-chat-empty${showComposer ? '' : ' kator-chat-empty--centered'}`}>
             {connectionReady ? (
               <>
                 <h2 className="kator-chat-empty__title">
@@ -503,17 +493,8 @@ export function AgentChatPanel({
               </>
             ) : (
               <>
-                <p>Not connected to a project.</p>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    if (onOpenConnectionSettings) onOpenConnectionSettings();
-                    else onSettingsOpenChange?.(true);
-                  }}
-                >
-                  Connection settings
-                </Button>
+                <h2 className="kator-chat-empty__title">No project open</h2>
+                <p>Open or create a project from Home to start a session.</p>
               </>
             )}
           </div>
@@ -602,153 +583,146 @@ export function AgentChatPanel({
         <div ref={threadEndRef} />
       </div>
 
-      <div className="kator-chat-composer">
-        <div className="kator-chat-input">
-          {connectionReady && provider && !consentGranted ? (
-            <div className="kator-chat-input__consent" role="group" aria-label="Agent permission">
-              <p>{PROVIDER_CONSENT_TEXT[provider]}</p>
-              <Button size="sm" variant="ghost" onClick={() => onConsentChange(true)}>
-                Allow
-              </Button>
-            </div>
-          ) : null}
-          {connectionReady &&
-          provider &&
-          sessionSnap &&
-          sessionSnap.session.provider !== provider ? (
-            <p className="kator-chat-input__note" role="note">
-              {`Your next message starts a new ${providerLabel(provider)} session. This thread’s tool history stays with ${providerLabel(
-                sessionSnap.session.provider,
-              )}.`}
-            </p>
-          ) : null}
-          {selectionContextLabel ? (
-            <div className="kator-chat-context-pill" title={selectionContextLabel}>
-              {selectionContextLabel}
-            </div>
-          ) : null}
-          <textarea
-            ref={textareaRef}
-            className="kator-chat-textarea"
-            rows={1}
-            aria-label="Message the agent"
-            placeholder={
-              !connectionReady
-                ? 'Connect to a project first'
-                : provider
-                  ? model
-                    ? 'Describe what to change…'
-                    : 'Choose a model first'
-                  : 'No agent providers available'
-            }
-            disabled={!connectionReady || !provider}
-            value={prompt}
-            onChange={(e) => onPromptChange(e.target.value)}
-            onKeyDown={handleComposerKeyDown}
-          />
-          <div className="kator-chat-input__footer">
-            {provider ? (
-              <Select
-                ariaLabel="Agent provider"
-                size="sm"
-                placement="top"
-                className="kator-chat-provider"
-                value={provider}
-                options={providerOptions}
-                disabled={isRunning}
-                onChange={onProviderChange}
-              />
-            ) : null}
-            {provider ? (
-              <div className="kator-chat-model-slot">
-                <Popover
-                  ariaLabel="Agent model"
-                  open={modelMenuOpen}
-                  onOpenChange={(open) => {
-                    setModelMenuOpen(open);
-                    if (open) setModelDraft(model);
-                  }}
-                  triggerLabel={
-                    <>
-                      <span className="kator-chat-model__value">{model || 'Set model'}</span>
-                      <ChevronDownIcon size={12} className="kator-chat-model__chevron" />
-                    </>
-                  }
-                  triggerAriaLabel={model ? `Model: ${model}` : 'Set model'}
-                  triggerTitle={model ? 'Change model' : 'Choose a model before sending'}
-                  triggerVariant="ghost"
-                  triggerSize="sm"
-                  triggerClassName="kator-chat-model"
-                  triggerDisabled={isRunning}
-                  width={260}
-                  side="top"
-                >
-                  <form className="kator-chat-model-form" onSubmit={applyModel}>
-                    <label className="kator-field">
-                      <span className="kator-settings__row-label">Model</span>
-                      <Input
-                        ariaLabel="Model name"
-                        size="sm"
-                        value={modelDraft}
-                        placeholder="Provider model name"
-                        onValueChange={setModelDraft}
-                      />
-                    </label>
-                    <p className="kator-chat-model__hint">
-                      {`Passed to ${providerLabel(provider)}. Changing the model keeps this session.`}
-                    </p>
-                    <div className="kator-row">
-                      <Button
-                        type="submit"
-                        size="sm"
-                        variant="primary"
-                        disabled={!modelDraft.trim()}
-                      >
-                        Use model
-                      </Button>
-                      {onOpenConnectionSettings ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setModelMenuOpen(false);
-                            onOpenConnectionSettings();
-                          }}
-                        >
-                          More in Settings
-                        </Button>
-                      ) : null}
-                    </div>
-                  </form>
-                </Popover>
+      {showComposer ? (
+        <div className="kator-chat-composer">
+          <div className="kator-chat-input">
+            {connectionReady && provider && !consentGranted ? (
+              <div className="kator-chat-input__consent" role="group" aria-label="Agent permission">
+                <p>{PROVIDER_CONSENT_TEXT[provider]}</p>
+                <Button size="sm" variant="ghost" onClick={() => onConsentChange(true)}>
+                  Allow
+                </Button>
               </div>
             ) : null}
-            {isRunning ? (
-              <IconButton
-                aria-label="Stop the agent"
-                title="Stop"
-                variant="secondary"
-                className="kator-chat-send"
-                onClick={onCancelSession}
-              >
-                <StopIcon size={16} />
-              </IconButton>
-            ) : (
-              <IconButton
-                aria-label="Send"
-                title="Send (Enter)"
-                variant="primary"
-                className="kator-chat-send"
-                disabled={!canSend}
-                onClick={send}
-              >
-                <ArrowUpIcon size={16} />
-              </IconButton>
-            )}
+            {connectionReady &&
+            provider &&
+            sessionSnap &&
+            sessionSnap.session.provider !== provider ? (
+              <p className="kator-chat-input__note" role="note">
+                {`Your next message starts a new ${providerLabel(provider)} session. This thread’s tool history stays with ${providerLabel(
+                  sessionSnap.session.provider,
+                )}.`}
+              </p>
+            ) : null}
+            {selectionContextLabel ? (
+              <div className="kator-chat-context-pill" title={selectionContextLabel}>
+                {selectionContextLabel}
+              </div>
+            ) : null}
+            <textarea
+              ref={textareaRef}
+              className="kator-chat-textarea"
+              rows={1}
+              aria-label="Message the agent"
+              placeholder={model ? 'Describe what to change…' : 'Choose a model first'}
+              value={prompt}
+              onChange={(e) => onPromptChange(e.target.value)}
+              onKeyDown={handleComposerKeyDown}
+            />
+            <div className="kator-chat-input__footer">
+              {provider ? (
+                <Select
+                  ariaLabel="Agent provider"
+                  size="sm"
+                  placement="top"
+                  className="kator-chat-provider"
+                  value={provider}
+                  options={providerOptions}
+                  disabled={isRunning}
+                  onChange={onProviderChange}
+                />
+              ) : null}
+              {provider ? (
+                <div className="kator-chat-model-slot">
+                  <Popover
+                    ariaLabel="Agent model"
+                    open={modelMenuOpen}
+                    onOpenChange={(open) => {
+                      setModelMenuOpen(open);
+                      if (open) setModelDraft(model);
+                    }}
+                    triggerLabel={
+                      <>
+                        <span className="kator-chat-model__value">{model || 'Set model'}</span>
+                        <ChevronDownIcon size={12} className="kator-chat-model__chevron" />
+                      </>
+                    }
+                    triggerAriaLabel={model ? `Model: ${model}` : 'Set model'}
+                    triggerTitle={model ? 'Change model' : 'Choose a model before sending'}
+                    triggerVariant="ghost"
+                    triggerSize="sm"
+                    triggerClassName="kator-chat-model"
+                    triggerDisabled={isRunning}
+                    width={260}
+                    side="top"
+                  >
+                    <form className="kator-chat-model-form" onSubmit={applyModel}>
+                      <label className="kator-field">
+                        <span className="kator-settings__row-label">Model</span>
+                        <Input
+                          ariaLabel="Model name"
+                          size="sm"
+                          value={modelDraft}
+                          placeholder="Provider model name"
+                          onValueChange={setModelDraft}
+                        />
+                      </label>
+                      <p className="kator-chat-model__hint">
+                        {`Passed to ${providerLabel(provider)}. Changing the model keeps this session.`}
+                      </p>
+                      <div className="kator-row">
+                        <Button
+                          type="submit"
+                          size="sm"
+                          variant="primary"
+                          disabled={!modelDraft.trim()}
+                        >
+                          Use model
+                        </Button>
+                        {onOpenAgentSettings ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setModelMenuOpen(false);
+                              onOpenAgentSettings();
+                            }}
+                          >
+                            More in Settings
+                          </Button>
+                        ) : null}
+                      </div>
+                    </form>
+                  </Popover>
+                </div>
+              ) : null}
+              {isRunning ? (
+                <IconButton
+                  aria-label="Stop the agent"
+                  title="Stop"
+                  variant="secondary"
+                  className="kator-chat-send"
+                  onClick={onCancelSession}
+                >
+                  <StopIcon size={16} />
+                </IconButton>
+              ) : (
+                <IconButton
+                  aria-label="Send"
+                  title="Send (Enter)"
+                  variant="primary"
+                  className="kator-chat-send"
+                  disabled={!canSend}
+                  onClick={send}
+                >
+                  <ArrowUpIcon size={16} />
+                </IconButton>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      ) : null}
     </div>
   );
 }

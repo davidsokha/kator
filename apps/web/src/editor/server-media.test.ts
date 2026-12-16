@@ -207,3 +207,21 @@ describe('loopback server URL alignment', () => {
     expect(alignLoopbackServerUrl('not a url', 'localhost')).toBe('not a url');
   });
 });
+
+describe('loopback server URL validation', () => {
+  it('accepts only a loopback origin for the capability token', async () => {
+    const { validateLoopbackServerUrl } = await import('../agent-client.js');
+    expect(validateLoopbackServerUrl('http://127.0.0.1:4173', '127.0.0.1')).toEqual({
+      ok: true,
+      url: 'http://127.0.0.1:4173',
+    });
+    expect(validateLoopbackServerUrl('http://localhost:4173', '127.0.0.1')).toEqual({
+      ok: true,
+      url: 'http://127.0.0.1:4173',
+    });
+    expect(validateLoopbackServerUrl('https://evil.example:4173').ok).toBe(false);
+    expect(validateLoopbackServerUrl('http://192.168.1.5:4173').ok).toBe(false);
+    expect(validateLoopbackServerUrl('file:///tmp/connection.json').ok).toBe(false);
+    expect(validateLoopbackServerUrl('   ').ok).toBe(false);
+  });
+});

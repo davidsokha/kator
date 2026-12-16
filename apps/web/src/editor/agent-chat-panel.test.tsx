@@ -58,9 +58,6 @@ function renderPanel(overrides: Partial<AgentChatPanelProps> = {}) {
     model: 'mock-v1',
     prompt: '',
     consentGranted: true,
-    serverUrl: 'http://127.0.0.1:4173',
-    projectId: 'proj-1',
-    token: 'secret',
     connected: true,
     activeRevision: 'rev-0003',
     hasUnreconciled: false,
@@ -69,16 +66,11 @@ function renderPanel(overrides: Partial<AgentChatPanelProps> = {}) {
     messages: [],
     liveEvents: [],
     turnStartedAtMs: null,
-    settingsOpen: false,
-    onSettingsOpenChange: vi.fn(),
     rpcError: null,
     onProviderChange: vi.fn(),
     onModelChange: vi.fn(),
     onPromptChange: vi.fn(),
     onConsentChange: vi.fn(),
-    onServerUrlChange: vi.fn(),
-    onProjectIdChange: vi.fn(),
-    onTokenChange: vi.fn(),
     onRefreshProject: vi.fn(),
     onSendMessage: vi.fn(),
     onCancelSession: vi.fn(),
@@ -249,14 +241,23 @@ describe('AgentChatPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Make the intro shorter' }));
     expect(props.onPromptChange).toHaveBeenCalledWith('Make the intro shorter');
     cleanup();
-    renderPanel({ connected: false, token: '' });
-    expect(screen.getByText('Not connected to a project.')).toBeTruthy();
+    renderPanel({ connected: false });
+    expect(screen.getByRole('heading', { name: 'No project open' })).toBeTruthy();
+    expect(screen.getByText('Open or create a project from Home to start a session.')).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Make the intro shorter' })).toBeNull();
   });
 
   it('names the provider and model the first message will use', () => {
     renderPanel({ provider: 'claude', model: 'claude-sonnet-4-5' });
     expect(screen.getByText('Claude Code CLI · claude-sonnet-4-5')).toBeTruthy();
+  });
+
+  it('keeps the composer out of the panel when no provider is available', () => {
+    renderPanel({ provider: null, model: '' });
+    expect(screen.getByRole('heading', { name: 'No agent providers available' })).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
   });
 
   it('changes the model from the composer without leaving the chat', () => {

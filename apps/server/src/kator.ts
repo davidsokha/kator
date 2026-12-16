@@ -67,7 +67,11 @@ async function main(): Promise<void> {
   const projectDir = positionals[0] ? path.resolve(positionals[0]) : null;
   if (!projectDir && values.media) throw new Error('--media needs a project folder to create.');
   const port = parsePort(values.port, 4173);
-  if (values['web-port'] !== undefined) parsePort(values['web-port'], 5173);
+  // Deprecated: the packaged editor is same-origin, but the Vite dev server and the browser
+  // regression harness still call the API from their own loopback port.
+  const webPort =
+    values['web-port'] !== undefined ? parsePort(values['web-port'], 5173) : undefined;
+  const allowedOriginsPorts = webPort !== undefined && webPort !== port ? [port, webPort] : [port];
   const webRoot = resolveWebAssetsRoot();
   if (!webRoot && (values.editor || isPackagedRuntime())) {
     throw new Error(
@@ -147,7 +151,7 @@ async function main(): Promise<void> {
     ...createDefaultServerConfig(
       port,
       token,
-      [port],
+      allowedOriginsPorts,
       webRoot ?? undefined,
       Boolean(webRoot) && !desktopControl && !values['no-connection-bootstrap'],
     ),

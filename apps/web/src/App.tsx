@@ -3,7 +3,6 @@ import type { EditCommand, ProjectMetadata, ProposalRecord, ProviderKind } from 
 import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 import {
   KatorAgentRpcClient,
-  alignLoopbackServerUrl,
   canApproveProposal,
   validateLoopbackServerUrl,
   type LibraryResponse,
@@ -22,11 +21,7 @@ import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
-import type {
-  AgentSettingsConfig,
-  AgentSettingsDraft,
-  SettingsSectionId,
-} from './editor/SettingsDialog.js';
+import type { AgentSettingsConfig, SettingsSectionId } from './editor/SettingsDialog.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
 import {
   EMPTY_HISTORY,
@@ -60,7 +55,7 @@ import {
   type WorkspaceProjectView,
 } from './editor/workspace-store.js';
 import { KatorUiBridgeRegistry } from './ui/agent-bridge.js';
-import { NewChatIcon, SlidersIcon } from './ui/icons.js';
+import { NewChatIcon } from './ui/icons.js';
 import { createWindowClientId, startUiCommandLoop } from './ui/ui-command-loop.js';
 import { Button, EmptyState, IconButton, StatusBadge, type SelectOption } from './ui/primitives.js';
 
@@ -136,6 +131,18 @@ export function App() {
     null;
   const model = provider ? (modelsByProvider[provider] ?? defaultModelForProvider(provider)) : '';
   const consentGranted = provider !== null && consentedProvider === provider;
+  // Shared by the chat composer and Settings, so both change the agent the same way.
+  const handleProviderChange = useCallback((nextProvider: ProviderKind) => {
+    setProviderChoice(nextProvider);
+    setConsentedProvider(null);
+  }, []);
+  const handleModelChange = useCallback(
+    (nextModel: string) => {
+      if (!provider) return;
+      setModelsByProvider((prev) => ({ ...prev, [provider]: nextModel }));
+    },
+    [provider],
+  );
   const [sessionSnap, setSessionSnap] = useState<SessionSnapshotResponse | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatTurnMessage[]>([]);
   const [turnStartedAtMs, setTurnStartedAtMs] = useState<number | null>(null);
@@ -167,7 +174,7 @@ export function App() {
   const [requestedSettings, setRequestedSettings] = useState<
     { readonly section: SettingsSectionId; readonly seq: number } | undefined
   >(undefined);
-  const openAgentSettings = useCallback(() => {
+  const openAgentProviders = useCallback(() => {
     setRequestedSettings((prev) => ({ section: 'agents', seq: (prev?.seq ?? 0) + 1 }));
   }, []);
   // The server's latest accepted state while edits are queued.
@@ -237,11 +244,14 @@ export function App() {
     void loadConnection()
       .then(async (conn) => {
         if (cancelled || !conn?.serverUrl || !conn.token) return;
-        const alignedServerUrl = alignLoopbackServerUrl(conn.serverUrl, window.location.hostname);
-        setServerUrl(alignedServerUrl);
+        // The capability token only ever goes to a loopback server, whoever supplied the URL.
+        const urlCheck = validateLoopbackServerUrl(conn.serverUrl);
+        if (!urlCheck.ok) return;
+        const autoServerUrl = urlCheck.url;
+        setServerUrl(autoServerUrl);
         setToken(conn.token);
         const autoClient = new KatorAgentRpcClient({
-          baseUrl: alignedServerUrl,
+          baseUrl: autoServerUrl,
           capabilityToken: conn.token,
         });
         const show = async (id: string) => {
@@ -1300,39 +1310,27 @@ export function App() {
     sessionSnap?.session.status === 'running' ||
     sessionSnap?.session.status === 'awaiting_permission';
   const agentActions = (
-    <>
-      <IconButton
-        aria-label="New chat"
-        title="New chat"
-        disabled={agentRunning || (chatMessages.length === 0 && !sessionSnap)}
-        onClick={handleNewChat}
-      >
-        <NewChatIcon size={16} />
-      </IconButton>
-      <IconButton
-        aria-label="Connection settings"
-        title="Connection settings"
-        onClick={openAgentSettings}
-      >
-        <SlidersIcon size={16} />
-      </IconButton>
-    </>
+    <IconButton
+      aria-label="New chat"
+      title="New chat"
+      disabled={agentRunning || (chatMessages.length === 0 && !sessionSnap)}
+      onClick={handleNewChat}
+    >
+      <NewChatIcon size={16} />
+    </IconButton>
   );
 
   const [selectionContextLabel, setSelectionContextLabel] = useState<string | null>(null);
 
   const agentSlot = (
     <AgentChatPanel
-      onOpenConnectionSettings={openAgentSettings}
+      onOpenAgentSettings={openAgentProviders}
       providerOptions={providerOptions}
       provider={provider}
       model={model}
       prompt={prompt}
       consentGranted={consentGranted}
       selectionContextLabel={selectionContextLabel}
-      serverUrl={serverUrl}
-      projectId={projectId}
-      token={token}
       connected={Boolean(projectSnap)}
       activeRevision={activeRevision}
       hasUnreconciled={hasUnreconciled}
@@ -1344,28 +1342,10 @@ export function App() {
       rpcError={
         rpcError ?? (mediaGrantError ? `Preview media unavailable: ${mediaGrantError}` : null)
       }
-      onProviderChange={(nextProvider) => {
-        setProviderChoice(nextProvider);
-        setConsentedProvider(null);
-      }}
-      onModelChange={(nextModel) => {
-        if (!provider) return;
-        setModelsByProvider((prev) => ({ ...prev, [provider]: nextModel }));
-      }}
+      onProviderChange={handleProviderChange}
+      onModelChange={handleModelChange}
       onPromptChange={setPrompt}
       onConsentChange={(allowed) => setConsentedProvider(allowed ? provider : null)}
-      onServerUrlChange={(value) => {
-        setServerUrl(value);
-        setConsentedProvider(null);
-      }}
-      onProjectIdChange={(value) => {
-        setProjectId(value);
-        setConsentedProvider(null);
-      }}
-      onTokenChange={(value) => {
-        setToken(value);
-        setConsentedProvider(null);
-      }}
       onRefreshProject={() => void handleRefreshProject()}
       onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
       onCancelSession={() => void handleCancelSession()}
@@ -1637,65 +1617,29 @@ export function App() {
   );
 
   const agentBusyReason = agentRunning
-    ? 'Stop or wait for the current agent turn before changing connection settings.'
+    ? 'Stop or wait for the current agent turn before changing the agent.'
     : pendingEdits > 0 || mutationInFlightRef.current || editQueueRef.current.length > 0
-      ? 'Wait for pending edits to finish saving before changing connection settings.'
+      ? 'Wait for pending edits to finish saving before changing the agent.'
       : exportState.status === 'running' || Boolean(exportJobId)
-        ? 'Wait for the export to finish or cancel it before changing connection settings.'
+        ? 'Wait for the export to finish or cancel it before changing the agent.'
         : importProgress !== null
-          ? 'Wait for the media import to finish before changing connection settings.'
+          ? 'Wait for the media import to finish before changing the agent.'
           : hasUnreconciled
-            ? 'Reconcile recovery state before changing connection settings.'
+            ? 'Reconcile recovery state before changing the agent.'
             : null;
 
+  // The connection is established automatically; Settings only reports it. Provider and model
+  // apply immediately, exactly as they do from the chat composer.
   const agentSettingsConfig: AgentSettingsConfig = {
     serverUrl,
-    projectId,
-    token,
     provider,
     model,
     providerOptions,
-    rememberedModels: modelsByProvider,
     connected: Boolean(projectSnap),
+    serverReachable: Boolean(client),
     busyReason: agentBusyReason,
-    onApply: async (draft: AgentSettingsDraft) => {
-      if (agentBusyReason) {
-        throw new Error(agentBusyReason);
-      }
-      const urlCheck = validateLoopbackServerUrl(draft.serverUrl);
-      if (!urlCheck.ok) {
-        throw new Error(urlCheck.error);
-      }
-      const nextServerUrl = urlCheck.url;
-      const nextProjectId = draft.projectId.trim();
-      const nextToken = draft.token;
-      const connectionChanged =
-        nextServerUrl !== serverUrl || nextProjectId !== projectId || nextToken !== token;
-      const providerChanged = draft.provider !== provider;
-
-      if (connectionChanged || providerChanged) {
-        setConsentedProvider(null);
-      }
-      setServerUrl(nextServerUrl);
-      setProjectId(nextProjectId);
-      setToken(nextToken);
-      const nextProvider = draft.provider;
-      if (nextProvider) {
-        setProviderChoice(nextProvider);
-        setModelsByProvider((prev) => ({ ...prev, [nextProvider]: draft.model }));
-      }
-      setRpcError(null);
-      // Provider and model are session choices. Re-read the project only when the connection
-      // itself changed, so picking a model does not need a server round trip.
-      if (connectionChanged) {
-        const nextClient = new KatorAgentRpcClient({
-          baseUrl: nextServerUrl,
-          capabilityToken: nextToken,
-        });
-        const snap = await nextClient.getProjectSnapshot(nextServerUrl ? nextProjectId : '');
-        setProjectSnap(snap);
-      }
-    },
+    onProviderChange: handleProviderChange,
+    onModelChange: handleModelChange,
   };
 
   return (

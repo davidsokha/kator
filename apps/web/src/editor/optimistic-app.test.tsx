@@ -335,14 +335,12 @@ describe('checkpoint-backed deletion undo', () => {
 });
 
 describe('provider availability from the connected server', () => {
-  it('disables agent messaging when the normal project has no providers', async () => {
+  it('keeps the composer away when the normal project has no providers', async () => {
     await openProjectAndSelect('clip-01');
     fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
     expect(screen.getByRole('heading', { name: 'No agent providers available' })).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: 'Agent provider' })).toBeNull();
-    expect(
-      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' }).disabled,
-    ).toBe(true);
+    expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull();
   });
 
   it('shows the configured provider without a mock or a preselected model', async () => {

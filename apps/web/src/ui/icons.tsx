@@ -35,9 +35,10 @@ import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass'
 import { MagnifyingGlassMinus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassMinus';
 import { MagnifyingGlassPlus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassPlus';
 import { Pause } from '@phosphor-icons/react/dist/ssr/Pause';
-import { Play } from '@phosphor-icons/react/dist/ssr/Play';
-import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { PencilSimpleLine } from '@phosphor-icons/react/dist/ssr/PencilSimpleLine';
+import { Play } from '@phosphor-icons/react/dist/ssr/Play';
+import { PlugsConnected } from '@phosphor-icons/react/dist/ssr/PlugsConnected';
+import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Rows } from '@phosphor-icons/react/dist/ssr/Rows';
 import { Rewind } from '@phosphor-icons/react/dist/ssr/Rewind';
 import { Scissors } from '@phosphor-icons/react/dist/ssr/Scissors';
@@ -459,6 +460,18 @@ export function SlidersIcon({ size = 16, className, style }: IconProps) {
 export function TerminalIcon({ size = 16, className, style }: IconProps) {
   return (
     <TerminalWindow
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function PlugsConnectedIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <PlugsConnected
       size={size}
       weight={ICON_WEIGHT}
       className={className}
