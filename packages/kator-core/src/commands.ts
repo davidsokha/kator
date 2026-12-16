@@ -605,6 +605,23 @@ function resolveAssetForClip(
   );
 }
 
+/** Still images have no intrinsic end time, so they may be inserted or trimmed to any duration. */
+function assertClipSourceBounds(
+  sourceIn: RationalTime,
+  sourceOut: RationalTime,
+  asset: MediaAssetRecord,
+): void {
+  if (inferMediaKind(asset.codec, asset.aliasPath) === 'image') {
+    const zero = createRationalTime(0, sourceIn.rateNumerator, sourceIn.rateDenominator);
+    if (compareRationalTime(sourceIn, zero) < 0) {
+      throw new CoreValidationError('SOURCE_RANGE_OUT_OF_BOUNDS', 'sourceIn cannot be negative');
+    }
+    assertHalfOpenInterval(sourceIn, sourceOut);
+    return;
+  }
+  assertWithinSourceBounds(sourceIn, sourceOut, asset.duration);
+}
+
 function canonicalSortValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(canonicalSortValue);
@@ -894,7 +911,7 @@ function applySingleCommand(
       throw new CoreValidationError('LOCKED_PROPERTY', 'Insertion identity has property locks');
     const asset = metadata.assets.find((a) => a.assetId === cmd.mediaId);
     if (!asset) throw new CoreValidationError('MISSING_ASSET', 'Unknown registered media ID');
-    assertWithinSourceBounds(cmd.sourceIn, cmd.sourceOut, asset.duration);
+    assertClipSourceBounds(cmd.sourceIn, cmd.sourceOut, asset);
     const persistedIn = reconstructRationalSeconds(
       formatMediaFragmentSeconds(cmd.sourceIn, 3),
       metadata.defaultTimebase,
@@ -905,7 +922,7 @@ function applySingleCommand(
       metadata.defaultTimebase,
       'insertClip.sourceOut',
     );
-    assertWithinSourceBounds(persistedIn, persistedOut, asset.duration);
+    assertClipSourceBounds(persistedIn, persistedOut, asset);
     const kind = inferMediaKind(asset.codec, asset.aliasPath);
     const trackKind = inferTrackKind(track.id, track.clips[0]?.tag);
     if ((kind === 'audio' ? 'audio' : 'video') !== trackKind)
@@ -943,7 +960,7 @@ function applySingleCommand(
           `No registered media asset matches clip "${cmd.clipId}" (${loc.clip.sourcePath})`,
         );
       }
-      assertWithinSourceBounds(cmd.sourceIn, cmd.sourceOut, asset.duration);
+      assertClipSourceBounds(cmd.sourceIn, cmd.sourceOut, asset);
     } else if (!isCaptionClip(loc.clip)) {
       assertTemplateTrim(loc.clip, cmd.sourceIn, cmd.sourceOut);
     }
@@ -1256,7 +1273,7 @@ export function validateAndCompileEditBatch(input: {
         const asset = resolveAssetForClip(metadata, clip);
         if (!asset)
           throw new CoreValidationError('MISSING_ASSET', 'Insertion media did not round-trip');
-        assertWithinSourceBounds(clip.sourceIn, clip.sourceOut, asset.duration);
+        assertClipSourceBounds(clip.sourceIn, clip.sourceOut, asset);
       }
     }
   }

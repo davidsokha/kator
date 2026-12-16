@@ -175,6 +175,7 @@ export function App() {
   const [library, setLibrary] = useState<LibraryResponse | null>(null);
   const [importProgress, setImportProgress] = useState<MediaImportProgress | null>(null);
   const [exportJobId, setExportJobId] = useState<string | null>(null);
+  const [showAllCheckpoints, setShowAllCheckpoints] = useState(false);
   const [exportState, setExportState] = useState<ExportState>({ status: 'idle', progress: 0 });
   const [serverMediaUrls, setServerMediaUrls] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
@@ -1447,24 +1448,50 @@ export function App() {
       />
 
       {projectSnap && projectSnap.checkpoints.length > 0 ? (
-        <div className="kator-proposal-card kator-stack" aria-label="Checkpoints">
-          <div className="kator-num">Checkpoints ({projectSnap.checkpoints.length})</div>
-          {projectSnap.checkpoints.slice(0, 5).map((cp) => (
-            <div key={cp.checkpointId} className="kator-row">
-              <span className="kator-num">{cp.revisionId}</span>
+        <section className="kator-checkpoints" aria-label="Checkpoints">
+          <div className="kator-checkpoints__header">
+            <span className="kator-section-label">
+              Checkpoints ({projectSnap.checkpoints.length})
+            </span>
+            {projectSnap.checkpoints.length > 8 ? (
               <Button
                 size="sm"
-                variant="secondary"
-                disabled={!client || hasUnreconciled || reviewPreviewMode === 'after'}
-                onClick={() => {
-                  void handleRestoreRevision(cp.revisionId);
-                }}
+                variant="ghost"
+                onClick={() => setShowAllCheckpoints((prev) => !prev)}
               >
-                Restore
+                {showAllCheckpoints ? 'Show recent' : 'Show all'}
               </Button>
-            </div>
-          ))}
-        </div>
+            ) : null}
+          </div>
+          <div className="kator-checkpoints__list">
+            {(showAllCheckpoints
+              ? [...projectSnap.checkpoints].reverse()
+              : [...projectSnap.checkpoints].reverse().slice(0, 8)
+            ).map((cp) => {
+              const isCurrent = cp.revisionId === projectSnap.metadata.revision;
+              return (
+                <div key={cp.checkpointId} className="kator-checkpoints__row">
+                  <span className="kator-num kator-checkpoints__rev">
+                    {cp.revisionId}
+                    {isCurrent ? <span className="kator-muted"> · current</span> : null}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={
+                      isCurrent || !client || hasUnreconciled || reviewPreviewMode === 'after'
+                    }
+                    onClick={() => {
+                      void handleRestoreRevision(cp.revisionId);
+                    }}
+                  >
+                    Restore
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       ) : null}
     </div>
   );

@@ -12,7 +12,7 @@ export const MASKS_ATTR = 'data-kator-masks';
 export const VOLUME_ATTR = 'data-kator-volume';
 export const DUCK_ATTR = 'data-kator-duck';
 
-export const FRAMING_ZOOM_MIN = 0.25;
+export const FRAMING_ZOOM_MIN = 0.05;
 export const FRAMING_ZOOM_MAX = 8;
 export const FRAMING_OFFSET_MAX = 4;
 export const MAX_CLIP_MASKS = 4;

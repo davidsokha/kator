@@ -12,6 +12,18 @@ const READY_TIMEOUT: Duration = Duration::from_secs(20);
 const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const STDERR_TAIL_LIMIT: usize = 8 * 1024;
 const DESKTOP_READY_PREFIX: &str = "KATOR_DESKTOP_READY ";
+const PREFERRED_SIDECAR_PORT: u16 = 41723;
+
+/// Prefers a stable loopback port so WebView2 keeps the same origin (and therefore `localStorage`
+/// preferences like track heights, timeline zoom, and theme) across launches, falling back to an
+/// OS-assigned ephemeral port if the preferred port is already in use.
+fn choose_sidecar_port() -> u16 {
+    if std::net::TcpListener::bind(("127.0.0.1", PREFERRED_SIDECAR_PORT)).is_ok() {
+        PREFERRED_SIDECAR_PORT
+    } else {
+        0
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,11 +89,11 @@ impl SidecarSupervisor {
         }
 
         let mut command = Command::new(&node);
+        let port_arg = choose_sidecar_port().to_string();
         command
             .arg(&server_entry)
-            // Port 0 lets the OS assign a free port without a reserve/release race.
             .arg("--port")
-            .arg("0")
+            .arg(&port_arg)
             .arg("--editor")
             .arg("--no-connection-bootstrap")
             .arg("--desktop-control")

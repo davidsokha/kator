@@ -127,7 +127,7 @@ describe('dragging in the preview', () => {
     const corner = { x: 500, y: 900 };
     expect(scaleFraming(start, corner, { x: 250, y: 450 }, 1080)).toEqual({ ...start, zoom: 1.5 });
     expect(scaleFraming(start, corner, { x: 5, y: 9 }, 1080).zoom).toBe(1);
-    expect(scaleFraming(start, corner, { x: -5000, y: -9000 }, 1080).zoom).toBe(0.25);
+    expect(scaleFraming(start, corner, { x: -5000, y: -9000 }, 1080).zoom).toBe(0.05);
     expect(scaleFraming(start, corner, { x: 5000, y: 9000 }, 1080).zoom).toBe(4);
   });
 

@@ -17,6 +17,8 @@ import {
   secondsToRationalTime,
 } from '@kator/core';
 import {
+  AlertTriangleIcon,
+  CheckIcon,
   DownloadIcon,
   FilmIcon,
   FolderOpenIcon,
@@ -111,7 +113,9 @@ import {
   formatTimecode,
   getProjectDuration,
   LAYOUT_LIMITS,
+  parseLayoutPrefs,
   reconcileSelection,
+  serializeLayoutPrefs,
   workspaceReducer,
   type PreviewZoomMode,
   type RightPanelTab,
@@ -311,7 +315,34 @@ function ProjectStatus({
         className={`kator-project-status__state kator-project-status__state--${state}`}
         role="status"
       >
-        <span className="kator-project-status__dot" aria-hidden="true" />
+        <span
+          key={state === 'saved' ? `saved-${project.revision}` : state}
+          className="kator-project-status__icon"
+          aria-hidden="true"
+        >
+          {state === 'saving' ? (
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <circle
+                cx="8"
+                cy="8"
+                r="5.5"
+                stroke="currentColor"
+                strokeOpacity="0.25"
+                strokeWidth="1.75"
+              />
+              <path
+                d="M13.5 8a5.5 5.5 0 0 0-5.5-5.5"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+            </svg>
+          ) : state === 'offline' ? (
+            <AlertTriangleIcon size={14} />
+          ) : (
+            <CheckIcon size={14} />
+          )}
+        </span>
         {SAVE_STATE_TEXT[state]}
       </span>
     </div>
@@ -440,44 +471,46 @@ const EditorHeader = memo(function EditorHeader({
         >
           <div className="kator-editor-header__left">
             {project || !projects ? (
-              <IconButton
-                id={`${sidebarId}-trigger`}
-                variant="ghost"
-                size="sm"
-                className="kator-sidebar-trigger"
-                aria-label="Toggle sidebar"
-                aria-expanded={sidebarOpen}
-                aria-controls={sidebarOpen ? sidebarId : undefined}
-                aria-description={agentBusy ? 'Agent is working' : undefined}
-                title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
-                onClick={() => onToggleSidebar()}
-              >
-                <PanelLeftIcon size={16} />
-                {agentBusy ? (
-                  <span className="kator-sidebar-trigger__busy" aria-hidden="true" />
-                ) : null}
-              </IconButton>
+              <>
+                <IconButton
+                  id={`${sidebarId}-trigger`}
+                  variant="ghost"
+                  size="sm"
+                  className="kator-sidebar-trigger"
+                  aria-label="Toggle sidebar"
+                  aria-expanded={sidebarOpen}
+                  aria-controls={sidebarOpen ? sidebarId : undefined}
+                  aria-description={agentBusy ? 'Agent is working' : undefined}
+                  title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+                  onClick={() => onToggleSidebar()}
+                >
+                  <PanelLeftIcon size={18} />
+                  {agentBusy ? (
+                    <span className="kator-sidebar-trigger__busy" aria-hidden="true" />
+                  ) : null}
+                </IconButton>
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  disabled={!canUndo}
+                  aria-label="Undo"
+                  title="Undo (Ctrl+Z)"
+                  onClick={onUndo}
+                >
+                  <UndoIcon size={18} />
+                </IconButton>
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  disabled={!canRedo}
+                  aria-label="Redo"
+                  title="Redo (Ctrl+Shift+Z)"
+                  onClick={onRedo}
+                >
+                  <RedoIcon size={18} />
+                </IconButton>
+              </>
             ) : null}
-            <IconButton
-              variant="ghost"
-              size="sm"
-              disabled={!canUndo}
-              aria-label="Undo"
-              title="Undo (Ctrl+Z)"
-              onClick={onUndo}
-            >
-              <UndoIcon size={16} />
-            </IconButton>
-            <IconButton
-              variant="ghost"
-              size="sm"
-              disabled={!canRedo}
-              aria-label="Redo"
-              title="Redo (Ctrl+Shift+Z)"
-              onClick={onRedo}
-            >
-              <RedoIcon size={16} />
-            </IconButton>
             <div className="kator-header-brand">
               <KatorMark size={20} />
               <span className="kator-editor-header__title">Kator</span>
@@ -502,17 +535,6 @@ const EditorHeader = memo(function EditorHeader({
           </div>
 
           <div className="kator-editor-header__right">
-            <ToggleButton
-              variant="ghost"
-              size="sm"
-              className="kator-btn--icon"
-              pressed={inspectorOpen}
-              aria-label="Toggle inspector panel"
-              title="Toggle inspector panel (])"
-              onClick={() => onToggleInspector()}
-            >
-              <PanelRightIcon size={16} />
-            </ToggleButton>
             <IconButton
               variant="ghost"
               size="sm"
@@ -523,35 +545,44 @@ const EditorHeader = memo(function EditorHeader({
                 onOpenDialog('settings');
               }}
             >
-              <GearIcon size={16} />
+              <GearIcon size={18} />
             </IconButton>
-            <span className="kator-header-divider" aria-hidden="true" />
-            {exportState?.status === 'completed' ? (
-              <span
-                title={exportState.outputPath ? `Saved to ${exportState.outputPath}` : undefined}
-              >
-                <StatusBadge tone="success" label="Exported" />
-              </span>
-            ) : exportState?.status === 'failed' ? (
-              <span title={exportState.error}>
-                <StatusBadge tone="danger" label="Export failed" />
-              </span>
+            {project || !projects ? (
+              <>
+                {exportState?.status === 'completed' ? (
+                  <span
+                    title={
+                      exportState.outputPath ? `Saved to ${exportState.outputPath}` : undefined
+                    }
+                  >
+                    <StatusBadge tone="success" label="Exported" />
+                  </span>
+                ) : exportState?.status === 'failed' ? (
+                  <span title={exportState.error}>
+                    <StatusBadge tone="danger" label="Export failed" />
+                  </span>
+                ) : null}
+                <Button
+                  variant="export"
+                  size="sm"
+                  disabled={
+                    !project ||
+                    (!onExport &&
+                      !onCancelExport &&
+                      exportState?.status !== 'completed' &&
+                      pendingEdits === 0)
+                  }
+                  aria-haspopup="dialog"
+                  onClick={() => onOpenDialog('export')}
+                  title={project ? 'Export an MP4 from the original files' : 'Open a project first'}
+                >
+                  <DownloadIcon size={18} />
+                  {exportState?.status === 'running'
+                    ? `Exporting ${String(Math.round(exportState.progress * 100))}%`
+                    : 'Export'}
+                </Button>
+              </>
             ) : null}
-            <Button
-              variant="export"
-              size="sm"
-              disabled={
-                !project || (!onExport && !onCancelExport && exportState?.status !== 'completed')
-              }
-              aria-haspopup="dialog"
-              onClick={() => onOpenDialog('export')}
-              title={project ? 'Export an MP4 from the original files' : 'Open a project first'}
-            >
-              <DownloadIcon size={16} />
-              {exportState?.status === 'running'
-                ? `Exporting ${String(Math.round(exportState.progress * 100))}%`
-                : 'Export'}
-            </Button>
             {desktopShell ? <DesktopWindowControls theme={resolvedTheme} /> : null}
           </div>
         </header>
@@ -636,9 +667,35 @@ export function EditorShell({
 }: EditorShellProps) {
   const project = initialProject;
   const activePreviewProject = previewProject ?? project;
-  const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) =>
-    createInitialWorkspaceState(id),
-  );
+  const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) => {
+    let saved: string | null = null;
+    try {
+      saved = window.localStorage.getItem(`kator.workspace.layout.${id}`);
+    } catch {
+      saved = null;
+    }
+    return createInitialWorkspaceState(id, parseLayoutPrefs(saved));
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        `kator.workspace.layout.${clientId}`,
+        serializeLayoutPrefs(rawState),
+      );
+    } catch {
+      // Storage can be unavailable (private window); preferences still apply for this session.
+    }
+  }, [
+    clientId,
+    rawState.mediaWidth,
+    rawState.inspectorWidth,
+    rawState.timelineHeight,
+    rawState.mediaCollapsed,
+    rawState.agentCollapsed,
+    rawState.inspectorCollapsed,
+    rawState.activeRightTab,
+    rawState.timelineZoom,
+  ]);
   const state = reconcileSelection(rawState, activePreviewProject);
   const sidebarId = useId();
   const sidebarOpen = !state.mediaCollapsed || !state.agentCollapsed;
@@ -1521,6 +1578,8 @@ export function EditorShell({
                       <PreviewMonitor
                         proxyPreparation={proxyPreparation}
                         project={draftedPreview}
+                        inspectorOpen={!state.inspectorCollapsed}
+                        onToggleInspector={handleToggleInspector}
                         isDraftingCaptionStyle={draft?.kind === 'captionStyle'}
                         playhead={previewPlayhead}
                         projectDuration={activePreviewDuration}

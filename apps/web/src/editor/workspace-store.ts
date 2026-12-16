@@ -332,7 +332,7 @@ export function projectSnapshotToWorkspaceView(input: {
           durationTime: subtractRationalTime(clip.sourceOut, clip.sourceIn),
           sourceIn: clip.sourceIn,
           sourceOut: clip.sourceOut,
-          sourceDuration: matchedAsset?.duration,
+          sourceDuration: clip.tag === 'img' ? undefined : matchedAsset?.duration,
           lockedProperties: lockedPropertiesFor(clip.id, track.locked),
           locked: track.locked || lockedClipIds.has(clip.id),
           missing:

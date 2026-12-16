@@ -13,6 +13,7 @@ import {
   AlertTriangleIcon,
   CropIcon,
   KatorMark,
+  PanelRightIcon,
   PauseIcon,
   PlayIcon,
   SkipBackIcon,
@@ -113,6 +114,8 @@ export interface PreviewMonitorProps {
   readonly clipEditing?: ClipEditHandlers | undefined;
   /** What to do next while the timeline is empty, such as an Import button. */
   readonly emptyAction?: ReactNode | undefined;
+  readonly inspectorOpen?: boolean | undefined;
+  readonly onToggleInspector?: (() => void) | undefined;
 }
 
 const COORDINATED_START_TIMEOUT_MS = 500;
@@ -373,24 +376,60 @@ const TransportButtons = memo(function TransportButtons({
 
 const MuteButton = memo(function MuteButton({
   muted,
+  volume,
   disabled,
-  onChange,
+  onMutedChange,
+  onVolumeChange,
 }: {
   readonly muted: boolean;
+  readonly volume: number;
   readonly disabled: boolean;
-  readonly onChange: (update: (muted: boolean) => boolean) => void;
+  readonly onMutedChange: (update: (muted: boolean) => boolean) => void;
+  readonly onVolumeChange: (volume: number) => void;
 }) {
+  const effectiveVolume = muted ? 0 : Math.round(volume * 100);
   return (
-    <IconButton
-      size="sm"
-      variant="ghost"
-      disabled={disabled}
-      aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
-      title={muted ? 'Unmute preview audio' : 'Mute preview audio'}
-      onClick={() => onChange((prev) => !prev)}
-    >
-      {muted ? <VolumeXIcon size={16} /> : <VolumeIcon size={16} />}
-    </IconButton>
+    <div className="kator-preview-volume">
+      <IconButton
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+        aria-label={muted || effectiveVolume === 0 ? 'Unmute preview audio' : 'Mute preview audio'}
+        title={muted || effectiveVolume === 0 ? 'Unmute preview audio' : 'Mute preview audio'}
+        onClick={() => {
+          if (muted || volume === 0) {
+            if (volume === 0) onVolumeChange(1);
+            onMutedChange(() => false);
+          } else {
+            onMutedChange(() => true);
+          }
+        }}
+      >
+        {muted || effectiveVolume === 0 ? <VolumeXIcon size={16} /> : <VolumeIcon size={16} />}
+      </IconButton>
+      <input
+        type="range"
+        className="kator-preview-volume__slider"
+        aria-label="Preview volume"
+        aria-valuetext={`${String(effectiveVolume)}%`}
+        title={`Preview volume (${String(effectiveVolume)}%)`}
+        min={0}
+        max={100}
+        step={1}
+        disabled={disabled}
+        value={effectiveVolume}
+        style={
+          {
+            '--kator-slider-pct': `${String(effectiveVolume)}%`,
+          } as CSSProperties
+        }
+        onChange={(event) => {
+          const next = Number(event.target.value) / 100;
+          onVolumeChange(next);
+          onMutedChange(() => next <= 0);
+        }}
+      />
+    </div>
   );
 });
 
@@ -422,6 +461,8 @@ export function PreviewMonitor({
   selectedClipId,
   clipEditing,
   emptyAction,
+  inspectorOpen,
+  onToggleInspector,
 }: PreviewMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -440,6 +481,7 @@ export function PreviewMonitor({
   }
   const contactSheetCache = contactSheetCacheRef.current;
   const [muted, setMuted] = useState(false);
+  const [monitorVolume, setMonitorVolume] = useState(1);
   const [showSafeZones, setShowSafeZones] = useState(false);
   // The source URL that last failed to load. A new URL (for example a fresh grant) clears it.
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
@@ -653,11 +695,12 @@ export function PreviewMonitor({
     };
   }, [activeAudioUrl, isAudioClip, onAudioElementChange]);
 
-  // The same volume and ducking rule export uses, so the mix heard here is the mix exported.
+  // The same volume and ducking rule export uses, scaled by the local preview monitor volume.
   const clipGain = (item: ActivePreviewClip | null): number => {
-    if (!item) return 1;
+    if (!item) return monitorVolume;
     const others = (project?.duckSpans ?? []).filter((s) => s.trackId !== item.clip.trackId);
-    const gain = ((item.clip.volume ?? 100) / 100) * duckGainAt(others, playheadSeconds);
+    const gain =
+      ((item.clip.volume ?? 100) / 100) * duckGainAt(others, playheadSeconds) * monitorVolume;
     return Math.min(1, Math.max(0, gain));
   };
   const primaryGain = clipGain(active);
@@ -887,7 +930,7 @@ export function PreviewMonitor({
   const mountedVideoUrl = activeScrubTile ? stableVideoUrlRef.current : activePreviewUrl;
 
   // Keep the approximate overlay visible across the scrub->commit transition until the
-  // committed frame is presented (or a 1.5 s safety timeout expires).
+  // committed frame is presented (or a short safety timeout expires).
   useEffect(() => {
     if (activeScrubTile) {
       if (commitClearTimerRef.current !== null) {
@@ -898,10 +941,20 @@ export function PreviewMonitor({
       return undefined;
     }
     if (awaitingCommittedFrame) {
+      const video = videoRef.current;
+      if (
+        !video ||
+        (!video.seeking &&
+          Math.abs(video.currentTime - clampMediaOffset(video, offsetRef.current)) <=
+            Math.max(0.05, frameStep))
+      ) {
+        setAwaitingCommittedFrame(false);
+        return undefined;
+      }
       commitClearTimerRef.current = setTimeout(() => {
         commitClearTimerRef.current = null;
         setAwaitingCommittedFrame(false);
-      }, 1500);
+      }, 350);
       return () => {
         if (commitClearTimerRef.current !== null) {
           clearTimeout(commitClearTimerRef.current);
@@ -910,7 +963,7 @@ export function PreviewMonitor({
       };
     }
     return undefined;
-  }, [activeScrubTile, awaitingCommittedFrame]);
+  }, [activeScrubTile, awaitingCommittedFrame, frameStep]);
 
   const displayedScrubOverlay =
     activeScrubTile && activeContactSheet
@@ -1248,6 +1301,21 @@ export function PreviewMonitor({
 
   return (
     <section className="kator-preview-region" aria-label="Preview monitor">
+      {onToggleInspector ? (
+        <div className="kator-preview-region__corner">
+          <ToggleButton
+            variant="ghost"
+            size="sm"
+            className="kator-btn--icon"
+            pressed={Boolean(inspectorOpen)}
+            aria-label="Toggle inspector panel"
+            title="Toggle inspector panel (])"
+            onClick={() => onToggleInspector()}
+          >
+            <PanelRightIcon size={16} />
+          </ToggleButton>
+        </div>
+      ) : null}
       {nextVideoUrl ? (
         <video
           key={nextVideoUrl}
@@ -1337,6 +1405,7 @@ export function PreviewMonitor({
               }
               data-stage={`${String(stage.width)}x${String(stage.height)}`}
             >
+              <div className="kator-preview-stage__clip">
               {!project ? (
                 <div className="kator-preview-onboarding">
                   <KatorMark size={28} />
@@ -1443,33 +1512,15 @@ export function PreviewMonitor({
                       setPrimaryBuffering(false);
                     }
                     if (awaitingCommittedFrame && !activeScrubTile) {
-                      const expectedTarget = clampMediaOffset(video, offsetRef.current);
-                      const frameTolerance = Math.max(0.02, frameStep * 0.6);
-                      const rvfc = (
-                        video as HTMLVideoElement & {
-                          requestVideoFrameCallback?: (
-                            cb: (_now: number, meta?: { mediaTime?: number }) => void,
-                          ) => number;
+                      window.requestAnimationFrame(() => {
+                        if (
+                          seekScheduler.generation !== gen ||
+                          latestSeekVersionRef.current !== expectedSeekVersion
+                        ) {
+                          return;
                         }
-                      ).requestVideoFrameCallback;
-                      if (typeof rvfc === 'function') {
-                        rvfc.call(video, (_now, meta) => {
-                          if (
-                            seekScheduler.generation !== gen ||
-                            latestSeekVersionRef.current !== expectedSeekVersion
-                          ) {
-                            return;
-                          }
-                          if (
-                            meta?.mediaTime === undefined ||
-                            Math.abs(meta.mediaTime - expectedTarget) <= frameTolerance
-                          ) {
-                            setAwaitingCommittedFrame(false);
-                          }
-                        });
-                      } else {
                         setAwaitingCommittedFrame(false);
-                      }
+                      });
                     }
                   }}
                   onEnded={() => {
@@ -1680,14 +1731,6 @@ export function PreviewMonitor({
                   />
                 );
               })}
-              {editable && clipEditing ? (
-                <PreviewTransform
-                  clip={editable.clip}
-                  media={editable.media}
-                  stage={stage}
-                  handlers={clipEditing}
-                />
-              ) : null}
               {project && showSafeZones ? (
                 <div
                   className={`kator-preview-safezones ${stage.height > stage.width ? 'kator-preview-safezones--reel' : ''}`.trim()}
@@ -1708,6 +1751,15 @@ export function PreviewMonitor({
                     </>
                   ) : null}
                 </div>
+              ) : null}
+              </div>
+              {editable && clipEditing ? (
+                <PreviewTransform
+                  clip={editable.clip}
+                  media={editable.media}
+                  stage={stage}
+                  handlers={clipEditing}
+                />
               ) : null}
             </div>
           </div>
@@ -1774,7 +1826,13 @@ export function PreviewMonitor({
               options={ZOOM_OPTIONS}
               onChange={onZoomChange}
             />
-            <MuteButton muted={muted} disabled={transportDisabled} onChange={setMuted} />
+            <MuteButton
+              muted={muted}
+              volume={monitorVolume}
+              disabled={transportDisabled}
+              onMutedChange={setMuted}
+              onVolumeChange={setMonitorVolume}
+            />
           </div>
         </div>
       </div>

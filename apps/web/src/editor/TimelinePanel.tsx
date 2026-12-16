@@ -1411,22 +1411,41 @@ export const TimelinePanel = memo(function TimelinePanel({
           >
             <ZoomOutIcon size={16} />
           </Button>
-          <input
-            type="range"
-            className="kator-timeline-zoom-slider"
-            aria-label="Timeline zoom"
-            aria-valuetext={formatZoomLabel(zoomPxPerSecond)}
-            min={LAYOUT_LIMITS.timelineZoom.sliderMin}
-            max={LAYOUT_LIMITS.timelineZoom.max}
-            step={4}
-            value={Math.max(LAYOUT_LIMITS.timelineZoom.sliderMin, zoomPxPerSecond)}
-            style={
-              {
-                '--kator-slider-pct': `${Math.min(100, Math.max(0, ((zoomPxPerSecond - LAYOUT_LIMITS.timelineZoom.sliderMin) / (LAYOUT_LIMITS.timelineZoom.max - LAYOUT_LIMITS.timelineZoom.sliderMin)) * 100))}%`,
-              } as CSSProperties
-            }
-            onChange={(event) => onZoomChange(Number(event.target.value))}
-          />
+          {(() => {
+            const sliderMin = Math.min(
+              1,
+              zoomPxPerSecond > LAYOUT_LIMITS.timelineZoom.min
+                ? zoomPxPerSecond
+                : LAYOUT_LIMITS.timelineZoom.min,
+            );
+            const sliderMax = LAYOUT_LIMITS.timelineZoom.max;
+            const logSpan = Math.log(sliderMax / sliderMin);
+            const clampedZoom = Math.min(sliderMax, Math.max(sliderMin, zoomPxPerSecond));
+            const sliderValue =
+              logSpan > 0 ? Math.round((Math.log(clampedZoom / sliderMin) / logSpan) * 1000) : 0;
+            return (
+              <input
+                type="range"
+                className="kator-timeline-zoom-slider"
+                aria-label="Timeline zoom"
+                aria-valuetext={formatZoomLabel(zoomPxPerSecond)}
+                min={0}
+                max={1000}
+                step={1}
+                value={sliderValue}
+                style={
+                  {
+                    '--kator-slider-pct': `${String(sliderValue / 10)}%`,
+                  } as CSSProperties
+                }
+                onChange={(event) => {
+                  const pos = Number(event.target.value);
+                  const nextZoom = sliderMin * Math.pow(sliderMax / sliderMin, pos / 1000);
+                  onZoomChange(nextZoom);
+                }}
+              />
+            );
+          })()}
           <Button
             size="sm"
             variant="ghost"

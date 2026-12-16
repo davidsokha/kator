@@ -133,6 +133,11 @@ const InspectorBody = memo(function InspectorBody({
       );
     }
     if (selectedClips.length > 1) {
+      const totalDurationSec = selectedClips.reduce(
+        (sum, clip) => sum + rationalTimeToSeconds(clip.durationTime),
+        0,
+      );
+      const trackCount = new Set(selectedClips.map((clip) => clip.trackId)).size;
       return (
         <div className="kator-inspector-stack">
           <div className="kator-section kator-section--divided kator-section--first">
@@ -140,6 +145,18 @@ const InspectorBody = memo(function InspectorBody({
             <dl className="kator-kv-list">
               <dt>Clips</dt>
               <dd>{selectedClips.length} selected (mixed values)</dd>
+              <dt>Tracks</dt>
+              <dd className="kator-num">{trackCount}</dd>
+              <dt>Total duration</dt>
+              <dd className="kator-num">
+                {formatTimecode(
+                  secondsToRationalTime(
+                    totalDurationSec,
+                    project.fpsNumerator,
+                    project.fpsDenominator,
+                  ),
+                )}
+              </dd>
               <dt>Revision</dt>
               <dd className="kator-num">{project.revision}</dd>
             </dl>

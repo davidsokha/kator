@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ClipFraming, ClipMask } from '@kator/contracts';
-import { DEFAULT_FRAMING, FRAMING_ZOOM_MAX, MAX_CLIP_MASKS } from '@kator/core';
+import { DEFAULT_FRAMING, FRAMING_ZOOM_MAX, FRAMING_ZOOM_MIN, MAX_CLIP_MASKS } from '@kator/core';
 import { PlusIcon, TrashIcon } from '../ui/icons.js';
 import {
   Button,
@@ -112,7 +112,7 @@ export function ClipInspector({
           <RangeField
             label="Zoom"
             value={Math.round(framing.zoom * 100)}
-            min={25}
+            min={FRAMING_ZOOM_MIN * 100}
             max={Math.min(400, FRAMING_ZOOM_MAX * 100)}
             step={1}
             unit="%"
@@ -166,6 +166,7 @@ export function ClipInspector({
       {hasPicture && media?.width ? (
         <InspectorSection
           title="Covered areas"
+          defaultOpen={masks.length > 0}
           actions={
             <Button
               size="sm"
