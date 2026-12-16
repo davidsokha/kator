@@ -1,3 +1,4 @@
+import { usePlaybackTime, type PlaybackClock } from './playback-clock.js';
 import {
   memo,
   useCallback,
@@ -9,7 +10,14 @@ import {
   type ReactNode,
 } from 'react';
 import type { RationalTime } from '@kator/contracts';
-import { duckGainAt, rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
+import {
+  addRationalTime,
+  compareRationalTime,
+  convertRationalTime,
+  duckGainAt,
+  rationalTimeToSeconds,
+  secondsToRationalTime,
+} from '@kator/core';
 import {
   AlertTriangleIcon,
   CropIcon,
@@ -102,6 +110,8 @@ export interface PreviewMonitorProps {
   readonly onJumpEnd: () => void;
   readonly onZoomChange: (zoom: PreviewZoomMode) => void;
   readonly onPlaybackTick?: ((time: RationalTime) => void) | undefined;
+  /** While playing, the playhead is read from this clock instead of `playhead`. */
+  readonly playbackClock?: PlaybackClock | undefined;
   readonly onPlaybackStop?: (() => void) | undefined;
   readonly onVideoElementChange?: ((element: HTMLVideoElement | null) => void) | undefined;
   readonly onAudioElementChange?: ((element: HTMLAudioElement | null) => void) | undefined;
@@ -461,7 +471,8 @@ const MuteButton = memo(function MuteButton({
 export function PreviewMonitor({
   proxyPreparation,
   project,
-  playhead,
+  playhead: committedPlayhead,
+  playbackClock,
   projectDuration,
   isPlaying,
   zoom,
@@ -488,6 +499,7 @@ export function PreviewMonitor({
   inspectorOpen,
   onToggleInspector,
 }: PreviewMonitorProps) {
+  const playhead = usePlaybackTime(playbackClock, committedPlayhead, isPlaying);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoSlotRefs = useRef<[HTMLVideoElement | null, HTMLVideoElement | null]>([null, null]);
   const activeSlotRef = useRef<0 | 1>(0);
@@ -723,11 +735,11 @@ export function PreviewMonitor({
       );
       if (resolved.previewUrl && !resolved.pendingProxyUrl) {
         const offsetSeconds = nextClip.sourceIn ? rationalTimeToSeconds(nextClip.sourceIn) : 0;
-        const contiguous =
-          Math.abs(
-            rationalTimeToSeconds(nextClip.startTime) - (activeClipStartSec + activeClipDurSec),
-          ) <=
-          frameStep / 2;
+        // Within a frame counts as contiguous: the playhead moves in whole frames, so a sub-frame
+        // gap between a source cut and the next clip is never shown as black.
+        const gapSeconds =
+          rationalTimeToSeconds(nextClip.startTime) - (activeClipStartSec + activeClipDurSec);
+        const contiguous = gapSeconds >= -frameStep / 2 && gapSeconds < frameStep + 1e-6;
         standbyInfo = {
           clipId: nextClip.id,
           url: resolved.previewUrl,
@@ -871,15 +883,19 @@ export function PreviewMonitor({
   }
 
   function advanceToNextClipOrStop() {
-    const nextSec = Math.min(durationSeconds, activeClipStartSec + activeClipDurSec + 0.001);
-    if (nextSec >= durationSeconds) {
+    if (!active) return;
+    // The first timeline frame at or after the clip's exact end, so the playhead always leaves the
+    // clip. Rounding to the nearest frame could land back inside a clip that ends between frames
+    // (a source cut on a 1/1000 s grid), which left playback waiting for a clip change that never
+    // came while the video ran on.
+    const clipEnd = addRationalTime(active.clip.startTime, active.clip.durationTime);
+    const next = convertRationalTime(clipEnd, fpsNumerator, fpsDenominator, 'ceil');
+    if (compareRationalTime(next, projectDuration) >= 0) {
       onPlaybackTickRef.current?.(projectDuration);
       onPlaybackStopRef.current?.();
       return;
     }
-    onPlaybackTickRef.current?.(
-      secondsToRationalTime(nextSec, fpsNumerator, fpsDenominator, 'round'),
-    );
+    onPlaybackTickRef.current?.(next);
   }
 
   /**
@@ -1505,7 +1521,12 @@ export function PreviewMonitor({
         prerollStandby(incoming, standby, clipOutSec - video.currentTime);
       }
 
-      if (video.ended || (activeClipDurSec > 0 && video.currentTime >= clipOutSec - 0.02)) {
+      // The cut is due once the playhead would round into the next clip. Waiting longer let the
+      // reported time reach the next clip first, which switched clips without handing over.
+      if (
+        video.ended ||
+        (activeClipDurSec > 0 && video.currentTime >= clipOutSec - frameStep / 2)
+      ) {
         if (incoming && standby && incoming.readyState >= 2) {
           handOffToStandby(video, incoming, standby);
         }
@@ -1537,6 +1558,7 @@ export function PreviewMonitor({
     durationSeconds,
     fpsNumerator,
     fpsDenominator,
+    frameStep,
     projectDuration,
   ]);
 

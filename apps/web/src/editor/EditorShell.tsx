@@ -3,10 +3,12 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { PHASE_0_PROJECT_SCHEMA_VERSION, type RationalTime } from '@kator/contracts';
@@ -71,6 +73,7 @@ import { useMediaTimelineDrag } from './media-timeline-drag.js';
 import type { ClipEditHandlers } from './PreviewTransform.js';
 import { ProjectStart, type ProjectStartProps } from './ProjectStart.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
+import { LivePlayhead, PlaybackClock, usePlaybackTicks } from './playback-clock.js';
 import type { ProxyPreparationApi } from './proxy-preparation.js';
 import type { TemplateImageLoader } from './template-overlay.js';
 import type { SeekIntent } from './preview-seek-scheduler.js';
@@ -752,9 +755,53 @@ export function EditorShell({
   }, [previewProject, state.playhead, activePreviewDuration]);
   const durationSeconds = Math.max(0, rationalTimeToSeconds(activePreviewDuration));
   const playheadSeconds = Math.max(0, rationalTimeToSeconds(previewPlayhead));
-  const isOnPlayableVideo = hasPlayableVideoAtPlayhead(activePreviewProject, previewPlayhead);
-  const playheadRef = useRef(previewPlayhead);
-  playheadRef.current = previewPlayhead;
+  // While playing, the playhead lives in this clock instead of editor state, so a playback frame
+  // renders only the preview, the timeline's playhead marker and the captions list.
+  const [playbackClock] = useState(() => new PlaybackClock(previewPlayhead));
+  const committedPlayheadRef = useRef(previewPlayhead);
+  const clockIsPlayingRef = useRef(state.isPlaying);
+  clockIsPlayingRef.current = state.isPlaying;
+  // The live playhead: the clock while playing, the editor state otherwise.
+  const playheadRef = useMemo(
+    () => ({
+      get current(): RationalTime {
+        return clockIsPlayingRef.current ? playbackClock.get() : committedPlayheadRef.current;
+      },
+    }),
+    [playbackClock],
+  );
+  committedPlayheadRef.current = previewPlayhead;
+  const wasPlayingRef = useRef(state.isPlaying);
+  const lastCommittedRef = useRef(previewPlayhead);
+  const committedMovedRef = useRef(false);
+  if (lastCommittedRef.current !== previewPlayhead) {
+    // A seek, a step or a stop at the end: the editor state leads, and the preview and timeline
+    // rendered below must already see it.
+    lastCommittedRef.current = previewPlayhead;
+    committedMovedRef.current = true;
+    playbackClock.prime(previewPlayhead);
+  }
+  useLayoutEffect(() => {
+    const moved = committedMovedRef.current;
+    committedMovedRef.current = false;
+    const stopped = wasPlayingRef.current && !state.isPlaying;
+    wasPlayingRef.current = state.isPlaying;
+    if (moved) {
+      playbackClock.notify();
+    } else if (stopped) {
+      // Playback stopped: the editor state takes the position the clock reached.
+      const live = playbackClock.get();
+      if (live.ticks !== previewPlayhead.ticks) dispatch({ type: 'set_playhead', time: live });
+    }
+  }, [previewPlayhead, state.isPlaying, playbackClock]);
+  const subscribeClock = playbackClock.subscribe;
+  const readOnPlayableVideo = () =>
+    hasPlayableVideoAtPlayhead(activePreviewProject, playheadRef.current);
+  const isOnPlayableVideo = useSyncExternalStore(
+    subscribeClock,
+    readOnPlayableVideo,
+    readOnPlayableVideo,
+  );
   const shortcutContextRef = useRef({
     state,
     fpsNumerator,
@@ -974,6 +1021,7 @@ export function EditorShell({
   }, [project?.projectId]);
 
   function handleStepFrames(frames: number) {
+    if (state.isPlaying) dispatch({ type: 'set_playhead', time: playheadRef.current });
     dispatch({
       type: 'step_playhead_frames',
       frames,
@@ -1047,10 +1095,7 @@ export function EditorShell({
         return;
       }
 
-      const nextTime = secondsToRationalTime(currentSec, fpsNumerator, fpsDenominator, 'round');
-      if (nextTime.ticks !== playheadRef.current.ticks) {
-        dispatch({ type: 'set_playhead', time: nextTime });
-      }
+      playbackClock.set(secondsToRationalTime(currentSec, fpsNumerator, fpsDenominator, 'round'));
       rafId = window.requestAnimationFrame(tick);
     }
 
@@ -1141,6 +1186,7 @@ export function EditorShell({
   }, [
     onSelectionSummaryChange,
     activePreviewProject,
+    project,
     state.activeSelectionContext,
     state.timelineSelection,
     state.mediaSelection,
@@ -1349,21 +1395,26 @@ export function EditorShell({
     dispatch({ type: 'toggle_playing', playing: true });
   };
   useEffect(() => {
-    if (!linePlay) return;
-    if (!state.isPlaying) {
-      setLinePlay(null);
-      // Only once playback has stopped, or its last tick would move the playhead again.
-      if (linePlay.ended) handleSeekSeconds(linePlay.start);
-    } else if (linePlay.ended) {
-      return;
-    } else if (playheadSeconds >= linePlay.end) {
-      setLinePlay({ ...linePlay, ended: true });
-      dispatch({ type: 'toggle_playing', playing: false });
-    } else if (playheadSeconds < linePlay.start - 0.1) {
-      // Moved elsewhere while playing: carry on as ordinary playback.
-      setLinePlay(null);
-    }
-  }, [linePlay, state.isPlaying, playheadSeconds, handleSeekSeconds]);
+    if (!linePlay || state.isPlaying) return;
+    setLinePlay(null);
+    // Only once playback has stopped, or its last tick would move the playhead again.
+    if (linePlay.ended) handleSeekSeconds(linePlay.start);
+  }, [linePlay, state.isPlaying, handleSeekSeconds]);
+  usePlaybackTicks(
+    playbackClock,
+    Boolean(linePlay && !linePlay.ended && state.isPlaying),
+    (time) => {
+      if (!linePlay || linePlay.ended) return;
+      const seconds = rationalTimeToSeconds(time);
+      if (seconds >= linePlay.end) {
+        setLinePlay({ ...linePlay, ended: true });
+        dispatch({ type: 'toggle_playing', playing: false });
+      } else if (seconds < linePlay.start - 0.1) {
+        // Moved elsewhere while playing: carry on as ordinary playback.
+        setLinePlay(null);
+      }
+    },
+  );
   const scriptTable = state.scriptTable && state.activeRightTab === 'captions';
   const newLineRef = useRef<NewLineDraft | null>(null);
   const panelLimits = scriptTable ? LAYOUT_LIMITS.scriptWidth : LAYOUT_LIMITS.inspectorWidth;
@@ -1385,9 +1436,9 @@ export function EditorShell({
     const plan =
       intent.kind === 'insert_media'
         ? media
-          ? planPlaceMedia(project, media.id, toFrames(state.playhead, project))
+          ? planPlaceMedia(project, media.id, toFrames(playheadRef.current, project))
           : { ok: false as const, reason: 'Select one item in the media panel to add it.' }
-        : planEditIntent(project, intent, state.playhead, state.timelineSelection);
+        : planEditIntent(project, intent, playheadRef.current, state.timelineSelection);
     if (!plan.ok) {
       setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
       return;
@@ -1512,6 +1563,10 @@ export function EditorShell({
         document.getElementById(sidebarId)?.contains(document.activeElement)
       ) {
         document.getElementById(`${sidebarId}-trigger`)?.focus();
+      }
+      if (action.type === 'step_playhead_frames' && isPlayingRef.current) {
+        // Steps from where playback is, not from the position committed when it started.
+        dispatch({ type: 'set_playhead', time: playheadRef.current });
       }
       dispatch(action);
       if (action.type === 'set_playhead' || action.type === 'step_playhead_frames') {
@@ -1683,11 +1738,8 @@ export function EditorShell({
                         }
                         onJumpEnd={() => handleUserSeek(activePreviewDuration)}
                         onZoomChange={handlePreviewZoom}
-                        onPlaybackTick={(time) => {
-                          if (time.ticks !== playheadRef.current.ticks) {
-                            dispatch({ type: 'set_playhead', time });
-                          }
-                        }}
+                        playbackClock={playbackClock}
+                        onPlaybackTick={(time) => playbackClock.set(time)}
                         onPlaybackStop={() => dispatch({ type: 'toggle_playing', playing: false })}
                         onVideoElementChange={setPreviewVideoEl}
                         onAudioElementChange={setPreviewAudioEl}
@@ -1737,22 +1789,30 @@ export function EditorShell({
                           transcriptSlot={transcriptSlot}
                           captionsSlot={
                             drafted && state.activeRightTab === 'captions' ? (
-                              <CaptionsPanel
-                                key={drafted.projectId}
-                                project={drafted}
-                                playheadSeconds={playheadSeconds}
-                                mediaEndSeconds={mediaEndSeconds}
-                                selectedClipIds={state.timelineSelection}
-                                disabled={!canSubmitEdits}
-                                onSeekSeconds={handleSeekSeconds}
-                                onSelectClip={selectCaption}
-                                onPlayLine={playLine}
-                                playingClipId={state.isPlaying ? linePlay?.clipId : undefined}
-                                table={state.scriptTable}
-                                newLineRef={newLineRef}
-                                onDraft={setDraft}
-                                onSubmitEdit={submitEdit}
-                              />
+                              <LivePlayhead
+                                clock={playbackClock}
+                                live={state.isPlaying}
+                                fallback={previewPlayhead}
+                              >
+                                {(time) => (
+                                  <CaptionsPanel
+                                    key={drafted.projectId}
+                                    project={drafted}
+                                    playheadSeconds={Math.max(0, rationalTimeToSeconds(time))}
+                                    mediaEndSeconds={mediaEndSeconds}
+                                    selectedClipIds={state.timelineSelection}
+                                    disabled={!canSubmitEdits}
+                                    onSeekSeconds={handleSeekSeconds}
+                                    onSelectClip={selectCaption}
+                                    onPlayLine={playLine}
+                                    playingClipId={state.isPlaying ? linePlay?.clipId : undefined}
+                                    table={state.scriptTable}
+                                    newLineRef={newLineRef}
+                                    onDraft={setDraft}
+                                    onSubmitEdit={submitEdit}
+                                  />
+                                )}
+                              </LivePlayhead>
                             ) : undefined
                           }
                           onDraft={setDraft}
@@ -1780,6 +1840,8 @@ export function EditorShell({
                     project={activePreviewProject}
                     zoomPxPerSecond={state.timelineZoom}
                     playhead={previewPlayhead}
+                    playbackClock={playbackClock}
+                    isPlaying={state.isPlaying}
                     selectedClipIds={state.timelineSelection}
                     proposalDiff={proposalDiff}
                     onZoomStep={handleTimelineZoomStep}
@@ -1812,7 +1874,7 @@ export function EditorShell({
           onClose={() => setOpenDialog(null)}
           project={project}
           durationSeconds={Math.max(0, rationalTimeToSeconds(projectDuration))}
-          playheadSeconds={playheadSeconds}
+          playheadSeconds={Math.max(0, rationalTimeToSeconds(playheadRef.current))}
           exportState={exportState}
           onExport={onExport}
           onCancelExport={onCancelExport}
