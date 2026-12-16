@@ -360,6 +360,7 @@ export function App() {
     [token, serverUrl],
   );
   const chatProjectId = projectSnap?.metadata.projectId ?? null;
+  const [localModelRevision, setLocalModelRevision] = useState(0);
 
   // Keep each project's chat bubbles across reloads; the server still owns sessions and events.
   useEffect(() => {
@@ -415,9 +416,27 @@ export function App() {
       client
         ? {
             list: () => client.listLocalModels(),
-            importPackage: (modelId, sourceDir) => client.importLocalModel(modelId, sourceDir),
-            verify: (modelId) => client.verifyLocalModel(modelId),
-            remove: (modelId) => client.removeLocalModel(modelId),
+            importPackage: async (modelId, sourceDir) => {
+              try {
+                return await client.importLocalModel(modelId, sourceDir);
+              } finally {
+                setLocalModelRevision((revision) => revision + 1);
+              }
+            },
+            verify: async (modelId) => {
+              try {
+                return await client.verifyLocalModel(modelId);
+              } finally {
+                setLocalModelRevision((revision) => revision + 1);
+              }
+            },
+            remove: async (modelId) => {
+              try {
+                return await client.removeLocalModel(modelId);
+              } finally {
+                setLocalModelRevision((revision) => revision + 1);
+              }
+            },
             listFolder: (dir) => client.listFolder(dir),
           }
         : undefined,
@@ -450,6 +469,9 @@ export function App() {
             getReview: (id) => client.getTranscriptReview(transcriptProjectId, id),
             saveReview: (id, version, edits) =>
               client.saveTranscriptReview(transcriptProjectId, id, version, edits),
+            ocrReadiness: () => client.getOcrReadiness(),
+            ocrSample: (assetId, input) =>
+              client.recognizeOcrSample(transcriptProjectId, assetId, input),
           }
         : undefined,
     [client, transcriptProjectId],
@@ -602,12 +624,15 @@ export function App() {
       thinkingSteps.pop();
     }
 
-    const reply = turnReply({
-      status: detail.session.status,
-      errorMessage: detail.session.errorMessage,
-      completionText,
-      notes: thinkingSteps,
-    });
+    const reply = turnReply(
+      {
+        status: detail.session.status,
+        errorMessage: detail.session.errorMessage,
+        completionText,
+        notes: thinkingSteps,
+      },
+      locale,
+    );
 
     setChatMessages((prev) => [
       ...prev,
@@ -1805,15 +1830,15 @@ export function App() {
   );
 
   const agentBusyReason = agentRunning
-    ? 'Stop or wait for the current agent turn before changing the agent.'
+    ? t('settings.agents.busyTurn')
     : pendingEdits > 0 || mutationInFlightRef.current || editQueueRef.current.length > 0
-      ? 'Wait for pending edits to finish saving before changing the agent.'
+      ? t('settings.agents.busyEdits')
       : exportState.status === 'running' || Boolean(exportJobId)
-        ? 'Wait for the export to finish or cancel it before changing the agent.'
+        ? t('settings.agents.busyExport')
         : importProgress !== null
-          ? 'Wait for the media import to finish before changing the agent.'
+          ? t('settings.agents.busyImport')
           : hasUnreconciled
-            ? 'Reconcile recovery state before changing the agent.'
+            ? t('settings.agents.busyRecovery')
             : null;
 
   // The connection is established automatically; Settings only reports it. Provider and model
@@ -1915,6 +1940,7 @@ export function App() {
       audioTracks={audioTrackApi}
       proxyPreparation={proxyPreparationApi}
       localTasksApi={localTasksApi}
+      localModelRevision={localModelRevision}
       agentSettings={agentSettingsConfig}
       requestedSettings={requestedSettings}
     />

@@ -23,6 +23,8 @@ export const LOCAL_TASK_ERROR_CODES = [
   'LOCAL_TASK_INVALID_OUTPUT',
   'LOCAL_TASK_SOURCE_CHANGED',
   'LOCAL_TASK_EMPTY_OUTPUT',
+  /** Downstream transcript persistence failed before the task could complete. */
+  'LOCAL_TASK_STORAGE_UNAVAILABLE',
 ] as const;
 export type LocalTaskErrorCode = (typeof LOCAL_TASK_ERROR_CODES)[number];
 
@@ -34,6 +36,24 @@ export interface OcrReadiness {
   readonly modelInstalled: boolean;
   readonly workerAvailable: boolean;
   readonly workerProblem: OcrWorkerProblem | null;
+}
+
+/** Normalized percentage rectangle on the source picture (0..100, origin top-left). */
+export interface OcrRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** Default subtitle area: around the lower-centre subtitle band used by the design review. */
+export const DEFAULT_OCR_REGION: OcrRegion = { x: 29, y: 75, w: 42, h: 19 };
+
+export interface OcrSampleResult {
+  readonly atMs: number;
+  readonly region: OcrRegion;
+  readonly text: string;
+  readonly confidence: number | null;
 }
 
 export interface LocalTaskStatus {

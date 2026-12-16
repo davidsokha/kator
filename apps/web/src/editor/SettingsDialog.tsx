@@ -33,7 +33,7 @@ import {
 } from '../ui/primitives.js';
 import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
-import { PROVIDER_SUMMARY_TEXT } from './provider-guidance.js';
+import { PROVIDER_SUMMARY_KEYS } from './provider-guidance.js';
 
 export type SettingsSectionId = 'general' | 'server' | 'agents' | 'local-ai';
 
@@ -48,6 +48,12 @@ export interface LocalAiApi {
 
 type SettingsGroup = 'Preferences' | 'Connections' | 'Agents';
 
+const SETTINGS_GROUP_KEYS: Record<SettingsGroup, MessageKey> = {
+  Preferences: 'settings.preferencesGroup',
+  Connections: 'settings.group.connections',
+  Agents: 'settings.group.agents',
+};
+
 const SETTINGS_GROUPS: readonly SettingsGroup[] = ['Preferences', 'Connections', 'Agents'];
 
 /**
@@ -57,8 +63,7 @@ const SETTINGS_GROUPS: readonly SettingsGroup[] = ['Preferences', 'Connections',
 const SETTINGS_SECTIONS: readonly {
   readonly id: SettingsSectionId;
   readonly label: string;
-  /** Translated label; sections added after the Khmer catalog keep their English label. */
-  readonly labelKey?: MessageKey;
+  readonly labelKey: MessageKey;
   readonly group: SettingsGroup;
   readonly terms: string;
 }[] = [
@@ -81,12 +86,14 @@ const SETTINGS_SECTIONS: readonly {
   {
     id: 'server',
     label: 'Server',
+    labelKey: 'settings.section.server',
     group: 'Connections',
     terms: 'connection status address local automatic',
   },
   {
     id: 'agents',
     label: 'Providers',
+    labelKey: 'settings.section.providers',
     group: 'Agents',
     terms: 'agent provider model codex claude mock',
   },
@@ -275,10 +282,10 @@ export function SettingsDialog({
   }
 
   const connectionLabel = agentSettings?.connected
-    ? 'Connected'
+    ? t('settings.agents.connected')
     : agentSettings?.serverReachable
-      ? 'No project open'
-      : 'Not connected';
+      ? t('settings.server.noProjectStatus')
+      : t('settings.server.notConnected');
   const provider = agentSettings?.provider ?? null;
   const agentLocked = Boolean(agentSettings?.busyReason);
   const providerLabel =
@@ -326,7 +333,7 @@ export function SettingsDialog({
                 return (
                   <div key={group} className="kator-settings__nav-group">
                     <p className="kator-settings__nav-label" aria-hidden="true">
-                      {group === 'Preferences' ? t('settings.preferencesGroup') : group}
+                      {t(SETTINGS_GROUP_KEYS[group])}
                     </p>
                     <div className="kator-settings__nav-items">
                       {groupSections.map((section) => (
@@ -346,7 +353,7 @@ export function SettingsDialog({
                           ) : (
                             <TerminalIcon size={16} />
                           )}
-                          {section.labelKey ? t(section.labelKey) : section.label}
+                          {t(section.labelKey)}
                         </button>
                       ))}
                     </div>
@@ -432,7 +439,7 @@ export function SettingsDialog({
               <section className="kator-settings__section" aria-labelledby="kator-settings-server">
                 <div className="kator-settings__section-header">
                   <h3 id="kator-settings-server" className="kator-settings__section-title">
-                    Server
+                    {t('settings.section.server')}
                   </h3>
                   <StatusBadge
                     tone={agentSettings.connected ? 'success' : 'neutral'}
@@ -440,28 +447,23 @@ export function SettingsDialog({
                   />
                 </div>
                 <div className="kator-settings__group">
-                  <h4 className="kator-settings__group-title">Local server</h4>
-                  <p className="kator-settings__hint">
-                    Kator connects to its local server automatically. There is nothing to configure
-                    here.
-                  </p>
+                  <h4 className="kator-settings__group-title">{t('settings.server.groupTitle')}</h4>
+                  <p className="kator-settings__hint">{t('settings.server.hint')}</p>
                   <div className="kator-settings__row">
                     <div className="kator-settings__row-copy">
-                      <span className="kator-settings__row-label">Address</span>
+                      <span className="kator-settings__row-label">
+                        {t('settings.server.address')}
+                      </span>
                       <span className="kator-muted">
-                        {agentSettings.serverUrl || 'The server is not running.'}
+                        {agentSettings.serverUrl || t('settings.server.notRunning')}
                       </span>
                     </div>
                   </div>
                   {!agentSettings.connected ? (
                     agentSettings.serverReachable ? (
-                      <p className="kator-settings__hint">
-                        No project is open. Open or create one to start a session.
-                      </p>
+                      <p className="kator-settings__hint">{t('settings.server.openProject')}</p>
                     ) : (
-                      <p className="kator-settings__hint">
-                        The local server is not answering. Restart Kator and reopen the project.
-                      </p>
+                      <p className="kator-settings__hint">{t('settings.server.notAnswering')}</p>
                     )
                   ) : null}
                 </div>
@@ -472,7 +474,7 @@ export function SettingsDialog({
               <section className="kator-settings__section" aria-labelledby="kator-settings-agents">
                 <div className="kator-settings__section-header">
                   <h3 id="kator-settings-agents" className="kator-settings__section-title">
-                    Providers
+                    {t('settings.section.providers')}
                   </h3>
                   <StatusBadge
                     tone={agentSettings.connected ? 'success' : 'neutral'}
@@ -480,20 +482,22 @@ export function SettingsDialog({
                   />
                 </div>
                 {!agentSettings.connected ? (
-                  <p className="kator-settings__hint">
-                    Open a project to choose the provider and model its agent will use.
-                  </p>
+                  <p className="kator-settings__hint">{t('settings.providers.openProject')}</p>
                 ) : agentSettings.providerOptions.length > 0 && provider ? (
                   <>
                     <div className="kator-settings__group">
-                      <h4 className="kator-settings__group-title">Agent</h4>
+                      <h4 className="kator-settings__group-title">
+                        {t('settings.providers.agentGroup')}
+                      </h4>
                       <div className="kator-settings__row">
                         <div className="kator-settings__row-copy">
-                          <span className="kator-settings__row-label">Provider</span>
-                          <span className="kator-muted">{PROVIDER_SUMMARY_TEXT[provider]}</span>
+                          <span className="kator-settings__row-label">
+                            {t('settings.agents.provider')}
+                          </span>
+                          <span className="kator-muted">{t(PROVIDER_SUMMARY_KEYS[provider])}</span>
                         </div>
                         <Select
-                          ariaLabel="Agent provider"
+                          ariaLabel={t('agent.providerAria')}
                           size="md"
                           value={provider}
                           options={agentSettings.providerOptions}
@@ -502,31 +506,35 @@ export function SettingsDialog({
                         />
                       </div>
                       <label className="kator-field">
-                        <span className="kator-settings__row-label">Model</span>
+                        <span className="kator-settings__row-label">
+                          {t('settings.agents.model')}
+                        </span>
                         <Input
-                          ariaLabel="Model"
+                          ariaLabel={t('settings.agents.model')}
                           size="md"
                           value={agentSettings.model}
-                          placeholder="Provider default"
+                          placeholder={t('agent.model.providerDefault')}
                           disabled={agentLocked}
                           onValueChange={(value) => agentSettings.onModelChange?.(value)}
                         />
                         <span className="kator-settings__hint">
                           {provider === 'mock'
-                            ? 'The mock provider uses a fixed model.'
-                            : `${selectedModelOption ? `${selectedModelOption.label} · ` : ''}Passed to ${providerLabel} when set; blank uses its default. Changing it keeps the current session.`}
+                            ? t('settings.providers.mockModel')
+                            : `${selectedModelOption ? `${selectedModelOption.label} · ` : ''}${t('settings.providers.modelHint', { provider: providerLabel })}`}
                         </span>
                       </label>
                       {reasoningOptions.length > 0 ? (
                         <div className="kator-settings__row">
                           <div className="kator-settings__row-copy">
-                            <span className="kator-settings__row-label">Reasoning</span>
+                            <span className="kator-settings__row-label">
+                              {t('agent.reasoning')}
+                            </span>
                             <span className="kator-muted">
-                              {`How much effort ${providerLabel} spends before replying.`}
+                              {t('settings.providers.reasoningHint', { provider: providerLabel })}
                             </span>
                           </div>
                           <Select
-                            ariaLabel="Reasoning"
+                            ariaLabel={t('agent.reasoning')}
                             size="md"
                             value={agentSettings?.reasoningEffort ?? ''}
                             options={reasoningOptions.map((option) => ({
@@ -539,25 +547,18 @@ export function SettingsDialog({
                         </div>
                       ) : null}
                     </div>
-                    <p className="kator-settings__hint">
-                      Changes apply to your next message. Changing the provider resets consent and
-                      starts a new session.
-                    </p>
+                    <p className="kator-settings__hint">{t('settings.providers.applyHint')}</p>
                     {agentSettings.busyReason ? (
                       <Notice tone="warning">{agentSettings.busyReason}</Notice>
                     ) : null}
                   </>
                 ) : (
                   <div className="kator-settings__group">
-                    <h4 className="kator-settings__group-title">No provider available</h4>
-                    <p className="kator-settings__hint">
-                      Kator did not find a signed-in Claude Code or Codex CLI that it can run on
-                      this computer. Install one and sign in with its own login, then restart Kator.
-                    </p>
-                    <p className="kator-settings__hint">
-                      Kator uses that existing sign-in; it does not install, sign in to or enable a
-                      provider from this page.
-                    </p>
+                    <h4 className="kator-settings__group-title">
+                      {t('settings.providers.noneTitle')}
+                    </h4>
+                    <p className="kator-settings__hint">{t('settings.providers.noneInstall')}</p>
+                    <p className="kator-settings__hint">{t('settings.providers.noneSignIn')}</p>
                   </div>
                 )}
               </section>

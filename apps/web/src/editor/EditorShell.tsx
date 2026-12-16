@@ -11,7 +11,12 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import { PHASE_0_PROJECT_SCHEMA_VERSION, type RationalTime } from '@kator/contracts';
+import {
+  DEFAULT_OCR_REGION,
+  PHASE_0_PROJECT_SCHEMA_VERSION,
+  type OcrRegion,
+  type RationalTime,
+} from '@kator/contracts';
 import {
   compareRationalTime,
   createRationalTime,
@@ -207,6 +212,8 @@ export interface EditorShellProps {
   readonly proxyPreparation?: ProxyPreparationApi | undefined;
   /** Shared header background task status/cancel feed; hidden without it. */
   readonly localTasksApi?: LocalTasksApi | undefined;
+  /** Incremented after local model install/verify/remove so OCR availability refreshes. */
+  readonly localModelRevision?: number | undefined;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly requestedSettings?:
     { readonly section: SettingsSectionId; readonly seq: number } | undefined;
@@ -732,6 +739,7 @@ export function EditorShell({
   audioTracks,
   proxyPreparation,
   localTasksApi,
+  localModelRevision = 0,
   agentSettings,
   requestedSettings,
 }: EditorShellProps) {
@@ -775,6 +783,7 @@ export function EditorShell({
   const [previewVideoEl, setPreviewVideoEl] = useState<HTMLVideoElement | null>(null);
   const [previewAudioEl, setPreviewAudioEl] = useState<HTMLAudioElement | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
+  const [ocrRegion, setOcrRegion] = useState<OcrRegion>(DEFAULT_OCR_REGION);
 
   const fpsNumerator = activePreviewProject?.fpsNumerator ?? 30000;
   const fpsDenominator = activePreviewProject?.fpsDenominator ?? 1001;
@@ -1193,6 +1202,7 @@ export function EditorShell({
     return { addedIds, modifiedIds };
   }, [project, previewProject]);
 
+  const { t } = useI18n();
   useEffect(() => {
     if (!onSelectionSummaryChange) return;
     if (!activePreviewProject) {
@@ -1207,27 +1217,39 @@ export function EditorShell({
     );
     if (state.activeSelectionContext === 'timeline' && state.timelineSelection.length > 0) {
       if (state.timelineSelection.length > 1) {
-        onSelectionSummaryChange(`Selected: ${state.timelineSelection.length} clips`, reference);
+        onSelectionSummaryChange(
+          t('shell.selection.clips', { count: state.timelineSelection.length }),
+          reference,
+        );
         return;
       }
       const clip = activePreviewProject.clips.find((c) => c.id === state.timelineSelection[0]);
       onSelectionSummaryChange(
-        clip ? `Clip: ${clip.label} (${formatTimecode(clip.startTime)})` : null,
+        clip
+          ? t('shell.selection.clip', { label: clip.label, time: formatTimecode(clip.startTime) })
+          : null,
         reference,
       );
       return;
     }
     if (state.activeSelectionContext === 'media' && state.mediaSelection.length > 0) {
       if (state.mediaSelection.length > 1) {
-        onSelectionSummaryChange(`Selected: ${state.mediaSelection.length} media items`, reference);
+        onSelectionSummaryChange(
+          t('shell.selection.mediaItems', { count: state.mediaSelection.length }),
+          reference,
+        );
         return;
       }
       const media = activePreviewProject.media.find((m) => m.id === state.mediaSelection[0]);
-      onSelectionSummaryChange(media ? `Media: ${media.name}` : null, reference);
+      onSelectionSummaryChange(
+        media ? t('shell.selection.mediaItem', { name: media.name }) : null,
+        reference,
+      );
       return;
     }
     onSelectionSummaryChange(null, null);
   }, [
+    t,
     onSelectionSummaryChange,
     activePreviewProject,
     project,
@@ -1296,7 +1318,6 @@ export function EditorShell({
     setSettingsSection(requestedSettings.section);
     setOpenDialog('settings');
   }, [requestedSettings]);
-  const { t } = useI18n();
   const {
     preference: themePreference,
     resolvedTheme,
@@ -1359,6 +1380,7 @@ export function EditorShell({
     (zoom: PreviewZoomMode) => dispatch({ type: 'set_preview_zoom', zoom }),
     [],
   );
+  const handleOcrRegionChange = useCallback((region: OcrRegion) => setOcrRegion(region), []);
 
   const submitPlan = (plan: EditPlan) => {
     if (plan.ok) void submitEdit(plan);
@@ -1383,13 +1405,27 @@ export function EditorShell({
           key={drafted.projectId}
           project={drafted}
           api={transcripts}
+          modelRevision={localModelRevision}
+          ocrRegion={ocrRegion}
+          onOcrRegionChange={handleOcrRegionChange}
+          previewSeconds={playheadSeconds}
           disabled={!canSubmitEdits}
           onSubmitEdit={submitEdit}
         />
       ) : drafted && transcripts ? (
         <></>
       ) : undefined,
-    [drafted, transcripts, transcriptOpened, canSubmitEdits, submitEdit],
+    [
+      drafted,
+      transcripts,
+      transcriptOpened,
+      canSubmitEdits,
+      submitEdit,
+      localModelRevision,
+      ocrRegion,
+      handleOcrRegionChange,
+      playheadSeconds,
+    ],
   );
   const draftedPreview = useMemo(
     () => applyDraft(activePreviewProject, draft),
@@ -1810,6 +1846,13 @@ export function EditorShell({
                             </Button>
                           ) : undefined
                         }
+                        ocrRegion={ocrRegion}
+                        ocrRegionActive={Boolean(
+                          transcripts &&
+                          state.activeRightTab === 'transcript' &&
+                          !state.inspectorCollapsed,
+                        )}
+                        onOcrRegionChange={handleOcrRegionChange}
                       />
                     </main>
                   </ResizablePane>

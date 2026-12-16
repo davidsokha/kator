@@ -17,7 +17,9 @@ assets, publish transcripts or add a general orchestration framework; those stay
   `LOCAL_TASK_QUEUE_FULL`.
 - **Worker process.** The native Rust `kator-ppocrv6-worker` binary is resolved from
   `KATOR_PPOCR_WORKER_BINARY`, the packaged runtime's `workers/` or `bin/` folder, or a built
-  checkout target. It is spawned directly (no shell) with the worker's existing CLI contract:
+  checkout target. The experimental runtime packager builds the pinned Rust worker and stages it
+  beside its pinned ONNX Runtime `1.32.0` `onnxruntime.dll`; the `workers/` directory is the
+  packaged fallback. It is spawned directly (no shell) with the worker's existing CLI contract:
   `--det`, `--rec`, `--dict` and their SHA-256 values, `--input`, `--output`, `--ffmpeg-bin`,
   `--ffprobe-bin`, `--width`, `--height`, `--threads` and `--cancel-file`. Both FFmpeg and FFprobe
   resolve through Kator's runtime-tool resolver (no bare `ffprobe` lookup in packaged runs). The
@@ -54,7 +56,9 @@ assets, publish transcripts or add a general orchestration framework; those stay
 - **Task completion confirmation.** A caller may pass `confirmOutput` in the OCR request; it runs
   after worker output validation and before the task is marked `completed`. Returning a failure
   code marks the task `failed` instead, so downstream acquisition failures (empty result, changed
-  source) never appear as completed tasks.
+  source, transcript construction or storage failure) never appear as completed tasks.
+  `LOCAL_TASK_STORAGE_UNAVAILABLE` is the closed code for failed transcript persistence before
+  completion.
 - **Timeouts.** The default task timeout scales with source duration using the existing
   `mediaJobTimeoutMs` helper (30 s base plus duration); a timed-out worker is killed and reported as
   `LOCAL_TASK_TIMEOUT`.
@@ -99,9 +103,10 @@ assets, publish transcripts or add a general orchestration framework; those stay
 
 ## Known limits
 
-- The actual PP-OCRv6 worker binary is not bundled by the runtime packager in this PR; tasks fail
-  closed with `LOCAL_TASK_WORKER_UNAVAILABLE` until one is configured or built. PR C owns the
-  end-to-end worker/model wiring and real-footage qualification.
+- The packaged runtime now bundles the native worker and its pinned ONNX Runtime library (PR D);
+  the check script verifies digests and runs `--check-runtime` against the sibling library without
+  a host `PATH`. A checkout without a built worker or a custom `KATOR_PPOCR_WORKER_BINARY` still
+  fails closed with `LOCAL_TASK_WORKER_UNAVAILABLE` until one is built or configured.
 - Task history is in memory and does not survive a server restart.
 - The current worker does not emit progress lines, so its running state is indeterminate.
 - No real model files, GPU/hardware cost or real-drama accuracy are claimed or measured here.
