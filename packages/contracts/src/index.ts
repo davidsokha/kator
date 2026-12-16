@@ -26,6 +26,12 @@ export const KATOR_ERROR_CODES = [
   'DUPLICATE_SHOT_USE',
   'TEMPLATE_OUTSIDE_COMPOSITION',
   'REPAIR_APPLIED',
+  'MODEL_NOT_FOUND',
+  'MODEL_UNAVAILABLE',
+  'MODEL_INVALID',
+  'MODEL_HASH_MISMATCH',
+  'MODEL_BUSY',
+  'MODEL_UNOWNED',
 ] as const;
 
 export type KatorErrorCode = (typeof KATOR_ERROR_CODES)[number];
@@ -52,3 +58,4 @@ export * from './source-transcript.js';
 export * from './stream-inventory.js';
 export * from './audio-artifact.js';
 export * from './ui-transport.js';
+export * from './local-models.js';

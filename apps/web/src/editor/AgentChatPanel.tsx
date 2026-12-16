@@ -289,7 +289,12 @@ function ProposalCard({
           <Button size="sm" variant="primary" onClick={onReview}>
             {t('agent.reviewChanges')}
           </Button>
-          <Button size="sm" variant="secondary" onClick={onReject}>
+          <Button
+            size="sm"
+            variant="secondary"
+            data-agent-confirm="Rejects the staged proposal"
+            onClick={onReject}
+          >
             {t('review.reject')}
           </Button>
         </div>
@@ -581,7 +586,12 @@ export function AgentChatPanel({
               aria-label={t('agent.permissionAria')}
             >
               <p>{t(CONSENT_TEXT_KEYS[provider])}</p>
-              <Button size="sm" variant="ghost" onClick={() => onConsentChange(true)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                data-agent-confirm="Allows sending project context to the selected agent provider"
+                onClick={() => onConsentChange(true)}
+              >
                 {t('agent.allow')}
               </Button>
             </div>
@@ -641,6 +651,7 @@ export function AgentChatPanel({
                 variant="primary"
                 className="kator-chat-send"
                 disabled={!canSend}
+                data-agent-confirm="Sends the prompt to the selected agent provider"
                 onClick={send}
               >
                 <ArrowUpIcon size={16} />

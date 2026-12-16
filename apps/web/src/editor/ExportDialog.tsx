@@ -152,6 +152,7 @@ export function ExportDialog({
               size="md"
               variant={status === 'completed' ? 'secondary' : 'export'}
               disabled={!onExport || durationSeconds <= 0}
+              data-agent-confirm="Exports the timeline to a new MP4 file"
               onClick={submit}
             >
               <DownloadIcon size={16} />

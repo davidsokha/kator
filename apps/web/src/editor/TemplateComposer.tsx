@@ -127,7 +127,11 @@ export function TemplateComposer({
   }
 
   return (
-    <form className="kator-template-composer" onSubmit={handleSubmit}>
+    <form
+      className="kator-template-composer"
+      data-agent-confirm="Inserts or updates timeline text and subtitles"
+      onSubmit={handleSubmit}
+    >
       <div className="kator-template-composer__field">
         <span className="kator-section-label">{t('template.style')}</span>
         <Select

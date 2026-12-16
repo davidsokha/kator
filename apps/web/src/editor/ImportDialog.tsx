@@ -125,6 +125,7 @@ export function ImportDialog({
             size="md"
             variant="primary"
             disabled={busy || count === 0}
+            data-agent-confirm="Imports the selected media files into the project"
             onClick={() => void importPaths(selected)}
           >
             <FolderOpenIcon size={16} />

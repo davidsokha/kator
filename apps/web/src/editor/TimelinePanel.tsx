@@ -1359,6 +1359,7 @@ export const TimelinePanel = memo(function TimelinePanel({
       className="kator-timeline-region"
       style={height !== undefined ? { height: `${height}px` } : undefined}
       aria-label={t('timeline.aria')}
+      data-agent-confirm="Edits the timeline, tracks, clips, or text overlays"
     >
       <div className="kator-timeline-toolbar">
         <h2 className="kator-sr-only">{t('timeline.aria')}</h2>

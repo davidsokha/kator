@@ -7,6 +7,10 @@ import './editor/reel.css';
 import { App } from './App.js';
 import { I18nProvider, useLocalePreference } from './i18n/index.js';
 import { isDevGalleryRequested } from './ui/gallery/route.js';
+import {
+  isDevLocalAiPrototypeRequested,
+  prototypeSceneFromSearch,
+} from './editor/local-ai/route.js';
 
 const DevGallery = import.meta.env.DEV
   ? lazy(async () => {
@@ -15,21 +19,32 @@ const DevGallery = import.meta.env.DEV
     })
   : null;
 
+const DevLocalAiPrototype = import.meta.env.DEV
+  ? lazy(async () => {
+      const mod = await import('./editor/local-ai/LocalAiPrototype.js');
+      return { default: mod.LocalAiPrototype };
+    })
+  : null;
+
 const rootElement = document.getElementById('root');
 if (!rootElement) {
   throw new Error('Missing #root mount element');
 }
 
-const showGallery =
-  DevGallery !== null &&
-  typeof window !== 'undefined' &&
-  isDevGalleryRequested(window.location.search, import.meta.env.DEV);
+const search = typeof window !== 'undefined' ? window.location.search : '';
+const showGallery = DevGallery !== null && isDevGalleryRequested(search, import.meta.env.DEV);
+const showLocalAi =
+  DevLocalAiPrototype !== null && isDevLocalAiPrototypeRequested(search, import.meta.env.DEV);
 
 function Root() {
   const { preference, resolvedLocale, setPreference } = useLocalePreference();
   return (
     <I18nProvider locale={resolvedLocale} preference={preference} setPreference={setPreference}>
-      {showGallery && DevGallery ? (
+      {showLocalAi && DevLocalAiPrototype ? (
+        <Suspense fallback={null}>
+          <DevLocalAiPrototype initialScene={prototypeSceneFromSearch(search)} />
+        </Suspense>
+      ) : showGallery && DevGallery ? (
         <Suspense fallback={null}>
           <DevGallery />
         </Suspense>

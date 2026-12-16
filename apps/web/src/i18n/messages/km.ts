@@ -939,4 +939,43 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'transcript.addedUnit.other': 'អក្សររត់',
   'transcript.addedOverlap.one': ' (បានសម្រេចការត្រួតគ្នា {count})',
   'transcript.addedOverlap.other': ' (បានសម្រេចការត្រួតគ្នា {count})',
+
+  // Settings -> Local AI (#129)
+  'settings.section.localAi': 'AI ក្នុងម៉ាស៊ីន',
+  'settings.localAi.genericError': 'មិនអាចដំណើរការបានទេ។ សូមព្យាយាមម្ដងទៀត។',
+  'settings.localAi.reading': 'កំពុងអានម៉ូដែលដែលបានដំឡើង។',
+  'settings.localAi.refresh': 'ផ្ទុកឡើងវិញ',
+  'settings.localAi.offlineHint':
+    'ម៉ូដែលស្ថិតនៅលើកុំព្យូទ័រនេះ ហើយប្រើក្រៅបណ្ដាញ។ Kator ដំឡើងច្បាប់ចម្លងតែពីកញ្ចប់ដែលទំហំឯកសារ និងតម្លៃ SHA-256 ត្រូវគ្នាប៉ុណ្ណោះ។',
+  'settings.localAi.modelsGroup': 'ម៉ូដែល',
+  'settings.localAi.unresolvedRights': 'មិនអាចដំឡើងបានទេ ខណៈសិទ្ធិចែកចាយមិនទាន់ដោះស្រាយរួចរាល់។',
+  'settings.localAi.verifyingFiles': 'កំពុងផ្ទៀងផ្ទាត់ឯកសារដែលបានដំឡើង។',
+  'settings.localAi.installingFiles': 'កំពុងដំឡើង និងផ្ទៀងផ្ទាត់។',
+  'settings.localAi.status.installed': 'បានដំឡើង',
+  'settings.localAi.status.needsAttention': 'ត្រូវការពិនិត្យ',
+  'settings.localAi.status.unmanaged': 'ថតមិនស្គាល់ប្រភព',
+  'settings.localAi.status.experimental': 'ពិសោធន៍',
+  'settings.localAi.status.unavailable': 'មិនអាចប្រើបាន',
+  'settings.localAi.status.notInstalled': 'មិនទាន់ដំឡើង',
+  'settings.localAi.verifyBtn': 'ផ្ទៀងផ្ទាត់',
+  'settings.localAi.verifiedNotice': 'បានផ្ទៀងផ្ទាត់ {model} រួចរាល់។',
+  'settings.localAi.installedNotice': 'បានដំឡើង និងផ្ទៀងផ្ទាត់ {model} រួចរាល់។',
+  'settings.localAi.removedNotice': 'បានដក {model} ចេញពីកុំព្យូទ័រនេះ។',
+  'settings.localAi.removeBtn': 'ដកចេញ…',
+  'settings.localAi.removeFilesBtn': 'លុបឯកសារ…',
+  'settings.localAi.installFromFolderBtn': 'ដំឡើងពីថត…',
+  'settings.localAi.storageLabel': 'ថតម៉ូដែល៖ ',
+  'settings.localAi.diskFreeSuffix': ' · ទំនេរ {size}',
+  'settings.localAi.loadModelsBtn': 'ផ្ទុកម៉ូដែល',
+  'settings.localAi.installModalTitle': 'ដំឡើង {model}',
+  'settings.localAi.installModalDesc':
+    'ជ្រើសថតដែលមានឯកសារម៉ូដែលដែលបានទាញយក។ Kator ផ្ទៀងផ្ទាត់ទំហំ និង SHA-256 គ្រប់ឯកសារមុនពេលដំឡើង។',
+  'settings.localAi.folderStatus': 'ថត៖ {folder}',
+  'settings.localAi.installAndVerifyBtn': 'ដំឡើង និងផ្ទៀងផ្ទាត់',
+  'settings.localAi.removeModalTitle': 'ដក {model} ឬ?',
+  'settings.localAi.removeModalDesc':
+    'ឯកសារម៉ូដែលក្នុងម៉ាស៊ីននឹងត្រូវដកចេញ។ មេឌៀគម្រោង ឯកសារដើម និងកំណែគម្រោងមិនប៉ះពាល់ឡើយ។',
+  'settings.localAi.removeModalBtn': 'ដកម៉ូដែលចេញ',
+  'settings.localAi.removeModalHint':
+    'អ្នកអាចដំឡើងវាម្តងទៀតពីកញ្ចប់ដែលបានផ្ទៀងផ្ទាត់។ ម៉ូដែលដែលមានបញ្ហាសិទ្ធិនៅតែមិនអាចប្រើបានរហូតដល់ដោះស្រាយរួច។',
 };

@@ -23,6 +23,7 @@ Experimental Phase 0 source-runnable prototype; experimental desktop packaging d
 - Create, open and switch projects, browse for media (including Matroska `.mkv`, previewed through a proxy; pick an audio track in the inspector when the file has several) and import it from the editor. Browsing is limited to your home folder and mounted drives, and originals stay where they are.
 - Multi-language UI localization with Khmer (`ភាសាខ្មែរ`, `km`) alongside English (`en`) in Settings (`System`, `English`, `ខ្មែរ (Khmer)`), bundled `Noto Sans Khmer` UI font fallback, Western `0-9` numerals (`km-KH-u-nu-latn`), and physical key-code fallback for Khmer keyboard shortcuts; see [ADR-L10N-01](docs/08-roadmap-decisions.md#adr-l10n-01--multi-language-ui-localization-with-khmer-first-2026-12-16).
 - Short-drama reel editing: reframe each clip (fit or fill, zoom, position) with sliders or by dragging the preview; cover burned-in subtitles with blur or black; write, time, style, import (`.srt`) and save Khmer or English subtitles, in a side list or a wide script table with speakers, per-line playback, reading-speed flags and find and replace; place a voiceover that lowers other tracks; export the whole timeline or a part of it and download the MP4. Experimental; see [ADR-P1-01](docs/08-roadmap-decisions.md#adr-p1-01--short-drama-reel-editing-in-the-existing-composition-and-export-path). Not included: transcription, translation, generated voices and saved export ranges.
+- Settings → Local AI manages the seven verified local model packages: install a verified copy from a package folder on the computer (sizes and SHA-256 checked before publication), re-verify installed files, inspect storage/free space and remove copied files after confirmation. VoxCPM2 stays unavailable and experimental voice models are labelled. Automatic downloads and inference workers are not included yet; see [local model management](docs/local-ai-model-management.md). This does not change Gate 6 or Stage C3 status.
 - Server-generated waveform peaks, thumbnails, filmstrips, 540p editing proxies and contact-sheet scrub previews, using per-asset media grants. Unsupported proxy timing falls back to originals. Proxy and export checks get time in proportion to the footage, so a full phone-shaped HEVC episode previews and exports; the monitor says when a first preview is being prepared. Physical low-end hardware acceptance is pending.
 - Agent media context: `find_shots` lists deterministic, sampled shot candidates with stable IDs and exact source ranges, and `get_contact_sheet` returns a cached contact-sheet image of one asset, with a text legend mapping each tile to its candidate (labels are not drawn on the image). These are time samples, not scene detection. Sheets are refused for sources whose frames cannot be matched to exact times (variable frame rate, dropped frames or a video stream shorter than its file); each tile's decoded timestamp is checked against its legend time. With consent, the image goes to the selected provider. Both native providers passed all six authorized blind synthetic visual-selection trials at `f3f8347`; this is not general scene-understanding validation.
 - Server-side proposal staging, review, checkpoint/restore and native Codex/Claude adapters. Both providers passed controlled application-path acceptance using their own sign-in. The source launcher can register them through the optional, restricted Gate 3 gateway, and a bounded authenticated run through it passed (see [Gate 5 evidence](docs/gate-5-evidence.md)).
@@ -122,6 +123,16 @@ Kator owns its editor UI, using pinned UI SDK wrappers and Phosphor icons. Kator
 | [11 — Project lifecycle](docs/11-project-lifecycle.md) | Portability, relinking, migration, recovery and resources |
 | [12 — Release and maintenance](docs/12-release-maintenance.md) | Upstream governance, packaging, updates and support |
 | [AGENTS.md](AGENTS.md) | Working rules for coding agents implementing this specification |
+
+## Local AI UX prototype (development only)
+
+A development-only interactive prototype for the Local AI editor experience is available in Vite
+development mode at `/?local-ai=1` (`&scene=media|dialogue|audio|voices|settings`). It uses
+representative synthetic data and shared design tokens; it connects no worker, model or provider
+and is not part of the production editor. Start `pnpm --filter @kator/web dev` from the repository
+root and open the printed address with `?local-ai=1`. See
+[Local AI UX prototype](docs/local-ai-ux-prototype.md) for the five scenes, decisions and known
+gaps.
 
 ## Development checks
 

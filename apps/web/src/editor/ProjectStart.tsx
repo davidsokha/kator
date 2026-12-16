@@ -103,7 +103,13 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
             </label>
           ))}
         </fieldset>
-        <Button type="submit" size="md" variant="primary" disabled={busy || !name.trim()}>
+        <Button
+          type="submit"
+          size="md"
+          variant="primary"
+          disabled={busy || !name.trim()}
+          data-agent-confirm="Creates a new project folder on disk"
+        >
           {t('start.createProject')}
         </Button>
         {library ? (

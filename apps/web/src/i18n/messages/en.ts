@@ -966,6 +966,46 @@ export const EN_MESSAGES = {
   'transcript.addedUnit.other': 'subtitles',
   'transcript.addedOverlap.one': ', deciding {count} overlap',
   'transcript.addedOverlap.other': ', deciding {count} overlaps',
+
+  // Settings -> Local AI (#129)
+  'settings.section.localAi': 'Local AI',
+  'settings.localAi.genericError': 'That did not work. Try again.',
+  'settings.localAi.reading': 'Reading installed models.',
+  'settings.localAi.refresh': 'Refresh',
+  'settings.localAi.offlineHint':
+    'Models stay on this computer and are used offline. Kator installs a copy only from a package whose files match the verified sizes and SHA-256 hashes.',
+  'settings.localAi.modelsGroup': 'Models',
+  'settings.localAi.unresolvedRights':
+    'Not available for installation while distribution rights are unresolved.',
+  'settings.localAi.verifyingFiles': 'Verifying installed files.',
+  'settings.localAi.installingFiles': 'Installing and verifying.',
+  'settings.localAi.status.installed': 'Installed',
+  'settings.localAi.status.needsAttention': 'Needs attention',
+  'settings.localAi.status.unmanaged': 'Unmanaged folder',
+  'settings.localAi.status.experimental': 'Experimental',
+  'settings.localAi.status.unavailable': 'Unavailable',
+  'settings.localAi.status.notInstalled': 'Not installed',
+  'settings.localAi.verifyBtn': 'Verify',
+  'settings.localAi.verifiedNotice': '{model} verified.',
+  'settings.localAi.installedNotice': '{model} installed and verified.',
+  'settings.localAi.removedNotice': '{model} removed from this computer.',
+  'settings.localAi.removeBtn': 'Remove…',
+  'settings.localAi.removeFilesBtn': 'Remove files…',
+  'settings.localAi.installFromFolderBtn': 'Install from folder…',
+  'settings.localAi.storageLabel': 'Model folder: ',
+  'settings.localAi.diskFreeSuffix': ' · {size} free',
+  'settings.localAi.loadModelsBtn': 'Load models',
+  'settings.localAi.installModalTitle': 'Install {model}',
+  'settings.localAi.installModalDesc':
+    "Choose the folder containing the downloaded model files. Kator verifies every file's size and SHA-256 hash before installing a copy.",
+  'settings.localAi.folderStatus': 'Folder: {folder}',
+  'settings.localAi.installAndVerifyBtn': 'Install and verify',
+  'settings.localAi.removeModalTitle': 'Remove {model}?',
+  'settings.localAi.removeModalDesc':
+    'Its local model files will be removed from this computer. Project media, originals and revisions are not touched.',
+  'settings.localAi.removeModalBtn': 'Remove model',
+  'settings.localAi.removeModalHint':
+    'You can install it again from a verified package. Models with unresolved rights stay unavailable until their review is cleared.',
 } as const;
 
 export type MessageKey = keyof typeof EN_MESSAGES;

@@ -1,0 +1,737 @@
+[
+  {
+    "condition": "1366x768",
+    "scene": "media",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 766,
+    "right": 350,
+    "stage": "683x384",
+    "timeline": 244,
+    "table": null,
+    "rail": null,
+    "modal": null,
+    "khmer": null,
+    "ocr": {
+      "region": {
+        "left": 198,
+        "top": 288,
+        "right": 485,
+        "bottom": 361
+      },
+      "subtitle": {
+        "left": 287,
+        "top": 311,
+        "right": 395,
+        "bottom": 346
+      },
+      "contained": true,
+      "padding": {
+        "left": 89,
+        "top": 23,
+        "right": 89,
+        "bottom": 15
+      }
+    },
+    "timelineRows": {
+      "timelineHeight": 244,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "1366x768",
+    "scene": "dialogue",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 456,
+    "right": 660,
+    "stage": "424x239",
+    "timeline": 244,
+    "table": {
+      "clientW": 659,
+      "scrollW": 659
+    },
+    "rail": null,
+    "modal": null,
+    "khmer": "14px / 23.1px",
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 244,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": {
+      "text": "None",
+      "gapPx": 48
+    }
+  },
+  {
+    "condition": "1366x768",
+    "scene": "audio",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 776,
+    "right": 340,
+    "stage": "683x384",
+    "timeline": 244,
+    "table": null,
+    "rail": null,
+    "modal": null,
+    "khmer": null,
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 244,
+      "lastRowBottom": 241,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "1366x768",
+    "scene": "voices",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 456,
+    "right": 660,
+    "stage": "424x239",
+    "timeline": 244,
+    "table": {
+      "clientW": 659,
+      "scrollW": 659
+    },
+    "rail": null,
+    "modal": null,
+    "khmer": "14px / 23.1px",
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 244,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": {
+      "text": "None",
+      "gapPx": 48
+    }
+  },
+  {
+    "condition": "1366x768",
+    "scene": "settings",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 766,
+    "right": 350,
+    "stage": "683x384",
+    "timeline": 244,
+    "table": null,
+    "rail": null,
+    "modal": "840x720",
+    "khmer": null,
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 244,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "1920x1080",
+    "scene": "media",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 1272,
+    "right": 368,
+    "stage": "1065x599",
+    "timeline": 341,
+    "table": null,
+    "rail": null,
+    "modal": null,
+    "khmer": null,
+    "ocr": {
+      "region": {
+        "left": 309,
+        "top": 449,
+        "right": 756,
+        "bottom": 563
+      },
+      "subtitle": {
+        "left": 456,
+        "top": 490,
+        "right": 609,
+        "bottom": 539
+      },
+      "contained": true,
+      "padding": {
+        "left": 147,
+        "top": 41,
+        "right": 147,
+        "bottom": 24
+      }
+    },
+    "timelineRows": {
+      "timelineHeight": 341,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "1920x1080",
+    "scene": "dialogue",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 860,
+    "right": 780,
+    "stage": "828x466",
+    "timeline": 341,
+    "table": {
+      "clientW": 559,
+      "scrollW": 559
+    },
+    "rail": 220,
+    "modal": null,
+    "khmer": "14px / 23.1px",
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 341,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": {
+      "text": "None",
+      "gapPx": 36
+    }
+  },
+  {
+    "condition": "1920x1080",
+    "scene": "audio",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 1280,
+    "right": 360,
+    "stage": "1065x599",
+    "timeline": 341,
+    "table": null,
+    "rail": null,
+    "modal": null,
+    "khmer": null,
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 341,
+      "lastRowBottom": 241,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "1920x1080",
+    "scene": "voices",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 860,
+    "right": 780,
+    "stage": "828x466",
+    "timeline": 341,
+    "table": {
+      "clientW": 559,
+      "scrollW": 559
+    },
+    "rail": 220,
+    "modal": null,
+    "khmer": "14px / 23.1px",
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 341,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": {
+      "text": "None",
+      "gapPx": 36
+    }
+  },
+  {
+    "condition": "1920x1080",
+    "scene": "settings",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 1272,
+    "right": 368,
+    "stage": "1065x599",
+    "timeline": 341,
+    "table": null,
+    "rail": null,
+    "modal": "840x980",
+    "khmer": null,
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 341,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "2560x1440",
+    "scene": "media",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 1912,
+    "right": 368,
+    "stage": "1488x837",
+    "timeline": 463,
+    "table": null,
+    "rail": null,
+    "modal": null,
+    "khmer": null,
+    "ocr": {
+      "region": {
+        "left": 431,
+        "top": 628,
+        "right": 1056,
+        "bottom": 787
+      },
+      "subtitle": {
+        "left": 665,
+        "top": 702,
+        "right": 823,
+        "bottom": 753
+      },
+      "contained": true,
+      "padding": {
+        "left": 233,
+        "top": 75,
+        "right": 233,
+        "bottom": 33
+      }
+    },
+    "timelineRows": {
+      "timelineHeight": 463,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "2560x1440",
+    "scene": "dialogue",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 1500,
+    "right": 780,
+    "stage": "1468x826",
+    "timeline": 463,
+    "table": {
+      "clientW": 559,
+      "scrollW": 559
+    },
+    "rail": 220,
+    "modal": null,
+    "khmer": "14px / 23.1px",
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 463,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": {
+      "text": "None",
+      "gapPx": 36
+    }
+  },
+  {
+    "condition": "2560x1440",
+    "scene": "audio",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 1920,
+    "right": 360,
+    "stage": "1488x837",
+    "timeline": 463,
+    "table": null,
+    "rail": null,
+    "modal": null,
+    "khmer": null,
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 463,
+      "lastRowBottom": 241,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "2560x1440",
+    "scene": "voices",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 1500,
+    "right": 780,
+    "stage": "1468x826",
+    "timeline": 463,
+    "table": {
+      "clientW": 559,
+      "scrollW": 559
+    },
+    "rail": 220,
+    "modal": null,
+    "khmer": "14px / 23.1px",
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 463,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": {
+      "text": "None",
+      "gapPx": 36
+    }
+  },
+  {
+    "condition": "2560x1440",
+    "scene": "settings",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 1912,
+    "right": 368,
+    "stage": "1488x837",
+    "timeline": 463,
+    "table": null,
+    "rail": null,
+    "modal": "840x980",
+    "khmer": null,
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 463,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "125pct-1920",
+    "scene": "media",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 888,
+    "right": 368,
+    "stage": "812x457",
+    "timeline": 267,
+    "table": null,
+    "rail": null,
+    "modal": null,
+    "khmer": null,
+    "ocr": {
+      "region": {
+        "left": 235,
+        "top": 343,
+        "right": 577,
+        "bottom": 429
+      },
+      "subtitle": {
+        "left": 344,
+        "top": 372,
+        "right": 468,
+        "bottom": 411
+      },
+      "contained": true,
+      "padding": {
+        "left": 109,
+        "top": 29,
+        "right": 109,
+        "bottom": 18
+      }
+    },
+    "timelineRows": {
+      "timelineHeight": 267,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "125pct-1920",
+    "scene": "dialogue",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 476,
+    "right": 780,
+    "stage": "444x250",
+    "timeline": 267,
+    "table": {
+      "clientW": 559,
+      "scrollW": 559
+    },
+    "rail": 220,
+    "modal": null,
+    "khmer": "14px / 23.1px",
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 267,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": {
+      "text": "None",
+      "gapPx": 36
+    }
+  },
+  {
+    "condition": "125pct-1920",
+    "scene": "audio",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 896,
+    "right": 360,
+    "stage": "812x457",
+    "timeline": 267,
+    "table": null,
+    "rail": null,
+    "modal": null,
+    "khmer": null,
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 267,
+      "lastRowBottom": 241,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "125pct-1920",
+    "scene": "voices",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 476,
+    "right": 780,
+    "stage": "444x250",
+    "timeline": 267,
+    "table": {
+      "clientW": 559,
+      "scrollW": 559
+    },
+    "rail": 220,
+    "modal": null,
+    "khmer": "14px / 23.1px",
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 267,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": {
+      "text": "None",
+      "gapPx": 36
+    }
+  },
+  {
+    "condition": "125pct-1920",
+    "scene": "settings",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": true,
+    "center": 888,
+    "right": 368,
+    "stage": "812x457",
+    "timeline": 267,
+    "table": null,
+    "rail": null,
+    "modal": "840x816",
+    "khmer": null,
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 267,
+      "lastRowBottom": 205,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "125pct-1366",
+    "scene": "media",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": false,
+    "center": 761,
+    "right": 332,
+    "stage": "416x234",
+    "timeline": 240,
+    "table": null,
+    "rail": null,
+    "modal": null,
+    "khmer": null,
+    "ocr": {
+      "region": {
+        "left": 121,
+        "top": 176,
+        "right": 295,
+        "bottom": 220
+      },
+      "subtitle": {
+        "left": 162,
+        "top": 181,
+        "right": 255,
+        "bottom": 211
+      },
+      "contained": true,
+      "padding": {
+        "left": 41,
+        "top": 6,
+        "right": 41,
+        "bottom": 9
+      }
+    },
+    "timelineRows": {
+      "timelineHeight": 240,
+      "lastRowBottom": 187,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "125pct-1366",
+    "scene": "dialogue",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": false,
+    "center": 473,
+    "right": 620,
+    "stage": "416x234",
+    "timeline": 240,
+    "table": {
+      "clientW": 619,
+      "scrollW": 619
+    },
+    "rail": null,
+    "modal": null,
+    "khmer": "14px / 23.1px",
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 240,
+      "lastRowBottom": 187,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": {
+      "text": "None",
+      "gapPx": 43
+    }
+  },
+  {
+    "condition": "125pct-1366",
+    "scene": "audio",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": false,
+    "center": 773,
+    "right": 320,
+    "stage": "416x234",
+    "timeline": 240,
+    "table": null,
+    "rail": null,
+    "modal": null,
+    "khmer": null,
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 240,
+      "lastRowBottom": 219,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  },
+  {
+    "condition": "125pct-1366",
+    "scene": "voices",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": false,
+    "center": 473,
+    "right": 620,
+    "stage": "416x234",
+    "timeline": 240,
+    "table": {
+      "clientW": 619,
+      "scrollW": 619
+    },
+    "rail": null,
+    "modal": null,
+    "khmer": "14px / 23.1px",
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 240,
+      "lastRowBottom": 187,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": {
+      "text": "None",
+      "gapPx": 43
+    }
+  },
+  {
+    "condition": "125pct-1366",
+    "scene": "settings",
+    "docOverflowX": 0,
+    "docOverflowY": 0,
+    "leftVisible": false,
+    "center": 761,
+    "right": 332,
+    "stage": "416x234",
+    "timeline": 240,
+    "table": null,
+    "rail": null,
+    "modal": "840x566",
+    "khmer": null,
+    "ocr": null,
+    "timelineRows": {
+      "timelineHeight": 240,
+      "lastRowBottom": 187,
+      "allRowsVisible": true,
+      "lastRowFullyInside": true
+    },
+    "voiceGap": null
+  }
+]

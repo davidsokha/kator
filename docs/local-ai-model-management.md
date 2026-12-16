@@ -1,0 +1,91 @@
+# Local model installation and management (PR A)
+
+**Status:** production model-management slice (2026-12-16), following the owner's visual approval of
+the Local AI editor UX prototype (PR #126 / `ADR-LA-01`). It installs, verifies and removes local
+model packages only. It does not download from the network and does not run inference; native
+worker supervision and OCR integration remain PR B and PR C.
+
+## Inventory
+
+[`packages/contracts/src/local-models.ts`](../packages/contracts/src/local-models.ts) is the single
+frozen inventory for the seven research packages. Each package records its capability, model,
+runtime, exact artifact paths, exact byte sizes, pinned 64-hex SHA-256 digests, licence and
+distribution/acceptance status.
+
+- `LOCAL_MODEL_INVENTORY_BYTES` sums every required artifact. The research summary's rounded
+  `2.087 GiB` / `4.544 GiB` figures omit PP-OCR's `v6_small_rec/dict.txt` (93,655 bytes); the
+  contract counts it because it is a required, verified artifact.
+- VoxPocket is marked experimental with pending acceptance: its package can be installed from a
+  verified local package, but generation is not enabled in this slice.
+- VoxCPM2 has unresolved distribution rights and is not installable.
+- SenseVoiceSmall's licence review and other research caveats remain recorded on the package
+  entries; installation does not claim redistribution clearance.
+
+## Package format and storage
+
+A model package is a folder containing the package's required artifacts at their inventory
+`relativePath` (for example `v6_small_det/inference.onnx`). All artifacts are required and every
+file is read once while copying: the stream computes SHA-256 and byte count, and the staging copy
+is discarded if any digest or size differs. Extra files are ignored.
+
+- Storage: `<stateDir>/models/<modelId>/` (normally the machine state folder resolved by
+  `resolveStateDir`: `%LOCALAPPDATA%/Kator/models` on Windows, `~/.local/state/kator/models` on Linux,
+  `~/Library/Application Support/Kator/models` on macOS, or `$KATOR_STATE_DIR/models`).
+- Staging: `<modelsDir>/.staging/<modelId>-<random>/` on the same filesystem, published by a
+  directory rename only after all artifacts and `.kator-model.json` verify. Failures and
+  cancellation remove staging; no partial installation is published.
+- `.kator-owned.json` records Kator installation ownership (`schema: 1`, `modelId`) and is written
+  only when a verified package is published. It is independent of verification: a failed `verify`
+  removes only `.kator-model.json`, so a corrupted Kator installation stays owned and removable.
+- `.kator-model.json` records schema 1, package id, verification time, total bytes and the expected
+  artifact list. Listing marks files as `installed` only when ownership and verification markers
+  match the package and every artifact exists as a regular file with the exact size; missing or
+  changed files become `invalid` with a plain problem message. A folder without a matching
+  ownership marker is reported as `unmanaged` and left untouched.
+- Removal deletes only `<modelsDir>/<modelId>` after confirming the ownership marker matches and
+  the folder contains only expected artifact paths and Kator markers. Unmanaged folders, links,
+  and folders with unrelated or unexpected files are refused with `MODEL_UNOWNED` (409) without
+  deleting anything; an owned installation with missing or corrupted artifacts remains removable.
+- Import, verify, and remove acquire a per-model lock before their first asynchronous operation and
+  release it in `finally` on success or failure. Concurrent operations on the same model are
+  refused with `MODEL_BUSY` (409).
+- Removal is explicit/confirmed in the UI. Source packages and project media are never changed.
+
+## API and UI
+
+Machine-level authenticated loopback routes in `apps/server/src/index.ts`, backed by
+`LocalModelManager` in `apps/server/src/local-models.ts`:
+
+| Route | Method | Purpose |
+| --- | --- | --- |
+| `/api/models` | GET | Inventory with `not-installed` / `installed` / `invalid` / `unmanaged` state, ownership flag, model folder and free disk space |
+| `/api/models/import` | POST | `{ modelId, sourceDir }` — validate a browsable folder, stream-verify and install |
+| `/api/models/verify` | POST | `{ modelId }` — re-hash owned installed artifacts and refresh verification time; mismatch removes only the verification marker and reports `invalid` |
+| `/api/models/remove` | POST | `{ modelId }` — remove only the owned installation folder whose contents are all expected artifacts/markers; refuses unmanaged folders or unrelated files |
+
+The package folder must be inside the existing browsable roots (home folder and mounted drives,
+or explicitly granted native paths). Importing and removing require confirmation attributes in
+the UI and never create project revisions. All routes require the loopback capability bearer token
+and allowed origin/Host checks; no model file contents or source paths are logged.
+
+**Settings → Local AI** in `SettingsDialog` shows the inventory with size, licence, experimental or
+unavailable state, installed/needs-attention/unmanaged badges, and actions:
+
+- **Install from folder…** opens the existing folder browser (`FileBrowser` folder mode) and explains
+  that a copy is verified by size and SHA-256 before installation.
+- **Verify** re-checks installed files; **Remove…** confirms removal of the copied files only.
+  Invalid owned installations offer **Remove files…**; unmanaged folders show a warning and no
+  install or remove action.
+- Storage folder and free space are shown in the section; model names appear only here.
+
+No automatic network download is exposed yet because verified release URLs and distribution
+clearance are not available in this repository. Installing from an already downloaded verified
+package is explicitly user-initiated and local.
+
+## Limitations / open gates
+
+- No native worker, model loading, inference, subtitles/OCR, transcription, separation or TTS is
+  started by this slice; PR B/C continue from this manager.
+- Mac/Linux physical hardware, low-profile hardware, actual model-file download internet behavior
+  and distribution-rights clearance are not verified here.
+- Existing Gate 6 / Stage C3 statuses are unchanged.
