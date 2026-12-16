@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { LibraryResponse } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
-import { FolderOpenIcon } from '../ui/icons.js';
+import { FilmIcon, FolderOpenIcon } from '../ui/icons.js';
 import { Button, InlineError, Input, Modal } from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 
@@ -32,7 +32,7 @@ function openedLabel(iso: string): string {
 
 /** Creates a project or opens one: shown before any project is open, and from the project menu. */
 export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectStartProps) {
-  const [name, setName] = useState('');
+  const [name, setName] = useState('New Project 01');
   const [format, setFormat] = useState<(typeof FORMATS)[number]['id']>('reel');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,19 +114,23 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
       <section className="kator-start__recent" aria-label="Recent projects">
         <div className="kator-start__recent-head">
           <h2 className="kator-start__heading">Recent</h2>
-          {desktopAvailable ? (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={chooseNativeProject}>
+          <div className="kator-start__recent-actions">
+            {desktopAvailable ? (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={chooseNativeProject}>
+                <FolderOpenIcon size={16} />
+                <span>Choose folder</span>
+              </Button>
+            ) : null}
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBrowsing(true)}>
               <FolderOpenIcon size={16} />
-              <span>Choose folder</span>
+              <span>Open folder</span>
             </Button>
-          ) : null}
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBrowsing(true)}>
-            <FolderOpenIcon size={16} />
-            <span>Open folder</span>
-          </Button>
+          </div>
         </div>
         {recent.length === 0 ? (
-          <p className="kator-muted">Projects you open are listed here.</p>
+          <div className="kator-start__empty">
+            <p className="kator-muted">Projects you open are listed here.</p>
+          </div>
         ) : (
           <ul className="kator-start__list">
             {recent.map((item) => (
@@ -138,8 +142,14 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
                   title={item.path}
                   onClick={() => void run(() => onOpen(item.path))}
                 >
-                  <span className="kator-start__project-name">{item.name}</span>
-                  <span className="kator-muted">
+                  <span className="kator-start__project-icon" aria-hidden="true">
+                    <FilmIcon size={16} />
+                  </span>
+                  <span className="kator-start__project-info">
+                    <span className="kator-start__project-name">{item.name}</span>
+                    <span className="kator-start__project-path kator-muted">{item.path}</span>
+                  </span>
+                  <span className="kator-muted kator-start__project-date">
                     {item.available ? openedLabel(item.openedAt) : 'Folder not found'}
                   </span>
                 </button>

@@ -263,13 +263,14 @@ export function planTrimEdge(
  */
 function nearestFreeStart(
   project: WorkspaceProjectView,
-  clip: TimelineClipView,
+  trackId: string,
+  excludeClipId: string | null,
   length: number,
   desiredStart: number,
   timebase: Timebase,
 ): number {
   const occupied = project.clips
-    .filter((other) => other.id !== clip.id && other.trackId === clip.trackId)
+    .filter((other) => other.id !== excludeClipId && other.trackId === trackId)
     .map((other) => {
       const start = toFrames(other.startTime, timebase);
       return { start, end: start + toFrames(other.durationTime, timebase) };
@@ -312,22 +313,27 @@ export function planMove(
   const f = clipFrames(clip, tb);
   const length = f.sourceOut - f.sourceIn;
   const end = f.start + length;
-  const overlapsExisting = project.clips.some((other) => {
-    if (other.id === clip.id || other.trackId !== clip.trackId) return false;
-    const start = toFrames(other.startTime, tb);
-    return start < end && start + toFrames(other.durationTime, tb) > f.start;
-  });
+  const desiredStart = f.start + deltaFrames;
+  const desiredEnd = desiredStart + length;
+  const neighbours = project.clips
+    .filter((other) => other.id !== clip.id && other.trackId === clip.trackId)
+    .map((other) => {
+      const start = toFrames(other.startTime, tb);
+      return { id: other.id, start, end: start + toFrames(other.durationTime, tb) };
+    });
+  const originalOverlaps = new Set(
+    neighbours.filter((other) => other.start < end && other.end > f.start).map((other) => other.id),
+  );
+  const desiredOverlaps = neighbours.filter(
+    (other) => other.start < desiredEnd && other.end > desiredStart,
+  );
+  // Preserve an existing intentional overlap while moving, but let the clip leave it for free
+  // space (including jumping past other clips); never create a new overlap.
   let newStart: number;
-  if (overlapsExisting) {
-    // Preserve an existing intentional overlap rather than forcing the clip to jump.
-    const { prevEnd, nextStart } = neighbourBounds(project, clip, f, tb);
-    newStart = clamp(
-      f.start + deltaFrames,
-      Math.min(prevEnd, f.start),
-      Math.max(nextStart - length, f.start),
-    );
+  if (desiredStart >= 0 && desiredOverlaps.every((other) => originalOverlaps.has(other.id))) {
+    newStart = desiredStart;
   } else {
-    newStart = nearestFreeStart(project, clip, length, f.start + deltaFrames, tb);
+    newStart = nearestFreeStart(project, clip.trackId, clip.id, length, desiredStart, tb);
   }
   if (newStart === f.start) {
     if (deltaFrames === 0) return noChange();
@@ -601,6 +607,7 @@ export function planInsertMedia(
   mediaId: string,
   trackId: string,
   frame: number,
+  avoidOverlap = false,
 ): EditPlan {
   const media = project.media.find((item) => item.id === mediaId);
   const track = project.tracks.find((item) => item.id === trackId);
@@ -616,6 +623,9 @@ export function planInsertMedia(
     : Math.floor((media.durationSeconds * project.fpsNumerator) / project.fpsDenominator);
   if (length < 1 || !Number.isSafeInteger(frame) || frame < 0)
     return { ok: false, reason: 'Invalid media range or position.' };
+  const start = avoidOverlap
+    ? nearestFreeStart(project, trackId, null, length, frame, project)
+    : frame;
   // Use the full range when it fits the persisted format. If rounding would overrun the
   // source, use the last whole project frame that fits.
   const sourceOut =
@@ -638,12 +648,12 @@ export function planInsertMedia(
         clipId: `clip-${crypto.randomUUID()}`,
         mediaId,
         trackId,
-        at: fromFrames(frame, project),
+        at: fromFrames(start, project),
         sourceIn: fromFrames(0, project),
         sourceOut,
       },
     ],
-    preview: { start: frame, length },
+    preview: { start, length },
     summary: `Insert ${media.name}`,
   };
 }

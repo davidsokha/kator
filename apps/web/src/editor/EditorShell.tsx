@@ -18,11 +18,13 @@ import {
 } from '@kator/core';
 import {
   AlertTriangleIcon,
+  ArrowLeftIcon,
   CheckIcon,
   DownloadIcon,
   FilmIcon,
   FolderOpenIcon,
   GearIcon,
+  HomeIcon,
   KatorMark,
   PanelLeftIcon,
   PanelRightIcon,
@@ -175,6 +177,7 @@ export interface EditorShellProps {
         readonly onOpen: ProjectStartProps['onOpen'];
         /** Called when the project list is about to be shown again. */
         readonly onRefresh: () => void;
+        readonly onGoHome?: (() => void) | undefined;
       }
     | undefined;
   readonly importing?:
@@ -255,7 +258,7 @@ function ProjectStatus({
   const state = saveStateOf(connected, pendingEdits);
 
   if (!project) {
-    return <span className="kator-project-status__empty">No project open</span>;
+    return <span className="kator-project-status__empty">Home</span>;
   }
   const fps = project.fpsNumerator / project.fpsDenominator;
   const fpsText = Number.isInteger(fps) ? String(fps) : fps.toFixed(3);
@@ -375,6 +378,8 @@ interface EditorHeaderProps extends Pick<
   readonly onOpenImport: () => void;
   readonly onToggleSidebar: () => void;
   readonly onToggleInspector: () => void;
+  readonly showHome?: boolean | undefined;
+  readonly onToggleHome?: (() => void) | undefined;
   readonly onOpenDialog: (dialog: EditorDialog) => void;
 }
 
@@ -401,6 +406,8 @@ const EditorHeader = memo(function EditorHeader({
   onOpenImport,
   onToggleSidebar,
   onToggleInspector,
+  showHome,
+  onToggleHome,
   onOpenDialog,
 }: EditorHeaderProps) {
   const desktopShell = isDesktopShell();
@@ -470,7 +477,31 @@ const EditorHeader = memo(function EditorHeader({
           {...(desktopShell ? { 'data-tauri-drag-region': 'deep' } : {})}
         >
           <div className="kator-editor-header__left">
-            {project || !projects ? (
+            {project && onToggleHome ? (
+              showHome ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Back to ${project.projectName}`}
+                  title={`Back to ${project.projectName}`}
+                  onClick={onToggleHome}
+                >
+                  <ArrowLeftIcon size={16} />
+                  <span>{project.projectName}</span>
+                </Button>
+              ) : (
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Home"
+                  title="Home"
+                  onClick={onToggleHome}
+                >
+                  <HomeIcon size={18} />
+                </IconButton>
+              )
+            ) : null}
+            {!showHome && (project || !projects) ? (
               <>
                 <IconButton
                   id={`${sidebarId}-trigger`}
@@ -519,7 +550,7 @@ const EditorHeader = memo(function EditorHeader({
 
           <div className="kator-editor-header__center">
             <ProjectStatus
-              project={project}
+              project={showHome ? null : project}
               connected={connected}
               pendingEdits={pendingEdits}
               serverStatusLabel={serverStatusLabel}
@@ -547,7 +578,7 @@ const EditorHeader = memo(function EditorHeader({
             >
               <GearIcon size={18} />
             </IconButton>
-            {project || !projects ? (
+            {!showHome && (project || !projects) ? (
               <>
                 {exportState?.status === 'completed' ? (
                   <span
@@ -1118,6 +1149,7 @@ export function EditorShell({
   // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit.
   const [editNotice, setEditNotice] = useState<string | null>(null);
   const [openDialog, setOpenDialog] = useState<EditorDialog | null>(null);
+  const [showHome, setShowHome] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
   const handleOpenDialog = useCallback((dialog: EditorDialog) => {
     if (dialog === 'settings') setSettingsSection('general');
@@ -1467,16 +1499,34 @@ export function EditorShell({
         onOpenImport={handleOpenImport}
         onToggleSidebar={handleToggleSidebar}
         onToggleInspector={handleToggleInspector}
+        showHome={showHome}
+        onToggleHome={
+          projects
+            ? () => {
+                setShowHome((prev) => {
+                  const next = !prev;
+                  if (next) projects.onRefresh();
+                  return next;
+                });
+              }
+            : undefined
+        }
         onOpenDialog={handleOpenDialog}
       />
 
-      {!project && projects ? (
+      {(!project || showHome) && projects ? (
         <main className="kator-start-page" aria-label="Choose a project">
           <ProjectStart
             library={projects.library}
             listFolder={projects.listFolder}
-            onCreate={projects.onCreate}
-            onOpen={projects.onOpen}
+            onCreate={async (input) => {
+              await projects.onCreate(input);
+              setShowHome(false);
+            }}
+            onOpen={async (path) => {
+              await projects.onOpen(path);
+              setShowHome(false);
+            }}
           />
         </main>
       ) : (

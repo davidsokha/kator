@@ -206,6 +206,24 @@ describe('edit planning', () => {
     const plan = planMove(project, 'clip-02', -1);
     expect(plan.ok && plan.preview.start).toBe(89);
   });
+
+  it('lets an existing overlapping clip move out to free space past its neighbours', () => {
+    const base = view();
+    const clips = [
+      base.clips[0]!,
+      { ...base.clips[1]!, startTime: createRationalTime('90', 24, 1) },
+      {
+        ...base.clips[1]!,
+        id: 'clip-03',
+        label: 'three',
+        startTime: createRationalTime('138', 24, 1),
+        durationTime: createRationalTime('48', 24, 1),
+      },
+    ];
+    const project = { ...base, clips };
+    const plan = planMove(project, 'clip-02', 300);
+    expect(plan.ok && plan.preview).toEqual({ start: 390, length: 48 });
+  });
 });
 
 describe('refused edit messages', () => {
@@ -254,6 +272,20 @@ describe('insert and remove planning', () => {
         0,
       ).ok,
     ).toBe(false);
+  });
+
+  it('moves an overlapping media drop to the nearest free timeline gap', () => {
+    const project = view();
+    const plan = planInsertMedia(project, 'asset-01', 'v1', 48, true);
+    expect(plan.ok).toBe(true);
+    if (plan.ok) {
+      expect(plan.preview.start).toBe(168);
+      expect(
+        accept(plan.commands)[
+          plan.commands[0]!.kind === 'insertClip' ? plan.commands[0]!.clipId : ''
+        ]?.at,
+      ).toBe(168);
+    }
   });
 
   it('plans applyTemplate for lower-third subtitles and refuses empty text or locked tracks', () => {

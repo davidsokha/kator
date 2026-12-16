@@ -431,7 +431,19 @@ test.describe('insert and remove', () => {
     expect(previewBox.x).toBeGreaterThanOrEqual(laneBox.x);
     await page.mouse.up();
     await expectExactlyOneRevision(project, before);
-    expect((await project.snapshot()).document.tracks.flatMap((t) => t.clips)).toHaveLength(5);
+    const afterDrop = await project.snapshot();
+    expect(afterDrop.document.tracks.flatMap((t) => t.clips)).toHaveLength(5);
+    for (const track of afterDrop.document.tracks) {
+      const spans = track.clips
+        .map((clip) => ({
+          start: Number(clip.at.ticks),
+          end: Number(clip.at.ticks) + Number(clip.sourceOut.ticks) - Number(clip.sourceIn.ticks),
+        }))
+        .sort((a, b) => a.start - b.start);
+      for (let index = 1; index < spans.length; index += 1) {
+        expect(spans[index]!.start).toBeGreaterThanOrEqual(spans[index - 1]!.end);
+      }
+    }
     await source.click();
     const dragged = await project.revision();
     await page.keyboard.press('i');

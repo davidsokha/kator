@@ -1533,6 +1533,16 @@ export function App() {
     };
   }, [client, projectSnap, exportJobId, exportState.status]);
 
+  const handleGoHome = useCallback(() => {
+    if (pendingEdits > 0 || exportState.status === 'running' || Boolean(exportJobId)) return;
+    setExportJobId(null);
+    setExportState({ status: 'idle', progress: 0 });
+    handleNewChat();
+    setProjectId('');
+    setProjectSnap(null);
+    void refreshLibrary();
+  }, [pendingEdits, exportState.status, exportJobId, handleNewChat, refreshLibrary]);
+
   const handleStartExport = useCallback(
     (options: ExportOptions = {}) => {
       if (!client || !projectSnap || pendingEdits > 0 || hasUnreconciled) return;
@@ -1741,6 +1751,7 @@ export function App() {
                 await showOpenedProject((await client.openProject(path)).projectId);
               },
               onRefresh: () => void refreshLibrary(),
+              onGoHome: handleGoHome,
             }
           : undefined
       }

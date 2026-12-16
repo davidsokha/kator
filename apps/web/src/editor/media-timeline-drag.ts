@@ -118,7 +118,7 @@ export function useMediaTimelineDrag({
           hidePreview();
           return;
         }
-        const plan = planInsertMedia(latest.project, mediaId, target.trackId, target.frame);
+        const plan = planInsertMedia(latest.project, mediaId, target.trackId, target.frame, true);
         if (!plan.ok) {
           hidePreview();
           return;
@@ -189,7 +189,7 @@ export function useMediaTimelineDrag({
         if (!latest.enabled || !latest.project || !latest.onSubmitEdit) return;
         const target = dropTargetAt(up.clientX, up.clientY, latest.project, latest.zoomPxPerSecond);
         if (!target) return;
-        const plan = planInsertMedia(latest.project, mediaId, target.trackId, target.frame);
+        const plan = planInsertMedia(latest.project, mediaId, target.trackId, target.frame, true);
         if (plan.ok) void latest.onSubmitEdit(plan);
         else if (plan.reason !== 'No change.') latest.onNotice(plan.reason);
       }

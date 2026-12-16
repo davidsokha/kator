@@ -11,6 +11,7 @@ import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { MagnetStraight } from '@phosphor-icons/react/dist/ssr/MagnetStraight';
 import { Crop } from '@phosphor-icons/react/dist/ssr/Crop';
 import { CaretUp } from '@phosphor-icons/react/dist/ssr/CaretUp';
+import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
 import { ArrowUUpLeft } from '@phosphor-icons/react/dist/ssr/ArrowUUpLeft';
@@ -28,6 +29,7 @@ import { GitDiff } from '@phosphor-icons/react/dist/ssr/GitDiff';
 import { Image } from '@phosphor-icons/react/dist/ssr/Image';
 import { LockSimple } from '@phosphor-icons/react/dist/ssr/LockSimple';
 import { LockSimpleOpen } from '@phosphor-icons/react/dist/ssr/LockSimpleOpen';
+import { House } from '@phosphor-icons/react/dist/ssr/House';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { MagnifyingGlassMinus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassMinus';
 import { MagnifyingGlassPlus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassPlus';
@@ -644,6 +646,30 @@ export function CloseWindowIcon({ size = 16, className, style }: IconProps) {
         strokeWidth="1.25"
       />
     </svg>
+  );
+}
+
+export function ArrowLeftIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowLeft
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function HomeIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <House
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
