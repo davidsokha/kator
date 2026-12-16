@@ -353,6 +353,7 @@ describe('provider availability from the connected server', () => {
       'Claude Code CLI',
     );
     expect(screen.queryByText('Mock (CI)')).toBeNull();
-    expect(screen.getByText('Set a model in connection settings')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Set model' })).toBeTruthy();
+    expect(screen.getByText('Claude Code CLI · No model set')).toBeTruthy();
   });
 });

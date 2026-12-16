@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ProposalRecord } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -252,5 +252,44 @@ describe('AgentChatPanel', () => {
     renderPanel({ connected: false, token: '' });
     expect(screen.getByText('Not connected to a project.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Make the intro shorter' })).toBeNull();
+  });
+
+  it('names the provider and model the first message will use', () => {
+    renderPanel({ provider: 'claude', model: 'claude-sonnet-4-5' });
+    expect(screen.getByText('Claude Code CLI · claude-sonnet-4-5')).toBeTruthy();
+  });
+
+  it('changes the model from the composer without leaving the chat', () => {
+    const props = renderPanel({ provider: 'claude', model: 'claude-sonnet-4-5' });
+    fireEvent.click(screen.getByRole('button', { name: 'Model: claude-sonnet-4-5' }));
+    const input = screen.getByRole('textbox', { name: 'Model name' }) as HTMLInputElement;
+    fireEvent.input(input, { target: { value: 'claude-opus-4-1' } });
+    fireEvent.change(input, { target: { value: 'claude-opus-4-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use model' }));
+    expect(props.onModelChange).toHaveBeenCalledWith('claude-opus-4-1');
+  });
+
+  it('says that changing provider starts a new session', () => {
+    const idle = {
+      session: { status: 'idle', provider: 'claude', usage: { available: false } },
+    } as unknown as SessionSnapshotResponse;
+    renderPanel({ provider: 'mock', sessionSnap: idle });
+    const note = screen.getByRole('note').textContent ?? '';
+    expect(note).toContain('starts a new Mock (CI) session');
+    expect(note).toContain('stays with Claude Code CLI');
+  });
+
+  it('copies a reply and confirms it', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    renderPanel({ messages: MESSAGES });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy reply' }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith('I trimmed the intro to 5 seconds.'),
+    );
+    expect(screen.getByRole('status').textContent).toBe('Copied');
   });
 });

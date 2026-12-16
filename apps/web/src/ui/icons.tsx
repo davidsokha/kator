@@ -20,6 +20,7 @@ import { CaretDown } from '@phosphor-icons/react/dist/ssr/CaretDown';
 import { CaretLeft } from '@phosphor-icons/react/dist/ssr/CaretLeft';
 import { CaretRight } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { Check } from '@phosphor-icons/react/dist/ssr/Check';
+import { Copy } from '@phosphor-icons/react/dist/ssr/Copy';
 import { Eye } from '@phosphor-icons/react/dist/ssr/Eye';
 import { EyeSlash } from '@phosphor-icons/react/dist/ssr/EyeSlash';
 import { Export } from '@phosphor-icons/react/dist/ssr/Export';
@@ -525,6 +526,12 @@ export function NewChatIcon({ size = 16, className, style }: IconProps) {
       style={style}
       aria-hidden="true"
     />
+  );
+}
+
+export function CopyIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Copy size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
   );
 }
 

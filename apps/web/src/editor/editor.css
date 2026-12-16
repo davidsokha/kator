@@ -1457,6 +1457,13 @@
   color: var(--kator-text-primary);
 }
 
+/* Provider and model the first message will use, so it is known before sending. */
+.kator-chat-empty__meta {
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .kator-chat-suggestions {
   display: flex;
   flex-direction: column;
@@ -1522,6 +1529,23 @@
 .kator-chat-reply__text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.kator-chat-reply__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+  min-height: var(--kator-control-sm);
+  margin-top: calc(-1 * var(--kator-space-1));
+}
+
+.kator-chat-reply__copy {
+  color: var(--kator-text-muted);
+}
+
+.kator-chat-reply__copy-status {
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-muted);
 }
 
 .kator-chat-trace__summary {
@@ -1741,13 +1765,56 @@
   flex-shrink: 0;
 }
 
-.kator-chat-input__model {
+/* A note inside the composer, such as the provider-change warning. */
+.kator-chat-input__note {
+  margin: 0;
+  padding: var(--kator-space-2) var(--kator-space-3) 0;
+  font-size: var(--kator-size-small);
+  line-height: 1.4;
+  color: var(--kator-text-muted);
+}
+
+.kator-chat-model-slot {
   flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kator-chat-model-slot .kator-popover-anchor {
+  display: flex;
+  width: 100%;
+}
+
+.kator-chat-model {
+  justify-content: flex-start;
+  gap: 4px;
+  max-width: 100%;
+  color: var(--kator-text-muted);
+  font-weight: 500;
+}
+
+.kator-chat-model__value {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--kator-size-small);
+}
+
+.kator-chat-model__chevron {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.kator-chat-model-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+}
+
+.kator-chat-model__hint {
+  margin: 0;
+  font-size: var(--kator-size-small);
+  line-height: 1.4;
   color: var(--kator-text-muted);
 }
 

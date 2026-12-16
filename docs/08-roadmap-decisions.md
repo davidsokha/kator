@@ -162,6 +162,15 @@ Keep the canonical composition, server command validation, staged proposals and 
 - Fixed an existing bug where a finished turn's project refresh was dropped, so the new proposal never appeared in the chat. The chat now also shows proposals the session knows about before the project refresh arrives.
 - Not changed: the panel's width and placement in the right tab. At the 900×670 stress size, the thread has about 200 px of height.
 
+**Provider and model in the agent chat (2026-12-16):** interaction ideas from T3 Code's composer and provider settings, no code copied.
+- The model name in the composer is now a control. It opens a small picker that names the provider the model is passed to, applies from the next message, and links to the Agents section for the rest. The placeholder says "Choose a model first" when none is set.
+- The empty thread names the provider and model the first message will use, so both are known before consent.
+- Each provider remembers the last model chosen for it in this session, in the chat and in Settings. Switching provider restores that provider's own model; a Claude model is never left selected for Codex. Settings keeps unsaved model text per provider too, so toggling the provider does not discard it.
+- Changing provider still resets consent, and the composer now says that the next message starts a new session and which provider keeps the thread's tool history. Changing the model within one provider keeps the current session.
+- Settings shows where each provider sends data. Applying only a provider or model change no longer re-reads the project; connection changes still do.
+- Replies offer a copy action that confirms "Copied", or says "Copy failed" when the clipboard is unavailable.
+- Not taken: model catalog discovery, provider installation/authentication status, per-model options, queued or steered messages, and provider handoff budgets. Kator keeps one explicit model string per provider and no automatic provider or model escalation.
+
 **Editor shell redesign (2026-12-09):** the owner shared a mockup and chose: keep the brand lime accent, show only controls that work, replace the status bar with a header indicator plus a details popover, and ship the whole shell in one change.
 - Header (44 px): the Import/Edit switch is a segmented control. The center shows the project name and revision, plus "Saved", "Saving…" or "Not connected" as a dot with words. The name opens a popover with connection, revision, `film.html` schema, frame rate and contents; Escape or a click elsewhere closes it and focus returns to the name. Export is a light button. The unused Export mode tab is removed.
 - The status bar is removed. Everything it showed is in the header or the popover. The playhead timecode still shows in the preview and timeline ruler.

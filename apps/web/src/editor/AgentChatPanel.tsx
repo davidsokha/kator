@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
 import type {
   AgentEventRecord,
   AgentUsageMetrics,
@@ -6,8 +13,24 @@ import type {
   ProviderKind,
 } from '@kator/contracts';
 import type { SessionSnapshotResponse } from '../agent-client.js';
-import { ArrowRightIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, StopIcon } from '../ui/icons.js';
-import { Button, IconButton, Select, StatusBadge, type SelectOption } from '../ui/primitives.js';
+import {
+  ArrowRightIcon,
+  ArrowUpIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  StopIcon,
+} from '../ui/icons.js';
+import {
+  Button,
+  IconButton,
+  Input,
+  Popover,
+  Select,
+  StatusBadge,
+  type SelectOption,
+} from '../ui/primitives.js';
+import { PROVIDER_CONSENT_TEXT } from './provider-guidance.js';
 
 export interface ChatToolCallSummary {
   readonly name: string;
@@ -99,15 +122,6 @@ const TOOL_LABELS: Record<string, string> = {
   get_contact_sheet: 'Looked at a contact sheet',
   propose_revision: 'Proposed an edit',
   assemble_rough_cut: 'Assembled a rough cut',
-};
-
-/** What the provider receives once the user allows it; shown before the first message. */
-const CONSENT_TEXT: Record<ProviderKind, string> = {
-  mock: 'The mock agent runs on this computer and sends nothing out.',
-  codex:
-    'Your messages, the project details the agent reads and any contact sheets it requests (small still frames sampled from your footage) go to Codex CLI, using your own OpenAI account.',
-  claude:
-    'Your messages, the project details the agent reads and any contact sheets it requests (small still frames sampled from your footage) go to Claude Code CLI, using your own Anthropic account.',
 };
 
 const COMPOSER_MAX_HEIGHT_PX = 160;
@@ -326,8 +340,15 @@ export function AgentChatPanel({
   onRejectProposal,
 }: AgentChatPanelProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [modelDraft, setModelDraft] = useState(model);
+  const [copyState, setCopyState] = useState<{ id: string; ok: boolean } | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const providerLabel = (kind: ProviderKind | null | undefined): string =>
+    providerOptions.find((option) => option.value === kind)?.label ?? kind ?? 'agent';
 
   const isRunning =
     sessionSnap?.session.status === 'running' ||
@@ -350,6 +371,18 @@ export function AgentChatPanel({
     threadEndRef.current?.scrollIntoView?.({ block: 'end' });
   }, [messages.length, liveEvents.length, isRunning]);
 
+  // Follow the chosen model while the picker is closed; leave an open draft alone.
+  useEffect(() => {
+    if (!modelMenuOpen) setModelDraft(model);
+  }, [model, modelMenuOpen]);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
   // The composer grows with its text up to a limit, then scrolls.
   useLayoutEffect(() => {
     const el = textareaRef.current;
@@ -368,6 +401,12 @@ export function AgentChatPanel({
     Boolean(prompt.trim()) &&
     !isRunning;
 
+  // Put the cursor in the composer when the thread is new and nothing else has focus.
+  useEffect(() => {
+    if (messages.length > 0 || !connectionReady || !provider || isRunning) return;
+    if (document.activeElement === document.body) textareaRef.current?.focus();
+  }, [messages.length, connectionReady, provider, isRunning]);
+
   const proposalById = new Map(proposals.map((p) => [p.proposalId, p]));
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
   const usageText = sessionSnap ? formatUsage(sessionSnap.session.usage) : null;
@@ -385,6 +424,32 @@ export function AgentChatPanel({
 
   function send() {
     if (canSend) onSendMessage();
+  }
+
+  function applyModel(event: FormEvent) {
+    event.preventDefault();
+    const next = modelDraft.trim();
+    if (!next) return;
+    onModelChange(next);
+    setModelMenuOpen(false);
+  }
+
+  async function copyReply(message: ChatTurnMessage) {
+    let ok = true;
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable.');
+      }
+      await navigator.clipboard.writeText(message.text);
+    } catch {
+      ok = false;
+    }
+    setCopyState({ id: message.id, ok });
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyState((current) => (current?.id === message.id ? null : current));
+      copyTimerRef.current = null;
+    }, 1600);
   }
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -414,6 +479,9 @@ export function AgentChatPanel({
                     <p>
                       Describe the cut or pacing you want. The agent proposes it, and you accept or
                       reject.
+                    </p>
+                    <p className="kator-chat-empty__meta">
+                      {`${providerLabel(provider)}${model ? ` · ${model}` : ' · No model set'}`}
                     </p>
                     <div className="kator-chat-suggestions">
                       {SUGGESTIONS.map((text) => (
@@ -479,6 +547,24 @@ export function AgentChatPanel({
                 ) : (
                   <div className="kator-chat-reply__text">{msg.text}</div>
                 )}
+                {msg.text.trim() ? (
+                  <div className="kator-chat-reply__actions">
+                    <IconButton
+                      aria-label="Copy reply"
+                      title="Copy reply"
+                      variant="ghost"
+                      className="kator-chat-reply__copy"
+                      onClick={() => void copyReply(msg)}
+                    >
+                      <CopyIcon size={13} />
+                    </IconButton>
+                    {copyState?.id === msg.id ? (
+                      <span className="kator-chat-reply__copy-status" role="status">
+                        {copyState.ok ? 'Copied' : 'Copy failed'}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
                 {proposal ? (
                   <ProposalCard
                     proposal={proposal}
@@ -520,11 +606,21 @@ export function AgentChatPanel({
         <div className="kator-chat-input">
           {connectionReady && provider && !consentGranted ? (
             <div className="kator-chat-input__consent" role="group" aria-label="Agent permission">
-              <p>{CONSENT_TEXT[provider]}</p>
+              <p>{PROVIDER_CONSENT_TEXT[provider]}</p>
               <Button size="sm" variant="ghost" onClick={() => onConsentChange(true)}>
                 Allow
               </Button>
             </div>
+          ) : null}
+          {connectionReady &&
+          provider &&
+          sessionSnap &&
+          sessionSnap.session.provider !== provider ? (
+            <p className="kator-chat-input__note" role="note">
+              {`Your next message starts a new ${providerLabel(provider)} session. This thread’s tool history stays with ${providerLabel(
+                sessionSnap.session.provider,
+              )}.`}
+            </p>
           ) : null}
           {selectionContextLabel ? (
             <div className="kator-chat-context-pill" title={selectionContextLabel}>
@@ -540,7 +636,9 @@ export function AgentChatPanel({
               !connectionReady
                 ? 'Connect to a project first'
                 : provider
-                  ? 'Describe what to change…'
+                  ? model
+                    ? 'Describe what to change…'
+                    : 'Choose a model first'
                   : 'No agent providers available'
             }
             disabled={!connectionReady || !provider}
@@ -561,9 +659,71 @@ export function AgentChatPanel({
                 onChange={onProviderChange}
               />
             ) : null}
-            <span className="kator-chat-input__model" title="Model (change in Settings → Agents)">
-              {provider ? model || 'Set a model in connection settings' : ''}
-            </span>
+            {provider ? (
+              <div className="kator-chat-model-slot">
+                <Popover
+                  ariaLabel="Agent model"
+                  open={modelMenuOpen}
+                  onOpenChange={(open) => {
+                    setModelMenuOpen(open);
+                    if (open) setModelDraft(model);
+                  }}
+                  triggerLabel={
+                    <>
+                      <span className="kator-chat-model__value">{model || 'Set model'}</span>
+                      <ChevronDownIcon size={12} className="kator-chat-model__chevron" />
+                    </>
+                  }
+                  triggerAriaLabel={model ? `Model: ${model}` : 'Set model'}
+                  triggerTitle={model ? 'Change model' : 'Choose a model before sending'}
+                  triggerVariant="ghost"
+                  triggerSize="sm"
+                  triggerClassName="kator-chat-model"
+                  triggerDisabled={isRunning}
+                  width={260}
+                  side="top"
+                >
+                  <form className="kator-chat-model-form" onSubmit={applyModel}>
+                    <label className="kator-field">
+                      <span className="kator-settings__row-label">Model</span>
+                      <Input
+                        ariaLabel="Model name"
+                        size="sm"
+                        value={modelDraft}
+                        placeholder="Provider model name"
+                        onValueChange={setModelDraft}
+                      />
+                    </label>
+                    <p className="kator-chat-model__hint">
+                      {`Passed to ${providerLabel(provider)}. Changing the model keeps this session.`}
+                    </p>
+                    <div className="kator-row">
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant="primary"
+                        disabled={!modelDraft.trim()}
+                      >
+                        Use model
+                      </Button>
+                      {onOpenConnectionSettings ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setModelMenuOpen(false);
+                            onOpenConnectionSettings();
+                          }}
+                        >
+                          More in Settings
+                        </Button>
+                      ) : null}
+                    </div>
+                  </form>
+                </Popover>
+              </div>
+            ) : null}
             {isRunning ? (
               <IconButton
                 aria-label="Stop the agent"

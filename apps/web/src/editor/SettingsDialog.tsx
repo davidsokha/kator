@@ -22,6 +22,7 @@ import {
   type SelectOption,
 } from '../ui/primitives.js';
 import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
+import { PROVIDER_SUMMARY_TEXT } from './provider-guidance.js';
 
 export type SettingsSectionId = 'general' | 'agents';
 
@@ -55,10 +56,24 @@ export interface AgentSettingsConfig {
   readonly provider: ProviderKind | null;
   readonly model: string;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
+  /** The model last used for each provider this session, used when switching provider. */
+  readonly rememberedModels?: Readonly<Partial<Record<ProviderKind, string>>> | undefined;
   readonly connected: boolean;
   /** Non-null when active turns, pending edits, imports, exports, or recovery block switching. */
   readonly busyReason: string | null;
   readonly onApply: (draft: AgentSettingsDraft) => Promise<void>;
+}
+
+/**
+ * The model to show when the provider changes: this dialog's unsaved draft for that provider
+ * first, then the model used earlier in the session, then the provider's fixed default.
+ */
+export function modelForProviderSwitch(
+  next: ProviderKind,
+  drafts: Readonly<Partial<Record<ProviderKind, string>>>,
+  remembered: Readonly<Partial<Record<ProviderKind, string>>> | undefined,
+): string {
+  return drafts[next] ?? remembered?.[next] ?? (next === 'mock' ? 'mock-v1' : '');
 }
 
 export interface SettingsDialogProps {
@@ -91,6 +106,8 @@ export function SettingsDialog({
     agentSettings?.provider ?? null,
   );
   const [draftModel, setDraftModel] = useState(agentSettings?.model ?? '');
+  // Unsaved model text per provider, so toggling the provider does not discard what was typed.
+  const [modelDrafts, setModelDrafts] = useState<Partial<Record<ProviderKind, string>>>({});
   const [agentError, setAgentError] = useState<string | null>(null);
   const [agentApplying, setAgentApplying] = useState(false);
 
@@ -99,6 +116,12 @@ export function SettingsDialog({
     setActiveSection(initialSection);
     setSearch('');
   }, [open, initialSection]);
+
+  // Forget unsaved per-provider model text between visits, not on every parent render.
+  useEffect(() => {
+    if (!open) return;
+    setModelDrafts({});
+  }, [open]);
 
   useEffect(() => {
     if (!open || !agentSettings) return;
@@ -121,6 +144,14 @@ export function SettingsDialog({
   function selectSection(section: SettingsSectionId) {
     setActiveSection(section);
     setSearch('');
+  }
+
+  function changeProvider(next: ProviderKind) {
+    if (draftProvider) {
+      setModelDrafts((prev) => ({ ...prev, [draftProvider]: draftModel }));
+    }
+    setDraftProvider(next);
+    setDraftModel(modelForProviderSwitch(next, modelDrafts, agentSettings?.rememberedModels));
   }
 
   const isAgentDirty = Boolean(
@@ -332,9 +363,10 @@ export function SettingsDialog({
                       <div className="kator-settings__row-copy">
                         <span className="kator-settings__row-label">Provider</span>
                         <span className="kator-muted">
-                          Configured by the connected local server. Changing provider resets
-                          consent.
+                          Configured by the connected local server. Changing provider resets consent
+                          and starts a new session on your next message.
                         </span>
+                        <span className="kator-muted">{PROVIDER_SUMMARY_TEXT[draftProvider]}</span>
                       </div>
                       <Select
                         ariaLabel="Default agent provider"
@@ -342,12 +374,7 @@ export function SettingsDialog({
                         value={draftProvider}
                         options={agentSettings.providerOptions}
                         disabled={agentApplying}
-                        onChange={(next) => {
-                          setDraftProvider(next);
-                          if (next === 'mock' && !draftModel.trim()) {
-                            setDraftModel('mock-v1');
-                          }
-                        }}
+                        onChange={changeProvider}
                       />
                     </div>
                   ) : (
@@ -365,6 +392,15 @@ export function SettingsDialog({
                       disabled={agentApplying}
                       onValueChange={setDraftModel}
                     />
+                    <span className="kator-settings__hint">
+                      {draftProvider && draftProvider !== 'mock'
+                        ? `Passed to ${
+                            agentSettings.providerOptions.find(
+                              (option) => option.value === draftProvider,
+                            )?.label ?? draftProvider
+                          }. Changing it keeps the current session.`
+                        : 'The mock provider uses a fixed model.'}
+                    </span>
                   </label>
                 </div>
 

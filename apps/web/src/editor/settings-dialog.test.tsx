@@ -4,7 +4,7 @@ import { createRationalTime } from '@kator/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateLoopbackServerUrl } from '../agent-client.js';
 import { EditorShell } from './EditorShell.js';
-import type { AgentSettingsConfig } from './SettingsDialog.js';
+import { modelForProviderSwitch, type AgentSettingsConfig } from './SettingsDialog.js';
 import { THEME_STORAGE_KEY } from '../ui/theme.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
@@ -39,6 +39,19 @@ const PROJECT: WorkspaceProjectView = {
     },
   ],
 };
+
+describe('model for provider switch', () => {
+  it('prefers an unsaved draft, then the session model, then the fixed mock model', () => {
+    expect(
+      modelForProviderSwitch('claude', { claude: 'draft-model' }, { claude: 'remembered-model' }),
+    ).toBe('draft-model');
+    expect(modelForProviderSwitch('claude', {}, { claude: 'remembered-model' })).toBe(
+      'remembered-model',
+    );
+    expect(modelForProviderSwitch('mock', {}, undefined)).toBe('mock-v1');
+    expect(modelForProviderSwitch('codex', {}, undefined)).toBe('');
+  });
+});
 
 describe('SettingsDialog in EditorShell', () => {
   beforeEach(() => {
@@ -123,6 +136,7 @@ describe('SettingsDialog in EditorShell', () => {
     );
 
     const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).getByText('Runs on this computer and sends nothing out.')).toBeTruthy();
     const serverInput = within(dialog).getByRole('textbox', {
       hidden: true,
       name: 'Server URL',

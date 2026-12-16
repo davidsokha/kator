@@ -109,10 +109,18 @@ const PROVIDER_OPTIONS: readonly SelectOption<ProviderKind>[] = [
   { value: 'claude', label: 'Claude Code CLI' },
 ];
 
+/** The model a provider starts with before the person chooses one. Only the mock has a fixed model. */
+function defaultModelForProvider(provider: ProviderKind): string {
+  return provider === 'mock' ? 'mock-v1' : '';
+}
+
 export function App() {
-  const [selection, setSelection] = useState<{ provider: ProviderKind; model: string } | null>(
-    null,
-  );
+  const [providerChoice, setProviderChoice] = useState<ProviderKind | null>(null);
+  // The model last chosen for each provider this session. Switching provider restores its own,
+  // so a Claude model is never sent to Codex between messages.
+  const [modelsByProvider, setModelsByProvider] = useState<Partial<Record<ProviderKind, string>>>({
+    mock: 'mock-v1',
+  });
   const [prompt, setPrompt] = useState('');
   const [consentedProvider, setConsentedProvider] = useState<ProviderKind | null>(null);
   const [serverUrl, setServerUrl] = useState('http://127.0.0.1:4173');
@@ -123,11 +131,10 @@ export function App() {
     projectSnap?.availableProviders?.includes(option.value),
   );
   const provider =
-    providerOptions.find((option) => option.value === selection?.provider)?.value ??
+    providerOptions.find((option) => option.value === providerChoice)?.value ??
     providerOptions[0]?.value ??
     null;
-  const model =
-    selection?.provider === provider ? selection.model : provider === 'mock' ? 'mock-v1' : '';
+  const model = provider ? (modelsByProvider[provider] ?? defaultModelForProvider(provider)) : '';
   const consentGranted = provider !== null && consentedProvider === provider;
   const [sessionSnap, setSessionSnap] = useState<SessionSnapshotResponse | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatTurnMessage[]>([]);
@@ -1338,11 +1345,12 @@ export function App() {
         rpcError ?? (mediaGrantError ? `Preview media unavailable: ${mediaGrantError}` : null)
       }
       onProviderChange={(nextProvider) => {
-        setSelection({ provider: nextProvider, model: nextProvider === 'mock' ? 'mock-v1' : '' });
+        setProviderChoice(nextProvider);
         setConsentedProvider(null);
       }}
-      onModelChange={(model) => {
-        if (provider) setSelection({ provider, model });
+      onModelChange={(nextModel) => {
+        if (!provider) return;
+        setModelsByProvider((prev) => ({ ...prev, [provider]: nextModel }));
       }}
       onPromptChange={setPrompt}
       onConsentChange={(allowed) => setConsentedProvider(allowed ? provider : null)}
@@ -1647,6 +1655,7 @@ export function App() {
     provider,
     model,
     providerOptions,
+    rememberedModels: modelsByProvider,
     connected: Boolean(projectSnap),
     busyReason: agentBusyReason,
     onApply: async (draft: AgentSettingsDraft) => {
@@ -1670,16 +1679,22 @@ export function App() {
       setServerUrl(nextServerUrl);
       setProjectId(nextProjectId);
       setToken(nextToken);
-      if (draft.provider) {
-        setSelection({ provider: draft.provider, model: draft.model });
+      const nextProvider = draft.provider;
+      if (nextProvider) {
+        setProviderChoice(nextProvider);
+        setModelsByProvider((prev) => ({ ...prev, [nextProvider]: draft.model }));
       }
       setRpcError(null);
-      const nextClient = new KatorAgentRpcClient({
-        baseUrl: nextServerUrl,
-        capabilityToken: nextToken,
-      });
-      const snap = await nextClient.getProjectSnapshot(nextServerUrl ? nextProjectId : '');
-      setProjectSnap(snap);
+      // Provider and model are session choices. Re-read the project only when the connection
+      // itself changed, so picking a model does not need a server round trip.
+      if (connectionChanged) {
+        const nextClient = new KatorAgentRpcClient({
+          baseUrl: nextServerUrl,
+          capabilityToken: nextToken,
+        });
+        const snap = await nextClient.getProjectSnapshot(nextServerUrl ? nextProjectId : '');
+        setProjectSnap(snap);
+      }
     },
   };
 
