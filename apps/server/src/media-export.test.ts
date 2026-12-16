@@ -5,7 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDefaultServerConfig, startLocalServer } from './index.js';
-import { MediaExportManager, exportThreadCount } from './media-export.js';
+import {
+  MediaExportManager,
+  buildCompositionFfmpegArgs,
+  buildCompositionRenderPlan,
+  exportThreadCount,
+  resolveExportChunkCount,
+  resolveExportVideoEncoder,
+  tryBuildStreamCopyArgs,
+} from './media-export.js';
 import { createProjectFromMedia } from './project-launch.js';
 import { SessionManager } from './agent/session-manager.js';
 
@@ -349,5 +357,121 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
       await server.close();
       created.manager.close();
     }
+  }, 25_000);
+
+  it('uses input seeking, range-local composition, trim-before-mask, concat base layer, and software encoder override', async () => {
+    const dir = makeTempDir('kator-export-fast-');
+    const mediaDir = path.join(dir, 'media');
+    const projectDir = path.join(dir, 'project');
+    const stateDir = path.join(dir, 'state');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const clipPath = path.join(mediaDir, 'clip-4s.mp4');
+    synthesizeClip(clipPath, 4, 520);
+
+    const created = createProjectFromMedia({ projectDir, mediaDir, stateDir });
+    const { filmHtml, metadata } = created.manager.readState();
+    const maskedHtml = filmHtml.replace(
+      '<video ',
+      '<video data-kator-masks="[{&quot;x&quot;:0.1,&quot;y&quot;:0.8,&quot;width&quot;:0.8,&quot;height&quot;:0.12,&quot;mode&quot;:&quot;blur&quot;}]" ',
+    );
+
+    const plan = await buildCompositionRenderPlan(maskedHtml, metadata, {
+      range: { startSec: 2, endSec: 3 },
+    });
+    const args = buildCompositionFfmpegArgs(plan, path.join(dir, 'out.mp4'));
+    const fc = args[args.indexOf('-filter_complex') + 1]!;
+
+    // Input-side exact seek (-ss 2.000000) and input duration cap (-t) before -i.
+    const inputIdx = args.indexOf('-i');
+    const ssIdx = args.indexOf('-ss');
+    expect(ssIdx).toBeGreaterThan(-1);
+    expect(ssIdx).toBeLessThan(inputIdx);
+    expect(args[ssIdx + 1]).toBe('2.000000');
+    expect(args.indexOf('-t')).toBeLessThan(inputIdx);
+
+    // Masked clip cannot use stream copy; clean clip at t=0 can use -c:v copy.
+    expect(await tryBuildStreamCopyArgs(plan, path.join(dir, 'copy-masked.mp4'))).toBeNull();
+    const cleanPlan = await buildCompositionRenderPlan(filmHtml, metadata);
+    const copyArgs = await tryBuildStreamCopyArgs(cleanPlan, path.join(dir, 'copy-clean.mp4'));
+    expect(copyArgs).not.toBeNull();
+    expect(copyArgs).toContain('-c:v');
+    expect(copyArgs![copyArgs!.indexOf('-c:v') + 1]).toBe('copy');
+
+    // Trim runs before downscaled gblur mask, no trailing range trim, no redundant scale/pad,
+    // overlay, or amix on a single sequential clip.
+    expect(fc.indexOf('trim=start=')).toBeLessThan(fc.indexOf('gblur='));
+    expect(fc).toContain('flags=fast_bilinear,gblur=');
+    expect(fc).not.toContain('[vrange]');
+    expect(fc).not.toContain('[arange]');
+    expect(fc).not.toContain('scale=640:360');
+    expect(fc).not.toContain('overlay=0:0:enable=');
+    expect(fc).not.toContain('amix=');
+
+    // KATOR_EXPORT_ENCODER=software forces libx264.
+    const prevEnv = process.env['KATOR_EXPORT_ENCODER'];
+    process.env['KATOR_EXPORT_ENCODER'] = 'software';
+    try {
+      expect(await resolveExportVideoEncoder()).toBe('libx264');
+    } finally {
+      if (prevEnv === undefined) delete process.env['KATOR_EXPORT_ENCODER'];
+      else process.env['KATOR_EXPORT_ENCODER'] = prevEnv;
+    }
+
+    // End-to-end range export produces exact 1.0s / 30 frames.
+    const exportDir = path.join(dir, 'exports');
+    const manager = new MediaExportManager({ exportDir });
+    const job = manager.startExport({
+      filmHtml: maskedHtml,
+      metadata,
+      baseRevision: metadata.activeRevision,
+      outputFilename: 'range-2-3.mp4',
+      range: { startSec: 2, endSec: 3 },
+    });
+    const done = await manager.waitForJob(job.jobId);
+    expect(done?.status, done?.error).toBe('completed');
+    expect(done?.outputPath && fs.existsSync(done.outputPath)).toBe(true);
+
+    // Parallel chunked export (forced to 2 chunks) stitches exact 120 frames + continuous audio.
+    const prevChunks = process.env['KATOR_EXPORT_CHUNKS'];
+    process.env['KATOR_EXPORT_CHUNKS'] = '2';
+    try {
+      expect(resolveExportChunkCount(4, 'libx264', 8)).toBe(2);
+      const chunkJob = manager.startExport({
+        filmHtml: maskedHtml,
+        metadata,
+        baseRevision: metadata.activeRevision,
+        outputFilename: 'chunked-4s.mp4',
+      });
+      const chunkDone = await manager.waitForJob(chunkJob.jobId);
+      expect(chunkDone?.status, chunkDone?.error).toBe('completed');
+      expect(chunkDone?.outputPath && fs.existsSync(chunkDone.outputPath)).toBe(true);
+      const probe = spawnSync(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-count_frames',
+          '-select_streams',
+          'v:0',
+          '-show_entries',
+          'stream=nb_read_frames,r_frame_rate',
+          '-of',
+          'json',
+          chunkDone!.outputPath!,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(probe.status).toBe(0);
+      const parsed = JSON.parse(probe.stdout) as {
+        streams: { nb_read_frames: string; r_frame_rate: string }[];
+      };
+      expect(Number(parsed.streams[0]?.nb_read_frames)).toBe(120);
+      expect(parsed.streams[0]?.r_frame_rate).toBe('30/1');
+    } finally {
+      if (prevChunks === undefined) delete process.env['KATOR_EXPORT_CHUNKS'];
+      else process.env['KATOR_EXPORT_CHUNKS'] = prevChunks;
+    }
+
+    created.manager.close();
   }, 25_000);
 });

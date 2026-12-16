@@ -560,7 +560,7 @@ export async function verifyFileSha256(
   if (signal?.aborted) return false;
   return new Promise<boolean>((resolve) => {
     const hash = createHash('sha256');
-    const stream = fs.createReadStream(filePath);
+    const stream = fs.createReadStream(filePath, { highWaterMark: 4 * 1024 * 1024 });
     const onAbort = () => {
       stream.destroy();
       resolve(false);
