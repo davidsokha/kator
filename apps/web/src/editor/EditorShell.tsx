@@ -768,6 +768,21 @@ export function EditorShell({
     projectDuration: activePreviewDuration,
   };
 
+  // Switching between the accepted project and a proposal's After preview replaces the whole
+  // clip map. Stop playback and seek once cleanly instead of letting an old playing element jump.
+  const previewViewKey = previewProject?.revision ?? null;
+  const lastPreviewViewKeyRef = useRef(previewViewKey);
+  useEffect(() => {
+    if (lastPreviewViewKeyRef.current === previewViewKey) return;
+    lastPreviewViewKeyRef.current = previewViewKey;
+    dispatch({ type: 'toggle_playing', playing: false });
+    if (compareRationalTime(playheadRef.current, activePreviewDuration) > 0) {
+      dispatch({ type: 'set_playhead', time: activePreviewDuration });
+    }
+    setSeekIntent('commit');
+    setSeekVersion((prev) => prev + 1);
+  }, [previewViewKey, activePreviewDuration]);
+
   const handleMediaSearchChange = useCallback(
     (query: string) => dispatch({ type: 'set_media_search', query }),
     [],
@@ -1197,8 +1212,11 @@ export function EditorShell({
     }
     if (shownProjectId !== undefined) lastProjectIdRef.current = shownProjectId;
   }, [shownProjectId]);
-  // A saved change or another project replaces whatever was being dragged.
-  useEffect(() => setDraft(null), [project?.projectId, project?.revision]);
+  // A saved change, another project or a preview switch replaces whatever was being dragged.
+  useEffect(
+    () => setDraft(null),
+    [project?.projectId, project?.revision, previewProject?.revision],
+  );
 
   const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled && !previewProject;
   const submitEdit = useCallback(

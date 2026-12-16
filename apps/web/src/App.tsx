@@ -33,6 +33,7 @@ import { exportFilename, type ExportOptions, type ExportState } from './editor/E
 import type { ImportOutcome } from './editor/ImportDialog.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
 import { readAgentPreferences, saveAgentPreferences } from './editor/agent-preferences.js';
+import { clearChatHistory, readChatHistory, saveChatHistory } from './editor/chat-history.js';
 import { groupAssistantDeltas } from './editor/turn-deltas.js';
 import type { AgentSettingsConfig, SettingsSectionId } from './editor/SettingsDialog.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
@@ -258,6 +259,8 @@ export function App() {
   const lastGrantRetryRef = useRef(0);
   const lastProcessedSeqRef = useRef(0);
   const turnStartedAtRef = useRef<number | null>(null);
+  const chatHistoryOwnerRef = useRef<string | null>(null);
+  const pendingChatHistoryRef = useRef<readonly ChatTurnMessage[] | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -344,6 +347,56 @@ export function App() {
         : null,
     [token, serverUrl],
   );
+  const chatProjectId = projectSnap?.metadata.projectId ?? null;
+
+  // Keep each project's chat bubbles across reloads; the server still owns sessions and events.
+  useEffect(() => {
+    if (!chatProjectId) {
+      chatHistoryOwnerRef.current = null;
+      pendingChatHistoryRef.current = null;
+      setChatMessages([]);
+      setSessionSnap(null);
+      lastProcessedSeqRef.current = 0;
+      return;
+    }
+    if (chatHistoryOwnerRef.current === chatProjectId) return;
+    chatHistoryOwnerRef.current = chatProjectId;
+    const restored = readChatHistory(chatProjectId);
+    pendingChatHistoryRef.current = restored;
+    setChatMessages(restored);
+    setSessionSnap(null);
+    lastProcessedSeqRef.current = 0;
+  }, [chatProjectId]);
+
+  useEffect(() => {
+    if (!chatProjectId || chatHistoryOwnerRef.current !== chatProjectId) return;
+    if (pendingChatHistoryRef.current !== null) {
+      if (chatMessages === pendingChatHistoryRef.current) pendingChatHistoryRef.current = null;
+      return;
+    }
+    saveChatHistory(chatProjectId, chatMessages);
+  }, [chatProjectId, chatMessages]);
+
+  // Reattach the latest server session so a reloaded chat keeps its thread/proposal context.
+  useEffect(() => {
+    if (!client || !chatProjectId || !projectSnap) return undefined;
+    const latest = [...projectSnap.sessions].sort(
+      (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+    )[0];
+    if (!latest) return undefined;
+    let cancelled = false;
+    void client
+      .getSessionSnapshot(chatProjectId, latest.sessionId, 0)
+      .then((detail) => {
+        if (cancelled) return;
+        setSessionSnap(detail);
+        lastProcessedSeqRef.current = detail.session.lastSeq;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [client, chatProjectId]);
 
   // Transcript calls of the open project; a new object only when the project or connection changes.
   const transcriptProjectId = projectSnap?.metadata.projectId ?? null;
@@ -684,13 +737,22 @@ export function App() {
     }
   }
 
-  function handleNewChat() {
+  function resetChatState() {
     setSessionSnap(null);
     setChatMessages([]);
     setRpcError(null);
     turnStartedAtRef.current = null;
     setTurnStartedAtMs(null);
     lastProcessedSeqRef.current = 0;
+  }
+
+  function handleNewChat() {
+    const activeProjectId = projectSnap?.metadata.projectId ?? projectId;
+    if (activeProjectId) {
+      clearChatHistory(activeProjectId);
+      pendingChatHistoryRef.current = null;
+    }
+    resetChatState();
   }
 
   async function refreshLibrary() {
@@ -717,7 +779,7 @@ export function App() {
     setSelectedProposalId(null);
     setExportJobId(null);
     setExportState({ status: 'idle', progress: 0 });
-    handleNewChat();
+    resetChatState();
     setProjectId(openedId);
     setProjectSnap(snap);
     void refreshLibrary();
@@ -1343,6 +1405,7 @@ export function App() {
           projectSnapshotToWorkspaceView({
             metadata: snapMetadata,
             document: activeComparison.proposedDocument,
+            ...(snapTemplateProps ? { templateProps: snapTemplateProps } : {}),
           }),
           serverMediaUrls,
         ),

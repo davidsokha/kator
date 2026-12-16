@@ -1264,6 +1264,22 @@ export const TimelinePanel = memo(function TimelinePanel({
     onZoomReset();
   }, [durationSeconds, onZoomChange, onZoomReset]);
 
+  // A proposal preview has a different length; fit it while previewing and restore the prior
+  // zoom when leaving, so a long project's proposed cut is not a tiny cluster at the left edge.
+  const previewing = Boolean(proposalDiff);
+  const previewZoomBeforeRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (previewing) {
+      if (previewZoomBeforeRef.current !== null) return;
+      previewZoomBeforeRef.current = zoomPxPerSecond;
+      handleFitToView();
+    } else if (previewZoomBeforeRef.current !== null) {
+      const saved = previewZoomBeforeRef.current;
+      previewZoomBeforeRef.current = null;
+      onZoomChange(saved);
+    }
+  }, [previewing, handleFitToView, zoomPxPerSecond, onZoomChange]);
+
   function seekFromClientX(clientX: number, rect: DOMRect, intent: SeekIntent = 'commit') {
     if (!project) return;
     const offsetPx = Math.max(0, clientX - rect.left - LANE_LEAD_PX);
