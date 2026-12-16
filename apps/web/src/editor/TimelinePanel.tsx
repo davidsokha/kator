@@ -238,14 +238,20 @@ function splitTrackLabel(
   label: string,
   fallbackId: string,
   kind: TimelineTrackView['kind'],
+  t: ReturnType<typeof useI18n>['t'],
 ): { code: string; name: string } {
-  if (kind === 'captions') return { code: 'SUB', name: 'Subtitles' };
+  if (kind === 'captions') return { code: 'SUB', name: t('timeline.trackDefault.captions') };
   const parts = label.trim().split(/\s+/);
   if (parts.length >= 2 && parts[0]) {
     return { code: parts[0].toUpperCase(), name: parts.slice(1).join(' ') };
   }
   if (parts.length === 1 && parts[0] && parts[0].toLowerCase() === fallbackId.toLowerCase()) {
-    const defaultName = kind === 'video' ? 'Video' : kind === 'audio' ? 'Audio' : 'Overlay';
+    const defaultName =
+      kind === 'video'
+        ? t('timeline.trackDefault.video')
+        : kind === 'audio'
+          ? t('timeline.trackDefault.audio')
+          : t('timeline.trackDefault.overlay');
     return { code: fallbackId.toUpperCase(), name: defaultName };
   }
   return { code: fallbackId.toUpperCase(), name: label };
@@ -777,7 +783,7 @@ const TimelineTracks = memo(function TimelineTracks({
     <ContextMenuGroup items={buildMenuItems}>
       {tracks.map((track) => {
         const trackClips = clipsByTrackId.get(track.id) ?? [];
-        const parsedLabel = splitTrackLabel(track.label, track.id, track.kind);
+        const parsedLabel = splitTrackLabel(track.label, track.id, track.kind, t);
         const rowHeight = trackHeights[track.id] ?? TRACK_HEIGHT_DEFAULT[track.kind];
         return (
           <div

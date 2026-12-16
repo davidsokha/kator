@@ -21,6 +21,7 @@ import {
   parseSrt,
   type SrtParseResult,
 } from '@kator/core';
+import { useI18n, type MessageKey } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
   DownloadIcon,
@@ -68,11 +69,11 @@ import {
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const NEW_CAPTION_MS = 2000;
-const COLORS: readonly { readonly value: string; readonly label: string }[] = [
-  { value: 'FFFFFF', label: 'White' },
-  { value: 'FFE14D', label: 'Yellow' },
-  { value: '7FE3FF', label: 'Blue' },
-  { value: '9CF28A', label: 'Green' },
+const COLORS: readonly { readonly value: string; readonly labelKey: MessageKey }[] = [
+  { value: 'FFFFFF', labelKey: 'captions.color.white' },
+  { value: 'FFE14D', labelKey: 'captions.color.yellow' },
+  { value: '7FE3FF', labelKey: 'captions.color.blue' },
+  { value: '9CF28A', labelKey: 'captions.color.green' },
 ];
 
 /**
@@ -139,6 +140,7 @@ const CueRow = memo(function CueRow({
   onChange,
   onRemove,
 }: CueRowProps) {
+  const { t } = useI18n();
   const [text, setText] = useState(cue.text);
   const [error, setError] = useState<string | null>(null);
   const rowRef = useRef<HTMLLIElement | null>(null);
@@ -160,7 +162,7 @@ const CueRow = memo(function CueRow({
     if (input.value === shown) return;
     const seconds = parseClock(input.value);
     if (seconds === null) {
-      setError('Write times as minutes and seconds, such as 1:24.50.');
+      setError(t('captions.cue.badTime'));
       input.value = shown;
       return;
     }
@@ -177,7 +179,7 @@ const CueRow = memo(function CueRow({
     setError(onChange({ ...cue, speaker }));
   };
 
-  const name = `Subtitle ${String(index + 1)}`;
+  const subtitleIndex = String(index + 1);
   // Follows the text while it is written, before it is saved.
   const draft = { ...cue, text };
   const fast = isTooFast(draft);
@@ -195,16 +197,20 @@ const CueRow = memo(function CueRow({
       <button
         type="button"
         className="kator-cue__number kator-num"
-        aria-label={`Go to subtitle ${String(index + 1)}`}
-        title="Go to this subtitle"
+        aria-label={t('captions.goToSubtitle', { index: subtitleIndex })}
+        title={t('captions.goToTitle')}
         onClick={() => onSelect(cue)}
       >
         {index + 1}
       </button>
       <IconButton
         className="kator-cue__play"
-        aria-label={playing ? `Stop subtitle ${String(index + 1)}` : `Play ${name.toLowerCase()}`}
-        title={playing ? 'Stop' : 'Play this line'}
+        aria-label={
+          playing
+            ? t('captions.cue.stopAria', { index: subtitleIndex })
+            : t('captions.cue.playAria', { index: subtitleIndex })
+        }
+        title={playing ? t('captions.stopTitle') : t('captions.playLineTitle')}
         onClick={() => onPlay(cue)}
       >
         {playing ? <StopIcon size={12} /> : <PlayIcon size={12} />}
@@ -213,7 +219,9 @@ const CueRow = memo(function CueRow({
         <input
           key={`${edge}-${String(cue[edge])}`}
           className={`kator-cue__time kator-cue__time--${edge === 'startMs' ? 'start' : 'end'} kator-num`}
-          aria-label={`${name} ${edge === 'startMs' ? 'start' : 'end'}`}
+          aria-label={t(edge === 'startMs' ? 'captions.cue.startAria' : 'captions.cue.endAria', {
+            index: subtitleIndex,
+          })}
           defaultValue={formatClock(cue[edge] / 1000, 2)}
           disabled={disabled}
           onKeyDown={(event) => {
@@ -235,8 +243,8 @@ const CueRow = memo(function CueRow({
         <input
           key={cue.speaker ?? ''}
           data-field="speaker"
-          aria-label={`${name} speaker`}
-          placeholder="Speaker"
+          aria-label={t('captions.cue.speakerAria', { index: subtitleIndex })}
+          placeholder={t('captions.cue.speakerPlaceholder')}
           list={speakersId}
           maxLength={MAX_SPEAKER_CHARS}
           defaultValue={cue.speaker ?? ''}
@@ -255,7 +263,7 @@ const CueRow = memo(function CueRow({
       <textarea
         className="kator-cue__text"
         data-field="text"
-        aria-label={`${name} text`}
+        aria-label={t('captions.cue.textAria', { index: subtitleIndex })}
         rows={Math.min(4, Math.max(1, text.split('\n').length))}
         value={text}
         disabled={disabled}
@@ -279,18 +287,18 @@ const CueRow = memo(function CueRow({
         data-fast={fast ? 'true' : undefined}
         title={
           fast
-            ? `Too fast to read: ${String(speed)} letters a second. Aim for ${String(MAX_LETTERS_PER_SECOND)} or fewer: shorten the text or make the line longer.`
-            : `${String(speed)} letters a second`
+            ? t('captions.cue.tooFastTitle', { speed, max: MAX_LETTERS_PER_SECOND })
+            : t('captions.cue.speedTitle', { speed })
         }
       >
         {fast ? <AlertTriangleIcon size={12} /> : null}
         {speed}/s
-        {fast ? <span className="kator-sr-only"> too fast to read</span> : null}
+        {fast ? <span className="kator-sr-only">{t('captions.cue.tooFastSr')}</span> : null}
       </span>
       <IconButton
         className="kator-cue__delete"
-        aria-label={`Delete subtitle ${String(index + 1)}`}
-        title="Delete"
+        aria-label={t('captions.cue.deleteAria', { index: subtitleIndex })}
+        title={t('captions.cue.deleteTitle')}
         disabled={disabled}
         onClick={() => onRemove(cue.clipId)}
       >
@@ -300,7 +308,7 @@ const CueRow = memo(function CueRow({
         <InlineError className="kator-cue__note">{error}</InlineError>
       ) : overlaps ? (
         <Notice className="kator-cue__note" tone="warning">
-          Overlaps the next subtitle, so both are drawn at once.
+          {t('captions.cue.overlapNotice')}
         </Notice>
       ) : null}
     </li>
@@ -350,6 +358,7 @@ export function CaptionsPanel({
   onDraft,
   onSubmitEdit,
 }: CaptionsPanelProps) {
+  const { t, tPlural } = useI18n();
   const cues = useMemo(() => captionCuesOf(project), [project]);
   const track = captionTrackOf(project);
   const style = track?.captionStyle ?? DEFAULT_CAPTION_STYLE;
@@ -404,7 +413,7 @@ export function CaptionsPanel({
     setNotice(null);
     const span = newCaptionSpan(cues, playheadMs);
     if (!span) {
-      setNotice('There is no room here. Move the playhead to a gap between subtitles.');
+      setNotice(t('captions.noRoom'));
       return;
     }
     setAdding({ ...span, projectId: project.projectId, text: '' });
@@ -424,17 +433,17 @@ export function CaptionsPanel({
   async function readFile(file: File) {
     setNotice(null);
     if (file.size > 5 * 1024 * 1024) {
-      setNotice('That file is too large to be a subtitle file.');
+      setNotice(t('captions.fileTooLarge'));
       return;
     }
     const text = decodeSubtitleFile(new Uint8Array(await file.arrayBuffer()));
     if (text === null) {
-      setNotice('That file is not saved as UTF-8. Save it as UTF-8 and import it again.');
+      setNotice(t('captions.fileNotUtf8'));
       return;
     }
     const parsed = parseSrt(text);
     if (parsed.cues.length === 0) {
-      setNotice('No subtitles were found. Choose an .srt file.');
+      setNotice(t('captions.noCuesFound'));
       return;
     }
     if (cues.length > 0) {
@@ -469,10 +478,13 @@ export function CaptionsPanel({
   const colors = useMemo(() => speakerColors(cues), [cues]);
   const leftovers = useMemo(() => scriptLeftovers(project, cues), [project, cues]);
   const filters: readonly { readonly id: LineFilter; readonly label: string }[] = [
-    { id: 'all', label: `${String(cues.length)} ${cues.length === 1 ? 'line' : 'lines'}` },
-    { id: 'fast', label: `${String(leftovers.fast.size)} too fast` },
-    { id: 'untranslated', label: `${String(leftovers.untranslated.size)} not in Khmer` },
-    { id: 'unvoiced', label: `${String(leftovers.unvoiced.size)} without voice` },
+    { id: 'all', label: tPlural('captions.filterAll', cues.length) },
+    { id: 'fast', label: t('captions.filterFast', { count: leftovers.fast.size }) },
+    {
+      id: 'untranslated',
+      label: t('captions.filterUntranslated', { count: leftovers.untranslated.size }),
+    },
+    { id: 'unvoiced', label: t('captions.filterUnvoiced', { count: leftovers.unvoiced.size }) },
   ];
   // Once the last flagged line is fixed, the whole script comes back.
   const activeFilter = filter !== 'all' && leftovers[filter].size > 0 ? filter : 'all';
@@ -496,35 +508,35 @@ export function CaptionsPanel({
       <div className="kator-captions__bar">
         <Button size="sm" variant="primary" disabled={locked} onClick={startAdding}>
           <PlusIcon size={14} />
-          <span>Add at playhead</span>
+          <span>{t('captions.addAtPlayhead')}</span>
         </Button>
         <span className="kator-modal__spacer" />
         <Button
           size="sm"
           variant="ghost"
           disabled={locked}
-          title="Import an .srt subtitle file"
+          title={t('captions.importSrtTitle')}
           onClick={() => fileRef.current?.click()}
         >
           <FolderOpenIcon size={14} />
-          <span>Import</span>
+          <span>{t('captions.importBtn')}</span>
         </Button>
         <Button
           size="sm"
           variant="ghost"
           disabled={cues.length === 0}
-          title="Save the subtitles as an .srt file"
+          title={t('captions.exportSrtTitle')}
           onClick={saveSrt}
         >
           <DownloadIcon size={14} />
-          <span>Save</span>
+          <span>{t('captions.saveBtn')}</span>
         </Button>
         <input
           ref={fileRef}
           type="file"
           accept=".srt,application/x-subrip,text/plain"
           hidden
-          aria-label="Subtitle file"
+          aria-label={t('captions.subtitleFileAria')}
           onChange={(event) => {
             const file = event.target.files?.[0];
             event.target.value = '';
@@ -534,26 +546,31 @@ export function CaptionsPanel({
       </div>
 
       {incoming ? (
-        <div className="kator-captions__confirm" role="alertdialog" aria-label="Replace subtitles">
+        <div
+          className="kator-captions__confirm"
+          role="alertdialog"
+          aria-label={t('captions.replaceDialogAria')}
+        >
           <p>
-            Replace the {cues.length} {cues.length === 1 ? 'subtitle' : 'subtitles'} here with{' '}
-            {incoming.parsed.cues.length} from {incoming.name}?
+            {tPlural('captions.replacePrompt', cues.length, {
+              current: cues.length,
+              incoming: incoming.parsed.cues.length,
+              name: incoming.name,
+            })}
           </p>
           <div className="kator-row">
             <Button size="sm" variant="primary" onClick={() => replaceWith(incoming.parsed)}>
-              Replace
+              {t('captions.replaceBtn')}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setIncoming(null)}>
-              Keep mine
+              {t('captions.keepMineBtn')}
             </Button>
           </div>
         </div>
       ) : null}
       {notice ? <Notice tone="warning">{notice}</Notice> : null}
       {late > 0 && mediaEndSeconds > 0 ? (
-        <Notice tone="warning">
-          {late} {late === 1 ? 'subtitle starts' : 'subtitles start'} after the video ends.
-        </Notice>
+        <Notice tone="warning">{tPlural('captions.lateWarning', late)}</Notice>
       ) : null}
 
       {adding ? (
@@ -563,8 +580,8 @@ export function CaptionsPanel({
           </div>
           <textarea
             className="kator-cue__text"
-            aria-label="New subtitle text"
-            placeholder="សរសេរអក្សររត់"
+            aria-label={t('captions.newTextAria')}
+            placeholder={t('captions.newPlaceholder')}
             autoFocus
             rows={2}
             value={adding.text}
@@ -587,25 +604,22 @@ export function CaptionsPanel({
               disabled={!adding.text.trim() || addingProblem !== null}
               onClick={saveNew}
             >
-              Add subtitle
+              {t('captions.addSubtitleBtn')}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setAdding(null)}>
-              Cancel
+              {t('captions.cancelBtn')}
             </Button>
           </div>
         </div>
       ) : null}
 
       {cues.length === 0 && !adding ? (
-        <EmptyState
-          title="No subtitles yet"
-          description="Write them here as you watch, or import an .srt file. Khmer and English both work."
-        />
+        <EmptyState title={t('captions.emptyTitle')} description={t('captions.emptyFullDesc')} />
       ) : null}
 
       {cues.length > 0 ? (
         <>
-          <div className="kator-script-bar" role="group" aria-label="Show lines">
+          <div className="kator-script-bar" role="group" aria-label={t('captions.showLinesAria')}>
             {filters
               .filter(({ id }) => id === 'all' || leftovers[id].size > 0)
               .map(({ id, label }) => (
@@ -622,8 +636,8 @@ export function CaptionsPanel({
             <ToggleButton
               variant="ghost"
               pressed={find !== null}
-              aria-label="Find and replace"
-              title="Find and replace"
+              aria-label={t('captions.findReplace')}
+              title={t('captions.findReplace')}
               onPressedChange={(open) => {
                 setReplaced(null);
                 if (open) setFind('');
@@ -637,15 +651,13 @@ export function CaptionsPanel({
             <form
               className="kator-script-find"
               role="search"
-              aria-label="Find and replace"
+              aria-label={t('captions.findReplace')}
               onSubmit={(event) => {
                 event.preventDefault();
                 const problem = send(planReplaceText(project, find, replacement));
                 setNotice(problem);
                 if (problem) return;
-                setReplaced(
-                  `Replaced ${String(matches)} ${matches === 1 ? 'match' : 'matches'}. Undo brings ${matches === 1 ? 'it' : 'them'} back.`,
-                );
+                setReplaced(tPlural('captions.replaced', matches));
                 closeFind();
               }}
               onKeyDown={(event) => {
@@ -656,22 +668,22 @@ export function CaptionsPanel({
             >
               <Input
                 size="sm"
-                ariaLabel="Find"
-                placeholder="Find"
+                ariaLabel={t('captions.findLabel')}
+                placeholder={t('captions.findLabel')}
                 autoFocus
                 value={find}
                 onValueChange={setFind}
               />
               <Input
                 size="sm"
-                ariaLabel="Replace with"
-                placeholder="Replace with"
+                ariaLabel={t('captions.replaceWithLabel')}
+                placeholder={t('captions.replaceWithLabel')}
                 value={replacement}
                 disabled={locked}
                 onValueChange={setReplacement}
               />
               <Button size="sm" type="submit" disabled={locked || matches === 0}>
-                Replace {matches}
+                {t('captions.replaceMatchesBtn', { count: matches })}
               </Button>
             </form>
           ) : null}
@@ -681,23 +693,23 @@ export function CaptionsPanel({
             </p>
           ) : null}
           <Section
-            title="Style"
+            title={t('captions.style')}
             open={styleOpen}
             onOpenChange={setStyleOpen}
             className="kator-captions__style"
           >
             <Segmented
-              ariaLabel="Subtitle background"
+              ariaLabel={t('captions.bgAria')}
               value={style.preset}
               disabled={locked}
               options={[
-                { value: 'outline', label: 'Outline' },
-                { value: 'box', label: 'Box' },
+                { value: 'outline', label: t('captions.preset.outline') },
+                { value: 'box', label: t('captions.preset.box') },
               ]}
               onChange={(preset) => commitStyle({ ...style, preset })}
             />
             <RangeField
-              label="Size"
+              label={t('captions.size')}
               value={style.size}
               min={3}
               max={12}
@@ -708,7 +720,7 @@ export function CaptionsPanel({
               onCommit={(size) => commitStyle({ ...style, size })}
             />
             <RangeField
-              label="Height"
+              label={t('captions.height')}
               value={style.bottom}
               min={2}
               max={90}
@@ -718,31 +730,38 @@ export function CaptionsPanel({
               onChange={(bottom) => draftStyle({ ...style, bottom })}
               onCommit={(bottom) => commitStyle({ ...style, bottom })}
             />
-            <div className="kator-captions__colors" role="group" aria-label="Subtitle color">
-              <span className="kator-range-field__label">Color</span>
-              {COLORS.map((color) => (
-                <button
-                  key={color.value}
-                  type="button"
-                  className="kator-swatch"
-                  aria-label={color.label}
-                  title={color.label}
-                  aria-pressed={style.color.toUpperCase() === color.value}
-                  disabled={locked}
-                  style={{ backgroundColor: `#${color.value}` }}
-                  onClick={() => commitStyle({ ...style, color: color.value })}
-                />
-              ))}
+            <div
+              className="kator-captions__colors"
+              role="group"
+              aria-label={t('captions.colorAria')}
+            >
+              <span className="kator-range-field__label">{t('captions.colorLabel')}</span>
+              {COLORS.map((color) => {
+                const colorLabel = t(color.labelKey);
+                return (
+                  <button
+                    key={color.value}
+                    type="button"
+                    className="kator-swatch"
+                    aria-label={colorLabel}
+                    title={colorLabel}
+                    aria-pressed={style.color.toUpperCase() === color.value}
+                    disabled={locked}
+                    style={{ backgroundColor: `#${color.value}` }}
+                    onClick={() => commitStyle({ ...style, color: color.value })}
+                  />
+                );
+              })}
             </div>
           </Section>
           {table ? (
             <div className="kator-cue kator-cue--header" aria-hidden="true">
               <span className="kator-cue__number">#</span>
-              <span className="kator-cue__time--start">Start</span>
-              <span className="kator-cue__time--end">End</span>
-              <span className="kator-cue__speaker">Speaker</span>
-              <span className="kator-cue__text">Text</span>
-              <span className="kator-cue__speed">Speed</span>
+              <span className="kator-cue__time--start">{t('captions.header.start')}</span>
+              <span className="kator-cue__time--end">{t('captions.header.end')}</span>
+              <span className="kator-cue__speaker">{t('captions.header.speaker')}</span>
+              <span className="kator-cue__text">{t('captions.header.text')}</span>
+              <span className="kator-cue__speed">{t('captions.header.speed')}</span>
             </div>
           ) : null}
           <datalist id={speakersId}>
@@ -750,8 +769,10 @@ export function CaptionsPanel({
               <option key={speaker} value={speaker} />
             ))}
           </datalist>
-          {shown.length === 0 ? <Notice tone="warning">No line has that text.</Notice> : null}
-          <ol className="kator-captions__list" aria-label="Subtitles">
+          {shown.length === 0 ? (
+            <Notice tone="warning">{t('captions.noSearchMatches')}</Notice>
+          ) : null}
+          <ol className="kator-captions__list" aria-label={t('captions.listAria')}>
             {shown.map(({ cue, index }) => (
               <CueRow
                 key={cue.clipId}
@@ -771,10 +792,7 @@ export function CaptionsPanel({
               />
             ))}
           </ol>
-          <p className="kator-inspector-hint">
-            Enter saves and goes to the next line. Shift + Enter breaks a line. Drag subtitles on
-            the timeline to retime them.
-          </p>
+          <p className="kator-inspector-hint">{t('captions.listHint')}</p>
         </>
       ) : null}
     </div>
