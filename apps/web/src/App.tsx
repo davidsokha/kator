@@ -32,6 +32,7 @@ import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
+import { CheckpointList } from './editor/CheckpointList.js';
 import { readAgentPreferences, saveAgentPreferences } from './editor/agent-preferences.js';
 import { clearChatHistory, readChatHistory, saveChatHistory } from './editor/chat-history.js';
 import { groupAssistantDeltas } from './editor/turn-deltas.js';
@@ -244,7 +245,6 @@ export function App() {
   const [library, setLibrary] = useState<LibraryResponse | null>(null);
   const [importProgress, setImportProgress] = useState<MediaImportProgress | null>(null);
   const [exportJobId, setExportJobId] = useState<string | null>(null);
-  const [showAllCheckpoints, setShowAllCheckpoints] = useState(false);
   const [exportState, setExportState] = useState<ExportState>({ status: 'idle', progress: 0 });
   const [serverMediaUrls, setServerMediaUrls] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
@@ -666,6 +666,8 @@ export function App() {
     ) {
       return;
     }
+    // The thread shows what was typed; the agent also gets what is selected in the editor.
+    const agentPrompt = selectionContext ? `${text}\n\n${selectionContext}` : text;
     setRpcError(null);
     setPrompt('');
     const startedAt = Date.now();
@@ -695,7 +697,7 @@ export function App() {
       if (canResume && sessionSnap) {
         lastProcessedSeqRef.current = sessionSnap.session.lastSeq;
         await client.resumeSession(targetProjectId, sessionSnap.session.sessionId, {
-          prompt: text,
+          prompt: agentPrompt,
           ...(reasoningEffort ? { reasoningEffort } : {}),
           consentGranted: true,
           uiClientId,
@@ -718,7 +720,7 @@ export function App() {
           provider,
           model,
           ...(reasoningEffort ? { reasoningEffort } : {}),
-          prompt: text,
+          prompt: agentPrompt,
           consentGranted: true,
           uiClientId,
         });
@@ -1492,6 +1494,14 @@ export function App() {
   );
 
   const [selectionContextLabel, setSelectionContextLabel] = useState<string | null>(null);
+  const [selectionContext, setSelectionContext] = useState<string | null>(null);
+  const handleSelectionSummaryChange = useCallback(
+    (label: string | null, reference: string | null) => {
+      setSelectionContextLabel(label);
+      setSelectionContext(reference);
+    },
+    [],
+  );
 
   const agentSlot = (
     <AgentChatPanel
@@ -1507,6 +1517,7 @@ export function App() {
       reasoningEffort={reasoningEffort}
       prompt={prompt}
       selectionContextLabel={selectionContextLabel}
+      mediaOptions={workspaceProject?.media}
       connected={Boolean(projectSnap)}
       activeRevision={activeRevision}
       hasUnreconciled={hasUnreconciled}
@@ -1611,51 +1622,13 @@ export function App() {
         }}
       />
 
-      {projectSnap && projectSnap.checkpoints.length > 0 ? (
-        <section className="kator-checkpoints" aria-label="Checkpoints">
-          <div className="kator-checkpoints__header">
-            <span className="kator-section-label">
-              Checkpoints ({projectSnap.checkpoints.length})
-            </span>
-            {projectSnap.checkpoints.length > 8 ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setShowAllCheckpoints((prev) => !prev)}
-              >
-                {showAllCheckpoints ? 'Show recent' : 'Show all'}
-              </Button>
-            ) : null}
-          </div>
-          <div className="kator-checkpoints__list">
-            {(showAllCheckpoints
-              ? [...projectSnap.checkpoints].reverse()
-              : [...projectSnap.checkpoints].reverse().slice(0, 8)
-            ).map((cp) => {
-              const isCurrent = cp.revisionId === projectSnap.metadata.activeRevision;
-              return (
-                <div key={cp.checkpointId} className="kator-checkpoints__row">
-                  <span className="kator-num kator-checkpoints__rev">
-                    {cp.revisionId}
-                    {isCurrent ? <span className="kator-muted"> · current</span> : null}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={
-                      isCurrent || !client || hasUnreconciled || reviewPreviewMode === 'after'
-                    }
-                    onClick={() => {
-                      void handleRestoreRevision(cp.revisionId);
-                    }}
-                  >
-                    Restore
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+      {projectSnap ? (
+        <CheckpointList
+          checkpoints={projectSnap.checkpoints}
+          activeRevision={projectSnap.metadata.activeRevision}
+          disabled={!client || hasUnreconciled || reviewPreviewMode === 'after'}
+          onRestore={(revisionId) => void handleRestoreRevision(revisionId)}
+        />
       ) : null}
     </div>
   );
@@ -1828,7 +1801,7 @@ export function App() {
       previewProject={proposedWorkspaceProject}
       onRightTabChange={handleRightTabChange}
       requestedRightTab={requestedRightTab}
-      onSelectionSummaryChange={setSelectionContextLabel}
+      onSelectionSummaryChange={handleSelectionSummaryChange}
       hasReviewableProposal={Boolean(activeProposal && activeProposal.status === 'reviewable')}
       agentSlot={agentSlot}
       agentBusy={agentRunning}

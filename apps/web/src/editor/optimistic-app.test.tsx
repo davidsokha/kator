@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { EditRequest, ProjectMetadata, ProviderKind } from '@kator/contracts';
 import {
   createRationalTime,
@@ -56,6 +56,7 @@ class FakeServer {
   availableProviders: ProviderKind[] = [];
   providerCatalog: ProjectSnapshotResponse['providerCatalog'] = [];
   readonly received: EditRequest[] = [];
+  readonly prompts: string[] = [];
   readonly restores: { target: string; expectedRevision: string }[] = [];
   private readonly checkpoints = new Map([[this.rev, this.html]]);
   private readonly held: Array<() => void> = [];
@@ -100,6 +101,10 @@ class FakeServer {
       return json({ serverUrl: 'http://127.0.0.1:4173', projectId: 'proj-1', token: 't' });
     }
     if (url.endsWith('/media-grants')) return json({ grants: [] });
+    if (url.endsWith('/sessions') && init?.method === 'POST') {
+      this.prompts.push((JSON.parse(String(init.body)) as { prompt: string }).prompt);
+      return json({ error: 'TEST', message: 'captured' }, 500);
+    }
     if (url.endsWith('/api/projects/proj-1') && (init?.method ?? 'GET') === 'GET') {
       return json(this.snapshot());
     }
@@ -342,7 +347,7 @@ describe('provider availability from the connected server', () => {
     await openProjectAndSelect('clip-01');
     fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
     expect(screen.getByRole('heading', { name: 'No agent providers available' })).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: 'Agent provider' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Agent provider' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull();
   });
 
@@ -350,12 +355,16 @@ describe('provider availability from the connected server', () => {
     server.availableProviders = ['claude'];
     await openProjectAndSelect('clip-01');
     fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
-    expect(screen.getByRole('combobox', { name: 'Agent provider' }).textContent).toContain(
-      'Claude Code CLI',
-    );
-    expect(screen.queryByText('Mock (CI)')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Model: default' })).toBeTruthy();
     expect(screen.getByText('Claude Code CLI · Default model')).toBeTruthy();
+    // The provider choice lives in the composer's model menu.
+    expect(screen.queryByRole('group', { name: 'Agent provider' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Model: default' }));
+    expect(
+      within(screen.getByRole('group', { name: 'Agent provider' }))
+        .getByRole('button', { name: 'Claude Code CLI' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(screen.queryByText('Mock (CI)')).toBeNull();
   });
 
   it('shows the catalog model and reasoning by default', async () => {
@@ -384,5 +393,34 @@ describe('provider availability from the connected server', () => {
       screen.getByRole('button', { name: 'Model: Claude Opus 5.5, reasoning Medium' }),
     ).toBeTruthy();
     expect(screen.getByText('Claude Code CLI · Claude Opus 5.5 · Medium')).toBeTruthy();
+  });
+});
+
+describe('selection sent with an agent message', () => {
+  async function send(text: string) {
+    fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message the agent' }), {
+      target: { value: text },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(server.prompts).toHaveLength(1));
+    return server.prompts[0]!;
+  }
+
+  it('names the selected clip by ID, and shows only the typed text in the thread', async () => {
+    server.availableProviders = ['claude'];
+    await openProjectAndSelect('clip-02');
+    const sent = await send('make this shorter');
+    expect(sent).toMatch(/^make this shorter\n\nSelected on the timeline:\n- clip clip-02 /);
+    expect(sent).toContain('on track v1');
+    expect(sent).not.toContain('clip-01');
+    expect(document.querySelector('.kator-chat-bubble')?.textContent).toBe('make this shorter');
+  });
+
+  it('sends only the typed text when nothing is selected', async () => {
+    server.availableProviders = ['claude'];
+    render(<App />);
+    await waitFor(() => expect(clip('clip-01')).not.toBeNull());
+    expect(await send('make a teaser')).toBe('make a teaser');
   });
 });

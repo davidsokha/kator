@@ -1,0 +1,110 @@
+import type { ProjectMetadata, RationalTime } from '@kator/contracts';
+import {
+  compareRationalTime,
+  isCaptionClip,
+  rationalTimeToSeconds,
+  subtractRationalTime,
+  type ParsedFilmDocument,
+} from '@kator/core';
+import { ServerOperationError } from '../project/project-manager.js';
+import { readTemplateProps } from '../templates/template-clips.js';
+
+/** Clip bytes per reply, leaving room for tracks and locks under the 32 KiB tool-result bound. */
+const MAX_CLIP_BYTES_PER_PAGE = 24 * 1024;
+
+type ParsedClip = ParsedFilmDocument['tracks'][number]['clips'][number];
+
+function seconds(time: RationalTime): number {
+  return Math.round(rationalTimeToSeconds(time) * 1000) / 1000;
+}
+
+function clipKind(clip: ParsedClip): string {
+  if (isCaptionClip(clip)) return 'subtitle';
+  if (clip.tag === 'iframe') return clip.attrs['data-kator-template'] ? 'title' : 'html';
+  return clip.tag === 'img' ? 'image' : clip.tag;
+}
+
+function parseCursor(cursor: unknown, clipCount: number): number {
+  if (cursor === undefined) return 0;
+  const offset = typeof cursor === 'string' && /^\d{1,7}$/.test(cursor) ? Number(cursor) : NaN;
+  if (!Number.isSafeInteger(offset) || offset >= clipCount) {
+    throw new ServerOperationError(
+      'UNSUPPORTED_MUTATION',
+      'get_project_summary.cursor must be a nextCursor returned by this tool',
+      400,
+    );
+  }
+  return offset;
+}
+
+/**
+ * What an agent needs to address the timeline: every clip with its ID and exact times, in the
+ * form edit commands take. Clips are in timeline order, so the first page holds the start of the
+ * film. Media is named by asset ID and file name only; locators stay server-side. Subtitle text
+ * is left out: it is transcript content, which needs its own consent before it reaches a provider
+ * (docs/04-agent-intelligence.md).
+ */
+export function buildProjectSummary(input: {
+  readonly projectDir: string;
+  readonly metadata: ProjectMetadata;
+  readonly document: ParsedFilmDocument;
+  readonly cursor?: unknown;
+}) {
+  const { metadata, document } = input;
+  const ordered = document.tracks
+    .flatMap((track) => track.clips.map((clip) => ({ trackId: track.id, clip })))
+    .sort((a, b) => compareRationalTime(a.clip.at, b.clip.at));
+  const templateProps = readTemplateProps(input.projectDir, document);
+
+  const describe = ({ trackId, clip }: (typeof ordered)[number]) => {
+    const asset = metadata.assets.find(
+      (a) => a.aliasPath === clip.sourcePath || a.locator === clip.sourcePath,
+    );
+    const templateId = clip.attrs['data-kator-template'];
+    const props = templateProps[clip.id];
+    const duration = subtractRationalTime(clip.sourceOut, clip.sourceIn);
+    return {
+      id: clip.id,
+      trackId,
+      kind: clipKind(clip),
+      startSeconds: seconds(clip.at),
+      durationSeconds: seconds(duration),
+      at: clip.at,
+      sourceIn: clip.sourceIn,
+      sourceOut: clip.sourceOut,
+      ...(asset
+        ? { assetId: asset.assetId, file: asset.aliasPath.split('/').pop() ?? asset.assetId }
+        : {}),
+      ...(typeof templateId === 'string' ? { templateId } : {}),
+      ...(props ? { props } : {}),
+      ...(clip.disabled ? { disabled: true } : {}),
+    };
+  };
+
+  const offset = parseCursor(input.cursor, ordered.length);
+  const clips: ReturnType<typeof describe>[] = [];
+  let bytes = 0;
+  for (const entry of ordered.slice(offset)) {
+    const described = describe(entry);
+    bytes += Buffer.byteLength(JSON.stringify(described)) + 1;
+    if (clips.length > 0 && bytes > MAX_CLIP_BYTES_PER_PAGE) break;
+    clips.push(described);
+  }
+  const next = offset + clips.length;
+
+  return {
+    projectId: metadata.projectId,
+    name: metadata.name,
+    activeRevision: metadata.activeRevision,
+    timebase: metadata.defaultTimebase,
+    stage: { width: document.width, height: document.height },
+    tracks: document.tracks.map((t) => ({
+      id: t.id,
+      locked: t.locked,
+      clipCount: t.clips.length,
+    })),
+    locks: metadata.locks,
+    clips,
+    ...(next < ordered.length ? { nextCursor: String(next) } : {}),
+  };
+}

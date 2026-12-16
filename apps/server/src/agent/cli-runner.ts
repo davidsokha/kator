@@ -693,8 +693,13 @@ export async function runContainedNdjsonCli(input: {
 export const KATOR_NATIVE_TOOLS = [
   {
     name: 'get_project_summary',
-    description: 'Read the current Kator project summary, revision and clip timing.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    description:
+      'Read the current Kator project: revision, tracks, locks, and the clips in timeline order with their ids, tracks, exact times usable in edit commands, and title text. Long projects come in pages; pass nextCursor as cursor for the next page.',
+    inputSchema: {
+      type: 'object',
+      properties: { cursor: { type: 'string', maxLength: 8 } },
+      additionalProperties: false,
+    },
   },
   {
     name: 'get_revision',
@@ -956,7 +961,9 @@ export async function callNativeKatorTool(
       return { isError: false, text: shots };
     }
     if (name !== 'propose_revision' && name !== 'assemble_rough_cut') {
-      const res = JSON.stringify(await invokeTool(name, {}));
+      const res = JSON.stringify(
+        await invokeTool(name, name === 'get_project_summary' ? toolArgs(args) : {}),
+      );
       recordOutcome(true);
       return { isError: false, text: res };
     }

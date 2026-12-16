@@ -127,6 +127,7 @@ import {
   type WorkspaceProjectView,
   clipCoversTime,
 } from './workspace-store.js';
+import { selectionReference } from './selection-reference.js';
 
 export interface EditorShellProps {
   readonly initialProject?: WorkspaceProjectView | null | undefined;
@@ -167,7 +168,9 @@ export interface EditorShellProps {
   readonly requestedRightTab?: { readonly tab: RightPanelTab; readonly seq: number } | undefined;
   /** Fetches a template clip's PNG for the preview. */
   readonly loadTemplateImage?: TemplateImageLoader | undefined;
-  readonly onSelectionSummaryChange?: ((label: string | null) => void) | undefined;
+  /** `label` is shown in the chat composer; `reference` is sent to the agent with a message. */
+  readonly onSelectionSummaryChange?:
+    ((label: string | null, reference: string | null) => void) | undefined;
   readonly hasReviewableProposal?: boolean | undefined;
   /** Draws one subtitle for the preview with the export's renderer. */
   readonly loadCaptionImage?: CaptionImageLoader | undefined;
@@ -646,13 +649,13 @@ const SidebarTabs = memo(function SidebarTabs({
           id: 'media',
           label: 'Media',
           panelId: `${sidebarId}-media`,
-          icon: <FilmIcon size={14} />,
+          icon: <FilmIcon size={16} />,
         },
         {
           id: 'agent',
           label: 'Agent',
           panelId: `${sidebarId}-agent`,
-          icon: <TerminalIcon size={14} />,
+          icon: <TerminalIcon size={16} />,
           dot: agentBusy,
           dotLabel: 'Agent is working',
         },
@@ -1159,30 +1162,37 @@ export function EditorShell({
   useEffect(() => {
     if (!onSelectionSummaryChange) return;
     if (!activePreviewProject) {
-      onSelectionSummaryChange(null);
+      onSelectionSummaryChange(null, null);
       return;
     }
+    const reference = selectionReference(
+      project,
+      state.activeSelectionContext,
+      state.timelineSelection,
+      state.mediaSelection,
+    );
     if (state.activeSelectionContext === 'timeline' && state.timelineSelection.length > 0) {
       if (state.timelineSelection.length > 1) {
-        onSelectionSummaryChange(`Selected: ${state.timelineSelection.length} clips`);
+        onSelectionSummaryChange(`Selected: ${state.timelineSelection.length} clips`, reference);
         return;
       }
       const clip = activePreviewProject.clips.find((c) => c.id === state.timelineSelection[0]);
       onSelectionSummaryChange(
         clip ? `Clip: ${clip.label} (${formatTimecode(clip.startTime)})` : null,
+        reference,
       );
       return;
     }
     if (state.activeSelectionContext === 'media' && state.mediaSelection.length > 0) {
       if (state.mediaSelection.length > 1) {
-        onSelectionSummaryChange(`Selected: ${state.mediaSelection.length} media items`);
+        onSelectionSummaryChange(`Selected: ${state.mediaSelection.length} media items`, reference);
         return;
       }
       const media = activePreviewProject.media.find((m) => m.id === state.mediaSelection[0]);
-      onSelectionSummaryChange(media ? `Media: ${media.name}` : null);
+      onSelectionSummaryChange(media ? `Media: ${media.name}` : null, reference);
       return;
     }
-    onSelectionSummaryChange(null);
+    onSelectionSummaryChange(null, null);
   }, [
     onSelectionSummaryChange,
     activePreviewProject,

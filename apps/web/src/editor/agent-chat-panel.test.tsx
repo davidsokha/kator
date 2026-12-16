@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ProposalRecord } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -329,6 +329,43 @@ describe('AgentChatPanel', () => {
     fireEvent.change(input, { target: { value: 'claude-opus-4-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Use model' }));
     expect(props.onModelChange).toHaveBeenCalledWith('claude-opus-4-1');
+  });
+
+  it('sends attached project media as name and ID references', () => {
+    const props = renderPanel({
+      prompt: 'Cut this down',
+      mediaOptions: [
+        { id: 'asset-1', name: 'intro.mp4' },
+        { id: 'asset-2', name: 'outro.mp4' },
+      ],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Attach project media' }));
+    fireEvent.click(screen.getByRole('button', { name: 'intro.mp4' }));
+    fireEvent.click(screen.getByRole('button', { name: 'outro.mp4' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove outro.mp4' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(props.onSendMessage).toHaveBeenCalledWith(
+      'Cut this down\n\nAttached project media:\n- intro.mp4 (asset-1)',
+    );
+    expect(screen.queryByRole('list', { name: 'Attached media' })).toBeNull();
+  });
+
+  it('says so when there is no project media to attach', () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole('button', { name: 'Attach project media' }));
+    expect(screen.getByText(/No media in this project yet/)).toBeTruthy();
+  });
+
+  it('switches provider from the icon rail in the model popover', () => {
+    const props = renderPanel({ provider: 'claude', model: 'claude-sonnet-4-5' });
+    fireEvent.click(screen.getByRole('button', { name: 'Model: claude-sonnet-4-5' }));
+    const rail = within(screen.getByRole('group', { name: 'Agent provider' }));
+    const other = rail
+      .getAllByRole('button')
+      .find((button) => button.getAttribute('aria-pressed') !== 'true');
+    fireEvent.click(other!);
+    expect(props.onProviderChange).toHaveBeenCalledTimes(1);
+    expect(props.onProviderChange).not.toHaveBeenCalledWith('claude');
   });
 
   it('returns to the provider default from the model popover', () => {

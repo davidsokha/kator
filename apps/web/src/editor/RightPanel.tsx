@@ -59,21 +59,21 @@ const RIGHT_TABS: readonly TabItem<RightPanelTab>[] = [
     id: 'inspector',
     label: 'Inspector',
     panelId: 'panel-inspector',
-    icon: <SlidersIcon size={14} />,
+    icon: <SlidersIcon size={16} />,
   },
   {
     id: 'captions',
     label: 'Subtitles',
     panelId: 'panel-captions',
-    icon: <CaptionsIcon size={14} />,
+    icon: <CaptionsIcon size={16} />,
   },
   {
     id: 'transcript',
     label: 'Transcript',
     panelId: 'panel-transcript',
-    icon: <FileTextIcon size={14} />,
+    icon: <FileTextIcon size={16} />,
   },
-  { id: 'review', label: 'Review', panelId: 'panel-review', icon: <GitCompareIcon size={14} /> },
+  { id: 'review', label: 'Review', panelId: 'panel-review', icon: <GitCompareIcon size={16} /> },
 ];
 
 function formatMediaRate(numerator: number, denominator: number): string {
@@ -375,7 +375,7 @@ export const RightPanel = memo(function RightPanel({
             aria-label="Table"
             title={scriptTable ? 'Back to the side list' : 'Work on subtitles in a wide table'}
           >
-            <ListIcon size={14} />
+            <ListIcon size={16} />
             <span>Table</span>
           </ToggleButton>
         ) : null}
