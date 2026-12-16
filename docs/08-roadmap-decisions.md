@@ -545,4 +545,6 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 
 **Consequences and open items:** Native human linguistic review of the `km` catalog, full panel-by-panel extraction across all remaining views, and localized Windows NSIS installer strings remain incremental work items until complete; missing keys fall back safely to `en`.
 
+The agent chat, Server and Providers settings, History, selection label and proposal change list were extracted on 2026-12-16. Their Khmer strings were drafted without native review and are part of the open review item above. Text stored in the project or sent to a provider, provider-reported labels and server messages are not translated by that change.
+
 **Revisit:** when adding a third UI language, adopting an external translation workflow (`.po`/XLIFF), or expanding Phase 0 templates beyond Latin `Inter-SemiBold.ttf`.

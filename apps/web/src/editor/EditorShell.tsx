@@ -1186,6 +1186,7 @@ export function EditorShell({
     return { addedIds, modifiedIds };
   }, [project, previewProject]);
 
+  const { t } = useI18n();
   useEffect(() => {
     if (!onSelectionSummaryChange) return;
     if (!activePreviewProject) {
@@ -1200,27 +1201,39 @@ export function EditorShell({
     );
     if (state.activeSelectionContext === 'timeline' && state.timelineSelection.length > 0) {
       if (state.timelineSelection.length > 1) {
-        onSelectionSummaryChange(`Selected: ${state.timelineSelection.length} clips`, reference);
+        onSelectionSummaryChange(
+          t('shell.selection.clips', { count: state.timelineSelection.length }),
+          reference,
+        );
         return;
       }
       const clip = activePreviewProject.clips.find((c) => c.id === state.timelineSelection[0]);
       onSelectionSummaryChange(
-        clip ? `Clip: ${clip.label} (${formatTimecode(clip.startTime)})` : null,
+        clip
+          ? t('shell.selection.clip', { label: clip.label, time: formatTimecode(clip.startTime) })
+          : null,
         reference,
       );
       return;
     }
     if (state.activeSelectionContext === 'media' && state.mediaSelection.length > 0) {
       if (state.mediaSelection.length > 1) {
-        onSelectionSummaryChange(`Selected: ${state.mediaSelection.length} media items`, reference);
+        onSelectionSummaryChange(
+          t('shell.selection.mediaItems', { count: state.mediaSelection.length }),
+          reference,
+        );
         return;
       }
       const media = activePreviewProject.media.find((m) => m.id === state.mediaSelection[0]);
-      onSelectionSummaryChange(media ? `Media: ${media.name}` : null, reference);
+      onSelectionSummaryChange(
+        media ? t('shell.selection.mediaItem', { name: media.name }) : null,
+        reference,
+      );
       return;
     }
     onSelectionSummaryChange(null, null);
   }, [
+    t,
     onSelectionSummaryChange,
     activePreviewProject,
     project,
@@ -1289,7 +1302,6 @@ export function EditorShell({
     setSettingsSection(requestedSettings.section);
     setOpenDialog('settings');
   }, [requestedSettings]);
-  const { t } = useI18n();
   const {
     preference: themePreference,
     resolvedTheme,
