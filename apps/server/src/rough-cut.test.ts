@@ -3,8 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ProjectMetadata } from '@kator/contracts';
-import { createRationalTime, parseFilmComposition } from '@kator/core';
-import { callNativeKatorTool, type NativeTurnState } from './agent/cli-runner.js';
+import { buildProposalComparison, createRationalTime, parseFilmComposition } from '@kator/core';
+import {
+  callNativeKatorTool,
+  KATOR_NATIVE_INSTRUCTIONS,
+  PROPOSAL_JSON_SCHEMA,
+  type NativeTurnState,
+} from './agent/cli-runner.js';
 import type { ProviderTurnContext } from './agent/provider-adapter.js';
 import { ScopedProjectToolRouter } from './agent/tool-router.js';
 import { ProjectManager, ServerOperationError, sha256Hex } from './index.js';
@@ -718,5 +723,107 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
 
     expect(pm.store.listProposals('proj-rc-fail')).toHaveLength(0);
     expect(pm.readState().metadata.activeRevision).toBe('rev-0001');
+  });
+});
+
+describe('native agent captions', () => {
+  function nativeContext(
+    router: ScopedProjectToolRouter,
+    baseRevision: string,
+  ): ProviderTurnContext {
+    return {
+      sessionId: 'sess-cap',
+      projectId: 'proj-rc',
+      provider: 'codex',
+      model: 'mock',
+      threadId: 'thread-cap',
+      prompt: 'Add the subtitle "Good morning" at the start',
+      baseRevision,
+      consentGranted: false,
+      canonicalProjectDir: os.tmpdir(),
+      sandboxRuntimeDir: os.tmpdir(),
+      policy: { allowLiveExecution: false },
+      signal: new AbortController().signal,
+      emitEvent: () => {},
+      callTool: (toolName, args) =>
+        router
+          .execute({ sessionId: 'sess-cap', toolName, args, permissionApproved: true })
+          .then((r) => r.result),
+      requestPermission: async () => true,
+    };
+  }
+
+  it('offers the caption commands and tells the agent not to invent dialogue', () => {
+    const kinds = PROPOSAL_JSON_SCHEMA.properties.commands.items.anyOf.map(
+      (variant) => variant.properties.kind.enum[0],
+    );
+    expect(kinds).toEqual(expect.arrayContaining(['addTrack', 'setCaption', 'setCaptionStyle']));
+    expect(kinds).not.toContain('setCaptions');
+    expect(KATOR_NATIVE_INSTRUCTIONS).toContain('write only words the user gave you');
+  });
+
+  it('stages a caption track and a subtitle for review without changing the project', async () => {
+    const { pm, router } = createRoughCutFixture();
+    const before = pm.readState();
+
+    const out = await callNativeKatorTool(
+      nativeContext(router, before.metadata.activeRevision),
+      { toolCalls: 0 },
+      'propose_revision',
+      {
+        summary: 'Add the opening subtitle',
+        commands: [
+          { kind: 'addTrack', trackId: 't-captions', trackKind: 'captions' },
+          {
+            kind: 'setCaption',
+            trackId: 't-captions',
+            cue: { clipId: 'cap-1', startMs: 0, endMs: 1500, text: 'Good morning' },
+          },
+        ],
+      },
+    );
+
+    expect(out.isError).toBe(false);
+    const [proposal] = pm.store.listProposals('proj-rc');
+    expect(proposal?.status).toBe('reviewable');
+    const { comparison } = buildProposalComparison({
+      baseHtml: before.filmHtml,
+      metadata: before.metadata,
+      currentRevision: before.metadata.activeRevision,
+      proposal: proposal!,
+    });
+    expect(comparison.captionChanges).toEqual([
+      {
+        clipId: 'cap-1',
+        after: expect.objectContaining({ startMs: 0, endMs: 1500, text: 'Good morning' }),
+      },
+    ]);
+    expect(pm.readState().filmHtml).toBe(before.filmHtml);
+    expect(pm.readState().metadata.activeRevision).toBe(before.metadata.activeRevision);
+  });
+
+  it('tells the agent why a caption was refused so it can correct it', async () => {
+    const { pm, router } = createRoughCutFixture();
+
+    const out = await callNativeKatorTool(
+      nativeContext(router, pm.readState().metadata.activeRevision),
+      { toolCalls: 0 },
+      'propose_revision',
+      {
+        summary: 'Too short a subtitle',
+        commands: [
+          {
+            kind: 'setCaption',
+            trackId: 't-captions',
+            cue: { clipId: 'cap-1', startMs: 0, endMs: 50, text: 'Hi' },
+          },
+        ],
+      },
+    );
+
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain('Kator rejected the proposal (SOURCE_RANGE_OUT_OF_BOUNDS)');
+    expect(out.text).toContain('at least 100 ms');
+    expect(pm.store.listProposals('proj-rc')).toHaveLength(0);
   });
 });
