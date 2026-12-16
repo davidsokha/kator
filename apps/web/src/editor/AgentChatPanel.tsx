@@ -202,8 +202,8 @@ export function formatWorkedSummary(
   return locale === 'km' ? 'បានធ្វើការ' : 'Worked';
 }
 
-function formatTokenCount(n: number | null | undefined): string {
-  if (typeof n !== 'number') return 'unavailable';
+function formatTokenCount(n: number | null | undefined, locale: SupportedLocale): string {
+  if (typeof n !== 'number') return translate(locale, 'agent.usageTokenNA');
   if (n < 1000) return String(n);
   return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k`;
 }
@@ -213,15 +213,22 @@ function formatTokenCount(n: number | null | undefined): string {
  * the whole conversation again, and most of it comes from the provider's cache at a fraction of
  * the price, so one combined figure overstates what a turn cost.
  */
-export function formatUsage(usage: AgentUsageMetrics): string {
-  if (!usage.available) return 'Token usage unavailable';
-  const output = `${formatTokenCount(usage.outputTokens)} out`;
+export function formatUsage(usage: AgentUsageMetrics, locale: SupportedLocale = 'en'): string {
+  if (!usage.available) return translate(locale, 'agent.usageUnavailable');
+  const output = formatTokenCount(usage.outputTokens, locale);
   const cached = usage.cachedInputTokens;
   if (typeof usage.inputTokens === 'number' && typeof cached === 'number' && cached > 0) {
     const fresh = Math.max(0, usage.inputTokens - cached);
-    return `Tokens: ${formatTokenCount(fresh)} new + ${formatTokenCount(cached)} cached in, ${output}`;
+    return translate(locale, 'agent.usageSplit', {
+      fresh: formatTokenCount(fresh, locale),
+      cached: formatTokenCount(cached, locale),
+      output,
+    });
   }
-  return `Tokens: ${formatTokenCount(usage.inputTokens)} in, ${output}`;
+  return translate(locale, 'agent.usageSummary', {
+    input: formatTokenCount(usage.inputTokens, locale),
+    output,
+  });
 }
 
 const PROPOSAL_STATUS_KEYS: Record<
@@ -448,7 +455,7 @@ export function AgentChatPanel({
   const catalogModels = modelOptions ?? [];
   const hasCatalog = catalogModels.length > 0;
   const selectedModel = catalogModels.find((option) => option.id === model) ?? null;
-  const modelDisplayLabel = selectedModel?.label ?? (model || 'Default model');
+  const modelDisplayLabel = selectedModel?.label ?? (model || t('agent.model.default'));
   const catalogReasoningOptions = selectedModel?.reasoningEfforts ?? [];
   const activeReasoning =
     reasoningEffort && catalogReasoningOptions.some((option) => option.id === reasoningEffort)
@@ -471,12 +478,17 @@ export function AgentChatPanel({
     : catalogModels;
   const reasoningValue = hasCatalog
     ? [modelDisplayLabel, activeReasoningLabel].filter(Boolean).join(' · ')
-    : model || 'Default model';
+    : model || t('agent.model.default');
   const modelTriggerAriaLabel = hasCatalog
-    ? `Model: ${modelDisplayLabel}${activeReasoningLabel ? `, reasoning ${activeReasoningLabel}` : ''}`
+    ? activeReasoningLabel
+      ? t('agent.model.triggerWithReasoning', {
+          model: modelDisplayLabel,
+          reasoning: activeReasoningLabel,
+        })
+      : t('agent.model.trigger', { model: modelDisplayLabel })
     : model
-      ? `Model: ${model}`
-      : 'Model: default';
+      ? t('agent.model.trigger', { model })
+      : t('agent.model.triggerDefault');
 
   const isRunning =
     sessionSnap?.session.status === 'running' ||
@@ -538,7 +550,7 @@ export function AgentChatPanel({
 
   const proposalById = new Map(proposals.map((p) => [p.proposalId, p]));
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
-  const usageText = sessionSnap ? formatUsage(sessionSnap.session.usage) : null;
+  const usageText = sessionSnap ? formatUsage(sessionSnap.session.usage, locale) : null;
 
   const liveNotes = liveEvents
     .filter((evt) => evt.type === 'assistant.delta' && typeof evt.payload['text'] === 'string')
@@ -637,7 +649,7 @@ export function AgentChatPanel({
                     >
                       {`${providerLabel(provider)} · ${reasoningValue}`}
                     </p>
-                    <div className="kator-chat-suggestions" aria-label="Suggested prompts">
+                    <div className="kator-chat-suggestions" aria-label={t('agent.suggestionsAria')}>
                       {SUGGESTION_KEYS.map((key) => {
                         const text = t(key);
                         return (
@@ -656,13 +668,10 @@ export function AgentChatPanel({
                   </>
                 ) : (
                   <>
-                    <p>
-                      No signed-in Claude Code or Codex CLI is available to this server. You can
-                      keep editing manually.
-                    </p>
+                    <p>{t('agent.noSignedInCli')}</p>
                     {onOpenAgentSettings ? (
                       <Button size="sm" variant="secondary" onClick={onOpenAgentSettings}>
-                        Provider settings
+                        {t('agent.providerSettings')}
                       </Button>
                     ) : null}
                   </>
@@ -670,8 +679,8 @@ export function AgentChatPanel({
               </>
             ) : (
               <>
-                <h2 className="kator-chat-empty__title">No project open</h2>
-                <p>Open or create a project from Home to start a session.</p>
+                <h2 className="kator-chat-empty__title">{t('agent.noProjectTitle')}</h2>
+                <p>{t('agent.noProjectDesc')}</p>
               </>
             )}
           </div>
@@ -708,8 +717,8 @@ export function AgentChatPanel({
                 {msg.text.trim() ? (
                   <div className="kator-chat-reply__actions">
                     <IconButton
-                      aria-label="Copy reply"
-                      title="Copy reply"
+                      aria-label={t('agent.copyReply')}
+                      title={t('agent.copyReply')}
                       variant="ghost"
                       className="kator-chat-reply__copy"
                       onClick={() => void copyReply(msg)}
@@ -718,7 +727,7 @@ export function AgentChatPanel({
                     </IconButton>
                     {copyState?.id === msg.id ? (
                       <span className="kator-chat-reply__copy-status" role="status">
-                        {copyState.ok ? 'Copied' : 'Copy failed'}
+                        {copyState.ok ? t('agent.copied') : t('agent.copyFailed')}
                       </span>
                     ) : null}
                   </div>
@@ -738,26 +747,28 @@ export function AgentChatPanel({
         )}
 
         {pendingPermission ? (
-          <div className="kator-chat-permission" role="group" aria-label="Agent permission request">
-            <p className="kator-chat-permission__title">Allow the agent to stage this edit?</p>
+          <div
+            className="kator-chat-permission"
+            role="group"
+            aria-label={t('agent.permission.aria')}
+          >
+            <p className="kator-chat-permission__title">{t('agent.permission.title')}</p>
             <p className="kator-chat-permission__summary">{pendingPermission.summary}</p>
-            <p className="kator-chat-permission__hint">
-              Staged edits still need your review before they change the project.
-            </p>
+            <p className="kator-chat-permission__hint">{t('agent.permission.hint')}</p>
             <div className="kator-chat-permission__actions">
               <Button
                 size="sm"
                 variant="primary"
                 onClick={() => onResolvePermission?.(pendingPermission.permissionId, true)}
               >
-                Allow
+                {t('agent.allow')}
               </Button>
               <Button
                 size="sm"
                 variant="secondary"
                 onClick={() => onResolvePermission?.(pendingPermission.permissionId, false)}
               >
-                Decline
+                {t('agent.permission.decline')}
               </Button>
             </div>
           </div>
@@ -796,9 +807,10 @@ export function AgentChatPanel({
             sessionSnap &&
             sessionSnap.session.provider !== provider ? (
               <p className="kator-chat-input__note" role="note">
-                {`Your next message starts a new ${providerLabel(provider)} session. This thread’s tool history stays with ${providerLabel(
-                  sessionSnap.session.provider,
-                )}.`}
+                {t('agent.newSessionNote', {
+                  provider: providerLabel(provider),
+                  previous: providerLabel(sessionSnap.session.provider),
+                })}
               </p>
             ) : null}
             {selectionContextLabel ? (
@@ -807,13 +819,13 @@ export function AgentChatPanel({
               </div>
             ) : null}
             {attachedMedia.length > 0 ? (
-              <ul className="kator-chat-attachments" aria-label="Attached media">
+              <ul className="kator-chat-attachments" aria-label={t('agent.attach.listAria')}>
                 {attachedMedia.map((item) => (
                   <li key={item.id} className="kator-chat-attachment" title={item.name}>
                     <span className="kator-chat-attachment__name">{item.name}</span>
                     <IconButton
-                      aria-label={`Remove ${item.name}`}
-                      title="Remove"
+                      aria-label={t('agent.attach.removeItem', { name: item.name })}
+                      title={t('common.remove')}
                       variant="ghost"
                       className="kator-chat-attachment__remove"
                       onClick={() => toggleAttached(item.id)}
@@ -836,15 +848,15 @@ export function AgentChatPanel({
             />
             <div className="kator-chat-input__footer">
               <Popover
-                ariaLabel="Attach project media"
+                ariaLabel={t('agent.attach.button')}
                 open={attachMenuOpen}
                 onOpenChange={(open) => {
                   setAttachMenuOpen(open);
                   if (open) setAttachQuery('');
                 }}
                 triggerLabel={<PaperclipIcon size={16} />}
-                triggerAriaLabel="Attach project media"
-                triggerTitle="Attach project media"
+                triggerAriaLabel={t('agent.attach.button')}
+                triggerTitle={t('agent.attach.button')}
                 triggerVariant="ghost"
                 triggerSize="sm"
                 triggerClassName="kator-btn--icon kator-chat-attach"
@@ -853,22 +865,20 @@ export function AgentChatPanel({
                 className="kator-chat-attach-popover"
               >
                 {availableMedia.length === 0 ? (
-                  <p className="kator-chat-model-picker__empty">
-                    No media in this project yet. Import clips from the Media tab.
-                  </p>
+                  <p className="kator-chat-model-picker__empty">{t('agent.attach.empty')}</p>
                 ) : (
                   <div className="kator-chat-attach-menu">
                     <SearchField
-                      ariaLabel="Search project media"
+                      ariaLabel={t('agent.attach.searchAria')}
                       size="sm"
                       value={attachQuery}
-                      placeholder="Search media…"
+                      placeholder={t('agent.attach.searchPlaceholder')}
                       onValueChange={setAttachQuery}
                     />
                     <div
                       className="kator-chat-model-picker__list"
                       role="group"
-                      aria-label="Project media"
+                      aria-label={t('agent.attach.groupAria')}
                     >
                       {filteredMedia.map((item) => (
                         <button
@@ -886,7 +896,9 @@ export function AgentChatPanel({
                         </button>
                       ))}
                       {filteredMedia.length === 0 ? (
-                        <p className="kator-chat-model-picker__empty">No media matches.</p>
+                        <p className="kator-chat-model-picker__empty">
+                          {t('agent.attach.noMatches')}
+                        </p>
                       ) : null}
                     </div>
                   </div>
@@ -895,7 +907,7 @@ export function AgentChatPanel({
               {provider ? (
                 <div className="kator-chat-model-slot">
                   <Popover
-                    ariaLabel="Agent model"
+                    ariaLabel={t('agent.model.menuAria')}
                     open={modelMenuOpen}
                     onOpenChange={(open) => {
                       setModelMenuOpen(open);
@@ -925,10 +937,12 @@ export function AgentChatPanel({
                     triggerAriaLabel={modelTriggerAriaLabel}
                     triggerTitle={
                       hasCatalog
-                        ? `${providerLabel(provider)}: choose provider, model and reasoning`
+                        ? t('agent.model.chooseAll', { provider: providerLabel(provider) })
                         : model
-                          ? `${providerLabel(provider)}: change provider or model`
-                          : `Using ${providerLabel(provider)}’s default model`
+                          ? t('agent.model.changeProviderOrModel', {
+                              provider: providerLabel(provider),
+                            })
+                          : t('agent.model.usingDefault', { provider: providerLabel(provider) })
                     }
                     triggerVariant="ghost"
                     triggerSize="sm"
@@ -970,16 +984,16 @@ export function AgentChatPanel({
                           <div className="kator-chat-model-picker__panes">
                             <div className="kator-chat-model-picker__models">
                               <SearchField
-                                ariaLabel="Search models"
+                                ariaLabel={t('agent.model.searchAria')}
                                 size="sm"
                                 value={modelQuery}
-                                placeholder="Search models…"
+                                placeholder={t('agent.model.searchPlaceholder')}
                                 onValueChange={setModelQuery}
                               />
                               <div
                                 className="kator-chat-model-picker__list"
                                 role="group"
-                                aria-label="Models"
+                                aria-label={t('agent.model.listAria')}
                               >
                                 {!selectedModel && model ? (
                                   <button
@@ -1015,16 +1029,18 @@ export function AgentChatPanel({
                                   </button>
                                 ))}
                                 {filteredModels.length === 0 && (selectedModel || !model) ? (
-                                  <p className="kator-chat-model-picker__empty">No models match.</p>
+                                  <p className="kator-chat-model-picker__empty">
+                                    {t('agent.model.noMatches')}
+                                  </p>
                                 ) : null}
                               </div>
                               {customModelOpen ? (
                                 <form className="kator-chat-model-custom" onSubmit={applyModel}>
                                   <Input
-                                    ariaLabel="Model name"
+                                    ariaLabel={t('agent.model.nameAria')}
                                     size="sm"
                                     value={modelDraft}
-                                    placeholder="Type a model name"
+                                    placeholder={t('agent.model.namePlaceholder')}
                                     onValueChange={setModelDraft}
                                   />
                                   <div className="kator-row">
@@ -1034,7 +1050,7 @@ export function AgentChatPanel({
                                       variant="primary"
                                       disabled={!modelDraft.trim() || modelDraft.trim() === model}
                                     >
-                                      Use model
+                                      {t('agent.model.use')}
                                     </Button>
                                     <Button
                                       type="button"
@@ -1042,7 +1058,7 @@ export function AgentChatPanel({
                                       variant="ghost"
                                       onClick={() => setCustomModelOpen(false)}
                                     >
-                                      Cancel
+                                      {t('common.cancel')}
                                     </Button>
                                   </div>
                                 </form>
@@ -1057,13 +1073,13 @@ export function AgentChatPanel({
                                   }}
                                 >
                                   <PlusIcon size={12} />
-                                  Custom model
+                                  {t('agent.model.custom')}
                                 </button>
                               )}
                             </div>
                             <div className="kator-chat-model-picker__reasoning">
                               <div className="kator-chat-model-picker__heading">
-                                <span>Reasoning</span>
+                                <span>{t('agent.reasoning')}</span>
                                 <span className="kator-chat-model-picker__heading-model">
                                   {modelDisplayLabel}
                                 </span>
@@ -1072,7 +1088,7 @@ export function AgentChatPanel({
                                 <div
                                   className="kator-chat-model-picker__list"
                                   role="group"
-                                  aria-label="Reasoning"
+                                  aria-label={t('agent.reasoning')}
                                 >
                                   {catalogReasoningOptions.map((option) => (
                                     <button
@@ -1097,14 +1113,14 @@ export function AgentChatPanel({
                                 </div>
                               ) : (
                                 <p className="kator-chat-model-picker__empty">
-                                  No reasoning levels reported for this model.
+                                  {t('agent.model.noReasoning')}
                                 </p>
                               )}
                             </div>
                           </div>
                           <div className="kator-chat-model-picker__footer">
                             <p className="kator-chat-model-picker__hint">
-                              {`Messages, project details and requested contact sheets go to ${providerLabel(provider)}.`}
+                              {t('agent.model.destination', { provider: providerLabel(provider) })}
                             </p>
                             {onOpenAgentSettings ? (
                               <Button
@@ -1116,7 +1132,7 @@ export function AgentChatPanel({
                                   onOpenAgentSettings();
                                 }}
                               >
-                                More in Settings
+                                {t('agent.model.moreInSettings')}
                               </Button>
                             ) : null}
                           </div>
@@ -1124,12 +1140,18 @@ export function AgentChatPanel({
                       ) : (
                         <div className="kator-chat-model-menu">
                           <div className="kator-chat-model-menu__header">
-                            <span className="kator-chat-model-menu__title">Model</span>
+                            <span className="kator-chat-model-menu__title">
+                              {t('settings.agents.model')}
+                            </span>
                             <span className="kator-chat-model-menu__provider">
                               {providerLabel(provider)}
                             </span>
                           </div>
-                          <div className="kator-chat-model-options" role="group" aria-label="Model">
+                          <div
+                            className="kator-chat-model-options"
+                            role="group"
+                            aria-label={t('settings.agents.model')}
+                          >
                             <button
                               type="button"
                               className="kator-chat-model-option"
@@ -1141,10 +1163,12 @@ export function AgentChatPanel({
                               </span>
                               <span className="kator-chat-model-option__copy">
                                 <span className="kator-chat-model-option__label">
-                                  Provider default
+                                  {t('agent.model.providerDefault')}
                                 </span>
                                 <span className="kator-chat-model-option__desc">
-                                  {`Let ${providerLabel(provider)} choose the model`}
+                                  {t('agent.model.letChoose', {
+                                    provider: providerLabel(provider),
+                                  })}
                                 </span>
                               </span>
                             </button>
@@ -1161,7 +1185,7 @@ export function AgentChatPanel({
                                 <span className="kator-chat-model-option__copy">
                                   <span className="kator-chat-model-option__label">{model}</span>
                                   <span className="kator-chat-model-option__desc">
-                                    Current model
+                                    {t('agent.model.current')}
                                   </span>
                                 </span>
                               </button>
@@ -1170,13 +1194,13 @@ export function AgentChatPanel({
                           <form className="kator-chat-model-form" onSubmit={applyModel}>
                             <label className="kator-field">
                               <span className="kator-settings__row-label">
-                                {model ? 'Change model' : 'Custom model'}
+                                {model ? t('agent.model.change') : t('agent.model.custom')}
                               </span>
                               <Input
-                                ariaLabel="Model name"
+                                ariaLabel={t('agent.model.nameAria')}
                                 size="sm"
                                 value={modelDraft}
-                                placeholder="Type a model name"
+                                placeholder={t('agent.model.namePlaceholder')}
                                 onValueChange={setModelDraft}
                               />
                             </label>
@@ -1187,12 +1211,14 @@ export function AgentChatPanel({
                                 variant="primary"
                                 disabled={!modelDraft.trim() || modelDraft.trim() === model}
                               >
-                                Use model
+                                {t('agent.model.use')}
                               </Button>
                             </div>
                           </form>
                           <p className="kator-chat-model__hint">
-                            {`Messages, project details and requested contact sheets go to ${providerLabel(provider)}. Changing the model keeps this session.`}
+                            {t('agent.model.destinationKeepsSession', {
+                              provider: providerLabel(provider),
+                            })}
                           </p>
                           {onOpenAgentSettings ? (
                             <div className="kator-chat-model-menu__footer">
@@ -1205,7 +1231,7 @@ export function AgentChatPanel({
                                   onOpenAgentSettings();
                                 }}
                               >
-                                More in Settings
+                                {t('agent.model.moreInSettings')}
                               </Button>
                             </div>
                           ) : null}
@@ -1218,7 +1244,7 @@ export function AgentChatPanel({
               {isRunning ? (
                 <IconButton
                   aria-label={t('agent.stopAria')}
-                  title="Stop"
+                  title={t('agent.stop')}
                   variant="secondary"
                   size="md"
                   className="kator-chat-send kator-chat-stop"
@@ -1228,7 +1254,7 @@ export function AgentChatPanel({
                 </IconButton>
               ) : (
                 <IconButton
-                  aria-label="Send"
+                  aria-label={t('agent.send')}
                   title={t('agent.sendTitle')}
                   variant="primary"
                   size="md"
