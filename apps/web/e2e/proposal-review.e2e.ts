@@ -12,6 +12,17 @@ test.describe('proposal review', () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openEditor(page);
+    // History offers Restore only for earlier revisions, so there has to be one.
+    expect(
+      await project.postEdit(await project.revision(), [
+        {
+          kind: 'trim',
+          clipId: 'clip-04',
+          sourceIn: { ticks: '0', rateNumerator: 30, rateDenominator: 1 },
+          sourceOut: { ticks: '75', rateNumerator: 30, rateDenominator: 1 },
+        },
+      ]),
+    ).toBe(200);
     const initialRev = await project.revision();
 
     await project.runSession('Trim clip-01', 'e2e-review');
