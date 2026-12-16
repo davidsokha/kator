@@ -234,6 +234,7 @@ const WAITING_KEYS: Readonly<Record<string, MessageKey>> = {
   waveform: 'proxy.wait.waveform',
   'audio-extraction': 'proxy.wait.audioExtraction',
   subtitles: 'proxy.wait.subtitles',
+  'local-ocr': 'proxy.wait.localOcr',
 };
 
 /** The line under the clip name while its preview is on its way. */

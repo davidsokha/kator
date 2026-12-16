@@ -345,8 +345,8 @@ fn parse_showinfo_pts_ms(line: &str) -> Option<u64> {
     Some((secs * 1000.0).round() as u64)
 }
 
-fn probe_stream_end_ms(input: &Path) -> Option<u64> {
-    let out = Command::new("ffprobe")
+fn probe_stream_end_ms(input: &Path, ffprobe_bin: &str) -> Option<u64> {
+    let out = Command::new(ffprobe_bin)
         .args([
             "-v", "error",
             "-select_streams", "v:0",
@@ -417,6 +417,7 @@ fn main() {
     let mut input_mp4: Option<PathBuf> = None;
     let mut out_json: Option<PathBuf> = None;
     let mut ffmpeg_bin = "ffmpeg".to_string();
+    let mut ffprobe_bin = "ffprobe".to_string();
     let mut width: usize = 1280;
     let mut height: usize = 720;
     let mut fps: u32 = 10;
@@ -445,6 +446,7 @@ fn main() {
             "--input" => input_mp4 = Some(PathBuf::from(next_val(&mut i, "--input"))),
             "--output" => out_json = Some(PathBuf::from(next_val(&mut i, "--output"))),
             "--ffmpeg-bin" => ffmpeg_bin = next_val(&mut i, "--ffmpeg-bin"),
+            "--ffprobe-bin" => ffprobe_bin = next_val(&mut i, "--ffprobe-bin"),
             "--width" => width = parse_strict_usize(&next_val(&mut i, "--width"), "--width", 16, 8192, true),
             "--height" => height = parse_strict_usize(&next_val(&mut i, "--height"), "--height", 16, 8192, true),
             "--fps" => fps = parse_strict_u32(&next_val(&mut i, "--fps"), "--fps", 1, 60),
@@ -470,7 +472,7 @@ fn main() {
         Some(out_json),
     ) = (det_path, det_sha, rec_path, rec_sha, dict_path, dict_sha, input_mp4, out_json)
     else {
-        eprintln!("Usage: kator-ppocrv6-worker --det <onnx> --det-sha256 <hex> --rec <onnx> --rec-sha256 <hex> --dict <txt> --dict-sha256 <hex> --input <mp4> --output <json>");
+        eprintln!("Usage: kator-ppocrv6-worker --det <onnx> --det-sha256 <hex> --rec <onnx> --rec-sha256 <hex> --dict <txt> --dict-sha256 <hex> --input <mp4> --output <json> [--ffmpeg-bin <ffmpeg>] [--ffprobe-bin <ffprobe>]");
         std::process::exit(2);
     };
 
@@ -524,7 +526,7 @@ fn main() {
     let ch = ((height as f32 * 0.24) as usize) & !1;
     let frame_bytes = width * ch * 3;
     let step_ms = (1000.0 / fps as f64).round() as u64;
-    let stream_end_ms = probe_stream_end_ms(&input_mp4);
+    let stream_end_ms = probe_stream_end_ms(&input_mp4, &ffprobe_bin);
 
     let t_run = Instant::now();
     let mut child = Command::new(&ffmpeg_bin)

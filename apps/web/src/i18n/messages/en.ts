@@ -777,6 +777,7 @@ export const EN_MESSAGES = {
   'proxy.wait.waveform': 'Waiting for an audio waveform to finish',
   'proxy.wait.audioExtraction': 'Waiting for audio extraction to finish',
   'proxy.wait.subtitles': 'Waiting for subtitle extraction to finish',
+  'proxy.wait.localOcr': 'Waiting for local subtitle reading to finish',
   'proxy.cacheHint.ram':
     ' The extended cache was not used because its folder is in memory; choose a folder on disk with KATOR_MEDIA_CACHE_DIR.',
   'proxy.cacheHint.insideProject':

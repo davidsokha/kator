@@ -22,6 +22,7 @@ export const MEDIA_JOB_KINDS = [
   'waveform',
   'audio-extraction',
   'subtitles',
+  'local-ocr',
 ] as const;
 export type MediaJobKind = (typeof MEDIA_JOB_KINDS)[number];
 

@@ -76,6 +76,7 @@ import {
 import { MediaExportManager, type ExportJobState, type ExportRange } from './media-export.js';
 import { audioKeySuffix } from './playback-audio.js';
 import { ProxyPreparations, type ProxyPreparationRequest } from './proxy-preparation.js';
+import { LocalTaskSupervisor } from './local-tasks.js';
 import { probeFileForImport, projectRateFor, type ProbedFile } from './media-import.js';
 import {
   browseRoots,
@@ -1537,6 +1538,7 @@ export function handleLocalRequest(
   runtime?: ServerProjectRuntime,
   switcher?: ProjectSwitcher,
   localModels?: LocalModelManager,
+  localTasks?: LocalTaskSupervisor,
 ): void {
   if (!isAllowedHostHeader(req.headers.host, actualPort)) {
     writeJson(res, 403, { error: 'FORBIDDEN_HOST' });
@@ -2124,6 +2126,11 @@ export function handleLocalRequest(
     return;
   }
 
+  if (localTasks && url.pathname.startsWith('/api/local-tasks')) {
+    handleLocalTasksRequest(req, res, url, localTasks);
+    return;
+  }
+
   const isLibraryRequest = switcher !== undefined && /^\/api\/library(?:\/|$)/.test(url.pathname);
   if (isLibraryRequest || (runtime && url.pathname.startsWith('/api/projects/'))) {
     void (
@@ -2141,6 +2148,30 @@ export function handleLocalRequest(
     return;
   }
 
+  writeJson(res, 404, { error: 'NOT_FOUND' });
+}
+
+/** Machine-level local processing task list and cancellation; no task payload or path is exposed. */
+function handleLocalTasksRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  supervisor: LocalTaskSupervisor,
+): void {
+  if (url.pathname === '/api/local-tasks' && req.method === 'GET') {
+    writeJson(res, 200, supervisor.list());
+    return;
+  }
+  const match = /^\/api\/local-tasks\/([A-Za-z0-9-]{1,80})\/cancel$/.exec(url.pathname);
+  if (match?.[1] && req.method === 'POST') {
+    const task = supervisor.cancel(match[1]);
+    if (!task) {
+      writeJson(res, 404, { error: 'LOCAL_TASK_NOT_FOUND' });
+      return;
+    }
+    writeJson(res, 200, { task });
+    return;
+  }
   writeJson(res, 404, { error: 'NOT_FOUND' });
 }
 
@@ -2166,6 +2197,8 @@ export interface LibraryOptions {
   readonly localModels?: LocalModelManager | undefined;
   /** Called after a switch, so the editor's connection file names the open project. */
   readonly onProjectOpened?: (opened: OpenedLibraryProject) => void;
+  /** Machine-level local processing task supervisor. */
+  readonly localTasks?: LocalTaskSupervisor | undefined;
 }
 
 async function handleLocalModelsRequest(
@@ -2224,6 +2257,7 @@ export async function startLocalServer(
   const bindHost = assertLoopbackHost(config.host);
   let actualPort = config.port;
   let runtime = initialRuntime;
+  const localTasks = libraryOptions?.localTasks;
 
   const switcher: ProjectSwitcher | undefined = libraryOptions
     ? {
@@ -2251,7 +2285,7 @@ export async function startLocalServer(
     libraryOptions?.localModels ??
     new LocalModelManager({ modelsDir: path.join(resolveStateDir(), 'models') });
   const server = http.createServer((req, res) => {
-    handleLocalRequest(req, res, config, actualPort, runtime, switcher, localModels);
+    handleLocalRequest(req, res, config, actualPort, runtime, switcher, localModels, localTasks);
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -2277,6 +2311,7 @@ export async function startLocalServer(
     currentRuntime: () => runtime,
     close: async () => {
       if (runtime) await stopRuntime(runtime);
+      await localTasks?.close();
       await new Promise<void>((resolve, reject) => {
         const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
         server.close((err) => {

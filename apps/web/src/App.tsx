@@ -32,6 +32,7 @@ import type { ProxyPreparationApi } from './editor/proxy-preparation.js';
 import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
+import type { LocalTasksApi } from './editor/LocalTasksIndicator.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
 import { CheckpointList } from './editor/CheckpointList.js';
 import { readAgentPreferences, saveAgentPreferences } from './editor/agent-preferences.js';
@@ -418,6 +419,17 @@ export function App() {
             verify: (modelId) => client.verifyLocalModel(modelId),
             remove: (modelId) => client.removeLocalModel(modelId),
             listFolder: (dir) => client.listFolder(dir),
+          }
+        : undefined,
+    [client],
+  );
+
+  const localTasksApi = useMemo<LocalTasksApi | undefined>(
+    () =>
+      client
+        ? {
+            list: () => client.listLocalTasks(),
+            cancel: (taskId) => client.cancelLocalTask(taskId),
           }
         : undefined,
     [client],
@@ -1902,6 +1914,7 @@ export function App() {
       localAiApi={localAiApi}
       audioTracks={audioTrackApi}
       proxyPreparation={proxyPreparationApi}
+      localTasksApi={localTasksApi}
       agentSettings={agentSettingsConfig}
       requestedSettings={requestedSettings}
     />

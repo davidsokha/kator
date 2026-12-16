@@ -759,6 +759,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'proxy.wait.waveform': 'កំពុងរង់ចាំរលកសំឡេងបញ្ចប់',
   'proxy.wait.audioExtraction': 'កំពុងរង់ចាំការទាញយកសំឡេងបញ្ចប់',
   'proxy.wait.subtitles': 'កំពុងរង់ចាំការទាញយកអក្សររត់បញ្ចប់',
+  'proxy.wait.localOcr': 'កំពុងរង់ចាំការអានអក្សររត់ក្នុងស្រទាប់បញ្ចប់',
   'proxy.cacheHint.ram':
     ' ឃ្លាំងបន្ថែមមិនត្រូវបានប្រើទេ ព្រោះថតរបស់វាស្ថិតក្នុងអង្គចងចាំ RAM; សូមជ្រើសថតលើថាសដោយប្រើ KATOR_MEDIA_CACHE_DIR។',
   'proxy.cacheHint.insideProject':
