@@ -604,7 +604,11 @@ export function MaximizeWindowIcon({ size = 16, className, style }: IconProps) {
       style={style}
       aria-hidden="true"
     >
-      <path fill="currentColor" fillRule="evenodd" d="M2.5 2.5h11v11h-11v-11zm1.25 1.25v8.5h8.5v-8.5h-8.5z" />
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M2.5 2.5h11v11h-11v-11zm1.25 1.25v8.5h8.5v-8.5h-8.5z"
+      />
     </svg>
   );
 }
@@ -640,11 +644,7 @@ export function CloseWindowIcon({ size = 16, className, style }: IconProps) {
       style={style}
       aria-hidden="true"
     >
-      <path
-        d="M3 3l10 10M13 3L3 13"
-        stroke="currentColor"
-        strokeWidth="1.25"
-      />
+      <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.25" />
     </svg>
   );
 }
