@@ -56,7 +56,7 @@ The current 24 baselines were approved by the owner on 2026-12-10 after reviewin
 
 The interface redesign on the `t3/ux-ui-design-workstream` branch changed every screenshot. The owner approved the full replacement set, 31 baselines, on 2026-12-13. The later sidebar, icon and header redesign changed 24 of them; the owner approved those on 2026-12-14 after reviewing before and after captures at `899c749`.
 
-On 2026-12-16 the owner approved replacements for 38 of the 40 baselines, which had gone stale over several merged interface changes (Home screen, timeline zoom, volume slider, agent composer) and were recaptured on top of the inspector toggle fix (#134). The owner was shown each file beside its previous version. The external subtitle file picker and overlap resolution screenshots did not change and keep their earlier approval. `test:e2e:update-baselines` does not run `proposal-review.e2e.ts`; run that spec with `--update-snapshots=changed` to recapture its screenshot.
+On 2026-12-16 the owner approved replacements for 38 of the 40 baselines, which had gone stale over several merged interface changes (Home screen, timeline zoom, volume slider, agent composer) and were recaptured on top of the inspector toggle fix (#134). The owner was shown each file beside its previous version. The external subtitle file picker screenshot did not change and keeps its earlier approval. Seven Transcript screenshots, including overlap resolution, were recaptured and approved the same day after #131 added the burned-in subtitles section. `test:e2e:update-baselines` does not run `proposal-review.e2e.ts`; run that spec with `--update-snapshots=changed` to recapture its screenshot.
 
 ## Transcript tab (M1-E)
 
