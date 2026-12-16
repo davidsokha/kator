@@ -11,7 +11,12 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import { PHASE_0_PROJECT_SCHEMA_VERSION, type RationalTime } from '@kator/contracts';
+import {
+  DEFAULT_OCR_REGION,
+  PHASE_0_PROJECT_SCHEMA_VERSION,
+  type OcrRegion,
+  type RationalTime,
+} from '@kator/contracts';
 import {
   compareRationalTime,
   createRationalTime,
@@ -69,6 +74,7 @@ import { applyDraft, type WorkspaceDraft } from './clip-draft.js';
 import { ExportDialog, type ExportOptions, type ExportState } from './ExportDialog.js';
 import type { ListFolder } from './FileBrowser.js';
 import { ImportDialog, type ImportDialogProps } from './ImportDialog.js';
+import { LocalTasksIndicator, type LocalTasksApi } from './LocalTasksIndicator.js';
 import { MediaPanel } from './MediaPanel.js';
 import { useMediaTimelineDrag } from './media-timeline-drag.js';
 import type { ClipEditHandlers } from './PreviewTransform.js';
@@ -204,6 +210,10 @@ export interface EditorShellProps {
   readonly audioTracks?: AudioTrackApi | undefined;
   /** Builds and reports preview proxies for the monitor. */
   readonly proxyPreparation?: ProxyPreparationApi | undefined;
+  /** Shared header background task status/cancel feed; hidden without it. */
+  readonly localTasksApi?: LocalTasksApi | undefined;
+  /** Incremented after local model install/verify/remove so OCR availability refreshes. */
+  readonly localModelRevision?: number | undefined;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly requestedSettings?:
     { readonly section: SettingsSectionId; readonly seq: number } | undefined;
@@ -386,6 +396,7 @@ interface EditorHeaderProps extends Pick<
   | 'onUndo'
   | 'onRedo'
   | 'agentBusy'
+  | 'localTasksApi'
   | 'exportState'
   | 'onExport'
   | 'onCancelExport'
@@ -419,6 +430,7 @@ const EditorHeader = memo(function EditorHeader({
   sidebarId,
   sidebarOpen,
   agentBusy,
+  localTasksApi,
   inspectorOpen,
   exportState,
   onExport,
@@ -590,6 +602,7 @@ const EditorHeader = memo(function EditorHeader({
           </div>
 
           <div className="kator-editor-header__right">
+            <LocalTasksIndicator api={localTasksApi} />
             <IconButton
               variant="ghost"
               size="sm"
@@ -725,6 +738,8 @@ export function EditorShell({
   localAiApi,
   audioTracks,
   proxyPreparation,
+  localTasksApi,
+  localModelRevision = 0,
   agentSettings,
   requestedSettings,
 }: EditorShellProps) {
@@ -768,6 +783,7 @@ export function EditorShell({
   const [previewVideoEl, setPreviewVideoEl] = useState<HTMLVideoElement | null>(null);
   const [previewAudioEl, setPreviewAudioEl] = useState<HTMLAudioElement | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
+  const [ocrRegion, setOcrRegion] = useState<OcrRegion>(DEFAULT_OCR_REGION);
 
   const fpsNumerator = activePreviewProject?.fpsNumerator ?? 30000;
   const fpsDenominator = activePreviewProject?.fpsDenominator ?? 1001;
@@ -1352,6 +1368,7 @@ export function EditorShell({
     (zoom: PreviewZoomMode) => dispatch({ type: 'set_preview_zoom', zoom }),
     [],
   );
+  const handleOcrRegionChange = useCallback((region: OcrRegion) => setOcrRegion(region), []);
 
   const submitPlan = (plan: EditPlan) => {
     if (plan.ok) void submitEdit(plan);
@@ -1376,13 +1393,27 @@ export function EditorShell({
           key={drafted.projectId}
           project={drafted}
           api={transcripts}
+          modelRevision={localModelRevision}
+          ocrRegion={ocrRegion}
+          onOcrRegionChange={handleOcrRegionChange}
+          previewSeconds={playheadSeconds}
           disabled={!canSubmitEdits}
           onSubmitEdit={submitEdit}
         />
       ) : drafted && transcripts ? (
         <></>
       ) : undefined,
-    [drafted, transcripts, transcriptOpened, canSubmitEdits, submitEdit],
+    [
+      drafted,
+      transcripts,
+      transcriptOpened,
+      canSubmitEdits,
+      submitEdit,
+      localModelRevision,
+      ocrRegion,
+      handleOcrRegionChange,
+      playheadSeconds,
+    ],
   );
   const draftedPreview = useMemo(
     () => applyDraft(activePreviewProject, draft),
@@ -1633,6 +1664,7 @@ export function EditorShell({
         sidebarId={sidebarId}
         sidebarOpen={sidebarOpen}
         agentBusy={agentBusy}
+        localTasksApi={localTasksApi}
         inspectorOpen={!state.inspectorCollapsed}
         exportState={exportState}
         onExport={onExport}
@@ -1802,6 +1834,13 @@ export function EditorShell({
                             </Button>
                           ) : undefined
                         }
+                        ocrRegion={ocrRegion}
+                        ocrRegionActive={Boolean(
+                          transcripts &&
+                          state.activeRightTab === 'transcript' &&
+                          !state.inspectorCollapsed,
+                        )}
+                        onOcrRegionChange={handleOcrRegionChange}
                       />
                     </main>
                   </ResizablePane>

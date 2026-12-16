@@ -7,7 +7,9 @@ import {
   type EditRequest,
   type ProviderKind,
   type MediaAssetRecord,
+  type OcrReadiness,
   type SelectedAudioStream,
+  type SourceTranscript,
   type ServerHealth,
   type TranscriptReviewErrorCode,
 } from '@kator/contracts';
@@ -18,6 +20,7 @@ import {
   captionTextProblem,
   normalizeCaptionText,
   parseTemplateShot,
+  rationalTimeToSeconds,
   toStageSide,
   validateCaptionStyle,
   type TemplateShot,
@@ -76,6 +79,7 @@ import {
 import { MediaExportManager, type ExportJobState, type ExportRange } from './media-export.js';
 import { audioKeySuffix } from './playback-audio.js';
 import { ProxyPreparations, type ProxyPreparationRequest } from './proxy-preparation.js';
+import { LocalTaskSupervisor } from './local-tasks.js';
 import { probeFileForImport, projectRateFor, type ProbedFile } from './media-import.js';
 import {
   browseRoots,
@@ -85,6 +89,7 @@ import {
   type ProjectLibrary,
 } from './project-library.js';
 import { LocalModelManager } from './local-models.js';
+import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
 import { resolveStateDir } from './project-launch.js';
 import {
   findTemplateClip,
@@ -507,11 +512,13 @@ function transcriptSummary(stored: StoredTranscript, status: string) {
             format: transcript.origin.format,
             sourceName: path.basename(stored.locator ?? ''),
           }
-        : {
-            kind: 'embedded',
-            streamIndex: transcript.origin.streamIndex,
-            codecName: transcript.origin.codecName,
-          },
+        : transcript.origin.kind === 'embedded'
+          ? {
+              kind: 'embedded',
+              streamIndex: transcript.origin.streamIndex,
+              codecName: transcript.origin.codecName,
+            }
+          : { kind: 'ocr', engine: transcript.origin.engine },
     language: transcript.language,
     cueCount: transcript.cues.length,
     dropped: transcript.report.dropped,
@@ -580,6 +587,45 @@ async function handleTranscriptReview(
   }
 }
 
+/** Resolves one registered video's OCR frame size and duration from the stream inventory. */
+async function ocrVideoTargetFor(
+  runtime: ServerProjectRuntime,
+  asset: MediaAssetRecord,
+): Promise<{
+  readonly durationSeconds: number | null;
+  readonly width: number;
+  readonly height: number;
+}> {
+  let video: {
+    readonly displayWidth: number | null;
+    readonly codedWidth: number | null;
+    readonly displayHeight: number | null;
+    readonly codedHeight: number | null;
+  } | null = null;
+  try {
+    const inventory = await streamInventoryFor(runtime).get(asset);
+    video =
+      inventory.streams.find((stream) => stream.codecType === 'video' && stream.video)?.video ??
+      null;
+  } catch (error) {
+    if (error instanceof StreamInventoryError) {
+      throw new SubtitleAcquisitionError('OCR_SOURCE_UNSUPPORTED');
+    }
+    throw error;
+  }
+  const rawWidth = video?.displayWidth ?? video?.codedWidth ?? null;
+  const rawHeight = video?.displayHeight ?? video?.codedHeight ?? null;
+  if (rawWidth === null || rawHeight === null) {
+    throw new SubtitleAcquisitionError('OCR_SOURCE_UNSUPPORTED');
+  }
+  const width = Math.floor(rawWidth / 2) * 2;
+  const height = Math.floor(rawHeight / 2) * 2;
+  if (width < 16 || height < 16 || width > 8192 || height > 8192) {
+    throw new SubtitleAcquisitionError('OCR_SOURCE_UNSUPPORTED');
+  }
+  return { durationSeconds: rationalTimeToSeconds(asset.duration), width, height };
+}
+
 /** Lists, reads and acquires source transcripts. Not an agent tool; behind the capability token. */
 async function handleTranscripts(
   req: IncomingMessage,
@@ -587,6 +633,8 @@ async function handleTranscripts(
   subPath: string,
   runtime: ServerProjectRuntime,
   roots: readonly string[],
+  localModels?: LocalModelManager,
+  localTasks?: LocalTaskSupervisor,
 ): Promise<void> {
   const store = transcriptStoreFor(runtime);
   const { assets } = runtime.projectManager.readState().metadata;
@@ -629,6 +677,44 @@ async function handleTranscripts(
       throw error;
     }
     return;
+  }
+  if (subPath === '/transcripts/ocr-sample' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    try {
+      if (!localModels || !localTasks) {
+        throw new SubtitleAcquisitionError('OCR_WORKER_UNAVAILABLE');
+      }
+      const asset = assets.find((item) => item.assetId === body['assetId']);
+      if (!asset) throw new SubtitleAcquisitionError('ASSET_NOT_FOUND');
+      const target = await ocrVideoTargetFor(runtime, asset);
+      const rawAtMs = body['atMs'] === undefined ? 0 : body['atMs'];
+      if (typeof rawAtMs !== 'number') {
+        throw new SubtitleAcquisitionError('OCR_SAMPLE_TIME_INVALID');
+      }
+      const sample = await recognizeOcrSample({
+        asset,
+        durationSeconds: target.durationSeconds,
+        width: target.width,
+        height: target.height,
+        atMs: rawAtMs,
+        region: body['region'],
+        language: body['language'],
+        models: localModels,
+        tasks: localTasks,
+      });
+      writeJson(res, 200, sample);
+      return;
+    } catch (error) {
+      if (error instanceof SubtitleAcquisitionError) {
+        writeJson(res, SUBTITLE_ERROR_STATUS[error.code], { error: error.code });
+        return;
+      }
+      if (error instanceof StreamInventoryError) {
+        writeJson(res, 422, { error: 'SUBTITLE_STREAM_NOT_FOUND', reason: error.code });
+        return;
+      }
+      throw error;
+    }
   }
   const reviewMatch = /^\/transcripts\/([A-Za-z0-9-]{1,64})\/review$/.exec(subPath);
   if (reviewMatch?.[1]) {
@@ -703,9 +789,37 @@ async function handleTranscripts(
       writeJson(res, 200, { transcript: stored.transcript, status: 'current' });
       return;
     }
+    if (sourceRecord?.['kind'] === 'ocr') {
+      if (!localModels || !localTasks) {
+        throw new SubtitleAcquisitionError('OCR_WORKER_UNAVAILABLE');
+      }
+      const target = await ocrVideoTargetFor(runtime, asset);
+      let saved: SourceTranscript | null = null;
+      const { transcript } = await acquireOcrSubtitle({
+        asset,
+        durationSeconds: target.durationSeconds,
+        width: target.width,
+        height: target.height,
+        region: sourceRecord['region'],
+        language: sourceRecord['language'],
+        models: localModels,
+        tasks: localTasks,
+        commit: (candidate) => {
+          const stored = store.put({
+            transcript: candidate,
+            locator: null,
+            sourceKey: sourceKeyFor(candidate.origin, null),
+          });
+          saved = stored.transcript;
+          return stored.transcript;
+        },
+      });
+      writeJson(res, 200, { transcript: saved ?? transcript, status: 'current' });
+      return;
+    }
     throw new ServerOperationError(
       'UNSUPPORTED_MUTATION',
-      'Choose a subtitle file or an embedded track',
+      'Choose a subtitle file, an embedded track or burned-in subtitles',
       400,
     );
   } catch (error) {
@@ -985,6 +1099,8 @@ async function handleProjectApiRequest(
   url: URL,
   runtime: ServerProjectRuntime,
   switcher?: ProjectSwitcher,
+  localModels?: LocalModelManager,
+  localTasks?: LocalTaskSupervisor,
 ): Promise<void> {
   const { projectManager, sessionManager } = runtime;
   const { metadata } = projectManager.readState();
@@ -1077,7 +1193,15 @@ async function handleProjectApiRequest(
   }
 
   if (subPath === '/transcripts' || subPath.startsWith('/transcripts/')) {
-    await handleTranscripts(req, res, subPath, runtime, switcher?.library.roots ?? []);
+    await handleTranscripts(
+      req,
+      res,
+      subPath,
+      runtime,
+      switcher?.library.roots ?? [],
+      localModels,
+      localTasks,
+    );
     return;
   }
 
@@ -1537,6 +1661,7 @@ export function handleLocalRequest(
   runtime?: ServerProjectRuntime,
   switcher?: ProjectSwitcher,
   localModels?: LocalModelManager,
+  localTasks?: LocalTaskSupervisor,
 ): void {
   if (!isAllowedHostHeader(req.headers.host, actualPort)) {
     writeJson(res, 403, { error: 'FORBIDDEN_HOST' });
@@ -2124,12 +2249,29 @@ export function handleLocalRequest(
     return;
   }
 
+  if (localTasks && url.pathname.startsWith('/api/local-tasks')) {
+    handleLocalTasksRequest(req, res, url, localTasks);
+    return;
+  }
+
+  if (localModels && url.pathname === '/api/local-ai/ocr-readiness') {
+    if (req.method !== 'GET') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    void handleOcrReadiness(res, localModels, localTasks).catch((err: unknown) => {
+      const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+      writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+    });
+    return;
+  }
+
   const isLibraryRequest = switcher !== undefined && /^\/api\/library(?:\/|$)/.test(url.pathname);
   if (isLibraryRequest || (runtime && url.pathname.startsWith('/api/projects/'))) {
     void (
       isLibraryRequest
         ? handleLibraryRequest(req, res, url, switcher)
-        : handleProjectApiRequest(req, res, url, runtime!, switcher)
+        : handleProjectApiRequest(req, res, url, runtime!, switcher, localModels, localTasks)
     ).catch((err: unknown) => {
       if (err instanceof ServerOperationError) {
         writeJson(res, err.statusCode, { error: err.code, message: err.message });
@@ -2141,6 +2283,49 @@ export function handleLocalRequest(
     return;
   }
 
+  writeJson(res, 404, { error: 'NOT_FOUND' });
+}
+
+/** Reports whether the OCR model and worker dependencies are ready before enabling the UI. */
+async function handleOcrReadiness(
+  res: ServerResponse,
+  models: LocalModelManager,
+  tasks: LocalTaskSupervisor | undefined,
+): Promise<void> {
+  const modelInstalled = await ocrModelAvailable(models);
+  const worker = tasks?.workerAvailability() ?? {
+    available: false,
+    problem: 'worker-missing' as const,
+  };
+  const readiness: OcrReadiness = {
+    modelInstalled,
+    workerAvailable: worker.available,
+    workerProblem: worker.problem,
+  };
+  writeJson(res, 200, readiness);
+}
+
+/** Machine-level local processing task list and cancellation; no task payload or path is exposed. */
+function handleLocalTasksRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  supervisor: LocalTaskSupervisor,
+): void {
+  if (url.pathname === '/api/local-tasks' && req.method === 'GET') {
+    writeJson(res, 200, supervisor.list());
+    return;
+  }
+  const match = /^\/api\/local-tasks\/([A-Za-z0-9-]{1,80})\/cancel$/.exec(url.pathname);
+  if (match?.[1] && req.method === 'POST') {
+    const task = supervisor.cancel(match[1]);
+    if (!task) {
+      writeJson(res, 404, { error: 'LOCAL_TASK_NOT_FOUND' });
+      return;
+    }
+    writeJson(res, 200, { task });
+    return;
+  }
   writeJson(res, 404, { error: 'NOT_FOUND' });
 }
 
@@ -2166,6 +2351,8 @@ export interface LibraryOptions {
   readonly localModels?: LocalModelManager | undefined;
   /** Called after a switch, so the editor's connection file names the open project. */
   readonly onProjectOpened?: (opened: OpenedLibraryProject) => void;
+  /** Machine-level local processing task supervisor. */
+  readonly localTasks?: LocalTaskSupervisor | undefined;
 }
 
 async function handleLocalModelsRequest(
@@ -2224,6 +2411,7 @@ export async function startLocalServer(
   const bindHost = assertLoopbackHost(config.host);
   let actualPort = config.port;
   let runtime = initialRuntime;
+  const localTasks = libraryOptions?.localTasks;
 
   const switcher: ProjectSwitcher | undefined = libraryOptions
     ? {
@@ -2251,7 +2439,7 @@ export async function startLocalServer(
     libraryOptions?.localModels ??
     new LocalModelManager({ modelsDir: path.join(resolveStateDir(), 'models') });
   const server = http.createServer((req, res) => {
-    handleLocalRequest(req, res, config, actualPort, runtime, switcher, localModels);
+    handleLocalRequest(req, res, config, actualPort, runtime, switcher, localModels, localTasks);
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -2277,6 +2465,7 @@ export async function startLocalServer(
     currentRuntime: () => runtime,
     close: async () => {
       if (runtime) await stopRuntime(runtime);
+      await localTasks?.close();
       await new Promise<void>((resolve, reject) => {
         const sweepIdle = setInterval(() => server.closeIdleConnections(), 20);
         server.close((err) => {

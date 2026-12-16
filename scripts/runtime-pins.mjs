@@ -23,5 +23,17 @@ export const RUNTIME_TARGETS = {
       url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-15-12-47/ffmpeg-n9.1-36-g6a99270c64-win64-gpl-shared-9.1.zip',
       sha256: '171a3a20c782dcb47131bd6c3b09398bae2ca4bbed8bc8a68bab425ea197869c',
     },
+    onnxruntime: {
+      version: '1.32.0',
+      archiveName: 'onnxruntime-win-x64-1.32.0.zip',
+      url: 'https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip',
+      sha256: 'aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127',
+    },
+    ocrWorker: {
+      version: '0.1.0',
+      crateDir: 'tools/benchmarks/ocr/ppocrv6-rs',
+      toolchain: '1.100.0',
+      binaryName: 'kator-ppocrv6-worker.exe',
+    },
   },
 };

@@ -32,6 +32,7 @@ import type { ProxyPreparationApi } from './editor/proxy-preparation.js';
 import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
+import type { LocalTasksApi } from './editor/LocalTasksIndicator.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
 import { CheckpointList } from './editor/CheckpointList.js';
 import { readAgentPreferences, saveAgentPreferences } from './editor/agent-preferences.js';
@@ -359,6 +360,7 @@ export function App() {
     [token, serverUrl],
   );
   const chatProjectId = projectSnap?.metadata.projectId ?? null;
+  const [localModelRevision, setLocalModelRevision] = useState(0);
 
   // Keep each project's chat bubbles across reloads; the server still owns sessions and events.
   useEffect(() => {
@@ -414,10 +416,39 @@ export function App() {
       client
         ? {
             list: () => client.listLocalModels(),
-            importPackage: (modelId, sourceDir) => client.importLocalModel(modelId, sourceDir),
-            verify: (modelId) => client.verifyLocalModel(modelId),
-            remove: (modelId) => client.removeLocalModel(modelId),
+            importPackage: async (modelId, sourceDir) => {
+              try {
+                return await client.importLocalModel(modelId, sourceDir);
+              } finally {
+                setLocalModelRevision((revision) => revision + 1);
+              }
+            },
+            verify: async (modelId) => {
+              try {
+                return await client.verifyLocalModel(modelId);
+              } finally {
+                setLocalModelRevision((revision) => revision + 1);
+              }
+            },
+            remove: async (modelId) => {
+              try {
+                return await client.removeLocalModel(modelId);
+              } finally {
+                setLocalModelRevision((revision) => revision + 1);
+              }
+            },
             listFolder: (dir) => client.listFolder(dir),
+          }
+        : undefined,
+    [client],
+  );
+
+  const localTasksApi = useMemo<LocalTasksApi | undefined>(
+    () =>
+      client
+        ? {
+            list: () => client.listLocalTasks(),
+            cancel: (taskId) => client.cancelLocalTask(taskId),
           }
         : undefined,
     [client],
@@ -438,6 +469,9 @@ export function App() {
             getReview: (id) => client.getTranscriptReview(transcriptProjectId, id),
             saveReview: (id, version, edits) =>
               client.saveTranscriptReview(transcriptProjectId, id, version, edits),
+            ocrReadiness: () => client.getOcrReadiness(),
+            ocrSample: (assetId, input) =>
+              client.recognizeOcrSample(transcriptProjectId, assetId, input),
           }
         : undefined,
     [client, transcriptProjectId],
@@ -1902,6 +1936,8 @@ export function App() {
       localAiApi={localAiApi}
       audioTracks={audioTrackApi}
       proxyPreparation={proxyPreparationApi}
+      localTasksApi={localTasksApi}
+      localModelRevision={localModelRevision}
       agentSettings={agentSettingsConfig}
       requestedSettings={requestedSettings}
     />

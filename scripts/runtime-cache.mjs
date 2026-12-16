@@ -43,6 +43,7 @@ function allowedBinaryRelativePaths(tool, target) {
     return windows ? ['cmd/git.exe', 'bin/git.exe'] : ['cmd/git', 'bin/git'];
   }
   if (tool === 'ffmpeg') return [windows ? 'bin/ffmpeg.exe' : 'bin/ffmpeg'];
+  if (tool === 'onnxruntime') return [windows ? 'onnxruntime.dll' : 'libonnxruntime.so'];
   throw new Error(`Unsupported pinned runtime tool: ${tool}`);
 }
 
