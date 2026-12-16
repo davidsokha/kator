@@ -10,10 +10,23 @@ import type {
 
 export type OsSandboxMode = 'required' | 'auto' | 'disabled';
 
+/** The host user's own signed-in CLI profile, mounted into the OS sandbox for local runs. */
+export interface LocalProviderProfile {
+  readonly kind: Exclude<ProviderKind, 'mock'>;
+  readonly configDir: string;
+  /** Claude Code keeps its main config beside the config directory. */
+  readonly configFile?: string;
+}
+
 export interface ProviderRuntimePolicy {
   /** Must be explicitly enabled via config/env for live non-mock CLI network execution. */
   readonly allowLiveExecution: boolean;
   readonly dockerRuntime?: ProviderDockerRuntime;
+  /**
+   * Local signed-in profiles, when the launcher runs a provider on this computer instead of in
+   * the restricted acceptance gateway. The CLI keeps its own sign-in; no API key is forwarded.
+   */
+  readonly localProfiles?: Partial<Record<Exclude<ProviderKind, 'mock'>, LocalProviderProfile>>;
   readonly acceptProviderBillingRisk?: boolean;
   /** Optional override binary path used by hermetic subprocess adapter tests or custom installs. */
   readonly codexExecutablePath?: string;

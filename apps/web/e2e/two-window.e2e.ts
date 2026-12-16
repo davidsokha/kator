@@ -49,10 +49,6 @@ test.describe('agent UI tools across two windows', () => {
 
       // Window 1 asks the agent to move its view.
       await pageOne.getByRole('tab', { name: /^Agent/ }).click();
-      const allow = pageOne.getByRole('group', { name: 'Agent permission' }).getByRole('button', {
-        name: 'Allow',
-      });
-      if (await allow.isVisible()) await allow.click();
       await pageOne
         .getByRole('textbox', { name: 'Message the agent' })
         .fill('seek to 2s and select clip-03');

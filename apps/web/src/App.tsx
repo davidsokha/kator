@@ -117,7 +117,6 @@ export function App() {
     mock: 'mock-v1',
   });
   const [prompt, setPrompt] = useState('');
-  const [consentedProvider, setConsentedProvider] = useState<ProviderKind | null>(null);
   const [serverUrl, setServerUrl] = useState('http://127.0.0.1:4173');
   const [token, setToken] = useState('');
   const [projectId, setProjectId] = useState('');
@@ -130,11 +129,10 @@ export function App() {
     providerOptions[0]?.value ??
     null;
   const model = provider ? (modelsByProvider[provider] ?? defaultModelForProvider(provider)) : '';
-  const consentGranted = provider !== null && consentedProvider === provider;
   // Shared by the chat composer and Settings, so both change the agent the same way.
+  // Choosing a provider and model is the opt-in; there is no separate approval click.
   const handleProviderChange = useCallback((nextProvider: ProviderKind) => {
     setProviderChoice(nextProvider);
-    setConsentedProvider(null);
   }, []);
   const handleModelChange = useCallback(
     (nextModel: string) => {
@@ -544,8 +542,15 @@ export function App() {
 
   async function handleSendMessage(overridePrompt?: string) {
     const text = (overridePrompt ?? prompt).trim();
-    if (!client || !projectId.trim() || !provider || !model.trim() || !consentGranted || !text)
+    if (
+      !client ||
+      !projectId.trim() ||
+      !provider ||
+      (provider === 'mock' && !model.trim()) ||
+      !text
+    ) {
       return;
+    }
     setRpcError(null);
     setPrompt('');
     const startedAt = Date.now();
@@ -576,7 +581,7 @@ export function App() {
         lastProcessedSeqRef.current = sessionSnap.session.lastSeq;
         await client.resumeSession(targetProjectId, sessionSnap.session.sessionId, {
           prompt: text,
-          consentGranted,
+          consentGranted: true,
           uiClientId,
         });
         const detail = await client.getSessionSnapshot(
@@ -597,7 +602,7 @@ export function App() {
           provider,
           model,
           prompt: text,
-          consentGranted,
+          consentGranted: true,
           uiClientId,
         });
         const detail = await client.getSessionSnapshot(targetProjectId, sess.sessionId, 0);
@@ -1329,7 +1334,6 @@ export function App() {
       provider={provider}
       model={model}
       prompt={prompt}
-      consentGranted={consentGranted}
       selectionContextLabel={selectionContextLabel}
       connected={Boolean(projectSnap)}
       activeRevision={activeRevision}
@@ -1345,7 +1349,6 @@ export function App() {
       onProviderChange={handleProviderChange}
       onModelChange={handleModelChange}
       onPromptChange={setPrompt}
-      onConsentChange={(allowed) => setConsentedProvider(allowed ? provider : null)}
       onRefreshProject={() => void handleRefreshProject()}
       onSendMessage={(overridePrompt) => void handleSendMessage(overridePrompt)}
       onCancelSession={() => void handleCancelSession()}

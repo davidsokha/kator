@@ -791,6 +791,10 @@ export function nativeStatePlan(ctx: ProviderTurnContext): {
       stateDir: undefined,
       resumable: Boolean(docker.profileVolumes?.[ctx.provider as 'codex' | 'claude']),
     };
+  if (ctx.provider !== 'mock' && ctx.policy.localProfiles?.[ctx.provider]) {
+    // The signed-in host profile keeps the native conversation state across turns.
+    return { stateDir: undefined, resumable: true };
+  }
   const stateDir = path.join(
     ctx.sandboxRuntimeDir,
     'provider-state',

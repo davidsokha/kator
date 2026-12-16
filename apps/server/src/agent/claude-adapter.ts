@@ -93,6 +93,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
           (ctx.policy.allowLiveExecution || !usesOverride ? 'required' : 'auto'),
         allowLiveExecution: ctx.policy.allowLiveExecution,
         dockerRuntime: ctx.policy.dockerRuntime,
+        localProfile: ctx.policy.localProfiles?.claude,
         acceptProviderBillingRisk: ctx.policy.acceptProviderBillingRisk,
         stateDir: statePlan.stateDir,
         mounts: [

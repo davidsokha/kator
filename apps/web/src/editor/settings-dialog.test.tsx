@@ -145,10 +145,10 @@ describe('SettingsDialog in EditorShell', () => {
     );
 
     const dialog = screen.getByRole('dialog', { hidden: true });
-    expect(within(dialog).getByText('No provider enabled')).toBeTruthy();
+    expect(within(dialog).getByText('No provider available')).toBeTruthy();
     expect(
       within(dialog).getByText(
-        'This server run has no agent provider. Kator does not install, sign in to or enable Codex or Claude Code from this page.',
+        'Kator did not find a signed-in Claude Code or Codex CLI that it can run on this computer. Install one and sign in with its own login, then restart Kator.',
       ),
     ).toBeTruthy();
     expect(

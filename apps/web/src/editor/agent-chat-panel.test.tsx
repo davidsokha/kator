@@ -57,7 +57,6 @@ function renderPanel(overrides: Partial<AgentChatPanelProps> = {}) {
     provider: 'mock',
     model: 'mock-v1',
     prompt: '',
-    consentGranted: true,
     connected: true,
     activeRevision: 'rev-0003',
     hasUnreconciled: false,
@@ -70,7 +69,6 @@ function renderPanel(overrides: Partial<AgentChatPanelProps> = {}) {
     onProviderChange: vi.fn(),
     onModelChange: vi.fn(),
     onPromptChange: vi.fn(),
-    onConsentChange: vi.fn(),
     onRefreshProject: vi.fn(),
     onSendMessage: vi.fn(),
     onCancelSession: vi.fn(),
@@ -190,16 +188,20 @@ describe('AgentChatPanel', () => {
     expect(screen.queryByRole('button', { name: 'Review changes' })).toBeNull();
   });
 
-  it('asks for permission in plain words before the first message, per provider', () => {
-    const props = renderPanel({ consentGranted: false, provider: 'claude', prompt: 'hi' });
-    expect(
-      screen.getByText(/go to Claude Code CLI, using your own Anthropic account/),
-    ).toBeTruthy();
-    // Sampled frames can leave the computer, so the consent says so.
-    expect(screen.getByText(/still frames sampled from your footage/)).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
-    expect(props.onConsentChange).toHaveBeenCalledWith(true);
+  it('sends without a separate permission step and names where messages go', () => {
+    const props = renderPanel({
+      provider: 'claude',
+      model: 'claude-sonnet-4-5',
+      prompt: 'hi',
+    });
+    expect(screen.queryByRole('group', { name: 'Agent permission' })).toBeNull();
+    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(props.onSendMessage).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Model: claude-sonnet-4-5' }));
+    expect(screen.getByText(/go to Claude Code CLI/)).toBeTruthy();
   });
 
   it('sends on Enter, keeps Shift+Enter for a new line', () => {
@@ -262,13 +264,25 @@ describe('AgentChatPanel', () => {
     expect(screen.getByRole('heading', { name: 'No agent providers available' })).toBeTruthy();
     expect(
       screen.getByText(
-        'This server was started without an agent provider, so the agent is unavailable. You can keep editing manually.',
+        'No signed-in Claude Code or Codex CLI is available to this server. You can keep editing manually.',
       ),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Provider settings' }));
     expect(props.onOpenAgentSettings).toHaveBeenCalled();
     expect(screen.queryByRole('textbox', { name: 'Message the agent' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+  });
+
+  it('sends with the provider default when no model is chosen', () => {
+    const props = renderPanel({
+      provider: 'claude',
+      model: '',
+      prompt: 'Trim the intro',
+    });
+    expect(screen.getByRole('button', { name: 'Model: default' })).toBeTruthy();
+    expect(screen.getByText('Claude Code CLI · Default model')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(props.onSendMessage).toHaveBeenCalledTimes(1);
   });
 
   it('changes the model from the composer without leaving the chat', () => {
@@ -279,6 +293,13 @@ describe('AgentChatPanel', () => {
     fireEvent.change(input, { target: { value: 'claude-opus-4-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Use model' }));
     expect(props.onModelChange).toHaveBeenCalledWith('claude-opus-4-1');
+  });
+
+  it('returns to the provider default from the model popover', () => {
+    const props = renderPanel({ provider: 'claude', model: 'claude-sonnet-4-5' });
+    fireEvent.click(screen.getByRole('button', { name: 'Model: claude-sonnet-4-5' }));
+    fireEvent.click(screen.getByRole('button', { name: /Provider default/ }));
+    expect(props.onModelChange).toHaveBeenCalledWith('');
   });
 
   it('says that changing provider starts a new session', () => {

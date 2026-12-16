@@ -104,6 +104,7 @@ export class CodexCliAdapter implements ProviderAdapter {
         (ctx.policy.allowLiveExecution || !usesOverride ? 'required' : 'auto'),
       allowLiveExecution: ctx.policy.allowLiveExecution,
       dockerRuntime: docker,
+      localProfile: ctx.policy.localProfiles?.codex,
       acceptProviderBillingRisk: ctx.policy.acceptProviderBillingRisk,
       stateDir: statePlan.stateDir,
     });
@@ -180,7 +181,7 @@ export class CodexCliAdapter implements ProviderAdapter {
             'turn/start',
             {
               threadId,
-              model: ctx.model,
+              ...(ctx.model ? { model: ctx.model } : {}),
               ...(effort ? { effort } : {}),
               input: [
                 {
@@ -202,7 +203,7 @@ export class CodexCliAdapter implements ProviderAdapter {
         );
 
       const threadParams = {
-        model: ctx.model,
+        ...(ctx.model ? { model: ctx.model } : {}),
         cwd: sandbox.containerWorkspaceDir,
         sandbox: 'read-only',
         approvalPolicy: 'never',

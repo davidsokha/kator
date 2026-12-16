@@ -140,6 +140,81 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
     },
   );
 
+  it.skipIf(!detectBubblewrapSupport())(
+    'mounts a local signed-in profile without forwarding API keys or config overrides',
+    () => {
+      const { root, projectDir, runtimeDir, pm } = setupProject();
+      pm.close();
+      const profileRoot = path.join(root, 'profile');
+      const claudeDir = path.join(profileRoot, '.claude');
+      const claudeConfig = path.join(profileRoot, '.claude.json');
+      fs.mkdirSync(claudeDir, { recursive: true });
+      fs.writeFileSync(path.join(claudeDir, '.credentials.json'), '{"signedIn":true}\n');
+      fs.writeFileSync(claudeConfig, '{"signedIn":true}\n');
+      const localProfile = {
+        kind: 'claude' as const,
+        configDir: fs.realpathSync(claudeDir),
+        configFile: fs.realpathSync(claudeConfig),
+      };
+      expect(() =>
+        prepareProviderSandbox({
+          runtimeDir,
+          projectDir,
+          sessionId: 'local-profile-api-key',
+          provider: 'claude',
+          projectSummary: {},
+          shotsSummary: {},
+          passProviderAuthEnv: true,
+          osSandboxMode: 'required',
+          allowLiveExecution: true,
+          localProfile,
+          hostEnv: { PATH: '/usr/bin:/bin', HOME: path.join(root, 'host-home') },
+        }),
+      ).toThrow(/never forwards a provider API key/);
+
+      const sandbox = prepareProviderSandbox({
+        runtimeDir,
+        projectDir,
+        sessionId: 'local-profile-test',
+        provider: 'claude',
+        projectSummary: {},
+        shotsSummary: {},
+        passProviderAuthEnv: false,
+        osSandboxMode: 'required',
+        allowLiveExecution: true,
+        localProfile,
+        hostEnv: {
+          PATH: '/usr/bin:/bin',
+          HOME: path.join(root, 'host-home'),
+          ANTHROPIC_API_KEY: 'sk-ant-unused',
+        },
+      });
+      try {
+        const launch = sandbox.buildLaunchSpec(process.execPath, [
+          '-e',
+          `const fs=require('node:fs');process.stdout.write(JSON.stringify({home:process.env.HOME,configDir:process.env.CLAUDE_CONFIG_DIR??null,apiKey:process.env.ANTHROPIC_API_KEY??null,creds:fs.readFileSync('/sandbox/home/.claude/.credentials.json','utf8').trim(),config:fs.readFileSync('/sandbox/home/.claude.json','utf8').trim()}))`,
+        ]);
+        const output = execFileSync(launch.command, [...launch.args], {
+          cwd: launch.cwd,
+          env: launch.env,
+          encoding: 'utf8',
+          timeout: 10_000,
+        });
+        expect(JSON.parse(output)).toEqual({
+          home: '/sandbox/home',
+          configDir: null,
+          apiKey: null,
+          creds: '{"signedIn":true}',
+          config: '{"signedIn":true}',
+        });
+        expect(launch.containedWithOsSandbox).toBe(true);
+        expect(launch.networkEgressRestricted).toBe(false);
+      } finally {
+        sandbox.cleanup();
+      }
+    },
+  );
+
   it('leaves host credential files untouched and removes canonical paths from context', () => {
     const { root, projectDir, runtimeDir, pm } = setupProject();
     pm.close();

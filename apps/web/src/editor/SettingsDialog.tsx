@@ -323,14 +323,14 @@ export function SettingsDialog({
                         ariaLabel="Model"
                         size="md"
                         value={agentSettings.model}
-                        placeholder="Model name"
+                        placeholder="Provider default"
                         disabled={agentLocked}
                         onValueChange={(value) => agentSettings.onModelChange?.(value)}
                       />
                       <span className="kator-settings__hint">
                         {provider === 'mock'
                           ? 'The mock provider uses a fixed model.'
-                          : `Passed to ${providerLabel}. Changing it keeps the current session.`}
+                          : `Passed to ${providerLabel} when set; blank uses its default. Changing it keeps the current session.`}
                       </span>
                     </label>
                   </div>
@@ -344,15 +344,14 @@ export function SettingsDialog({
                 </>
               ) : (
                 <div className="kator-settings__group">
-                  <h4 className="kator-settings__group-title">No provider enabled</h4>
+                  <h4 className="kator-settings__group-title">No provider available</h4>
                   <p className="kator-settings__hint">
-                    This server run has no agent provider. Kator does not install, sign in to or
-                    enable Codex or Claude Code from this page.
+                    Kator did not find a signed-in Claude Code or Codex CLI that it can run on this
+                    computer. Install one and sign in with its own login, then restart Kator.
                   </p>
                   <p className="kator-settings__hint">
-                    A source run can start Kator with a signed-in provider profile; see “Launch
-                    Kator with native provider profiles” in the README. Until then you can keep
-                    editing manually.
+                    Kator uses that existing sign-in; it does not install, sign in to or enable a
+                    provider from this page.
                   </p>
                 </div>
               )}
