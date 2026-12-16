@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { LocalTaskErrorCode, TranscriptLanguage } from '@kator/contracts';
+import {
+  DEFAULT_OCR_REGION,
+  type LocalTaskErrorCode,
+  type OcrSampleResult,
+  type SourceTranscript,
+  type TranscriptLanguage,
+} from '@kator/contracts';
 import {
   LocalTaskError,
   type LocalTaskSupervisor,
@@ -8,12 +14,12 @@ import {
   type OcrWorkerOutput,
 } from './local-tasks.js';
 import type { LocalModelManager } from './local-models.js';
+import { parseOcrRegion } from './ocr-region.js';
 import {
   SubtitleAcquisitionError,
   buildOcrTranscript,
   type AcquisitionAsset,
 } from './subtitle-acquisition.js';
-import type { SourceTranscript } from '@kator/contracts';
 
 export const OCR_ENGINE_VERSION = 'kator-ppocrv6-worker-v1';
 export const OCR_PARSER_VERSION = 'kator-ocr-transcript-v1';
@@ -100,6 +106,7 @@ export async function acquireOcrSubtitle(input: {
   readonly durationSeconds: number | null;
   readonly width: number;
   readonly height: number;
+  readonly region?: unknown;
   readonly language?: unknown;
   readonly models: LocalModelManager;
   readonly tasks: LocalTaskSupervisor;
@@ -112,6 +119,8 @@ export async function acquireOcrSubtitle(input: {
   ) => SourceTranscript | void | Promise<SourceTranscript | void>;
 }): Promise<{ readonly transcript: SourceTranscript; readonly output: OcrWorkerOutput }> {
   const model = await resolveInstalledModel(input.models);
+  const region = input.region === undefined ? DEFAULT_OCR_REGION : parseOcrRegion(input.region);
+  if (!region) throw new SubtitleAcquisitionError('OCR_REGION_INVALID');
   if (
     !Number.isInteger(input.width) ||
     !Number.isInteger(input.height) ||
@@ -140,6 +149,7 @@ export async function acquireOcrSubtitle(input: {
       durationSeconds: input.durationSeconds,
       width: input.width,
       height: input.height,
+      region,
       models: model,
       confirmOutput: async (output) => {
         if (output.cues.length === 0) return 'LOCAL_TASK_EMPTY_OUTPUT';
@@ -160,6 +170,7 @@ export async function acquireOcrSubtitle(input: {
               engine: 'kator-ppocrv6-worker',
               engineVersion: OCR_ENGINE_VERSION,
               parserVersion: OCR_PARSER_VERSION,
+              region,
               model: {
                 id: OCR_MODEL_ID,
                 detSha256: model.det.sha256,
@@ -191,4 +202,85 @@ export async function acquireOcrSubtitle(input: {
   if (!outcome.ok) throw new SubtitleAcquisitionError(taskErrorCode(outcome.errorCode));
   if (committed === null) throw new SubtitleAcquisitionError('OCR_FAILED');
   return { transcript: committed, output: outcome.output };
+}
+
+/**
+ * Recognizes one sample frame from the selected subtitle region through the supervised worker.
+ * Nothing is stored; the result is a transient check for the chosen area.
+ */
+export async function recognizeOcrSample(input: {
+  readonly asset: AcquisitionAsset;
+  readonly durationSeconds: number | null;
+  readonly width: number;
+  readonly height: number;
+  readonly atMs: number;
+  readonly region?: unknown;
+  readonly language?: unknown;
+  readonly models: LocalModelManager;
+  readonly tasks: LocalTaskSupervisor;
+}): Promise<OcrSampleResult> {
+  const model = await resolveInstalledModel(input.models);
+  const region = input.region === undefined ? DEFAULT_OCR_REGION : parseOcrRegion(input.region);
+  if (!region) throw new SubtitleAcquisitionError('OCR_REGION_INVALID');
+  if (
+    !Number.isInteger(input.width) ||
+    !Number.isInteger(input.height) ||
+    input.width < 16 ||
+    input.width > 8192 ||
+    input.height < 16 ||
+    input.height > 8192 ||
+    input.width % 2 !== 0 ||
+    input.height % 2 !== 0
+  ) {
+    throw new SubtitleAcquisitionError('OCR_SOURCE_UNSUPPORTED');
+  }
+  const atMs = Number.isFinite(input.atMs) ? Math.round(input.atMs) : Number.NaN;
+  if (
+    !Number.isSafeInteger(atMs) ||
+    atMs < 0 ||
+    (input.durationSeconds !== null && atMs > Math.max(0, Math.floor(input.durationSeconds * 1000)))
+  ) {
+    throw new SubtitleAcquisitionError('OCR_SAMPLE_TIME_INVALID');
+  }
+  let before: fs.Stats;
+  try {
+    before = fs.statSync(input.asset.locator);
+    if (!before.isFile()) throw new Error('not a file');
+  } catch {
+    throw new SubtitleAcquisitionError('SUBTITLE_FILE_UNAVAILABLE');
+  }
+  let handle: OcrTaskHandle;
+  try {
+    handle = input.tasks.submitOcr({
+      assetId: input.asset.assetId,
+      inputPath: input.asset.locator,
+      durationSeconds: input.durationSeconds,
+      width: input.width,
+      height: input.height,
+      region,
+      sampleAtMs: atMs,
+      models: model,
+      confirmOutput: () => {
+        try {
+          const after = fs.statSync(input.asset.locator);
+          if (!after.isFile() || after.size !== before.size || after.mtimeMs !== before.mtimeMs) {
+            return 'LOCAL_TASK_SOURCE_CHANGED';
+          }
+        } catch {
+          return 'LOCAL_TASK_SOURCE_CHANGED';
+        }
+        return null;
+      },
+    });
+  } catch (error) {
+    if (error instanceof LocalTaskError) {
+      throw new SubtitleAcquisitionError(taskErrorCode(error.code));
+    }
+    throw new SubtitleAcquisitionError('OCR_FAILED');
+  }
+  const outcome = await handle.settled;
+  if (!outcome.ok) throw new SubtitleAcquisitionError(taskErrorCode(outcome.errorCode));
+  const sample = outcome.output.sample;
+  if (!sample) throw new SubtitleAcquisitionError('OCR_INVALID_OUTPUT');
+  return { atMs, region, text: sample.text, confidence: sample.confidence };
 }

@@ -3,10 +3,13 @@ import type {
   CueReviewEdit,
   CueReviewStatus,
   OcrReadiness,
+  OcrRegion,
+  OcrSampleResult,
   SourceTranscript,
   TranscriptReview,
   TranscriptStatus,
 } from '@kator/contracts';
+import { DEFAULT_OCR_REGION } from '@kator/contracts';
 import {
   effectiveTranscriptCues,
   rationalTimeToSeconds,
@@ -67,6 +70,11 @@ export interface TranscriptApi {
   ) => Promise<{ readonly review: TranscriptReview }>;
   /** Local OCR model/worker readiness; absent means unknown (offer OCR). */
   readonly ocrReadiness?: (() => Promise<OcrReadiness>) | undefined;
+  /** Recognizes one frame from the chosen subtitle region; nothing is stored. */
+  readonly ocrSample: (
+    assetId: string,
+    input: { readonly atMs: number; readonly region: OcrRegion; readonly language?: string },
+  ) => Promise<OcrSampleResult>;
 }
 
 const PAGE = 100;
@@ -94,6 +102,8 @@ const ERROR_TEXT_KEYS: Readonly<Record<string, MessageKey>> = {
   OCR_INVALID_OUTPUT: 'transcript.error.OCR_INVALID_OUTPUT',
   OCR_SOURCE_CHANGED: 'transcript.error.OCR_SOURCE_CHANGED',
   OCR_NO_CUES: 'transcript.error.OCR_NO_CUES',
+  OCR_REGION_INVALID: 'transcript.error.OCR_REGION_INVALID',
+  OCR_SAMPLE_TIME_INVALID: 'transcript.error.OCR_SAMPLE_TIME_INVALID',
   TRANSCRIPT_STORAGE_UNAVAILABLE: 'transcript.error.TRANSCRIPT_STORAGE_UNAVAILABLE',
   REVIEW_TRANSCRIPT_STALE: 'transcript.error.REVIEW_TRANSCRIPT_STALE',
   REVIEW_VERSION_CONFLICT: 'transcript.error.REVIEW_VERSION_CONFLICT',
@@ -144,6 +154,27 @@ function ocrWorkerProblemText(
   }
 }
 
+/** Maps the preview playhead through the chosen asset's clip to source-relative sample ms. */
+export function ocrSampleTimeMs(
+  project: WorkspaceProjectView,
+  assetId: string,
+  previewSeconds: number,
+): number {
+  const clips = project.clips.filter((item) => item.mediaId === assetId);
+  if (clips.length === 0) return 0;
+  const active = clips.find((item) => {
+    const start = rationalTimeToSeconds(item.startTime);
+    const duration = rationalTimeToSeconds(item.durationTime);
+    return previewSeconds >= start && previewSeconds < start + duration;
+  });
+  const clip = active ?? clips[0]!;
+  const start = rationalTimeToSeconds(clip.startTime);
+  const duration = Math.max(0, rationalTimeToSeconds(clip.durationTime));
+  const sourceIn = clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0;
+  const offset = Math.min(Math.max(previewSeconds - start, 0), Math.max(0, duration - 0.001));
+  return Math.max(0, Math.round((sourceIn + offset) * 1000));
+}
+
 function snippet(text: string): string {
   return truncateGraphemes(text, 28);
 }
@@ -171,6 +202,9 @@ function ReadSubtitles({
   disabled,
   assetId,
   modelRevision,
+  ocrRegion,
+  onOcrRegionChange,
+  previewSeconds,
   onAssetChange,
   onAcquired,
 }: {
@@ -179,6 +213,9 @@ function ReadSubtitles({
   readonly disabled: boolean;
   readonly assetId: string;
   readonly modelRevision: number;
+  readonly ocrRegion: OcrRegion;
+  readonly onOcrRegionChange: (region: OcrRegion) => void;
+  readonly previewSeconds: number;
   readonly onAssetChange: (assetId: string) => void;
   readonly onAcquired: (transcriptId: string) => void;
 }) {
@@ -197,7 +234,15 @@ function ReadSubtitles({
     api.ocrReadiness ? null : { modelInstalled: true, workerAvailable: true, workerProblem: null },
   );
   const [ocrCheckFailed, setOcrCheckFailed] = useState(false);
+  const [sampleBusy, setSampleBusy] = useState(false);
+  const [sampleResult, setSampleResult] = useState<OcrSampleResult | null>(null);
+  const [sampleError, setSampleError] = useState<string | null>(null);
   const request = useRef(0);
+
+  useEffect(() => {
+    setSampleResult(null);
+    setSampleError(null);
+  }, [assetId, ocrRegion.x, ocrRegion.y, ocrRegion.w, ocrRegion.h]);
 
   useEffect(() => {
     if (!api.ocrReadiness) {
@@ -259,6 +304,26 @@ function ReadSubtitles({
     }
   }
 
+  async function testSample() {
+    if (disabled || sampleBusy || !assetId) return;
+    setSampleBusy(true);
+    setSampleError(null);
+    setSampleResult(null);
+    try {
+      const language = ocrLanguage.trim();
+      const result = await api.ocrSample(assetId, {
+        atMs: ocrSampleTimeMs(project, assetId, previewSeconds),
+        region: ocrRegion,
+        ...(language ? { language } : {}),
+      });
+      setSampleResult(result);
+    } catch (err) {
+      setSampleError(describeTranscriptError(err, locale));
+    } finally {
+      setSampleBusy(false);
+    }
+  }
+
   const shiftMs = shift.trim() === '' ? 0 : Number(shift);
   const shiftOk = Number.isInteger(shiftMs);
   return (
@@ -316,6 +381,14 @@ function ReadSubtitles({
             ) : (
               <>
                 <p className="kator-inspector-hint">{t('transcript.ocr.hint')}</p>
+                <div className="kator-transcript__row">
+                  <span className="kator-muted">
+                    {t('transcript.ocr.regionBadge', {
+                      w: Math.round(ocrRegion.w),
+                      h: Math.round(ocrRegion.h),
+                    })}
+                  </span>
+                </div>
                 <label className="kator-transcript__field">
                   <span className="kator-section-label">{t('transcript.languageOptional')}</span>
                   <Input
@@ -329,15 +402,66 @@ function ReadSubtitles({
                 <div className="kator-transcript__row">
                   <Button
                     size="sm"
-                    disabled={disabled || busy !== null || !assetId}
+                    disabled={disabled || busy !== null || sampleBusy || !assetId}
+                    onClick={() => void testSample()}
+                  >
+                    {sampleBusy
+                      ? t('transcript.ocr.testingSample')
+                      : t('transcript.ocr.testSampleBtn')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={disabled || busy !== null || sampleBusy}
+                    onClick={() => onOcrRegionChange(DEFAULT_OCR_REGION)}
+                  >
+                    {t('transcript.ocr.resetAreaBtn')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={disabled || busy !== null || sampleBusy || !assetId}
                     onClick={() =>
-                      void read({ kind: 'ocr', language: ocrLanguage.trim() || undefined }, 'ocr')
+                      void read(
+                        {
+                          kind: 'ocr',
+                          language: ocrLanguage.trim() || undefined,
+                          region: ocrRegion,
+                        },
+                        'ocr',
+                      )
                     }
                   >
                     <CaptionsIcon size={14} />
                     {t('transcript.ocr.readBtn')}
                   </Button>
                 </div>
+                {sampleError ? <InlineError>{sampleError}</InlineError> : null}
+                {sampleResult ? (
+                  <div className="kator-transcript__ocr-sample" role="status">
+                    <span className="kator-section-label">
+                      {t('transcript.ocr.sampleTitle', {
+                        time: formatClock(sampleResult.atMs / 1000, 1),
+                      })}
+                    </span>
+                    {sampleResult.text ? (
+                      <>
+                        <span className="kator-transcript__ocr-sample-text">
+                          {sampleResult.text}
+                        </span>
+                        {sampleResult.confidence !== null ? (
+                          <span className="kator-muted">
+                            {t('transcript.ocr.sampleConfidence', {
+                              percent: Math.round(sampleResult.confidence * 100),
+                            })}
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="kator-muted">{t('transcript.ocr.sampleEmpty')}</span>
+                    )}
+                  </div>
+                ) : null}
               </>
             )}
           </fieldset>
@@ -573,6 +697,11 @@ export interface TranscriptPanelProps {
   readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
   /** Changes after local model install/verify/remove, refreshing OCR readiness. */
   readonly modelRevision?: number | undefined;
+  /** Shared normalized subtitle region; when absent the panel keeps its own default. */
+  readonly ocrRegion?: OcrRegion | undefined;
+  readonly onOcrRegionChange?: ((region: OcrRegion) => void) | undefined;
+  /** Preview playhead in seconds, used to pick the sample frame. */
+  readonly previewSeconds?: number | undefined;
 }
 
 /**
@@ -585,7 +714,13 @@ export function TranscriptPanel({
   disabled,
   onSubmitEdit,
   modelRevision = 0,
+  ocrRegion: inputOcrRegion,
+  onOcrRegionChange,
+  previewSeconds = 0,
 }: TranscriptPanelProps) {
+  const [localOcrRegion, setLocalOcrRegion] = useState<OcrRegion>(DEFAULT_OCR_REGION);
+  const ocrRegion = inputOcrRegion ?? localOcrRegion;
+  const setOcrRegion = onOcrRegionChange ?? setLocalOcrRegion;
   const { locale, t, tPlural } = useI18n();
   const firstVideo = project.media.find((item) => item.kind === 'video') ?? project.media[0];
   const [assetId, setAssetId] = useState(firstVideo?.id ?? '');
@@ -789,6 +924,9 @@ export function TranscriptPanel({
           disabled={disabled}
           assetId={assetId}
           modelRevision={modelRevision}
+          ocrRegion={ocrRegion}
+          onOcrRegionChange={setOcrRegion}
+          previewSeconds={previewSeconds}
           onAssetChange={setAssetId}
           onAcquired={(transcriptId) => {
             void refreshList();

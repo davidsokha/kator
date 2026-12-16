@@ -243,6 +243,61 @@ async function prepareGit(pin, target, cacheRoot, downloadsDir, force) {
   }
 }
 
+async function prepareOnnxRuntime(pin, target, cacheRoot, downloadsDir, force) {
+  const cacheDir = toolCacheDirectory(cacheRoot, 'onnxruntime', pin);
+  if (!force) {
+    const cached = verifyPreparedTool(cacheDir, { target, tool: 'onnxruntime', pin });
+    if (cached.ok) {
+      console.log(`Using verified ONNX Runtime ${pin.version} cache`);
+      return cacheDir;
+    }
+  }
+  const archive = await ensureVerifiedArchive(pin, downloadsDir, 'ONNX Runtime', force);
+  const extractDir = path.join(downloadsDir, `extract-onnxruntime-${process.pid}`);
+  try {
+    extractZip(archive, extractDir);
+    const library = findFile(extractDir, (name) => name.toLowerCase() === 'onnxruntime.dll', 4);
+    if (!library) {
+      throw new Error(`onnxruntime.dll was not found in ${pin.archiveName}`);
+    }
+    const license = findFile(
+      extractDir,
+      (name) => name.toLowerCase() === 'license' || name.toLowerCase() === 'license.txt',
+      3,
+    );
+    if (!license) {
+      throw new Error(`The license file was not found in ${pin.archiveName}`);
+    }
+    const notices = findFile(
+      extractDir,
+      (name) => name.toLowerCase() === 'thirdpartynotices.txt',
+      3,
+    );
+    if (!notices) {
+      throw new Error(`ThirdPartyNotices.txt was not found in ${pin.archiveName}`);
+    }
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.copyFileSync(library, path.join(cacheDir, 'onnxruntime.dll'));
+    fs.copyFileSync(license, path.join(cacheDir, 'LICENSE.txt'));
+    fs.copyFileSync(notices, path.join(cacheDir, 'ThirdPartyNotices.txt'));
+    fs.rmSync(path.join(cacheDir, TOOL_METADATA_FILE), { force: true });
+    writeToolMetadata(cacheDir, {
+      target,
+      tool: 'onnxruntime',
+      pin,
+      binaryRelativePath: 'onnxruntime.dll',
+    });
+    const verified = verifyPreparedTool(cacheDir, { target, tool: 'onnxruntime', pin });
+    if (!verified.ok) {
+      throw new Error(`Prepared ONNX Runtime failed verification: ${verified.reason}`);
+    }
+    return cacheDir;
+  } finally {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  }
+}
+
 const target = argValue('--target', `${process.platform}-${process.arch}`);
 const pinSet = RUNTIME_TARGETS[target];
 if (!pinSet) {
@@ -258,6 +313,13 @@ fs.mkdirSync(cacheRoot, { recursive: true });
 const nodeCacheDir = await prepareNode(pinSet.node, target, cacheRoot, downloadsDir, force);
 const gitCacheDir = await prepareGit(pinSet.git, target, cacheRoot, downloadsDir, force);
 const ffmpegCacheDir = await prepareFfmpeg(pinSet.ffmpeg, target, cacheRoot, downloadsDir, force);
+const onnxRuntimeCacheDir = await prepareOnnxRuntime(
+  pinSet.onnxruntime,
+  target,
+  cacheRoot,
+  downloadsDir,
+  force,
+);
 
 const metadata = {
   schemaVersion: 1,
@@ -281,6 +343,12 @@ const metadata = {
       archive: pinSet.ffmpeg.archiveName,
       sha256: pinSet.ffmpeg.sha256,
       cacheDirectory: path.relative(repoRoot, ffmpegCacheDir),
+    },
+    onnxruntime: {
+      version: pinSet.onnxruntime.version,
+      archive: pinSet.onnxruntime.archiveName,
+      sha256: pinSet.onnxruntime.sha256,
+      cacheDirectory: path.relative(repoRoot, onnxRuntimeCacheDir),
     },
   },
 };

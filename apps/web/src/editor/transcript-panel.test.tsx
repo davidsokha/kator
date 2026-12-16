@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_OCR_REGION } from '@kator/contracts';
 import type {
   OcrReadiness,
+  OcrSampleResult,
   SourceTranscript,
   TranscriptReview,
   TranscriptStatus,
@@ -10,7 +12,12 @@ import type {
 import { createRationalTime } from '@kator/core';
 import { KatorRpcError } from '../agent-client.js';
 import type { PlannedEdit } from './edit-planning.js';
-import { describeTranscriptError, TranscriptPanel, type TranscriptApi } from './TranscriptPanel.js';
+import {
+  describeTranscriptError,
+  ocrSampleTimeMs,
+  TranscriptPanel,
+  type TranscriptApi,
+} from './TranscriptPanel.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const ms = (value: number) => createRationalTime(String(value), 1000, 1);
@@ -100,8 +107,12 @@ function fakeApi(
     reviewed?: readonly string[];
     saveReview?: TranscriptApi['saveReview'];
     ocrReadiness?: OcrReadiness;
+    ocrSample?: TranscriptApi['ocrSample'];
   } = {},
-): TranscriptApi & { saveReview: ReturnType<typeof vi.fn> } {
+): TranscriptApi & {
+  saveReview: ReturnType<typeof vi.fn>;
+  ocrSample: ReturnType<typeof vi.fn>;
+} {
   const cues = options.cues ?? [
     ['cue-00001', 1000, 2000, 'Hello'],
     ['cue-00002', 3000, 4000, 'World'],
@@ -141,6 +152,16 @@ function fakeApi(
       Promise.resolve({ review: review(reviewedIds.length ? 1 : 0, reviewedCues), status }),
     ),
     saveReview,
+    ocrSample: vi.fn(
+      options.ocrSample ??
+        (() =>
+          Promise.resolve({
+            atMs: 0,
+            region: DEFAULT_OCR_REGION,
+            text: 'Sample line',
+            confidence: 0.9,
+          })),
+    ),
     ...(options.ocrReadiness === undefined
       ? {}
       : {
@@ -434,15 +455,100 @@ describe('TranscriptPanel', () => {
     });
     render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
     const button = await screen.findByRole('button', { name: 'Read burned-in subtitles' });
-    expect(screen.getByText(/bottom subtitle area/)).toBeTruthy();
+    expect(screen.getByText(/subtitle area you choose/)).toBeTruthy();
+    expect(screen.getByText('Area: 42% × 19%')).toBeTruthy();
     const languageInput = screen.getByLabelText('OCR language');
     fireEvent.input(languageInput, { target: { value: 'zh' } });
     fireEvent.change(languageInput, { target: { value: 'zh' } });
     fireEvent.click(button);
     await waitFor(() =>
-      expect(api.acquire).toHaveBeenCalledWith('m1', { kind: 'ocr', language: 'zh' }),
+      expect(api.acquire).toHaveBeenCalledWith('m1', {
+        kind: 'ocr',
+        language: 'zh',
+        region: DEFAULT_OCR_REGION,
+      }),
     );
     expect(await screen.findByLabelText('Text at 0:01.20')).toBeTruthy();
+  });
+
+  it('tests one OCR sample at the playhead from the chosen area without acquiring', async () => {
+    const customRegion = { x: 12, y: 60, w: 50, h: 20 };
+    const sample: OcrSampleResult = {
+      atMs: 1800,
+      region: customRegion,
+      text: 'Burned line',
+      confidence: 0.875,
+    };
+    const api = fakeApi({
+      ocrReadiness: { modelInstalled: true, workerAvailable: true, workerProblem: null },
+      ocrSample: async () => sample,
+    });
+    render(
+      <TranscriptPanel
+        project={PROJECT}
+        api={api}
+        disabled={false}
+        onSubmitEdit={vi.fn()}
+        ocrRegion={customRegion}
+        onOcrRegionChange={vi.fn()}
+        previewSeconds={1.8}
+      />,
+    );
+    expect(await screen.findByText('Area: 50% × 20%')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Test at playhead' }));
+    await waitFor(() =>
+      expect(api.ocrSample).toHaveBeenCalledWith('m1', {
+        atMs: 1800,
+        region: customRegion,
+      }),
+    );
+    expect(screen.getByText('Burned line')).toBeTruthy();
+    expect(screen.getByText('Confidence 88%')).toBeTruthy();
+    expect(screen.getByText('Sample at 0:01.8')).toBeTruthy();
+    expect(api.acquire).not.toHaveBeenCalled();
+  });
+
+  it('shows closed sample errors and resets the area through the shared region callback', async () => {
+    const onRegion = vi.fn();
+    const api = fakeApi({
+      ocrReadiness: { modelInstalled: true, workerAvailable: true, workerProblem: null },
+      ocrSample: async () => {
+        throw new KatorRpcError('OCR_SAMPLE_TIME_INVALID', 400, 'secret path');
+      },
+    });
+    render(
+      <TranscriptPanel
+        project={PROJECT}
+        api={api}
+        disabled={false}
+        onSubmitEdit={vi.fn()}
+        ocrRegion={{ x: 5, y: 55, w: 40, h: 20 }}
+        onOcrRegionChange={onRegion}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Test at playhead' }));
+    expect(await screen.findByText(/playhead is outside this video/)).toBeTruthy();
+    expect(screen.queryByText(/secret path/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset area' }));
+    expect(onRegion).toHaveBeenCalledWith(DEFAULT_OCR_REGION);
+  });
+
+  it('maps the preview playhead through a clip source-in for OCR sample time', () => {
+    const withSourceIn: WorkspaceProjectView = {
+      ...PROJECT,
+      clips: [
+        {
+          ...PROJECT.clips[0]!,
+          startTime: frames(30),
+          durationTime: frames(120),
+          sourceIn: frames(60),
+          sourceOut: frames(180),
+        },
+      ],
+    };
+    expect(ocrSampleTimeMs(withSourceIn, 'm1', 2)).toBe(3000);
+    expect(ocrSampleTimeMs(PROJECT, 'm1', 0)).toBe(0);
+    expect(ocrSampleTimeMs(PROJECT, 'missing', 2)).toBe(0);
   });
 
   it('reads an embedded track and opens its transcript', async () => {
