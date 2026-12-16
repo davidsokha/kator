@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SourceTranscript, TranscriptReview, TranscriptStatus } from '@kator/contracts';
+import type {
+  OcrReadiness,
+  SourceTranscript,
+  TranscriptReview,
+  TranscriptStatus,
+} from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { KatorRpcError } from '../agent-client.js';
 import type { PlannedEdit } from './edit-planning.js';
@@ -94,6 +99,7 @@ function fakeApi(
     /** Cue ids already marked reviewed in the stored review. Default: every line. */
     reviewed?: readonly string[];
     saveReview?: TranscriptApi['saveReview'];
+    ocrReadiness?: OcrReadiness;
   } = {},
 ): TranscriptApi & { saveReview: ReturnType<typeof vi.fn> } {
   const cues = options.cues ?? [
@@ -135,6 +141,11 @@ function fakeApi(
       Promise.resolve({ review: review(reviewedIds.length ? 1 : 0, reviewedCues), status }),
     ),
     saveReview,
+    ...(options.ocrReadiness === undefined
+      ? {}
+      : {
+          ocrReadiness: vi.fn(() => Promise.resolve(options.ocrReadiness!)),
+        }),
   };
 }
 
@@ -335,6 +346,105 @@ describe('TranscriptPanel', () => {
     ).toBe(true);
   });
 
+  it('tells the person to install the OCR model when it is missing', async () => {
+    const api = fakeApi({
+      ocrReadiness: { modelInstalled: false, workerAvailable: true, workerProblem: null },
+    });
+    render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    expect(await screen.findByText(/PP-OCRv6 Small is not installed/)).toBeTruthy();
+    expect(screen.getByText(/Settings → Local AI/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Read burned-in subtitles' })).toBeNull();
+  });
+
+  it('explains missing worker dependencies before enabling OCR', async () => {
+    const api = fakeApi({
+      ocrReadiness: {
+        modelInstalled: true,
+        workerAvailable: false,
+        workerProblem: 'worker-missing',
+      },
+    });
+    render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    expect(await screen.findByText(/local OCR worker is missing/)).toBeTruthy();
+    expect(screen.getByText(/Install or repair Kator with OCR support/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Read burned-in subtitles' })).toBeNull();
+  });
+
+  it('refreshes OCR readiness after a model install or removal without reopening', async () => {
+    const api = fakeApi({
+      ocrReadiness: { modelInstalled: false, workerAvailable: true, workerProblem: null },
+    });
+    const readiness = api.ocrReadiness as ReturnType<typeof vi.fn>;
+    const { rerender } = render(
+      <TranscriptPanel
+        project={PROJECT}
+        api={api}
+        disabled={false}
+        onSubmitEdit={vi.fn()}
+        modelRevision={0}
+      />,
+    );
+    expect(await screen.findByText(/PP-OCRv6 Small is not installed/)).toBeTruthy();
+    expect(readiness).toHaveBeenCalledTimes(1);
+    readiness.mockResolvedValueOnce({
+      modelInstalled: true,
+      workerAvailable: true,
+      workerProblem: null,
+    });
+    rerender(
+      <TranscriptPanel
+        project={PROJECT}
+        api={api}
+        disabled={false}
+        onSubmitEdit={vi.fn()}
+        modelRevision={1}
+      />,
+    );
+    expect(await screen.findByRole('button', { name: 'Read burned-in subtitles' })).toBeTruthy();
+    expect(readiness).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads burned-in subtitles through the local OCR task', async () => {
+    const api = fakeApi({
+      ocrReadiness: { modelInstalled: true, workerAvailable: true, workerProblem: null },
+    });
+    const ocrTranscript: SourceTranscript = {
+      ...transcript([['cue-00001', 1200, 2400, '你好']]),
+      origin: {
+        kind: 'ocr',
+        engine: 'kator-ppocrv6-worker',
+        engineVersion: 'kator-ppocrv6-worker-v1',
+        parserVersion: 'kator-ocr-transcript-v1',
+        model: {
+          id: 'pp-ocrv6-small',
+          detSha256: 'd'.repeat(64),
+          recSha256: 'e'.repeat(64),
+          dictSha256: 'f'.repeat(64),
+        },
+      },
+      language: { tag: 'zh', basis: 'user' },
+    };
+    (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+      transcript: ocrTranscript,
+      status: 'current',
+    });
+    (api.acquire as ReturnType<typeof vi.fn>).mockResolvedValue({
+      transcript: ocrTranscript,
+      status: 'current',
+    });
+    render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    const button = await screen.findByRole('button', { name: 'Read burned-in subtitles' });
+    expect(screen.getByText(/bottom subtitle area/)).toBeTruthy();
+    const languageInput = screen.getByLabelText('OCR language');
+    fireEvent.input(languageInput, { target: { value: 'zh' } });
+    fireEvent.change(languageInput, { target: { value: 'zh' } });
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(api.acquire).toHaveBeenCalledWith('m1', { kind: 'ocr', language: 'zh' }),
+    );
+    expect(await screen.findByLabelText('Text at 0:01.20')).toBeTruthy();
+  });
+
   it('reads an embedded track and opens its transcript', async () => {
     const api = fakeApi();
     (api.sources as ReturnType<typeof vi.fn>).mockResolvedValue([
@@ -382,6 +492,11 @@ describe('describeTranscriptError', () => {
     );
     expect(text).toContain('UTF-8');
     expect(text).not.toContain('/home');
+    expect(
+      describeTranscriptError(
+        new KatorRpcError('OCR_MODEL_NOT_INSTALLED', 409, '/private/model path'),
+      ),
+    ).toContain('Settings → Local AI');
     expect(describeTranscriptError(new KatorRpcError('SOMETHING_NEW', 500, 'x'))).toBe(
       'That did not work. Try again.',
     );

@@ -979,4 +979,36 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.localAi.removeModalBtn': 'ដកម៉ូដែលចេញ',
   'settings.localAi.removeModalHint':
     'អ្នកអាចដំឡើងវាម្តងទៀតពីកញ្ចប់ដែលបានផ្ទៀងផ្ទាត់។ ម៉ូដែលដែលមានបញ្ហាសិទ្ធិនៅតែមិនអាចប្រើបានរហូតដល់ដោះស្រាយរួច។',
+  // OCR burned-in subtitles and transcript storage
+  'transcript.source.ocr': 'អក្សររត់ដុតក្នុងវីដេអូ (OCR)',
+  'transcript.ocr.legend': 'អក្សររត់ដុតក្នុងវីដេអូ',
+  'transcript.ocr.checking': 'កំពុងពិនិត្យម៉ូដែល OCR និងកម្មករក្នុងម៉ាស៊ីន។',
+  'transcript.ocr.checkFailed': 'មិនអាចពិនិត្យម៉ូដែល OCR និងកម្មករក្នុងម៉ាស៊ីនបានទេ។ សូមព្យាយាមម្ដងទៀត។',
+  'transcript.ocr.modelMissing':
+    'PP-OCRv6 Small មិនទាន់បានដំឡើងទេ។ សូមដំឡើងវានៅក្នុងការកំណត់ → Local AI ដើម្បីអានអក្សររត់ដុតក្នុងវីដេអូ។',
+  'transcript.ocr.problem.workerMissing':
+    'កម្មករ OCR ក្នុងម៉ាស៊ីនបាត់ពីការដំឡើង Kator នេះ។ សូមដំឡើង ឬជួសជុល Kator ជាមួយការគាំទ្រ OCR រួចព្យាយាមម្ដងទៀត។',
+  'transcript.ocr.problem.mediaTools':
+    'ឧបករណ៍មេឌៀដែលភ្ជាប់មកជាមួយ Kator មិនពេញលេញទេ។ សូមជួសជុល ឬដំឡើង Kator ឡើងវិញ រួចព្យាយាមម្ដងទៀត។',
+  'transcript.ocr.problem.unavailable':
+    'កម្មករ OCR ក្នុងម៉ាស៊ីនមិនអាចប្រើបានទេ។ សូមជួសជុល ឬដំឡើង Kator ឡើងវិញ រួចព្យាយាមម្ដងទៀត។',
+  'transcript.ocr.hint':
+    'PP-OCRv6 Small អានអត្ថបទនៅផ្នែកខាងក្រោមនៃវីដេអូនេះ។ ពេលវេលាគឺប្រហាក់ប្រហែល; សូមពិនិត្យបន្ទាត់ទាំងនេះមុនពេលបន្ថែម។',
+  'transcript.ocr.languageAria': 'ភាសា OCR',
+  'transcript.ocr.readBtn': 'អានអក្សររត់ដុតក្នុងវីដេអូ',
+  'transcript.readingOcr': 'កំពុងអានអក្សររត់ដុតក្នុងវីដេអូ… ពិនិត្យបញ្ជីការងារនៅផ្នែកខាងលើដើម្បីបញ្ឈប់វា។',
+  'transcript.error.OCR_MODEL_NOT_INSTALLED':
+    'សូមដំឡើង PP-OCRv6 Small នៅក្នុងការកំណត់ → Local AI ជាមុនសិន។',
+  'transcript.error.OCR_SOURCE_UNSUPPORTED': 'វីដេអូនេះមិនអាចអានសម្រាប់អក្សររត់ដុតក្នុងវីដេអូបានទេ។',
+  'transcript.error.OCR_WORKER_UNAVAILABLE': 'កម្មករ OCR ក្នុងម៉ាស៊ីនមិនអាចប្រើបាននៅលើកុំព្យូទ័រនេះទេ។',
+  'transcript.error.OCR_QUEUE_FULL':
+    'ជួរការងារផ្ទៃខាងក្រោយពេញហើយ។ សូមព្យាយាមម្ដងទៀតបន្ទាប់ពីការងារផ្សេងបញ្ចប់។',
+  'transcript.error.OCR_FAILED': 'Kator មិនអាចអានអក្សររត់ដុតក្នុងវីដេអូនេះបានទេ។',
+  'transcript.error.OCR_TIMEOUT': 'ការអានអក្សររត់ដុតក្នុងវីដេអូចំណាយពេលយូរពេក ហើយត្រូវបានបញ្ឈប់។',
+  'transcript.error.OCR_CANCELLED': 'ការអានអក្សររត់ដុតក្នុងវីដេអូត្រូវបានបញ្ឈប់។',
+  'transcript.error.OCR_INVALID_OUTPUT': 'កម្មករ OCR ក្នុងម៉ាស៊ីនបានផ្ញើលទ្ធផលដែល Kator មិនអាចអានបាន។',
+  'transcript.error.OCR_SOURCE_CHANGED': 'វីដេអូបានផ្លាស់ប្ដូរពេលកំពុងអានវា។',
+  'transcript.error.OCR_NO_CUES': 'រកមិនឃើញអក្សររត់ដុតក្នុងផ្នែកខាងក្រោមនៃវីដេអូនេះទេ។',
+  'transcript.error.TRANSCRIPT_STORAGE_UNAVAILABLE':
+    'មិនអាចរក្សាទុកប្រតិចារឹកនៅលើកុំព្យូទ័រនេះបានទេ។ សូមបង្កើនទំហំទំនេរ រួចព្យាយាមម្ដងទៀត។',
 };

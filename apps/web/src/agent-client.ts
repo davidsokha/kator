@@ -9,6 +9,7 @@ import type {
   LocalModelsResponse,
   LocalTaskStatus,
   LocalTasksResponse,
+  OcrReadiness,
   PermissionRequestRecord,
   ProjectMetadata,
   ProposalRecord,
@@ -237,7 +238,8 @@ export interface TranscriptSummary {
   readonly assetId: string;
   readonly origin:
     | { readonly kind: 'external-file'; readonly format: string; readonly sourceName: string }
-    | { readonly kind: 'embedded'; readonly streamIndex: number; readonly codecName: string };
+    | { readonly kind: 'embedded'; readonly streamIndex: number; readonly codecName: string }
+    | { readonly kind: 'ocr'; readonly engine: string };
   readonly language: { readonly tag: string | null; readonly basis: string };
   readonly cueCount: number;
   readonly dropped: number;
@@ -265,7 +267,8 @@ export type TranscriptSourceChoice =
       /** Shifts every cue by this many milliseconds; may be negative. */
       readonly offsetMs?: number | undefined;
     }
-  | { readonly kind: 'embedded'; readonly streamIndex: number };
+  | { readonly kind: 'embedded'; readonly streamIndex: number }
+  | { readonly kind: 'ocr'; readonly language?: string | undefined };
 
 /** A refused RPC call, keeping the server's error code and HTTP status. */
 /** The stages of a preview proxy build as the server reports them. */
@@ -501,6 +504,11 @@ export class KatorAgentRpcClient {
       'GET',
       `/api/projects/${encodeURIComponent(projectId)}/export/${encodeURIComponent(jobId)}`,
     );
+  }
+
+  /** Whether the installed OCR model and native worker dependencies are ready. */
+  getOcrReadiness(): Promise<OcrReadiness> {
+    return this.request('GET', '/api/local-ai/ocr-readiness');
   }
 
   /** Recent local processing tasks; no task payload or source path is returned. */

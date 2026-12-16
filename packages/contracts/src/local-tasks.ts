@@ -23,6 +23,8 @@ export const LOCAL_TASK_ERROR_CODES = [
   'LOCAL_TASK_INVALID_OUTPUT',
   'LOCAL_TASK_SOURCE_CHANGED',
   'LOCAL_TASK_EMPTY_OUTPUT',
+  /** Downstream transcript persistence failed before the task could complete. */
+  'LOCAL_TASK_STORAGE_UNAVAILABLE',
 ] as const;
 export type LocalTaskErrorCode = (typeof LOCAL_TASK_ERROR_CODES)[number];
 

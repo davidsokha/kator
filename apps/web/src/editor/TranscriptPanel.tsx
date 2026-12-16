@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CueReviewEdit,
   CueReviewStatus,
+  OcrReadiness,
   SourceTranscript,
   TranscriptReview,
   TranscriptStatus,
@@ -64,6 +65,8 @@ export interface TranscriptApi {
     expectedVersion: number,
     edits: readonly CueReviewEdit[],
   ) => Promise<{ readonly review: TranscriptReview }>;
+  /** Local OCR model/worker readiness; absent means unknown (offer OCR). */
+  readonly ocrReadiness?: (() => Promise<OcrReadiness>) | undefined;
 }
 
 const PAGE = 100;
@@ -81,6 +84,17 @@ const ERROR_TEXT_KEYS: Readonly<Record<string, MessageKey>> = {
   SUBTITLE_STREAM_UNSUPPORTED: 'transcript.error.SUBTITLE_STREAM_UNSUPPORTED',
   SUBTITLE_EXTRACTION_FAILED: 'transcript.error.SUBTITLE_EXTRACTION_FAILED',
   SUBTITLE_EXTRACTION_TIMEOUT: 'transcript.error.SUBTITLE_EXTRACTION_TIMEOUT',
+  OCR_MODEL_NOT_INSTALLED: 'transcript.error.OCR_MODEL_NOT_INSTALLED',
+  OCR_SOURCE_UNSUPPORTED: 'transcript.error.OCR_SOURCE_UNSUPPORTED',
+  OCR_WORKER_UNAVAILABLE: 'transcript.error.OCR_WORKER_UNAVAILABLE',
+  OCR_QUEUE_FULL: 'transcript.error.OCR_QUEUE_FULL',
+  OCR_FAILED: 'transcript.error.OCR_FAILED',
+  OCR_TIMEOUT: 'transcript.error.OCR_TIMEOUT',
+  OCR_CANCELLED: 'transcript.error.OCR_CANCELLED',
+  OCR_INVALID_OUTPUT: 'transcript.error.OCR_INVALID_OUTPUT',
+  OCR_SOURCE_CHANGED: 'transcript.error.OCR_SOURCE_CHANGED',
+  OCR_NO_CUES: 'transcript.error.OCR_NO_CUES',
+  TRANSCRIPT_STORAGE_UNAVAILABLE: 'transcript.error.TRANSCRIPT_STORAGE_UNAVAILABLE',
   REVIEW_TRANSCRIPT_STALE: 'transcript.error.REVIEW_TRANSCRIPT_STALE',
   REVIEW_VERSION_CONFLICT: 'transcript.error.REVIEW_VERSION_CONFLICT',
   REVIEW_UNSUPPORTED_VERSION: 'transcript.error.REVIEW_UNSUPPORTED_VERSION',
@@ -110,7 +124,24 @@ const STATUS_LABEL_KEYS: Readonly<Record<TranscriptStatus, MessageKey | null>> =
 function sourceName(summary: TranscriptSummary, t: ReturnType<typeof useI18n>['t']): string {
   return summary.origin.kind === 'external-file'
     ? summary.origin.sourceName
-    : t('transcript.trackLabel', { index: summary.origin.streamIndex });
+    : summary.origin.kind === 'embedded'
+      ? t('transcript.trackLabel', { index: summary.origin.streamIndex })
+      : t('transcript.source.ocr');
+}
+
+function ocrWorkerProblemText(
+  problem: OcrReadiness['workerProblem'],
+  t: ReturnType<typeof useI18n>['t'],
+): string {
+  switch (problem) {
+    case 'worker-missing':
+      return t('transcript.ocr.problem.workerMissing');
+    case 'ffmpeg-missing':
+    case 'ffprobe-missing':
+      return t('transcript.ocr.problem.mediaTools');
+    case null:
+      return t('transcript.ocr.problem.unavailable');
+  }
 }
 
 function snippet(text: string): string {
@@ -139,6 +170,7 @@ function ReadSubtitles({
   api,
   disabled,
   assetId,
+  modelRevision,
   onAssetChange,
   onAcquired,
 }: {
@@ -146,6 +178,7 @@ function ReadSubtitles({
   readonly api: TranscriptApi;
   readonly disabled: boolean;
   readonly assetId: string;
+  readonly modelRevision: number;
   readonly onAssetChange: (assetId: string) => void;
   readonly onAcquired: (transcriptId: string) => void;
 }) {
@@ -156,10 +189,40 @@ function ReadSubtitles({
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<readonly string[]>([]);
   const [language, setLanguage] = useState('');
+  const [ocrLanguage, setOcrLanguage] = useState('');
   const [shift, setShift] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [ocrReadiness, setOcrReadiness] = useState<OcrReadiness | null>(
+    api.ocrReadiness ? null : { modelInstalled: true, workerAvailable: true, workerProblem: null },
+  );
+  const [ocrCheckFailed, setOcrCheckFailed] = useState(false);
   const request = useRef(0);
+
+  useEffect(() => {
+    if (!api.ocrReadiness) {
+      setOcrReadiness({ modelInstalled: true, workerAvailable: true, workerProblem: null });
+      setOcrCheckFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setOcrReadiness(null);
+    setOcrCheckFailed(false);
+    api.ocrReadiness().then(
+      (ready) => {
+        if (!cancelled) setOcrReadiness(ready);
+      },
+      () => {
+        if (!cancelled) {
+          setOcrCheckFailed(true);
+          setOcrReadiness(null);
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, modelRevision]);
 
   useEffect(() => {
     const mine = ++request.current;
@@ -235,6 +298,51 @@ function ReadSubtitles({
           </div>
 
           <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
+            <legend className="kator-section-label">{t('transcript.ocr.legend')}</legend>
+            {ocrCheckFailed ? (
+              <p className="kator-inspector-hint" role="status">
+                {t('transcript.ocr.checkFailed')}
+              </p>
+            ) : ocrReadiness === null ? (
+              <p className="kator-inspector-hint" role="status">
+                {t('transcript.ocr.checking')}
+              </p>
+            ) : !ocrReadiness.modelInstalled ? (
+              <p className="kator-inspector-hint">{t('transcript.ocr.modelMissing')}</p>
+            ) : !ocrReadiness.workerAvailable ? (
+              <p className="kator-inspector-hint">
+                {ocrWorkerProblemText(ocrReadiness.workerProblem, t)}
+              </p>
+            ) : (
+              <>
+                <p className="kator-inspector-hint">{t('transcript.ocr.hint')}</p>
+                <label className="kator-transcript__field">
+                  <span className="kator-section-label">{t('transcript.languageOptional')}</span>
+                  <Input
+                    ariaLabel={t('transcript.ocr.languageAria')}
+                    placeholder="zh, en, km…"
+                    value={ocrLanguage}
+                    onValueChange={setOcrLanguage}
+                    disabled={disabled || busy !== null}
+                  />
+                </label>
+                <div className="kator-transcript__row">
+                  <Button
+                    size="sm"
+                    disabled={disabled || busy !== null || !assetId}
+                    onClick={() =>
+                      void read({ kind: 'ocr', language: ocrLanguage.trim() || undefined }, 'ocr')
+                    }
+                  >
+                    <CaptionsIcon size={14} />
+                    {t('transcript.ocr.readBtn')}
+                  </Button>
+                </div>
+              </>
+            )}
+          </fieldset>
+
+          <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
             <legend className="kator-section-label">{t('transcript.tracksInVideo')}</legend>
             {tracks === null ? (
               <p className="kator-inspector-hint" role="status">
@@ -282,7 +390,7 @@ function ReadSubtitles({
       )}
       {busy ? (
         <p className="kator-inspector-hint" role="status">
-          {t('transcript.readingSubtitles')}
+          {busy === 'ocr' ? t('transcript.readingOcr') : t('transcript.readingSubtitles')}
         </p>
       ) : null}
       {error && !picking ? <InlineError>{error}</InlineError> : null}
@@ -463,13 +571,21 @@ export interface TranscriptPanelProps {
   /** True while the project cannot be edited, for example during an agent run. */
   readonly disabled: boolean;
   readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  /** Changes after local model install/verify/remove, refreshing OCR readiness. */
+  readonly modelRevision?: number | undefined;
 }
 
 /**
  * Read a subtitle file or track into a source transcript, review it, and add chosen lines to the
  * subtitles. Reading and reviewing never change the project; adding is one ordinary subtitle edit.
  */
-export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: TranscriptPanelProps) {
+export function TranscriptPanel({
+  project,
+  api,
+  disabled,
+  onSubmitEdit,
+  modelRevision = 0,
+}: TranscriptPanelProps) {
   const { locale, t, tPlural } = useI18n();
   const firstVideo = project.media.find((item) => item.kind === 'video') ?? project.media[0];
   const [assetId, setAssetId] = useState(firstVideo?.id ?? '');
@@ -672,6 +788,7 @@ export function TranscriptPanel({ project, api, disabled, onSubmitEdit }: Transc
           api={api}
           disabled={disabled}
           assetId={assetId}
+          modelRevision={modelRevision}
           onAssetChange={setAssetId}
           onAcquired={(transcriptId) => {
             void refreshList();

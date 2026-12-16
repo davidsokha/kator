@@ -207,6 +207,8 @@ export interface EditorShellProps {
   readonly proxyPreparation?: ProxyPreparationApi | undefined;
   /** Shared header background task status/cancel feed; hidden without it. */
   readonly localTasksApi?: LocalTasksApi | undefined;
+  /** Incremented after local model install/verify/remove so OCR availability refreshes. */
+  readonly localModelRevision?: number | undefined;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly requestedSettings?:
     { readonly section: SettingsSectionId; readonly seq: number } | undefined;
@@ -732,6 +734,7 @@ export function EditorShell({
   audioTracks,
   proxyPreparation,
   localTasksApi,
+  localModelRevision = 0,
   agentSettings,
   requestedSettings,
 }: EditorShellProps) {
@@ -1383,13 +1386,14 @@ export function EditorShell({
           key={drafted.projectId}
           project={drafted}
           api={transcripts}
+          modelRevision={localModelRevision}
           disabled={!canSubmitEdits}
           onSubmitEdit={submitEdit}
         />
       ) : drafted && transcripts ? (
         <></>
       ) : undefined,
-    [drafted, transcripts, transcriptOpened, canSubmitEdits, submitEdit],
+    [drafted, transcripts, transcriptOpened, canSubmitEdits, submitEdit, localModelRevision],
   );
   const draftedPreview = useMemo(
     () => applyDraft(activePreviewProject, draft),
