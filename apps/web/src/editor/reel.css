@@ -1061,7 +1061,7 @@
   background-color: var(--kator-accent);
   box-shadow:
     0 0 0 1px var(--kator-surface-base),
-    0 1px 3px rgba(0, 0, 0, 0.65);
+    0 1px 3px var(--kator-backdrop-scrim);
 }
 
 .kator-transform__corner::before {
