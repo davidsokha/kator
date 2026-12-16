@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -28,6 +28,8 @@ const MAX_RETAINED_TASKS = 32;
 const DEFAULT_THREADS = 4;
 const DEFAULT_CANCEL_GRACE_MS = 1_500;
 const STALE_TASK_AGE_MS = 60 * 60 * 1000;
+const PROBE_TIMEOUT_MS = 10_000;
+const MAX_PROBE_OUTPUT_BYTES = 256 * 1024;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
 const TASK_DIR_PATTERN = /^task-[a-f0-9]{16}$/;
 const TASK_OWNER_FILE = '.kator-task.json';
@@ -103,6 +105,8 @@ export interface LocalTaskSupervisorOptions {
   readonly workerPrefixArgs?: readonly string[] | undefined;
   readonly ffmpegBin?: string | undefined;
   readonly ffprobeBin?: string | undefined;
+  /** Test/development override prefix for the probe binary. */
+  readonly ffprobePrefixArgs?: readonly string[] | undefined;
   /** Overrides the duration-scaled timeout (tests). */
   readonly timeoutMs?: number | undefined;
   readonly cancelGraceMs?: number | undefined;
@@ -114,6 +118,7 @@ interface ResolvedWorker {
   readonly prefixArgs: readonly string[];
   readonly ffmpegBin: string;
   readonly ffprobeBin: string;
+  readonly ffprobePrefixArgs: readonly string[];
 }
 
 type WorkerResolution =
@@ -255,7 +260,80 @@ function clampCueInt(value: unknown): number | null {
   return value;
 }
 
-function parseWorkerOutput(raw: unknown, durationSeconds: number | null): OcrWorkerOutput {
+function parseProbeStartMs(stdout: string): number | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(stdout) as unknown;
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const startSeconds = (value: unknown): number | null => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const field = (value as Record<string, unknown>)['start_time'];
+    if (typeof field !== 'string') return null;
+    const parsed = Number(field);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  };
+  const streams = Array.isArray(record['streams']) ? record['streams'] : [];
+  const seconds = startSeconds(streams[0]) ?? startSeconds(record['format']) ?? 0;
+  const ms = Math.round(seconds * 1000);
+  return Number.isSafeInteger(ms) && ms >= 0 ? ms : null;
+}
+
+function probeSourceStartMs(
+  inputPath: string,
+  worker: ResolvedWorker,
+  signal: AbortSignal,
+): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    execFile(
+      worker.ffprobeBin,
+      [
+        ...worker.ffprobePrefixArgs,
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'stream=start_time:format=start_time',
+        '-of',
+        'json',
+        inputPath,
+      ],
+      {
+        encoding: 'utf8',
+        timeout: PROBE_TIMEOUT_MS,
+        maxBuffer: MAX_PROBE_OUTPUT_BYTES,
+        windowsHide: true,
+        signal,
+      },
+      (error, stdout) => {
+        if (error) {
+          reject(new LocalTaskError('LOCAL_TASK_WORKER_FAILED'));
+          return;
+        }
+        const startMs = parseProbeStartMs(stdout);
+        if (startMs === null) {
+          reject(new LocalTaskError('LOCAL_TASK_WORKER_FAILED'));
+          return;
+        }
+        resolve(startMs);
+      },
+    );
+  });
+}
+
+/**
+ * Validates worker cues and normalizes the worker's exact source PTS values to source-relative
+ * milliseconds (0 = first presentation of the source) bounded by the known source duration.
+ */
+function parseWorkerOutput(
+  raw: unknown,
+  durationSeconds: number | null,
+  sourceStartMs: number,
+): OcrWorkerOutput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
   }
@@ -270,7 +348,8 @@ function parseWorkerOutput(raw: unknown, durationSeconds: number | null): OcrWor
   if (!Array.isArray(rawCues) || rawCues.length > MAX_CUES) {
     throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
   }
-  const maxEndMs = durationSeconds === null ? null : Math.ceil(durationSeconds * 1000);
+  const maxEndMs =
+    durationSeconds === null ? null : sourceStartMs + Math.ceil(durationSeconds * 1000);
   const cues: OcrWorkerCue[] = [];
   let previousStartMs: number | null = null;
   for (const item of rawCues) {
@@ -285,6 +364,7 @@ function parseWorkerOutput(raw: unknown, durationSeconds: number | null): OcrWor
     if (
       startMs === null ||
       endMs === null ||
+      startMs < sourceStartMs ||
       endMs <= startMs ||
       (previousStartMs !== null && startMs < previousStartMs) ||
       (maxEndMs !== null && endMs > maxEndMs) ||
@@ -299,7 +379,12 @@ function parseWorkerOutput(raw: unknown, durationSeconds: number | null): OcrWor
       throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
     }
     previousStartMs = startMs;
-    cues.push({ startMs, endMs, text, confidence });
+    cues.push({
+      startMs: startMs - sourceStartMs,
+      endMs: endMs - sourceStartMs,
+      text,
+      confidence,
+    });
   }
   return { cues, framesDecoded, ocrCalls };
 }
@@ -310,6 +395,7 @@ export class LocalTaskSupervisor {
   readonly #workerPrefixArgs: readonly string[];
   readonly #ffmpegBin: string | undefined;
   readonly #ffprobeBin: string | undefined;
+  readonly #ffprobePrefixArgs: readonly string[];
   readonly #timeoutMs: number | undefined;
   readonly #cancelGraceMs: number;
   readonly #now: () => Date;
@@ -322,6 +408,7 @@ export class LocalTaskSupervisor {
     this.#workerPrefixArgs = options.workerPrefixArgs ?? [];
     this.#ffmpegBin = options.ffmpegBin;
     this.#ffprobeBin = options.ffprobeBin;
+    this.#ffprobePrefixArgs = options.ffprobePrefixArgs ?? [];
     this.#timeoutMs = options.timeoutMs;
     this.#cancelGraceMs = options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
     this.#now = options.now ?? (() => new Date());
@@ -519,7 +606,13 @@ export class LocalTaskSupervisor {
     }
     return {
       ok: true,
-      worker: { bin, prefixArgs: this.#workerPrefixArgs, ffmpegBin, ffprobeBin },
+      worker: {
+        bin,
+        prefixArgs: this.#workerPrefixArgs,
+        ffmpegBin,
+        ffprobeBin,
+        ffprobePrefixArgs: this.#ffprobePrefixArgs,
+      },
     };
   }
 
@@ -627,6 +720,14 @@ export class LocalTaskSupervisor {
         path.join(workDir, TASK_OWNER_FILE),
         `${JSON.stringify({ schema: 1, taskId: record.id }, null, 2)}\n`,
         { encoding: 'utf8', mode: 0o600 },
+      );
+      if (cancellationRequested(record)) {
+        return { kind: 'cancelled' };
+      }
+      const sourceStartMs = await probeSourceStartMs(
+        record.request.inputPath,
+        worker,
+        record.controller.signal,
       );
       if (cancellationRequested(record)) {
         return { kind: 'cancelled' };
@@ -749,7 +850,11 @@ export class LocalTaskSupervisor {
         };
       }
       if (exit.code !== 0) return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
-      const output = await this.#readWorkerOutput(outputPath, record.request.durationSeconds);
+      const output = await this.#readWorkerOutput(
+        outputPath,
+        record.request.durationSeconds,
+        sourceStartMs,
+      );
       if (record.request.confirmOutput) {
         let problem: LocalTaskErrorCode | null;
         try {
@@ -781,6 +886,7 @@ export class LocalTaskSupervisor {
   async #readWorkerOutput(
     outputPath: string,
     durationSeconds: number | null,
+    sourceStartMs: number,
   ): Promise<OcrWorkerOutput> {
     let stat: fs.Stats;
     try {
@@ -797,7 +903,7 @@ export class LocalTaskSupervisor {
     } catch {
       throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
     }
-    return parseWorkerOutput(raw, durationSeconds);
+    return parseWorkerOutput(raw, durationSeconds, sourceStartMs);
   }
 
   #requestRuntimeCancel(record: TaskRecord): void {

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -99,6 +100,17 @@ if (mode === 'out-of-bounds') {
   writeOutput([{ start_ms: 19000, end_ms: 21000, text: 'late', confidence: 0.9 }]);
   process.exit(0);
 }
+if (mode === 'nonzero-absolute') {
+  writeOutput([
+    { start_ms: 12600, end_ms: 14600, text: '??', confidence: 0.9 },
+    { start_ms: 20800, end_ms: 21400, text: '??', confidence: 0.8 },
+  ]);
+  process.exit(0);
+}
+if (mode === 'nonzero-out-of-bounds') {
+  writeOutput([{ start_ms: 20500, end_ms: 21401, text: 'late', confidence: 0.9 }]);
+  process.exit(0);
+}
 if (mode === 'slow-cancel') {
   const timer = setInterval(() => {
     if (fs.existsSync(cancelFile)) {
@@ -127,18 +139,30 @@ if (mode === 'progress') {
   return script;
 }
 
+function writeProbe(root: string, startSeconds = 0): string {
+  const script = path.join(root, `probe-${String(startSeconds)}.mjs`);
+  const start = JSON.stringify(startSeconds.toFixed(6));
+  fs.writeFileSync(
+    script,
+    `process.stdout.write(JSON.stringify({ streams: [{ start_time: ${start} }], format: { start_time: ${start} } }));`,
+  );
+  return script;
+}
+
 function supervisorFor(
   root: string,
   workerScript: string,
-  options: { timeoutMs?: number; cancelGraceMs?: number } = {},
+  options: { timeoutMs?: number; cancelGraceMs?: number; startSeconds?: number } = {},
 ): LocalTaskSupervisor {
+  const { startSeconds = 0, ...rest } = options;
   return new LocalTaskSupervisor({
     taskDir: path.join(root, 'tasks'),
     workerBin: process.execPath,
     workerPrefixArgs: [workerScript],
     ffmpegBin: process.execPath,
     ffprobeBin: process.execPath,
-    ...options,
+    ffprobePrefixArgs: [writeProbe(root, startSeconds)],
+    ...rest,
   });
 }
 
@@ -286,6 +310,40 @@ describe('LocalTaskSupervisor OCR worker supervision', () => {
       });
       await malformed.close();
     }
+  });
+
+  it('normalizes nonzero source PTS to source-relative cues and keeps the duration bound', async () => {
+    const root = tempDir('task-nonzero');
+    const request = await makeRequest(root, { durationSeconds: 10 });
+    const supervisor = supervisorFor(root, await writeWorker(root, 'nonzero-absolute'), {
+      startSeconds: 11.4,
+    });
+    expect(await supervisor.submitOcr(request).settled).toEqual({
+      ok: true,
+      output: {
+        cues: [
+          { startMs: 1200, endMs: 3200, text: '??', confidence: 0.9 },
+          { startMs: 9400, endMs: 10000, text: '??', confidence: 0.8 },
+        ],
+        framesDecoded: 120,
+        ocrCalls: 2,
+      },
+    });
+    expect(supervisor.list().tasks[0]).toMatchObject({ state: 'completed', errorCode: null });
+    await supervisor.close();
+
+    const rejected = supervisorFor(root, await writeWorker(root, 'nonzero-out-of-bounds'), {
+      startSeconds: 11.4,
+    });
+    expect(await rejected.submitOcr(request).settled).toEqual({
+      ok: false,
+      errorCode: 'LOCAL_TASK_INVALID_OUTPUT',
+    });
+    expect(rejected.list().tasks[0]).toMatchObject({
+      state: 'failed',
+      errorCode: 'LOCAL_TASK_INVALID_OUTPUT',
+    });
+    await rejected.close();
   });
 
   it('fails the task when post-worker confirmation rejects the result', async () => {
@@ -441,6 +499,77 @@ describe('LocalTaskSupervisor OCR worker supervision', () => {
     await fsp.writeFile(path.join(root, 'progress-gate'), 'go');
     expect((await active.settled).ok).toBe(true);
     expect((await second.settled).ok).toBe(true);
+    await supervisor.close();
+  });
+});
+
+function hasFfmpeg(): boolean {
+  try {
+    execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' });
+    execFileSync('ffprobe', ['-version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe.skipIf(!hasFfmpeg())('LocalTaskSupervisor nonzero-offset fixture', () => {
+  it('accepts source PTS from the nonzero-start MPEG-TS fixture as source-relative cues', async () => {
+    const root = tempDir('task-offset-fixture');
+    const input = path.join(root, 'offset.ts');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-nostdin',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=size=64x36:rate=10:duration=10',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-f',
+        'mpegts',
+        '-muxdelay',
+        '0',
+        '-muxpreload',
+        '0',
+        '-output_ts_offset',
+        '11.4',
+        input,
+      ],
+      { stdio: 'ignore' },
+    );
+    const request = await makeRequest(root, {
+      inputPath: input,
+      durationSeconds: 10,
+      width: 64,
+      height: 36,
+    });
+    const worker = await writeWorker(root, 'nonzero-absolute');
+    const supervisor = new LocalTaskSupervisor({
+      taskDir: path.join(root, 'tasks'),
+      workerBin: process.execPath,
+      workerPrefixArgs: [worker],
+      ffmpegBin: process.execPath,
+      ffprobeBin: 'ffprobe',
+    });
+    expect(await supervisor.submitOcr(request).settled).toEqual({
+      ok: true,
+      output: {
+        cues: [
+          { startMs: 1200, endMs: 3200, text: '??', confidence: 0.9 },
+          { startMs: 9400, endMs: 10000, text: '??', confidence: 0.8 },
+        ],
+        framesDecoded: 120,
+        ocrCalls: 2,
+      },
+    });
+    expect(supervisor.list().tasks[0]).toMatchObject({ state: 'completed', errorCode: null });
     await supervisor.close();
   });
 });

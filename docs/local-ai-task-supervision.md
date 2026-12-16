@@ -39,11 +39,18 @@ assets, publish transcripts or add a general orchestration framework; those stay
   ownership marker and are not active tasks; unowned directories with task-like names are left
   untouched. The sweep runs at startup and before a new task is queued (skipping active ids).
   In-memory task history is bounded to the 32 most recent tasks and is not durable across a restart.
-- **Validation.** The worker output JSON is read with a size cap (8 MiB), regular-file check and a
-  cue cap (20,000 cues, 2,000 characters per cue), non-negative positive cue intervals, confidence
-  in 0..1, non-decreasing cue start ordering and cue end within the source duration when known.
-  Malformed, out-of-order or out-of-bounds output becomes `LOCAL_TASK_INVALID_OUTPUT`. Non-zero
-  exits and timeouts become closed failure codes without forwarding worker messages.
+- **Validation and source-relative timing.** The worker preserves exact source PTS values with
+  FFmpeg `-copyts` + `showinfo` (so VFR timing is not derived from frame indexes) and clamps a
+  final partial cue to the probed stream end. The supervisor also probes the source's presentation
+  start through the resolved `ffprobe` binary and normalizes every worker cue to source-relative
+  milliseconds (`0` = first presentation on the asset's playback timeline) before validation and
+  return. Cue ends are bounded by the known source duration on that relative clock while cue
+  starts remain non-negative and ordered. The worker output JSON is read with a size cap (8 MiB),
+  regular-file check and a cue cap (20,000 cues, 2,000 characters per cue), positive cue
+  intervals, confidence in 0..1. A failed timing probe, malformed, out-of-order or out-of-bounds
+  output becomes a closed failure (`LOCAL_TASK_WORKER_FAILED` for a failed probe,
+  `LOCAL_TASK_INVALID_OUTPUT` for bad cues). Non-zero exits and timeouts become closed failure
+  codes without forwarding worker messages.
 - **Task completion confirmation.** A caller may pass `confirmOutput` in the OCR request; it runs
   after worker output validation and before the task is marked `completed`. Returning a failure
   code marks the task `failed` instead, so downstream acquisition failures (empty result, changed
@@ -80,11 +87,13 @@ assets, publish transcripts or add a general orchestration framework; those stay
 ## Tests
 
 - `apps/server/src/local-tasks.test.ts`: real child-process fixture worker verifying normal worker
-  output validation and staging cleanup; progress lines; invalid requests, unavailable worker and
-  missing FFmpeg/FFprobe readiness; failure/malformed output (including unordered and out-of-bounds
-  cues) without leaking stderr; post-worker confirmation failure; cooperative cancel and forced
-  kill; timeout; shared-slot queueing, queued cancellation and full queue; stale staging sweep with
-  ownership validation and active-task protection; authenticated list/cancel routes.
+  output validation and staging cleanup; nonzero source PTS normalization to source-relative cues
+  and retained duration bounds (both a deterministic probe fixture and a real FFmpeg-generated
+  MPEG-TS fixture with a 11.4 s start offset); progress lines; invalid requests, unavailable worker
+  and missing FFmpeg/FFprobe readiness; failure/malformed output (including unordered and
+  out-of-bounds cues) without leaking stderr; post-worker confirmation failure; cooperative cancel
+  and forced kill; timeout; shared-slot queueing, queued cancellation and full queue; stale staging
+  sweep with ownership validation and active-task protection; authenticated list/cancel routes.
 - `apps/web/src/editor/LocalTasksIndicator.test.tsx`: real progress, indeterminate progress,
   popover cancel flow, failed-task message without cancel, and hidden state without API/tasks.
 
