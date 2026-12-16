@@ -63,6 +63,8 @@ describe('EditorShell accessible workspace rendering', () => {
     const html = renderToStaticMarkup(<EditorShell />);
 
     expect(html).toContain('<header class="kator-editor-header">');
+    expect(html).not.toContain('data-tauri-drag-region');
+    expect(html).not.toContain('kator-window-control');
     expect(html).toContain('<main class="kator-center-column" aria-label="Editor workspace">');
     expect(html).toContain('aria-label="Media panel"');
     expect(html).toContain('aria-label="Inspector panel"');

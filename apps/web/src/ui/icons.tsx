@@ -574,6 +574,79 @@ export function CloseIcon({ size = 16, className, style }: IconProps) {
   );
 }
 
+/** Window caption glyphs on a 16x16 grid with generous padding so they never clip. */
+export function MinimizeWindowIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      <path fill="currentColor" d="M2.5 7.5h11v1.25h-11z" />
+    </svg>
+  );
+}
+
+export function MaximizeWindowIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      <path fill="currentColor" fillRule="evenodd" d="M2.5 2.5h11v11h-11v-11zm1.25 1.25v8.5h8.5v-8.5h-8.5z" />
+    </svg>
+  );
+}
+
+export function RestoreWindowIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M5 2.5h8.5V11h-1.25V3.75H5V2.5zM2.5 5H11v8.5H2.5V5zm1.25 1.25v6h6v-6h-6z"
+      />
+    </svg>
+  );
+}
+
+export function CloseWindowIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      <path
+        d="M3 3l10 10M13 3L3 13"
+        stroke="currentColor"
+        strokeWidth="1.25"
+      />
+    </svg>
+  );
+}
+
 export function FolderIcon({ size = 16, className, style }: IconProps) {
   return (
     <Folder

@@ -67,6 +67,9 @@
   --kator-status-danger: #f08a8a;
   --kator-status-danger-bg: #331e1e;
   --kator-status-danger-border: #7a3939;
+  --kator-window-close-hover: #e81123;
+  --kator-window-close-active: #c50f1f;
+  --kator-window-close-fg: #ffffff;
   --kator-status-info: #89bde8;
   --kator-status-info-bg: #1c2833;
   --kator-status-info-border: #385975;

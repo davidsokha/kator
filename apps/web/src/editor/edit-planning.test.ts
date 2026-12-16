@@ -123,7 +123,7 @@ describe('edit planning', () => {
     expect(left.ok && accept(left.commands)['clip-02']?.at).toBe(96);
 
     const right = planMove(view(), 'clip-01', 1000);
-    expect(right.ok && right.preview.start).toBe(24);
+    expect(right.ok && right.preview.start).toBe(1000);
 
     const last = planMove(view(), 'clip-02', 48);
     expect(last.ok && accept(last.commands)['clip-02']?.at).toBe(168);
@@ -132,6 +132,32 @@ describe('edit planning', () => {
       reason: 'This clip cannot move earlier: it already meets the previous clip or the start.',
     });
     expect(planMove(view(), 'clip-01', 0)).toEqual({ ok: false, reason: 'No change.' });
+  });
+
+  it('moves a clip across a neighbour into an earlier open gap', () => {
+    const base = view();
+    const third = {
+      ...base.clips[1]!,
+      id: 'clip-03',
+      label: 'three',
+      startTime: createRationalTime('220', 24, 1),
+      durationTime: createRationalTime('12', 24, 1),
+      sourceIn: createRationalTime('0', 24, 1),
+      sourceOut: createRationalTime('12', 24, 1),
+    };
+    const project = { ...base, clips: [...base.clips, third] };
+    const plan = planMove(project, 'clip-03', -115);
+    expect(plan.ok && plan.preview).toEqual({ start: 105, length: 12 });
+    if (plan.ok) {
+      expect(plan.commands).toEqual([
+        {
+          kind: 'move',
+          clipId: 'clip-03',
+          trackId: 'v1',
+          at: createRationalTime('105', 24, 1),
+        },
+      ]);
+    }
   });
 
   it('splits at a frame strictly inside the clip with a new unique id', () => {

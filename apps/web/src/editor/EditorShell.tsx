@@ -28,7 +28,7 @@ import {
   TerminalIcon,
   UndoIcon,
 } from '../ui/icons.js';
-import { useThemePreference } from '../ui/theme.js';
+import { useThemePreference, type ResolvedTheme } from '../ui/theme.js';
 import {
   Button,
   ContextMenuGroup,
@@ -51,6 +51,8 @@ import {
   type KatorUiToolHandlers,
 } from '../ui/agent-bridge.js';
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
+import { DesktopWindowControls } from './DesktopWindowControls.js';
+import { isDesktopShell } from '../desktop-native.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft } from './CaptionsPanel.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
@@ -61,6 +63,7 @@ import { ExportDialog, type ExportOptions, type ExportState } from './ExportDial
 import type { ListFolder } from './FileBrowser.js';
 import { ImportDialog, type ImportDialogProps } from './ImportDialog.js';
 import { MediaPanel } from './MediaPanel.js';
+import { useMediaTimelineDrag } from './media-timeline-drag.js';
 import type { ClipEditHandlers } from './PreviewTransform.js';
 import { ProjectStart, type ProjectStartProps } from './ProjectStart.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
@@ -333,6 +336,7 @@ interface EditorHeaderProps extends Pick<
   | 'onCancelExport'
 > {
   readonly project: WorkspaceProjectView | null;
+  readonly resolvedTheme: ResolvedTheme;
   readonly sidebarId: string;
   readonly sidebarOpen: boolean;
   readonly inspectorOpen: boolean;
@@ -346,6 +350,7 @@ interface EditorHeaderProps extends Pick<
 /** Memoized, with the tabs below: the shell redraws on every playback step. */
 const EditorHeader = memo(function EditorHeader({
   project,
+  resolvedTheme,
   projects,
   connected = false,
   pendingEdits = 0,
@@ -367,6 +372,7 @@ const EditorHeader = memo(function EditorHeader({
   onToggleInspector,
   onOpenDialog,
 }: EditorHeaderProps) {
+  const desktopShell = isDesktopShell();
   return (
     <ContextMenuGroup<'header'>
       items={(payload) => {
@@ -428,7 +434,10 @@ const EditorHeader = memo(function EditorHeader({
       }}
     >
       <ContextMenuTrigger payload="header">
-        <header className="kator-editor-header">
+        <header
+          className={`kator-editor-header${desktopShell ? ' kator-editor-header--desktop' : ''}`}
+          {...(desktopShell ? { 'data-tauri-drag-region': 'deep' } : {})}
+        >
           <div className="kator-editor-header__left">
             {project || !projects ? (
               <IconButton
@@ -543,6 +552,7 @@ const EditorHeader = memo(function EditorHeader({
                 ? `Exporting ${String(Math.round(exportState.progress * 100))}%`
                 : 'Export'}
             </Button>
+            {desktopShell ? <DesktopWindowControls theme={resolvedTheme} /> : null}
           </div>
         </header>
       </ContextMenuTrigger>
@@ -1109,6 +1119,13 @@ export function EditorShell({
     },
     [onSubmitEdit],
   );
+  const mediaTimelineDrag = useMediaTimelineDrag({
+    project,
+    zoomPxPerSecond: state.timelineZoom,
+    enabled: canSubmitEdits,
+    onSubmitEdit: canSubmitEdits ? submitEdit : undefined,
+    onNotice: setEditNotice,
+  });
   const handleInsertMediaById = useCallback(
     (mediaId: string) => {
       if (!project || !canSubmitEdits) return;
@@ -1373,6 +1390,7 @@ export function EditorShell({
     <div className="kator-editor-shell">
       <EditorHeader
         project={project}
+        resolvedTheme={resolvedTheme}
         projects={projects}
         connected={connected}
         pendingEdits={pendingEdits}
@@ -1460,6 +1478,9 @@ export function EditorShell({
                     onViewModeChange={handleMediaViewModeChange}
                     onSelectMedia={handleSelectMedia}
                     onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
+                    onMediaPointerDown={
+                      canSubmitEdits ? mediaTimelineDrag.onMediaPointerDown : undefined
+                    }
                     onImport={canImport && canSubmitEdits ? handleOpenImport : undefined}
                   />
                 ) : null}
@@ -1634,6 +1655,7 @@ export function EditorShell({
                     onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
                     editingDisabled={!canSubmitEdits}
                     onEditIntent={handleEditIntent}
+                    mediaDropTrackId={mediaTimelineDrag.dropTrackId}
                     notice={editNotice ?? editError}
                   />
                   <AudioLevelMeter
@@ -1706,6 +1728,20 @@ export function EditorShell({
           agentSettings={agentSettings}
         />
       ) : null}
+      <div
+        ref={mediaTimelineDrag.previewRef}
+        className="kator-media-drop-preview"
+        data-active="false"
+        aria-hidden="true"
+      />
+      <div
+        ref={mediaTimelineDrag.ghostRef}
+        className="kator-media-drag-ghost"
+        data-active={mediaTimelineDrag.draggingMedia ? 'true' : 'false'}
+        aria-hidden="true"
+      >
+        {mediaTimelineDrag.draggingMedia?.name ?? ''}
+      </div>
     </div>
   );
 }

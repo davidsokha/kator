@@ -257,7 +257,49 @@ export function planTrimEdge(
   };
 }
 
-/** Moves a clip along its track by `deltaFrames`, stopping at neighbouring clips and zero. */
+/**
+ * The nearest start frame where a clip of `length` frames fits on its track without overlapping
+ * another clip. When the pointer crosses a neighbour, the clip can jump to the next open gap.
+ */
+function nearestFreeStart(
+  project: WorkspaceProjectView,
+  clip: TimelineClipView,
+  length: number,
+  desiredStart: number,
+  timebase: Timebase,
+): number {
+  const occupied = project.clips
+    .filter((other) => other.id !== clip.id && other.trackId === clip.trackId)
+    .map((other) => {
+      const start = toFrames(other.startTime, timebase);
+      return { start, end: start + toFrames(other.durationTime, timebase) };
+    })
+    .sort((a, b) => a.start - b.start);
+  const ranges: { readonly min: number; readonly max: number }[] = [];
+  let cursor = 0;
+  for (const interval of occupied) {
+    const start = Math.max(0, interval.start);
+    const end = Math.max(start, interval.end);
+    if (end <= cursor) continue;
+    if (start - cursor >= length) ranges.push({ min: cursor, max: start - length });
+    cursor = Math.max(cursor, end);
+  }
+  ranges.push({ min: cursor, max: Number.POSITIVE_INFINITY });
+  let best = ranges[0]!.min;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const range of ranges) {
+    if (desiredStart >= range.min && desiredStart <= range.max) return desiredStart;
+    const candidate = desiredStart < range.min ? range.min : range.max;
+    const distance = Math.abs(candidate - desiredStart);
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+/** Moves a clip along its track by `deltaFrames` into free space, jumping over neighbours. */
 export function planMove(
   project: WorkspaceProjectView,
   clipId: string,
@@ -269,12 +311,24 @@ export function planMove(
   const tb = project;
   const f = clipFrames(clip, tb);
   const length = f.sourceOut - f.sourceIn;
-  const { prevEnd, nextStart } = neighbourBounds(project, clip, f, tb);
-  const newStart = clamp(
-    f.start + deltaFrames,
-    Math.min(prevEnd, f.start),
-    Math.max(nextStart - length, f.start),
-  );
+  const end = f.start + length;
+  const overlapsExisting = project.clips.some((other) => {
+    if (other.id === clip.id || other.trackId !== clip.trackId) return false;
+    const start = toFrames(other.startTime, tb);
+    return start < end && start + toFrames(other.durationTime, tb) > f.start;
+  });
+  let newStart: number;
+  if (overlapsExisting) {
+    // Preserve an existing intentional overlap rather than forcing the clip to jump.
+    const { prevEnd, nextStart } = neighbourBounds(project, clip, f, tb);
+    newStart = clamp(
+      f.start + deltaFrames,
+      Math.min(prevEnd, f.start),
+      Math.max(nextStart - length, f.start),
+    );
+  } else {
+    newStart = nearestFreeStart(project, clip, length, f.start + deltaFrames, tb);
+  }
   if (newStart === f.start) {
     if (deltaFrames === 0) return noChange();
     return {
