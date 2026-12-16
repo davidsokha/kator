@@ -19,9 +19,11 @@ assets, publish transcripts or add a general orchestration framework; those stay
   `KATOR_PPOCR_WORKER_BINARY`, the packaged runtime's `workers/` or `bin/` folder, or a built
   checkout target. It is spawned directly (no shell) with the worker's existing CLI contract:
   `--det`, `--rec`, `--dict` and their SHA-256 values, `--input`, `--output`, `--ffmpeg-bin`,
-  `--width`, `--height`, `--threads` and `--cancel-file`. The child receives a minimal environment,
-  not provider credentials or unrelated secrets. A missing worker fails closed with
-  `LOCAL_TASK_WORKER_UNAVAILABLE`.
+  `--ffprobe-bin`, `--width`, `--height`, `--threads` and `--cancel-file`. Both FFmpeg and FFprobe
+  resolve through Kator's runtime-tool resolver (no bare `ffprobe` lookup in packaged runs). The
+  child receives a minimal environment, not provider credentials or unrelated secrets. A missing
+  worker or media tool fails closed with `LOCAL_TASK_WORKER_UNAVAILABLE`; `workerAvailability()`
+  reports `worker-missing`, `ffmpeg-missing` or `ffprobe-missing` without exposing paths.
 - **Progress.** Worker tasks start indeterminate (`progress: null`). A worker may emit
   `KATOR_TASK_PROGRESS <fraction 0..1>` lines on stdout to update progress; no elapsed-time or
   fabricated progress is inferred. The current feasibility worker does not emit these lines yet.
@@ -30,14 +32,22 @@ assets, publish transcripts or add a general orchestration framework; those stay
   and the process tree is force-killed after a bounded grace period if it does not exit. The
   worker's exit code 130 is reported as `LOCAL_TASK_CANCELLED`.
 - **Recovery and publication.** Each task writes only into its own temporary directory under
-  `<stateDir>/local-tasks/task-<random>/`. The directory is always removed on success, failure,
-  timeout or cancellation; no partial output is published. Temporary task directories older than
-  one hour are swept on supervisor startup. In-memory task history is bounded to the 32 most recent
-  tasks and is not durable across a restart.
+  `<stateDir>/local-tasks/task-<random>/` with a `.kator-task.json` ownership marker
+  (`schema: 1`, matching task id). The directory is always removed on success, failure, timeout or
+  cancellation; no partial output is published. Stale recovery sweeps directories older than one
+  hour only when they match the task naming pattern, are real directories, carry a matching
+  ownership marker and are not active tasks; unowned directories with task-like names are left
+  untouched. The sweep runs at startup and before a new task is queued (skipping active ids).
+  In-memory task history is bounded to the 32 most recent tasks and is not durable across a restart.
 - **Validation.** The worker output JSON is read with a size cap (8 MiB), regular-file check and a
-  cue cap (20,000 cues, 2,000 characters per cue, positive non-overlapping-in-time cue bounds,
-  finite 0..1 confidence). Malformed or missing output becomes `LOCAL_TASK_INVALID_OUTPUT`.
-  Non-zero exits and timeouts become closed failure codes without forwarding worker messages.
+  cue cap (20,000 cues, 2,000 characters per cue), non-negative positive cue intervals, confidence
+  in 0..1, non-decreasing cue start ordering and cue end within the source duration when known.
+  Malformed, out-of-order or out-of-bounds output becomes `LOCAL_TASK_INVALID_OUTPUT`. Non-zero
+  exits and timeouts become closed failure codes without forwarding worker messages.
+- **Task completion confirmation.** A caller may pass `confirmOutput` in the OCR request; it runs
+  after worker output validation and before the task is marked `completed`. Returning a failure
+  code marks the task `failed` instead, so downstream acquisition failures (empty result, changed
+  source) never appear as completed tasks.
 - **Timeouts.** The default task timeout scales with source duration using the existing
   `mediaJobTimeoutMs` helper (30 s base plus duration); a timed-out worker is killed and reported as
   `LOCAL_TASK_TIMEOUT`.
@@ -70,10 +80,11 @@ assets, publish transcripts or add a general orchestration framework; those stay
 ## Tests
 
 - `apps/server/src/local-tasks.test.ts`: real child-process fixture worker verifying normal worker
-  output validation and staging cleanup; progress lines; invalid requests and unavailable worker;
-  failure/malformed output without leaking stderr; cooperative cancel and forced kill; timeout;
-  shared-slot queueing, queued cancellation and full queue; stale staging sweep; authenticated
-  list/cancel routes.
+  output validation and staging cleanup; progress lines; invalid requests, unavailable worker and
+  missing FFmpeg/FFprobe readiness; failure/malformed output (including unordered and out-of-bounds
+  cues) without leaking stderr; post-worker confirmation failure; cooperative cancel and forced
+  kill; timeout; shared-slot queueing, queued cancellation and full queue; stale staging sweep with
+  ownership validation and active-task protection; authenticated list/cancel routes.
 - `apps/web/src/editor/LocalTasksIndicator.test.tsx`: real progress, indeterminate progress,
   popover cancel flow, failed-task message without cancel, and hidden state without API/tasks.
 

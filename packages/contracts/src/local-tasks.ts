@@ -22,8 +22,19 @@ export const LOCAL_TASK_ERROR_CODES = [
   'LOCAL_TASK_CANCELLED',
   'LOCAL_TASK_INVALID_OUTPUT',
   'LOCAL_TASK_SOURCE_CHANGED',
+  'LOCAL_TASK_EMPTY_OUTPUT',
 ] as const;
 export type LocalTaskErrorCode = (typeof LOCAL_TASK_ERROR_CODES)[number];
+
+/** Why the native OCR worker cannot be started; closed so UI wording stays controlled. */
+export const OCR_WORKER_PROBLEMS = ['worker-missing', 'ffmpeg-missing', 'ffprobe-missing'] as const;
+export type OcrWorkerProblem = (typeof OCR_WORKER_PROBLEMS)[number];
+
+export interface OcrReadiness {
+  readonly modelInstalled: boolean;
+  readonly workerAvailable: boolean;
+  readonly workerProblem: OcrWorkerProblem | null;
+}
 
 export interface LocalTaskStatus {
   readonly taskId: string;

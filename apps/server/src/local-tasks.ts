@@ -7,6 +7,7 @@ import {
   type LocalTaskErrorCode,
   type LocalTaskStatus,
   type LocalTasksResponse,
+  type OcrWorkerProblem,
 } from '@kator/contracts';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { mediaJobTimeoutMs } from './media-proxy.js';
@@ -29,6 +30,7 @@ const DEFAULT_CANCEL_GRACE_MS = 1_500;
 const STALE_TASK_AGE_MS = 60 * 60 * 1000;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
 const TASK_DIR_PATTERN = /^task-[a-f0-9]{16}$/;
+const TASK_OWNER_FILE = '.kator-task.json';
 const PROGRESS_PATTERN = /^KATOR_TASK_PROGRESS (0(?:\.\d+)?|1(?:\.0+)?)$/;
 
 export interface LocalTaskErrorShape {
@@ -62,6 +64,13 @@ export interface OcrWorkerRequest {
     readonly rec: OcrWorkerModelArtifact;
     readonly dict: OcrWorkerModelArtifact;
   };
+  /**
+   * Optional acquisition-level check run after the worker succeeds and before the task is marked
+   * completed. Returning a code fails the task, so empty output/source changes never look complete.
+   */
+  readonly confirmOutput?:
+    | ((output: OcrWorkerOutput) => LocalTaskErrorCode | null | Promise<LocalTaskErrorCode | null>)
+    | undefined;
 }
 
 export interface OcrWorkerCue {
@@ -93,6 +102,7 @@ export interface LocalTaskSupervisorOptions {
   readonly workerBin?: string | undefined;
   readonly workerPrefixArgs?: readonly string[] | undefined;
   readonly ffmpegBin?: string | undefined;
+  readonly ffprobeBin?: string | undefined;
   /** Overrides the duration-scaled timeout (tests). */
   readonly timeoutMs?: number | undefined;
   readonly cancelGraceMs?: number | undefined;
@@ -103,7 +113,12 @@ interface ResolvedWorker {
   readonly bin: string;
   readonly prefixArgs: readonly string[];
   readonly ffmpegBin: string;
+  readonly ffprobeBin: string;
 }
+
+type WorkerResolution =
+  | { readonly ok: true; readonly worker: ResolvedWorker }
+  | { readonly ok: false; readonly problem: OcrWorkerProblem };
 
 type WorkerRunResult =
   | { readonly kind: 'ok'; readonly output: OcrWorkerOutput }
@@ -151,14 +166,52 @@ function workerExecutableName(): string {
   return process.platform === 'win32' ? 'kator-ppocrv6-worker.exe' : 'kator-ppocrv6-worker';
 }
 
-function sweepStaleTaskDirs(taskDir: string, nowMs: number): void {
+function isExecutableAvailable(bin: string): boolean {
+  if (path.isAbsolute(bin) || bin.includes('/') || bin.includes('\\')) return isExistingFile(bin);
+  const pathValue = process.env['PATH'] ?? process.env['Path'] ?? '';
+  const extensions =
+    process.platform === 'win32'
+      ? ['', ...(process.env['PATHEXT'] ?? '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean)]
+      : [''];
+  for (const directory of pathValue.split(path.delimiter)) {
+    if (!directory) continue;
+    for (const extension of extensions) {
+      if (isExistingFile(path.join(directory, `${bin}${extension}`))) return true;
+    }
+  }
+  return false;
+}
+
+function isOwnedTaskDirectory(directory: string, taskId: string): boolean {
+  const markerPath = path.join(directory, TASK_OWNER_FILE);
+  try {
+    const markerStat = fs.lstatSync(markerPath);
+    if (!markerStat.isFile() || markerStat.isSymbolicLink() || markerStat.size > 1024) {
+      return false;
+    }
+    const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8')) as unknown;
+    if (!marker || typeof marker !== 'object' || Array.isArray(marker)) return false;
+    const record = marker as Record<string, unknown>;
+    return record['schema'] === 1 && record['taskId'] === taskId;
+  } catch {
+    return false;
+  }
+}
+
+function sweepStaleTaskDirs(
+  taskDir: string,
+  nowMs: number,
+  activeTaskIds: ReadonlySet<string>,
+): void {
   try {
     for (const entry of fs.readdirSync(taskDir, { withFileTypes: true })) {
       if (!entry.isDirectory() || !TASK_DIR_PATTERN.test(entry.name)) continue;
+      if (activeTaskIds.has(entry.name)) continue;
       const full = path.join(taskDir, entry.name);
       try {
         const stat = fs.lstatSync(full);
         if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
+        if (!isOwnedTaskDirectory(full, entry.name)) continue;
         if (nowMs - stat.mtimeMs > STALE_TASK_AGE_MS) {
           fs.rmSync(full, { recursive: true, force: true });
         }
@@ -202,7 +255,7 @@ function clampCueInt(value: unknown): number | null {
   return value;
 }
 
-function parseWorkerOutput(raw: unknown): OcrWorkerOutput {
+function parseWorkerOutput(raw: unknown, durationSeconds: number | null): OcrWorkerOutput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
   }
@@ -217,7 +270,9 @@ function parseWorkerOutput(raw: unknown): OcrWorkerOutput {
   if (!Array.isArray(rawCues) || rawCues.length > MAX_CUES) {
     throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
   }
+  const maxEndMs = durationSeconds === null ? null : Math.ceil(durationSeconds * 1000);
   const cues: OcrWorkerCue[] = [];
+  let previousStartMs: number | null = null;
   for (const item of rawCues) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
@@ -231,6 +286,8 @@ function parseWorkerOutput(raw: unknown): OcrWorkerOutput {
       startMs === null ||
       endMs === null ||
       endMs <= startMs ||
+      (previousStartMs !== null && startMs < previousStartMs) ||
+      (maxEndMs !== null && endMs > maxEndMs) ||
       typeof text !== 'string' ||
       text.length === 0 ||
       text.length > MAX_CUE_TEXT_LENGTH ||
@@ -241,6 +298,7 @@ function parseWorkerOutput(raw: unknown): OcrWorkerOutput {
     ) {
       throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
     }
+    previousStartMs = startMs;
     cues.push({ startMs, endMs, text, confidence });
   }
   return { cues, framesDecoded, ocrCalls };
@@ -251,6 +309,7 @@ export class LocalTaskSupervisor {
   readonly #workerBin: string | undefined;
   readonly #workerPrefixArgs: readonly string[];
   readonly #ffmpegBin: string | undefined;
+  readonly #ffprobeBin: string | undefined;
   readonly #timeoutMs: number | undefined;
   readonly #cancelGraceMs: number;
   readonly #now: () => Date;
@@ -262,11 +321,24 @@ export class LocalTaskSupervisor {
     this.#workerBin = options.workerBin;
     this.#workerPrefixArgs = options.workerPrefixArgs ?? [];
     this.#ffmpegBin = options.ffmpegBin;
+    this.#ffprobeBin = options.ffprobeBin;
     this.#timeoutMs = options.timeoutMs;
     this.#cancelGraceMs = options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
     this.#now = options.now ?? (() => new Date());
     fs.mkdirSync(this.taskDir, { recursive: true, mode: 0o700 });
-    sweepStaleTaskDirs(this.taskDir, this.#now().getTime());
+    this.#sweepStaleTasks();
+  }
+
+  /** Whether the native OCR worker and its media-tool dependencies can be started. */
+  workerAvailability(): { readonly available: boolean; readonly problem: OcrWorkerProblem | null } {
+    const resolved = this.#tryResolveWorker();
+    return resolved.ok
+      ? { available: true, problem: null }
+      : { available: false, problem: resolved.problem };
+  }
+
+  #sweepStaleTasks(): void {
+    sweepStaleTaskDirs(this.taskDir, this.#now().getTime(), this.#active);
   }
 
   /** Recent tasks, newest first. The map is small and bounded; no task payload is exposed. */
@@ -310,6 +382,7 @@ export class LocalTaskSupervisor {
   submitOcr(request: OcrWorkerRequest): OcrTaskHandle {
     const normalized = this.#validateRequest(request);
     const worker = this.#resolveWorker();
+    this.#sweepStaleTasks();
     const taskId = `task-${randomBytes(8).toString('hex')}`;
     let resolveSettled!: (outcome: OcrTaskOutcome) => void;
     const settled = new Promise<OcrTaskOutcome>((resolve) => {
@@ -377,6 +450,9 @@ export class LocalTaskSupervisor {
     ) {
       throw invalid();
     }
+    if (request.confirmOutput !== undefined && typeof request.confirmOutput !== 'function') {
+      throw invalid();
+    }
     const threads = request.threads ?? DEFAULT_THREADS;
     if (!Number.isInteger(threads) || threads < 1 || threads > 64) throw invalid();
     for (const model of [request.models.det, request.models.rec, request.models.dict]) {
@@ -393,20 +469,15 @@ export class LocalTaskSupervisor {
     return { ...request, threads };
   }
 
-  #resolveWorker(): ResolvedWorker {
-    const unavailable = () =>
-      new LocalTaskError(
-        'LOCAL_TASK_WORKER_UNAVAILABLE',
-        'The local OCR worker is not available on this computer.',
-      );
+  #tryResolveWorker(): WorkerResolution {
     let bin: string | null = null;
     if (this.#workerBin !== undefined) {
-      if (!isAbsoluteExistingFile(this.#workerBin)) throw unavailable();
+      if (!isAbsoluteExistingFile(this.#workerBin)) return { ok: false, problem: 'worker-missing' };
       bin = this.#workerBin;
     } else {
       const override = process.env['KATOR_PPOCR_WORKER_BINARY']?.trim();
       if (override) {
-        if (!isAbsoluteExistingFile(override)) throw unavailable();
+        if (!isAbsoluteExistingFile(override)) return { ok: false, problem: 'worker-missing' };
         bin = override;
       } else {
         const root = resolveRuntimeRoot();
@@ -420,14 +491,47 @@ export class LocalTaskSupervisor {
         bin = candidates.find(isExistingFile) ?? null;
       }
     }
-    if (!bin) throw unavailable();
+    if (!bin) return { ok: false, problem: 'worker-missing' };
     let ffmpegBin: string;
-    try {
-      ffmpegBin = this.#ffmpegBin ?? resolveRuntimeTool('ffmpeg');
-    } catch {
-      throw unavailable();
+    if (this.#ffmpegBin !== undefined) {
+      if (!isExecutableAvailable(this.#ffmpegBin)) return { ok: false, problem: 'ffmpeg-missing' };
+      ffmpegBin = this.#ffmpegBin;
+    } else {
+      try {
+        ffmpegBin = resolveRuntimeTool('ffmpeg');
+      } catch {
+        return { ok: false, problem: 'ffmpeg-missing' };
+      }
+      if (!isExecutableAvailable(ffmpegBin)) return { ok: false, problem: 'ffmpeg-missing' };
     }
-    return { bin, prefixArgs: this.#workerPrefixArgs, ffmpegBin };
+    let ffprobeBin: string;
+    if (this.#ffprobeBin !== undefined) {
+      if (!isExecutableAvailable(this.#ffprobeBin))
+        return { ok: false, problem: 'ffprobe-missing' };
+      ffprobeBin = this.#ffprobeBin;
+    } else {
+      try {
+        ffprobeBin = resolveRuntimeTool('ffprobe');
+      } catch {
+        return { ok: false, problem: 'ffprobe-missing' };
+      }
+      if (!isExecutableAvailable(ffprobeBin)) return { ok: false, problem: 'ffprobe-missing' };
+    }
+    return {
+      ok: true,
+      worker: { bin, prefixArgs: this.#workerPrefixArgs, ffmpegBin, ffprobeBin },
+    };
+  }
+
+  #resolveWorker(): ResolvedWorker {
+    const resolved = this.#tryResolveWorker();
+    if (!resolved.ok) {
+      throw new LocalTaskError(
+        'LOCAL_TASK_WORKER_UNAVAILABLE',
+        'The local OCR worker is not available on this computer.',
+      );
+    }
+    return resolved.worker;
   }
 
   // ---- lifecycle ---------------------------------------------------------------------------
@@ -519,6 +623,11 @@ export class LocalTaskSupervisor {
       await fsp.mkdir(workDir, { recursive: false, mode: 0o700 });
       record.workDir = workDir;
       record.cancelFile = cancelFile;
+      fs.writeFileSync(
+        path.join(workDir, TASK_OWNER_FILE),
+        `${JSON.stringify({ schema: 1, taskId: record.id }, null, 2)}\n`,
+        { encoding: 'utf8', mode: 0o600 },
+      );
       if (cancellationRequested(record)) {
         return { kind: 'cancelled' };
       }
@@ -542,6 +651,8 @@ export class LocalTaskSupervisor {
         outputPath,
         '--ffmpeg-bin',
         worker.ffmpegBin,
+        '--ffprobe-bin',
+        worker.ffprobeBin,
         '--width',
         String(record.request.width),
         '--height',
@@ -638,7 +749,16 @@ export class LocalTaskSupervisor {
         };
       }
       if (exit.code !== 0) return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
-      const output = await this.#readWorkerOutput(outputPath);
+      const output = await this.#readWorkerOutput(outputPath, record.request.durationSeconds);
+      if (record.request.confirmOutput) {
+        let problem: LocalTaskErrorCode | null;
+        try {
+          problem = await record.request.confirmOutput(output);
+        } catch {
+          return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+        }
+        if (problem) return { kind: 'failed', code: problem };
+      }
       return { kind: 'ok', output };
     } catch (error) {
       if (cancellationRequested(record)) {
@@ -658,7 +778,10 @@ export class LocalTaskSupervisor {
     }
   }
 
-  async #readWorkerOutput(outputPath: string): Promise<OcrWorkerOutput> {
+  async #readWorkerOutput(
+    outputPath: string,
+    durationSeconds: number | null,
+  ): Promise<OcrWorkerOutput> {
     let stat: fs.Stats;
     try {
       stat = await fsp.lstat(outputPath);
@@ -674,7 +797,7 @@ export class LocalTaskSupervisor {
     } catch {
       throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
     }
-    return parseWorkerOutput(raw);
+    return parseWorkerOutput(raw, durationSeconds);
   }
 
   #requestRuntimeCancel(record: TaskRecord): void {

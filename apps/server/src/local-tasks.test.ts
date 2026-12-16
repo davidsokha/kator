@@ -88,6 +88,17 @@ if (mode === 'invalid-output') {
   fs.writeFileSync(output, '{"status":"ok","frames_decoded":0,"ocr_calls":0,"cues":[]}');
   process.exit(0);
 }
+if (mode === 'unordered') {
+  writeOutput([
+    { start_ms: 2000, end_ms: 3000, text: 'second', confidence: 0.9 },
+    { start_ms: 1000, end_ms: 1500, text: 'first', confidence: 0.9 },
+  ]);
+  process.exit(0);
+}
+if (mode === 'out-of-bounds') {
+  writeOutput([{ start_ms: 19000, end_ms: 21000, text: 'late', confidence: 0.9 }]);
+  process.exit(0);
+}
 if (mode === 'slow-cancel') {
   const timer = setInterval(() => {
     if (fs.existsSync(cancelFile)) {
@@ -126,6 +137,7 @@ function supervisorFor(
     workerBin: process.execPath,
     workerPrefixArgs: [workerScript],
     ffmpegBin: process.execPath,
+    ffprobeBin: process.execPath,
     ...options,
   });
 }
@@ -207,11 +219,40 @@ describe('LocalTaskSupervisor OCR worker supervision', () => {
       taskDir: path.join(root, 'tasks-missing'),
       workerBin: path.join(root, 'missing-worker.exe'),
       ffmpegBin: process.execPath,
+      ffprobeBin: process.execPath,
     });
     expect(() => missing.submitOcr(request)).toThrow(
       expect.objectContaining({ code: 'LOCAL_TASK_WORKER_UNAVAILABLE' }),
     );
+    expect(missing.workerAvailability()).toEqual({ available: false, problem: 'worker-missing' });
     await missing.close();
+
+    const noFfmpeg = new LocalTaskSupervisor({
+      taskDir: path.join(root, 'tasks-no-ffmpeg'),
+      workerBin: process.execPath,
+      workerPrefixArgs: [worker],
+      ffmpegBin: path.join(root, 'missing-ffmpeg.exe'),
+      ffprobeBin: process.execPath,
+    });
+    expect(noFfmpeg.workerAvailability()).toEqual({
+      available: false,
+      problem: 'ffmpeg-missing',
+    });
+    await noFfmpeg.close();
+
+    const noFfprobe = new LocalTaskSupervisor({
+      taskDir: path.join(root, 'tasks-no-ffprobe'),
+      workerBin: process.execPath,
+      workerPrefixArgs: [worker],
+      ffmpegBin: process.execPath,
+      ffprobeBin: path.join(root, 'missing-ffprobe.exe'),
+    });
+    expect(noFfprobe.workerAvailability()).toEqual({
+      available: false,
+      problem: 'ffprobe-missing',
+    });
+    await noFfprobe.close();
+    expect(supervisor.workerAvailability()).toEqual({ available: true, problem: null });
   });
 
   it('fails closed for worker failures and malformed output without leaking stderr', async () => {
@@ -232,6 +273,35 @@ describe('LocalTaskSupervisor OCR worker supervision', () => {
       errorCode: 'LOCAL_TASK_INVALID_OUTPUT',
     });
     await invalid.close();
+
+    for (const mode of ['unordered', 'out-of-bounds']) {
+      const malformed = supervisorFor(root, await writeWorker(root, mode));
+      expect(await malformed.submitOcr(request).settled).toEqual({
+        ok: false,
+        errorCode: 'LOCAL_TASK_INVALID_OUTPUT',
+      });
+      expect(malformed.list().tasks[0]).toMatchObject({
+        state: 'failed',
+        errorCode: 'LOCAL_TASK_INVALID_OUTPUT',
+      });
+      await malformed.close();
+    }
+  });
+
+  it('fails the task when post-worker confirmation rejects the result', async () => {
+    const root = tempDir('task-confirm');
+    const request = await makeRequest(root);
+    const supervisor = supervisorFor(root, await writeWorker(root, 'success'));
+    const outcome = await supervisor.submitOcr({
+      ...request,
+      confirmOutput: () => 'LOCAL_TASK_EMPTY_OUTPUT',
+    }).settled;
+    expect(outcome).toEqual({ ok: false, errorCode: 'LOCAL_TASK_EMPTY_OUTPUT' });
+    expect(supervisor.list().tasks[0]).toMatchObject({
+      state: 'failed',
+      errorCode: 'LOCAL_TASK_EMPTY_OUTPUT',
+    });
+    await supervisor.close();
   });
 
   it('cancels a running worker through its cancel file and cleans staging', async () => {
@@ -310,25 +380,67 @@ describe('LocalTaskSupervisor OCR worker supervision', () => {
     await supervisor.close();
   });
 
-  it('sweeps only stale task staging directories on startup', async () => {
+  it('sweeps only stale owned task staging directories on startup', async () => {
     const root = tempDir('task-stale');
     const taskDir = path.join(root, 'tasks');
     const stale = path.join(taskDir, 'task-0123456789abcdef');
     const fresh = path.join(taskDir, 'task-fedcba9876543210');
+    const unowned = path.join(taskDir, 'task-aaaaaaaaaaaaaaaa');
+    for (const [dir, id] of [
+      [stale, 'task-0123456789abcdef'],
+      [fresh, 'task-fedcba9876543210'],
+    ] as const) {
+      await fsp.mkdir(dir, { recursive: true });
+      await fsp.writeFile(
+        path.join(dir, '.kator-task.json'),
+        JSON.stringify({ schema: 1, taskId: id }),
+      );
+    }
     await fsp.mkdir(path.join(stale, 'nested'), { recursive: true });
     await fsp.writeFile(path.join(stale, 'nested', 'partial.json'), '{}');
-    await fsp.mkdir(fresh, { recursive: true });
+    await fsp.mkdir(unowned, { recursive: true });
+    await fsp.writeFile(path.join(unowned, 'notes.txt'), 'not owned by Kator');
     const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
     await fsp.utimes(stale, old, old);
+    await fsp.utimes(unowned, old, old);
     const worker = await writeWorker(root, 'success');
     const supervisor = new LocalTaskSupervisor({
       taskDir,
       workerBin: process.execPath,
       workerPrefixArgs: [worker],
       ffmpegBin: process.execPath,
+      ffprobeBin: process.execPath,
     });
     expect(fs.existsSync(stale)).toBe(false);
     expect(fs.existsSync(fresh)).toBe(true);
+    expect(fs.readFileSync(path.join(unowned, 'notes.txt'), 'utf8')).toBe('not owned by Kator');
+    await supervisor.close();
+  });
+
+  it('protects active task directories when stale recovery runs', async () => {
+    const root = tempDir('task-active-stale');
+    const request = await makeRequest(root);
+    const worker = await writeWorker(root, 'progress');
+    const supervisor = supervisorFor(root, worker);
+    const active = supervisor.submitOcr(request);
+    const activeDir = path.join(root, 'tasks', active.task.taskId);
+    await waitFor(() => fs.existsSync(path.join(activeDir, '.kator-task.json')));
+    const staleDir = path.join(root, 'tasks', 'task-0123456789abcdef');
+    await fsp.mkdir(staleDir, { recursive: true });
+    await fsp.writeFile(
+      path.join(staleDir, '.kator-task.json'),
+      JSON.stringify({ schema: 1, taskId: 'task-0123456789abcdef' }),
+    );
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await fsp.utimes(activeDir, old, old);
+    await fsp.utimes(staleDir, old, old);
+
+    const second = supervisor.submitOcr(request);
+    expect(fs.existsSync(staleDir)).toBe(false);
+    expect(fs.existsSync(activeDir)).toBe(true);
+    await fsp.writeFile(path.join(root, 'progress-gate'), 'go');
+    expect((await active.settled).ok).toBe(true);
+    expect((await second.settled).ok).toBe(true);
     await supervisor.close();
   });
 });
