@@ -36,6 +36,8 @@ function errorDetail(code: LocalTaskErrorCode | null): string {
       return 'The worker returned results Kator could not read.';
     case 'LOCAL_TASK_SOURCE_CHANGED':
       return 'The source file changed while it was being read.';
+    case 'LOCAL_TASK_STORAGE_UNAVAILABLE':
+      return 'The transcript could not be saved on this computer.';
     case 'LOCAL_TASK_EMPTY_OUTPUT':
       return 'The worker found no subtitle text.';
     case 'LOCAL_TASK_INVALID_REQUEST':

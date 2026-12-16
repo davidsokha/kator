@@ -97,7 +97,7 @@ Two source classes feed the same transcript record.
 | ASS/SSA | `[Events]` `Dialogue` lines: timing and text | Columns follow the `Format:` line. Override blocks `{...}` are removed; `\N`, `\n`, `\h` become line break or space. Text inside drawing mode (`\p`) is vector data and is never emitted as dialogue. `Comment:` lines are not cues. Styles, layers, margins, effects, `[Fonts]` and `[Graphics]` sections are not interpreted, decoded or written to disk. Nothing referenced is fetched or evaluated. The report lists counts of each ignored construct and states that ASS fidelity is not claimed. |
 | Embedded text | FFmpeg extraction as above | SRT/WebVTT output only. |
 | PGS / VobSub / other bitmap | Explicit unsupported-format response | |
-| Burned-in | Deferred | OCR research B. |
+| Burned-in | OCR with installed `PP-OCRv6 Small` (PR C) | The native worker scans the bottom subtitle band; fixed region, approximate display timing, review before adding. Accuracy and low-profile hardware qualification remain open. |
 
 Bounds (initial, adjustable with evidence): file size, cue count, cue text length and line count are capped; exceeding a cap refuses or reports truncation explicitly. Encoding: UTF-8 (with or without BOM) and UTF-16 with BOM only, as the existing `decodeSubtitleFile` does (it currently lives in the web package; M1-C moves the shared decoder to where the server can use it without changing its behavior). Other encodings are refused with a message, never guessed.
 
@@ -115,6 +115,7 @@ Text handling: normalize only line endings; remove NUL and other C0 control char
 - **Offsets.** An optional signed `RationalTime` offset (at most a day either way) is added exactly. A cue that would start before zero is dropped and counted, not clamped.
 - **Not in M1-C:** no UI and no file picker for subtitle files (the existing browser lists media only; the route accepts a path inside the authorized folders), no review overlay, no caption application, no language detection, no diagnostics events.
 - **Finding for the owner:** `.mkv`, `.avi` and `.ts` are not importable media types today (`SUPPORTED_MEDIA`: mp4, webm, mov, mp3, wav, m4a, jpg, jpeg, png, webp). Many raw drama sources are MKV with several subtitle tracks. Embedded acquisition works on any asset that is registered; whether to add MKV import (and its preview, proxy and export implications) is a separate decision, not made here.
+- **Burned-in subtitle OCR (PR C, under ADR-LA-01):** `POST /api/projects/<id>/transcripts` also accepts `{assetId, source:{kind:'ocr', language?}}` for a registered video whose verified `pp-ocrv6-small` model is installed and whose native `kator-ppocrv6-worker` binary is available. `apps/server/src/ocr-acquisition.ts` resolves the installed, owned model artifacts, reads the video's display dimensions from the stream inventory (floored to even sizes), and submits one OCR job to the supervised shared task slot. The worker reads the existing bottom subtitle band (0.72–0.96 of height at 10 FPS); no drag region or sample-test UI is added yet. Validated worker cues become an immutable `SourceTranscript` with `origin.kind:'ocr'`, engine/parser versions, model digests, `timePrecision` 1000/1 and a note that timing reflects on-screen appearance. The UI adds **Read burned-in subtitles** in the existing Transcript panel, shows whether the model is installed, and stores no partial transcript on failure/cancellation. New closed codes are `OCR_MODEL_NOT_INSTALLED`, `OCR_SOURCE_UNSUPPORTED`, `OCR_WORKER_UNAVAILABLE`, `OCR_QUEUE_FULL`, `OCR_FAILED`, `OCR_TIMEOUT`, `OCR_CANCELLED`, `OCR_INVALID_OUTPUT`, `OCR_SOURCE_CHANGED` and `OCR_NO_CUES`. The worker binary is not bundled by the runtime packager in this slice; missing binary fails closed. See [local OCR integration](local-ai-ocr.md).
 
 ## 5. Source transcript contract (M1-C/M1-E, proposed)
 
@@ -131,7 +132,13 @@ interface SourceTranscript {
     | { kind: 'external-file'; fileSha256: string; format: 'srt' | 'vtt' | 'ass'; offset: RationalTime | null }
     | { kind: 'embedded'; extractor: string; extractorVersion: string }
     | { kind: 'asr'; /* reserved, research A */ }
-    | { kind: 'ocr'; /* reserved, research B */ };
+    | {
+        kind: 'ocr';
+        engine: 'kator-ppocrv6-worker';
+        engineVersion: string;
+        parserVersion: string;
+        model: { id: 'pp-ocrv6-small'; detSha256: string; recSha256: string; dictSha256: string };
+      };
   language: { tag: string | null; basis: 'container-tag' | 'file-declared' | 'user' }; // never inferred
   timePrecision: { rateNumerator: number; rateDenominator: number }; // e.g. 1000/1 for SRT
   cues: Array<{

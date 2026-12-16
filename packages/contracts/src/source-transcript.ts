@@ -28,6 +28,18 @@ export type TranscriptOrigin =
       /** Version token FFmpeg reported, or null when it could not be read. */
       readonly extractorVersion: string | null;
       readonly parserVersion: string;
+    }
+  | {
+      readonly kind: 'ocr';
+      readonly engine: 'kator-ppocrv6-worker';
+      readonly engineVersion: string;
+      readonly parserVersion: string;
+      readonly model: {
+        readonly id: 'pp-ocrv6-small';
+        readonly detSha256: string;
+        readonly recSha256: string;
+        readonly dictSha256: string;
+      };
     };
 
 export interface TranscriptLanguage {
@@ -101,6 +113,18 @@ export const SUBTITLE_ACQUISITION_ERROR_CODES = [
   'SUBTITLE_STREAM_UNSUPPORTED',
   'SUBTITLE_EXTRACTION_FAILED',
   'SUBTITLE_EXTRACTION_TIMEOUT',
+  'OCR_MODEL_NOT_INSTALLED',
+  'OCR_SOURCE_UNSUPPORTED',
+  'OCR_WORKER_UNAVAILABLE',
+  'OCR_QUEUE_FULL',
+  'OCR_FAILED',
+  'OCR_TIMEOUT',
+  'OCR_CANCELLED',
+  'OCR_INVALID_OUTPUT',
+  'OCR_SOURCE_CHANGED',
+  'OCR_NO_CUES',
+  /** A transcript could not be durably stored; acquisition reports failure, not success. */
+  'TRANSCRIPT_STORAGE_UNAVAILABLE',
 ] as const;
 
 export type SubtitleAcquisitionErrorCode = (typeof SUBTITLE_ACQUISITION_ERROR_CODES)[number];

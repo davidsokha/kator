@@ -54,7 +54,9 @@ assets, publish transcripts or add a general orchestration framework; those stay
 - **Task completion confirmation.** A caller may pass `confirmOutput` in the OCR request; it runs
   after worker output validation and before the task is marked `completed`. Returning a failure
   code marks the task `failed` instead, so downstream acquisition failures (empty result, changed
-  source) never appear as completed tasks.
+  source, transcript construction or storage failure) never appear as completed tasks.
+  `LOCAL_TASK_STORAGE_UNAVAILABLE` is the closed code for failed transcript persistence before
+  completion.
 - **Timeouts.** The default task timeout scales with source duration using the existing
   `mediaJobTimeoutMs` helper (30 s base plus duration); a timed-out worker is killed and reported as
   `LOCAL_TASK_TIMEOUT`.
