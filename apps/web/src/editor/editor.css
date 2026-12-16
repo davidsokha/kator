@@ -680,6 +680,12 @@
   background-color: transparent;
 }
 
+/* Preloaded next clip in the other playback slot; hidden until its cut swaps slots. */
+.kator-preview-video--standby {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* Fixed zooms are true scales of the stage's pixels; the monitor scrolls when they overflow. */
 .kator-preview-stage--fixed {
   width: var(--kator-stage-px);
