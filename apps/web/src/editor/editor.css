@@ -1168,6 +1168,18 @@
   contain: layout style;
 }
 
+/* The ruler-wide box a lane positions its clips in. Empty space in it belongs to the lane. */
+.kator-timeline-track-clips {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.kator-timeline-track-clips .kator-timeline-clip {
+  pointer-events: auto;
+}
+
 .kator-timeline-clip {
   position: absolute;
   top: 3px;
