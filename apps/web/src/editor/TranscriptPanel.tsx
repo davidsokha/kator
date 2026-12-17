@@ -1487,15 +1487,10 @@ export function TranscriptPanel({
                         ? ` · ${t('transcript.summarySkipped', { count: application.rejected })}`
                         : ''}
                     </p>
-                    {application.unreviewed > 0 ? (
-                      <p className="kator-inspector-hint">{t('transcript.reviewedHint')}</p>
-                    ) : null}
-                    {application.candidates.some((item) => item.notes.length > 0) ? (
-                      <p className="kator-inspector-hint">{t('transcript.roundingHint')}</p>
-                    ) : null}
-                    {application.leftOut.length > 0 ? (
+                    {!applyNotice && application.leftOut.length > 0 ? (
                       <Notice tone="warning">
-                        {tPlural('transcript.leftOut', application.leftOut.length)}
+                        {application.leftOut.length} lines skipped (unsupported characters) — edit
+                        in Review to include.
                       </Notice>
                     ) : null}
                     {application.result.rejected.length > 0 ? (

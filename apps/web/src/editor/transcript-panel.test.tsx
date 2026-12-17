@@ -316,11 +316,7 @@ describe('TranscriptPanel', () => {
     const section = screen.getByRole('region', { name: 'Add to subtitles' });
     expect(within(section).getByText(/2 subtitles would be added/)).toBeTruthy();
     expect(within(section).queryByText(/not reviewed yet/)).toBeNull();
-    expect(
-      within(section).getByText(
-        /Review is optional\. Lines are added as read unless you mark them Skip\./,
-      ),
-    ).toBeTruthy();
+    expect(within(section).getByText('2 subtitles would be added')).toBeTruthy();
     const action = section.querySelector('.kator-btn--primary') as HTMLButtonElement;
     expect(action.textContent).toBe('Add 2 subtitles');
     expect(action.disabled).toBe(false);
