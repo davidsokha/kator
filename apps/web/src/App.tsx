@@ -1757,6 +1757,7 @@ export function App() {
       void client
         .startExport(projectSnap.metadata.projectId, projectSnap.metadata.activeRevision, {
           ...(outputFilename ? { outputFilename } : {}),
+          ...(options.outputDirectory ? { outputDirectory: options.outputDirectory } : {}),
           ...(options.range ? { range: options.range } : {}),
         })
         .then((job) => {
@@ -1904,6 +1905,7 @@ export function App() {
       uiBridgeRegistry={uiBridgeRegistry}
       uiClientId={uiClientId}
       exportState={exportState}
+      defaultExportDirectory={projectSnap?.exportDirectory}
       onExport={
         client &&
         projectSnap &&

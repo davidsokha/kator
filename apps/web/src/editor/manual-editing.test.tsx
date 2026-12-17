@@ -215,6 +215,17 @@ describe('timeline drag editing', () => {
     expect(boxes.map((box) => box.compact)).toEqual([null, 'true', 'true', null]);
   });
 
+  it('clears selection from empty timeline space without clearing when a clip is clicked', () => {
+    const onClearSelection = vi.fn();
+    renderTimeline({ onClearSelection });
+    fireEvent.click(clipButton('one'));
+    expect(onClearSelection).not.toHaveBeenCalled();
+
+    fireEvent.click(document.querySelector('.kator-timeline-canvas')!);
+    fireEvent.click(document.querySelector('.kator-timeline-track-lane')!);
+    expect(onClearSelection).toHaveBeenCalledTimes(2);
+  });
+
   it('shows a refused edit on the timeline', () => {
     renderTimeline({ notice: 'The edit was not applied because a lock protects it.' });
     expect(document.querySelector('.kator-timeline-notice')?.textContent).toContain(

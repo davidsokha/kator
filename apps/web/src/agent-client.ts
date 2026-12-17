@@ -40,6 +40,8 @@ export interface ProjectSnapshotResponse {
   /** Models and reasoning levels reported by the server for its available providers. */
   readonly providerCatalog?: readonly ProviderCatalogEntry[];
   readonly unreconciledJournals: readonly RecoveryJournalRecord[];
+  /** The project's default folder for finished MP4 exports. */
+  readonly exportDirectory?: string;
 }
 
 export interface SessionSnapshotResponse {
@@ -495,11 +497,16 @@ export class KatorAgentRpcClient {
   startExport(
     projectId: string,
     baseRevision: string,
-    options: { readonly outputFilename?: string; readonly range?: ExportRange } = {},
+    options: {
+      readonly outputFilename?: string;
+      readonly outputDirectory?: string;
+      readonly range?: ExportRange;
+    } = {},
   ): Promise<ExportJobResponse> {
     return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/export`, {
       baseRevision,
       ...(options.outputFilename ? { outputFilename: options.outputFilename } : {}),
+      ...(options.outputDirectory ? { outputDirectory: options.outputDirectory } : {}),
       ...(options.range ? { range: options.range } : {}),
     });
   }

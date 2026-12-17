@@ -134,7 +134,7 @@ export const EN_MESSAGES = {
 
   // Project start & file browser
   'start.newProject': 'New project',
-  'start.defaultProjectName': 'New Project 01',
+  'start.defaultProjectName': 'New Project',
   'start.name': 'Name',
   'start.projectNameAria': 'Project name',
   'start.projectNamePlaceholder': 'Episode 1 reel',
@@ -157,6 +157,7 @@ export const EN_MESSAGES = {
   'native.pickSubtitleTitle': 'Choose a subtitle file',
   'native.pickSubtitleFilter': 'Subtitles',
   'native.pickModelFolderTitle': 'Choose a local model package folder',
+  'native.pickExportFolderTitle': 'Choose export save location',
   'native.pickProjectTitle': 'Open Kator project folder',
   'browser.drive': 'Drive',
   'browser.upOneFolder': 'Up one folder',
@@ -194,6 +195,13 @@ export const EN_MESSAGES = {
   'export.action': 'Export',
   'export.download': 'Download',
   'export.fileName': 'File name',
+  'export.saveLocation': 'Save location',
+  'export.chooseFolder': 'Choose folder',
+  'export.chooseFolderTitle': 'Choose export folder',
+  'export.useFolder': 'Use this folder',
+  'export.defaultSaveLocation': 'Kator exports folder',
+  'export.openFolder': 'Open folder',
+  'export.openFolderDesktopOnly': 'Open folder is available in the Kator desktop app.',
   'export.rangeLabel': 'Export range',
   'export.partAria': 'Part to export',
   'export.wholeTimeline': 'Whole timeline',
@@ -226,6 +234,8 @@ export const EN_MESSAGES = {
   'export.error.INSUFFICIENT_DISK_SPACE':
     'There is not enough free disk space. Free some and try again.',
   'export.error.EXPORT_FILE_EXISTS': 'A file with this name already exists. Choose another name.',
+  'export.error.EXPORT_DIRECTORY_INVALID':
+    'The save location is not available. Choose an existing folder.',
   'export.error.EXPORT_ALREADY_RUNNING':
     'Another export is still running. Wait for it or cancel it.',
   'export.error.STALE_REVISION': 'The project changed while the export was starting. Try again.',
@@ -314,8 +324,6 @@ export const EN_MESSAGES = {
   'timeline.zoomAria': 'Timeline zoom',
   'timeline.zoomInAria': 'Zoom in timeline',
   'timeline.zoomInTitle': 'Zoom in timeline (+)',
-  'timeline.zoomResetAria': 'Reset timeline zoom',
-  'timeline.zoomResetTitle': 'Reset timeline zoom',
   'timeline.zoomFitAria': 'Fit timeline to view',
   'timeline.zoomFitTitle': 'Fit sequence to view',
   'timeline.noTimeline': 'No timeline active',

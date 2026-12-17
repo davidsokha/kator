@@ -703,6 +703,50 @@
   margin: var(--kator-space-2) var(--kator-space-2) 0;
 }
 
+/* The panel trigger is only its icon: open shows the panel shape, closed crosses it out. */
+.kator-preview-region .kator-preview-region__corner .kator-preview-inspector-toggle,
+.kator-preview-region
+  .kator-preview-region__corner
+  .kator-preview-inspector-toggle[aria-pressed='true'],
+.kator-preview-region
+  .kator-preview-region__corner
+  .kator-preview-inspector-toggle:hover:not(:disabled),
+.kator-preview-region
+  .kator-preview-region__corner
+  .kator-preview-inspector-toggle[aria-pressed='true']:hover:not(:disabled) {
+  background-color: transparent;
+}
+
+.kator-preview-region .kator-preview-region__corner .kator-preview-inspector-toggle {
+  color: var(--kator-text-muted);
+}
+
+.kator-preview-region
+  .kator-preview-region__corner
+  .kator-preview-inspector-toggle:hover:not(:disabled) {
+  color: var(--kator-text-primary);
+}
+
+.kator-panel-toggle-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kator-panel-toggle-icon[data-crossed='true']::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  border-radius: 999px;
+  background-color: currentColor;
+  transform: rotate(-45deg);
+  pointer-events: none;
+}
+
 .kator-preview-timecode {
   color: var(--kator-accent);
   font-size: var(--kator-size-base);
@@ -3273,11 +3317,6 @@
   font-size: var(--kator-size-small);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.kator-timeline-toolbar__zoom {
-  min-width: 56px;
-  font-size: var(--kator-size-base);
 }
 
 .kator-media-card__kind {

@@ -298,6 +298,21 @@ describe('short drama to Reel, through the server only', () => {
     };
 
     const full = await exported({ outputFilename: 'reel.mp4' });
+    const customDir = path.join(root, 'custom-exports');
+    fs.mkdirSync(customDir, { recursive: true });
+    const custom = await exported({
+      outputFilename: 'custom.mp4',
+      outputDirectory: customDir,
+    });
+    expect(custom.outputPath).toBe(path.join(fs.realpathSync(customDir), 'custom.mp4'));
+    expect(fs.existsSync(custom.outputPath)).toBe(true);
+    const denied = await api<{ error?: string }>(`${base}/export`, {
+      baseRevision: edited.body.metadata.activeRevision,
+      outputFilename: 'outside.mp4',
+      outputDirectory: path.join(os.tmpdir(), 'kator-outside-not-granted'),
+    });
+    expect(denied.status).toBe(403);
+    expect(denied.body.error).toBe('EXPORT_DIRECTORY_INVALID');
     const plain = frameAt(full.outputPath, 0.5, 540, 960);
     const captioned = frameAt(full.outputPath, 1.5, 540, 960);
     // Blue fills the height: no letterbox bars, and the red half is panned out.

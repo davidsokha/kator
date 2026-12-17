@@ -73,6 +73,32 @@ function renderPreview(overrides: Partial<PreviewMonitorProps> = {}) {
 }
 
 describe('preview media errors', () => {
+  it('clears selection from empty preview space and switches the panel trigger icon', () => {
+    const onClearSelection = vi.fn();
+    const onToggleInspector = vi.fn();
+    const { props, view } = renderPreview({
+      inspectorOpen: true,
+      onClearSelection,
+      onToggleInspector,
+    });
+    const toggle = screen.getByRole('button', { name: 'Toggle inspector panel' });
+    expect(
+      toggle.querySelector('.kator-panel-toggle-icon')?.getAttribute('data-crossed'),
+    ).toBeNull();
+
+    fireEvent.click(view.container.querySelector('.kator-preview-viewport')!);
+    expect(onClearSelection).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(toggle);
+    expect(onToggleInspector).toHaveBeenCalledTimes(1);
+    expect(onClearSelection).toHaveBeenCalledTimes(1);
+
+    view.rerender(<PreviewMonitor {...props} inspectorOpen={false} />);
+    expect(toggle.querySelector('.kator-panel-toggle-icon')?.getAttribute('data-crossed')).toBe(
+      'true',
+    );
+  });
+
   it('shows the video frame at the playhead, never the media thumbnail as a poster', () => {
     const project: WorkspaceProjectView = {
       ...PROJECT,

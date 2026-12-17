@@ -1278,4 +1278,73 @@ describe('G6-C PreviewMonitor composition parity', () => {
     expect(primaryPlay).toHaveBeenCalledTimes(1);
     expect(secondaryPlay).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps the exact decoded frame when pausing without an explicit seek', () => {
+    const project = baseProject({
+      tracks: [
+        makeTrack('v1', 'V1', 'video'),
+        makeTrack('v2', 'V2', 'video'),
+        makeTrack('a1', 'A1', 'audio'),
+      ],
+      clips: [
+        makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 60),
+        makeClip('c-v2', 'v2', 'm-v2', 'v2', 0, 60),
+        makeClip('c-a1', 'a1', 'm-a1', 'a1', 0, 60),
+      ],
+    });
+    const monitor = (isPlaying: boolean, playhead: ReturnType<typeof t>) => (
+      <PreviewMonitor
+        project={project}
+        playhead={playhead}
+        projectDuration={t(60)}
+        isPlaying={isPlaying}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />
+    );
+    const { container, rerender } = render(monitor(true, t(15)));
+    const primaryVideo = container.querySelector('video.kator-preview-video') as HTMLVideoElement;
+    const secondaryVideo = container.querySelector(
+      'video[data-preview-layer="overlay"]',
+    ) as HTMLVideoElement;
+    const audio = container.querySelector('audio') as HTMLAudioElement;
+    const elements = [primaryVideo, secondaryVideo, audio] as const;
+    for (const element of elements) {
+      Object.defineProperty(element, 'readyState', { configurable: true, value: 4 });
+      Object.defineProperty(element, 'duration', { configurable: true, value: 2 });
+    }
+    // Followers start in step once every media element is ready and playing.
+    fireEvent(primaryVideo, new Event('canplay'));
+
+    let primaryWrites = 0;
+    let secondaryWrites = 0;
+    let audioWrites = 0;
+    for (const [element, onWrite] of [
+      [primaryVideo, () => (primaryWrites += 1)],
+      [secondaryVideo, () => (secondaryWrites += 1)],
+      [audio, () => (audioWrites += 1)],
+    ] as const) {
+      let time = 1.01;
+      Object.defineProperty(element, 'currentTime', {
+        configurable: true,
+        get: () => time,
+        set: (next: number) => {
+          onWrite();
+          time = next;
+        },
+      });
+    }
+
+    // Pausing can land between the live decoder time and the rounded frame playhead. That must
+    // not dispatch a seek that visibly snaps the paused picture to another frame.
+    rerender(monitor(false, t(16)));
+    expect(primaryWrites).toBe(0);
+    expect(secondaryWrites).toBe(0);
+    expect(audioWrites).toBe(0);
+  });
 });

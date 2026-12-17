@@ -361,14 +361,15 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
     await page.setViewportSize({ width: 1440, height: 900 });
   }
   await exporter.getByRole('button', { name: 'Export', exact: true }).click();
-  await expect(exporter.getByRole('link', { name: 'Download' })).toBeVisible({ timeout: 90_000 });
+  await expect(exporter.getByRole('button', { name: 'Open folder' })).toBeVisible({
+    timeout: 90_000,
+  });
   await shot(page, '07-exported');
-  const download = page.waitForEvent('download');
-  await exporter.getByRole('link', { name: 'Download' }).click();
-  const file = await download;
-  expect(file.suggestedFilename()).toBe('ភាគ ១.mp4');
-  const output = path.join(root, 'out.mp4');
-  await file.saveAs(output);
+  const output = (await exporter.locator('.kator-export__path').textContent())!
+    .replace(/^Also saved at\s*/, '')
+    .trim();
+  expect(fs.existsSync(output)).toBe(true);
+  expect(path.basename(output)).toBe('ភាគ ១.mp4');
   if (process.env['KATOR_E2E_SHOTS']) {
     ffmpeg([
       '-ss',

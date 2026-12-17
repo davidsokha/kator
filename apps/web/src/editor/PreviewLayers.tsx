@@ -169,6 +169,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   } = options;
   const mediaRef = useRef<T | null>(null);
   const lastSeekVersionRef = useRef(seekVersion);
+  const lastPlayingRef = useRef(isPlaying);
   const lastResyncMsRef = useRef(-Infinity);
   const offsetRef = useRef(mediaOffset);
   offsetRef.current = mediaOffset;
@@ -231,6 +232,8 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   useEffect(() => {
     const isExplicitSeek = seekVersion !== lastSeekVersionRef.current;
     lastSeekVersionRef.current = seekVersion;
+    const wasPlaying = lastPlayingRef.current;
+    lastPlayingRef.current = isPlaying;
     const el = mediaRef.current;
     if (!el || !enabled) return;
 
@@ -260,6 +263,9 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
       }
       return;
     }
+
+    // Pausing keeps the exact decoded frame; do not re-seek to a rounded clock position.
+    if (!isPlaying && !isExplicitSeek && wasPlaying) return;
 
     if (el.playbackRate !== 1) {
       el.playbackRate = 1;

@@ -44,15 +44,14 @@ test.describe('timeline fit across durations', () => {
     await openEditor(page);
 
     const fitButton = page.getByRole('button', { name: 'Fit timeline to view' });
-    const resetButton = page.getByRole('button', { name: 'Reset timeline zoom' });
+    const zoomSlider = page.getByRole('slider', { name: 'Timeline zoom' });
 
-    // 1. Short clip (13 s default composition): fits cleanly without overflow, reset restores 48px/s.
-    await expect(resetButton).toHaveText('48px/s');
+    // 1. Short clip (13 s default composition): fits cleanly without overflow.
+    await expect(zoomSlider).toHaveAttribute('aria-valuetext', '48px/s');
+    await expect(page.getByRole('button', { name: 'Reset timeline zoom' })).toHaveCount(0);
     await fitButton.click();
-    await expect(resetButton).not.toHaveText('48px/s');
+    await expect(zoomSlider).not.toHaveAttribute('aria-valuetext', '48px/s');
     await assertRulerFitsWithoutLabelOverlap(page);
-    await resetButton.click();
-    await expect(resetButton).toHaveText('48px/s');
 
     // 2. 65-minute episode (3,907 s at 30 fps -> move 3 s clip-04 to 3904 s = frame 117120).
     let rev = await project.revision();
@@ -79,22 +78,20 @@ test.describe('timeline fit across durations', () => {
     expect(beforeFitScroll.scrollWidth).toBeGreaterThan(100_000);
 
     await fitButton.click();
-    const epZoomLabel = (await resetButton.textContent()) ?? '';
+    const epZoomLabel = (await zoomSlider.getAttribute('aria-valuetext')) ?? '';
     expect(epZoomLabel).toMatch(/^0\.\d+px\/s$/);
     const epFit = await assertRulerFitsWithoutLabelOverlap(page);
     expect(epFit.labelTexts).toContain('01:00:00');
     expect(epFit.labelTexts.length).toBeGreaterThanOrEqual(4);
     expect(epFit.labelTexts.length).toBeLessThanOrEqual(16);
 
-    // Context-menu "Fit timeline" produces the exact same zoom after resetting to 48px/s.
-    await resetButton.click();
-    await expect(resetButton).toHaveText('48px/s');
+    // Context-menu "Fit timeline" produces the exact same zoom.
     await page
       .locator('.kator-timeline-track-lane')
       .first()
       .click({ button: 'right', position: { x: 550, y: 20 } });
     await page.getByRole('menuitem', { name: 'Fit timeline' }).click();
-    await expect(resetButton).toHaveText(epZoomLabel);
+    await expect(zoomSlider).toHaveAttribute('aria-valuetext', epZoomLabel);
     await assertRulerFitsWithoutLabelOverlap(page);
 
     // Seeking on the fitted ruler moves the playhead cleanly inside the composition.
@@ -104,8 +101,6 @@ test.describe('timeline fit across durations', () => {
     await expect(page.locator('.kator-preview-timecode')).not.toContainText('00:00:00.000');
 
     // 3. Multi-hour composition (3 hours = 10,800 s -> move clip-04 to 10797 s = frame 323910) at compact viewport.
-    await resetButton.click();
-    await expect(resetButton).toHaveText('48px/s');
     await page.setViewportSize({ width: 900, height: 670 });
     rev = await project.revision();
     const status3h = await project.postEdit(rev, [
@@ -121,7 +116,8 @@ test.describe('timeline fit across durations', () => {
     await expect(page.locator('.kator-timeline-toolbar__summary')).toContainText('03:00:00');
 
     await fitButton.click();
-    await expect(resetButton).toHaveText(/^0\.\d+px\/s$/);
+    await expect(zoomSlider).not.toHaveAttribute('aria-valuetext', epZoomLabel);
+    await expect(zoomSlider).toHaveAttribute('aria-valuetext', /^0\.\d+px\/s$/);
     const multiFit = await assertRulerFitsWithoutLabelOverlap(page);
     expect(multiFit.labelTexts).toContain('03:00:00');
     expect(multiFit.labelTexts.length).toBeGreaterThanOrEqual(4);

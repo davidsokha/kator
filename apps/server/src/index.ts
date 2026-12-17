@@ -1152,6 +1152,7 @@ async function handleProjectApiRequest(
         ? { providerCatalog: sessionManager.getProviderCatalog() }
         : {}),
       unreconciledJournals: projectManager.store.getOpenRecoveryJournals(metadata.projectId),
+      exportDirectory: path.join(projectManager.runtimeDir, 'exports'),
     });
     return;
   }
@@ -1283,6 +1284,28 @@ async function handleProjectApiRequest(
       typeof body['baseRevision'] === 'string' ? body['baseRevision'].trim() : '';
     const outputFilename =
       typeof body['outputFilename'] === 'string' ? body['outputFilename'] : undefined;
+    const rawOutputDirectory = body['outputDirectory'];
+    let outputDirectory: string | undefined;
+    if (rawOutputDirectory !== undefined && rawOutputDirectory !== null) {
+      if (typeof rawOutputDirectory !== 'string' || !rawOutputDirectory.trim()) {
+        writeJson(res, 400, { error: 'EXPORT_DIRECTORY_INVALID' });
+        return;
+      }
+      try {
+        const resolved = resolveBrowsable(
+          rawOutputDirectory.trim(),
+          switcher?.library.roots ?? browseRoots(),
+        );
+        if (!fs.statSync(resolved).isDirectory()) {
+          writeJson(res, 400, { error: 'EXPORT_DIRECTORY_INVALID' });
+          return;
+        }
+        outputDirectory = resolved;
+      } catch {
+        writeJson(res, 403, { error: 'EXPORT_DIRECTORY_INVALID' });
+        return;
+      }
+    }
     const rawRange = body['range'];
     let range: ExportRange | undefined;
     if (rawRange !== undefined && rawRange !== null) {
@@ -1311,7 +1334,8 @@ async function handleProjectApiRequest(
         filmHtml,
         metadata: currentMeta,
         baseRevision,
-        outputFilename: outputFilename && manager.availableName(outputFilename),
+        outputFilename: outputFilename && manager.availableName(outputFilename, outputDirectory),
+        ...(outputDirectory ? { outputDirectory } : {}),
         range,
       });
       writeJson(res, 202, job);

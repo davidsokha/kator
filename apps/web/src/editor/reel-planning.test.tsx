@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { exportErrorText } from './ExportDialog.js';
+import { exportErrorText, exportFolderFromPath } from './ExportDialog.js';
 import type { EditCommand } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { CaptionsPanel, decodeSubtitleFile, newCaptionSpan } from './CaptionsPanel.js';
@@ -333,6 +333,31 @@ describe('script table', () => {
     expect(screen.queryByLabelText('Subtitle 1 text')).toBeNull();
     expect(screen.getByLabelText('Subtitle 2 text')).not.toBeNull();
   });
+
+  it('keeps every line in one accessible list when a long script is grouped into chunks', () => {
+    const lines = Array.from({ length: 9 }, (_, i) =>
+      line(`cue-${String(i + 1)}`, i * 1000, i * 1000 + 900, `Line ${String(i + 1)}`),
+    );
+    render(
+      <CaptionsPanel
+        project={script(lines)}
+        playheadSeconds={0}
+        mediaEndSeconds={10}
+        selectedClipIds={[]}
+        disabled={false}
+        table
+        onSeekSeconds={vi.fn()}
+        onPlayLine={vi.fn()}
+        onSelectClip={vi.fn()}
+        onDraft={vi.fn()}
+        onSubmitEdit={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    const list = screen.getByRole('list', { name: 'Subtitles' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(9);
+    expect(within(list).getByRole('button', { name: 'Go to subtitle 9' })).toBeTruthy();
+    expect(list.querySelectorAll(':scope > .kator-captions__chunk')).toHaveLength(3);
+  });
 });
 
 describe('export file names', () => {
@@ -340,6 +365,16 @@ describe('export file names', () => {
     expect(exportFilename('ភាគ ១')).toBe('ភាគ ១.mp4');
     expect(exportFilename('../ep/1.mp4')).toBe('ep-1.mp4');
     expect(exportFilename('  ')).toBeNull();
+  });
+
+  it('finds the containing folder from Windows and Unix export paths', () => {
+    expect(exportFolderFromPath('C:\\Users\\David\\Videos\\Testing.mp4')).toBe(
+      'C:\\Users\\David\\Videos',
+    );
+    expect(exportFolderFromPath('/home/david/Videos/Testing.mp4')).toBe('/home/david/Videos');
+    expect(exportFolderFromPath('C:\\Testing.mp4')).toBe('C:\\');
+    expect(exportFolderFromPath('/Testing.mp4')).toBe('/');
+    expect(exportFolderFromPath('')).toBeNull();
   });
 });
 
@@ -349,6 +384,7 @@ describe('exportErrorText', () => {
       'The finished file did not pass its check, so it was not saved. Try again. (EXPORT_OUTPUT_VALIDATION_TIMEOUT)',
     );
     expect(exportErrorText('ORIGINAL_MEDIA_CHANGED:ep.mp4')).toMatch(/\(ORIGINAL_MEDIA_CHANGED\)$/);
+    expect(exportErrorText('EXPORT_DIRECTORY_INVALID')).toContain('save location');
   });
 
   it('still shows an unknown one', () => {
