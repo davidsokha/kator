@@ -834,12 +834,30 @@ export class LocalTaskSupervisor {
     | { readonly ok: false; readonly problem: TtsWorkerProblem } {
     const runtimeRoot = resolveRuntimeRoot();
     const exeName = process.platform === 'win32' ? 'voxcpm_tts.exe' : 'voxcpm_tts';
+    const preparedVoxDir = path.resolve(
+      'build',
+      'runtime-deps',
+      `${process.platform}-${process.arch}`,
+      'tools',
+      'voxpocket',
+    );
+    let preparedVoxBin: string | undefined;
+    if (fs.existsSync(preparedVoxDir)) {
+      for (const entry of fs.readdirSync(preparedVoxDir)) {
+        const candidate = path.join(preparedVoxDir, entry, exeName);
+        if (isExistingFile(candidate)) {
+          preparedVoxBin = candidate;
+          break;
+        }
+      }
+    }
     const candidates = this.#voxpocketBin
       ? [this.#voxpocketBin]
       : [
           process.env['KATOR_VOXPOCKET_BINARY']?.trim(),
           runtimeRoot ? path.join(runtimeRoot, 'workers', exeName) : undefined,
           runtimeRoot ? path.join(runtimeRoot, 'bin', exeName) : undefined,
+          preparedVoxBin,
         ].filter((value): value is string => Boolean(value));
     const bin = candidates.find((candidate) => isExecutableAvailable(candidate));
     if (!bin) return { ok: false, problem: 'worker-missing' };
