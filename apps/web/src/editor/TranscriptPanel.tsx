@@ -260,10 +260,11 @@ function ReadSubtitles({
   const request = useRef(0);
 
   useEffect(() => {
-    if ((busy !== 'ocr' && !sampleBusy) || !api.tasks) {
+    if ((busy !== 'ocr' && busy !== 'asr' && !sampleBusy) || !api.tasks) {
       setOcrTask(null);
       return;
     }
+    const targetKind = busy === 'asr' ? 'asr' : 'ocr';
     const listTasks = api.tasks;
     let stopped = false;
     let timer: number | null = null;
@@ -274,6 +275,7 @@ function ReadSubtitles({
           const active = response.tasks
             .filter(
               (item) =>
+                item.kind === targetKind &&
                 item.assetId === assetId &&
                 (item.state === 'queued' ||
                   item.state === 'running' ||
@@ -452,16 +454,26 @@ function ReadSubtitles({
             });
   const ocrProgressLabel = sampleBusy
     ? t('transcript.ocr.testingSample')
-    : ocrTask?.state === 'queued'
-      ? t('transcript.ocr.queued')
-      : ocrTask?.state === 'cancelling'
-        ? t('transcript.ocr.cancelling')
-        : ocrScannedSeconds !== null && ocrDurationSeconds !== null
-          ? t('transcript.ocr.scanningProgress', {
-              done: wholeClock(ocrScannedSeconds),
-              total: wholeClock(ocrDurationSeconds),
-            })
-          : t('transcript.ocr.scanning');
+    : busy === 'asr'
+      ? ocrTask?.state === 'queued'
+        ? 'Queued for transcription…'
+        : ocrTask?.state === 'cancelling'
+          ? 'Stopping transcription…'
+          : ocrProgress !== null && ocrProgress >= 0.9
+            ? 'Saving transcript…'
+            : ocrProgress !== null && ocrProgress >= 0.35
+              ? 'Transcribing speech…'
+              : 'Extracting audio…'
+      : ocrTask?.state === 'queued'
+        ? t('transcript.ocr.queued')
+        : ocrTask?.state === 'cancelling'
+          ? t('transcript.ocr.cancelling')
+          : ocrScannedSeconds !== null && ocrDurationSeconds !== null
+            ? t('transcript.ocr.scanningProgress', {
+                done: wholeClock(ocrScannedSeconds),
+                total: wholeClock(ocrDurationSeconds),
+              })
+            : t('transcript.ocr.scanning');
   const ocrProgressHint = sampleBusy
     ? ''
     : ocrTask?.state === 'queued'
@@ -470,9 +482,11 @@ function ReadSubtitles({
         ? t('transcript.ocr.stoppingHint')
         : ocrEtaText !== null
           ? t('transcript.ocr.etaHint', { eta: ocrEtaText })
-          : ocrProgress !== null
-            ? t('transcript.ocr.estimatingHint')
-            : t('transcript.readingOcr');
+          : busy === 'asr'
+            ? 'Running locally on this computer…'
+            : ocrProgress !== null
+              ? t('transcript.ocr.estimatingHint')
+              : t('transcript.readingOcr');
   return (
     <div className="kator-transcript__group">
       {videos.length === 0 ? (
@@ -762,10 +776,12 @@ function ReadSubtitles({
           ) : null}
         </>
       )}
-      {busy === 'ocr' || sampleBusy ? (
+      {busy === 'ocr' || busy === 'asr' || sampleBusy ? (
         <div className="kator-transcript__ocr-progress" role="status" aria-live="polite">
           <Progress
-            ariaLabel={t('transcript.ocr.progressAria')}
+            ariaLabel={
+              busy === 'asr' ? 'Speech transcription progress' : t('transcript.ocr.progressAria')
+            }
             label={ocrProgressLabel}
             value={sampleBusy || ocrProgress === null ? null : Math.round(ocrProgress * 100)}
           />
