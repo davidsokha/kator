@@ -523,10 +523,11 @@ function ReadSubtitles({
           </div>
 
           {api.asrReadiness ? (
-            <div className="kator-transcript__row" role="group" aria-label="Capture method">
-              <Button
-                size="sm"
-                variant={captureMethod === 'speech' ? 'primary' : 'ghost'}
+            <div className="kator-seg" role="group" aria-label="Capture method">
+              <button
+                type="button"
+                className="kator-seg__btn"
+                aria-pressed={captureMethod === 'speech'}
                 disabled={disabled || busy !== null}
                 onClick={() => {
                   setCaptureMethod('speech');
@@ -534,34 +535,46 @@ function ReadSubtitles({
                 }}
               >
                 Speech
-              </Button>
-              <Button
-                size="sm"
-                variant={captureMethod === 'ocr' ? 'primary' : 'ghost'}
+              </button>
+              <button
+                type="button"
+                className="kator-seg__btn"
+                aria-pressed={captureMethod === 'ocr'}
                 disabled={disabled || busy !== null}
                 onClick={() => setCaptureMethod('ocr')}
               >
                 On-screen
-              </Button>
+              </button>
             </div>
           ) : null}
 
           {api.asrReadiness && captureMethod === 'speech' ? (
             <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
-              <legend className="kator-section-label">Transcribe speech</legend>
-              <label className="kator-transcript__field">
-                <span className="kator-section-label">Mode</span>
-                <select
-                  className="kator-select"
-                  aria-label="Transcription mode"
-                  value={asrMode}
-                  disabled={disabled || busy !== null}
-                  onChange={(event) => setAsrMode(event.target.value as AsrMode)}
-                >
-                  <option value="fast">Fast (CPU)</option>
-                  <option value="accurate">Accurate (GPU)</option>
-                </select>
-              </label>
+              <div className="kator-transcript__options">
+                <label className="kator-transcript__field">
+                  <span className="kator-section-label">Speed</span>
+                  <select
+                    className="kator-input"
+                    aria-label="Transcription mode"
+                    value={asrMode}
+                    disabled={disabled || busy !== null}
+                    onChange={(event) => setAsrMode(event.target.value as AsrMode)}
+                  >
+                    <option value="fast">Fast (CPU)</option>
+                    <option value="accurate">Accurate (GPU)</option>
+                  </select>
+                </label>
+                <label className="kator-transcript__field">
+                  <span className="kator-section-label">Language</span>
+                  <Input
+                    ariaLabel="Speech language (optional)"
+                    placeholder="Auto-detect"
+                    value={asrLanguage}
+                    onValueChange={setAsrLanguage}
+                    disabled={disabled || busy !== null}
+                  />
+                </label>
+              </div>
               {asrCheckFailed ? (
                 <p className="kator-inspector-hint" role="status">
                   Could not check speech recognition availability.
@@ -579,41 +592,25 @@ function ReadSubtitles({
                   {asrWorkerProblemText(asrReadiness[asrMode].workerProblem)}
                 </p>
               ) : (
-                <>
-                  <p className="kator-inspector-hint">
-                    Draft timestamps require review before applying to subtitles.
-                  </p>
-                  <label className="kator-transcript__field">
-                    <span className="kator-section-label">{t('transcript.languageOptional')}</span>
-                    <Input
-                      ariaLabel="Speech language (optional)"
-                      placeholder="auto, zh, ko, en, km…"
-                      value={asrLanguage}
-                      onValueChange={setAsrLanguage}
-                      disabled={disabled || busy !== null}
-                    />
-                  </label>
-                  <div className="kator-transcript__row">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      disabled={disabled || busy !== null || !assetId}
-                      onClick={() =>
-                        void read(
-                          {
-                            kind: 'asr',
-                            mode: asrMode,
-                            language: asrLanguage.trim() || undefined,
-                          },
-                          'asr',
-                        )
-                      }
-                    >
-                      <CaptionsIcon size={14} />
-                      Transcribe speech
-                    </Button>
-                  </div>
-                </>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="kator-full-btn"
+                  disabled={disabled || busy !== null || !assetId}
+                  onClick={() =>
+                    void read(
+                      {
+                        kind: 'asr',
+                        mode: asrMode,
+                        language: asrLanguage.trim() || undefined,
+                      },
+                      'asr',
+                    )
+                  }
+                >
+                  <CaptionsIcon size={14} />
+                  Transcribe speech
+                </Button>
               )}
             </fieldset>
           ) : null}

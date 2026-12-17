@@ -120,20 +120,33 @@ export function VoicePanel({
           <StatusBadge tone="neutral" label="Khmer Voice · Experimental" />
         </div>
 
-        <div className="kator-transcript__row" role="group" aria-label="Voice generation mode">
-          <Button
-            size="sm"
-            variant={entryPoint === 'text' ? 'primary' : 'ghost'}
+        <div className="kator-seg" role="group" aria-label="Voice generation mode">
+          <button
+            type="button"
+            className="kator-seg__btn"
+            aria-pressed={entryPoint === 'text'}
             onClick={() => setEntryPoint('text')}
           >
             Text
-          </Button>
-          <Button size="sm" variant="ghost" disabled title="Coming in Subtitle-to-speech">
+          </button>
+          <button
+            type="button"
+            className="kator-seg__btn"
+            aria-pressed={false}
+            disabled
+            title="Coming in Subtitle-to-speech"
+          >
             Subtitles
-          </Button>
-          <Button size="sm" variant="ghost" disabled title="Coming in Dialogue dubbing">
+          </button>
+          <button
+            type="button"
+            className="kator-seg__btn"
+            aria-pressed={false}
+            disabled
+            title="Coming in Dialogue dubbing"
+          >
             Dialogue
-          </Button>
+          </button>
         </div>
 
         {checkFailed ? (
@@ -212,6 +225,7 @@ export function VoicePanel({
               <Button
                 size="sm"
                 variant="primary"
+                className="kator-full-btn"
                 disabled={!canGenerate}
                 onClick={() => void runGenerate()}
               >
@@ -231,7 +245,7 @@ export function VoicePanel({
             {error ? <InlineError>{error}</InlineError> : null}
 
             {result ? (
-              <div className="kator-transcript__stack" role="status">
+              <div className="kator-surface-card" role="status">
                 <span className="kator-muted">
                   {(result.durationMs / 1000).toFixed(2)}s · {result.sampleRate} Hz ·{' '}
                   {result.channels === 1 ? 'Mono' : `${String(result.channels)}ch`}
