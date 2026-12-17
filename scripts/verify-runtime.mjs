@@ -176,6 +176,90 @@ function verifyOcrWorker() {
   }
 }
 
+function verifyProviderSandbox() {
+  if (manifest.target !== 'win32-x64') return;
+  const sandbox = manifest.windowsProviderSandbox;
+  if (!sandbox) {
+    throw new Error('The Windows x64 runtime must include the provider sandbox helper');
+  }
+  const helperPath = requireInside(sandbox.binaryRelativePath);
+  const stat = fs.lstatSync(helperPath);
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new Error('Staged provider sandbox helper is not a regular file');
+  }
+  if (sha256File(helperPath) !== sandbox.binarySha256) {
+    throw new Error('Staged provider sandbox helper does not match its pinned digest');
+  }
+  const allowed = path.join(scratch, 'provider-sandbox-allowed');
+  const home = path.join(allowed, 'home');
+  const tmp = path.join(allowed, 'tmp');
+  const appData = path.join(home, 'AppData', 'Roaming');
+  const localAppData = path.join(home, 'AppData', 'Local');
+  for (const dir of [home, tmp, appData, localAppData]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const denied = path.join(scratch, 'provider-sandbox-denied.txt');
+  fs.writeFileSync(denied, 'outside-sandbox');
+  const nodeExe = path.join(runtimeRoot, 'node', 'node.exe');
+  const specPath = path.join(scratch, 'provider-sandbox-spec.json');
+  fs.writeFileSync(
+    specPath,
+    `${JSON.stringify(
+      {
+        app_container: 'Kator.Verify',
+        executable: nodeExe,
+        args: [
+          '-e',
+          `const fs=require('node:fs');const denied=${JSON.stringify(denied)};fs.writeFileSync(${JSON.stringify(path.join(allowed, 'written.txt'))},'sandbox-ok');let readResult='unexpected';try{fs.readFileSync(denied);readResult='LEAK'}catch(e){readResult=e.code||'ERR'}process.stdout.write(JSON.stringify({readResult}));`,
+        ],
+        cwd: allowed,
+        env: {
+          SystemRoot: process.env['SystemRoot'] ?? 'C:\\Windows',
+          windir: process.env['windir'] ?? 'C:\\Windows',
+          ComSpec: process.env['ComSpec'] ?? 'C:\\Windows\\System32\\cmd.exe',
+          PATHEXT: '.EXE;.CMD;.BAT;.COM',
+          PATH: path.dirname(nodeExe),
+          HOME: home,
+          USERPROFILE: home,
+          TEMP: tmp,
+          TMP: tmp,
+          APPDATA: appData,
+          LOCALAPPDATA: localAppData,
+          LANG: 'C.UTF-8',
+        },
+        grants: [
+          { path: allowed, access: 'rw' },
+          { path: nodeExe, access: 'rx' },
+        ],
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  const run = spawnSync(helperPath, ['--spec', specPath], {
+    env: controlledEnv,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (run.status !== 0) {
+    throw new Error(
+      `Bundled provider sandbox helper failed to launch Node inside AppContainer: ${run.stderr || run.error?.message || run.stdout}`,
+    );
+  }
+  let output;
+  try {
+    output = JSON.parse(run.stdout);
+  } catch {
+    throw new Error('Bundled provider sandbox helper produced unexpected output');
+  }
+  if (output.readResult !== 'EPERM') {
+    throw new Error('AppContainer did not deny an ungranted host file read');
+  }
+  if (fs.readFileSync(path.join(allowed, 'written.txt'), 'utf8') !== 'sandbox-ok') {
+    throw new Error('AppContainer could not write inside its granted sandbox directory');
+  }
+}
+
 function verifyGit() {
   if (!manifest.bundledTools?.git) return;
   const gitExecutable = path.join(
@@ -326,6 +410,7 @@ try {
   verifyGit();
   verifyFfmpeg();
   verifyOcrWorker();
+  verifyProviderSandbox();
   await verifyServer();
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });

@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ProviderKind } from '@kator/contracts';
 import { ServerOperationError } from '../project/project-manager.js';
+import { stageProviderCredential, type StagedProviderCredential } from './provider-credential.js';
 import {
   buildScrubbedProviderEnv,
   type LocalProviderProfile,
@@ -36,6 +37,12 @@ export interface SandboxMount {
   readonly writable?: boolean;
 }
 
+export interface SandboxLaunchOptions {
+  /** Windows AppContainer MCP bridge: host pipe belongs to the server; container pipe is created by the helper. */
+  readonly windowsPipeBridge?:
+    { readonly hostPipe: string; readonly containerPipe: string } | undefined;
+}
+
 export interface PreparedProviderSandbox {
   readonly useOsSandbox: boolean;
   readonly hostRootDir: string;
@@ -47,7 +54,11 @@ export interface PreparedProviderSandbox {
   writeReadOnlyFile(filename: string, content: string): string;
   /** The path the provider sees for a mount target: the target when contained, else the source. */
   pathFor(target: string): string;
-  buildLaunchSpec(executable: string, args: readonly string[]): SandboxLaunchSpec;
+  buildLaunchSpec(
+    executable: string,
+    args: readonly string[],
+    options?: SandboxLaunchOptions,
+  ): SandboxLaunchSpec;
   cleanup(): void;
 }
 
@@ -108,18 +119,38 @@ function isFile(target: string): boolean {
 export function resolveExecutableOnPath(
   command: string,
   pathEnv: string | undefined,
+  options: {
+    readonly platform?: NodeJS.Platform;
+    readonly pathExt?: string | undefined;
+  } = {},
 ): string | null {
-  if (path.isAbsolute(command) || command.includes(path.sep)) {
+  const platform = options.platform ?? process.platform;
+  const win32 = platform === 'win32';
+  if (path.isAbsolute(command) || command.includes(path.sep) || (win32 && command.includes('/'))) {
     return fs.existsSync(command) ? path.resolve(command) : null;
   }
-  const entries = (pathEnv ?? '/usr/local/bin:/usr/bin:/bin').split(path.delimiter).filter(Boolean);
+  const entries = (pathEnv ?? (win32 ? '' : '/usr/local/bin:/usr/bin:/bin'))
+    .split(win32 ? ';' : ':')
+    .map((entry) => (win32 ? entry.replace(/^"|"$/g, '') : entry))
+    .filter(Boolean);
+  const extensions = win32
+    ? [
+        '',
+        ...(options.pathExt ?? '.COM;.EXE;.BAT;.CMD')
+          .split(';')
+          .map((ext) => ext.trim())
+          .filter(Boolean),
+      ]
+    : [''];
   for (const dir of entries) {
-    const candidate = path.join(dir, command);
-    try {
-      const st = fs.statSync(candidate);
-      if (st.isFile()) return candidate;
-    } catch {
-      // Try next PATH entry.
+    for (const extension of extensions) {
+      const candidate = path.join(dir, `${command}${extension}`);
+      try {
+        const st = fs.statSync(candidate);
+        if (st.isFile()) return candidate;
+      } catch {
+        // Try next candidate or PATH entry.
+      }
     }
   }
   return null;
@@ -167,7 +198,8 @@ function sanitizeProjectSummary(summary: unknown): unknown {
  * - private ephemeral HOME & TMPDIR (never inheriting unrestricted host HOME)
  * - read-only sanitized workspace snapshot (never exposing canonical projectDir)
  * - explicit provider API-key environment support
- * - bubblewrap OS mount/PID namespace containment (fail-closed when required)
+ * - bubblewrap OS mount/PID namespace containment on Linux, or an AppContainer for locally
+ *   signed-in CLIs on Windows (fail-closed when required)
  */
 export function prepareProviderSandbox(input: {
   readonly runtimeDir: string;
@@ -184,6 +216,8 @@ export function prepareProviderSandbox(input: {
   readonly localProfile?: LocalProviderProfile | undefined;
   readonly acceptProviderBillingRisk?: boolean | undefined;
   readonly mounts?: readonly SandboxMount[] | undefined;
+  /** Windows AppContainer launcher staged in the runtime or built from the checkout. */
+  readonly windowsSandboxExecutable?: string | undefined;
   /**
    * Persistent per-session provider state outside Docker (Docker uses the profile volume).
    * Kator owns it; cleanup leaves it so the native conversation can resume.
@@ -191,6 +225,7 @@ export function prepareProviderSandbox(input: {
   readonly stateDir?: string | undefined;
 }): PreparedProviderSandbox {
   const hostEnv = input.hostEnv ?? process.env;
+  const isWindows = process.platform === 'win32';
   const docker = input.dockerRuntime;
   const localProfile = input.localProfile;
   const mounts = input.mounts ?? [];
@@ -269,22 +304,45 @@ export function prepareProviderSandbox(input: {
     );
   }
   let useOsSandbox = Boolean(docker);
+  let useAppContainer = false;
+  const windowsHelper =
+    isWindows &&
+    input.windowsSandboxExecutable !== undefined &&
+    path.isAbsolute(input.windowsSandboxExecutable) &&
+    isFile(input.windowsSandboxExecutable)
+      ? input.windowsSandboxExecutable
+      : undefined;
   if (!docker && (input.osSandboxMode === 'required' || input.allowLiveExecution)) {
-    if (!detectBubblewrapSupport()) {
-      throw new ServerOperationError(
-        'PERMISSION_DENIED',
-        'OS-level sandbox containment (bubblewrap) is unavailable; refusing uncontained provider execution',
-        403,
-      );
+    if (isWindows) {
+      if (!localProfile || !windowsHelper) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Windows AppContainer containment is unavailable; refusing uncontained provider execution',
+          403,
+        );
+      }
+      useAppContainer = true;
+    } else {
+      if (!detectBubblewrapSupport()) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'OS-level sandbox containment (bubblewrap) is unavailable; refusing uncontained provider execution',
+          403,
+        );
+      }
+      useOsSandbox = true;
     }
-    useOsSandbox = true;
   } else if (!docker && input.osSandboxMode === 'auto') {
-    useOsSandbox = detectBubblewrapSupport();
+    if (isWindows) {
+      useAppContainer = Boolean(localProfile && windowsHelper);
+    } else {
+      useOsSandbox = detectBubblewrapSupport();
+    }
   }
-  if (localProfile && !useOsSandbox) {
+  if (localProfile && !useOsSandbox && !useAppContainer) {
     throw new ServerOperationError(
       'PERMISSION_DENIED',
-      'Local provider profiles require OS-level sandbox containment (bubblewrap)',
+      'Local provider profiles require OS-level sandbox containment',
       403,
     );
   }
@@ -297,9 +355,18 @@ export function prepareProviderSandbox(input: {
   const hostConfigDir =
     input.stateDir && !docker ? input.stateDir : path.join(hostRootDir, 'config');
   const hostFilesDir = path.join(hostRootDir, 'files');
-  const hostWorkspaceDir = path.join(hostRootDir, 'workspace');
+  // Claude Code finds a session to resume by its working directory, so an AppContainer session
+  // keeps one workspace path across turns. Bubblewrap gets the same effect from its mount target.
+  const externalWorkspaceDir =
+    useAppContainer && input.stateDir ? `${input.stateDir}-workspace` : undefined;
+  const hostWorkspaceDir = externalWorkspaceDir ?? path.join(hostRootDir, 'workspace');
+  // One profile per turn: concurrent turns must not share, or revoke, each other's grants.
+  const appContainerName = `Kator.Provider.${randomUUID().replaceAll('-', '')}`;
+  let credential: StagedProviderCredential | undefined;
+  let windowsSpecPath: string | undefined;
 
   try {
+    if (externalWorkspaceDir) fs.rmSync(externalWorkspaceDir, { recursive: true, force: true });
     for (const dir of [
       hostRootDir,
       hostHomeDir,
@@ -327,7 +394,7 @@ export function prepareProviderSandbox(input: {
         for (const entry of fs.readdirSync(dir)) {
           const full = path.join(dir, entry);
           const st = fs.lstatSync(full);
-          if (st.isDirectory()) restore(full);
+          if (st.isDirectory() && !st.isSymbolicLink()) restore(full);
         }
       } catch {
         // Best effort before removal.
@@ -335,7 +402,15 @@ export function prepareProviderSandbox(input: {
     };
     try {
       restore(hostRootDir);
-      fs.rmSync(hostRootDir, { recursive: true, force: true });
+      fs.rmSync(hostRootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      if (externalWorkspaceDir) {
+        fs.rmSync(externalWorkspaceDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 100,
+        });
+      }
     } catch {
       // Cleanup must not replace the original setup or provider error.
     }
@@ -353,20 +428,36 @@ export function prepareProviderSandbox(input: {
     );
   }
 
+  if (useAppContainer && localProfile) {
+    try {
+      fs.mkdirSync(path.join(hostHomeDir, 'AppData', 'Roaming'), { recursive: true });
+      // Windows points an AppContainer's TEMP here, under the LOCALAPPDATA it was given.
+      fs.mkdirSync(
+        path.join(hostHomeDir, 'AppData', 'Local', 'Packages', appContainerName, 'AC', 'Temp'),
+        { recursive: true },
+      );
+      credential = stageProviderCredential(localProfile, hostConfigDir);
+    } catch (error) {
+      removeSandboxRoot();
+      throw error;
+    }
+  }
+
   try {
     const summaryPath = path.join(hostWorkspaceDir, 'project-summary.json');
     const shotsPath = path.join(hostWorkspaceDir, 'shots.json');
+    const readOnlyFileMode = isWindows ? 0o666 : 0o444;
     fs.writeFileSync(
       summaryPath,
       `${JSON.stringify(sanitizeProjectSummary(input.projectSummary), null, 2)}\n`,
-      { encoding: 'utf8', mode: 0o444 },
+      { encoding: 'utf8', mode: readOnlyFileMode },
     );
     fs.writeFileSync(
       shotsPath,
       `${JSON.stringify(sanitizeAssetSummary(input.shotsSummary), null, 2)}\n`,
-      { encoding: 'utf8', mode: 0o444 },
+      { encoding: 'utf8', mode: readOnlyFileMode },
     );
-    fs.chmodSync(hostWorkspaceDir, 0o555);
+    if (!isWindows) fs.chmodSync(hostWorkspaceDir, 0o555);
 
     const containerHomeDir = useOsSandbox ? '/sandbox/home' : hostHomeDir;
     const containerConfigDir = useOsSandbox ? '/sandbox/config' : hostConfigDir;
@@ -386,7 +477,7 @@ export function prepareProviderSandbox(input: {
       try {
         // Leave files and links untouched. Only directory write permission is
         // needed to unlink their entries during recursive cleanup.
-        fs.chmodSync(dir, 0o700);
+        if (!isWindows) fs.chmodSync(dir, 0o700);
         for (const entry of fs.readdirSync(dir)) {
           const full = path.join(dir, entry);
           try {
@@ -404,7 +495,7 @@ export function prepareProviderSandbox(input: {
     };
 
     return {
-      useOsSandbox,
+      useOsSandbox: useOsSandbox || useAppContainer,
       hostRootDir,
       hostWorkspaceDir,
       containerHomeDir,
@@ -420,8 +511,13 @@ export function prepareProviderSandbox(input: {
           throw new ServerOperationError('PERMISSION_DENIED', 'Invalid sandbox filename', 400);
         }
         const target = path.join(hostFilesDir, filename);
-        fs.writeFileSync(target, content, { encoding: 'utf8', mode: 0o444 });
-        return path.posix.join(containerFilesDir, filename);
+        fs.writeFileSync(target, content, {
+          encoding: 'utf8',
+          mode: isWindows ? 0o666 : 0o444,
+        });
+        return useOsSandbox
+          ? path.posix.join(containerFilesDir, filename)
+          : path.join(hostFilesDir, filename);
       },
 
       pathFor(target: string): string {
@@ -430,12 +526,35 @@ export function prepareProviderSandbox(input: {
         return useOsSandbox ? mount.target : mount.source;
       },
 
-      buildLaunchSpec(executable: string, finalArgs: readonly string[]): SandboxLaunchSpec {
+      buildLaunchSpec(
+        executable: string,
+        finalArgs: readonly string[],
+        options: SandboxLaunchOptions = {},
+      ): SandboxLaunchSpec {
         if (!finalized) {
-          fs.chmodSync(hostFilesDir, 0o555);
+          if (!isWindows) fs.chmodSync(hostFilesDir, 0o555);
           finalized = true;
         }
 
+        const windowsResolvedExecutable = useAppContainer
+          ? resolveExecutableOnPath(executable, hostEnv['PATH'], {
+              pathExt: hostEnv['PATHEXT'],
+            })
+          : null;
+        if (
+          useAppContainer &&
+          (!windowsResolvedExecutable || !path.isAbsolute(windowsResolvedExecutable))
+        ) {
+          throw new ServerOperationError(
+            'PROVIDER_UNAVAILABLE',
+            `Configured "${input.provider}" executable "${executable}" could not be resolved`,
+            400,
+          );
+        }
+        const windowsRealExec = windowsResolvedExecutable
+          ? fs.realpathSync(windowsResolvedExecutable)
+          : undefined;
+        const windowsRealNode = useAppContainer ? fs.realpathSync(process.execPath) : undefined;
         const scrubbedEnv = buildScrubbedProviderEnv(
           input.provider,
           input.passProviderAuthEnv,
@@ -443,10 +562,13 @@ export function prepareProviderSandbox(input: {
           {
             homeDir: containerHomeDir,
             tmpDir: containerTmpDir,
-            ...(localProfile ? {} : { configDir: containerConfigDir }),
-            pathOverride: useOsSandbox
-              ? '/sandbox/bin:/sandbox/node/bin:/usr/local/bin:/usr/bin:/bin'
-              : undefined,
+            // Bubblewrap mounts the host profile into HOME; an AppContainer gets a private one.
+            ...(localProfile && !useAppContainer ? {} : { configDir: containerConfigDir }),
+            pathOverride: useAppContainer
+              ? path.dirname(windowsRealNode!)
+              : useOsSandbox
+                ? '/sandbox/bin:/sandbox/node/bin:/usr/local/bin:/usr/bin:/bin'
+                : undefined,
           },
         );
 
@@ -563,6 +685,79 @@ export function prepareProviderSandbox(input: {
             networkEgressRestricted: true,
             isolatedHomeDir: '/tmp/provider-home',
             workspaceDir: '/sandbox/workspace',
+          };
+        }
+
+        if (useAppContainer) {
+          if (!windowsHelper || !windowsRealExec || !windowsRealNode || !localProfile) {
+            throw new ServerOperationError(
+              'PERMISSION_DENIED',
+              'Windows AppContainer containment is unavailable; refusing uncontained provider execution',
+              403,
+            );
+          }
+          const grants = new Map<string, 'rx' | 'rw'>();
+          const grant = (targetPath: string, access: 'rx' | 'rw'): void => {
+            if (grants.get(targetPath) !== 'rw') grants.set(targetPath, access);
+          };
+          grant(hostHomeDir, 'rw');
+          grant(hostTmpDir, 'rw');
+          grant(hostConfigDir, 'rw');
+          grant(hostFilesDir, 'rx');
+          grant(hostWorkspaceDir, 'rx');
+          grant(windowsRealExec, 'rx');
+          if (input.provider === 'claude') {
+            // Claude Code starts Kator's MCP relay with Node.
+            grant(windowsRealNode, 'rx');
+          } else {
+            // Codex code mode needs its host binary beside the executable, or tool calls fail.
+            const codeModeHost = path.join(
+              path.dirname(windowsRealExec),
+              'codex-code-mode-host.exe',
+            );
+            if (isFile(codeModeHost)) grant(codeModeHost, 'rx');
+          }
+          for (const mount of mounts) {
+            grant(mount.source, mount.writable ? 'rw' : 'rx');
+          }
+          const specPath = path.join(hostRootDir, 'sandbox-spec.json');
+          fs.writeFileSync(
+            specPath,
+            `${JSON.stringify(
+              {
+                app_container: appContainerName,
+                executable: windowsRealExec,
+                args: [...finalArgs],
+                cwd: hostWorkspaceDir,
+                env: scrubbedEnv,
+                grants: [...grants.entries()].map(([grantPath, access]) => ({
+                  path: grantPath,
+                  access,
+                })),
+                ...(options.windowsPipeBridge
+                  ? {
+                      pipe_bridge: {
+                        host_pipe: options.windowsPipeBridge.hostPipe,
+                        container_pipe: options.windowsPipeBridge.containerPipe,
+                      },
+                    }
+                  : {}),
+              },
+              null,
+              2,
+            )}\n`,
+            { encoding: 'utf8', mode: 0o600 },
+          );
+          windowsSpecPath = specPath;
+          return {
+            command: windowsHelper,
+            args: ['--spec', specPath],
+            cwd: hostWorkspaceDir,
+            env: scrubbedEnv,
+            containedWithOsSandbox: true,
+            networkEgressRestricted: false,
+            isolatedHomeDir: hostHomeDir,
+            workspaceDir: hostWorkspaceDir,
           };
         }
 
@@ -722,6 +917,19 @@ export function prepareProviderSandbox(input: {
             // Docker can already have removed the container on normal exit.
           }
         }
+        if (windowsSpecPath && windowsHelper) {
+          // A cancelled or timed-out helper is terminated before it can revoke its own grants.
+          try {
+            execFileSync(windowsHelper, ['--cleanup-spec', windowsSpecPath], {
+              stdio: 'ignore',
+              timeout: 10_000,
+              windowsHide: true,
+            });
+          } catch {
+            // The helper already cleaned up on a normal exit, or cannot run any more.
+          }
+        }
+        credential?.release();
         restoreWritableForCleanup(hostHomeDir);
         restoreWritableForCleanup(hostTmpDir);
         restoreWritableForCleanup(hostConfigDir);
@@ -731,6 +939,7 @@ export function prepareProviderSandbox(input: {
       },
     };
   } catch (error) {
+    credential?.release();
     removeSandboxRoot();
     throw error;
   }

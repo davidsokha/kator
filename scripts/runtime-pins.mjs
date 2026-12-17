@@ -35,5 +35,11 @@ export const RUNTIME_TARGETS = {
       toolchain: '1.100.0',
       binaryName: 'kator-ppocrv6-worker.exe',
     },
+    providerSandbox: {
+      version: '0.1.0',
+      crateDir: 'tools/windows-provider-sandbox',
+      toolchain: '1.100.0',
+      binaryName: 'kator-provider-sandbox.exe',
+    },
   },
 };

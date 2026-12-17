@@ -11,6 +11,7 @@ on:
       - 'apps/web/**'
       - 'packages/**'
       - 'scripts/**'
+      - 'tools/windows-provider-sandbox/**'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/desktop-windows.yml'

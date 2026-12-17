@@ -187,7 +187,7 @@ export async function startKatorMcpSocket(
   });
   server.listen(socketPath);
   await once(server, 'listening');
-  fs.chmodSync(socketPath, socketMode);
+  if (process.platform !== 'win32') fs.chmodSync(socketPath, socketMode);
   return {
     connections: () => connections,
     async close() {

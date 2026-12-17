@@ -1,4 +1,5 @@
 import type { ProviderDockerRuntime } from './docker-provider.js';
+import path from 'node:path';
 import type {
   AgentEventType,
   AgentUsageMetrics,
@@ -27,6 +28,8 @@ export interface ProviderRuntimePolicy {
    * the restricted acceptance gateway. The CLI keeps its own sign-in; no API key is forwarded.
    */
   readonly localProfiles?: Partial<Record<Exclude<ProviderKind, 'mock'>, LocalProviderProfile>>;
+  /** Windows AppContainer launcher used for locally signed-in providers. */
+  readonly windowsSandboxExecutable?: string;
   readonly acceptProviderBillingRisk?: boolean;
   /** Optional override binary path used by hermetic subprocess adapter tests or custom installs. */
   readonly codexExecutablePath?: string;
@@ -130,6 +133,22 @@ export function buildScrubbedProviderEnv(
     HOME: isolatedHome,
     TMPDIR: isolatedTmp,
   };
+  if (process.platform === 'win32') {
+    const systemRoot = hostEnv['SystemRoot']?.trim() || hostEnv['windir']?.trim() || 'C:\\Windows';
+    const systemDrive = hostEnv['SystemDrive']?.trim() || `${systemRoot.slice(0, 2)}`;
+    Object.assign(scrubbed, {
+      SystemRoot: systemRoot,
+      windir: hostEnv['windir']?.trim() || systemRoot,
+      SystemDrive: systemDrive,
+      ComSpec: hostEnv['ComSpec']?.trim() || path.win32.join(systemRoot, 'System32', 'cmd.exe'),
+      PATHEXT: hostEnv['PATHEXT']?.trim() || '.COM;.EXE;.BAT;.CMD',
+      USERPROFILE: isolatedHome,
+      APPDATA: path.join(isolatedHome, 'AppData', 'Roaming'),
+      LOCALAPPDATA: path.join(isolatedHome, 'AppData', 'Local'),
+      TEMP: isolatedTmp,
+      TMP: isolatedTmp,
+    });
+  }
 
   if (sandboxDirs?.configDir) {
     if (provider === 'codex') {
@@ -190,6 +209,40 @@ export async function terminateProcessGroup(
 }> {
   if (!Number.isInteger(pid) || pid <= 0) {
     return { terminated: false, signalUsed: 'ALREADY_EXITED', orphanRemaining: false };
+  }
+
+  if (process.platform === 'win32') {
+    const isAlive = (): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'EPERM';
+      }
+    };
+    if (!isAlive()) {
+      return { terminated: true, signalUsed: 'ALREADY_EXITED', orphanRemaining: false };
+    }
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      return { terminated: true, signalUsed: 'ALREADY_EXITED', orphanRemaining: false };
+    }
+    const deadline = Date.now() + graceMs;
+    while (Date.now() < deadline) {
+      if (!isAlive()) {
+        return { terminated: true, signalUsed: 'SIGTERM', orphanRemaining: false };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Exited just before termination.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const orphanRemaining = isAlive();
+    return { terminated: !orphanRemaining, signalUsed: 'SIGKILL', orphanRemaining };
   }
 
   const isGroupAlive = (): boolean => {

@@ -10,6 +10,7 @@ import type {
   ProviderRuntimePolicy,
 } from './provider-adapter.js';
 import { detectBubblewrapSupport, resolveExecutableOnPath } from './sandbox.js';
+import { resolveWindowsProviderSandbox } from '../runtime-tools.js';
 
 export const NATIVE_ACCEPTANCE_TIMEOUT_MS = 25_000;
 export const NATIVE_ACCEPTANCE_MAX_TURNS = 2;
@@ -56,14 +57,18 @@ function realPath(target: string): string {
 }
 
 /**
- * Finds the host user's own signed-in CLI profile. Kator mounts the existing profile into the OS
- * sandbox; the provider keeps its own sign-in and Kator never reads or forwards credentials.
+ * Finds the host user's own signed-in CLI profile. On Linux, Kator mounts the existing profile
+ * into the OS sandbox. On Windows, only the sign-in file is copied into a per-session directory
+ * (see provider-credential.ts). Kator never forwards the credential anywhere else.
  */
 export function detectLocalProviderProfile(
   provider: 'codex' | 'claude',
   env: NodeJS.ProcessEnv = process.env,
 ): LocalProviderProfile | undefined {
-  const home = env['HOME']?.trim() || os.homedir();
+  const home =
+    (process.platform === 'win32'
+      ? env['USERPROFILE']?.trim() || env['HOME']?.trim()
+      : env['HOME']?.trim()) || os.homedir();
   if (provider === 'codex') {
     const configured = env['CODEX_HOME']?.trim();
     const configDir = configured ? path.resolve(configured) : path.join(home, '.codex');
@@ -84,26 +89,121 @@ export function detectLocalProviderProfile(
     : { kind: 'claude', configDir: resolvedDir };
 }
 
+function findExecutableUnder(
+  root: string,
+  executableName: string,
+  maxDepth = 6,
+  maxEntries = 4000,
+): string | undefined {
+  const target = executableName.toLowerCase();
+  const queue: Array<{ readonly dir: string; readonly depth: number }> = [{ dir: root, depth: 0 }];
+  let visited = 0;
+  while (queue.length > 0) {
+    const next = queue.shift();
+    if (!next) break;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(next.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      visited += 1;
+      if (visited > maxEntries) return undefined;
+      const fullPath = path.join(next.dir, entry.name);
+      if (entry.isFile() && entry.name.toLowerCase() === target) return realPath(fullPath);
+      if (entry.isDirectory() && !entry.isSymbolicLink() && next.depth < maxDepth) {
+        queue.push({ dir: fullPath, depth: next.depth + 1 });
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Resolves an npm/global .cmd shim to the native signed-in CLI it launches on Windows. */
+export function resolveWindowsNativeProvider(
+  provider: 'codex' | 'claude',
+  resolved: string,
+): string | undefined {
+  if (path.extname(resolved).toLowerCase() === '.exe') return realPath(resolved);
+  const shimDir = path.dirname(resolved);
+  const executableName = `${provider}.exe`;
+  const roots =
+    provider === 'codex'
+      ? [
+          path.join(
+            shimDir,
+            'node_modules',
+            '@openai',
+            'codex',
+            'node_modules',
+            '@openai',
+            'codex-win32-x64',
+            'vendor',
+          ),
+          path.join(shimDir, 'node_modules', '@openai', 'codex-win32-x64', 'vendor'),
+          path.join(
+            shimDir,
+            '..',
+            '@openai',
+            'codex',
+            'node_modules',
+            '@openai',
+            'codex-win32-x64',
+            'vendor',
+          ),
+          path.join(shimDir, '..', 'node_modules', '@openai', 'codex', 'vendor'),
+          path.join(shimDir, '..', '@openai', 'codex-win32-x64', 'vendor'),
+        ]
+      : [
+          path.join(shimDir, 'node_modules', '@anthropic-ai', 'claude-code'),
+          path.join(shimDir, '..', '@anthropic-ai', 'claude-code'),
+          path.join(shimDir, '..', 'node_modules', '@anthropic-ai', 'claude-code'),
+        ];
+  for (const root of roots) {
+    if (!isDirectory(root)) continue;
+    const found = findExecutableUnder(root, executableName);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 function resolveLocalBinary(
   provider: 'codex' | 'claude',
   env: NodeJS.ProcessEnv,
 ): string | undefined {
   const overrideName = provider === 'codex' ? 'KATOR_CODEX_BINARY' : 'KATOR_CLAUDE_BINARY';
   const override = env[overrideName]?.trim();
+  let resolved: string | undefined;
   if (override) {
     if (!path.isAbsolute(override)) throw new Error(`${overrideName} must be an absolute path`);
-    return override;
+    resolved = override;
+  } else {
+    resolved =
+      resolveExecutableOnPath(provider, env['PATH'] ?? env['Path'], {
+        pathExt: env['PATHEXT'],
+      }) ?? undefined;
   }
-  return resolveExecutableOnPath(provider, env['PATH']) ?? undefined;
+  if (!resolved) return undefined;
+  if (process.platform === 'win32') return resolveWindowsNativeProvider(provider, resolved);
+  return resolved;
 }
 
-/** Local signed-in CLIs on Linux, contained by bubblewrap; no Docker gateway or env setup. */
+/** Local signed-in CLIs on Linux (bubblewrap) or Windows (AppContainer); no Docker or env setup. */
 function localProviderOptions(env: NodeJS.ProcessEnv): {
   adapters: ProviderAdapter[];
   policy: ProviderRuntimePolicy;
 } {
   if (env['KATOR_LOCAL_PROVIDERS'] === '0') return offline();
-  if (process.platform !== 'linux' || !detectBubblewrapSupport()) return offline();
+  let windowsSandboxExecutable: string | undefined;
+  if (process.platform === 'linux') {
+    if (!detectBubblewrapSupport()) return offline();
+  } else if (process.platform === 'win32') {
+    windowsSandboxExecutable = resolveWindowsProviderSandbox(env) ?? undefined;
+    if (!windowsSandboxExecutable) return offline();
+  } else {
+    return offline();
+  }
 
   const adapters: ProviderAdapter[] = [];
   const localProfiles: Partial<Record<'codex' | 'claude', LocalProviderProfile>> = {};
@@ -138,6 +238,7 @@ function localProviderOptions(env: NodeJS.ProcessEnv): {
       localProfiles,
       ...(codexExecutablePath ? { codexExecutablePath } : {}),
       ...(claudeExecutablePath ? { claudeExecutablePath } : {}),
+      ...(windowsSandboxExecutable ? { windowsSandboxExecutable } : {}),
     },
   };
 }

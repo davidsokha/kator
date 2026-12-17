@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,8 +17,10 @@ import {
   sha256Hex,
   startLocalServer,
 } from './index.js';
+import { resolveWindowsProviderSandbox } from './runtime-tools.js';
 
 const tempDirs: string[] = [];
+const windowsSandboxHelper = process.platform === 'win32' ? resolveWindowsProviderSandbox() : null;
 
 afterEach(() => {
   while (tempDirs.length > 0) {
@@ -212,6 +214,120 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
       } finally {
         sandbox.cleanup();
       }
+    },
+  );
+
+  describe.skipIf(process.platform !== 'win32' || !windowsSandboxHelper)(
+    'Windows AppContainer for a local signed-in profile',
+    () => {
+      const appContainerAces = (file: string): number =>
+        execFileSync('icacls', [file], { encoding: 'utf8' }).match(/S-1-15-2-\d/g)?.length ?? 0;
+
+      const prepare = () => {
+        const { root, projectDir, runtimeDir, pm } = setupProject();
+        pm.close();
+        const profileDir = path.join(root, 'profile', '.claude');
+        fs.mkdirSync(profileDir, { recursive: true });
+        fs.writeFileSync(path.join(profileDir, '.credentials.json'), '{"token":"original"}');
+        fs.writeFileSync(path.join(profileDir, 'history.jsonl'), 'other project history');
+        // Grants go on a private copy of Node, so the assertions cannot see other runs.
+        const node = path.join(root, 'node.exe');
+        fs.copyFileSync(process.execPath, node);
+        const stateDir = path.join(runtimeDir, 'provider-state', 'claude-win-test');
+        fs.mkdirSync(stateDir, { recursive: true });
+        const sandbox = prepareProviderSandbox({
+          runtimeDir,
+          projectDir,
+          sessionId: 'win-appcontainer-test',
+          provider: 'claude',
+          projectSummary: {},
+          shotsSummary: {},
+          passProviderAuthEnv: false,
+          osSandboxMode: 'required',
+          allowLiveExecution: true,
+          localProfile: { kind: 'claude', configDir: fs.realpathSync(profileDir) },
+          stateDir,
+          windowsSandboxExecutable: windowsSandboxHelper!,
+        });
+        return { projectDir, profileDir, node, stateDir, sandbox };
+      };
+
+      it('exposes only the sign-in copy and returns a refreshed token on cleanup', () => {
+        const { projectDir, profileDir, node, stateDir, sandbox } = prepare();
+        const marker = path.join(projectDir, 'must-not-be-visible.txt');
+        fs.writeFileSync(marker, 'private canonical project marker');
+        const script = `
+          const fs = require('node:fs'), path = require('node:path');
+          const attempt = (fn) => { try { fn(); return 'allowed'; } catch (e) { return e.code; } };
+          const config = process.env.CLAUDE_CONFIG_DIR;
+          const out = {
+            config,
+            credential: fs.readFileSync(path.join(config, '.credentials.json'), 'utf8'),
+            project: attempt(() => fs.readFileSync(${JSON.stringify(marker)})),
+            hostCredential: attempt(() => fs.readFileSync(${JSON.stringify(path.join(profileDir, '.credentials.json'))})),
+            hostHistory: attempt(() => fs.readFileSync(${JSON.stringify(path.join(profileDir, 'history.jsonl'))})),
+            workspaceWrite: attempt(() => fs.writeFileSync('planted.txt', 'x')),
+          };
+          fs.writeFileSync(path.join(config, '.credentials.json'), '{"token":"refreshed"}');
+          process.stdout.write(JSON.stringify(out));
+        `;
+        try {
+          const launch = sandbox.buildLaunchSpec(node, ['-e', script]);
+          expect(launch.containedWithOsSandbox).toBe(true);
+          expect(launch.cwd).toBe(`${stateDir}-workspace`);
+          const output = execFileSync(launch.command, [...launch.args], {
+            cwd: launch.cwd,
+            env: launch.env,
+            encoding: 'utf8',
+            timeout: 20_000,
+          });
+          expect(JSON.parse(output)).toEqual({
+            config: stateDir,
+            credential: '{"token":"original"}',
+            project: 'EPERM',
+            hostCredential: 'EPERM',
+            hostHistory: 'EPERM',
+            workspaceWrite: 'EPERM',
+          });
+        } finally {
+          sandbox.cleanup();
+        }
+        expect(fs.readFileSync(path.join(profileDir, '.credentials.json'), 'utf8')).toBe(
+          '{"token":"refreshed"}',
+        );
+        expect(fs.existsSync(path.join(stateDir, '.credentials.json'))).toBe(false);
+        expect(fs.existsSync(`${stateDir}-workspace`)).toBe(false);
+        expect(appContainerAces(node)).toBe(0);
+        expect(appContainerAces(stateDir)).toBe(0);
+      }, 30_000);
+
+      it('revokes its grants after the helper is terminated mid-turn', async () => {
+        const { node, stateDir, sandbox } = prepare();
+        try {
+          const launch = sandbox.buildLaunchSpec(node, [
+            '-e',
+            "process.stdout.write('ready'); setInterval(() => {}, 1000);",
+          ]);
+          const child = spawn(launch.command, [...launch.args], {
+            cwd: launch.cwd,
+            env: launch.env,
+            stdio: ['pipe', 'pipe', 'ignore'],
+          });
+          const exited = new Promise((resolve) => child.once('exit', resolve));
+          await new Promise<void>((resolve, reject) => {
+            child.stdout.once('data', () => resolve());
+            child.once('exit', () => reject(new Error('helper exited before the child ran')));
+          });
+          expect(appContainerAces(node)).toBe(1);
+          child.kill('SIGKILL');
+          await exited;
+          expect(appContainerAces(node)).toBe(1);
+        } finally {
+          sandbox.cleanup();
+        }
+        expect(appContainerAces(node)).toBe(0);
+        expect(appContainerAces(stateDir)).toBe(0);
+      }, 30_000);
     },
   );
 
