@@ -3910,9 +3910,11 @@
 
 .kator-transcript__ocr-sample {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--kator-space-2);
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--kator-space-2);
+  padding: var(--kator-space-1) var(--kator-space-2);
   border-radius: var(--kator-radius-sm);
   background: var(--kator-surface-subtle);
 }
@@ -3920,6 +3922,7 @@
 .kator-transcript__ocr-sample-text {
   overflow-wrap: anywhere;
   font-size: var(--kator-size-base);
+  font-weight: 500;
 }
 
 .kator-preview-ocr-frame {

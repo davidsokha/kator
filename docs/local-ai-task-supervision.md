@@ -26,9 +26,7 @@ assets, publish transcripts or add a general orchestration framework; those stay
   child receives a minimal environment, not provider credentials or unrelated secrets. A missing
   worker or media tool fails closed with `LOCAL_TASK_WORKER_UNAVAILABLE`; `workerAvailability()`
   reports `worker-missing`, `ffmpeg-missing` or `ffprobe-missing` without exposing paths.
-- **Progress.** Worker tasks start indeterminate (`progress: null`). A worker may emit
-  `KATOR_TASK_PROGRESS <fraction 0..1>` lines on stdout to update progress; no elapsed-time or
-  fabricated progress is inferred. The current feasibility worker does not emit these lines yet.
+- **Progress.** Worker tasks start indeterminate (`progress: null`). During a full OCR read the worker reports its scanned source-time fraction on stdout as `KATOR_TASK_PROGRESS <fraction 0..1>` (bounded to 100 updates), and the supervisor exposes it as real progress; one-frame samples stay indeterminate. No elapsed-time or fabricated progress is inferred.
 - **Cancellation.** A queued task is removed from the shared slot immediately. A running task is
   marked `cancelling`, the `--cancel-file` is written for the worker's cooperative cancellation,
   and the process tree is force-killed after a bounded grace period if it does not exit. The
@@ -75,8 +73,9 @@ assets, publish transcripts or add a general orchestration framework; those stay
     returned unchanged; unknown ids return 404 `LOCAL_TASK_NOT_FOUND`.
 - **Header task popover.** `apps/web/src/editor/LocalTasksIndicator.tsx` is the one shared header
   task surface (`Background tasks`). It polls the local task feed, shows real determinate or
-  honest indeterminate progress, offers **Cancel** while active, and shows failed tasks with plain
-  error text. It renders nothing when no task is active or failed. Editing remains available.
+  honest indeterminate progress, derives an ETA from real progress and elapsed time with dynamic
+  status text, offers **Cancel** while active, and shows failed tasks with plain error text. It
+  renders nothing when no task is active or failed. Editing remains available.
 
 ## Deliberate non-goals
 
@@ -108,5 +107,5 @@ assets, publish transcripts or add a general orchestration framework; those stay
   a host `PATH`. A checkout without a built worker or a custom `KATOR_PPOCR_WORKER_BINARY` still
   fails closed with `LOCAL_TASK_WORKER_UNAVAILABLE` until one is built or configured.
 - Task history is in memory and does not survive a server restart.
-- The current worker does not emit progress lines, so its running state is indeterminate.
+- The one-frame sample path does not emit progress lines, so its running state is indeterminate.
 - No real model files, GPU/hardware cost or real-drama accuracy are claimed or measured here.

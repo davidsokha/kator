@@ -639,6 +639,18 @@ export class KatorAgentRpcClient {
     });
   }
 
+  /** Deletes a saved transcript and its review corrections from this machine. */
+  async deleteTranscript(
+    projectId: string,
+    transcriptId: string,
+  ): Promise<readonly TranscriptSummary[]> {
+    const out = await this.request<{ transcripts: TranscriptSummary[] }>(
+      'DELETE',
+      `${this.transcriptsPath(projectId)}/${encodeURIComponent(transcriptId)}`,
+    );
+    return out.transcripts;
+  }
+
   getTranscriptReview(
     projectId: string,
     transcriptId: string,

@@ -26,8 +26,11 @@ function response(...tasks: LocalTaskStatus[]): LocalTasksResponse {
 }
 
 describe('LocalTasksIndicator', () => {
-  it('shows real progress, opens the popover, and cancels an active task', async () => {
-    const running = task({ progress: 0.4 });
+  it('shows real progress, dynamic ETA text, opens the popover, and cancels an active task', async () => {
+    const running = task({
+      progress: 0.4,
+      startedAt: new Date(Date.now() - 5_000).toISOString(),
+    });
     const cancelled = task({
       state: 'cancelled',
       progress: null,
@@ -48,7 +51,7 @@ describe('LocalTasksIndicator', () => {
     const popover = screen.getByRole('dialog', { name: 'Background tasks' });
     expect(within(popover).getByText('Reading subtitles')).toBeTruthy();
     expect(within(popover).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40');
-    expect(within(popover).getByText('Scanning frames · 40%')).toBeTruthy();
+    expect(within(popover).getByText(/Scanning frames · About \d+s left/)).toBeTruthy();
 
     fireEvent.click(within(popover).getByRole('button', { name: 'Cancel Reading subtitles' }));
     await waitFor(() => expect(cancel).toHaveBeenCalledWith(running.taskId));
@@ -67,7 +70,7 @@ describe('LocalTasksIndicator', () => {
     fireEvent.click(trigger);
     const bar = screen.getByRole('progressbar', { name: 'Reading subtitles' });
     expect(bar.getAttribute('aria-valuenow')).toBeNull();
-    expect(screen.getByText('Scanning frames for subtitle text')).toBeTruthy();
+    expect(screen.getByText('Estimating time remaining…')).toBeTruthy();
   });
 
   it('shows a failed task with a plain error and no cancel action', async () => {

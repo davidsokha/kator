@@ -213,6 +213,16 @@ export class TranscriptReviewStore {
     return review;
   }
 
+  /** Deletes this transcript's review overlay, if one exists. */
+  remove(transcriptId: string): void {
+    if (!TRANSCRIPT_ID_RE.test(transcriptId)) return;
+    try {
+      fs.rmSync(this.#file(transcriptId), { force: true });
+    } catch {
+      throw new TranscriptReviewError('REVIEW_STORAGE_UNAVAILABLE');
+    }
+  }
+
   #write(transcriptId: string, review: TranscriptReview): void {
     const target = this.#file(transcriptId);
     const tmp = `${target}.${randomBytes(6).toString('hex')}.tmp`;

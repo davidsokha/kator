@@ -1411,6 +1411,8 @@ export function EditorShell({
           previewSeconds={playheadSeconds}
           disabled={!canSubmitEdits}
           onSubmitEdit={submitEdit}
+          onOpenSubtitles={() => dispatch({ type: 'set_right_tab', tab: 'captions' })}
+          onUndo={onUndo}
         />
       ) : drafted && transcripts ? (
         <></>
@@ -1425,6 +1427,7 @@ export function EditorShell({
       ocrRegion,
       handleOcrRegionChange,
       playheadSeconds,
+      onUndo,
     ],
   );
   const draftedPreview = useMemo(

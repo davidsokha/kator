@@ -411,7 +411,7 @@ fn parse_showinfo_pts_ms(line: &str) -> Option<u64> {
     Some((secs * 1000.0).round() as u64)
 }
 
-fn probe_stream_end_ms(input: &Path, ffprobe_bin: &str) -> Option<u64> {
+fn probe_stream_bounds_ms(input: &Path, ffprobe_bin: &str) -> Option<(u64, u64)> {
     let out = Command::new(ffprobe_bin)
         .args([
             "-v",
@@ -446,7 +446,9 @@ fn probe_stream_end_ms(input: &Path, ffprobe_bin: &str) -> Option<u64> {
     let dur = s0
         .and_then(|o| parse_f(o, "duration"))
         .or_else(|| fmt.and_then(|o| parse_f(o, "duration")))?;
-    Some(((start + dur) * 1000.0).round() as u64)
+    let start_ms = (start * 1000.0).round() as u64;
+    let end_ms = ((start + dur) * 1000.0).round() as u64;
+    Some((start_ms, end_ms))
 }
 
 fn parse_strict_usize(val: &str, name: &str, min: usize, max: usize, require_even: bool) -> usize {
@@ -830,7 +832,8 @@ fn main() {
 
     // Stream ROI frames from FFmpeg (O(1) single-frame buffer + O(1) incremental cue collapser)
     let frame_bytes = roi_w * roi_h * 3;
-    let stream_end_ms = probe_stream_end_ms(&input_mp4, &ffprobe_bin);
+    let stream_bounds_ms = probe_stream_bounds_ms(&input_mp4, &ffprobe_bin);
+    let stream_end_ms = stream_bounds_ms.map(|(_, end)| end);
 
     let t_run = Instant::now();
     let mut child = Command::new(&ffmpeg_bin)
@@ -917,6 +920,7 @@ fn main() {
     let mut io_err: Option<String> = None;
     let mut truncated_frame = false;
     let mut pts_missing = false;
+    let mut last_progress_percent: i32 = -1;
 
     loop {
         if cancel_flag.load(Ordering::SeqCst) {
@@ -964,6 +968,18 @@ fn main() {
             break;
         }
         frames_decoded += 1;
+
+        if let Some((start_ms, end_ms)) = stream_bounds_ms {
+            if end_ms > start_ms {
+                let fraction =
+                    (t_ms.saturating_sub(start_ms) as f64) / ((end_ms - start_ms) as f64);
+                let percent = (fraction.clamp(0.0, 1.0) * 100.0).floor() as i32;
+                if percent != last_progress_percent && percent < 100 {
+                    last_progress_percent = percent;
+                    println!("KATOR_TASK_PROGRESS {:.3}", percent as f64 / 100.0);
+                }
+            }
+        }
 
         let sig = subtitle_signature(&frame_buf, roi_w, roi_h);
         let active_cells = sig.iter().filter(|&&v| v > 25).count();

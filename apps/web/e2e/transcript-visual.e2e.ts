@@ -107,7 +107,12 @@ async function readFile(page: Page): Promise<void> {
   await dialog.getByRole('button', { name: /ep1\.srt/ }).click();
   await dialog.getByRole('button', { name: 'Read subtitles' }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByLabel('Text at 0:00.50')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Add to subtitles' })).toBeVisible();
+}
+
+async function openReview(page: Page): Promise<void> {
+  const toggle = page.getByRole('button', { name: 'Review (optional)' });
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
 }
 
 const panel = (page: Page) => page.locator('#panel-transcript');
@@ -120,7 +125,7 @@ test.describe('transcript tab', () => {
     await withProject(undefined, async () => {
       await openTab(page);
       await expect(page.getByText('No transcripts yet')).toBeVisible();
-      await expect(page.getByText('This video has no subtitle tracks.')).toBeVisible();
+      await expect(page.getByText('Read subtitles to get started.')).toBeVisible();
       await blur(page);
       await expect(panel(page)).toHaveScreenshot('transcript-empty.png');
     });
@@ -164,10 +169,11 @@ test.describe('transcript tab', () => {
     });
   });
 
-  test('overlapping cue resolution', async ({ page }) => {
+  test('automatic overlap fitting summary', async ({ page }) => {
     await withProject(undefined, async () => {
       await openTab(page);
       await readFile(page);
+      await openReview(page);
       // Three lines are checked and marked reviewed; the fourth is not.
       for (const time of ['0:00.50', '0:01.00', '0:02.60']) {
         const row = page.getByLabel(`Text at ${time}`).locator('xpath=ancestor::li[1]');
@@ -175,7 +181,7 @@ test.describe('transcript tab', () => {
       }
       await expect(page.getByText('3 of 4 reviewed')).toBeVisible();
       const section = page.getByRole('region', { name: 'Add to subtitles' });
-      await expect(section.getByText('1 overlap to decide')).toBeVisible();
+      await expect(section.getByText(/1 overlap will be fitted automatically/)).toBeVisible();
       await section.scrollIntoViewIfNeeded();
       await blur(page);
       await expect(section).toHaveScreenshot('transcript-overlap.png');
@@ -186,6 +192,7 @@ test.describe('transcript tab', () => {
     await withProject(undefined, async () => {
       await openTab(page);
       await readFile(page);
+      await openReview(page);
       const first = page.getByLabel('Text at 0:00.50');
       await first.fill('Hello, and welcome');
       await first.blur();
@@ -213,6 +220,7 @@ test.describe('transcript tab', () => {
     await withProject(undefined, async (project) => {
       await openTab(page);
       await readFile(page);
+      await openReview(page);
       const list = (await project.api('GET', '/transcripts')).body as {
         transcripts: { transcriptId: string }[];
       };

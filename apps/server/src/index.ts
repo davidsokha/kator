@@ -727,6 +727,26 @@ async function handleTranscripts(
     return;
   }
   const idMatch = /^\/transcripts\/([A-Za-z0-9-]{1,64})$/.exec(subPath);
+  if (idMatch?.[1] && req.method === 'DELETE') {
+    const id = idMatch[1];
+    if (!store.get(id)) {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
+    try {
+      store.remove(id);
+      transcriptReviewFor(runtime).remove(id);
+    } catch {
+      writeJson(res, 503, { error: 'TRANSCRIPT_STORAGE_UNAVAILABLE' });
+      return;
+    }
+    writeJson(res, 200, {
+      transcripts: store
+        .list()
+        .map((stored) => transcriptSummary(stored, transcriptStatus(stored, assets))),
+    });
+    return;
+  }
   if (idMatch?.[1] && req.method === 'GET') {
     const stored = store.get(idMatch[1]);
     if (!stored) {

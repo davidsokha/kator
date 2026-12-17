@@ -503,6 +503,92 @@ describe('SettingsDialog Local AI model management', () => {
     );
   });
 
+  it('uses the native desktop folder picker for model packages', async () => {
+    const calls: unknown[] = [];
+    let picked: string | null = 'E:/Kator/models/pp-ocrv6-small';
+    Object.defineProperty(window, '__TAURI__', {
+      configurable: true,
+      value: {
+        core: {
+          invoke: vi.fn(async (command: string, args?: Record<string, unknown>) => {
+            calls.push([command, args]);
+            return picked;
+          }),
+        },
+        event: { listen: vi.fn(async () => () => {}) },
+      },
+    });
+    try {
+      const importPackage = vi
+        .fn<LocalAiApi['importPackage']>()
+        .mockResolvedValue(modelsResponse(true));
+      const listFolder = vi.fn<LocalAiApi['listFolder']>();
+      const api: LocalAiApi = {
+        list: vi.fn<LocalAiApi['list']>().mockResolvedValue(modelsResponse(false)),
+        importPackage,
+        verify: vi.fn<LocalAiApi['verify']>(),
+        remove: vi.fn<LocalAiApi['remove']>(),
+        listFolder,
+      };
+      render(
+        <SettingsDialog
+          open
+          initialSection="local-ai"
+          onClose={() => {}}
+          themePreference="dark"
+          resolvedTheme="dark"
+          onThemePreferenceChange={() => {}}
+          localAiApi={api}
+        />,
+      );
+      const dialog = screen.getAllByRole('dialog', { hidden: true }).at(-1)!;
+      await waitFor(() => expect(within(dialog).getByText('PP-OCRv6 Small')).toBeTruthy());
+
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: 'Install from folder…', hidden: true }),
+      );
+      await waitFor(() =>
+        expect(calls).toEqual([
+          ['pick_project_folder', { title: 'Choose a local model package folder' }],
+        ]),
+      );
+      const importDialog = await waitFor(() => {
+        const item = screen
+          .getAllByRole('dialog', { hidden: true })
+          .filter((element) => element.textContent?.includes('Install PP-OCRv6 Small'))
+          .at(-1);
+        expect(item).toBeTruthy();
+        return item!;
+      });
+      await waitFor(() =>
+        expect(
+          within(importDialog).getByRole('button', { name: 'Install and verify', hidden: true }),
+        ).toHaveProperty('disabled', false),
+      );
+      expect(importDialog.textContent).toContain('E:/Kator/models/pp-ocrv6-small');
+      expect(listFolder).not.toHaveBeenCalled();
+
+      picked = 'E:/Kator/models/pp-ocrv6-second';
+      fireEvent.click(
+        within(importDialog).getByRole('button', { name: 'Choose another folder…', hidden: true }),
+      );
+      await waitFor(() =>
+        expect(importDialog.textContent).toContain('E:/Kator/models/pp-ocrv6-second'),
+      );
+      fireEvent.click(
+        within(importDialog).getByRole('button', { name: 'Install and verify', hidden: true }),
+      );
+      await waitFor(() =>
+        expect(importPackage).toHaveBeenCalledWith(
+          'pp-ocrv6-small',
+          'E:/Kator/models/pp-ocrv6-second',
+        ),
+      );
+    } finally {
+      Reflect.deleteProperty(window, '__TAURI__');
+    }
+  });
+
   it('is hidden when no Local AI API is connected', () => {
     render(
       <SettingsDialog

@@ -6,6 +6,7 @@ import type {
   ProviderModelOption,
   ProviderReasoningOption,
 } from '@kator/contracts';
+import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
 import { useI18n, type LocalePreference, type MessageKey } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
@@ -175,9 +176,11 @@ export function SettingsDialog({
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [modelsNotice, setModelsNotice] = useState<string | null>(null);
   const [modelBusy, setModelBusy] = useState<string | null>(null);
+  const [importPicking, setImportPicking] = useState<string | null>(null);
   const [importTarget, setImportTarget] = useState<LocalModelPackage | null>(null);
   const [importFolder, setImportFolder] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<LocalModelPackage | null>(null);
+  const desktopAvailable = isDesktopShell();
 
   useEffect(() => {
     if (!open) return;
@@ -185,6 +188,7 @@ export function SettingsDialog({
     setSearch('');
     setModelsError(null);
     setModelsNotice(null);
+    setImportPicking(null);
     setImportTarget(null);
     setRemoveTarget(null);
   }, [open, initialSection]);
@@ -225,6 +229,28 @@ export function SettingsDialog({
       setModelsError(modelErrorMessage(err, t('settings.localAi.genericError')));
     } finally {
       setModelBusy(null);
+    }
+  }
+
+  async function chooseImportFolder(target: LocalModelPackage): Promise<void> {
+    if (!desktopAvailable) {
+      setImportFolder(null);
+      setImportTarget(target);
+      return;
+    }
+    setImportPicking(target.id);
+    setModelsError(null);
+    try {
+      const folder = await invokeDesktop<string | null>('pick_project_folder', {
+        title: t('native.pickModelFolderTitle'),
+      });
+      if (!folder) return;
+      setImportTarget(target);
+      setImportFolder(folder);
+    } catch (err) {
+      setModelsError(modelErrorMessage(err, t('settings.localAi.genericError')));
+    } finally {
+      setImportPicking(null);
     }
   }
 
@@ -722,11 +748,8 @@ export function SettingsDialog({
                                 <Button
                                   size="sm"
                                   variant="secondary"
-                                  disabled={Boolean(modelBusy)}
-                                  onClick={() => {
-                                    setImportFolder(null);
-                                    setImportTarget(pkg);
-                                  }}
+                                  disabled={Boolean(modelBusy || importPicking)}
+                                  onClick={() => void chooseImportFolder(pkg)}
                                 >
                                   {t('settings.localAi.installFromFolderBtn')}
                                 </Button>
@@ -779,6 +802,15 @@ export function SettingsDialog({
                     ? t('settings.localAi.folderStatus', { folder: importFolder })
                     : ''}
               </span>
+              {desktopAvailable ? (
+                <Button
+                  variant="secondary"
+                  disabled={Boolean(modelBusy || importPicking)}
+                  onClick={() => void chooseImportFolder(importTarget)}
+                >
+                  {t('settings.localAi.chooseAnotherFolderBtn')}
+                </Button>
+              ) : null}
               <Button
                 variant="ghost"
                 disabled={Boolean(modelBusy)}
@@ -800,12 +832,16 @@ export function SettingsDialog({
             </>
           }
         >
-          <FileBrowser
-            listFolder={localAiApi.listFolder}
-            mode="folder"
-            disabled={Boolean(modelBusy)}
-            onFolderChange={setImportFolder}
-          />
+          {desktopAvailable ? (
+            <p className="kator-settings__hint">{t('settings.localAi.nativeFolderHint')}</p>
+          ) : (
+            <FileBrowser
+              listFolder={localAiApi.listFolder}
+              mode="folder"
+              disabled={Boolean(modelBusy)}
+              onFolderChange={setImportFolder}
+            />
+          )}
         </Modal>
       ) : null}
 

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_OCR_REGION } from '@kator/contracts';
 import type {
+  LocalTaskStatus,
   OcrReadiness,
   OcrSampleResult,
   SourceTranscript,
@@ -108,6 +109,9 @@ function fakeApi(
     saveReview?: TranscriptApi['saveReview'];
     ocrReadiness?: OcrReadiness;
     ocrSample?: TranscriptApi['ocrSample'];
+    tasks?: TranscriptApi['tasks'];
+    cancelTask?: TranscriptApi['cancelTask'];
+    removeTranscript?: TranscriptApi['removeTranscript'];
   } = {},
 ): TranscriptApi & {
   saveReview: ReturnType<typeof vi.fn>;
@@ -167,6 +171,11 @@ function fakeApi(
       : {
           ocrReadiness: vi.fn(() => Promise.resolve(options.ocrReadiness!)),
         }),
+    ...(options.tasks === undefined ? {} : { tasks: options.tasks }),
+    ...(options.cancelTask === undefined ? {} : { cancelTask: options.cancelTask }),
+    ...(options.removeTranscript === undefined
+      ? {}
+      : { removeTranscript: options.removeTranscript }),
   };
 }
 
@@ -184,6 +193,8 @@ async function open(
     />,
   );
   fireEvent.click(await screen.findByRole('button', { name: /ep1\.srt/ }));
+  const reviewToggle = await screen.findByRole('button', { name: 'Review (optional)' });
+  if (reviewToggle.getAttribute('aria-expanded') === 'false') fireEvent.click(reviewToggle);
   await screen.findByLabelText('Text at 0:01.00');
   return onSubmitEdit;
 }
@@ -196,8 +207,9 @@ describe('TranscriptPanel', () => {
     (api.list as ReturnType<typeof vi.fn>).mockResolvedValue([]);
     render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
     expect(await screen.findByText('No transcripts yet')).toBeTruthy();
+    expect(screen.getByText('Read subtitles to get started.')).toBeTruthy();
     expect(screen.queryByText('Add to subtitles')).toBeNull();
-    expect(await screen.findByText('This video has no subtitle tracks.')).toBeTruthy();
+    expect(screen.queryByText('Tracks inside the video')).toBeNull();
   });
 
   it('lists the lines of a transcript and counts review progress', async () => {
@@ -272,34 +284,90 @@ describe('TranscriptPanel', () => {
         { startMs: 3000, endMs: 4000, text: 'World' },
       ],
     });
-    expect(await screen.findByText(/Undo takes them back/)).toBeTruthy();
+    expect(await screen.findByText('2 subtitles added')).toBeTruthy();
   });
 
-  it('adds nothing until lines are marked reviewed, and says so', async () => {
+  it('offers Open Subtitles and Undo after adding', async () => {
+    const api = fakeApi();
+    const onOpenSubtitles = vi.fn();
+    const onUndo = vi.fn();
+    render(
+      <TranscriptPanel
+        project={PROJECT}
+        api={api}
+        disabled={false}
+        onSubmitEdit={vi.fn(() => Promise.resolve({}))}
+        onOpenSubtitles={onOpenSubtitles}
+        onUndo={onUndo}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /ep1\.srt/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add 2 subtitles' }));
+    expect(await screen.findByText('2 subtitles added')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Subtitles' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(onOpenSubtitles).toHaveBeenCalledTimes(1);
+    expect(onUndo).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds all lines by default without requiring review', async () => {
     const api = fakeApi({ reviewed: [] });
     const onSubmitEdit = await open(api);
     const section = screen.getByRole('region', { name: 'Add to subtitles' });
+    expect(within(section).getByText(/2 subtitles would be added/)).toBeTruthy();
+    expect(within(section).queryByText(/not reviewed yet/)).toBeNull();
     expect(
-      within(section).getByText(/0 subtitles would be added · 2 not reviewed yet/),
+      within(section).getByText(
+        /Review is optional\. Lines are added as read unless you mark them Skip\./,
+      ),
     ).toBeTruthy();
-    expect(within(section).getByText(/Only lines marked Reviewed are added/)).toBeTruthy();
     const action = section.querySelector('.kator-btn--primary') as HTMLButtonElement;
-    expect(action.textContent).toBe('Add to subtitles');
-    expect(action.disabled).toBe(true);
-    expect(onSubmitEdit).not.toHaveBeenCalled();
+    expect(action.textContent).toBe('Add 2 subtitles');
+    expect(action.disabled).toBe(false);
+    fireEvent.click(action);
+    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(1));
+    const plan = (onSubmitEdit.mock.calls as unknown as [PlannedEdit][])[0]![0];
+    expect(plan.ok && plan.commands[0]).toMatchObject({
+      cues: [{ text: 'Hello' }, { text: 'World' }],
+    });
+  });
 
-    // Marking one line reviewed makes exactly that line addable.
+  it('collapses optional review by default and keeps reviewing optional in add counts', async () => {
+    window.localStorage.clear();
+    const api = fakeApi({ reviewed: [] });
+    render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /ep1\.srt/ }));
+    const reviewToggle = await screen.findByRole('button', { name: 'Review (optional)' });
+    expect(reviewToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText('0 of 2 reviewed')).toBeTruthy();
+    fireEvent.click(reviewToggle);
+    expect(reviewToggle.getAttribute('aria-expanded')).toBe('true');
     api.saveReview.mockResolvedValueOnce({
       review: review(1, { 'cue-00001': { status: 'reviewed' } } as never),
     });
     const row = screen.getByLabelText('Text at 0:01.00').closest('li')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Reviewed' }));
-    const add = await screen.findByRole('button', { name: 'Add 1 subtitle' });
-    expect(within(section).getByText(/1 not reviewed yet/)).toBeTruthy();
-    fireEvent.click(add);
-    await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(1));
-    const plan = (onSubmitEdit.mock.calls as unknown as [PlannedEdit][])[0]![0];
-    expect(plan.ok && plan.commands[0]).toMatchObject({ cues: [{ text: 'Hello' }] });
+    expect(await screen.findByText('1 of 2 reviewed')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add 2 subtitles' })).toBeTruthy();
+  });
+
+  it('deletes a transcript after confirmation and clears the open transcript', async () => {
+    const removeTranscript = vi
+      .fn<NonNullable<TranscriptApi['removeTranscript']>>()
+      .mockResolvedValue([]);
+    const api = fakeApi({ removeTranscript });
+    render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^ep1\.srt/ }));
+    await screen.findByLabelText('Text at 0:01.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete ep1.srt transcript' }));
+    await screen.findByText('Delete transcript?');
+    const dialog = screen.getAllByRole('dialog', { hidden: true }).at(-1)!;
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete transcript', hidden: true }),
+    );
+    await waitFor(() => expect(removeTranscript).toHaveBeenCalledWith(TRANSCRIPT_ID));
+    expect(await screen.findByText('No transcripts yet')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Add to subtitles' })).toBeNull();
   });
 
   it('does not add lines skipped in review', async () => {
@@ -318,7 +386,7 @@ describe('TranscriptPanel', () => {
     expect(screen.getByText(/1 skipped in review/)).toBeTruthy();
   });
 
-  it('blocks on an overlap until the person decides', async () => {
+  it('fits overlapping lines automatically instead of asking per overlap', async () => {
     const api = fakeApi({
       cues: [
         ['cue-00001', 1000, 3000, 'First line'],
@@ -326,24 +394,13 @@ describe('TranscriptPanel', () => {
       ],
     });
     const onSubmitEdit = await open(api);
-    expect(await screen.findByText('1 overlap to decide')).toBeTruthy();
+    expect(await screen.findByText(/1 overlap will be fitted automatically/)).toBeTruthy();
+    expect(screen.queryByText('1 overlap to decide')).toBeNull();
+    expect(screen.queryByLabelText(/How to resolve the overlap/)).toBeNull();
     const section = screen.getByRole('region', { name: 'Add to subtitles' });
     const add = within(section).getByRole('button', { name: 'Add 2 subtitles' });
-    expect((add as HTMLButtonElement).disabled).toBe(true);
-
-    const select = screen.getByLabelText(/How to resolve the overlap/) as HTMLSelectElement;
-    const options = [...select.options].map((option) => option.textContent);
-    expect(options.some((text) => text?.startsWith('Shorten'))).toBe(true);
-    expect(options.some((text) => text?.startsWith('Join them'))).toBe(true);
-    fireEvent.change(select, {
-      target: {
-        value: [...select.options].find((o) => o.textContent?.startsWith('Shorten'))!.value,
-      },
-    });
-    const ready = await screen.findByRole('button', { name: 'Add 2 subtitles' });
-    expect((ready as HTMLButtonElement).disabled).toBe(false);
-    expect(onSubmitEdit).not.toHaveBeenCalled();
-    fireEvent.click(ready);
+    expect((add as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(add);
     await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(1));
     const plan = (onSubmitEdit.mock.calls as unknown as [PlannedEdit][])[0]![0];
     expect(plan.ok && plan.commands[0]).toMatchObject({
@@ -352,6 +409,7 @@ describe('TranscriptPanel', () => {
         { text: 'Second line', startMs: 2000, endMs: 4000 },
       ],
     });
+    expect(await screen.findByText('2 subtitles added · 1 overlap fitted')).toBeTruthy();
   });
 
   it('cannot be used while edits are disabled', async () => {
@@ -455,7 +513,9 @@ describe('TranscriptPanel', () => {
     });
     render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
     const button = await screen.findByRole('button', { name: 'Read burned-in subtitles' });
-    expect(screen.getByText(/subtitle area you choose/)).toBeTruthy();
+    expect(
+      await screen.findByText('Drag the box over the subtitles, then read the video.'),
+    ).toBeTruthy();
     expect(screen.getByText('Area: 42% × 19%')).toBeTruthy();
     const languageInput = screen.getByLabelText('OCR language');
     fireEvent.input(languageInput, { target: { value: 'zh' } });
@@ -469,6 +529,83 @@ describe('TranscriptPanel', () => {
       }),
     );
     expect(await screen.findByLabelText('Text at 0:01.20')).toBeTruthy();
+  });
+
+  it('selects a video added after the panel opened and enables OCR reading', async () => {
+    const api = fakeApi({
+      ocrReadiness: { modelInstalled: true, workerAvailable: true, workerProblem: null },
+    });
+    const emptyProject: WorkspaceProjectView = { ...PROJECT, media: [], clips: [] };
+    const { rerender } = render(
+      <TranscriptPanel project={emptyProject} api={api} disabled={false} onSubmitEdit={vi.fn()} />,
+    );
+    expect(screen.getByText('Import a video first, then read its subtitles here.')).toBeTruthy();
+    rerender(
+      <TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />,
+    );
+    const read = (await screen.findByRole('button', {
+      name: 'Read burned-in subtitles',
+    })) as HTMLButtonElement;
+    expect(read.disabled).toBe(false);
+    expect(
+      (screen.getByRole('button', { name: 'Test at playhead' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('m1');
+    fireEvent.click(read);
+    await waitFor(() =>
+      expect(api.acquire).toHaveBeenCalledWith('m1', {
+        kind: 'ocr',
+        region: DEFAULT_OCR_REGION,
+      }),
+    );
+  });
+
+  it('shows live OCR task progress, dynamic ETA text and a cancel action while reading', async () => {
+    let resolveAcquire: (value: {
+      readonly transcript: SourceTranscript;
+      readonly status: TranscriptStatus;
+    }) => void = () => {};
+    const startedAt = new Date(Date.now() - 10_000).toISOString();
+    const running: LocalTaskStatus = {
+      taskId: 'task-1234567890abcdef',
+      kind: 'ocr',
+      assetId: 'm1',
+      state: 'running',
+      progress: 0.5,
+      errorCode: null,
+      createdAt: startedAt,
+      startedAt,
+      finishedAt: null,
+    };
+    const api = fakeApi({
+      ocrReadiness: { modelInstalled: true, workerAvailable: true, workerProblem: null },
+      tasks: vi.fn(() => Promise.resolve({ tasks: [running] })),
+      cancelTask: vi.fn(() => Promise.resolve({ ...running, state: 'cancelling' as const })),
+    });
+    (api.acquire as ReturnType<typeof vi.fn>).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveAcquire = resolve;
+        }),
+    );
+    render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Read burned-in subtitles' }));
+    const progress = await screen.findByRole('progressbar', {
+      name: 'Burned-in subtitle reading progress',
+    });
+    await waitFor(() => expect(progress.getAttribute('aria-valuenow')).toBe('50'));
+    expect(screen.getByText('Scanning 0:30 of 1:00')).toBeTruthy();
+    expect(screen.getByText(/About \d+s left\. You can keep working\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(api.cancelTask).toHaveBeenCalledWith(running.taskId));
+    expect(await screen.findByText('Stopping subtitle reading')).toBeTruthy();
+    expect(screen.getByText('Stopping the local OCR worker.')).toBeTruthy();
+
+    resolveAcquire({
+      transcript: transcript([['cue-00001', 1000, 2000, 'Hello']]),
+      status: 'current',
+    });
+    await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
   });
 
   it('tests one OCR sample at the playhead from the chosen area without acquiring', async () => {

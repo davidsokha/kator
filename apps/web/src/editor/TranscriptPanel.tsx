@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CueReviewEdit,
   CueReviewStatus,
+  LocalTaskStatus,
+  LocalTasksResponse,
   OcrReadiness,
   OcrRegion,
   OcrSampleResult,
@@ -10,33 +12,24 @@ import type {
   TranscriptStatus,
 } from '@kator/contracts';
 import { DEFAULT_OCR_REGION } from '@kator/contracts';
-import {
-  effectiveTranscriptCues,
-  rationalTimeToSeconds,
-  type OverlapResolution,
-  type UnresolvedOverlap,
-} from '@kator/core';
+import { effectiveTranscriptCues, rationalTimeToSeconds } from '@kator/core';
 import {
   KatorRpcError,
   type SubtitleSource,
   type TranscriptSourceChoice,
   type TranscriptSummary,
 } from '../agent-client.js';
-import {
-  translate,
-  truncateGraphemes,
-  useI18n,
-  type MessageKey,
-  type SupportedLocale,
-} from '../i18n/index.js';
-import { CaptionsIcon } from '../ui/icons.js';
+import { translate, useI18n, type MessageKey, type SupportedLocale } from '../i18n/index.js';
+import { CaptionsIcon, TrashIcon } from '../ui/icons.js';
 import {
   Button,
   EmptyState,
+  IconButton,
   InlineError,
   Input,
   Modal,
   Notice,
+  Progress,
   StatusBadge,
   ToggleButton,
 } from '../ui/primitives.js';
@@ -60,6 +53,7 @@ export interface TranscriptApi {
     assetId: string,
     source: TranscriptSourceChoice,
   ) => Promise<{ readonly transcript: SourceTranscript; readonly status: TranscriptStatus }>;
+  readonly removeTranscript?: (transcriptId: string) => Promise<readonly TranscriptSummary[]>;
   readonly getReview: (
     transcriptId: string,
   ) => Promise<{ readonly review: TranscriptReview; readonly status: TranscriptStatus }>;
@@ -75,6 +69,9 @@ export interface TranscriptApi {
     assetId: string,
     input: { readonly atMs: number; readonly region: OcrRegion; readonly language?: string },
   ) => Promise<OcrSampleResult>;
+  /** Live local task status for inline OCR progress, queued/ cancelling states and cancellation. */
+  readonly tasks?: (() => Promise<LocalTasksResponse>) | undefined;
+  readonly cancelTask?: ((taskId: string) => Promise<LocalTaskStatus>) | undefined;
 }
 
 const PAGE = 100;
@@ -154,6 +151,11 @@ function ocrWorkerProblemText(
   }
 }
 
+function wholeClock(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  return `${String(Math.floor(total / 60))}:${String(total % 60).padStart(2, '0')}`;
+}
+
 /** Maps the preview playhead through the chosen asset's clip to source-relative sample ms. */
 export function ocrSampleTimeMs(
   project: WorkspaceProjectView,
@@ -173,25 +175,6 @@ export function ocrSampleTimeMs(
   const sourceIn = clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0;
   const offset = Math.min(Math.max(previewSeconds - start, 0), Math.max(0, duration - 0.001));
   return Math.max(0, Math.round((sourceIn + offset) * 1000));
-}
-
-function snippet(text: string): string {
-  return truncateGraphemes(text, 28);
-}
-
-function optionLabel(
-  option: OverlapResolution,
-  overlap: UnresolvedOverlap,
-  t: ReturnType<typeof useI18n>['t'],
-): string {
-  if (option.kind === 'join') return t('transcript.opt.join');
-  const target = option.target === overlap.earlier.id ? overlap.earlier : overlap.later;
-  const first = target === overlap.earlier;
-  const quoted = `“${snippet(target.text)}”`;
-  if (option.kind === 'skip') return t('transcript.opt.skip', { quoted });
-  return first
-    ? t('transcript.opt.shortenEnd', { quoted, time: formatClock(overlap.later.startMs / 1000, 2) })
-    : t('transcript.opt.startAt', { quoted, time: formatClock(overlap.earlier.endMs / 1000, 2) });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -237,7 +220,61 @@ function ReadSubtitles({
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleResult, setSampleResult] = useState<OcrSampleResult | null>(null);
   const [sampleError, setSampleError] = useState<string | null>(null);
+  const [ocrTask, setOcrTask] = useState<LocalTaskStatus | null>(null);
+  const [ocrNowMs, setOcrNowMs] = useState(() => Date.now());
+  const [cancellingOcr, setCancellingOcr] = useState(false);
   const request = useRef(0);
+
+  useEffect(() => {
+    if ((busy !== 'ocr' && !sampleBusy) || !api.tasks) {
+      setOcrTask(null);
+      return;
+    }
+    const listTasks = api.tasks;
+    let stopped = false;
+    let timer: number | null = null;
+    const poll = () => {
+      void listTasks()
+        .then((response) => {
+          if (stopped) return;
+          const active = response.tasks
+            .filter(
+              (item) =>
+                item.assetId === assetId &&
+                (item.state === 'queued' ||
+                  item.state === 'running' ||
+                  item.state === 'cancelling'),
+            )
+            .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+          setOcrTask(active[0] ?? null);
+          setOcrNowMs(Date.now());
+        })
+        .catch(() => {
+          if (!stopped) setOcrTask(null);
+        })
+        .finally(() => {
+          if (!stopped) timer = window.setTimeout(poll, 250);
+        });
+    };
+    poll();
+    return () => {
+      stopped = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [api, assetId, busy, sampleBusy]);
+
+  async function cancelOcr(): Promise<void> {
+    if (!ocrTask || !api.cancelTask || cancellingOcr) return;
+    setCancellingOcr(true);
+    try {
+      const updated = await api.cancelTask(ocrTask.taskId);
+      setOcrTask(updated);
+    } catch {
+      setError(t('transcript.ocr.cancelFailed'));
+    } finally {
+      setCancellingOcr(false);
+    }
+  }
 
   useEffect(() => {
     setSampleResult(null);
@@ -326,29 +363,80 @@ function ReadSubtitles({
 
   const shiftMs = shift.trim() === '' ? 0 : Number(shift);
   const shiftOk = Number.isInteger(shiftMs);
+  const ocrDurationSeconds =
+    project.media.find((item) => item.id === assetId)?.durationSeconds ?? null;
+  const ocrProgress =
+    !sampleBusy && ocrTask?.state === 'running' && ocrTask.progress !== null
+      ? Math.max(0, Math.min(1, ocrTask.progress))
+      : null;
+  const ocrScannedSeconds =
+    ocrProgress !== null && ocrDurationSeconds !== null ? ocrProgress * ocrDurationSeconds : null;
+  const ocrEtaSeconds = (() => {
+    if (ocrProgress === null) return null;
+    if (ocrProgress >= 1) return 0;
+    if (ocrProgress <= 0.01) return null;
+    const startedMs = Date.parse(ocrTask?.startedAt ?? ocrTask?.createdAt ?? '');
+    if (!Number.isFinite(startedMs)) return null;
+    const elapsedMs = Math.max(0, ocrNowMs - startedMs);
+    if (elapsedMs <= 0) return null;
+    return Math.max(0, Math.round((elapsedMs * (1 - ocrProgress)) / ocrProgress / 1000));
+  })();
+  const ocrEtaText =
+    ocrEtaSeconds === null
+      ? null
+      : ocrEtaSeconds <= 0
+        ? t('transcript.ocr.almostDone')
+        : ocrEtaSeconds < 60
+          ? t('transcript.ocr.etaSeconds', { seconds: ocrEtaSeconds })
+          : t('transcript.ocr.etaMinutes', {
+              minutes: Math.floor(ocrEtaSeconds / 60),
+              seconds: ocrEtaSeconds % 60,
+            });
+  const ocrProgressLabel = sampleBusy
+    ? t('transcript.ocr.testingSample')
+    : ocrTask?.state === 'queued'
+      ? t('transcript.ocr.queued')
+      : ocrTask?.state === 'cancelling'
+        ? t('transcript.ocr.cancelling')
+        : ocrScannedSeconds !== null && ocrDurationSeconds !== null
+          ? t('transcript.ocr.scanningProgress', {
+              done: wholeClock(ocrScannedSeconds),
+              total: wholeClock(ocrDurationSeconds),
+            })
+          : t('transcript.ocr.scanning');
+  const ocrProgressHint = sampleBusy
+    ? ''
+    : ocrTask?.state === 'queued'
+      ? t('transcript.ocr.queuedHint')
+      : ocrTask?.state === 'cancelling'
+        ? t('transcript.ocr.stoppingHint')
+        : ocrEtaText !== null
+          ? t('transcript.ocr.etaHint', { eta: ocrEtaText })
+          : ocrProgress !== null
+            ? t('transcript.ocr.estimatingHint')
+            : t('transcript.readingOcr');
   return (
     <div className="kator-transcript__group">
       {videos.length === 0 ? (
         <p className="kator-inspector-hint">{t('transcript.importVideoFirst')}</p>
       ) : (
         <>
-          <label className="kator-transcript__field">
-            <span className="kator-section-label">{t('transcript.forThisVideo')}</span>
-            <select
-              className="kator-input"
-              value={assetId}
-              disabled={disabled || busy !== null}
-              onChange={(event) => onAssetChange(event.target.value)}
-            >
-              {videos.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="kator-transcript__row">
+          <div className="kator-transcript__source">
+            <label className="kator-transcript__field">
+              <span className="kator-section-label">{t('transcript.forThisVideo')}</span>
+              <select
+                className="kator-input"
+                value={assetId}
+                disabled={disabled || busy !== null}
+                onChange={(event) => onAssetChange(event.target.value)}
+              >
+                {videos.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             <Button
               size="sm"
               disabled={disabled || busy !== null || !assetId}
@@ -381,25 +469,31 @@ function ReadSubtitles({
             ) : (
               <>
                 <p className="kator-inspector-hint">{t('transcript.ocr.hint')}</p>
+                <div className="kator-transcript__ocr-controls">
+                  <Input
+                    className="kator-transcript__ocr-language"
+                    ariaLabel={t('transcript.ocr.languageAria')}
+                    placeholder={t('transcript.ocr.languagePlaceholder')}
+                    value={ocrLanguage}
+                    onValueChange={setOcrLanguage}
+                    disabled={disabled || busy !== null}
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={disabled || busy !== null || sampleBusy}
+                    onClick={() => onOcrRegionChange(DEFAULT_OCR_REGION)}
+                  >
+                    {t('transcript.ocr.resetAreaBtn')}
+                  </Button>
+                </div>
                 <div className="kator-transcript__row">
-                  <span className="kator-muted">
+                  <span className="kator-muted kator-transcript__ocr-area">
                     {t('transcript.ocr.regionBadge', {
                       w: Math.round(ocrRegion.w),
                       h: Math.round(ocrRegion.h),
                     })}
                   </span>
-                </div>
-                <label className="kator-transcript__field">
-                  <span className="kator-section-label">{t('transcript.languageOptional')}</span>
-                  <Input
-                    ariaLabel={t('transcript.ocr.languageAria')}
-                    placeholder="zh, en, km…"
-                    value={ocrLanguage}
-                    onValueChange={setOcrLanguage}
-                    disabled={disabled || busy !== null}
-                  />
-                </label>
-                <div className="kator-transcript__row">
                   <Button
                     size="sm"
                     disabled={disabled || busy !== null || sampleBusy || !assetId}
@@ -408,14 +502,6 @@ function ReadSubtitles({
                     {sampleBusy
                       ? t('transcript.ocr.testingSample')
                       : t('transcript.ocr.testSampleBtn')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={disabled || busy !== null || sampleBusy}
-                    onClick={() => onOcrRegionChange(DEFAULT_OCR_REGION)}
-                  >
-                    {t('transcript.ocr.resetAreaBtn')}
                   </Button>
                   <Button
                     size="sm"
@@ -466,55 +552,80 @@ function ReadSubtitles({
             )}
           </fieldset>
 
-          <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
-            <legend className="kator-section-label">{t('transcript.tracksInVideo')}</legend>
-            {tracks === null ? (
-              <p className="kator-inspector-hint" role="status">
-                {t('transcript.lookingForTracks')}
-              </p>
-            ) : tracks.length === 0 ? (
-              <p className="kator-inspector-hint">{t('transcript.noSubtitleTracks')}</p>
-            ) : (
-              tracks.map((item) => (
-                <label key={item.index} className="kator-transcript__track">
-                  <input
-                    type="radio"
-                    name="subtitle-track"
-                    checked={track === item.index}
-                    disabled={!item.supported}
-                    onChange={() => setTrack(item.index)}
-                  />
-                  <span>
-                    {t('transcript.trackLabel', { index: item.index })}
-                    {item.language ? ` · ${item.language}` : ''}
-                    {item.default ? ` · ${t('transcript.trackDefault')}` : ''}
-                    {item.forced ? ` · ${t('transcript.trackForced')}` : ''}
-                  </span>
-                  {!item.supported ? (
-                    <span className="kator-muted">
-                      {item.class === 'bitmap'
-                        ? t('transcript.trackBitmap')
-                        : t('transcript.trackUnsupported')}
+          {tracks === null || tracks.length > 0 ? (
+            <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
+              <legend className="kator-section-label">{t('transcript.tracksInVideo')}</legend>
+              {tracks === null ? (
+                <p className="kator-inspector-hint" role="status">
+                  {t('transcript.lookingForTracks')}
+                </p>
+              ) : (
+                tracks.map((item) => (
+                  <label key={item.index} className="kator-transcript__track">
+                    <input
+                      type="radio"
+                      name="subtitle-track"
+                      checked={track === item.index}
+                      disabled={!item.supported}
+                      onChange={() => setTrack(item.index)}
+                    />
+                    <span>
+                      {t('transcript.trackLabel', { index: item.index })}
+                      {item.language ? ` · ${item.language}` : ''}
+                      {item.default ? ` · ${t('transcript.trackDefault')}` : ''}
+                      {item.forced ? ` · ${t('transcript.trackForced')}` : ''}
                     </span>
-                  ) : null}
-                </label>
-              ))
-            )}
-            {tracks && tracks.length > 0 ? (
-              <Button
-                size="sm"
-                disabled={track === null}
-                onClick={() => void read({ kind: 'embedded', streamIndex: track! }, 'track')}
-              >
-                {t('transcript.readThisTrack')}
-              </Button>
-            ) : null}
-          </fieldset>
+                    {!item.supported ? (
+                      <span className="kator-muted">
+                        {item.class === 'bitmap'
+                          ? t('transcript.trackBitmap')
+                          : t('transcript.trackUnsupported')}
+                      </span>
+                    ) : null}
+                  </label>
+                ))
+              )}
+              {tracks && tracks.length > 0 ? (
+                <Button
+                  size="sm"
+                  disabled={track === null}
+                  onClick={() => void read({ kind: 'embedded', streamIndex: track! }, 'track')}
+                >
+                  {t('transcript.readThisTrack')}
+                </Button>
+              ) : null}
+            </fieldset>
+          ) : null}
         </>
       )}
-      {busy ? (
+      {busy === 'ocr' || sampleBusy ? (
+        <div className="kator-transcript__ocr-progress" role="status" aria-live="polite">
+          <Progress
+            ariaLabel={t('transcript.ocr.progressAria')}
+            label={ocrProgressLabel}
+            value={sampleBusy || ocrProgress === null ? null : Math.round(ocrProgress * 100)}
+          />
+          {!sampleBusy ? (
+            <div className="kator-transcript__ocr-progress-footer">
+              <span className="kator-inspector-hint">{ocrProgressHint}</span>
+              {ocrTask && api.cancelTask ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={ocrTask.state === 'cancelling' || cancellingOcr}
+                  onClick={() => void cancelOcr()}
+                >
+                  {ocrTask.state === 'cancelling' || cancellingOcr
+                    ? t('transcript.ocr.stopping')
+                    : t('transcript.ocr.cancelBtn')}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : busy ? (
         <p className="kator-inspector-hint" role="status">
-          {busy === 'ocr' ? t('transcript.readingOcr') : t('transcript.readingSubtitles')}
+          {t('transcript.readingSubtitles')}
         </p>
       ) : null}
       {error && !picking ? <InlineError>{error}</InlineError> : null}
@@ -695,6 +806,10 @@ export interface TranscriptPanelProps {
   /** True while the project cannot be edited, for example during an agent run. */
   readonly disabled: boolean;
   readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  /** Switches the right panel to the normal subtitle editor after adding. */
+  readonly onOpenSubtitles?: (() => void) | undefined;
+  /** Undo the accepted subtitle edit after adding. */
+  readonly onUndo?: (() => void) | undefined;
   /** Changes after local model install/verify/remove, refreshing OCR readiness. */
   readonly modelRevision?: number | undefined;
   /** Shared normalized subtitle region; when absent the panel keeps its own default. */
@@ -713,6 +828,8 @@ export function TranscriptPanel({
   api,
   disabled,
   onSubmitEdit,
+  onOpenSubtitles,
+  onUndo,
   modelRevision = 0,
   ocrRegion: inputOcrRegion,
   onOcrRegionChange,
@@ -722,10 +839,18 @@ export function TranscriptPanel({
   const ocrRegion = inputOcrRegion ?? localOcrRegion;
   const setOcrRegion = onOcrRegionChange ?? setLocalOcrRegion;
   const { locale, t, tPlural } = useI18n();
-  const firstVideo = project.media.find((item) => item.kind === 'video') ?? project.media[0];
-  const [assetId, setAssetId] = useState(firstVideo?.id ?? '');
+  const videoAssets = project.media.filter((item) => item.kind !== 'image');
+  const firstVideoId =
+    (videoAssets.find((item) => item.kind === 'video') ?? videoAssets[0])?.id ?? '';
+  const [assetId, setAssetId] = useState(firstVideoId);
+  const selectedAssetId = videoAssets.some((item) => item.id === assetId) ? assetId : firstVideoId;
+  useEffect(() => {
+    if (selectedAssetId !== assetId) setAssetId(selectedAssetId);
+  }, [assetId, selectedAssetId]);
   const [list, setList] = useState<readonly TranscriptSummary[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TranscriptSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<{
     readonly transcript: SourceTranscript;
@@ -737,8 +862,8 @@ export function TranscriptPanel({
   const [filter, setFilter] = useState<Filter>('all');
   const [shown, setShown] = useState(PAGE);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
-  const [resolutions, setResolutions] = useState<Readonly<Record<string, OverlapResolution>>>({});
   const [applyNotice, setApplyNotice] = useState<string | null>(null);
+  const [showAddedActions, setShowAddedActions] = useState(false);
   const [applying, setApplying] = useState(false);
   const saving = useRef(false);
   const loadRequest = useRef(0);
@@ -754,6 +879,27 @@ export function TranscriptPanel({
   useEffect(() => {
     void refreshList();
   }, [refreshList]);
+
+  async function confirmDelete(): Promise<void> {
+    if (!deleteTarget || !api.removeTranscript || deleting) return;
+    const target = deleteTarget;
+    setDeleting(true);
+    setListError(null);
+    try {
+      const next = await api.removeTranscript(target.transcriptId);
+      setList(next);
+      setDeleteTarget(null);
+      if (selectedId === target.transcriptId) {
+        setSelectedId(null);
+        setLoaded(null);
+      }
+    } catch {
+      setDeleteTarget(null);
+      setListError(t('transcript.deleteFailed'));
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   const load = useCallback(
     async (transcriptId: string) => {
@@ -777,9 +923,9 @@ export function TranscriptPanel({
   useEffect(() => {
     setShown(PAGE);
     setFilter('all');
-    setResolutions({});
     setChosen(new Set());
     setApplyNotice(null);
+    setShowAddedActions(false);
     setNotice(null);
     if (selectedId) void load(selectedId);
     else setLoaded(null);
@@ -870,11 +1016,29 @@ export function TranscriptPanel({
             assetId: transcript.asset.assetId,
             effective,
             chosenClipIds: chosenClips,
-            resolutions,
+            resolutions: {},
           })
         : null,
-    [project, transcript, placements, effective, chosenClips, resolutions],
+    [project, transcript, placements, effective, chosenClips],
   );
+  const densityWarning = useMemo(() => {
+    if (!transcript || transcript.origin.kind !== 'ocr' || transcript.cues.length === 0)
+      return null;
+    const first = rationalTimeToSeconds(transcript.cues[0]!.start);
+    const last = rationalTimeToSeconds(transcript.cues[transcript.cues.length - 1]!.end);
+    const media = project.media.find((item) => item.id === transcript.asset.assetId);
+    const seconds = Math.max(1, Math.round(media?.durationSeconds ?? last - first));
+    const averageDuration =
+      transcript.cues.reduce(
+        (sum, cue) =>
+          sum + Math.max(0, rationalTimeToSeconds(cue.end) - rationalTimeToSeconds(cue.start)),
+        0,
+      ) / transcript.cues.length;
+    return transcript.cues.length / seconds > 2 ||
+      (transcript.cues.length >= 30 && averageDuration < 0.5)
+      ? { count: transcript.cues.length, seconds }
+      : null;
+  }, [project.media, transcript]);
   const track = project.tracks.find((item) => item.kind === 'captions');
   const addCount = application?.result.added.length ?? 0;
   const blockedBy = application
@@ -896,18 +1060,17 @@ export function TranscriptPanel({
     }
     setApplying(true);
     setApplyNotice(null);
+    setShowAddedActions(false);
     try {
       await onSubmitEdit(plan);
-      const decided = application.result.resolutions.length;
-      const overlapText = decided ? tPlural('transcript.addedOverlap', decided) : '';
-      setApplyNotice(
-        t('transcript.addedNoticeWorded', {
-          added: addCount,
-          unit: tPlural('transcript.addedUnit', addCount),
-          overlaps: overlapText,
-        }),
-      );
-      setResolutions({});
+      const parts = [tPlural('transcript.addedSummary', addCount)];
+      if (application.autoFitted > 0) {
+        parts.push(tPlural('transcript.addedFitted', application.autoFitted));
+      }
+      const skipped = application.autoSkipped + application.rejected + application.leftOut.length;
+      if (skipped > 0) parts.push(tPlural('transcript.addedSkipped', skipped));
+      setApplyNotice(parts.join(' · '));
+      setShowAddedActions(true);
     } catch (err) {
       setApplyNotice(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
     } finally {
@@ -922,7 +1085,7 @@ export function TranscriptPanel({
           project={project}
           api={api}
           disabled={disabled}
-          assetId={assetId}
+          assetId={selectedAssetId}
           modelRevision={modelRevision}
           ocrRegion={ocrRegion}
           onOcrRegionChange={setOcrRegion}
@@ -948,7 +1111,7 @@ export function TranscriptPanel({
               const label = labelKey ? t(labelKey) : null;
               const media = project.media.find((entry) => entry.id === item.assetId);
               return (
-                <li key={item.transcriptId}>
+                <li key={item.transcriptId} className="kator-transcript__item-row">
                   <button
                     type="button"
                     className="kator-transcript__item"
@@ -956,13 +1119,28 @@ export function TranscriptPanel({
                     onClick={() => setSelectedId(item.transcriptId)}
                   >
                     <span className="kator-transcript__item-name">{sourceName(item, t)}</span>
-                    <span className="kator-muted">
-                      {media?.name ?? t('transcript.removedVideo')} ·{' '}
+                    <span
+                      className="kator-muted kator-transcript__item-meta"
+                      title={media?.name ?? t('transcript.removedVideo')}
+                    >
                       {tPlural('transcript.linesCount', item.cueCount)}
-                      {item.language.tag ? ` · ${item.language.tag}` : ''}
+                      {item.language.tag ? ` · ${item.language.tag}` : ''} ·{' '}
+                      {media?.name ?? t('transcript.removedVideo')}
                     </span>
                     {label ? <StatusBadge tone="warning" label={label} /> : null}
                   </button>
+                  {api.removeTranscript ? (
+                    <IconButton
+                      size="sm"
+                      variant="ghost"
+                      aria-label={t('transcript.deleteAria', { source: sourceName(item, t) })}
+                      title={t('transcript.deleteBtn')}
+                      disabled={disabled || deleting}
+                      onClick={() => setDeleteTarget(item)}
+                    >
+                      <TrashIcon size={16} />
+                    </IconButton>
+                  ) : null}
                 </li>
               );
             })}
@@ -974,7 +1152,11 @@ export function TranscriptPanel({
 
       {transcript ? (
         <>
-          <InspectorSection title={t('transcript.section.review')} storageKey="Review">
+          <InspectorSection
+            title={t('transcript.section.review')}
+            storageKey="Review (optional)"
+            defaultOpen={false}
+          >
             {status !== 'current' ? (
               <Notice tone="warning">
                 {status === 'asset-changed' || status === 'asset-missing'
@@ -1058,6 +1240,14 @@ export function TranscriptPanel({
               <p className="kator-inspector-hint">{t('transcript.putVideoOnTimeline')}</p>
             ) : (
               <>
+                {densityWarning ? (
+                  <Notice tone="warning">
+                    {t('transcript.ocr.densityWarning', {
+                      count: densityWarning.count,
+                      seconds: densityWarning.seconds,
+                    })}
+                  </Notice>
+                ) : null}
                 {placements.length > 1 ? (
                   <fieldset className="kator-transcript__tracks">
                     <legend className="kator-section-label">{t('transcript.whereItPlays')}</legend>
@@ -1101,10 +1291,11 @@ export function TranscriptPanel({
                             ).length,
                           })}`
                         : ''}
-                      {application.unreviewed
-                        ? ` · ${t('transcript.summaryUnreviewed', {
-                            count: application.unreviewed,
-                          })}`
+                      {application.autoFitted
+                        ? ` · ${tPlural('transcript.summaryFitted', application.autoFitted)}`
+                        : ''}
+                      {application.autoSkipped
+                        ? ` · ${tPlural('transcript.summaryAutoSkipped', application.autoSkipped)}`
                         : ''}
                       {application.rejected
                         ? ` · ${t('transcript.summarySkipped', { count: application.rejected })}`
@@ -1121,51 +1312,6 @@ export function TranscriptPanel({
                         {tPlural('transcript.leftOut', application.leftOut.length)}
                       </Notice>
                     ) : null}
-                    {application.result.unresolved.map((overlap) => (
-                      <fieldset key={overlap.key} className="kator-transcript__overlap">
-                        <legend className="kator-section-label">
-                          {t('transcript.overlapLegend')}
-                        </legend>
-                        <p className="kator-inspector-hint">
-                          <span className="kator-num">
-                            {formatClock(overlap.earlier.startMs / 1000, 2)}
-                          </span>{' '}
-                          “{snippet(overlap.earlier.text)}”
-                          {overlap.earlier.isNew ? '' : t('transcript.alreadyInSubtitles')}
-                          <br />
-                          <span className="kator-num">
-                            {formatClock(overlap.later.startMs / 1000, 2)}
-                          </span>{' '}
-                          “{snippet(overlap.later.text)}”
-                          {overlap.later.isNew ? '' : t('transcript.alreadyInSubtitles')}
-                        </p>
-                        <select
-                          className="kator-input"
-                          aria-label={t('transcript.resolveOverlapAria', {
-                            time: formatClock(overlap.later.startMs / 1000, 2),
-                          })}
-                          value={
-                            resolutions[overlap.key] ? JSON.stringify(resolutions[overlap.key]) : ''
-                          }
-                          onChange={(event) => {
-                            const next = { ...resolutions };
-                            if (event.target.value === '') delete next[overlap.key];
-                            else
-                              next[overlap.key] = JSON.parse(
-                                event.target.value,
-                              ) as OverlapResolution;
-                            setResolutions(next);
-                          }}
-                        >
-                          <option value="">{t('transcript.chooseWhatToDo')}</option>
-                          {overlap.options.map((option) => (
-                            <option key={JSON.stringify(option)} value={JSON.stringify(option)}>
-                              {optionLabel(option, overlap, t)}
-                            </option>
-                          ))}
-                        </select>
-                      </fieldset>
-                    ))}
                     {application.result.rejected.length > 0 ? (
                       <InlineError>{t('transcript.rejectedDetail')}</InlineError>
                     ) : null}
@@ -1198,9 +1344,56 @@ export function TranscriptPanel({
                 ) : null}
               </>
             )}
-            {applyNotice ? <Notice tone="warning">{applyNotice}</Notice> : null}
+            {applyNotice ? (
+              <Notice tone={showAddedActions ? 'info' : 'warning'}>
+                <span>{applyNotice}</span>
+                {showAddedActions ? (
+                  <div className="kator-transcript__added-actions">
+                    {onOpenSubtitles ? (
+                      <Button size="sm" variant="secondary" onClick={onOpenSubtitles}>
+                        {t('transcript.openSubtitlesBtn')}
+                      </Button>
+                    ) : null}
+                    {onUndo ? (
+                      <Button size="sm" variant="ghost" onClick={onUndo}>
+                        {t('transcript.undoAddBtn')}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </Notice>
+            ) : null}
           </InspectorSection>
         </>
+      ) : null}
+
+      {deleteTarget ? (
+        <Modal
+          open
+          onClose={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+          title={t('transcript.deleteTitle')}
+          description={t('transcript.deleteDesc')}
+          size="sm"
+          footer={
+            <>
+              <Button variant="ghost" disabled={deleting} onClick={() => setDeleteTarget(null)}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                variant="danger"
+                disabled={deleting}
+                data-agent-confirm="Deletes the saved transcript and its review corrections from this computer"
+                onClick={() => void confirmDelete()}
+              >
+                {deleting ? t('transcript.deleting') : t('transcript.deleteConfirmBtn')}
+              </Button>
+            </>
+          }
+        >
+          <p className="kator-inspector-hint">{sourceName(deleteTarget, t)}</p>
+        </Modal>
       ) : null}
     </div>
   );

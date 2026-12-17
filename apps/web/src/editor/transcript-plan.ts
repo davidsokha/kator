@@ -64,10 +64,14 @@ export interface TranscriptApplication {
   readonly skipped: readonly SkippedCue[];
   /** Lines the person marked as skipped in review. */
   readonly rejected: number;
-  /** Lines not reviewed yet. They are held back, never treated as reviewed. */
+  /** Lines not reviewed yet; still eligible, counted only to show review is optional. */
   readonly unreviewed: number;
   /** Lines that cannot be added as they are, with why; the person fixes the text or leaves them. */
   readonly leftOut: readonly ApplyCandidate[];
+  /** Overlaps fitted automatically by trimming a boundary. */
+  readonly autoFitted: number;
+  /** New lines dropped automatically because no valid trim kept both usable. */
+  readonly autoSkipped: number;
   readonly result: TranscriptApplyResult;
 }
 
@@ -83,6 +87,8 @@ export function planTranscriptApplication(input: {
   /** Clips the person chose to add the lines to. */
   readonly chosenClipIds: ReadonlySet<string>;
   readonly resolutions: Readonly<Record<string, OverlapResolution>>;
+  /** Default true: new-line overlaps are fitted rather than blocking on per-pair choices. */
+  readonly autoFitNewOverlaps?: boolean | undefined;
 }): TranscriptApplication {
   const existing: CaptionCue[] = captionCuesOf(input.project);
   const placements = transcriptPlacements(input.project, input.assetId).filter((placement) =>
@@ -103,17 +109,25 @@ export function planTranscriptApplication(input: {
   const include = new Set(
     candidates.filter((candidate) => candidate.problem === null).map((c) => c.candidateId),
   );
+  const result = resolveTranscriptApply({
+    candidates,
+    include,
+    existing,
+    resolutions: input.resolutions,
+    autoFitNewOverlaps: input.autoFitNewOverlaps ?? true,
+  });
   return {
     candidates,
     skipped,
     rejected,
     unreviewed,
     leftOut,
-    result: resolveTranscriptApply({
-      candidates,
-      include,
-      existing,
-      resolutions: input.resolutions,
-    }),
+    autoFitted: result.resolutions.filter(
+      (item) => item.automatic && item.resolution.kind === 'trim',
+    ).length,
+    autoSkipped: result.resolutions.filter(
+      (item) => item.automatic && item.resolution.kind === 'skip',
+    ).length,
+    result,
   };
 }

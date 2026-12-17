@@ -71,8 +71,9 @@ and allowed origin/Host checks; no model file contents or source paths are logge
 **Settings → Local AI** in `SettingsDialog` shows the inventory with size, licence, experimental or
 unavailable state, installed/needs-attention/unmanaged badges, and actions:
 
-- **Install from folder…** opens the existing folder browser (`FileBrowser` folder mode) and explains
-  that a copy is verified by size and SHA-256 before installation.
+- **Install from folder…** opens the native OS folder picker in the desktop app, then shows the chosen path for
+  confirmation; in a browser it opens the existing folder browser (`FileBrowser` folder mode).
+  Both explain that a copy is verified by size and SHA-256 before installation.
 - **Verify** re-checks installed files; **Remove…** confirms removal of the copied files only.
   Invalid owned installations offer **Remove files…**; unmanaged folders show a warning and no
   install or remove action.

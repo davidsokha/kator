@@ -50,13 +50,31 @@ function errorDetail(code: LocalTaskErrorCode | null): string {
   }
 }
 
-function taskDetail(task: LocalTaskStatus): string {
+function taskEtaSeconds(task: LocalTaskStatus, nowMs: number): number | null {
+  if (task.state !== 'running' || task.progress === null) return null;
+  if (task.progress >= 1) return 0;
+  if (task.progress <= 0.01) return null;
+  const startedMs = Date.parse(task.startedAt ?? task.createdAt);
+  if (!Number.isFinite(startedMs)) return null;
+  const elapsedMs = Math.max(0, nowMs - startedMs);
+  if (elapsedMs <= 0) return null;
+  return Math.max(0, Math.round((elapsedMs * (1 - task.progress)) / task.progress / 1000));
+}
+
+function etaLabel(seconds: number | null): string | null {
+  if (seconds === null) return null;
+  if (seconds <= 0) return 'Almost done';
+  if (seconds < 60) return `About ${String(seconds)}s left`;
+  return `About ${String(Math.floor(seconds / 60))}m ${String(seconds % 60)}s left`;
+}
+
+function taskDetail(task: LocalTaskStatus, nowMs: number): string {
   if (task.state === 'failed') return errorDetail(task.errorCode);
-  if (task.state === 'cancelling') return 'Stopping…';
+  if (task.state === 'cancelling') return 'Stopping.';
   if (task.state === 'queued') return 'Waiting for another background task to finish';
-  return task.progress === null
-    ? 'Scanning frames for subtitle text'
-    : `Scanning frames · ${String(Math.round(task.progress * 100))}%`;
+  if (task.progress === null) return 'Estimating time remaining…';
+  const eta = etaLabel(taskEtaSeconds(task, nowMs));
+  return eta ? `Scanning frames · ${eta}` : 'Scanning frames for subtitle text';
 }
 
 /**
@@ -66,6 +84,7 @@ function taskDetail(task: LocalTaskStatus): string {
  */
 export function LocalTasksIndicator({ api }: { readonly api?: LocalTasksApi | undefined }) {
   const [tasks, setTasks] = useState<readonly LocalTaskStatus[]>([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [cancelError, setCancelError] = useState<string | null>(null);
@@ -85,6 +104,7 @@ export function LocalTasksIndicator({ api }: { readonly api?: LocalTasksApi | un
         const response = await activeApi.list();
         if (stopped) return;
         setTasks(response.tasks);
+        setNowMs(Date.now());
         setListError(false);
       } catch {
         if (stopped) return;
@@ -188,7 +208,7 @@ export function LocalTasksIndicator({ api }: { readonly api?: LocalTasksApi | un
                   </div>
                 )}
                 <div className="kator-local-task__foot">
-                  <span className="kator-muted">{taskDetail(task)}</span>
+                  <span className="kator-muted">{taskDetail(task, nowMs)}</span>
                   {active ? (
                     <Button
                       size="sm"

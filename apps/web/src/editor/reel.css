@@ -1201,6 +1201,58 @@
   gap: var(--kator-space-2);
 }
 
+.kator-transcript__source {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--kator-space-2);
+}
+
+.kator-transcript__source .kator-transcript__field {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.kator-transcript__ocr-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--kator-space-2);
+}
+
+.kator-transcript__ocr-language {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.kator-transcript__ocr-area {
+  white-space: nowrap;
+}
+
+.kator-transcript__added-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kator-space-2);
+  margin-top: var(--kator-space-1);
+}
+
+.kator-transcript__ocr-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-2);
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-transcript__ocr-progress-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--kator-space-2);
+}
+
 .kator-transcript__track {
   display: flex;
   align-items: center;
@@ -1226,9 +1278,9 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 1px;
   width: 100%;
-  padding: var(--kator-space-2) var(--kator-space-3);
+  padding: var(--kator-space-1) var(--kator-space-2);
   border: 1px solid var(--kator-border-subtle);
   border-radius: var(--kator-radius-md);
   background-color: transparent;
@@ -1236,6 +1288,30 @@
   font-size: var(--kator-size-base);
   text-align: start;
   cursor: pointer;
+}
+
+.kator-transcript__item-meta {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kator-transcript__item-row {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+  min-width: 0;
+}
+
+.kator-transcript__item-row > .kator-transcript__item {
+  flex: 1;
+  min-width: 0;
+}
+
+.kator-transcript__item-row > .kator-btn {
+  flex: none;
 }
 
 .kator-transcript__item:hover {

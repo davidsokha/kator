@@ -455,6 +455,8 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 
 **M1-E update (2026-12-14):** the open items are decided in the first M1-E PR. The review overlay is stored as versioned JSON in the runtime directory's `review` folder (not a cache, not the project folder, no new engine), and the caption quantization rule is confirmed with frame-boundary tests. See the [contract's M1-E notes](media-preparation.md#5-source-transcript-contract-m1-cm1-e-proposed).
 
+**M1-E owner follow-up (2026-12-16):** review is optional. Acquired transcript lines are eligible for `Add to subtitles` as read; only lines the person explicitly marks `rejected` (Skip) are left out. Corrections and Status toggles remain in the optional, collapsed-by-default Review section for bookkeeping and exclusion. New-line overlaps are fitted automatically when applying (trim earlier, else later, else skip the shorter), existing captions are preserved, and dense OCR output shows a pre-add warning; no per-overlap prompts block the main flow. Stale-source checks are unchanged. OCR reads also show live worker progress and a Cancel action in the Transcript panel.
+
 ## ADR-M1-02 — Matroska (MKV) import (owner-approved 2026-12-14)
 
 **Status:** Accepted by the owner as direction on 2026-12-14. This ADR changes no dependency, composition format, gate threshold or gate status. Implemented in a separate PR (2026-12-14), after M1-B to M1-E and before Trial 1A; implementation notes and evidence gaps are in media preparation section 11. It extends [ADR-M1-01](#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14) and the [media preparation contract](media-preparation.md).
