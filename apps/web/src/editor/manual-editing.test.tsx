@@ -197,9 +197,14 @@ describe('timeline drag editing', () => {
     renderTimeline({ project: { ...base, clips }, zoomPxPerSecond: 80 });
     const boxes = clips.map((clip) => {
       const element = screen.getByRole('button', { name: new RegExp(`^${clip.label} on V1`) });
+      // Clips are placed in percent of their lane's clip box: resolve that to pixels.
+      const box = element.closest<HTMLElement>('.kator-timeline-track-clips');
+      const scale = parseFloat(box?.style.width ?? '') / 100;
+      const left = parseFloat(element.style.left) * scale;
+      const size = /calc\(([\d.]+)% - ([\d.]+)px\)/.exec(element.style.width);
       return {
-        left: parseFloat(element.style.left),
-        right: parseFloat(element.style.left) + parseFloat(element.style.width),
+        left,
+        right: left + Math.max(1, Number(size?.[1]) * scale - Number(size?.[2])),
         compact: element.getAttribute('data-compact'),
       };
     });
