@@ -15,6 +15,7 @@ import {
   tryBuildStreamCopyArgs,
 } from './media-export.js';
 import { createProjectFromMedia } from './project-launch.js';
+import { ProjectLibrary } from './project-library.js';
 import { SessionManager } from './agent/session-manager.js';
 
 const tempDirs: string[] = [];
@@ -155,10 +156,17 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
     // HTTP route check: 400 missing baseRevision, 409 stale revision.
     const sessionManager = new SessionManager(created.manager, { adapters: [] });
     const config = createDefaultServerConfig(0);
-    const server = await startLocalServer(config, {
-      projectManager: created.manager,
-      sessionManager,
-    });
+    const server = await startLocalServer(
+      config,
+      {
+        projectManager: created.manager,
+        sessionManager,
+      },
+      {
+        library: new ProjectLibrary({ stateDir, roots: [dir] }),
+        createSessionManager: () => sessionManager,
+      },
+    );
     try {
       const headers = {
         authorization: `Bearer ${config.capabilityToken}`,
@@ -177,6 +185,64 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
         body: JSON.stringify({ baseRevision: 'rev-stale-9999' }),
       });
       expect(staleRes.status).toBe(409);
+
+      const customDir = path.join(dir, 'chosen-exports');
+      fs.mkdirSync(customDir, { recursive: true });
+      const customRes = await fetch(`${server.url}/api/projects/${metadata.projectId}/export`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          baseRevision: metadata.activeRevision,
+          outputFilename: 'chosen-out.mp4',
+          outputDirectory: customDir,
+        }),
+      });
+      expect(customRes.status).toBe(202);
+      const started = (await customRes.json()) as { jobId: string };
+      let chosenPath: string | undefined;
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const statusRes = await fetch(
+          `${server.url}/api/projects/${metadata.projectId}/export/${started.jobId}`,
+          { headers },
+        );
+        const job = (await statusRes.json()) as {
+          status: string;
+          outputPath?: string;
+        };
+        if (job.status === 'running') {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          continue;
+        }
+        expect(job.status).toBe('completed');
+        chosenPath = job.outputPath;
+        break;
+      }
+      expect(chosenPath).toBe(path.join(fs.realpathSync(customDir), 'chosen-out.mp4'));
+      expect(fs.existsSync(chosenPath!)).toBe(true);
+
+      const deniedRes = await fetch(`${server.url}/api/projects/${metadata.projectId}/export`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          baseRevision: metadata.activeRevision,
+          outputFilename: 'denied.mp4',
+          outputDirectory: path.join(dir, '..', 'kator-outside-root'),
+        }),
+      });
+      expect(deniedRes.status).toBe(403);
+      expect(((await deniedRes.json()) as { error: string }).error).toBe(
+        'EXPORT_DIRECTORY_INVALID',
+      );
+
+      expect(() =>
+        manager.startExport({
+          filmHtml: gappedHtml,
+          metadata,
+          baseRevision: metadata.activeRevision,
+          outputFilename: 'relative.mp4',
+          outputDirectory: 'relative-folder',
+        }),
+      ).toThrow('EXPORT_DIRECTORY_INVALID');
     } finally {
       await server.close();
       created.manager.close();

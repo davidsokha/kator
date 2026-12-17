@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -104,6 +105,8 @@ export interface TimelinePanelProps {
     mode: SelectionMode,
     orderedIds: readonly string[],
   ) => void;
+  /** Clears timeline and media selection when the person clicks empty timeline space. */
+  readonly onClearSelection?: (() => void) | undefined;
   /**
    * Submits a planned manual edit to the server. Resolves when the server has answered and the
    * project has been refreshed, so the drag preview can stay in place until then.
@@ -150,6 +153,7 @@ const SNAP_PX = 8;
 const TRACK_HEADER_WIDTH = 136;
 const LANE_LEAD_PX = 12;
 const FIT_TRAIL_MARGIN_PX = 4;
+const PLAYHEAD_FOLLOW_MARGIN_PX = 24;
 const MIN_MAJOR_TICK_PX = 80;
 const MIN_MINOR_TICK_PX = 16;
 
@@ -191,6 +195,43 @@ export function computeFitTimelineZoom(
   if (!(durationSeconds > 0) || !(availableWidth > 0)) return null;
   const raw = availableWidth / computeRulerSeconds(durationSeconds);
   return Math.min(LAYOUT_LIMITS.timelineZoom.max, Math.max(LAYOUT_LIMITS.timelineZoom.min, raw));
+}
+
+/**
+ * Scrolls horizontally only as far as needed to keep the playhead inside the time area, clear of
+ * the sticky track headers and with a small leading/trailing margin. Returns `scrollLeft` itself
+ * when no overflow or no measurements exist.
+ */
+export function computePlayheadFollowScrollLeft({
+  playheadX,
+  scrollLeft,
+  clientWidth,
+  scrollWidth,
+  stickyLeftPx = TRACK_HEADER_WIDTH,
+  marginPx = PLAYHEAD_FOLLOW_MARGIN_PX,
+}: {
+  /** Playhead position in pixels from the left edge of the scrollable canvas. */
+  readonly playheadX: number;
+  readonly scrollLeft: number;
+  readonly clientWidth: number;
+  readonly scrollWidth: number;
+  readonly stickyLeftPx?: number;
+  readonly marginPx?: number;
+}): number {
+  if (!(clientWidth > 0) || !(scrollWidth > clientWidth)) return Math.max(0, scrollLeft);
+  const maxScroll = Math.max(0, scrollWidth - clientWidth);
+  const current = Math.min(maxScroll, Math.max(0, scrollLeft));
+  const visibleLeft = current + stickyLeftPx;
+  const visibleRight = current + clientWidth;
+  const safeLeft = visibleLeft + marginPx;
+  const safeRight = Math.max(safeLeft, visibleRight - marginPx);
+  if (playheadX > safeRight) {
+    return Math.min(maxScroll, Math.max(current, playheadX - clientWidth + marginPx));
+  }
+  if (playheadX < safeLeft) {
+    return Math.max(0, Math.min(current, playheadX - stickyLeftPx - marginPx));
+  }
+  return current;
 }
 
 /**
@@ -659,6 +700,7 @@ const TimelineTracks = memo(function TimelineTracks({
   selectedClipIdSet,
   orderedClipIds,
   onSelectClip,
+  onClearSelection,
   project,
   onSubmitEdit,
   editingDisabled,
@@ -689,6 +731,7 @@ const TimelineTracks = memo(function TimelineTracks({
   readonly selectedClipIdSet: ReadonlySet<string>;
   readonly orderedClipIds: readonly string[];
   readonly onSelectClip: TimelinePanelProps['onSelectClip'];
+  readonly onClearSelection?: (() => void) | undefined;
 }) {
   const { t, tPlural } = useI18n();
   const laneStyle = useMemo(() => ({ minWidth: `${laneMinWidth}px` }), [laneMinWidth]);
@@ -1203,7 +1246,8 @@ const TimelineTracks = memo(function TimelineTracks({
                 data-drop-target={mediaDropTrackId === track.id ? 'true' : undefined}
                 onClick={(event) => {
                   if (event.target === event.currentTarget) {
-                    onSelectClip(undefined, 'clear', orderedClipIds);
+                    if (onClearSelection) onClearSelection();
+                    else onSelectClip(undefined, 'clear', orderedClipIds);
                   }
                 }}
               >
@@ -1350,6 +1394,7 @@ export const TimelinePanel = memo(function TimelinePanel({
   onZoomReset,
   onSeekTime,
   onSelectClip,
+  onClearSelection,
   onSubmitEdit,
   editingDisabled = false,
   onEditIntent,
@@ -1401,16 +1446,6 @@ export const TimelinePanel = memo(function TimelinePanel({
   const { majorStep, tickStep } = computeRulerIntervals(zoomPxPerSecond);
   const laneMinWidth = rulerSeconds * zoomPxPerSecond + LANE_LEAD_PX * 2;
   const playheadPx = Math.max(0, playheadSeconds * zoomPxPerSecond) + LANE_LEAD_PX;
-  // During playback the markers move directly; the timeline renders again only when it stops.
-  usePlaybackTicks(playbackClock, following, (time) => {
-    playheadRef.current = time;
-    playheadFrameRef.current = project ? toFrames(time, project) : 0;
-    const px = Math.max(0, rationalTimeToSeconds(time) * zoomPxPerSecond) + LANE_LEAD_PX;
-    const transform = `translate3d(${String(px)}px, 0, 0)`;
-    for (const marker of playheadMarkerRefs.current) {
-      if (marker) marker.style.transform = transform;
-    }
-  });
   const fpsNumerator = project?.fpsNumerator ?? 30000;
   const fpsDenominator = project?.fpsDenominator ?? 1001;
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -1422,6 +1457,41 @@ export const TimelinePanel = memo(function TimelinePanel({
     pendingX: number | null;
     rafId: number;
   }>({ active: false, rect: null, pendingX: null, rafId: 0 });
+  const zoomRef = useRef(zoomPxPerSecond);
+  zoomRef.current = zoomPxPerSecond;
+
+  const followPlayhead = useCallback((time: RationalTime) => {
+    const body = bodyRef.current;
+    if (!body || scrubRef.current.active) return;
+    const zoom = zoomRef.current;
+    const playheadX =
+      TRACK_HEADER_WIDTH + Math.max(0, rationalTimeToSeconds(time) * zoom) + LANE_LEAD_PX;
+    const next = computePlayheadFollowScrollLeft({
+      playheadX,
+      scrollLeft: body.scrollLeft,
+      clientWidth: body.clientWidth,
+      scrollWidth: body.scrollWidth,
+    });
+    if (next !== body.scrollLeft) body.scrollLeft = next;
+  }, []);
+
+  // A moved playhead scrolls the timeline horizontally only when it leaves the visible time area.
+  useLayoutEffect(() => {
+    followPlayhead(playhead);
+  }, [playhead, followPlayhead]);
+
+  // During playback the markers and horizontal follow move directly; the timeline renders again
+  // only when it stops.
+  usePlaybackTicks(playbackClock, following, (time) => {
+    playheadRef.current = time;
+    playheadFrameRef.current = project ? toFrames(time, project) : 0;
+    const px = Math.max(0, rationalTimeToSeconds(time) * zoomPxPerSecond) + LANE_LEAD_PX;
+    const transform = `translate3d(${String(px)}px, 0, 0)`;
+    for (const marker of playheadMarkerRefs.current) {
+      if (marker) marker.style.transform = transform;
+    }
+    followPlayhead(time);
+  });
 
   const handleFitToView = useCallback(() => {
     const fitted = computeFitTimelineZoom(durationSeconds, bodyRef.current?.clientWidth ?? 0);
@@ -1654,16 +1724,6 @@ export const TimelinePanel = memo(function TimelinePanel({
           <Button
             size="sm"
             variant="ghost"
-            className="kator-num kator-timeline-toolbar__zoom"
-            aria-label={t('timeline.zoomResetAria')}
-            title={t('timeline.zoomResetTitle')}
-            onClick={onZoomReset}
-          >
-            {formatZoomLabel(zoomPxPerSecond)}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
             aria-label={t('timeline.zoomFitAria')}
             title={t('timeline.zoomFitTitle')}
             onClick={handleFitToView}
@@ -1684,7 +1744,8 @@ export const TimelinePanel = memo(function TimelinePanel({
         className="kator-timeline-body"
         onClick={(event) => {
           if (event.target === event.currentTarget) {
-            onSelectClip(undefined, 'clear', orderedClipIds);
+            if (onClearSelection) onClearSelection();
+            else onSelectClip(undefined, 'clear', orderedClipIds);
           }
         }}
       >
@@ -1696,7 +1757,15 @@ export const TimelinePanel = memo(function TimelinePanel({
             />
           </div>
         ) : (
-          <div className="kator-timeline-canvas">
+          <div
+            className="kator-timeline-canvas"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) {
+                if (onClearSelection) onClearSelection();
+                else onSelectClip(undefined, 'clear', orderedClipIds);
+              }
+            }}
+          >
             <div className="kator-timeline-ruler">
               <div className="kator-timeline-track-corner" aria-hidden="true">
                 <span className="kator-timeline-track-corner__label">
@@ -1769,6 +1838,7 @@ export const TimelinePanel = memo(function TimelinePanel({
               selectedClipIdSet={selectedClipIdSet}
               orderedClipIds={orderedClipIds}
               onSelectClip={onSelectClip}
+              onClearSelection={onClearSelection}
             />
             <div className="kator-timeline-track-filler" aria-hidden="true">
               <div className="kator-timeline-track-header" />

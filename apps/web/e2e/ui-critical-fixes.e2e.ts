@@ -193,7 +193,7 @@ test.describe('PR A.1 critical usability regressions', () => {
     }
   });
 
-  test('F-04: completed Export Download CTA stays completely inside the viewport', async ({
+  test('F-04: completed Export Open folder CTA stays completely inside the viewport', async ({
     page,
     project: _project,
   }) => {
@@ -209,13 +209,12 @@ test.describe('PR A.1 critical usability regressions', () => {
     await dialog.getByRole('button', { name: 'Export', exact: true }).click();
 
     await expect(dialog.getByText('Exported', { exact: true })).toBeVisible({ timeout: 30000 });
-    const downloadLink = dialog.getByRole('link', { name: 'Download' });
-    await expect(downloadLink).toBeVisible();
-    const downloadBox = await box(downloadLink);
-    expect(downloadBox.y).toBeGreaterThanOrEqual(0);
-    expect(downloadBox.height).toBeGreaterThanOrEqual(32);
-    expect(downloadBox.y + downloadBox.height).toBeLessThanOrEqual(670);
-    expect(await downloadLink.getAttribute('href')).toMatch(/download=1/);
+    const openFolder = dialog.getByRole('button', { name: 'Open folder' });
+    await expect(openFolder).toBeVisible();
+    const openFolderBox = await box(openFolder);
+    expect(openFolderBox.y).toBeGreaterThanOrEqual(0);
+    expect(openFolderBox.height).toBeGreaterThanOrEqual(32);
+    expect(openFolderBox.y + openFolderBox.height).toBeLessThanOrEqual(670);
   });
 
   test('F-07: media sidebar at its minimum width keeps its controls unclipped', async ({

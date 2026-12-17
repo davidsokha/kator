@@ -570,6 +570,27 @@ export class TranscriptStore {
       .sort((a, b) => b.acquiredAt.localeCompare(a.acquiredAt));
   }
 
+  /**
+   * Deletes a transcript's cached and pinned copies from this machine. The caller confirms the
+   * id exists before calling; any filesystem failure is reported as a closed storage error.
+   */
+  remove(id: string): void {
+    if (!TRANSCRIPT_ID_PATTERN.test(id)) return;
+    this.#memory.delete(id);
+    const files = [
+      this.#dir ? path.join(this.#dir, `${id}.json`) : null,
+      this.#pinnedDir ? this.#pinnedFile(id) : null,
+    ];
+    for (const file of files) {
+      if (!file) continue;
+      try {
+        fs.rmSync(file, { force: true });
+      } catch {
+        throw new SubtitleAcquisitionError('TRANSCRIPT_STORAGE_UNAVAILABLE');
+      }
+    }
+  }
+
   #pinnedFile(id: string): string {
     return path.join(this.#pinnedDir ?? '', `${id}.json`);
   }

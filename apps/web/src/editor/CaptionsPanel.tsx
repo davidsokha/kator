@@ -69,6 +69,11 @@ import {
 import type { WorkspaceProjectView } from './workspace-store.js';
 
 const NEW_CAPTION_MS = 2000;
+/**
+ * Rows are grouped so a long script skips layout and paint for offscreen groups: a resize or
+ * playhead move then lays out only the few groups intersecting the panel viewport.
+ */
+const CUE_CHUNK_SIZE = 4;
 const COLORS: readonly { readonly value: string; readonly labelKey: MessageKey }[] = [
   { value: 'FFFFFF', labelKey: 'captions.color.white' },
   { value: 'FFE14D', labelKey: 'captions.color.yellow' },
@@ -773,24 +778,38 @@ export function CaptionsPanel({
             <Notice tone="warning">{t('captions.noSearchMatches')}</Notice>
           ) : null}
           <ol className="kator-captions__list" aria-label={t('captions.listAria')}>
-            {shown.map(({ cue, index }) => (
-              <CueRow
-                key={cue.clipId}
-                cue={cue}
-                index={index}
-                current={cue.startMs <= playheadMs && playheadMs < cue.endMs}
-                selected={selectedClipIds.includes(cue.clipId)}
-                overlaps={(cues[index + 1]?.startMs ?? Number.POSITIVE_INFINITY) < cue.endMs}
-                playing={playingClipId === cue.clipId}
-                disabled={locked}
-                color={cue.speaker ? colors.get(cue.speaker) : undefined}
-                speakersId={speakersId}
-                onSelect={handlers.select}
-                onPlay={handlers.play}
-                onChange={handlers.change}
-                onRemove={handlers.remove}
-              />
-            ))}
+            {Array.from({ length: Math.ceil(shown.length / CUE_CHUNK_SIZE) }, (_, chunkIndex) => {
+              const chunk = shown.slice(
+                chunkIndex * CUE_CHUNK_SIZE,
+                (chunkIndex + 1) * CUE_CHUNK_SIZE,
+              );
+              return (
+                <div
+                  key={chunk[0]!.cue.clipId}
+                  className="kator-captions__chunk"
+                  role="presentation"
+                >
+                  {chunk.map(({ cue, index }) => (
+                    <CueRow
+                      key={cue.clipId}
+                      cue={cue}
+                      index={index}
+                      current={cue.startMs <= playheadMs && playheadMs < cue.endMs}
+                      selected={selectedClipIds.includes(cue.clipId)}
+                      overlaps={(cues[index + 1]?.startMs ?? Number.POSITIVE_INFINITY) < cue.endMs}
+                      playing={playingClipId === cue.clipId}
+                      disabled={locked}
+                      color={cue.speaker ? colors.get(cue.speaker) : undefined}
+                      speakersId={speakersId}
+                      onSelect={handlers.select}
+                      onPlay={handlers.play}
+                      onChange={handlers.change}
+                      onRemove={handlers.remove}
+                    />
+                  ))}
+                </div>
+              );
+            })}
           </ol>
           <p className="kator-inspector-hint">{t('captions.listHint')}</p>
         </>

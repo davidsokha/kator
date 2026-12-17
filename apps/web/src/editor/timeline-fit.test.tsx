@@ -204,14 +204,17 @@ describe('TimelinePanel fit-to-view integration', () => {
     expect(short.fittedZoom).toBeCloseTo(736 / 18, 2);
     const lane = short.container.querySelector('.kator-timeline-ruler__lane') as HTMLDivElement;
     expect(parseFloat(lane.style.minWidth)).toBeLessThanOrEqual(764);
-    expect(screen.getByRole('button', { name: 'Reset timeline zoom' }).textContent).toBe('41px/s');
+    // The changing zoom text is gone; the slider still exposes it to assistive tech.
+    expect(
+      screen.getByRole('slider', { name: 'Timeline zoom' }).getAttribute('aria-valuetext'),
+    ).toBe('41px/s');
+    expect(screen.queryByText('41px/s')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reset timeline zoom' })).toBeNull();
 
     const clipOne = screen.getByRole('button', { name: /^Clip 1 on V1/ });
     fireEvent.click(clipOne);
     expect(short.onSelectClip).toHaveBeenCalledWith('clip-01', 'replace', ['clip-01', 'clip-02']);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Reset timeline zoom' }));
-    expect(short.onZoomReset).toHaveBeenCalledTimes(1);
+    expect(short.onZoomReset).not.toHaveBeenCalled();
   });
 
   it('fits a 65-minute episode in the viewport with matching context menu and frame-accurate seeking', async () => {
@@ -219,9 +222,9 @@ describe('TimelinePanel fit-to-view integration', () => {
     expect(ep.fittedZoom).toBeLessThan(1);
     const lane = ep.container.querySelector('.kator-timeline-ruler__lane') as HTMLDivElement;
     expect(parseFloat(lane.style.minWidth)).toBeLessThanOrEqual(764);
-    expect(screen.getByRole('button', { name: 'Reset timeline zoom' }).textContent).toBe(
-      '0.19px/s',
-    );
+    expect(
+      screen.getByRole('slider', { name: 'Timeline zoom' }).getAttribute('aria-valuetext'),
+    ).toBe('0.19px/s');
 
     const majorTicksEp = Array.from(
       ep.container.querySelectorAll('.kator-timeline-tick--major'),
@@ -289,9 +292,9 @@ describe('TimelinePanel fit-to-view integration', () => {
       '.kator-timeline-ruler__lane',
     ) as HTMLDivElement;
     expect(parseFloat(multiLane.style.minWidth)).toBeLessThanOrEqual(764);
-    expect(screen.getByRole('button', { name: 'Reset timeline zoom' }).textContent).toBe(
-      '0.07px/s',
-    );
+    expect(
+      screen.getByRole('slider', { name: 'Timeline zoom' }).getAttribute('aria-valuetext'),
+    ).toBe('0.07px/s');
     const majorTicksMulti = Array.from(
       multi.container.querySelectorAll('.kator-timeline-tick--major'),
     ).map((el) => ({

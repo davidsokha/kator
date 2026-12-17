@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRationalTime } from '@kator/core';
 import { EditorShell } from './EditorShell.js';
@@ -56,6 +56,7 @@ document.head.append(
 describe('Short-Drama to Reel UX workflow', () => {
   afterEach(() => {
     cleanup();
+    window.localStorage.clear();
   });
 
   it('warns clearly when Khmer script is entered into a title and disables submit', () => {
@@ -136,13 +137,80 @@ describe('Short-Drama to Reel UX workflow', () => {
     const completedDialog = screen.getByRole('dialog', { name: 'Export MP4' });
     const footer = completedDialog.querySelector('.kator-modal__footer');
     expect(footer).toBeTruthy();
-    const downloadLink = completedDialog.querySelector(
-      '.kator-modal__footer a[download]',
-    ) as HTMLAnchorElement | null;
-    expect(downloadLink).toBeTruthy();
-    expect(downloadLink?.textContent).toContain('Download');
-    expect(downloadLink?.getAttribute('href')).toBe('/api/export/job-1/file?token=abc&download=1');
+    const openFolder = within(footer as HTMLElement).getByRole('button', { name: 'Open folder' });
+    expect(openFolder.textContent).toContain('Open folder');
+    expect(completedDialog.querySelector('a[download]')).toBeNull();
     expect(footer?.textContent).toContain('Export again');
+  });
+
+  it('shows and sends a chosen export save location', () => {
+    const onExport = vi.fn();
+    render(
+      <EditorShell
+        initialProject={REEL_PROJECT}
+        defaultExportDirectory={'C:\\Kator\\exports'}
+        onExport={onExport}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    const saveLocation = screen.getByRole('textbox', { name: 'Save location' }) as HTMLInputElement;
+    expect(saveLocation.value).toBe('C:\\Kator\\exports');
+
+    fireEvent.input(saveLocation, { target: { value: 'C:\\Users\\David\\Videos' } });
+    const dialog = screen.getByRole('dialog', { name: 'Export MP4' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Export' }));
+    expect(onExport).toHaveBeenCalledTimes(1);
+    expect(onExport.mock.calls[0]![0]).toMatchObject({
+      outputDirectory: 'C:\\Users\\David\\Videos',
+    });
+  });
+
+  it('uses the native desktop folder picker and opens the finished export folder', async () => {
+    const invoke = vi.fn((command: string) =>
+      Promise.resolve(command === 'pick_project_folder' ? 'D:\\Renders' : undefined),
+    );
+    const tauri = {
+      core: { invoke },
+      event: { listen: vi.fn().mockResolvedValue(() => undefined) },
+    };
+    Object.defineProperty(window, '__TAURI__', { configurable: true, value: tauri });
+    try {
+      const onExport = vi.fn();
+      render(<EditorShell initialProject={REEL_PROJECT} onExport={onExport} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+      const dialog = screen.getByRole('dialog', { name: 'Export MP4' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Choose folder' }));
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith('pick_project_folder', {
+          title: 'Choose export save location',
+        }),
+      );
+      const saveLocation = screen.getByRole('textbox', {
+        name: 'Save location',
+      }) as HTMLInputElement;
+      await waitFor(() => expect(saveLocation.value).toBe('D:\\Renders'));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Export' }));
+      expect(onExport.mock.calls[0]![0]).toMatchObject({ outputDirectory: 'D:\\Renders' });
+      cleanup();
+
+      render(
+        <EditorShell
+          initialProject={REEL_PROJECT}
+          exportState={{
+            status: 'completed',
+            progress: 1,
+            outputPath: 'D:\\Renders\\Testing.mp4',
+          }}
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Open folder' }));
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith('open_folder', { path: 'D:\\Renders' }),
+      );
+    } finally {
+      delete (window as { __TAURI__?: unknown }).__TAURI__;
+    }
   });
 
   it('opens, focuses, and restores focus cleanly for the Add Title popover', () => {

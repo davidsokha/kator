@@ -727,6 +727,26 @@ async function handleTranscripts(
     return;
   }
   const idMatch = /^\/transcripts\/([A-Za-z0-9-]{1,64})$/.exec(subPath);
+  if (idMatch?.[1] && req.method === 'DELETE') {
+    const id = idMatch[1];
+    if (!store.get(id)) {
+      writeJson(res, 404, { error: 'NOT_FOUND' });
+      return;
+    }
+    try {
+      store.remove(id);
+      transcriptReviewFor(runtime).remove(id);
+    } catch {
+      writeJson(res, 503, { error: 'TRANSCRIPT_STORAGE_UNAVAILABLE' });
+      return;
+    }
+    writeJson(res, 200, {
+      transcripts: store
+        .list()
+        .map((stored) => transcriptSummary(stored, transcriptStatus(stored, assets))),
+    });
+    return;
+  }
   if (idMatch?.[1] && req.method === 'GET') {
     const stored = store.get(idMatch[1]);
     if (!stored) {
@@ -1132,6 +1152,7 @@ async function handleProjectApiRequest(
         ? { providerCatalog: sessionManager.getProviderCatalog() }
         : {}),
       unreconciledJournals: projectManager.store.getOpenRecoveryJournals(metadata.projectId),
+      exportDirectory: path.join(projectManager.runtimeDir, 'exports'),
     });
     return;
   }
@@ -1263,6 +1284,28 @@ async function handleProjectApiRequest(
       typeof body['baseRevision'] === 'string' ? body['baseRevision'].trim() : '';
     const outputFilename =
       typeof body['outputFilename'] === 'string' ? body['outputFilename'] : undefined;
+    const rawOutputDirectory = body['outputDirectory'];
+    let outputDirectory: string | undefined;
+    if (rawOutputDirectory !== undefined && rawOutputDirectory !== null) {
+      if (typeof rawOutputDirectory !== 'string' || !rawOutputDirectory.trim()) {
+        writeJson(res, 400, { error: 'EXPORT_DIRECTORY_INVALID' });
+        return;
+      }
+      try {
+        const resolved = resolveBrowsable(
+          rawOutputDirectory.trim(),
+          switcher?.library.roots ?? browseRoots(),
+        );
+        if (!fs.statSync(resolved).isDirectory()) {
+          writeJson(res, 400, { error: 'EXPORT_DIRECTORY_INVALID' });
+          return;
+        }
+        outputDirectory = resolved;
+      } catch {
+        writeJson(res, 403, { error: 'EXPORT_DIRECTORY_INVALID' });
+        return;
+      }
+    }
     const rawRange = body['range'];
     let range: ExportRange | undefined;
     if (rawRange !== undefined && rawRange !== null) {
@@ -1291,7 +1334,8 @@ async function handleProjectApiRequest(
         filmHtml,
         metadata: currentMeta,
         baseRevision,
-        outputFilename: outputFilename && manager.availableName(outputFilename),
+        outputFilename: outputFilename && manager.availableName(outputFilename, outputDirectory),
+        ...(outputDirectory ? { outputDirectory } : {}),
         range,
       });
       writeJson(res, 202, job);

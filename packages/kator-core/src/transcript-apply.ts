@@ -112,24 +112,26 @@ export function effectiveTranscriptCues(
   });
 }
 
-/** Which lines may become subtitles, and how many were held back, by why. */
+/** Which lines may become subtitles, and how many were left out or not reviewed. */
 export interface TranscriptEligibility {
+  /** Acquired or reviewed lines, excluding lines the person explicitly skipped. */
   readonly eligible: readonly EffectiveCue[];
-  /** Not reviewed yet: never added, and never treated as reviewed. */
+  /** Not reviewed yet: still eligible, counted only to show that review is optional. */
   readonly unreviewed: number;
   /** Skipped by the person in review. */
   readonly rejected: number;
 }
 
 /**
- * Only text a person has marked reviewed becomes composition content (ADR-M1-01). Unreviewed
- * lines are held back, not assumed good; skipped lines are left out; a source that is no longer
+ * Review is optional (owner decision 2026-12-16): acquired lines are eligible as they are, and
+ * only lines the person explicitly marked rejected are left out. A source that is no longer
  * current is the caller's check (nothing from it may be added).
  */
 export function transcriptEligibility(effective: readonly EffectiveCue[]): TranscriptEligibility {
-  const eligible = effective.filter((item) => item.status === 'reviewed');
-  const rejected = effective.filter((item) => item.status === 'rejected').length;
-  return { eligible, unreviewed: effective.length - eligible.length - rejected, rejected };
+  const eligible = effective.filter((item) => item.status !== 'rejected');
+  const unreviewed = eligible.filter((item) => item.status === 'unreviewed').length;
+  const rejected = effective.length - eligible.length;
+  return { eligible, unreviewed, rejected };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -349,6 +351,8 @@ export interface UnresolvedOverlap {
 export interface AppliedResolution {
   readonly key: string;
   readonly resolution: OverlapResolution;
+  /** True when Kator chose this automatically because automatic timing fit was enabled. */
+  readonly automatic?: boolean;
 }
 
 export interface TranscriptApplyResult {
@@ -424,10 +428,42 @@ function party(item: Working): OverlapParty {
   };
 }
 
+function autoResolutionFor(
+  earlier: Working,
+  later: Working,
+  options: readonly OverlapResolution[],
+): OverlapResolution | null {
+  const trims = options.filter((option) => option.kind === 'trim');
+  for (const trim of [
+    ...trims.filter((option) => option.target === earlier.id),
+    ...trims.filter((option) => option.target === later.id),
+  ]) {
+    if (trim.kind !== 'trim') continue;
+    const valid =
+      trim.target === earlier.id
+        ? later.startMs - earlier.startMs >= MIN_CAPTION_MS &&
+          later.endMs - later.startMs >= MIN_CAPTION_MS
+        : later.endMs - earlier.endMs >= MIN_CAPTION_MS &&
+          earlier.endMs - earlier.startMs >= MIN_CAPTION_MS;
+    if (valid) return trim;
+  }
+  const skipEarlier = options.find(
+    (option) => option.kind === 'skip' && option.target === earlier.id,
+  );
+  const skipLater = options.find((option) => option.kind === 'skip' && option.target === later.id);
+  if (skipEarlier && skipLater) {
+    const earlierDuration = earlier.endMs - earlier.startMs;
+    const laterDuration = later.endMs - later.startMs;
+    return earlierDuration >= laterDuration ? skipLater : skipEarlier;
+  }
+  return skipLater ?? skipEarlier ?? options.find((option) => option.kind === 'join') ?? null;
+}
+
 /**
- * Builds the caption list for the chosen candidates, or says exactly what blocks it. Nothing is
- * shortened, merged or dropped unless the person chose that for that pair; the caller shows
- * `resolutions` as the summary of what was done.
+ * Builds the caption list for the chosen candidates, or says exactly what blocks it. Existing
+ * captions are never changed. With `autoFitNewOverlaps`, new lines are fitted deterministically
+ * (trim earlier, else trim later, else keep the longer usable line) instead of blocking on every
+ * overlapping pair; an explicit resolution still takes precedence.
  */
 export function resolveTranscriptApply(input: {
   readonly candidates: readonly ApplyCandidate[];
@@ -435,6 +471,8 @@ export function resolveTranscriptApply(input: {
   readonly include: ReadonlySet<string>;
   readonly existing: readonly CaptionCue[];
   readonly resolutions: Readonly<Record<string, OverlapResolution>>;
+  /** Resolve overlaps involving new captions automatically when no explicit choice is given. */
+  readonly autoFitNewOverlaps?: boolean | undefined;
 }): TranscriptApplyResult {
   const chosen = input.candidates.filter((candidate) => input.include.has(candidate.candidateId));
   const problems = chosen.filter((candidate) => candidate.problem !== null);
@@ -474,7 +512,12 @@ export function resolveTranscriptApply(input: {
     const key = pairKey(earlier, later);
     const options = optionsFor(earlier, later);
     const given = input.resolutions[key];
-    const accepted = given && options.find((option) => sameResolution(option, given));
+    let accepted = given && options.find((option) => sameResolution(option, given));
+    let automatic = false;
+    if (!accepted && !given && input.autoFitNewOverlaps) {
+      accepted = autoResolutionFor(earlier, later, options) ?? undefined;
+      automatic = accepted !== undefined;
+    }
     if (!accepted) {
       if (given && !rejectedKeys.has(key)) {
         rejectedKeys.add(key);
@@ -489,7 +532,7 @@ export function resolveTranscriptApply(input: {
       unresolved = collectUnresolved(working);
       break;
     }
-    applied.push({ key, resolution: accepted });
+    applied.push({ key, resolution: accepted, ...(automatic ? { automatic: true } : {}) });
   }
 
   const added = working.filter((item) => item.isNew).map((item) => item.captionId);

@@ -1656,12 +1656,12 @@ export class MediaExportManager {
   }
 
   /** `name.mp4`, or `name 2.mp4` and so on when an earlier export already has that name. */
-  availableName(requested: string): string {
+  availableName(requested: string, directory: string = this.#exportDir): string {
     const safe = requested.replace(UNSAFE_FILENAME_RE, '_');
     const { name, ext } = path.parse(safe);
     for (let n = 1; ; n += 1) {
       const candidate = n === 1 ? safe : `${name} ${String(n)}${ext}`;
-      if (!fs.existsSync(path.join(this.#exportDir, candidate))) return candidate;
+      if (!fs.existsSync(path.join(directory, candidate))) return candidate;
     }
   }
 
@@ -1684,6 +1684,8 @@ export class MediaExportManager {
     readonly metadata: ProjectMetadata;
     readonly baseRevision: string;
     readonly outputFilename?: string | undefined;
+    /** A user-chosen existing folder; the server route authorizes it before calling here. */
+    readonly outputDirectory?: string | undefined;
     readonly range?: ExportRange | undefined;
   }): ExportJobState {
     if (!input.baseRevision || !input.baseRevision.trim()) {
@@ -1695,6 +1697,21 @@ export class MediaExportManager {
     if (this.#activeJobId !== null) {
       throw new Error('EXPORT_ALREADY_RUNNING');
     }
+    const exportDir = input.outputDirectory ?? this.#exportDir;
+    if (input.outputDirectory !== undefined) {
+      if (!path.isAbsolute(exportDir) || exportDir.includes('\0')) {
+        throw new Error('EXPORT_DIRECTORY_INVALID');
+      }
+      let directory: fs.Stats;
+      try {
+        directory = fs.statSync(exportDir);
+      } catch {
+        throw new Error('EXPORT_DIRECTORY_INVALID');
+      }
+      if (!directory.isDirectory()) {
+        throw new Error('EXPORT_DIRECTORY_INVALID');
+      }
+    }
 
     // Template shot files are read now, with the revision being exported, not later.
     const shots = this.#captureTemplateShots(input.filmHtml, input.metadata);
@@ -1703,13 +1720,13 @@ export class MediaExportManager {
     const safeName = (
       input.outputFilename ?? `kator-export-${input.metadata.activeRevision}-${jobId}.mp4`
     ).replace(UNSAFE_FILENAME_RE, '_');
-    const finalPath = path.join(this.#exportDir, safeName);
+    const finalPath = path.join(exportDir, safeName);
     if (fs.existsSync(finalPath)) {
       throw new Error('EXPORT_FILE_EXISTS');
     }
 
     const tmpPath = path.join(
-      this.#exportDir,
+      exportDir,
       `${safeName}.tmp.${String(process.pid)}.${randomBytes(4).toString('hex')}.mp4`,
     );
 
@@ -1753,7 +1770,7 @@ export class MediaExportManager {
       const deadlineTimer = setTimeout(() => controller.abort(), DEFAULT_EXPORT_TIMEOUT_MS);
       deadlineTimer.unref();
       try {
-        assertDiskHeadroom(this.#exportDir, DEFAULT_MIN_DISK_HEADROOM_BYTES);
+        assertDiskHeadroom(exportDir, DEFAULT_MIN_DISK_HEADROOM_BYTES);
         const plan = await buildCompositionRenderPlan(capturedFilmHtml, capturedMetadata, {
           signal: controller.signal,
           ...(templates ? { templates } : {}),

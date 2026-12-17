@@ -163,13 +163,13 @@ describe('planTranscriptApplication', () => {
     expect(plan.rejected).toBe(1);
   });
 
-  it('adds only reviewed lines and never treats an unreviewed line as reviewed', () => {
+  it('adds unreviewed lines as read and leaves out only lines skipped in review', () => {
     const plan = apply(project(), [
       effective('a', 12_000, 13_000, 'reviewed one'),
       effective('b', 14_000, 15_000, 'not yet', 'unreviewed'),
       effective('c', 16_000, 17_000, 'skipped', 'rejected'),
     ]);
-    expect(plan.result.cues?.map((cue) => cue.text)).toEqual(['reviewed one']);
+    expect(plan.result.cues?.map((cue) => cue.text)).toEqual(['reviewed one', 'not yet']);
     expect(plan.unreviewed).toBe(1);
     expect(plan.rejected).toBe(1);
 
@@ -177,15 +177,19 @@ describe('planTranscriptApplication', () => {
       effective('a', 12_000, 13_000, 'x', 'unreviewed'),
       effective('b', 14_000, 15_000, 'y', 'unreviewed'),
     ]);
-    expect(none.result.added).toEqual([]);
+    expect(none.result.cues?.map((cue) => cue.text)).toEqual(['x', 'y']);
     expect(none.unreviewed).toBe(2);
-    // An unreviewed line that overlaps a reviewed one is not part of the decision either.
+    // An unreviewed line still takes part in overlap decisions and is fitted automatically.
     const overlapping = apply(project(), [
       effective('a', 12_000, 14_000, 'reviewed one'),
       effective('b', 13_000, 15_000, 'not yet', 'unreviewed'),
     ]);
     expect(overlapping.result.unresolved).toEqual([]);
-    expect(overlapping.result.cues?.map((cue) => cue.text)).toEqual(['reviewed one']);
+    expect(overlapping.autoFitted).toBe(1);
+    expect(overlapping.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+      ['reviewed one', 2000, 3000],
+      ['not yet', 3000, 5000],
+    ]);
   });
 
   it('keeps existing subtitles exactly and does not add a line twice', () => {
@@ -251,22 +255,24 @@ describe('planTranscriptApplication', () => {
     expect(plan.result.cues?.map((cue) => cue.text)).toEqual(['Hello']);
   });
 
-  it('blocks on an overlap until it is resolved, then builds the edit', () => {
+  it('fits overlaps automatically and honors an explicit resolution when given', () => {
     const cues = [
       effective('a', 12_000, 14_000, 'first'),
       effective('b', 13_000, 15_000, 'second'),
     ];
-    const blocked = apply(project(), cues);
-    expect(blocked.result.cues).toBeNull();
-    expect(blocked.result.unresolved).toHaveLength(1);
-    const key = blocked.result.unresolved[0]!.key;
-    const done = apply(project(), cues, ['c1'], {
-      [key]: { kind: 'trim', target: blocked.result.unresolved[0]!.earlier.id },
-    });
-    expect(done.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
+    const auto = apply(project(), cues);
+    expect(auto.result.unresolved).toEqual([]);
+    expect(auto.autoFitted).toBe(1);
+    expect(auto.autoSkipped).toBe(0);
+    expect(auto.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
       ['first', 2000, 3000],
       ['second', 3000, 5000],
     ]);
+    const key = auto.result.resolutions[0]!.key;
+    const explicit = apply(project(), cues, ['c1'], {
+      [key]: { kind: 'skip', target: auto.result.resolutions[0]!.key.split('|')[1]! },
+    });
+    expect(explicit.result.cues?.map((cue) => cue.text)).toEqual(['first']);
   });
 });
 

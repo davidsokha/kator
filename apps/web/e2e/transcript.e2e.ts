@@ -77,7 +77,12 @@ async function readSubtitleFile(page: Page): Promise<void> {
   await dialog.getByRole('button', { name: /ep1\.srt/ }).click();
   await dialog.getByRole('button', { name: 'Read subtitles' }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByLabel('Text at 0:00.50')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Add to subtitles' })).toBeVisible();
+}
+
+async function openReview(page: Page): Promise<void> {
+  const toggle = page.getByRole('button', { name: 'Review (optional)' });
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
 }
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -104,15 +109,15 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
       'ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា',
     ]);
 
-    // Nothing is added until lines are marked reviewed: an unreviewed line is never assumed good.
+    // Review is optional: every line is eligible by default; only an explicit skip is left out.
     const section = page.getByRole('region', { name: 'Add to subtitles' });
-    await expect(
-      section.getByText(/0 subtitles would be added · 4 not reviewed yet/),
-    ).toBeVisible();
-    await expect(section.getByText(/Only lines marked Reviewed are added/)).toBeVisible();
+    await expect(section.getByText(/3 subtitles would be added/)).toBeVisible();
+    await expect(section.getByText(/1 line is left out/)).toBeVisible();
+    await expect(section.getByText(/Review is optional/)).toBeVisible();
     await expect(section.locator('.kator-btn--primary')).toBeDisabled();
 
-    // Correct one line, then mark three reviewed. The fourth stays unreviewed.
+    // Review may still be opened to correct one line or mark lines reviewed.
+    await openReview(page);
     const first = page.getByLabel('Text at 0:00.50');
     await first.fill('Hello, and welcome');
     await first.blur();
@@ -123,29 +128,28 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
       await row.getByRole('button', { name: 'Reviewed' }).click();
     }
     await expect(page.getByText('3 of 4 reviewed')).toBeVisible();
-    await expect(section.getByText(/1 not reviewed yet/)).toBeVisible();
     expect(await project.revision()).toBe(base);
 
-    // The overlap blocks adding until the person decides.
-    await expect(section.getByText('1 overlap to decide')).toBeVisible();
-    await expect(section.getByRole('button', { name: /^Add \d+ subtitles?$/ })).toBeDisabled();
+    // Overlaps are fitted automatically; the person is not asked per pair.
+    await expect(section.getByText(/1 overlap will be fitted automatically/)).toBeVisible();
     // The Chinese line cannot be drawn, so it is reported rather than changed.
     await expect(section.getByText(/1 line is left out/)).toBeVisible();
-    await section.getByLabel(/How to resolve the overlap/).selectOption({ index: 1 });
-    const add = section.getByRole('button', { name: 'Add 2 subtitles' });
+    const add = section.getByRole('button', { name: 'Add 3 subtitles' });
     await expect(add).toBeEnabled();
     await add.click();
-    await expect(section.getByText(/Undo takes them back/)).toBeVisible();
+    await expect(section.getByText(/3 subtitles added/)).toBeVisible();
+    await expect(section.getByText(/1 overlap fitted/)).toBeVisible();
 
-    // One accepted revision holding the corrected text and the decided overlap.
+    // One accepted revision holding the corrected text and the fitted overlap.
     const added = await project.revision();
     expect(added).not.toBe(base);
     const captions = JSON.stringify((await project.snapshot()).document);
     expect(captions).toContain('Hello, and welcome');
     expect(captions).toContain('សួស្តី អ្នកទាំងអស់គ្នា');
-    // Not reviewed, and not drawable: neither becomes a subtitle.
-    expect(captions).not.toContain('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
-    expect(captions).not.toContain('你好');
+    // The Chinese line cannot be drawn, so it is reported rather than changed.
+    expect(captions).not.toContain('你好，世界');
+    // Unreviewed lines are added as read; only explicitly skipped lines are left out.
+    expect(captions).toContain('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
 
     // Adding again adds nothing: every line is already there.
     await expect(section.getByText(/already added/)).toBeVisible();
@@ -156,6 +160,7 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
     const undone = JSON.stringify((await project.snapshot()).document);
     expect(undone).not.toContain('Hello, and welcome');
     expect(undone).not.toContain('សួស្តី អ្នកទាំងអស់គ្នា');
+    expect(undone).not.toContain('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
 
     // The acquired transcript is exactly as it was read; the review is kept.
     const after = (await project.api('GET', `/transcripts/${summary!.transcriptId}`)).body as {

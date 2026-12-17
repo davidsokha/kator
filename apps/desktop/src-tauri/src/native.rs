@@ -3,6 +3,7 @@ use crate::supervisor::ConnectionInfo;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_dialog::DialogExt;
@@ -169,6 +170,35 @@ pub async fn pick_project_folder(
     Ok(Some(path))
 }
 
+/// Opens a folder in the platform file manager. Only a single existing directory is accepted;
+/// no shell is involved and the path is passed as one argument.
+#[tauri::command]
+pub fn open_folder(path: String) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Choose a folder to open.".to_string());
+    }
+    let folder = PathBuf::from(trimmed);
+    if !folder.is_absolute() {
+        return Err("The folder path must be absolute.".to_string());
+    }
+    if !folder.is_dir() {
+        return Err("The folder no longer exists.".to_string());
+    }
+    let mut command = if cfg!(target_os = "windows") {
+        Command::new("explorer.exe")
+    } else if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else {
+        Command::new("xdg-open")
+    };
+    command
+        .arg(&folder)
+        .spawn()
+        .map_err(|error| format!("Could not open the folder: {error}"))?;
+    Ok(())
+}
+
 /// Registers explicitly dropped native paths before the `WebView` is told about them.
 pub fn register_dropped_paths(app: &AppHandle, paths: &[PathBuf]) -> Result<Vec<String>, String> {
     let existing = paths
@@ -183,6 +213,13 @@ pub fn register_dropped_paths(app: &AppHandle, paths: &[PathBuf]) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_opening_relative_or_missing_folders() {
+        assert!(open_folder("relative/folder".to_string()).is_err());
+        assert!(open_folder(String::new()).is_err());
+        assert!(open_folder("Z:\\definitely-missing-kator-folder".to_string()).is_err());
+    }
 
     #[test]
     fn rejects_native_grants_for_a_non_loopback_url() {

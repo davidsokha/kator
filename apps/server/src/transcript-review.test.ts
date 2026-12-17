@@ -434,4 +434,24 @@ describe.skipIf(!hasFfmpeg())('transcript review routes', () => {
     // The work already done is still there to read.
     expect(read.body.review.cues['cue-00001']?.text).toBe('សួស្តី');
   });
+
+  it('deletes the transcript, its pinned copy and its review overlay explicitly', async () => {
+    const runtimeDir = handle.currentRuntime()!.projectManager.runtimeDir;
+    const reviewFile = path.join(runtimeDir, 'review', `${transcriptId}.json`);
+    const pinnedFile = path.join(runtimeDir, 'review', 'acquired', `${transcriptId}.json`);
+    expect(fs.existsSync(reviewFile)).toBe(true);
+    expect(fs.existsSync(pinnedFile)).toBe(true);
+
+    const removed = await api<{ transcripts: unknown[] }>(
+      `${base}/transcripts/${transcriptId}`,
+      'DELETE',
+    );
+    expect(removed.status).toBe(200);
+    expect(removed.body.transcripts).toEqual([]);
+    expect(fs.existsSync(reviewFile)).toBe(false);
+    expect(fs.existsSync(pinnedFile)).toBe(false);
+    expect(fs.existsSync(srtPath)).toBe(true);
+    expect((await api(`${base}/transcripts/${transcriptId}`)).status).toBe(404);
+    expect((await api(`${base}/transcripts/${transcriptId}`, 'DELETE')).status).toBe(404);
+  });
 });

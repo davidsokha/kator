@@ -466,12 +466,16 @@ export function App() {
             get: (id) => client.getTranscript(transcriptProjectId, id),
             acquire: (assetId, source) =>
               client.acquireTranscript(transcriptProjectId, assetId, source),
+            removeTranscript: (transcriptId) =>
+              client.deleteTranscript(transcriptProjectId, transcriptId),
             getReview: (id) => client.getTranscriptReview(transcriptProjectId, id),
             saveReview: (id, version, edits) =>
               client.saveTranscriptReview(transcriptProjectId, id, version, edits),
             ocrReadiness: () => client.getOcrReadiness(),
             ocrSample: (assetId, input) =>
               client.recognizeOcrSample(transcriptProjectId, assetId, input),
+            tasks: () => client.listLocalTasks(),
+            cancelTask: (taskId) => client.cancelLocalTask(taskId),
           }
         : undefined,
     [client, transcriptProjectId],
@@ -1753,6 +1757,7 @@ export function App() {
       void client
         .startExport(projectSnap.metadata.projectId, projectSnap.metadata.activeRevision, {
           ...(outputFilename ? { outputFilename } : {}),
+          ...(options.outputDirectory ? { outputDirectory: options.outputDirectory } : {}),
           ...(options.range ? { range: options.range } : {}),
         })
         .then((job) => {
@@ -1900,6 +1905,7 @@ export function App() {
       uiBridgeRegistry={uiBridgeRegistry}
       uiClientId={uiClientId}
       exportState={exportState}
+      defaultExportDirectory={projectSnap?.exportDirectory}
       onExport={
         client &&
         projectSnap &&

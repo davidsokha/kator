@@ -49,6 +49,8 @@ export interface MediaPanelProps {
     mode: SelectionMode,
     orderedIds: readonly string[],
   ) => void;
+  /** Clears both media and timeline selection from empty space in the bin. */
+  readonly onClearSelection?: (() => void) | undefined;
   readonly onInsertMedia?: ((mediaId: string) => void) | undefined;
   /** Starts pointer-driven dragging from a media card to the timeline. */
   readonly onMediaPointerDown?:
@@ -133,6 +135,7 @@ export const MediaPanel = memo(function MediaPanel({
   onSearchChange,
   onViewModeChange,
   onSelectMedia,
+  onClearSelection,
   onInsertMedia,
   onMediaPointerDown,
   onImport,
@@ -284,7 +287,8 @@ export const MediaPanel = memo(function MediaPanel({
               className="kator-media-scroll"
               onClick={(event) => {
                 if (event.target === event.currentTarget) {
-                  onSelectMedia(undefined, 'clear', orderedIds);
+                  if (onClearSelection) onClearSelection();
+                  else onSelectMedia(undefined, 'clear', orderedIds);
                 }
               }}
             >
@@ -347,7 +351,8 @@ export const MediaPanel = memo(function MediaPanel({
                   }}
                   onClick={(event) => {
                     if (event.target === event.currentTarget) {
-                      onSelectMedia(undefined, 'clear', orderedIds);
+                      if (onClearSelection) onClearSelection();
+                      else onSelectMedia(undefined, 'clear', orderedIds);
                     }
                   }}
                 >

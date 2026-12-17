@@ -127,6 +127,8 @@ export interface PreviewMonitorProps {
   readonly clipEditing?: ClipEditHandlers | undefined;
   /** What to do next while the timeline is empty, such as an Import button. */
   readonly emptyAction?: ReactNode | undefined;
+  /** Clicking empty space in the preview (around the stage or on its backdrop) clears selection. */
+  readonly onClearSelection?: (() => void) | undefined;
   readonly inspectorOpen?: boolean | undefined;
   readonly onToggleInspector?: (() => void) | undefined;
   /** Normalized OCR subtitle area shown when the Transcript tab is open. */
@@ -495,6 +497,7 @@ export function PreviewMonitor({
   selectedClipId,
   clipEditing,
   emptyAction,
+  onClearSelection,
   inspectorOpen,
   onToggleInspector,
   ocrRegion,
@@ -525,6 +528,8 @@ export function PreviewMonitor({
   const startGenerationRef = useRef(0);
   const lastSeekVersionRef = useRef(seekVersion);
   const lastAudioSeekVersionRef = useRef(seekVersion);
+  const lastVideoPlayingRef = useRef(isPlaying);
+  const lastAudioPlayingRef = useRef(isPlaying);
   const seekSchedulerRef = useRef<PreviewSeekScheduler | null>(null);
   if (seekSchedulerRef.current === null) {
     seekSchedulerRef.current = new PreviewSeekScheduler();
@@ -1443,9 +1448,13 @@ export function PreviewMonitor({
   useEffect(() => {
     const isExplicitSeek = seekVersion !== lastSeekVersionRef.current;
     lastSeekVersionRef.current = seekVersion;
+    const wasPlaying = lastVideoPlayingRef.current;
+    lastVideoPlayingRef.current = isPlaying;
     const video = videoRef.current;
     if (!video || !activePreviewUrl || !isVideoClip) return;
     if (isPlaying && !isExplicitSeek) return;
+    // Pausing keeps the exact decoded frame; do not re-seek to a rounded clock position.
+    if (!isPlaying && !isExplicitSeek && wasPlaying) return;
     if (activeScrubTile !== null) return;
     const intent: SeekIntent = isExplicitSeek ? seekIntent : 'scrub';
     requestVideoSeek(video, isExplicitSeek ? offsetRef.current : activeOffset, intent);
@@ -1464,6 +1473,8 @@ export function PreviewMonitor({
   useEffect(() => {
     const isExplicitSeek = seekVersion !== lastAudioSeekVersionRef.current;
     lastAudioSeekVersionRef.current = seekVersion;
+    const wasPlaying = lastAudioPlayingRef.current;
+    lastAudioPlayingRef.current = isPlaying;
     const audio = audioRef.current;
     if (!audio || !activeAudioUrl || !isAudioClip) return;
     if (isPlaying && !isExplicitSeek) {
@@ -1483,6 +1494,8 @@ export function PreviewMonitor({
       }
       return;
     }
+    // Pausing keeps the exact decoded audio position; do not re-seek to a rounded clock position.
+    if (!isPlaying && !isExplicitSeek && wasPlaying) return;
     if (seekIntent === 'scrub' && !isExplicitSeek) return;
     if (audio.playbackRate !== 1) {
       audio.playbackRate = 1;
@@ -1577,19 +1590,43 @@ export function PreviewMonitor({
   ]);
 
   return (
-    <section className="kator-preview-region" aria-label={t('preview.regionAria')}>
+    <section
+      className="kator-preview-region"
+      aria-label={t('preview.regionAria')}
+      onClick={(event) => {
+        if (!onClearSelection) return;
+        const target = event.target;
+        if (!(target instanceof HTMLElement)) return;
+        if (
+          target === event.currentTarget ||
+          target.classList.contains('kator-preview-region__corner') ||
+          target.classList.contains('kator-preview-viewport') ||
+          target.classList.contains('kator-preview-stage') ||
+          target.classList.contains('kator-preview-stage__clip') ||
+          target.classList.contains('kator-preview-video')
+        ) {
+          onClearSelection();
+        }
+      }}
+    >
       {onToggleInspector ? (
         <div className="kator-preview-region__corner">
           <ToggleButton
             variant="ghost"
             size="sm"
-            className="kator-btn--icon"
+            className="kator-btn--icon kator-preview-inspector-toggle"
             pressed={Boolean(inspectorOpen)}
             aria-label={t('preview.toggleInspectorAria')}
             title={t('preview.toggleInspectorTitle')}
             onClick={() => onToggleInspector()}
           >
-            <PanelRightIcon size={16} />
+            <span
+              className="kator-panel-toggle-icon"
+              data-crossed={inspectorOpen ? undefined : 'true'}
+              aria-hidden="true"
+            >
+              <PanelRightIcon size={16} />
+            </span>
           </ToggleButton>
         </div>
       ) : null}

@@ -380,6 +380,12 @@ a.kator-btn {
   overflow: hidden;
 }
 
+/* The resizable primitive writes its inherited size variable on the panel root every drag frame.
+   Reset it at the content boundary so a resize does not invalidate every descendant's style. */
+.kator-resizable-pane > * {
+  --resizable-panel-size: initial;
+}
+
 .kator-badge {
   display: inline-flex;
   align-items: center;

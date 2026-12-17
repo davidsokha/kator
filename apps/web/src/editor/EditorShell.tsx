@@ -170,6 +170,7 @@ export interface EditorShellProps {
   /** The server's answer to the last refused edit, shown on the timeline. */
   readonly editError?: string | null | undefined;
   readonly exportState?: ExportState | undefined;
+  readonly defaultExportDirectory?: string | undefined;
   readonly onExport?: ((options: ExportOptions) => void) | undefined;
   readonly onCancelExport?: (() => void) | undefined;
   /** Non-destructive override project shown in PreviewMonitor (e.g. proposal "After" preview). */
@@ -723,6 +724,7 @@ export function EditorShell({
   editingDisabled = false,
   editError = null,
   exportState,
+  defaultExportDirectory,
   onExport,
   onCancelExport,
   previewProject,
@@ -792,20 +794,37 @@ export function EditorShell({
     () => (previewProject ? getProjectDuration(previewProject) : projectDuration),
     [previewProject, projectDuration],
   );
-  const previewPlayhead = useMemo(() => {
+  const statePreviewPlayhead = useMemo(() => {
     if (!previewProject) return state.playhead;
     return compareRationalTime(state.playhead, activePreviewDuration) > 0
       ? activePreviewDuration
       : state.playhead;
   }, [previewProject, state.playhead, activePreviewDuration]);
   const durationSeconds = Math.max(0, rationalTimeToSeconds(activePreviewDuration));
-  const playheadSeconds = Math.max(0, rationalTimeToSeconds(previewPlayhead));
   // While playing, the playhead lives in this clock instead of editor state, so a playback frame
   // renders only the preview, the timeline's playhead marker and the captions list.
-  const [playbackClock] = useState(() => new PlaybackClock(previewPlayhead));
-  const committedPlayheadRef = useRef(previewPlayhead);
+  const [playbackClock] = useState(() => new PlaybackClock(statePreviewPlayhead));
+  const committedPlayheadRef = useRef(statePreviewPlayhead);
   const clockIsPlayingRef = useRef(state.isPlaying);
   clockIsPlayingRef.current = state.isPlaying;
+  const wasPlayingRef = useRef(state.isPlaying);
+  const lastCommittedRef = useRef(statePreviewPlayhead);
+  const committedMovedRef = useRef(false);
+  if (lastCommittedRef.current !== statePreviewPlayhead) {
+    // A seek, a step or a stop at the end: the editor state leads, and the preview and timeline
+    // rendered below must already see it.
+    lastCommittedRef.current = statePreviewPlayhead;
+    committedMovedRef.current = true;
+    playbackClock.prime(statePreviewPlayhead);
+  }
+  // When playback stops, the clock already holds the frame reached while state.playhead still
+  // holds the old committed value. Render from the clock now and let the layout effect commit it,
+  // so pausing never shows a stale frame before correcting.
+  const stoppingWithStalePlayhead =
+    wasPlayingRef.current && !state.isPlaying && !committedMovedRef.current;
+  const previewPlayhead = stoppingWithStalePlayhead ? playbackClock.get() : statePreviewPlayhead;
+  committedPlayheadRef.current = previewPlayhead;
+  const playheadSeconds = Math.max(0, rationalTimeToSeconds(previewPlayhead));
   // The live playhead: the clock while playing, the editor state otherwise.
   const playheadRef = useMemo(
     () => ({
@@ -815,17 +834,6 @@ export function EditorShell({
     }),
     [playbackClock],
   );
-  committedPlayheadRef.current = previewPlayhead;
-  const wasPlayingRef = useRef(state.isPlaying);
-  const lastCommittedRef = useRef(previewPlayhead);
-  const committedMovedRef = useRef(false);
-  if (lastCommittedRef.current !== previewPlayhead) {
-    // A seek, a step or a stop at the end: the editor state leads, and the preview and timeline
-    // rendered below must already see it.
-    lastCommittedRef.current = previewPlayhead;
-    committedMovedRef.current = true;
-    playbackClock.prime(previewPlayhead);
-  }
   useLayoutEffect(() => {
     const moved = committedMovedRef.current;
     committedMovedRef.current = false;
@@ -836,9 +844,9 @@ export function EditorShell({
     } else if (stopped) {
       // Playback stopped: the editor state takes the position the clock reached.
       const live = playbackClock.get();
-      if (live.ticks !== previewPlayhead.ticks) dispatch({ type: 'set_playhead', time: live });
+      if (live.ticks !== statePreviewPlayhead.ticks) dispatch({ type: 'set_playhead', time: live });
     }
-  }, [previewPlayhead, state.isPlaying, playbackClock]);
+  }, [statePreviewPlayhead, state.isPlaying, playbackClock]);
   const subscribeClock = playbackClock.subscribe;
   const readOnPlayableVideo = () =>
     hasPlayableVideoAtPlayhead(activePreviewProject, playheadRef.current);
@@ -1301,6 +1309,10 @@ export function EditorShell({
     () => dispatch({ type: 'toggle_inspector_collapsed' }),
     [],
   );
+  const handleClearSelection = useCallback(() => {
+    dispatch({ type: 'select_timeline', id: undefined, mode: 'clear', orderedIds: [] });
+    dispatch({ type: 'select_media', id: undefined, mode: 'clear', orderedIds: [] });
+  }, []);
   const handleSidebarView = useCallback(
     (view: 'media' | 'agent') =>
       dispatch({
@@ -1411,6 +1423,8 @@ export function EditorShell({
           previewSeconds={playheadSeconds}
           disabled={!canSubmitEdits}
           onSubmitEdit={submitEdit}
+          onOpenSubtitles={() => dispatch({ type: 'set_right_tab', tab: 'captions' })}
+          onUndo={onUndo}
         />
       ) : drafted && transcripts ? (
         <></>
@@ -1425,6 +1439,7 @@ export function EditorShell({
       ocrRegion,
       handleOcrRegionChange,
       playheadSeconds,
+      onUndo,
     ],
   );
   const draftedPreview = useMemo(
@@ -1760,6 +1775,7 @@ export function EditorShell({
                     onSearchChange={handleMediaSearchChange}
                     onViewModeChange={handleMediaViewModeChange}
                     onSelectMedia={handleSelectMedia}
+                    onClearSelection={handleClearSelection}
                     onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
                     onMediaPointerDown={
                       canSubmitEdits ? mediaTimelineDrag.onMediaPointerDown : undefined
@@ -1814,6 +1830,7 @@ export function EditorShell({
                         projectDuration={activePreviewDuration}
                         isPlaying={state.isPlaying}
                         zoom={state.previewZoom}
+                        onClearSelection={handleClearSelection}
                         seekVersion={seekVersion}
                         seekIntent={seekIntent}
                         onTogglePlay={handleTogglePlay}
@@ -1942,6 +1959,7 @@ export function EditorShell({
                     onZoomReset={handleTimelineZoomReset}
                     onSeekTime={handleUserSeek}
                     onSelectClip={handleSelectTimelineClip}
+                    onClearSelection={handleClearSelection}
                     onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
                     editingDisabled={!canSubmitEdits}
                     onEditIntent={handleEditIntent}
@@ -1969,6 +1987,7 @@ export function EditorShell({
           durationSeconds={Math.max(0, rationalTimeToSeconds(projectDuration))}
           playheadSeconds={Math.max(0, rationalTimeToSeconds(playheadRef.current))}
           exportState={exportState}
+          defaultExportDirectory={defaultExportDirectory}
           onExport={onExport}
           onCancelExport={onCancelExport}
         />

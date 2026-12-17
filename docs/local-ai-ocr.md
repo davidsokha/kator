@@ -48,9 +48,12 @@ application.
    the task can become `completed`, so a failed build or write never appears as a completed task or
    saved transcript. Timing is stored at 1000/1 source milliseconds with a warning that it reflects
    when text appeared on screen. No transcript is stored for any failure.
-6. The existing transcript list, review overlay, Reviewed/Skip actions and **Add to subtitles**
-   path work unchanged. OCR transcripts coexist with file and embedded-track transcripts by source
-   key (`ocr:kator-ppocrv6-worker`); they never silently overwrite them.
+6. The existing transcript list, optional review overlay, Reviewed/Skip actions and **Add to subtitles**
+   path work without requiring per-line review; acquired lines are added as read unless skipped.
+   OCR transcripts coexist with file and embedded-track transcripts by source key
+   (`ocr:kator-ppocrv6-worker`); they never silently overwrite them. While a read is waiting, the
+   panel shows the real task state and worker progress (indeterminate when the worker reports none)
+   with a Cancel action; the header background-task popover stays available.
 
 ## Route and contracts
 
@@ -114,8 +117,8 @@ showing the missing-model guidance in the section.
   transient, not saved per project or per clip, and subtitle position is not detected
   automatically.
 - **Approximate timing:** OCR timestamps follow on-screen subtitle appearance, not exact spoken
-  word boundaries. Lines still need human review before adding and timing can be corrected in the
-  existing subtitle workflow.
+  word boundaries. Review is optional; lines are added as read unless skipped, and timing can be
+  corrected in the existing subtitle workflow.
 - **Packaged worker (PR D):** `scripts/package-runtime.mjs` builds the pinned worker crate with
   Rust `1.100.0` and `--locked`, stages `workers/kator-ppocrv6-worker.exe` and the pinned ONNX
   Runtime `1.32.0` `onnxruntime.dll` with its `LICENSE` and `ThirdPartyNotices` notices, and
@@ -127,8 +130,9 @@ showing the missing-model guidance in the section.
   watermarks, CPU contention and low-profile hardware remain unmeasured/open per
   [media preparation](media-preparation.md#9-research-a-and-b-gates-asr-and-ocr). This PR does not
   mark Trial 1B, Research B or Gate 6 accepted.
-- **Worker progress:** the current worker does not emit progress lines; running OCR is shown as
-  indeterminate while cancellation and completion states are real.
+- **Worker progress:** a full OCR read reports its scanned source-time fraction from the worker
+  and shows real progress in the Transcript panel and header task popover; one-frame samples and
+  preprocessing states remain indeterminate. Cancellation and completion states are real.
 - **Model license:** PP-OCRv6 Small is Apache-2.0 per the frozen inventory; no redistribution
   claim is added here.
 

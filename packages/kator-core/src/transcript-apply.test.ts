@@ -248,6 +248,65 @@ describe('resolveTranscriptApply', () => {
     ]);
   });
 
+  it('automatically fits new overlaps by trimming the earlier line, or the later when needed', () => {
+    const { candidates } = plan([cue('a', 1000, 2000, 'first'), cue('b', 1500, 2500, 'second')]);
+    const result = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing: [],
+      resolutions: {},
+      autoFitNewOverlaps: true,
+    });
+    expect(result.unresolved).toEqual([]);
+    expect(result.cues?.map((c) => [c.text, c.startMs, c.endMs])).toEqual([
+      ['first', 1000, 1500],
+      ['second', 1500, 2500],
+    ]);
+    expect(result.resolutions).toEqual([
+      {
+        key: 'a@c1|b@c1',
+        resolution: { kind: 'trim', target: 'a@c1' },
+        automatic: true,
+      },
+    ]);
+
+    const shortTrim = plan([cue('a', 1000, 2000, 'first'), cue('b', 1033, 3000, 'second')]);
+    const fallback = resolveTranscriptApply({
+      candidates: shortTrim.candidates,
+      include: everything(shortTrim.candidates),
+      existing: [],
+      resolutions: {},
+      autoFitNewOverlaps: true,
+    });
+    expect(fallback.unresolved).toEqual([]);
+    expect(fallback.cues?.map((c) => [c.text, c.startMs, c.endMs])).toEqual([
+      ['first', 1000, 2000],
+      ['second', 2000, 3000],
+    ]);
+    expect(fallback.resolutions[0]?.resolution).toEqual({ kind: 'trim', target: 'b@c1' });
+  });
+
+  it('keeps existing captions untouched and skips a new line that cannot be fitted', () => {
+    const { candidates } = plan([cue('a', 1000, 2000, 'new')]);
+    const existing: CaptionCue[] = [
+      { clipId: 'mine', startMs: 1000, endMs: 2000, text: 'existing' },
+    ];
+    const result = resolveTranscriptApply({
+      candidates,
+      include: everything(candidates),
+      existing,
+      resolutions: {},
+      autoFitNewOverlaps: true,
+    });
+    expect(result.unresolved).toEqual([]);
+    expect(result.cues?.map((c) => [c.clipId, c.text, c.startMs, c.endMs])).toEqual([
+      ['mine', 'existing', 1000, 2000],
+    ]);
+    expect(result.resolutions).toEqual([
+      { key: 'mine|a@c1', resolution: { kind: 'skip', target: 'a@c1' }, automatic: true },
+    ]);
+  });
+
   const resolveWith = (resolution: OverlapResolution) => {
     const { candidates } = plan([cue('a', 1000, 2000, 'first'), cue('b', 1500, 2500, 'second')]);
     return resolveTranscriptApply({
@@ -499,7 +558,7 @@ describe('transcriptEligibility', () => {
     edited: false,
   });
 
-  it('lets only reviewed lines through and counts the others by reason', () => {
+  it('adds every line except those skipped in review and counts the rest', () => {
     const out = transcriptEligibility([
       line('a', 'reviewed'),
       line('b', 'unreviewed'),
@@ -507,14 +566,16 @@ describe('transcriptEligibility', () => {
       line('d', 'reviewed'),
       line('e', 'unreviewed'),
     ]);
-    expect(out.eligible.map((item) => item.cue.cueId)).toEqual(['a', 'd']);
+    expect(out.eligible.map((item) => item.cue.cueId)).toEqual(['a', 'b', 'd', 'e']);
     expect(out.unreviewed).toBe(2);
     expect(out.rejected).toBe(1);
   });
 
-  it('treats a transcript nobody has reviewed as having nothing to add', () => {
+  it('adds a transcript nobody has reviewed without requiring review first', () => {
     const out = transcriptEligibility([line('a', 'unreviewed'), line('b', 'unreviewed')]);
-    expect(out).toEqual({ eligible: [], unreviewed: 2, rejected: 0 });
+    expect(out.eligible.map((item) => item.cue.cueId)).toEqual(['a', 'b']);
+    expect(out.unreviewed).toBe(2);
+    expect(out.rejected).toBe(0);
     expect(transcriptEligibility([])).toEqual({ eligible: [], unreviewed: 0, rejected: 0 });
   });
 });
