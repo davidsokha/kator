@@ -1,5 +1,5 @@
-/** One shared local-processing task surface. Only the OCR worker is defined so far. */
-export const LOCAL_TASK_KINDS = ['ocr'] as const;
+/** One shared local-processing task surface. */
+export const LOCAL_TASK_KINDS = ['ocr', 'asr', 'tts'] as const;
 export type LocalTaskKind = (typeof LOCAL_TASK_KINDS)[number];
 
 export const LOCAL_TASK_STATES = [
@@ -36,6 +36,69 @@ export interface OcrReadiness {
   readonly modelInstalled: boolean;
   readonly workerAvailable: boolean;
   readonly workerProblem: OcrWorkerProblem | null;
+}
+
+export const ASR_MODES = ['fast', 'accurate'] as const;
+export type AsrMode = (typeof ASR_MODES)[number];
+
+/** Optional source-relative millisecond range `[startMs, endMs)` for partial transcription. */
+export interface AsrRange {
+  readonly startMs: number;
+  readonly endMs: number;
+}
+
+/** Why the native speech worker cannot be started for a mode; closed so UI wording stays controlled. */
+export const ASR_WORKER_PROBLEMS = [
+  'worker-missing',
+  'ffmpeg-missing',
+  'sherpa-missing',
+  'whisper-cli-missing',
+] as const;
+export type AsrWorkerProblem = (typeof ASR_WORKER_PROBLEMS)[number];
+
+export interface AsrModeReadiness {
+  readonly modelInstalled: boolean;
+  readonly workerAvailable: boolean;
+  readonly workerProblem: AsrWorkerProblem | null;
+}
+
+export interface AsrReadiness {
+  readonly fast: AsrModeReadiness;
+  readonly accurate: AsrModeReadiness;
+}
+
+export const TTS_WORKER_PROBLEMS = ['worker-missing'] as const;
+export type TtsWorkerProblem = (typeof TTS_WORKER_PROBLEMS)[number];
+
+export interface TtsReadiness {
+  readonly modelInstalled: boolean;
+  readonly workerAvailable: boolean;
+  readonly workerProblem: TtsWorkerProblem | null;
+  readonly experimental: true;
+}
+
+export const TTS_ERROR_CODES = [
+  'TTS_MODEL_NOT_INSTALLED',
+  'TTS_WORKER_UNAVAILABLE',
+  'TTS_TEXT_INVALID',
+  'TTS_REFERENCE_INVALID',
+  'TTS_REFERENCE_UNAUTHORIZED',
+  'TTS_QUEUE_FULL',
+  'TTS_TIMEOUT',
+  'TTS_CANCELLED',
+  'TTS_INVALID_OUTPUT',
+  'TTS_FAILED',
+  'TTS_STORAGE_UNAVAILABLE',
+] as const;
+export type TtsErrorCode = (typeof TTS_ERROR_CODES)[number];
+
+export interface TtsGenerationResult {
+  readonly generationId: string;
+  readonly durationMs: number;
+  readonly sampleRate: number;
+  readonly channels: number;
+  readonly bytes: number;
+  readonly sha256: string;
 }
 
 /** Normalized percentage rectangle on the source picture (0..100, origin top-left). */

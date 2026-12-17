@@ -9,7 +9,12 @@ import type {
   LocalModelsResponse,
   LocalTaskStatus,
   LocalTasksResponse,
+  AsrMode,
+  AsrRange,
+  AsrReadiness,
   OcrReadiness,
+  TtsGenerationResult,
+  TtsReadiness,
   OcrRegion,
   OcrSampleResult,
   PermissionRequestRecord,
@@ -243,7 +248,8 @@ export interface TranscriptSummary {
   readonly origin:
     | { readonly kind: 'external-file'; readonly format: string; readonly sourceName: string }
     | { readonly kind: 'embedded'; readonly streamIndex: number; readonly codecName: string }
-    | { readonly kind: 'ocr'; readonly engine: string };
+    | { readonly kind: 'ocr'; readonly engine: string }
+  | { readonly kind: 'asr'; readonly engine: string };
   readonly language: { readonly tag: string | null; readonly basis: string };
   readonly cueCount: number;
   readonly dropped: number;
@@ -276,6 +282,12 @@ export type TranscriptSourceChoice =
       readonly kind: 'ocr';
       readonly language?: string | undefined;
       readonly region?: OcrRegion | undefined;
+    }
+  | {
+      readonly kind: 'asr';
+      readonly mode?: AsrMode | undefined;
+      readonly language?: string | undefined;
+      readonly range?: AsrRange | undefined;
     };
 
 /** A refused RPC call, keeping the server's error code and HTTP status. */
@@ -522,6 +534,31 @@ export class KatorAgentRpcClient {
   /** Whether the installed OCR model and native worker dependencies are ready. */
   getOcrReadiness(): Promise<OcrReadiness> {
     return this.request('GET', '/api/local-ai/ocr-readiness');
+  }
+
+  /** Whether the installed ASR models and native speech worker dependencies are ready. */
+  getAsrReadiness(): Promise<AsrReadiness> {
+    return this.request('GET', '/api/local-ai/asr-readiness');
+  }
+
+  /** Whether the installed VoxPocket model and native runtime are ready. */
+  getTtsReadiness(): Promise<TtsReadiness> {
+    return this.request('GET', '/api/local-ai/tts-readiness');
+  }
+
+  /** Generates standalone Khmer speech via the supervised VoxPocket runtime. */
+  generateKhmerSpeech(input: {
+    readonly text: string;
+    readonly referenceAudioPath: string;
+    readonly referenceText: string;
+    readonly referenceAuthorized: boolean;
+  }): Promise<{ readonly generation: TtsGenerationResult }> {
+    return this.request('POST', '/api/local-ai/tts/generate', input);
+  }
+
+  /** Loopback URL for previewing or downloading a generated WAV. */
+  ttsOutputUrl(generationId: string): string {
+    return `${this.conn.baseUrl}/api/local-ai/tts/output/${encodeURIComponent(generationId)}`;
   }
 
   /** Recent local processing tasks; no task payload or source path is returned. */

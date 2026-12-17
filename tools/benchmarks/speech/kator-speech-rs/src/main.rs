@@ -923,15 +923,22 @@ fn run_whisper_cuda(args: &[String]) {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: kator-speech-worker <sensevoice|diarize|whisper-cuda> [options]");
+        eprintln!("Usage: kator-speech-worker <sensevoice|diarize|whisper-cuda|--check-runtime> [options]");
         std::process::exit(2);
     }
     match args[1].as_str() {
+        "--check-runtime" => {
+            if args.len() != 2 {
+                eprintln!("ERROR: --check-runtime takes no additional arguments");
+                std::process::exit(2);
+            }
+            println!("kator-speech-worker runtime ok");
+        }
         "sensevoice" => run_sensevoice(&args[2..]),
         "diarize" => run_diarize(&args[2..]),
         "whisper-cuda" => run_whisper_cuda(&args[2..]),
         other => {
-            eprintln!("ERROR: unknown subcommand '{other}' (expected sensevoice|diarize|whisper-cuda)");
+            eprintln!("ERROR: unknown subcommand '{other}' (expected sensevoice|diarize|whisper-cuda|--check-runtime)");
             std::process::exit(2);
         }
     }

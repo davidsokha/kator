@@ -298,6 +298,56 @@ async function prepareOnnxRuntime(pin, target, cacheRoot, downloadsDir, force) {
   }
 }
 
+async function prepareSherpaOnnx(pin, target, cacheRoot, downloadsDir, force) {
+  const cacheDir = toolCacheDirectory(cacheRoot, 'sherpaOnnx', pin);
+  if (!force) {
+    const cached = verifyPreparedTool(cacheDir, { target, tool: 'sherpaOnnx', pin });
+    if (cached.ok) {
+      console.log(`Using verified sherpa-onnx ${pin.version} cache`);
+      return cacheDir;
+    }
+  }
+  const archive = await ensureVerifiedArchive(pin, downloadsDir, 'sherpa-onnx', force);
+  const extractDir = path.join(downloadsDir, `extract-sherpa-onnx-${process.pid}`);
+  try {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+    fs.mkdirSync(extractDir, { recursive: true });
+    const untar = spawnSync('tar', ['-xjf', archive, '-C', extractDir], { stdio: 'inherit' });
+    if (untar.status !== 0) {
+      throw new Error(`Could not extract ${pin.archiveName} with tar`);
+    }
+    const sherpaDll = findFile(
+      extractDir,
+      (name) => name.toLowerCase() === 'sherpa-onnx-c-api.dll',
+      4,
+    );
+    if (!sherpaDll) {
+      throw new Error(`sherpa-onnx-c-api.dll was not found in ${pin.archiveName}`);
+    }
+    const ortDll = findFile(extractDir, (name) => name.toLowerCase() === 'onnxruntime.dll', 4);
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.copyFileSync(sherpaDll, path.join(cacheDir, 'sherpa-onnx-c-api.dll'));
+    if (ortDll) {
+      fs.copyFileSync(ortDll, path.join(cacheDir, 'onnxruntime.dll'));
+    }
+    fs.rmSync(path.join(cacheDir, TOOL_METADATA_FILE), { force: true });
+    writeToolMetadata(cacheDir, {
+      target,
+      tool: 'sherpaOnnx',
+      pin,
+      binaryRelativePath: 'sherpa-onnx-c-api.dll',
+    });
+    const verified = verifyPreparedTool(cacheDir, { target, tool: 'sherpaOnnx', pin });
+    if (!verified.ok) {
+      throw new Error(`Prepared sherpa-onnx failed verification: ${verified.reason}`);
+    }
+    return cacheDir;
+  } finally {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  }
+}
+
 const target = argValue('--target', `${process.platform}-${process.arch}`);
 const pinSet = RUNTIME_TARGETS[target];
 if (!pinSet) {
@@ -315,6 +365,13 @@ const gitCacheDir = await prepareGit(pinSet.git, target, cacheRoot, downloadsDir
 const ffmpegCacheDir = await prepareFfmpeg(pinSet.ffmpeg, target, cacheRoot, downloadsDir, force);
 const onnxRuntimeCacheDir = await prepareOnnxRuntime(
   pinSet.onnxruntime,
+  target,
+  cacheRoot,
+  downloadsDir,
+  force,
+);
+const sherpaOnnxCacheDir = await prepareSherpaOnnx(
+  pinSet.sherpaOnnx,
   target,
   cacheRoot,
   downloadsDir,
@@ -349,6 +406,12 @@ const metadata = {
       archive: pinSet.onnxruntime.archiveName,
       sha256: pinSet.onnxruntime.sha256,
       cacheDirectory: path.relative(repoRoot, onnxRuntimeCacheDir),
+    },
+    sherpaOnnx: {
+      version: pinSet.sherpaOnnx.version,
+      archive: pinSet.sherpaOnnx.archiveName,
+      sha256: pinSet.sherpaOnnx.sha256,
+      cacheDirectory: path.relative(repoRoot, sherpaOnnxCacheDir),
     },
   },
 };

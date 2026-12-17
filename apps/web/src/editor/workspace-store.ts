@@ -43,7 +43,7 @@ export const LAYOUT_LIMITS = {
 
 export type MediaKind = 'video' | 'audio' | 'image';
 export type MediaStatus = 'ready' | 'missing' | 'unreadable';
-export type RightPanelTab = 'inspector' | 'captions' | 'transcript' | 'review';
+export type RightPanelTab = 'inspector' | 'captions' | 'transcript' | 'voice' | 'review';
 /** Everything an `open_panel` command can bring forward; the agent has a panel of its own. */
 export type WorkspacePanel = RightPanelTab | 'agent';
 export type MediaViewMode = 'grid' | 'list';

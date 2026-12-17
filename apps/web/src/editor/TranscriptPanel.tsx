@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  AsrMode,
+  AsrReadiness,
   CueReviewEdit,
   CueReviewStatus,
   LocalTaskStatus,
@@ -37,6 +39,7 @@ import { formatClock } from './clock.js';
 import { planAddTranscriptCaptions } from './edit-planning.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 import { InspectorSection } from './InspectorSection.js';
+import type { VoiceGenerationApi } from './VoicePanel.js';
 import { planTranscriptApplication, transcriptPlacements } from './transcript-plan.js';
 import type { PlannedEdit } from './edit-planning.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
@@ -64,6 +67,10 @@ export interface TranscriptApi {
   ) => Promise<{ readonly review: TranscriptReview }>;
   /** Local OCR model/worker readiness; absent means unknown (offer OCR). */
   readonly ocrReadiness?: (() => Promise<OcrReadiness>) | undefined;
+  /** Local ASR model/worker readiness; absent means unknown. */
+  readonly asrReadiness?: (() => Promise<AsrReadiness>) | undefined;
+  /** Standalone Khmer voice generation API; absent when unavailable. */
+  readonly tts?: VoiceGenerationApi | undefined;
   /** Recognizes one frame from the chosen subtitle region; nothing is stored. */
   readonly ocrSample: (
     assetId: string,
@@ -133,7 +140,9 @@ function sourceName(summary: TranscriptSummary, t: ReturnType<typeof useI18n>['t
     ? summary.origin.sourceName
     : summary.origin.kind === 'embedded'
       ? t('transcript.trackLabel', { index: summary.origin.streamIndex })
-      : t('transcript.source.ocr');
+      : summary.origin.kind === 'asr'
+        ? 'Speech transcription'
+        : t('transcript.source.ocr');
 }
 
 function ocrWorkerProblemText(
@@ -179,6 +188,20 @@ export function ocrSampleTimeMs(
 
 // ---------------------------------------------------------------------------------------------
 
+function asrWorkerProblemText(problem: AsrReadiness['fast']['workerProblem']): string {
+  switch (problem) {
+    case 'ffmpeg-missing':
+      return 'Speech transcription requires FFmpeg, which is not available on this computer.';
+    case 'sherpa-missing':
+      return 'Fast CPU transcription requires the sherpa-onnx runtime library, which is not installed yet.';
+    case 'whisper-cli-missing':
+      return 'Accurate GPU transcription requires the whisper.cpp runtime binary, which is not installed yet.';
+    case 'worker-missing':
+    case null:
+      return 'The local speech transcription worker is not available on this computer.';
+  }
+}
+
 function ReadSubtitles({
   project,
   api,
@@ -187,6 +210,8 @@ function ReadSubtitles({
   modelRevision,
   ocrRegion,
   onOcrRegionChange,
+  ocrBoundaryActive = false,
+  onOcrBoundaryActiveChange,
   previewSeconds,
   onAssetChange,
   onAcquired,
@@ -198,6 +223,8 @@ function ReadSubtitles({
   readonly modelRevision: number;
   readonly ocrRegion: OcrRegion;
   readonly onOcrRegionChange: (region: OcrRegion) => void;
+  readonly ocrBoundaryActive?: boolean | undefined;
+  readonly onOcrBoundaryActiveChange?: ((active: boolean) => void) | undefined;
   readonly previewSeconds: number;
   readonly onAssetChange: (assetId: string) => void;
   readonly onAcquired: (transcriptId: string) => void;
@@ -217,6 +244,13 @@ function ReadSubtitles({
     api.ocrReadiness ? null : { modelInstalled: true, workerAvailable: true, workerProblem: null },
   );
   const [ocrCheckFailed, setOcrCheckFailed] = useState(false);
+  const [asrReadiness, setAsrReadiness] = useState<AsrReadiness | null>(null);
+  const [asrCheckFailed, setAsrCheckFailed] = useState(false);
+  const [asrMode, setAsrMode] = useState<AsrMode>('fast');
+  const [asrLanguage, setAsrLanguage] = useState('');
+  const [captureMethod, setCaptureMethod] = useState<'speech' | 'ocr'>(
+    api.asrReadiness ? 'speech' : 'ocr',
+  );
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleResult, setSampleResult] = useState<OcrSampleResult | null>(null);
   const [sampleError, setSampleError] = useState<string | null>(null);
@@ -298,6 +332,30 @@ function ReadSubtitles({
         if (!cancelled) {
           setOcrCheckFailed(true);
           setOcrReadiness(null);
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, modelRevision]);
+
+  useEffect(() => {
+    if (!api.asrReadiness) {
+      setAsrReadiness(null);
+      setAsrCheckFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setAsrCheckFailed(false);
+    api.asrReadiness().then(
+      (ready) => {
+        if (!cancelled) setAsrReadiness(ready);
+      },
+      () => {
+        if (!cancelled) {
+          setAsrReadiness(null);
+          setAsrCheckFailed(true);
         }
       },
     );
@@ -450,8 +508,105 @@ function ReadSubtitles({
             </Button>
           </div>
 
-          <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
-            <legend className="kator-section-label">{t('transcript.ocr.legend')}</legend>
+          {api.asrReadiness ? (
+            <div className="kator-transcript__row" role="group" aria-label="Capture method">
+              <Button
+                size="sm"
+                variant={captureMethod === 'speech' ? 'primary' : 'ghost'}
+                disabled={disabled || busy !== null}
+                onClick={() => {
+                  setCaptureMethod('speech');
+                  onOcrBoundaryActiveChange?.(false);
+                }}
+              >
+                Speech
+              </Button>
+              <Button
+                size="sm"
+                variant={captureMethod === 'ocr' ? 'primary' : 'ghost'}
+                disabled={disabled || busy !== null}
+                onClick={() => setCaptureMethod('ocr')}
+              >
+                On-screen
+              </Button>
+            </div>
+          ) : null}
+
+          {api.asrReadiness && captureMethod === 'speech' ? (
+            <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
+              <legend className="kator-section-label">Transcribe speech</legend>
+              <label className="kator-transcript__field">
+                <span className="kator-section-label">Mode</span>
+                <select
+                  className="kator-select"
+                  aria-label="Transcription mode"
+                  value={asrMode}
+                  disabled={disabled || busy !== null}
+                  onChange={(event) => setAsrMode(event.target.value as AsrMode)}
+                >
+                  <option value="fast">Fast (CPU)</option>
+                  <option value="accurate">Accurate (GPU)</option>
+                </select>
+              </label>
+              {asrCheckFailed ? (
+                <p className="kator-inspector-hint" role="status">
+                  Could not check speech recognition availability.
+                </p>
+              ) : asrReadiness === null ? (
+                <p className="kator-inspector-hint" role="status">
+                  Checking speech recognition availability…
+                </p>
+              ) : !asrReadiness[asrMode].modelInstalled ? (
+                <p className="kator-inspector-hint">
+                  Install the speech recognition model in Settings → Local AI to transcribe video.
+                </p>
+              ) : !asrReadiness[asrMode].workerAvailable ? (
+                <p className="kator-inspector-hint">
+                  {asrWorkerProblemText(asrReadiness[asrMode].workerProblem)}
+                </p>
+              ) : (
+                <>
+                  <p className="kator-inspector-hint">
+                    Draft timestamps require review before applying to subtitles.
+                  </p>
+                  <label className="kator-transcript__field">
+                    <span className="kator-section-label">{t('transcript.languageOptional')}</span>
+                    <Input
+                      ariaLabel="Speech language (optional)"
+                      placeholder="auto, zh, ko, en, km…"
+                      value={asrLanguage}
+                      onValueChange={setAsrLanguage}
+                      disabled={disabled || busy !== null}
+                    />
+                  </label>
+                  <div className="kator-transcript__row">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={disabled || busy !== null || !assetId}
+                      onClick={() =>
+                        void read(
+                          {
+                            kind: 'asr',
+                            mode: asrMode,
+                            language: asrLanguage.trim() || undefined,
+                          },
+                          'asr',
+                        )
+                      }
+                    >
+                      <CaptionsIcon size={14} />
+                      Transcribe speech
+                    </Button>
+                  </div>
+                </>
+              )}
+            </fieldset>
+          ) : null}
+
+          {captureMethod === 'ocr' ? (
+            <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
+              <legend className="kator-section-label">{t('transcript.ocr.legend')}</legend>
             {ocrCheckFailed ? (
               <p className="kator-inspector-hint" role="status">
                 {t('transcript.ocr.checkFailed')}
@@ -478,6 +633,14 @@ function ReadSubtitles({
                     onValueChange={setOcrLanguage}
                     disabled={disabled || busy !== null}
                   />
+                  <Button
+                    size="sm"
+                    variant={ocrBoundaryActive ? 'primary' : 'ghost'}
+                    disabled={disabled || busy !== null || sampleBusy}
+                    onClick={() => onOcrBoundaryActiveChange?.(!ocrBoundaryActive)}
+                  >
+                    {ocrBoundaryActive ? 'Done setting boundary' : 'Set OCR boundary'}
+                  </Button>
                   <Button
                     size="sm"
                     variant="ghost"
@@ -550,7 +713,8 @@ function ReadSubtitles({
                 ) : null}
               </>
             )}
-          </fieldset>
+            </fieldset>
+          ) : null}
 
           {tracks === null || tracks.length > 0 ? (
             <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
@@ -815,6 +979,8 @@ export interface TranscriptPanelProps {
   /** Shared normalized subtitle region; when absent the panel keeps its own default. */
   readonly ocrRegion?: OcrRegion | undefined;
   readonly onOcrRegionChange?: ((region: OcrRegion) => void) | undefined;
+  readonly ocrBoundaryActive?: boolean | undefined;
+  readonly onOcrBoundaryActiveChange?: ((active: boolean) => void) | undefined;
   /** Preview playhead in seconds, used to pick the sample frame. */
   readonly previewSeconds?: number | undefined;
 }
@@ -833,6 +999,8 @@ export function TranscriptPanel({
   modelRevision = 0,
   ocrRegion: inputOcrRegion,
   onOcrRegionChange,
+  ocrBoundaryActive = false,
+  onOcrBoundaryActiveChange,
   previewSeconds = 0,
 }: TranscriptPanelProps) {
   const [localOcrRegion, setLocalOcrRegion] = useState<OcrRegion>(DEFAULT_OCR_REGION);
@@ -1089,6 +1257,8 @@ export function TranscriptPanel({
           modelRevision={modelRevision}
           ocrRegion={ocrRegion}
           onOcrRegionChange={setOcrRegion}
+          ocrBoundaryActive={ocrBoundaryActive}
+          onOcrBoundaryActiveChange={onOcrBoundaryActiveChange}
           previewSeconds={previewSeconds}
           onAssetChange={setAssetId}
           onAcquired={(transcriptId) => {

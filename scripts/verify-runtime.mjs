@@ -176,6 +176,75 @@ function verifyOcrWorker() {
   }
 }
 
+function verifySpeechWorker() {
+  const worker = manifest.speechWorker;
+  if (!worker) {
+    if (manifest.target === 'win32-x64') {
+      throw new Error('The Windows x64 runtime must include the pinned native speech worker');
+    }
+    return;
+  }
+  const binaryPath = requireInside(worker.binaryRelativePath);
+  const stat = fs.lstatSync(binaryPath);
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new Error(`Speech worker binary is not a regular file: ${worker.binaryRelativePath}`);
+  }
+  if (sha256File(binaryPath) !== worker.binarySha256) {
+    throw new Error('Staged speech worker binary does not match its pinned digest');
+  }
+  for (const [field, label] of [
+    ['sherpaRuntime', 'sherpa-onnx runtime library'],
+    ['whisperCli', 'whisper-cli binary'],
+  ]) {
+    const dep = worker[field];
+    if (!dep) continue;
+    const depPath = requireInside(dep.binaryRelativePath);
+    const depStat = fs.lstatSync(depPath);
+    if (!depStat.isFile() || depStat.isSymbolicLink()) {
+      throw new Error(`Staged ${label} is not a regular file: ${dep.binaryRelativePath}`);
+    }
+    if (sha256File(depPath) !== dep.binarySha256) {
+      throw new Error(`Staged ${label} does not match its pinned digest`);
+    }
+  }
+  const check = spawnSync(binaryPath, ['--check-runtime'], {
+    env: controlledEnv,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (check.status !== 0 || !check.stdout.includes('kator-speech-worker runtime ok')) {
+    throw new Error(
+      `Bundled speech worker failed its runtime check: ${check.stderr || check.error?.message || check.stdout}`,
+    );
+  }
+}
+
+function verifyVoxpocketRuntime() {
+  const runtime = manifest.voxpocketRuntime;
+  if (!runtime) return;
+  const binaryPath = requireInside(runtime.binaryRelativePath);
+  const stat = fs.lstatSync(binaryPath);
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new Error(`VoxPocket runtime binary is not a regular file: ${runtime.binaryRelativePath}`);
+  }
+  if (sha256File(binaryPath) !== runtime.binarySha256) {
+    throw new Error('Staged VoxPocket runtime binary does not match its pinned digest');
+  }
+  for (const relativePath of runtime.licenseRelativePaths ?? []) {
+    requireInside(relativePath);
+  }
+  const check = spawnSync(binaryPath, ['--help'], {
+    env: controlledEnv,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (check.error || check.status !== 0) {
+    throw new Error(
+      `Bundled VoxPocket runtime failed its startup check: ${check.stderr || check.error?.message || check.stdout}`,
+    );
+  }
+}
+
 function verifyProviderSandbox() {
   if (manifest.target !== 'win32-x64') return;
   const sandbox = manifest.windowsProviderSandbox;
@@ -410,6 +479,8 @@ try {
   verifyGit();
   verifyFfmpeg();
   verifyOcrWorker();
+  verifySpeechWorker();
+  verifyVoxpocketRuntime();
   verifyProviderSandbox();
   await verifyServer();
 } finally {

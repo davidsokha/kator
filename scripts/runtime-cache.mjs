@@ -44,6 +44,7 @@ function allowedBinaryRelativePaths(tool, target) {
   }
   if (tool === 'ffmpeg') return [windows ? 'bin/ffmpeg.exe' : 'bin/ffmpeg'];
   if (tool === 'onnxruntime') return [windows ? 'onnxruntime.dll' : 'libonnxruntime.so'];
+  if (tool === 'sherpaOnnx') return [windows ? 'sherpa-onnx-c-api.dll' : 'libsherpa-onnx-c-api.so'];
   throw new Error(`Unsupported pinned runtime tool: ${tool}`);
 }
 
