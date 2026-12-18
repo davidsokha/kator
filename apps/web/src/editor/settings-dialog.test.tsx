@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { LocalModelPackage, LocalModelsResponse } from '@kator/contracts';
+import {
+  LOCAL_MODEL_INVENTORY,
+  type LocalModelPackage,
+  type LocalModelsResponse,
+} from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateLoopbackServerUrl } from '../agent-client.js';
@@ -48,6 +52,8 @@ beforeAll(() => {
   Element.prototype.checkVisibility ??= () => true;
 });
 
+afterEach(() => cleanup());
+
 describe('SettingsDialog in EditorShell', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -55,8 +61,6 @@ describe('SettingsDialog in EditorShell', () => {
     document.documentElement.style.colorScheme = '';
     document.documentElement.lang = 'en';
   });
-
-  afterEach(() => cleanup());
 
   it('opens from the header Settings button, switches theme, and closes cleanly', () => {
     render(<EditorShell initialProject={PROJECT} />);
@@ -647,55 +651,53 @@ describe('SettingsDialog Local AI model management', () => {
     );
   });
 });
-it('offers a named, explicit Whisper download alongside folder installation', async () => {
-  const base = modelsResponse(false);
-  const data = {
-    ...base,
-    models: [
-      {
-        ...base.models[0]!,
-        package: {
-          ...OCR_PACKAGE,
-          id: 'whisper-large-v3-turbo' as const,
-          model: 'Whisper',
-          totalBytes: 574041195,
+it.each(['whisper-large-v3-turbo', 'pp-ocrv6-small', 'sensevoice-small'])(
+  'offers an explicit %s download alongside folder installation',
+  async (id) => {
+    const base = modelsResponse(false);
+    const data = {
+      ...base,
+      models: [
+        {
+          ...base.models[0]!,
+          package: LOCAL_MODEL_INVENTORY.find((pkg) => pkg.id === id)!,
         },
-      },
-      base.models[1]!,
-    ],
-  };
-  const downloadWhisper = vi.fn().mockResolvedValue(data);
-  const api: LocalAiApi = {
-    list: async () => data,
-    downloadWhisper,
-    importPackage: vi.fn(),
-    verify: vi.fn(),
-    remove: vi.fn(),
-    listFolder: vi.fn(),
-  };
-  render(
-    <SettingsDialog
-      open
-      initialSection="local-ai"
-      onClose={() => {}}
-      themePreference="dark"
-      resolvedTheme="dark"
-      onThemePreferenceChange={() => {}}
-      localAiApi={api}
-    />,
-  );
-  const button = await screen.findByRole('button', {
-    hidden: true,
-    name: /Download from Hugging Face .*\d/i,
-  });
-  expect(button.getAttribute('data-agent-confirm')).toBeTruthy();
-  expect(downloadWhisper).not.toHaveBeenCalled();
-  expect(
-    within(button.closest('.kator-local-model') as HTMLElement).getByRole('button', {
+        base.models[1]!,
+      ],
+    };
+    const downloadModel = vi.fn().mockResolvedValue(data);
+    const api: LocalAiApi = {
+      list: async () => data,
+      downloadModel,
+      importPackage: vi.fn(),
+      verify: vi.fn(),
+      remove: vi.fn(),
+      listFolder: vi.fn(),
+    };
+    render(
+      <SettingsDialog
+        open
+        initialSection="local-ai"
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+        localAiApi={api}
+      />,
+    );
+    const button = await screen.findByRole('button', {
       hidden: true,
-      name: /Install from folder/,
-    }),
-  ).toBeTruthy();
-  button.click();
-  await waitFor(() => expect(downloadWhisper).toHaveBeenCalledTimes(1));
-});
+      name: /Download from Hugging Face .*\d/i,
+    });
+    expect(button.getAttribute('data-agent-confirm')).toBeTruthy();
+    expect(downloadModel).not.toHaveBeenCalled();
+    expect(
+      within(button.closest('.kator-local-model') as HTMLElement).getByRole('button', {
+        hidden: true,
+        name: /Install from folder/,
+      }),
+    ).toBeTruthy();
+    button.click();
+    await waitFor(() => expect(downloadModel).toHaveBeenCalledWith(id));
+  },
+);

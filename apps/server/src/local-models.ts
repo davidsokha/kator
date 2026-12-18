@@ -1,4 +1,4 @@
-import { downloadWhisper } from './whisper-download.js';
+import { downloadPackage, canDownload } from './model-download.js';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -128,7 +128,7 @@ async function regularFileBytes(filePath: string): Promise<number | null> {
 
 /**
  * Machine-level local model store: verified import from a local package folder, explicit
- * re-verification, and removal. Only an explicit Whisper request can initiate a download.
+ * re-verification, and removal. Only an explicit model request can initiate a download.
  */
 export class LocalModelManager {
   readonly modelsDir: string;
@@ -308,20 +308,12 @@ export class LocalModelManager {
     };
   }
 
-  async installWhisper(consent: unknown) {
-    const model = this.packageFor('whisper-large-v3-turbo');
-    const artifact = model.artifacts[0];
-    if (
-      consent !== true ||
-      !model.installable ||
-      model.distribution !== 'cleared' ||
-      !artifact ||
-      model.artifacts.length !== 1 ||
-      artifact.relativePath !== 'ggml-large-v3-turbo-q5_0.bin'
-    )
+  async installDownload(modelId: string, consent: unknown) {
+    const model = this.packageFor(modelId);
+    if (consent !== true || !canDownload(model))
       throw new ServerOperationError(
         'MODEL_INVALID',
-        'Confirm the Whisper download from Hugging Face.',
+        'Confirm the model download from Hugging Face.',
         400,
       );
     this.#acquire(model);
@@ -334,18 +326,18 @@ export class LocalModelManager {
           409,
         );
       const free = diskFreeBytes(this.modelsDir);
-      if (free !== null && free < 2 * artifact.bytes + MIN_FREE_HEADROOM_BYTES)
+      if (free !== null && free < 2 * model.totalBytes + MIN_FREE_HEADROOM_BYTES)
         throw new ServerOperationError(
           'MODEL_UNAVAILABLE',
           'Free space for the download and installation first.',
           400,
         );
-      dir = await downloadWhisper(this.modelsDir, artifact);
+      dir = await downloadPackage(this.modelsDir, model);
     } catch (error) {
       if (error instanceof ServerOperationError) throw error;
       throw new ServerOperationError(
         'MODEL_UNAVAILABLE',
-        'Whisper download interrupted. Retry to resume or install from a folder.',
+        'Model download interrupted. Retry to resume or install from a folder.',
         502,
       );
     } finally {
@@ -353,11 +345,13 @@ export class LocalModelManager {
     }
     try {
       const result = await this.importPackage(model.id, dir);
-      await fsp.unlink(path.join(dir, artifact.relativePath)).catch(() => {});
+      for (const artifact of model.artifacts)
+        await fsp.unlink(path.join(dir, artifact.relativePath)).catch(() => {});
       return result;
     } catch (error) {
       if (error instanceof ServerOperationError && error.code === 'MODEL_HASH_MISMATCH')
-        await fsp.unlink(path.join(dir, artifact.relativePath)).catch(() => {});
+        for (const artifact of model.artifacts)
+          await fsp.unlink(path.join(dir, artifact.relativePath)).catch(() => {});
       throw error;
     }
   }

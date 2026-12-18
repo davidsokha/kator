@@ -416,9 +416,9 @@ export function App() {
       client
         ? {
             list: () => client.listLocalModels(),
-            downloadWhisper: async () => {
+            downloadModel: async (modelId) => {
               try {
-                return await client.downloadWhisper();
+                return await client.downloadModel(modelId);
               } finally {
                 setLocalModelRevision((revision) => revision + 1);
               }
