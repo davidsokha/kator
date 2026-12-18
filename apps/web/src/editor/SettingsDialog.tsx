@@ -42,7 +42,7 @@ export type SettingsSectionId = 'general' | 'agents' | 'local-ai' | 'about';
 /** Server-backed model management actions surfaced in Settings → Local AI. */
 export interface LocalAiApi {
   readonly list: () => Promise<LocalModelsResponse>;
-  readonly downloadWhisper?: () => Promise<LocalModelsResponse>;
+  readonly downloadModel?: (modelId: string) => Promise<LocalModelsResponse>;
   readonly importPackage: (modelId: string, sourceDir: string) => Promise<LocalModelsResponse>;
   readonly verify: (modelId: string) => Promise<LocalModelsResponse>;
   readonly remove: (modelId: string) => Promise<LocalModelsResponse>;
@@ -806,22 +806,26 @@ export function SettingsDialog({
                                 </Button>
                               ) : null}
                               {canInstall &&
-                              pkg.id === 'whisper-large-v3-turbo' &&
-                              localAiApi?.downloadWhisper ? (
+                              [
+                                'whisper-large-v3-turbo',
+                                'sensevoice-small',
+                                'pp-ocrv6-small',
+                              ].includes(pkg.id) &&
+                              localAiApi?.downloadModel ? (
                                 <Button
                                   size="sm"
                                   variant="secondary"
-                                  data-agent-confirm="Downloads Whisper from Hugging Face and installs it locally"
+                                  data-agent-confirm="Downloads this model from Hugging Face and installs it locally"
                                   disabled={Boolean(modelBusy)}
                                   onClick={() =>
                                     void runModelAction(
                                       pkg.id,
-                                      localAiApi.downloadWhisper!,
+                                      () => localAiApi.downloadModel!(pkg.id),
                                       t('settings.localAi.installedNotice', { model: pkg.model }),
                                     )
                                   }
                                 >
-                                  {t('settings.localAi.downloadWhisper', {
+                                  {t('settings.localAi.downloadModel', {
                                     size: formatDiskBytes(pkg.totalBytes),
                                   })}
                                 </Button>

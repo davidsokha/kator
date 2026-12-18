@@ -1051,7 +1051,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.localAi.removedNotice': 'បានដក {model} ចេញពីកុំព្យូទ័រនេះ។',
   'settings.localAi.removeBtn': 'ដកចេញ…',
   'settings.localAi.removeFilesBtn': 'លុបឯកសារ…',
-  'settings.localAi.downloadWhisper': 'ទាញយកពី Hugging Face ({size})',
+  'settings.localAi.downloadModel': 'ទាញយកពី Hugging Face ({size})',
   'settings.localAi.installFromFolderBtn': 'ដំឡើងពីថត…',
   'settings.localAi.storageLabel': 'ថតម៉ូដែល៖ ',
   'settings.localAi.diskFreeSuffix': ' · ទំនេរ {size}',

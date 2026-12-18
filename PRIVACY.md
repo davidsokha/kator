@@ -24,6 +24,6 @@ Any later remote analytics or automatic crash reporting requires a separate appr
 
 Use the official repository for general policy questions without posting private data. For sensitive matters follow [SECURITY.md](SECURITY.md) and request a private contact channel. Review this policy before distributing any application; update it when the actual data flows change and obtain fresh permission for material expansions. See the [technical telemetry specification](docs/10-telemetry-diagnostics.md) for implementation and testing requirements.
 
-## Optional Whisper download
+## Optional model downloads
 
-Selecting Download from Hugging Face in Local AI requests the Whisper model from huggingface.co and its delivery hosts under huggingface.co or hf.co. They receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.
+Selecting Download from Hugging Face in Local AI requests only the selected Whisper, SenseVoice or PP-OCRv6 package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. They receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.

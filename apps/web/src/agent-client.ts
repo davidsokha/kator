@@ -604,8 +604,8 @@ export class KatorAgentRpcClient {
     return this.request('GET', '/api/models');
   }
 
-  downloadWhisper(): Promise<LocalModelsResponse> {
-    return this.request('POST', '/api/models/download-whisper', { consent: true });
+  downloadModel(modelId: string): Promise<LocalModelsResponse> {
+    return this.request('POST', '/api/models/download', { modelId, consent: true });
   }
   importLocalModel(modelId: string, sourceDir: string): Promise<LocalModelsResponse> {
     return this.request('POST', '/api/models/import', { modelId, sourceDir });

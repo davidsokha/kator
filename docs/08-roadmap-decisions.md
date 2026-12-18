@@ -629,3 +629,7 @@ The research RTF of 0.035–0.05 is a corpus figure over short single-window FLE
 - Consolidate search, import, filter (All / Video / Image / Audio / Unused), sort and grid/list into one compact, wrapping toolbar. Card-level insert and favorite actions stay siblings of the card button, never nested interactive controls.
 
 **Consequences and open items:** Phase 1 changes layout and accessible names (Media → Assets, Media panel → Asset library), so approved visual baselines require separate owner review. Built-in categories and the Library scope need asset-pack contracts before content is exposed. The local favorites store is per-browser, not synced across machines. The remaining phases need real asset-provider contracts and should add no second timeline or project revision path.
+
+### Local model download scope (2026-12-18)
+
+Extend the [user-initiated model download](local-ai-model-management.md#model-download-amendment) to PP-OCRv6 Small and SenseVoiceSmall INT8 so preview users can install the complete verified packages without assembling nested folders. Keep folder installation and existing acceptance labels. SenseVoice downloads come directly from the upstream conversion repository. This decision does not authorize bundling or mirroring its weights.

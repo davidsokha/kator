@@ -1,6 +1,6 @@
 # Kator
 
-In **Settings → Local AI**, select **Download from Hugging Face** for Whisper Large v3 Turbo (574,041,195 bytes). Click again after an interruption to resume. Kator verifies the SHA-256 before installation. **Install from folder** remains available offline.
+In **Settings → Local AI**, select **Download from Hugging Face** for PP-OCRv6 Small (31 MB), SenseVoiceSmall INT8 (240 MB) or Whisper Large v3 Turbo (574 MB). SenseVoice is experimental and its redistribution review remains open. Click again after an interruption to resume. Kator verifies the SHA-256 before installation. **Install from folder** remains available offline.
 
 <img src="assets/brand/logo.svg" alt="Kator icon" width="96" />
 

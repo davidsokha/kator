@@ -2,7 +2,7 @@
 
 **Status:** production model-management slice (2026-12-16), following the owner's visual approval of
 the Local AI editor UX prototype (PR #126 / `ADR-LA-01`). It installs, verifies and removes local
-model packages. The Whisper download amendment below adds one optional network path.
+model packages. The model download amendment below adds one optional network path.
 
 ## Inventory
 
@@ -78,9 +78,15 @@ unavailable state, installed/needs-attention/unmanaged badges, and actions:
   install or remove action.
 - Storage folder and free space are shown in the section; model names appear only here.
 
-## Whisper download amendment
+## Model download amendment
 
-POST `/api/models/download-whisper` requires explicit `consent: true` and accepts no source override. The Local AI button names Hugging Face and shows the package size. Only the cleared Whisper Q5_0 file from ggerganov/whisper.cpp is eligible. An interrupted download stays in the private model cache for a user-initiated Range retry. A full response restarts it. The folder installer verifies size and SHA-256 before atomic publication. A hash mismatch discards the corrupt partial. Budget space for two copies plus normal headroom. All other models remain offline-only.
+The Local AI button names Hugging Face and shows the package size. POST `/api/models/download` requires a supported `modelId` and explicit `consent: true`. The older `/api/models/download-whisper` endpoint remains Whisper-only. Clients cannot select a source URL.
+
+- Whisper Q5_0 uses ggerganov/whisper.cpp.
+- SenseVoiceSmall INT8 downloads the ONNX model and tokens directly from [csukuangfj](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07). This is an experimental local install. Redistribution review remains pending.
+- PP-OCRv6 Small uses PaddlePaddle’s [detector](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/tree/28fe5895c24fd108c19eb3e8479f4ab385fbfc62) and [recognizer](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/tree/b8f84f0b80c529de40b4fbb3544b84fa7233a513). The downloader verifies the pinned inference.yml and reproduces the benchmark dictionary with CRLF endings. The 150,579-byte config replaces the 93,655-byte dictionary in transit.
+
+Retry resumes the interrupted file with HTTP Range and skips completed files. The folder installer checks every size and SHA-256 before publishing the complete package atomically. A hash mismatch discards the failed package cache. Budget space for two copies plus normal headroom. Other models remain excluded from downloads.
 
 ## Limitations / open gates
 

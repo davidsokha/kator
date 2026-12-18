@@ -2576,9 +2576,23 @@ async function handleLocalModelsRequest(
     writeJson(res, 200, await manager.list());
     return;
   }
-  if (url.pathname === '/api/models/download-whisper' && req.method === 'POST') {
+  if (
+    (url.pathname === '/api/models/download-whisper' || url.pathname === '/api/models/download') &&
+    req.method === 'POST'
+  ) {
     const body = await readJsonBody(req);
-    writeJson(res, 200, await manager.installWhisper(body['consent']));
+    writeJson(
+      res,
+      200,
+      await manager.installDownload(
+        url.pathname.endsWith('-whisper')
+          ? 'whisper-large-v3-turbo'
+          : typeof body['modelId'] === 'string'
+            ? body['modelId']
+            : '',
+        body['consent'],
+      ),
+    );
     return;
   }
   if (url.pathname === '/api/models/import' && req.method === 'POST') {
