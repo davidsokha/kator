@@ -151,11 +151,11 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
     // Unreviewed lines are added as read; only explicitly skipped lines are left out.
     expect(captions).toContain('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
 
-    // Adding again adds nothing: every line is already there.
-    await expect(section.getByText(/already added/)).toBeVisible();
+    // Adding again is not offered: the confirmation replaces the add button.
+    await expect(section.getByRole('button', { name: /^Add \d+ subtitles?$/ })).toHaveCount(0);
 
-    // Undo takes them back, as a new revision.
-    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    // Undo in the confirmation takes them back, as a new revision.
+    await section.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => project.revision()).not.toBe(added);
     const undone = JSON.stringify((await project.snapshot()).document);
     expect(undone).not.toContain('Hello, and welcome');
