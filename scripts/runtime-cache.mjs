@@ -308,8 +308,8 @@ function findPreparedNativeBuild(cacheRoot, options) {
 }
 
 export const VOXPOCKET_TOOL = 'voxpocket';
-/** Build variants, each in its own folder. Only the CPU build ships today. */
-export const VOXPOCKET_VARIANTS = /** @type {const} */ (['cpu']);
+/** Build variants, each in its own folder. CPU is required. */
+export const VOXPOCKET_VARIANTS = /** @type {const} */ (['cpu', 'vulkan']);
 const voxpocketOptions = {
   tool: VOXPOCKET_TOOL,
   label: 'VoxPocket',

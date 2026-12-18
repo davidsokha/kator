@@ -50,12 +50,12 @@ export const RUNTIME_TARGETS = {
     voxpocketRuntime: {
       // 0.2.0: portable CPU rebuild by scripts/build-voxpocket-runtime.mjs (AVX2 baseline instead
       // of the research machine's native CPU flags and SM86-only CUDA build).
-      version: '0.2.0-e5b8953',
+      version: '0.3.0-e5b8953',
       upstreamRepo: 'https://github.com/bluryar/VoxCPM.cpp',
       upstreamCommit: 'e5b89534e379c79b923c9969b79c3858d140bedb',
-      patchRelativePath: 'tools/benchmarks/voxpocket/windows.patch',
-      // Same as docs/research/voxpocket-khmer/model-manifest.json runtime.patch.sha256.
-      patchSha256: 'ebc6cdd35aae9e79b6ec8c769ee3b3fd588510734ae55c828a17ff768be57dea',
+      patchRelativePath: 'scripts/voxpocket-worker.patch',
+      // Windows compatibility plus private persistent pipe protocol.
+      patchSha256: 'e285b1068759e56b41153307e18f40879ff69c1232031176ed2a6bafacb4b83a',
       binaryName: 'voxcpm_tts.exe',
       // Upstream fetches this without a hash; we download it, verify it and hand CMake the copy.
       // Digest from the research manifest's runtime.json_tarball.
