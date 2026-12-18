@@ -1,0 +1,339 @@
+import { spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type {
+  SeparationErrorCode,
+  SeparationReadiness,
+  SeparationResult,
+} from '@kator/contracts';
+import type { LocalModelManager } from './local-models.js';
+import { resolveRuntimeRoot, resolveRuntimeTool } from './runtime-tools.js';
+import { validateWavBuffer } from './tts-generation.js';
+
+const HTDEMUCS_MODEL_ID = 'htdemucs' as const;
+const HTDEMUCS_ARTIFACT = 'hdemucs_high_fp32.onnx' as const;
+const SEPARATION_WORKER_NAME =
+  process.platform === 'win32' ? 'kator-htdemucs-worker.exe' : 'kator-htdemucs-worker';
+
+export class AudioSeparationError extends Error {
+  override readonly name = 'AudioSeparationError';
+  readonly code: SeparationErrorCode;
+
+  constructor(code: SeparationErrorCode, message: string = code) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export const SEPARATION_ERROR_STATUS: Readonly<Record<SeparationErrorCode, number>> = {
+  SEPARATION_MODEL_NOT_INSTALLED: 409,
+  SEPARATION_WORKER_UNAVAILABLE: 503,
+  SEPARATION_SOURCE_UNSUPPORTED: 400,
+  SEPARATION_QUEUE_FULL: 503,
+  SEPARATION_TIMEOUT: 504,
+  SEPARATION_CANCELLED: 499,
+  SEPARATION_INVALID_OUTPUT: 422,
+  SEPARATION_FAILED: 422,
+  SEPARATION_STORAGE_UNAVAILABLE: 503,
+};
+
+export interface SeparationWorkerRunInput {
+  readonly workerPath: string;
+  readonly modelPath: string;
+  readonly modelSha256: string;
+  readonly inputWavPath: string;
+  readonly outDir: string;
+  readonly reportPath: string;
+  readonly cancelFilePath: string;
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface SeparationWorkerReport {
+  readonly status: string;
+  readonly active_device?: string | undefined;
+  readonly fallback_triggered?: boolean | undefined;
+  readonly pair_complete?: boolean | undefined;
+}
+
+export type SeparationWorkerRunner = (
+  input: SeparationWorkerRunInput,
+) => Promise<SeparationWorkerReport>;
+
+export interface SeparationArtifactPaths {
+  readonly separationId: string;
+  readonly dialoguePath: string;
+  readonly meBedPath: string;
+  readonly result: SeparationResult;
+}
+
+export function resolveSeparationWorkerPath(): string | null {
+  const runtimeRoot = resolveRuntimeRoot();
+  const candidates = [
+    ...(runtimeRoot
+      ? [path.join(runtimeRoot, 'workers', 'separation', SEPARATION_WORKER_NAME)]
+      : []),
+    path.resolve(
+      process.cwd(),
+      'tools',
+      'benchmarks',
+      'separation',
+      'htdemucs-rs',
+      'target',
+      'release',
+      SEPARATION_WORKER_NAME,
+    ),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+async function resolveInstalledHtdemucs(
+  models: LocalModelManager,
+): Promise<{ readonly path: string; readonly sha256: string }> {
+  const listed = await models.list();
+  const status = listed.models.find((item) => item.package.id === HTDEMUCS_MODEL_ID);
+  if (!status || status.state !== 'installed' || !status.owned) {
+    throw new AudioSeparationError('SEPARATION_MODEL_NOT_INSTALLED');
+  }
+  const artifact = status.package.artifacts.find(
+    (item) => item.relativePath === HTDEMUCS_ARTIFACT,
+  );
+  if (!artifact) {
+    throw new AudioSeparationError('SEPARATION_MODEL_NOT_INSTALLED');
+  }
+  return {
+    path: path.join(status.directory, ...artifact.relativePath.split('/')),
+    sha256: artifact.sha256,
+  };
+}
+
+export async function getSeparationReadiness(
+  models: LocalModelManager,
+  workerPathOverride?: string | null,
+): Promise<SeparationReadiness> {
+  let modelInstalled = false;
+  try {
+    await resolveInstalledHtdemucs(models);
+    modelInstalled = true;
+  } catch {
+    modelInstalled = false;
+  }
+
+  const workerPath =
+    workerPathOverride !== undefined ? workerPathOverride : resolveSeparationWorkerPath();
+  if (!workerPath) {
+    return { modelInstalled, workerAvailable: false, workerProblem: 'worker-missing' };
+  }
+  const ffmpeg = resolveRuntimeTool('ffmpeg');
+  if (!ffmpeg) {
+    return { modelInstalled, workerAvailable: false, workerProblem: 'ffmpeg-missing' };
+  }
+  return { modelInstalled, workerAvailable: true, workerProblem: null };
+}
+
+async function runProcess(
+  bin: string,
+  args: readonly string[],
+  signal?: AbortSignal,
+): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new AudioSeparationError('SEPARATION_CANCELLED'));
+      return;
+    }
+    const child = spawn(bin, [...args], {
+      windowsHide: true,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    const onAbort = () => {
+      child.kill('SIGKILL');
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.on('error', (err) => {
+      signal?.removeEventListener('abort', onAbort);
+      reject(err);
+    });
+    child.once('close', (code) => {
+      signal?.removeEventListener('abort', onAbort);
+      if (signal?.aborted) {
+        reject(new AudioSeparationError('SEPARATION_CANCELLED'));
+      } else if (code === 0) {
+        resolve();
+      } else {
+        reject(new AudioSeparationError('SEPARATION_FAILED'));
+      }
+    });
+  });
+}
+
+async function defaultWorkerRunner(
+  input: SeparationWorkerRunInput,
+): Promise<SeparationWorkerReport> {
+  const onAbort = () => {
+    void fsp.writeFile(input.cancelFilePath, '1').catch(() => undefined);
+  };
+  input.signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    await runProcess(
+      input.workerPath,
+      [
+        '--model',
+        input.modelPath,
+        '--model-sha256',
+        input.modelSha256,
+        '--input',
+        input.inputWavPath,
+        '--out-dir',
+        input.outDir,
+        '--device',
+        'auto',
+        '--cancel-file',
+        input.cancelFilePath,
+        '--report',
+        input.reportPath,
+      ],
+      input.signal,
+    );
+    const raw = await fsp.readFile(input.reportPath, 'utf8');
+    return JSON.parse(raw) as SeparationWorkerReport;
+  } finally {
+    input.signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+async function sha256File(filePath: string): Promise<string> {
+  const buf = await fsp.readFile(filePath);
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+/**
+ * Separates a media asset's audio into `dialogue.wav` and `me_bed.wav` using the hardened
+ * local HTDemucs ONNX worker (`hdemucs_high_fp32.onnx`). Originals are never modified.
+ */
+export async function separateBackgroundAudio(input: {
+  readonly assetId: string;
+  readonly sourceMediaPath: string;
+  readonly models: LocalModelManager;
+  readonly outputRootDir: string;
+  readonly signal?: AbortSignal | undefined;
+  readonly workerPathOverride?: string | null | undefined;
+  readonly workerRunner?: SeparationWorkerRunner | undefined;
+  readonly skipFfmpegConvert?: boolean | undefined;
+}): Promise<SeparationArtifactPaths> {
+  if (input.signal?.aborted) {
+    throw new AudioSeparationError('SEPARATION_CANCELLED');
+  }
+  const model = await resolveInstalledHtdemucs(input.models);
+  const workerPath =
+    input.workerPathOverride !== undefined
+      ? input.workerPathOverride
+      : resolveSeparationWorkerPath();
+  if (!workerPath) {
+    throw new AudioSeparationError('SEPARATION_WORKER_UNAVAILABLE');
+  }
+
+  const separationId = `sep-${randomBytes(8).toString('hex')}`;
+  const outDir = path.join(input.outputRootDir, separationId);
+  const tempDir = path.join(input.outputRootDir, `.tmp-${separationId}`);
+  await fsp.mkdir(outDir, { recursive: true });
+  await fsp.mkdir(tempDir, { recursive: true });
+
+  try {
+    let inputWavPath = input.sourceMediaPath;
+    if (!input.skipFfmpegConvert) {
+      const ffmpeg = resolveRuntimeTool('ffmpeg');
+      if (!ffmpeg) {
+        throw new AudioSeparationError('SEPARATION_WORKER_UNAVAILABLE');
+      }
+      inputWavPath = path.join(tempDir, 'input-44k-stereo.wav');
+      await runProcess(
+        ffmpeg,
+        [
+          '-v',
+          'error',
+          '-y',
+          '-i',
+          input.sourceMediaPath,
+          '-vn',
+          '-ac',
+          '2',
+          '-ar',
+          '44100',
+          '-c:a',
+          'pcm_s16le',
+          inputWavPath,
+        ],
+        input.signal,
+      );
+    }
+
+    const reportPath = path.join(tempDir, 'report.json');
+    const cancelFilePath = path.join(tempDir, 'cancel.flag');
+    const runner = input.workerRunner ?? defaultWorkerRunner;
+    const report = await runner({
+      workerPath,
+      modelPath: model.path,
+      modelSha256: model.sha256,
+      inputWavPath,
+      outDir,
+      reportPath,
+      cancelFilePath,
+      signal: input.signal,
+    });
+
+    if (report.status === 'cancelled') {
+      throw new AudioSeparationError('SEPARATION_CANCELLED');
+    }
+    if (report.status !== 'ok' || report.pair_complete !== true) {
+      throw new AudioSeparationError('SEPARATION_INVALID_OUTPUT');
+    }
+
+    const dialoguePath = path.join(outDir, 'dialogue.wav');
+    const meBedPath = path.join(outDir, 'me_bed.wav');
+    if (!fs.existsSync(dialoguePath) || !fs.existsSync(meBedPath)) {
+      throw new AudioSeparationError('SEPARATION_INVALID_OUTPUT');
+    }
+
+    const dialogueBuf = await fsp.readFile(dialoguePath);
+    const meBedBuf = await fsp.readFile(meBedPath);
+    let dialogueInfo;
+    try {
+      dialogueInfo = validateWavBuffer(dialogueBuf);
+      validateWavBuffer(meBedBuf);
+    } catch {
+      throw new AudioSeparationError('SEPARATION_INVALID_OUTPUT');
+    }
+
+    const [dialogueSha256, meBedSha256] = await Promise.all([
+      sha256File(dialoguePath),
+      sha256File(meBedPath),
+    ]);
+
+    return {
+      separationId,
+      dialoguePath,
+      meBedPath,
+      result: {
+        separationId,
+        assetId: input.assetId,
+        durationMs: dialogueInfo.durationMs,
+        sampleRate: dialogueInfo.sampleRate,
+        channels: dialogueInfo.channels,
+        activeDevice: report.active_device ?? 'cpu',
+        fallbackTriggered: Boolean(report.fallback_triggered),
+        dialogueSha256,
+        meBedSha256,
+      },
+    };
+  } catch (err) {
+    await fsp.rm(outDir, { recursive: true, force: true }).catch(() => undefined);
+    if (err instanceof AudioSeparationError) throw err;
+    throw new AudioSeparationError('SEPARATION_FAILED');
+  } finally {
+    await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
