@@ -633,3 +633,7 @@ The research RTF of 0.035–0.05 is a corpus figure over short single-window FLE
 ### Local model download scope (2026-12-18)
 
 Extend the [user-initiated model download](local-ai-model-management.md#model-download-amendment) to PP-OCRv6 Small and SenseVoiceSmall INT8 so preview users can install the complete verified packages without assembling nested folders. Keep folder installation and existing acceptance labels. SenseVoice downloads come directly from the upstream conversion repository. This decision does not authorize bundling or mirroring its weights.
+
+### VoxPocket v6.3 download (2026-12-19)
+
+The owner authorized public hosting and direct download of the [v6.3 Q8_0 conversion](https://huggingface.co/kator-app/VoxPocket-Khmer-GGUF) with the Apache-2.0 license, conversion notice and credit to VoxPocket, Ing Muyleang. This covers the exact GGUF in the inventory. The earlier research checkpoint, recordings and voice references remain outside this authorization. The [model manager](local-ai-model-management.md#model-download-amendment) retains consent and checksum verification. Stage C3 remains open.

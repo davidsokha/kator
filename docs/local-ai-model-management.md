@@ -14,8 +14,7 @@ distribution/acceptance status.
 - `LOCAL_MODEL_INVENTORY_BYTES` sums every required artifact. The research summary's rounded
   `2.087 GiB` / `4.544 GiB` figures omit PP-OCR's `v6_small_rec/dict.txt` (93,655 bytes); the
   contract counts it because it is a required, verified artifact.
-- VoxPocket is marked experimental with pending acceptance: its package can be installed from a
-  verified local package, but generation is not enabled in this slice.
+- VoxPocket voice generation remains experimental. Both the verified local folder and direct download are supported.
 - VoxCPM2 has unresolved distribution rights and is not installable.
 - SenseVoiceSmall's licence review and other research caveats remain recorded on the package
   entries; installation does not claim redistribution clearance.
@@ -82,6 +81,7 @@ unavailable state, installed/needs-attention/unmanaged badges, and actions:
 
 The Local AI button names Hugging Face and shows the package size. POST `/api/models/download` requires a supported `modelId` and explicit `consent: true`. The older `/api/models/download-whisper` endpoint remains Whisper-only. Clients cannot select a source URL.
 
+- VoxPocket v6.3 Q8_0 downloads the [Kator GGUF conversion](https://huggingface.co/kator-app/VoxPocket-Khmer-GGUF/tree/946842acf454d8b033f4b6a71e8f64a5c0252bc1) without a token. The original [VoxPocket, Ing Muyleang](https://huggingface.co/muyleanging/VoxPocket-v6) model is Apache-2.0. Voice recordings and transcripts are excluded.
 - Whisper Q5_0 uses ggerganov/whisper.cpp.
 - SenseVoiceSmall INT8 downloads the ONNX model and tokens directly from [csukuangfj](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07). This is an experimental local install. Redistribution review remains pending.
 - PP-OCRv6 Small uses PaddlePaddle’s [detector](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/tree/28fe5895c24fd108c19eb3e8479f4ab385fbfc62) and [recognizer](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/tree/b8f84f0b80c529de40b4fbb3544b84fa7233a513). The downloader verifies the pinned inference.yml and reproduces the benchmark dictionary with CRLF endings. The 150,579-byte config replaces the 93,655-byte dictionary in transit.

@@ -810,6 +810,7 @@ export function SettingsDialog({
                                 'whisper-large-v3-turbo',
                                 'sensevoice-small',
                                 'pp-ocrv6-small',
+                                'voxpocket-v6.3',
                               ].includes(pkg.id) &&
                               localAiApi?.downloadModel ? (
                                 <Button
