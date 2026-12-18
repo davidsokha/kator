@@ -200,6 +200,11 @@ export interface LocalTaskSupervisorOptions {
   /** Test/development override for the native VoxPocket TTS binary. */
   readonly voxpocketBin?: string | undefined;
   readonly voxpocketPrefixArgs?: readonly string[] | undefined;
+  /**
+   * Test override for the folders searched for a `cpu/` VoxPocket build (normally the packaged
+   * runtime's `workers/voxpocket`, then `build/runtime-deps/.../tools/voxpocket/*`).
+   */
+  readonly voxpocketRuntimeRoots?: readonly string[] | undefined;
   readonly ffmpegBin?: string | undefined;
   readonly ffprobeBin?: string | undefined;
   /** Test/development override prefix for the probe binary. */
@@ -574,6 +579,7 @@ export class LocalTaskSupervisor {
   readonly #whisperCliBin: string | undefined;
   readonly #voxpocketBin: string | undefined;
   readonly #voxpocketPrefixArgs: readonly string[];
+  readonly #voxpocketRuntimeRoots: readonly string[] | undefined;
   readonly #ffmpegBin: string | undefined;
   readonly #ffprobeBin: string | undefined;
   readonly #ffprobePrefixArgs: readonly string[];
@@ -593,6 +599,7 @@ export class LocalTaskSupervisor {
     this.#whisperCliBin = options.whisperCliBin;
     this.#voxpocketBin = options.voxpocketBin;
     this.#voxpocketPrefixArgs = options.voxpocketPrefixArgs ?? [];
+    this.#voxpocketRuntimeRoots = options.voxpocketRuntimeRoots;
     this.#ffmpegBin = options.ffmpegBin;
     this.#ffprobeBin = options.ffprobeBin;
     this.#ffprobePrefixArgs = options.ffprobePrefixArgs ?? [];
@@ -837,6 +844,7 @@ export class LocalTaskSupervisor {
     | { readonly ok: false; readonly problem: TtsWorkerProblem } {
     const runtimeRoot = resolveRuntimeRoot();
     const exeName = process.platform === 'win32' ? 'voxcpm_tts.exe' : 'voxcpm_tts';
+    // Builds from scripts/build-voxpocket-runtime.mjs, newest first.
     const preparedVoxDir = path.resolve(
       'build',
       'runtime-deps',
@@ -844,24 +852,30 @@ export class LocalTaskSupervisor {
       'tools',
       'voxpocket',
     );
-    let preparedVoxBin: string | undefined;
-    if (fs.existsSync(preparedVoxDir)) {
-      for (const entry of fs.readdirSync(preparedVoxDir)) {
-        const candidate = path.join(preparedVoxDir, entry, exeName);
-        if (isExistingFile(candidate)) {
-          preparedVoxBin = candidate;
-          break;
-        }
-      }
-    }
+    const prepared = fs.existsSync(preparedVoxDir)
+      ? fs
+          .readdirSync(preparedVoxDir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => path.join(preparedVoxDir, entry.name))
+          .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+      : [];
+    // The packaged CPU build, then prepared builds; then single-binary layouts from earlier
+    // packaging and the research build.
+    const roots = this.#voxpocketRuntimeRoots ?? [
+      ...(runtimeRoot ? [path.join(runtimeRoot, 'workers', 'voxpocket')] : []),
+      ...prepared,
+    ];
     const candidates = this.#voxpocketBin
       ? [this.#voxpocketBin]
-      : [
-          process.env['KATOR_VOXPOCKET_BINARY']?.trim(),
-          runtimeRoot ? path.join(runtimeRoot, 'workers', exeName) : undefined,
-          runtimeRoot ? path.join(runtimeRoot, 'bin', exeName) : undefined,
-          preparedVoxBin,
-        ].filter((value): value is string => Boolean(value));
+      : this.#voxpocketRuntimeRoots
+        ? roots.map((root) => path.join(root, 'cpu', exeName))
+        : [
+            process.env['KATOR_VOXPOCKET_BINARY']?.trim(),
+            ...roots.map((root) => path.join(root, 'cpu', exeName)),
+            runtimeRoot ? path.join(runtimeRoot, 'workers', exeName) : undefined,
+            runtimeRoot ? path.join(runtimeRoot, 'bin', exeName) : undefined,
+            ...prepared.map((dir) => path.join(dir, exeName)),
+          ].filter((value): value is string => Boolean(value));
     const bin = candidates.find((candidate) => isExecutableAvailable(candidate));
     if (!bin) return { ok: false, problem: 'worker-missing' };
     return { ok: true, worker: { bin, prefixArgs: this.#voxpocketPrefixArgs } };

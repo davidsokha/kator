@@ -219,9 +219,46 @@ function verifySpeechWorker() {
   }
 }
 
+/** Per-variant layout from scripts/build-voxpocket-runtime.mjs (manifest schema 2). */
+function verifyVoxpocketVariants(runtime) {
+  for (const [relativePath, digest] of Object.entries(runtime.files ?? {})) {
+    const filePath = requireInside(relativePath);
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`VoxPocket runtime file is not a regular file: ${relativePath}`);
+    }
+    if (sha256File(filePath) !== digest) {
+      throw new Error(`Staged VoxPocket runtime file does not match its digest: ${relativePath}`);
+    }
+  }
+  if (!runtime.variants?.includes('cpu')) {
+    throw new Error('The bundled VoxPocket runtime has no CPU build');
+  }
+  for (const variant of runtime.variants) {
+    const binaryPath = requireInside(
+      `${runtime.rootRelativePath}/${variant}/${runtime.binaryName}`,
+    );
+    const check = spawnSync(binaryPath, ['--help'], {
+      env: controlledEnv,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    const output = `${check.stdout ?? ''}${check.stderr ?? ''}`;
+    if (check.error || !output.includes('--model-path')) {
+      throw new Error(
+        `Bundled VoxPocket ${variant} build failed its startup check: ${check.error?.message || output}`,
+      );
+    }
+  }
+}
+
 function verifyVoxpocketRuntime() {
   const runtime = manifest.voxpocketRuntime;
   if (!runtime) return;
+  if (runtime.schemaVersion === 2) {
+    verifyVoxpocketVariants(runtime);
+    return;
+  }
   const binaryPath = requireInside(runtime.binaryRelativePath);
   const stat = fs.lstatSync(binaryPath);
   if (!stat.isFile() || stat.isSymbolicLink()) {

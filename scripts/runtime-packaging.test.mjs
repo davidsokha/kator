@@ -6,11 +6,15 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  findPreparedVoxpocket,
   sha256File,
   TOOL_METADATA_FILE,
   toolCacheDirectory,
   verifyPreparedTool,
+  voxpocketBuildInputs,
+  voxpocketCacheDirectory,
   writeToolMetadata,
+  writeVoxpocketMetadata,
 } from './runtime-cache.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
 
@@ -79,13 +83,25 @@ test('prepared ONNX Runtime cache verifies its pinned library and runtime pin', 
   assert.equal(pins.speechWorker.toolchain, '1.100.0');
   assert.equal(pins.speechWorker.binaryName, 'kator-speech-worker.exe');
   assert.equal(pins.speechWorker.crateDir, 'tools/benchmarks/speech/kator-speech-rs');
-  assert.equal(pins.voxpocketRuntime.version, '0.1.0-e5b8953');
+  assert.equal(pins.voxpocketRuntime.version, '0.2.0-e5b8953');
   assert.equal(pins.voxpocketRuntime.upstreamCommit, 'e5b89534e379c79b923c9969b79c3858d140bedb');
   assert.equal(pins.voxpocketRuntime.binaryName, 'voxcpm_tts.exe');
   assert.equal(
     fs.existsSync(path.resolve(scriptsDir, '..', pins.voxpocketRuntime.patchRelativePath)),
     true,
   );
+  assert.equal(
+    sha256File(path.resolve(scriptsDir, '..', pins.voxpocketRuntime.patchRelativePath)),
+    pins.voxpocketRuntime.patchSha256,
+  );
+  for (const tool of [
+    pins.voxpocketRuntime.jsonTarball,
+    pins.voxpocketRuntime.buildTools.cmake,
+    pins.voxpocketRuntime.buildTools.ninja,
+  ]) {
+    assert.match(tool.sha256, /^[0-9a-f]{64}$/);
+    assert.match(tool.url, /^https:\/\/github\.com\//);
+  }
   for (const [licensePath] of pins.voxpocketRuntime.licenseFiles) {
     assert.equal(fs.existsSync(path.resolve(scriptsDir, '..', licensePath)), true);
   }
@@ -125,6 +141,49 @@ test('prepared ONNX Runtime cache verifies its pinned library and runtime pin', 
   const wrongPath = verifyPreparedTool(cacheDir, { target, tool: 'onnxruntime', pin });
   assert.equal(wrongPath.ok, false);
   assert.match(wrongPath.reason, /not valid for this tool/);
+});
+
+test('prepared VoxPocket build is keyed by its build inputs and verifies every file', (t) => {
+  const pin = RUNTIME_TARGETS['win32-x64'].voxpocketRuntime;
+  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-vox-cache-'));
+  t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
+  const inputs = voxpocketBuildInputs(pin, { cpu: ['-DVOXCPM_CUDA=OFF'] });
+  const cacheDir = voxpocketCacheDirectory(cacheRoot, pin, inputs);
+  assert.notEqual(
+    cacheDir,
+    voxpocketCacheDirectory(cacheRoot, pin, voxpocketBuildInputs(pin, { cpu: ['-DOTHER=ON'] })),
+  );
+  fs.mkdirSync(path.join(cacheDir, 'cpu'), { recursive: true });
+  fs.writeFileSync(path.join(cacheDir, 'cpu', pin.binaryName), 'cpu build');
+  fs.writeFileSync(path.join(cacheDir, 'cpu', 'vcruntime140.dll'), 'vc runtime');
+  fs.writeFileSync(path.join(cacheDir, 'GGML-LICENSE.txt'), 'license');
+  const metadata = writeVoxpocketMetadata(cacheDir, {
+    target: 'win32-x64',
+    pin,
+    buildInputs: inputs,
+    build: { builtAt: 'test' },
+  });
+  assert.deepEqual(metadata.variants, ['cpu']);
+  assert.equal(Object.keys(metadata.files).length, 3);
+  assert.equal(findPreparedVoxpocket(cacheRoot, { target: 'win32-x64', pin })?.ok, true);
+
+  fs.writeFileSync(path.join(cacheDir, 'cpu', 'vcruntime140.dll'), 'tampered');
+  assert.equal(findPreparedVoxpocket(cacheRoot, { target: 'win32-x64', pin }), null);
+});
+
+test('a prepared VoxPocket build with an unshipped variant is not reused', (t) => {
+  const pin = RUNTIME_TARGETS['win32-x64'].voxpocketRuntime;
+  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-vox-cache-'));
+  t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
+  const inputs = voxpocketBuildInputs(pin, { cpu: [] });
+  const cacheDir = voxpocketCacheDirectory(cacheRoot, pin, inputs);
+  for (const variant of ['cpu', 'cuda']) {
+    fs.mkdirSync(path.join(cacheDir, variant), { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, variant, pin.binaryName), `${variant} build`);
+  }
+  fs.writeFileSync(path.join(cacheDir, 'cuda', 'cublas64_13.dll'), 'cublas');
+  writeVoxpocketMetadata(cacheDir, { target: 'win32-x64', pin, buildInputs: inputs, build: {} });
+  assert.equal(findPreparedVoxpocket(cacheRoot, { target: 'win32-x64', pin }), null);
 });
 
 test('packaging refuses an unrelated existing directory and preserves its sentinel file', (t) => {

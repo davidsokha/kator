@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  findPreparedVoxpocket,
   sha256File,
   toolCacheDirectory,
   TOOL_METADATA_FILE,
@@ -429,12 +430,7 @@ function stageVoxpocketRuntime() {
     return null;
   }
   const binarySource = voxpocketBinArg.trim();
-  if (!binarySource) {
-    console.warn(
-      'Warning: packaging without the native VoxPocket runtime (pass --voxpocket-bin or KATOR_VOXPOCKET_BINARY to bundle a built voxcpm_tts.exe).',
-    );
-    return null;
-  }
+  if (!binarySource) return stagePreparedVoxpocket(pin);
   const resolvedSource = path.resolve(binarySource);
   requireFile(resolvedSource, 'The native VoxPocket runtime binary is missing');
   const sourceStat = fs.lstatSync(resolvedSource);
@@ -473,6 +469,49 @@ function stageVoxpocketRuntime() {
     binaryRelativePath: `workers/${pin.binaryName}`,
     binarySha256: sha256File(binaryTarget),
     licenseRelativePaths,
+  };
+}
+
+/**
+ * Bundles the verified CPU build from scripts/build-voxpocket-runtime.mjs into
+ * workers/voxpocket/, re-checking every file digest after copying.
+ */
+function stagePreparedVoxpocket(pin) {
+  const prepared = findPreparedVoxpocket(cacheRoot, { target, pin });
+  if (!prepared) {
+    console.warn(
+      `Warning: packaging without the native VoxPocket runtime; run "node scripts/build-voxpocket-runtime.mjs" first (or pass --voxpocket-bin).`,
+    );
+    return null;
+  }
+  const rootRelative = 'workers/voxpocket';
+  const destinationRoot = path.join(outDir, ...rootRelative.split('/'));
+  fs.rmSync(destinationRoot, { recursive: true, force: true });
+  const files = {};
+  for (const [relativePath, digest] of Object.entries(prepared.metadata.files)) {
+    const destination = path.join(destinationRoot, ...relativePath.split('/'));
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(path.join(prepared.cacheDir, ...relativePath.split('/')), destination);
+    if (sha256File(destination) !== digest) {
+      throw new Error(`Staged VoxPocket file does not match its build digest: ${relativePath}`);
+    }
+    files[`${rootRelative}/${relativePath}`] = digest;
+  }
+  bundledTools.voxpocketRuntime = `${pin.version} (${prepared.metadata.variants.join('+')})`;
+  return {
+    schemaVersion: 2,
+    upstreamRepo: pin.upstreamRepo,
+    upstreamCommit: pin.upstreamCommit,
+    version: pin.version,
+    patchRelativePath: pin.patchRelativePath,
+    patchSha256: pin.patchSha256,
+    buildInputs: prepared.metadata.buildInputs,
+    build: prepared.metadata.build,
+    rootRelativePath: rootRelative,
+    binaryName: pin.binaryName,
+    variants: prepared.metadata.variants,
+    files,
+    licenseRelativePaths: Object.keys(files).filter((file) => /LICENSE|NOTICE/i.test(file)),
   };
 }
 
