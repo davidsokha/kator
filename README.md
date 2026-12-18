@@ -19,7 +19,7 @@ Experimental Phase 0 source-runnable prototype; experimental desktop packaging d
 ## What works today
 
 - Create and reopen local projects; link original video, image and audio files without copying or modifying them. Detect missing or changed originals on reopen.
-- React editing workspace with media bin, preview, DOM timeline, inspector, agent chat and proposal review. The timeline scrolls horizontally to keep the playhead in view while playing, seeking or stepping frames.
+- React editing workspace with an Asset Library sidebar (Media, Voices, Templates, Sounds, Music, Text, Stickers, Filters, Effects and Transitions categories with Import/Favorites/Library scopes, compact search/filter/sort/view controls, local favorites and a wide-layout scope rail), preview, DOM timeline, inspector, agent chat and proposal review. The timeline scrolls horizontally to keep the playhead in view while playing, seeking or stepping frames. Categories other than Media show explicit not-available states until built-in packs exist, and no mock library assets are shown.
 - Insert registered media, remove selected clips without ripple, move, trim, split and nudge clips; revision-aware undo/redo; optimistic manual edits with ordered server validation and rollback on refusal.
 - Change stage dimensions, resize track rows, lock, mute or hide tracks. The MP4 export foundation implements mute/hide; full preview/export composition parity remains under acceptance.
 - Create, open and switch projects, browse for media (including Matroska `.mkv`, previewed through a proxy; pick an audio track in the inspector when the file has several) and import it from the editor. Browsing is limited to your home folder and mounted drives, and originals stay where they are.

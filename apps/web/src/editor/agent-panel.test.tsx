@@ -65,7 +65,7 @@ const inspector = () => screen.queryByRole('complementary', { name: 'Inspector p
 const renderShell = () =>
   render(<EditorShell initialProject={PROJECT} connected agentSlot={<p>Conversation</p>} />);
 
-const media = () => screen.queryByRole('complementary', { name: 'Media panel' });
+const media = () => screen.queryByRole('complementary', { name: 'Asset library' });
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const selectView = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
 
@@ -79,7 +79,7 @@ describe('left column', () => {
     expect(media()).toBeNull();
     expect(inspector()).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Agent' }).getAttribute('aria-selected')).toBe('true');
-    selectView('Media');
+    selectView('Assets');
     expect(media()).toBeTruthy();
     expect(agent()).toBeNull();
   });

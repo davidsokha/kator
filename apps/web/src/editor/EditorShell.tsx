@@ -1283,8 +1283,14 @@ export function EditorShell({
     onRedo,
   };
 
-  // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit.
+  // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit,
+  // auto-dismissed after 8s, or dismissed manually from the timeline notice.
   const [editNotice, setEditNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!editNotice) return;
+    const id = window.setTimeout(() => setEditNotice(null), 8000);
+    return () => window.clearTimeout(id);
+  }, [editNotice]);
   const [openDialog, setOpenDialog] = useState<EditorDialog | null>(null);
   const [showHome, setShowHome] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
@@ -1980,6 +1986,7 @@ export function EditorShell({
                     onEditIntent={handleEditIntent}
                     mediaDropTrackId={mediaTimelineDrag.dropTrackId}
                     notice={editNotice ?? editError}
+                    onDismissNotice={editNotice ? () => setEditNotice(null) : undefined}
                   />
                   <AudioLevelMeter
                     videoElement={previewVideoEl}

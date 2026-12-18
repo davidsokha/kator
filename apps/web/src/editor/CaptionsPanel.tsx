@@ -29,6 +29,7 @@ import {
   PlayIcon,
   PlusIcon,
   SearchIcon,
+  SlidersIcon,
   StopIcon,
   TrashIcon,
 } from '../ui/icons.js';
@@ -40,7 +41,6 @@ import {
   Input,
   Notice,
   RangeField,
-  Section,
   Segmented,
   ToggleButton,
 } from '../ui/primitives.js';
@@ -515,27 +515,73 @@ export function CaptionsPanel({
           <PlusIcon size={14} />
           <span>{t('captions.addAtPlayhead')}</span>
         </Button>
+        {cues.length > 0 ? (
+          <div className="kator-script-bar" role="group" aria-label={t('captions.showLinesAria')}>
+            {filters
+              .filter(({ id }) => id === 'all' || leftovers[id].size > 0)
+              .map(({ id, label }) => (
+                <ToggleButton
+                  key={id}
+                  variant="ghost"
+                  pressed={activeFilter === id}
+                  onPressedChange={() => setFilter(id)}
+                >
+                  <span>{label}</span>
+                </ToggleButton>
+              ))}
+          </div>
+        ) : null}
         <span className="kator-modal__spacer" />
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={locked}
-          title={t('captions.importSrtTitle')}
-          onClick={() => fileRef.current?.click()}
-        >
-          <FolderOpenIcon size={14} />
-          <span>{t('captions.importBtn')}</span>
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={cues.length === 0}
-          title={t('captions.exportSrtTitle')}
-          onClick={saveSrt}
-        >
-          <DownloadIcon size={14} />
-          <span>{t('captions.saveBtn')}</span>
-        </Button>
+        <div className="kator-captions__bar-actions">
+          {cues.length > 0 ? (
+            <>
+              <ToggleButton
+                variant="ghost"
+                pressed={styleOpen}
+                aria-expanded={styleOpen}
+                aria-label={t('captions.style')}
+                title={t('captions.style')}
+                onPressedChange={setStyleOpen}
+              >
+                <SlidersIcon size={14} />
+                <span>{t('captions.style')}</span>
+              </ToggleButton>
+              <ToggleButton
+                variant="ghost"
+                pressed={find !== null}
+                aria-label={t('captions.findReplace')}
+                title={t('captions.findReplace')}
+                onPressedChange={(open) => {
+                  setReplaced(null);
+                  if (open) setFind('');
+                  else closeFind();
+                }}
+              >
+                <SearchIcon size={14} />
+              </ToggleButton>
+            </>
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={locked}
+            title={t('captions.importSrtTitle')}
+            onClick={() => fileRef.current?.click()}
+          >
+            <FolderOpenIcon size={14} />
+            <span>{t('captions.importBtn')}</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={cues.length === 0}
+            title={t('captions.exportSrtTitle')}
+            onClick={saveSrt}
+          >
+            <DownloadIcon size={14} />
+            <span>{t('captions.saveBtn')}</span>
+          </Button>
+        </div>
         <input
           ref={fileRef}
           type="file"
@@ -624,34 +670,6 @@ export function CaptionsPanel({
 
       {cues.length > 0 ? (
         <>
-          <div className="kator-script-bar" role="group" aria-label={t('captions.showLinesAria')}>
-            {filters
-              .filter(({ id }) => id === 'all' || leftovers[id].size > 0)
-              .map(({ id, label }) => (
-                <ToggleButton
-                  key={id}
-                  variant="ghost"
-                  pressed={activeFilter === id}
-                  onPressedChange={() => setFilter(id)}
-                >
-                  <span>{label}</span>
-                </ToggleButton>
-              ))}
-            <span className="kator-modal__spacer" />
-            <ToggleButton
-              variant="ghost"
-              pressed={find !== null}
-              aria-label={t('captions.findReplace')}
-              title={t('captions.findReplace')}
-              onPressedChange={(open) => {
-                setReplaced(null);
-                if (open) setFind('');
-                else closeFind();
-              }}
-            >
-              <SearchIcon size={14} />
-            </ToggleButton>
-          </div>
           {find !== null ? (
             <form
               className="kator-script-find"
@@ -697,68 +715,65 @@ export function CaptionsPanel({
               {replaced}
             </p>
           ) : null}
-          <Section
-            title={t('captions.style')}
-            open={styleOpen}
-            onOpenChange={setStyleOpen}
-            className="kator-captions__style"
-          >
-            <Segmented
-              ariaLabel={t('captions.bgAria')}
-              value={style.preset}
-              disabled={locked}
-              options={[
-                { value: 'outline', label: t('captions.preset.outline') },
-                { value: 'box', label: t('captions.preset.box') },
-              ]}
-              onChange={(preset) => commitStyle({ ...style, preset })}
-            />
-            <RangeField
-              label={t('captions.size')}
-              value={style.size}
-              min={3}
-              max={12}
-              step={0.5}
-              unit="%"
-              disabled={locked}
-              onChange={(size) => draftStyle({ ...style, size })}
-              onCommit={(size) => commitStyle({ ...style, size })}
-            />
-            <RangeField
-              label={t('captions.height')}
-              value={style.bottom}
-              min={2}
-              max={90}
-              step={1}
-              unit="%"
-              disabled={locked}
-              onChange={(bottom) => draftStyle({ ...style, bottom })}
-              onCommit={(bottom) => commitStyle({ ...style, bottom })}
-            />
-            <div
-              className="kator-captions__colors"
-              role="group"
-              aria-label={t('captions.colorAria')}
-            >
-              <span className="kator-range-field__label">{t('captions.colorLabel')}</span>
-              {COLORS.map((color) => {
-                const colorLabel = t(color.labelKey);
-                return (
-                  <button
-                    key={color.value}
-                    type="button"
-                    className="kator-swatch"
-                    aria-label={colorLabel}
-                    title={colorLabel}
-                    aria-pressed={style.color.toUpperCase() === color.value}
-                    disabled={locked}
-                    style={{ backgroundColor: `#${color.value}` }}
-                    onClick={() => commitStyle({ ...style, color: color.value })}
-                  />
-                );
-              })}
+          {styleOpen ? (
+            <div className="kator-captions__style" role="region" aria-label={t('captions.style')}>
+              <Segmented
+                ariaLabel={t('captions.bgAria')}
+                value={style.preset}
+                disabled={locked}
+                options={[
+                  { value: 'outline', label: t('captions.preset.outline') },
+                  { value: 'box', label: t('captions.preset.box') },
+                ]}
+                onChange={(preset) => commitStyle({ ...style, preset })}
+              />
+              <RangeField
+                label={t('captions.size')}
+                value={style.size}
+                min={3}
+                max={12}
+                step={0.5}
+                unit="%"
+                disabled={locked}
+                onChange={(size) => draftStyle({ ...style, size })}
+                onCommit={(size) => commitStyle({ ...style, size })}
+              />
+              <RangeField
+                label={t('captions.height')}
+                value={style.bottom}
+                min={2}
+                max={90}
+                step={1}
+                unit="%"
+                disabled={locked}
+                onChange={(bottom) => draftStyle({ ...style, bottom })}
+                onCommit={(bottom) => commitStyle({ ...style, bottom })}
+              />
+              <div
+                className="kator-captions__colors"
+                role="group"
+                aria-label={t('captions.colorAria')}
+              >
+                <span className="kator-range-field__label">{t('captions.colorLabel')}</span>
+                {COLORS.map((color) => {
+                  const colorLabel = t(color.labelKey);
+                  return (
+                    <button
+                      key={color.value}
+                      type="button"
+                      className="kator-swatch"
+                      aria-label={colorLabel}
+                      title={colorLabel}
+                      aria-pressed={style.color.toUpperCase() === color.value}
+                      disabled={locked}
+                      style={{ backgroundColor: `#${color.value}` }}
+                      onClick={() => commitStyle({ ...style, color: color.value })}
+                    />
+                  );
+                })}
+              </div>
             </div>
-          </Section>
+          ) : null}
           {table ? (
             <div className="kator-cue kator-cue--header" aria-hidden="true">
               <span className="kator-cue__number">#</span>

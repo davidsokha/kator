@@ -121,6 +121,8 @@ export interface TimelinePanelProps {
   readonly mediaDropTrackId?: string | null | undefined;
   /** Why the last edit was refused, if it was. */
   readonly notice?: string | null | undefined;
+  /** Dismisses the current timeline notice. */
+  readonly onDismissNotice?: (() => void) | undefined;
 }
 
 type DragMode = 'start' | 'end' | 'move';
@@ -135,6 +137,7 @@ interface ClipDragState {
   readonly clipId: string;
   readonly mode: DragMode;
   readonly originX: number;
+  readonly originY: number;
   readonly pointerId: number;
   moved: boolean;
   plan: EditPlan | null;
@@ -479,6 +482,9 @@ const TimelineClip = memo(function TimelineClip({
   selected,
   diffKind,
   speakerColor,
+  lane = 0,
+  laneCount = 1,
+  ghosted = false,
 }: {
   readonly clip: TimelineClipView;
   readonly trackKind: TimelineTrackView['kind'];
@@ -502,6 +508,9 @@ const TimelineClip = memo(function TimelineClip({
   readonly canMove: boolean;
   readonly selected: boolean;
   readonly diffKind: 'added' | 'modified' | undefined;
+  readonly lane?: number | undefined;
+  readonly laneCount?: number | undefined;
+  readonly ghosted?: boolean | undefined;
   readonly speakerColor: ReturnType<typeof speakerColors> extends ReadonlyMap<string, infer C>
     ? C | undefined
     : never;
@@ -563,6 +572,13 @@ const TimelineClip = memo(function TimelineClip({
             // room. A larger minimum width made a few frames left by a split look overlapped.
             width: `calc(${String((durationSeconds / rulerSeconds) * 100)}% - ${tight ? '0.5' : '2'}px)`,
             minWidth: '1px',
+            ...(ghosted ? { opacity: 0, pointerEvents: 'none' } : {}),
+            ...(laneCount > 1
+              ? {
+                  top: `calc(${String(lane)} * 100% / ${String(laneCount)} + 2px)`,
+                  bottom: `calc(${String(laneCount - 1 - lane)} * 100% / ${String(laneCount)} + 2px)`,
+                }
+              : {}),
             ...(speakerColor
               ? { '--kator-track-captions': `var(--kator-speaker-${String(speakerColor)})` }
               : {}),
@@ -766,6 +782,7 @@ const TimelineTracks = memo(function TimelineTracks({
     clipId: string;
     start: number;
     length: number;
+    trackId?: string | undefined;
   } | null>(null);
   const [, setWaveformRevision] = useState(0);
   const canEdit = Boolean(onSubmitEdit) && !editingDisabled;
@@ -851,8 +868,48 @@ const TimelineTracks = memo(function TimelineTracks({
     return () => window.clearTimeout(timer);
   }, [waveformPreviewUrls]);
 
+  const trackRectsRef = useRef<
+    readonly { readonly id: string; readonly top: number; readonly bottom: number }[]
+  >([]);
+  const dragRafRef = useRef(0);
+  const dragPointRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  useEffect(
+    () => () => {
+      if (dragRafRef.current) window.cancelAnimationFrame(dragRafRef.current);
+    },
+    [],
+  );
+
+  const captureTrackRects = () => {
+    const lanes = document.querySelectorAll<HTMLElement>('[data-media-drop-track-id]');
+    const rects: { id: string; top: number; bottom: number }[] = [];
+    for (const lane of lanes) {
+      const id = lane.getAttribute('data-media-drop-track-id');
+      if (!id) continue;
+      const rect = lane.getBoundingClientRect();
+      rects.push({ id, top: rect.top, bottom: rect.bottom });
+    }
+    trackRectsRef.current = rects;
+  };
+
+  const trackIdAtPoint = (_clientX: number, clientY: number): string | undefined => {
+    const rects = trackRectsRef.current;
+    let closestId: string | undefined;
+    let closestDist = Number.POSITIVE_INFINITY;
+    for (const rect of rects) {
+      if (clientY >= rect.top && clientY <= rect.bottom) return rect.id;
+      const dist = clientY < rect.top ? rect.top - clientY : clientY - rect.bottom;
+      if (dist < closestDist) {
+        closestDist = dist;
+        closestId = rect.id;
+      }
+    }
+    return closestDist <= 12 ? closestId : undefined;
+  };
+
   const planFor = useCallback(
-    (drag: ClipDragState, clientX: number): EditPlan => {
+    (drag: ClipDragState, clientX: number, clientY: number): EditPlan => {
       const moved = pixelsToFrames(clientX - drag.originX, zoomPxPerSecond, project);
       const frames = snapping
         ? snapDelta(
@@ -865,7 +922,7 @@ const TimelineTracks = memo(function TimelineTracks({
           )
         : moved;
       return drag.mode === 'move'
-        ? planMove(project, drag.clipId, frames)
+        ? planMove(project, drag.clipId, frames, trackIdAtPoint(clientX, clientY))
         : planTrimEdge(project, drag.clipId, drag.mode, frames);
     },
     [project, zoomPxPerSecond, snapping],
@@ -879,6 +936,7 @@ const TimelineTracks = memo(function TimelineTracks({
     const edge = handle?.getAttribute('data-trim-edge');
     const mode: DragMode = edge === 'start' || edge === 'end' ? edge : 'move';
     if (mode === 'move' ? isPropertyLocked(clip, 'move') : isPropertyLocked(clip, 'trim')) return;
+    if (mode === 'move') captureTrackRects();
     const element = event.currentTarget;
     const pointerId = event.pointerId;
     // Escape cancels a drag in progress: the clip returns to its accepted position and nothing
@@ -888,6 +946,10 @@ const TimelineTracks = memo(function TimelineTracks({
       if (key.key !== 'Escape' || drag?.pointerId !== pointerId || !drag.moved) return;
       key.preventDefault();
       key.stopImmediatePropagation();
+      if (dragRafRef.current) {
+        window.cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = 0;
+      }
       drag.stopListening();
       dragRef.current = null;
       suppressClickRef.current = true;
@@ -899,6 +961,7 @@ const TimelineTracks = memo(function TimelineTracks({
       clipId: clip.id,
       mode,
       originX: event.clientX,
+      originY: event.clientY,
       pointerId,
       moved: false,
       plan: null,
@@ -910,19 +973,47 @@ const TimelineTracks = memo(function TimelineTracks({
   function handleClipPointerMove(event: PointerEvent<HTMLButtonElement>) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    if (!drag.moved && Math.abs(event.clientX - drag.originX) < DRAG_THRESHOLD_PX) return;
-    drag.moved = true;
-    drag.plan = planFor(drag, event.clientX);
-    if (drag.plan.ok) {
-      setPreview({ clipId: drag.clipId, ...drag.plan.preview });
-    } else {
-      setPreview(null);
+    if (
+      !drag.moved &&
+      Math.abs(event.clientX - drag.originX) < DRAG_THRESHOLD_PX &&
+      Math.abs(event.clientY - drag.originY) < DRAG_THRESHOLD_PX
+    ) {
+      return;
     }
+    drag.moved = true;
+    dragPointRef.current.x = event.clientX;
+    dragPointRef.current.y = event.clientY;
+    if (dragRafRef.current) return;
+    dragRafRef.current = window.requestAnimationFrame(() => {
+      dragRafRef.current = 0;
+      const active = dragRef.current;
+      if (!active || !active.moved) return;
+      const plan = planFor(active, dragPointRef.current.x, dragPointRef.current.y);
+      active.plan = plan;
+      if (plan.ok) {
+        const next = { clipId: active.clipId, ...plan.preview };
+        setPreview((prev) =>
+          prev &&
+          prev.clipId === next.clipId &&
+          prev.start === next.start &&
+          prev.length === next.length &&
+          prev.trackId === next.trackId
+            ? prev
+            : next,
+        );
+      } else {
+        setPreview((prev) => (prev === null ? null : null));
+      }
+    });
   }
 
   function endDrag(event: PointerEvent<HTMLButtonElement>, commit: boolean) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    if (dragRafRef.current) {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = 0;
+    }
     drag.stopListening();
     dragRef.current = null;
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
@@ -930,7 +1021,7 @@ const TimelineTracks = memo(function TimelineTracks({
     }
     if (!drag.moved) return;
     suppressClickRef.current = true;
-    const plan = commit ? planFor(drag, event.clientX) : null;
+    const plan = commit ? planFor(drag, event.clientX, event.clientY) : null;
     if (!plan?.ok || !onSubmitEdit) {
       setPreview(null);
       return;
@@ -1159,9 +1250,56 @@ const TimelineTracks = memo(function TimelineTracks({
   return (
     <ContextMenuGroup items={buildMenuItems}>
       {tracks.map((track) => {
-        const trackClips = clipsByTrackId.get(track.id) ?? [];
+        const baseTrackClips = clipsByTrackId.get(track.id) ?? [];
+        const previewedClip = preview?.trackId
+          ? project.clips.find((c) => c.id === preview.clipId)
+          : undefined;
+        const movingIntoTrack =
+          previewedClip && preview?.trackId === track.id && previewedClip.trackId !== track.id;
+        const trackClips = movingIntoTrack
+          ? baseTrackClips.concat([previewedClip])
+          : baseTrackClips;
         const parsedLabel = splitTrackLabel(track.label, track.id, track.kind, t);
-        const rowHeight = trackHeights[track.id] ?? TRACK_HEIGHT_DEFAULT[track.kind];
+        const clipBounds = trackClips.map((clip) => {
+          const clipPreview = preview?.clipId === clip.id ? preview : null;
+          const startSeconds = clipPreview
+            ? (clipPreview.start * project.fpsDenominator) / project.fpsNumerator
+            : rationalTimeToSeconds(clip.startTime);
+          const durationSeconds = clipPreview
+            ? (clipPreview.length * project.fpsDenominator) / project.fpsNumerator
+            : rationalTimeToSeconds(clip.durationTime);
+          return { clip, clipPreview, startSeconds, durationSeconds };
+        });
+        const visibleBounds = clipBounds.filter(
+          ({ clip }) =>
+            !(preview?.clipId === clip.id && preview.trackId && preview.trackId !== track.id),
+        );
+        const laneById = new Map<string, number>();
+        const laneEnds: number[] = [];
+        if (visibleBounds.length > 1) {
+          const sorted = [...visibleBounds].sort(
+            (a, b) => a.startSeconds - b.startSeconds || a.durationSeconds - b.durationSeconds,
+          );
+          for (const item of sorted) {
+            const end = item.startSeconds + item.durationSeconds;
+            let lane = laneEnds.findIndex((laneEnd) => laneEnd <= item.startSeconds + 1e-6);
+            if (lane === -1) {
+              lane = laneEnds.length;
+              laneEnds.push(end);
+            } else {
+              laneEnds[lane] = end;
+            }
+            laneById.set(item.clip.id, lane);
+          }
+        } else if (visibleBounds[0]) {
+          laneById.set(visibleBounds[0].clip.id, 0);
+        }
+        const laneCount = Math.max(1, laneEnds.length);
+        const baseRowHeight = trackHeights[track.id] ?? TRACK_HEIGHT_DEFAULT[track.kind];
+        const rowHeight =
+          laneCount > 1
+            ? Math.max(baseRowHeight, laneCount * Math.max(28, Math.round(baseRowHeight * 0.72)))
+            : baseRowHeight;
         return (
           <div
             key={track.id}
@@ -1274,14 +1412,7 @@ const TimelineTracks = memo(function TimelineTracks({
                 }}
               >
                 <div className="kator-timeline-track-clips" style={clipsStyle}>
-                  {trackClips.map((clip) => {
-                    const clipPreview = preview?.clipId === clip.id ? preview : null;
-                    const startSeconds = clipPreview
-                      ? (clipPreview.start * project.fpsDenominator) / project.fpsNumerator
-                      : rationalTimeToSeconds(clip.startTime);
-                    const durationSeconds = clipPreview
-                      ? (clipPreview.length * project.fpsDenominator) / project.fpsNumerator
-                      : rationalTimeToSeconds(clip.durationTime);
+                  {clipBounds.map(({ clip, clipPreview, startSeconds, durationSeconds }) => {
                     const spanPx = durationSeconds * zoomPxPerSecond;
                     const tight = spanPx < 6;
                     const widthPx = tight ? Math.max(1, spanPx - 0.5) : spanPx - 2;
@@ -1316,6 +1447,13 @@ const TimelineTracks = memo(function TimelineTracks({
                         canTrim={canEdit && !isPropertyLocked(clip, 'trim')}
                         canMove={canEdit && !isPropertyLocked(clip, 'move')}
                         selected={selectedClipIdSet.has(clip.id)}
+                        ghosted={Boolean(
+                          preview?.clipId === clip.id &&
+                          preview.trackId &&
+                          preview.trackId !== track.id,
+                        )}
+                        lane={laneById.get(clip.id) ?? 0}
+                        laneCount={laneCount}
                         diffKind={
                           proposalDiff?.addedIds.has(clip.id)
                             ? 'added'
@@ -1363,12 +1501,8 @@ const AddTrackMenu = memo(function AddTrackMenu({
       side="top"
       align="start"
       disabled={disabled}
-      triggerLabel={
-        <>
-          <PlusIcon size={14} />
-          <span>{t('timeline.trackButton')}</span>
-        </>
-      }
+      triggerClassName="kator-btn--icon"
+      triggerLabel={<PlusIcon size={16} />}
       items={ADDABLE_TRACKS.map((item) => ({
         id: item.kind,
         label: t(item.labelKey),
@@ -1389,7 +1523,7 @@ const SnapToggle = memo(function SnapToggle({
   return (
     <ToggleButton
       size="sm"
-      variant="ghost"
+      variant={on ? 'export' : 'ghost'}
       className="kator-btn--icon"
       pressed={on}
       aria-label={t('timeline.snappingAria')}
@@ -1422,6 +1556,7 @@ export const TimelinePanel = memo(function TimelinePanel({
   onEditIntent,
   mediaDropTrackId = null,
   notice = null,
+  onDismissNotice,
 }: TimelinePanelProps) {
   const { t, tPlural } = useI18n();
   const [dropNotice, setDropNotice] = useState<string | null>(null);
@@ -1731,6 +1866,13 @@ export const TimelinePanel = memo(function TimelinePanel({
           role="toolbar"
           aria-label={t('timeline.editToolsAria')}
         >
+          {onSubmitEdit && project ? (
+            <AddTrackMenu
+              project={project}
+              disabled={editingDisabled}
+              onSubmitEdit={onSubmitEdit}
+            />
+          ) : null}
           {onEditIntent ? (
             <Button
               size="sm"
@@ -1749,12 +1891,8 @@ export const TimelinePanel = memo(function TimelinePanel({
               id="kator-timeline-title-popover"
               open={titleComposerOpen && Boolean(project)}
               onOpenChange={setTitleComposerOpen}
-              triggerLabel={
-                <>
-                  <TextTIcon size={15} />
-                  <span>{t('timeline.titleButton')}</span>
-                </>
-              }
+              triggerLabel={<TextTIcon size={16} />}
+              triggerClassName="kator-btn--icon"
               triggerAriaLabel={t('right.addTitle')}
               triggerTitle={t('timeline.addTitleTitle')}
               triggerDisabled={!project || editingDisabled}
@@ -1772,13 +1910,6 @@ export const TimelinePanel = memo(function TimelinePanel({
                 />
               ) : null}
             </Popover>
-          ) : null}
-          {onSubmitEdit && project ? (
-            <AddTrackMenu
-              project={project}
-              disabled={editingDisabled}
-              onSubmitEdit={onSubmitEdit}
-            />
           ) : null}
           <SnapToggle on={snapping} onChange={setSnapping} />
           <span className="kator-num kator-timeline-toolbar__summary">
@@ -1865,7 +1996,22 @@ export const TimelinePanel = memo(function TimelinePanel({
       {notice || dropNotice ? (
         <div className="kator-timeline-notice" role="status">
           <AlertTriangleIcon size={14} />
-          <span>{notice || dropNotice}</span>
+          <span className="kator-timeline-notice__text">{notice || dropNotice}</span>
+          {dropNotice || onDismissNotice ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="kator-btn--icon kator-timeline-notice__close"
+              aria-label={t('common.close')}
+              title={t('common.close')}
+              onClick={() => {
+                if (dropNotice) setDropNotice(null);
+                onDismissNotice?.();
+              }}
+            >
+              <CloseIcon size={12} />
+            </Button>
+          ) : null}
         </div>
       ) : null}
       <div

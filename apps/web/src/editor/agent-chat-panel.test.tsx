@@ -288,7 +288,7 @@ describe('AgentChatPanel', () => {
 
   it('names the provider and model the first message will use', () => {
     renderPanel({ provider: 'claude', model: 'claude-sonnet-4-5' });
-    expect(screen.getByText('Claude Code CLI · claude-sonnet-4-5')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Model: claude-sonnet-4-5' })).toBeTruthy();
   });
 
   it('keeps the composer out of the panel when no provider is available', () => {
@@ -316,7 +316,6 @@ describe('AgentChatPanel', () => {
       prompt: 'Trim the intro',
     });
     expect(screen.getByRole('button', { name: 'Model: default' })).toBeTruthy();
-    expect(screen.getByText('Claude Code CLI · Default model')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(props.onSendMessage).toHaveBeenCalledTimes(1);
   });
@@ -408,7 +407,6 @@ describe('AgentChatPanel', () => {
     expect(
       screen.getByRole('button', { name: 'Model: Claude Opus 5.5, reasoning Medium' }),
     ).toBeTruthy();
-    expect(screen.getByText('Claude Code CLI · Claude Opus 5.5 · Medium')).toBeTruthy();
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Model: Claude Opus 5.5, reasoning Medium' }),

@@ -9,7 +9,7 @@ import {
   SkipForwardIcon,
   StepForwardIcon,
 } from '../../ui/icons.js';
-import { IconButton, Segmented } from '../../ui/primitives.js';
+import { Chip, IconButton, Segmented } from '../../ui/primitives.js';
 
 export interface OcrRegion {
   readonly x: number;
@@ -199,17 +199,22 @@ export function PreviewStage({
           data-scene={sceneLabel}
         >
           <MockFootage />
-          <div className="kator-la-preview__chip">
+          <Chip variant="caption" tone="overlay" className="kator-la-preview__chip">
             <span>Sample footage</span>
             <span className="kator-la-preview__chip-sep" aria-hidden="true">
               ·
             </span>
             <span>Episode 03</span>
-          </div>
+          </Chip>
           {selectedLineId && activeLine && previewMode === 'dubbed' ? (
-            <div className="kator-la-preview__compare-hint" role="status">
+            <Chip
+              variant="caption"
+              tone="overlay"
+              className="kator-la-preview__compare-hint"
+              role="status"
+            >
               Line preview
-            </div>
+            </Chip>
           ) : null}
           {activeLine ? (
             previewMode === 'original' ? (

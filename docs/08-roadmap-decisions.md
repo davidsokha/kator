@@ -613,3 +613,19 @@ The agent chat, Server and Providers settings, History, selection label and prop
 The research RTF of 0.035–0.05 is a corpus figure over short single-window FLEURS clips with one model load, which never conditions on a previous window. In a cold, single-file run, the fixed startup (model load and Vulkan initialization, about 2–3 s) dominates a 10 s clip. On audio longer than one 30 s window, Vulkan prompt processing for the previous-window context is about 15× slower per call than on the CPU and dominates. A diagnostic run with `-mc 0` (no previous-window context) took 4.4 s instead of 14.5 s, but that changes decoding and is not adopted without an accuracy comparison. Follow-ups: measure a newer pinned whisper.cpp/ggml Vulkan backend on real long-form footage, and keep one worker process across files instead of reloading the model.
 
 **Revisit:** when hardware beyond the measured laptop shows mis-selection or Vulkan/CPU output differences, or when shader warm-up lands.
+
+## ADR-AL-01 — Asset Library shell and phased asset categories (2026-12-18)
+
+**Status:** Phase 1 shell and information architecture implemented in the editor; later phases remain proposed. The owner-supplied asset-library plan and mockup guide the direction. No server contract, project storage format, provider tool or dependency is added by Phase 1.
+
+**Problem:** The left sidebar was a flat project-media bin at 240–520 px. A reference asset library with a permanent left sub-sidebar would squeeze thumbnails to one column at normal widths, and inventing built-in packs, folders or stock media without storage would replace real project authority with dead UI.
+
+**Decision:**
+
+- Keep the workspace switcher as **Assets | Agent** and place a scrollable horizontal category strip (Media, Voices, Templates, Sounds, Music, Text, Stickers, Filters, Effects, Transitions) with a `»` overflow cue at the top of the library. Media is the default category.
+- Use unified tonal scope pills **Import / Favorites / Library** under the category strip. At container width ≥420 px the scope strip becomes a 104 px left sub-rail; below that it stays horizontal so thumbnails keep their width.
+- Keep project media read-only and authoritative from `WorkspaceProjectView`. Media → Import lists linked project media; Media → Favorites filters favorited project media. Other categories and Media → Library show honest not-available states until real library packs exist. No mock library items are shown.
+- Favorites are a local user preference stored in `localStorage` (`kator.asset-library.favorites`, grouped by project id); toggling a favorite never changes a revision. Folder persistence, drag-to-folder, built-in packs, hover-scrub previews, audio preview playback, OS drag-and-drop and agent library tools remain later phases.
+- Consolidate search, import, filter (All / Video / Image / Audio / Unused), sort and grid/list into one compact, wrapping toolbar. Card-level insert and favorite actions stay siblings of the card button, never nested interactive controls.
+
+**Consequences and open items:** Phase 1 changes layout and accessible names (Media → Assets, Media panel → Asset library), so approved visual baselines require separate owner review. Built-in categories and the Library scope need asset-pack contracts before content is exposed. The local favorites store is per-browser, not synced across machines. The remaining phases need real asset-provider contracts and should add no second timeline or project revision path.

@@ -35,6 +35,8 @@ import {
 } from '../ui/icons.js';
 import {
   Button,
+  Chip,
+  chipClassName,
   IconButton,
   Input,
   Popover,
@@ -643,12 +645,6 @@ export function AgentChatPanel({
                 {provider ? (
                   <>
                     <p>{t('agent.emptyDesc')}</p>
-                    <p
-                      className="kator-chat-empty__meta"
-                      title={`${providerLabel(provider)} · ${reasoningValue}`}
-                    >
-                      {`${providerLabel(provider)} · ${reasoningValue}`}
-                    </p>
                     <div className="kator-chat-suggestions" aria-label={t('agent.suggestionsAria')}>
                       {SUGGESTION_KEYS.map((key) => {
                         const text = t(key);
@@ -814,14 +810,23 @@ export function AgentChatPanel({
               </p>
             ) : null}
             {selectionContextLabel ? (
-              <div className="kator-chat-context-pill" title={selectionContextLabel}>
-                {selectionContextLabel}
-              </div>
+              <Chip
+                variant="caption"
+                tone="gray"
+                className="kator-chat-context-pill"
+                title={selectionContextLabel}
+              >
+                <span className="kator-chat-context-pill__label">{selectionContextLabel}</span>
+              </Chip>
             ) : null}
             {attachedMedia.length > 0 ? (
               <ul className="kator-chat-attachments" aria-label={t('agent.attach.listAria')}>
                 {attachedMedia.map((item) => (
-                  <li key={item.id} className="kator-chat-attachment" title={item.name}>
+                  <li
+                    key={item.id}
+                    className={chipClassName('bold', 'gray', 'kator-chat-attachment')}
+                    title={item.name}
+                  >
                     <span className="kator-chat-attachment__name">{item.name}</span>
                     <IconButton
                       aria-label={t('agent.attach.removeItem', { name: item.name })}
