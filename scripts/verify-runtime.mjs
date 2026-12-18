@@ -225,7 +225,9 @@ function verifyVoxpocketRuntime() {
   const binaryPath = requireInside(runtime.binaryRelativePath);
   const stat = fs.lstatSync(binaryPath);
   if (!stat.isFile() || stat.isSymbolicLink()) {
-    throw new Error(`VoxPocket runtime binary is not a regular file: ${runtime.binaryRelativePath}`);
+    throw new Error(
+      `VoxPocket runtime binary is not a regular file: ${runtime.binaryRelativePath}`,
+    );
   }
   if (sha256File(binaryPath) !== runtime.binarySha256) {
     throw new Error('Staged VoxPocket runtime binary does not match its pinned digest');

@@ -423,7 +423,9 @@ function stageVoxpocketRuntime() {
   const pin = pins?.voxpocketRuntime;
   if (!pin) return null;
   if (allowMissingTools) {
-    console.warn('Warning: packaging without the native VoxPocket runtime (--allow-missing-tools).');
+    console.warn(
+      'Warning: packaging without the native VoxPocket runtime (--allow-missing-tools).',
+    );
     return null;
   }
   const binarySource = voxpocketBinArg.trim();
@@ -437,7 +439,9 @@ function stageVoxpocketRuntime() {
   requireFile(resolvedSource, 'The native VoxPocket runtime binary is missing');
   const sourceStat = fs.lstatSync(resolvedSource);
   if (!sourceStat.isFile() || sourceStat.isSymbolicLink()) {
-    throw new Error(`The native VoxPocket runtime binary must be a regular file: ${resolvedSource}`);
+    throw new Error(
+      `The native VoxPocket runtime binary must be a regular file: ${resolvedSource}`,
+    );
   }
   const patchPath = path.join(repoRoot, ...pin.patchRelativePath.split('/'));
   requireFile(patchPath, 'The pinned VoxPocket Windows patch is missing');
@@ -450,7 +454,10 @@ function stageVoxpocketRuntime() {
   const licenseRelativePaths = [];
   for (const [sourceRelative, stagedName] of pin.licenseFiles) {
     const sourceFile = path.join(repoRoot, ...sourceRelative.split('/'));
-    requireFile(sourceFile, `The pinned VoxPocket notice/license file is missing: ${sourceRelative}`);
+    requireFile(
+      sourceFile,
+      `The pinned VoxPocket notice/license file is missing: ${sourceRelative}`,
+    );
     fs.copyFileSync(sourceFile, path.join(workersDir, stagedName));
     licenseRelativePaths.push(`workers/${stagedName}`);
   }
