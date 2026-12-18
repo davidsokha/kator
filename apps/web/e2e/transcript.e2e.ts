@@ -71,6 +71,7 @@ async function openTranscriptTab(page: Page): Promise<void> {
 }
 
 async function readSubtitleFile(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'File', exact: true }).click();
   await page.getByRole('button', { name: 'Subtitle file…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Choose a subtitle file' });
   await dialog.getByRole('button', { name: /^subs/ }).click();

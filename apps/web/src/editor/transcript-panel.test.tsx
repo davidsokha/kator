@@ -509,10 +509,9 @@ describe('TranscriptPanel', () => {
     });
     render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
     const button = await screen.findByRole('button', { name: 'Read burned-in subtitles' });
-    expect(
-      await screen.findByText('Drag the box over the subtitles, then read the video.'),
-    ).toBeTruthy();
+    // The area size shows until the person starts setting the area on the preview.
     expect(screen.getByText('Area: 42% × 19%')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Set area' })).toBeTruthy();
     const languageInput = screen.getByLabelText('OCR language');
     fireEvent.input(languageInput, { target: { value: 'zh' } });
     fireEvent.change(languageInput, { target: { value: 'zh' } });
@@ -546,7 +545,9 @@ describe('TranscriptPanel', () => {
     expect(
       (screen.getByRole('button', { name: 'Test at playhead' }) as HTMLButtonElement).disabled,
     ).toBe(false);
-    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('m1');
+    expect(screen.getByRole('combobox', { name: 'For this video' }).textContent).toContain(
+      PROJECT.media.find((item) => item.id === 'm1')!.name,
+    );
     fireEvent.click(read);
     await waitFor(() =>
       expect(api.acquire).toHaveBeenCalledWith('m1', {
@@ -711,6 +712,7 @@ describe('TranscriptPanel', () => {
       status: 'current',
     });
     render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'File' }));
     expect(await screen.findByText('Pictures of text')).toBeTruthy();
     const radios = screen.getAllByRole('radio') as HTMLInputElement[];
     expect(radios[1]!.disabled).toBe(true);

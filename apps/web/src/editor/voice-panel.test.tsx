@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { VoicePanel, type VoiceGenerationApi } from './VoicePanel.js';
 
 afterEach(() => {
@@ -34,7 +34,7 @@ function createApi(overrides: Partial<VoiceGenerationApi> = {}): VoiceGeneration
         sha256: 'a'.repeat(64),
       },
     })),
-    outputUrl: (id) => `http://127.0.0.1:4173/api/local-ai/tts/output/${id}`,
+    fetchOutput: vi.fn(async () => new Blob([new Uint8Array(44)], { type: 'audio/wav' })),
     ...overrides,
   };
 }
@@ -58,8 +58,16 @@ describe('VoicePanel', () => {
   });
 
   it('requires reference authorization before generating and renders WAV preview + Save WAV', async () => {
+    const createObjectURL = vi.fn(() => 'blob:kator/take-1');
+    const revokeObjectURL = vi.fn();
+    // jsdom has no object URLs; give the panel stand-ins and remove them afterwards.
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    onTestFinished(() => {
+      delete (URL as { createObjectURL?: unknown }).createObjectURL;
+      delete (URL as { revokeObjectURL?: unknown }).revokeObjectURL;
+    });
     const api = createApi();
-    render(<VoicePanel api={api} />);
+    const view = render(<VoicePanel api={api} />);
 
     const textInput = await screen.findByLabelText('Khmer text to synthesize');
     const refPath = screen.getByLabelText('Reference audio path');
@@ -88,8 +96,16 @@ describe('VoicePanel', () => {
     });
 
     expect(await screen.findByLabelText('Generated Khmer voice preview')).toBeTruthy();
+    // The WAV route needs the bearer token, so the panel downloads it and plays a local copy.
+    expect(api.fetchOutput).toHaveBeenCalledWith('tts-0123456789abcdef');
+    expect(
+      screen.getByLabelText('Generated Khmer voice preview').getAttribute('src'),
+    ).toBe('blob:kator/take-1');
     expect(screen.getByRole('link', { name: 'Save WAV' }).getAttribute('href')).toBe(
-      'http://127.0.0.1:4173/api/local-ai/tts/output/tts-0123456789abcdef',
+      'blob:kator/take-1',
     );
+
+    view.unmount();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:kator/take-1');
   });
 });

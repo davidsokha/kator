@@ -477,7 +477,7 @@ export function App() {
               listFolder: (folderPath) => client.listFolder(folderPath),
               readiness: () => client.getTtsReadiness(),
               generate: (input) => client.generateKhmerSpeech(input),
-              outputUrl: (generationId) => client.ttsOutputUrl(generationId),
+              fetchOutput: (generationId) => client.fetchTtsOutput(generationId),
             },
             ocrSample: (assetId, input) =>
               client.recognizeOcrSample(transcriptProjectId, assetId, input),

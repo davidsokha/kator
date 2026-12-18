@@ -46,6 +46,11 @@ export const EDITOR_SHORTCUTS: readonly ShortcutBinding[] = [
     keys: 'Delete / Backspace',
     description: 'Remove selected timeline clips, leaving gaps',
   },
+  {
+    id: 'select_all',
+    keys: 'Ctrl+A',
+    description: 'Select every clip on the timeline (with the timeline focused)',
+  },
   { id: 'undo', keys: 'Ctrl+Z', description: 'Undo the last accepted edit' },
   { id: 'redo', keys: 'Ctrl+Shift+Z / Ctrl+Y', description: 'Redo' },
 ];

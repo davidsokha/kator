@@ -557,8 +557,19 @@ export class KatorAgentRpcClient {
   }
 
   /** Loopback URL for previewing or downloading a generated WAV. */
-  ttsOutputUrl(generationId: string): string {
-    return `${this.conn.baseUrl}/api/local-ai/tts/output/${encodeURIComponent(generationId)}`;
+  /**
+   * Downloads a generated WAV. The output route requires the bearer token, which `<audio src>` and
+   * download links cannot send, so the caller plays and saves it from a local object URL.
+   */
+  async fetchTtsOutput(generationId: string): Promise<Blob> {
+    const res = await fetch(
+      `${this.conn.baseUrl}/api/local-ai/tts/output/${encodeURIComponent(generationId)}`,
+      { headers: { authorization: `Bearer ${this.conn.capabilityToken}` } },
+    );
+    if (!res.ok) {
+      throw new KatorRpcError('TTS_OUTPUT_NOT_FOUND', res.status, res.statusText);
+    }
+    return res.blob();
   }
 
   /** Recent local processing tasks; no task payload or source path is returned. */

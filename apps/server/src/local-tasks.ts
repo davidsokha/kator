@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {
   type AsrMode,
@@ -287,7 +288,8 @@ function parseAsrWorkerOutput(raw: string, rangeOffsetMs: number): AsrWorkerOutp
   if (obj['contract'] !== 'kator-transcript-draft' || !Array.isArray(obj['segments'])) {
     throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
   }
-  const engine = typeof obj['engine'] === 'string' && obj['engine'] ? obj['engine'] : 'kator-speech-worker';
+  const engine =
+    typeof obj['engine'] === 'string' && obj['engine'] ? obj['engine'] : 'kator-speech-worker';
   const device = typeof obj['device'] === 'string' && obj['device'] ? obj['device'] : 'cpu';
   const segments: AsrWorkerSegment[] = [];
   for (const item of obj['segments']) {
@@ -314,7 +316,8 @@ function parseAsrWorkerOutput(raw: string, rangeOffsetMs: number): AsrWorkerOutp
     if (!text) continue;
     const startMs = Math.round(startRaw) + rangeOffsetMs;
     const endMs = Math.max(startMs + 1, Math.round(endRaw) + rangeOffsetMs);
-    const language = typeof seg['language'] === 'string' && seg['language'].trim() ? seg['language'].trim() : null;
+    const language =
+      typeof seg['language'] === 'string' && seg['language'].trim() ? seg['language'].trim() : null;
     segments.push({ startMs, endMs, text, language });
   }
   return { segments, engine, device };
@@ -913,7 +916,10 @@ export class LocalTaskSupervisor {
     const workDir = path.join(this.taskDir, record.id);
     const wavPath = path.join(workDir, 'output.wav');
     record.workDir = workDir;
-    const timeoutMs = this.#timeoutMs ?? 120_000;
+    // The CPU build runs at several times real time, so long text needs far more than a fixed
+    // two minutes; budget one second per character on top of model load, capped at 30 minutes.
+    const timeoutMs =
+      this.#timeoutMs ?? Math.min(30 * 60_000, 120_000 + request.text.length * 1_000);
 
     try {
       await fsp.mkdir(workDir, { recursive: true, mode: 0o700 });
@@ -923,20 +929,28 @@ export class LocalTaskSupervisor {
         { mode: 0o600 },
       );
       const steps = String(request.steps ?? 5);
+      // Flags as accepted by VoxCPM.cpp's voxcpm_tts (see its --help) and used by the
+      // VoxPocket benchmark: CFG 2.0, CPU backend (GPU acceleration is not shipped yet).
       const args = [
         ...worker.prefixArgs,
-        '-m',
+        '--model-path',
         request.modelPath,
-        '-p',
-        request.referenceAudioPath,
-        '-pt',
-        request.referenceText,
-        '-t',
-        request.text,
-        '-o',
-        wavPath,
-        '--steps',
+        '--backend',
+        'cpu',
+        '--threads',
+        String(Math.max(1, Math.min(8, os.availableParallelism()))),
+        '--inference-timesteps',
         steps,
+        '--cfg-value',
+        '2.0',
+        '--prompt-audio',
+        request.referenceAudioPath,
+        '--prompt-text',
+        request.referenceText,
+        '--text',
+        request.text,
+        '--output',
+        wavPath,
       ];
       const exit = await this.#spawnTracked(record, worker.bin, args, timeoutMs);
       if (cancellationRequested(record)) return { kind: 'cancelled' };
@@ -1229,7 +1243,8 @@ export class LocalTaskSupervisor {
       } else {
         workerArgs.push(
           'whisper-cuda',
-          '--whisper-cli',
+          // The worker's flag is --whisper-bin (kator-speech-rs run_whisper_cuda).
+          '--whisper-bin',
           worker.whisperCliBin!,
           '--model',
           request.model.model.path,

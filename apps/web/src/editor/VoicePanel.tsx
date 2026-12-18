@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react';
 import type { TtsGenerationResult, TtsReadiness } from '@kator/contracts';
 import { KatorRpcError } from '../agent-client.js';
-import { Button, InlineError, Input, Modal, StatusBadge } from '../ui/primitives.js';
+import {
+  Button,
+  CheckField,
+  Field,
+  InlineError,
+  Input,
+  Modal,
+  Segmented,
+  StatusBadge,
+} from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 
 export interface VoiceGenerationApi {
@@ -13,7 +22,8 @@ export interface VoiceGenerationApi {
     readonly referenceText: string;
     readonly referenceAuthorized: boolean;
   }) => Promise<{ readonly generation: TtsGenerationResult }>;
-  readonly outputUrl: (generationId: string) => string;
+  /** Downloads the validated WAV with the session token; media elements cannot send it. */
+  readonly fetchOutput: (generationId: string) => Promise<Blob>;
 }
 
 const TTS_ERROR_MESSAGES: Readonly<Record<string, string>> = {
@@ -65,6 +75,13 @@ export function VoicePanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<TtsGenerationResult | null>(null);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+
+  // Free the previous take's object URL when it is replaced or the panel closes.
+  useEffect(() => {
+    if (!audioUrl) return undefined;
+    return () => URL.revokeObjectURL(audioUrl);
+  }, [audioUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -105,6 +122,8 @@ export function VoicePanel({
         referenceText: referenceText.trim(),
         referenceAuthorized,
       });
+      const audio = await api.fetchOutput(response.generation.generationId);
+      setAudioUrl(URL.createObjectURL(audio));
       setResult(response.generation);
     } catch (err) {
       setError(formatTtsError(err));
@@ -120,34 +139,17 @@ export function VoicePanel({
           <StatusBadge tone="neutral" label="Khmer Voice · Experimental" />
         </div>
 
-        <div className="kator-seg" role="group" aria-label="Voice generation mode">
-          <button
-            type="button"
-            className="kator-seg__btn"
-            aria-pressed={entryPoint === 'text'}
-            onClick={() => setEntryPoint('text')}
-          >
-            Text
-          </button>
-          <button
-            type="button"
-            className="kator-seg__btn"
-            aria-pressed={false}
-            disabled
-            title="Coming in Subtitle-to-speech"
-          >
-            Subtitles
-          </button>
-          <button
-            type="button"
-            className="kator-seg__btn"
-            aria-pressed={false}
-            disabled
-            title="Coming in Dialogue dubbing"
-          >
-            Dialogue
-          </button>
-        </div>
+        <Segmented<'text' | 'subtitles' | 'dialogue'>
+          ariaLabel="Voice generation mode"
+          size="md"
+          value={entryPoint}
+          options={[
+            { value: 'text', label: 'Text' },
+            { value: 'subtitles', label: 'Subtitles', disabled: true, title: 'Coming soon' },
+            { value: 'dialogue', label: 'Dialogue', disabled: true, title: 'Coming soon' },
+          ]}
+          onChange={setEntryPoint}
+        />
 
         {checkFailed ? (
           <p className="kator-inspector-hint" role="status">
@@ -167,8 +169,7 @@ export function VoicePanel({
           </p>
         ) : (
           <>
-            <label className="kator-transcript__field">
-              <span className="kator-section-label">Khmer text</span>
+            <Field label="Khmer text">
               <textarea
                 className="kator-textarea"
                 aria-label="Khmer text to synthesize"
@@ -178,12 +179,12 @@ export function VoicePanel({
                 disabled={disabled || busy}
                 onChange={(event) => setText(event.target.value)}
               />
-            </label>
+            </Field>
 
-            <label className="kator-transcript__field">
-              <span className="kator-section-label">Authorized reference audio (WAV)</span>
-              <div className="kator-transcript__row">
+            <Field label="Reference voice (WAV)">
+              <div className="kator-voice__picker">
                 <Input
+                  className="kator-voice__path"
                   ariaLabel="Reference audio path"
                   placeholder="Select a local WAV reference…"
                   value={referenceAudioPath}
@@ -198,10 +199,9 @@ export function VoicePanel({
                   Browse…
                 </Button>
               </div>
-            </label>
+            </Field>
 
-            <label className="kator-transcript__field">
-              <span className="kator-section-label">Reference transcript</span>
+            <Field label="What the reference says">
               <Input
                 ariaLabel="Reference audio transcript"
                 placeholder="Exact spoken text of the reference WAV"
@@ -209,17 +209,14 @@ export function VoicePanel({
                 onValueChange={setReferenceText}
                 disabled={disabled || busy}
               />
-            </label>
+            </Field>
 
-            <label className="kator-transcript__row">
-              <input
-                type="checkbox"
-                checked={referenceAuthorized}
-                disabled={disabled || busy}
-                onChange={(event) => setReferenceAuthorized(event.target.checked)}
-              />
-              <span>I have authorization to use this reference voice</span>
-            </label>
+            <CheckField
+              label="I have authorization to use this reference voice"
+              checked={referenceAuthorized}
+              disabled={disabled || busy}
+              onChange={setReferenceAuthorized}
+            />
 
             <div className="kator-transcript__row">
               <Button
@@ -231,10 +228,10 @@ export function VoicePanel({
               >
                 {busy ? 'Generating…' : result ? 'Regenerate' : 'Generate speech'}
               </Button>
-              {result ? (
+              {result && audioUrl ? (
                 <a
                   className="kator-button kator-button--sm"
-                  href={api.outputUrl(result.generationId)}
+                  href={audioUrl}
                   download={`${result.generationId}.wav`}
                 >
                   Save WAV
@@ -244,7 +241,7 @@ export function VoicePanel({
 
             {error ? <InlineError>{error}</InlineError> : null}
 
-            {result ? (
+            {result && audioUrl ? (
               <div className="kator-surface-card" role="status">
                 <span className="kator-muted">
                   {(result.durationMs / 1000).toFixed(2)}s · {result.sampleRate} Hz ·{' '}
@@ -253,7 +250,7 @@ export function VoicePanel({
                 <audio
                   controls
                   aria-label="Generated Khmer voice preview"
-                  src={api.outputUrl(result.generationId)}
+                  src={audioUrl}
                 />
               </div>
             ) : null}

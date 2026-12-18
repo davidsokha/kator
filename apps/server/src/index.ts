@@ -525,7 +525,9 @@ function transcriptSummary(stored: StoredTranscript, status: string) {
               streamIndex: transcript.origin.streamIndex,
               codecName: transcript.origin.codecName,
             }
-          : { kind: 'ocr', engine: transcript.origin.engine },
+          : transcript.origin.kind === 'asr'
+            ? { kind: 'asr', engine: transcript.origin.engine, mode: transcript.origin.mode }
+            : { kind: 'ocr', engine: transcript.origin.engine },
     language: transcript.language,
     cueCount: transcript.cues.length,
     dropped: transcript.report.dropped,

@@ -101,6 +101,7 @@ async function openTab(page: Page): Promise<void> {
 }
 
 async function readFile(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'File', exact: true }).click();
   await page.getByRole('button', { name: 'Subtitle file…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Choose a subtitle file' });
   await dialog.getByRole('button', { name: /^visual-subs/ }).click();
@@ -134,6 +135,7 @@ test.describe('transcript tab', () => {
   test('external subtitle file picker', async ({ page }) => {
     await withProject(undefined, async () => {
       await openTab(page);
+      await page.getByRole('button', { name: 'File', exact: true }).click();
       await page.getByRole('button', { name: 'Subtitle file…' }).click();
       const dialog = page.getByRole('dialog', { name: 'Choose a subtitle file' });
       await dialog.getByRole('button', { name: /^visual-subs/ }).click();
