@@ -11,6 +11,7 @@ import {
   ImageIcon,
   ListIcon,
   LockIcon,
+  MicrophoneIcon,
   SlidersIcon,
 } from '../ui/icons.js';
 import { EmptyState, StatusBadge, Tabs, ToggleButton, type TabItem } from '../ui/primitives.js';
@@ -383,7 +384,7 @@ export const RightPanel = memo(function RightPanel({
             id: 'voice' as const,
             label: 'Voice',
             panelId: 'panel-voice',
-            icon: <CaptionsIcon size={16} />,
+            icon: <MicrophoneIcon size={16} />,
           },
         ]
       : []),
