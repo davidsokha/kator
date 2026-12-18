@@ -155,6 +155,8 @@ test.describe('transcript tab', () => {
     await withProject(path.join(runDir(), 'visual-streams'), async () => {
       await openEditor(page, { expectProject: false });
       await page.getByRole('tab', { name: 'Transcript' }).click();
+      // Tracks inside the video are listed under the File method.
+      await page.getByRole('button', { name: 'File', exact: true }).click();
       await expect(page.getByText('Track 1 · eng')).toBeVisible();
       await expect(page.getByText('Track 2 · zho')).toBeVisible();
       await blur(page);
@@ -207,7 +209,9 @@ test.describe('transcript tab', () => {
       try {
         await page.reload();
         await page.getByRole('tab', { name: 'Transcript' }).click();
-        await page.getByRole('button', { name: /ep1\.srt/ }).click();
+        // The list item, not its "Delete ep1.srt transcript" button.
+        await page.getByRole('button', { name: /^ep1\.srt/ }).click();
+        await openReview(page);
         await expect(page.getByText(/subtitle file changed or moved/)).toBeVisible();
         await expect(page.getByLabel('Text at 0:00.50')).toBeDisabled();
         await blur(page);

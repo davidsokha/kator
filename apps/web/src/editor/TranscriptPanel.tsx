@@ -1573,8 +1573,7 @@ export function TranscriptPanel({
                     </p>
                     {!applyNotice && application.leftOut.length > 0 ? (
                       <Notice tone="warning">
-                        {application.leftOut.length} lines skipped (unsupported characters) — edit
-                        in Review to include.
+                        {tPlural('transcript.leftOut', application.leftOut.length)}
                       </Notice>
                     ) : null}
                     {application.result.rejected.length > 0 ? (
