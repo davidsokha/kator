@@ -972,6 +972,24 @@ export function NumberField({
   );
 }
 
+export interface FieldProps {
+  readonly label?: string | undefined;
+  readonly hint?: ReactNode | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}
+
+/** A form row: a quiet label above its control, with an optional hint below. */
+export function Field({ label, hint, className, children }: FieldProps) {
+  return (
+    <div className={['kator-field', className].filter(Boolean).join(' ')}>
+      {label ? <span className="kator-field__label">{label}</span> : null}
+      {children}
+      {hint ? <p className="kator-field__hint">{hint}</p> : null}
+    </div>
+  );
+}
+
 export interface SwitchFieldProps {
   readonly label: string;
   readonly checked: boolean;

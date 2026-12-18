@@ -69,6 +69,7 @@ import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft } from './CaptionsPanel.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
 import { TranscriptPanel, type TranscriptApi } from './TranscriptPanel.js';
+import { VoicePanel } from './VoicePanel.js';
 import type { CaptionImageLoader } from './caption-overlay.js';
 import { applyDraft, type WorkspaceDraft } from './clip-draft.js';
 import { ExportDialog, type ExportOptions, type ExportState } from './ExportDialog.js';
@@ -786,6 +787,7 @@ export function EditorShell({
   const [previewAudioEl, setPreviewAudioEl] = useState<HTMLAudioElement | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
   const [ocrRegion, setOcrRegion] = useState<OcrRegion>(DEFAULT_OCR_REGION);
+  const [ocrBoundaryActive, setOcrBoundaryActive] = useState(false);
 
   const fpsNumerator = activePreviewProject?.fpsNumerator ?? 30000;
   const fpsDenominator = activePreviewProject?.fpsDenominator ?? 1001;
@@ -1420,6 +1422,8 @@ export function EditorShell({
           modelRevision={localModelRevision}
           ocrRegion={ocrRegion}
           onOcrRegionChange={handleOcrRegionChange}
+          ocrBoundaryActive={ocrBoundaryActive}
+          onOcrBoundaryActiveChange={setOcrBoundaryActive}
           previewSeconds={playheadSeconds}
           disabled={!canSubmitEdits}
           onSubmitEdit={submitEdit}
@@ -1438,6 +1442,7 @@ export function EditorShell({
       localModelRevision,
       ocrRegion,
       handleOcrRegionChange,
+      ocrBoundaryActive,
       playheadSeconds,
       onUndo,
     ],
@@ -1866,6 +1871,7 @@ export function EditorShell({
                         ocrRegion={ocrRegion}
                         ocrRegionActive={Boolean(
                           transcripts &&
+                          ocrBoundaryActive &&
                           state.activeRightTab === 'transcript' &&
                           !state.inspectorCollapsed,
                         )}
@@ -1897,6 +1903,15 @@ export function EditorShell({
                           reviewSlot={reviewSlot}
                           audioTracks={audioTracks}
                           transcriptSlot={transcriptSlot}
+                          voiceSlot={
+                            transcripts?.tts ? (
+                              <VoicePanel
+                                api={transcripts.tts}
+                                disabled={editingDisabled}
+                                modelRevision={localModelRevision}
+                              />
+                            ) : undefined
+                          }
                           captionsSlot={
                             drafted && state.activeRightTab === 'captions' ? (
                               <LivePlayhead

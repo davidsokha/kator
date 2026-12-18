@@ -70,6 +70,7 @@ import {
 } from './edit-planning.js';
 import { TemplateComposer } from './TemplateComposer.js';
 import { speakerColors } from './script-lines.js';
+import { shouldSuppressShortcut } from './shortcuts.js';
 import { Filmstrip, filmstripFrameCount, filmstripSpriteUrl } from './filmstrip.js';
 import {
   buildWaveformSvgPath,
@@ -266,6 +267,16 @@ export function formatZoomLabel(pxPerSecond: number): string {
   if (pxPerSecond >= 1) return `${String(Number(pxPerSecond.toFixed(1)))}px/s`;
   if (pxPerSecond >= 0.05) return `${String(Number(pxPerSecond.toFixed(2)))}px/s`;
   return `${String(Number(pxPerSecond.toFixed(3)))}px/s`;
+}
+
+/** Selects every listed clip: the first replaces the selection, then a range reaches the last. */
+function selectAllOf(
+  onSelectClip: TimelinePanelProps['onSelectClip'],
+  ids: readonly string[],
+): void {
+  if (ids.length === 0) return;
+  onSelectClip(ids[0], 'replace', ids);
+  if (ids.length > 1) onSelectClip(ids[ids.length - 1], 'range', ids);
 }
 
 function getSelectionMode(event: MouseEvent<HTMLButtonElement>): SelectionMode {
@@ -1039,7 +1050,18 @@ const TimelineTracks = memo(function TimelineTracks({
       const track = tracks.find((item) => item.id === payload.id);
       if (!track) return [];
       const trackClips = clipsByTrackId.get(track.id) ?? [];
+      const trackClipIds = trackClips.map((clip) => clip.id);
       const entries: ContextMenuEntry[] = [
+        {
+          id: 'select-all-on-track',
+          label:
+            track.kind === 'captions'
+              ? t('timeline.ctx.selectAllSubtitles', { count: trackClipIds.length })
+              : t('timeline.ctx.selectAllOnTrack', { count: trackClipIds.length }),
+          disabled: trackClipIds.length === 0,
+          onSelect: () => selectAllOf(onSelectClip, trackClipIds),
+        },
+        { type: 'separator', id: 'sep-track-select' },
         {
           id: 'toggle-lock',
           label: track.locked ? t('timeline.ctx.unlockTrack') : t('timeline.ctx.lockTrack'),
@@ -1449,6 +1471,113 @@ export const TimelinePanel = memo(function TimelinePanel({
   const fpsNumerator = project?.fpsNumerator ?? 30000;
   const fpsDenominator = project?.fpsDenominator ?? 1001;
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  // Rubber-band selection: dragging across empty lane space selects every clip the box touches.
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const marqueeRef = useRef<{
+    readonly pointerId: number;
+    readonly startX: number;
+    readonly startY: number;
+    readonly base: readonly string[];
+    active: boolean;
+    lastKey: string;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+  const [marquee, setMarquee] = useState<{
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+  } | null>(null);
+
+  const handleMarqueePointerDown = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || !project) return;
+      const target = event.target as HTMLElement;
+      const onEmptyLane =
+        target === event.currentTarget ||
+        (target.closest('.kator-timeline-track-lane') !== null &&
+          target.closest('[data-clip-id]') === null);
+      if (!onEmptyLane) return;
+      marqueeRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        base: event.shiftKey || event.ctrlKey || event.metaKey ? selectedClipIds : [],
+        active: false,
+        lastKey: '',
+      };
+    },
+    [project, selectedClipIds],
+  );
+
+  const handleMarqueePointerMove = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      const state = marqueeRef.current;
+      const canvas = canvasRef.current;
+      if (!state || state.pointerId !== event.pointerId || !canvas) return;
+      if (
+        !state.active &&
+        Math.hypot(event.clientX - state.startX, event.clientY - state.startY) < 4
+      )
+        return;
+      if (!state.active) {
+        state.active = true;
+        try {
+          canvas.setPointerCapture(event.pointerId);
+        } catch {
+          // Capture is a convenience; the drag still works while the pointer stays over the timeline.
+        }
+      }
+      const box = {
+        left: Math.min(state.startX, event.clientX),
+        right: Math.max(state.startX, event.clientX),
+        top: Math.min(state.startY, event.clientY),
+        bottom: Math.max(state.startY, event.clientY),
+      };
+      const origin = canvas.getBoundingClientRect();
+      setMarquee({
+        left: box.left - origin.left,
+        top: box.top - origin.top,
+        width: box.right - box.left,
+        height: box.bottom - box.top,
+      });
+      const hits: string[] = [];
+      canvas.querySelectorAll<HTMLElement>('[data-clip-id]').forEach((element) => {
+        const rect = element.getBoundingClientRect();
+        if (
+          rect.right >= box.left &&
+          rect.left <= box.right &&
+          rect.bottom >= box.top &&
+          rect.top <= box.bottom
+        ) {
+          hits.push(element.dataset.clipId!);
+        }
+      });
+      const ids = [...new Set([...state.base, ...hits])];
+      const key = ids.join('|');
+      if (key === state.lastKey) return;
+      state.lastKey = key;
+      if (ids.length === 0) onSelectClip(undefined, 'clear', orderedClipIds);
+      else selectAllOf(onSelectClip, ids);
+    },
+    [onSelectClip, orderedClipIds],
+  );
+
+  const endMarquee = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    const state = marqueeRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    marqueeRef.current = null;
+    if (state.active) {
+      // The click that ends a drag must not clear the selection the drag just made.
+      suppressClickRef.current = true;
+      setMarquee(null);
+      try {
+        canvasRef.current?.releasePointerCapture(event.pointerId);
+      } catch {
+        // Nothing was captured.
+      }
+    }
+  }, []);
   const hoverGuideRef = useRef<HTMLDivElement | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const scrubRef = useRef<{
@@ -1742,6 +1871,19 @@ export const TimelinePanel = memo(function TimelinePanel({
       <div
         ref={bodyRef}
         className="kator-timeline-body"
+        onKeyDown={(event) => {
+          // Ctrl/Cmd+A inside the timeline selects every clip; Delete then removes them together.
+          if (
+            (event.ctrlKey || event.metaKey) &&
+            !event.altKey &&
+            !event.shiftKey &&
+            event.key.toLowerCase() === 'a' &&
+            !shouldSuppressShortcut(event.target)
+          ) {
+            event.preventDefault();
+            selectAllOf(onSelectClip, orderedClipIds);
+          }
+        }}
         onClick={(event) => {
           if (event.target === event.currentTarget) {
             if (onClearSelection) onClearSelection();
@@ -1758,7 +1900,18 @@ export const TimelinePanel = memo(function TimelinePanel({
           </div>
         ) : (
           <div
+            ref={canvasRef}
             className="kator-timeline-canvas"
+            onPointerDown={handleMarqueePointerDown}
+            onPointerMove={handleMarqueePointerMove}
+            onPointerUp={endMarquee}
+            onPointerCancel={endMarquee}
+            onClickCapture={(event) => {
+              if (suppressClickRef.current) {
+                suppressClickRef.current = false;
+                event.stopPropagation();
+              }
+            }}
             onClick={(event) => {
               if (event.target === event.currentTarget) {
                 if (onClearSelection) onClearSelection();
@@ -1840,6 +1993,18 @@ export const TimelinePanel = memo(function TimelinePanel({
               onSelectClip={onSelectClip}
               onClearSelection={onClearSelection}
             />
+            {marquee ? (
+              <div
+                className="kator-timeline-marquee"
+                aria-hidden="true"
+                style={{
+                  left: marquee.left,
+                  top: marquee.top,
+                  width: marquee.width,
+                  height: marquee.height,
+                }}
+              />
+            ) : null}
             <div className="kator-timeline-track-filler" aria-hidden="true">
               <div className="kator-timeline-track-header" />
             </div>

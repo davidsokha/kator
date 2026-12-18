@@ -29,11 +29,34 @@ export const RUNTIME_TARGETS = {
       url: 'https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip',
       sha256: 'aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127',
     },
+    sherpaOnnx: {
+      version: '2.0.4',
+      archiveName: 'sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts-lib.tar.bz2',
+      url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts-lib.tar.bz2',
+      sha256: 'cb82aa455d4058ab68b64ba0db79f35aabc407c93b679608116555ea1b6a18ae',
+    },
     ocrWorker: {
       version: '0.1.0',
       crateDir: 'tools/benchmarks/ocr/ppocrv6-rs',
       toolchain: '1.100.0',
       binaryName: 'kator-ppocrv6-worker.exe',
+    },
+    speechWorker: {
+      version: '0.1.0',
+      crateDir: 'tools/benchmarks/speech/kator-speech-rs',
+      toolchain: '1.100.0',
+      binaryName: 'kator-speech-worker.exe',
+    },
+    voxpocketRuntime: {
+      version: '0.1.0-e5b8953',
+      upstreamRepo: 'https://github.com/bluryar/VoxCPM.cpp',
+      upstreamCommit: 'e5b89534e379c79b923c9969b79c3858d140bedb',
+      patchRelativePath: 'tools/benchmarks/voxpocket/windows.patch',
+      binaryName: 'voxcpm_tts.exe',
+      licenseFiles: [
+        ['tools/benchmarks/voxpocket/LICENSE.Apache-2.0', 'VOXPOCKET-LICENSE.Apache-2.0'],
+        ['tools/benchmarks/voxpocket/NOTICE', 'VOXPOCKET-NOTICE'],
+      ],
     },
     providerSandbox: {
       version: '0.1.0',

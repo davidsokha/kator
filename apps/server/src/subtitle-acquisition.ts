@@ -83,6 +83,17 @@ export const SUBTITLE_ERROR_STATUS: Readonly<Record<SubtitleAcquisitionErrorCode
   OCR_NO_CUES: 422,
   OCR_REGION_INVALID: 400,
   OCR_SAMPLE_TIME_INVALID: 400,
+  ASR_MODEL_NOT_INSTALLED: 409,
+  ASR_SOURCE_UNSUPPORTED: 422,
+  ASR_WORKER_UNAVAILABLE: 503,
+  ASR_QUEUE_FULL: 503,
+  ASR_FAILED: 422,
+  ASR_TIMEOUT: 504,
+  ASR_CANCELLED: 503,
+  ASR_INVALID_OUTPUT: 422,
+  ASR_SOURCE_CHANGED: 409,
+  ASR_NO_CUES: 422,
+  ASR_RANGE_INVALID: 400,
   TRANSCRIPT_STORAGE_UNAVAILABLE: 503,
 };
 
@@ -143,20 +154,33 @@ function transcriptIdFor(assetSha256: string, origin: TranscriptOrigin): string 
         ]
       : origin.kind === 'embedded'
         ? ['stream', String(origin.streamIndex), origin.codecName]
-        : [
-            'ocr',
-            origin.engine,
-            origin.engineVersion,
-            origin.model.id,
-            origin.model.detSha256,
-            origin.model.recSha256,
-            origin.model.dictSha256,
-            ...(origin.region
-              ? [
-                  `${String(origin.region.x)},${String(origin.region.y)},${String(origin.region.w)},${String(origin.region.h)}`,
-                ]
-              : []),
-          ];
+        : origin.kind === 'ocr'
+          ? [
+              'ocr',
+              origin.engine,
+              origin.engineVersion,
+              origin.model.id,
+              origin.model.detSha256,
+              origin.model.recSha256,
+              origin.model.dictSha256,
+              ...(origin.region
+                ? [
+                    `${String(origin.region.x)},${String(origin.region.y)},${String(origin.region.w)},${String(origin.region.h)}`,
+                  ]
+                : []),
+            ]
+          : [
+              'asr',
+              origin.engine,
+              origin.engineVersion,
+              origin.mode,
+              origin.model.id,
+              origin.model.modelSha256,
+              ...(origin.model.id === 'sensevoice-small' ? [origin.model.tokensSha256] : []),
+              ...(origin.range
+                ? [`${String(origin.range.startMs)}-${String(origin.range.endMs)}`]
+                : []),
+            ];
   return `tr-${sha256Text(['kator-transcript-v1', assetSha256, origin.parserVersion, ...identity].join('\0')).slice(0, 32)}`;
 }
 
@@ -247,6 +271,37 @@ export function buildOcrTranscript(input: {
       dropped: 0,
       ignoredConstructs: {},
       warnings: ['OCR timing reflects when subtitles appear on screen, not spoken-word timing.'],
+      truncated: false,
+    },
+  });
+}
+
+/** Builds an immutable ASR transcript from validated worker segments; timestamps are source milliseconds. */
+export function buildAsrTranscript(input: {
+  readonly asset: { readonly assetId: string; readonly sha256: string };
+  readonly origin: Extract<TranscriptOrigin, { kind: 'asr' }>;
+  readonly language: TranscriptLanguage;
+  readonly cues: readonly {
+    readonly startMs: number;
+    readonly endMs: number;
+    readonly text: string;
+  }[];
+}): SourceTranscript {
+  return buildTranscriptFrom({
+    asset: input.asset,
+    origin: input.origin,
+    language: input.language,
+    timePrecision: { rateNumerator: 1000, rateDenominator: 1 },
+    cues: input.cues.map((cue) => ({
+      start: createRationalTime(BigInt(cue.startMs), 1000, 1),
+      end: createRationalTime(BigInt(cue.endMs), 1000, 1),
+      text: cue.text,
+      speaker: null,
+    })),
+    report: {
+      dropped: 0,
+      ignoredConstructs: {},
+      warnings: ['ASR draft timestamps require human review before final alignment.'],
       truncated: false,
     },
   });
@@ -470,11 +525,10 @@ export interface StoredTranscript {
 }
 
 export function sourceKeyFor(origin: TranscriptOrigin, locator: string | null): string {
-  return origin.kind === 'external-file'
-    ? `file:${locator ?? ''}`
-    : origin.kind === 'embedded'
-      ? `stream:${String(origin.streamIndex)}`
-      : `ocr:${origin.engine}`;
+  if (origin.kind === 'external-file') return `file:${locator ?? ''}`;
+  if (origin.kind === 'embedded') return `stream:${String(origin.streamIndex)}`;
+  if (origin.kind === 'ocr') return `ocr:${origin.engine}`;
+  return `asr:${origin.engine}:${origin.mode}`;
 }
 
 const TRANSCRIPT_ID_PATTERN = /^tr-[0-9a-f]{32}$/;

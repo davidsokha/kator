@@ -472,6 +472,13 @@ export function App() {
             saveReview: (id, version, edits) =>
               client.saveTranscriptReview(transcriptProjectId, id, version, edits),
             ocrReadiness: () => client.getOcrReadiness(),
+            asrReadiness: () => client.getAsrReadiness(),
+            tts: {
+              listFolder: (folderPath) => client.listFolder(folderPath),
+              readiness: () => client.getTtsReadiness(),
+              generate: (input) => client.generateKhmerSpeech(input),
+              fetchOutput: (generationId) => client.fetchTtsOutput(generationId),
+            },
             ocrSample: (assetId, input) =>
               client.recognizeOcrSample(transcriptProjectId, assetId, input),
             tasks: () => client.listLocalTasks(),
