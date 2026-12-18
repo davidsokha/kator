@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   findPreparedVoxpocket,
+  findPreparedWhisper,
   sha256File,
   toolCacheDirectory,
   TOOL_METADATA_FILE,
@@ -70,7 +71,6 @@ const allowMissingTools = args.includes('--allow-missing-tools');
 const ffmpegDirArg = argValue('--ffmpeg-dir', '');
 const voxpocketBinArg = argValue('--voxpocket-bin', process.env['KATOR_VOXPOCKET_BINARY'] ?? '');
 const sherpaDllArg = argValue('--sherpa-dll', process.env['KATOR_SHERPA_ONNX_DLL'] ?? '');
-const whisperCliArg = argValue('--whisper-cli', process.env['KATOR_WHISPER_CLI_BINARY'] ?? '');
 const pins = RUNTIME_TARGETS[target];
 
 // Refuse unsafe or unrelated targets before touching build inputs or deleting anything.
@@ -139,6 +139,7 @@ const bundledTools = {
   ocrWorker: null,
   speechWorker: null,
   voxpocketRuntime: null,
+  whisperRuntime: null,
 };
 const toolVerification = { node: null, git: null };
 
@@ -389,22 +390,6 @@ function stageSpeechWorker() {
     };
   }
 
-  let whisperCli = null;
-  if (whisperCliArg.trim()) {
-    const resolvedWhisper = path.resolve(whisperCliArg.trim());
-    requireFile(resolvedWhisper, 'The whisper-cli binary is missing');
-    const stat = fs.lstatSync(resolvedWhisper);
-    if (!stat.isFile() || stat.isSymbolicLink()) {
-      throw new Error(`The whisper-cli binary must be a regular file: ${resolvedWhisper}`);
-    }
-    const whisperTarget = path.join(workersDir, 'whisper-cli.exe');
-    fs.copyFileSync(resolvedWhisper, whisperTarget);
-    whisperCli = {
-      binaryRelativePath: 'workers/whisper-cli.exe',
-      binarySha256: sha256File(whisperTarget),
-    };
-  }
-
   return {
     schemaVersion: 1,
     crate: 'kator-speech-worker',
@@ -414,7 +399,6 @@ function stageSpeechWorker() {
     binaryRelativePath: `workers/${pin.binaryName}`,
     binarySha256: sha256File(workerTarget),
     ...(sherpaRuntime ? { sherpaRuntime } : {}),
-    ...(whisperCli ? { whisperCli } : {}),
   };
 }
 
@@ -472,9 +456,26 @@ function stageVoxpocketRuntime() {
   };
 }
 
+/** Copies a verified native build into `rootRelative`, re-checking every file digest. */
+function stagePreparedNativeBuild(prepared, rootRelative, label) {
+  const destinationRoot = path.join(outDir, ...rootRelative.split('/'));
+  fs.rmSync(destinationRoot, { recursive: true, force: true });
+  const files = {};
+  for (const [relativePath, digest] of Object.entries(prepared.metadata.files)) {
+    const destination = path.join(destinationRoot, ...relativePath.split('/'));
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(path.join(prepared.cacheDir, ...relativePath.split('/')), destination);
+    if (sha256File(destination) !== digest) {
+      throw new Error(`Staged ${label} file does not match its build digest: ${relativePath}`);
+    }
+    files[`${rootRelative}/${relativePath}`] = digest;
+  }
+  return files;
+}
+
 /**
  * Bundles the verified CPU build from scripts/build-voxpocket-runtime.mjs into
- * workers/voxpocket/, re-checking every file digest after copying.
+ * workers/voxpocket/.
  */
 function stagePreparedVoxpocket(pin) {
   const prepared = findPreparedVoxpocket(cacheRoot, { target, pin });
@@ -485,18 +486,7 @@ function stagePreparedVoxpocket(pin) {
     return null;
   }
   const rootRelative = 'workers/voxpocket';
-  const destinationRoot = path.join(outDir, ...rootRelative.split('/'));
-  fs.rmSync(destinationRoot, { recursive: true, force: true });
-  const files = {};
-  for (const [relativePath, digest] of Object.entries(prepared.metadata.files)) {
-    const destination = path.join(destinationRoot, ...relativePath.split('/'));
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(path.join(prepared.cacheDir, ...relativePath.split('/')), destination);
-    if (sha256File(destination) !== digest) {
-      throw new Error(`Staged VoxPocket file does not match its build digest: ${relativePath}`);
-    }
-    files[`${rootRelative}/${relativePath}`] = digest;
-  }
+  const files = stagePreparedNativeBuild(prepared, rootRelative, 'VoxPocket');
   bundledTools.voxpocketRuntime = `${pin.version} (${prepared.metadata.variants.join('+')})`;
   return {
     schemaVersion: 2,
@@ -516,6 +506,41 @@ function stagePreparedVoxpocket(pin) {
 }
 
 const voxpocketRuntime = stageVoxpocketRuntime();
+
+/**
+ * Bundles the verified CPU and Vulkan whisper-cli builds from scripts/build-whisper-runtime.mjs
+ * into workers/whisper/. The server picks the build at run time (CPU when there is no GPU).
+ */
+function stageWhisperRuntime() {
+  const pin = pins?.whisperRuntime;
+  if (!pin) return null;
+  const prepared = allowMissingTools ? null : findPreparedWhisper(cacheRoot, { target, pin });
+  if (!prepared) {
+    console.warn(
+      `Warning: packaging without the whisper.cpp runtime (Accurate transcription); run "node scripts/build-whisper-runtime.mjs" first.`,
+    );
+    return null;
+  }
+  const rootRelative = 'workers/whisper';
+  const files = stagePreparedNativeBuild(prepared, rootRelative, 'whisper.cpp');
+  bundledTools.whisperRuntime = `${pin.version} (${prepared.metadata.variants.join('+')})`;
+  return {
+    schemaVersion: 1,
+    upstreamRepo: pin.upstreamRepo,
+    upstreamTag: pin.upstreamTag,
+    upstreamCommit: pin.upstreamCommit,
+    version: pin.version,
+    buildInputs: prepared.metadata.buildInputs,
+    build: prepared.metadata.build,
+    rootRelativePath: rootRelative,
+    binaryName: pin.binaryName,
+    variants: prepared.metadata.variants,
+    files,
+    licenseRelativePaths: Object.keys(files).filter((file) => /LICENSE|NOTICE/i.test(file)),
+  };
+}
+
+const whisperRuntime = stageWhisperRuntime();
 
 const ffmpegSource = !pins && ffmpegDirArg ? path.resolve(ffmpegDirArg) : null;
 if (ffmpegSource) {
@@ -541,6 +566,7 @@ const manifest = {
   ...(ocrWorker ? { ocrWorker } : {}),
   ...(speechWorker ? { speechWorker } : {}),
   ...(voxpocketRuntime ? { voxpocketRuntime } : {}),
+  ...(whisperRuntime ? { whisperRuntime } : {}),
   ...(providerSandbox ? { windowsProviderSandbox: providerSandbox } : {}),
 };
 fs.writeFileSync(
@@ -550,5 +576,5 @@ fs.writeFileSync(
 
 console.log(`Packaged Kator runtime ${target} at ${outDir}`);
 console.log(
-  `Bundled tools: node=${String(bundledTools.node)}, git=${String(bundledTools.git)}, ffmpeg=${String(bundledTools.ffmpeg)}, onnxruntime=${String(bundledTools.onnxruntime)}, ocrWorker=${String(bundledTools.ocrWorker)}, speechWorker=${String(bundledTools.speechWorker)}, voxpocketRuntime=${String(bundledTools.voxpocketRuntime)}, providerSandbox=${String(bundledTools.providerSandbox)}`,
+  `Bundled tools: node=${String(bundledTools.node)}, git=${String(bundledTools.git)}, ffmpeg=${String(bundledTools.ffmpeg)}, onnxruntime=${String(bundledTools.onnxruntime)}, ocrWorker=${String(bundledTools.ocrWorker)}, speechWorker=${String(bundledTools.speechWorker)}, voxpocketRuntime=${String(bundledTools.voxpocketRuntime)}, whisperRuntime=${String(bundledTools.whisperRuntime)}, providerSandbox=${String(bundledTools.providerSandbox)}`,
 );

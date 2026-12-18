@@ -19,9 +19,9 @@ const workerSource = fs.readFileSync(
   'utf8',
 );
 
-/** Flags the server passes after `workerArgs.push('<subcommand>', ...)`. */
+/** Flags the server passes after `<args>.push('<subcommand>', ...)`. */
 function serverFlags(subcommand: string): string[] {
-  const start = serverSource.indexOf(`workerArgs.push(\n          '${subcommand}',`);
+  const start = serverSource.search(new RegExp(`\\.push\\(\\n\\s+'${subcommand}',`));
   expect(start, `server never invokes ${subcommand}`).toBeGreaterThanOrEqual(0);
   const block = serverSource.slice(start, serverSource.indexOf(');', start));
   return [...block.matchAll(/'(--[a-z0-9-]+)'/g)].map((match) => match[1]!);
@@ -77,12 +77,17 @@ describe('voxcpm_tts command line contract', () => {
 describe('speech worker command line contract', () => {
   it.each([
     ['sensevoice', 'run_sensevoice'],
-    ['whisper-cuda', 'run_whisper_cuda'],
+    ['whisper', 'run_whisper'],
   ])('every flag the server sends to %s is one the worker accepts', (subcommand, fn) => {
     const sent = serverFlags(subcommand);
     expect(sent.length).toBeGreaterThan(0);
     const accepted = workerFlags(fn);
     expect(sent.filter((flag) => !accepted.has(flag))).toEqual([]);
     expect(workerSource).toContain(`"${subcommand}" => ${fn}(`);
+  });
+
+  it('the server probes GPUs with a subcommand the worker has', () => {
+    expect(serverSource).toContain("'gpu-devices'");
+    expect(workerSource).toContain('"gpu-devices" => {');
   });
 });

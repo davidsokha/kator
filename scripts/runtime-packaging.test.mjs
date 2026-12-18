@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   findPreparedVoxpocket,
+  findPreparedWhisper,
   sha256File,
   TOOL_METADATA_FILE,
   toolCacheDirectory,
@@ -15,6 +16,9 @@ import {
   voxpocketCacheDirectory,
   writeToolMetadata,
   writeVoxpocketMetadata,
+  whisperBuildInputs,
+  whisperCacheDirectory,
+  writeWhisperMetadata,
 } from './runtime-cache.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
 
@@ -105,6 +109,22 @@ test('prepared ONNX Runtime cache verifies its pinned library and runtime pin', 
   for (const [licensePath] of pins.voxpocketRuntime.licenseFiles) {
     assert.equal(fs.existsSync(path.resolve(scriptsDir, '..', licensePath)), true);
   }
+  assert.equal(pins.whisperRuntime.version, '0.1.0-b5907');
+  assert.equal(pins.whisperRuntime.upstreamCommit, '5eaee0cc9024eb9e9a99469199920c8b7f5cb9ec');
+  assert.equal(pins.whisperRuntime.binaryName, 'whisper-cli.exe');
+  assert.deepEqual(pins.whisperRuntime.vulkanBuildTools.map((tool) => tool.name).sort(), [
+    'glslang',
+    'libvulkan-headers',
+    'libvulkan-loader',
+    'shaderc',
+    'spirv-headers',
+    'spirv-tools',
+  ]);
+  for (const tool of pins.whisperRuntime.vulkanBuildTools) {
+    assert.match(tool.sha256, /^[0-9a-f]{64}$/);
+    assert.match(tool.url, /^https:\/\/conda\.anaconda\.org\/conda-forge\/(win-64|noarch)\//);
+    assert.equal(tool.url.endsWith(`/${tool.archiveName}`), true);
+  }
   assert.equal(pins.providerSandbox.version, '0.1.0');
   assert.equal(pins.providerSandbox.toolchain, '1.100.0');
   assert.equal(pins.providerSandbox.binaryName, 'kator-provider-sandbox.exe');
@@ -184,6 +204,39 @@ test('a prepared VoxPocket build with an unshipped variant is not reused', (t) =
   fs.writeFileSync(path.join(cacheDir, 'cuda', 'cublas64_13.dll'), 'cublas');
   writeVoxpocketMetadata(cacheDir, { target: 'win32-x64', pin, buildInputs: inputs, build: {} });
   assert.equal(findPreparedVoxpocket(cacheRoot, { target: 'win32-x64', pin }), null);
+});
+
+test('a prepared whisper.cpp build needs both its CPU and Vulkan builds and no others', (t) => {
+  const pin = RUNTIME_TARGETS['win32-x64'].whisperRuntime;
+  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-whisper-cache-'));
+  t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
+  const inputs = whisperBuildInputs(pin, {
+    cpu: ['-DGGML_VULKAN=OFF'],
+    vulkan: ['-DGGML_VULKAN=ON'],
+  });
+  const cacheDir = whisperCacheDirectory(cacheRoot, pin, inputs);
+  const write = (variants) => {
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+    for (const variant of variants) {
+      fs.mkdirSync(path.join(cacheDir, variant), { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, variant, pin.binaryName), `${variant} build`);
+    }
+    fs.writeFileSync(path.join(cacheDir, 'WHISPER-CPP-LICENSE.txt'), 'license');
+    return writeWhisperMetadata(cacheDir, {
+      target: 'win32-x64',
+      pin,
+      buildInputs: inputs,
+      build: {},
+    });
+  };
+  assert.deepEqual(write(['cpu', 'vulkan']).variants, ['cpu', 'vulkan']);
+  assert.equal(findPreparedWhisper(cacheRoot, { target: 'win32-x64', pin })?.ok, true);
+
+  write(['cpu']);
+  assert.equal(findPreparedWhisper(cacheRoot, { target: 'win32-x64', pin }), null);
+
+  write(['cpu', 'vulkan', 'cuda']);
+  assert.equal(findPreparedWhisper(cacheRoot, { target: 'win32-x64', pin }), null);
 });
 
 test('packaging refuses an unrelated existing directory and preserves its sentinel file', (t) => {

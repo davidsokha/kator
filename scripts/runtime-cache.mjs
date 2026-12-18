@@ -183,28 +183,14 @@ export function verifyPreparedTool(cacheDir, { target, tool, pin }) {
 }
 
 /**
- * The VoxPocket runtime is built from pinned source, not downloaded, so it has no archive digest.
- * Its cache key hashes every build input instead: a changed commit, patch, dependency, tool or
- * flag selects a different directory, and an older build can never be relabeled.
+ * Native runtimes built from pinned source (VoxPocket, whisper.cpp) are not downloaded, so they
+ * have no archive digest. Their cache key hashes every build input instead: a changed commit,
+ * patch, dependency, tool or flag selects a different directory, and an older build can never be
+ * relabeled. Each build variant lives in its own folder; only listed variants may be packaged.
  */
-export const VOXPOCKET_TOOL = 'voxpocket';
-/** Build variants, each in its own folder. Only the CPU build ships today. */
-export const VOXPOCKET_VARIANTS = /** @type {const} */ (['cpu']);
-
-export function voxpocketBuildInputs(pin, cmakeArgs) {
-  return {
-    upstreamCommit: pin.upstreamCommit,
-    patchSha256: pin.patchSha256,
-    jsonSha256: pin.jsonTarball.sha256,
-    cmakeSha256: pin.buildTools.cmake.sha256,
-    ninjaSha256: pin.buildTools.ninja.sha256,
-    cmakeArgs,
-  };
-}
-
-export function voxpocketCacheDirectory(cacheRoot, pin, buildInputs) {
+function nativeBuildCacheDirectory(cacheRoot, tool, pin, buildInputs) {
   const key = createHash('sha256').update(JSON.stringify(buildInputs)).digest('hex');
-  return path.join(cacheRoot, 'tools', VOXPOCKET_TOOL, `${safeSegment(pin.version)}-${key}`);
+  return path.join(cacheRoot, 'tools', tool, `${safeSegment(pin.version)}-${key}`);
 }
 
 function listFiles(root, directory = root) {
@@ -220,7 +206,7 @@ function listFiles(root, directory = root) {
 }
 
 /** Records the digest of every staged file so packaging can refuse a modified build. */
-export function writeVoxpocketMetadata(cacheDir, { target, pin, buildInputs, build }) {
+function writeNativeBuildMetadata(cacheDir, { tool, variants, target, pin, buildInputs, build }) {
   const files = {};
   for (const relativePath of listFiles(cacheDir)) {
     files[relativePath] = sha256File(path.join(cacheDir, ...relativePath.split('/')));
@@ -229,11 +215,11 @@ export function writeVoxpocketMetadata(cacheDir, { target, pin, buildInputs, bui
     schemaVersion: 1,
     product: 'Kator',
     target,
-    tool: VOXPOCKET_TOOL,
+    tool,
     version: pin.version,
     buildInputs,
     build,
-    variants: VOXPOCKET_VARIANTS.filter((variant) => files[`${variant}/${pin.binaryName}`]),
+    variants: variants.filter((variant) => files[`${variant}/${pin.binaryName}`]),
     files,
   };
   fs.writeFileSync(
@@ -243,30 +229,35 @@ export function writeVoxpocketMetadata(cacheDir, { target, pin, buildInputs, bui
   return metadata;
 }
 
-/** Verifies a prepared VoxPocket build: pin, layout and every recorded file digest. */
-export function verifyPreparedVoxpocket(cacheDir, { target, pin }) {
+/** Verifies a prepared native build: pin, layout and every recorded file digest. */
+function verifyPreparedNativeBuild(cacheDir, { tool, label, variants, required, target, pin }) {
   try {
     const metadata = JSON.parse(fs.readFileSync(path.join(cacheDir, TOOL_METADATA_FILE), 'utf8'));
     if (
       metadata?.schemaVersion !== 1 ||
       metadata?.product !== 'Kator' ||
       metadata?.target !== target ||
-      metadata?.tool !== VOXPOCKET_TOOL ||
+      metadata?.tool !== tool ||
       metadata?.version !== pin.version ||
       metadata?.buildInputs?.upstreamCommit !== pin.upstreamCommit ||
-      metadata?.buildInputs?.patchSha256 !== pin.patchSha256
+      (pin.patchSha256 !== undefined && metadata?.buildInputs?.patchSha256 !== pin.patchSha256)
     ) {
-      return { ok: false, reason: 'metadata does not match the current VoxPocket pin' };
+      return { ok: false, reason: `metadata does not match the current ${label} pin` };
     }
     const files = metadata.files ?? {};
-    if (!files[`cpu/${pin.binaryName}`]) {
-      return { ok: false, reason: 'the CPU build is missing from the metadata' };
+    for (const variant of required) {
+      if (!files[`${variant}/${pin.binaryName}`]) {
+        return {
+          ok: false,
+          reason: `the ${variant.toUpperCase()} build is missing from the metadata`,
+        };
+      }
     }
     // Only shipped variants may be packaged; an older build with other variants (such as the
     // evaluated CUDA build and its cuBLAS DLLs) is not reused.
     const unshipped = Object.keys(files).find((file) => {
       const folder = file.includes('/') ? file.slice(0, file.indexOf('/')) : null;
-      return folder !== null && !VOXPOCKET_VARIANTS.includes(folder);
+      return folder !== null && !variants.includes(folder);
     });
     if (unshipped) {
       return {
@@ -299,19 +290,109 @@ export function verifyPreparedVoxpocket(cacheDir, { target, pin }) {
   }
 }
 
-/** The newest verified VoxPocket build for this pin under `cacheRoot`, if any. */
-export function findPreparedVoxpocket(cacheRoot, { target, pin }) {
-  const dir = path.join(cacheRoot, 'tools', VOXPOCKET_TOOL);
+/** The newest verified build of `tool` for this pin under `cacheRoot`, if any. */
+function findPreparedNativeBuild(cacheRoot, options) {
+  const dir = path.join(cacheRoot, 'tools', options.tool);
   if (!fs.existsSync(dir)) return null;
-  const prefix = `${safeSegment(pin.version)}-`;
+  const prefix = `${safeSegment(options.pin.version)}-`;
   const candidates = fs
     .readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name.startsWith(prefix))
     .map((entry) => path.join(dir, entry.name))
     .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
   for (const candidate of candidates) {
-    const verified = verifyPreparedVoxpocket(candidate, { target, pin });
+    const verified = verifyPreparedNativeBuild(candidate, options);
     if (verified.ok) return verified;
   }
   return null;
+}
+
+export const VOXPOCKET_TOOL = 'voxpocket';
+/** Build variants, each in its own folder. Only the CPU build ships today. */
+export const VOXPOCKET_VARIANTS = /** @type {const} */ (['cpu']);
+const voxpocketOptions = {
+  tool: VOXPOCKET_TOOL,
+  label: 'VoxPocket',
+  variants: VOXPOCKET_VARIANTS,
+  required: ['cpu'],
+};
+
+export function voxpocketBuildInputs(pin, cmakeArgs) {
+  return {
+    upstreamCommit: pin.upstreamCommit,
+    patchSha256: pin.patchSha256,
+    jsonSha256: pin.jsonTarball.sha256,
+    cmakeSha256: pin.buildTools.cmake.sha256,
+    ninjaSha256: pin.buildTools.ninja.sha256,
+    cmakeArgs,
+  };
+}
+
+export function voxpocketCacheDirectory(cacheRoot, pin, buildInputs) {
+  return nativeBuildCacheDirectory(cacheRoot, VOXPOCKET_TOOL, pin, buildInputs);
+}
+
+export function writeVoxpocketMetadata(cacheDir, { target, pin, buildInputs, build }) {
+  return writeNativeBuildMetadata(cacheDir, {
+    ...voxpocketOptions,
+    target,
+    pin,
+    buildInputs,
+    build,
+  });
+}
+
+export function verifyPreparedVoxpocket(cacheDir, { target, pin }) {
+  return verifyPreparedNativeBuild(cacheDir, { ...voxpocketOptions, target, pin });
+}
+
+export function findPreparedVoxpocket(cacheRoot, { target, pin }) {
+  return findPreparedNativeBuild(cacheRoot, { ...voxpocketOptions, target, pin });
+}
+
+/**
+ * whisper.cpp `whisper-cli`: a portable CPU build that always ships, and a Vulkan build the
+ * server selects automatically when a suitable GPU is present (falling back to CPU).
+ */
+export const WHISPER_TOOL = 'whisper';
+export const WHISPER_VARIANTS = /** @type {const} */ (['cpu', 'vulkan']);
+const whisperOptions = {
+  tool: WHISPER_TOOL,
+  label: 'whisper.cpp',
+  variants: WHISPER_VARIANTS,
+  required: WHISPER_VARIANTS,
+};
+
+export function whisperBuildInputs(pin, cmakeArgs) {
+  return {
+    upstreamCommit: pin.upstreamCommit,
+    cmakeSha256: pin.buildTools.cmake.sha256,
+    ninjaSha256: pin.buildTools.ninja.sha256,
+    vulkanBuildTools: Object.fromEntries(
+      pin.vulkanBuildTools.map((tool) => [tool.archiveName, tool.sha256]),
+    ),
+    cmakeArgs,
+  };
+}
+
+export function whisperCacheDirectory(cacheRoot, pin, buildInputs) {
+  return nativeBuildCacheDirectory(cacheRoot, WHISPER_TOOL, pin, buildInputs);
+}
+
+export function writeWhisperMetadata(cacheDir, { target, pin, buildInputs, build }) {
+  return writeNativeBuildMetadata(cacheDir, {
+    ...whisperOptions,
+    target,
+    pin,
+    buildInputs,
+    build,
+  });
+}
+
+export function verifyPreparedWhisper(cacheDir, { target, pin }) {
+  return verifyPreparedNativeBuild(cacheDir, { ...whisperOptions, target, pin });
+}
+
+export function findPreparedWhisper(cacheRoot, { target, pin }) {
+  return findPreparedNativeBuild(cacheRoot, { ...whisperOptions, target, pin });
 }

@@ -3,7 +3,8 @@
 //! Subcommands:
 //! - `sensevoice`:   SenseVoiceSmall INT8 CPU ASR via native `sherpa-onnx-c-api` DLL.
 //! - `diarize`:      Pyannote 3 INT8 + CAM++ CPU speaker diarization via native `sherpa-onnx-c-api` DLL.
-//! - `whisper-cuda`: Whisper Large v3 Turbo Q5_0 CUDA ASR via native `whisper-cli`.
+//! - `whisper`:     Whisper Large v3 Turbo Q5_0 ASR via native `whisper-cli` (CPU or Vulkan build).
+//! - `gpu-devices`: Lists the Vulkan GPU devices, for automatic backend selection.
 //!
 //! Reuses Kator's standalone hardening contract:
 //! - Mandatory 64-hex SHA-256 verification of all model/token artifacts before loading.
@@ -12,6 +13,7 @@
 //! - Race-safe exclusive no-overwrite JSON publication (`fs::hard_link` + `fs::remove_file`).
 
 mod sherpa_ffi;
+mod vulkan_probe;
 
 use hound::{SampleFormat, WavReader};
 use libloading::{Library, Symbol};
@@ -219,7 +221,10 @@ fn publish_json_exclusive<T: Serialize>(out_json: &Path, payload: &T) {
             std::process::exit(6);
         });
     }
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let stage = out_json.with_extension(format!("stage-{}-{nanos}.json", std::process::id()));
     let body = serde_json::to_string_pretty(payload).unwrap();
     fs::write(&stage, &body).unwrap_or_else(|e| {
@@ -258,15 +263,26 @@ fn parse_strict_f32(val: &str, name: &str, min: f32, max: f32) -> f32 {
     parsed
 }
 
-fn validate_segment_interval(start_ms: u64, end_ms: u64, audio_dur_ms: u64, prev_start_ms: u64) -> Result<(u64, u64), String> {
+fn validate_segment_interval(
+    start_ms: u64,
+    end_ms: u64,
+    audio_dur_ms: u64,
+    prev_start_ms: u64,
+) -> Result<(u64, u64), String> {
     if start_ms > audio_dur_ms || end_ms > audio_dur_ms {
-        return Err(format!("segment [{start_ms}, {end_ms}] exceeds audio_duration_ms={audio_dur_ms}"));
+        return Err(format!(
+            "segment [{start_ms}, {end_ms}] exceeds audio_duration_ms={audio_dur_ms}"
+        ));
     }
     if end_ms <= start_ms {
-        return Err(format!("non-positive segment interval [{start_ms}, {end_ms}]"));
+        return Err(format!(
+            "non-positive segment interval [{start_ms}, {end_ms}]"
+        ));
     }
     if start_ms < prev_start_ms {
-        return Err(format!("out-of-order segment start_ms={start_ms} < previous {prev_start_ms}"));
+        return Err(format!(
+            "out-of-order segment start_ms={start_ms} < previous {prev_start_ms}"
+        ));
     }
     Ok((start_ms, end_ms))
 }
@@ -283,7 +299,10 @@ fn resolve_sherpa_dll(cli_dll: Option<PathBuf>) -> PathBuf {
 
 fn load_sherpa_library(dll_path: &Path) -> (Option<Library>, Library) {
     // Pre-load sibling onnxruntime.dll so Windows binds to sherpa-onnx's own ORT rather than System32's older copy.
-    let sibling_ort = dll_path.parent().map(|p| p.join("onnxruntime.dll")).filter(|p| p.exists());
+    let sibling_ort = dll_path
+        .parent()
+        .map(|p| p.join("onnxruntime.dll"))
+        .filter(|p| p.exists());
     let ort_guard = sibling_ort.and_then(|p| unsafe { Library::new(&p).ok() });
     let lib = unsafe {
         Library::new(dll_path).unwrap_or_else(|e| {
@@ -329,7 +348,9 @@ fn run_sensevoice(args: &[String]) {
             "--output" => output = Some(PathBuf::from(next(&mut i, "--output"))),
             "--sherpa-dll" => sherpa_dll = Some(PathBuf::from(next(&mut i, "--sherpa-dll"))),
             "--language" => language = next(&mut i, "--language"),
-            "--threads" => threads = parse_strict_i32(&next(&mut i, "--threads"), "--threads", 1, 64),
+            "--threads" => {
+                threads = parse_strict_i32(&next(&mut i, "--threads"), "--threads", 1, 64)
+            }
             "--cancel-file" => cancel_file = Some(PathBuf::from(next(&mut i, "--cancel-file"))),
             other => {
                 eprintln!("ERROR: unknown CLI argument: {other}");
@@ -349,7 +370,10 @@ fn run_sensevoice(args: &[String]) {
     verify_sha256_cancellable("sensevoice", "model", &model, &model_sha, &cancel_file);
     verify_sha256_cancellable("sensevoice", "tokens", &tokens, &tokens_sha, &cancel_file);
     if output.exists() {
-        eprintln!("ERROR: output {:?} already exists; refusing to overwrite", output);
+        eprintln!(
+            "ERROR: output {:?} already exists; refusing to overwrite",
+            output
+        );
         std::process::exit(6);
     }
 
@@ -388,13 +412,19 @@ fn run_sensevoice(args: &[String]) {
 
     let (segments, load_s, infer_s) = unsafe {
         let create_rec: Symbol<CreateFn> = lib.get(b"SherpaOnnxCreateOfflineRecognizer\0").unwrap();
-        let destroy_rec: Symbol<DestroyFn> = lib.get(b"SherpaOnnxDestroyOfflineRecognizer\0").unwrap();
-        let create_stream: Symbol<CreateStreamFn> = lib.get(b"SherpaOnnxCreateOfflineStream\0").unwrap();
-        let destroy_stream: Symbol<DestroyFn> = lib.get(b"SherpaOnnxDestroyOfflineStream\0").unwrap();
-        let accept_wav: Symbol<AcceptWavFn> = lib.get(b"SherpaOnnxAcceptWaveformOffline\0").unwrap();
+        let destroy_rec: Symbol<DestroyFn> =
+            lib.get(b"SherpaOnnxDestroyOfflineRecognizer\0").unwrap();
+        let create_stream: Symbol<CreateStreamFn> =
+            lib.get(b"SherpaOnnxCreateOfflineStream\0").unwrap();
+        let destroy_stream: Symbol<DestroyFn> =
+            lib.get(b"SherpaOnnxDestroyOfflineStream\0").unwrap();
+        let accept_wav: Symbol<AcceptWavFn> =
+            lib.get(b"SherpaOnnxAcceptWaveformOffline\0").unwrap();
         let decode_stream: Symbol<DecodeFn> = lib.get(b"SherpaOnnxDecodeOfflineStream\0").unwrap();
         let get_res: Symbol<GetResFn> = lib.get(b"SherpaOnnxGetOfflineStreamResult\0").unwrap();
-        let destroy_res: Symbol<DestroyResFn> = lib.get(b"SherpaOnnxDestroyOfflineRecognizerResult\0").unwrap();
+        let destroy_res: Symbol<DestroyResFn> = lib
+            .get(b"SherpaOnnxDestroyOfflineRecognizerResult\0")
+            .unwrap();
 
         let rec = create_rec(&cfg);
         if rec.is_null() {
@@ -440,7 +470,10 @@ fn run_sensevoice(args: &[String]) {
 
             let res_ref = &*res_ptr;
             let raw_text = if !res_ref.text.is_null() {
-                CStr::from_ptr(res_ref.text).to_string_lossy().trim().to_string()
+                CStr::from_ptr(res_ref.text)
+                    .to_string_lossy()
+                    .trim()
+                    .to_string()
             } else {
                 String::new()
             };
@@ -458,11 +491,12 @@ fn run_sensevoice(args: &[String]) {
             destroy_stream(stream);
 
             if !raw_text.is_empty() {
-                let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap_or_else(|e| {
-                    destroy_rec(rec);
-                    eprintln!("ERROR: malformed JSON from sherpa-onnx recognizer: {e}");
-                    std::process::exit(5);
-                });
+                let parsed: serde_json::Value =
+                    serde_json::from_str(&raw_json).unwrap_or_else(|e| {
+                        destroy_rec(rec);
+                        eprintln!("ERROR: malformed JSON from sherpa-onnx recognizer: {e}");
+                        std::process::exit(5);
+                    });
                 let lang = parsed
                     .get("lang")
                     .and_then(|v| v.as_str())
@@ -580,8 +614,12 @@ fn run_diarize(args: &[String]) {
             "--input" => input = Some(PathBuf::from(next(&mut i, "--input"))),
             "--output" => output = Some(PathBuf::from(next(&mut i, "--output"))),
             "--sherpa-dll" => sherpa_dll = Some(PathBuf::from(next(&mut i, "--sherpa-dll"))),
-            "--threads" => threads = parse_strict_i32(&next(&mut i, "--threads"), "--threads", 1, 64),
-            "--threshold" => threshold = parse_strict_f32(&next(&mut i, "--threshold"), "--threshold", 0.05, 1.5),
+            "--threads" => {
+                threads = parse_strict_i32(&next(&mut i, "--threads"), "--threads", 1, 64)
+            }
+            "--threshold" => {
+                threshold = parse_strict_f32(&next(&mut i, "--threshold"), "--threshold", 0.05, 1.5)
+            }
             "--cancel-file" => cancel_file = Some(PathBuf::from(next(&mut i, "--cancel-file"))),
             other => {
                 eprintln!("ERROR: unknown CLI argument: {other}");
@@ -601,7 +639,10 @@ fn run_diarize(args: &[String]) {
     verify_sha256_cancellable("diarize", "seg-model", &seg_model, &seg_sha, &cancel_file);
     verify_sha256_cancellable("diarize", "emb-model", &emb_model, &emb_sha, &cancel_file);
     if output.exists() {
-        eprintln!("ERROR: output {:?} already exists; refusing to overwrite", output);
+        eprintln!(
+            "ERROR: output {:?} already exists; refusing to overwrite",
+            output
+        );
         std::process::exit(6);
     }
 
@@ -612,11 +653,13 @@ fn run_diarize(args: &[String]) {
     let t_ld = Instant::now();
     let (_ort_guard, lib) = load_sherpa_library(&dll_path);
 
-    type CreateDiarFn = unsafe extern "C" fn(*const SherpaOnnxOfflineSpeakerDiarizationConfig) -> *const c_void;
+    type CreateDiarFn =
+        unsafe extern "C" fn(*const SherpaOnnxOfflineSpeakerDiarizationConfig) -> *const c_void;
     type DestroyDiarFn = unsafe extern "C" fn(*const c_void);
     type ProcessFn = unsafe extern "C" fn(*const c_void, *const f32, i32) -> *const c_void;
     type GetNumSegFn = unsafe extern "C" fn(*const c_void) -> i32;
-    type SortSegFn = unsafe extern "C" fn(*const c_void) -> *const SherpaOnnxOfflineSpeakerDiarizationSegment;
+    type SortSegFn =
+        unsafe extern "C" fn(*const c_void) -> *const SherpaOnnxOfflineSpeakerDiarizationSegment;
     type DestroySegFn = unsafe extern "C" fn(*const SherpaOnnxOfflineSpeakerDiarizationSegment);
     type DestroyResFn = unsafe extern "C" fn(*const c_void);
 
@@ -640,13 +683,27 @@ fn run_diarize(args: &[String]) {
     cfg.min_duration_off = 0.50;
 
     let (segments, speakers, load_s, infer_s) = unsafe {
-        let create_sd: Symbol<CreateDiarFn> = lib.get(b"SherpaOnnxCreateOfflineSpeakerDiarization\0").unwrap();
-        let destroy_sd: Symbol<DestroyDiarFn> = lib.get(b"SherpaOnnxDestroyOfflineSpeakerDiarization\0").unwrap();
-        let process: Symbol<ProcessFn> = lib.get(b"SherpaOnnxOfflineSpeakerDiarizationProcess\0").unwrap();
-        let get_n: Symbol<GetNumSegFn> = lib.get(b"SherpaOnnxOfflineSpeakerDiarizationResultGetNumSegments\0").unwrap();
-        let sort_seg: Symbol<SortSegFn> = lib.get(b"SherpaOnnxOfflineSpeakerDiarizationResultSortByStartTime\0").unwrap();
-        let destroy_seg: Symbol<DestroySegFn> = lib.get(b"SherpaOnnxOfflineSpeakerDiarizationDestroySegment\0").unwrap();
-        let destroy_res: Symbol<DestroyResFn> = lib.get(b"SherpaOnnxOfflineSpeakerDiarizationDestroyResult\0").unwrap();
+        let create_sd: Symbol<CreateDiarFn> = lib
+            .get(b"SherpaOnnxCreateOfflineSpeakerDiarization\0")
+            .unwrap();
+        let destroy_sd: Symbol<DestroyDiarFn> = lib
+            .get(b"SherpaOnnxDestroyOfflineSpeakerDiarization\0")
+            .unwrap();
+        let process: Symbol<ProcessFn> = lib
+            .get(b"SherpaOnnxOfflineSpeakerDiarizationProcess\0")
+            .unwrap();
+        let get_n: Symbol<GetNumSegFn> = lib
+            .get(b"SherpaOnnxOfflineSpeakerDiarizationResultGetNumSegments\0")
+            .unwrap();
+        let sort_seg: Symbol<SortSegFn> = lib
+            .get(b"SherpaOnnxOfflineSpeakerDiarizationResultSortByStartTime\0")
+            .unwrap();
+        let destroy_seg: Symbol<DestroySegFn> = lib
+            .get(b"SherpaOnnxOfflineSpeakerDiarizationDestroySegment\0")
+            .unwrap();
+        let destroy_res: Symbol<DestroyResFn> = lib
+            .get(b"SherpaOnnxOfflineSpeakerDiarizationDestroyResult\0")
+            .unwrap();
 
         let sd = create_sd(&cfg);
         if sd.is_null() {
@@ -676,7 +733,11 @@ fn run_diarize(args: &[String]) {
             std::process::exit(5);
         }
         let n = n_raw as usize;
-        let seg_ptr = if n > 0 { sort_seg(res) } else { std::ptr::null() };
+        let seg_ptr = if n > 0 {
+            sort_seg(res)
+        } else {
+            std::ptr::null()
+        };
         if n > 0 && seg_ptr.is_null() {
             destroy_res(res);
             destroy_sd(sd);
@@ -710,7 +771,12 @@ fn run_diarize(args: &[String]) {
         }
         destroy_res(res);
         destroy_sd(sd);
-        (out_segs, spk_set.into_iter().collect::<Vec<_>>(), load_s, infer_s)
+        (
+            out_segs,
+            spk_set.into_iter().collect::<Vec<_>>(),
+            load_s,
+            infer_s,
+        )
     };
 
     if is_cancelled(&cancel_file) {
@@ -748,10 +814,10 @@ fn run_diarize(args: &[String]) {
 }
 
 // =========================================================================
-// Subcommand 3: Whisper Large v3 Turbo Q5_0 CUDA via native whisper-cli
+// Subcommand 3: Whisper Large v3 Turbo Q5_0 via native whisper-cli (CPU or Vulkan build)
 // =========================================================================
 
-fn run_whisper_cuda(args: &[String]) {
+fn run_whisper(args: &[String]) {
     let mut model: Option<PathBuf> = None;
     let mut model_sha: Option<String> = None;
     let mut whisper_bin: Option<PathBuf> = None;
@@ -760,6 +826,8 @@ fn run_whisper_cuda(args: &[String]) {
     let mut language = "auto".to_string();
     let mut threads: i32 = 4;
     let mut cancel_file: Option<PathBuf> = None;
+    let mut backend: Option<String> = None;
+    let mut vulkan_device: Option<i32> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -774,11 +842,22 @@ fn run_whisper_cuda(args: &[String]) {
         match args[i].as_str() {
             "--model" => model = Some(PathBuf::from(next(&mut i, "--model"))),
             "--model-sha256" => model_sha = Some(next(&mut i, "--model-sha256").to_lowercase()),
+            "--backend" => backend = Some(next(&mut i, "--backend")),
+            "--vulkan-device" => {
+                vulkan_device = Some(parse_strict_i32(
+                    &next(&mut i, "--vulkan-device"),
+                    "--vulkan-device",
+                    0,
+                    63,
+                ))
+            }
             "--whisper-bin" => whisper_bin = Some(PathBuf::from(next(&mut i, "--whisper-bin"))),
             "--input" => input = Some(PathBuf::from(next(&mut i, "--input"))),
             "--output" => output = Some(PathBuf::from(next(&mut i, "--output"))),
             "--language" => language = next(&mut i, "--language"),
-            "--threads" => threads = parse_strict_i32(&next(&mut i, "--threads"), "--threads", 1, 64),
+            "--threads" => {
+                threads = parse_strict_i32(&next(&mut i, "--threads"), "--threads", 1, 64)
+            }
             "--cancel-file" => cancel_file = Some(PathBuf::from(next(&mut i, "--cancel-file"))),
             other => {
                 eprintln!("ERROR: unknown CLI argument: {other}");
@@ -791,29 +870,52 @@ fn run_whisper_cuda(args: &[String]) {
     let (Some(model), Some(model_sha), Some(whisper_bin), Some(input), Some(output)) =
         (model, model_sha, whisper_bin, input, output)
     else {
-        eprintln!("Usage: kator-speech-worker whisper-cuda --model <bin> --model-sha256 <hex> --whisper-bin <exe> --input <wav> --output <json>");
+        eprintln!("Usage: kator-speech-worker whisper --backend <cpu|vulkan> [--vulkan-device N] --model <bin> --model-sha256 <hex> --whisper-bin <exe> --input <wav> --output <json>");
         std::process::exit(2);
     };
+    // The backend is the build the caller chose; a Vulkan run names the device it selected.
+    let backend = match (backend.as_deref(), vulkan_device) {
+        (Some("cpu"), None) => "cpu",
+        (Some("vulkan"), Some(_)) => "vulkan",
+        _ => {
+            eprintln!("ERROR: --backend must be cpu, or vulkan together with --vulkan-device");
+            std::process::exit(2);
+        }
+    };
 
-    verify_sha256_cancellable("whisper-cuda", "model", &model, &model_sha, &cancel_file);
+    verify_sha256_cancellable("whisper", "model", &model, &model_sha, &cancel_file);
     if output.exists() {
-        eprintln!("ERROR: output {:?} already exists; refusing to overwrite", output);
+        eprintln!(
+            "ERROR: output {:?} already exists; refusing to overwrite",
+            output
+        );
         std::process::exit(6);
     }
 
-    let (samples, sr) = read_mono_16k_wav(&input, &cancel_file, "whisper-cuda");
+    let (samples, sr) = read_mono_16k_wav(&input, &cancel_file, "whisper");
     let audio_dur_ms = ((samples.len() as f64 / sr as f64) * 1000.0).round() as u64;
     drop(samples);
 
     let parent = output.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).expect("create out parent");
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    let stage_dir = parent.join(format!(".kator-speech-stage-{}-{nanos}", std::process::id()));
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let stage_dir = parent.join(format!(
+        ".kator-speech-stage-{}-{nanos}",
+        std::process::id()
+    ));
     fs::create_dir_all(&stage_dir).expect("create stage dir");
     let out_prefix = stage_dir.join("whisper_out");
 
     let t0 = Instant::now();
-    let child = Command::new(&whisper_bin)
+    let mut command = Command::new(&whisper_bin);
+    if let Some(device) = vulkan_device {
+        // ggml-vulkan initializes only this device (Vulkan enumeration order, as gpu-devices lists).
+        command.env("GGML_VK_VISIBLE_DEVICES", device.to_string());
+    }
+    let child = command
         .args([
             "-m",
             model.to_str().unwrap(),
@@ -875,7 +977,7 @@ fn run_whisper_cuda(args: &[String]) {
 
     if cancel_flag.load(Ordering::SeqCst) {
         let _ = fs::remove_dir_all(&stage_dir);
-        exit_cancelled("whisper-cuda", "inference");
+        exit_cancelled("whisper", "inference");
     }
     if !status.success() {
         let _ = fs::remove_dir_all(&stage_dir);
@@ -906,23 +1008,37 @@ fn run_whisper_cuda(args: &[String]) {
     let mut segments = Vec::new();
     let mut prev_start_ms: u64 = 0;
     for item in arr {
-        let txt = item.get("text").and_then(|s| s.as_str()).unwrap_or("").trim().to_string();
+        let txt = item
+            .get("text")
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         if txt.is_empty() {
             continue;
         }
-        let Some(from_ms) = item.get("offsets").and_then(|o| o.get("from")).and_then(|n| n.as_u64()) else {
+        let Some(from_ms) = item
+            .get("offsets")
+            .and_then(|o| o.get("from"))
+            .and_then(|n| n.as_u64())
+        else {
             eprintln!("ERROR: whisper-cli segment missing valid offsets.from");
             std::process::exit(5);
         };
-        let Some(to_ms_raw) = item.get("offsets").and_then(|o| o.get("to")).and_then(|n| n.as_u64()) else {
+        let Some(to_ms_raw) = item
+            .get("offsets")
+            .and_then(|o| o.get("to"))
+            .and_then(|n| n.as_u64())
+        else {
             eprintln!("ERROR: whisper-cli segment missing valid offsets.to");
             std::process::exit(5);
         };
         let to_ms = to_ms_raw.min(audio_dur_ms);
-        let (s_ms, e_ms) = validate_segment_interval(from_ms, to_ms, audio_dur_ms, prev_start_ms).unwrap_or_else(|e| {
-            eprintln!("ERROR: invalid whisper segment interval: {e}");
-            std::process::exit(5);
-        });
+        let (s_ms, e_ms) = validate_segment_interval(from_ms, to_ms, audio_dur_ms, prev_start_ms)
+            .unwrap_or_else(|e| {
+                eprintln!("ERROR: invalid whisper segment interval: {e}");
+                std::process::exit(5);
+            });
         prev_start_ms = s_ms;
         segments.push(TranscriptSegment {
             start_ms: s_ms,
@@ -937,8 +1053,8 @@ fn run_whisper_cuda(args: &[String]) {
     let rep = TranscriptDraftContract {
         schema_version: 1,
         contract: "kator-transcript-draft".to_string(),
-        engine: "whisper-large-v3-turbo-q5_0-cuda".to_string(),
-        device: "cuda".to_string(),
+        engine: format!("whisper-large-v3-turbo-q5_0-{backend}"),
+        device: backend.to_string(),
         audio_duration_ms: audio_dur_ms,
         load_s: 0.0,
         infer_s: (elapsed_s * 1000.0).round() / 1000.0,
@@ -961,7 +1077,7 @@ fn run_whisper_cuda(args: &[String]) {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: kator-speech-worker <sensevoice|diarize|whisper-cuda|--check-runtime> [options]");
+        eprintln!("Usage: kator-speech-worker <sensevoice|diarize|whisper|gpu-devices|--check-runtime> [options]");
         std::process::exit(2);
     }
     match args[1].as_str() {
@@ -974,9 +1090,19 @@ fn main() {
         }
         "sensevoice" => run_sensevoice(&args[2..]),
         "diarize" => run_diarize(&args[2..]),
-        "whisper-cuda" => run_whisper_cuda(&args[2..]),
+        "whisper" => run_whisper(&args[2..]),
+        "gpu-devices" => {
+            if args.len() != 2 {
+                eprintln!("ERROR: gpu-devices takes no additional arguments");
+                std::process::exit(2);
+            }
+            println!(
+                "{}",
+                serde_json::to_string(&vulkan_probe::probe()).expect("serialize gpu devices")
+            );
+        }
         other => {
-            eprintln!("ERROR: unknown subcommand '{other}' (expected sensevoice|diarize|whisper-cuda|--check-runtime)");
+            eprintln!("ERROR: unknown subcommand '{other}' (expected sensevoice|diarize|whisper|gpu-devices|--check-runtime)");
             std::process::exit(2);
         }
     }

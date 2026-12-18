@@ -16,6 +16,7 @@ import {
   type OcrWorkerProblem,
   type TtsWorkerProblem,
 } from '@kator/contracts';
+import { parseGpuDevicesReport, selectWhisperVulkanDevice } from './gpu-selection.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { mediaJobTimeoutMs } from './media-proxy.js';
 import { ocrPixelRegion, parseOcrRegion } from './ocr-region.js';
@@ -196,7 +197,13 @@ export interface LocalTaskSupervisorOptions {
   readonly speechWorkerBin?: string | undefined;
   readonly speechWorkerPrefixArgs?: readonly string[] | undefined;
   readonly sherpaDll?: string | undefined;
+  /** Test/development override: one whisper-cli build, always run as the CPU backend. */
   readonly whisperCliBin?: string | undefined;
+  /**
+   * Test override for the folders searched for whisper builds (`cpu/` and optional `vulkan/`;
+   * normally the packaged runtime's `workers/whisper`, then `build/runtime-deps/.../tools/whisper/*`).
+   */
+  readonly whisperRuntimeRoots?: readonly string[] | undefined;
   /** Test/development override for the native VoxPocket TTS binary. */
   readonly voxpocketBin?: string | undefined;
   readonly voxpocketPrefixArgs?: readonly string[] | undefined;
@@ -569,6 +576,26 @@ function parseWorkerOutput(
   return { cues, framesDecoded, ocrCalls };
 }
 
+interface SpawnResult {
+  readonly code: number | null;
+  readonly error: NodeJS.ErrnoException | null;
+  readonly timedOut: boolean;
+}
+
+/** whisper-cli builds next to each other: CPU always, Vulkan when packaged. */
+interface WhisperBuilds {
+  readonly cpu: string;
+  readonly vulkan?: string | undefined;
+}
+
+type WhisperAttempt =
+  | { readonly backend: 'vulkan'; readonly bin: string; readonly device: number }
+  | { readonly backend: 'cpu'; readonly bin: string };
+
+/** kator-speech-worker `whisper` exits 4 when whisper-cli cannot start and 5 when it fails. */
+const WHISPER_BACKEND_FAILURE_EXITS = new Set([4, 5]);
+const GPU_PROBE_TIMEOUT_MS = 15_000;
+
 export class LocalTaskSupervisor {
   readonly taskDir: string;
   readonly #workerBin: string | undefined;
@@ -577,6 +604,11 @@ export class LocalTaskSupervisor {
   readonly #speechWorkerPrefixArgs: readonly string[];
   readonly #sherpaDll: string | undefined;
   readonly #whisperCliBin: string | undefined;
+  readonly #whisperRuntimeRoots: readonly string[] | undefined;
+  /** The Vulkan device chosen once per process; null means the CPU build. */
+  #whisperGpu: Promise<{ readonly index: number } | null> | null = null;
+  /** Set after a Vulkan transcription fails; later runs go straight to the CPU build. */
+  #whisperVulkanFailed = false;
   readonly #voxpocketBin: string | undefined;
   readonly #voxpocketPrefixArgs: readonly string[];
   readonly #voxpocketRuntimeRoots: readonly string[] | undefined;
@@ -597,6 +629,7 @@ export class LocalTaskSupervisor {
     this.#speechWorkerPrefixArgs = options.speechWorkerPrefixArgs ?? [];
     this.#sherpaDll = options.sherpaDll;
     this.#whisperCliBin = options.whisperCliBin;
+    this.#whisperRuntimeRoots = options.whisperRuntimeRoots;
     this.#voxpocketBin = options.voxpocketBin;
     this.#voxpocketPrefixArgs = options.voxpocketPrefixArgs ?? [];
     this.#voxpocketRuntimeRoots = options.voxpocketRuntimeRoots;
@@ -1052,7 +1085,7 @@ export class LocalTaskSupervisor {
           readonly prefixArgs: readonly string[];
           readonly ffmpegBin: string;
           readonly sherpaDll?: string | undefined;
-          readonly whisperCliBin?: string | undefined;
+          readonly whisper?: WhisperBuilds | undefined;
         };
       }
     | { readonly ok: false; readonly problem: AsrWorkerProblem } {
@@ -1112,17 +1145,79 @@ export class LocalTaskSupervisor {
       };
     }
 
-    const whisperCandidates = [
-      this.#whisperCliBin,
-      process.env['KATOR_WHISPER_CLI_BINARY']?.trim(),
-      runtimeRoot ? path.join(runtimeRoot, 'workers', 'whisper-cli.exe') : undefined,
-    ].filter((value): value is string => Boolean(value));
-    const whisperCliBin = whisperCandidates.find((candidate) => isExecutableAvailable(candidate));
-    if (!whisperCliBin) return { ok: false, problem: 'whisper-cli-missing' };
+    const whisper = this.#resolveWhisperBuilds(runtimeRoot);
+    if (!whisper) return { ok: false, problem: 'whisper-cli-missing' };
     return {
       ok: true,
-      worker: { bin, prefixArgs: this.#speechWorkerPrefixArgs, ffmpegBin, whisperCliBin },
+      worker: { bin, prefixArgs: this.#speechWorkerPrefixArgs, ffmpegBin, whisper },
     };
+  }
+
+  /**
+   * The whisper-cli builds to use: a CPU build is required; a Vulkan build next to it is optional.
+   * An explicit single binary (option or KATOR_WHISPER_CLI_BINARY) always runs as the CPU backend.
+   */
+  #resolveWhisperBuilds(runtimeRoot: string | null): WhisperBuilds | null {
+    const exeName = process.platform === 'win32' ? 'whisper-cli.exe' : 'whisper-cli';
+    const single = this.#whisperCliBin ?? process.env['KATOR_WHISPER_CLI_BINARY']?.trim();
+    if (single) return isExecutableAvailable(single) ? { cpu: single } : null;
+    const preparedDir = path.resolve(
+      'build',
+      'runtime-deps',
+      `${process.platform}-${process.arch}`,
+      'tools',
+      'whisper',
+    );
+    const prepared = fs.existsSync(preparedDir)
+      ? fs
+          .readdirSync(preparedDir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => path.join(preparedDir, entry.name))
+          .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+      : [];
+    const roots = this.#whisperRuntimeRoots ?? [
+      ...(runtimeRoot ? [path.join(runtimeRoot, 'workers', 'whisper')] : []),
+      ...prepared,
+    ];
+    for (const root of roots) {
+      const cpu = path.join(root, 'cpu', exeName);
+      if (!isExecutableAvailable(cpu)) continue;
+      const vulkan = path.join(root, 'vulkan', exeName);
+      return isExecutableAvailable(vulkan) ? { cpu, vulkan } : { cpu };
+    }
+    return null;
+  }
+
+  /**
+   * Asks the speech worker once per process which Vulkan devices exist and picks one. Any failure
+   * (no driver, no vulkan-1.dll, a crash, a malformed report) selects the CPU build.
+   */
+  #whisperGpuDevice(worker: {
+    readonly bin: string;
+    readonly prefixArgs: readonly string[];
+  }): Promise<{ readonly index: number } | null> {
+    this.#whisperGpu ??= new Promise((resolve) => {
+      execFile(
+        worker.bin,
+        [...worker.prefixArgs, 'gpu-devices'],
+        {
+          env: workerEnvironment(),
+          windowsHide: true,
+          timeout: GPU_PROBE_TIMEOUT_MS,
+          maxBuffer: MAX_STDOUT_BYTES,
+          encoding: 'utf8',
+        },
+        (error, stdout) => {
+          if (error) {
+            resolve(null);
+            return;
+          }
+          const device = selectWhisperVulkanDevice(parseGpuDevicesReport(stdout));
+          resolve(device ? { index: device.index } : null);
+        },
+      );
+    });
+    return this.#whisperGpu;
   }
 
   #resolveAsrWorker(mode: AsrMode) {
@@ -1139,7 +1234,7 @@ export class LocalTaskSupervisor {
       readonly prefixArgs: readonly string[];
       readonly ffmpegBin: string;
       readonly sherpaDll?: string | undefined;
-      readonly whisperCliBin?: string | undefined;
+      readonly whisper?: WhisperBuilds | undefined;
     },
   ): Promise<AsrTaskOutcome> {
     let outcome: AsrTaskOutcome;
@@ -1178,7 +1273,7 @@ export class LocalTaskSupervisor {
       readonly prefixArgs: readonly string[];
       readonly ffmpegBin: string;
       readonly sherpaDll?: string | undefined;
-      readonly whisperCliBin?: string | undefined;
+      readonly whisper?: WhisperBuilds | undefined;
     },
   ): Promise<
     | { readonly kind: 'ok'; readonly output: AsrWorkerOutput }
@@ -1254,38 +1349,69 @@ export class LocalTaskSupervisor {
           '--cancel-file',
           cancelFile,
         );
-      } else {
-        workerArgs.push(
-          'whisper-cuda',
-          // The worker's flag is --whisper-bin (kator-speech-rs run_whisper_cuda).
-          '--whisper-bin',
-          worker.whisperCliBin!,
-          '--model',
-          request.model.model.path,
-          '--model-sha256',
-          request.model.model.sha256,
-          '--language',
-          language,
-          '--threads',
-          threads,
-          '--input',
-          wavPath,
-          '--output',
-          outputPath,
-          '--cancel-file',
-          cancelFile,
-        );
       }
 
-      const exit = await this.#spawnTracked(
-        record,
-        worker.bin,
-        workerArgs,
-        timeoutMs,
-        worker.sherpaDll ? [path.dirname(worker.sherpaDll)] : [],
-      );
-      if (cancellationRequested(record) || exit.code === 130) return { kind: 'cancelled' };
-      if (exit.timedOut) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
+      // Whisper runs on the chosen Vulkan device when there is one, and on the CPU build
+      // otherwise or when the GPU run fails. Cancellation and timeouts are never retried.
+      const attempts: WhisperAttempt[] = [];
+      if (request.model.id !== 'sensevoice-small') {
+        const whisper = worker.whisper!;
+        const gpu =
+          whisper.vulkan && !this.#whisperVulkanFailed
+            ? await this.#whisperGpuDevice(worker)
+            : null;
+        if (cancellationRequested(record)) return { kind: 'cancelled' };
+        if (gpu && whisper.vulkan) {
+          attempts.push({ backend: 'vulkan', bin: whisper.vulkan, device: gpu.index });
+        }
+        attempts.push({ backend: 'cpu', bin: whisper.cpu });
+      }
+
+      let exit: SpawnResult | null = null;
+      for (const attempt of attempts.length > 0 ? attempts : [null]) {
+        const args = [...workerArgs];
+        if (attempt) {
+          args.push(
+            'whisper',
+            '--backend',
+            attempt.backend,
+            ...(attempt.backend === 'vulkan' ? ['--vulkan-device', String(attempt.device)] : []),
+            '--whisper-bin',
+            attempt.bin,
+            '--model',
+            request.model.model.path,
+            '--model-sha256',
+            request.model.model.sha256,
+            '--language',
+            language,
+            '--threads',
+            threads,
+            '--input',
+            wavPath,
+            '--output',
+            outputPath,
+            '--cancel-file',
+            cancelFile,
+          );
+        }
+        await fsp.rm(outputPath, { force: true });
+        exit = await this.#spawnTracked(
+          record,
+          worker.bin,
+          args,
+          timeoutMs,
+          worker.sherpaDll ? [path.dirname(worker.sherpaDll)] : [],
+        );
+        if (cancellationRequested(record) || exit.code === 130) return { kind: 'cancelled' };
+        if (exit.timedOut) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
+        const backendFailed =
+          !exit.error && exit.code !== null && WHISPER_BACKEND_FAILURE_EXITS.has(exit.code);
+        if (attempt?.backend !== 'vulkan' || !backendFailed) break;
+        // whisper-cli itself failed on the GPU (driver, memory or shader problem): remember it
+        // for this process and transcribe on the CPU build instead.
+        this.#whisperVulkanFailed = true;
+      }
+      if (!exit) return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
       if (exit.error) {
         return {
           kind: 'failed',
@@ -1334,11 +1460,7 @@ export class LocalTaskSupervisor {
     args: readonly string[],
     timeoutMs: number,
     extraPathDirs: readonly string[] = [],
-  ): Promise<{
-    readonly code: number | null;
-    readonly error: NodeJS.ErrnoException | null;
-    readonly timedOut: boolean;
-  }> {
+  ): Promise<SpawnResult> {
     return new Promise((resolve) => {
       const env = workerEnvironment();
       if (extraPathDirs.length > 0) {
