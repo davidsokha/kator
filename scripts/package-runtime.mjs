@@ -231,6 +231,17 @@ function buildOcrWorker(workerPin) {
     path.join(crateDir, 'rust-toolchain.toml'),
     'The native OCR worker toolchain pin is missing',
   );
+  const binary = path.join(crateDir, 'target', 'release', workerPin.binaryName);
+  const cache = process.env.GITHUB_ACTIONS === 'true' && process.env.KATOR_CI_OCR_CACHE;
+  const cachedBinary = path.join(cacheRoot, 'ocr', workerPin.binaryName);
+  const digest = cachedBinary + '.sha256';
+  if (cache && fs.existsSync(cachedBinary) && fs.existsSync(digest)) {
+    if (fs.readFileSync(digest, 'utf8') === sha256File(cachedBinary)) {
+      console.log('Reusing verified OCR worker');
+      return cachedBinary;
+    }
+    console.warn('Cached OCR worker digest mismatch. Rebuilding from locked source.');
+  }
   const cargo = process.env['KATOR_CARGO_BINARY']?.trim() || 'cargo';
   const build = spawnSync(cargo, ['build', '--release', '--locked'], {
     cwd: crateDir,
@@ -242,8 +253,13 @@ function buildOcrWorker(workerPin) {
   if (build.status !== 0) {
     throw new Error(`The pinned native OCR worker build failed (exit ${String(build.status)})`);
   }
-  const binary = path.join(crateDir, 'target', 'release', workerPin.binaryName);
+
   requireFile(binary, 'The native OCR worker build did not produce its binary');
+  if (cache) {
+    fs.mkdirSync(path.dirname(cachedBinary), { recursive: true });
+    fs.copyFileSync(binary, cachedBinary);
+    fs.writeFileSync(digest, sha256File(binary));
+  }
   return binary;
 }
 
