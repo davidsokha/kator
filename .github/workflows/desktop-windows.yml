@@ -57,6 +57,8 @@ jobs:
             if ('cpu' -notin $manifest.$name.variants) { throw "Missing $name CPU runtime" }
           }
           if ('vulkan' -notin $manifest.whisperRuntime.variants) { throw 'Missing Whisper Vulkan runtime' }
+          if ('vulkan' -notin $manifest.voxpocketRuntime.variants) { throw 'Missing VoxPocket Vulkan runtime' }
+          Get-Item "$runtime/workers/voxpocket/pipe-v1" -ErrorAction Stop
           node scripts/verify-runtime.mjs $runtime
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4

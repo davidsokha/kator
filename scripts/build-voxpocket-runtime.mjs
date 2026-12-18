@@ -317,7 +317,16 @@ for (const license of ['Apache-2.0', 'MIT']) {
   fs.copyFileSync(source, path.join(cacheDir, `VULKAN-HEADERS-LICENSE.${license}.txt`));
 }
 fs.writeFileSync(path.join(cacheDir, 'pipe-v1'), '1');
-for (const variant of variants) smokeTest(path.join(cacheDir, variant, pin.binaryName));
+for (const variant of variants) {
+  if (
+    variant === 'vulkan' &&
+    !fs.existsSync(path.join(process.env.SystemRoot ?? 'C:/Windows', 'System32', 'vulkan-1.dll'))
+  ) {
+    console.warn('Skipping Vulkan startup on a host without the Vulkan loader.');
+    continue;
+  }
+  smokeTest(path.join(cacheDir, variant, pin.binaryName));
+}
 
 const metadata = writeVoxpocketMetadata(cacheDir, {
   target,
