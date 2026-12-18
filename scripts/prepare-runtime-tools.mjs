@@ -9,11 +9,7 @@ import {
   verifyPreparedTool,
   writeToolMetadata,
 } from './runtime-cache.mjs';
-import {
-  ensureVerifiedArchive,
-  extractZip,
-  findFile,
-} from './runtime-download.mjs';
+import { ensureVerifiedArchive, extractZip, findFile } from './runtime-download.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

@@ -269,7 +269,10 @@ export function verifyPreparedVoxpocket(cacheDir, { target, pin }) {
       return folder !== null && !VOXPOCKET_VARIANTS.includes(folder);
     });
     if (unshipped) {
-      return { ok: false, reason: `the build contains a variant that is not shipped: ${unshipped}` };
+      return {
+        ok: false,
+        reason: `the build contains a variant that is not shipped: ${unshipped}`,
+      };
     }
     const root = path.resolve(cacheDir);
     for (const [relativePath, digest] of Object.entries(files)) {

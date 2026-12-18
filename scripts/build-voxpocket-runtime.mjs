@@ -83,7 +83,9 @@ function run(command, commandArgs, options = {}) {
   });
   if (result.status !== 0) {
     const detail = options.capture ? `\n${result.stdout ?? ''}${result.stderr ?? ''}` : '';
-    throw new Error(`${command} ${commandArgs.join(' ')} failed (${String(result.status)})${detail}`);
+    throw new Error(
+      `${command} ${commandArgs.join(' ')} failed (${String(result.status)})${detail}`,
+    );
   }
   return result.stdout ?? '';
 }
@@ -130,8 +132,13 @@ function findVcRuntime(vcvars) {
     .pop();
   const dlls = {};
   for (const dll of VC_RUNTIME_DLLS) {
-    const found = redistDir ? findFile(path.join(redistDir, 'x64'), (name) => name.toLowerCase() === dll, 2, 0) : null;
-    if (!found) throw new Error(`Visual Studio's redistributable ${dll} was not found under ${String(redistDir)}.`);
+    const found = redistDir
+      ? findFile(path.join(redistDir, 'x64'), (name) => name.toLowerCase() === dll, 2, 0)
+      : null;
+    if (!found)
+      throw new Error(
+        `Visual Studio's redistributable ${dll} was not found under ${String(redistDir)}.`,
+      );
     dlls[dll] = found;
   }
   return dlls;
@@ -154,7 +161,12 @@ async function prepareBuildTools() {
 }
 
 async function prepareJsonSource() {
-  const archive = await ensureVerifiedArchive(pin.jsonTarball, downloadsDir, 'nlohmann/json', false);
+  const archive = await ensureVerifiedArchive(
+    pin.jsonTarball,
+    downloadsDir,
+    'nlohmann/json',
+    false,
+  );
   const jsonRoot = path.join(workRoot, 'json');
   const jsonSource = path.join(jsonRoot, 'json');
   if (!fs.existsSync(path.join(jsonSource, 'CMakeLists.txt'))) {
@@ -172,17 +184,27 @@ function prepareSource() {
   const patchPath = path.join(repoRoot, ...pin.patchRelativePath.split('/'));
   const patchSha = sha256File(patchPath);
   if (patchSha !== pin.patchSha256) {
-    throw new Error(`The VoxPocket Windows patch changed: expected ${pin.patchSha256}, got ${patchSha}.`);
+    throw new Error(
+      `The VoxPocket Windows patch changed: expected ${pin.patchSha256}, got ${patchSha}.`,
+    );
   }
   // Reuse a checkout that is already exactly the pinned commit plus the patch, so a rerun only
   // rebuilds what changed.
   if (fs.existsSync(path.join(sourceDir, '.git'))) {
     const head = spawnSync('git', ['-C', sourceDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
     const patched = spawnSync('git', ['-C', sourceDir, 'apply', '--reverse', '--check', patchPath]);
-    const untracked = spawnSync('git', ['-C', sourceDir, 'ls-files', '--others', '--exclude-standard'], {
-      encoding: 'utf8',
-    });
-    if (head.stdout?.trim() === pin.upstreamCommit && patched.status === 0 && !untracked.stdout?.trim()) {
+    const untracked = spawnSync(
+      'git',
+      ['-C', sourceDir, 'ls-files', '--others', '--exclude-standard'],
+      {
+        encoding: 'utf8',
+      },
+    );
+    if (
+      head.stdout?.trim() === pin.upstreamCommit &&
+      patched.status === 0 &&
+      !untracked.stdout?.trim()
+    ) {
       console.log('Reusing the pinned, patched VoxCPM.cpp checkout.');
       return;
     }
@@ -245,7 +267,9 @@ function buildVariant(variant, { vcvars, cmakeBin, ninjaDir, jsonSource }) {
 
 /** Runs `--help` with a System32-only PATH, so the staged DLLs must be self-sufficient. */
 function smokeTest(exe) {
-  const isolatedPath = [path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32')].join(';');
+  const isolatedPath = [path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32')].join(
+    ';',
+  );
   const result = spawnSync(exe, ['--help'], {
     encoding: 'utf8',
     env: { SystemRoot: process.env['SystemRoot'], PATH: isolatedPath },
@@ -297,15 +321,29 @@ for (const variant of variants) {
   }
 }
 for (const [sourceRelative, stagedName] of pin.licenseFiles) {
-  fs.copyFileSync(path.join(repoRoot, ...sourceRelative.split('/')), path.join(cacheDir, stagedName));
+  fs.copyFileSync(
+    path.join(repoRoot, ...sourceRelative.split('/')),
+    path.join(cacheDir, stagedName),
+  );
 }
 // Licenses of the code compiled into voxcpm_tts (docs/research/voxpocket-khmer/license-review.md).
 // cpp-httplib is only used by the upstream server example, which is not built.
-fs.copyFileSync(path.join(sourceDir, 'third_party', 'ggml', 'LICENSE'), path.join(cacheDir, 'GGML-LICENSE.txt'));
-fs.copyFileSync(path.join(jsonSource, 'LICENSE.MIT'), path.join(cacheDir, 'NLOHMANN-JSON-LICENSE.MIT.txt'));
+fs.copyFileSync(
+  path.join(sourceDir, 'third_party', 'ggml', 'LICENSE'),
+  path.join(cacheDir, 'GGML-LICENSE.txt'),
+);
+fs.copyFileSync(
+  path.join(jsonSource, 'LICENSE.MIT'),
+  path.join(cacheDir, 'NLOHMANN-JSON-LICENSE.MIT.txt'),
+);
 {
-  const header = fs.readFileSync(path.join(sourceDir, 'third_party', 'miniaudio', 'miniaudio.h'), 'utf8');
-  const start = header.lastIndexOf('This software is available as a choice of the following licenses');
+  const header = fs.readFileSync(
+    path.join(sourceDir, 'third_party', 'miniaudio', 'miniaudio.h'),
+    'utf8',
+  );
+  const start = header.lastIndexOf(
+    'This software is available as a choice of the following licenses',
+  );
   const end = header.indexOf('*/', start);
   if (start < 0 || end < 0) throw new Error('Could not find the license block in miniaudio.h.');
   fs.writeFileSync(
@@ -332,7 +370,10 @@ const metadata = writeVoxpocketMetadata(cacheDir, {
   },
 });
 const verified = verifyPreparedVoxpocket(cacheDir, { target, pin });
-if (!verified.ok) throw new Error(`The staged VoxPocket runtime failed verification: ${verified.reason}`);
+if (!verified.ok)
+  throw new Error(`The staged VoxPocket runtime failed verification: ${verified.reason}`);
 
-console.log(`Built VoxPocket runtime ${pin.version} (${metadata.variants.join(', ')}) at ${cacheDir}`);
+console.log(
+  `Built VoxPocket runtime ${pin.version} (${metadata.variants.join(', ')}) at ${cacheDir}`,
+);
 for (const [file, digest] of Object.entries(metadata.files)) console.log(`  ${digest}  ${file}`);

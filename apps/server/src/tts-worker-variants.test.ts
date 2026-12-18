@@ -69,7 +69,10 @@ describe('VoxPocket runtime lookup', () => {
       });
       const outcome = await handle.settled;
       expect(outcome.ok).toBe(true);
-      const calls = fs.readFileSync(path.join(runtime.root, 'calls.log'), 'utf8').trim().split('\n');
+      const calls = fs
+        .readFileSync(path.join(runtime.root, 'calls.log'), 'utf8')
+        .trim()
+        .split('\n');
       expect(calls).toEqual(['cpu cpu']);
     } finally {
       await tasks.close();

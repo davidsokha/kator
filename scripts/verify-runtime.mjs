@@ -235,7 +235,9 @@ function verifyVoxpocketVariants(runtime) {
     throw new Error('The bundled VoxPocket runtime has no CPU build');
   }
   for (const variant of runtime.variants) {
-    const binaryPath = requireInside(`${runtime.rootRelativePath}/${variant}/${runtime.binaryName}`);
+    const binaryPath = requireInside(
+      `${runtime.rootRelativePath}/${variant}/${runtime.binaryName}`,
+    );
     const check = spawnSync(binaryPath, ['--help'], {
       env: controlledEnv,
       encoding: 'utf8',

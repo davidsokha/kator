@@ -50,7 +50,9 @@ export async function ensureVerifiedArchive(pin, downloadsDir, label, force) {
     console.log(`Using verified cached ${pin.archiveName}`);
     return archive;
   }
-  console.log(`Downloading ${label}${pin.version ? ` ${pin.version}` : ''} (${pin.archiveName})...`);
+  console.log(
+    `Downloading ${label}${pin.version ? ` ${pin.version}` : ''} (${pin.archiveName})...`,
+  );
   await downloadVerified(pin.url, archive, pin.sha256);
   return archive;
 }
