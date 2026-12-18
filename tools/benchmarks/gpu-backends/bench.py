@@ -52,7 +52,10 @@ FFMPEG = BUILD / "runtime-deps" / "win32-x64" / "tools" / "ffmpeg"
 
 
 def voxpocket_root() -> Path:
-    roots = sorted((BUILD / "runtime-deps" / "win32-x64" / "tools" / "voxpocket").glob("0.2.0-*"))
+    """The shipped CPU build from scripts/build-voxpocket-runtime.mjs (newest)."""
+    roots = sorted((p.parent.parent for p in
+                    (BUILD / "runtime-deps" / "win32-x64" / "tools" / "voxpocket").glob("0.2.0-*/cpu/voxcpm_tts.exe")),
+                   key=lambda p: p.stat().st_mtime)
     if not roots:
         raise SystemExit("Run scripts/build-voxpocket-runtime.mjs first.")
     return roots[-1]
@@ -63,7 +66,7 @@ def tts_variant(name: str) -> tuple[Path, str, dict[str, str]]:
     if name == "cpu":
         return voxpocket_root() / "cpu" / "voxcpm_tts.exe", "cpu", {}
     if name == "cuda":
-        return voxpocket_root() / "cuda" / "voxcpm_tts.exe", "cuda", {}
+        return BUILD / "gpu-bench" / "dist" / "voxcpm-cuda" / "voxcpm_tts.exe", "cuda", {}
     vk = BUILD / "gpu-bench" / "dist" / "voxcpm-vulkan" / "voxcpm_tts.exe"
     if name == "vulkan":
         return vk, "vulkan", {"GGML_VK_VISIBLE_DEVICES": nvidia_vk_index()}
@@ -80,8 +83,7 @@ def asr_variant(name: str) -> tuple[Path, list[str], dict[str, str]]:
     if name == "cuda":
         return dist / "whisper-cuda" / "whisper-cli.exe", [], {}
     if name == "cuda124":
-        exe = next((BUILD / "runtime-deps" / "win32-x64" / "tools" / "whisperCpp").rglob("whisper-cli.exe"))
-        return exe, [], {}
+        return dist / "whisper-cuda124-official" / "whisper-cli.exe", [], {}
     if name == "vulkan":
         return dist / "whisper-vulkan" / "whisper-cli.exe", [], {"GGML_VK_VISIBLE_DEVICES": nvidia_vk_index()}
     if name == "vulkan-amd":
@@ -450,15 +452,14 @@ def zip_size(path: Path, name: str) -> int:
 def sizes() -> dict[str, object]:
     vox = voxpocket_root()
     dist = BUILD / "gpu-bench" / "dist"
-    whisper124 = next((BUILD / "runtime-deps" / "win32-x64" / "tools" / "whisperCpp").glob("*"))
     targets = {
         "tts-cpu": vox / "cpu",
-        "tts-cuda": vox / "cuda",
+        "tts-cuda": dist / "voxcpm-cuda",
         "tts-vulkan": dist / "voxcpm-vulkan",
         "asr-cpu": dist / "whisper-cpu",
         "asr-vulkan": dist / "whisper-vulkan",
         "asr-cuda13": dist / "whisper-cuda",
-        "asr-cuda124-official": whisper124,
+        "asr-cuda124-official": dist / "whisper-cuda124-official",
     }
     result = {}
     for name, path in targets.items():

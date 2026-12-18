@@ -34,14 +34,15 @@ shaderc 2026.5 cannot build ggml 0.9.7's Vulkan shaders (its optimizer rejects a
 
 ## Reproduce (Windows x64, VS 2022 C++, CUDA 13.x)
 
-`scripts/build-voxpocket-runtime.mjs` (the CPU + CUDA TTS build with checksum-pinned CMake and
-Ninja) lands with the voice-runtime packaging change on branch `t3/asr-khmer-voice-priority`, not
-in this PR. This PR preserves the measurements and harness; the first step below needs that
-script until it reaches `main`.
+`scripts/build-voxpocket-runtime.mjs` (the shipped CPU voice build, the pinned and patched
+VoxCPM.cpp checkout, and checksum-pinned CMake and Ninja) lands with the CPU-only voice runtime
+packaging PR, not in this one; the first step below needs it until it reaches `main`. Production
+does not ship CUDA, so the measured CUDA voice build (`voxcpm-cuda`) and the official whisper.cpp
+CUDA 12.4 archive (`whisper-cuda124-official`) are research targets of `build.mjs`.
 
 ```powershell
-node scripts/build-voxpocket-runtime.mjs                      # CPU + CUDA TTS, verified tools
-node tools/benchmarks/gpu-backends/build.mjs                  # Vulkan TTS, whisper CPU/Vulkan/CUDA 13
+node scripts/build-voxpocket-runtime.mjs                      # CPU TTS, pinned checkout, verified tools
+node tools/benchmarks/gpu-backends/build.mjs                  # Vulkan + CUDA TTS, whisper CPU/Vulkan/CUDA 13/CUDA 12.4
 $py = '<python 3.11 with numpy, soundfile, psutil>'
 & $py -I tools/benchmarks/gpu-backends/bench.py sizes
 & $py -I tools/benchmarks/gpu-backends/bench.py tts cpu cuda vulkan vulkan-amd

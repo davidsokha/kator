@@ -6,15 +6,20 @@
  *
  * Prerequisites (all outside Git):
  * - `node scripts/build-voxpocket-runtime.mjs` has run (pinned, patched VoxCPM.cpp checkout in
- *   build/vox/src, verified CMake/Ninja in build/vox/tools, CPU and CUDA builds).
+ *   build/vox/src, verified CMake/Ninja in build/vox/tools, and the shipped CPU build).
  * - A scoped Vulkan build environment in build/vk-env (see README.md): conda-forge shaderc 2026.5,
  *   libvulkan-headers 1.4.370.0 and libvulkan-loader 1.4.370.0 (import library only; binaries use
  *   the GPU driver's vulkan-1.dll at run time).
  * - Visual Studio 2022 C++ and CUDA Toolkit 13.x for the CUDA variants.
  *
- *   node tools/benchmarks/gpu-backends/build.mjs [voxcpm-vulkan|whisper-cpu|whisper-vulkan|whisper-cuda ...]
+ * `voxcpm-cuda` rebuilds the CUDA voxcpm_tts that was measured, with the flags the voice runtime
+ * script used before production dropped its CUDA variant. `whisper-cuda124-official` fetches the
+ * official whisper.cpp b5907 CUDA 12.4 release archive, checksum-verified.
+ *
+ *   node tools/benchmarks/gpu-backends/build.mjs [voxcpm-vulkan|voxcpm-cuda|whisper-cpu|whisper-vulkan|whisper-cuda|whisper-cuda124-official ...]
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,6 +61,32 @@ const WHISPER_COMMON = [
   '-DWHISPER_SDL2=OFF',
   '-DWHISPER_CURL=OFF',
 ];
+// Exactly the measured CUDA voxcpm_tts configuration (scripts/build-voxpocket-runtime.mjs before
+// production became CPU-only), so the existing build/vox/cuda tree is reused unchanged.
+const VOXCPM_MEASURED_CUDA = [
+  '-G',
+  'Ninja',
+  '-DCMAKE_BUILD_TYPE=Release',
+  '-DBUILD_SHARED_LIBS=OFF',
+  '-DVOXCPM_BUILD_TESTS=OFF',
+  '-DVOXCPM_BUILD_BENCHMARK=OFF',
+  '-DVOXCPM_ENABLE_MP3=OFF',
+  '-DVOXCPM_ENABLE_OPUS=OFF',
+  '-DGGML_CCACHE=OFF',
+  '-DVOXCPM_NATIVE=OFF',
+  '-DGGML_AVX=ON',
+  '-DGGML_AVX2=ON',
+  '-DGGML_FMA=ON',
+  '-DGGML_F16C=ON',
+  '-DGGML_BMI2=ON',
+  '-DVOXCPM_CUDA=ON',
+  '-DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;120-real;120-virtual',
+];
+// Official whisper.cpp b5907 CUDA 12.4 build, as measured (bundles CUDA 12.4 runtime + cuBLAS).
+const WHISPER_CUDA124 = {
+  url: 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cuda-12.4.0-x64.zip',
+  sha256: '34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039',
+};
 const CUDA_ARCHS = '-DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;120-real;120-virtual';
 
 function vulkanArgs() {
@@ -82,6 +113,14 @@ const TARGETS = {
     target: 'voxcpm_tts',
     exe: 'voxcpm_tts.exe',
     extraDlls: [],
+  },
+  'voxcpm-cuda': {
+    source: () => build('vox', 'src'),
+    buildDir: build('vox', 'cuda'),
+    args: () => VOXCPM_MEASURED_CUDA,
+    target: 'voxcpm_tts',
+    exe: 'voxcpm_tts.exe',
+    extraDlls: ['cublas64_13.dll', 'cublasLt64_13.dll'],
   },
   'whisper-cpu': {
     source: whisperSource,
@@ -197,8 +236,47 @@ function vcRuntime(vcvars) {
   });
 }
 
+/** Downloads and checksum-verifies the official CUDA 12.4 archive, then stages its bin folder. */
+async function stageWhisperCuda124() {
+  const dist = build('gpu-bench', 'dist', 'whisper-cuda124-official');
+  const archive = build('gpu-bench', 'downloads', path.basename(WHISPER_CUDA124.url));
+  fs.mkdirSync(path.dirname(archive), { recursive: true });
+  const digest = () => createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+  if (!fs.existsSync(archive) || digest() !== WHISPER_CUDA124.sha256) {
+    console.log(`== Downloading ${WHISPER_CUDA124.url}`);
+    const response = await fetch(WHISPER_CUDA124.url, { redirect: 'follow' });
+    if (!response.ok) throw new Error(`Download failed (${String(response.status)})`);
+    fs.writeFileSync(archive, Buffer.from(await response.arrayBuffer()));
+  }
+  if (digest() !== WHISPER_CUDA124.sha256) {
+    fs.rmSync(archive, { force: true });
+    throw new Error('The whisper.cpp CUDA 12.4 archive does not match its pinned SHA-256.');
+  }
+  const extract = build('gpu-bench', 'downloads', 'whisper-cuda124-extract');
+  fs.rmSync(extract, { recursive: true, force: true });
+  fs.mkdirSync(extract, { recursive: true });
+  // Windows' bsdtar reads zip; a GNU tar earlier on PATH (Git Bash) would treat E: as a host.
+  const tar = path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe');
+  run(tar, ['-xf', archive, '-C', extract]);
+  const cli = findFile(extract, 'whisper-cli.exe');
+  if (!cli) throw new Error('whisper-cli.exe is missing from the archive.');
+  fs.rmSync(dist, { recursive: true, force: true });
+  fs.mkdirSync(dist, { recursive: true });
+  for (const name of fs.readdirSync(path.dirname(cli))) {
+    if (name.toLowerCase() === 'whisper-cli.exe' || name.toLowerCase().endsWith('.dll')) {
+      fs.copyFileSync(path.join(path.dirname(cli), name), path.join(dist, name));
+    }
+  }
+  fs.rmSync(extract, { recursive: true, force: true });
+  console.log(`== whisper-cuda124-official staged at ${dist}`);
+}
+
 const names = process.argv.slice(2);
-if (names.length === 0) names.push(...Object.keys(TARGETS));
+if (names.length === 0) names.push(...Object.keys(TARGETS), 'whisper-cuda124-official');
+if (names.includes('whisper-cuda124-official')) {
+  await stageWhisperCuda124();
+  names.splice(names.indexOf('whisper-cuda124-official'), 1);
+}
 const vcvars = findVcvars();
 const { cmake, ninja } = toolDirs();
 const jobs = Math.min(8, os.availableParallelism());
