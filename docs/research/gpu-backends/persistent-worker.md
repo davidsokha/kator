@@ -206,6 +206,37 @@ decode loop or a restart cost the user can see.
    - Expect a per-executable shader compile on Vulkan.
    - Budget about 8 GB of VRAM for the longest lines on Vulkan (6.7 GB on CUDA), or split long lines.
 
+## Owner decision for the experimental preview (2026-12-18)
+
+Recorded after review of these results and the [baseline](README.md):
+
+| Component | Decision |
+|---|---|
+| Whisper CPU + Vulkan | Adopt |
+| VoxPocket persistent worker, CPU + Vulkan | Adopt for the experimental preview |
+| Current voice cloning method (prompt mode) | Default |
+| Reference-only cloning | Research only |
+| CUDA downloader | Deferred |
+| Automatic GPU selection | Required |
+| Idle worker shutdown | 60 seconds |
+| Shader warm-up | Runs the actual shipped executable |
+
+- **Quality takes priority over the speed target.** A 6.9 pp CER regression is too expensive for
+  faster generation.
+- **The performance thresholds are unchanged:** GPU ≤ 0.60×, CPU ≤ 4.0×.
+- **Production qualification of voice generation remains open.** The preview ships knowing that
+  Vulkan measures 1.15× (about 5.3 s for a typical short line).
+- **Preview conditions:**
+  - handle memory pressure
+  - prevent silent truncation
+  - clear the applicable distribution and voice permissions
+- **Next optimization:** measure whether VoxCPM.cpp can safely reuse more of the cached voice
+  conditioning. Candidates are the reference audio embeddings, the encoded transcript, the prompt
+  state and, where supported, the attention KV cache.
+  - Invalidate on any change to the reference audio, transcript, model or relevant generation
+    settings.
+  - Keep the cache in memory and project-local.
+
 ### Not verified
 
 - GPUs with less than 8 GB of VRAM.
