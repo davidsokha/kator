@@ -45,6 +45,7 @@ function allowedBinaryRelativePaths(tool, target) {
   if (tool === 'ffmpeg') return [windows ? 'bin/ffmpeg.exe' : 'bin/ffmpeg'];
   if (tool === 'onnxruntime') return [windows ? 'onnxruntime.dll' : 'libonnxruntime.so'];
   if (tool === 'sherpaOnnx') return [windows ? 'sherpa-onnx-c-api.dll' : 'libsherpa-onnx-c-api.so'];
+  if (tool === 'whisperCpp') return [windows ? 'whisper-cli.exe' : 'whisper-cli'];
   throw new Error(`Unsupported pinned runtime tool: ${tool}`);
 }
 
@@ -179,4 +180,138 @@ export function verifyPreparedTool(cacheDir, { target, tool, pin }) {
       reason: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+/**
+ * The VoxPocket runtime is built from pinned source, not downloaded, so it has no archive digest.
+ * Its cache key hashes every build input instead: a changed commit, patch, dependency, tool or
+ * flag selects a different directory, and an older build can never be relabeled.
+ */
+export const VOXPOCKET_TOOL = 'voxpocket';
+/** Build variants, each in its own folder. Only the CPU build ships today. */
+export const VOXPOCKET_VARIANTS = /** @type {const} */ (['cpu']);
+
+export function voxpocketBuildInputs(pin, cmakeArgs) {
+  return {
+    upstreamCommit: pin.upstreamCommit,
+    patchSha256: pin.patchSha256,
+    jsonSha256: pin.jsonTarball.sha256,
+    cmakeSha256: pin.buildTools.cmake.sha256,
+    ninjaSha256: pin.buildTools.ninja.sha256,
+    cmakeArgs,
+  };
+}
+
+export function voxpocketCacheDirectory(cacheRoot, pin, buildInputs) {
+  const key = createHash('sha256').update(JSON.stringify(buildInputs)).digest('hex');
+  return path.join(cacheRoot, 'tools', VOXPOCKET_TOOL, `${safeSegment(pin.version)}-${key}`);
+}
+
+function listFiles(root, directory = root) {
+  const files = [];
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const fullPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) files.push(...listFiles(root, fullPath));
+    else if (entry.isFile() && entry.name !== TOOL_METADATA_FILE) {
+      files.push(path.relative(root, fullPath).split(path.sep).join('/'));
+    }
+  }
+  return files.sort();
+}
+
+/** Records the digest of every staged file so packaging can refuse a modified build. */
+export function writeVoxpocketMetadata(cacheDir, { target, pin, buildInputs, build }) {
+  const files = {};
+  for (const relativePath of listFiles(cacheDir)) {
+    files[relativePath] = sha256File(path.join(cacheDir, ...relativePath.split('/')));
+  }
+  const metadata = {
+    schemaVersion: 1,
+    product: 'Kator',
+    target,
+    tool: VOXPOCKET_TOOL,
+    version: pin.version,
+    buildInputs,
+    build,
+    variants: VOXPOCKET_VARIANTS.filter((variant) => files[`${variant}/${pin.binaryName}`]),
+    files,
+  };
+  fs.writeFileSync(
+    path.join(cacheDir, TOOL_METADATA_FILE),
+    `${JSON.stringify(metadata, null, 2)}\n`,
+  );
+  return metadata;
+}
+
+/** Verifies a prepared VoxPocket build: pin, layout and every recorded file digest. */
+export function verifyPreparedVoxpocket(cacheDir, { target, pin }) {
+  try {
+    const metadata = JSON.parse(fs.readFileSync(path.join(cacheDir, TOOL_METADATA_FILE), 'utf8'));
+    if (
+      metadata?.schemaVersion !== 1 ||
+      metadata?.product !== 'Kator' ||
+      metadata?.target !== target ||
+      metadata?.tool !== VOXPOCKET_TOOL ||
+      metadata?.version !== pin.version ||
+      metadata?.buildInputs?.upstreamCommit !== pin.upstreamCommit ||
+      metadata?.buildInputs?.patchSha256 !== pin.patchSha256
+    ) {
+      return { ok: false, reason: 'metadata does not match the current VoxPocket pin' };
+    }
+    const files = metadata.files ?? {};
+    if (!files[`cpu/${pin.binaryName}`]) {
+      return { ok: false, reason: 'the CPU build is missing from the metadata' };
+    }
+    // Only shipped variants may be packaged; an older build with other variants (such as the
+    // evaluated CUDA build and its cuBLAS DLLs) is not reused.
+    const unshipped = Object.keys(files).find((file) => {
+      const folder = file.includes('/') ? file.slice(0, file.indexOf('/')) : null;
+      return folder !== null && !VOXPOCKET_VARIANTS.includes(folder);
+    });
+    if (unshipped) {
+      return {
+        ok: false,
+        reason: `the build contains a variant that is not shipped: ${unshipped}`,
+      };
+    }
+    const root = path.resolve(cacheDir);
+    for (const [relativePath, digest] of Object.entries(files)) {
+      const filePath = path.resolve(root, ...relativePath.split('/'));
+      if (!isWithin(root, filePath)) {
+        return { ok: false, reason: `recorded file escapes the cache directory: ${relativePath}` };
+      }
+      let stat;
+      try {
+        stat = fs.lstatSync(filePath);
+      } catch {
+        return { ok: false, reason: `prepared file is missing: ${relativePath}` };
+      }
+      if (!stat.isFile() || stat.isSymbolicLink()) {
+        return { ok: false, reason: `prepared file is not a regular file: ${relativePath}` };
+      }
+      if (sha256File(filePath) !== digest) {
+        return { ok: false, reason: `prepared file digest does not match: ${relativePath}` };
+      }
+    }
+    return { ok: true, metadata, cacheDir: root };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** The newest verified VoxPocket build for this pin under `cacheRoot`, if any. */
+export function findPreparedVoxpocket(cacheRoot, { target, pin }) {
+  const dir = path.join(cacheRoot, 'tools', VOXPOCKET_TOOL);
+  if (!fs.existsSync(dir)) return null;
+  const prefix = `${safeSegment(pin.version)}-`;
+  const candidates = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith(prefix))
+    .map((entry) => path.join(dir, entry.name))
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+  for (const candidate of candidates) {
+    const verified = verifyPreparedVoxpocket(candidate, { target, pin });
+    if (verified.ok) return verified;
+  }
+  return null;
 }

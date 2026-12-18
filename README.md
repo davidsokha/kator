@@ -66,9 +66,12 @@ The production runtime stages under `build/runtime` without Vite, pnpm workspace
 
 ```sh
 pnpm runtime:tools     # verify and cache pinned Node.js + MinGit archives for win32-x64
+pnpm runtime:voxpocket # build the Khmer voice runtime (CPU) from pinned source; needs VS 2022 C++ and Git
 pnpm package:runtime   # build and stage build/runtime with resolved workspace dependencies
 pnpm verify:runtime    # launch the staged runtime and check static editor + authenticated API
 ```
+
+`pnpm runtime:voxpocket` builds VoxCPM.cpp `voxcpm_tts` from its pinned commit and reviewed patch with checksum-verified CMake, Ninja and nlohmann/json. It produces a portable CPU build (AVX2 baseline) with app-local Visual C++ runtime DLLs, which `pnpm package:runtime` bundles under `workers/voxpocket/cpu/`. Voice generation is experimental and runs on the CPU; GPU acceleration is not shipped yet. The Khmer voice model itself is installed separately from **Settings → Local AI → Install from folder…**.
 
 `node apps/server/dist/kator.js --editor` also serves the built `apps/web/dist` assets directly after `pnpm build`. The Vite dev server remains available only for browser development and the Playwright regression suite; it is not started by the `kator` runtime. The browser connection bootstrap is explicitly opted into by the local launcher and disabled by default for headless or agent-only server use. The Tauri shell in [apps/desktop](apps/desktop/README.md) additionally passes `--no-connection-bootstrap` and hands the sidecar connection to the WebView through its initialization script.
 
