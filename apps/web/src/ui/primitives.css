@@ -64,7 +64,33 @@ strong {
   display: flex;
   flex-direction: column;
   gap: var(--kator-space-1);
+  min-width: 0;
   font-size: var(--kator-size-base);
+}
+
+/* Field labels name a control; they stay quieter than section titles. */
+.kator-field__label {
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+  font-weight: var(--kator-weight-medium);
+}
+
+.kator-field__hint {
+  margin: 0;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-small);
+  line-height: var(--kator-line-height-ui);
+}
+
+/* Two related fields side by side, or two equal actions. */
+.kator-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--kator-space-2);
+}
+
+.kator-field-grid > .kator-btn {
+  width: 100%;
 }
 
 /* Buttons are told apart by fill, never by an outline. The clear border is only there for
@@ -197,6 +223,7 @@ a.kator-btn {
 .kator-btn:focus-visible,
 .kator-tab:focus-visible,
 .kator-input:focus-visible,
+.kator-textarea:focus-visible,
 .kator-select:focus-visible {
   outline: 2px solid var(--kator-focus-ring);
   outline-offset: var(--kator-focus-offset);
@@ -453,17 +480,55 @@ a.kator-btn {
   color: var(--kator-text-muted);
 }
 
+/* Text fields share the filled, borderless look of buttons and select triggers. */
 .kator-input,
-.kator-select {
+.kator-select,
+.kator-textarea {
   min-height: var(--kator-control-sm);
   padding: 3px var(--kator-space-2);
-  border: 1px solid var(--kator-input-border, var(--kator-border-strong));
+  border: 1px solid var(--kator-input-border, transparent);
   border-radius: var(--kator-radius-sm);
-  background-color: var(--kator-input-bg, var(--kator-surface-input));
+  background-color: var(--kator-input-bg, var(--kator-surface-control));
   color: var(--kator-text-primary);
   font-family: inherit;
   font-size: var(--kator-size-base);
   line-height: var(--kator-line-height-ui);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.kator-textarea {
+  width: 100%;
+  min-height: 72px;
+  padding: 6px var(--kator-space-2);
+  resize: vertical;
+}
+
+.kator-input:hover:not(:disabled):not(:focus),
+.kator-textarea:hover:not(:disabled):not(:focus) {
+  border-color: var(--kator-input-border, var(--kator-border-strong));
+}
+
+/* Pointer focus shows the border only; keyboard focus keeps the shared focus ring. */
+.kator-input:focus,
+.kator-textarea:focus {
+  border-color: var(--kator-focus-ring);
+}
+
+.kator-input:focus:not(:focus-visible),
+.kator-textarea:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.kator-input:disabled,
+.kator-textarea:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.kator-textarea::placeholder {
+  color: var(--kator-text-muted);
 }
 
 .kator-input--sm {

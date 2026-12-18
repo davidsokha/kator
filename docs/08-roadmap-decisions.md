@@ -63,6 +63,7 @@ Advanced color grading, native NLE, native playback/compositing engines, mobile 
 | D27 | Baseline | M1 uses FFmpeg and TypeScript only. Local speech recognition and subtitle OCR are separate benchmark-gated research spikes with no dependency until a follow-on ADR; translation needs explicit per-use provider consent ([ADR-M1-01](#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14)) | Research A/B evidence on license, egress, accuracy and reference-hardware cost |
 | D28 | Baseline | Matroska (`.mkv`) video joins the supported media registry in a separate implementation PR before Trial 1A. Container support does not imply codec support: playback stays proxy-first, export stays on verified originals through FFmpeg, multi-audio sources need an explicit stored audio-stream choice, and AVI and MPEG-TS stay deferred ([ADR-M1-02](#adr-m1-02--matroska-mkv-import-owner-approved-2026-12-14)) | Real MKV evidence shows proxy timing, audio sync or export cannot meet the existing gates; Trial 1A footage needs another container |
 | D29 | Baseline | Long-source preview readiness (owner-approved 2026-12-15): an opt-in extended derived-cache profile of 2 GiB on physical storage (the 512 MiB default is kept), an early capacity estimate, and a background proxy-preparation lifecycle with real progress, cancel and retry. Range-based proxies are deferred ([ADR-M1-03](#adr-m1-03--long-source-preview-readiness-owner-approved-2026-12-15)) | A real source that fits neither profile, an unloaded-machine build time that still blocks editing, or evidence that segmented proxies are needed for multi-hour footage |
+| D30 | Baseline | Local AI priorities shift to parallel P0 tracks for ASR (SenseVoiceSmall INT8 Fast / Whisper Large v3 Turbo Accurate) and standalone Khmer voice generation (VoxPocket v6.3 Q8_0, 5-step; Text-to-Speech, Subtitle-to-Speech, Dialogue dubbing) using the existing model manager and task supervisor, targeting a Kator AI Preview build; VoxCPM2 and advanced dubbing automation stay deferred and Stage C3 production acceptance stays separate ([ADR-LA-02](#adr-la-02--asr-and-standalone-khmer-voice-generation-priority-shift-owner-approved-2026-12-17)) | External user testing shows Khmer ASR vs ZH/KO/EN localization demand requires different model priorities, or VoxPocket permissions/quality block experimental testing |
 
 ## Risk register and unresolved questions
 
@@ -558,3 +559,27 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 The agent chat, Server and Providers settings, History, selection label and proposal change list were extracted on 2026-12-16. Their Khmer strings were drafted without native review and are part of the open review item above. Text stored in the project or sent to a provider, provider-reported labels and server messages are not translated by that change.
 
 **Revisit:** when adding a third UI language, adopting an external translation workflow (`.po`/XLIFF), or expanding Phase 0 templates beyond Latin `Inter-SemiBold.ttf`.
+
+## ADR-LA-02 — ASR and standalone Khmer voice generation priority shift (owner-approved 2026-12-17)
+
+**Status:** Owner-approved priority shift (2026-12-17) building on [ADR-LA-01](#adr-la-01--local-ai-editor-ux-design-decisions-owner-approved-2026-12-16), [local model management](local-ai-model-management.md), [task supervision](local-ai-task-supervision.md) and [OCR integration](local-ai-ocr.md). Reuses the existing model manager, single-slot `LocalTaskSupervisor`, `SourceTranscript` review/apply path and revision-aware editing commands; introduces no new orchestration framework, mandatory cloud service or additional model discovery.
+
+**Problem:** Early user interest centers on transcribing videos and testing Khmer voice generation directly, without first setting up a full drama-dubbing workflow, transcript or character roster. OCR has already established model management, worker packaging, task supervision and transcript review.
+
+**Decision:**
+
+- **Revised priority order:**
+  - **P0 (parallel):** Speech-to-text (ASR) and Khmer voice generation (TTS).
+  - **P1:** Speaker identification (following ASR) and dialogue separation (following TTS).
+  - **P2:** OCR qualification (continue opportunistically) and advanced dubbing automation (deferred).
+  - **P3:** Additional model research (closed).
+- **Track A — ASR (Transcript → Transcribe speech):** Support language selection, Fast (`SenseVoiceSmall INT8`, CPU/lower-end) and Accurate (`Whisper Large v3 Turbo`, GPU) modes, optional speaker identification, full-video or selected-range transcription, editable draft timestamps with an explicit review warning while alignment remains unresolved, subtitle application and SRT export.
+- **Track B — Standalone Khmer voice generation:** Support three entry points — **Text to speech** (priority for user testing), **Subtitle to speech**, and **Dialogue dubbing** — with Khmer text input, voice selector, authorized reference audio, voice preview, Generate/Regenerate, Add to timeline and Save WAV. Start with `VoxPocket v6.3 Q8_0` (5-step generation); keep `VoxCPM2` deferred. Allow controlled experimental testing once applicable model and voice permissions are established; keep Stage C3 production acceptance separate.
+- **Parallel 5-PR sequence:**
+  - Track A: PR 1 package native speech worker (`kator-speech-worker`), PR 2 transcription and progress integration, PR 3 Transcript UI and subtitle application, PR 4 real-footage testing, PR 5 speaker identification.
+  - Track B: PR 1 package native VoxPocket runtime, PR 2 speech generation and WAV validation, PR 3 Text-to-Speech UI and voice preview, PR 4 Khmer listener testing, PR 5 subtitle-to-speech integration.
+- **First external testing build (Kator AI Preview):** Three independently usable capabilities — **Transcribe video**, **Generate Khmer voice**, and **Extract burned-in subtitles** — collecting feedback on transcription accuracy/correction effort, Khmer pronunciation/naturalness, voice similarity with authorized references, generation speed, installation difficulty and repeat usage.
+
+**Consequences and open items:** Existing ASR benchmarks cover Chinese, Korean and English; Khmer ASR accuracy is still unestablished. Survey results on whether users primarily want Khmer ASR or Chinese/Korean/English transcription for Khmer localization may adjust Track A model priorities. Stage C3 acceptance, model/voice permissions and hardware qualification remain explicit gates.
+
+**Revisit:** when survey/preview testing resolves Khmer vs ZH/KO/EN ASR demand, or when Track A/B PR 4 evidence is recorded.

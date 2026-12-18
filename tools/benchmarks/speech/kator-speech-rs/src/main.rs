@@ -386,7 +386,7 @@ fn run_sensevoice(args: &[String]) {
     cfg.model_config.sense_voice.use_itn = 1;
     cfg.decoding_method = c_decode.as_ptr();
 
-    let (text_str, lang_opt, emo_opt, start_ms, end_ms, load_s, infer_s) = unsafe {
+    let (segments, load_s, infer_s) = unsafe {
         let create_rec: Symbol<CreateFn> = lib.get(b"SherpaOnnxCreateOfflineRecognizer\0").unwrap();
         let destroy_rec: Symbol<DestroyFn> = lib.get(b"SherpaOnnxDestroyOfflineRecognizer\0").unwrap();
         let create_stream: Symbol<CreateStreamFn> = lib.get(b"SherpaOnnxCreateOfflineStream\0").unwrap();
@@ -408,63 +408,112 @@ fn run_sensevoice(args: &[String]) {
         }
 
         let t_inf = Instant::now();
-        let stream = create_stream(rec);
-        if stream.is_null() {
-            destroy_rec(rec);
-            eprintln!("ERROR: SherpaOnnxCreateOfflineStream returned NULL");
-            std::process::exit(4);
-        }
-        accept_wav(stream, sr as i32, samples.as_ptr(), samples.len() as i32);
-        decode_stream(rec, stream);
-        let res_ptr = get_res(stream);
-        let infer_s = t_inf.elapsed().as_secs_f64();
-        if res_ptr.is_null() {
-            destroy_stream(stream);
-            destroy_rec(rec);
-            eprintln!("ERROR: SherpaOnnxGetOfflineStreamResult returned NULL");
-            std::process::exit(4);
-        }
+        // Decode in bounded 10-second windows so long videos produce usable timed subtitle cues,
+        // emit live progress, and support cooperative cancellation between chunks.
+        const CHUNK_SECONDS: usize = 10;
+        let chunk_samples = (sr as usize) * CHUNK_SECONDS;
+        let total_chunks = samples.len().div_ceil(chunk_samples).max(1);
+        let mut segments: Vec<TranscriptSegment> = Vec::new();
 
-        let res_ref = &*res_ptr;
-        let raw_text = if !res_ref.text.is_null() {
-            CStr::from_ptr(res_ref.text).to_string_lossy().trim().to_string()
-        } else {
-            String::new()
-        };
-        let raw_json = if !res_ref.json.is_null() {
-            CStr::from_ptr(res_ref.json).to_string_lossy().to_string()
-        } else {
+        for (chunk_idx, chunk) in samples.chunks(chunk_samples).enumerate() {
+            if is_cancelled(&cancel_file) {
+                destroy_rec(rec);
+                exit_cancelled("sensevoice", "inference");
+            }
+            let chunk_start_ms = ((chunk_idx * chunk_samples) as u64 * 1000) / (sr as u64);
+            let chunk_dur_ms = ((chunk.len() as u64) * 1000) / (sr as u64);
+            let stream = create_stream(rec);
+            if stream.is_null() {
+                destroy_rec(rec);
+                eprintln!("ERROR: SherpaOnnxCreateOfflineStream returned NULL");
+                std::process::exit(4);
+            }
+            accept_wav(stream, sr as i32, chunk.as_ptr(), chunk.len() as i32);
+            decode_stream(rec, stream);
+            let res_ptr = get_res(stream);
+            if res_ptr.is_null() {
+                destroy_stream(stream);
+                destroy_rec(rec);
+                eprintln!("ERROR: SherpaOnnxGetOfflineStreamResult returned NULL");
+                std::process::exit(4);
+            }
+
+            let res_ref = &*res_ptr;
+            let raw_text = if !res_ref.text.is_null() {
+                CStr::from_ptr(res_ref.text).to_string_lossy().trim().to_string()
+            } else {
+                String::new()
+            };
+            let raw_json = if !res_ref.json.is_null() {
+                CStr::from_ptr(res_ref.json).to_string_lossy().to_string()
+            } else {
+                destroy_res(res_ptr);
+                destroy_stream(stream);
+                destroy_rec(rec);
+                eprintln!("ERROR: SherpaOnnxOfflineRecognizerResult.json was NULL");
+                std::process::exit(5);
+            };
+
             destroy_res(res_ptr);
             destroy_stream(stream);
-            destroy_rec(rec);
-            eprintln!("ERROR: SherpaOnnxOfflineRecognizerResult.json was NULL");
-            std::process::exit(5);
-        };
 
-        destroy_res(res_ptr);
-        destroy_stream(stream);
-        destroy_rec(rec);
+            if !raw_text.is_empty() {
+                let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap_or_else(|e| {
+                    destroy_rec(rec);
+                    eprintln!("ERROR: malformed JSON from sherpa-onnx recognizer: {e}");
+                    std::process::exit(5);
+                });
+                let lang = parsed
+                    .get("lang")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string());
+                let emo = parsed
+                    .get("emotion")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string());
+                let ts_arr = parsed.get("timestamps").and_then(|v| v.as_array());
+                let (mut local_s, mut local_e) = if let Some(arr) = ts_arr {
+                    let first = arr
+                        .first()
+                        .and_then(|v| v.as_f64())
+                        .filter(|x| x.is_finite() && *x >= 0.0)
+                        .map(|x| (x * 1000.0).round() as u64);
+                    let last = arr
+                        .last()
+                        .and_then(|v| v.as_f64())
+                        .filter(|x| x.is_finite() && *x >= 0.0)
+                        .map(|x| (x * 1000.0).round() as u64);
+                    (
+                        first.unwrap_or(0).min(chunk_dur_ms),
+                        last.unwrap_or(chunk_dur_ms).min(chunk_dur_ms),
+                    )
+                } else {
+                    (0, chunk_dur_ms)
+                };
+                if local_e <= local_s {
+                    local_s = 0;
+                    local_e = chunk_dur_ms.max(1);
+                }
+                let s_ms = (chunk_start_ms + local_s).min(audio_dur_ms);
+                let e_ms = (chunk_start_ms + local_e).min(audio_dur_ms).max(s_ms + 1);
+                segments.push(TranscriptSegment {
+                    start_ms: s_ms,
+                    end_ms: e_ms,
+                    text: raw_text,
+                    language: lang,
+                    emotion: emo,
+                });
+            }
 
-        let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap_or_else(|e| {
-            eprintln!("ERROR: malformed JSON from sherpa-onnx recognizer: {e}");
-            std::process::exit(5);
-        });
-        let lang = parsed.get("lang").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string());
-        let emo = parsed.get("emotion").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string());
-        let ts_arr = parsed.get("timestamps").and_then(|v| v.as_array());
-        let (mut s_ms, mut e_ms) = if let Some(arr) = ts_arr {
-            let first = arr.first().and_then(|v| v.as_f64()).filter(|x| x.is_finite() && *x >= 0.0).map(|x| (x * 1000.0).round() as u64);
-            let last = arr.last().and_then(|v| v.as_f64()).filter(|x| x.is_finite() && *x >= 0.0).map(|x| (x * 1000.0).round() as u64);
-            (first.unwrap_or(0).min(audio_dur_ms), last.unwrap_or(audio_dur_ms).min(audio_dur_ms))
-        } else {
-            (0, audio_dur_ms)
-        };
-        // Never emit a zero-length segment for non-empty speech
-        if e_ms <= s_ms {
-            s_ms = 0;
-            e_ms = audio_dur_ms.max(1);
+            let progress = 0.35 + 0.55 * (((chunk_idx + 1) as f64) / (total_chunks as f64));
+            eprintln!("KATOR_TASK_PROGRESS {:.3}", progress.min(0.9));
         }
-        (raw_text, lang, emo, s_ms, e_ms, load_s, infer_s)
+
+        let infer_s = t_inf.elapsed().as_secs_f64();
+        destroy_rec(rec);
+        (segments, load_s, infer_s)
     };
 
     if is_cancelled(&cancel_file) {
@@ -472,17 +521,6 @@ fn run_sensevoice(args: &[String]) {
     }
 
     let dur_s = (audio_dur_ms as f64) / 1000.0;
-    let segments = if text_str.is_empty() {
-        vec![]
-    } else {
-        vec![TranscriptSegment {
-            start_ms,
-            end_ms,
-            text: text_str,
-            language: lang_opt,
-            emotion: emo_opt,
-        }]
-    };
     let rep = TranscriptDraftContract {
         schema_version: 1,
         contract: "kator-transcript-draft".to_string(),
@@ -923,15 +961,22 @@ fn run_whisper_cuda(args: &[String]) {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: kator-speech-worker <sensevoice|diarize|whisper-cuda> [options]");
+        eprintln!("Usage: kator-speech-worker <sensevoice|diarize|whisper-cuda|--check-runtime> [options]");
         std::process::exit(2);
     }
     match args[1].as_str() {
+        "--check-runtime" => {
+            if args.len() != 2 {
+                eprintln!("ERROR: --check-runtime takes no additional arguments");
+                std::process::exit(2);
+            }
+            println!("kator-speech-worker runtime ok");
+        }
         "sensevoice" => run_sensevoice(&args[2..]),
         "diarize" => run_diarize(&args[2..]),
         "whisper-cuda" => run_whisper_cuda(&args[2..]),
         other => {
-            eprintln!("ERROR: unknown subcommand '{other}' (expected sensevoice|diarize|whisper-cuda)");
+            eprintln!("ERROR: unknown subcommand '{other}' (expected sensevoice|diarize|whisper-cuda|--check-runtime)");
             std::process::exit(2);
         }
     }

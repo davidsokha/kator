@@ -127,6 +127,50 @@ describe('Timeline context menus', () => {
     expect(onSubmitEdit).toHaveBeenCalledTimes(1);
   });
 
+  it('selects every clip on a track from its menu, then removes them together', () => {
+    const onSubmitEdit = vi.fn<NonNullable<EditorShellProps['onSubmitEdit']>>(async () => {});
+    const project: WorkspaceProjectView = {
+      ...PROJECT,
+      clips: [
+        ...PROJECT.clips,
+        {
+          id: 'c3',
+          mediaId: 'm1',
+          trackId: 'v1',
+          label: 'Outro Clip',
+          startTime: createRationalTime('180', 30, 1),
+          durationTime: createRationalTime('90', 30, 1),
+          locked: false,
+          missing: false,
+        },
+      ],
+    };
+    render(<EditorShell initialProject={project} onSubmitEdit={onSubmitEdit} />);
+
+    fireEvent.contextMenu(screen.getByText('V1'));
+    const menu = screen.getByRole('menu', { hidden: true });
+    fireEvent.click(
+      within(menu).getByRole('menuitem', { hidden: true, name: 'Select all 2 clips on track' }),
+    );
+    const intro = screen.getByRole('button', { name: /Intro Clip/ });
+    const outro = screen.getByRole('button', { name: /Outro Clip/ });
+    expect(intro.getAttribute('aria-selected')).toBe('true');
+    expect(outro.getAttribute('aria-selected')).toBe('true');
+
+    fireEvent.contextMenu(outro);
+    const clipMenu = screen.getByRole('menu', { hidden: true });
+    fireEvent.click(
+      within(clipMenu).getByRole('menuitem', { hidden: true, name: /Remove 2 clips/ }),
+    );
+    expect(onSubmitEdit).toHaveBeenCalledTimes(1);
+    expect(onSubmitEdit.mock.calls[0]?.[0]).toMatchObject({
+      commands: expect.arrayContaining([
+        expect.objectContaining({ kind: 'removeClip', clipId: 'c1' }),
+        expect.objectContaining({ kind: 'removeClip', clipId: 'c3' }),
+      ]),
+    });
+  });
+
   it('opens Media Bin item context menu and inserts at playhead', () => {
     const onSubmitEdit = vi.fn<NonNullable<EditorShellProps['onSubmitEdit']>>(async () => {});
     render(<EditorShell initialProject={PROJECT} onSubmitEdit={onSubmitEdit} />);

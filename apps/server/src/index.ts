@@ -89,7 +89,14 @@ import {
   type ProjectLibrary,
 } from './project-library.js';
 import { LocalModelManager } from './local-models.js';
+import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
+import {
+  TTS_ERROR_STATUS,
+  TtsGenerationError,
+  generateKhmerSpeech,
+  ttsModelAvailable,
+} from './tts-generation.js';
 import { resolveStateDir } from './project-launch.js';
 import {
   findTemplateClip,
@@ -518,7 +525,9 @@ function transcriptSummary(stored: StoredTranscript, status: string) {
               streamIndex: transcript.origin.streamIndex,
               codecName: transcript.origin.codecName,
             }
-          : { kind: 'ocr', engine: transcript.origin.engine },
+          : transcript.origin.kind === 'asr'
+            ? { kind: 'asr', engine: transcript.origin.engine, mode: transcript.origin.mode }
+            : { kind: 'ocr', engine: transcript.origin.engine },
     language: transcript.language,
     cueCount: transcript.cues.length,
     dropped: transcript.report.dropped,
@@ -837,9 +846,35 @@ async function handleTranscripts(
       writeJson(res, 200, { transcript: saved ?? transcript, status: 'current' });
       return;
     }
+    if (sourceRecord?.['kind'] === 'asr') {
+      if (!localModels || !localTasks) {
+        throw new SubtitleAcquisitionError('ASR_WORKER_UNAVAILABLE');
+      }
+      let saved: SourceTranscript | null = null;
+      const { transcript } = await acquireAsrTranscript({
+        asset,
+        durationSeconds: rationalTimeToSeconds(asset.duration),
+        mode: sourceRecord['mode'],
+        language: sourceRecord['language'],
+        range: sourceRecord['range'],
+        models: localModels,
+        tasks: localTasks,
+        commit: (candidate) => {
+          const stored = store.put({
+            transcript: candidate,
+            locator: null,
+            sourceKey: sourceKeyFor(candidate.origin, null),
+          });
+          saved = stored.transcript;
+          return stored.transcript;
+        },
+      });
+      writeJson(res, 200, { transcript: saved ?? transcript, status: 'current' });
+      return;
+    }
     throw new ServerOperationError(
       'UNSUPPORTED_MUTATION',
-      'Choose a subtitle file, an embedded track or burned-in subtitles',
+      'Choose a subtitle file, an embedded track, burned-in subtitles or speech transcription',
       400,
     );
   } catch (error) {
@@ -2310,6 +2345,67 @@ export function handleLocalRequest(
     return;
   }
 
+  if (localModels && url.pathname === '/api/local-ai/asr-readiness') {
+    if (req.method !== 'GET') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    void handleAsrReadiness(res, localModels, localTasks).catch((err: unknown) => {
+      const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+      writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+    });
+    return;
+  }
+
+  if (localModels && url.pathname === '/api/local-ai/tts-readiness') {
+    if (req.method !== 'GET') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    void handleTtsReadiness(res, localModels, localTasks).catch((err: unknown) => {
+      const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+      writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+    });
+    return;
+  }
+
+  if (localModels && url.pathname === '/api/local-ai/tts/generate') {
+    if (req.method !== 'POST') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    void handleTtsGenerate(req, res, localModels, localTasks).catch((err: unknown) => {
+      if (err instanceof TtsGenerationError) {
+        writeJson(res, TTS_ERROR_STATUS[err.code], { error: err.code });
+        return;
+      }
+      const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+      writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+    });
+    return;
+  }
+
+  const ttsOutputMatch = /^\/api\/local-ai\/tts\/output\/(tts-[a-f0-9]{16})$/.exec(url.pathname);
+  if (localModels && ttsOutputMatch?.[1]) {
+    if (req.method !== 'GET') {
+      writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const wavPath = path.join(resolveStateDir(), 'tts-outputs', `${ttsOutputMatch[1]}.wav`);
+    if (!fs.existsSync(wavPath) || !fs.statSync(wavPath).isFile()) {
+      writeJson(res, 404, { error: 'TTS_OUTPUT_NOT_FOUND' });
+      return;
+    }
+    const stat = fs.statSync(wavPath);
+    res.writeHead(200, {
+      'Content-Type': 'audio/wav',
+      'Content-Length': String(stat.size),
+      'Cache-Control': 'no-store',
+    });
+    fs.createReadStream(wavPath).pipe(res);
+    return;
+  }
+
   const isLibraryRequest = switcher !== undefined && /^\/api\/library(?:\/|$)/.test(url.pathname);
   if (isLibraryRequest || (runtime && url.pathname.startsWith('/api/projects/'))) {
     void (
@@ -2347,6 +2443,76 @@ async function handleOcrReadiness(
     workerProblem: worker.problem,
   };
   writeJson(res, 200, readiness);
+}
+
+async function handleAsrReadiness(
+  res: ServerResponse,
+  models: LocalModelManager,
+  tasks: LocalTaskSupervisor | undefined,
+): Promise<void> {
+  const [fastModelInstalled, accurateModelInstalled] = await Promise.all([
+    asrModelAvailable(models, 'fast'),
+    asrModelAvailable(models, 'accurate'),
+  ]);
+  const fastWorker = tasks?.asrWorkerAvailability('fast') ?? {
+    available: false,
+    problem: 'worker-missing' as const,
+  };
+  const accurateWorker = tasks?.asrWorkerAvailability('accurate') ?? {
+    available: false,
+    problem: 'worker-missing' as const,
+  };
+  writeJson(res, 200, {
+    fast: {
+      modelInstalled: fastModelInstalled,
+      workerAvailable: fastWorker.available,
+      workerProblem: fastWorker.problem,
+    },
+    accurate: {
+      modelInstalled: accurateModelInstalled,
+      workerAvailable: accurateWorker.available,
+      workerProblem: accurateWorker.problem,
+    },
+  });
+}
+
+async function handleTtsReadiness(
+  res: ServerResponse,
+  models: LocalModelManager,
+  tasks: LocalTaskSupervisor | undefined,
+): Promise<void> {
+  const modelInstalled = await ttsModelAvailable(models);
+  const worker = tasks?.ttsWorkerAvailability() ?? {
+    available: false,
+    problem: 'worker-missing' as const,
+  };
+  writeJson(res, 200, {
+    modelInstalled,
+    workerAvailable: worker.available,
+    workerProblem: worker.problem,
+    experimental: true as const,
+  });
+}
+
+async function handleTtsGenerate(
+  req: IncomingMessage,
+  res: ServerResponse,
+  models: LocalModelManager,
+  tasks: LocalTaskSupervisor | undefined,
+): Promise<void> {
+  if (!tasks) throw new TtsGenerationError('TTS_WORKER_UNAVAILABLE');
+  const body = (await readJsonBody(req)) as Record<string, unknown>;
+  const outputDir = path.join(resolveStateDir(), 'tts-outputs');
+  const { result } = await generateKhmerSpeech({
+    text: body['text'],
+    referenceAudioPath: body['referenceAudioPath'],
+    referenceText: body['referenceText'],
+    referenceAuthorized: body['referenceAuthorized'],
+    models,
+    tasks,
+    outputDir,
+  });
+  writeJson(res, 200, { generation: result });
 }
 
 /** Machine-level local processing task list and cancellation; no task payload or path is exposed. */

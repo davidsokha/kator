@@ -1052,6 +1052,15 @@
   z-index: 2;
 }
 
+.kator-timeline-marquee {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid var(--kator-accent);
+  border-radius: 2px;
+  background-color: color-mix(in srgb, var(--kator-accent) 14%, transparent);
+  pointer-events: none;
+}
+
 .kator-timeline-playhead-line {
   position: absolute;
   top: 28px;
@@ -1446,11 +1455,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.kator-field .kator-select-trigger {
-  border: 1px solid var(--kator-border-strong);
-  background-color: var(--kator-surface-input);
 }
 
 .kator-section-label {

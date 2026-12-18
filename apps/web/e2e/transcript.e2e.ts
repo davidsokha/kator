@@ -71,6 +71,7 @@ async function openTranscriptTab(page: Page): Promise<void> {
 }
 
 async function readSubtitleFile(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'File', exact: true }).click();
   await page.getByRole('button', { name: 'Subtitle file…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Choose a subtitle file' });
   await dialog.getByRole('button', { name: /^subs/ }).click();
@@ -113,8 +114,7 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
     const section = page.getByRole('region', { name: 'Add to subtitles' });
     await expect(section.getByText(/3 subtitles would be added/)).toBeVisible();
     await expect(section.getByText(/1 line is left out/)).toBeVisible();
-    await expect(section.getByText(/Review is optional/)).toBeVisible();
-    await expect(section.locator('.kator-btn--primary')).toBeDisabled();
+    await expect(section.getByRole('button', { name: 'Add 3 subtitles' })).toBeEnabled();
 
     // Review may still be opened to correct one line or mark lines reviewed.
     await openReview(page);
@@ -151,11 +151,11 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
     // Unreviewed lines are added as read; only explicitly skipped lines are left out.
     expect(captions).toContain('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
 
-    // Adding again adds nothing: every line is already there.
-    await expect(section.getByText(/already added/)).toBeVisible();
+    // Adding again is not offered: the confirmation replaces the add button.
+    await expect(section.getByRole('button', { name: /^Add \d+ subtitles?$/ })).toHaveCount(0);
 
-    // Undo takes them back, as a new revision.
-    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    // Undo in the confirmation takes them back, as a new revision.
+    await section.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => project.revision()).not.toBe(added);
     const undone = JSON.stringify((await project.snapshot()).document);
     expect(undone).not.toContain('Hello, and welcome');
@@ -179,6 +179,7 @@ test('refuses a stale revision and a stale review without changing anything', as
   await withProject(async (project) => {
     await openTranscriptTab(page);
     await readSubtitleFile(page);
+    await openReview(page);
     const [summary] = await transcripts(project);
     const id = summary!.transcriptId;
 
@@ -229,6 +230,7 @@ test('a changed subtitle file makes the transcript read-only and keeps the revie
   await withProject(async (project) => {
     await openTranscriptTab(page);
     await readSubtitleFile(page);
+    await openReview(page);
     const first = page.getByLabel('Text at 0:00.50');
     await first.fill('Kept');
     await first.blur();
@@ -241,10 +243,12 @@ test('a changed subtitle file makes the transcript read-only and keeps the revie
     try {
       await page.reload();
       await page.getByRole('tab', { name: 'Transcript' }).click();
-      await page.getByRole('button', { name: /ep1\.srt/ }).click();
+      // The list item, not its "Delete ep1.srt transcript" button.
+      await page.getByRole('button', { name: /^ep1\.srt/ }).click();
       await expect(
-        page.getByRole('button', { name: /ep1\.srt/ }).getByText('File changed'),
+        page.getByRole('button', { name: /^ep1\.srt/ }).getByText('File changed'),
       ).toBeVisible();
+      await openReview(page);
       await expect(page.getByText(/subtitle file changed or moved/)).toBeVisible();
       await expect(page.getByLabel('Text at 0:00.50')).toBeDisabled();
       await expect(page.getByLabel('Text at 0:00.50')).toHaveValue('Kept');
@@ -263,6 +267,7 @@ test('a reviewed transcript survives cache cleanup, a restart and a missing subt
   await withProject(async (project) => {
     await openTranscriptTab(page);
     await readSubtitleFile(page);
+    await openReview(page);
     const first = page.getByLabel('Text at 0:00.50');
     await first.fill('Corrected line');
     await first.blur();
@@ -302,9 +307,10 @@ test('a reviewed transcript survives cache cleanup, a restart and a missing subt
       // The page shows it the same way: readable, corrections kept, nothing editable or addable.
       await page.reload();
       await page.getByRole('tab', { name: 'Transcript' }).click();
-      const item = page.getByRole('button', { name: /ep1\.srt/ });
+      const item = page.getByRole('button', { name: /^ep1\.srt/ });
       await expect(item.getByText('File missing')).toBeVisible();
       await item.click();
+      await openReview(page);
       await expect(page.getByLabel('Text at 0:00.50')).toHaveValue('Corrected line');
       await expect(page.getByLabel('Text at 0:00.50')).toBeDisabled();
       await expect(page.getByText('Read the transcript again to add its lines.')).toBeVisible();
