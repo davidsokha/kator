@@ -40,6 +40,10 @@ describe('dubbing-routes', () => {
       stateDir: '/tmp/kator-state',
       resolveAssetPath: async () => '/tmp/video.mp4',
       translationProvider: mockKhmerTranslationProvider,
+      stageProposal: async ({ session }: { session: { sessionId: string } }) => ({
+        proposalId: `prop-${session.sessionId}`,
+        status: 'pending_review',
+      }),
       readJsonBody: async (req: IncomingMessage) => {
         let raw = '';
         for await (const chunk of req) raw += chunk.toString();

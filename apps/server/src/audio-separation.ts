@@ -135,19 +135,40 @@ export async function getSeparationReadiness(
   return { modelInstalled, workerAvailable: true, workerProblem: null };
 }
 
+function resolveOrtDylibPath(): string | null {
+  if (process.env['ORT_DYLIB_PATH'] && fs.existsSync(process.env['ORT_DYLIB_PATH'])) {
+    return process.env['ORT_DYLIB_PATH'];
+  }
+  const runtimeRoot = resolveRuntimeRoot();
+  const candidates = [
+    ...(runtimeRoot ? [path.join(runtimeRoot, 'workers', 'onnxruntime.dll')] : []),
+    path.resolve(process.cwd(), 'build', 'runtime', 'workers', 'onnxruntime.dll'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 async function runProcess(
   bin: string,
   args: readonly string[],
   signal?: AbortSignal,
-): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
+  extraEnv?: NodeJS.ProcessEnv,
+): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     if (signal?.aborted) {
       reject(new AudioSeparationError('SEPARATION_CANCELLED'));
       return;
     }
     const child = spawn(bin, [...args], {
+      env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
       windowsHide: true,
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
     });
     const onAbort = () => {
       child.kill('SIGKILL');
@@ -162,7 +183,7 @@ async function runProcess(
       if (signal?.aborted) {
         reject(new AudioSeparationError('SEPARATION_CANCELLED'));
       } else if (code === 0) {
-        resolve();
+        resolve(stdout);
       } else {
         reject(new AudioSeparationError('SEPARATION_FAILED'));
       }
@@ -178,12 +199,13 @@ async function defaultWorkerRunner(
   };
   input.signal?.addEventListener('abort', onAbort, { once: true });
   try {
-    await runProcess(
+    const ortDylib = resolveOrtDylibPath();
+    const stdout = await runProcess(
       input.workerPath,
       [
         '--model',
         input.modelPath,
-        '--model-sha256',
+        '--sha256',
         input.modelSha256,
         '--input',
         input.inputWavPath,
@@ -193,13 +215,16 @@ async function defaultWorkerRunner(
         'auto',
         '--cancel-file',
         input.cancelFilePath,
-        '--report',
-        input.reportPath,
       ],
       input.signal,
+      ortDylib ? { ORT_DYLIB_PATH: ortDylib } : undefined,
     );
-    const raw = await fsp.readFile(input.reportPath, 'utf8');
-    return JSON.parse(raw) as SeparationWorkerReport;
+    const jsonStart = stdout.indexOf('{');
+    const jsonEnd = stdout.lastIndexOf('}');
+    if (jsonStart < 0 || jsonEnd <= jsonStart) {
+      throw new AudioSeparationError('SEPARATION_INVALID_OUTPUT');
+    }
+    return JSON.parse(stdout.slice(jsonStart, jsonEnd + 1)) as SeparationWorkerReport;
   } finally {
     input.signal?.removeEventListener('abort', onAbort);
   }

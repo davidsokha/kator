@@ -2348,6 +2348,83 @@ export function handleLocalRequest(
             .metadata.assets.find((item) => item.assetId === assetId);
           return hit ? hit.locator : null;
         },
+        acquireAsrCues: async (assetId, mode) => {
+          const active = switcher?.current();
+          if (!active || !localTasks) return [];
+          const asset = active.projectManager
+            .readState()
+            .metadata.assets.find((item) => item.assetId === assetId);
+          if (!asset) return [];
+          const { transcript } = await acquireAsrTranscript({
+            asset,
+            durationSeconds: rationalTimeToSeconds(asset.duration),
+            mode,
+            language: null,
+            range: undefined,
+            models: localModels,
+            tasks: localTasks,
+            commit: (candidate) => candidate,
+          });
+          return transcript.cues.map((c) => ({
+            startMs: Math.round(rationalTimeToSeconds(c.start) * 1000),
+            endMs: Math.round(rationalTimeToSeconds(c.end) * 1000),
+            text: c.text,
+          }));
+        },
+        acquireOcrCues: async (assetId) => {
+          const active = switcher?.current();
+          if (!active || !localTasks) return [];
+          const asset = active.projectManager
+            .readState()
+            .metadata.assets.find((item) => item.assetId === assetId);
+          if (!asset) return [];
+          const target = await ocrVideoTargetFor(active, asset);
+          const { transcript } = await acquireOcrSubtitle({
+            asset,
+            durationSeconds: target.durationSeconds,
+            width: target.width,
+            height: target.height,
+            region: undefined,
+            language: null,
+            models: localModels,
+            tasks: localTasks,
+            commit: (candidate) => candidate,
+          });
+          return transcript.cues.map((c) => ({
+            startMs: Math.round(rationalTimeToSeconds(c.start) * 1000),
+            endMs: Math.round(rationalTimeToSeconds(c.end) * 1000),
+            text: c.text,
+          }));
+        },
+        stageProposal: async ({ session, baseRevision }) => {
+          const active = switcher?.current();
+          if (!active) throw new Error('NO_ACTIVE_PROJECT');
+          const { metadata } = active.projectManager.readState();
+          const proposal = await active.projectManager.stageProposal({
+            sessionId: null,
+            summary: `Khmer dubbing (${session.resolvedMode}, ${session.cues.length} cues)`,
+            request: {
+              requestId: `dub-stage-${session.sessionId}`,
+              projectId: metadata.projectId,
+              actor: 'agent',
+              baseRevision:
+                typeof baseRevision === 'string' ? baseRevision : metadata.activeRevision,
+              commands: [
+                {
+                  type: 'set_captions',
+                  trackId: 'captions-km',
+                  cues: session.cues.map((c) => ({
+                    cueId: c.id,
+                    startMs: c.startMs,
+                    endMs: c.endMs,
+                    text: c.captionText.replace(/\|/g, '\n'),
+                  })),
+                } as never,
+              ],
+            },
+          });
+          return { proposalId: proposal.proposalId, status: proposal.status };
+        },
         readJsonBody,
         writeJson,
       })

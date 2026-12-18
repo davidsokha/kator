@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { DubbingContext, DubbingCue, DubbingMode, DubbingSession } from '@kator/contracts';
@@ -29,12 +30,26 @@ export interface DubbingRouteDeps {
   readonly tasks: LocalTaskSupervisor | undefined;
   readonly stateDir: string;
   readonly resolveAssetPath: (assetId: string) => Promise<string | null>;
+  readonly acquireAsrCues?:
+    | ((assetId: string, mode: 'fast' | 'accurate') => Promise<readonly TimedTextCue[]>)
+    | undefined;
+  readonly acquireOcrCues?:
+    | ((assetId: string) => Promise<readonly TimedTextCue[]>)
+    | undefined;
+  readonly resolveVoiceReference?:
+    | ((referenceId: string) => Promise<{
+        readonly audioPath: string;
+        readonly referenceText: string;
+        readonly authorized: boolean;
+      } | null>)
+    | undefined;
   readonly stageProposal?:
     | ((input: {
         readonly session: DubbingSession;
         readonly mixAudioPath: string | null;
         readonly srtContent: string;
-      }) => Promise<string>)
+        readonly baseRevision?: number | undefined;
+      }) => Promise<{ readonly proposalId: string; readonly status: string }>)
     | undefined;
   readonly translationProvider?: TranslationProvider | undefined;
   readonly readJsonBody: (req: IncomingMessage) => Promise<unknown>;
@@ -170,13 +185,10 @@ export class DubbingRouteController {
       }
       const body = (await deps.readJsonBody(req)) as Record<string, unknown>;
       const externalTextConsent = body['externalTextConsent'] === true;
-      const asrCues = Array.isArray(body['asrCues']) ? (body['asrCues'] as TimedTextCue[]) : [];
-      const ocrCues = Array.isArray(body['ocrCues']) ? (body['ocrCues'] as TimedTextCue[]) : [];
-      const referenceAudioPath =
-        typeof body['referenceAudioPath'] === 'string' ? body['referenceAudioPath'] : '';
-      const referenceText =
-        typeof body['referenceText'] === 'string' ? body['referenceText'] : '';
+      let asrCues = Array.isArray(body['asrCues']) ? (body['asrCues'] as TimedTextCue[]) : [];
+      let ocrCues = Array.isArray(body['ocrCues']) ? (body['ocrCues'] as TimedTextCue[]) : [];
       const skipSeparation = body['skipSeparation'] === true;
+      const asrMode = body['asrMode'] === 'fast' ? 'fast' : 'accurate';
 
       const controller = new AbortController();
       rec.abortController = controller;
@@ -205,11 +217,22 @@ export class DubbingRouteController {
           rec.session = { ...rec.session, separation: sep.result, progress: 0.3 };
         }
 
-        // 2. Silence detection + ASR/OCR reconciliation
+        // 2. Silence detection + real ASR/OCR acquisition + reconciliation
         rec.session = { ...rec.session, stage: 'extracting_cues', progress: 0.4 };
         const silences = rec.dialoguePath
           ? await detectSilenceIntervals(rec.dialoguePath, { signal: controller.signal })
           : [];
+        if (asrCues.length === 0 && deps.acquireAsrCues) {
+          asrCues = [...(await deps.acquireAsrCues(rec.session.assetId, asrMode))];
+        }
+        if (ocrCues.length === 0 && deps.acquireOcrCues) {
+          try {
+            ocrCues = [...(await deps.acquireOcrCues(rec.session.assetId))];
+          } catch {
+            // OCR is optional when burned-in captions are absent or model is not installed
+            ocrCues = [];
+          }
+        }
         const reconciled = reconcileAsrAndOcrCues({
           asrCues,
           ocrCues,
@@ -249,8 +272,8 @@ export class DubbingRouteController {
           rec.session = { ...rec.session, cues, progress: 0.7 };
         }
 
-        // 4. Batch VoxPocket TTS + duration fitting
-        if (cues.length > 0 && deps.tasks && referenceAudioPath && referenceText) {
+        // 4. Batch VoxPocket TTS + duration fitting (approved voice reference IDs only)
+        if (cues.length > 0 && deps.tasks && deps.resolveVoiceReference) {
           rec.session = { ...rec.session, stage: 'synthesizing', progress: 0.75 };
           const batch = await synthesizeDubbingBatch({
             cues,
@@ -258,11 +281,15 @@ export class DubbingRouteController {
             totalDurationMs: rec.session.separation?.durationMs,
             signal: controller.signal,
             synthesizer: async ({ cue, voice }) => {
+              const resolved = await deps.resolveVoiceReference!(voice.referenceId);
+              if (!resolved || !resolved.authorized) {
+                throw new Error('TTS_REFERENCE_UNAUTHORIZED');
+              }
               const { result, filePath } = await generateKhmerSpeech({
                 text: cue.spokenText,
-                referenceAudioPath,
-                referenceText,
-                referenceAuthorized: voice.referenceAuthorized,
+                referenceAudioPath: resolved.audioPath,
+                referenceText: resolved.referenceText,
+                referenceAuthorized: true,
                 models: deps.models,
                 tasks: deps.tasks!,
                 outputDir: path.join(outDir, 'cues'),
@@ -329,6 +356,36 @@ export class DubbingRouteController {
       }
     }
 
+    const audioMixMatch = /^\/api\/dubbing\/sessions\/([A-Za-z0-9-]{1,80})\/audio\/mix$/.exec(
+      url.pathname,
+    );
+    if (audioMixMatch?.[1] && req.method === 'GET') {
+      const rec = this.#sessions.get(audioMixMatch[1]);
+      if (!rec?.mixAudioPath || !fs.existsSync(rec.mixAudioPath)) {
+        deps.writeJson(res, 404, { error: 'DUBBING_AUDIO_NOT_FOUND' });
+        return true;
+      }
+      res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' });
+      fs.createReadStream(rec.mixAudioPath).pipe(res);
+      return true;
+    }
+
+    const audioCueMatch =
+      /^\/api\/dubbing\/sessions\/([A-Za-z0-9-]{1,80})\/audio\/cues\/([A-Za-z0-9-]{1,80})$/.exec(
+        url.pathname,
+      );
+    if (audioCueMatch?.[1] && audioCueMatch?.[2] && req.method === 'GET') {
+      const rec = this.#sessions.get(audioCueMatch[1]);
+      const cuePath = rec?.cueAudioPaths.get(audioCueMatch[2]);
+      if (!cuePath || !fs.existsSync(cuePath)) {
+        deps.writeJson(res, 404, { error: 'DUBBING_AUDIO_NOT_FOUND' });
+        return true;
+      }
+      res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' });
+      fs.createReadStream(cuePath).pipe(res);
+      return true;
+    }
+
     const stageMatch = /^\/api\/dubbing\/sessions\/([A-Za-z0-9-]{1,80})\/stage$/.exec(url.pathname);
     if (stageMatch?.[1] && req.method === 'POST') {
       const rec = this.#sessions.get(stageMatch[1]);
@@ -336,21 +393,37 @@ export class DubbingRouteController {
         deps.writeJson(res, 404, { error: 'DUBBING_SESSION_NOT_FOUND' });
         return true;
       }
+      if (!deps.stageProposal) {
+        deps.writeJson(res, 503, { error: 'STAGING_UNAVAILABLE' });
+        return true;
+      }
+      const body = (await deps.readJsonBody(req)) as Record<string, unknown>;
+      const baseRevision =
+        typeof body['baseRevision'] === 'number' && Number.isInteger(body['baseRevision'])
+          ? body['baseRevision']
+          : undefined;
       const srtContent = formatDubbingSrt(rec.session.cues);
-      const proposalId = deps.stageProposal
-        ? await deps.stageProposal({
-            session: rec.session,
-            mixAudioPath: rec.mixAudioPath,
-            srtContent,
-          })
-        : `proposal-${rec.session.sessionId}`;
+      const staged = await deps.stageProposal({
+        session: rec.session,
+        mixAudioPath: rec.mixAudioPath,
+        srtContent,
+        baseRevision,
+      });
+      if (staged.status !== 'pending_review') {
+        deps.writeJson(res, 409, {
+          error: 'STAGING_REJECTED',
+          proposalId: staged.proposalId,
+          status: staged.status,
+        });
+        return true;
+      }
       rec.session = {
         ...rec.session,
         stage: 'staged',
-        stagedProposalId: proposalId,
+        stagedProposalId: staged.proposalId,
         updatedAt: new Date().toISOString(),
       };
-      deps.writeJson(res, 200, { session: rec.session, proposalId, srtContent });
+      deps.writeJson(res, 200, { session: rec.session, proposalId: staged.proposalId, srtContent });
       return true;
     }
 
