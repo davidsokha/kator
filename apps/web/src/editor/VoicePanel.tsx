@@ -247,11 +247,7 @@ export function VoicePanel({
                   {(result.durationMs / 1000).toFixed(2)}s · {result.sampleRate} Hz ·{' '}
                   {result.channels === 1 ? 'Mono' : `${String(result.channels)}ch`}
                 </span>
-                <audio
-                  controls
-                  aria-label="Generated Khmer voice preview"
-                  src={audioUrl}
-                />
+                <audio controls aria-label="Generated Khmer voice preview" src={audioUrl} />
               </div>
             ) : null}
           </>

@@ -137,7 +137,9 @@ async function resolveInstalledVoxpocketModel(models: LocalModelManager): Promis
   if (!status || status.state !== 'installed' || !status.owned) {
     throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
   }
-  const artifact = status.package.artifacts.find((item) => item.relativePath === VOXPOCKET_ARTIFACT);
+  const artifact = status.package.artifacts.find(
+    (item) => item.relativePath === VOXPOCKET_ARTIFACT,
+  );
   if (!artifact) throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
   return path.join(status.directory, ...artifact.relativePath.split('/'));
 }

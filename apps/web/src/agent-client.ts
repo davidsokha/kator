@@ -249,7 +249,7 @@ export interface TranscriptSummary {
     | { readonly kind: 'external-file'; readonly format: string; readonly sourceName: string }
     | { readonly kind: 'embedded'; readonly streamIndex: number; readonly codecName: string }
     | { readonly kind: 'ocr'; readonly engine: string }
-  | { readonly kind: 'asr'; readonly engine: string };
+    | { readonly kind: 'asr'; readonly engine: string };
   readonly language: { readonly tag: string | null; readonly basis: string };
   readonly cueCount: number;
   readonly dropped: number;

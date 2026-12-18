@@ -98,9 +98,9 @@ describe('VoicePanel', () => {
     expect(await screen.findByLabelText('Generated Khmer voice preview')).toBeTruthy();
     // The WAV route needs the bearer token, so the panel downloads it and plays a local copy.
     expect(api.fetchOutput).toHaveBeenCalledWith('tts-0123456789abcdef');
-    expect(
-      screen.getByLabelText('Generated Khmer voice preview').getAttribute('src'),
-    ).toBe('blob:kator/take-1');
+    expect(screen.getByLabelText('Generated Khmer voice preview').getAttribute('src')).toBe(
+      'blob:kator/take-1',
+    );
     expect(screen.getByRole('link', { name: 'Save WAV' }).getAttribute('href')).toBe(
       'blob:kator/take-1',
     );
