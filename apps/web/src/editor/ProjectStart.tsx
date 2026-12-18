@@ -126,10 +126,7 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
     <div className="kator-start-shell">
       {isFtux ? (
         <section
-          className={[
-            'kator-start__dropzone',
-            dropActive ? 'kator-start__dropzone--active' : '',
-          ]
+          className={['kator-start__dropzone', dropActive ? 'kator-start__dropzone--active' : '']
             .filter(Boolean)
             .join(' ')}
           onClick={() => {
@@ -265,7 +262,12 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
                   <span>{t('start.chooseFolder')}</span>
                 </Button>
               ) : null}
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => setBrowsing(true)}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => setBrowsing(true)}
+              >
                 <FolderOpenIcon size={14} />
                 <span>{t('start.openFolder')}</span>
               </Button>
@@ -291,7 +293,11 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
                     )
                   }
                 >
-                  <span className="kator-start__template-preview" data-kind={tpl.kind} aria-hidden="true">
+                  <span
+                    className="kator-start__template-preview"
+                    data-kind={tpl.kind}
+                    aria-hidden="true"
+                  >
                     {tpl.kind === 'wave' ? (
                       <span className="kator-start__template-bars">
                         <span />

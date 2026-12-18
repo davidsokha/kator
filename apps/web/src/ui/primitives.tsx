@@ -1654,10 +1654,7 @@ export function Popover({
   const handleBlur = (nextTarget: EventTarget | null) => {
     if (!openOnHover) return;
     const node = nextTarget instanceof Node ? nextTarget : null;
-    if (
-      node &&
-      (anchorRef.current?.contains(node) || contentRef.current?.contains(node))
-    ) {
+    if (node && (anchorRef.current?.contains(node) || contentRef.current?.contains(node))) {
       return;
     }
     scheduleHoverClose();

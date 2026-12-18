@@ -868,7 +868,9 @@ const TimelineTracks = memo(function TimelineTracks({
     return () => window.clearTimeout(timer);
   }, [waveformPreviewUrls]);
 
-  const trackRectsRef = useRef<readonly { readonly id: string; readonly top: number; readonly bottom: number }[]>([]);
+  const trackRectsRef = useRef<
+    readonly { readonly id: string; readonly top: number; readonly bottom: number }[]
+  >([]);
   const dragRafRef = useRef(0);
   const dragPointRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
@@ -1253,10 +1255,10 @@ const TimelineTracks = memo(function TimelineTracks({
           ? project.clips.find((c) => c.id === preview.clipId)
           : undefined;
         const movingIntoTrack =
-          previewedClip &&
-          preview?.trackId === track.id &&
-          previewedClip.trackId !== track.id;
-        const trackClips = movingIntoTrack ? baseTrackClips.concat([previewedClip]) : baseTrackClips;
+          previewedClip && preview?.trackId === track.id && previewedClip.trackId !== track.id;
+        const trackClips = movingIntoTrack
+          ? baseTrackClips.concat([previewedClip])
+          : baseTrackClips;
         const parsedLabel = splitTrackLabel(track.label, track.id, track.kind, t);
         const clipBounds = trackClips.map((clip) => {
           const clipPreview = preview?.clipId === clip.id ? preview : null;
@@ -1447,8 +1449,8 @@ const TimelineTracks = memo(function TimelineTracks({
                         selected={selectedClipIdSet.has(clip.id)}
                         ghosted={Boolean(
                           preview?.clipId === clip.id &&
-                            preview.trackId &&
-                            preview.trackId !== track.id,
+                          preview.trackId &&
+                          preview.trackId !== track.id,
                         )}
                         lane={laneById.get(clip.id) ?? 0}
                         laneCount={laneCount}
