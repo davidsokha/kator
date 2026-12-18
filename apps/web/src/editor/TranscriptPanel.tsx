@@ -563,7 +563,7 @@ function ReadSubtitles({
                     disabled={disabled || busy !== null}
                     options={[
                       { value: 'fast', label: 'Fast (CPU)' },
-                      { value: 'accurate', label: 'Accurate (GPU)' },
+                      { value: 'accurate', label: 'Accurate' },
                     ]}
                     onChange={setAsrMode}
                   />

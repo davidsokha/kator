@@ -192,10 +192,7 @@ function verifySpeechWorker() {
   if (sha256File(binaryPath) !== worker.binarySha256) {
     throw new Error('Staged speech worker binary does not match its pinned digest');
   }
-  for (const [field, label] of [
-    ['sherpaRuntime', 'sherpa-onnx runtime library'],
-    ['whisperCli', 'whisper-cli binary'],
-  ]) {
+  for (const [field, label] of [['sherpaRuntime', 'sherpa-onnx runtime library']]) {
     const dep = worker[field];
     if (!dep) continue;
     const depPath = requireInside(dep.binaryRelativePath);
@@ -247,6 +244,56 @@ function verifyVoxpocketVariants(runtime) {
     if (check.error || !output.includes('--model-path')) {
       throw new Error(
         `Bundled VoxPocket ${variant} build failed its startup check: ${check.error?.message || output}`,
+      );
+    }
+  }
+}
+
+/**
+ * The whisper.cpp builds from scripts/build-whisper-runtime.mjs: every digest, and a startup check
+ * of each build. The Vulkan build imports the GPU driver's vulkan-1.dll, which machines without a
+ * vendor display driver (CI, VMs) lack; there it is not started, as the server would not use it.
+ */
+function verifyWhisperRuntime() {
+  const runtime = manifest.whisperRuntime;
+  if (!runtime) return;
+  for (const [relativePath, digest] of Object.entries(runtime.files ?? {})) {
+    const filePath = requireInside(relativePath);
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`whisper.cpp runtime file is not a regular file: ${relativePath}`);
+    }
+    if (sha256File(filePath) !== digest) {
+      throw new Error(`Staged whisper.cpp runtime file does not match its digest: ${relativePath}`);
+    }
+  }
+  if (!runtime.variants?.includes('cpu')) {
+    throw new Error('The bundled whisper.cpp runtime has no CPU build');
+  }
+  const vulkanLoader = path.join(
+    process.env['SystemRoot'] ?? 'C:\\Windows',
+    'System32',
+    'vulkan-1.dll',
+  );
+  for (const variant of runtime.variants) {
+    if (variant === 'vulkan' && !fs.existsSync(vulkanLoader)) {
+      console.log(
+        'Skipped the whisper.cpp Vulkan startup check: no Vulkan driver on this machine.',
+      );
+      continue;
+    }
+    const binaryPath = requireInside(
+      `${runtime.rootRelativePath}/${variant}/${runtime.binaryName}`,
+    );
+    const check = spawnSync(binaryPath, ['--help'], {
+      env: controlledEnv,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    const output = `${check.stdout ?? ''}${check.stderr ?? ''}`;
+    if (check.error || !output.includes('--model')) {
+      throw new Error(
+        `Bundled whisper.cpp ${variant} build failed its startup check: ${check.error?.message || output}`,
       );
     }
   }
@@ -520,6 +567,7 @@ try {
   verifyOcrWorker();
   verifySpeechWorker();
   verifyVoxpocketRuntime();
+  verifyWhisperRuntime();
   verifyProviderSandbox();
   await verifyServer();
 } finally {
