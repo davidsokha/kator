@@ -68,6 +68,8 @@ import { isDesktopShell } from '../desktop-native.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft } from './CaptionsPanel.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
+import { DubbingClient } from './dubbing-client.js';
+import { DubbingWorkspace } from './DubbingWorkspace.js';
 import { TranscriptPanel, type TranscriptApi } from './TranscriptPanel.js';
 import { VoicePanel } from './VoicePanel.js';
 import type { CaptionImageLoader } from './caption-overlay.js';
@@ -1417,25 +1419,35 @@ export function EditorShell({
     onCancel: () => setDraft(null),
   }));
   const drafted = useMemo(() => applyDraft(project, draft), [project, draft]);
+  const dubbingClient = useMemo(() => new DubbingClient({ baseUrl: '' }), []);
   // Memoized so the inspector panel is not rendered again on every playback frame.
   const transcriptSlot = useMemo(
     () =>
       drafted && transcripts && transcriptOpened ? (
-        <TranscriptPanel
-          key={drafted.projectId}
-          project={drafted}
-          api={transcripts}
-          modelRevision={localModelRevision}
-          ocrRegion={ocrRegion}
-          onOcrRegionChange={handleOcrRegionChange}
-          ocrBoundaryActive={ocrBoundaryActive}
-          onOcrBoundaryActiveChange={setOcrBoundaryActive}
-          previewSeconds={playheadSeconds}
-          disabled={!canSubmitEdits}
-          onSubmitEdit={submitEdit}
-          onOpenSubtitles={() => dispatch({ type: 'set_right_tab', tab: 'captions' })}
-          onUndo={onUndo}
-        />
+        <>
+          <TranscriptPanel
+            key={drafted.projectId}
+            project={drafted}
+            api={transcripts}
+            modelRevision={localModelRevision}
+            ocrRegion={ocrRegion}
+            onOcrRegionChange={handleOcrRegionChange}
+            ocrBoundaryActive={ocrBoundaryActive}
+            onOcrBoundaryActiveChange={setOcrBoundaryActive}
+            previewSeconds={playheadSeconds}
+            disabled={!canSubmitEdits}
+            onSubmitEdit={submitEdit}
+            onOpenSubtitles={() => dispatch({ type: 'set_right_tab', tab: 'captions' })}
+            onUndo={onUndo}
+          />
+          {drafted.media[0] ? (
+            <DubbingWorkspace
+              client={dubbingClient}
+              assetId={drafted.media[0].id}
+              onStaged={() => dispatch({ type: 'set_right_tab', tab: 'review' })}
+            />
+          ) : null}
+        </>
       ) : drafted && transcripts ? (
         <></>
       ) : undefined,
@@ -1443,6 +1455,7 @@ export function EditorShell({
       drafted,
       transcripts,
       transcriptOpened,
+      dubbingClient,
       canSubmitEdits,
       submitEdit,
       localModelRevision,

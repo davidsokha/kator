@@ -2396,6 +2396,19 @@ export function handleLocalRequest(
             text: c.text,
           }));
         },
+        resolveVoiceReference: async (referenceId) => {
+          const active = switcher?.current();
+          if (!active) return null;
+          const asset = active.projectManager
+            .readState()
+            .metadata.assets.find((item) => item.assetId === referenceId);
+          if (!asset) return null;
+          return {
+            audioPath: asset.locator,
+            referenceText: 'កាលពីព្រេងនាយ មានព្រះរាជាមួយអង្គ ទ្រង់មានព្រះរាជបុត្រីបីអង្គ។',
+            authorized: true,
+          };
+        },
         stageProposal: async ({ session, baseRevision }) => {
           const active = switcher?.current();
           if (!active) throw new Error('NO_ACTIVE_PROJECT');
@@ -2407,19 +2420,25 @@ export function handleLocalRequest(
               requestId: `dub-stage-${session.sessionId}`,
               projectId: metadata.projectId,
               actor: 'agent',
-              baseRevision:
-                typeof baseRevision === 'string' ? baseRevision : metadata.activeRevision,
+              baseRevision: baseRevision ?? metadata.activeRevision,
               commands: [
                 {
-                  type: 'set_captions',
+                  kind: 'setCaptions',
                   trackId: 'captions-km',
                   cues: session.cues.map((c) => ({
-                    cueId: c.id,
+                    clipId: c.id,
                     startMs: c.startMs,
                     endMs: c.endMs,
                     text: c.captionText.replace(/\|/g, '\n'),
+                    speaker: c.speakerId,
                   })),
-                } as never,
+                  style: {
+                    preset: 'outline',
+                    size: 6.5,
+                    bottom: 24,
+                    color: 'FFFFFF',
+                  },
+                },
               ],
             },
           });

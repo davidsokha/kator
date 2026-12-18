@@ -48,7 +48,7 @@ export interface DubbingRouteDeps {
         readonly session: DubbingSession;
         readonly mixAudioPath: string | null;
         readonly srtContent: string;
-        readonly baseRevision?: number | undefined;
+        readonly baseRevision?: string | undefined;
       }) => Promise<{ readonly proposalId: string; readonly status: string }>)
     | undefined;
   readonly translationProvider?: TranslationProvider | undefined;
@@ -399,8 +399,8 @@ export class DubbingRouteController {
       }
       const body = (await deps.readJsonBody(req)) as Record<string, unknown>;
       const baseRevision =
-        typeof body['baseRevision'] === 'number' && Number.isInteger(body['baseRevision'])
-          ? body['baseRevision']
+        typeof body['baseRevision'] === 'string' && body['baseRevision'].trim()
+          ? body['baseRevision'].trim()
           : undefined;
       const srtContent = formatDubbingSrt(rec.session.cues);
       const staged = await deps.stageProposal({

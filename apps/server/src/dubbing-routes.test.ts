@@ -105,5 +105,22 @@ describe('dubbing-routes', () => {
     expect(lastStatus).toBe(200);
     expect((lastBody['session'] as { stage: string }).stage).toBe('staged');
     expect(typeof lastBody['srtContent']).toBe('string');
+
+    // 5. Stale baseRevision is rejected with HTTP 409
+    const staleDeps = {
+      ...deps,
+      stageProposal: async ({ baseRevision }: { baseRevision?: string | undefined }) => ({
+        proposalId: 'prop-stale',
+        status: baseRevision === 'rev-stale' ? 'rejected' : 'pending_review',
+      }),
+    };
+    await controller.handleRequest(
+      mockReq('POST', { baseRevision: 'rev-stale' }),
+      {} as ServerResponse,
+      new URL(`http://localhost/api/dubbing/sessions/${sessionId}/stage`),
+      staleDeps,
+    );
+    expect(lastStatus).toBe(409);
+    expect(lastBody['error']).toBe('STAGING_REJECTED');
   });
 });
