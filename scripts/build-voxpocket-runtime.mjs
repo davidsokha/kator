@@ -1,8 +1,6 @@
 /**
  * Builds the native VoxPocket TTS runtime (VoxCPM.cpp `voxcpm_tts`) from its pinned upstream
- * commit plus Kator's reviewed Windows patch, as a portable CPU build in `cpu/` that runs on any
- * x64 CPU with AVX2 (2013+) and needs no GPU libraries. GPU acceleration is not shipped yet; the
- * CPU, Vulkan and CUDA evaluation is in docs/research/gpu-backends/.
+ * commit plus Kator's reviewed Windows patch, with a private pipe protocol for CPU and Vulkan.
  *
  * Every download (CMake, Ninja, nlohmann/json) is verified against `runtime-pins.mjs`; the patch
  * is verified against its pinned digest; the upstream checkout is verified to be the pinned
@@ -34,6 +32,7 @@ import {
   msvcVersion,
   prepareBuildTools,
   run,
+  systemTar,
   writeHeaderLicense,
 } from './native-build.mjs';
 import { ensureVerifiedArchive } from './runtime-download.mjs';
@@ -60,7 +59,7 @@ const downloadsDir = path.join(cacheRoot, '_downloads');
 const workRoot = path.join(repoRoot, 'build', 'vox');
 const sourceDir = path.join(workRoot, 'src');
 
-/** Portable CPU code, only the CLI, no optional codecs, no GPU backend. */
+/** Portable CPU code, no optional codecs or CUDA. */
 const COMMON_CMAKE_ARGS = [
   '-G',
   'Ninja',
@@ -80,8 +79,45 @@ const COMMON_CMAKE_ARGS = [
   '-DGGML_BMI2=ON',
   '-DVOXCPM_CUDA=OFF',
 ];
-const variants = ['cpu'];
-const cmakeArgsRecord = { cpu: COMMON_CMAKE_ARGS };
+const vulkanEnv = path.join(workRoot, 'vulkan-sdk');
+const vulkanInfo = path.join(workRoot, 'vulkan-info');
+async function prepareVulkanSdk() {
+  for (const dir of [vulkanEnv, vulkanInfo]) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const unpackDir = path.join(workRoot, 'vulkan-unpack');
+  for (const tool of RUNTIME_TARGETS[target].whisperRuntime.vulkanBuildTools) {
+    const archive = await ensureVerifiedArchive(tool, downloadsDir, tool.name, false);
+    fs.rmSync(unpackDir, { recursive: true, force: true });
+    fs.mkdirSync(unpackDir, { recursive: true });
+    run(systemTar(), ['-xf', archive, '-C', unpackDir]);
+    const entries = fs.readdirSync(unpackDir);
+    const payload = entries.find((name) => /^pkg-.*\.tar\.zst$/.test(name));
+    const info = entries.find((name) => /^info-.*\.tar\.zst$/.test(name));
+    if (!payload || !info) {
+      throw new Error(`${tool.archiveName} is not a conda package (pkg/info payloads missing).`);
+    }
+    run(systemTar(), ['-xf', path.join(unpackDir, payload), '-C', vulkanEnv]);
+    // Package metadata (including its license files) stays per package, outside the prefix.
+    const infoDir = path.join(vulkanInfo, tool.name);
+    fs.mkdirSync(infoDir, { recursive: true });
+    run(systemTar(), ['-xf', path.join(unpackDir, info), '-C', infoDir]);
+  }
+  fs.rmSync(unpackDir, { recursive: true, force: true });
+  const library = path.join(vulkanEnv, 'Library');
+  for (const required of ['bin/glslc.exe', 'lib/vulkan-1.lib', 'include/vulkan/vulkan.h']) {
+    if (!fs.existsSync(path.join(library, ...required.split('/')))) {
+      throw new Error(`The Vulkan build tools are missing ${required}.`);
+    }
+  }
+  return library;
+}
+const variants = ['cpu', 'vulkan'];
+const cmakeArgsRecord = {
+  cpu: COMMON_CMAKE_ARGS,
+  vulkan: [...COMMON_CMAKE_ARGS, '-DVOXCPM_VULKAN=ON'],
+};
 const buildInputs = voxpocketBuildInputs(pin, cmakeArgsRecord);
 const cacheDir = voxpocketCacheDirectory(cacheRoot, pin, buildInputs);
 
@@ -164,7 +200,18 @@ function buildVariant(variant, { vcvars, cmakeBin, ninjaDir, jsonSource }) {
   const buildDir = path.join(workRoot, variant);
   if (force) fs.rmSync(buildDir, { recursive: true, force: true });
   console.log(`Building the ${variant.toUpperCase()} variant (this can take a while)...`);
+  const vulkanArgs =
+    variant === 'vulkan'
+      ? [
+          `-DVulkan_INCLUDE_DIR="${path.join(vulkanLibrary, 'include')}"`,
+          `-DVulkan_LIBRARY="${path.join(vulkanLibrary, 'lib', 'vulkan-1.lib')}"`,
+          `-DVulkan_GLSLC_EXECUTABLE="${path.join(vulkanLibrary, 'bin', 'glslc.exe')}"`,
+          // ggml-vulkan also find_package()s SPIRV-Headers.
+          `-DCMAKE_PREFIX_PATH="${vulkanLibrary}"`,
+        ]
+      : [];
   return cmakeBuild({
+    extraPath: variant === 'vulkan' ? [path.join(vulkanLibrary, 'bin')] : [],
     vcvars,
     cmakeBin,
     ninjaDir,
@@ -172,6 +219,7 @@ function buildVariant(variant, { vcvars, cmakeBin, ninjaDir, jsonSource }) {
     buildDir,
     cmakeArgs: [
       ...cmakeArgsRecord[variant],
+      ...vulkanArgs,
       `-DFETCHCONTENT_SOURCE_DIR_JSON="${jsonSource}"`,
       '-DFETCHCONTENT_FULLY_DISCONNECTED=ON',
     ],
@@ -212,6 +260,7 @@ const { cmakeBin, ninjaDir } = await prepareBuildTools(
   downloadsDir,
   path.join(workRoot, 'tools'),
 );
+const vulkanLibrary = await prepareVulkanSdk();
 const jsonSource = await prepareJsonSource();
 prepareSource();
 
@@ -253,7 +302,31 @@ writeHeaderLicense(
   'miniaudio (third_party/miniaudio/miniaudio.h)',
 );
 
-for (const variant of variants) smokeTest(path.join(cacheDir, variant, pin.binaryName));
+// The Vulkan build compiles against the Khronos Vulkan headers (Apache-2.0 OR MIT; vulkan.hpp is
+// header-only). Both license texts are carried.
+for (const license of ['Apache-2.0', 'MIT']) {
+  const source = path.join(
+    vulkanInfo,
+    'libvulkan-headers',
+    'info',
+    'licenses',
+    'LICENSES',
+    `${license}.txt`,
+  );
+  if (!fs.existsSync(source)) throw new Error(`The Vulkan headers package has no ${license} text.`);
+  fs.copyFileSync(source, path.join(cacheDir, `VULKAN-HEADERS-LICENSE.${license}.txt`));
+}
+fs.writeFileSync(path.join(cacheDir, 'pipe-v1'), '1');
+for (const variant of variants) {
+  if (
+    variant === 'vulkan' &&
+    !fs.existsSync(path.join(process.env.SystemRoot ?? 'C:/Windows', 'System32', 'vulkan-1.dll'))
+  ) {
+    console.warn('Skipping Vulkan startup on a host without the Vulkan loader.');
+    continue;
+  }
+  smokeTest(path.join(cacheDir, variant, pin.binaryName));
+}
 
 const metadata = writeVoxpocketMetadata(cacheDir, {
   target,

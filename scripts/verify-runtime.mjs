@@ -232,6 +232,13 @@ function verifyVoxpocketVariants(runtime) {
     throw new Error('The bundled VoxPocket runtime has no CPU build');
   }
   for (const variant of runtime.variants) {
+    if (
+      variant === 'vulkan' &&
+      !fs.existsSync(path.join(process.env.SystemRoot ?? 'C:/Windows', 'System32', 'vulkan-1.dll'))
+    ) {
+      console.log('Skipped VoxPocket Vulkan startup because the host has no Vulkan loader.');
+      continue;
+    }
     const binaryPath = requireInside(
       `${runtime.rootRelativePath}/${variant}/${runtime.binaryName}`,
     );

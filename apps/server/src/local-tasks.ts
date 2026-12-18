@@ -1,3 +1,4 @@
+import { VoiceSession } from './voice-session.js';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -606,7 +607,10 @@ export class LocalTaskSupervisor {
   readonly #whisperCliBin: string | undefined;
   readonly #whisperRuntimeRoots: readonly string[] | undefined;
   /** The Vulkan device chosen once per process; null means the CPU build. */
-  #whisperGpu: Promise<{ readonly index: number } | null> | null = null;
+  readonly #voice = new VoiceSession();
+  #voiceGpuFailed = false;
+  #whisperGpu: Promise<{ readonly index: number; readonly voiceEligible: boolean } | null> | null =
+    null;
   /** Set after a Vulkan transcription fails; later runs go straight to the CPU build. */
   #whisperVulkanFailed = false;
   readonly #voxpocketBin: string | undefined;
@@ -709,6 +713,7 @@ export class LocalTaskSupervisor {
       }
     }
     await Promise.allSettled(pending);
+    this.#voice.release();
   }
 
   /**
@@ -976,42 +981,91 @@ export class LocalTaskSupervisor {
         { mode: 0o600 },
       );
       const steps = String(request.steps ?? 5);
-      // Flags as accepted by VoxCPM.cpp's voxcpm_tts (see its --help) and used by the
-      // VoxPocket benchmark: CFG 2.0, CPU backend (GPU acceleration is not shipped yet).
-      const args = [
-        ...worker.prefixArgs,
-        '--model-path',
-        request.modelPath,
-        '--backend',
-        'cpu',
-        '--threads',
-        String(Math.max(1, Math.min(8, os.availableParallelism()))),
-        '--inference-timesteps',
-        steps,
-        '--cfg-value',
-        '2.0',
-        '--prompt-audio',
-        request.referenceAudioPath,
-        '--prompt-text',
-        request.referenceText,
-        '--text',
-        request.text,
-        '--output',
-        wavPath,
-      ];
-      const exit = await this.#spawnTracked(record, worker.bin, args, timeoutMs);
-      if (cancellationRequested(record)) return { kind: 'cancelled' };
-      if (exit.timedOut) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
-      if (exit.error) {
-        return {
-          kind: 'failed',
-          code:
-            exit.error.code === 'ENOENT'
-              ? 'LOCAL_TASK_WORKER_UNAVAILABLE'
-              : 'LOCAL_TASK_WORKER_FAILED',
-        };
+      const root = path.dirname(path.dirname(worker.bin));
+      if (
+        path.basename(path.dirname(worker.bin)) === 'cpu' &&
+        isExistingFile(path.join(root, 'pipe-v1'))
+      ) {
+        const vulkan = path.join(root, 'vulkan', path.basename(worker.bin));
+        const probe =
+          !this.#voiceGpuFailed && isExecutableAvailable(vulkan) ? this.#speechProbe() : null;
+        const gpu = probe ? await this.#whisperGpuDevice(probe) : null;
+        for (const backend of gpu?.voiceEligible ? ['vulkan', 'cpu'] : ['cpu']) {
+          if (cancellationRequested(record)) return { kind: 'cancelled' };
+          const env = workerEnvironment();
+          if (backend === 'vulkan') env['GGML_VK_VISIBLE_DEVICES'] = String(gpu?.index);
+          const code = await this.#voice.run({
+            bin: backend === 'cpu' ? worker.bin : vulkan,
+            args: [
+              ...worker.prefixArgs,
+              '--model-path',
+              request.modelPath,
+              '--backend',
+              backend,
+              '--threads',
+              String(Math.min(8, os.availableParallelism())),
+              '--inference-timesteps',
+              steps,
+              '--cfg-value',
+              '2.0',
+              '--text',
+              'pipe',
+              '--output',
+              'unused.wav',
+            ],
+            fields: [request.text, request.referenceText, request.referenceAudioPath, wavPath],
+            owner: record,
+            env,
+            timeout: timeoutMs,
+            cancelled: () => cancellationRequested(record),
+          });
+          if (cancellationRequested(record)) return { kind: 'cancelled' };
+          if (code === 0) break;
+          if (code === -1) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
+          if (code === 12 || backend === 'cpu')
+            return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+          this.#voiceGpuFailed = true;
+          await fsp.rm(wavPath, { force: true });
+        }
+      } else {
+        // Flags as accepted by VoxCPM.cpp's voxcpm_tts (see its --help) and used by the
+        // VoxPocket benchmark: CFG 2.0, CPU backend (GPU acceleration is not shipped yet).
+        const args = [
+          ...worker.prefixArgs,
+          '--model-path',
+          request.modelPath,
+          '--backend',
+          'cpu',
+          '--threads',
+          String(Math.max(1, Math.min(8, os.availableParallelism()))),
+          '--inference-timesteps',
+          steps,
+          '--cfg-value',
+          '2.0',
+          '--prompt-audio',
+          request.referenceAudioPath,
+          '--prompt-text',
+          request.referenceText,
+          '--text',
+          request.text,
+          '--output',
+          wavPath,
+        ];
+        const exit = await this.#spawnTracked(record, worker.bin, args, timeoutMs);
+        if (cancellationRequested(record)) return { kind: 'cancelled' };
+        if (exit.timedOut) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
+        if (exit.error) {
+          return {
+            kind: 'failed',
+            code:
+              exit.error.code === 'ENOENT'
+                ? 'LOCAL_TASK_WORKER_UNAVAILABLE'
+                : 'LOCAL_TASK_WORKER_FAILED',
+          };
+        }
+        if (exit.code !== 0) return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
       }
-      if (exit.code !== 0 || !isExistingFile(wavPath)) {
+      if (!isExistingFile(wavPath)) {
         return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
       }
       record.progress = 0.9;
@@ -1077,18 +1131,7 @@ export class LocalTaskSupervisor {
     return request;
   }
 
-  #tryResolveAsrWorker(mode: AsrMode):
-    | {
-        readonly ok: true;
-        readonly worker: {
-          readonly bin: string;
-          readonly prefixArgs: readonly string[];
-          readonly ffmpegBin: string;
-          readonly sherpaDll?: string | undefined;
-          readonly whisper?: WhisperBuilds | undefined;
-        };
-      }
-    | { readonly ok: false; readonly problem: AsrWorkerProblem } {
+  #speechProbe() {
     const runtimeRoot = resolveRuntimeRoot();
     const exeName = speechWorkerExecutableName();
     const candidates = this.#speechWorkerBin
@@ -1108,8 +1151,24 @@ export class LocalTaskSupervisor {
           ),
         ].filter((value): value is string => Boolean(value));
     const bin = candidates.find((candidate) => isExecutableAvailable(candidate));
-    if (!bin) return { ok: false, problem: 'worker-missing' };
-
+    return bin ? { bin, prefixArgs: this.#speechWorkerPrefixArgs } : null;
+  }
+  #tryResolveAsrWorker(mode: AsrMode):
+    | {
+        readonly ok: true;
+        readonly worker: {
+          readonly bin: string;
+          readonly prefixArgs: readonly string[];
+          readonly ffmpegBin: string;
+          readonly sherpaDll?: string | undefined;
+          readonly whisper?: WhisperBuilds | undefined;
+        };
+      }
+    | { readonly ok: false; readonly problem: AsrWorkerProblem } {
+    const runtimeRoot = resolveRuntimeRoot();
+    const probe = this.#speechProbe();
+    if (!probe) return { ok: false, problem: 'worker-missing' };
+    const bin = probe.bin;
     const ffmpegBin = this.#ffmpegBin ?? resolveRuntimeTool('ffmpeg');
     if (!isExecutableAvailable(ffmpegBin)) return { ok: false, problem: 'ffmpeg-missing' };
 
@@ -1195,7 +1254,7 @@ export class LocalTaskSupervisor {
   #whisperGpuDevice(worker: {
     readonly bin: string;
     readonly prefixArgs: readonly string[];
-  }): Promise<{ readonly index: number } | null> {
+  }): Promise<{ readonly index: number; readonly voiceEligible: boolean } | null> {
     this.#whisperGpu ??= new Promise((resolve) => {
       execFile(
         worker.bin,
@@ -1213,7 +1272,15 @@ export class LocalTaskSupervisor {
             return;
           }
           const device = selectWhisperVulkanDevice(parseGpuDevicesReport(stdout));
-          resolve(device ? { index: device.index } : null);
+          resolve(
+            device
+              ? {
+                  index: device.index,
+                  voiceEligible:
+                    device.kind === 'discrete' && device.deviceLocalBytes >= 4 * 1024 ** 3,
+                }
+              : null,
+          );
         },
       );
     });
@@ -1281,6 +1348,7 @@ export class LocalTaskSupervisor {
     | { readonly kind: 'failed'; readonly code: LocalTaskErrorCode }
   > {
     if (cancellationRequested(record)) return { kind: 'cancelled' };
+    this.#voice.release();
     record.state = 'running';
     record.startedAt = this.#now().toISOString();
     record.progress = 0.05;
