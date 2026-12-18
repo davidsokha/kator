@@ -41,6 +41,7 @@ export type SettingsSectionId = 'general' | 'server' | 'agents' | 'local-ai';
 /** Server-backed model management actions surfaced in Settings → Local AI. */
 export interface LocalAiApi {
   readonly list: () => Promise<LocalModelsResponse>;
+  readonly downloadWhisper?: () => Promise<LocalModelsResponse>;
   readonly importPackage: (modelId: string, sourceDir: string) => Promise<LocalModelsResponse>;
   readonly verify: (modelId: string) => Promise<LocalModelsResponse>;
   readonly remove: (modelId: string) => Promise<LocalModelsResponse>;
@@ -742,6 +743,27 @@ export function SettingsDialog({
                                   onClick={() => setRemoveTarget(pkg)}
                                 >
                                   {t('settings.localAi.removeFilesBtn')}
+                                </Button>
+                              ) : null}
+                              {canInstall &&
+                              pkg.id === 'whisper-large-v3-turbo' &&
+                              localAiApi?.downloadWhisper ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  data-agent-confirm="Downloads Whisper from Hugging Face and installs it locally"
+                                  disabled={Boolean(modelBusy)}
+                                  onClick={() =>
+                                    void runModelAction(
+                                      pkg.id,
+                                      localAiApi.downloadWhisper!,
+                                      t('settings.localAi.installedNotice', { model: pkg.model }),
+                                    )
+                                  }
+                                >
+                                  {t('settings.localAi.downloadWhisper', {
+                                    size: formatDiskBytes(pkg.totalBytes),
+                                  })}
                                 </Button>
                               ) : null}
                               {canInstall ? (

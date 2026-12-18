@@ -2576,6 +2576,11 @@ async function handleLocalModelsRequest(
     writeJson(res, 200, await manager.list());
     return;
   }
+  if (url.pathname === '/api/models/download-whisper' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    writeJson(res, 200, await manager.installWhisper(body['consent']));
+    return;
+  }
   if (url.pathname === '/api/models/import' && req.method === 'POST') {
     const body = await readJsonBody(req);
     const modelId = body['modelId'];

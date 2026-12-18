@@ -416,6 +416,13 @@ export function App() {
       client
         ? {
             list: () => client.listLocalModels(),
+            downloadWhisper: async () => {
+              try {
+                return await client.downloadWhisper();
+              } finally {
+                setLocalModelRevision((revision) => revision + 1);
+              }
+            },
             importPackage: async (modelId, sourceDir) => {
               try {
                 return await client.importLocalModel(modelId, sourceDir);

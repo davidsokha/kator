@@ -670,3 +670,55 @@ describe('SettingsDialog Local AI model management', () => {
     );
   });
 });
+it('offers a named, explicit Whisper download alongside folder installation', async () => {
+  const base = modelsResponse(false);
+  const data = {
+    ...base,
+    models: [
+      {
+        ...base.models[0]!,
+        package: {
+          ...OCR_PACKAGE,
+          id: 'whisper-large-v3-turbo' as const,
+          model: 'Whisper',
+          totalBytes: 574041195,
+        },
+      },
+      base.models[1]!,
+    ],
+  };
+  const downloadWhisper = vi.fn().mockResolvedValue(data);
+  const api: LocalAiApi = {
+    list: async () => data,
+    downloadWhisper,
+    importPackage: vi.fn(),
+    verify: vi.fn(),
+    remove: vi.fn(),
+    listFolder: vi.fn(),
+  };
+  render(
+    <SettingsDialog
+      open
+      initialSection="local-ai"
+      onClose={() => {}}
+      themePreference="dark"
+      resolvedTheme="dark"
+      onThemePreferenceChange={() => {}}
+      localAiApi={api}
+    />,
+  );
+  const button = await screen.findByRole('button', {
+    hidden: true,
+    name: /Download from Hugging Face .*\d/i,
+  });
+  expect(button.getAttribute('data-agent-confirm')).toBeTruthy();
+  expect(downloadWhisper).not.toHaveBeenCalled();
+  expect(
+    within(button.closest('.kator-local-model') as HTMLElement).getByRole('button', {
+      hidden: true,
+      name: /Install from folder/,
+    }),
+  ).toBeTruthy();
+  button.click();
+  await waitFor(() => expect(downloadWhisper).toHaveBeenCalledTimes(1));
+});
