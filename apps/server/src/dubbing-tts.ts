@@ -298,7 +298,10 @@ export async function synthesizeDubbingBatch(input: {
           cacheKey,
         };
         break;
-      } catch {
+      } catch (err) {
+        if (err instanceof Error && err.message === 'TTS_REFERENCE_UNAUTHORIZED') {
+          throw err;
+        }
         hadWorkerRetry = true;
         if (attempt > MAX_TTS_RETRIES) {
           finalCue = {

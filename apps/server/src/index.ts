@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
+  type EditCommand,
   type EditRequest,
   type ProviderKind,
   type MediaAssetRecord,
@@ -2396,23 +2397,95 @@ export function handleLocalRequest(
             text: c.text,
           }));
         },
-        resolveVoiceReference: async (referenceId) => {
+        resolveVoiceReference: async (referenceId, grant) => {
           const active = switcher?.current();
-          if (!active) return null;
+          if (!active || !grant || !grant.authorized || !grant.referenceText.trim()) return null;
+          const targetAssetId = grant.assetId || referenceId;
           const asset = active.projectManager
             .readState()
-            .metadata.assets.find((item) => item.assetId === referenceId);
+            .metadata.assets.find((item) => item.assetId === targetAssetId);
           if (!asset) return null;
           return {
             audioPath: asset.locator,
-            referenceText: 'កាលពីព្រេងនាយ មានព្រះរាជាមួយអង្គ ទ្រង់មានព្រះរាជបុត្រីបីអង្គ។',
+            referenceText: grant.referenceText.trim(),
             authorized: true,
           };
         },
-        stageProposal: async ({ session, baseRevision }) => {
+        stageProposal: async ({ session, mixAudioPath, baseRevision }) => {
           const active = switcher?.current();
           if (!active) throw new Error('NO_ACTIVE_PROJECT');
           const { metadata } = active.projectManager.readState();
+          const requestedBase = baseRevision ?? metadata.activeRevision;
+          if (requestedBase !== metadata.activeRevision) {
+            return {
+              proposalId: `rejected-${session.sessionId}`,
+              status: 'rejected',
+            };
+          }
+          const commands: EditCommand[] = [
+            {
+              kind: 'setCaptions',
+              trackId: 'captions-km',
+              cues: session.cues.map((c) => ({
+                clipId: c.id,
+                startMs: c.startMs,
+                endMs: c.endMs,
+                text: c.captionText.replace(/\|/g, '\n'),
+                speaker: c.speakerId,
+              })),
+              style: {
+                preset: 'outline',
+                size: 6.5,
+                bottom: 24,
+                color: 'FFFFFF',
+              },
+            },
+          ];
+          let proposalBaseRevision = metadata.activeRevision;
+          if (mixAudioPath && fs.existsSync(mixAudioPath)) {
+            const probed = await probeFileForImport(mixAudioPath);
+            if (probed) {
+              const imported = await active.projectManager.importMedia({
+                requestId: `dub-import-${session.sessionId}`,
+                assets: [probed],
+              });
+              const mediaId =
+                imported.importedIds[0] ?? imported.existingIds[0] ?? imported.relinkedIds[0];
+              if (imported.result) {
+                proposalBaseRevision = imported.result.revisionId;
+              }
+              if (mediaId) {
+                const refreshed = active.projectManager.readState();
+                const dubAsset = refreshed.metadata.assets.find((a) => a.assetId === mediaId);
+                if (dubAsset) {
+                  const hasDubTrack = refreshed.document.tracks.some(
+                    (t) => t.id === 'audio-dub-km',
+                  );
+                  if (!hasDubTrack) {
+                    commands.push({
+                      kind: 'addTrack',
+                      trackId: 'audio-dub-km',
+                      trackKind: 'audio',
+                    });
+                  }
+                  const zero = createRationalTime(
+                    '0',
+                    dubAsset.duration.rateNumerator,
+                    dubAsset.duration.rateDenominator,
+                  );
+                  commands.push({
+                    kind: 'insertClip',
+                    clipId: `dub-${session.sessionId.replace(/[^A-Za-z0-9_-]/g, '')}`,
+                    mediaId: dubAsset.assetId,
+                    trackId: 'audio-dub-km',
+                    at: zero,
+                    sourceIn: zero,
+                    sourceOut: dubAsset.duration,
+                  });
+                }
+              }
+            }
+          }
           const proposal = await active.projectManager.stageProposal({
             sessionId: null,
             summary: `Khmer dubbing (${session.resolvedMode}, ${session.cues.length} cues)`,
@@ -2420,26 +2493,8 @@ export function handleLocalRequest(
               requestId: `dub-stage-${session.sessionId}`,
               projectId: metadata.projectId,
               actor: 'agent',
-              baseRevision: baseRevision ?? metadata.activeRevision,
-              commands: [
-                {
-                  kind: 'setCaptions',
-                  trackId: 'captions-km',
-                  cues: session.cues.map((c) => ({
-                    clipId: c.id,
-                    startMs: c.startMs,
-                    endMs: c.endMs,
-                    text: c.captionText.replace(/\|/g, '\n'),
-                    speaker: c.speakerId,
-                  })),
-                  style: {
-                    preset: 'outline',
-                    size: 6.5,
-                    bottom: 24,
-                    color: 'FFFFFF',
-                  },
-                },
-              ],
+              baseRevision: proposalBaseRevision,
+              commands,
             },
           });
           return { proposalId: proposal.proposalId, status: proposal.status };
@@ -2448,6 +2503,10 @@ export function handleLocalRequest(
         writeJson,
       })
       .catch((err: unknown) => {
+        if (err instanceof ServerOperationError) {
+          writeJson(res, err.statusCode, { error: err.code, message: err.message });
+          return;
+        }
         const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
         writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
       });

@@ -123,4 +123,70 @@ describe('dubbing-routes', () => {
     expect(lastStatus).toBe(409);
     expect(lastBody['error']).toBe('STAGING_REJECTED');
   });
+
+  it('rejects TTS synthesis when voice reference is unauthorized or missing transcript', async () => {
+    const controller = new DubbingRouteController();
+    let lastStatus = 0;
+    let lastBody: Record<string, unknown> = {};
+    const deps = {
+      models: fakeModels(),
+      tasks: {} as unknown as import('./local-tasks.js').LocalTaskSupervisor,
+      stateDir: '/tmp/kator-state',
+      resolveAssetPath: async () => '/tmp/video.mp4',
+      translationProvider: mockKhmerTranslationProvider,
+      resolveVoiceReference: async (
+        _referenceId: string,
+        grant?: {
+          readonly assetId: string;
+          readonly referenceText: string;
+          readonly authorized: boolean;
+        },
+      ) => {
+        if (!grant || !grant.authorized || !grant.referenceText.trim()) return null;
+        return {
+          audioPath: '/tmp/ref.wav',
+          referenceText: grant.referenceText,
+          authorized: true,
+        };
+      },
+      readJsonBody: async (req: IncomingMessage) => {
+        let raw = '';
+        for await (const chunk of req) raw += chunk.toString();
+        return raw ? JSON.parse(raw) : {};
+      },
+      writeJson: (_res: ServerResponse, status: number, payload: unknown) => {
+        lastStatus = status;
+        lastBody = payload as Record<string, unknown>;
+      },
+    };
+
+    await controller.handleRequest(
+      mockReq('POST', { assetId: 'asset-1', mode: 'narration' }),
+      {} as ServerResponse,
+      new URL('http://localhost/api/dubbing/sessions'),
+      deps,
+    );
+    const sessionId = (lastBody['session'] as { sessionId: string }).sessionId;
+
+    // Without an authorized voice reference grant, synthesis fails with TTS_REFERENCE_UNAUTHORIZED
+    await controller.handleRequest(
+      mockReq('POST', {
+        skipSeparation: true,
+        externalTextConsent: true,
+        asrCues: [{ startMs: 0, endMs: 2000, text: 'Hello world' }],
+        voiceReferences: {
+          'authorized-km-narrator': {
+            assetId: 'asset-ref',
+            referenceText: '',
+            authorized: false,
+          },
+        },
+      }),
+      {} as ServerResponse,
+      new URL(`http://localhost/api/dubbing/sessions/${sessionId}/generate`),
+      deps,
+    );
+    expect(lastStatus).toBe(422);
+    expect(lastBody['error']).toBe('TTS_REFERENCE_UNAUTHORIZED');
+  });
 });

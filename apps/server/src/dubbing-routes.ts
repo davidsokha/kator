@@ -25,19 +25,25 @@ import type { LocalModelManager } from './local-models.js';
 import type { LocalTaskSupervisor } from './local-tasks.js';
 import { generateKhmerSpeech } from './tts-generation.js';
 
+export interface VoiceReferenceGrant {
+  readonly assetId: string;
+  readonly referenceText: string;
+  readonly authorized: boolean;
+}
+
 export interface DubbingRouteDeps {
   readonly models: LocalModelManager;
   readonly tasks: LocalTaskSupervisor | undefined;
   readonly stateDir: string;
   readonly resolveAssetPath: (assetId: string) => Promise<string | null>;
   readonly acquireAsrCues?:
-    | ((assetId: string, mode: 'fast' | 'accurate') => Promise<readonly TimedTextCue[]>)
-    | undefined;
-  readonly acquireOcrCues?:
-    | ((assetId: string) => Promise<readonly TimedTextCue[]>)
-    | undefined;
+    ((assetId: string, mode: 'fast' | 'accurate') => Promise<readonly TimedTextCue[]>) | undefined;
+  readonly acquireOcrCues?: ((assetId: string) => Promise<readonly TimedTextCue[]>) | undefined;
   readonly resolveVoiceReference?:
-    | ((referenceId: string) => Promise<{
+    | ((
+        referenceId: string,
+        grant?: VoiceReferenceGrant | undefined,
+      ) => Promise<{
         readonly audioPath: string;
         readonly referenceText: string;
         readonly authorized: boolean;
@@ -104,8 +110,7 @@ export class DubbingRouteController {
         mode,
         sourceLanguage:
           typeof body['sourceLanguage'] === 'string' ? body['sourceLanguage'] : 'auto',
-        targetLanguage:
-          typeof body['targetLanguage'] === 'string' ? body['targetLanguage'] : 'km',
+        targetLanguage: typeof body['targetLanguage'] === 'string' ? body['targetLanguage'] : 'km',
         context:
           body['context'] && typeof body['context'] === 'object'
             ? (body['context'] as DubbingContext)
@@ -146,7 +151,10 @@ export class DubbingRouteController {
         return true;
       }
       const body = (await deps.readJsonBody(req)) as Partial<
-        Pick<DubbingCue, 'captionText' | 'spokenText' | 'startMs' | 'endMs' | 'speakerId' | 'locked'>
+        Pick<
+          DubbingCue,
+          'captionText' | 'spokenText' | 'startMs' | 'endMs' | 'speakerId' | 'locked'
+        >
       >;
       rec.session = updateDubbingCueInSession(rec.session, cuePatchMatch[2], body);
       deps.writeJson(res, 200, { session: rec.session });
@@ -189,6 +197,30 @@ export class DubbingRouteController {
       let ocrCues = Array.isArray(body['ocrCues']) ? (body['ocrCues'] as TimedTextCue[]) : [];
       const skipSeparation = body['skipSeparation'] === true;
       const asrMode = body['asrMode'] === 'fast' ? 'fast' : 'accurate';
+      const rawVoiceRefs =
+        body['voiceReferences'] && typeof body['voiceReferences'] === 'object'
+          ? (body['voiceReferences'] as Record<string, unknown>)
+          : undefined;
+      const voiceReferences = new Map<string, VoiceReferenceGrant>();
+      if (rawVoiceRefs) {
+        for (const [key, val] of Object.entries(rawVoiceRefs)) {
+          if (val && typeof val === 'object') {
+            const recVal = val as Record<string, unknown>;
+            const refAssetId =
+              typeof recVal['assetId'] === 'string' ? recVal['assetId'].trim() : '';
+            const refText =
+              typeof recVal['referenceText'] === 'string' ? recVal['referenceText'].trim() : '';
+            const refAuthorized = recVal['authorized'] === true;
+            if (refAssetId) {
+              voiceReferences.set(key, {
+                assetId: refAssetId,
+                referenceText: refText,
+                authorized: refAuthorized,
+              });
+            }
+          }
+        }
+      }
 
       const controller = new AbortController();
       rec.abortController = controller;
@@ -251,7 +283,11 @@ export class DubbingRouteController {
         // 3. Consent-aware real translation (never silent mock in production)
         if (cues.length > 0 && cues.some((c) => !c.captionText || !c.spokenText)) {
           if (!externalTextConsent) {
-            rec.session = { ...rec.session, stage: 'failed', errorCode: 'PROVIDER_CONSENT_REQUIRED' };
+            rec.session = {
+              ...rec.session,
+              stage: 'failed',
+              errorCode: 'PROVIDER_CONSENT_REQUIRED',
+            };
             deps.writeJson(res, 403, { error: 'PROVIDER_CONSENT_REQUIRED', session: rec.session });
             return true;
           }
@@ -281,14 +317,15 @@ export class DubbingRouteController {
             totalDurationMs: rec.session.separation?.durationMs,
             signal: controller.signal,
             synthesizer: async ({ cue, voice }) => {
-              const resolved = await deps.resolveVoiceReference!(voice.referenceId);
-              if (!resolved || !resolved.authorized) {
+              const grant = voiceReferences.get(voice.referenceId);
+              const resolved = await deps.resolveVoiceReference!(voice.referenceId, grant);
+              if (!resolved || !resolved.authorized || !resolved.referenceText.trim()) {
                 throw new Error('TTS_REFERENCE_UNAUTHORIZED');
               }
               const { result, filePath } = await generateKhmerSpeech({
                 text: cue.spokenText,
                 referenceAudioPath: resolved.audioPath,
-                referenceText: resolved.referenceText,
+                referenceText: resolved.referenceText.trim(),
                 referenceAuthorized: true,
                 models: deps.models,
                 tasks: deps.tasks!,
@@ -313,8 +350,7 @@ export class DubbingRouteController {
           if (readyInputs.length > 0) {
             rec.session = { ...rec.session, stage: 'mixing', progress: 0.9 };
             const totalDurationMs =
-              rec.session.separation?.durationMs ??
-              Math.max(...cues.map((c) => c.endMs)) + 500;
+              rec.session.separation?.durationMs ?? Math.max(...cues.map((c) => c.endMs)) + 500;
             const mixPath = path.join(outDir, 'dub-mix.wav');
             await mixDubbingAudio({
               cues: readyInputs,

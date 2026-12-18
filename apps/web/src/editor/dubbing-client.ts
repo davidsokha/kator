@@ -53,8 +53,18 @@ export class DubbingClient {
     sessionId: string,
     input: {
       readonly externalTextConsent: boolean;
-      readonly referenceAudioPath?: string | undefined;
-      readonly referenceText?: string | undefined;
+      readonly voiceReferences?:
+        | Readonly<
+            Record<
+              string,
+              {
+                readonly assetId: string;
+                readonly referenceText: string;
+                readonly authorized: boolean;
+              }
+            >
+          >
+        | undefined;
       readonly skipSeparation?: boolean | undefined;
     },
   ): Promise<DubbingSession> {
@@ -71,7 +81,9 @@ export class DubbingClient {
   async updateCue(
     sessionId: string,
     cueId: string,
-    patch: Partial<Pick<DubbingCue, 'captionText' | 'spokenText' | 'startMs' | 'endMs' | 'speakerId' | 'locked'>>,
+    patch: Partial<
+      Pick<DubbingCue, 'captionText' | 'spokenText' | 'startMs' | 'endMs' | 'speakerId' | 'locked'>
+    >,
   ): Promise<DubbingSession> {
     const data = await this.#fetch<{ session: DubbingSession }>(
       `/api/dubbing/sessions/${encodeURIComponent(sessionId)}/cues/${encodeURIComponent(cueId)}`,
@@ -91,14 +103,25 @@ export class DubbingClient {
     return data.session;
   }
 
-  async stage(sessionId: string): Promise<{
+  async stage(
+    sessionId: string,
+    baseRevision?: string | undefined,
+  ): Promise<{
     readonly session: DubbingSession;
     readonly proposalId: string;
     readonly srtContent: string;
   }> {
     return this.#fetch(`/api/dubbing/sessions/${encodeURIComponent(sessionId)}/stage`, {
       method: 'POST',
-      body: '{}',
+      body: JSON.stringify(baseRevision ? { baseRevision } : {}),
     });
+  }
+
+  getCueAudioUrl(sessionId: string, cueId: string): string {
+    return `${this.#baseUrl}/api/dubbing/sessions/${encodeURIComponent(sessionId)}/audio/cues/${encodeURIComponent(cueId)}`;
+  }
+
+  getMixAudioUrl(sessionId: string): string {
+    return `${this.#baseUrl}/api/dubbing/sessions/${encodeURIComponent(sessionId)}/audio/mix`;
   }
 }

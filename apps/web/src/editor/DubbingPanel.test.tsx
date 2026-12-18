@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createAgent } from '@ui-sdk/react/agent';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DubbingSession } from '@kator/contracts';
 import { DubbingPanel } from './DubbingPanel.js';
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView = function () {};
+  Element.prototype.checkVisibility = () => true;
+  Element.prototype.getClientRects = () => [] as unknown as DOMRectList;
+});
 
 afterEach(() => {
   cleanup();
@@ -137,5 +144,46 @@ describe('DubbingPanel', () => {
       (screen.getByRole('button', { name: 'Generate Khmer Dub' }) as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(screen.getByRole('button', { name: 'Install (336 MB)' })).toBeTruthy();
+  });
+
+  it('enforces ui-sdk agent-readiness confirmation on persistent actions', async () => {
+    const onGenerateDub = vi.fn();
+    const onStageDub = vi.fn();
+    let approveConfirms = false;
+    const agent = createAgent({ allow: (step) => !step.confirm || approveConfirms });
+
+    render(
+      <DubbingPanel
+        session={makeSession()}
+        onModeChange={vi.fn()}
+        onGenerateDub={onGenerateDub}
+        onCancel={vi.fn()}
+        onInstallMissingModel={vi.fn()}
+        onUpdateCue={vi.fn()}
+        onRegenerateCue={vi.fn()}
+        onAuditionCue={vi.fn()}
+        onUpdateVoice={vi.fn()}
+        onStageDub={onStageDub}
+      />,
+    );
+
+    const snapshot = agent.snapshot();
+    const stageEntry = snapshot.find((c) => c.label === 'Stage to Timeline');
+    const generateEntry = snapshot.find((c) => c.label === 'Generate Khmer Dub');
+    expect(stageEntry?.confirm).toBeTruthy();
+    expect(generateEntry?.confirm).toBeTruthy();
+
+    const refused = await agent.act({
+      steps: [{ ref: 'Stage to Timeline', action: 'press' }],
+    });
+    expect(refused.ok).toBe(false);
+    expect(onStageDub).not.toHaveBeenCalled();
+
+    approveConfirms = true;
+    const approved = await agent.act({
+      steps: [{ ref: 'Stage to Timeline', action: 'press' }],
+    });
+    expect(approved.ok, approved.error?.message).toBe(true);
+    expect(onStageDub).toHaveBeenCalledTimes(1);
   });
 });

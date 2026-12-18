@@ -61,7 +61,10 @@ export function DubbingWorkspace({
 
   const handleCancel = useCallback(() => {
     if (!session) return;
-    void client.cancel(session.sessionId).then(setSession).catch(() => undefined);
+    void client
+      .cancel(session.sessionId)
+      .then(setSession)
+      .catch(() => undefined);
   }, [client, session]);
 
   const handleUpdateCue = useCallback(
@@ -70,7 +73,10 @@ export function DubbingWorkspace({
       patch: Partial<Pick<DubbingCue, 'captionText' | 'spokenText' | 'speakerId' | 'locked'>>,
     ) => {
       if (!session) return;
-      void client.updateCue(session.sessionId, cueId, patch).then(setSession).catch(() => undefined);
+      void client
+        .updateCue(session.sessionId, cueId, patch)
+        .then(setSession)
+        .catch(() => undefined);
     },
     [client, session],
   );
@@ -105,7 +111,7 @@ export function DubbingWorkspace({
       onCancel={handleCancel}
       onInstallMissingModel={(modelId) => onInstallModel?.(modelId)}
       onUpdateCue={handleUpdateCue}
-      onRegenerateCue={() => handleGenerate({ externalTextConsent: true })}
+      onRegenerateCue={() => handleGenerate({ externalTextConsent: false })}
       onAuditionCue={(cueId, source) => onAuditionCue?.(cueId, source)}
       onUpdateVoice={() => undefined}
       onStageDub={handleStage}
