@@ -374,7 +374,6 @@ describe('provider availability from the connected server', () => {
     server.availableProviders = ['claude'];
     await openProjectAndSelect('clip-01');
     fireEvent.click(screen.getByRole('tab', { name: /^Agent/ }));
-    expect(screen.getByText('Claude Code CLI · Default model')).toBeTruthy();
     // The provider choice lives in the composer's model menu.
     expect(screen.queryByRole('group', { name: 'Agent provider' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Model: default' }));
@@ -411,7 +410,6 @@ describe('provider availability from the connected server', () => {
     expect(
       screen.getByRole('button', { name: 'Model: Claude Opus 5.5, reasoning Medium' }),
     ).toBeTruthy();
-    expect(screen.getByText('Claude Code CLI · Claude Opus 5.5 · Medium')).toBeTruthy();
   });
 });
 

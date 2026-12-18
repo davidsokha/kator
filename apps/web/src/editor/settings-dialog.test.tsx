@@ -167,7 +167,7 @@ describe('SettingsDialog in EditorShell', () => {
     expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
   });
 
-  it('keeps the automatic server status separate from the provider choices', () => {
+  it('never asks for a server URL or token in Providers', () => {
     const agentSettings: AgentSettingsConfig = {
       serverUrl: 'http://127.0.0.1:4173',
       provider: 'mock',
@@ -188,80 +188,25 @@ describe('SettingsDialog in EditorShell', () => {
     const dialog = screen.getByRole('dialog', { hidden: true });
     expect(within(dialog).getByText('Runs on this computer and sends nothing out.')).toBeTruthy();
     expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Server URL' })).toBeNull();
-
-    fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Server' }));
-    expect(
-      within(dialog).getByText(
-        'Kator connects to its local server automatically. There is nothing to configure here.',
-      ),
-    ).toBeTruthy();
-    expect(within(dialog).getByText('http://127.0.0.1:4173')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { hidden: true, name: 'Server' })).toBeNull();
     expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
     expect(within(dialog).queryByRole('combobox', { hidden: true })).toBeNull();
   });
 
-  it('shows reported reasoning levels and applies reasoning changes', () => {
-    const onReasoningChange = vi.fn();
+  it('switches providers from the list and blocks changes while busy', () => {
+    const onProviderChange = vi.fn();
     const agentSettings: AgentSettingsConfig = {
       serverUrl: 'http://127.0.0.1:4173',
       provider: 'claude',
       model: 'claude-opus-5-5',
-      modelOptions: [
-        {
-          id: 'claude-opus-5-5',
-          label: 'Claude Opus 5.5',
-          isDefault: true,
-          defaultReasoningEffort: 'medium',
-          reasoningEfforts: [
-            { id: 'low', label: 'Low' },
-            { id: 'medium', label: 'Medium' },
-            { id: 'high', label: 'High' },
-          ],
-        },
+      providerOptions: [
+        { value: 'claude', label: 'Claude Code CLI' },
+        { value: 'codex', label: 'Codex CLI' },
       ],
-      reasoningEffort: 'medium',
-      reasoningOptions: [
-        { id: 'low', label: 'Low' },
-        { id: 'medium', label: 'Medium' },
-        { id: 'high', label: 'High' },
-      ],
-      providerOptions: [{ value: 'claude', label: 'Claude Code CLI' }],
       connected: true,
       serverReachable: true,
       busyReason: null,
-      onReasoningChange,
-    };
-    render(
-      <EditorShell
-        initialProject={PROJECT}
-        agentSettings={agentSettings}
-        requestedSettings={{ section: 'agents', seq: 1 }}
-      />,
-    );
-    const dialog = screen.getByRole('dialog', { hidden: true });
-    expect(within(dialog).getByText(/Claude Opus 5.5 ·/)).toBeTruthy();
-    expect(
-      within(dialog).getByText('How much effort Claude Code CLI spends before replying.'),
-    ).toBeTruthy();
-    const reasoning = within(dialog).getByRole('combobox', {
-      hidden: true,
-      name: 'Reasoning',
-    });
-    expect(reasoning.textContent).toContain('Medium');
-    expect(onReasoningChange).not.toHaveBeenCalled();
-  });
-
-  it('applies a model change immediately and blocks changes while busy', () => {
-    const onModelChange = vi.fn();
-    const agentSettings: AgentSettingsConfig = {
-      serverUrl: 'http://127.0.0.1:4173',
-      provider: 'mock',
-      model: 'mock-v1',
-      providerOptions: [{ value: 'mock', label: 'Mock (CI)' }],
-      connected: true,
-      serverReachable: true,
-      busyReason: null,
-      onModelChange,
+      onProviderChange,
     };
     const { rerender } = render(
       <EditorShell
@@ -272,13 +217,12 @@ describe('SettingsDialog in EditorShell', () => {
     );
 
     const dialog = screen.getByRole('dialog', { hidden: true });
-    const modelInput = within(dialog).getByRole('textbox', {
-      hidden: true,
-      name: 'Model',
-    }) as HTMLInputElement;
-    fireEvent.input(modelInput, { target: { value: 'next-model' } });
-    fireEvent.change(modelInput, { target: { value: 'next-model' } });
-    expect(onModelChange).toHaveBeenLastCalledWith('next-model');
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
+    expect(within(dialog).queryByRole('combobox', { hidden: true, name: 'Reasoning' })).toBeNull();
+
+    const useButton = within(dialog).getByRole('radio', { hidden: true, name: 'Use' });
+    fireEvent.click(useButton);
+    expect(onProviderChange).toHaveBeenCalledWith('codex');
 
     rerender(
       <EditorShell
@@ -287,7 +231,7 @@ describe('SettingsDialog in EditorShell', () => {
         requestedSettings={{ section: 'agents', seq: 2 }}
       />,
     );
-    expect(modelInput.disabled).toBe(true);
+    expect((useButton as HTMLButtonElement).disabled).toBe(true);
     expect(within(dialog).getByText('Turn in progress.')).toBeTruthy();
   });
 
@@ -324,6 +268,39 @@ describe('SettingsDialog in EditorShell', () => {
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('km');
     expect(within(dialog).getByText('ការកំណត់')).toBeTruthy();
     expect(within(dialog).getByText('ភាសា')).toBeTruthy();
+  });
+
+  it('auto-selects the first matching section when search filters out the active section', () => {
+    render(
+      <SettingsDialog
+        open
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+        agentSettings={{
+          serverUrl: 'http://127.0.0.1:43110',
+          provider: 'mock',
+          model: 'mock-v1',
+          providerOptions: [{ value: 'mock', label: 'Mock' }],
+          connected: true,
+          serverReachable: true,
+          busyReason: null,
+        }}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    const searchBox = within(dialog).getByRole('searchbox', {
+      hidden: true,
+      name: 'Search settings',
+    });
+    fireEvent.input(searchBox, { target: { value: 'claude' } });
+    expect(
+      within(dialog)
+        .getByRole('button', { hidden: true, name: 'Providers' })
+        .getAttribute('aria-current'),
+    ).toBe('page');
+    expect(within(dialog).getByRole('heading', { hidden: true, name: 'Providers' })).toBeTruthy();
   });
 });
 
