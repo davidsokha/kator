@@ -114,7 +114,7 @@ test('reads, reviews, resolves an overlap, adds subtitles, undoes, and keeps the
     const section = page.getByRole('region', { name: 'Add to subtitles' });
     await expect(section.getByText(/3 subtitles would be added/)).toBeVisible();
     await expect(section.getByText(/1 line is left out/)).toBeVisible();
-    await expect(section.locator('.kator-btn--primary')).toBeDisabled();
+    await expect(section.getByRole('button', { name: 'Add 3 subtitles' })).toBeEnabled();
 
     // Review may still be opened to correct one line or mark lines reviewed.
     await openReview(page);

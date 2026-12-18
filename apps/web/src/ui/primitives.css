@@ -510,10 +510,15 @@ a.kator-btn {
   border-color: var(--kator-input-border, var(--kator-border-strong));
 }
 
+/* Pointer focus shows the border only; keyboard focus keeps the shared focus ring. */
 .kator-input:focus,
 .kator-textarea:focus {
-  outline: none;
   border-color: var(--kator-focus-ring);
+}
+
+.kator-input:focus:not(:focus-visible),
+.kator-textarea:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .kator-input:disabled,
