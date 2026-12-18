@@ -87,7 +87,7 @@ test('prepared ONNX Runtime cache verifies its pinned library and runtime pin', 
   assert.equal(pins.speechWorker.toolchain, '1.100.0');
   assert.equal(pins.speechWorker.binaryName, 'kator-speech-worker.exe');
   assert.equal(pins.speechWorker.crateDir, 'tools/benchmarks/speech/kator-speech-rs');
-  assert.equal(pins.voxpocketRuntime.version, '0.2.0-e5b8953');
+  assert.equal(pins.voxpocketRuntime.version, '0.3.0-e5b8953');
   assert.equal(pins.voxpocketRuntime.upstreamCommit, 'e5b89534e379c79b923c9969b79c3858d140bedb');
   assert.equal(pins.voxpocketRuntime.binaryName, 'voxcpm_tts.exe');
   assert.equal(

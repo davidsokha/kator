@@ -37,10 +37,29 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Prepare pinned runtime tools
         run: pnpm runtime:tools
+      - name: Build pinned speech runtimes
+        run: pnpm runtime:whisper && pnpm runtime:voxpocket
       - name: Build Windows installer
         run: pnpm package:runtime && pnpm exec tauri build --config apps/desktop/src-tauri/tauri.conf.json --ci
       - name: Verify staged runtime
         run: node scripts/verify-runtime.mjs build/runtime
+      - name: Install and verify on the disposable Windows runner
+        shell: pwsh
+        run: |
+          $installer = Get-Item apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          $dest = Join-Path $env:RUNNER_TEMP 'KatorPreview'
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$dest" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS failed with exit code $($process.ExitCode)" }
+          Get-Item "$dest/kator-desktop.exe", "$dest/uninstall.exe" -ErrorAction Stop
+          $runtime = Join-Path $dest 'runtime'
+          $manifest = Get-Content "$runtime/runtime-manifest.json" -Raw | ConvertFrom-Json
+          foreach ($name in 'whisperRuntime', 'voxpocketRuntime') {
+            if ('cpu' -notin $manifest.$name.variants) { throw "Missing $name CPU runtime" }
+          }
+          if ('vulkan' -notin $manifest.whisperRuntime.variants) { throw 'Missing Whisper Vulkan runtime' }
+          if ('vulkan' -notin $manifest.voxpocketRuntime.variants) { throw 'Missing VoxPocket Vulkan runtime' }
+          Get-Item "$runtime/workers/voxpocket/pipe-v1" -ErrorAction Stop
+          node scripts/verify-runtime.mjs $runtime
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:

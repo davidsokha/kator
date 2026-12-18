@@ -267,6 +267,13 @@ for (const license of ['Apache-2.0', 'MIT']) {
 }
 
 for (const variant of WHISPER_VARIANTS) {
+  if (
+    variant === 'vulkan' &&
+    !fs.existsSync(path.join(process.env.SystemRoot ?? 'C:/Windows', 'System32', 'vulkan-1.dll'))
+  ) {
+    console.warn('Skipping Vulkan startup on a host without the Vulkan loader.');
+    continue;
+  }
   isolatedStartupCheck(path.join(cacheDir, variant, pin.binaryName), ['--help'], ['--model']);
 }
 
