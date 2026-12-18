@@ -1,20 +1,43 @@
 name: Desktop Windows installer
 on:
   workflow_dispatch:
+    inputs:
+      clean:
+        description: Bypass native caches for release qualification
+        type: boolean
+        default: true
   push:
     branches: [main]
     tags: ['v*']
-  pull_request:
-    paths:
+    paths: &installer_paths
       - 'apps/desktop/**'
-      - 'apps/server/**'
-      - 'apps/web/**'
-      - 'packages/**'
-      - 'scripts/**'
+      - 'apps/server/src/kator.ts'
+      - 'apps/server/src/runtime-tools.ts'
+      - 'apps/*/package.json'
+      - 'apps/*/tsconfig*.json'
+      - 'apps/web/vite.config.*'
+      - 'packages/*/package.json'
+      - 'packages/*/tsconfig*.json'
+      - 'scripts/*runtime*.mjs'
+      - 'scripts/verify-desktop.mjs'
+      - 'scripts/native-build.mjs'
+      - 'scripts/windows-cache-keys.mjs'
+      - 'scripts/*.patch'
       - 'tools/windows-provider-sandbox/**'
+      - 'tools/benchmarks/ocr/ppocrv6-rs/**'
+      - 'tools/benchmarks/speech/kator-speech-rs/**'
+      - 'tools/benchmarks/voxpocket/LICENSE.Apache-2.0'
+      - 'tools/benchmarks/voxpocket/NOTICE'
       - 'package.json'
       - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.node-version'
       - '.github/workflows/desktop-windows.yml'
+      - '!**/*.md'
+      - '!**/*.test.*'
+      - '!**/tests/**'
+  pull_request:
+    paths: *installer_paths
 concurrency:
   group: desktop-windows-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -35,11 +58,49 @@ jobs:
           toolchain: 1.100.0
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
+      - name: Fingerprint native pins
+        id: pins
+        if: github.ref_type != 'tag' && !inputs.clean
+        run: node scripts/windows-cache-keys.mjs >> $env:GITHUB_OUTPUT
+      - name: Cache tools
+        if: steps.pins.outputs.tools != ''
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/runtime-deps/win32-x64/tools/node
+            build/runtime-deps/win32-x64/tools/git
+            build/runtime-deps/win32-x64/tools/ffmpeg
+            build/runtime-deps/win32-x64/tools/onnxruntime
+            build/runtime-deps/win32-x64/tools/sherpaOnnx
+          key: win-x64-v1-tools-${{ steps.pins.outputs.tools }}
+      - name: Cache whisper
+        if: steps.pins.outputs.whisper != ''
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/runtime-deps/win32-x64/tools/whisper
+          key: win-x64-v1-whisper-${{ steps.pins.outputs.whisper }}-${{ hashFiles('scripts/build-whisper-runtime.mjs', 'scripts/native-build.mjs', 'scripts/runtime-cache.mjs') }}
+      - name: Cache voxpocket
+        if: steps.pins.outputs.voxpocket != ''
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/runtime-deps/win32-x64/tools/voxpocket
+          key: win-x64-v1-voxpocket-${{ steps.pins.outputs.voxpocket }}-${{ hashFiles('scripts/build-voxpocket-runtime.mjs', 'scripts/native-build.mjs', 'scripts/runtime-cache.mjs', 'scripts/voxpocket-worker.patch', 'tools/benchmarks/voxpocket/LICENSE.Apache-2.0', 'tools/benchmarks/voxpocket/NOTICE') }}
+      - name: Cache ocr
+        if: steps.pins.outputs.ocr != ''
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/runtime-deps/win32-x64/ocr
+          key: win-x64-v1-ocr-${{ steps.pins.outputs.ocr }}-${{ hashFiles('tools/benchmarks/ocr/ppocrv6-rs/**', '!tools/benchmarks/ocr/ppocrv6-rs/target/**') }}
       - name: Prepare pinned runtime tools
         run: pnpm runtime:tools
       - name: Build pinned speech runtimes
         run: pnpm runtime:whisper && pnpm runtime:voxpocket
       - name: Build Windows installer
+        env:
+          KATOR_CI_OCR_CACHE: ${{ steps.pins.outputs.ocr }}
         run: pnpm package:runtime && pnpm exec tauri build --config apps/desktop/src-tauri/tauri.conf.json --ci
       - name: Verify staged runtime
         run: node scripts/verify-runtime.mjs build/runtime
