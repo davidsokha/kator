@@ -601,4 +601,15 @@ The agent chat, Server and Providers settings, History, selection label and prop
 
 **Consequences and open items:** The selection rule and the integrated-GPU preference rest on one hybrid laptop (AMD integrated GPU plus RTX 3080 Laptop); broader hardware qualification stays open. A CPU and a Vulkan run produced identical text on one English test clip; real-footage accuracy parity is not yet measured. Shader warm-up (owner decision: run the actual shipped executable) is not implemented yet, so the first Vulkan run is slower: on the integrated GPU, a 10 s clip ran at RTF 1.52 first and 0.89 warm.
 
+**Measured long-form cost (2026-12-18, RTX 3080 Laptop, packaged `b5907` builds, one English test clip, default decoding):**
+
+| Clip | Backend | Process wall | whisper load | Encode | Prompt (previous-window context) | Whisper total |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 10 s | Vulkan (warm) | 3.03 s | 1.05 s | 0.23 s | 0 | 1.66 s |
+| 10 s | CPU | 18.20 s | 0.96 s | 15.85 s | 0 | 17.87 s |
+| 60 s (looped) | Vulkan | 16.67 s | 0.97 s | 0.65 s | 10.55 s (257 runs, 41.1 ms each) | 14.51 s |
+| 60 s (looped) | CPU | 55.70 s | 0.88 s | 48.55 s | 0.71 s (255 runs, 2.8 ms each) | 55.42 s |
+
+The research RTF of 0.035–0.05 is a corpus figure over short single-window FLEURS clips with one model load, which never conditions on a previous window. In a cold, single-file run, the fixed startup (model load and Vulkan initialization, about 2–3 s) dominates a 10 s clip. On audio longer than one 30 s window, Vulkan prompt processing for the previous-window context is about 15× slower per call than on the CPU and dominates. A diagnostic run with `-mc 0` (no previous-window context) took 4.4 s instead of 14.5 s, but that changes decoding and is not adopted without an accuracy comparison. Follow-ups: measure a newer pinned whisper.cpp/ggml Vulkan backend on real long-form footage, and keep one worker process across files instead of reloading the model.
+
 **Revisit:** when hardware beyond the measured laptop shows mis-selection or Vulkan/CPU output differences, or when shader warm-up lands.
