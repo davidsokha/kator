@@ -651,7 +651,7 @@ describe('SettingsDialog Local AI model management', () => {
     );
   });
 });
-it.each(['whisper-large-v3-turbo', 'pp-ocrv6-small', 'sensevoice-small'])(
+it.each(['whisper-large-v3-turbo', 'pp-ocrv6-small', 'sensevoice-small', 'voxpocket-v6.3'])(
   'offers an explicit %s download alongside folder installation',
   async (id) => {
     const base = modelsResponse(false);
@@ -690,6 +690,11 @@ it.each(['whisper-large-v3-turbo', 'pp-ocrv6-small', 'sensevoice-small'])(
       name: /Download from Hugging Face .*\d/i,
     });
     expect(button.getAttribute('data-agent-confirm')).toBeTruthy();
+    if (id === 'voxpocket-v6.3') {
+      const row = within(button.closest('.kator-local-model') as HTMLElement);
+      expect(row.getByText(/VoxPocket, Ing Muyleang/)).toBeTruthy();
+      expect(row.getByText('Experimental')).toBeTruthy();
+    }
     expect(downloadModel).not.toHaveBeenCalled();
     expect(
       within(button.closest('.kator-local-model') as HTMLElement).getByRole('button', {

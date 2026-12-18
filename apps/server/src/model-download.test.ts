@@ -120,9 +120,12 @@ it('never fetches private packages or unconfirmed downloads', async () => {
   const request = vi.fn();
   vi.stubGlobal('fetch', request);
   for (const pkg of LOCAL_MODEL_INVENTORY) {
-    const allowed = ['whisper-large-v3-turbo', 'pp-ocrv6-small', 'sensevoice-small'].includes(
-      pkg.id,
-    );
+    const allowed = [
+      'whisper-large-v3-turbo',
+      'pp-ocrv6-small',
+      'sensevoice-small',
+      'voxpocket-v6.3',
+    ].includes(pkg.id);
     await expect(manager.installDownload(pkg.id, !allowed)).rejects.toMatchObject({
       code: 'MODEL_INVALID',
     });
@@ -150,4 +153,20 @@ it('rejects a corrupt Paddle dictionary source before installing OCR', async () 
     'inference.yml',
   ]);
   expect((await manager.list()).models[0]?.state).toBe('not-installed');
+});
+it('requests only the pinned public Kator GGUF and rejects unverified bytes', async () => {
+  const manager = new LocalModelManager({ modelsDir: tempRoot() });
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('short'));
+  vi.stubGlobal('fetch', request);
+  await expect(manager.installDownload('voxpocket-v6.3', true)).rejects.toMatchObject({
+    code: 'MODEL_UNAVAILABLE',
+  });
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(String(request.mock.calls[0]?.[0])).toBe(
+    'https://huggingface.co/kator-app/VoxPocket-Khmer-GGUF/resolve/946842acf454d8b033f4b6a71e8f64a5c0252bc1/voxpocket-v6.3-Q8_0.gguf',
+  );
+  expect(request.mock.calls[0]?.[1]?.credentials).toBe('omit');
+  expect((await manager.list()).models.find((m) => m.package.id === 'voxpocket-v6.3')?.state).toBe(
+    'not-installed',
+  );
 });

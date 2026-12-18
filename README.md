@@ -1,6 +1,6 @@
 # Kator
 
-In **Settings → Local AI**, select **Download from Hugging Face** for PP-OCRv6 Small (31 MB), SenseVoiceSmall INT8 (240 MB) or Whisper Large v3 Turbo (574 MB). SenseVoice is experimental and its redistribution review remains open. Click again after an interruption to resume. Kator verifies the SHA-256 before installation. **Install from folder** remains available offline.
+In **Settings → Local AI**, select **Download from Hugging Face** for PP-OCRv6 Small (31 MB), SenseVoiceSmall INT8 (240 MB), Whisper Large v3 Turbo (574 MB) or VoxPocket v6.3 Q8_0 (1.03 GB). SenseVoice is experimental and its redistribution review remains open. Click again after an interruption to resume. Kator verifies the SHA-256 before installation. **Install from folder** remains available offline.
 
 <img src="assets/brand/logo.svg" alt="Kator icon" width="96" />
 
@@ -74,7 +74,7 @@ pnpm package:runtime   # build and stage build/runtime with resolved workspace d
 pnpm verify:runtime    # launch the staged runtime and check static editor + authenticated API
 ```
 
-`pnpm runtime:voxpocket` builds VoxCPM.cpp `voxcpm_tts` from its pinned commit and reviewed patch with checksum-verified CMake, Ninja and nlohmann/json. It builds AVX2 CPU and Vulkan workers. Experimental voice generation reuses the loaded model for 60 seconds after each request. Kator tries a discrete Vulkan GPU with at least 4 GiB of local memory, then CPU on backend failure. A missing stop token fails the request instead of saving a partial line. The Khmer voice model itself is installed separately from **Settings → Local AI → Install from folder…**.
+`pnpm runtime:voxpocket` builds VoxCPM.cpp `voxcpm_tts` from its pinned commit and reviewed patch with checksum-verified CMake, Ninja and nlohmann/json. It builds AVX2 CPU and Vulkan workers. Experimental voice generation reuses the loaded model for 60 seconds after each request. Kator tries a discrete Vulkan GPU with at least 4 GiB of local memory, then CPU on backend failure. A missing stop token fails the request instead of saving a partial line. Download the [Khmer voice model](https://huggingface.co/kator-app/VoxPocket-Khmer-GGUF) separately in **Settings → Local AI**. Original model credit — VoxPocket, Ing Muyleang. Only clone voices with permission. Do not impersonate anyone or create deceptive audio.
 
 `pnpm runtime:whisper` builds whisper.cpp `whisper-cli` (`b5907`) twice from its pinned commit: a portable CPU build and a Vulkan build. The Vulkan build compiles its shaders with checksum-pinned conda-forge build tools (shaderc, glslang, SPIRV-Tools, Vulkan headers and loader import library); none of those tools are bundled. `pnpm package:runtime` stages both builds under `workers/whisper/{cpu,vulkan}/`. Accurate transcription picks its backend automatically: it probes Vulkan devices once, prefers a discrete GPU with at least 2 GiB of memory, then an integrated GPU, and otherwise runs on the CPU. If the Vulkan build fails to start or produces no valid output, the same job is retried on the CPU and Vulkan stays off until the app restarts. There is no backend setting. The Vulkan build loads the GPU driver's `vulkan-1.dll`, so machines without a Vulkan driver use the CPU build.
 

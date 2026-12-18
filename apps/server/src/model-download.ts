@@ -45,6 +45,10 @@ const sense =
   'https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/';
 const sources: Partial<Record<LocalModelPackage['id'], Record<string, string>>> = {
   'whisper-large-v3-turbo': { 'ggml-large-v3-turbo-q5_0.bin': whisper },
+  'voxpocket-v6.3': {
+    'voxpocket-v6.3-Q8_0.gguf':
+      'https://huggingface.co/kator-app/VoxPocket-Khmer-GGUF/resolve/946842acf454d8b033f4b6a71e8f64a5c0252bc1/voxpocket-v6.3-Q8_0.gguf',
+  },
   'sensevoice-small': {
     'model.int8.onnx': sense + 'model.int8.onnx',
     'tokens.txt': sense + 'tokens.txt',

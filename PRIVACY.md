@@ -26,4 +26,4 @@ Use the official repository for general policy questions without posting private
 
 ## Optional model downloads
 
-Selecting Download from Hugging Face in Local AI requests only the selected Whisper, SenseVoice or PP-OCRv6 package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. They receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.
+Selecting Download from Hugging Face in Local AI requests only the selected Whisper, SenseVoice, VoxPocket or PP-OCRv6 package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. They receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.
