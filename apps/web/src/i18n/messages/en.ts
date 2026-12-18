@@ -1025,6 +1025,7 @@ export const EN_MESSAGES = {
   'settings.localAi.removedNotice': '{model} removed from this computer.',
   'settings.localAi.removeBtn': 'Remove…',
   'settings.localAi.removeFilesBtn': 'Remove files…',
+  'settings.localAi.downloadWhisper': 'Download from Hugging Face ({size})',
   'settings.localAi.installFromFolderBtn': 'Install from folder…',
   'settings.localAi.storageLabel': 'Model folder: ',
   'settings.localAi.diskFreeSuffix': ' · {size} free',

@@ -1,5 +1,7 @@
 # Kator
 
+In **Settings → Local AI**, select **Download from Hugging Face** for Whisper Large v3 Turbo (574,041,195 bytes). Click again after an interruption to resume. Kator verifies the SHA-256 before installation. **Install from folder** remains available offline.
+
 <img src="assets/brand/logo.svg" alt="Kator icon" width="96" />
 
 **កាត់ត · Cut. Join. Create.**

@@ -2,8 +2,7 @@
 
 **Status:** production model-management slice (2026-12-16), following the owner's visual approval of
 the Local AI editor UX prototype (PR #126 / `ADR-LA-01`). It installs, verifies and removes local
-model packages only. It does not download from the network and does not run inference; native
-worker supervision and OCR integration remain PR B and PR C.
+model packages. The Whisper download amendment below adds one optional network path.
 
 ## Inventory
 
@@ -79,9 +78,9 @@ unavailable state, installed/needs-attention/unmanaged badges, and actions:
   install or remove action.
 - Storage folder and free space are shown in the section; model names appear only here.
 
-No automatic network download is exposed yet because verified release URLs and distribution
-clearance are not available in this repository. Installing from an already downloaded verified
-package is explicitly user-initiated and local.
+## Whisper download amendment
+
+POST `/api/models/download-whisper` requires explicit `consent: true` and accepts no source override. The Local AI button names Hugging Face and shows the package size. Only the cleared Whisper Q5_0 file from ggerganov/whisper.cpp is eligible. An interrupted download stays in the private model cache for a user-initiated Range retry. A full response restarts it. The folder installer verifies size and SHA-256 before atomic publication. A hash mismatch discards the corrupt partial. Budget space for two copies plus normal headroom. All other models remain offline-only.
 
 ## Limitations / open gates
 
