@@ -142,6 +142,17 @@ gaps.
 
 ## Development checks
 
+For routine changes, start with the affected test file and package typecheck. For example, from the repository root
+
+```sh
+pnpm --filter @kator/web exec vitest run --config ../../vitest.config.ts --root . transcript-panel.test.tsx
+pnpm --filter @kator/web typecheck
+```
+
+For browser-specific changes, use [focused browser checks](apps/web/e2e/README.md#focused-browser-checks). Routine PRs need no Docker run, full browser suite or screenshot refresh. Record what ran and any gaps. Keep release qualification and visual approval separate.
+
+Full workspace checks
+
 ```sh
 pnpm check:baseline
 pnpm fmt:check
