@@ -91,6 +91,7 @@ import {
 import { LocalModelManager } from './local-models.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
+import { DubbingRouteController } from './dubbing-routes.js';
 import {
   TTS_ERROR_STATUS,
   TtsGenerationError,
@@ -2333,6 +2334,30 @@ export function handleLocalRequest(
     return;
   }
 
+  if (localModels && url.pathname.startsWith('/api/dubbing')) {
+    void dubbingController
+      .handleRequest(req, res, url, {
+        models: localModels,
+        tasks: localTasks,
+        stateDir: resolveStateDir(),
+        resolveAssetPath: async (assetId) => {
+          const active = switcher?.current();
+          if (!active) return null;
+          const hit = active.projectManager
+            .readState()
+            .metadata.assets.find((item) => item.assetId === assetId);
+          return hit ? hit.locator : null;
+        },
+        readJsonBody,
+        writeJson,
+      })
+      .catch((err: unknown) => {
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      });
+    return;
+  }
+
   if (localModels && url.pathname === '/api/local-ai/ocr-readiness') {
     if (req.method !== 'GET') {
       writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
@@ -2514,6 +2539,8 @@ async function handleTtsGenerate(
   });
   writeJson(res, 200, { generation: result });
 }
+
+const dubbingController = new DubbingRouteController();
 
 /** Machine-level local processing task list and cancellation; no task payload or path is exposed. */
 function handleLocalTasksRequest(
