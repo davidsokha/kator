@@ -85,6 +85,84 @@ export const RUNTIME_TARGETS = {
         ['tools/benchmarks/voxpocket/NOTICE', 'VOXPOCKET-NOTICE'],
       ],
     },
+    whisperRuntime: {
+      // whisper.cpp release b5907, the version the ASR research measured, built by
+      // scripts/build-whisper-runtime.mjs as a portable CPU build and a Vulkan build
+      // (docs/research/gpu-backends/). The Vulkan build loads the GPU driver's vulkan-1.dll at
+      // run time; no Vulkan loader or GPU library is bundled.
+      version: '0.1.0-b5907',
+      upstreamRepo: 'https://github.com/ggml-org/whisper.cpp',
+      upstreamTag: 'b5907',
+      upstreamCommit: '5eaee0cc9024eb9e9a99469199920c8b7f5cb9ec',
+      binaryName: 'whisper-cli.exe',
+      buildTools: {
+        cmake: {
+          version: '3.31.10',
+          archiveName: 'cmake-3.31.10-windows-x86_64.zip',
+          url: 'https://github.com/Kitware/CMake/releases/download/v3.31.10/cmake-3.31.10-windows-x86_64.zip',
+          sha256: '13d1a463d7130df5339baedd63d8ae990aaf385062b2f42f372796143ae94086',
+        },
+        ninja: {
+          version: '1.13.2',
+          archiveName: 'ninja-1.13.2-win.zip',
+          url: 'https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip',
+          sha256: '07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65',
+        },
+      },
+      // Build-time only (shader compiler, headers, import library); none of these files ship.
+      // conda-forge packages, digests from the channel's repodata as recorded by the research
+      // environment. shaderc 2026.x cannot compile this ggml's Vulkan shaders; 2025.5 can.
+      vulkanBuildTools: [
+        {
+          name: 'shaderc',
+          version: '2025.5',
+          license: 'Apache-2.0',
+          archiveName: 'shaderc-2025.5-h8fa7867_1.conda',
+          url: 'https://conda.anaconda.org/conda-forge/win-64/shaderc-2025.5-h8fa7867_1.conda',
+          sha256: 'b2f6e199df47ca314294ad393818d6b499fd544703abcede0f19007b8f8f10e4',
+        },
+        {
+          name: 'glslang',
+          version: '16.7.0',
+          license: 'BSD-3-Clause',
+          archiveName: 'glslang-16.7.0-h5b93b02_0.conda',
+          url: 'https://conda.anaconda.org/conda-forge/win-64/glslang-16.7.0-h5b93b02_0.conda',
+          sha256: '5be8a5af521957839c0fac2b9c2382d64ea6b8ff92935a29065d97b74b35a503',
+        },
+        {
+          name: 'spirv-tools',
+          version: '2026.5',
+          license: 'Apache-2.0',
+          archiveName: 'spirv-tools-2026.5-ha52be66_0.conda',
+          url: 'https://conda.anaconda.org/conda-forge/win-64/spirv-tools-2026.5-ha52be66_0.conda',
+          sha256: '720b222d90cb8948ad4a3820b31245995881b50e3949ae38c05e47486b32f14a',
+        },
+        {
+          name: 'spirv-headers',
+          version: '1.4.370.0',
+          license: 'BSD-3-Clause',
+          archiveName: 'spirv-headers-1.4.370.0-hebfdc57_0.conda',
+          url: 'https://conda.anaconda.org/conda-forge/noarch/spirv-headers-1.4.370.0-hebfdc57_0.conda',
+          sha256: '5b12b95f0dc6c1654f5104d62e10c7401d28f00a5d0ccd8694df7473930449c8',
+        },
+        {
+          name: 'libvulkan-headers',
+          version: '1.4.370.0',
+          license: 'Apache-2.0 OR MIT',
+          archiveName: 'libvulkan-headers-1.4.370.0-h18f690b_0.conda',
+          url: 'https://conda.anaconda.org/conda-forge/win-64/libvulkan-headers-1.4.370.0-h18f690b_0.conda',
+          sha256: '4ebc6adfe2b00c611128b06569e4414e1ef97da3e9eb79d80d02916029b787ce',
+        },
+        {
+          name: 'libvulkan-loader',
+          version: '1.4.370.0',
+          license: 'Apache-2.0',
+          archiveName: 'libvulkan-loader-1.4.370.0-h18f690b_0.conda',
+          url: 'https://conda.anaconda.org/conda-forge/win-64/libvulkan-loader-1.4.370.0-h18f690b_0.conda',
+          sha256: '503da8e6434bdc0a421fef40a343cf776ad53713089a4d3c9f95a875730ce9bf',
+        },
+      ],
+    },
     providerSandbox: {
       version: '0.1.0',
       crateDir: 'tools/windows-provider-sandbox',

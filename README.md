@@ -67,11 +67,14 @@ The production runtime stages under `build/runtime` without Vite, pnpm workspace
 ```sh
 pnpm runtime:tools     # verify and cache pinned Node.js + MinGit archives for win32-x64
 pnpm runtime:voxpocket # build the Khmer voice runtime (CPU) from pinned source; needs VS 2022 C++ and Git
+pnpm runtime:whisper   # build the Whisper transcription runtime (CPU and Vulkan) from pinned source
 pnpm package:runtime   # build and stage build/runtime with resolved workspace dependencies
 pnpm verify:runtime    # launch the staged runtime and check static editor + authenticated API
 ```
 
 `pnpm runtime:voxpocket` builds VoxCPM.cpp `voxcpm_tts` from its pinned commit and reviewed patch with checksum-verified CMake, Ninja and nlohmann/json. It produces a portable CPU build (AVX2 baseline) with app-local Visual C++ runtime DLLs, which `pnpm package:runtime` bundles under `workers/voxpocket/cpu/`. Voice generation is experimental and runs on the CPU; GPU acceleration is not shipped yet. The Khmer voice model itself is installed separately from **Settings → Local AI → Install from folder…**.
+
+`pnpm runtime:whisper` builds whisper.cpp `whisper-cli` (`b5907`) twice from its pinned commit: a portable CPU build and a Vulkan build. The Vulkan build compiles its shaders with checksum-pinned conda-forge build tools (shaderc, glslang, SPIRV-Tools, Vulkan headers and loader import library); none of those tools are bundled. `pnpm package:runtime` stages both builds under `workers/whisper/{cpu,vulkan}/`. Accurate transcription picks its backend automatically: it probes Vulkan devices once, prefers a discrete GPU with at least 2 GiB of memory, then an integrated GPU, and otherwise runs on the CPU. If the Vulkan build fails to start or produces no valid output, the same job is retried on the CPU and Vulkan stays off until the app restarts. There is no backend setting. The Vulkan build loads the GPU driver's `vulkan-1.dll`, so machines without a Vulkan driver use the CPU build.
 
 `node apps/server/dist/kator.js --editor` also serves the built `apps/web/dist` assets directly after `pnpm build`. The Vite dev server remains available only for browser development and the Playwright regression suite; it is not started by the `kator` runtime. The browser connection bootstrap is explicitly opted into by the local launcher and disabled by default for headless or agent-only server use. The Tauri shell in [apps/desktop](apps/desktop/README.md) additionally passes `--no-connection-bootstrap` and hands the sidecar connection to the WebView through its initialization script.
 

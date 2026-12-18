@@ -20,6 +20,7 @@
     "package:runtime": "pnpm build && node scripts/package-runtime.mjs",
     "runtime:tools": "node scripts/prepare-runtime-tools.mjs",
     "runtime:voxpocket": "node scripts/build-voxpocket-runtime.mjs",
+    "runtime:whisper": "node scripts/build-whisper-runtime.mjs",
     "verify:runtime": "node scripts/verify-runtime.mjs build/runtime",
     "desktop:build": "pnpm package:runtime && cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "desktop:test": "pnpm package:runtime && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",

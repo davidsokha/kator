@@ -97,7 +97,7 @@ export const LOCAL_MODEL_INVENTORY: readonly LocalModelPackage[] = [
     id: 'whisper-large-v3-turbo',
     capability: 'Accurate transcription',
     model: 'Whisper Large v3 Turbo Q5_0',
-    runtime: 'whisper.cpp (CUDA)',
+    runtime: 'whisper.cpp (Vulkan or CPU)',
     description: 'Transcribe speech with a larger multilingual model.',
     artifacts: [
       {

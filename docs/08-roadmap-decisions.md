@@ -64,6 +64,7 @@ Advanced color grading, native NLE, native playback/compositing engines, mobile 
 | D28 | Baseline | Matroska (`.mkv`) video joins the supported media registry in a separate implementation PR before Trial 1A. Container support does not imply codec support: playback stays proxy-first, export stays on verified originals through FFmpeg, multi-audio sources need an explicit stored audio-stream choice, and AVI and MPEG-TS stay deferred ([ADR-M1-02](#adr-m1-02--matroska-mkv-import-owner-approved-2026-12-14)) | Real MKV evidence shows proxy timing, audio sync or export cannot meet the existing gates; Trial 1A footage needs another container |
 | D29 | Baseline | Long-source preview readiness (owner-approved 2026-12-15): an opt-in extended derived-cache profile of 2 GiB on physical storage (the 512 MiB default is kept), an early capacity estimate, and a background proxy-preparation lifecycle with real progress, cancel and retry. Range-based proxies are deferred ([ADR-M1-03](#adr-m1-03--long-source-preview-readiness-owner-approved-2026-12-15)) | A real source that fits neither profile, an unloaded-machine build time that still blocks editing, or evidence that segmented proxies are needed for multi-hour footage |
 | D30 | Baseline | Local AI priorities shift to parallel P0 tracks for ASR (SenseVoiceSmall INT8 Fast / Whisper Large v3 Turbo Accurate) and standalone Khmer voice generation (VoxPocket v6.3 Q8_0, 5-step; Text-to-Speech, Subtitle-to-Speech, Dialogue dubbing) using the existing model manager and task supervisor, targeting a Kator AI Preview build; VoxCPM2 and advanced dubbing automation stay deferred and Stage C3 production acceptance stays separate ([ADR-LA-02](#adr-la-02--asr-and-standalone-khmer-voice-generation-priority-shift-owner-approved-2026-12-17)) | External user testing shows Khmer ASR vs ZH/KO/EN localization demand requires different model priorities, or VoxPocket permissions/quality block experimental testing |
+| D31 | Baseline | Accurate transcription ships whisper.cpp `b5907` as bundled CPU and Vulkan builds with automatic device selection and automatic CPU fallback; no CUDA or cuBLAS is bundled and there is no manual backend setting. The persistent voice worker and a CUDA downloader stay out of production ([ADR-LA-03](#adr-la-03--whisper-cpu-and-vulkan-runtime-with-automatic-gpu-selection-owner-approved-2026-12-18)) | Real-footage or hardware evidence shows Vulkan output differs from CPU, a supported GPU is mis-selected, or the selection rule fails on hardware beyond the one measured laptop |
 
 ## Risk register and unresolved questions
 
@@ -583,3 +584,32 @@ The agent chat, Server and Providers settings, History, selection label and prop
 **Consequences and open items:** Existing ASR benchmarks cover Chinese, Korean and English; Khmer ASR accuracy is still unestablished. Survey results on whether users primarily want Khmer ASR or Chinese/Korean/English transcription for Khmer localization may adjust Track A model priorities. Stage C3 acceptance, model/voice permissions and hardware qualification remain explicit gates.
 
 **Revisit:** when survey/preview testing resolves Khmer vs ZH/KO/EN ASR demand, or when Track A/B PR 4 evidence is recorded.
+
+## ADR-LA-03 — Whisper CPU and Vulkan runtime with automatic GPU selection (owner-approved 2026-12-18)
+
+**Status:** Owner-approved (2026-12-18) following the [GPU backend research](https://github.com/davidsokha/kator/blob/7df69f58ad1eb61aca72c329c964409f2ed421d0/docs/research/gpu-backends/README.md) and [persistent worker decisions](https://github.com/davidsokha/kator/blob/7df69f58ad1eb61aca72c329c964409f2ed421d0/docs/research/gpu-backends/persistent-worker.md). Narrows the Track A "Accurate (GPU)" wording of [ADR-LA-02](#adr-la-02--asr-and-standalone-khmer-voice-generation-priority-shift-owner-approved-2026-12-17): Accurate mode runs on any machine and uses a GPU only when one is suitable.
+
+**Problem:** The Accurate mode was measured with a CUDA build. Bundling CUDA and cuBLAS makes the installer large, ties acceleration to NVIDIA hardware, and would ask users to pick a backend.
+
+**Decision:**
+
+- Build whisper.cpp `b5907` from its pinned commit as a portable CPU build and a Vulkan build (`pnpm runtime:whisper`) and bundle both under `workers/whisper/`. No CUDA, cuBLAS or Vulkan loader ships; the Vulkan build uses the GPU driver's `vulkan-1.dll`.
+- Select the device automatically. The speech worker probes Vulkan once per server process (`gpu-devices`). Kator prefers the discrete GPU with the most memory, provided it has at least 2 GiB (Whisper Vulkan peaked at 912 MB). Otherwise it uses the lowest-index integrated GPU, which measured 2.1–2.5× faster than the CPU. Otherwise it uses the CPU. Devices below Vulkan 1.2, and CPU, virtual or unknown device kinds, are never selected.
+- If the Vulkan build fails to start or produces invalid output, the same job is retried on the CPU, and Vulkan stays off for the rest of the server process. Cancellation and timeouts are never retried.
+- No manual backend selection in the normal workflow. An explicit `KATOR_WHISPER_CLI_BINARY` override runs as CPU only.
+- The persistent VoxPocket worker stays a separate preview PR until lifecycle and memory safeguards exist. The CUDA downloader is deferred. Voice generation stays CPU-only and experimental.
+
+**Consequences and open items:** The selection rule and the integrated-GPU preference rest on one hybrid laptop (AMD integrated GPU plus RTX 3080 Laptop); broader hardware qualification stays open. A CPU and a Vulkan run produced identical text on one English test clip; real-footage accuracy parity is not yet measured. Shader warm-up (owner decision: run the actual shipped executable) is not implemented yet, so the first Vulkan run is slower: on the integrated GPU, a 10 s clip ran at RTF 1.52 first and 0.89 warm.
+
+**Measured long-form cost (2026-12-18, RTX 3080 Laptop, packaged `b5907` builds, one English test clip, default decoding):**
+
+| Clip | Backend | Process wall | whisper load | Encode | Prompt (previous-window context) | Whisper total |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 10 s | Vulkan (warm) | 3.03 s | 1.05 s | 0.23 s | 0 | 1.66 s |
+| 10 s | CPU | 18.20 s | 0.96 s | 15.85 s | 0 | 17.87 s |
+| 60 s (looped) | Vulkan | 16.67 s | 0.97 s | 0.65 s | 10.55 s (257 runs, 41.1 ms each) | 14.51 s |
+| 60 s (looped) | CPU | 55.70 s | 0.88 s | 48.55 s | 0.71 s (255 runs, 2.8 ms each) | 55.42 s |
+
+The research RTF of 0.035–0.05 is a corpus figure over short single-window FLEURS clips with one model load, which never conditions on a previous window. In a cold, single-file run, the fixed startup (model load and Vulkan initialization, about 2–3 s) dominates a 10 s clip. On audio longer than one 30 s window, Vulkan prompt processing for the previous-window context is about 15× slower per call than on the CPU and dominates. A diagnostic run with `-mc 0` (no previous-window context) took 4.4 s instead of 14.5 s, but that changes decoding and is not adopted without an accuracy comparison. Follow-ups: measure a newer pinned whisper.cpp/ggml Vulkan backend on real long-form footage, and keep one worker process across files instead of reloading the model.
+
+**Revisit:** when hardware beyond the measured laptop shows mis-selection or Vulkan/CPU output differences, or when shader warm-up lands.
