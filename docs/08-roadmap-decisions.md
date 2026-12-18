@@ -587,7 +587,7 @@ The agent chat, Server and Providers settings, History, selection label and prop
 
 ## ADR-LA-03 — Whisper CPU and Vulkan runtime with automatic GPU selection (owner-approved 2026-12-18)
 
-**Status:** Owner-approved (2026-12-18) following the [GPU backend research](research/gpu-backends/) and [persistent worker decisions](research/gpu-backends/persistent-worker.md). Narrows the Track A "Accurate (GPU)" wording of [ADR-LA-02](#adr-la-02--asr-and-standalone-khmer-voice-generation-priority-shift-owner-approved-2026-12-17): Accurate mode runs on any machine and uses a GPU only when one is suitable.
+**Status:** Owner-approved (2026-12-18) following the [GPU backend research](https://github.com/davidsokha/kator/blob/7df69f58ad1eb61aca72c329c964409f2ed421d0/docs/research/gpu-backends/README.md) and [persistent worker decisions](https://github.com/davidsokha/kator/blob/7df69f58ad1eb61aca72c329c964409f2ed421d0/docs/research/gpu-backends/persistent-worker.md). Narrows the Track A "Accurate (GPU)" wording of [ADR-LA-02](#adr-la-02--asr-and-standalone-khmer-voice-generation-priority-shift-owner-approved-2026-12-17): Accurate mode runs on any machine and uses a GPU only when one is suitable.
 
 **Problem:** The Accurate mode was measured with a CUDA build. Bundling CUDA and cuBLAS makes the installer large, ties acceleration to NVIDIA hardware, and would ask users to pick a backend.
 
