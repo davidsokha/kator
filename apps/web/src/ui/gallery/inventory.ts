@@ -506,6 +506,22 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     group: 'captions',
     summary: 'Local AI voiceover generation and line synthesis controls.',
   },
+  {
+    name: 'DubbingPanel',
+    displayName: 'DubbingPanel',
+    source: 'apps/web/src/editor/DubbingPanel.tsx',
+    group: 'captions',
+    summary:
+      'Khmer dubbing controls, missing-model setup, per-line caption/dialogue review, and staging.',
+  },
+  {
+    name: 'DubbingWorkspace',
+    displayName: 'DubbingWorkspace',
+    source: 'apps/web/src/editor/DubbingWorkspace.tsx',
+    group: 'captions',
+    summary:
+      'Stateful client wrapper connecting DubbingPanel to server dubbing sessions and actionable error banners.',
+  },
 
   {
     name: 'AgentPanel',
