@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   PHASE_0_PROJECT_SCHEMA_VERSION,
+  type DubbingSession,
+  type EditCommand,
   type EditRequest,
   type ProviderKind,
   type MediaAssetRecord,
@@ -91,6 +93,7 @@ import {
 import { LocalModelManager } from './local-models.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
+import { DubbingRouteController } from './dubbing-routes.js';
 import {
   TTS_ERROR_STATUS,
   TtsGenerationError,
@@ -2333,6 +2336,105 @@ export function handleLocalRequest(
     return;
   }
 
+  if (localModels && url.pathname.startsWith('/api/dubbing')) {
+    void dubbingController
+      .handleRequest(req, res, url, {
+        models: localModels,
+        tasks: localTasks,
+        stateDir: resolveStateDir(),
+        resolveAssetPath: async (assetId) => {
+          const active = switcher?.current();
+          if (!active) return null;
+          const hit = active.projectManager
+            .readState()
+            .metadata.assets.find((item) => item.assetId === assetId);
+          return hit ? hit.locator : null;
+        },
+        acquireAsrCues: async (assetId, mode) => {
+          const active = switcher?.current();
+          if (!active || !localTasks) return [];
+          const asset = active.projectManager
+            .readState()
+            .metadata.assets.find((item) => item.assetId === assetId);
+          if (!asset) return [];
+          const { transcript } = await acquireAsrTranscript({
+            asset,
+            durationSeconds: rationalTimeToSeconds(asset.duration),
+            mode,
+            language: null,
+            range: undefined,
+            models: localModels,
+            tasks: localTasks,
+            commit: (candidate) => candidate,
+          });
+          return transcript.cues.map((c) => ({
+            startMs: Math.round(rationalTimeToSeconds(c.start) * 1000),
+            endMs: Math.round(rationalTimeToSeconds(c.end) * 1000),
+            text: c.text,
+          }));
+        },
+        acquireOcrCues: async (assetId) => {
+          const active = switcher?.current();
+          if (!active || !localTasks) return [];
+          const asset = active.projectManager
+            .readState()
+            .metadata.assets.find((item) => item.assetId === assetId);
+          if (!asset) return [];
+          const target = await ocrVideoTargetFor(active, asset);
+          const { transcript } = await acquireOcrSubtitle({
+            asset,
+            durationSeconds: target.durationSeconds,
+            width: target.width,
+            height: target.height,
+            region: undefined,
+            language: null,
+            models: localModels,
+            tasks: localTasks,
+            commit: (candidate) => candidate,
+          });
+          return transcript.cues.map((c) => ({
+            startMs: Math.round(rationalTimeToSeconds(c.start) * 1000),
+            endMs: Math.round(rationalTimeToSeconds(c.end) * 1000),
+            text: c.text,
+          }));
+        },
+        resolveVoiceReference: async (referenceId, grant) => {
+          const active = switcher?.current();
+          if (!active || !grant || !grant.authorized || !grant.referenceText.trim()) return null;
+          const targetAssetId = grant.assetId || referenceId;
+          const asset = active.projectManager
+            .readState()
+            .metadata.assets.find((item) => item.assetId === targetAssetId);
+          if (!asset) return null;
+          return {
+            audioPath: asset.locator,
+            referenceText: grant.referenceText.trim(),
+            authorized: true,
+          };
+        },
+        stageProposal: async ({ session, mixAudioPath, baseRevision }) => {
+          const active = switcher?.current();
+          if (!active) throw new Error('NO_ACTIVE_PROJECT');
+          return stageDubbingSessionProposal(active.projectManager, {
+            session,
+            mixAudioPath,
+            baseRevision,
+          });
+        },
+        readJsonBody,
+        writeJson,
+      })
+      .catch((err: unknown) => {
+        if (err instanceof ServerOperationError) {
+          writeJson(res, err.statusCode, { error: err.code, message: err.message });
+          return;
+        }
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      });
+    return;
+  }
+
   if (localModels && url.pathname === '/api/local-ai/ocr-readiness') {
     if (req.method !== 'GET') {
       writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
@@ -2514,6 +2616,125 @@ async function handleTtsGenerate(
   });
   writeJson(res, 200, { generation: result });
 }
+
+let dubbingStageCounter = 0;
+
+/**
+ * Stages a Khmer dubbing session (captions + optional mixed audio track) as one reversible
+ * proposal against canonical `film.html`. Rejects stale revisions before touching project state,
+ * and replaces any existing clip on `audio-dub-km` so repeated staging never creates duplicate
+ * tracks or overlapping clips.
+ */
+export async function stageDubbingSessionProposal(
+  projectManager: ProjectManager,
+  input: {
+    readonly session: DubbingSession;
+    readonly mixAudioPath: string | null;
+    readonly baseRevision?: string | undefined;
+  },
+): Promise<{
+  readonly proposalId: string;
+  readonly status: string;
+  readonly diagnostics?: readonly unknown[] | undefined;
+}> {
+  const { session, mixAudioPath, baseRevision } = input;
+  const { metadata } = projectManager.readState();
+  const requestedBase = baseRevision ?? metadata.activeRevision;
+  if (requestedBase !== metadata.activeRevision) {
+    return {
+      proposalId: `rejected-${session.sessionId}`,
+      status: 'rejected',
+    };
+  }
+  const commands: EditCommand[] = [
+    {
+      kind: 'setCaptions',
+      trackId: 't-captions-km',
+      cues: session.cues.map((c) => ({
+        clipId: c.id,
+        startMs: c.startMs,
+        endMs: c.endMs,
+        text: c.captionText.replace(/\|/g, '\n'),
+        speaker: c.speakerId,
+      })),
+      style: {
+        preset: 'outline',
+        size: 6.5,
+        bottom: 24,
+        color: 'FFFFFF',
+      },
+    },
+  ];
+  let proposalBaseRevision = metadata.activeRevision;
+  dubbingStageCounter += 1;
+  const stageSuffix = `${Date.now().toString(36)}-${String(dubbingStageCounter)}`;
+  if (mixAudioPath && fs.existsSync(mixAudioPath)) {
+    const probed = await probeFileForImport(mixAudioPath);
+    if (probed) {
+      const imported = await projectManager.importMedia({
+        requestId: `dub-import-${session.sessionId}-${stageSuffix}`,
+        assets: [probed],
+      });
+      const mediaId = imported.importedIds[0] ?? imported.existingIds[0] ?? imported.relinkedIds[0];
+      if (imported.result) {
+        proposalBaseRevision = imported.result.revisionId;
+      }
+      if (mediaId) {
+        const refreshed = projectManager.readState();
+        const dubAsset = refreshed.metadata.assets.find((a) => a.assetId === mediaId);
+        if (dubAsset) {
+          const existingDubTrack = refreshed.document.tracks.find((t) => t.id === 'audio-dub-km');
+          if (!existingDubTrack) {
+            commands.push({
+              kind: 'addTrack',
+              trackId: 'audio-dub-km',
+              trackKind: 'audio',
+            });
+          } else {
+            for (const existingClip of existingDubTrack.clips) {
+              commands.push({
+                kind: 'removeClip',
+                clipId: existingClip.id,
+              });
+            }
+          }
+          const zero = createRationalTime(
+            '0',
+            dubAsset.duration.rateNumerator,
+            dubAsset.duration.rateDenominator,
+          );
+          commands.push({
+            kind: 'insertClip',
+            clipId: `dub-${session.sessionId.replace(/[^A-Za-z0-9_-]/g, '')}-${stageSuffix}`,
+            mediaId: dubAsset.assetId,
+            trackId: 'audio-dub-km',
+            at: zero,
+            sourceIn: zero,
+            sourceOut: dubAsset.duration,
+          });
+        }
+      }
+    }
+  }
+  const proposal = await projectManager.stageProposal({
+    sessionId: null,
+    summary: `Khmer dubbing (${session.resolvedMode}, ${session.cues.length} cues)`,
+    request: {
+      requestId: `dub-stage-${session.sessionId}-${stageSuffix}`,
+      projectId: metadata.projectId,
+      actor: 'agent',
+      baseRevision: proposalBaseRevision,
+      commands,
+    },
+  });
+  return {
+    proposalId: proposal.proposalId,
+    status: proposal.status,
+    diagnostics: proposal.diff.diagnostics,
+  };
+}
+
+const dubbingController = new DubbingRouteController();
 
 /** Machine-level local processing task list and cancellation; no task payload or path is exposed. */
 function handleLocalTasksRequest(

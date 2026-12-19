@@ -85,7 +85,7 @@ export function validateWavBuffer(buf: Buffer): ValidatedWavInfo {
   }
 
   if (
-    (audioFormat !== 1 && audioFormat !== 3) ||
+    (audioFormat !== 1 && audioFormat !== 3 && audioFormat !== 0xfffe) ||
     channels === null ||
     channels < 1 ||
     channels > 2 ||

@@ -25,6 +25,8 @@ function taskTitle(task: LocalTaskStatus): string {
       return 'Transcribing speech';
     case 'tts':
       return 'Generating Khmer voice';
+    case 'separation':
+      return 'Separating dialogue and music';
   }
 }
 

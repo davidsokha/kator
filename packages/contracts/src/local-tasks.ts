@@ -1,5 +1,5 @@
 /** One shared local-processing task surface. */
-export const LOCAL_TASK_KINDS = ['ocr', 'asr', 'tts'] as const;
+export const LOCAL_TASK_KINDS = ['ocr', 'asr', 'tts', 'separation'] as const;
 export type LocalTaskKind = (typeof LOCAL_TASK_KINDS)[number];
 
 export const LOCAL_TASK_STATES = [

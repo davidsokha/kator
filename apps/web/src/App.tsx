@@ -26,6 +26,7 @@ import {
   type PendingPermissionRequest,
 } from './editor/AgentChatPanel.js';
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
+import { DubbingClient } from './editor/dubbing-client.js';
 import { EditorShell } from './editor/EditorShell.js';
 import type { AudioTrackApi } from './editor/AudioTrackSection.js';
 import type { ProxyPreparationApi } from './editor/proxy-preparation.js';
@@ -357,6 +358,10 @@ export function App() {
       token && serverUrl
         ? new KatorAgentRpcClient({ baseUrl: serverUrl, capabilityToken: token })
         : null,
+    [token, serverUrl],
+  );
+  const dubbingClient = useMemo(
+    () => (token && serverUrl ? new DubbingClient({ baseUrl: serverUrl, token }) : undefined),
     [token, serverUrl],
   );
   const chatProjectId = projectSnap?.metadata.projectId ?? null;
@@ -1956,6 +1961,7 @@ export function App() {
           : undefined
       }
       transcripts={transcriptApi}
+      dubbingClient={dubbingClient}
       localAiApi={localAiApi}
       audioTracks={audioTrackApi}
       proxyPreparation={proxyPreparationApi}

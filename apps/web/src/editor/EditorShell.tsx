@@ -68,6 +68,8 @@ import { isDesktopShell } from '../desktop-native.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft } from './CaptionsPanel.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
+import { DubbingClient } from './dubbing-client.js';
+import { DubbingWorkspace } from './DubbingWorkspace.js';
 import { TranscriptPanel, type TranscriptApi } from './TranscriptPanel.js';
 import { VoicePanel } from './VoicePanel.js';
 import type { CaptionImageLoader } from './caption-overlay.js';
@@ -206,6 +208,8 @@ export interface EditorShellProps {
     | undefined;
   /** Reading, reviewing and adding subtitles from a transcript; the tab is hidden without it. */
   readonly transcripts?: TranscriptApi | undefined;
+  /** Authenticated dubbing client connected to the local Kator server. */
+  readonly dubbingClient?: DubbingClient | undefined;
   /** Settings → Local AI model management; the section is hidden without it. */
   readonly localAiApi?: LocalAiApi | undefined;
   /** Lists and chooses a video's audio track (Matroska files). */
@@ -738,6 +742,7 @@ export function EditorShell({
   projects,
   importing,
   transcripts,
+  dubbingClient,
   localAiApi,
   audioTracks,
   proxyPreparation,
@@ -1421,21 +1426,30 @@ export function EditorShell({
   const transcriptSlot = useMemo(
     () =>
       drafted && transcripts && transcriptOpened ? (
-        <TranscriptPanel
-          key={drafted.projectId}
-          project={drafted}
-          api={transcripts}
-          modelRevision={localModelRevision}
-          ocrRegion={ocrRegion}
-          onOcrRegionChange={handleOcrRegionChange}
-          ocrBoundaryActive={ocrBoundaryActive}
-          onOcrBoundaryActiveChange={setOcrBoundaryActive}
-          previewSeconds={playheadSeconds}
-          disabled={!canSubmitEdits}
-          onSubmitEdit={submitEdit}
-          onOpenSubtitles={() => dispatch({ type: 'set_right_tab', tab: 'captions' })}
-          onUndo={onUndo}
-        />
+        <>
+          <TranscriptPanel
+            key={drafted.projectId}
+            project={drafted}
+            api={transcripts}
+            modelRevision={localModelRevision}
+            ocrRegion={ocrRegion}
+            onOcrRegionChange={handleOcrRegionChange}
+            ocrBoundaryActive={ocrBoundaryActive}
+            onOcrBoundaryActiveChange={setOcrBoundaryActive}
+            previewSeconds={playheadSeconds}
+            disabled={!canSubmitEdits}
+            onSubmitEdit={submitEdit}
+            onOpenSubtitles={() => dispatch({ type: 'set_right_tab', tab: 'captions' })}
+            onUndo={onUndo}
+          />
+          {dubbingClient && drafted.media[0] ? (
+            <DubbingWorkspace
+              client={dubbingClient}
+              assetId={drafted.media[0].id}
+              onStaged={() => dispatch({ type: 'set_right_tab', tab: 'review' })}
+            />
+          ) : null}
+        </>
       ) : drafted && transcripts ? (
         <></>
       ) : undefined,
@@ -1443,6 +1457,7 @@ export function EditorShell({
       drafted,
       transcripts,
       transcriptOpened,
+      dubbingClient,
       canSubmitEdits,
       submitEdit,
       localModelRevision,
