@@ -14,9 +14,9 @@ import type { LocalModelManager } from './local-models.js';
 export const DEFAULT_NARRATION_VOICES: readonly DubbingVoiceAssignment[] = [
   {
     speakerId: 'narrator',
-    label: 'Khmer Narrator',
+    label: 'Warm Narrator',
     role: 'narrator',
-    referenceId: 'authorized-km-narrator',
+    referenceId: 'km-narrator-warm',
     referenceAuthorized: true,
     pitchRatio: 1.0,
   },
@@ -25,27 +25,27 @@ export const DEFAULT_NARRATION_VOICES: readonly DubbingVoiceAssignment[] = [
 export const DEFAULT_DIALOGUE_VOICES: readonly DubbingVoiceAssignment[] = [
   {
     speakerId: 'f',
-    label: 'Female Lead',
+    label: 'Young Female Lead',
     role: 'female',
-    referenceId: 'authorized-km-female',
+    referenceId: 'km-female-young',
     referenceAuthorized: true,
-    pitchRatio: 1.0,
+    pitchRatio: 1.05,
   },
   {
     speakerId: 'm',
-    label: 'Male Lead',
+    label: 'Deep Male',
     role: 'male',
-    referenceId: 'authorized-km-male',
+    referenceId: 'km-male-deep',
     referenceAuthorized: true,
-    pitchRatio: 0.82,
+    pitchRatio: 0.8,
   },
   {
     speakerId: 'b',
-    label: 'Supporting / Friend',
+    label: 'Mature Female',
     role: 'other',
-    referenceId: 'authorized-km-supporting',
+    referenceId: 'km-female-mature',
     referenceAuthorized: true,
-    pitchRatio: 1.06,
+    pitchRatio: 0.94,
   },
 ];
 

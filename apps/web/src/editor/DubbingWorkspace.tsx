@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { DubbingCue, DubbingMode, DubbingSession } from '@kator/contracts';
+import type {
+  DubbingCue,
+  DubbingMode,
+  DubbingSession,
+  DubbingVoiceAssignment,
+} from '@kator/contracts';
 import { DubbingClient } from './dubbing-client.js';
 import { DubbingPanel } from './DubbingPanel.js';
 
@@ -115,6 +120,20 @@ export function DubbingWorkspace({
     [client, session],
   );
 
+  const handleUpdateVoice = useCallback(
+    (
+      speakerId: string,
+      patch: Partial<Pick<DubbingVoiceAssignment, 'referenceId' | 'pitchRatio'>>,
+    ) => {
+      if (!session) return;
+      void client
+        .updateVoice(session.sessionId, speakerId, patch)
+        .then(setSession)
+        .catch(() => undefined);
+    },
+    [client, session],
+  );
+
   const handleStage = useCallback(() => {
     if (!session) return;
     setError(null);
@@ -154,7 +173,7 @@ export function DubbingWorkspace({
         onUpdateCue={handleUpdateCue}
         onRegenerateCue={handleRegenerateCue}
         onAuditionCue={(cueId, source) => onAuditionCue?.(cueId, source)}
-        onUpdateVoice={() => undefined}
+        onUpdateVoice={handleUpdateVoice}
         onStageDub={handleStage}
       />
     </div>

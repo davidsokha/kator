@@ -1,4 +1,11 @@
-import type { DubbingContext, DubbingCue, DubbingMode, DubbingSession } from '@kator/contracts';
+import type {
+  DubbingContext,
+  DubbingCue,
+  DubbingMode,
+  DubbingSession,
+  DubbingVoiceAssignment,
+  KhmerVoicePreset,
+} from '@kator/contracts';
 
 export interface DubbingClientConfig {
   readonly baseUrl: string;
@@ -88,6 +95,28 @@ export class DubbingClient {
   ): Promise<DubbingSession> {
     const data = await this.#fetch<{ session: DubbingSession }>(
       `/api/dubbing/sessions/${encodeURIComponent(sessionId)}/cues/${encodeURIComponent(cueId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      },
+    );
+    return data.session;
+  }
+
+  async listVoicePresets(): Promise<readonly KhmerVoicePreset[]> {
+    const data = await this.#fetch<{ presets: KhmerVoicePreset[] }>('/api/dubbing/voices');
+    return data.presets;
+  }
+
+  async updateVoice(
+    sessionId: string,
+    speakerId: string,
+    patch: Partial<
+      Pick<DubbingVoiceAssignment, 'referenceId' | 'pitchRatio' | 'label' | 'referenceAuthorized'>
+    >,
+  ): Promise<DubbingSession> {
+    const data = await this.#fetch<{ session: DubbingSession }>(
+      `/api/dubbing/sessions/${encodeURIComponent(sessionId)}/voices/${encodeURIComponent(speakerId)}`,
       {
         method: 'PATCH',
         body: JSON.stringify(patch),

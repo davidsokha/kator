@@ -17,6 +17,10 @@ afterEach(() => {
   cleanup();
 });
 
+if (typeof Element !== 'undefined' && !Element.prototype.getAnimations) {
+  Element.prototype.getAnimations = () => [];
+}
+
 function makeSession(overrides: Partial<DubbingSession> = {}): DubbingSession {
   return {
     sessionId: 'dub-1',
@@ -146,6 +150,43 @@ describe('DubbingPanel', () => {
       (screen.getByRole('button', { name: 'Generate Khmer Dub' }) as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(screen.getByRole('button', { name: 'Install (336 MB)' })).toBeTruthy();
+  });
+
+  it('renders built-in Khmer voice presets in Select and invokes onUpdateVoice with preset ID and pitchRatio', () => {
+    const onUpdateVoice = vi.fn();
+    render(
+      <DubbingPanel
+        session={makeSession({
+          voices: [
+            {
+              speakerId: 'narrator',
+              label: 'Warm Narrator',
+              role: 'narrator',
+              referenceId: 'km-narrator-warm',
+              referenceAuthorized: true,
+              pitchRatio: 1.0,
+            },
+          ],
+        })}
+        onModeChange={vi.fn()}
+        onGenerateDub={vi.fn()}
+        onCancel={vi.fn()}
+        onInstallMissingModel={vi.fn()}
+        onUpdateCue={vi.fn()}
+        onRegenerateCue={vi.fn()}
+        onAuditionCue={vi.fn()}
+        onUpdateVoice={onUpdateVoice}
+        onStageDub={vi.fn()}
+      />,
+    );
+
+    const trigger = screen.getByRole('combobox', { name: 'Voice preset for Warm Narrator' });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('option', { name: /Deep Male/, hidden: true }));
+    expect(onUpdateVoice).toHaveBeenCalledWith('narrator', {
+      referenceId: 'km-male-deep',
+      pitchRatio: 0.8,
+    });
   });
 
   it('enforces ui-sdk agent-readiness confirmation on persistent actions', async () => {

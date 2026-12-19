@@ -176,6 +176,32 @@ describe('dubbing-routes', () => {
     );
     expect(lastStatus).toBe(503);
     expect(lastBody['error']).toBe('PROVIDER_UNAVAILABLE');
+
+    // 7. List built-in Khmer voice presets via GET /api/dubbing/voices
+    await controller.handleRequest(
+      mockReq('GET'),
+      {} as ServerResponse,
+      new URL('http://localhost/api/dubbing/voices'),
+      deps,
+    );
+    expect(lastStatus).toBe(200);
+    expect((lastBody['presets'] as unknown[]).length).toBeGreaterThanOrEqual(6);
+
+    // 8. Update speaker voice preset via PATCH /api/dubbing/sessions/:id/voices/:speakerId
+    await controller.handleRequest(
+      mockReq('PATCH', { referenceId: 'km-male-deep' }),
+      {} as ServerResponse,
+      new URL(`http://localhost/api/dubbing/sessions/${sessionId}/voices/narrator`),
+      deps,
+    );
+    expect(lastStatus).toBe(200);
+    const updatedVoices = (
+      lastBody['session'] as {
+        voices: { speakerId: string; referenceId: string; pitchRatio: number }[];
+      }
+    ).voices;
+    expect(updatedVoices[0]!.referenceId).toBe('km-male-deep');
+    expect(updatedVoices[0]!.pitchRatio).toBe(0.8);
   });
 
   it('rejects TTS synthesis when voice reference is unauthorized or missing transcript', async () => {
@@ -306,7 +332,7 @@ describe('dubbing-routes', () => {
     const sessionId = (lastBody['session'] as { sessionId: string }).sessionId;
 
     const voiceReferences = {
-      'authorized-km-narrator': {
+      'km-narrator-warm': {
         assetId: 'asset-ref',
         referenceText: 'សួស្តី',
         authorized: true,

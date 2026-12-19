@@ -1,8 +1,16 @@
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import type { DubbingContext, DubbingCue, DubbingMode, DubbingSession } from '@kator/contracts';
+import {
+  BUILTIN_KHMER_VOICE_PRESETS,
+  type DubbingContext,
+  type DubbingCue,
+  type DubbingMode,
+  type DubbingSession,
+  type DubbingVoiceAssignment,
+} from '@kator/contracts';
 import { separateBackgroundAudio } from './audio-separation.js';
+import { findBuiltinVoicePreset } from './voice-presets.js';
 import { detectSilenceIntervals, mixDubbingAudio } from './dubbing-mixdown.js';
 import {
   computeDubbingQualitySummary,
@@ -102,6 +110,11 @@ export class DubbingRouteController {
   ): Promise<boolean> {
     if (!url.pathname.startsWith('/api/dubbing')) return false;
 
+    if (url.pathname === '/api/dubbing/voices' && req.method === 'GET') {
+      deps.writeJson(res, 200, { presets: BUILTIN_KHMER_VOICE_PRESETS });
+      return true;
+    }
+
     if (url.pathname === '/api/dubbing/sessions' && req.method === 'GET') {
       deps.writeJson(res, 200, { sessions: this.listSessions() });
       return true;
@@ -169,6 +182,58 @@ export class DubbingRouteController {
         >
       >;
       rec.session = updateDubbingCueInSession(rec.session, cuePatchMatch[2], body);
+      deps.writeJson(res, 200, { session: rec.session });
+      return true;
+    }
+
+    const voicePatchMatch =
+      /^\/api\/dubbing\/sessions\/([A-Za-z0-9-]{1,80})\/voices\/([A-Za-z0-9_-]{1,80})$/.exec(
+        url.pathname,
+      );
+    if (voicePatchMatch?.[1] && voicePatchMatch?.[2] && req.method === 'PATCH') {
+      const rec = this.#sessions.get(voicePatchMatch[1]);
+      if (!rec) {
+        deps.writeJson(res, 404, { error: 'DUBBING_SESSION_NOT_FOUND' });
+        return true;
+      }
+      const speakerId = voicePatchMatch[2];
+      const body = (await deps.readJsonBody(req)) as Partial<
+        Pick<DubbingVoiceAssignment, 'referenceId' | 'pitchRatio' | 'label' | 'referenceAuthorized'>
+      >;
+      const preset =
+        typeof body.referenceId === 'string' ? findBuiltinVoicePreset(body.referenceId) : null;
+      const voices = rec.session.voices.map((v) => {
+        if (v.speakerId !== speakerId) return v;
+        return {
+          ...v,
+          ...(typeof body.referenceId === 'string' ? { referenceId: body.referenceId } : {}),
+          ...(typeof body.pitchRatio === 'number' && Number.isFinite(body.pitchRatio)
+            ? { pitchRatio: body.pitchRatio }
+            : preset
+              ? { pitchRatio: preset.pitchRatio }
+              : {}),
+          ...(typeof body.label === 'string' && body.label.trim()
+            ? { label: body.label.trim() }
+            : {}),
+          referenceAuthorized: preset
+            ? true
+            : typeof body.referenceAuthorized === 'boolean'
+              ? body.referenceAuthorized
+              : v.referenceAuthorized,
+        };
+      });
+      // Invalidate cache only on unlocked cues for this speaker; preserve locked & other speakers' cues
+      const cues = rec.session.cues.map((cue) =>
+        cue.speakerId === speakerId && !cue.locked
+          ? { ...cue, cacheKey: null, status: 'needs_review' as const }
+          : cue,
+      );
+      rec.session = {
+        ...rec.session,
+        voices,
+        cues,
+        updatedAt: new Date().toISOString(),
+      };
       deps.writeJson(res, 200, { session: rec.session });
       return true;
     }
