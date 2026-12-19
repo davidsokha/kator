@@ -19,6 +19,12 @@ Per the decision table, that means: bundle CPU + Vulkan, evaluate optional CUDA 
 recommendation below also names the larger lever, a persistent voice worker, which was not
 measured here.
 
+> **Follow-up:** [persistent-worker.md](persistent-worker.md) measures that worker. Keeping the
+> model loaded gives 0.73× on CUDA and 1.15× on Vulkan with unchanged quality. Only
+> reference-only conditioning on CUDA reaches 0.55×, and it raises CER by 6.9 pp. On a
+> 7,375-character sample, the CPU, Vulkan and CUDA CERs are within 0.3 pp of each other, so this
+> report's 12-cue Vulkan CER gap is sampling noise. This report's own measurements stand unchanged.
+
 ## Setup
 
 - One machine: RTX 3080 Laptop GPU (8 GB, driver 621.01), AMD Radeon integrated GPU (Ryzen 9

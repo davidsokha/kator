@@ -75,3 +75,29 @@ the Windows system folders, so it must work from its own staged folder.
 - Vulkan compiles its pipelines on first use and the driver caches them; the first-ever run per
   program and driver is much slower (see the report). The driver cache was not cleared, because
   that would also clear other applications' shader caches.
+
+## Persistent voice worker (`persist.py`)
+
+[Report](../../../docs/research/gpu-backends/persistent-worker.md). `voxcpm-server` is built from a
+separate worktree of the same pinned commit, with `windows.patch` and the benchmark-only
+[`server-ref.patch`](server-ref.patch) (an empty voice `text` selects reference-only conditioning).
+The verified production checkout is left untouched.
+
+```powershell
+node tools/benchmarks/gpu-backends/build.mjs server-cpu server-vulkan server-cuda
+& $py -I tools/benchmarks/gpu-backends/persist.py cold <cpu|cuda|vulkan>
+& $py -I tools/benchmarks/gpu-backends/persist.py pass <variant> <prompt|ref>   # cues 01-12
+& $py -I tools/benchmarks/gpu-backends/persist.py cancel <variant>
+& $py -I tools/benchmarks/gpu-backends/persist.py sequence <variant> 100
+& <asr-env python> -I tools/benchmarks/gpu-backends/score_tts.py persist/pass-prompt-<variant> persist/sequence-<variant>
+```
+
+- Always pass `--max-decode-steps`. The stock server otherwise caps decoding at 32-128 frames and
+  silently truncates long lines. The harness passes 2000, the CLI's natural limit.
+- RTF is HTTP request time / returned audio duration on the harness clock. Each 12-cue pass reports
+  cues 02-12, the same window as the per-line baseline. The 100-request sequence rotates three
+  voices and twelve cues, and adds a re-encoded voice mid-run.
+- `cold` redirects the NVIDIA shader cache (`__GL_SHADER_DISK_CACHE_PATH`) to an empty temporary
+  folder, so the first-ever Vulkan compile is measured without touching the user's cache.
+- The voice store is a per-run temporary folder, deleted when the worker stops. The server binds
+  127.0.0.1 with a random bearer token.
