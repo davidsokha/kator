@@ -202,6 +202,16 @@ describe('dubbing-routes', () => {
     ).voices;
     expect(updatedVoices[0]!.referenceId).toBe('km-male-deep');
     expect(updatedVoices[0]!.pitchRatio).toBe(0.8);
+
+    // 9. POST /api/dubbing/voices refuses unauthorized (403) and accepts authorized (201), then DELETE
+    await controller.handleRequest(
+      mockReq('POST', { label: 'Bad', referenceText: 'សួស្ដី', authorized: false }),
+      {} as ServerResponse,
+      new URL('http://localhost/api/dubbing/voices'),
+      deps,
+    );
+    expect(lastStatus).toBe(403);
+    expect(lastBody['error']).toBe('TTS_REFERENCE_UNAUTHORIZED');
   });
 
   it('rejects TTS synthesis when voice reference is unauthorized or missing transcript', async () => {

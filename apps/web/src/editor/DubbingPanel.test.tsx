@@ -189,6 +189,65 @@ describe('DubbingPanel', () => {
     });
   });
 
+  it('renders My Voices section, keeps Save disabled until authorized, and marks Save/Delete with data-agent-confirm', () => {
+    const onDeleteUserVoice = vi.fn();
+    render(
+      <DubbingPanel
+        session={makeSession({
+          voices: [
+            {
+              speakerId: 'narrator',
+              label: 'Warm Narrator',
+              role: 'narrator',
+              referenceId: 'km-narrator-warm',
+              referenceAuthorized: true,
+              pitchRatio: 1.0,
+            },
+          ],
+        })}
+        userPresets={[
+          {
+            id: 'uv-0123456789ab',
+            label: 'Dara Voice',
+            gender: 'male',
+            style: 'Custom',
+            pitchRatio: 1.0,
+            referenceText: 'សួស្ដី',
+            durationMs: 3200,
+            createdAt: '2026-12-19T00:00:00.000Z',
+            authorized: true,
+            provenance: 'user-local-voice',
+          },
+        ]}
+        onModeChange={vi.fn()}
+        onGenerateDub={vi.fn()}
+        onCancel={vi.fn()}
+        onInstallMissingModel={vi.fn()}
+        onUpdateCue={vi.fn()}
+        onRegenerateCue={vi.fn()}
+        onAuditionCue={vi.fn()}
+        onUpdateVoice={vi.fn()}
+        onCreateUserVoice={vi.fn()}
+        onDeleteUserVoice={onDeleteUserVoice}
+        onPreviewUserVoice={vi.fn()}
+        onStageDub={vi.fn()}
+      />,
+    );
+
+    const saveBtn = screen.getByRole('button', { name: 'Save Voice' }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    expect(saveBtn.getAttribute('data-agent-confirm')).toBeTruthy();
+
+    const deleteBtn = screen.getByRole('button', { name: 'Delete Dara Voice' });
+    expect(deleteBtn.getAttribute('data-agent-confirm')).toBeTruthy();
+    fireEvent.click(deleteBtn);
+    expect(onDeleteUserVoice).toHaveBeenCalledWith('uv-0123456789ab');
+
+    // User voice also appears in the speaker Select dropdown
+    fireEvent.click(screen.getByRole('combobox', { name: 'Voice preset for Warm Narrator' }));
+    expect(screen.getByRole('option', { name: 'My Voice: Dara Voice', hidden: true })).toBeTruthy();
+  });
+
   it('enforces ui-sdk agent-readiness confirmation on persistent actions', async () => {
     const onGenerateDub = vi.fn();
     const onStageDub = vi.fn();
