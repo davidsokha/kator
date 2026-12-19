@@ -333,6 +333,7 @@ export class DubbingRouteController {
             context: rec.session.context,
             externalTextConsent,
             provider: deps.translationProvider,
+            signal: controller.signal,
           });
           rec.session = { ...rec.session, cues, progress: 0.7 };
         }
