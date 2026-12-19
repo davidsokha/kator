@@ -5,13 +5,15 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { SeparationErrorCode, SeparationReadiness, SeparationResult } from '@kator/contracts';
 import type { LocalModelManager } from './local-models.js';
-import { resolveRuntimeRoot, resolveRuntimeTool } from './runtime-tools.js';
+import {
+  resolvePackagedOnnxRuntime,
+  resolveRuntimeTool,
+  resolveSeparationWorkerBinary,
+} from './runtime-tools.js';
 import { validateWavBuffer } from './tts-generation.js';
 
 const HTDEMUCS_MODEL_ID = 'htdemucs' as const;
 const HTDEMUCS_ARTIFACT = 'hdemucs_high_fp32.onnx' as const;
-const SEPARATION_WORKER_NAME =
-  process.platform === 'win32' ? 'kator-htdemucs-worker.exe' : 'kator-htdemucs-worker';
 
 export class AudioSeparationError extends Error {
   override readonly name = 'AudioSeparationError';
@@ -65,26 +67,7 @@ export interface SeparationArtifactPaths {
 }
 
 export function resolveSeparationWorkerPath(): string | null {
-  const runtimeRoot = resolveRuntimeRoot();
-  const candidates = [
-    ...(runtimeRoot
-      ? [path.join(runtimeRoot, 'workers', 'separation', SEPARATION_WORKER_NAME)]
-      : []),
-    path.resolve(
-      process.cwd(),
-      'tools',
-      'benchmarks',
-      'separation',
-      'htdemucs-rs',
-      'target',
-      'release',
-      SEPARATION_WORKER_NAME,
-    ),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
+  return resolveSeparationWorkerBinary();
 }
 
 async function resolveInstalledHtdemucs(
@@ -130,18 +113,7 @@ export async function getSeparationReadiness(
 }
 
 function resolveOrtDylibPath(): string | null {
-  if (process.env['ORT_DYLIB_PATH'] && fs.existsSync(process.env['ORT_DYLIB_PATH'])) {
-    return process.env['ORT_DYLIB_PATH'];
-  }
-  const runtimeRoot = resolveRuntimeRoot();
-  const candidates = [
-    ...(runtimeRoot ? [path.join(runtimeRoot, 'workers', 'onnxruntime.dll')] : []),
-    path.resolve(process.cwd(), 'build', 'runtime', 'workers', 'onnxruntime.dll'),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
+  return resolvePackagedOnnxRuntime();
 }
 
 async function runProcess(
