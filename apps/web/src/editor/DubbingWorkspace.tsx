@@ -4,6 +4,7 @@ import type {
   DubbingMode,
   DubbingSession,
   DubbingVoiceAssignment,
+  UserVoicePreset,
 } from '@kator/contracts';
 import { DubbingClient } from './dubbing-client.js';
 import { DubbingPanel } from './DubbingPanel.js';
@@ -43,7 +44,22 @@ export function DubbingWorkspace({
   onStaged,
 }: DubbingWorkspaceProps) {
   const [session, setSession] = useState<DubbingSession | null>(null);
+  const [userPresets, setUserPresets] = useState<readonly UserVoicePreset[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof client.listVoices !== 'function') return;
+    let active = true;
+    void client
+      .listVoices()
+      .then((res) => {
+        if (active) setUserPresets(res.userPresets);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [client]);
 
   useEffect(() => {
     let active = true;
@@ -134,6 +150,43 @@ export function DubbingWorkspace({
     [client, session],
   );
 
+  const handleCreateUserVoice = useCallback(
+    (input: {
+      readonly label: string;
+      readonly referenceText: string;
+      readonly authorized: boolean;
+      readonly audioBase64: string;
+    }) => {
+      setError(null);
+      void client
+        .createUserVoice(input)
+        .then((created) => setUserPresets((prev) => [...prev, created]))
+        .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+    },
+    [client],
+  );
+
+  const handleDeleteUserVoice = useCallback(
+    (voiceId: string) => {
+      setError(null);
+      void client
+        .deleteUserVoice(voiceId)
+        .then((deleted) => {
+          if (deleted) setUserPresets((prev) => prev.filter((p) => p.id !== voiceId));
+        })
+        .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+    },
+    [client],
+  );
+
+  const handlePreviewUserVoice = useCallback(
+    (voiceId: string) => {
+      const audio = new Audio(client.getUserVoiceAudioUrl(voiceId));
+      void audio.play().catch(() => undefined);
+    },
+    [client],
+  );
+
   const handleStage = useCallback(() => {
     if (!session) return;
     setError(null);
@@ -166,6 +219,7 @@ export function DubbingWorkspace({
       ) : null}
       <DubbingPanel
         session={session}
+        userPresets={userPresets}
         onModeChange={handleModeChange}
         onGenerateDub={handleGenerate}
         onCancel={handleCancel}
@@ -174,6 +228,9 @@ export function DubbingWorkspace({
         onRegenerateCue={handleRegenerateCue}
         onAuditionCue={(cueId, source) => onAuditionCue?.(cueId, source)}
         onUpdateVoice={handleUpdateVoice}
+        onCreateUserVoice={handleCreateUserVoice}
+        onDeleteUserVoice={handleDeleteUserVoice}
+        onPreviewUserVoice={handlePreviewUserVoice}
         onStageDub={handleStage}
       />
     </div>

@@ -10,6 +10,14 @@ import {
   type DubbingVoiceAssignment,
 } from '@kator/contracts';
 import { separateBackgroundAudio } from './audio-separation.js';
+import {
+  MAX_USER_VOICE_BYTES,
+  UserVoiceError,
+  createUserVoicePreset,
+  deleteUserVoicePreset,
+  listUserVoicePresets,
+  resolveUserVoicePreset,
+} from './user-voices.js';
 import { findBuiltinVoicePreset } from './voice-presets.js';
 import { detectSilenceIntervals, mixDubbingAudio } from './dubbing-mixdown.js';
 import {
@@ -111,7 +119,78 @@ export class DubbingRouteController {
     if (!url.pathname.startsWith('/api/dubbing')) return false;
 
     if (url.pathname === '/api/dubbing/voices' && req.method === 'GET') {
-      deps.writeJson(res, 200, { presets: BUILTIN_KHMER_VOICE_PRESETS });
+      const userPresets = await listUserVoicePresets(deps.stateDir);
+      deps.writeJson(res, 200, { presets: BUILTIN_KHMER_VOICE_PRESETS, userPresets });
+      return true;
+    }
+
+    if (url.pathname === '/api/dubbing/voices' && req.method === 'POST') {
+      const body = (await deps.readJsonBody(req)) as Record<string, unknown>;
+      if (body['authorized'] !== true) {
+        deps.writeJson(res, 403, { error: 'TTS_REFERENCE_UNAUTHORIZED' });
+        return true;
+      }
+      let sourceAudioPath: string | undefined;
+      let audioBuffer: Buffer | undefined;
+      if (typeof body['assetId'] === 'string' && body['assetId'].trim()) {
+        const resolved = await deps.resolveAssetPath(body['assetId'].trim());
+        if (!resolved) {
+          deps.writeJson(res, 404, { error: 'MISSING_ASSET' });
+          return true;
+        }
+        sourceAudioPath = resolved;
+      } else if (typeof body['audioBase64'] === 'string' && body['audioBase64'].trim()) {
+        const b64 = body['audioBase64'].trim().replace(/^data:[^;]+;base64,/, '');
+        if (b64.length > Math.ceil((MAX_USER_VOICE_BYTES * 4) / 3) + 16) {
+          deps.writeJson(res, 413, { error: 'USER_VOICE_TOO_LARGE' });
+          return true;
+        }
+        audioBuffer = Buffer.from(b64, 'base64');
+      }
+      try {
+        const preset = await createUserVoicePreset(deps.stateDir, {
+          label: body['label'],
+          referenceText: body['referenceText'],
+          authorized: body['authorized'],
+          gender: body['gender'],
+          style: body['style'],
+          pitchRatio: body['pitchRatio'],
+          sourceAudioPath,
+          audioBuffer,
+        });
+        deps.writeJson(res, 201, { preset });
+      } catch (err) {
+        if (err instanceof UserVoiceError) {
+          deps.writeJson(res, err.statusCode, { error: err.code });
+        } else {
+          deps.writeJson(res, 422, { error: 'USER_VOICE_TRANSCODE_FAILED' });
+        }
+      }
+      return true;
+    }
+
+    const userVoiceAudioMatch = /^\/api\/dubbing\/voices\/(uv-[a-f0-9]{12})\/audio$/.exec(
+      url.pathname,
+    );
+    if (userVoiceAudioMatch?.[1] && req.method === 'GET') {
+      const resolved = await resolveUserVoicePreset(userVoiceAudioMatch[1], deps.stateDir);
+      if (!resolved || !fs.existsSync(resolved.audioPath)) {
+        deps.writeJson(res, 404, { error: 'USER_VOICE_NOT_FOUND' });
+        return true;
+      }
+      res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' });
+      fs.createReadStream(resolved.audioPath).pipe(res);
+      return true;
+    }
+
+    const userVoiceDeleteMatch = /^\/api\/dubbing\/voices\/(uv-[a-f0-9]{12})$/.exec(url.pathname);
+    if (userVoiceDeleteMatch?.[1] && req.method === 'DELETE') {
+      const deleted = await deleteUserVoicePreset(deps.stateDir, userVoiceDeleteMatch[1]);
+      if (!deleted) {
+        deps.writeJson(res, 404, { error: 'USER_VOICE_NOT_FOUND' });
+        return true;
+      }
+      deps.writeJson(res, 200, { deleted: true });
       return true;
     }
 

@@ -5,6 +5,7 @@ import type {
   DubbingSession,
   DubbingVoiceAssignment,
   KhmerVoicePreset,
+  UserVoicePreset,
 } from '@kator/contracts';
 
 export interface DubbingClientConfig {
@@ -103,9 +104,44 @@ export class DubbingClient {
     return data.session;
   }
 
+  async listVoices(): Promise<{
+    readonly presets: readonly KhmerVoicePreset[];
+    readonly userPresets: readonly UserVoicePreset[];
+  }> {
+    return this.#fetch('/api/dubbing/voices');
+  }
+
   async listVoicePresets(): Promise<readonly KhmerVoicePreset[]> {
-    const data = await this.#fetch<{ presets: KhmerVoicePreset[] }>('/api/dubbing/voices');
+    const data = await this.listVoices();
     return data.presets;
+  }
+
+  async createUserVoice(input: {
+    readonly label: string;
+    readonly referenceText: string;
+    readonly authorized: boolean;
+    readonly audioBase64?: string | undefined;
+    readonly assetId?: string | undefined;
+    readonly gender?: 'female' | 'male' | 'neutral' | undefined;
+    readonly style?: string | undefined;
+  }): Promise<UserVoicePreset> {
+    const data = await this.#fetch<{ preset: UserVoicePreset }>('/api/dubbing/voices', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return data.preset;
+  }
+
+  async deleteUserVoice(voiceId: string): Promise<boolean> {
+    const data = await this.#fetch<{ deleted: boolean }>(
+      `/api/dubbing/voices/${encodeURIComponent(voiceId)}`,
+      { method: 'DELETE' },
+    );
+    return data.deleted;
+  }
+
+  getUserVoiceAudioUrl(voiceId: string): string {
+    return `${this.#baseUrl}/api/dubbing/voices/${encodeURIComponent(voiceId)}/audio`;
   }
 
   async updateVoice(

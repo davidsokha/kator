@@ -5,11 +5,13 @@ import {
   type DubbingMode,
   type DubbingSession,
   type DubbingVoiceAssignment,
+  type UserVoicePreset,
 } from '@kator/contracts';
 import { Button, Input, Select } from '../ui/primitives.js';
 
 export interface DubbingPanelProps {
   readonly session: DubbingSession;
+  readonly userPresets?: readonly UserVoicePreset[] | undefined;
   readonly onModeChange: (mode: DubbingMode) => void;
   readonly onGenerateDub: (options: { readonly externalTextConsent: boolean }) => void;
   readonly onCancel: () => void;
@@ -24,6 +26,14 @@ export interface DubbingPanelProps {
     speakerId: string,
     patch: Partial<Pick<DubbingVoiceAssignment, 'referenceId' | 'pitchRatio'>>,
   ) => void;
+  readonly onCreateUserVoice?: (input: {
+    readonly label: string;
+    readonly referenceText: string;
+    readonly authorized: boolean;
+    readonly audioBase64: string;
+  }) => void;
+  readonly onDeleteUserVoice?: (voiceId: string) => void;
+  readonly onPreviewUserVoice?: (voiceId: string) => void;
   readonly onStageDub: () => void;
 }
 
@@ -41,6 +51,7 @@ function formatTimeMs(ms: number): string {
 
 export function DubbingPanel({
   session,
+  userPresets = [],
   onModeChange,
   onGenerateDub,
   onCancel,
@@ -49,9 +60,16 @@ export function DubbingPanel({
   onRegenerateCue,
   onAuditionCue,
   onUpdateVoice,
+  onCreateUserVoice,
+  onDeleteUserVoice,
+  onPreviewUserVoice,
   onStageDub,
 }: DubbingPanelProps) {
   const [externalTextConsent, setExternalTextConsent] = useState(false);
+  const [voiceName, setVoiceName] = useState('');
+  const [voiceTranscript, setVoiceTranscript] = useState('');
+  const [voiceAudioBase64, setVoiceAudioBase64] = useState('');
+  const [voiceAuthorized, setVoiceAuthorized] = useState(false);
   const isBusy =
     session.stage === 'separating' ||
     session.stage === 'extracting_cues' ||
@@ -165,14 +183,19 @@ export function DubbingPanel({
           <h4>Authorized Voices</h4>
           <ul>
             {session.voices.map((voice) => {
-              const presetOptions = BUILTIN_KHMER_VOICE_PRESETS.map((preset) => ({
+              const builtinOptions = BUILTIN_KHMER_VOICE_PRESETS.map((preset) => ({
                 value: preset.id,
                 label: preset.label,
               }));
-              const hasPreset = BUILTIN_KHMER_VOICE_PRESETS.some((p) => p.id === voice.referenceId);
+              const userOptions = userPresets.map((preset) => ({
+                value: preset.id,
+                label: `My Voice: ${preset.label}`,
+              }));
+              const allOptions = [...userOptions, ...builtinOptions];
+              const hasPreset = allOptions.some((p) => p.value === voice.referenceId);
               const options = hasPreset
-                ? presetOptions
-                : [{ value: voice.referenceId, label: voice.referenceId }, ...presetOptions];
+                ? allOptions
+                : [{ value: voice.referenceId, label: voice.referenceId }, ...allOptions];
               return (
                 <li key={voice.speakerId}>
                   <span>
@@ -185,10 +208,14 @@ export function DubbingPanel({
                     options={options}
                     disabled={isBusy}
                     onChange={(presetId) => {
-                      const chosen = BUILTIN_KHMER_VOICE_PRESETS.find((p) => p.id === presetId);
+                      const chosenBuiltin = BUILTIN_KHMER_VOICE_PRESETS.find(
+                        (p) => p.id === presetId,
+                      );
+                      const chosenUser = userPresets.find((p) => p.id === presetId);
+                      const pitchRatio = chosenBuiltin?.pitchRatio ?? chosenUser?.pitchRatio;
                       onUpdateVoice(voice.speakerId, {
                         referenceId: presetId,
-                        ...(chosen ? { pitchRatio: chosen.pitchRatio } : {}),
+                        ...(pitchRatio !== undefined ? { pitchRatio } : {}),
                       });
                     }}
                   />
@@ -196,6 +223,103 @@ export function DubbingPanel({
               );
             })}
           </ul>
+        </div>
+      )}
+
+      {(onCreateUserVoice || userPresets.length > 0) && (
+        <div className="kator-dubbing-my-voices" role="region" aria-label="My Voices">
+          <h4>My Voices</h4>
+          {userPresets.length > 0 && (
+            <ul>
+              {userPresets.map((preset) => (
+                <li key={preset.id}>
+                  <span>
+                    {preset.label} ({Math.round(preset.durationMs / 100) / 10}s)
+                  </span>
+                  {onPreviewUserVoice && (
+                    <Button size="sm" variant="ghost" onClick={() => onPreviewUserVoice(preset.id)}>
+                      Preview {preset.label}
+                    </Button>
+                  )}
+                  {onDeleteUserVoice && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      data-agent-confirm={`Delete saved voice ${preset.label}`}
+                      onClick={() => onDeleteUserVoice(preset.id)}
+                    >
+                      Delete {preset.label}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {onCreateUserVoice && (
+            <div className="kator-dubbing-add-voice">
+              <Input
+                aria-label="My voice name"
+                placeholder="Voice name (e.g. My Narrator)"
+                value={voiceName}
+                onValueChange={setVoiceName}
+              />
+              <Input
+                aria-label="Khmer reference transcript"
+                placeholder="Exact Khmer words spoken in the clip"
+                value={voiceTranscript}
+                onValueChange={setVoiceTranscript}
+              />
+              <input
+                type="file"
+                aria-label="Voice sample audio file"
+                accept="audio/*"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === 'string') {
+                      setVoiceAudioBase64(reader.result);
+                    }
+                  };
+                  reader.readAsDataURL(file);
+                }}
+              />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={voiceAuthorized}
+                  onChange={(e) => setVoiceAuthorized(e.target.checked)}
+                />
+                <span>I own this voice or have explicit permission to use it</span>
+              </label>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={
+                  !voiceAuthorized ||
+                  !voiceName.trim() ||
+                  !voiceTranscript.trim() ||
+                  !voiceAudioBase64
+                }
+                data-agent-confirm="Save authorized voice preset locally"
+                onClick={() => {
+                  onCreateUserVoice({
+                    label: voiceName.trim(),
+                    referenceText: voiceTranscript.trim(),
+                    authorized: voiceAuthorized,
+                    audioBase64: voiceAudioBase64,
+                  });
+                  setVoiceName('');
+                  setVoiceTranscript('');
+                  setVoiceAudioBase64('');
+                  setVoiceAuthorized(false);
+                }}
+              >
+                Save Voice
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

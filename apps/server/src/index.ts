@@ -95,6 +95,7 @@ import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
 import { DubbingRouteController } from './dubbing-routes.js';
 import { createSessionTranslationProvider } from './dubbing-translation.js';
+import { resolveUserVoicePreset } from './user-voices.js';
 import { resolveBuiltinVoicePreset } from './voice-presets.js';
 import {
   TTS_ERROR_STATUS,
@@ -2414,6 +2415,14 @@ export function handleLocalRequest(
             return {
               audioPath: builtin.audioPath,
               referenceText: builtin.referenceText,
+              authorized: true,
+            };
+          }
+          const userVoice = await resolveUserVoicePreset(referenceId, resolveStateDir());
+          if (userVoice) {
+            return {
+              audioPath: userVoice.audioPath,
+              referenceText: userVoice.referenceText,
               authorized: true,
             };
           }

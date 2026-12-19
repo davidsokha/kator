@@ -65,6 +65,19 @@ export interface KhmerVoicePreset {
   readonly authorized: true;
 }
 
+export interface UserVoicePreset {
+  readonly id: string;
+  readonly label: string;
+  readonly gender: 'female' | 'male' | 'neutral';
+  readonly style: string;
+  readonly pitchRatio: number;
+  readonly referenceText: string;
+  readonly durationMs: number;
+  readonly createdAt: string;
+  readonly authorized: true;
+  readonly provenance: 'user-local-voice';
+}
+
 export const BUILTIN_KHMER_VOICE_PRESETS: readonly KhmerVoicePreset[] = [
   {
     id: 'km-narrator-warm',
