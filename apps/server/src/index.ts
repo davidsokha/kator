@@ -95,6 +95,7 @@ import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
 import { DubbingRouteController } from './dubbing-routes.js';
 import { createSessionTranslationProvider } from './dubbing-translation.js';
+import { resolveBuiltinVoicePreset } from './voice-presets.js';
 import {
   TTS_ERROR_STATUS,
   TtsGenerationError,
@@ -2405,6 +2406,14 @@ export function handleLocalRequest(
           }));
         },
         resolveVoiceReference: async (referenceId, grant) => {
+          const builtin = await resolveBuiltinVoicePreset(referenceId, resolveStateDir());
+          if (builtin) {
+            return {
+              audioPath: builtin.audioPath,
+              referenceText: builtin.referenceText,
+              authorized: true,
+            };
+          }
           const active = switcher?.current();
           if (!active || !grant || !grant.authorized || !grant.referenceText.trim()) return null;
           const targetAssetId = grant.assetId || referenceId;

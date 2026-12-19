@@ -52,6 +52,94 @@ export interface SeparationResult {
 export const DUBBING_SPEAKER_ROLES = ['narrator', 'female', 'male', 'child', 'other'] as const;
 export type DubbingSpeakerRole = (typeof DUBBING_SPEAKER_ROLES)[number];
 
+export interface KhmerVoicePreset {
+  readonly id: string;
+  readonly label: string;
+  readonly gender: 'female' | 'male';
+  readonly ageGroup: 'young' | 'adult' | 'mature';
+  readonly style: string;
+  readonly role: DubbingSpeakerRole;
+  readonly pitchRatio: number;
+  readonly referenceText: string;
+  readonly provenance: string;
+  readonly authorized: true;
+}
+
+export const BUILTIN_KHMER_VOICE_PRESETS: readonly KhmerVoicePreset[] = [
+  {
+    id: 'km-narrator-warm',
+    label: 'Warm Narrator (Female · Adult · Storyteller)',
+    gender: 'female',
+    ageGroup: 'adult',
+    style: 'Warm Storyteller / Narration',
+    role: 'narrator',
+    pitchRatio: 1.0,
+    referenceText: 'កាលពីព្រេងនាយ មានព្រះរាជាមួយអង្គ ទ្រង់មានព្រះរាជបុត្រីបីអង្គ។',
+    provenance: 'kator-builtin-synthetic-mit',
+    authorized: true,
+  },
+  {
+    id: 'km-female-young',
+    label: 'Young Female Lead (Female · Young · Romantic)',
+    gender: 'female',
+    ageGroup: 'young',
+    style: 'Young Romantic / Lead',
+    role: 'female',
+    pitchRatio: 1.05,
+    referenceText: 'ថ្ងៃនេះយើងរៀបការណាបង ខ្ញុំរង់ចាំថ្ងៃនេះយូរហើយ។',
+    provenance: 'kator-builtin-synthetic-mit',
+    authorized: true,
+  },
+  {
+    id: 'km-female-mature',
+    label: 'Mature Female (Female · Mature · Authority)',
+    gender: 'female',
+    ageGroup: 'mature',
+    style: 'Mature Authority / Mother',
+    role: 'female',
+    pitchRatio: 0.94,
+    referenceText: 'កូនត្រូវគិតឱ្យបានច្បាស់មុននឹងសម្រេចចិត្តធ្វើអ្វីមួយ។',
+    provenance: 'kator-builtin-synthetic-mit',
+    authorized: true,
+  },
+  {
+    id: 'km-male-young',
+    label: 'Young Male Lead (Male · Young · Lead)',
+    gender: 'male',
+    ageGroup: 'young',
+    style: 'Young Lead',
+    role: 'male',
+    pitchRatio: 0.86,
+    referenceText: 'បងនឹងត្រឡប់មកទាន់ពេល សូមអូនកុំបារម្ភឡើយ។',
+    provenance: 'kator-builtin-synthetic-mit',
+    authorized: true,
+  },
+  {
+    id: 'km-male-deep',
+    label: 'Deep Male (Male · Adult · Serious)',
+    gender: 'male',
+    ageGroup: 'adult',
+    style: 'Deep Serious',
+    role: 'male',
+    pitchRatio: 0.8,
+    referenceText: 'រឿងនេះសំខាន់ណាស់ យើងមិនអាចធ្វេសប្រហែសបានទេ។',
+    provenance: 'kator-builtin-synthetic-mit',
+    authorized: true,
+  },
+  {
+    id: 'km-male-mature',
+    label: 'Mature Elder (Male · Mature · Elder)',
+    gender: 'male',
+    ageGroup: 'mature',
+    style: 'Mature Elder',
+    role: 'male',
+    pitchRatio: 0.76,
+    referenceText: 'បទពិសោធន៍ជីវិតបានបង្រៀនយើងឱ្យចេះអត់ធ្មត់និងយល់ចិត្តគ្នា។',
+    provenance: 'kator-builtin-synthetic-mit',
+    authorized: true,
+  },
+];
+
 export interface DubbingVoiceAssignment {
   readonly speakerId: string;
   readonly label: string;

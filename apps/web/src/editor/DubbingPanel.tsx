@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import type {
-  DubbingCue,
-  DubbingMode,
-  DubbingSession,
-  DubbingVoiceAssignment,
+import {
+  BUILTIN_KHMER_VOICE_PRESETS,
+  type DubbingCue,
+  type DubbingMode,
+  type DubbingSession,
+  type DubbingVoiceAssignment,
 } from '@kator/contracts';
-import { Button, Input } from '../ui/primitives.js';
+import { Button, Input, Select } from '../ui/primitives.js';
 
 export interface DubbingPanelProps {
   readonly session: DubbingSession;
@@ -163,18 +164,37 @@ export function DubbingPanel({
         <div className="kator-dubbing-voices" role="region" aria-label="Voice assignments">
           <h4>Authorized Voices</h4>
           <ul>
-            {session.voices.map((voice) => (
-              <li key={voice.speakerId}>
-                <span>
-                  {voice.label} ({voice.role})
-                </span>
-                <Input
-                  aria-label={`Voice reference for ${voice.label}`}
-                  value={voice.referenceId}
-                  onValueChange={(value) => onUpdateVoice(voice.speakerId, { referenceId: value })}
-                />
-              </li>
-            ))}
+            {session.voices.map((voice) => {
+              const presetOptions = BUILTIN_KHMER_VOICE_PRESETS.map((preset) => ({
+                value: preset.id,
+                label: preset.label,
+              }));
+              const hasPreset = BUILTIN_KHMER_VOICE_PRESETS.some((p) => p.id === voice.referenceId);
+              const options = hasPreset
+                ? presetOptions
+                : [{ value: voice.referenceId, label: voice.referenceId }, ...presetOptions];
+              return (
+                <li key={voice.speakerId}>
+                  <span>
+                    {voice.label} ({voice.role})
+                  </span>
+                  <Select
+                    ariaLabel={`Voice preset for ${voice.label}`}
+                    size="sm"
+                    value={voice.referenceId}
+                    options={options}
+                    disabled={isBusy}
+                    onChange={(presetId) => {
+                      const chosen = BUILTIN_KHMER_VOICE_PRESETS.find((p) => p.id === presetId);
+                      onUpdateVoice(voice.speakerId, {
+                        referenceId: presetId,
+                        ...(chosen ? { pitchRatio: chosen.pitchRatio } : {}),
+                      });
+                    }}
+                  />
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
