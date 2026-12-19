@@ -124,7 +124,7 @@ pub fn run() {
 }
 
 #[cfg(debug_assertions)]
-fn parse_loopback_dev_url(raw: &str) -> Option<Url> {
+pub(crate) fn parse_loopback_dev_url(raw: &str) -> Option<Url> {
     let parsed = Url::parse(raw.trim()).ok()?;
     if parsed.scheme() == "http" && parsed.host_str() == Some("127.0.0.1") && parsed.port().is_some()
     {

@@ -103,6 +103,13 @@ impl SidecarSupervisor {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(debug_assertions)]
+        if let Ok(raw) = std::env::var("KATOR_DEV_FRONTEND_URL")
+            && let Some(dev_url) = crate::parse_loopback_dev_url(&raw)
+            && let Some(dev_port) = dev_url.port()
+        {
+            command.arg("--web-port").arg(dev_port.to_string());
+        }
         let (mut child, job) = spawn_in_job(&mut command)?;
         let stdin = child.stdin.take();
 
