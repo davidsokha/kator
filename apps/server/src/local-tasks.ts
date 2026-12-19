@@ -168,8 +168,8 @@ export interface TtsWorkerRequest {
   readonly assetId: string;
   readonly text: string;
   readonly modelPath: string;
-  readonly referenceAudioPath: string;
-  readonly referenceText: string;
+  readonly referenceAudioPath?: string | null | undefined;
+  readonly referenceText?: string | null | undefined;
   readonly steps?: number | undefined;
   readonly confirmOutput?: (
     wavPath: string,
@@ -819,6 +819,11 @@ export class LocalTaskSupervisor {
    */
   submitTts(request: TtsWorkerRequest): TtsTaskHandle {
     const invalid = () => new LocalTaskError('LOCAL_TASK_INVALID_REQUEST');
+    const hasRefAudio =
+      typeof request.referenceAudioPath === 'string' && request.referenceAudioPath.length > 0;
+    const hasRefText =
+      typeof request.referenceText === 'string' && request.referenceText.trim().length > 0;
+    const refMismatch = hasRefAudio !== hasRefText;
     if (
       !request ||
       !request.assetId ||
@@ -826,9 +831,8 @@ export class LocalTaskSupervisor {
       typeof request.text !== 'string' ||
       !request.text.trim() ||
       !isAbsoluteExistingFile(request.modelPath) ||
-      !isAbsoluteExistingFile(request.referenceAudioPath) ||
-      typeof request.referenceText !== 'string' ||
-      !request.referenceText.trim()
+      refMismatch ||
+      (hasRefAudio && !isAbsoluteExistingFile(request.referenceAudioPath!))
     ) {
       throw invalid();
     }
@@ -1013,7 +1017,12 @@ export class LocalTaskSupervisor {
               '--output',
               'unused.wav',
             ],
-            fields: [request.text, request.referenceText, request.referenceAudioPath, wavPath],
+            fields: [
+              request.text,
+              request.referenceText ?? '',
+              request.referenceAudioPath ?? '',
+              wavPath,
+            ],
             owner: record,
             env,
             timeout: timeoutMs,
@@ -1042,10 +1051,9 @@ export class LocalTaskSupervisor {
           steps,
           '--cfg-value',
           '2.0',
-          '--prompt-audio',
-          request.referenceAudioPath,
-          '--prompt-text',
-          request.referenceText,
+          ...(request.referenceAudioPath && request.referenceText
+            ? ['--prompt-audio', request.referenceAudioPath, '--prompt-text', request.referenceText]
+            : []),
           '--text',
           request.text,
           '--output',

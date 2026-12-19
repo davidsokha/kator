@@ -1,11 +1,26 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { BUILTIN_KHMER_VOICE_PRESETS, type KhmerVoicePreset } from '@kator/contracts';
-import { validateWavBuffer } from './tts-generation.js';
+import type { LocalModelManager } from './local-models.js';
+import type { LocalTaskSupervisor } from './local-tasks.js';
+import { resolveRuntimeTool } from './runtime-tools.js';
+import { generateKhmerSpeech, validateWavBuffer } from './tts-generation.js';
 
-const PRESET_SAMPLE_RATE = 24_000;
-const PRESET_DURATION_MS = 2_400;
+const execFileAsync = promisify(execFile);
+
+export type BuiltinVoicePresetSource = 'authorized-local-pack' | 'voxpocket-bootstrapped-v1';
+
+interface PresetSidecarMetadata {
+  readonly schemaVersion: 1;
+  readonly presetId: string;
+  readonly source: BuiltinVoicePresetSource;
+  readonly referenceText: string;
+  readonly pitchRatio: number;
+  readonly provenance: string;
+}
 
 export interface ResolvedBuiltinVoicePreset {
   readonly preset: KhmerVoicePreset;
@@ -14,65 +29,116 @@ export interface ResolvedBuiltinVoicePreset {
   readonly authorized: true;
   readonly pitchRatio: number;
   readonly provenance: string;
+  readonly source: BuiltinVoicePresetSource;
+}
+
+export interface ResolveBuiltinVoicePresetOptions {
+  readonly models?: LocalModelManager | undefined;
+  readonly tasks?: LocalTaskSupervisor | undefined;
+  /** Optional custom anchor synthesizer used by hermetic tests; defaults to unconditional VoxPocket. */
+  readonly bootstrapAnchor?:
+    | ((input: {
+        readonly preset: KhmerVoicePreset;
+        readonly outputDir: string;
+      }) => Promise<string>)
+    | undefined;
 }
 
 export function findBuiltinVoicePreset(presetId: string): KhmerVoicePreset | null {
   return BUILTIN_KHMER_VOICE_PRESETS.find((p) => p.id === presetId) ?? null;
 }
 
-/**
- * Synthesizes a deterministic, MIT-clean 16-bit PCM WAV reference clip whose fundamental
- * frequency and gentle formant envelope reflect the preset's gender and pitchRatio.
- * Contains zero third-party or unlicensed audio recordings.
- */
-function synthesizePresetWav(preset: KhmerVoicePreset): Buffer {
-  const numSamples = Math.round((PRESET_DURATION_MS / 1000) * PRESET_SAMPLE_RATE);
-  const dataBytes = numSamples * 2;
-  const buf = Buffer.alloc(44 + dataBytes);
+let cachedHasRubberband: boolean | null = null;
 
-  buf.write('RIFF', 0, 'ascii');
-  buf.writeUInt32LE(36 + dataBytes, 4);
-  buf.write('WAVE', 8, 'ascii');
-  buf.write('fmt ', 12, 'ascii');
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20); // PCM
-  buf.writeUInt16LE(1, 22); // mono
-  buf.writeUInt32LE(PRESET_SAMPLE_RATE, 24);
-  buf.writeUInt32LE(PRESET_SAMPLE_RATE * 2, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write('data', 36, 'ascii');
-  buf.writeUInt32LE(dataBytes, 40);
-
-  const baseF0 = (preset.gender === 'female' ? 210 : 125) * preset.pitchRatio;
-  for (let i = 0; i < numSamples; i++) {
-    const t = i / PRESET_SAMPLE_RATE;
-    const fadeIn = Math.min(1, t / 0.04);
-    const fadeOut = Math.min(1, (PRESET_DURATION_MS / 1000 - t) / 0.04);
-    const prosody = 0.65 + 0.35 * Math.sin(2 * Math.PI * 2.5 * t);
-    const f0 = baseF0 * (1 + 0.03 * Math.sin(2 * Math.PI * 1.8 * t));
-    const sample =
-      (0.55 * Math.sin(2 * Math.PI * f0 * t) +
-        0.28 * Math.sin(2 * Math.PI * 2 * f0 * t) +
-        0.12 * Math.sin(2 * Math.PI * 3 * f0 * t)) *
-      0.28 *
-      fadeIn *
-      fadeOut *
-      prosody;
-    const clamped = Math.max(-32768, Math.min(32767, Math.round(sample * 32767)));
-    buf.writeInt16LE(clamped, 44 + i * 2);
+async function ffmpegSupportsRubberband(ffmpegBin: string): Promise<boolean> {
+  if (cachedHasRubberband !== null) return cachedHasRubberband;
+  try {
+    const { stdout } = await execFileAsync(ffmpegBin, ['-hide_banner', '-filters'], {
+      timeout: 10_000,
+    });
+    cachedHasRubberband = stdout.includes('rubberband');
+  } catch {
+    cachedHasRubberband = false;
   }
-  return buf;
+  return cachedHasRubberband;
+}
+
+async function shapeAnchorPitch(
+  inputWavPath: string,
+  outputWavPath: string,
+  pitchRatio: number,
+): Promise<void> {
+  if (Math.abs(pitchRatio - 1.0) <= 0.005) {
+    await fsp.copyFile(inputWavPath, outputWavPath);
+    return;
+  }
+  const clamped = Math.max(0.75, Math.min(1.2, pitchRatio));
+  const ffmpegBin = resolveRuntimeTool('ffmpeg') ?? 'ffmpeg';
+  const useRubberband = await ffmpegSupportsRubberband(ffmpegBin);
+  const filter = useRubberband
+    ? `rubberband=pitch=${clamped.toFixed(4)}:formant=preserved`
+    : `aresample=44100,asetrate=${Math.round(44100 * clamped)},aresample=44100,atempo=${(1 / clamped).toFixed(4)}`;
+  await execFileAsync(
+    ffmpegBin,
+    [
+      '-y',
+      '-v',
+      'error',
+      '-i',
+      inputWavPath,
+      '-af',
+      filter,
+      '-ar',
+      '24000',
+      '-ac',
+      '1',
+      '-f',
+      'wav',
+      outputWavPath,
+    ],
+    { timeout: 30_000 },
+  );
+}
+
+async function readValidSidecar(
+  sidecarPath: string,
+  preset: KhmerVoicePreset,
+): Promise<PresetSidecarMetadata | null> {
+  if (!fs.existsSync(sidecarPath)) return null;
+  try {
+    const parsed = JSON.parse(
+      await fsp.readFile(sidecarPath, 'utf8'),
+    ) as Partial<PresetSidecarMetadata>;
+    if (
+      parsed.schemaVersion !== 1 ||
+      parsed.presetId !== preset.id ||
+      (parsed.source !== 'authorized-local-pack' &&
+        parsed.source !== 'voxpocket-bootstrapped-v1') ||
+      typeof parsed.referenceText !== 'string' ||
+      !parsed.referenceText.trim() ||
+      typeof parsed.pitchRatio !== 'number' ||
+      typeof parsed.provenance !== 'string'
+    ) {
+      return null;
+    }
+    return parsed as PresetSidecarMetadata;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Materializes (or reuses) a deterministic, validated MIT-clean PCM WAV reference for a built-in
- * Kator Khmer voice preset under `<stateDir>/voice-presets/<presetId>.wav`.
- * Returns `null` for any non-preset ID (so custom project assets still require explicit grants).
+ * Resolves a built-in Kator Khmer voice preset to a real spoken Khmer WAV reference:
+ * 1. Reuses a verified authorized local voice pack or previously bootstrapped VoxPocket anchor
+ *    (validated by `.kator-preset.json` sidecar + WAV header check; legacy non-speech files are ignored).
+ * 2. When not yet cached and VoxPocket (or a test anchor synthesizer) is available, bootstraps a
+ *    real spoken Khmer anchor unconditionally from VoxPocket and shapes its pitch cleanly with FFmpeg.
+ * 3. Fails closed (`null`) if neither is available — never synthesizes a non-speech sine wave.
  */
 export async function resolveBuiltinVoicePreset(
   presetId: string,
   stateDir: string,
+  options: ResolveBuiltinVoicePresetOptions = {},
 ): Promise<ResolvedBuiltinVoicePreset | null> {
   const preset = findBuiltinVoicePreset(presetId);
   if (!preset) return null;
@@ -80,24 +146,64 @@ export async function resolveBuiltinVoicePreset(
   const presetsDir = path.join(stateDir, 'voice-presets');
   await fsp.mkdir(presetsDir, { recursive: true });
   const audioPath = path.join(presetsDir, `${preset.id}.wav`);
+  const sidecarPath = path.join(presetsDir, `${preset.id}.kator-preset.json`);
 
-  let needsWrite = true;
-  if (fs.existsSync(audioPath)) {
+  const existingSidecar = await readValidSidecar(sidecarPath, preset);
+  if (existingSidecar && fs.existsSync(audioPath)) {
     try {
       validateWavBuffer(await fsp.readFile(audioPath));
-      needsWrite = false;
+      return {
+        preset,
+        audioPath,
+        referenceText: existingSidecar.referenceText,
+        authorized: true,
+        pitchRatio: existingSidecar.pitchRatio,
+        provenance: existingSidecar.provenance,
+        source: existingSidecar.source,
+      };
     } catch {
-      needsWrite = true;
+      // Fall through to re-bootstrap corrupted WAV
     }
   }
 
-  if (needsWrite) {
-    const wav = synthesizePresetWav(preset);
-    validateWavBuffer(wav);
-    const tmpPath = `${audioPath}.tmp-${process.pid}`;
-    await fsp.writeFile(tmpPath, wav);
-    await fsp.rename(tmpPath, audioPath);
+  let rawAnchorPath: string | null = null;
+  const bootstrapDir = path.join(presetsDir, '.bootstrap');
+  await fsp.mkdir(bootstrapDir, { recursive: true });
+
+  if (options.bootstrapAnchor) {
+    rawAnchorPath = await options.bootstrapAnchor({ preset, outputDir: bootstrapDir });
+  } else if (options.models && options.tasks) {
+    const { filePath } = await generateKhmerSpeech({
+      text: preset.referenceText,
+      referenceAudioPath: null,
+      referenceText: null,
+      referenceAuthorized: true,
+      allowUnconditionalBuiltin: true,
+      models: options.models,
+      tasks: options.tasks,
+      outputDir: bootstrapDir,
+    });
+    rawAnchorPath = filePath;
+  } else {
+    return null;
   }
+
+  const tmpWav = `${audioPath}.tmp-${process.pid}`;
+  await shapeAnchorPitch(rawAnchorPath, tmpWav, preset.pitchRatio);
+  validateWavBuffer(await fsp.readFile(tmpWav));
+  await fsp.rename(tmpWav, audioPath);
+
+  const sidecar: PresetSidecarMetadata = {
+    schemaVersion: 1,
+    presetId: preset.id,
+    source: 'voxpocket-bootstrapped-v1',
+    referenceText: preset.referenceText,
+    pitchRatio: preset.pitchRatio,
+    provenance: preset.provenance,
+  };
+  const tmpSidecar = `${sidecarPath}.tmp-${process.pid}`;
+  await fsp.writeFile(tmpSidecar, JSON.stringify(sidecar, null, 2), 'utf8');
+  await fsp.rename(tmpSidecar, sidecarPath);
 
   return {
     preset,
@@ -106,5 +212,6 @@ export async function resolveBuiltinVoicePreset(
     authorized: true,
     pitchRatio: preset.pitchRatio,
     provenance: preset.provenance,
+    source: 'voxpocket-bootstrapped-v1',
   };
 }

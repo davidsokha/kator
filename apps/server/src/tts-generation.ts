@@ -163,6 +163,7 @@ export async function generateKhmerSpeech(input: {
   readonly referenceAudioPath: unknown;
   readonly referenceText: unknown;
   readonly referenceAuthorized: unknown;
+  readonly allowUnconditionalBuiltin?: boolean | undefined;
   readonly models: LocalModelManager;
   readonly tasks: LocalTaskSupervisor;
   readonly outputDir: string;
@@ -177,14 +178,19 @@ export async function generateKhmerSpeech(input: {
   ) {
     throw new TtsGenerationError('TTS_TEXT_INVALID');
   }
+  const unconditional =
+    input.allowUnconditionalBuiltin === true &&
+    input.referenceAudioPath === null &&
+    input.referenceText === null;
   if (
-    typeof input.referenceAudioPath !== 'string' ||
-    !path.isAbsolute(input.referenceAudioPath) ||
-    !fs.existsSync(input.referenceAudioPath) ||
-    !fs.statSync(input.referenceAudioPath).isFile() ||
-    typeof input.referenceText !== 'string' ||
-    !input.referenceText.trim() ||
-    input.referenceText.trim().length > MAX_REFERENCE_TEXT_LENGTH
+    !unconditional &&
+    (typeof input.referenceAudioPath !== 'string' ||
+      !path.isAbsolute(input.referenceAudioPath) ||
+      !fs.existsSync(input.referenceAudioPath) ||
+      !fs.statSync(input.referenceAudioPath).isFile() ||
+      typeof input.referenceText !== 'string' ||
+      !input.referenceText.trim() ||
+      input.referenceText.trim().length > MAX_REFERENCE_TEXT_LENGTH)
   ) {
     throw new TtsGenerationError('TTS_REFERENCE_INVALID');
   }
@@ -200,8 +206,8 @@ export async function generateKhmerSpeech(input: {
       assetId: generationId,
       text: input.text.trim(),
       modelPath,
-      referenceAudioPath: input.referenceAudioPath,
-      referenceText: input.referenceText.trim(),
+      referenceAudioPath: unconditional ? null : (input.referenceAudioPath as string),
+      referenceText: unconditional ? null : (input.referenceText as string).trim(),
       steps: 5,
       confirmOutput: async (wavPath) => {
         let buf: Buffer;
