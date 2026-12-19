@@ -322,6 +322,30 @@ function stageOcrWorker() {
 
 const ocrWorker = stageOcrWorker();
 
+function stageSeparationWorker() {
+  const binaryName =
+    process.platform === 'win32' ? 'kator-htdemucs-worker.exe' : 'kator-htdemucs-worker';
+  const crateDir = path.join(repoRoot, 'tools', 'benchmarks', 'separation', 'htdemucs-rs');
+  const builtBinary = path.join(crateDir, 'target', 'release', binaryName);
+  if (!fs.existsSync(builtBinary)) {
+    return null;
+  }
+  const workersDir = path.join(outDir, 'workers');
+  fs.mkdirSync(workersDir, { recursive: true });
+  const workerTarget = path.join(workersDir, binaryName);
+  fs.copyFileSync(builtBinary, workerTarget);
+  return {
+    schemaVersion: 1,
+    crate: 'kator-htdemucs-worker',
+    binaryRelativePath: `workers/${binaryName}`,
+    binarySha256: sha256File(workerTarget),
+    reusesOcrOnnxRuntime: Boolean(ocrWorker?.onnxRuntime),
+    onnxRuntimeRelativePath: ocrWorker?.onnxRuntime?.binaryRelativePath ?? null,
+  };
+}
+
+const separationWorker = stageSeparationWorker();
+
 function buildRustCrate(pin, label) {
   const crateDir = path.join(repoRoot, pin.crateDir);
   requireFile(path.join(crateDir, 'Cargo.toml'), `The ${label} crate is missing`);
@@ -580,6 +604,7 @@ const manifest = {
   bundledTools,
   toolVerification,
   ...(ocrWorker ? { ocrWorker } : {}),
+  ...(separationWorker ? { separationWorker } : {}),
   ...(speechWorker ? { speechWorker } : {}),
   ...(voxpocketRuntime ? { voxpocketRuntime } : {}),
   ...(whisperRuntime ? { whisperRuntime } : {}),

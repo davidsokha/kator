@@ -17,6 +17,58 @@ export class RuntimeToolError extends Error {
 export const WINDOWS_PROVIDER_SANDBOX_ENV = 'KATOR_WINDOWS_SANDBOX_BINARY';
 
 /**
+ * Locates the packaged or locally built `kator-htdemucs-worker` binary.
+ * Packaged runtimes stage it in `workers/` alongside `kator-ppocrv6-worker` and the shared
+ * ONNX Runtime library; source checkouts fall back to `tools/benchmarks/separation/htdemucs-rs`.
+ */
+export function resolveSeparationWorkerBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  runtimeRoot: string = resolveRuntimeRoot(env),
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const binaryName = platform === 'win32' ? 'kator-htdemucs-worker.exe' : 'kator-htdemucs-worker';
+  const candidates = [
+    path.join(runtimeRoot, 'workers', binaryName),
+    path.join(runtimeRoot, 'workers', 'separation', binaryName),
+    path.join(
+      runtimeRoot,
+      'tools',
+      'benchmarks',
+      'separation',
+      'htdemucs-rs',
+      'target',
+      'release',
+      binaryName,
+    ),
+  ];
+  return candidates.find(isExistingFile) ?? null;
+}
+
+/**
+ * Locates the shared ONNX Runtime dynamic library staged for OCR in `workers/` so HTDemucs
+ * reuses the exact same pinned library without duplicating it or loading an older system DLL.
+ */
+export function resolvePackagedOnnxRuntime(
+  env: NodeJS.ProcessEnv = process.env,
+  runtimeRoot: string = resolveRuntimeRoot(env),
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const override = env['ORT_DYLIB_PATH']?.trim();
+  if (override && isExistingFile(override)) return path.resolve(override);
+  const libName =
+    platform === 'win32'
+      ? 'onnxruntime.dll'
+      : platform === 'darwin'
+        ? 'libonnxruntime.dylib'
+        : 'libonnxruntime.so';
+  const candidates = [
+    path.join(runtimeRoot, 'workers', libName),
+    path.join(runtimeRoot, 'build', 'runtime', 'workers', libName),
+  ];
+  return candidates.find(isExistingFile) ?? null;
+}
+
+/**
  * Locates the Windows AppContainer launcher staged beside the runtime or built from the checkout.
  * Local signed-in providers on Windows fail closed without it.
  */

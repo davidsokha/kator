@@ -6,8 +6,10 @@ import {
   RuntimeToolError,
   assertRuntimeReady,
   isPackagedRuntime,
+  resolvePackagedOnnxRuntime,
   resolveRuntimeRoot,
   resolveRuntimeTool,
+  resolveSeparationWorkerBinary,
   resolveWindowsProviderSandbox,
   runtimeToolCandidates,
   WINDOWS_PROVIDER_SANDBOX_ENV,
@@ -172,5 +174,36 @@ describe('runtime tool resolution', () => {
         runtimeRoot: root,
       }),
     ).toThrow(/existing absolute git executable/);
+  });
+
+  it('resolves packaged HTDemucs worker and shared OCR ONNX Runtime library', () => {
+    const packaged = scratch();
+    const stagedWorker = path.join(packaged, 'workers', 'kator-htdemucs-worker.exe');
+    const sharedOrt = path.join(packaged, 'workers', 'onnxruntime.dll');
+    touch(stagedWorker);
+    touch(sharedOrt);
+
+    expect(resolveSeparationWorkerBinary({}, packaged, 'win32')).toBe(stagedWorker);
+    expect(resolvePackagedOnnxRuntime({}, packaged, 'win32')).toBe(sharedOrt);
+
+    const checkout = scratch();
+    const devWorker = path.join(
+      checkout,
+      'tools',
+      'benchmarks',
+      'separation',
+      'htdemucs-rs',
+      'target',
+      'release',
+      'kator-htdemucs-worker',
+    );
+    const linuxOrt = path.join(checkout, 'workers', 'libonnxruntime.so');
+    touch(devWorker);
+    touch(linuxOrt);
+
+    expect(resolveSeparationWorkerBinary({}, checkout, 'linux')).toBe(devWorker);
+    expect(resolvePackagedOnnxRuntime({}, checkout, 'linux')).toBe(linuxOrt);
+    expect(resolveSeparationWorkerBinary({}, scratch(), 'win32')).toBeNull();
+    expect(resolvePackagedOnnxRuntime({}, scratch(), 'win32')).toBeNull();
   });
 });
