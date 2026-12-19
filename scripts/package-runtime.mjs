@@ -346,6 +346,27 @@ function stageSeparationWorker() {
 
 const separationWorker = stageSeparationWorker();
 
+function stageVoicePresets() {
+  const srcDir = path.join(repoRoot, 'apps', 'server', 'assets', 'voice-presets');
+  if (!fs.existsSync(srcDir)) return null;
+  const dstDir = path.join(outDir, 'voice-presets');
+  fs.mkdirSync(dstDir, { recursive: true });
+  const files = fs
+    .readdirSync(srcDir)
+    .filter((f) => f.endsWith('.wav') || f === 'PROVENANCE.md')
+    .sort();
+  for (const file of files) {
+    fs.copyFileSync(path.join(srcDir, file), path.join(dstDir, file));
+  }
+  return {
+    schemaVersion: 1,
+    relativeDir: 'voice-presets',
+    fileCount: files.filter((f) => f.endsWith('.wav')).length,
+  };
+}
+
+const voicePresets = stageVoicePresets();
+
 function buildRustCrate(pin, label) {
   const crateDir = path.join(repoRoot, pin.crateDir);
   requireFile(path.join(crateDir, 'Cargo.toml'), `The ${label} crate is missing`);
@@ -605,6 +626,7 @@ const manifest = {
   toolVerification,
   ...(ocrWorker ? { ocrWorker } : {}),
   ...(separationWorker ? { separationWorker } : {}),
+  ...(voicePresets ? { voicePresets } : {}),
   ...(speechWorker ? { speechWorker } : {}),
   ...(voxpocketRuntime ? { voxpocketRuntime } : {}),
   ...(whisperRuntime ? { whisperRuntime } : {}),

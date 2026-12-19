@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { BUILTIN_KHMER_VOICE_PRESETS, type KhmerVoicePreset } from '@kator/contracts';
 import type { LocalModelManager } from './local-models.js';
@@ -11,7 +12,8 @@ import { generateKhmerSpeech, validateWavBuffer } from './tts-generation.js';
 
 const execFileAsync = promisify(execFile);
 
-export type BuiltinVoicePresetSource = 'authorized-local-pack' | 'voxpocket-bootstrapped-v1';
+export type BuiltinVoicePresetSource =
+  'authorized-local-pack' | 'bundled-curated-v1' | 'voxpocket-bootstrapped-v1';
 
 interface PresetSidecarMetadata {
   readonly schemaVersion: 1;
@@ -35,6 +37,8 @@ export interface ResolvedBuiltinVoicePreset {
 export interface ResolveBuiltinVoicePresetOptions {
   readonly models?: LocalModelManager | undefined;
   readonly tasks?: LocalTaskSupervisor | undefined;
+  /** Test-only flag to bypass bundled curated anchors and exercise bootstrap/fail-closed paths. */
+  readonly disableBundledLookup?: boolean | undefined;
   /** Optional custom anchor synthesizer used by hermetic tests; defaults to unconditional VoxPocket. */
   readonly bootstrapAnchor?:
     | ((input: {
@@ -42,6 +46,25 @@ export interface ResolveBuiltinVoicePresetOptions {
         readonly outputDir: string;
       }) => Promise<string>)
     | undefined;
+}
+
+function resolveBundledAnchorPath(presetId: string): string | null {
+  const thisDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    process.env['KATOR_VOICE_PRESETS_DIR'],
+    path.resolve(thisDir, '..', 'assets', 'voice-presets'),
+    path.resolve(thisDir, '..', '..', 'voice-presets'),
+    path.resolve(process.cwd(), 'apps', 'server', 'assets', 'voice-presets'),
+    path.resolve(process.cwd(), 'assets', 'voice-presets'),
+  ].filter((d): d is string => Boolean(d));
+
+  for (const dir of candidates) {
+    const wavPath = path.join(dir, `${presetId}.wav`);
+    if (fs.existsSync(wavPath) && fs.statSync(wavPath).isFile()) {
+      return wavPath;
+    }
+  }
+  return null;
 }
 
 export function findBuiltinVoicePreset(presetId: string): KhmerVoicePreset | null {
@@ -149,6 +172,47 @@ export async function resolveBuiltinVoicePreset(
   const sidecarPath = path.join(presetsDir, `${preset.id}.kator-preset.json`);
 
   const existingSidecar = await readValidSidecar(sidecarPath, preset);
+  if (
+    existingSidecar &&
+    existingSidecar.source === 'authorized-local-pack' &&
+    fs.existsSync(audioPath)
+  ) {
+    try {
+      validateWavBuffer(await fsp.readFile(audioPath));
+      return {
+        preset,
+        audioPath,
+        referenceText: existingSidecar.referenceText,
+        authorized: true,
+        pitchRatio: existingSidecar.pitchRatio,
+        provenance: existingSidecar.provenance,
+        source: 'authorized-local-pack',
+      };
+    } catch {
+      // Fall through to bundled curated anchor
+    }
+  }
+
+  if (!options.disableBundledLookup) {
+    const bundledPath = resolveBundledAnchorPath(preset.id);
+    if (bundledPath) {
+      try {
+        validateWavBuffer(await fsp.readFile(bundledPath));
+        return {
+          preset,
+          audioPath: bundledPath,
+          referenceText: preset.referenceText,
+          authorized: true,
+          pitchRatio: preset.pitchRatio,
+          provenance: preset.provenance,
+          source: 'bundled-curated-v1',
+        };
+      } catch {
+        // Fall through to cached bootstrap
+      }
+    }
+  }
+
   if (existingSidecar && fs.existsSync(audioPath)) {
     try {
       validateWavBuffer(await fsp.readFile(audioPath));

@@ -39,6 +39,23 @@ function makeValidPcmWav(durationMs = 800, sampleRate = 24000): Buffer {
 }
 
 describe('voice-presets', () => {
+  it('resolves all 6 bundled listening-verified Khmer voice preset anchors immediately', async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-voice-presets-bundled-'));
+    tempDirs.push(stateDir);
+
+    expect(BUILTIN_KHMER_VOICE_PRESETS).toHaveLength(6);
+    for (const preset of BUILTIN_KHMER_VOICE_PRESETS) {
+      const resolved = await resolveBuiltinVoicePreset(preset.id, stateDir);
+      expect(resolved, preset.id).not.toBeNull();
+      expect(resolved!.authorized).toBe(true);
+      expect(resolved!.source).toBe('bundled-curated-v1');
+      const info = validateWavBuffer(fs.readFileSync(resolved!.audioPath));
+      expect(info.sampleRate).toBe(24_000);
+      expect(info.channels).toBe(1);
+      expect(info.durationMs).toBeGreaterThan(1500);
+    }
+  });
+
   it('bootstraps, shapes, caches, and reuses real Khmer speech anchors with sidecar verification', async () => {
     const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-voice-presets-'));
     tempDirs.push(stateDir);
@@ -52,7 +69,10 @@ describe('voice-presets', () => {
       },
     );
 
-    const first = await resolveBuiltinVoicePreset('km-male-deep', stateDir, { bootstrapAnchor });
+    const first = await resolveBuiltinVoicePreset('km-male-deep', stateDir, {
+      disableBundledLookup: true,
+      bootstrapAnchor,
+    });
     expect(first).not.toBeNull();
     expect(first!.authorized).toBe(true);
     expect(first!.source).toBe('voxpocket-bootstrapped-v1');
@@ -61,7 +81,10 @@ describe('voice-presets', () => {
     expect(bootstrapAnchor).toHaveBeenCalledTimes(1);
 
     // Second call reuses verified cache without re-bootstrapping
-    const second = await resolveBuiltinVoicePreset('km-male-deep', stateDir, { bootstrapAnchor });
+    const second = await resolveBuiltinVoicePreset('km-male-deep', stateDir, {
+      disableBundledLookup: true,
+      bootstrapAnchor,
+    });
     expect(second?.audioPath).toBe(first!.audioPath);
     expect(bootstrapAnchor).toHaveBeenCalledTimes(1);
   });
@@ -75,8 +98,10 @@ describe('voice-presets', () => {
     fs.mkdirSync(presetsDir, { recursive: true });
     fs.writeFileSync(path.join(presetsDir, 'km-narrator-warm.wav'), makeValidPcmWav(500));
 
-    // Without bootstrap or sidecar, fails closed instead of using unverified legacy WAV
-    expect(await resolveBuiltinVoicePreset('km-narrator-warm', stateDir)).toBeNull();
+    // Without bootstrap or sidecar (and bundled lookup bypassed), fails closed instead of using unverified legacy WAV
+    expect(
+      await resolveBuiltinVoicePreset('km-narrator-warm', stateDir, { disableBundledLookup: true }),
+    ).toBeNull();
     expect(findBuiltinVoicePreset('custom-asset-99')).toBeNull();
     expect(await resolveBuiltinVoicePreset('custom-asset-99', stateDir)).toBeNull();
   });
