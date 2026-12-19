@@ -94,6 +94,7 @@ import { LocalModelManager } from './local-models.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
 import { DubbingRouteController } from './dubbing-routes.js';
+import { createSessionTranslationProvider } from './dubbing-translation.js';
 import {
   TTS_ERROR_STATUS,
   TtsGenerationError,
@@ -2337,11 +2338,16 @@ export function handleLocalRequest(
   }
 
   if (localModels && url.pathname.startsWith('/api/dubbing')) {
+    const activeProject = switcher?.current();
+    const translationProvider = activeProject?.sessionManager.hasLiveTranslationProvider()
+      ? createSessionTranslationProvider(activeProject.sessionManager)
+      : undefined;
     void dubbingController
       .handleRequest(req, res, url, {
         models: localModels,
         tasks: localTasks,
         stateDir: resolveStateDir(),
+        translationProvider,
         resolveAssetPath: async (assetId) => {
           const active = switcher?.current();
           if (!active) return null;

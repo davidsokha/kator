@@ -1,4 +1,5 @@
-import type { DubbingContext, DubbingCue, DubbingMode } from '@kator/contracts';
+import type { DubbingContext, DubbingCue, DubbingMode, ProviderKind } from '@kator/contracts';
+import type { SessionManager } from './agent/session-manager.js';
 
 export interface TimedTextCue {
   readonly startMs: number;
@@ -24,6 +25,7 @@ export interface TranslationProviderRequest {
   readonly sourceLanguage: string;
   readonly targetLanguage: string;
   readonly context: DubbingContext;
+  readonly signal?: AbortSignal | undefined;
   readonly cues: readonly {
     readonly id: string;
     readonly speakerId: string;
@@ -243,6 +245,7 @@ export async function translateDubbingCues(input: {
   readonly context: DubbingContext;
   readonly externalTextConsent: boolean;
   readonly provider: TranslationProvider;
+  readonly signal?: AbortSignal | undefined;
 }): Promise<readonly DubbingCue[]> {
   if (!input.externalTextConsent) {
     throw new Error('PROVIDER_CONSENT_REQUIRED');
@@ -255,6 +258,7 @@ export async function translateDubbingCues(input: {
     sourceLanguage: input.sourceLanguage,
     targetLanguage: input.targetLanguage,
     context: input.context,
+    signal: input.signal,
     cues: unlocked.map((c) => ({
       id: c.id,
       speakerId: c.speakerId,
@@ -275,6 +279,125 @@ export async function translateDubbingCues(input: {
       status: 'needs_review',
     };
   });
+}
+
+/**
+ * Builds a compact, context-aware translation prompt requesting strict JSON with separate
+ * readable subtitles (`captionText`) and natural spoken dialogue (`spokenText`).
+ */
+export function buildDubbingTranslationPrompt(request: TranslationProviderRequest): string {
+  const ctxLines: string[] = [];
+  if (request.context.title) ctxLines.push(`Title: ${request.context.title}`);
+  if (request.context.genre) ctxLines.push(`Genre/Tone: ${request.context.genre}`);
+  if (request.context.relationships) {
+    ctxLines.push(`Character relationships: ${request.context.relationships}`);
+  }
+  if (request.context.sceneNotes) ctxLines.push(`Scene context: ${request.context.sceneNotes}`);
+  if (request.context.glossary && request.context.glossary.length > 0) {
+    const entries = request.context.glossary
+      .map((g) => `${g.source} -> ${g.target}${g.note ? ` (${g.note})` : ''}`)
+      .join('; ');
+    ctxLines.push(`Glossary (use these exact names/terms): ${entries}`);
+  }
+
+  const payload = request.cues.map((c) => ({
+    id: c.id,
+    speakerId: c.speakerId,
+    durationMs: c.durationMs,
+    sourceText: c.sourceText,
+  }));
+
+  return [
+    `Translate the following timed video cues from ${request.sourceLanguage} to ${request.targetLanguage}.`,
+    'For each cue, produce:',
+    '- "captionText": concise, readable Khmer subtitle text (use "|" for an optional line break when helpful).',
+    '- "spokenText": natural, conversational spoken Khmer sized to fit within durationMs without rushing.',
+    'Preserve character names, tone, and speaker relationships. Do not call any tools.',
+    ...(ctxLines.length > 0 ? ['Context:', ...ctxLines] : []),
+    'Return ONLY valid JSON matching this exact schema:',
+    '{"cues":[{"id":"...","captionText":"...","spokenText":"..."}]}',
+    'Input cues:',
+    JSON.stringify(payload),
+  ].join('\n');
+}
+
+/**
+ * Parses and validates a provider's JSON translation response (handling optional markdown fences).
+ * Throws `Error('TRANSLATION_INVALID_RESPONSE')` on malformed JSON or missing/empty fields.
+ */
+export function parseDubbingTranslationResponse(
+  rawMessage: string,
+  expectedIds: readonly string[],
+): readonly TranslationProviderCue[] {
+  const trimmed = rawMessage.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  const candidate = fenced?.[1]?.trim() ?? trimmed;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    throw new Error('TRANSLATION_INVALID_RESPONSE');
+  }
+
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !Array.isArray((parsed as { cues?: unknown }).cues)
+  ) {
+    throw new Error('TRANSLATION_INVALID_RESPONSE');
+  }
+
+  const expectedSet = new Set(expectedIds);
+  const seen = new Set<string>();
+  const result: TranslationProviderCue[] = [];
+
+  for (const item of (parsed as { cues: unknown[] }).cues) {
+    if (!item || typeof item !== 'object') {
+      throw new Error('TRANSLATION_INVALID_RESPONSE');
+    }
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj['id'] === 'string' ? obj['id'].trim() : '';
+    const captionText = typeof obj['captionText'] === 'string' ? obj['captionText'].trim() : '';
+    const spokenText = typeof obj['spokenText'] === 'string' ? obj['spokenText'].trim() : '';
+    if (!id || !captionText || !spokenText) {
+      throw new Error('TRANSLATION_INVALID_RESPONSE');
+    }
+    if (expectedSet.size > 0 && !expectedSet.has(id)) {
+      continue;
+    }
+    if (seen.has(id)) continue;
+    seen.add(id);
+    result.push({ id, captionText, spokenText });
+  }
+
+  if (expectedSet.size > 0 && result.length !== expectedSet.size) {
+    throw new Error('TRANSLATION_INVALID_RESPONSE');
+  }
+  return result;
+}
+
+/**
+ * Creates a `TranslationProvider` backed by Kator's existing `AgentSessionManager`
+ * (`codex`/`claude` read-only, tool-disabled text translation turn).
+ */
+export function createSessionTranslationProvider(
+  sessionManager: Pick<SessionManager, 'runTextTranslationTurn'>,
+  options?: { readonly provider?: Exclude<ProviderKind, 'mock'> | undefined },
+): TranslationProvider {
+  return async (request) => {
+    const prompt = buildDubbingTranslationPrompt(request);
+    const turn = await sessionManager.runTextTranslationTurn({
+      prompt,
+      consentGranted: true,
+      provider: options?.provider,
+      signal: request.signal,
+    });
+    return parseDubbingTranslationResponse(
+      turn.message,
+      request.cues.map((c) => c.id),
+    );
+  };
 }
 
 /** Deterministic offline mock translator for routine CI tests (no network, no spend). */

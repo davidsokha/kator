@@ -162,6 +162,20 @@ describe('dubbing-routes', () => {
     );
     expect(lastStatus).toBe(409);
     expect(lastBody['error']).toBe('STAGING_REJECTED');
+
+    // 6. No live translation provider -> HTTP 503 PROVIDER_UNAVAILABLE
+    await controller.handleRequest(
+      mockReq('POST', {
+        skipSeparation: true,
+        externalTextConsent: true,
+        asrCues: [{ startMs: 0, endMs: 2000, text: 'Needs provider' }],
+      }),
+      {} as ServerResponse,
+      new URL(`http://localhost/api/dubbing/sessions/${sessionId}/generate`),
+      { ...deps, translationProvider: undefined },
+    );
+    expect(lastStatus).toBe(503);
+    expect(lastBody['error']).toBe('PROVIDER_UNAVAILABLE');
   });
 
   it('rejects TTS synthesis when voice reference is unauthorized or missing transcript', async () => {

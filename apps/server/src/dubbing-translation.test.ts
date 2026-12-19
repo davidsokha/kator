@@ -1,6 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import os from 'node:os';
+import { describe, expect, it, vi } from 'vitest';
+import type { ProviderAdapter } from './agent/provider-adapter.js';
+import { SessionManager } from './agent/session-manager.js';
+import type { ProjectManager } from './project/project-manager.js';
 import {
+  buildDubbingTranslationPrompt,
+  createSessionTranslationProvider,
   mockKhmerTranslationProvider,
+  parseDubbingTranslationResponse,
   reconcileAsrAndOcrCues,
   translateDubbingCues,
 } from './dubbing-translation.js';
@@ -63,5 +70,112 @@ describe('dubbing-translation', () => {
     });
     expect(translated[0]!.captionText).toBe('[KM] ជាំង ស៊ូប៉ៃ');
     expect(translated[0]!.spokenText).toBe('ជាំង ស៊ូប៉ៃ');
+  });
+
+  it('builds context-aware prompt and parses fenced JSON responses cleanly', () => {
+    const prompt = buildDubbingTranslationPrompt({
+      sourceLanguage: 'zh',
+      targetLanguage: 'km',
+      context: {
+        title: 'Wedding Drama',
+        genre: 'melodrama',
+        relationships: 'Bride and groom',
+        sceneNotes: 'Tense confrontation before wedding',
+        glossary: [{ source: '江舒白', target: 'ជាំង ស៊ូប៉ៃ', note: 'groom' }],
+      },
+      cues: [{ id: 'c1', speakerId: 'f', durationMs: 1800, sourceText: '江舒白！' }],
+    });
+    expect(prompt).toContain('Wedding Drama');
+    expect(prompt).toContain('江舒白 -> ជាំង ស៊ូប៉ៃ (groom)');
+    expect(prompt).toContain('"durationMs":1800');
+
+    const parsed = parseDubbingTranslationResponse(
+      '```json\n{"cues":[{"id":"c1","captionText":"ជាំង ស៊ូប៉ៃ!","spokenText":"ជាំង ស៊ូប៉ៃ!"}]}\n```',
+      ['c1'],
+    );
+    expect(parsed).toEqual([{ id: 'c1', captionText: 'ជាំង ស៊ូប៉ៃ!', spokenText: 'ជាំង ស៊ូប៉ៃ!' }]);
+
+    expect(() => parseDubbingTranslationResponse('not json at all', ['c1'])).toThrow(
+      'TRANSLATION_INVALID_RESPONSE',
+    );
+  });
+
+  it('runs a hermetic codex translation turn via AgentSessionManager and refuses tools / unconsented / mock-only', async () => {
+    let capturedPrompt = '';
+    let toolError: unknown = null;
+    const codexStub: ProviderAdapter = {
+      kind: 'codex',
+      async runTurn(input) {
+        capturedPrompt = input.prompt;
+        // Attempt a tool call inside translation turn -> must be refused with PERMISSION_DENIED
+        try {
+          await input.callTool('get_project_summary', {});
+        } catch (err) {
+          toolError = err;
+        }
+        return {
+          threadId: 'stub-codex-1',
+          message: JSON.stringify({
+            cues: [
+              {
+                id: 'dub-cue-1',
+                captionText: 'ជាំង ស៊ូប៉ៃ!|ឈប់ភ្លាម!',
+                spokenText: 'ជាំង ស៊ូប៉ៃ ឈប់ភ្លាម!',
+              },
+            ],
+          }),
+          usage: {
+            available: false,
+            inputTokens: null,
+            outputTokens: null,
+            estimatedCostUsd: null,
+            latencyMs: 1,
+          },
+        };
+      },
+    };
+
+    const fakePm = {
+      runtimeDir: os.tmpdir(),
+      setProposalTransitionListener: () => undefined,
+      readState: () => ({ metadata: { projectId: 'proj-test' } }),
+      store: { listSessions: () => [] },
+    } as unknown as ProjectManager;
+    const manager = new SessionManager(fakePm, {
+      adapters: [codexStub],
+      policy: {
+        allowLiveExecution: true,
+      },
+    });
+    expect(manager.hasLiveTranslationProvider()).toBe(true);
+
+    const reconciled = reconcileAsrAndOcrCues({
+      asrCues: [{ startMs: 0, endMs: 2000, text: '江舒白，停下！', speakerId: 'f' }],
+      ocrCues: [],
+    });
+
+    const provider = createSessionTranslationProvider(manager);
+    const translated = await translateDubbingCues({
+      cues: reconciled.cues,
+      sourceLanguage: 'zh',
+      targetLanguage: 'km',
+      context: { glossary: [{ source: '江舒白', target: 'ជាំង ស៊ូប៉ៃ' }] },
+      externalTextConsent: true,
+      provider,
+    });
+
+    expect(capturedPrompt).toContain('ជាំង ស៊ូប៉ៃ');
+    expect(toolError).toBeTruthy();
+    expect(translated[0]!.captionText).toBe('ជាំង ស៊ូប៉ៃ!|ឈប់ភ្លាម!');
+    expect(translated[0]!.spokenText).toBe('ជាំង ស៊ូប៉ៃ ឈប់ភ្លាម!');
+
+    // Negative: allowLiveExecution: false or mock-only -> hasLiveTranslationProvider() is false
+    const mockOnlyManager = new SessionManager(fakePm, {
+      adapters: [{ kind: 'mock', runTurn: vi.fn() }],
+      policy: {
+        allowLiveExecution: false,
+      },
+    });
+    expect(mockOnlyManager.hasLiveTranslationProvider()).toBe(false);
   });
 });
