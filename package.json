@@ -22,6 +22,7 @@
     "runtime:voxpocket": "node scripts/build-voxpocket-runtime.mjs",
     "runtime:whisper": "node scripts/build-whisper-runtime.mjs",
     "verify:runtime": "node scripts/verify-runtime.mjs build/runtime",
+    "desktop:dev": "node scripts/desktop-dev.mjs",
     "desktop:build": "pnpm package:runtime && cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "desktop:test": "pnpm package:runtime && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "desktop:installer": "pnpm package:runtime && pnpm exec tauri build --config apps/desktop/src-tauri/tauri.conf.json --ci",
