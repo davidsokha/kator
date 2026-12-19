@@ -1,42 +1,83 @@
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BUILTIN_KHMER_VOICE_PRESETS } from '@kator/contracts';
 import { validateWavBuffer } from './tts-generation.js';
-import { resolveBuiltinVoicePreset } from './voice-presets.js';
+import { findBuiltinVoicePreset, resolveBuiltinVoicePreset } from './voice-presets.js';
 
 const tempDirs: string[] = [];
 
-afterEach(async () => {
+afterEach(() => {
   while (tempDirs.length > 0) {
-    await fsp.rm(tempDirs.pop()!, { recursive: true, force: true }).catch(() => undefined);
+    const d = tempDirs.pop();
+    if (d) fs.rmSync(d, { recursive: true, force: true });
   }
 });
 
-describe('voice-presets', () => {
-  it('materializes valid, MIT-clean WAV files for all 6+ built-in Khmer voice presets', async () => {
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kator-presets-'));
-    tempDirs.push(dir);
-    expect(BUILTIN_KHMER_VOICE_PRESETS.length).toBeGreaterThanOrEqual(6);
+function makeValidPcmWav(durationMs = 800, sampleRate = 24000): Buffer {
+  const numSamples = Math.floor((sampleRate * durationMs) / 1000);
+  const dataSize = numSamples * 2;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(dataSize, 40);
+  for (let i = 0; i < numSamples; i++) {
+    buf.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 220 * i) / sampleRate) * 4000), 44 + i * 2);
+  }
+  return buf;
+}
 
-    for (const preset of BUILTIN_KHMER_VOICE_PRESETS) {
-      const resolved = await resolveBuiltinVoicePreset(preset.id, dir);
-      expect(resolved).not.toBeNull();
-      expect(resolved!.authorized).toBe(true);
-      expect(resolved!.provenance).toBe('kator-builtin-synthetic-mit');
-      expect(fs.existsSync(resolved!.audioPath)).toBe(true);
-      const info = validateWavBuffer(await fsp.readFile(resolved!.audioPath));
-      expect(info.sampleRate).toBe(24_000);
-      expect(info.channels).toBe(1);
-      expect(info.durationMs).toBeGreaterThanOrEqual(2000);
-    }
+describe('voice-presets', () => {
+  it('bootstraps, shapes, caches, and reuses real Khmer speech anchors with sidecar verification', async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-voice-presets-'));
+    tempDirs.push(stateDir);
+
+    expect(BUILTIN_KHMER_VOICE_PRESETS.length).toBeGreaterThanOrEqual(6);
+    const bootstrapAnchor = vi.fn(
+      async ({ preset, outputDir }: { preset: { id: string }; outputDir: string }) => {
+        const p = path.join(outputDir, `${preset.id}-raw.wav`);
+        fs.writeFileSync(p, makeValidPcmWav(900));
+        return p;
+      },
+    );
+
+    const first = await resolveBuiltinVoicePreset('km-male-deep', stateDir, { bootstrapAnchor });
+    expect(first).not.toBeNull();
+    expect(first!.authorized).toBe(true);
+    expect(first!.source).toBe('voxpocket-bootstrapped-v1');
+    expect(fs.existsSync(first!.audioPath)).toBe(true);
+    expect(validateWavBuffer(fs.readFileSync(first!.audioPath)).durationMs).toBeGreaterThan(500);
+    expect(bootstrapAnchor).toHaveBeenCalledTimes(1);
+
+    // Second call reuses verified cache without re-bootstrapping
+    const second = await resolveBuiltinVoicePreset('km-male-deep', stateDir, { bootstrapAnchor });
+    expect(second?.audioPath).toBe(first!.audioPath);
+    expect(bootstrapAnchor).toHaveBeenCalledTimes(1);
   });
 
-  it('returns null for arbitrary non-preset asset IDs so custom assets still require explicit grants', async () => {
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kator-presets-'));
-    tempDirs.push(dir);
-    expect(await resolveBuiltinVoicePreset('custom-asset-123', dir)).toBeNull();
+  it('fails closed when no verified pack or VoxPocket bootstrap is available and ignores legacy unverified WAVs', async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-voice-presets-empty-'));
+    tempDirs.push(stateDir);
+
+    // Plant a legacy WAV without a valid .kator-preset.json sidecar
+    const presetsDir = path.join(stateDir, 'voice-presets');
+    fs.mkdirSync(presetsDir, { recursive: true });
+    fs.writeFileSync(path.join(presetsDir, 'km-narrator-warm.wav'), makeValidPcmWav(500));
+
+    // Without bootstrap or sidecar, fails closed instead of using unverified legacy WAV
+    expect(await resolveBuiltinVoicePreset('km-narrator-warm', stateDir)).toBeNull();
+    expect(findBuiltinVoicePreset('custom-asset-99')).toBeNull();
+    expect(await resolveBuiltinVoicePreset('custom-asset-99', stateDir)).toBeNull();
   });
 });

@@ -2406,7 +2406,10 @@ export function handleLocalRequest(
           }));
         },
         resolveVoiceReference: async (referenceId, grant) => {
-          const builtin = await resolveBuiltinVoicePreset(referenceId, resolveStateDir());
+          const builtin = await resolveBuiltinVoicePreset(referenceId, resolveStateDir(), {
+            models: localModels,
+            tasks: localTasks,
+          });
           if (builtin) {
             return {
               audioPath: builtin.audioPath,
