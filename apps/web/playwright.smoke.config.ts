@@ -5,7 +5,7 @@ import base from './playwright.config.js';
 export default defineConfig({
   ...base,
   metadata: { interactionSmoke: true },
-  testMatch: ['**/interaction.e2e.ts', '**/transcript.e2e.ts'],
+  testMatch: ['**/interaction.e2e.ts', '**/transcript.e2e.ts', '**/dubbing.e2e.ts'],
   grep: [
     /drag-move commits exactly one revision/,
     /trimming an edge commits exactly one revision/,
@@ -17,5 +17,6 @@ export default defineConfig({
     /Delete leaves a gap/,
     /media drag and keyboard insertion/,
     /reads, reviews, resolves an overlap/,
+    /mounts Khmer Dubbing workspace/,
   ],
 });

@@ -4,6 +4,8 @@ import { createAgent } from '@ui-sdk/react/agent';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DubbingSession } from '@kator/contracts';
 import { DubbingPanel } from './DubbingPanel.js';
+import { DubbingWorkspace, formatDubbingErrorMessage } from './DubbingWorkspace.js';
+import type { DubbingClient } from './dubbing-client.js';
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = function () {};
@@ -185,5 +187,30 @@ describe('DubbingPanel', () => {
     });
     expect(approved.ok, approved.error?.message).toBe(true);
     expect(onStageDub).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows actionable UI messages for missing translation provider and separation worker while keeping controls mounted', async () => {
+    expect(formatDubbingErrorMessage('PROVIDER_UNAVAILABLE')).toMatch(
+      /No translation provider is configured/i,
+    );
+    expect(formatDubbingErrorMessage('SEPARATION_WORKER_UNAVAILABLE')).toMatch(/HTDemucs/i);
+
+    const fakeClient = {
+      createSession: vi.fn().mockResolvedValue(makeSession()),
+      generate: vi.fn().mockRejectedValue(new Error('PROVIDER_UNAVAILABLE')),
+      cancel: vi.fn(),
+      updateCue: vi.fn(),
+      stage: vi.fn(),
+    } as unknown as DubbingClient;
+
+    render(<DubbingWorkspace client={fakeClient} assetId="asset-1" />);
+
+    const generateBtn = await screen.findByRole('button', { name: 'Generate Khmer Dub' });
+    fireEvent.click(generateBtn);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/No translation provider is configured/i);
+    // Panel remains mounted and actionable
+    expect(screen.getByRole('button', { name: 'Stage to Timeline' })).toBeTruthy();
   });
 });

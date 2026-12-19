@@ -11,6 +11,25 @@ export interface DubbingWorkspaceProps {
   readonly onStaged?: (proposalId: string, srtContent: string) => void;
 }
 
+export function formatDubbingErrorMessage(code: string): string {
+  switch (code) {
+    case 'PROVIDER_UNAVAILABLE':
+      return 'No translation provider is configured. Connect a supported AI provider in Settings, or enter Khmer captions and dialogue manually before generating speech.';
+    case 'PROVIDER_CONSENT_REQUIRED':
+      return 'External translation requires explicit consent. Enable the translation consent checkbox before sending text to a provider.';
+    case 'SEPARATION_WORKER_UNAVAILABLE':
+      return 'Background separation worker (HTDemucs) is not installed in this build. Install or build the worker to preserve music and effects, or continue without separation.';
+    case 'SEPARATION_MODEL_MISSING':
+      return 'The HTDemucs separation model is missing. Download it from Settings → Local AI before separating background audio.';
+    case 'TTS_REFERENCE_UNAUTHORIZED':
+      return 'Voice generation requires an explicitly authorized project-local reference audio clip and matching transcript.';
+    case 'STAGING_REJECTED':
+      return 'Staging was rejected because the project changed since this dubbing session started. Refresh and stage again.';
+    default:
+      return `Dubbing error: ${code}`;
+  }
+}
+
 export function DubbingWorkspace({
   client,
   assetId,
@@ -59,6 +78,21 @@ export function DubbingWorkspace({
     [client, session],
   );
 
+  const handleRegenerateCue = useCallback(
+    (cueId: string) => {
+      if (!session) return;
+      setError(null);
+      void client
+        .generate(session.sessionId, {
+          externalTextConsent: false,
+          regenerateCueId: cueId,
+        })
+        .then(setSession)
+        .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+    },
+    [client, session],
+  );
+
   const handleCancel = useCallback(() => {
     if (!session) return;
     void client
@@ -83,6 +117,7 @@ export function DubbingWorkspace({
 
   const handleStage = useCallback(() => {
     if (!session) return;
+    setError(null);
     void client
       .stage(session.sessionId)
       .then(({ session: next, proposalId, srtContent }) => {
@@ -92,29 +127,36 @@ export function DubbingWorkspace({
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   }, [client, session, onStaged]);
 
-  if (error) {
-    return (
-      <div role="alert" className="kator-dubbing-error">
-        Dubbing error: {error}
-      </div>
-    );
-  }
   if (!session) {
+    if (error) {
+      return (
+        <div role="alert" className="kator-dubbing-error">
+          {formatDubbingErrorMessage(error)}
+        </div>
+      );
+    }
     return <div className="kator-muted">Preparing Khmer dubbing session…</div>;
   }
 
   return (
-    <DubbingPanel
-      session={session}
-      onModeChange={handleModeChange}
-      onGenerateDub={handleGenerate}
-      onCancel={handleCancel}
-      onInstallMissingModel={(modelId) => onInstallModel?.(modelId)}
-      onUpdateCue={handleUpdateCue}
-      onRegenerateCue={() => handleGenerate({ externalTextConsent: false })}
-      onAuditionCue={(cueId, source) => onAuditionCue?.(cueId, source)}
-      onUpdateVoice={() => undefined}
-      onStageDub={handleStage}
-    />
+    <div className="kator-dubbing-workspace">
+      {error ? (
+        <div role="alert" className="kator-dubbing-error">
+          <span>{formatDubbingErrorMessage(error)}</span>
+        </div>
+      ) : null}
+      <DubbingPanel
+        session={session}
+        onModeChange={handleModeChange}
+        onGenerateDub={handleGenerate}
+        onCancel={handleCancel}
+        onInstallMissingModel={(modelId) => onInstallModel?.(modelId)}
+        onUpdateCue={handleUpdateCue}
+        onRegenerateCue={handleRegenerateCue}
+        onAuditionCue={(cueId, source) => onAuditionCue?.(cueId, source)}
+        onUpdateVoice={() => undefined}
+        onStageDub={handleStage}
+      />
+    </div>
   );
 }

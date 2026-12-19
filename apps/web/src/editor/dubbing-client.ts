@@ -66,6 +66,7 @@ export class DubbingClient {
           >
         | undefined;
       readonly skipSeparation?: boolean | undefined;
+      readonly regenerateCueId?: string | undefined;
     },
   ): Promise<DubbingSession> {
     const data = await this.#fetch<{ session: DubbingSession }>(

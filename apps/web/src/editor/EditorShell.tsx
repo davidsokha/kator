@@ -208,6 +208,8 @@ export interface EditorShellProps {
     | undefined;
   /** Reading, reviewing and adding subtitles from a transcript; the tab is hidden without it. */
   readonly transcripts?: TranscriptApi | undefined;
+  /** Authenticated dubbing client connected to the local Kator server. */
+  readonly dubbingClient?: DubbingClient | undefined;
   /** Settings → Local AI model management; the section is hidden without it. */
   readonly localAiApi?: LocalAiApi | undefined;
   /** Lists and chooses a video's audio track (Matroska files). */
@@ -740,6 +742,7 @@ export function EditorShell({
   projects,
   importing,
   transcripts,
+  dubbingClient,
   localAiApi,
   audioTracks,
   proxyPreparation,
@@ -1419,7 +1422,6 @@ export function EditorShell({
     onCancel: () => setDraft(null),
   }));
   const drafted = useMemo(() => applyDraft(project, draft), [project, draft]);
-  const dubbingClient = useMemo(() => new DubbingClient({ baseUrl: '' }), []);
   // Memoized so the inspector panel is not rendered again on every playback frame.
   const transcriptSlot = useMemo(
     () =>
@@ -1440,7 +1442,7 @@ export function EditorShell({
             onOpenSubtitles={() => dispatch({ type: 'set_right_tab', tab: 'captions' })}
             onUndo={onUndo}
           />
-          {drafted.media[0] ? (
+          {dubbingClient && drafted.media[0] ? (
             <DubbingWorkspace
               client={dubbingClient}
               assetId={drafted.media[0].id}

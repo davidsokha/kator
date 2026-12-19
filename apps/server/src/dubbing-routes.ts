@@ -58,6 +58,18 @@ export interface DubbingRouteDeps {
       }) => Promise<{ readonly proposalId: string; readonly status: string }>)
     | undefined;
   readonly translationProvider?: TranslationProvider | undefined;
+  readonly synthesizeSpeech?:
+    | ((input: {
+        readonly text: string;
+        readonly referenceAudioPath: string;
+        readonly referenceText: string;
+        readonly outputDir: string;
+      }) => Promise<{
+        readonly generationId: string;
+        readonly filePath: string;
+        readonly durationMs: number;
+      }>)
+    | undefined;
   readonly readJsonBody: (req: IncomingMessage) => Promise<unknown>;
   readonly writeJson: (res: ServerResponse, status: number, payload: unknown) => void;
 }
@@ -197,6 +209,10 @@ export class DubbingRouteController {
       let ocrCues = Array.isArray(body['ocrCues']) ? (body['ocrCues'] as TimedTextCue[]) : [];
       const skipSeparation = body['skipSeparation'] === true;
       const asrMode = body['asrMode'] === 'fast' ? 'fast' : 'accurate';
+      const regenerateCueId =
+        typeof body['regenerateCueId'] === 'string' && body['regenerateCueId'].trim()
+          ? body['regenerateCueId'].trim()
+          : undefined;
       const rawVoiceRefs =
         body['voiceReferences'] && typeof body['voiceReferences'] === 'object'
           ? (body['voiceReferences'] as Record<string, unknown>)
@@ -250,35 +266,48 @@ export class DubbingRouteController {
         }
 
         // 2. Silence detection + real ASR/OCR acquisition + reconciliation
-        rec.session = { ...rec.session, stage: 'extracting_cues', progress: 0.4 };
-        const silences = rec.dialoguePath
-          ? await detectSilenceIntervals(rec.dialoguePath, { signal: controller.signal })
-          : [];
-        if (asrCues.length === 0 && deps.acquireAsrCues) {
-          asrCues = [...(await deps.acquireAsrCues(rec.session.assetId, asrMode))];
-        }
-        if (ocrCues.length === 0 && deps.acquireOcrCues) {
-          try {
-            ocrCues = [...(await deps.acquireOcrCues(rec.session.assetId))];
-          } catch {
-            // OCR is optional when burned-in captions are absent or model is not installed
-            ocrCues = [];
+        // Preserve existing cues, edits, locks, and accepted audio when regenerating cues
+        let cues = rec.session.cues;
+        let hallucinatedSilenceFiltered = rec.session.quality.hallucinatedSilenceFiltered;
+        const reuseExistingCues = cues.length > 0 && asrCues.length === 0 && ocrCues.length === 0;
+        if (reuseExistingCues) {
+          if (regenerateCueId) {
+            cues = cues.map((c) =>
+              c.id === regenerateCueId && !c.locked ? { ...c, cacheKey: null } : c,
+            );
           }
+        } else {
+          rec.session = { ...rec.session, stage: 'extracting_cues', progress: 0.4 };
+          const silences = rec.dialoguePath
+            ? await detectSilenceIntervals(rec.dialoguePath, { signal: controller.signal })
+            : [];
+          if (asrCues.length === 0 && deps.acquireAsrCues) {
+            asrCues = [...(await deps.acquireAsrCues(rec.session.assetId, asrMode))];
+          }
+          if (ocrCues.length === 0 && deps.acquireOcrCues) {
+            try {
+              ocrCues = [...(await deps.acquireOcrCues(rec.session.assetId))];
+            } catch {
+              // OCR is optional when burned-in captions are absent or model is not installed
+              ocrCues = [];
+            }
+          }
+          const reconciled = reconcileAsrAndOcrCues({
+            asrCues,
+            ocrCues,
+            silenceIntervals: silences,
+            mode: rec.session.mode,
+          });
+          cues = reconciled.cues;
+          hallucinatedSilenceFiltered = reconciled.hallucinatedSilenceFiltered;
+          rec.session = {
+            ...rec.session,
+            sourceLanguage: reconciled.detectedLanguage,
+            resolvedMode: reconciled.resolvedMode,
+            cues,
+            progress: 0.5,
+          };
         }
-        const reconciled = reconcileAsrAndOcrCues({
-          asrCues,
-          ocrCues,
-          silenceIntervals: silences,
-          mode: rec.session.mode,
-        });
-        let cues = reconciled.cues;
-        rec.session = {
-          ...rec.session,
-          sourceLanguage: reconciled.detectedLanguage,
-          resolvedMode: reconciled.resolvedMode,
-          cues,
-          progress: 0.5,
-        };
 
         // 3. Consent-aware real translation (never silent mock in production)
         if (cues.length > 0 && cues.some((c) => !c.captionText || !c.spokenText)) {
@@ -309,7 +338,11 @@ export class DubbingRouteController {
         }
 
         // 4. Batch VoxPocket TTS + duration fitting (approved voice reference IDs only)
-        if (cues.length > 0 && deps.tasks && deps.resolveVoiceReference) {
+        if (
+          cues.length > 0 &&
+          (deps.tasks || deps.synthesizeSpeech) &&
+          deps.resolveVoiceReference
+        ) {
           rec.session = { ...rec.session, stage: 'synthesizing', progress: 0.75 };
           const batch = await synthesizeDubbingBatch({
             cues,
@@ -321,6 +354,14 @@ export class DubbingRouteController {
               const resolved = await deps.resolveVoiceReference!(voice.referenceId, grant);
               if (!resolved || !resolved.authorized || !resolved.referenceText.trim()) {
                 throw new Error('TTS_REFERENCE_UNAUTHORIZED');
+              }
+              if (deps.synthesizeSpeech) {
+                return deps.synthesizeSpeech({
+                  text: cue.spokenText,
+                  referenceAudioPath: resolved.audioPath,
+                  referenceText: resolved.referenceText.trim(),
+                  outputDir: path.join(outDir, 'cues'),
+                });
               }
               const { result, filePath } = await generateKhmerSpeech({
                 text: cue.spokenText,
@@ -368,7 +409,7 @@ export class DubbingRouteController {
           cues,
           stage: 'review',
           progress: 1,
-          quality: computeDubbingQualitySummary(cues, reconciled.hallucinatedSilenceFiltered, 0),
+          quality: computeDubbingQualitySummary(cues, hallucinatedSilenceFiltered, 0),
           errorCode: null,
           updatedAt: new Date().toISOString(),
         };
@@ -445,7 +486,7 @@ export class DubbingRouteController {
         srtContent,
         baseRevision,
       });
-      if (staged.status !== 'pending_review') {
+      if (staged.status !== 'reviewable' && staged.status !== 'pending_review') {
         deps.writeJson(res, 409, {
           error: 'STAGING_REJECTED',
           proposalId: staged.proposalId,
