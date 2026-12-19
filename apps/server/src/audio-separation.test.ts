@@ -97,7 +97,12 @@ describe('audio-separation', () => {
       workerRunner: async (req) => {
         await fsp.writeFile(path.join(req.outDir, 'dialogue.wav'), makePcmWav(1500));
         await fsp.writeFile(path.join(req.outDir, 'me_bed.wav'), makePcmWav(1500));
-        return { status: 'ok', active_device: 'cuda', fallback_triggered: false, pair_complete: true };
+        return {
+          status: 'ok',
+          active_device: 'cuda',
+          fallback_triggered: false,
+          pair_complete: true,
+        };
       },
     });
     expect(result.result.assetId).toBe('asset-1');

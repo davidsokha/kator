@@ -77,13 +77,7 @@ export interface DubbingContext {
   readonly glossary?: readonly DubbingGlossaryEntry[] | undefined;
 }
 
-export const DUBBING_CUE_ORIGINS = [
-  'asr',
-  'ocr',
-  'reconciled',
-  'imported',
-  'manual',
-] as const;
+export const DUBBING_CUE_ORIGINS = ['asr', 'ocr', 'reconciled', 'imported', 'manual'] as const;
 export type DubbingCueOrigin = (typeof DUBBING_CUE_ORIGINS)[number];
 
 export const DUBBING_CUE_STATUSES = [

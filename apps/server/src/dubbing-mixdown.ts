@@ -6,7 +6,10 @@ import type { SilenceInterval } from './dubbing-translation.js';
 import { resolveRuntimeTool } from './runtime-tools.js';
 import { validateWavBuffer } from './tts-generation.js';
 
-function runFfmpeg(args: readonly string[], signal?: AbortSignal): Promise<{ stdout: string; stderr: string }> {
+function runFfmpeg(
+  args: readonly string[],
+  signal?: AbortSignal,
+): Promise<{ stdout: string; stderr: string }> {
   const ffmpeg = resolveRuntimeTool('ffmpeg') ?? 'ffmpeg';
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -55,7 +58,15 @@ export async function detectSilenceIntervals(
   const noiseDb = options.noiseDb ?? -38;
   const minDurationSec = options.minDurationSec ?? 2.0;
   const { stderr } = await runFfmpeg(
-    ['-i', wavPath, '-af', `silencedetect=noise=${noiseDb}dB:d=${minDurationSec}`, '-f', 'null', '-'],
+    [
+      '-i',
+      wavPath,
+      '-af',
+      `silencedetect=noise=${noiseDb}dB:d=${minDurationSec}`,
+      '-f',
+      'null',
+      '-',
+    ],
     options.signal,
   );
 
@@ -125,7 +136,8 @@ export async function mixDubbingAudio(input: {
     const inputIdx = i + 1;
     args.push('-i', wavPath);
 
-    const tempo = cue.appliedTempo && cue.appliedTempo > 1.001 ? Math.min(1.12, cue.appliedTempo) : 1.0;
+    const tempo =
+      cue.appliedTempo && cue.appliedTempo > 1.001 ? Math.min(1.12, cue.appliedTempo) : 1.0;
     const delayMs = Math.max(0, Math.round(cue.startMs));
     const chain: string[] = ['aresample=44100', 'aformat=channel_layouts=stereo'];
     if (tempo > 1.001) {

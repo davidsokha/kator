@@ -27,12 +27,8 @@ describe('dubbing-translation', () => {
 
   it('corrects wrong ASR names using burned-in Chinese OCR captions', () => {
     const res = reconcileAsrAndOcrCues({
-      asrCues: [
-        { startMs: 24650, endMs: 26200, text: '江书白！', speakerId: 'f' },
-      ],
-      ocrCues: [
-        { startMs: 24650, endMs: 26200, text: '江舒白！' },
-      ],
+      asrCues: [{ startMs: 24650, endMs: 26200, text: '江书白！', speakerId: 'f' }],
+      ocrCues: [{ startMs: 24650, endMs: 26200, text: '江舒白！' }],
     });
     expect(res.detectedLanguage).toBe('zh');
     expect(res.cues).toHaveLength(1);

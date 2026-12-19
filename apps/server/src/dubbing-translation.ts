@@ -1,8 +1,4 @@
-import type {
-  DubbingContext,
-  DubbingCue,
-  DubbingMode,
-} from '@kator/contracts';
+import type { DubbingContext, DubbingCue, DubbingMode } from '@kator/contracts';
 
 export interface TimedTextCue {
   readonly startMs: number;
@@ -283,9 +279,7 @@ export async function translateDubbingCues(input: {
 
 /** Deterministic offline mock translator for routine CI tests (no network, no spend). */
 export const mockKhmerTranslationProvider: TranslationProvider = async (req) => {
-  const glossaryMap = new Map(
-    (req.context.glossary ?? []).map((g) => [g.source, g.target]),
-  );
+  const glossaryMap = new Map((req.context.glossary ?? []).map((g) => [g.source, g.target]));
   return req.cues.map((cue) => {
     let text = cue.sourceText;
     for (const [src, dst] of glossaryMap.entries()) {

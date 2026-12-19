@@ -107,7 +107,11 @@ describe('dubbing-tts', () => {
         const filePath = path.join(dir, `attempt-${attempt}.wav`);
         // Attempt 1 reproduces the 12.8s runaway regression; Attempt 2 succeeds cleanly at 1.4s
         await fsp.writeFile(filePath, makeToneWav(attempt === 1 ? 12800 : 1400));
-        return { generationId: `gen-${attempt}`, filePath, durationMs: attempt === 1 ? 12800 : 1400 };
+        return {
+          generationId: `gen-${attempt}`,
+          filePath,
+          durationMs: attempt === 1 ? 12800 : 1400,
+        };
       },
     });
     expect(attempts).toBe(2);

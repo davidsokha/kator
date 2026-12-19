@@ -3,11 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type {
-  SeparationErrorCode,
-  SeparationReadiness,
-  SeparationResult,
-} from '@kator/contracts';
+import type { SeparationErrorCode, SeparationReadiness, SeparationResult } from '@kator/contracts';
 import type { LocalModelManager } from './local-models.js';
 import { resolveRuntimeRoot, resolveRuntimeTool } from './runtime-tools.js';
 import { validateWavBuffer } from './tts-generation.js';
@@ -99,9 +95,7 @@ async function resolveInstalledHtdemucs(
   if (!status || status.state !== 'installed' || !status.owned) {
     throw new AudioSeparationError('SEPARATION_MODEL_NOT_INSTALLED');
   }
-  const artifact = status.package.artifacts.find(
-    (item) => item.relativePath === HTDEMUCS_ARTIFACT,
-  );
+  const artifact = status.package.artifacts.find((item) => item.relativePath === HTDEMUCS_ARTIFACT);
   if (!artifact) {
     throw new AudioSeparationError('SEPARATION_MODEL_NOT_INSTALLED');
   }

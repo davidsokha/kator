@@ -64,7 +64,11 @@ export function computeDubbingQualitySummary(
     const cue = cues[i]!;
     if (cue.locked || cue.status === 'locked') lockedCues += 1;
     if (cue.status === 'ready' || cue.status === 'locked') readyCues += 1;
-    if (cue.status === 'flagged_duration' || cue.status === 'flagged_quality' || cue.status === 'failed') {
+    if (
+      cue.status === 'flagged_duration' ||
+      cue.status === 'flagged_quality' ||
+      cue.status === 'failed'
+    ) {
       flaggedCues += 1;
     }
     if (cue.warnings.includes('clipping_detected')) clippingCues += 1;
@@ -90,9 +94,7 @@ export async function inspectMissingDubbingModels(
 ): Promise<readonly DubbingMissingModel[]> {
   const listed = await models.list();
   const installedIds = new Set(
-    listed.models
-      .filter((m) => m.state === 'installed' && m.owned)
-      .map((m) => m.package.id),
+    listed.models.filter((m) => m.state === 'installed' && m.owned).map((m) => m.package.id),
   );
 
   const requiredSpec: Array<{ id: string; required: boolean; reason: string }> = [
@@ -159,7 +161,9 @@ export function createDubbingSession(input: {
 export function updateDubbingCueInSession(
   session: DubbingSession,
   cueId: string,
-  patch: Partial<Pick<DubbingCue, 'captionText' | 'spokenText' | 'startMs' | 'endMs' | 'speakerId' | 'locked'>>,
+  patch: Partial<
+    Pick<DubbingCue, 'captionText' | 'spokenText' | 'startMs' | 'endMs' | 'speakerId' | 'locked'>
+  >,
 ): DubbingSession {
   const cues = session.cues.map((cue) => {
     if (cue.id !== cueId) return cue;

@@ -66,7 +66,8 @@ export function DubbingPanel({
         <div>
           <h3>Khmer Dub</h3>
           <p className="kator-muted">
-            Source: {session.sourceLanguage.toUpperCase()} → Target: {session.targetLanguage.toUpperCase()} ({session.resolvedMode})
+            Source: {session.sourceLanguage.toUpperCase()} → Target:{' '}
+            {session.targetLanguage.toUpperCase()} ({session.resolvedMode})
           </p>
         </div>
 
@@ -170,9 +171,7 @@ export function DubbingPanel({
                 <Input
                   aria-label={`Voice reference for ${voice.label}`}
                   value={voice.referenceId}
-                  onValueChange={(value) =>
-                    onUpdateVoice(voice.speakerId, { referenceId: value })
-                  }
+                  onValueChange={(value) => onUpdateVoice(voice.speakerId, { referenceId: value })}
                 />
               </li>
             ))}
@@ -181,12 +180,15 @@ export function DubbingPanel({
       )}
 
       <div className="kator-dubbing-summary" aria-label="Quality summary">
-        <span>Cues: {session.quality.readyCues}/{session.quality.totalCues} ready</span>
-        {session.quality.flaggedCues > 0 && (
-          <span> · {session.quality.flaggedCues} flagged</span>
-        )}
+        <span>
+          Cues: {session.quality.readyCues}/{session.quality.totalCues} ready
+        </span>
+        {session.quality.flaggedCues > 0 && <span> · {session.quality.flaggedCues} flagged</span>}
         {session.quality.hallucinatedSilenceFiltered > 0 && (
-          <span> · {session.quality.hallucinatedSilenceFiltered} silence hallucinations filtered</span>
+          <span>
+            {' '}
+            · {session.quality.hallucinatedSilenceFiltered} silence hallucinations filtered
+          </span>
         )}
       </div>
 
@@ -196,12 +198,11 @@ export function DubbingPanel({
             <div key={cue.id} className="kator-dubbing-cue-row" data-status={cue.status}>
               <div className="kator-dubbing-cue-meta">
                 <span>
-                  #{cue.index + 1} · {formatTimeMs(cue.startMs)}–{formatTimeMs(cue.endMs)} · {cue.speakerId}
+                  #{cue.index + 1} · {formatTimeMs(cue.startMs)}–{formatTimeMs(cue.endMs)} ·{' '}
+                  {cue.speakerId}
                 </span>
                 <span>{cue.status}</span>
-                {cue.warnings.length > 0 && (
-                  <span role="alert">{cue.warnings.join(', ')}</span>
-                )}
+                {cue.warnings.length > 0 && <span role="alert">{cue.warnings.join(', ')}</span>}
               </div>
 
               <div className="kator-dubbing-cue-fields">

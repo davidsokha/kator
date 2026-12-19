@@ -5,7 +5,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { DubbingCue } from '@kator/contracts';
 import { detectSilenceIntervals, mixDubbingAudio } from './dubbing-mixdown.js';
 
-function makeSineWav(durationMs: number, amplitude = 0.25, sampleRate = 44100, channels = 2): Buffer {
+function makeSineWav(
+  durationMs: number,
+  amplitude = 0.25,
+  sampleRate = 44100,
+  channels = 2,
+): Buffer {
   const numSamples = Math.round((durationMs / 1000) * sampleRate);
   const dataBytes = numSamples * channels * 2;
   const buf = Buffer.alloc(44 + dataBytes);
