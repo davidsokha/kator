@@ -17,6 +17,7 @@ const IDLE: UpdateStatus = {
   totalBytes: 0,
   receivedBytes: 0,
   replacesVoiceRuntime: false,
+  previous: null,
   error: null,
 };
 const AVAILABLE: UpdateStatus = {
@@ -129,6 +130,42 @@ describe('UpdateSettings', () => {
     fireEvent.click(await button('Check for updates'));
     expect((await screen.findByRole('alert')).textContent).toContain('Check your connection');
     await button('Check for updates');
+  });
+
+  it('goes back to the previous version only after a confirmation', async () => {
+    const previous = { version: '0.9.0', canReadData: true, replacesVoiceRuntime: true };
+    const status: UpdateStatus = { ...IDLE, previous };
+    const shell = fakeShell({
+      update_status: status,
+      update_rollback: { blockedBy: ['export'], status },
+    });
+    render(<Harness />);
+    fireEvent.click(await button('Go back'));
+    expect(shell.calls).toEqual(['update_status']);
+    expect(screen.getByText(/goes back to 0\.9\.0.*NVIDIA/)).toBeTruthy();
+    fireEvent.click(await button('Cancel'));
+
+    fireEvent.click(await button('Go back'));
+    const confirm = await button('Go back and restart');
+    expect(confirm.getAttribute('data-agent-confirm')).toContain('0.9.0');
+    fireEvent.click(confirm);
+    expect((await screen.findByText(/Finish or stop this first/)).textContent).toContain('export');
+    expect(shell.calls).toEqual(['update_status', 'update_rollback']);
+  });
+
+  it('explains why it cannot go back when the older version cannot read the data', async () => {
+    const previous = { version: '0.9.0', canReadData: false, replacesVoiceRuntime: false };
+    fakeShell({ update_status: { ...IDLE, previous } });
+    render(<Harness />);
+    await screen.findByText(/cannot read data saved by this one/);
+    expect(screen.queryByRole('button', { name: 'Go back' })).toBeNull();
+  });
+
+  it('offers no way back when no previous version is kept', async () => {
+    fakeShell({ update_status: IDLE });
+    render(<Harness />);
+    await button('Check for updates');
+    expect(screen.queryByText(/Previous version/)).toBeNull();
   });
 
   it('offers nothing in a development build', async () => {

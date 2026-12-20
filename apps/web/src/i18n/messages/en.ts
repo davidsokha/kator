@@ -1118,7 +1118,7 @@ export const EN_MESSAGES = {
   'settings.update.available': 'Version {version} is available. Download size: {size}.',
   'settings.update.downloading': 'Downloading version {version}…',
   'settings.update.ready': 'Version {version} is ready. Kator closes, updates and opens again.',
-  'settings.update.installing': 'Restarting to update…',
+  'settings.update.installing': 'Restarting Kator…',
   'settings.update.unsupported': 'Updates work only in the installed app.',
   'settings.update.check': 'Check for updates',
   'settings.update.download': 'Download',
@@ -1132,6 +1132,16 @@ export const EN_MESSAGES = {
   'settings.update.blocked': 'Finish or stop this first: {work}.',
   'settings.update.voiceRuntime':
     'This update replaces the voice tool. If you use NVIDIA acceleration, download it again in Local AI.',
+  'settings.update.previous': 'Previous version: {version}',
+  'settings.update.previousHint': 'Go back if this version causes problems.',
+  'settings.update.previousBlocked':
+    'You cannot go back, because the previous version cannot read data saved by this one.',
+  'settings.update.goBack': 'Go back',
+  'settings.update.goBackConfirm':
+    'Kator closes, goes back to {version} and opens again. Your projects and settings stay.',
+  'settings.update.goBackVoiceRuntime':
+    'If you use NVIDIA acceleration, you may need to download it again in Local AI.',
+  'settings.update.goBackRestart': 'Go back and restart',
   'settings.update.atStartup': 'Check for updates when Kator starts',
   'settings.update.privacy': 'GitHub sees your IP address. Kator sends no project data.',
   'settings.update.error.network':
@@ -1140,6 +1150,7 @@ export const EN_MESSAGES = {
     'The update could not be verified, so it was not installed. Try again later.',
   'settings.update.error.disk': 'Could not save the update. Check free disk space and try again.',
   'settings.update.error.unavailable': 'Could not confirm that all work is finished. Try again.',
+  'settings.update.error.rollback': 'Could not go back. Kator is still on this version.',
   'settings.update.activity.export': 'export',
   'settings.update.activity.agent': 'agent chat',
   'settings.update.activity.dubbing': 'dubbing',

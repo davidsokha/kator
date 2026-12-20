@@ -1094,7 +1094,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.update.available': 'មានកំណែ {version}។ ទំហំទាញយក៖ {size}។',
   'settings.update.downloading': 'កំពុងទាញយកកំណែ {version}…',
   'settings.update.ready': 'កំណែ {version} រួចរាល់ហើយ។ Kator នឹងបិទ ធ្វើបច្ចុប្បន្នភាព រួចបើកឡើងវិញ។',
-  'settings.update.installing': 'កំពុងចាប់ផ្ដើមឡើងវិញដើម្បីធ្វើបច្ចុប្បន្នភាព…',
+  'settings.update.installing': 'កំពុងចាប់ផ្ដើម Kator ឡើងវិញ…',
   'settings.update.unsupported': 'បច្ចុប្បន្នភាពដំណើរការតែក្នុងកម្មវិធីដែលបានដំឡើងប៉ុណ្ណោះ។',
   'settings.update.check': 'ពិនិត្យរកបច្ចុប្បន្នភាព',
   'settings.update.download': 'ទាញយក',
@@ -1108,6 +1108,15 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.update.blocked': 'សូមបញ្ចប់ ឬបញ្ឈប់ការងារនេះជាមុនសិន៖ {work}។',
   'settings.update.voiceRuntime':
     'បច្ចុប្បន្នភាពនេះប្ដូរឧបករណ៍សំឡេង។ បើអ្នកប្រើការពន្លឿន NVIDIA សូមទាញយកវាម្ដងទៀតក្នុង AI ក្នុងម៉ាស៊ីន។',
+  'settings.update.previous': 'កំណែមុន៖ {version}',
+  'settings.update.previousHint': 'ត្រឡប់ទៅកំណែមុន បើកំណែនេះមានបញ្ហា។',
+  'settings.update.previousBlocked': 'មិនអាចត្រឡប់វិញបានទេ ព្រោះកំណែមុនមិនអាចអានទិន្នន័យដែលកំណែនេះបានរក្សាទុក។',
+  'settings.update.goBack': 'ត្រឡប់វិញ',
+  'settings.update.goBackConfirm':
+    'Kator នឹងបិទ ត្រឡប់ទៅកំណែ {version} រួចបើកឡើងវិញ។ គម្រោង និងការកំណត់របស់អ្នកនៅដដែល។',
+  'settings.update.goBackVoiceRuntime':
+    'បើអ្នកប្រើការពន្លឿន NVIDIA អ្នកប្រហែលជាត្រូវទាញយកវាម្ដងទៀតក្នុង AI ក្នុងម៉ាស៊ីន។',
+  'settings.update.goBackRestart': 'ត្រឡប់វិញ ហើយចាប់ផ្ដើមឡើងវិញ',
   'settings.update.atStartup': 'ពិនិត្យរកបច្ចុប្បន្នភាពពេល Kator ចាប់ផ្ដើម',
   'settings.update.privacy': 'GitHub មើលឃើញអាសយដ្ឋាន IP របស់អ្នក។ Kator មិនផ្ញើទិន្នន័យគម្រោងទេ។',
   'settings.update.error.network': 'មិនអាចភ្ជាប់ទៅម៉ាស៊ីនមេបច្ចុប្បន្នភាពបានទេ។ សូមពិនិត្យអ៊ីនធឺណិត រួចព្យាយាមម្ដងទៀត។',
@@ -1115,6 +1124,7 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
     'មិនអាចផ្ទៀងផ្ទាត់បច្ចុប្បន្នភាពបានទេ ដូច្នេះវាមិនត្រូវបានដំឡើងទេ។ សូមព្យាយាមម្ដងទៀតពេលក្រោយ។',
   'settings.update.error.disk': 'មិនអាចរក្សាទុកបច្ចុប្បន្នភាពបានទេ។ សូមពិនិត្យទំហំថាសទំនេរ រួចព្យាយាមម្ដងទៀត។',
   'settings.update.error.unavailable': 'មិនអាចបញ្ជាក់ថាការងារទាំងអស់បានបញ្ចប់ទេ។ សូមព្យាយាមម្ដងទៀត។',
+  'settings.update.error.rollback': 'មិនអាចត្រឡប់ទៅកំណែមុនបានទេ។ Kator នៅប្រើកំណែនេះដដែល។',
   'settings.update.activity.export': 'ការនាំចេញ',
   'settings.update.activity.agent': 'ការជជែកជាមួយភ្នាក់ងារ',
   'settings.update.activity.dubbing': 'ការបញ្ចូលសំឡេង',

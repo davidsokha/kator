@@ -153,10 +153,15 @@ try {
 
   const updated = run(v2, dir);
   check('update succeeds', updated === 0 && has('runtime/only-in-2.0.0.js'), `exit ${updated}`);
+  check(
+    'the replaced version is kept to go back to',
+    has('kator-previous/runtime/only-in-1.0.0.js') &&
+      has('kator-previous/kator-desktop.exe') &&
+      has('kator-previous/uninstall.exe'),
+  );
   const again = run(v2, dir);
   check('the same version can be installed again', again === 0, `exit ${again}`);
   check('files dropped by the new version are gone', !has('runtime/only-in-1.0.0.js'));
-  check('the temporary copy of the old version is gone', !has('runtime-previous'));
   check(
     'bundled and downloaded components survive',
     ['node-aaa', 'ffmpeg-bbb', 'node-ccc'].every((name) =>
@@ -185,10 +190,13 @@ try {
     run(v3, dir) === 0 &&
       has('runtime/only-in-3.0.0.js') &&
       fs.readdirSync(at('kator-components')).sort().join() === 'ffmpeg-bbb,node-ddd' &&
+      !has('kator-previous') &&
       has('projects/mine.json'),
   );
   fs.symlinkSync(path.join(work, 'outside'), at('kator-components/link'), 'junction');
 
+  write(at('kator-previous/runtime/old.js'), 'old');
+  write(at('kator-discarded/runtime/new.js'), 'new');
   await uninstall(dir);
   const left = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
   check('uninstall removes every Kator file', left.join() === 'projects', `left: ${left.join()}`);

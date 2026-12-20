@@ -4,7 +4,7 @@ import { getDesktopBridge } from './desktop-native.js';
 
 export type UpdatePhase =
   'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing';
-export type UpdateErrorCode = 'network' | 'invalid' | 'disk' | 'unavailable';
+export type UpdateErrorCode = 'network' | 'invalid' | 'disk' | 'unavailable' | 'rollback';
 
 /** Reported by the desktop shell (`updater.rs`), which owns all update state. */
 export interface UpdateStatus {
@@ -16,6 +16,13 @@ export interface UpdateStatus {
   readonly totalBytes: number;
   readonly receivedBytes: number;
   readonly replacesVoiceRuntime: boolean;
+  /** The version the last update replaced, which Kator can go back to. */
+  readonly previous: {
+    readonly version: string;
+    /** False when this version may have saved data that the older one cannot read. */
+    readonly canReadData: boolean;
+    readonly replacesVoiceRuntime: boolean;
+  } | null;
   readonly error: UpdateErrorCode | null;
 }
 
@@ -29,6 +36,7 @@ export interface DesktopUpdate {
   readonly download: () => void;
   readonly cancel: () => void;
   readonly install: () => void;
+  readonly goBack: () => void;
 }
 
 export const UPDATE_CHECK_STORAGE_KEY = 'kator.settings.checkForUpdates';
@@ -128,5 +136,6 @@ export function useDesktopUpdate(): DesktopUpdate | null {
     download: () => void run('update_download'),
     cancel: () => void run('update_cancel'),
     install: () => void run('update_install'),
+    goBack: () => void run('update_rollback'),
   };
 }

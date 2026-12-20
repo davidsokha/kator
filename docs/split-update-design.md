@@ -1,6 +1,6 @@
 # Split updates — design proposal
 
-**Status:** layout and spike approved by the owner 2026-12-20. The spike passed and slice 1 is implemented. Slice 2 has workflows that build, sign and publish release files, but they have not run on GitHub and nothing has been released. Slice 3, the in-app updater, is implemented except for going back to the previous version. [ADR-D01](adr-d01-native-desktop.md) does not authorize an automatic updater or a release, and Gate 6 stays open.
+**Status:** layout and spike approved by the owner 2026-12-20. The spike passed and slice 1 is implemented. Slice 2 has workflows that build, sign and publish release files, but they have not run on GitHub and nothing has been released. Slice 3, the in-app updater, is implemented, including going back to the previous version. [ADR-D01](adr-d01-native-desktop.md) does not authorize an automatic updater or a release, and Gate 6 stays open.
 
 ## Problem
 
@@ -65,11 +65,20 @@ Testers set the environment variable `KATOR_UPDATE_CHANNEL=test` to use the test
 
 ### Recovery
 
-None of the steps below are built yet. If a new version does not start, the user installs the full installer again.
+**Going back to the previous version (implemented, `apps/desktop/src-tauri/src/rollback.rs`):**
+
+- The update installer moves the old `runtime/` to `kator-previous/` and copies the old program and uninstaller there. Cleanup keeps that version's tools. The next update replaces this copy, so Kator can go back one version.
+- **Settings → About → Updates → Go back** asks for confirmation and refuses while work is running, like an update. It then stops the server, swaps the files and restarts. It needs no download. If a file cannot be moved, the earlier moves are undone and Kator restarts on the same version with an error.
+- If the server of the new version does not start, a Windows message offers to go back.
+- Kator refuses when the new version has a higher `DATA_FORMAT_VERSION` (`packages/contracts`), because the old one might not read its data. `apps/server/src/data-format.test.ts` fails when the project database changes, so that each change gets a decision. Other saved formats need the same decision in review.
+- A full installer replaces every tool, so it keeps no previous version. Releases made before this feature cannot be restored either.
+- If the desktop program itself does not open, Kator cannot ask. The user then installs a full installer again.
+
+Not built yet:
 
 - **Missing or damaged component at startup:** Kator fails closed and offers to download it again or open the full installer page. It never falls back to a tool on PATH.
-- **New version does not start:** Kator keeps the previous update installer and its components until the new version has started once. The user can then go back. This is blocked if the new version has already migrated a project to a schema the old one cannot read. See [project lifecycle](11-project-lifecycle.md).
-- **Update installer used on a clean PC:** it stops and points to the full installer.
+
+The update installer already stops on a PC without Kator and points to the full installer.
 
 ## Security
 
@@ -121,7 +130,7 @@ Only the signing command can read the key. Both channels refuse an older version
 | **Spike** (done) | On a test install, prove that the update installer keeps `kator-components/`, removes obsolete `app` files, and that uninstalling removes only Kator's files |
 | 1. Component layout (done) | Packager, server and shell support the component map. Full installer only, with no network access |
 | 2. Release files (implemented, not run on GitHub) | Archives, signed update installer, feed, digest reuse check and size report |
-| 3. Updater (implemented, no rollback) | Check, download, verify, restart, recovery, Settings UI in English and Khmer, privacy text |
+| 3. Updater (implemented) | Check, download, verify, restart, go back, Settings UI in English and Khmer, privacy text |
 
 The spike matters because the generated NSIS script removes a fixed list of files on uninstall. It would not know about components downloaded later, or delete files that a new version dropped. The [spike](#spike-results-2026-12-20) handles both with an [installer hook](https://v2.tauri.app/distribute/windows-installer/) limited to Kator's own folders.
 
