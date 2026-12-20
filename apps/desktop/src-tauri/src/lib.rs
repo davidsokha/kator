@@ -51,6 +51,21 @@ fn focus_main_window(app: &AppHandle) {
     let _ = window.set_focus();
 }
 
+/// The full installer runs `--install-tools <archives> <destination>` to unpack the tools it
+/// carries (`nsis/hooks.nsh`). Returns the exit code, or `None` for a normal start.
+#[must_use]
+pub fn run_installer_step() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next()? != "--install-tools" {
+        return None;
+    }
+    let (Some(archives), Some(destination), None) = (args.next(), args.next(), args.next()) else {
+        return Some(2);
+    };
+    let result = update_files::install_tools(archives.as_ref(), destination.as_ref());
+    Some(i32::from(result.is_err()))
+}
+
 /// Runs the Tauri desktop shell and its supervised local sidecar.
 ///
 /// # Panics

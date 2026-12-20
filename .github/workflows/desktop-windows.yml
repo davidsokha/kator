@@ -20,6 +20,9 @@ on:
       - 'packages/*/tsconfig*.json'
       - 'scripts/*runtime*.mjs'
       - 'scripts/verify-desktop.mjs'
+      - 'scripts/stage-installer.mjs'
+      - 'scripts/pack-tools.mjs'
+      - 'scripts/release-files.mjs'
       - 'scripts/native-build.mjs'
       - 'scripts/windows-cache-keys.mjs'
       - 'scripts/*.patch'
@@ -73,39 +76,23 @@ jobs:
             build/runtime-deps/win32-x64/tools/ffmpeg
             build/runtime-deps/win32-x64/tools/onnxruntime
             build/runtime-deps/win32-x64/tools/sherpaOnnx
-          key: win-x64-v1-tools-${{ steps.pins.outputs.tools }}
-      - name: Cache whisper
-        if: steps.pins.outputs.whisper != ''
+          key: win-x64-v2-tools-${{ steps.pins.outputs.tools }}
+      - name: Cache build results
+        if: steps.pins.outputs.build != ''
         uses: actions/cache@v4
         with:
-          path: |
-            build/runtime-deps/win32-x64/tools/whisper
-          key: win-x64-v1-whisper-${{ steps.pins.outputs.whisper }}-${{ hashFiles('scripts/build-whisper-runtime.mjs', 'scripts/native-build.mjs', 'scripts/runtime-cache.mjs') }}
-      - name: Cache voxpocket
-        if: steps.pins.outputs.voxpocket != ''
-        uses: actions/cache@v4
-        with:
-          path: |
-            build/runtime-deps/win32-x64/tools/voxpocket
-          key: win-x64-v1-voxpocket-${{ steps.pins.outputs.voxpocket }}-${{ hashFiles('scripts/build-voxpocket-runtime.mjs', 'scripts/native-build.mjs', 'scripts/runtime-cache.mjs', 'scripts/voxpocket-worker.patch', 'tools/benchmarks/voxpocket/LICENSE.Apache-2.0', 'tools/benchmarks/voxpocket/NOTICE') }}
-      - name: Cache ocr
-        if: steps.pins.outputs.ocr != ''
-        uses: actions/cache@v4
-        with:
-          path: |
-            build/runtime-deps/win32-x64/ocr
-          key: win-x64-v1-ocr-${{ steps.pins.outputs.ocr }}-${{ hashFiles('tools/benchmarks/ocr/ppocrv6-rs/**', '!tools/benchmarks/ocr/ppocrv6-rs/target/**') }}
+          path: ${{ steps.pins.outputs.paths }}
+          key: win-x64-v2-build-${{ steps.pins.outputs.build }}
+          restore-keys: win-x64-v2-build-
       - name: Prepare pinned runtime tools
         run: pnpm runtime:tools
       - name: Build pinned speech runtimes
         # Hosted runners have no CUDA Toolkit, so this installer uses Vulkan on NVIDIA GPUs.
         run: pnpm runtime:whisper && node scripts/build-voxpocket-runtime.mjs --without-cuda
       - name: Build Windows installer
-        env:
-          KATOR_CI_OCR_CACHE: ${{ steps.pins.outputs.ocr }}
-        run: pnpm package:runtime && node scripts/split-runtime.mjs && pnpm desktop:bundle
+        run: pnpm desktop:installer
       - name: Verify staged runtime
-        run: node scripts/verify-runtime.mjs build/runtime
+        run: node scripts/verify-runtime.mjs build/runtime-installer
       - name: Install and verify on the disposable Windows runner
         shell: pwsh
         run: |

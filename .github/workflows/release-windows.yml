@@ -3,6 +3,11 @@
 name: Draft Windows release
 on:
   workflow_dispatch:
+    inputs:
+      clean:
+        description: Build everything again instead of reusing results from earlier release runs
+        type: boolean
+        default: false
 concurrency:
   group: release
   cancel-in-progress: false
@@ -15,6 +20,9 @@ jobs:
     timeout-minutes: 120
     # Holds the update signing key. Only main can use it.
     environment: release
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     # Build steps use the default PowerShell: Git Bash puts its own tar and link first on PATH.
@@ -51,9 +59,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
-      # Releases use no build caches, so a cache written by another workflow cannot reach users.
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
+      # Releases do not use GitHub's shared cache, which other workflows can write to.
+      - name: Reuse results from earlier release runs
+        id: cache
+        if: ${{ !inputs.clean }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-cache.mjs restore
       - name: Prepare pinned runtime tools
         run: pnpm runtime:tools
       - name: Build pinned speech runtimes
@@ -85,6 +99,18 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
+      - name: Pack build results for the next release
+        id: save
+        if: steps.cache.outputs.current == 'false'
+        run: node scripts/release-cache.mjs save "$env:RUNNER_TEMP/release-cache"
+      - uses: actions/upload-artifact@v4
+        if: steps.save.outcome == 'success'
+        with:
+          name: ${{ steps.cache.outputs.name }}
+          path: ${{ runner.temp }}/release-cache/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
   draft:
     needs: build
     runs-on: ubuntu-latest

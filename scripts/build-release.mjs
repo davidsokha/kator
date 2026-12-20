@@ -4,28 +4,31 @@
 // Signing reads TAURI_SIGNING_PRIVATE_KEY (or _PATH) and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, and
 // must match update-key.pub. For a test key, pass --public-key <file>.
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  ARCHIVE_SUFFIX,
   RELEASES_URL,
   assertReleasable,
   compareVersions,
   componentInputs,
   downloadFile,
-  packComponent,
+  packTools,
   reusePublishedComponents,
   updateFeed,
   updateInstallerHooks,
   updateSize,
   verifyUpdateSignature,
 } from './release-files.mjs';
-import { COMPONENTS_DIR, RUNTIME_COMPONENTS } from './runtime-components.mjs';
+import { RUNTIME_COMPONENTS } from './runtime-components.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tauriDir = path.join(repoRoot, 'apps/desktop/src-tauri');
 const desktopDir = path.join(repoRoot, 'build/desktop');
+const archiveDir = path.join(repoRoot, 'build/tool-archives');
 const args = process.argv.slice(2);
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const git = (...gitArgs) =>
@@ -71,15 +74,22 @@ if (previous && compareVersions(version, previous.version) <= 0) {
 const inputs = componentInputs(RUNTIME_TARGETS['win32-x64'], (file) =>
   git('rev-parse', `HEAD:${file}`),
 );
-assertReleasable(
-  JSON.parse(fs.readFileSync(path.join(desktopDir, 'runtime/runtime-manifest.json'), 'utf8')),
+const staged = JSON.parse(
+  fs.readFileSync(path.join(desktopDir, 'runtime/runtime-manifest.json'), 'utf8'),
 );
+assertReleasable(staged);
+if (staged.appVersion !== version) throw new Error('Run pnpm desktop:release:stage first');
 const { manifest, reused } = await reusePublishedComponents({
   desktopDir,
+  archiveDir,
   inputs,
   previous,
   download: downloadFile,
 });
+
+// The full installer carries these archives, and updates download the same files.
+const toolsDir = path.join(desktopDir, 'kator-tools');
+await packTools({ desktopDir, outDir: toolsDir, cacheDir: archiveDir });
 
 const outDir = path.join(repoRoot, 'build/release', version);
 fs.rmSync(outDir, { recursive: true, force: true });
@@ -88,7 +98,7 @@ const built = path.join(tauriDir, `target/release/bundle/nsis/Kator_${version}_x
 const installerConfig = path.join(tauriDir, 'tauri.installer.conf.json');
 
 const setup = path.join(outDir, `Kator_${version}_x64-setup.exe`);
-tauri('build', '--config', installerConfig, '--ci');
+tauri('bundle', '--bundles', 'nsis', '--config', installerConfig, '--ci');
 fs.copyFileSync(built, setup);
 
 // Same app and shell, without the tools; the hooks check that those are already installed.
@@ -105,8 +115,7 @@ fs.writeFileSync(
   updateConfig,
   JSON.stringify({
     bundle: {
-      resources: { '../../../build/desktop/kator-components/': null },
-      windows: { allowDowngrades: false, nsis: { installerHooks: hooks } },
+      windows: { allowDowngrades: false, nsis: { installerHooks: hooks, compression: 'lzma' } },
     },
   }),
 );
@@ -134,16 +143,14 @@ for (const { name, runtimePath } of RUNTIME_COMPONENTS) {
     continue;
   }
   const folder = manifest.components[runtimePath];
-  const file = `${folder}.pack.zst`;
-  console.log(`Packing ${name}`);
-  const packed = packComponent(
-    path.join(desktopDir, COMPONENTS_DIR, folder),
-    path.join(outDir, file),
-  );
+  const file = `${folder}${ARCHIVE_SUFFIX}`;
+  const archive = fs.readFileSync(path.join(toolsDir, file));
+  fs.writeFileSync(path.join(outDir, file), archive);
   components[runtimePath] = {
     folder,
     url: `${releaseUrl}/${file}`,
-    ...packed,
+    size: archive.length,
+    sha256: createHash('sha256').update(archive).digest('hex'),
     inputs: inputs[name],
   };
 }

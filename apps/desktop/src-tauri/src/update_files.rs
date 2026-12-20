@@ -14,6 +14,7 @@ const COMPONENTS_DIR: &str = "kator-components";
 const PENDING_FILE: &str = "pending.json";
 const PARTIAL_PREFIX: &str = ".partial-";
 
+const ARCHIVE_SUFFIX: &str = ".pack.zst";
 const ARCHIVE_MAGIC: &[u8; 8] = b"KATORPK1";
 const MAX_WINDOW_LOG: u32 = 27;
 const MAX_HEADER_BYTES: u32 = 4 * 1024 * 1024;
@@ -284,6 +285,35 @@ pub fn unpack_component(
     result
 }
 
+/// Unpacks every tool archive the full installer carries into `components_dir`.
+pub fn install_tools(archives: &Path, components_dir: &Path) -> Result<(), UpdateError> {
+    let mut tools = Vec::new();
+    for entry in fs::read_dir(archives)? {
+        let path = entry?.path();
+        let folder = path
+            .file_name()
+            .and_then(|name| name.to_str()?.strip_suffix(ARCHIVE_SUFFIX))
+            .filter(|folder| is_component_folder(folder))
+            .ok_or(UpdateError::Invalid)?
+            .to_owned();
+        tools.push((path, folder));
+    }
+    if tools.is_empty() {
+        return Err(UpdateError::Invalid);
+    }
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = tools
+            .iter()
+            .map(|(path, folder)| {
+                scope.spawn(move || unpack_component(File::open(path)?, folder, components_dir))
+            })
+            .collect();
+        workers
+            .into_iter()
+            .try_for_each(|worker| worker.join().unwrap_or(Err(UpdateError::Disk)))
+    })
+}
+
 fn unpack_into(archive: File, folder: &str, staging: &Path) -> Result<(), UpdateError> {
     let damaged = |_: io::Error| UpdateError::Invalid;
     let mut data = zstd::stream::read::Decoder::new(archive).map_err(damaged)?;
@@ -465,6 +495,24 @@ mod tests {
         let result = unpack_component(cut, FIXTURE_FOLDER.trim(), &scratch.0);
         assert_eq!(result, Err(UpdateError::Invalid));
         assert_eq!(names(&scratch.0), ["cut.zst"]);
+    }
+
+    #[test]
+    fn installs_every_bundled_tool_or_fails() {
+        let scratch = Scratch::new("bundled");
+        let archives = scratch.0.join("archives");
+        let tools = scratch.0.join("tools");
+        fs::create_dir_all(&archives).expect("archives");
+        assert_eq!(install_tools(&archives, &tools), Err(UpdateError::Invalid));
+
+        let name = FIXTURE_FOLDER.trim();
+        fs::copy(FIXTURE, archives.join(format!("{name}.pack.zst"))).expect("copy");
+        assert_eq!(install_tools(&archives, &tools), Ok(()));
+        assert_eq!(names(&tools), [name]);
+
+        let wrong = format!("{}.pack.zst", folder("tool", '0'));
+        fs::copy(FIXTURE, archives.join(wrong)).expect("copy");
+        assert_eq!(install_tools(&archives, &tools), Err(UpdateError::Invalid));
     }
 
     #[test]

@@ -103,12 +103,23 @@ No automatic checks by default. **Settings → Check for updates** starts one, a
 - The optional NVIDIA package remains separate. It is tied to the worker version, so updating `workers-voxpocket` means downloading it again. The update prompt must say so.
 - Component archives contain their own licenses and notices.
 
+## Build time
+
+The first release builds took about 24 minutes. Most of that repeated work whose inputs had not changed, so:
+
+- **The full installer carries the component archives** that updates download, instead of the loose files. Nothing is compressed twice. Before changing the installed version, the installer unpacks them with the app's own verified unpacker (`kator-desktop.exe --install-tools`). A damaged archive or full disk stops the installation and leaves the old version working.
+- **Archives are kept while a tool is the same.** Each one is checked against the tool's contents before it is used again.
+- **The app and the desktop program build at the same time** (`scripts/stage-installer.mjs`).
+- **Voice programs, compiled Rust libraries and archives are reused** from earlier release runs (`scripts/release-cache.mjs`).
+
+Releases do not use GitHub's shared cache, because other workflows can write to it. They accept only an artifact from a successful, manually started run of `release-windows.yml` on `main`. These expire after 90 days, which forces a full rebuild. Kator's own code is compiled for every release.
+
 ## Publishing a release
 
 Each release still needs the owner's authorization under the [release policy](12-release-maintenance.md).
 
 1. Raise the version in `tauri.conf.json` and `Cargo.toml`, and merge to `main`.
-2. Run **Draft Windows release** on `main`. It builds without caches, signs, installs and updates on the runner, then saves a draft. The files are also a workflow artifact for 3 days, which signed-in GitHub users can download.
+2. Run **Draft Windows release** on `main`. It builds, signs, installs and updates on the runner, then saves a draft. [Slow build results](#build-time) come from earlier release runs; select **clean** to build everything again. The files are also a workflow artifact for 3 days, which signed-in GitHub users can download.
 3. Review the draft and publish it as a pre-release. **Offer update** then downloads and verifies every file and updates the `updater-test` feed.
 4. Test the update on a PC that uses the test channel.
 5. Run **Offer update** on `main` with the tag. It verifies again and updates the `updater` feed for everyone, using the same files that were tested.

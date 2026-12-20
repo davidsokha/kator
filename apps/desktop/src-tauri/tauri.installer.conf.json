@@ -3,11 +3,11 @@
   "bundle": {
     "resources": {
       "../../../build/runtime/": null,
-      "../../../build/desktop/runtime/": "runtime/",
-      "../../../build/desktop/kator-components/": "kator-components/"
+      "../../../build/desktop/runtime/": "runtime/"
     },
     "windows": {
       "nsis": {
+        "compression": "none",
         "installerHooks": "./nsis/hooks.nsh"
       }
     }
