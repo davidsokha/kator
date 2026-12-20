@@ -146,7 +146,7 @@ async function prepareJsonSource() {
   if (!fs.existsSync(path.join(jsonSource, 'CMakeLists.txt'))) {
     fs.rmSync(jsonRoot, { recursive: true, force: true });
     fs.mkdirSync(jsonRoot, { recursive: true });
-    run('tar', ['-xf', archive, '-C', jsonRoot]);
+    run(systemTar(), ['-xf', archive, '-C', jsonRoot]);
   }
   if (!fs.existsSync(path.join(jsonSource, 'CMakeLists.txt'))) {
     throw new Error('The verified nlohmann/json archive did not contain json/CMakeLists.txt.');
