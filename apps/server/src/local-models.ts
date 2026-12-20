@@ -1,3 +1,9 @@
+import {
+  canDownload,
+  downloadOverheadBytes,
+  downloadPackage,
+  type DownloadSources,
+} from './model-download.js';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -16,6 +22,10 @@ import { ServerOperationError } from './project/project-manager.js';
 
 const MARKER_FILE = '.kator-model.json';
 const OWNER_FILE = '.kator-owned.json';
+/** The optional CUDA build of the voice worker, kept in the model store across app updates. */
+export const CUDA_VOICE_ID = 'voxpocket-cuda';
+export const CUDA_VOICE_BINARY = 'voxcpm_tts.exe';
+
 const MIN_FREE_HEADROOM_BYTES = 16 * 1024 * 1024;
 
 interface InstalledMarker {
@@ -35,6 +45,8 @@ export interface LocalModelManagerOptions {
   readonly modelsDir: string;
   /** Test seam; defaults to the frozen research inventory. */
   readonly inventory?: readonly LocalModelPackage[];
+  /** Test seam; defaults to the pinned sources in model-download.ts. */
+  readonly downloadSources?: DownloadSources;
 }
 
 function isWithin(root: string, candidate: string): boolean {
@@ -127,18 +139,25 @@ async function regularFileBytes(filePath: string): Promise<number | null> {
 
 /**
  * Machine-level local model store: verified import from a local package folder, explicit
- * re-verification, and removal. No downloads and no inference run here.
+ * re-verification, and removal. Only an explicit model request can initiate a download.
  */
 export class LocalModelManager {
   readonly modelsDir: string;
   readonly #inventory: readonly LocalModelPackage[];
   readonly #byId: ReadonlyMap<LocalModelId, LocalModelPackage>;
   readonly #busy = new Set<LocalModelId>();
+  readonly #downloadSources: DownloadSources | undefined;
 
   constructor(options: LocalModelManagerOptions) {
     this.modelsDir = path.resolve(options.modelsDir);
     this.#inventory = options.inventory ?? LOCAL_MODEL_INVENTORY;
+    this.#downloadSources = options.downloadSources;
     this.#byId = new Map(this.#inventory.map((model) => [model.id, model]));
+  }
+
+  /** A model is being downloaded, imported, verified or removed. */
+  isBusy(): boolean {
+    return this.#busy.size > 0;
   }
 
   inventory(): readonly LocalModelPackage[] {
@@ -298,13 +317,74 @@ export class LocalModelManager {
     };
   }
 
+  /** Path of one artifact of an installed, verified package; null in every other state. */
+  async installedFile(modelId: LocalModelId, relativePath: string): Promise<string | null> {
+    const model = this.#byId.get(modelId);
+    if (!model || this.#busy.has(modelId)) return null;
+    const status = await this.#statusFor(model);
+    return status.state === 'installed' ? path.join(status.directory, relativePath) : null;
+  }
+
   async list(): Promise<LocalModelsResponse> {
-    const models = await Promise.all(this.#inventory.map((model) => this.#statusFor(model)));
+    const models = await Promise.all(
+      this.#inventory.map(async (model) => ({
+        ...(await this.#statusFor(model)),
+        downloadable: canDownload(model, this.#downloadSources),
+      })),
+    );
     return {
       models,
       storageDir: this.modelsDir,
       diskFreeBytes: diskFreeBytes(this.modelsDir),
     };
+  }
+
+  async installDownload(modelId: string, consent: unknown) {
+    const model = this.packageFor(modelId);
+    if (consent !== true || !canDownload(model, this.#downloadSources))
+      throw new ServerOperationError('MODEL_INVALID', 'Confirm the model download.', 400);
+    this.#acquire(model);
+    let dir: string;
+    try {
+      if ((await this.#statusFor(model)).state !== 'not-installed')
+        throw new ServerOperationError(
+          'MODEL_BUSY',
+          'Check the existing model before downloading.',
+          409,
+        );
+      const free = diskFreeBytes(this.modelsDir);
+      const needed =
+        2 * model.totalBytes +
+        downloadOverheadBytes(model, this.#downloadSources) +
+        MIN_FREE_HEADROOM_BYTES;
+      if (free !== null && free < needed)
+        throw new ServerOperationError(
+          'MODEL_UNAVAILABLE',
+          'Free space for the download and installation first.',
+          400,
+        );
+      dir = await downloadPackage(this.modelsDir, model, this.#downloadSources);
+    } catch (error) {
+      if (error instanceof ServerOperationError) throw error;
+      throw new ServerOperationError(
+        'MODEL_UNAVAILABLE',
+        'Model download interrupted. Retry to resume or install from a folder.',
+        502,
+      );
+    } finally {
+      this.#busy.delete(model.id);
+    }
+    try {
+      const result = await this.importPackage(model.id, dir);
+      for (const artifact of model.artifacts)
+        await fsp.unlink(path.join(dir, artifact.relativePath)).catch(() => {});
+      return result;
+    } catch (error) {
+      if (error instanceof ServerOperationError && error.code === 'MODEL_HASH_MISMATCH')
+        for (const artifact of model.artifacts)
+          await fsp.unlink(path.join(dir, artifact.relativePath)).catch(() => {});
+      throw error;
+    }
   }
 
   async importPackage(modelId: string, sourceDir: string): Promise<LocalModelsResponse> {

@@ -1,3 +1,4 @@
+import { useTranslationModel } from './use-translation-model.js';
 import {
   memo,
   useCallback,
@@ -31,7 +32,6 @@ import {
   FilmIcon,
   FolderOpenIcon,
   GearIcon,
-  HomeIcon,
   KatorMark,
   PanelLeftIcon,
   PanelRightIcon,
@@ -51,6 +51,7 @@ import {
   ResizableDivider,
   ResizableGroup,
   ResizablePane,
+  Segmented,
   StatusBadge,
   Tabs,
   ToggleButton,
@@ -65,10 +66,14 @@ import {
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
 import { DesktopWindowControls } from './DesktopWindowControls.js';
 import { isDesktopShell } from '../desktop-native.js';
+import { useDesktopUpdate } from '../desktop-update.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft } from './CaptionsPanel.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
+import { DubbingClient } from './dubbing-client.js';
+import { DubbingWorkspace } from './DubbingWorkspace.js';
 import { TranscriptPanel, type TranscriptApi } from './TranscriptPanel.js';
+import { VoicePanel } from './VoicePanel.js';
 import type { CaptionImageLoader } from './caption-overlay.js';
 import { applyDraft, type WorkspaceDraft } from './clip-draft.js';
 import { ExportDialog, type ExportOptions, type ExportState } from './ExportDialog.js';
@@ -90,6 +95,7 @@ import {
   SettingsDialog,
   type AgentSettingsConfig,
   type LocalAiApi,
+  type PreviewProxyMode,
   type SettingsSectionId,
 } from './SettingsDialog.js';
 import { TimelinePanel } from './TimelinePanel.js';
@@ -205,6 +211,10 @@ export interface EditorShellProps {
     | undefined;
   /** Reading, reviewing and adding subtitles from a transcript; the tab is hidden without it. */
   readonly transcripts?: TranscriptApi | undefined;
+  /** Authenticated dubbing client connected to the local Kator server. */
+  readonly translationCatalog?:
+    readonly import('@kator/contracts').ProviderCatalogEntry[] | undefined;
+  readonly dubbingClient?: DubbingClient | undefined;
   /** Settings → Local AI model management; the section is hidden without it. */
   readonly localAiApi?: LocalAiApi | undefined;
   /** Lists and chooses a video's audio track (Matroska files). */
@@ -414,6 +424,8 @@ interface EditorHeaderProps extends Pick<
   readonly showHome?: boolean | undefined;
   readonly onToggleHome?: (() => void) | undefined;
   readonly onOpenDialog: (dialog: EditorDialog) => void;
+  /** Set while an update can be downloaded or installed. */
+  readonly onOpenUpdate?: (() => void) | undefined;
 }
 
 /** Memoized, with the tabs below: the shell redraws on every playback step. */
@@ -443,6 +455,7 @@ const EditorHeader = memo(function EditorHeader({
   showHome,
   onToggleHome,
   onOpenDialog,
+  onOpenUpdate,
 }: EditorHeaderProps) {
   const { t } = useI18n();
   const desktopShell = isDesktopShell();
@@ -512,30 +525,6 @@ const EditorHeader = memo(function EditorHeader({
           {...(desktopShell ? { 'data-tauri-drag-region': 'deep' } : {})}
         >
           <div className="kator-editor-header__left">
-            {project && onToggleHome ? (
-              showHome ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={t('header.backToProject', { name: project.projectName })}
-                  title={t('header.backToProject', { name: project.projectName })}
-                  onClick={onToggleHome}
-                >
-                  <ArrowLeftIcon size={16} />
-                  <span>{project.projectName}</span>
-                </Button>
-              ) : (
-                <IconButton
-                  variant="ghost"
-                  size="sm"
-                  aria-label={t('header.home')}
-                  title={t('header.home')}
-                  onClick={onToggleHome}
-                >
-                  <HomeIcon size={18} />
-                </IconButton>
-              )
-            ) : null}
             {!showHome && (project || !projects) ? (
               <>
                 <IconButton
@@ -579,10 +568,36 @@ const EditorHeader = memo(function EditorHeader({
                 </IconButton>
               </>
             ) : null}
-            <div className="kator-header-brand">
-              <KatorMark size={20} />
-              <span className="kator-editor-header__title">Kator</span>
-            </div>
+            {project && onToggleHome && showHome ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={t('header.backToProject', { name: project.projectName })}
+                title={t('header.backToProject', { name: project.projectName })}
+                onClick={onToggleHome}
+              >
+                <ArrowLeftIcon size={16} />
+                <span>{project.projectName}</span>
+              </Button>
+            ) : null}
+            {project && onToggleHome && !showHome ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="kator-header-brand"
+                aria-label={t('header.home')}
+                title={t('header.home')}
+                onClick={onToggleHome}
+              >
+                <KatorMark size={20} />
+                <span className="kator-editor-header__title">Kator</span>
+              </Button>
+            ) : (
+              <div className="kator-header-brand">
+                <KatorMark size={20} />
+                <span className="kator-editor-header__title">Kator</span>
+              </div>
+            )}
           </div>
 
           <div className="kator-editor-header__center">
@@ -604,6 +619,11 @@ const EditorHeader = memo(function EditorHeader({
 
           <div className="kator-editor-header__right">
             <LocalTasksIndicator api={localTasksApi} />
+            {onOpenUpdate ? (
+              <Button variant="secondary" size="sm" aria-haspopup="dialog" onClick={onOpenUpdate}>
+                {t('settings.update.headerAction')}
+              </Button>
+            ) : null}
             <IconButton
               variant="ghost"
               size="sm"
@@ -704,6 +724,8 @@ const SidebarTabs = memo(function SidebarTabs({
 });
 
 /** Persistent viewport-bounded Phase 0 editor shell (docs/09-ux-ui-guidelines.md). */
+const LAYOUT_STORAGE_KEY = 'kator.workspace.layout.v1';
+
 export function EditorShell({
   initialProject = null,
   clientId = 'client-local-1',
@@ -737,6 +759,8 @@ export function EditorShell({
   projects,
   importing,
   transcripts,
+  translationCatalog,
+  dubbingClient,
   localAiApi,
   audioTracks,
   proxyPreparation,
@@ -750,7 +774,9 @@ export function EditorShell({
   const [rawState, dispatch] = useReducer(workspaceReducer, clientId, (id) => {
     let saved: string | null = null;
     try {
-      saved = window.localStorage.getItem(`kator.workspace.layout.${id}`);
+      saved =
+        window.localStorage.getItem(LAYOUT_STORAGE_KEY) ??
+        window.localStorage.getItem(`kator.workspace.layout.${id}`);
     } catch {
       saved = null;
     }
@@ -758,15 +784,11 @@ export function EditorShell({
   });
   useEffect(() => {
     try {
-      window.localStorage.setItem(
-        `kator.workspace.layout.${clientId}`,
-        serializeLayoutPrefs(rawState),
-      );
+      window.localStorage.setItem(LAYOUT_STORAGE_KEY, serializeLayoutPrefs(rawState));
     } catch {
       // Storage can be unavailable (private window); preferences still apply for this session.
     }
   }, [
-    clientId,
     rawState.mediaWidth,
     rawState.inspectorWidth,
     rawState.timelineHeight,
@@ -786,6 +808,7 @@ export function EditorShell({
   const [previewAudioEl, setPreviewAudioEl] = useState<HTMLAudioElement | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
   const [ocrRegion, setOcrRegion] = useState<OcrRegion>(DEFAULT_OCR_REGION);
+  const [ocrBoundaryActive, setOcrBoundaryActive] = useState(false);
 
   const fpsNumerator = activePreviewProject?.fpsNumerator ?? 30000;
   const fpsDenominator = activePreviewProject?.fpsDenominator ?? 1001;
@@ -1281,11 +1304,35 @@ export function EditorShell({
     onRedo,
   };
 
-  // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit.
+  // Why the last keyboard or toolbar edit could not be planned. Cleared by the next edit,
+  // auto-dismissed after 8s, or dismissed manually from the timeline notice.
   const [editNotice, setEditNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!editNotice) return;
+    const id = window.setTimeout(() => setEditNotice(null), 8000);
+    return () => window.clearTimeout(id);
+  }, [editNotice]);
   const [openDialog, setOpenDialog] = useState<EditorDialog | null>(null);
   const [showHome, setShowHome] = useState(false);
+  const translationPicker = useTranslationModel(translationCatalog);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
+  const [previewProxyMode, setPreviewProxyModeState] = useState<PreviewProxyMode>(() => {
+    try {
+      return window.localStorage.getItem('kator.previewProxyMode') === 'original'
+        ? 'original'
+        : 'proxy';
+    } catch {
+      return 'proxy';
+    }
+  });
+  const handlePreviewProxyModeChange = useCallback((mode: PreviewProxyMode) => {
+    setPreviewProxyModeState(mode);
+    try {
+      window.localStorage.setItem('kator.previewProxyMode', mode);
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }, []);
   const handleOpenDialog = useCallback((dialog: EditorDialog) => {
     if (dialog === 'settings') setSettingsSection('general');
     setOpenDialog(dialog);
@@ -1321,6 +1368,12 @@ export function EditorShell({
       }),
     [],
   );
+  const desktopUpdate = useDesktopUpdate();
+  const updateFound = ['available', 'ready'].includes(desktopUpdate?.status.phase ?? '');
+  const openUpdate = useCallback(() => {
+    setSettingsSection('about');
+    setOpenDialog('settings');
+  }, []);
   const openDialogRef = useRef(openDialog);
   openDialogRef.current = openDialog;
   const lastRequestedSettingsSeqRef = useRef(0);
@@ -1408,6 +1461,7 @@ export function EditorShell({
     onCommitMasks: (clipId, masks) => submitPlanRef.current(planMasks([clipId], masks)),
     onCancel: () => setDraft(null),
   }));
+  const [voiceToolMode, setVoiceToolMode] = useState<'dub' | 'tts' | 'voices'>('dub');
   const drafted = useMemo(() => applyDraft(project, draft), [project, draft]);
   // Memoized so the inspector panel is not rendered again on every playback frame.
   const transcriptSlot = useMemo(
@@ -1420,6 +1474,8 @@ export function EditorShell({
           modelRevision={localModelRevision}
           ocrRegion={ocrRegion}
           onOcrRegionChange={handleOcrRegionChange}
+          ocrBoundaryActive={ocrBoundaryActive}
+          onOcrBoundaryActiveChange={setOcrBoundaryActive}
           previewSeconds={playheadSeconds}
           disabled={!canSubmitEdits}
           onSubmitEdit={submitEdit}
@@ -1438,6 +1494,7 @@ export function EditorShell({
       localModelRevision,
       ocrRegion,
       handleOcrRegionChange,
+      ocrBoundaryActive,
       playheadSeconds,
       onUndo,
     ],
@@ -1678,6 +1735,7 @@ export function EditorShell({
   return (
     <div className="kator-editor-shell">
       <EditorHeader
+        onOpenUpdate={updateFound ? openUpdate : undefined}
         project={project}
         resolvedTheme={resolvedTheme}
         projects={projects}
@@ -1724,11 +1782,11 @@ export function EditorShell({
         <ResizableGroup
           orientation="horizontal"
           ariaLabel={t('shell.sidebarLayoutAria')}
-          autoSaveId={`kator-${clientId}-columns`}
+          autoSaveId="kator-layout-columns"
           className="kator-editor-columns"
         >
           <ResizablePane
-            id={`${clientId}-left`}
+            id="kator-left"
             defaultSize={`${LAYOUT_LIMITS.mediaWidth.default}px`}
             minSize={`${LAYOUT_LIMITS.mediaWidth.min}px`}
             maxSize={`${LAYOUT_LIMITS.mediaWidth.max}px`}
@@ -1793,35 +1851,28 @@ export function EditorShell({
               className="kator-sidebar-divider"
             />
           ) : null}
-          <ResizablePane
-            id={`${clientId}-workspace`}
-            minSize="50%"
-            className="kator-resizable-pane"
-          >
+          <ResizablePane id="kator-workspace" minSize="50%" className="kator-resizable-pane">
             <ResizableGroup
               orientation="vertical"
               ariaLabel={t('shell.verticalLayoutAria')}
-              autoSaveId={`kator-${clientId}-vertical`}
+              autoSaveId="kator-layout-vertical"
               className="kator-editor-workspace"
             >
-              <ResizablePane id={`${clientId}-top`} minSize="30%" className="kator-resizable-pane">
+              <ResizablePane id="kator-top" minSize="30%" className="kator-resizable-pane">
                 <ResizableGroup
                   orientation="horizontal"
                   ariaLabel={t('shell.panelsLayoutAria')}
-                  autoSaveId={`kator-${clientId}-top`}
+                  autoSaveId="kator-layout-top"
                   className="kator-editor-top-row"
                 >
-                  <ResizablePane
-                    id={`${clientId}-preview`}
-                    minSize="30%"
-                    className="kator-resizable-pane"
-                  >
+                  <ResizablePane id="kator-preview" minSize="30%" className="kator-resizable-pane">
                     <main
                       className="kator-center-column"
                       aria-label={t('shell.editorWorkspaceAria')}
                     >
                       <PreviewMonitor
                         proxyPreparation={proxyPreparation}
+                        lowSpecProfile={previewProxyMode === 'proxy'}
                         project={draftedPreview}
                         inspectorOpen={!state.inspectorCollapsed}
                         onToggleInspector={handleToggleInspector}
@@ -1866,6 +1917,7 @@ export function EditorShell({
                         ocrRegion={ocrRegion}
                         ocrRegionActive={Boolean(
                           transcripts &&
+                          ocrBoundaryActive &&
                           state.activeRightTab === 'transcript' &&
                           !state.inspectorCollapsed,
                         )}
@@ -1879,7 +1931,7 @@ export function EditorShell({
                       <ResizableDivider orientation="vertical" label={t('shell.resizeInspector')} />
                       <ResizablePane
                         key={scriptTable ? 'script' : 'inspector'}
-                        id={`${clientId}-${scriptTable ? 'script' : 'inspector'}`}
+                        id={`kator-${scriptTable ? 'script' : 'inspector'}`}
                         defaultSize={`${panelLimits.default}px`}
                         minSize={`${panelLimits.min}px`}
                         maxSize={`${panelLimits.max}px`}
@@ -1897,6 +1949,72 @@ export function EditorShell({
                           reviewSlot={reviewSlot}
                           audioTracks={audioTracks}
                           transcriptSlot={transcriptSlot}
+                          voiceSlot={
+                            transcripts?.tts || (dubbingClient && drafted?.media[0]) ? (
+                              <div className="kator-voice-tab">
+                                <Segmented
+                                  ariaLabel="Voice workflow"
+                                  size="md"
+                                  value={voiceToolMode}
+                                  options={[
+                                    ...(dubbingClient && drafted?.media[0]
+                                      ? [{ value: 'dub' as const, label: 'Dub' }]
+                                      : []),
+                                    ...(transcripts?.tts
+                                      ? [{ value: 'tts' as const, label: 'Speak' }]
+                                      : []),
+                                    ...(dubbingClient && drafted?.media[0]
+                                      ? [{ value: 'voices' as const, label: 'Voices' }]
+                                      : []),
+                                  ]}
+                                  onChange={setVoiceToolMode}
+                                />
+                                {dubbingClient && drafted?.media[0] ? (
+                                  <div hidden={voiceToolMode === 'tts'}>
+                                    <DubbingWorkspace
+                                      key={JSON.stringify([drafted.projectId, drafted.media[0].id])}
+                                      projectId={drafted.projectId}
+                                      onOpenAgentSettings={() => {
+                                        setOpenDialog('settings');
+                                        setSettingsSection('agents');
+                                      }}
+                                      translationPicker={translationPicker}
+                                      client={dubbingClient}
+                                      assetId={drafted.media[0].id}
+                                      view={voiceToolMode === 'voices' ? 'voices' : 'dub'}
+                                      onOpenVoices={() => setVoiceToolMode('voices')}
+                                      onSeekOriginal={(seconds) => {
+                                        uiToolHandlersRef.current?.seek(seconds);
+                                        dispatch({ type: 'toggle_playing', playing: true });
+                                      }}
+                                      onPauseOriginal={() => {
+                                        dispatch({ type: 'toggle_playing', playing: false });
+                                      }}
+                                      isPreviewPlaying={state.isPlaying}
+                                      onStaged={() =>
+                                        dispatch({ type: 'set_right_tab', tab: 'review' })
+                                      }
+                                    />
+                                  </div>
+                                ) : null}
+                                {transcripts?.tts ? (
+                                  <div hidden={voiceToolMode !== 'tts'}>
+                                    <VoicePanel
+                                      api={transcripts.tts}
+                                      dubbingClient={dubbingClient}
+                                      onOpenVoices={
+                                        dubbingClient && drafted?.media[0]
+                                          ? () => setVoiceToolMode('voices')
+                                          : undefined
+                                      }
+                                      disabled={editingDisabled}
+                                      modelRevision={localModelRevision}
+                                    />
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : undefined
+                          }
                           captionsSlot={
                             drafted && state.activeRightTab === 'captions' ? (
                               <LivePlayhead
@@ -1939,7 +2057,7 @@ export function EditorShell({
               <ResizableDivider orientation="horizontal" label={t('shell.resizeTimeline')} />
 
               <ResizablePane
-                id={`${clientId}-timeline`}
+                id="kator-timeline"
                 defaultSize={`${LAYOUT_LIMITS.timelineHeight.default}px`}
                 minSize={`${LAYOUT_LIMITS.timelineHeight.min}px`}
                 maxSize={`${LAYOUT_LIMITS.timelineHeight.max}px`}
@@ -1965,6 +2083,7 @@ export function EditorShell({
                     onEditIntent={handleEditIntent}
                     mediaDropTrackId={mediaTimelineDrag.dropTrackId}
                     notice={editNotice ?? editError}
+                    onDismissNotice={editNotice ? () => setEditNotice(null) : undefined}
                   />
                   <AudioLevelMeter
                     videoElement={previewVideoEl}
@@ -2034,8 +2153,12 @@ export function EditorShell({
           themePreference={themePreference}
           resolvedTheme={resolvedTheme}
           onThemePreferenceChange={setThemePreference}
+          previewProxyMode={previewProxyMode}
+          onPreviewProxyModeChange={handlePreviewProxyModeChange}
+          translationPicker={translationPicker}
           agentSettings={agentSettings}
           localAiApi={localAiApi}
+          desktopUpdate={desktopUpdate}
         />
       ) : null}
       <div

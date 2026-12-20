@@ -230,7 +230,7 @@ test.describe('PR A.1 critical usability regressions', () => {
     await page.mouse.move(divider.x - 160, divider.y + divider.height / 2, { steps: 8 });
     await page.mouse.up();
 
-    const panel = page.getByRole('complementary', { name: 'Media panel' });
+    const panel = page.getByRole('complementary', { name: 'Asset library' });
     const panelBox = await box(panel);
     expect(panelBox.width).toBeGreaterThanOrEqual(239);
     expect(panelBox.width).toBeLessThanOrEqual(241);
@@ -253,7 +253,7 @@ test.describe('PR A.1 critical usability regressions', () => {
 
     for (const locator of [
       page.getByRole('button', { name: 'Import media' }),
-      page.getByRole('searchbox', { name: 'Search media' }),
+      page.getByRole('searchbox', { name: 'Search assets' }),
       page.getByRole('button', { name: 'Grid view' }),
       page.getByRole('button', { name: 'List view' }),
     ]) {

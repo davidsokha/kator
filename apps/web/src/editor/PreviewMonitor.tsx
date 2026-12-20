@@ -34,9 +34,11 @@ import {
   VolumeXIcon,
 } from '../ui/icons.js';
 import {
+  Chip,
   ContextMenuGroup,
   ContextMenuTrigger,
   IconButton,
+  Popover,
   Select,
   StatusBadge,
   ToggleButton,
@@ -302,6 +304,7 @@ function sheetTilePosition(tile: ReturnType<typeof resolveContactSheetTile>): CS
   return {
     backgroundSize: `${String((tile.sheetWidth / tile.tileWidth) * 100)}% ${String((tile.sheetHeight / tile.tileHeight) * 100)}%`,
     backgroundPosition: `${String(spanX > 0 ? (tile.offsetX / spanX) * 100 : 0)}% ${String(spanY > 0 ? (tile.offsetY / spanY) * 100 : 0)}%`,
+    backgroundRepeat: 'no-repeat',
   };
 }
 
@@ -420,50 +423,68 @@ const MuteButton = memo(function MuteButton({
   readonly onVolumeChange: (volume: number) => void;
 }) {
   const { t } = useI18n();
+  const [open, setOpen] = useState(false);
   const effectiveVolume = muted ? 0 : Math.round(volume * 100);
+  const toggleMute = () => {
+    if (muted || volume === 0) {
+      if (volume === 0) onVolumeChange(1);
+      onMutedChange(() => false);
+    } else {
+      onMutedChange(() => true);
+    }
+  };
   return (
     <div className="kator-preview-volume">
-      <IconButton
-        size="sm"
-        variant="ghost"
-        disabled={disabled}
-        aria-label={
+      <Popover
+        open={open}
+        onOpenChange={setOpen}
+        openOnHover
+        onTriggerClick={toggleMute}
+        side="top"
+        align="center"
+        width={34}
+        triggerVariant="ghost"
+        triggerSize="sm"
+        triggerClassName="kator-icon-btn kator-icon-btn--sm"
+        triggerDisabled={disabled}
+        triggerAriaLabel={
           muted || effectiveVolume === 0 ? t('preview.unmuteAudio') : t('preview.muteAudio')
         }
-        title={muted || effectiveVolume === 0 ? t('preview.unmuteAudio') : t('preview.muteAudio')}
-        onClick={() => {
-          if (muted || volume === 0) {
-            if (volume === 0) onVolumeChange(1);
-            onMutedChange(() => false);
-          } else {
-            onMutedChange(() => true);
-          }
-        }}
-      >
-        {muted || effectiveVolume === 0 ? <VolumeXIcon size={16} /> : <VolumeIcon size={16} />}
-      </IconButton>
-      <input
-        type="range"
-        className="kator-preview-volume__slider"
-        aria-label={t('preview.volumeAria')}
-        aria-valuetext={`${String(effectiveVolume)}%`}
-        title={t('preview.volumeTitle', { volume: effectiveVolume })}
-        min={0}
-        max={100}
-        step={1}
-        disabled={disabled}
-        value={effectiveVolume}
-        style={
-          {
-            '--kator-slider-pct': `${String(effectiveVolume)}%`,
-          } as CSSProperties
+        triggerTitle={
+          muted || effectiveVolume === 0 ? t('preview.unmuteAudio') : t('preview.muteAudio')
         }
-        onChange={(event) => {
-          const next = Number(event.target.value) / 100;
-          onVolumeChange(next);
-          onMutedChange(() => next <= 0);
-        }}
-      />
+        triggerLabel={
+          muted || effectiveVolume === 0 ? <VolumeXIcon size={16} /> : <VolumeIcon size={16} />
+        }
+        ariaLabel={t('preview.volumeAria')}
+        className="kator-preview-volume__popover"
+      >
+        <div className="kator-preview-volume__body">
+          <span className="kator-preview-volume__value kator-num">{effectiveVolume}%</span>
+          <input
+            type="range"
+            className="kator-preview-volume__slider"
+            aria-label={t('preview.volumeAria')}
+            aria-valuetext={`${String(effectiveVolume)}%`}
+            title={t('preview.volumeTitle', { volume: effectiveVolume })}
+            min={0}
+            max={100}
+            step={1}
+            disabled={disabled}
+            value={effectiveVolume}
+            style={
+              {
+                '--kator-slider-pct': `${String(effectiveVolume)}%`,
+              } as CSSProperties
+            }
+            onChange={(event) => {
+              const next = Number(event.target.value) / 100;
+              onVolumeChange(next);
+              onMutedChange(() => next <= 0);
+            }}
+          />
+        </div>
+      </Popover>
     </div>
   );
 });
@@ -1918,15 +1939,17 @@ export function PreviewMonitor({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      backgroundColor: activeRect ? '#000' : 'rgba(0, 0, 0, 0.85)',
+                      backgroundColor:
+                        activeRect || ocrPictureRect ? '#000' : 'rgba(0, 0, 0, 0.85)',
                     }}
                   >
-                    {activeRect ? (
-                      // A reframed clip is scrubbed in the same place it plays.
+                    {activeRect || ocrPictureRect ? (
+                      // Scrub in the exact fitted or reframed picture rectangle so the preview
+                      // matches the video and selection handles with zero aspect/size jump.
                       <div
                         style={{
                           position: 'absolute',
-                          ...rectStyle(activeRect, stage),
+                          ...rectStyle((activeRect ?? ocrPictureRect)!, stage),
                           backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
                           ...sheetTilePosition(displayedScrubOverlay.tile),
                         }}
@@ -1934,13 +1957,13 @@ export function PreviewMonitor({
                     ) : (
                       <div
                         style={{
-                          width: `${String(displayedScrubOverlay.tile.tileWidth)}px`,
-                          height: `${String(displayedScrubOverlay.tile.tileHeight)}px`,
+                          width: '100%',
+                          height: '100%',
+                          maxWidth: '100%',
+                          maxHeight: '100%',
+                          aspectRatio: `${String(displayedScrubOverlay.tile.tileWidth)} / ${String(displayedScrubOverlay.tile.tileHeight)}`,
                           backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
-                          backgroundPosition: `-${String(displayedScrubOverlay.tile.offsetX)}px -${String(displayedScrubOverlay.tile.offsetY)}px`,
-                          backgroundSize: `${String(displayedScrubOverlay.tile.sheetWidth)}px ${String(displayedScrubOverlay.tile.sheetHeight)}px`,
-                          backgroundRepeat: 'no-repeat',
-                          transform: 'scale(2)',
+                          ...sheetTilePosition(displayedScrubOverlay.tile),
                         }}
                       />
                     )}
@@ -2082,11 +2105,15 @@ export function PreviewMonitor({
                     aria-hidden="true"
                   >
                     <div className="kator-preview-safezones__frame">
-                      <span className="kator-preview-safezones__tag">
+                      <Chip
+                        variant="caption"
+                        tone="overlay"
+                        className="kator-preview-safezones__tag"
+                      >
                         {stage.height > stage.width
                           ? 'Reels guide · check in the app'
                           : 'Title-safe guide (90%)'}
-                      </span>
+                      </Chip>
                     </div>
                     {stage.height > stage.width ? (
                       <>

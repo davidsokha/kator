@@ -6,6 +6,7 @@ export const LOCAL_MODEL_IDS = [
   'htdemucs',
   'voxpocket-v6.3',
   'voxcpm2',
+  'voxpocket-cuda',
 ] as const;
 
 export type LocalModelId = (typeof LOCAL_MODEL_IDS)[number];
@@ -31,6 +32,10 @@ export interface LocalModelPackage {
   readonly acceptance: 'accepted' | 'pending';
   /** Whether a verified local package may be installed in this build. */
   readonly installable: boolean;
+  /** Native worker build this package belongs to; must equal its pin in scripts/runtime-pins.mjs. */
+  readonly workerVersion?: string;
+  /** Bytes transferred when that differs from totalBytes because part of it is compressed. */
+  readonly downloadBytes?: number;
 }
 
 /**
@@ -97,7 +102,7 @@ export const LOCAL_MODEL_INVENTORY: readonly LocalModelPackage[] = [
     id: 'whisper-large-v3-turbo',
     capability: 'Accurate transcription',
     model: 'Whisper Large v3 Turbo Q5_0',
-    runtime: 'whisper.cpp (CUDA)',
+    runtime: 'whisper.cpp (Vulkan or CPU)',
     description: 'Transcribe speech with a larger multilingual model.',
     artifacts: [
       {
@@ -139,17 +144,17 @@ export const LOCAL_MODEL_INVENTORY: readonly LocalModelPackage[] = [
   {
     id: 'htdemucs',
     capability: 'Dialogue separation',
-    model: 'HTDemucs FP32 ONNX',
+    model: 'HTDemucs FT Vocals ONNX',
     runtime: 'ONNX Runtime (CUDA / CPU)',
     description: 'Separate dialogue from music and effects.',
     artifacts: [
       {
-        relativePath: 'hdemucs_high_fp32.onnx',
-        bytes: 335_508_274,
-        sha256: '12919bda2d7e9fa4fddd6c9800188ad0d30ca91e63ebe9dc9ea3beed0c3daab1',
+        relativePath: 'htdemucs_ft_vocals.onnx',
+        bytes: 316_446_953,
+        sha256: '8c5d5e2da1f27050240bb80236673307ee3b40d4b064066d9350f4d64bfd544d',
       },
     ],
-    totalBytes: 335_508_274,
+    totalBytes: 316_446_953,
     license: 'MIT',
     distribution: 'cleared',
     acceptance: 'accepted',
@@ -169,9 +174,9 @@ export const LOCAL_MODEL_INVENTORY: readonly LocalModelPackage[] = [
       },
     ],
     totalBytes: 1_031_444_192,
-    license: 'Upstream terms · attribution required',
-    licenseNote: 'Distribution review pending',
-    distribution: 'review-required',
+    license: 'Apache-2.0',
+    licenseNote: 'VoxPocket, Ing Muyleang',
+    distribution: 'cleared',
     acceptance: 'pending',
     installable: true,
   },
@@ -189,10 +194,94 @@ export const LOCAL_MODEL_INVENTORY: readonly LocalModelPackage[] = [
       },
     ],
     totalBytes: 2_637_762_784,
-    license: 'Upstream terms · distribution rights unresolved',
-    distribution: 'unresolved',
+    license: 'Apache-2.0',
+    licenseNote: 'OpenBMB · Q8_0 conversion by Kator',
+    distribution: 'cleared',
     acceptance: 'pending',
-    installable: false,
+    installable: true,
+  },
+  {
+    // Optional native worker, not a model. The digests tie it to this build of Kator: a worker from
+    // another version never counts as installed. Re-pin with scripts/export-cuda-voice-package.mjs.
+    id: 'voxpocket-cuda',
+    capability: 'NVIDIA acceleration',
+    model: 'CUDA voice worker',
+    runtime: 'VoxCPM.cpp (CUDA)',
+    description: 'Generate Khmer voice faster on a supported NVIDIA GPU.',
+    artifacts: [
+      {
+        relativePath: 'voxcpm_tts.exe',
+        bytes: 127_300_608,
+        sha256: 'b21dff55b23a37633a86444a39d3426f22ba4d64c7288ddc8f8e57610635c539',
+      },
+      {
+        relativePath: 'cublas64_13.dll',
+        bytes: 51_572_848,
+        sha256: '537d278122e2621d7202653cf873a9b8b872fac37122cb9d36246ded33c53e03',
+      },
+      {
+        relativePath: 'cublasLt64_13.dll',
+        bytes: 455_684_208,
+        sha256: 'b37233a1e3516a41d27dcea49595fd1cbaff979b65c80da69935cb59d0d23f5b',
+      },
+      {
+        relativePath: 'msvcp140.dll',
+        bytes: 557_728,
+        sha256: '0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9',
+      },
+      {
+        relativePath: 'vcomp140.dll',
+        bytes: 193_152,
+        sha256: '55aba23cdcd6484fbb06f4155b8ca75adfce7a881f10afd0c49457165e677164',
+      },
+      {
+        relativePath: 'vcruntime140.dll',
+        bytes: 124_544,
+        sha256: 'd5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066',
+      },
+      {
+        relativePath: 'vcruntime140_1.dll',
+        bytes: 49_792,
+        sha256: '1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f',
+      },
+      {
+        relativePath: 'NVIDIA-CUDA-LICENSE.txt',
+        bytes: 69_793,
+        sha256: 'd56aa7762df57edd1a478cc47d85f804db40ed135b8270f4341c4a98a0796e90',
+      },
+      {
+        relativePath: 'VOXPOCKET-LICENSE.Apache-2.0',
+        bytes: 11_553,
+        sha256: '63f4f816029901170eae63a648f5110ceb5f620fabe269513a8a2bbb64fa873f',
+      },
+      {
+        relativePath: 'VOXPOCKET-NOTICE',
+        bytes: 512,
+        sha256: '6d9be1da96f73423973a8cce842b22bbd87bec0ab84c03b95c3c1b0de9ddc4b5',
+      },
+      {
+        relativePath: 'GGML-LICENSE.txt',
+        bytes: 1099,
+        sha256: 'bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285',
+      },
+      {
+        relativePath: 'NLOHMANN-JSON-LICENSE.MIT.txt',
+        bytes: 1076,
+        sha256: '86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14',
+      },
+      {
+        relativePath: 'MINIAUDIO-LICENSE.txt',
+        bytes: 2723,
+        sha256: '45a3cb1ba59ed7a41aca247414c000e4e569167ac4c5a67dd97636d8285d16ce',
+      },
+    ],
+    totalBytes: 635_569_636,
+    downloadBytes: 516_179_355,
+    license: 'Apache-2.0 · NVIDIA CUDA EULA',
+    distribution: 'cleared',
+    acceptance: 'pending',
+    installable: true,
+    workerVersion: '0.3.2-e5b8953',
   },
 ];
 
@@ -210,6 +299,8 @@ export interface LocalModelStatus {
   readonly directory: string;
   /** Plain-language problem when state is invalid, otherwise null. */
   readonly problem: string | null;
+  /** Whether this build can download the package itself; otherwise it installs from a folder. */
+  readonly downloadable?: boolean;
 }
 
 export interface LocalModelsResponse {
@@ -222,7 +313,7 @@ export function localModelBytes(models: readonly LocalModelPackage[]): number {
   return models.reduce((total, model) => total + model.totalBytes, 0);
 }
 
-/** Total inventory size for tests/documentation: all seven packages. */
+/** Total inventory size for tests/documentation: every package. */
 export const LOCAL_MODEL_INVENTORY_BYTES = localModelBytes(LOCAL_MODEL_INVENTORY);
 export const LOCAL_MODEL_INVENTORY_BYTES_WITHOUT_VOXCPM2 = localModelBytes(
   LOCAL_MODEL_INVENTORY.filter((model) => model.id !== 'voxcpm2'),

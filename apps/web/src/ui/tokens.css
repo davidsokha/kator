@@ -28,22 +28,24 @@
 
   /* Semantic workspace surfaces: true neutral greys, so nothing tints how footage is seen
      (docs/09-ux-ui-guidelines.md). Lime is kept for the Export action and the brand mark. */
-  --kator-preview-surround: #0f0f0f;
+  --kator-preview-surround: #141414;
   /* Monitor backdrop: the same surface as the panels, so the monitor reads as part of the
      workspace; the frame edge line keeps a black frame visible against it. */
   --kator-preview-backdrop: var(--kator-surface-elevated);
-  --kator-surface-base: #131313;
-  --kator-surface-elevated: #181818;
-  --kator-surface-subtle: #1f1f1f;
-  --kator-surface-control: #262626;
-  --kator-surface-hover: #303030;
-  --kator-surface-selected: #383838;
-  --kator-surface-input: #111111;
-  --kator-surface-menu: #262626;
+  --kator-surface-base: #1a1a1a;
+  --kator-surface-subtle: #222222;
+  --kator-surface-elevated: #2a2a2a;
+  --kator-surface-control: #333333;
+  --kator-surface-hover: #3c3c3c;
+  --kator-surface-selected: #444444;
+  --kator-surface-active: #363636;
+  --kator-switch-thumb: #d4d4d4;
+  --kator-surface-input: #141414;
+  --kator-surface-menu: #363636;
 
   /* Borders & focus */
   --kator-border-subtle: rgba(255, 255, 255, 0.06);
-  --kator-border-strong: rgba(255, 255, 255, 0.12);
+  --kator-border-strong: rgba(255, 255, 255, 0.1);
   /* Dialog form fields keep a 3:1 border-to-fill boundary without the brighter 65% mix. */
   --kator-modal-control-border: color-mix(
     in srgb,
@@ -60,9 +62,9 @@
   --kator-focus-offset: 2px;
 
   /* Text & accent */
-  --kator-text-primary: #f0f0f0;
-  --kator-text-muted: #b5b5b5;
-  --kator-accent: #f0f0f0;
+  --kator-text-primary: #f5f5f5;
+  --kator-text-muted: #bdbdbd;
+  --kator-accent: #f5f5f5;
   --kator-accent-hover: #d6d6d6;
   --kator-on-accent: #171717;
   --kator-export: var(--kator-lime);
@@ -86,28 +88,28 @@
   --kator-meter-hot: #e8d44d;
   --kator-meter-peak: #f05a5a;
   --kator-backdrop-scrim: rgb(0 0 0 / 55%);
-  --kator-shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
-  --kator-shadow-modal: 0 16px 48px rgb(0 0 0 / 50%);
+  --kator-shadow-popover: none;
+  --kator-shadow-modal: none;
 
   /* Semantic status tokens (fill, text, and full outline — no decorative stripes) */
-  --kator-status-success: #7fd49a;
-  --kator-status-success-bg: #1d2e23;
-  --kator-status-success-border: #3a6b4b;
-  --kator-status-warning: #e8c468;
-  --kator-status-warning-bg: #2f2919;
-  --kator-status-warning-border: #705a26;
-  --kator-status-danger: #f08a8a;
-  --kator-status-danger-bg: #331e1e;
-  --kator-status-danger-border: #7a3939;
-  --kator-status-danger-solid: #e5484d;
-  --kator-status-danger-solid-hover: #f2555a;
+  --kator-status-success: #6ee79a;
+  --kator-status-success-bg: #123a22;
+  --kator-status-success-border: #22c55e;
+  --kator-status-warning: #facc15;
+  --kator-status-warning-bg: #3a2a08;
+  --kator-status-warning-border: #eab308;
+  --kator-status-danger: #ffa3a3;
+  --kator-status-danger-bg: #4a171c;
+  --kator-status-danger-border: #ef4444;
+  --kator-status-danger-solid: #d9383e;
+  --kator-status-danger-solid-hover: #b92f34;
   --kator-on-danger: #ffffff;
   --kator-window-close-hover: #e81123;
   --kator-window-close-active: #c50f1f;
   --kator-window-close-fg: #ffffff;
-  --kator-status-info: #89bde8;
-  --kator-status-info-bg: #1c2833;
-  --kator-status-info-border: #385975;
+  --kator-status-info: #4ae0f5;
+  --kator-status-info-bg: #0d3440;
+  --kator-status-info-border: #06b6d4;
 
   /* Track type tokens */
   --kator-track-video: #6ea8d9;
@@ -138,7 +140,7 @@
 
   /* Typography & layout geometry */
   --kator-font-sans:
-    Inter, 'Kator UI Khmer', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Kator UI Khmer', sans-serif;
   --kator-font-caption: 'Kator Caption Khmer', var(--kator-font-sans);
   /* One type scale. Weights: 400 for reading and values, 500 for controls and names, 600 for
      titles, section labels and the main action. */
@@ -176,9 +178,9 @@
   --kator-icon-sm: 16px;
   --kator-icon-md: 20px;
   --kator-icon-lg: 24px;
-  --kator-duration-fast: 120ms;
-  --kator-duration-normal: 160ms;
-  --kator-ease-standard: ease;
+  --kator-duration-fast: 60ms;
+  --kator-duration-normal: 100ms;
+  --kator-ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --kator-z-overlay: 100;
   --kator-z-popover: 200;
   --kator-z-modal: 300;
@@ -198,16 +200,14 @@
   --kator-surface-control: #e2e2e2;
   --kator-surface-hover: #d8d8d8;
   --kator-surface-selected: #cecece;
+  --kator-surface-active: #ffffff;
+  --kator-switch-thumb: #ffffff;
   --kator-surface-input: #ffffff;
   --kator-surface-menu: #ffffff;
 
   --kator-border-subtle: rgba(0, 0, 0, 0.08);
   --kator-border-strong: rgba(0, 0, 0, 0.16);
-  --kator-modal-control-border: color-mix(
-    in srgb,
-    var(--kator-text-muted) 65%,
-    var(--kator-surface-input)
-  );
+  --kator-modal-control-border: var(--kator-border-strong);
 
   --kator-text-primary: #171717;
   --kator-text-muted: #575757;
@@ -218,24 +218,24 @@
   --kator-mark-k: var(--kator-carbon);
   --kator-mark-chevron: var(--kator-carbon);
   --kator-backdrop-scrim: rgb(0 0 0 / 35%);
-  --kator-shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.12);
-  --kator-shadow-modal: 0 16px 48px rgb(0 0 0 / 18%);
+  --kator-shadow-popover: none;
+  --kator-shadow-modal: none;
 
   --kator-status-success: #166534;
-  --kator-status-success-bg: #e7f6ec;
-  --kator-status-success-border: #86c99c;
-  --kator-status-warning: #78500a;
-  --kator-status-warning-bg: #fbf3dc;
-  --kator-status-warning-border: #d9b65c;
+  --kator-status-success-bg: #bbf7d0;
+  --kator-status-success-border: #22c55e;
+  --kator-status-warning: #713f12;
+  --kator-status-warning-bg: #fde68a;
+  --kator-status-warning-border: #eab308;
   --kator-status-danger: #991b1b;
-  --kator-status-danger-bg: #fceaea;
-  --kator-status-danger-border: #e09696;
-  --kator-status-danger-solid: #c62828;
-  --kator-status-danger-solid-hover: #b71c1c;
+  --kator-status-danger-bg: #fecaca;
+  --kator-status-danger-border: #ef4444;
+  --kator-status-danger-solid: #d9383e;
+  --kator-status-danger-solid-hover: #b92f34;
   --kator-on-danger: #ffffff;
-  --kator-status-info: #1e4f7a;
-  --kator-status-info-bg: #e8f2fb;
-  --kator-status-info-border: #8cb8de;
+  --kator-status-info: #155e75;
+  --kator-status-info-bg: #a5f3fc;
+  --kator-status-info-border: #06b6d4;
 
   --kator-track-video: #2563a3;
   --kator-track-video-bg: #dce9f5;

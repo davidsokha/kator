@@ -21,6 +21,7 @@ import {
 } from '../../ui/icons.js';
 import {
   Button,
+  Chip,
   ContextMenuGroup,
   ContextMenuTrigger,
   DropdownMenu,
@@ -1203,7 +1204,9 @@ export function LocalAiPrototype({ initialScene = 'media' }: LocalAiPrototypePro
     <div className="kator-la-prototype" data-scene={scene} data-right-mode={rightMode}>
       <div className="kator-la-protostrip" aria-label="Prototype scenes">
         <div className="kator-la-protostrip__brand">
-          <span className="kator-la-protostrip__tag">Design prototype</span>
+          <Chip variant="caption" tone="gray">
+            Design prototype
+          </Chip>
           <span className="kator-la-protostrip__note">Local AI · illustrative data</span>
         </div>
         <nav className="kator-la-protostrip__scenes" aria-label="Mockup scenes">

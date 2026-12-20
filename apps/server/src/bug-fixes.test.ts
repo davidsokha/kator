@@ -142,6 +142,32 @@ describe('@kator/server bug regressions', () => {
     manager.close();
   });
 
+  it('keeps global and repository Git hooks out of checkpoints', async () => {
+    const { root, projectDir, manager } = createProject('proj-hooks');
+    const hooks = path.join(root, 'hooks');
+    const failingHook = '#!/bin/sh\nexit 1\n';
+    fs.mkdirSync(hooks);
+    fs.writeFileSync(path.join(hooks, 'pre-commit'), failingHook, { mode: 0o755 });
+    fs.mkdirSync(path.join(projectDir, '.git', 'hooks'), { recursive: true });
+    fs.writeFileSync(path.join(projectDir, '.git', 'hooks', 'commit-msg'), failingHook, {
+      mode: 0o755,
+    });
+    fs.writeFileSync(
+      path.join(root, '.gitconfig'),
+      `[core]\n\thooksPath = ${hooks.replaceAll('\\', '/')}\n`,
+    );
+    const home = process.env['HOME'];
+    process.env['HOME'] = root;
+    try {
+      const restored = await manager.restoreCheckpoint('rev-0001', 'req-hooks');
+      expect(restored.revisionId).toBe('rev-0002');
+    } finally {
+      if (home === undefined) delete process.env['HOME'];
+      else process.env['HOME'] = home;
+      manager.close();
+    }
+  });
+
   it('escapes projectId dots in route matching and increments non-rev-NNNN revisions cleanly', async () => {
     const { manager } = createProject('proj.dot', 'custom-init');
     const r1 = await manager.applyHumanEdit({

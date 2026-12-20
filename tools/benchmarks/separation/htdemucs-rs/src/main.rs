@@ -23,8 +23,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const SR: usize = 44100;
 const SEG_LEN: usize = 10 * SR; // 441,000 samples (10.0 s @ 44.1 kHz)
-const OVERLAP_LEN: usize = SR;  // 44,100 samples (10% = 1.0 s)
-const STRIDE: usize = SEG_LEN - OVERLAP_LEN; // 396,900 samples (9.0 s)
+const OVERLAP_LEN: usize = SEG_LEN / 4; // 110,250 samples (25% = 2.5 s, Demucs default)
+const STRIDE: usize = SEG_LEN - OVERLAP_LEN; // 330,750 samples (7.5 s)
 const N_FFT: usize = 4096;
 const HOP: usize = 1024;
 const N_FREQ: usize = 2048;
@@ -679,24 +679,44 @@ fn main() {
     let mut dial_writer = WavWriter::create(&stage_dial, wav_spec).expect("create staged dialogue");
     let mut me_writer = WavWriter::create(&stage_me, wav_spec).expect("create staged me_bed");
 
-    // Pass 2: O(1)-memory streaming 10s overlap-add
-    let mut stream = StreamingWavReader::open(&input_wav).expect("reopen wav");
-    let mut ring_l: Vec<f32> = Vec::with_capacity(SEG_LEN);
-    let mut ring_r: Vec<f32> = Vec::with_capacity(SEG_LEN);
-    stream.read_frames(SEG_LEN, &mut ring_l, &mut ring_r).expect("initial read");
+    let is_waveform_mix = session.inputs.iter().any(|i| i.name == "mix");
+    let is_roformer_sources = session.outputs.iter().any(|o| o.name == "sources");
+    let seg_len: usize = if !is_waveform_mix {
+        SEG_LEN
+    } else if is_roformer_sources {
+        352_800 // 8.0 s @ 44.1 kHz (Mel-Band RoFormer)
+    } else {
+        343_980 // 7.8 s @ 44.1 kHz (HTDemucs FT Vocals)
+    };
+    let overlap_len: usize = seg_len / 4;
+    let stride: usize = seg_len - overlap_len;
+    let chunks_total = if total_samples <= seg_len {
+        1
+    } else {
+        1 + (total_samples - seg_len + stride - 1) / stride
+    };
 
-    // Carry-over overlap tail (at most OVERLAP_LEN = 44,100 samples = < 1 MiB)
-    let mut tail_d_l = vec![0.0f32; OVERLAP_LEN];
-    let mut tail_d_r = vec![0.0f32; OVERLAP_LEN];
-    let mut tail_m_l = vec![0.0f32; OVERLAP_LEN];
-    let mut tail_m_r = vec![0.0f32; OVERLAP_LEN];
-    let mut tail_w = vec![0.0f32; OVERLAP_LEN];
+    // Pass 2: O(1)-memory streaming overlap-add
+    let mut stream = StreamingWavReader::open(&input_wav).expect("reopen wav");
+    let mut ring_l: Vec<f32> = Vec::with_capacity(seg_len);
+    let mut ring_r: Vec<f32> = Vec::with_capacity(seg_len);
+    stream.read_frames(seg_len, &mut ring_l, &mut ring_r).expect("initial read");
+
+    // Carry-over overlap tail (at most overlap_len samples = < 2 MiB)
+    let mut tail_d_l = vec![0.0f32; overlap_len];
+    let mut tail_d_r = vec![0.0f32; overlap_len];
+    let mut tail_m_l = vec![0.0f32; overlap_len];
+    let mut tail_m_r = vec![0.0f32; overlap_len];
+    let mut tail_w = vec![0.0f32; overlap_len];
     let mut has_tail = false;
 
     let win = hann_periodic(N_FFT);
     let mut planner = FftPlanner::<f32>::new();
-    let fade_win: Vec<f32> = (0..OVERLAP_LEN)
-        .map(|k| (k as f32) / ((OVERLAP_LEN - 1).max(1) as f32))
+    let fade_win: Vec<f32> = (0..overlap_len)
+        .map(|k| {
+            let t = (k as f64) / ((overlap_len - 1).max(1) as f64);
+            (0.5 * (1.0 - (std::f64::consts::PI * t).cos())) as f32
+        })
         .collect();
 
     let t_inf = Instant::now();
@@ -711,31 +731,80 @@ fn main() {
             break;
         }
 
-        let end = (start + SEG_LEN).min(total_samples);
+        let end = (start + seg_len).min(total_samples);
         let len = end - start;
-        let mut ch_l = vec![0.0f32; SEG_LEN];
-        let mut ch_r = vec![0.0f32; SEG_LEN];
-        for i in 0..len {
-            ch_l[i] = (ring_l[i] - mean) / std;
-            ch_r[i] = (ring_r[i] - mean) / std;
+        let mut ch_l = vec![0.0f32; seg_len];
+        let mut ch_r = vec![0.0f32; seg_len];
+        if is_waveform_mix {
+            for i in 0..len {
+                ch_l[i] = ring_l[i];
+                ch_r[i] = ring_r[i];
+            }
+        } else {
+            for i in 0..len {
+                ch_l[i] = (ring_l[i] - mean) / std;
+                ch_r[i] = (ring_r[i] - mean) / std;
+            }
         }
 
-        let (mag, le) = hdemucs_stft(&ch_l, &ch_r, &win, &mut planner);
-        let mut xt_flat = Vec::with_capacity(2 * SEG_LEN);
-        xt_flat.extend_from_slice(&ch_l);
-        xt_flat.extend_from_slice(&ch_r);
+        let mut raw_d_l = vec![0.0f32; seg_len];
+        let mut raw_d_r = vec![0.0f32; seg_len];
+        let mut raw_m_l = vec![0.0f32; seg_len];
+        let mut raw_m_r = vec![0.0f32; seg_len];
 
-        let xt_tensor = Tensor::from_array(([1usize, 2, SEG_LEN], xt_flat)).unwrap();
-        let mag_tensor = Tensor::from_array(([1usize, 4, N_FREQ, le], mag)).unwrap();
+        if is_waveform_mix {
+            let mut mix_flat = Vec::with_capacity(2 * seg_len);
+            mix_flat.extend_from_slice(&ch_l);
+            mix_flat.extend_from_slice(&ch_r);
+            let mix_tensor = Tensor::from_array(([1usize, 2, seg_len], mix_flat)).unwrap();
+            let outputs = session.run(ort::inputs!["mix" => mix_tensor]).unwrap();
+            if is_roformer_sources {
+                let (_, src_slice) = outputs["sources"].try_extract_tensor::<f32>().unwrap();
+                for i in 0..len {
+                    raw_d_l[i] = src_slice[i];
+                    raw_d_r[i] = src_slice[seg_len + i];
+                    raw_m_l[i] = src_slice[2 * seg_len + i];
+                    raw_m_r[i] = src_slice[3 * seg_len + i];
+                }
+            } else {
+                let (_, stems_slice) = outputs["stems"].try_extract_tensor::<f32>().unwrap();
+                for i in 0..len {
+                    let vl = stems_slice[(3 * 2) * seg_len + i];
+                    let vr = stems_slice[(3 * 2 + 1) * seg_len + i];
+                    raw_d_l[i] = vl;
+                    raw_d_r[i] = vr;
+                    raw_m_l[i] = ch_l[i] - vl;
+                    raw_m_r[i] = ch_r[i] - vr;
+                }
+            }
+        } else {
+            let (mag, le) = hdemucs_stft(&ch_l, &ch_r, &win, &mut planner);
+            let mut xt_flat = Vec::with_capacity(2 * seg_len);
+            xt_flat.extend_from_slice(&ch_l);
+            xt_flat.extend_from_slice(&ch_r);
 
-        let outputs = session.run(ort::inputs!["xt_in" => xt_tensor, "mag_in" => mag_tensor]).unwrap();
-        let (_, x_freq_slice) = outputs["x_freq"].try_extract_tensor::<f32>().unwrap();
-        let (_, xt_out_slice) = outputs["xt_out"].try_extract_tensor::<f32>().unwrap();
-        let x_time = hdemucs_istft(x_freq_slice, le, SEG_LEN, &win, &mut planner);
+            let xt_tensor = Tensor::from_array(([1usize, 2, seg_len], xt_flat)).unwrap();
+            let mag_tensor = Tensor::from_array(([1usize, 4, N_FREQ, le], mag)).unwrap();
 
-        let ov = OVERLAP_LEN.min(len / 2);
+            let outputs = session.run(ort::inputs!["xt_in" => xt_tensor, "mag_in" => mag_tensor]).unwrap();
+            let (_, x_freq_slice) = outputs["x_freq"].try_extract_tensor::<f32>().unwrap();
+            let (_, xt_out_slice) = outputs["xt_out"].try_extract_tensor::<f32>().unwrap();
+            let x_time = hdemucs_istft(x_freq_slice, le, seg_len, &win, &mut planner);
+            for i in 0..len {
+                raw_d_l[i] = x_time[3][0][i] + xt_out_slice[(3 * 2) * seg_len + i];
+                raw_d_r[i] = x_time[3][1][i] + xt_out_slice[(3 * 2 + 1) * seg_len + i];
+                raw_m_l[i] = (x_time[0][0][i] + xt_out_slice[i])
+                    + (x_time[1][0][i] + xt_out_slice[2 * seg_len + i])
+                    + (x_time[2][0][i] + xt_out_slice[4 * seg_len + i]);
+                raw_m_r[i] = (x_time[0][1][i] + xt_out_slice[seg_len + i])
+                    + (x_time[1][1][i] + xt_out_slice[3 * seg_len + i])
+                    + (x_time[2][1][i] + xt_out_slice[5 * seg_len + i]);
+            }
+        }
+
+        let ov = overlap_len.min(len / 2);
         let is_last = end >= total_samples;
-        let emit_len = if is_last { len } else { STRIDE };
+        let emit_len = if is_last { len } else { stride };
 
         for i in 0..emit_len {
             let mut w = 1.0f32;
@@ -745,68 +814,60 @@ fn main() {
                 w = 1.0 - fade_win[i - (len - ov)];
             }
 
-            let d_l = (x_time[3][0][i] + xt_out_slice[(3 * 2) * SEG_LEN + i]) * w;
-            let d_r = (x_time[3][1][i] + xt_out_slice[(3 * 2 + 1) * SEG_LEN + i]) * w;
-            let m_l = ((x_time[0][0][i] + xt_out_slice[i])
-                + (x_time[1][0][i] + xt_out_slice[(2) * SEG_LEN + i])
-                + (x_time[2][0][i] + xt_out_slice[(4) * SEG_LEN + i]))
-                * w;
-            let m_r = ((x_time[0][1][i] + xt_out_slice[SEG_LEN + i])
-                + (x_time[1][1][i] + xt_out_slice[(3) * SEG_LEN + i])
-                + (x_time[2][1][i] + xt_out_slice[(5) * SEG_LEN + i]))
-                * w;
+            let d_l = raw_d_l[i] * w;
+            let d_r = raw_d_r[i] * w;
+            let m_l = raw_m_l[i] * w;
+            let m_r = raw_m_r[i] * w;
 
-            let (acc_dl, acc_dr, acc_ml, acc_mr, acc_w) = if has_tail && i < OVERLAP_LEN {
+            let (acc_dl, acc_dr, acc_ml, acc_mr, acc_w) = if has_tail && i < overlap_len {
                 (tail_d_l[i] + d_l, tail_d_r[i] + d_r, tail_m_l[i] + m_l, tail_m_r[i] + m_r, tail_w[i] + w)
             } else {
                 (d_l, d_r, m_l, m_r, w)
             };
 
             let inv_w = 1.0 / acc_w.max(1e-8);
-            dial_writer.write_sample(acc_dl * inv_w * std + mean).unwrap();
-            dial_writer.write_sample(acc_dr * inv_w * std + mean).unwrap();
-            me_writer.write_sample(acc_ml * inv_w * std + 3.0 * mean).unwrap();
-            me_writer.write_sample(acc_mr * inv_w * std + 3.0 * mean).unwrap();
+            if is_waveform_mix {
+                dial_writer.write_sample(acc_dl * inv_w).unwrap();
+                dial_writer.write_sample(acc_dr * inv_w).unwrap();
+                me_writer.write_sample(acc_ml * inv_w).unwrap();
+                me_writer.write_sample(acc_mr * inv_w).unwrap();
+            } else {
+                dial_writer.write_sample(acc_dl * inv_w * std).unwrap();
+                dial_writer.write_sample(acc_dr * inv_w * std).unwrap();
+                me_writer.write_sample(acc_ml * inv_w * std + mean).unwrap();
+                me_writer.write_sample(acc_mr * inv_w * std + mean).unwrap();
+            }
             samples_written += 1;
         }
 
         if !is_last {
-            // Save [STRIDE .. len] (= OVERLAP_LEN) into tail buffer for next chunk
-            for k in 0..OVERLAP_LEN {
-                let i = STRIDE + k;
+            // Save [stride .. len] (= overlap_len) into tail buffer for next chunk
+            for k in 0..overlap_len {
+                let i = stride + k;
                 let mut w = 1.0f32;
                 if i >= len - ov {
                     w = 1.0 - fade_win[i - (len - ov)];
                 }
-                let d_l = (x_time[3][0][i] + xt_out_slice[(3 * 2) * SEG_LEN + i]) * w;
-                let d_r = (x_time[3][1][i] + xt_out_slice[(3 * 2 + 1) * SEG_LEN + i]) * w;
-                let m_l = ((x_time[0][0][i] + xt_out_slice[i])
-                    + (x_time[1][0][i] + xt_out_slice[(2) * SEG_LEN + i])
-                    + (x_time[2][0][i] + xt_out_slice[(4) * SEG_LEN + i]))
-                    * w;
-                let m_r = ((x_time[0][1][i] + xt_out_slice[SEG_LEN + i])
-                    + (x_time[1][1][i] + xt_out_slice[(3) * SEG_LEN + i])
-                    + (x_time[2][1][i] + xt_out_slice[(5) * SEG_LEN + i]))
-                    * w;
-                tail_d_l[k] = d_l;
-                tail_d_r[k] = d_r;
-                tail_m_l[k] = m_l;
-                tail_m_r[k] = m_r;
+                tail_d_l[k] = raw_d_l[i] * w;
+                tail_d_r[k] = raw_d_r[i] * w;
+                tail_m_l[k] = raw_m_l[i] * w;
+                tail_m_r[k] = raw_m_r[i] * w;
                 tail_w[k] = w;
             }
             has_tail = true;
 
-            // Advance input ring by STRIDE (keep last OVERLAP_LEN, read next STRIDE from disk)
-            ring_l.drain(0..STRIDE);
-            ring_r.drain(0..STRIDE);
-            stream.read_frames(STRIDE, &mut ring_l, &mut ring_r).expect("stream next chunk");
+            // Advance input ring by stride (keep last overlap_len, read next stride from disk)
+            ring_l.drain(0..stride);
+            ring_r.drain(0..stride);
+            stream.read_frames(stride, &mut ring_l, &mut ring_r).expect("stream next chunk");
         }
 
         chunks_completed += 1;
+        eprintln!("KATOR_SEPARATION_PROGRESS {chunks_completed}/{chunks_total}");
         if is_last {
             break;
         }
-        start += STRIDE;
+        start += stride;
     }
 
     let infer_s = t_inf.elapsed().as_secs_f64();

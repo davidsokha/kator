@@ -131,7 +131,7 @@ describe('Remaining editor components localized in Khmer (km)', () => {
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: KM_MESSAGES['captions.importBtn'] })).toBeTruthy();
     expect(screen.getByRole('button', { name: KM_MESSAGES['captions.saveBtn'] })).toBeTruthy();
-    expect(await screen.findByText(KM_MESSAGES['transcript.ocr.legend'])).toBeTruthy();
+    expect(await screen.findByText(KM_MESSAGES['transcript.ocr.areaLabel'])).toBeTruthy();
     expect(screen.getByText(KM_MESSAGES['transcript.emptyTitle'])).toBeTruthy();
   });
 });

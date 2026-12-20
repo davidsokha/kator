@@ -132,7 +132,7 @@ export function ExportDialog({
   );
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browsedFolder, setBrowsedFolder] = useState<string | null>(null);
-  const [pickingFolder, setPickingFolder] = useState(false);
+  const [pickingFile, setPickingFile] = useState(false);
   const [part, setPart] = useState<'whole' | 'range'>('whole');
   const [start, setStart] = useState('0:00.0');
   const [end, setEnd] = useState(() => formatClock(durationSeconds));
@@ -141,6 +141,8 @@ export function ExportDialog({
   const desktopAvailable = isDesktopShell();
 
   const status = exportState?.status ?? 'idle';
+  const [editingAgain, setEditingAgain] = useState(false);
+  const completed = status === 'completed' && !editingAgain;
   const running = status === 'running';
   const pct = Math.max(0, Math.min(100, Math.round((exportState?.progress ?? 0) * 100)));
   const fps = project.fpsNumerator / project.fpsDenominator;
@@ -153,7 +155,11 @@ export function ExportDialog({
     );
   });
 
-  function submit() {
+  const from = part === 'whole' ? 0 : parseClock(start);
+  const to = part === 'whole' ? durationSeconds : parseClock(end);
+  const selectedDuration = from === null || to === null ? 0 : Math.min(to, durationSeconds) - from;
+
+  async function submit() {
     setError(null);
     let range: ExportRange | undefined;
     if (part === 'range') {
@@ -173,33 +179,41 @@ export function ExportDialog({
       }
       range = { startSec, endSec: Math.min(endSec, durationSeconds) };
     }
+    if (desktopAvailable) {
+      setPickingFile(true);
+      try {
+        const picked = await invokeDesktop<[string, string] | null>('pick_export_file', {
+          title: t('export.title'),
+          filename: exportFilename(name || project.projectName) ?? 'Kator.mp4',
+        });
+        if (!picked) return;
+        const [outputDirectory, filename] = picked;
+        const outputFilename = exportFilename(filename);
+        if (!outputFilename || outputFilename !== filename.replace(/\.mp4$/i, '') + '.mp4') {
+          setError(t('export.invalidFilename'));
+          return;
+        }
+        setName(outputFilename);
+        setEditingAgain(false);
+        onExport?.({ outputFilename, outputDirectory, range });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setPickingFile(false);
+      }
+      return;
+    }
     const outputFilename = exportFilename(name) ?? undefined;
     const trimmedLocation = saveLocation.trim();
     const outputDirectory =
       trimmedLocation && trimmedLocation !== defaultExportDirectory ? trimmedLocation : undefined;
     rememberExportLocation(outputDirectory ?? '', defaultExportDirectory);
+    setEditingAgain(false);
     onExport?.({ outputFilename, outputDirectory, range });
   }
 
-  async function chooseFolder() {
+  function chooseFolder() {
     setError(null);
-    if (desktopAvailable) {
-      setPickingFolder(true);
-      try {
-        const folder = await invokeDesktop<string | null>('pick_project_folder', {
-          title: t('native.pickExportFolderTitle'),
-        });
-        if (folder) {
-          setSaveLocation(folder);
-          rememberExportLocation(folder, defaultExportDirectory);
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setPickingFolder(false);
-      }
-      return;
-    }
     if (listFolder) {
       setBrowsedFolder(null);
       setBrowserOpen(true);
@@ -227,9 +241,11 @@ export function ExportDialog({
     <>
       <Modal
         open={open}
-        onClose={onClose}
+        onClose={() => {
+          if (!pickingFile) onClose();
+        }}
         title={t('export.title')}
-        size="sm"
+        size="md"
         className="kator-export-dialog"
         footer={
           running ? (
@@ -246,21 +262,30 @@ export function ExportDialog({
               {durationSeconds <= 0 ? (
                 <p className="kator-export__empty">{t('export.emptyTimeline')}</p>
               ) : null}
-              <Button
-                size="md"
-                variant={status === 'completed' ? 'secondary' : 'export'}
-                disabled={!onExport || durationSeconds <= 0}
-                data-agent-confirm="Exports the timeline to a new MP4 file"
-                onClick={submit}
-              >
-                <DownloadIcon size={16} />
-                {status === 'failed'
-                  ? t('export.retryExport')
-                  : status === 'completed'
-                    ? t('export.exportAgain')
-                    : t('export.action')}
-              </Button>
-              {status === 'completed' && outputFolder ? (
+              {completed ? (
+                <Button
+                  size="md"
+                  variant="secondary"
+                  onClick={() => {
+                    setEditingAgain(true);
+                    setError(null);
+                  }}
+                >
+                  {t('export.exportAgain')}
+                </Button>
+              ) : (
+                <Button
+                  size="md"
+                  variant="export"
+                  disabled={!onExport || durationSeconds <= 0 || pickingFile}
+                  data-agent-confirm="Exports the timeline to a new MP4 file"
+                  onClick={() => void submit()}
+                >
+                  <DownloadIcon size={16} />
+                  {status === 'failed' ? t('export.retryExport') : t('export.action')}
+                </Button>
+              )}
+              {completed && outputFolder ? (
                 <Button variant="primary" size="md" onClick={() => void openExportFolder()}>
                   <FolderOpenIcon size={16} />
                   {t('export.openFolder')}
@@ -271,119 +296,138 @@ export function ExportDialog({
         }
       >
         <div className="kator-export" data-running={running ? 'true' : undefined}>
-          <label className="kator-export__field">
-            <span className="kator-section-label">{t('export.fileName')}</span>
-            <span className="kator-export__filename">
-              <Input
-                ariaLabel={t('export.fileName')}
-                size="md"
-                placeholder={project.projectName}
-                value={name}
-                disabled={running}
-                onValueChange={setName}
-              />
-              {/\.mp4$/i.test(name || project.projectName) ? null : (
-                <span aria-hidden="true">.mp4</span>
-              )}
-            </span>
-          </label>
-          <div className="kator-export__field">
-            <label className="kator-section-label" htmlFor={`${rangeHint}-save-location`}>
-              {t('export.saveLocation')}
-            </label>
-            <span className="kator-export__save-location">
-              <Input
-                id={`${rangeHint}-save-location`}
-                ariaLabel={t('export.saveLocation')}
-                size="md"
-                placeholder={defaultExportDirectory ?? t('export.defaultSaveLocation')}
-                value={saveLocation}
-                disabled={running}
-                onValueChange={setSaveLocation}
-              />
-              <Button
-                size="md"
-                variant="secondary"
-                className="kator-export__choose-folder"
-                disabled={running || pickingFolder || (!desktopAvailable && !listFolder)}
-                onClick={() => void chooseFolder()}
-              >
-                <FolderOpenIcon size={14} />
-                <span>{t('export.chooseFolder')}</span>
-              </Button>
-            </span>
-          </div>
-          <div className="kator-export__field">
-            <span className="kator-section-label">{t('export.rangeLabel')}</span>
-            <Segmented
-              ariaLabel={t('export.partAria')}
-              size="lg"
-              value={part}
-              disabled={running}
-              options={[
-                { value: 'whole', label: t('export.wholeTimeline') },
-                { value: 'range', label: t('export.customRange') },
-              ]}
-              onChange={setPart}
-            />
-          </div>
-          {part === 'range' ? (
-            <div className="kator-export__range" aria-describedby={rangeHint}>
-              {(
-                [
-                  ['start', t('export.start'), t('export.setStartToPlayhead'), start, setStart],
-                  ['end', t('export.end'), t('export.setEndToPlayhead'), end, setEnd],
-                ] as const
-              ).map(([edge, label, playheadTitle, value, set]) => (
-                <label key={edge} className="kator-export__field">
-                  <span className="kator-section-label">{label}</span>
-                  <span className="kator-export__time">
-                    <Input
-                      ariaLabel={t('export.timeAria', { edge: label })}
-                      size="md"
-                      className="kator-num"
-                      value={value}
-                      disabled={running}
-                      onValueChange={set}
-                    />
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={running}
-                      title={playheadTitle}
-                      onClick={() => set(formatClock(playheadSeconds))}
+          {!running && !completed ? (
+            <>
+              {!desktopAvailable ? (
+                <>
+                  {' '}
+                  <label className="kator-export__field">
+                    <span className="kator-section-label">{t('export.fileName')}</span>
+                    <span className="kator-export__filename">
+                      <Input
+                        ariaLabel={t('export.fileName')}
+                        size="md"
+                        placeholder={project.projectName}
+                        value={name}
+                        onValueChange={setName}
+                      />
+                      {/\.mp4$/i.test(name || project.projectName) ? null : (
+                        <span aria-hidden="true">.mp4</span>
+                      )}
+                    </span>
+                  </label>
+                  <div className="kator-export__field">
+                    <div className="kator-export__destination">
+                      <label className="kator-section-label" htmlFor={`${rangeHint}-save-location`}>
+                        {t('export.saveLocation')}
+                      </label>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="kator-export__choose-folder"
+                        disabled={!listFolder}
+                        onClick={() => void chooseFolder()}
+                      >
+                        <FolderOpenIcon size={14} />
+                        <span>{t('export.chooseFolder')}</span>
+                      </Button>
+                    </div>
+                    <span
+                      className="kator-export__save-location"
+                      title={saveLocation || defaultExportDirectory}
                     >
-                      {t('export.atPlayhead')}
-                    </Button>
+                      <Input
+                        id={`${rangeHint}-save-location`}
+                        ariaLabel={t('export.saveLocation')}
+                        size="md"
+                        placeholder={defaultExportDirectory ?? t('export.defaultSaveLocation')}
+                        value={saveLocation}
+                        onValueChange={setSaveLocation}
+                      />
+                    </span>
+                  </div>
+                </>
+              ) : null}
+              <div className="kator-export__field">
+                <span className="kator-section-label">{t('export.rangeLabel')}</span>
+                <Segmented
+                  ariaLabel={t('export.partAria')}
+                  size="lg"
+                  value={part}
+                  options={[
+                    { value: 'whole', label: t('export.wholeTimeline') },
+                    { value: 'range', label: t('export.customRange') },
+                  ]}
+                  onChange={setPart}
+                />
+              </div>
+              {part === 'range' ? (
+                <div className="kator-export__range" aria-describedby={rangeHint}>
+                  {(
+                    [
+                      ['start', t('export.start'), t('export.setStartToPlayhead'), start, setStart],
+                      ['end', t('export.end'), t('export.setEndToPlayhead'), end, setEnd],
+                    ] as const
+                  ).map(([edge, label, playheadTitle, value, set]) => (
+                    <label key={edge} className="kator-export__field">
+                      <span className="kator-section-label">{label}</span>
+                      <span className="kator-export__time">
+                        <Input
+                          ariaLabel={t('export.timeAria', { edge: label })}
+                          size="md"
+                          className="kator-num"
+                          value={value}
+                          onValueChange={set}
+                        />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title={playheadTitle}
+                          onClick={() => set(formatClock(playheadSeconds))}
+                        >
+                          {t('export.atPlayhead')}
+                        </Button>
+                      </span>
+                    </label>
+                  ))}
+                  <span id={rangeHint} className="kator-sr-only">
+                    {t('export.minutesAndSeconds')}
                   </span>
-                </label>
-              ))}
-              <span id={rangeHint} className="kator-sr-only">
-                {t('export.minutesAndSeconds')}
-              </span>
-            </div>
+                </div>
+              ) : null}
+            </>
           ) : null}
-          <dl className="kator-kv-list kator-export__summary">
-            <dt>{t('export.picture')}</dt>
-            <dd className="kator-num">
-              {stage.width} × {stage.height}
-              {isReel ? t('export.verticalTag') : ''}
-            </dd>
-            <dt>{t('export.timeline')}</dt>
-            <dd className="kator-num">
-              {formatTimecode(
-                secondsToRationalTime(
-                  durationSeconds,
-                  project.fpsNumerator,
-                  project.fpsDenominator,
-                  'round',
-                ),
-              )}
-              {` · ${t('header.fpsValue', { fps: Number.isInteger(fps) ? String(fps) : fps.toFixed(2) })}`}
-            </dd>
-            <dt>{t('export.sound')}</dt>
-            <dd>{hasAudio ? t('export.soundIncluded') : t('export.soundNone')}</dd>
-          </dl>
+          {!completed ? (
+            <dl className="kator-export__summary">
+              <div>
+                <dt>{t('export.picture')}</dt>
+                <dd className="kator-num">
+                  {stage.width} × {stage.height}
+                  {isReel ? t('export.verticalTag') : ''}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('export.duration')}</dt>
+                <dd className="kator-num">
+                  {selectedDuration > 0
+                    ? formatTimecode(
+                        secondsToRationalTime(
+                          selectedDuration,
+                          project.fpsNumerator,
+                          project.fpsDenominator,
+                          'round',
+                        ),
+                      )
+                    : '—'}
+                  {` · ${t('header.fpsValue', { fps: Number.isInteger(fps) ? String(fps) : fps.toFixed(2) })}`}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('export.sound')}</dt>
+                <dd>{hasAudio ? t('export.soundIncluded') : t('export.soundNone')}</dd>
+              </div>
+            </dl>
+          ) : null}
           {error ? <InlineError>{error}</InlineError> : null}
           {running ? (
             <div role="status">
@@ -398,7 +442,7 @@ export function ExportDialog({
             <InlineError>{exportErrorText(exportState?.error, locale)}</InlineError>
           ) : null}
           {status === 'cancelled' ? <Notice tone="info">{t('export.cancelled')}</Notice> : null}
-          {status === 'completed' ? (
+          {completed ? (
             <div className="kator-export__result" role="status">
               <StatusBadge tone="success" label={t('export.exported')} />
               {exportState?.fileUrl ? (

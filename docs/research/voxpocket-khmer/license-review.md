@@ -24,3 +24,9 @@ The software repository remains MIT with the upstream notices above for third-pa
 ## Proposed package and remaining decisions
 
 The local draft contains one renamed, byte-identical Q8_0 artifact, README model card, manifest, LICENSE, NOTICE, BENCHMARK.md and SHA256SUMS. No other archive contents are publication inputs. Recheck hashes, applicable notices, upstream rights, output examples and model-card limitations with a human reviewer. Obtain explicit owner approval for the exact artifact and destination before any upload. Author outreach remains a separate decision.
+
+## VoxCPM2 Q8_0 conversion review
+
+[OpenBMB's pinned model card](https://huggingface.co/openbmb/VoxCPM2/blob/7936080b41163874f38610f46f438e2c0757f9fd/README.md) declares Apache-2.0 for the weights. All nine files in the local conversion source matched the pinned repository blobs. The source tree carried no separate LICENSE or NOTICE. The conversion uses the [recorded VoxCPM.cpp revision and procedure](nextgen-khmer-benchmark.md). The resulting single GGUF is 2,637,762,784 bytes with SHA-256 `20bd0220d9be0240ca7f723baf458e16ce8756c8012a7f19ae8f615d1a36c3e3`.
+
+The distribution package includes Apache-2.0, OpenBMB attribution, links to the upstream revision and citation, and a change notice describing the GGUF conversion, Q8_0 quantization and F16 AudioVAE. Only this model and its documentation are in scope. No recordings, voice presets, runtime binaries or reference transcripts are included. This review does not establish voice permissions or production quality acceptance.

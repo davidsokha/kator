@@ -63,6 +63,8 @@ Advanced color grading, native NLE, native playback/compositing engines, mobile 
 | D27 | Baseline | M1 uses FFmpeg and TypeScript only. Local speech recognition and subtitle OCR are separate benchmark-gated research spikes with no dependency until a follow-on ADR; translation needs explicit per-use provider consent ([ADR-M1-01](#adr-m1-01--media-preparation-and-source-transcripts-owner-approved-2026-12-14)) | Research A/B evidence on license, egress, accuracy and reference-hardware cost |
 | D28 | Baseline | Matroska (`.mkv`) video joins the supported media registry in a separate implementation PR before Trial 1A. Container support does not imply codec support: playback stays proxy-first, export stays on verified originals through FFmpeg, multi-audio sources need an explicit stored audio-stream choice, and AVI and MPEG-TS stay deferred ([ADR-M1-02](#adr-m1-02--matroska-mkv-import-owner-approved-2026-12-14)) | Real MKV evidence shows proxy timing, audio sync or export cannot meet the existing gates; Trial 1A footage needs another container |
 | D29 | Baseline | Long-source preview readiness (owner-approved 2026-12-15): an opt-in extended derived-cache profile of 2 GiB on physical storage (the 512 MiB default is kept), an early capacity estimate, and a background proxy-preparation lifecycle with real progress, cancel and retry. Range-based proxies are deferred ([ADR-M1-03](#adr-m1-03--long-source-preview-readiness-owner-approved-2026-12-15)) | A real source that fits neither profile, an unloaded-machine build time that still blocks editing, or evidence that segmented proxies are needed for multi-hour footage |
+| D30 | Baseline | Local AI priorities shift to parallel P0 tracks for ASR (SenseVoiceSmall INT8 Fast / Whisper Large v3 Turbo Accurate) and standalone Khmer voice generation (VoxPocket v6.3 Q8_0, 5-step; Text-to-Speech, Subtitle-to-Speech, Dialogue dubbing) using the existing model manager and task supervisor, targeting a Kator AI Preview build; VoxCPM2 and advanced dubbing automation stay deferred and Stage C3 production acceptance stays separate ([ADR-LA-02](#adr-la-02--asr-and-standalone-khmer-voice-generation-priority-shift-owner-approved-2026-12-17)) | External user testing shows Khmer ASR vs ZH/KO/EN localization demand requires different model priorities, or VoxPocket permissions/quality block experimental testing |
+| D31 | Baseline | Accurate transcription ships whisper.cpp `b5907` as bundled CPU and Vulkan builds with automatic device selection and automatic CPU fallback; no CUDA or cuBLAS is bundled and there is no manual backend setting. The persistent voice worker and a CUDA downloader stay out of production ([ADR-LA-03](#adr-la-03--whisper-cpu-and-vulkan-runtime-with-automatic-gpu-selection-owner-approved-2026-12-18)) | Real-footage or hardware evidence shows Vulkan output differs from CPU, a supported GPU is mis-selected, or the selection rule fails on hardware beyond the one measured laptop |
 
 ## Risk register and unresolved questions
 
@@ -558,3 +560,98 @@ Insertion undo uses `removeClip`. Removal uses the checkpoint restore fallback t
 The agent chat, Server and Providers settings, History, selection label and proposal change list were extracted on 2026-12-16. Their Khmer strings were drafted without native review and are part of the open review item above. Text stored in the project or sent to a provider, provider-reported labels and server messages are not translated by that change.
 
 **Revisit:** when adding a third UI language, adopting an external translation workflow (`.po`/XLIFF), or expanding Phase 0 templates beyond Latin `Inter-SemiBold.ttf`.
+
+## ADR-LA-02 — ASR and standalone Khmer voice generation priority shift (owner-approved 2026-12-17)
+
+**Status:** Owner-approved priority shift (2026-12-17) building on [ADR-LA-01](#adr-la-01--local-ai-editor-ux-design-decisions-owner-approved-2026-12-16), [local model management](local-ai-model-management.md), [task supervision](local-ai-task-supervision.md) and [OCR integration](local-ai-ocr.md). Reuses the existing model manager, single-slot `LocalTaskSupervisor`, `SourceTranscript` review/apply path and revision-aware editing commands; introduces no new orchestration framework, mandatory cloud service or additional model discovery.
+
+**Problem:** Early user interest centers on transcribing videos and testing Khmer voice generation directly, without first setting up a full drama-dubbing workflow, transcript or character roster. OCR has already established model management, worker packaging, task supervision and transcript review.
+
+**Decision:**
+
+- **Revised priority order:**
+  - **P0 (parallel):** Speech-to-text (ASR) and Khmer voice generation (TTS).
+  - **P1:** Speaker identification (following ASR) and dialogue separation (following TTS).
+  - **P2:** OCR qualification (continue opportunistically) and advanced dubbing automation (deferred).
+  - **P3:** Additional model research (closed).
+- **Track A — ASR (Transcript → Transcribe speech):** Support language selection, Fast (`SenseVoiceSmall INT8`, CPU/lower-end) and Accurate (`Whisper Large v3 Turbo`, GPU) modes, optional speaker identification, full-video or selected-range transcription, editable draft timestamps with an explicit review warning while alignment remains unresolved, subtitle application and SRT export.
+- **Track B — Standalone Khmer voice generation:** Support three entry points — **Text to speech** (priority for user testing), **Subtitle to speech**, and **Dialogue dubbing** — with Khmer text input, voice selector, authorized reference audio, voice preview, Generate/Regenerate, Add to timeline and Save WAV. Start with `VoxPocket v6.3 Q8_0` (5-step generation); keep `VoxCPM2` deferred. Allow controlled experimental testing once applicable model and voice permissions are established; keep Stage C3 production acceptance separate.
+- **Parallel 5-PR sequence:**
+  - Track A: PR 1 package native speech worker (`kator-speech-worker`), PR 2 transcription and progress integration, PR 3 Transcript UI and subtitle application, PR 4 real-footage testing, PR 5 speaker identification.
+  - Track B: PR 1 package native VoxPocket runtime, PR 2 speech generation and WAV validation, PR 3 Text-to-Speech UI and voice preview, PR 4 Khmer listener testing, PR 5 subtitle-to-speech integration.
+- **First external testing build (Kator AI Preview):** Three independently usable capabilities — **Transcribe video**, **Generate Khmer voice**, and **Extract burned-in subtitles** — collecting feedback on transcription accuracy/correction effort, Khmer pronunciation/naturalness, voice similarity with authorized references, generation speed, installation difficulty and repeat usage.
+
+**Consequences and open items:** Existing ASR benchmarks cover Chinese, Korean and English; Khmer ASR accuracy is still unestablished. Survey results on whether users primarily want Khmer ASR or Chinese/Korean/English transcription for Khmer localization may adjust Track A model priorities. Stage C3 acceptance, model/voice permissions and hardware qualification remain explicit gates.
+
+**Revisit:** when survey/preview testing resolves Khmer vs ZH/KO/EN ASR demand, or when Track A/B PR 4 evidence is recorded.
+
+## ADR-LA-03 — Whisper CPU and Vulkan runtime with automatic GPU selection (owner-approved 2026-12-18)
+
+**Status:** Owner-approved (2026-12-18) following the [GPU backend research](https://github.com/davidsokha/kator/blob/7df69f58ad1eb61aca72c329c964409f2ed421d0/docs/research/gpu-backends/README.md) and [persistent worker decisions](https://github.com/davidsokha/kator/blob/7df69f58ad1eb61aca72c329c964409f2ed421d0/docs/research/gpu-backends/persistent-worker.md). Narrows the Track A "Accurate (GPU)" wording of [ADR-LA-02](#adr-la-02--asr-and-standalone-khmer-voice-generation-priority-shift-owner-approved-2026-12-17): Accurate mode runs on any machine and uses a GPU only when one is suitable.
+
+**Problem:** The Accurate mode was measured with a CUDA build. Bundling CUDA and cuBLAS makes the installer large, ties acceleration to NVIDIA hardware, and would ask users to pick a backend.
+
+**Decision:**
+
+- Build whisper.cpp `b5907` from its pinned commit as a portable CPU build and a Vulkan build (`pnpm runtime:whisper`) and bundle both under `workers/whisper/`. No CUDA, cuBLAS or Vulkan loader ships; the Vulkan build uses the GPU driver's `vulkan-1.dll`.
+- Select the device automatically. The speech worker probes Vulkan once per server process (`gpu-devices`). Kator prefers the discrete GPU with the most memory, provided it has at least 2 GiB (Whisper Vulkan peaked at 912 MB). Otherwise it uses the lowest-index integrated GPU, which measured 2.1–2.5× faster than the CPU. Otherwise it uses the CPU. Devices below Vulkan 1.2, and CPU, virtual or unknown device kinds, are never selected.
+- If the Vulkan build fails to start or produces invalid output, the same job is retried on the CPU, and Vulkan stays off for the rest of the server process. Cancellation and timeouts are never retried.
+- No manual backend selection in the normal workflow. An explicit `KATOR_WHISPER_CLI_BINARY` override runs as CPU only.
+- The persistent VoxPocket worker stays a separate preview PR until lifecycle and memory safeguards exist. The CUDA downloader is deferred. Voice generation stays CPU-only and experimental.
+
+**Consequences and open items:** The selection rule and the integrated-GPU preference rest on one hybrid laptop (AMD integrated GPU plus RTX 3080 Laptop); broader hardware qualification stays open. A CPU and a Vulkan run produced identical text on one English test clip; real-footage accuracy parity is not yet measured. Shader warm-up (owner decision: run the actual shipped executable) is not implemented yet, so the first Vulkan run is slower: on the integrated GPU, a 10 s clip ran at RTF 1.52 first and 0.89 warm.
+
+**Measured long-form cost (2026-12-18, RTX 3080 Laptop, packaged `b5907` builds, one English test clip, default decoding):**
+
+| Clip | Backend | Process wall | whisper load | Encode | Prompt (previous-window context) | Whisper total |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 10 s | Vulkan (warm) | 3.03 s | 1.05 s | 0.23 s | 0 | 1.66 s |
+| 10 s | CPU | 18.20 s | 0.96 s | 15.85 s | 0 | 17.87 s |
+| 60 s (looped) | Vulkan | 16.67 s | 0.97 s | 0.65 s | 10.55 s (257 runs, 41.1 ms each) | 14.51 s |
+| 60 s (looped) | CPU | 55.70 s | 0.88 s | 48.55 s | 0.71 s (255 runs, 2.8 ms each) | 55.42 s |
+
+The research RTF of 0.035–0.05 is a corpus figure over short single-window FLEURS clips with one model load, which never conditions on a previous window. In a cold, single-file run, the fixed startup (model load and Vulkan initialization, about 2–3 s) dominates a 10 s clip. On audio longer than one 30 s window, Vulkan prompt processing for the previous-window context is about 15× slower per call than on the CPU and dominates. A diagnostic run with `-mc 0` (no previous-window context) took 4.4 s instead of 14.5 s, but that changes decoding and is not adopted without an accuracy comparison. Follow-ups: measure a newer pinned whisper.cpp/ggml Vulkan backend on real long-form footage, and keep one worker process across files instead of reloading the model.
+
+**Revisit:** when hardware beyond the measured laptop shows mis-selection or Vulkan/CPU output differences, or when shader warm-up lands.
+
+## ADR-AL-01 — Asset Library shell and phased asset categories (2026-12-18)
+
+**Status:** Phase 1 shell and information architecture implemented in the editor; later phases remain proposed. The owner-supplied asset-library plan and mockup guide the direction. No server contract, project storage format, provider tool or dependency is added by Phase 1.
+
+**Problem:** The left sidebar was a flat project-media bin at 240–520 px. A reference asset library with a permanent left sub-sidebar would squeeze thumbnails to one column at normal widths, and inventing built-in packs, folders or stock media without storage would replace real project authority with dead UI.
+
+**Decision:**
+
+- Keep the workspace switcher as **Assets | Agent** and place a scrollable horizontal category strip (Media, Voices, Templates, Sounds, Music, Text, Stickers, Filters, Effects, Transitions) with a `»` overflow cue at the top of the library. Media is the default category.
+- Use unified tonal scope pills **Import / Favorites / Library** under the category strip. At container width ≥420 px the scope strip becomes a 104 px left sub-rail; below that it stays horizontal so thumbnails keep their width.
+- Keep project media read-only and authoritative from `WorkspaceProjectView`. Media → Import lists linked project media; Media → Favorites filters favorited project media. Other categories and Media → Library show honest not-available states until real library packs exist. No mock library items are shown.
+- Favorites are a local user preference stored in `localStorage` (`kator.asset-library.favorites`, grouped by project id); toggling a favorite never changes a revision. Folder persistence, drag-to-folder, built-in packs, hover-scrub previews, audio preview playback, OS drag-and-drop and agent library tools remain later phases.
+- Consolidate search, import, filter (All / Video / Image / Audio / Unused), sort and grid/list into one compact, wrapping toolbar. Card-level insert and favorite actions stay siblings of the card button, never nested interactive controls.
+
+**Consequences and open items:** Phase 1 changes layout and accessible names (Media → Assets, Media panel → Asset library), so approved visual baselines require separate owner review. Built-in categories and the Library scope need asset-pack contracts before content is exposed. The local favorites store is per-browser, not synced across machines. The remaining phases need real asset-provider contracts and should add no second timeline or project revision path.
+
+### Local model download scope (2026-12-18)
+
+Extend the [user-initiated model download](local-ai-model-management.md#model-download-amendment) to PP-OCRv6 Small and SenseVoiceSmall INT8 so preview users can install the complete verified packages without assembling nested folders. Keep folder installation and existing acceptance labels. SenseVoice downloads come directly from the upstream conversion repository. This decision does not authorize bundling or mirroring its weights.
+
+### VoxPocket v6.3 download (2026-12-19)
+
+The owner authorized public hosting and direct download of the [v6.3 Q8_0 conversion](https://huggingface.co/kator-app/VoxPocket-Khmer-GGUF) with the Apache-2.0 license, conversion notice and credit to VoxPocket, Ing Muyleang. This covers the exact GGUF in the inventory. The earlier research checkpoint, recordings and voice references remain outside this authorization. The [model manager](local-ai-model-management.md#model-download-amendment) retains consent and checksum verification. Stage C3 remains open.
+
+### VoxCPM2 default and download (2026-12-20)
+
+The owner preferred VoxCPM2 at 10 steps in a listening comparison with VoxPocket and approved its integration. This supersedes D30's deferral of VoxCPM2. Quality and Dub use it when installed. VoxPocket remains available for Fast and Balanced. The owner also authorized public hosting of the exact [Q8_0 conversion](https://huggingface.co/kator-app/VoxCPM2-GGUF/tree/c473db762d5bcc662433b371e5a39dcd3165081e) under Apache-2.0 after the [license review](research/voxpocket-khmer/license-review.md#voxcpm2-q8_0-conversion-review). Recordings and voice references are outside this authorization. The [model manager](local-ai-model-management.md#model-download-amendment) retains consent and checksum verification. Stage C3 remains open, including the missed speed target.
+
+### CUDA voice worker in the packaged runtime (2026-12-20)
+
+The owner asked for the CUDA voice worker to be packaged. This supersedes D31 and [ADR-LA-03](#adr-la-03--whisper-cpu-and-vulkan-runtime-with-automatic-gpu-selection-owner-approved-2026-12-18) for voice generation only. Whisper still ships CPU and Vulkan builds without CUDA. `pnpm runtime:voxpocket` builds the worker from the same pinned source, and packaging verifies and bundles it under `workers/voxpocket/cuda/`. Kator tries CUDA on a suitable NVIDIA GPU, then Vulkan, then CPU.
+
+The worker and its two cuBLAS DLLs add about 635 MB before compression. The DLLs are distributable under Attachment A of the CUDA Toolkit EULA, which is staged beside them. That EULA also sets conditions on Kator's own distribution terms, so the release review in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) must cover it before a public installer ships. Hosted CI has no CUDA Toolkit and builds with `--without-cuda`, so CI installers use Vulkan on NVIDIA GPUs.
+
+### Optional NVIDIA acceleration package (2026-12-20)
+
+The owner approved offering the CUDA voice worker as a [separate package](local-ai-model-management.md#nvidia-acceleration-package) that users add after installation. This lifts the CUDA downloader deferral in ADR-LA-03 for voice generation. The public installer (`pnpm desktop:installer`) leaves CUDA out by default (owner decision, 2026-12-20). `pnpm package:runtime` still bundles it for local desktop development. The owner authorized publishing Kator's worker to [kator-app/kator-cuda-voice-worker](https://huggingface.co/kator-app/kator-cuda-voice-worker). The cuBLAS DLLs are downloaded from NVIDIA instead of being hosted by Kator. The worker links the CUDA runtime statically, which Attachment A of the CUDA EULA lists as distributable. The release review still covers the EULA's other distribution terms.
+
+### Trimmed MinGit and split updates (2026-12-20)
+
+The owner approved trimming the bundled Git and writing a split-update design. The packaged runtime now ships only the MinGit files that local project history needs (`GIT_RUNTIME_PATHS` in `scripts/runtime-cache.mjs`), which lowers Git from about 35 MB to 3 MB compressed. The packaged Git has no network transports, credential manager or shell. Kator also disables Git hooks for its own history, because global user hooks could block checkpoints. The owner then approved the [split-update design](split-update-design.md) and its installer spike, with manual update checks, public GitHub Releases hosting and no Windows code signing certificate before the first public release. The spike passed. Kator has its own update signing key, kept as a secret of the GitHub `release` environment with an offline backup held by the owner. The owner then asked for the in-app updater. Update checks are manual unless the user turns on the startup check. No release is authorized.

@@ -1,3 +1,4 @@
+import type { FullConfig } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,14 +16,7 @@ function requireTool(name: string): string {
   }
 }
 
-/**
- * Prepares one run: checks the pinned capture environment, builds the server launcher and
- * generates the synthetic media outside the Git worktree.
- */
-export default function globalSetup(): void {
-  const ffmpeg = requireTool('ffmpeg');
-  requireTool('ffprobe');
-
+function requireScreenshotFonts(): void {
   let fonts = '';
   try {
     fonts = execFileSync('fc-list', [':', 'family'], { encoding: 'utf8' });
@@ -36,10 +30,18 @@ export default function globalSetup(): void {
       );
     }
   }
+}
+
+export default function globalSetup(config: FullConfig): void {
+  const ffmpeg = requireTool('ffmpeg');
+  requireTool('ffprobe');
+  const smoke = config.metadata['interactionSmoke'] === true;
+  if (!smoke) requireScreenshotFonts();
 
   // The launcher runs from the server's compiled output, like `pnpm kator`.
   execFileSync('pnpm', ['--filter', '@kator/server...', 'build'], {
     cwd: REPO_ROOT,
+    shell: process.platform === 'win32',
     stdio: ['ignore', 'ignore', 'inherit'],
   });
 
@@ -55,7 +57,7 @@ export default function globalSetup(): void {
         node: process.version,
         platform: `${process.platform}-${process.arch}`,
         ffmpeg,
-        fonts: REQUIRED_FONTS,
+        fonts: smoke ? null : REQUIRED_FONTS,
       },
       null,
       2,

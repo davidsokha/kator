@@ -1,6 +1,7 @@
 import { ServerOperationError } from '../project/project-manager.js';
 import {
   KATOR_NATIVE_INSTRUCTIONS,
+  TRANSLATION_INSTRUCTIONS,
   KATOR_NATIVE_TOOLS,
   assertAuthorizedCliInvocation,
   assertSafeAdapterInvocation,
@@ -190,12 +191,37 @@ export class CodexCliAdapter implements ProviderAdapter {
               threadId,
               ...(ctx.model ? { model: ctx.model } : {}),
               ...(effort ? { effort } : {}),
+              ...(ctx.translationOnly
+                ? {
+                    outputSchema: {
+                      type: 'object',
+                      additionalProperties: false,
+                      required: ['cues'],
+                      properties: {
+                        cues: {
+                          type: 'array',
+                          items: {
+                            type: 'object',
+                            additionalProperties: false,
+                            required: ['id', 'captionText', 'spokenText'],
+                            properties: {
+                              id: { type: 'string' },
+                              captionText: { type: 'string' },
+                              spokenText: { type: 'string' },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  }
+                : {}),
               input: [
                 {
                   type: 'text',
-                  text: resumeThreadId
-                    ? ctx.prompt
-                    : `${KATOR_NATIVE_INSTRUCTIONS}\n\n${ctx.prompt}`,
+                  text:
+                    ctx.translationOnly || resumeThreadId
+                      ? ctx.prompt
+                      : `${KATOR_NATIVE_INSTRUCTIONS}\n\n${ctx.prompt}`,
                   text_elements: [],
                 },
               ],
@@ -231,8 +257,12 @@ export class CodexCliAdapter implements ProviderAdapter {
                 {
                   ...threadParams,
                   allowProviderModelFallback: false,
-                  developerInstructions: KATOR_NATIVE_INSTRUCTIONS,
-                  dynamicTools: KATOR_NATIVE_TOOLS.map((tool) => ({ type: 'function', ...tool })),
+                  developerInstructions: ctx.translationOnly
+                    ? TRANSLATION_INSTRUCTIONS
+                    : KATOR_NATIVE_INSTRUCTIONS,
+                  dynamicTools: ctx.translationOnly
+                    ? []
+                    : KATOR_NATIVE_TOOLS.map((tool) => ({ type: 'function', ...tool })),
                 },
                 (result) => {
                   const thread = result['thread'] as Record<string, unknown> | undefined;
@@ -324,8 +354,13 @@ export class CodexCliAdapter implements ProviderAdapter {
             return;
           }
           if (method === 'item/agentMessage/delta') {
-            if (typeof params['delta'] === 'string' && deltas++ < MAX_DELTA_EVENTS) {
-              ctx.emitEvent('assistant.delta', { text: params['delta'].slice(0, 240) });
+            if (
+              typeof params['delta'] === 'string' &&
+              (ctx.translationOnly || deltas++ < MAX_DELTA_EVENTS)
+            ) {
+              ctx.emitEvent('assistant.delta', {
+                text: ctx.translationOnly ? params['delta'] : params['delta'].slice(0, 240),
+              });
             }
             return;
           }
@@ -377,6 +412,7 @@ export class CodexCliAdapter implements ProviderAdapter {
         );
       }
       return buildNativeTurnResult({
+        translationOnly: ctx.translationOnly,
         providerSessionRef: threadId,
         message,
         state,

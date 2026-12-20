@@ -4,12 +4,18 @@ fn main() {
             "pick_media_files",
             "pick_subtitle_file",
             "pick_project_folder",
+            "pick_export_file",
             "open_folder",
             "window_minimize",
             "window_toggle_maximize",
             "window_is_maximized",
             "window_close",
             "window_set_background_color",
+            "update_status",
+            "update_check",
+            "update_download",
+            "update_cancel",
+            "update_install",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

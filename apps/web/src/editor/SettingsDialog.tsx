@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { ModelPicker } from './AgentChatPanel.js';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type {
   LocalModelPackage,
   LocalModelsResponse,
@@ -7,14 +8,16 @@ import type {
   ProviderReasoningOption,
 } from '@kator/contracts';
 import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
+import type { DesktopUpdate } from '../desktop-update.js';
 import { useI18n, type LocalePreference, type MessageKey } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
   CheckIcon,
   CpuIcon,
   DarkThemeIcon,
+  KatorMark,
   LightThemeIcon,
-  PlugsConnectedIcon,
+  ProviderIcon,
   SlidersIcon,
   SystemThemeIcon,
   TerminalIcon,
@@ -22,7 +25,7 @@ import {
 import {
   Button,
   InlineError,
-  Input,
+  LinkButton,
   Modal,
   Notice,
   SearchField,
@@ -34,28 +37,30 @@ import {
 } from '../ui/primitives.js';
 import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
+import { UpdateSettings } from './UpdateSettings.js';
 import { PROVIDER_SUMMARY_KEYS } from './provider-guidance.js';
 
-export type SettingsSectionId = 'general' | 'server' | 'agents' | 'local-ai';
+export type SettingsSectionId = 'general' | 'agents' | 'local-ai' | 'about';
 
 /** Server-backed model management actions surfaced in Settings → Local AI. */
 export interface LocalAiApi {
   readonly list: () => Promise<LocalModelsResponse>;
+  readonly downloadModel?: (modelId: string) => Promise<LocalModelsResponse>;
   readonly importPackage: (modelId: string, sourceDir: string) => Promise<LocalModelsResponse>;
   readonly verify: (modelId: string) => Promise<LocalModelsResponse>;
   readonly remove: (modelId: string) => Promise<LocalModelsResponse>;
   readonly listFolder: ListFolder;
 }
 
-type SettingsGroup = 'Preferences' | 'Connections' | 'Agents';
+type SettingsGroup = 'Preferences' | 'Agents' | 'Resources';
 
 const SETTINGS_GROUP_KEYS: Record<SettingsGroup, MessageKey> = {
   Preferences: 'settings.preferencesGroup',
-  Connections: 'settings.group.connections',
   Agents: 'settings.group.agents',
+  Resources: 'settings.resourcesGroup',
 };
 
-const SETTINGS_GROUPS: readonly SettingsGroup[] = ['Preferences', 'Connections', 'Agents'];
+const SETTINGS_GROUPS: readonly SettingsGroup[] = ['Preferences', 'Agents', 'Resources'];
 
 /**
  * The server connection is not configured here: Kator connects automatically. The Server page
@@ -85,18 +90,19 @@ const SETTINGS_SECTIONS: readonly {
       'local ai offline model install verify remove import folder ocr speech voice storage AI ក្នុងម៉ាស៊ីន ម៉ូដែល',
   },
   {
-    id: 'server',
-    label: 'Server',
-    labelKey: 'settings.section.server',
-    group: 'Connections',
-    terms: 'connection status address local automatic',
-  },
-  {
     id: 'agents',
     label: 'Providers',
     labelKey: 'settings.section.providers',
     group: 'Agents',
     terms: 'agent provider model codex claude mock',
+  },
+  {
+    id: 'about',
+    label: 'About',
+    labelKey: 'settings.section.about',
+    group: 'Resources',
+    terms:
+      'about kator version update license mit privacy github អំពី កំណែ បច្ចុប្បន្នភាព ឯកជនភាព អាជ្ញាប័ណ្ណ',
   },
 ];
 
@@ -120,6 +126,8 @@ export interface AgentSettingsConfig {
   readonly onReasoningChange?: ((effort: string) => void) | undefined;
 }
 
+export type PreviewProxyMode = 'proxy' | 'original';
+
 export interface SettingsDialogProps {
   readonly open: boolean;
   readonly initialSection?: SettingsSectionId | undefined;
@@ -127,10 +135,15 @@ export interface SettingsDialogProps {
   readonly themePreference: ThemePreference;
   readonly resolvedTheme: ResolvedTheme;
   readonly onThemePreferenceChange: (preference: ThemePreference) => void;
+  readonly previewProxyMode?: PreviewProxyMode | undefined;
+  readonly onPreviewProxyModeChange?: ((mode: PreviewProxyMode) => void) | undefined;
   readonly localePreference?: LocalePreference | undefined;
   readonly onLocalePreferenceChange?: ((preference: LocalePreference) => void) | undefined;
+  readonly translationPicker?: import('./use-translation-model.js').TranslationModel;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly localAiApi?: LocalAiApi | undefined;
+  /** Present only in the desktop app. */
+  readonly desktopUpdate?: DesktopUpdate | null | undefined;
 }
 
 function modelSizeLabel(bytes: number): string {
@@ -153,10 +166,14 @@ export function SettingsDialog({
   themePreference,
   resolvedTheme,
   onThemePreferenceChange,
+  previewProxyMode = 'proxy',
+  onPreviewProxyModeChange,
   localePreference: localePreferenceProp,
   onLocalePreferenceChange: onLocalePreferenceChangeProp,
+  translationPicker,
   agentSettings,
   localAiApi,
+  desktopUpdate,
 }: SettingsDialogProps) {
   const {
     t,
@@ -170,6 +187,7 @@ export function SettingsDialog({
 
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(initialSection);
   const [search, setSearch] = useState('');
+  const contentRef = useRef<HTMLDivElement>(null);
 
   const [localModels, setLocalModels] = useState<LocalModelsResponse | null>(null);
   const [modelsLoading, setModelsLoading] = useState(false);
@@ -302,9 +320,41 @@ export function SettingsDialog({
       words.every((word) => `${id} ${terms}`.includes(word)),
   );
 
+  const displayedSection =
+    sections.length === 0 || sections.some((section) => section.id === activeSection)
+      ? activeSection
+      : sections[0]!.id;
+
   function selectSection(section: SettingsSectionId) {
     setActiveSection(section);
     setSearch('');
+    contentRef.current?.scrollTo?.({ top: 0 });
+  }
+
+  function handleNavKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (
+      event.key !== 'ArrowDown' &&
+      event.key !== 'ArrowUp' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    ) {
+      return;
+    }
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('.kator-settings__nav-item'),
+    );
+    const currentIndex = items.indexOf(event.target as HTMLButtonElement);
+    if (items.length === 0 || currentIndex === -1) return;
+    event.preventDefault();
+    const nextIndex =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : event.key === 'ArrowDown'
+            ? (currentIndex + 1) % items.length
+            : (currentIndex - 1 + items.length) % items.length;
+    items[nextIndex]?.focus();
   }
 
   const connectionLabel = agentSettings?.connected
@@ -314,14 +364,6 @@ export function SettingsDialog({
       : t('settings.server.notConnected');
   const provider = agentSettings?.provider ?? null;
   const agentLocked = Boolean(agentSettings?.busyReason);
-  const providerLabel =
-    agentSettings?.providerOptions.find((option) => option.value === provider)?.label ??
-    provider ??
-    'the provider';
-  const selectedModelOption = agentSettings?.modelOptions?.find(
-    (option) => option.id === agentSettings.model,
-  );
-  const reasoningOptions = agentSettings?.reasoningOptions ?? [];
 
   return (
     <>
@@ -345,14 +387,18 @@ export function SettingsDialog({
               }}
             >
               <SearchField
-                size="lg"
+                size="sm"
                 ariaLabel={t('settings.searchLabel')}
                 placeholder={t('settings.searchPlaceholder')}
                 value={search}
                 onValueChange={setSearch}
               />
             </form>
-            <nav className="kator-settings__nav" aria-label={t('settings.sectionsLabel')}>
+            <nav
+              className="kator-settings__nav"
+              aria-label={t('settings.sectionsLabel')}
+              onKeyDown={handleNavKeyDown}
+            >
               {SETTINGS_GROUPS.map((group) => {
                 const groupSections = sections.filter((section) => section.group === group);
                 if (groupSections.length === 0) return null;
@@ -367,15 +413,15 @@ export function SettingsDialog({
                           key={section.id}
                           type="button"
                           className="kator-settings__nav-item"
-                          aria-current={activeSection === section.id ? 'page' : undefined}
+                          aria-current={displayedSection === section.id ? 'page' : undefined}
                           onClick={() => selectSection(section.id)}
                         >
                           {section.id === 'general' ? (
                             <SlidersIcon size={16} />
-                          ) : section.id === 'server' ? (
-                            <PlugsConnectedIcon size={16} />
                           ) : section.id === 'local-ai' ? (
                             <CpuIcon size={16} />
+                          ) : section.id === 'about' ? (
+                            <KatorMark size={16} />
                           ) : (
                             <TerminalIcon size={16} />
                           )}
@@ -410,9 +456,13 @@ export function SettingsDialog({
             </nav>
           </aside>
 
-          <div className="kator-settings__content">
-            {activeSection === 'general' ? (
-              <section className="kator-settings__section" aria-labelledby="kator-settings-general">
+          <div ref={contentRef} className="kator-settings__content">
+            {displayedSection === 'general' ? (
+              <section
+                key="general"
+                className="kator-settings__section"
+                aria-labelledby="kator-settings-general"
+              >
                 <h3 id="kator-settings-general" className="kator-settings__section-title">
                   {t('settings.section.general')}
                 </h3>
@@ -458,45 +508,36 @@ export function SettingsDialog({
                     />
                   </div>
                 </div>
-              </section>
-            ) : null}
-
-            {activeSection === 'server' && agentSettings ? (
-              <section className="kator-settings__section" aria-labelledby="kator-settings-server">
-                <div className="kator-settings__section-header">
-                  <h3 id="kator-settings-server" className="kator-settings__section-title">
-                    {t('settings.section.server')}
-                  </h3>
-                  <StatusBadge
-                    tone={agentSettings.connected ? 'success' : 'neutral'}
-                    label={connectionLabel}
-                  />
-                </div>
-                <div className="kator-settings__group">
-                  <h4 className="kator-settings__group-title">{t('settings.server.groupTitle')}</h4>
-                  <p className="kator-settings__hint">{t('settings.server.hint')}</p>
-                  <div className="kator-settings__row">
-                    <div className="kator-settings__row-copy">
-                      <span className="kator-settings__row-label">
-                        {t('settings.server.address')}
-                      </span>
-                      <span className="kator-muted">
-                        {agentSettings.serverUrl || t('settings.server.notRunning')}
-                      </span>
+                {onPreviewProxyModeChange ? (
+                  <div className="kator-settings__group">
+                    <h4 className="kator-settings__group-title">Playback &amp; scrubbing</h4>
+                    <div className="kator-settings__row">
+                      <div className="kator-settings__row-copy">
+                        <span className="kator-settings__row-label">Preview quality</span>
+                        <span className="kator-muted">
+                          {previewProxyMode === 'proxy'
+                            ? 'Uses 540p preview proxies and scrub thumbnails for smooth editing.'
+                            : 'Plays and scrubs original media directly at full resolution.'}
+                        </span>
+                      </div>
+                      <Segmented
+                        ariaLabel="Preview quality"
+                        size="lg"
+                        fit="content"
+                        value={previewProxyMode}
+                        options={[
+                          { value: 'proxy' as const, label: 'Proxy (fast)' },
+                          { value: 'original' as const, label: 'Full quality' },
+                        ]}
+                        onChange={onPreviewProxyModeChange}
+                      />
                     </div>
                   </div>
-                  {!agentSettings.connected ? (
-                    agentSettings.serverReachable ? (
-                      <p className="kator-settings__hint">{t('settings.server.openProject')}</p>
-                    ) : (
-                      <p className="kator-settings__hint">{t('settings.server.notAnswering')}</p>
-                    )
-                  ) : null}
-                </div>
+                ) : null}
               </section>
             ) : null}
 
-            {activeSection === 'agents' && agentSettings ? (
+            {displayedSection === 'agents' && agentSettings ? (
               <section className="kator-settings__section" aria-labelledby="kator-settings-agents">
                 <div className="kator-settings__section-header">
                   <h3 id="kator-settings-agents" className="kator-settings__section-title">
@@ -515,65 +556,92 @@ export function SettingsDialog({
                       <h4 className="kator-settings__group-title">
                         {t('settings.providers.agentGroup')}
                       </h4>
-                      <div className="kator-settings__row">
-                        <div className="kator-settings__row-copy">
-                          <span className="kator-settings__row-label">
-                            {t('settings.agents.provider')}
-                          </span>
-                          <span className="kator-muted">{t(PROVIDER_SUMMARY_KEYS[provider])}</span>
-                        </div>
-                        <Select
-                          ariaLabel={t('agent.providerAria')}
-                          size="md"
-                          value={provider}
-                          options={agentSettings.providerOptions}
-                          disabled={agentLocked}
-                          onChange={(next) => agentSettings.onProviderChange?.(next)}
-                        />
+                      <div
+                        className="kator-provider-list"
+                        role="radiogroup"
+                        aria-label={t('agent.providerAria')}
+                      >
+                        {agentSettings.providerOptions.map((option) => {
+                          const isActive = option.value === provider;
+                          return (
+                            <div
+                              key={option.value}
+                              className="kator-provider-row"
+                              data-active={isActive ? 'true' : undefined}
+                            >
+                              <span className="kator-provider-row__icon" aria-hidden="true">
+                                <ProviderIcon provider={option.value} size={18} />
+                              </span>
+                              <div className="kator-provider-row__copy">
+                                <div className="kator-provider-row__title">
+                                  <span className="kator-settings__row-label">{option.label}</span>
+                                  {isActive ? (
+                                    <StatusBadge
+                                      tone="success"
+                                      icon={<CheckIcon size={12} />}
+                                      label={t('settings.providers.active')}
+                                    />
+                                  ) : null}
+                                </div>
+                                <span className="kator-provider-row__summary">
+                                  {t(PROVIDER_SUMMARY_KEYS[option.value])}
+                                </span>
+                              </div>
+                              <Button
+                                size="sm"
+                                variant={isActive ? 'secondary' : 'ghost'}
+                                role="radio"
+                                aria-checked={isActive}
+                                disabled={agentLocked || isActive}
+                                onClick={() => agentSettings.onProviderChange?.(option.value)}
+                              >
+                                {isActive
+                                  ? t('settings.providers.active')
+                                  : t('settings.providers.selectBtn')}
+                              </Button>
+                            </div>
+                          );
+                        })}
                       </div>
-                      <label className="kator-field">
-                        <span className="kator-settings__row-label">
-                          {t('settings.agents.model')}
-                        </span>
-                        <Input
-                          ariaLabel={t('settings.agents.model')}
-                          size="md"
-                          value={agentSettings.model}
-                          placeholder={t('agent.model.providerDefault')}
-                          disabled={agentLocked}
-                          onValueChange={(value) => agentSettings.onModelChange?.(value)}
-                        />
-                        <span className="kator-settings__hint">
-                          {provider === 'mock'
-                            ? t('settings.providers.mockModel')
-                            : `${selectedModelOption ? `${selectedModelOption.label} · ` : ''}${t('settings.providers.modelHint', { provider: providerLabel })}`}
-                        </span>
-                      </label>
-                      {reasoningOptions.length > 0 ? (
+                    </div>
+                    {agentSettings.onProviderChange && agentSettings.onModelChange && (
+                      <div className="kator-settings__group">
+                        <h4 className="kator-settings__group-title">
+                          {t('settings.providers.defaults')}
+                        </h4>
                         <div className="kator-settings__row">
-                          <div className="kator-settings__row-copy">
-                            <span className="kator-settings__row-label">
-                              {t('agent.reasoning')}
-                            </span>
-                            <span className="kator-muted">
-                              {t('settings.providers.reasoningHint', { provider: providerLabel })}
-                            </span>
-                          </div>
-                          <Select
-                            ariaLabel={t('agent.reasoning')}
-                            size="md"
-                            value={agentSettings?.reasoningEffort ?? ''}
-                            options={reasoningOptions.map((option) => ({
-                              value: option.id,
-                              label: option.label,
-                            }))}
-                            disabled={agentLocked}
-                            onChange={(next) => agentSettings?.onReasoningChange?.(next)}
+                          <span className="kator-settings__row-label">
+                            {t('settings.providers.agentGroup')}
+                          </span>
+                          <ModelPicker
+                            provider={provider}
+                            providerOptions={agentSettings.providerOptions}
+                            model={agentSettings.model}
+                            modelOptions={agentSettings.modelOptions}
+                            reasoningEffort={agentSettings.reasoningEffort}
+                            onProviderChange={agentSettings.onProviderChange}
+                            onModelChange={agentSettings.onModelChange}
+                            onReasoningChange={agentSettings.onReasoningChange}
+                            isRunning={agentLocked}
                           />
                         </div>
-                      ) : null}
-                    </div>
-                    <p className="kator-settings__hint">{t('settings.providers.applyHint')}</p>
+                        {translationPicker && (
+                          <div className="kator-settings__row">
+                            <span className="kator-settings__row-label">
+                              {t('settings.providers.translation')}
+                            </span>
+                            <ModelPicker
+                              {...translationPicker}
+                              isRunning={agentLocked}
+                              hint={t('settings.providers.translationHint')}
+                            />
+                          </div>
+                        )}
+                        <p className="kator-settings__hint">
+                          {t('settings.providers.defaultsHint')}
+                        </p>
+                      </div>
+                    )}
                     {agentSettings.busyReason ? (
                       <Notice tone="warning">{agentSettings.busyReason}</Notice>
                     ) : null}
@@ -590,7 +658,90 @@ export function SettingsDialog({
               </section>
             ) : null}
 
-            {activeSection === 'local-ai' && localAiApi ? (
+            {displayedSection === 'about' ? (
+              <section className="kator-settings__section" aria-labelledby="kator-settings-about">
+                <div className="kator-settings__section-header">
+                  <h3 id="kator-settings-about" className="kator-settings__section-title">
+                    {t('settings.section.about')}
+                  </h3>
+                </div>
+                <div className="kator-settings__group">
+                  <h4 className="kator-settings__group-title">{t('settings.about.appGroup')}</h4>
+                  <div className="kator-settings__row">
+                    <div className="kator-settings__row-copy">
+                      <span className="kator-settings__row-label">
+                        {t('settings.about.appTitle')}
+                      </span>
+                      <span className="kator-muted">
+                        {desktopUpdate
+                          ? t('settings.about.appVersion', {
+                              version: desktopUpdate.status.currentVersion,
+                            })
+                          : t('settings.about.appDesc')}
+                      </span>
+                    </div>
+                    <KatorMark size={20} />
+                  </div>
+                  <div className="kator-settings__row">
+                    <div className="kator-settings__row-copy">
+                      <span className="kator-settings__row-label">
+                        {t('settings.about.sourceLabel')}
+                      </span>
+                      <span className="kator-muted">{t('settings.about.sourceDesc')}</span>
+                    </div>
+                    <LinkButton
+                      href="https://github.com/davidsokha/kator"
+                      target="_blank"
+                      rel="noreferrer"
+                      size="sm"
+                      variant="secondary"
+                    >
+                      {t('settings.about.viewBtn')}
+                    </LinkButton>
+                  </div>
+                </div>
+                {desktopUpdate ? <UpdateSettings update={desktopUpdate} /> : null}
+                <div className="kator-settings__group">
+                  <h4 className="kator-settings__group-title">{t('settings.about.legalGroup')}</h4>
+                  <div className="kator-settings__row">
+                    <div className="kator-settings__row-copy">
+                      <span className="kator-settings__row-label">
+                        {t('settings.about.privacyLabel')}
+                      </span>
+                      <span className="kator-muted">{t('settings.about.privacyDesc')}</span>
+                    </div>
+                    <LinkButton
+                      href="https://github.com/davidsokha/kator/blob/main/PRIVACY.md"
+                      target="_blank"
+                      rel="noreferrer"
+                      size="sm"
+                      variant="secondary"
+                    >
+                      {t('settings.about.viewBtn')}
+                    </LinkButton>
+                  </div>
+                  <div className="kator-settings__row">
+                    <div className="kator-settings__row-copy">
+                      <span className="kator-settings__row-label">
+                        {t('settings.about.licenseLabel')}
+                      </span>
+                      <span className="kator-muted">{t('settings.about.licenseDesc')}</span>
+                    </div>
+                    <LinkButton
+                      href="https://github.com/davidsokha/kator/blob/main/LICENSE"
+                      target="_blank"
+                      rel="noreferrer"
+                      size="sm"
+                      variant="secondary"
+                    >
+                      {t('settings.about.viewBtn')}
+                    </LinkButton>
+                  </div>
+                </div>
+              </section>
+            ) : null}
+
+            {displayedSection === 'local-ai' && localAiApi ? (
               <section
                 className="kator-settings__section"
                 aria-labelledby="kator-settings-local-ai"
@@ -640,15 +791,56 @@ export function SettingsDialog({
                             data-state={status.state}
                           >
                             <div className="kator-local-model__copy">
-                              <span className="kator-settings__row-label">{pkg.capability}</span>
-                              <span className="kator-local-model__name">{pkg.model}</span>
-                              <span className="kator-settings__hint">
-                                {modelSizeLabel(pkg.totalBytes)} · {pkg.license}
+                              <div className="kator-local-model__title">
+                                <span className="kator-settings__row-label">{pkg.capability}</span>
+                                {installed ? (
+                                  <StatusBadge
+                                    tone="success"
+                                    icon={<CheckIcon size={12} />}
+                                    label={t('settings.localAi.status.installed')}
+                                  />
+                                ) : null}
+                                {invalid ? (
+                                  <StatusBadge
+                                    tone="warning"
+                                    icon={<AlertTriangleIcon size={12} />}
+                                    label={t('settings.localAi.status.needsAttention')}
+                                  />
+                                ) : null}
+                                {unmanaged ? (
+                                  <StatusBadge
+                                    tone="warning"
+                                    icon={<AlertTriangleIcon size={12} />}
+                                    label={t('settings.localAi.status.unmanaged')}
+                                  />
+                                ) : null}
+                                {experimental ? (
+                                  <StatusBadge
+                                    tone="warning"
+                                    label={t('settings.localAi.status.experimental')}
+                                  />
+                                ) : null}
+                                {!installed && !invalid && !unmanaged && !pkg.installable ? (
+                                  <StatusBadge
+                                    tone="neutral"
+                                    label={t('settings.localAi.status.unavailable')}
+                                  />
+                                ) : null}
+                              </div>
+                              <span className="kator-local-model__meta">
+                                <span className="kator-local-model__name">{pkg.model}</span>
+                                {' · '}
+                                {pkg.license}
                                 {pkg.licenseNote ? ` · ${pkg.licenseNote}` : ''}
                               </span>
                               {pkg.distribution === 'unresolved' ? (
                                 <span className="kator-settings__hint">
                                   {t('settings.localAi.unresolvedRights')}
+                                </span>
+                              ) : null}
+                              {pkg.id === 'voxpocket-cuda' ? (
+                                <span className="kator-settings__hint">
+                                  {t('settings.localAi.cudaVoiceHint')}
                                 </span>
                               ) : null}
                               {status.problem ? (
@@ -665,49 +857,9 @@ export function SettingsDialog({
                               ) : null}
                             </div>
                             <div className="kator-local-model__actions">
-                              {installed ? (
-                                <StatusBadge
-                                  tone="success"
-                                  icon={<CheckIcon size={12} />}
-                                  label={t('settings.localAi.status.installed')}
-                                />
-                              ) : null}
-                              {invalid ? (
-                                <StatusBadge
-                                  tone="warning"
-                                  icon={<AlertTriangleIcon size={12} />}
-                                  label={t('settings.localAi.status.needsAttention')}
-                                />
-                              ) : null}
-                              {unmanaged ? (
-                                <StatusBadge
-                                  tone="warning"
-                                  icon={<AlertTriangleIcon size={12} />}
-                                  label={t('settings.localAi.status.unmanaged')}
-                                />
-                              ) : null}
-                              {experimental ? (
-                                <StatusBadge
-                                  tone="warning"
-                                  label={t('settings.localAi.status.experimental')}
-                                />
-                              ) : null}
-                              {!installed && !invalid && !unmanaged && !pkg.installable ? (
-                                <StatusBadge
-                                  tone="neutral"
-                                  label={t('settings.localAi.status.unavailable')}
-                                />
-                              ) : null}
-                              {!installed &&
-                              !invalid &&
-                              !unmanaged &&
-                              pkg.installable &&
-                              !experimental ? (
-                                <StatusBadge
-                                  tone="neutral"
-                                  label={t('settings.localAi.status.notInstalled')}
-                                />
-                              ) : null}
+                              <span className="kator-local-model__size kator-num">
+                                {modelSizeLabel(pkg.totalBytes)}
+                              </span>
                               {installed ? (
                                 <>
                                   <Button
@@ -742,6 +894,32 @@ export function SettingsDialog({
                                   onClick={() => setRemoveTarget(pkg)}
                                 >
                                   {t('settings.localAi.removeFilesBtn')}
+                                </Button>
+                              ) : null}
+                              {canInstall && status.downloadable && localAiApi?.downloadModel ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  data-agent-confirm={
+                                    pkg.id === 'voxpocket-cuda'
+                                      ? 'Downloads this package from Hugging Face and NVIDIA and installs it locally'
+                                      : 'Downloads this model from Hugging Face and installs it locally'
+                                  }
+                                  disabled={Boolean(modelBusy)}
+                                  onClick={() =>
+                                    void runModelAction(
+                                      pkg.id,
+                                      () => localAiApi.downloadModel!(pkg.id),
+                                      t('settings.localAi.installedNotice', { model: pkg.model }),
+                                    )
+                                  }
+                                >
+                                  {t(
+                                    pkg.id === 'voxpocket-cuda'
+                                      ? 'settings.localAi.downloadCudaVoice'
+                                      : 'settings.localAi.downloadModel',
+                                    { size: formatDiskBytes(pkg.downloadBytes ?? pkg.totalBytes) },
+                                  )}
                                 </Button>
                               ) : null}
                               {canInstall ? (

@@ -17,15 +17,17 @@ The check verifies cue and patch hashes, coverage, duration ratios, peak counter
 
 Only reproduce for a defined validation question. Use a short, private, fresh NTFS directory **outside Git** with enough space for model weights, compilation, outputs and Python. Copy this directory's files and [model-manifest.json](../../../docs/research/voxpocket-khmer/model-manifest.json) there. Run all further commands from that directory in PowerShell 7, with Python optimization disabled. Do not run inside the archive or the repository. These commands describe the experiment, not automated installation.
 
+> **Security warning:** The [inventory](stage-b-environment.txt) records the exact versions behind the published results, so it is not updated. Several of them, including Pillow, torch, transformers and fsspec, have known vulnerabilities, some critical. Install them only in an isolated, disposable environment, and load only the pinned model files and fixtures. Never use this list for Kator itself or for new work.
+
 1. Provision Windows x64, Visual Studio 2022 Community with MSVC 19.44.35228, CUDA Toolkit 13.2.78, SM86 and driver 621.01. CMake 3.31.10 and Ninja 1.13.2 are in the Python inventory. The two build scripts assume the default VS installation. Use the recorded GPU for comparable numbers.
-2. Setup requires access to PyPI, PyTorch, GitHub and Hugging Face unless already mirrored. The [inventory](stage-b-requirements.txt) is an environment snapshot, not a hash-locked installer. The historical environment lacked `av` required by qwen-omni-utils. WAV transcription ran successfully. Installing the freeze with normal dependency resolution may add packages. Record any differences. No Python wheels are distributed.
+2. Setup requires access to PyPI, PyTorch, GitHub and Hugging Face unless already mirrored. The [inventory](stage-b-environment.txt) is an environment snapshot, not a hash-locked installer. The historical environment lacked `av` required by qwen-omni-utils. WAV transcription ran successfully. Installing the freeze with normal dependency resolution may add packages. Record any differences. No Python wheels are distributed.
 3. Obtain only the root files named in the manifest under `checkpoint.files` and `asr.files` in local `model/` and `asr/`. Use each listed repo and revision via `https://huggingface.co/<repo>/resolve/<revision>/<filename>`. Do not substitute a numbered training checkpoint. Keep the pinned README files. Only with appropriate authorization, stage the publisher demo's `voices/man-1` and `voices/woman-1` WAV and TXT pairs directly in the run directory, preserving bytes. [Fixture hashes](inputs.csv) cover the published pairs and original mixed-line-ending corpus. The supplied transcripts were used as-is with outer whitespace removed. Other voices constitute a different experiment.
 
 ```powershell
 $env:PYTHONUTF8 = '1'
 uv venv --python 3.11.15
 uv pip install torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128
-uv pip install -r stage-b-requirements.txt
+uv pip install -r stage-b-environment.txt
 uv pip check
 $py = '.venv/Scripts/python.exe'
 & $py inputs.py checkpoint asr fixtures

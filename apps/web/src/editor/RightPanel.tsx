@@ -11,6 +11,7 @@ import {
   ImageIcon,
   ListIcon,
   LockIcon,
+  MicrophoneIcon,
   SlidersIcon,
 } from '../ui/icons.js';
 import { EmptyState, StatusBadge, Tabs, ToggleButton, type TabItem } from '../ui/primitives.js';
@@ -42,6 +43,8 @@ export interface RightPanelProps {
   readonly captionsSlot?: ReactNode | undefined;
   /** The transcript tab appears only when this is given. */
   readonly transcriptSlot?: ReactNode | undefined;
+  /** The standalone Khmer voice tab appears only when this is given. */
+  readonly voiceSlot?: ReactNode | undefined;
   /** Subtitles shown as a wide table rather than a side list. */
   readonly scriptTable?: boolean | undefined;
   readonly onScriptTableChange?: ((open: boolean) => void) | undefined;
@@ -358,6 +361,7 @@ export const RightPanel = memo(function RightPanel({
   reviewSlot,
   captionsSlot,
   transcriptSlot,
+  voiceSlot,
   scriptTable,
   onScriptTableChange,
   onSubmitEdit,
@@ -367,12 +371,24 @@ export const RightPanel = memo(function RightPanel({
   audioTracks,
 }: RightPanelProps) {
   const { t } = useI18n();
-  const rightTabs: readonly TabItem<RightPanelTab>[] = RIGHT_TAB_DEFS.map((def) => ({
-    id: def.id,
-    label: t(def.labelKey),
-    panelId: def.panelId,
-    icon: def.icon,
-  }));
+  const rightTabs: readonly TabItem<RightPanelTab>[] = [
+    ...RIGHT_TAB_DEFS.map((def) => ({
+      id: def.id,
+      label: t(def.labelKey),
+      panelId: def.panelId,
+      icon: def.icon,
+    })),
+    ...(voiceSlot
+      ? [
+          {
+            id: 'voice' as const,
+            label: 'Voice',
+            panelId: 'panel-voice',
+            icon: <MicrophoneIcon size={16} />,
+          },
+        ]
+      : []),
+  ];
   const available = transcriptSlot ? rightTabs : rightTabs.filter((tab) => tab.id !== 'transcript');
   const tabs: readonly TabItem<RightPanelTab>[] = hasReviewableProposal
     ? available.map((tab) => (tab.id === 'review' ? { ...tab, dot: true } : tab))
@@ -448,6 +464,18 @@ export const RightPanel = memo(function RightPanel({
           hidden={activeTab !== 'transcript'}
         >
           {transcriptSlot}
+        </div>
+      ) : null}
+
+      {voiceSlot ? (
+        <div
+          id="panel-voice"
+          role="tabpanel"
+          aria-labelledby="tab-voice"
+          className="kator-tabpanel"
+          hidden={activeTab !== 'voice'}
+        >
+          {voiceSlot}
         </div>
       ) : null}
 

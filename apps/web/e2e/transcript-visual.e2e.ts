@@ -101,6 +101,7 @@ async function openTab(page: Page): Promise<void> {
 }
 
 async function readFile(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'File', exact: true }).click();
   await page.getByRole('button', { name: 'Subtitle file…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Choose a subtitle file' });
   await dialog.getByRole('button', { name: /^visual-subs/ }).click();
@@ -134,6 +135,7 @@ test.describe('transcript tab', () => {
   test('external subtitle file picker', async ({ page }) => {
     await withProject(undefined, async () => {
       await openTab(page);
+      await page.getByRole('button', { name: 'File', exact: true }).click();
       await page.getByRole('button', { name: 'Subtitle file…' }).click();
       const dialog = page.getByRole('dialog', { name: 'Choose a subtitle file' });
       await dialog.getByRole('button', { name: /^visual-subs/ }).click();
@@ -153,6 +155,8 @@ test.describe('transcript tab', () => {
     await withProject(path.join(runDir(), 'visual-streams'), async () => {
       await openEditor(page, { expectProject: false });
       await page.getByRole('tab', { name: 'Transcript' }).click();
+      // Tracks inside the video are listed under the File method.
+      await page.getByRole('button', { name: 'File', exact: true }).click();
       await expect(page.getByText('Track 1 · eng')).toBeVisible();
       await expect(page.getByText('Track 2 · zho')).toBeVisible();
       await blur(page);
@@ -205,7 +209,9 @@ test.describe('transcript tab', () => {
       try {
         await page.reload();
         await page.getByRole('tab', { name: 'Transcript' }).click();
-        await page.getByRole('button', { name: /ep1\.srt/ }).click();
+        // The list item, not its "Delete ep1.srt transcript" button.
+        await page.getByRole('button', { name: /^ep1\.srt/ }).click();
+        await openReview(page);
         await expect(page.getByText(/subtitle file changed or moved/)).toBeVisible();
         await expect(page.getByLabel('Text at 0:00.50')).toBeDisabled();
         await blur(page);

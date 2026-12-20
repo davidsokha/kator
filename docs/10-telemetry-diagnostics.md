@@ -47,7 +47,7 @@ Gate 1 inventories the exact pinned T3 Code, OpenFilm, UI SDK and transitive dep
 | Local edit, playback, rendering, analysis | No application-originated external connections required; offline test after dependencies are installed |
 | Selected remote provider | Explicitly authorized destination and scoped context; no unrelated upload; provider terms/limits disclosed |
 | Dependency installation (development) | Documented developer action; not runtime telemetry |
-| Updates/downloads (later) | Independent documented user setting/action; never project content |
+| App updates | GitHub, only on **Check for updates** or the startup setting (off by default); downloads need a second action; never project content |
 | Support report | Local generation; explicit user sharing |
 | Analytics/crash reporting (later, optional) | Off by default; separate opt-in; no session replay, ads or fingerprinting |
 

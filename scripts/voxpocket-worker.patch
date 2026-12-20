@@ -1,0 +1,189 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index d32db92..e60be9a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -16,9 +16,9 @@ if(NOT CMAKE_BUILD_TYPE)
+ endif()
+ 
+ # Compiler flags
+-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra")
++set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /utf-8 /D_USE_MATH_DEFINES /DNOMINMAX /EHsc /bigobj")
+ set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
+-set(CMAKE_CXX_FLAGS_RELEASE "-O3")
++set(CMAKE_CXX_FLAGS_RELEASE "/O2 /DNDEBUG /MD")
+ 
+ find_package(Threads REQUIRED)
+ 
+@@ -163,3 +163,5 @@ install(TARGETS voxcpm
+ install(DIRECTORY include/voxcpm
+     DESTINATION include
+ )
++
++target_compile_features(voxcpm PUBLIC cxx_std_20)
+diff --git a/examples/voxcpm_tts.cpp b/examples/voxcpm_tts.cpp
+index 3145617..2c13b1c 100644
+--- a/examples/voxcpm_tts.cpp
++++ b/examples/voxcpm_tts.cpp
+@@ -1138,27 +1138,51 @@ PreparedInputs prepare_inputs(const Options& options,
+ 
+     if (!options.reference_audio_path.empty()) {
+         prepared.has_reference_audio = true;
+-        prepared.reference_feat = load_audio_features(options.reference_audio_path,
+-                                                      PaddingMode::Right,
+-                                                      audio_vae,
+-                                                      backend,
+-                                                      patch_size,
+-                                                      feat_dim,
+-                                                      patch_len,
+-                                                      "reference");
++        static std::string cached_reference_key;
++        static std::vector<float> cached_reference_feat;
++        std::error_code ec;
++        const auto sz = std::filesystem::file_size(options.reference_audio_path, ec);
++        const auto mt =
++            std::filesystem::last_write_time(options.reference_audio_path, ec).time_since_epoch().count();
++        const std::string key =
++            options.reference_audio_path + "|" + std::to_string(sz) + "|" + std::to_string(mt);
++        if (ec || key != cached_reference_key || cached_reference_feat.empty()) {
++            cached_reference_feat = load_audio_features(options.reference_audio_path,
++                                                     PaddingMode::Right,
++                                                     audio_vae,
++                                                     backend,
++                                                     patch_size,
++                                                     feat_dim,
++                                                     patch_len,
++                                                     "reference");
++            cached_reference_key = ec ? std::string() : key;
++        }
++        prepared.reference_feat = cached_reference_feat;
+         prepared.reference_audio_length =
+             static_cast<int>(prepared.reference_feat.size() / static_cast<size_t>(patch_size * feat_dim));
+     }
+     if (!options.prompt_audio_path.empty()) {
+         prepared.has_prompt_audio = true;
+-        prepared.prompt_feat = load_audio_features(options.prompt_audio_path,
+-                                                   PaddingMode::Left,
+-                                                   audio_vae,
+-                                                   backend,
+-                                                   patch_size,
+-                                                   feat_dim,
+-                                                   patch_len,
+-                                                   "prompt");
++        static std::string cached_prompt_key;
++        static std::vector<float> cached_prompt_feat;
++        std::error_code ec;
++        const auto sz = std::filesystem::file_size(options.prompt_audio_path, ec);
++        const auto mt =
++            std::filesystem::last_write_time(options.prompt_audio_path, ec).time_since_epoch().count();
++        const std::string key =
++            options.prompt_audio_path + "|" + std::to_string(sz) + "|" + std::to_string(mt);
++        if (ec || key != cached_prompt_key || cached_prompt_feat.empty()) {
++            cached_prompt_feat = load_audio_features(options.prompt_audio_path,
++                                                     PaddingMode::Left,
++                                                     audio_vae,
++                                                     backend,
++                                                     patch_size,
++                                                     feat_dim,
++                                                     patch_len,
++                                                     "prompt");
++            cached_prompt_key = ec ? std::string() : key;
++        }
++        prepared.prompt_feat = cached_prompt_feat;
+         prepared.prompt_audio_length =
+             static_cast<int>(prepared.prompt_feat.size() / static_cast<size_t>(patch_size * feat_dim));
+     }
+@@ -1227,11 +1251,20 @@ PreparedInputs prepare_inputs(const Options& options,
+ }  // namespace
+ }  // namespace voxcpm
+ 
+-int main(int argc, char** argv) {
++#include <codecvt>
++#include <locale>
++int wmain(int argc, wchar_t** wide) {
++    std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> utf8;
++    std::vector<std::string> args;
++    for (int i=0;i<argc;++i) args.push_back(utf8.to_bytes(wide[i]));
++    std::vector<char*> ptrs;
++    for (auto& arg: args) ptrs.push_back(arg.data());
++    ptrs.push_back(nullptr);
++    char** argv=ptrs.data();
+     using namespace voxcpm;
+ 
+     try {
+-        const Options options = parse_args(argc, argv);
++        Options options = parse_args(argc, argv);
+         constexpr int kStreamingPrefixLen = 4;
+         const bool log_memory = env_flag_enabled("VOXCPM_LOG_MEMORY_BREAKDOWN");
+         const bool log_decode_memory = env_flag_enabled("VOXCPM_LOG_DECODE_MEMORY");
+@@ -1275,6 +1308,30 @@ int main(int argc, char** argv) {
+         const int encode_patch_len = patch_size * audio_vae.config().hop_length();
+         const int decode_patch_len = patch_size * audio_vae.config().decode_hop_length();
+ 
++        const bool persistent = env_flag_enabled("KATOR_PERSISTENT");
++        while (true) {
++        if (persistent) {
++            auto field = [](std::string &value) {
++                std::string line;
++                if (!std::getline(std::cin, line)) return false;
++                if (line.empty() || line.size() > 262144 || line.size() % 2 ||
++                    line.find_first_not_of("0123456789abcdef") != std::string::npos) fail("Invalid field");
++                value.clear();
++                for (size_t i = 0; i < line.size(); i += 2)
++                    value.push_back(static_cast<char>(std::stoi(line.substr(i, 2), nullptr, 16)));
++                return true;
++            };
++            if (!field(options.text)) return 0;
++            if (!field(options.prompt_text) || !field(options.prompt_audio_path) ||
++                !field(options.output_path)) return 1;
++            if (env_flag_enabled("KATOR_REFERENCE_ONLY")) {
++                options.reference_audio_path = std::move(options.prompt_audio_path);
++                options.prompt_audio_path.clear();
++                options.prompt_text.clear();
++            }
++            runtime.reset_request_state();
++            backend.reset_request_state();
++        }
+         // Detailed timing breakdown
+         const auto encode_start = std::chrono::steady_clock::now();
+         std::string effective_text = options.text;
+@@ -1330,7 +1387,7 @@ int main(int argc, char** argv) {
+                                          options.cfg_value);
+             }
+ 
+-            std::mt19937 rng(std::random_device{}());
++            std::mt19937 rng(4101);
+             std::vector<float> generated_steps;
+             generated_steps.reserve(static_cast<size_t>(max_len) * patch_size * feat_dim);
+             std::vector<float> noise;
+@@ -1416,6 +1473,7 @@ int main(int argc, char** argv) {
+                     break;
+                 }
+             }
++            if (persistent && stop_step_observed < 0) return 12;
+             decode_progress.finish(static_cast<int>(generated_steps.size() / static_cast<size_t>(patch_size * feat_dim)));
+             if (benchmark_decode_steps > 0 && benchmark_ignore_stop && stop_step_observed >= 0) {
+                 std::cerr << "First stop token was observed at step " << stop_step_observed << ".\n";
+@@ -1553,7 +1611,9 @@ int main(int argc, char** argv) {
+                   << "  Without AudioVAE:        " << rtf_model_only << "\n"
+                   << "  Without AudioVAE Encode: " << rtf_without_encode << "  (model + decode)\n"
+                   << "  Full pipeline:           " << rtf_total << "\n";
+-        return 0;
++        if (!persistent) return 0;
++        std::cout << "KATOR_DONE" << std::endl;
++        }
+     } catch (const std::exception& e) {
+         std::cerr << "Error: " << e.what() << "\n";
+         return 1;
+diff --git a/src/server_common.cpp b/src/server_common.cpp
+index 6542cb4..f64db5e 100644
+--- a/src/server_common.cpp
++++ b/src/server_common.cpp
+@@ -1009,7 +1009,7 @@ SynthesisResult VoxCPMServiceCore::synthesize_locked(const SynthesisRequest& req
+         std::cerr << "[tts] prefill done seq_len=" << seq_len << " attempt=" << (attempt + 1) << "\n";
+         const bool use_output_pool_timeline = should_use_output_pool_timeline(state, has_reference_audio, seq_len);
+ 
+-        std::mt19937 rng(std::random_device{}());
++        std::mt19937 rng(4101);
+         std::vector<float> generated_steps;
+         if (!use_output_pool_timeline) {
+             generated_steps.reserve(static_cast<size_t>(max_len) * patch_size_value * feat_dim_value);

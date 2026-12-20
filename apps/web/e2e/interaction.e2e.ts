@@ -132,12 +132,12 @@ test.describe('keyboard editing', () => {
     await clip(page, 'bars a').click();
     await seek(page, 1);
 
-    const search = page.getByRole('searchbox', { name: 'Search media' });
+    const search = page.getByRole('searchbox', { name: 'Search assets' });
     await search.click();
     await page.keyboard.type('s.[]');
     await expect(search).toHaveValue('s.[]');
     // "[" and "]" would collapse the side panels; "s" would split; "." would nudge.
-    await expect(page.getByRole('complementary', { name: 'Media panel' })).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Asset library' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Toggle inspector panel' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -225,7 +225,7 @@ test('collapses the sidebar without leaving space or remounting the preview', as
   expect(headerPositions).toEqual([...headerPositions].sort((a, b) => a - b));
   await divider.focus();
   await divider.press('ArrowRight');
-  await expect(page.getByRole('tab', { name: 'Media' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Assets' })).toHaveAttribute('aria-selected', 'true');
   const openWidth = (await page.locator('.kator-workspace-sidebar').boundingBox())!.width;
   await page.getByRole('tab', { name: 'Agent' }).click();
   const preview = await page.locator('.kator-center-column').elementHandle();

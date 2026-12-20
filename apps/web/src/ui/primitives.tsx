@@ -7,6 +7,7 @@ import {
   type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
   type CSSProperties,
+  type HTMLAttributes,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -52,9 +53,10 @@ import {
   SelectValue as UiSelectValue,
 } from '@ui-sdk/react/select';
 import { Tabs as UiTabs, TabsList as UiTabsList, TabsTab as UiTabsTab } from '@ui-sdk/react/tabs';
+import { Switch as UiSwitch, SwitchThumb as UiSwitchThumb } from '@ui-sdk/react/switch';
 import { Toggle as UiToggle } from '@ui-sdk/react/toggle';
 import { useI18n } from '../i18n/index.js';
-import { CheckIcon, ChevronDownIcon, CloseIcon, SearchIcon } from './icons.js';
+import { CheckIcon, ChevronDownIcon, CloseIcon, MinusIcon, PlusIcon, SearchIcon } from './icons.js';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'export';
 export type ButtonSize = 'sm' | 'md' | 'lg';
@@ -369,21 +371,128 @@ export function SplitHandle({
 }
 
 export type StatusTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info';
+export type ChipVariant = 'bold' | 'subtle' | 'caption';
+export type ChipTone = StatusTone | 'soft' | 'gray' | 'overlay';
+
+export function chipClassName(
+  variant: ChipVariant = 'bold',
+  tone: ChipTone = 'neutral',
+  className?: string,
+): string {
+  return [
+    'kator-chip',
+    `kator-chip--${variant}`,
+    tone === 'neutral' ? '' : `kator-chip--${tone}`,
+    className,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+export interface ChipProps extends HTMLAttributes<HTMLSpanElement> {
+  readonly variant?: ChipVariant | undefined;
+  readonly tone?: ChipTone | undefined;
+  readonly icon?: ReactNode | undefined;
+  readonly children: ReactNode;
+}
+
+/** Compact label, value, or tag chip sharing the badge palette and radius. */
+export function Chip({
+  variant = 'bold',
+  tone = 'neutral',
+  icon,
+  className,
+  children,
+  ...rest
+}: ChipProps) {
+  return (
+    <span className={chipClassName(variant, tone, className)} {...rest}>
+      {icon ?? null}
+      {children}
+    </span>
+  );
+}
+
+export interface ChipButtonProps extends Omit<
+  ToggleButtonProps,
+  'variant' | 'size' | 'pressed' | 'onPressedChange'
+> {
+  readonly pressed: boolean;
+  readonly onPressedChange?: ((pressed: boolean) => void) | undefined;
+  readonly tone?: ChipTone | undefined;
+}
+
+/** Interactive filter chip built on the shared toggle primitive. */
+export function ChipButton({
+  pressed,
+  onPressedChange,
+  tone = 'neutral',
+  className,
+  children,
+  disabled,
+  style,
+  onClick,
+  value: _value,
+  defaultValue: _defaultValue,
+  type: _type,
+  onChange: _onChange,
+  onSelect: _onSelect,
+  ...rest
+}: ChipButtonProps) {
+  const classes = [
+    'kator-chip',
+    'kator-chip--bold',
+    'kator-chip--button',
+    tone === 'neutral' ? '' : `kator-chip--${tone}`,
+    className,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return (
+    <UiToggle
+      pressed={pressed}
+      className={classes}
+      {...(disabled !== undefined ? { disabled } : {})}
+      {...(style !== undefined ? { style } : {})}
+      {...(onClick ? { onClick } : {})}
+      onPressedChange={(nextPressed, details) => {
+        onPressedChange?.(nextPressed);
+        if (details.source === 'agent' && !onPressedChange) {
+          onClick?.({} as MouseEvent<HTMLButtonElement>);
+        }
+      }}
+      {...rest}
+    >
+      {children}
+    </UiToggle>
+  );
+}
 
 export interface StatusBadgeProps {
   readonly tone?: StatusTone;
   readonly label: string;
   readonly icon?: ReactNode | undefined;
+  readonly variant?: ChipVariant | undefined;
+  readonly className?: string | undefined;
 }
 
 /** Semantic status indicator combining text label, optional icon glyph, and tonal surface. */
-export function StatusBadge({ tone = 'neutral', label, icon }: StatusBadgeProps) {
-  const toneClass = tone === 'neutral' ? '' : `kator-badge--${tone}`;
+export function StatusBadge({
+  tone = 'neutral',
+  label,
+  icon,
+  variant = 'bold',
+  className,
+}: StatusBadgeProps) {
   return (
-    <span className={`kator-badge ${toneClass}`.trim()}>
-      {icon ?? null}
-      <span>{label}</span>
-    </span>
+    <Chip
+      variant={variant}
+      tone={tone}
+      icon={icon}
+      className={['kator-badge', className].filter(Boolean).join(' ')}
+    >
+      {label}
+    </Chip>
   );
 }
 
@@ -658,13 +767,13 @@ export function NumberInput({
               aria-label={t('common.decreaseValue', { label: ariaLabel })}
               className="kator-number-input__step"
             >
-              -
+              <MinusIcon size={12} />
             </UiNumberInputDecrement>
             <UiNumberInputIncrement
               aria-label={t('common.increaseValue', { label: ariaLabel })}
               className="kator-number-input__step"
             >
-              +
+              <PlusIcon size={12} />
             </UiNumberInputIncrement>
           </>
         ) : null}
@@ -768,14 +877,22 @@ export function Modal({
   footer,
 }: ModalProps) {
   const { t } = useI18n();
+  // Native modal inertness blocks even the exposed frameless window controls.
+  const hasTitlebar =
+    typeof document !== 'undefined' && !!document.querySelector('.kator-editor-header--desktop');
   return (
     <UiDialog
       open={open}
+      modal={hasTitlebar ? 'trap-focus' : true}
+      closeOnOutsidePress={!hasTitlebar}
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
     >
-      <UiDialogBackdrop className="kator-modal__backdrop" />
+      <UiDialogBackdrop
+        className="kator-modal__backdrop"
+        onClick={hasTitlebar ? onClose : undefined}
+      />
       <UiDialogContent
         className={['kator-modal', `kator-modal--${size}`, className].filter(Boolean).join(' ')}
       >
@@ -814,6 +931,8 @@ export interface RangeFieldProps {
   readonly step: number;
   readonly unit?: string | undefined;
   readonly disabled?: boolean | undefined;
+  /** Show tick marks along the track and snap typed/dragged values to step increments. */
+  readonly showTicks?: boolean | undefined;
   /** Called while dragging or typing, for a preview that saves nothing. */
   readonly onChange: (value: number) => void;
   /** Called once when the person lets go. */
@@ -832,6 +951,7 @@ export function RangeField({
   step,
   unit = '',
   disabled = false,
+  showTicks = false,
   onChange,
   onCommit,
 }: RangeFieldProps) {
@@ -840,6 +960,12 @@ export function RangeField({
   const [typed, setTyped] = useState<string | null>(null);
   const clamp = (next: number) => Math.min(max, Math.max(min, next));
   const digits = step < 1 ? (step < 0.1 ? 2 : 1) : 0;
+  const snap = (next: number) => {
+    const clamped = clamp(next);
+    if (!showTicks || step <= 0) return clamped;
+    const snapped = min + Math.round((clamped - min) / step) * step;
+    return Number(clamp(snapped).toFixed(digits));
+  };
   const commit = () => {
     if (pending.current === null) return;
     const next = pending.current;
@@ -850,34 +976,63 @@ export function RangeField({
     if (typed === null) return;
     const next = Number(typed);
     setTyped(null);
-    if (typed.trim() && Number.isFinite(next) && clamp(next) !== value) onCommit(clamp(next));
+    if (typed.trim() && Number.isFinite(next)) {
+      const target = snap(next);
+      if (target !== value) onCommit(target);
+    }
   };
+  const tickValues =
+    showTicks && max > min && step > 0 && Math.floor((max - min) / step) <= 20
+      ? Array.from({ length: Math.floor((max - min) / step) + 1 }, (_, index) =>
+          Number((min + index * step).toFixed(digits)),
+        )
+      : [];
+  const pct = max > min ? ((clamp(value) - min) / (max - min)) * 100 : 0;
+  const slider = (
+    <input
+      type="range"
+      className="kator-scrub-slider"
+      aria-label={label}
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      disabled={disabled}
+      style={
+        {
+          '--kator-slider-pct': `${String(pct)}%`,
+        } as CSSProperties
+      }
+      onChange={(event) => {
+        const next = snap(Number(event.target.value));
+        pending.current = next;
+        onChange(next);
+      }}
+      onPointerUp={commit}
+      onKeyUp={commit}
+      onBlur={commit}
+    />
+  );
   return (
     <div className="kator-range-field">
       <span className="kator-range-field__label">{label}</span>
-      <input
-        type="range"
-        className="kator-scrub-slider"
-        aria-label={label}
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        disabled={disabled}
-        style={
-          {
-            '--kator-slider-pct': `${String(((value - min) / (max - min)) * 100)}%`,
-          } as CSSProperties
-        }
-        onChange={(event) => {
-          const next = Number(event.target.value);
-          pending.current = next;
-          onChange(next);
-        }}
-        onPointerUp={commit}
-        onKeyUp={commit}
-        onBlur={commit}
-      />
+      {tickValues.length > 0 ? (
+        <div className="kator-range-field__slider-wrap">
+          <div className="kator-range-field__ticks" aria-hidden="true">
+            {tickValues.map((tick) => (
+              <span
+                key={tick}
+                className="kator-range-field__tick"
+                data-active={tick <= value || undefined}
+                style={{ left: `${String(((tick - min) / (max - min)) * 100)}%` }}
+              />
+            ))}
+          </div>
+          {slider}
+        </div>
+      ) : (
+        slider
+      )}
       <span className="kator-field-box">
         <input
           className="kator-num"
@@ -912,10 +1067,11 @@ export interface NumberFieldProps {
   readonly step?: number | undefined;
   readonly unit?: string | undefined;
   readonly disabled?: boolean | undefined;
+  readonly onChange?: ((value: number) => void) | undefined;
   readonly onCommit: (value: number) => void;
 }
 
-/** A number with its name inside the field. Arrow keys step it; Enter or leaving it saves. */
+/** A number with its name inside the field. Drag the label, use Arrow keys, or type to change. */
 export function NumberField({
   label,
   ariaLabel,
@@ -929,8 +1085,10 @@ export function NumberField({
   step = 1,
   unit,
   disabled,
+  onChange,
   onCommit,
 }: NumberFieldProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
   const shown = value.toFixed(digits);
   const clamp = (next: number) => Math.min(max, Math.max(min, next));
@@ -940,12 +1098,57 @@ export function NumberField({
     setTyped(null);
     if (typed.trim() && typed !== shown && Number.isFinite(next)) onCommit(clamp(next));
   };
+  const startScrub = (event: PointerEvent<HTMLSpanElement>) => {
+    if (disabled || event.button !== 0) return;
+    event.preventDefault();
+    const target = event.currentTarget;
+    target.setPointerCapture?.(event.pointerId);
+    const startX = event.clientX;
+    const parsed = Number(typed ?? shown);
+    const startVal = Number.isFinite(parsed) ? parsed : value;
+    let moved = false;
+    let latest = startVal;
+    const onMove = (moveEvent: globalThis.PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      if (!moved && Math.abs(dx) < 2) return;
+      moved = true;
+      const multiplier = moveEvent.shiftKey ? 10 : moveEvent.altKey ? 0.1 : 1;
+      const next = Number(clamp(startVal + Math.round(dx / 2) * step * multiplier).toFixed(digits));
+      if (next !== latest) {
+        latest = next;
+        setTyped(next.toFixed(digits));
+        onChange?.(next);
+      }
+    };
+    const onEnd = () => {
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onEnd);
+      target.removeEventListener('pointercancel', onEnd);
+      if (target.hasPointerCapture?.(event.pointerId)) {
+        target.releasePointerCapture(event.pointerId);
+      }
+      if (moved) {
+        setTyped(null);
+        if (latest !== value) onCommit(latest);
+      } else {
+        inputRef.current?.focus();
+      }
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onEnd);
+    target.addEventListener('pointercancel', onEnd);
+  };
   return (
     <label className="kator-field-box">
-      <span className="kator-field-box__note" aria-hidden="true">
+      <span
+        className="kator-field-box__note kator-field-box__scrub"
+        aria-hidden="true"
+        onPointerDown={startScrub}
+      >
         {label}
       </span>
       <input
+        ref={inputRef}
         className="kator-num"
         inputMode={inputMode}
         aria-label={ariaLabel}
@@ -972,6 +1175,24 @@ export function NumberField({
   );
 }
 
+export interface FieldProps {
+  readonly label?: string | undefined;
+  readonly hint?: ReactNode | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}
+
+/** A form row: a quiet label above its control, with an optional hint below. */
+export function Field({ label, hint, className, children }: FieldProps) {
+  return (
+    <div className={['kator-field', className].filter(Boolean).join(' ')}>
+      {label ? <span className="kator-field__label">{label}</span> : null}
+      {children}
+      {hint ? <p className="kator-field__hint">{hint}</p> : null}
+    </div>
+  );
+}
+
 export interface SwitchFieldProps {
   readonly label: string;
   readonly checked: boolean;
@@ -988,6 +1209,23 @@ export function CheckField({ label, checked, disabled, onChange }: SwitchFieldPr
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
       />
+      <span>{label}</span>
+    </label>
+  );
+}
+
+/** Accessible on/off switch backed by @ui-sdk/react Switch. */
+export function SwitchField({ label, checked, disabled, onChange }: SwitchFieldProps) {
+  return (
+    <label className="kator-switch-field">
+      <UiSwitch
+        className="kator-switch"
+        checked={checked}
+        {...(disabled !== undefined ? { disabled } : {})}
+        onCheckedChange={(nextChecked) => onChange(nextChecked)}
+      >
+        <UiSwitchThumb className="kator-switch__thumb" />
+      </UiSwitch>
       <span>{label}</span>
     </label>
   );
@@ -1227,10 +1465,12 @@ export interface PopoverProps {
   readonly triggerSize?: ButtonSize | undefined;
   readonly triggerClassName?: string | undefined;
   readonly triggerDisabled?: boolean | undefined;
+  readonly onTriggerClick?: (() => void) | undefined;
+  readonly openOnHover?: boolean | undefined;
   readonly ariaLabel: string;
   readonly width?: number | undefined;
   readonly side?: 'top' | 'bottom' | undefined;
-  readonly align?: 'start' | 'center' | undefined;
+  readonly align?: 'start' | 'center' | 'end' | undefined;
   readonly className?: string | undefined;
   readonly children: ReactNode;
 }
@@ -1251,6 +1491,8 @@ export function Popover({
   triggerSize = 'sm',
   triggerClassName,
   triggerDisabled = false,
+  onTriggerClick,
+  openOnHover = false,
   ariaLabel,
   width = 280,
   side = 'top',
@@ -1262,6 +1504,24 @@ export function Popover({
   const popoverId = id ?? generatedId;
   const anchorRef = useRef<HTMLSpanElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const cancelHoverClose = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const scheduleHoverClose = () => {
+    cancelHoverClose();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      onOpenChange(false);
+    }, 140);
+  };
+
+  useEffect(() => cancelHoverClose, []);
   const wasOpenRef = useRef(false);
   const outsidePointerCloseRef = useRef(false);
   const selectOpenAtEscapeRef = useRef(false);
@@ -1269,18 +1529,42 @@ export function Popover({
 
   useLayoutEffect(() => {
     if (!open) return;
+    let rafId = 0;
+    const applyStyle = (next: CSSProperties) => {
+      setFloatingStyle((prev) =>
+        prev.width === next.width &&
+        prev.left === next.left &&
+        prev.top === next.top &&
+        prev.bottom === next.bottom &&
+        prev.maxHeight === next.maxHeight
+          ? prev
+          : next,
+      );
+    };
     function updatePosition() {
-      const rect = anchorRef.current?.getBoundingClientRect();
+      const anchor = anchorRef.current;
+      const trigger = align === 'end' ? anchor?.querySelector('button') : anchor;
+      const rect = trigger?.getBoundingClientRect();
       if (!rect || (rect.width === 0 && rect.height === 0)) return;
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 800;
-      const rawLeft = align === 'center' ? rect.left + rect.width / 2 - width / 2 : rect.left;
+      const rawLeft =
+        align === 'end'
+          ? rect.right - width
+          : align === 'center'
+            ? rect.left + rect.width / 2 - width / 2
+            : rect.left;
       const left = Math.min(Math.max(8, rawLeft), Math.max(8, vw - width - 8));
       const preferTop =
-        side === 'top' ? rect.top >= 280 || rect.top >= vh - rect.bottom : rect.bottom + 280 > vh;
+        side === 'top'
+          ? rect.top >= (align === 'end' ? 154 : 280) || rect.top >= vh - rect.bottom
+          : rect.bottom + 280 > vh;
       if (preferTop) {
-        const bottom = Math.min(Math.max(8, vh - rect.top + 6), Math.max(8, vh - 16));
-        setFloatingStyle({
+        const bottom = Math.min(
+          Math.max(8, vh - rect.top + (align === 'end' ? 4 : 6)),
+          Math.max(8, vh - 16),
+        );
+        applyStyle({
           width: `${width}px`,
           left: `${left}px`,
           bottom: `${bottom}px`,
@@ -1288,7 +1572,7 @@ export function Popover({
         });
       } else {
         const top = Math.max(8, rect.bottom + 6);
-        setFloatingStyle({
+        applyStyle({
           width: `${width}px`,
           left: `${left}px`,
           top: `${top}px`,
@@ -1296,12 +1580,21 @@ export function Popover({
         });
       }
     }
+    const scheduleUpdate = () => {
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        updatePosition();
+      });
+    };
     updatePosition();
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    window.addEventListener('scroll', scheduleUpdate, { passive: true, capture: true });
     const observer =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => updatePosition()) : null;
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleUpdate) : null;
     if (observer && anchorRef.current) {
+      const trigger = anchorRef.current.querySelector('button');
+      if (trigger) observer.observe(trigger);
       let node: HTMLElement | null = anchorRef.current;
       while (node && node !== document.body) {
         observer.observe(node);
@@ -1309,8 +1602,9 @@ export function Popover({
       }
     }
     return () => {
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, true);
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', scheduleUpdate);
+      window.removeEventListener('scroll', scheduleUpdate, { capture: true });
       observer?.disconnect();
     };
   }, [align, open, side, width]);
@@ -1318,6 +1612,7 @@ export function Popover({
   useEffect(() => {
     const wasOpen = wasOpenRef.current;
     wasOpenRef.current = open;
+    if (openOnHover) return;
     if (!wasOpen && open) {
       outsidePointerCloseRef.current = false;
       const firstControl = contentRef.current?.querySelector<HTMLElement>(
@@ -1332,7 +1627,7 @@ export function Popover({
         if (triggerBtn?.isConnected) triggerBtn.focus();
       }
     }
-  }, [open]);
+  }, [open, openOnHover]);
 
   useEffect(() => {
     if (!open) return;
@@ -1350,6 +1645,10 @@ export function Popover({
       selectOpenAtEscapeRef.current = Boolean(
         document.querySelector('.kator-select-menu[data-open]'),
       );
+      // Dismiss the nested popup before the dialog handles Escape.
+      if (contentRef.current?.closest('.kator-modal') && !selectOpenAtEscapeRef.current) {
+        handleKeyDown(event);
+      }
     }
     function handleKeyDown(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape') return;
@@ -1378,8 +1677,43 @@ export function Popover({
     };
   }, [onOpenChange, open]);
 
+  const handleBlur = (nextTarget: EventTarget | null) => {
+    if (!openOnHover) return;
+    const node = nextTarget instanceof Node ? nextTarget : null;
+    if (node && (anchorRef.current?.contains(node) || contentRef.current?.contains(node))) {
+      return;
+    }
+    scheduleHoverClose();
+  };
+
   return (
-    <span ref={anchorRef} className="kator-popover-anchor">
+    <span
+      ref={anchorRef}
+      className="kator-popover-anchor"
+      onPointerEnter={
+        openOnHover
+          ? () => {
+              if (triggerDisabled) return;
+              cancelHoverClose();
+              onOpenChange(true);
+            }
+          : undefined
+      }
+      onPointerLeave={openOnHover ? scheduleHoverClose : undefined}
+      onFocus={
+        openOnHover
+          ? (event) => {
+              if (triggerDisabled) return;
+              if (!(event.target instanceof Element) || !event.target.matches(':focus-visible')) {
+                return;
+              }
+              cancelHoverClose();
+              onOpenChange(true);
+            }
+          : undefined
+      }
+      onBlur={openOnHover ? (event) => handleBlur(event.relatedTarget) : undefined}
+    >
       <Button
         size={triggerSize}
         variant={triggerVariant}
@@ -1389,7 +1723,7 @@ export function Popover({
         aria-controls={open ? popoverId : undefined}
         title={triggerTitle}
         disabled={triggerDisabled}
-        onClick={() => onOpenChange(!open)}
+        onClick={() => (onTriggerClick ? onTriggerClick() : onOpenChange(!open))}
       >
         {triggerLabel}
       </Button>
@@ -1402,10 +1736,14 @@ export function Popover({
               role="dialog"
               aria-label={ariaLabel}
               style={floatingStyle}
+              onPointerEnter={openOnHover ? cancelHoverClose : undefined}
+              onPointerLeave={openOnHover ? scheduleHoverClose : undefined}
+              onBlur={openOnHover ? (event) => handleBlur(event.relatedTarget) : undefined}
             >
               {children}
             </div>,
-            document.body,
+            // A body portal sits below the dialog's top layer, outside its focus scope.
+            anchorRef.current?.closest('.kator-modal') ?? document.body,
           )
         : null}
     </span>

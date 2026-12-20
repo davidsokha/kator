@@ -9,7 +9,12 @@ import type {
   LocalModelsResponse,
   LocalTaskStatus,
   LocalTasksResponse,
+  AsrMode,
+  AsrRange,
+  AsrReadiness,
   OcrReadiness,
+  TtsGenerationResult,
+  TtsReadiness,
   OcrRegion,
   OcrSampleResult,
   PermissionRequestRecord,
@@ -243,7 +248,8 @@ export interface TranscriptSummary {
   readonly origin:
     | { readonly kind: 'external-file'; readonly format: string; readonly sourceName: string }
     | { readonly kind: 'embedded'; readonly streamIndex: number; readonly codecName: string }
-    | { readonly kind: 'ocr'; readonly engine: string };
+    | { readonly kind: 'ocr'; readonly engine: string }
+    | { readonly kind: 'asr'; readonly engine: string };
   readonly language: { readonly tag: string | null; readonly basis: string };
   readonly cueCount: number;
   readonly dropped: number;
@@ -276,6 +282,12 @@ export type TranscriptSourceChoice =
       readonly kind: 'ocr';
       readonly language?: string | undefined;
       readonly region?: OcrRegion | undefined;
+    }
+  | {
+      readonly kind: 'asr';
+      readonly mode?: AsrMode | undefined;
+      readonly language?: string | undefined;
+      readonly range?: AsrRange | undefined;
     };
 
 /** A refused RPC call, keeping the server's error code and HTTP status. */
@@ -524,6 +536,78 @@ export class KatorAgentRpcClient {
     return this.request('GET', '/api/local-ai/ocr-readiness');
   }
 
+  /** Whether the installed ASR models and native speech worker dependencies are ready. */
+  getAsrReadiness(): Promise<AsrReadiness> {
+    return this.request('GET', '/api/local-ai/asr-readiness');
+  }
+
+  /** Whether the installed VoxPocket model and native runtime are ready. */
+  getTtsReadiness(): Promise<TtsReadiness> {
+    return this.request('GET', '/api/local-ai/tts-readiness');
+  }
+
+  /** Generates standalone Khmer speech via the supervised VoxPocket runtime. */
+  async generateKhmerSpeech(
+    input: {
+      readonly quality?: import('@kator/contracts').SpeechQuality;
+      readonly text: string;
+      readonly voicePresetId?: string | undefined;
+      readonly referenceAudioPath?: string | undefined;
+      readonly referenceText?: string | undefined;
+      readonly referenceAuthorized?: boolean | undefined;
+    },
+    options?: {
+      signal: AbortSignal;
+      onProgress: (p: import('@kator/contracts').TtsProgress) => void;
+    },
+  ): Promise<{ readonly generation: TtsGenerationResult }> {
+    const endpoint = '/api/local-ai/tts/generate';
+    if (!options) return this.request('POST', endpoint, input);
+    const response = await fetch(this.conn.baseUrl + endpoint, {
+      method: 'POST',
+      signal: options.signal,
+      headers: {
+        authorization: 'Bearer ' + this.conn.capabilityToken,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ ...input, stream: true }),
+    });
+    if (!response.body) throw new Error('Missing speech response');
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      pending += value ?? '';
+      const lines = pending.split('\n');
+      pending = lines.pop() ?? '';
+      if (done && pending) lines.push(pending);
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event.error) throw new KatorRpcError(event.error, response.status, event.error);
+        if (event.progress) options.onProgress(event.progress);
+        if (event.generation) return { generation: event.generation };
+      }
+      if (done) throw new Error('Incomplete speech response');
+    }
+  }
+
+  /** Loopback URL for previewing or downloading a generated WAV. */
+  /**
+   * Downloads a generated WAV. The output route requires the bearer token, which `<audio src>` and
+   * download links cannot send, so the caller plays and saves it from a local object URL.
+   */
+  async fetchTtsOutput(generationId: string): Promise<Blob> {
+    const res = await fetch(
+      `${this.conn.baseUrl}/api/local-ai/tts/output/${encodeURIComponent(generationId)}`,
+      { headers: { authorization: `Bearer ${this.conn.capabilityToken}` } },
+    );
+    if (!res.ok) {
+      throw new KatorRpcError('TTS_OUTPUT_NOT_FOUND', res.status, res.statusText);
+    }
+    return res.blob();
+  }
+
   /** Recent local processing tasks; no task payload or source path is returned. */
   listLocalTasks(): Promise<LocalTasksResponse> {
     return this.request('GET', '/api/local-tasks');
@@ -556,6 +640,9 @@ export class KatorAgentRpcClient {
     return this.request('GET', '/api/models');
   }
 
+  downloadModel(modelId: string): Promise<LocalModelsResponse> {
+    return this.request('POST', '/api/models/download', { modelId, consent: true });
+  }
   importLocalModel(modelId: string, sourceDir: string): Promise<LocalModelsResponse> {
     return this.request('POST', '/api/models/import', { modelId, sourceDir });
   }

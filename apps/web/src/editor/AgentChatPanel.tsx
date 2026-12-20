@@ -35,6 +35,8 @@ import {
 } from '../ui/icons.js';
 import {
   Button,
+  Chip,
+  chipClassName,
   IconButton,
   Input,
   Popover,
@@ -438,10 +440,6 @@ export function AgentChatPanel({
 }: AgentChatPanelProps) {
   const { locale, t, tPlural } = useI18n();
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [modelDraft, setModelDraft] = useState(model);
-  const [modelQuery, setModelQuery] = useState('');
-  const [customModelOpen, setCustomModelOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [attachQuery, setAttachQuery] = useState('');
   const [attachedIds, setAttachedIds] = useState<readonly string[]>([]);
@@ -452,44 +450,6 @@ export function AgentChatPanel({
 
   const providerLabel = (kind: ProviderKind | null | undefined): string =>
     providerOptions.find((option) => option.value === kind)?.label ?? kind ?? 'agent';
-  const catalogModels = modelOptions ?? [];
-  const hasCatalog = catalogModels.length > 0;
-  const selectedModel = catalogModels.find((option) => option.id === model) ?? null;
-  const modelDisplayLabel = selectedModel?.label ?? (model || t('agent.model.default'));
-  const catalogReasoningOptions = selectedModel?.reasoningEfforts ?? [];
-  const activeReasoning =
-    reasoningEffort && catalogReasoningOptions.some((option) => option.id === reasoningEffort)
-      ? reasoningEffort
-      : selectedModel?.defaultReasoningEffort &&
-          catalogReasoningOptions.some(
-            (option) => option.id === selectedModel.defaultReasoningEffort,
-          )
-        ? selectedModel.defaultReasoningEffort
-        : (catalogReasoningOptions[0]?.id ?? '');
-  const activeReasoningLabel =
-    catalogReasoningOptions.find((option) => option.id === activeReasoning)?.label ?? '';
-  const normalizedModelQuery = modelQuery.trim().toLowerCase();
-  const filteredModels = normalizedModelQuery
-    ? catalogModels.filter((option) =>
-        `${option.label} ${option.id} ${option.description ?? ''}`
-          .toLowerCase()
-          .includes(normalizedModelQuery),
-      )
-    : catalogModels;
-  const reasoningValue = hasCatalog
-    ? [modelDisplayLabel, activeReasoningLabel].filter(Boolean).join(' · ')
-    : model || t('agent.model.default');
-  const modelTriggerAriaLabel = hasCatalog
-    ? activeReasoningLabel
-      ? t('agent.model.triggerWithReasoning', {
-          model: modelDisplayLabel,
-          reasoning: activeReasoningLabel,
-        })
-      : t('agent.model.trigger', { model: modelDisplayLabel })
-    : model
-      ? t('agent.model.trigger', { model })
-      : t('agent.model.triggerDefault');
-
   const isRunning =
     sessionSnap?.session.status === 'running' ||
     sessionSnap?.session.status === 'awaiting_permission';
@@ -510,11 +470,6 @@ export function AgentChatPanel({
   useEffect(() => {
     threadEndRef.current?.scrollIntoView?.({ block: 'end' });
   }, [messages.length, liveEvents.length, isRunning]);
-
-  // Follow the chosen model while the picker is closed; leave an open draft alone.
-  useEffect(() => {
-    if (!modelMenuOpen) setModelDraft(model);
-  }, [model, modelMenuOpen]);
 
   useEffect(
     () => () => {
@@ -587,19 +542,6 @@ export function AgentChatPanel({
     setAttachedIds([]);
   }
 
-  function applyModel(event: FormEvent) {
-    event.preventDefault();
-    const next = modelDraft.trim();
-    if (!next) return;
-    onModelChange(next);
-    setModelMenuOpen(false);
-  }
-
-  function useDefaultModel() {
-    onModelChange('');
-    setModelMenuOpen(false);
-  }
-
   async function copyReply(message: ChatTurnMessage) {
     let ok = true;
     try {
@@ -643,12 +585,6 @@ export function AgentChatPanel({
                 {provider ? (
                   <>
                     <p>{t('agent.emptyDesc')}</p>
-                    <p
-                      className="kator-chat-empty__meta"
-                      title={`${providerLabel(provider)} · ${reasoningValue}`}
-                    >
-                      {`${providerLabel(provider)} · ${reasoningValue}`}
-                    </p>
                     <div className="kator-chat-suggestions" aria-label={t('agent.suggestionsAria')}>
                       {SUGGESTION_KEYS.map((key) => {
                         const text = t(key);
@@ -814,14 +750,23 @@ export function AgentChatPanel({
               </p>
             ) : null}
             {selectionContextLabel ? (
-              <div className="kator-chat-context-pill" title={selectionContextLabel}>
-                {selectionContextLabel}
-              </div>
+              <Chip
+                variant="caption"
+                tone="gray"
+                className="kator-chat-context-pill"
+                title={selectionContextLabel}
+              >
+                <span className="kator-chat-context-pill__label">{selectionContextLabel}</span>
+              </Chip>
             ) : null}
             {attachedMedia.length > 0 ? (
               <ul className="kator-chat-attachments" aria-label={t('agent.attach.listAria')}>
                 {attachedMedia.map((item) => (
-                  <li key={item.id} className="kator-chat-attachment" title={item.name}>
+                  <li
+                    key={item.id}
+                    className={chipClassName('bold', 'gray', 'kator-chat-attachment')}
+                    title={item.name}
+                  >
                     <span className="kator-chat-attachment__name">{item.name}</span>
                     <IconButton
                       aria-label={t('agent.attach.removeItem', { name: item.name })}
@@ -905,341 +850,18 @@ export function AgentChatPanel({
                 )}
               </Popover>
               {provider ? (
-                <div className="kator-chat-model-slot">
-                  <Popover
-                    ariaLabel={t('agent.model.menuAria')}
-                    open={modelMenuOpen}
-                    onOpenChange={(open) => {
-                      setModelMenuOpen(open);
-                      if (open) {
-                        setModelDraft(model);
-                        setModelQuery('');
-                        setCustomModelOpen(false);
-                      }
-                    }}
-                    triggerLabel={
-                      <>
-                        <ProviderIcon
-                          provider={provider}
-                          size={14}
-                          className="kator-chat-model__icon"
-                        />
-                        <span className="kator-chat-model__value">
-                          {hasCatalog || model ? modelDisplayLabel : providerLabel(provider)}
-                        </span>
-                        {hasCatalog && activeReasoningLabel ? (
-                          <span className="kator-chat-model__reasoning">
-                            {activeReasoningLabel}
-                          </span>
-                        ) : null}
-                      </>
-                    }
-                    triggerAriaLabel={modelTriggerAriaLabel}
-                    triggerTitle={
-                      hasCatalog
-                        ? t('agent.model.chooseAll', { provider: providerLabel(provider) })
-                        : model
-                          ? t('agent.model.changeProviderOrModel', {
-                              provider: providerLabel(provider),
-                            })
-                          : t('agent.model.usingDefault', { provider: providerLabel(provider) })
-                    }
-                    triggerVariant="ghost"
-                    triggerSize="sm"
-                    triggerClassName={`kator-chat-model${model ? ' kator-chat-model--set' : ''}`}
-                    triggerDisabled={isRunning}
-                    width={hasCatalog ? 460 : 340}
-                    side="top"
-                    className="kator-chat-model-popover"
-                  >
-                    <div className="kator-chat-model-layout">
-                      <div
-                        className="kator-chat-model-rail"
-                        role="group"
-                        aria-label={t('agent.providerAria')}
-                      >
-                        {providerOptions.map((option) => (
-                          <IconButton
-                            key={option.value}
-                            aria-label={option.label}
-                            title={option.label}
-                            aria-pressed={option.value === provider}
-                            variant="ghost"
-                            size="md"
-                            className="kator-chat-model-rail__item"
-                            disabled={isRunning}
-                            onClick={() => {
-                              if (option.value === provider) return;
-                              setModelQuery('');
-                              setCustomModelOpen(false);
-                              onProviderChange(option.value);
-                            }}
-                          >
-                            <ProviderIcon provider={option.value} size={18} />
-                          </IconButton>
-                        ))}
-                      </div>
-                      {hasCatalog ? (
-                        <div className="kator-chat-model-picker">
-                          <div className="kator-chat-model-picker__panes">
-                            <div className="kator-chat-model-picker__models">
-                              <SearchField
-                                ariaLabel={t('agent.model.searchAria')}
-                                size="sm"
-                                value={modelQuery}
-                                placeholder={t('agent.model.searchPlaceholder')}
-                                onValueChange={setModelQuery}
-                              />
-                              <div
-                                className="kator-chat-model-picker__list"
-                                role="group"
-                                aria-label={t('agent.model.listAria')}
-                              >
-                                {!selectedModel && model ? (
-                                  <button
-                                    type="button"
-                                    className="kator-chat-model-row"
-                                    aria-pressed="true"
-                                    onClick={() => setModelMenuOpen(false)}
-                                  >
-                                    <ProviderIcon provider={provider} size={16} />
-                                    <span className="kator-chat-model-row__label">{model}</span>
-                                    <CheckIcon size={12} className="kator-chat-model-row__check" />
-                                  </button>
-                                ) : null}
-                                {filteredModels.map((option) => (
-                                  <button
-                                    key={option.id}
-                                    type="button"
-                                    className="kator-chat-model-row"
-                                    aria-pressed={option.id === model}
-                                    title={option.description}
-                                    onClick={() => onModelChange(option.id)}
-                                  >
-                                    <ProviderIcon provider={provider} size={16} />
-                                    <span className="kator-chat-model-row__label">
-                                      {option.label}
-                                    </span>
-                                    {option.id === model ? (
-                                      <CheckIcon
-                                        size={12}
-                                        className="kator-chat-model-row__check"
-                                      />
-                                    ) : null}
-                                  </button>
-                                ))}
-                                {filteredModels.length === 0 && (selectedModel || !model) ? (
-                                  <p className="kator-chat-model-picker__empty">
-                                    {t('agent.model.noMatches')}
-                                  </p>
-                                ) : null}
-                              </div>
-                              {customModelOpen ? (
-                                <form className="kator-chat-model-custom" onSubmit={applyModel}>
-                                  <Input
-                                    ariaLabel={t('agent.model.nameAria')}
-                                    size="sm"
-                                    value={modelDraft}
-                                    placeholder={t('agent.model.namePlaceholder')}
-                                    onValueChange={setModelDraft}
-                                  />
-                                  <div className="kator-row">
-                                    <Button
-                                      type="submit"
-                                      size="sm"
-                                      variant="primary"
-                                      disabled={!modelDraft.trim() || modelDraft.trim() === model}
-                                    >
-                                      {t('agent.model.use')}
-                                    </Button>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() => setCustomModelOpen(false)}
-                                    >
-                                      {t('common.cancel')}
-                                    </Button>
-                                  </div>
-                                </form>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="kator-chat-model-custom-toggle"
-                                  onClick={() => {
-                                    setCustomModelOpen(true);
-                                    setModelQuery('');
-                                    setModelDraft(selectedModel ? '' : model);
-                                  }}
-                                >
-                                  <PlusIcon size={12} />
-                                  {t('agent.model.custom')}
-                                </button>
-                              )}
-                            </div>
-                            <div className="kator-chat-model-picker__reasoning">
-                              <div className="kator-chat-model-picker__heading">
-                                <span>{t('agent.reasoning')}</span>
-                                <span className="kator-chat-model-picker__heading-model">
-                                  {modelDisplayLabel}
-                                </span>
-                              </div>
-                              {catalogReasoningOptions.length > 0 ? (
-                                <div
-                                  className="kator-chat-model-picker__list"
-                                  role="group"
-                                  aria-label={t('agent.reasoning')}
-                                >
-                                  {catalogReasoningOptions.map((option) => (
-                                    <button
-                                      key={option.id}
-                                      type="button"
-                                      className="kator-chat-model-reasoning"
-                                      aria-pressed={option.id === activeReasoning}
-                                      title={option.description}
-                                      onClick={() => onReasoningChange?.(option.id)}
-                                    >
-                                      <span className="kator-chat-model-reasoning__label">
-                                        {option.label}
-                                      </span>
-                                      {option.id === activeReasoning ? (
-                                        <CheckIcon
-                                          size={12}
-                                          className="kator-chat-model-row__check"
-                                        />
-                                      ) : null}
-                                    </button>
-                                  ))}
-                                </div>
-                              ) : (
-                                <p className="kator-chat-model-picker__empty">
-                                  {t('agent.model.noReasoning')}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                          <div className="kator-chat-model-picker__footer">
-                            <p className="kator-chat-model-picker__hint">
-                              {t('agent.model.destination', { provider: providerLabel(provider) })}
-                            </p>
-                            {onOpenAgentSettings ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => {
-                                  setModelMenuOpen(false);
-                                  onOpenAgentSettings();
-                                }}
-                              >
-                                {t('agent.model.moreInSettings')}
-                              </Button>
-                            ) : null}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="kator-chat-model-menu">
-                          <div className="kator-chat-model-menu__header">
-                            <span className="kator-chat-model-menu__title">
-                              {t('settings.agents.model')}
-                            </span>
-                            <span className="kator-chat-model-menu__provider">
-                              {providerLabel(provider)}
-                            </span>
-                          </div>
-                          <div
-                            className="kator-chat-model-options"
-                            role="group"
-                            aria-label={t('settings.agents.model')}
-                          >
-                            <button
-                              type="button"
-                              className="kator-chat-model-option"
-                              aria-pressed={!model}
-                              onClick={useDefaultModel}
-                            >
-                              <span className="kator-chat-model-option__check" aria-hidden="true">
-                                {!model ? <CheckIcon size={12} /> : null}
-                              </span>
-                              <span className="kator-chat-model-option__copy">
-                                <span className="kator-chat-model-option__label">
-                                  {t('agent.model.providerDefault')}
-                                </span>
-                                <span className="kator-chat-model-option__desc">
-                                  {t('agent.model.letChoose', {
-                                    provider: providerLabel(provider),
-                                  })}
-                                </span>
-                              </span>
-                            </button>
-                            {model ? (
-                              <button
-                                type="button"
-                                className="kator-chat-model-option"
-                                aria-pressed="true"
-                                onClick={() => setModelMenuOpen(false)}
-                              >
-                                <span className="kator-chat-model-option__check" aria-hidden="true">
-                                  <CheckIcon size={12} />
-                                </span>
-                                <span className="kator-chat-model-option__copy">
-                                  <span className="kator-chat-model-option__label">{model}</span>
-                                  <span className="kator-chat-model-option__desc">
-                                    {t('agent.model.current')}
-                                  </span>
-                                </span>
-                              </button>
-                            ) : null}
-                          </div>
-                          <form className="kator-chat-model-form" onSubmit={applyModel}>
-                            <label className="kator-field">
-                              <span className="kator-settings__row-label">
-                                {model ? t('agent.model.change') : t('agent.model.custom')}
-                              </span>
-                              <Input
-                                ariaLabel={t('agent.model.nameAria')}
-                                size="sm"
-                                value={modelDraft}
-                                placeholder={t('agent.model.namePlaceholder')}
-                                onValueChange={setModelDraft}
-                              />
-                            </label>
-                            <div className="kator-row">
-                              <Button
-                                type="submit"
-                                size="sm"
-                                variant="primary"
-                                disabled={!modelDraft.trim() || modelDraft.trim() === model}
-                              >
-                                {t('agent.model.use')}
-                              </Button>
-                            </div>
-                          </form>
-                          <p className="kator-chat-model__hint">
-                            {t('agent.model.destinationKeepsSession', {
-                              provider: providerLabel(provider),
-                            })}
-                          </p>
-                          {onOpenAgentSettings ? (
-                            <div className="kator-chat-model-menu__footer">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => {
-                                  setModelMenuOpen(false);
-                                  onOpenAgentSettings();
-                                }}
-                              >
-                                {t('agent.model.moreInSettings')}
-                              </Button>
-                            </div>
-                          ) : null}
-                        </div>
-                      )}
-                    </div>
-                  </Popover>
-                </div>
+                <ModelPicker
+                  provider={provider}
+                  isRunning={isRunning}
+                  providerOptions={providerOptions}
+                  model={model}
+                  modelOptions={modelOptions}
+                  reasoningEffort={reasoningEffort}
+                  onProviderChange={onProviderChange}
+                  onModelChange={onModelChange}
+                  onReasoningChange={onReasoningChange}
+                  onOpenAgentSettings={onOpenAgentSettings}
+                />
               ) : null}
               {isRunning ? (
                 <IconButton
@@ -1270,6 +892,402 @@ export function AgentChatPanel({
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+export function ModelPicker({
+  provider,
+  isRunning,
+  hint,
+  providerOptions,
+  model,
+  modelOptions,
+  reasoningEffort,
+  onProviderChange,
+  onModelChange,
+  onReasoningChange,
+  onOpenAgentSettings,
+}: Pick<
+  AgentChatPanelProps,
+  | 'providerOptions'
+  | 'model'
+  | 'modelOptions'
+  | 'reasoningEffort'
+  | 'onProviderChange'
+  | 'onModelChange'
+  | 'onReasoningChange'
+  | 'onOpenAgentSettings'
+> & { provider: ProviderKind; isRunning: boolean; hint?: string }) {
+  const { t } = useI18n();
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [modelDraft, setModelDraft] = useState(model);
+  const [modelQuery, setModelQuery] = useState('');
+  const [customModelOpen, setCustomModelOpen] = useState(false);
+  const providerLabel = (kind: ProviderKind | null | undefined): string =>
+    providerOptions.find((option) => option.value === kind)?.label ?? kind ?? 'agent';
+  const catalogModels = modelOptions ?? [];
+  const hasCatalog = catalogModels.length > 0;
+  const selectedModel = catalogModels.find((option) => option.id === model) ?? null;
+  const modelDisplayLabel = selectedModel?.label ?? (model || t('agent.model.default'));
+  const catalogReasoningOptions = selectedModel?.reasoningEfforts ?? [];
+  const activeReasoning =
+    reasoningEffort && catalogReasoningOptions.some((option) => option.id === reasoningEffort)
+      ? reasoningEffort
+      : selectedModel?.defaultReasoningEffort &&
+          catalogReasoningOptions.some(
+            (option) => option.id === selectedModel.defaultReasoningEffort,
+          )
+        ? selectedModel.defaultReasoningEffort
+        : (catalogReasoningOptions[0]?.id ?? '');
+  const activeReasoningLabel =
+    catalogReasoningOptions.find((option) => option.id === activeReasoning)?.label ?? '';
+  const normalizedModelQuery = modelQuery.trim().toLowerCase();
+  const filteredModels = normalizedModelQuery
+    ? catalogModels.filter((option) =>
+        `${option.label} ${option.id} ${option.description ?? ''}`
+          .toLowerCase()
+          .includes(normalizedModelQuery),
+      )
+    : catalogModels;
+  const modelTriggerAriaLabel = hasCatalog
+    ? activeReasoningLabel
+      ? t('agent.model.triggerWithReasoning', {
+          model: modelDisplayLabel,
+          reasoning: activeReasoningLabel,
+        })
+      : t('agent.model.trigger', { model: modelDisplayLabel })
+    : model
+      ? t('agent.model.trigger', { model })
+      : t('agent.model.triggerDefault');
+
+  // Follow the chosen model while the picker is closed; leave an open draft alone.
+  useEffect(() => {
+    if (!modelMenuOpen) setModelDraft(model);
+  }, [model, modelMenuOpen]);
+  function applyModel(event: FormEvent) {
+    event.preventDefault();
+    const next = modelDraft.trim();
+    if (!next) return;
+    onModelChange(next);
+    setModelMenuOpen(false);
+  }
+
+  function useDefaultModel() {
+    onModelChange('');
+    setModelMenuOpen(false);
+  }
+
+  return (
+    <div className="kator-chat-model-slot">
+      <Popover
+        ariaLabel={t('agent.model.menuAria')}
+        open={modelMenuOpen}
+        onOpenChange={(open) => {
+          setModelMenuOpen(open);
+          if (open) {
+            setModelDraft(model);
+            setModelQuery('');
+            setCustomModelOpen(false);
+          }
+        }}
+        triggerLabel={
+          <>
+            <ProviderIcon provider={provider} size={14} className="kator-chat-model__icon" />
+            <span className="kator-chat-model__value">
+              {hasCatalog || model ? modelDisplayLabel : providerLabel(provider)}
+            </span>
+            {hasCatalog && activeReasoningLabel ? (
+              <span className="kator-chat-model__reasoning">{activeReasoningLabel}</span>
+            ) : null}
+            {hint ? <ChevronDownIcon size={12} /> : null}
+          </>
+        }
+        triggerAriaLabel={modelTriggerAriaLabel}
+        triggerTitle={
+          hasCatalog
+            ? t('agent.model.chooseAll', { provider: providerLabel(provider) })
+            : model
+              ? t('agent.model.changeProviderOrModel', {
+                  provider: providerLabel(provider),
+                })
+              : t('agent.model.usingDefault', { provider: providerLabel(provider) })
+        }
+        triggerVariant="ghost"
+        triggerSize="sm"
+        triggerClassName={`kator-chat-model${model ? ' kator-chat-model--set' : ''}`}
+        triggerDisabled={isRunning}
+        width={hasCatalog ? 460 : 340}
+        align="end"
+        side="top"
+        className="kator-chat-model-popover"
+      >
+        <div className="kator-chat-model-layout">
+          <div className="kator-chat-model-rail" role="group" aria-label={t('agent.providerAria')}>
+            {providerOptions.map((option) => (
+              <IconButton
+                key={option.value}
+                aria-label={option.label}
+                title={option.label}
+                aria-pressed={option.value === provider}
+                variant="ghost"
+                size="md"
+                className="kator-chat-model-rail__item"
+                disabled={isRunning}
+                onClick={() => {
+                  if (option.value === provider) return;
+                  setModelQuery('');
+                  setCustomModelOpen(false);
+                  onProviderChange(option.value);
+                }}
+              >
+                <ProviderIcon provider={option.value} size={18} />
+              </IconButton>
+            ))}
+          </div>
+          {hasCatalog ? (
+            <div className="kator-chat-model-picker">
+              <div className="kator-chat-model-picker__panes">
+                <div className="kator-chat-model-picker__models">
+                  <SearchField
+                    ariaLabel={t('agent.model.searchAria')}
+                    size="sm"
+                    value={modelQuery}
+                    placeholder={t('agent.model.searchPlaceholder')}
+                    onValueChange={setModelQuery}
+                  />
+                  <div
+                    className="kator-chat-model-picker__list"
+                    role="group"
+                    aria-label={t('agent.model.listAria')}
+                  >
+                    {!selectedModel && model ? (
+                      <button
+                        type="button"
+                        className="kator-chat-model-row"
+                        aria-pressed="true"
+                        onClick={() => setModelMenuOpen(false)}
+                      >
+                        <ProviderIcon provider={provider} size={16} />
+                        <span className="kator-chat-model-row__label">{model}</span>
+                        <CheckIcon size={12} className="kator-chat-model-row__check" />
+                      </button>
+                    ) : null}
+                    {filteredModels.map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        className="kator-chat-model-row"
+                        aria-pressed={option.id === model}
+                        title={option.description}
+                        onClick={() => onModelChange(option.id)}
+                      >
+                        <ProviderIcon provider={provider} size={16} />
+                        <span className="kator-chat-model-row__label">{option.label}</span>
+                        {option.id === model ? (
+                          <CheckIcon size={12} className="kator-chat-model-row__check" />
+                        ) : null}
+                      </button>
+                    ))}
+                    {filteredModels.length === 0 && (selectedModel || !model) ? (
+                      <p className="kator-chat-model-picker__empty">{t('agent.model.noMatches')}</p>
+                    ) : null}
+                  </div>
+                  {customModelOpen ? (
+                    <form className="kator-chat-model-custom" onSubmit={applyModel}>
+                      <Input
+                        ariaLabel={t('agent.model.nameAria')}
+                        size="sm"
+                        value={modelDraft}
+                        placeholder={t('agent.model.namePlaceholder')}
+                        onValueChange={setModelDraft}
+                      />
+                      <div className="kator-row">
+                        <Button
+                          type="submit"
+                          size="sm"
+                          variant="primary"
+                          disabled={!modelDraft.trim() || modelDraft.trim() === model}
+                        >
+                          {t('agent.model.use')}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setCustomModelOpen(false)}
+                        >
+                          {t('common.cancel')}
+                        </Button>
+                      </div>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      className="kator-chat-model-custom-toggle"
+                      onClick={() => {
+                        setCustomModelOpen(true);
+                        setModelQuery('');
+                        setModelDraft(selectedModel ? '' : model);
+                      }}
+                    >
+                      <PlusIcon size={12} />
+                      {t('agent.model.custom')}
+                    </button>
+                  )}
+                </div>
+                <div className="kator-chat-model-picker__reasoning">
+                  <div className="kator-chat-model-picker__heading">
+                    <span>{t('agent.reasoning')}</span>
+                    <span className="kator-chat-model-picker__heading-model">
+                      {modelDisplayLabel}
+                    </span>
+                  </div>
+                  {catalogReasoningOptions.length > 0 ? (
+                    <div
+                      className="kator-chat-model-picker__list"
+                      role="group"
+                      aria-label={t('agent.reasoning')}
+                    >
+                      {catalogReasoningOptions.map((option) => (
+                        <button
+                          key={option.id}
+                          type="button"
+                          className="kator-chat-model-reasoning"
+                          aria-pressed={option.id === activeReasoning}
+                          title={option.description}
+                          onClick={() => onReasoningChange?.(option.id)}
+                        >
+                          <span className="kator-chat-model-reasoning__label">{option.label}</span>
+                          {option.id === activeReasoning ? (
+                            <CheckIcon size={12} className="kator-chat-model-row__check" />
+                          ) : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="kator-chat-model-picker__empty">{t('agent.model.noReasoning')}</p>
+                  )}
+                </div>
+              </div>
+              <div className="kator-chat-model-picker__footer">
+                <p className="kator-chat-model-picker__hint">
+                  {hint ?? t('agent.model.destination', { provider: providerLabel(provider) })}
+                </p>
+                {onOpenAgentSettings ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setModelMenuOpen(false);
+                      onOpenAgentSettings();
+                    }}
+                  >
+                    {t('agent.model.moreInSettings')}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : (
+            <div className="kator-chat-model-menu">
+              <div className="kator-chat-model-menu__header">
+                <span className="kator-chat-model-menu__title">{t('settings.agents.model')}</span>
+                <span className="kator-chat-model-menu__provider">{providerLabel(provider)}</span>
+              </div>
+              <div
+                className="kator-chat-model-options"
+                role="group"
+                aria-label={t('settings.agents.model')}
+              >
+                <button
+                  type="button"
+                  className="kator-chat-model-option"
+                  aria-pressed={!model}
+                  onClick={useDefaultModel}
+                >
+                  <span className="kator-chat-model-option__check" aria-hidden="true">
+                    {!model ? <CheckIcon size={12} /> : null}
+                  </span>
+                  <span className="kator-chat-model-option__copy">
+                    <span className="kator-chat-model-option__label">
+                      {t('agent.model.providerDefault')}
+                    </span>
+                    <span className="kator-chat-model-option__desc">
+                      {t('agent.model.letChoose', {
+                        provider: providerLabel(provider),
+                      })}
+                    </span>
+                  </span>
+                </button>
+                {model ? (
+                  <button
+                    type="button"
+                    className="kator-chat-model-option"
+                    aria-pressed="true"
+                    onClick={() => setModelMenuOpen(false)}
+                  >
+                    <span className="kator-chat-model-option__check" aria-hidden="true">
+                      <CheckIcon size={12} />
+                    </span>
+                    <span className="kator-chat-model-option__copy">
+                      <span className="kator-chat-model-option__label">{model}</span>
+                      <span className="kator-chat-model-option__desc">
+                        {t('agent.model.current')}
+                      </span>
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+              <form className="kator-chat-model-form" onSubmit={applyModel}>
+                <label className="kator-field">
+                  <span className="kator-settings__row-label">
+                    {model ? t('agent.model.change') : t('agent.model.custom')}
+                  </span>
+                  <Input
+                    ariaLabel={t('agent.model.nameAria')}
+                    size="sm"
+                    value={modelDraft}
+                    placeholder={t('agent.model.namePlaceholder')}
+                    onValueChange={setModelDraft}
+                  />
+                </label>
+                <div className="kator-row">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="primary"
+                    disabled={!modelDraft.trim() || modelDraft.trim() === model}
+                  >
+                    {t('agent.model.use')}
+                  </Button>
+                </div>
+              </form>
+              <p className="kator-chat-model__hint">
+                {hint ??
+                  t('agent.model.destinationKeepsSession', {
+                    provider: providerLabel(provider),
+                  })}
+              </p>
+              {onOpenAgentSettings ? (
+                <div className="kator-chat-model-menu__footer">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setModelMenuOpen(false);
+                      onOpenAgentSettings();
+                    }}
+                  >
+                    {t('agent.model.moreInSettings')}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          )}
+        </div>
+      </Popover>
     </div>
   );
 }
