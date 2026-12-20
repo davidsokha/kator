@@ -547,6 +547,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
   },
 
   {
+    name: 'UpdateSettings',
+    displayName: 'UpdateSettings',
+    source: 'apps/web/src/editor/UpdateSettings.tsx',
+    group: 'dialogs',
+    summary: 'Settings section that checks for, downloads and installs desktop app updates.',
+  },
+  {
     name: 'SettingsDialog',
     displayName: 'SettingsDialog',
     source: 'apps/web/src/editor/SettingsDialog.tsx',

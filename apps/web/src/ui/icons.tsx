@@ -1,3 +1,4 @@
+import { ClipboardText } from '@phosphor-icons/react/dist/ssr/ClipboardText';
 import type { CSSProperties } from 'react';
 import { Funnel } from '@phosphor-icons/react/dist/ssr/Funnel';
 import { Folder } from '@phosphor-icons/react/dist/ssr/Folder';
@@ -24,6 +25,7 @@ import { ArrowsLeftRight } from '@phosphor-icons/react/dist/ssr/ArrowsLeftRight'
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
 import { ArrowUUpLeft } from '@phosphor-icons/react/dist/ssr/ArrowUUpLeft';
 import { ArrowUUpRight } from '@phosphor-icons/react/dist/ssr/ArrowUUpRight';
+import { ArrowsClockwise } from '@phosphor-icons/react/dist/ssr/ArrowsClockwise';
 import { CaretDown } from '@phosphor-icons/react/dist/ssr/CaretDown';
 import { CaretLeft } from '@phosphor-icons/react/dist/ssr/CaretLeft';
 import { CaretRight } from '@phosphor-icons/react/dist/ssr/CaretRight';
@@ -587,6 +589,18 @@ export function RedoIcon({ size = 16, className, style }: IconProps) {
   );
 }
 
+export function RefreshIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowsClockwise
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
 export function ArrowUpIcon({ size = 16, className, style }: IconProps) {
   return (
     <ArrowUp
@@ -612,6 +626,17 @@ export function NewChatIcon({ size = 16, className, style }: IconProps) {
   );
 }
 
+export function PasteIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ClipboardText
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
 export function CopyIcon({ size = 16, className, style }: IconProps) {
   return (
     <Copy size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />

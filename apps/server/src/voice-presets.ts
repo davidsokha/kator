@@ -35,6 +35,7 @@ export interface ResolvedBuiltinVoicePreset {
 }
 
 export interface ResolveBuiltinVoicePresetOptions {
+  readonly signal?: AbortSignal | undefined;
   readonly models?: LocalModelManager | undefined;
   readonly tasks?: LocalTaskSupervisor | undefined;
   /** Test-only flag to bypass bundled curated anchors and exercise bootstrap/fail-closed paths. */
@@ -245,6 +246,7 @@ export async function resolveBuiltinVoicePreset(
       allowUnconditionalBuiltin: true,
       models: options.models,
       tasks: options.tasks,
+      signal: options.signal,
       outputDir: bootstrapDir,
     });
     rawAnchorPath = filePath;

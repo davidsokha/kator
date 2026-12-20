@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "../../../build/runtime/": null,
+      "../../../build/desktop/runtime/": "runtime/",
+      "../../../build/desktop/kator-components/": "kator-components/"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "./nsis/hooks.nsh"
+      }
+    }
+  }
+}

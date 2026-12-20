@@ -6,6 +6,7 @@ import { ServerOperationError } from '../project/project-manager.js';
 import { KATOR_MCP_RELAY_SOURCE, startKatorMcpSocket } from './claude-mcp-socket.js';
 import {
   KATOR_NATIVE_INSTRUCTIONS,
+  TRANSLATION_INSTRUCTIONS,
   KATOR_NATIVE_TOOLS,
   assertAuthorizedCliInvocation,
   assertSafeAdapterInvocation,
@@ -123,7 +124,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         : undefined;
       mcp = await startKatorMcpSocket(
         mcpBridge ? mcpBridge.hostPipe : path.join(socketDir, 'kator-mcp.sock'),
-        KATOR_NATIVE_TOOLS,
+        ctx.translationOnly ? [] : KATOR_NATIVE_TOOLS,
         (name, args) => callNativeKatorTool(ctx, state, name, args),
       );
 
@@ -157,8 +158,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
           },
         }),
         '--strict-mcp-config',
-        '--allowedTools',
-        ALLOWED_TOOLS.join(','),
+        ...(ctx.translationOnly ? [] : ['--allowedTools', ALLOWED_TOOLS.join(',')]),
         '--permission-mode',
         'dontAsk',
         ...sessionArgs,
@@ -191,7 +191,12 @@ export class ClaudeCliAdapter implements ProviderAdapter {
             type: 'user',
             message: {
               role: 'user',
-              content: [{ type: 'text', text: `${KATOR_NATIVE_INSTRUCTIONS}\n\n${ctx.prompt}` }],
+              content: [
+                {
+                  type: 'text',
+                  text: `${ctx.translationOnly ? TRANSLATION_INSTRUCTIONS : KATOR_NATIVE_INSTRUCTIONS}\n\n${ctx.prompt}`,
+                },
+              ],
             },
             parent_tool_use_id: null,
             session_id: sessionRef,
@@ -206,9 +211,11 @@ export class ClaudeCliAdapter implements ProviderAdapter {
             if (
               delta?.['type'] === 'text_delta' &&
               typeof delta['text'] === 'string' &&
-              deltas++ < MAX_DELTA_EVENTS
+              (ctx.translationOnly || deltas++ < MAX_DELTA_EVENTS)
             ) {
-              ctx.emitEvent('assistant.delta', { text: delta['text'].slice(0, 240) });
+              ctx.emitEvent('assistant.delta', {
+                text: ctx.translationOnly ? delta['text'] : delta['text'].slice(0, 240),
+              });
             }
             return;
           }
@@ -262,6 +269,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       const usage = (final['usage'] ?? {}) as Record<string, unknown>;
       const number = (value: unknown) => (typeof value === 'number' ? value : null);
       return buildNativeTurnResult({
+        translationOnly: ctx.translationOnly,
         providerSessionRef: sessionRef,
         message: typeof final['result'] === 'string' ? final['result'] : '',
         state,

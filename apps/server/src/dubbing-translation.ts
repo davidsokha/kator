@@ -1,5 +1,6 @@
 import type { DubbingContext, DubbingCue, DubbingMode, ProviderKind } from '@kator/contracts';
 import type { SessionManager } from './agent/session-manager.js';
+import { computeCueBudgetMs } from './dubbing-tts.js';
 
 export interface TimedTextCue {
   readonly startMs: number;
@@ -22,15 +23,20 @@ export interface ReconcileResult {
 }
 
 export interface TranslationProviderRequest {
+  readonly onTextDelta?: ((length: number) => void) | undefined;
   readonly sourceLanguage: string;
   readonly targetLanguage: string;
   readonly context: DubbingContext;
   readonly signal?: AbortSignal | undefined;
+  readonly mode?: 'translate' | 'rephrase_overflow' | undefined;
   readonly cues: readonly {
     readonly id: string;
     readonly speakerId: string;
     readonly durationMs: number;
     readonly sourceText: string;
+    readonly currentSpokenText?: string | undefined;
+    readonly currentCaptionText?: string | undefined;
+    readonly actualDurationMs?: number | undefined;
   }[];
 }
 
@@ -245,25 +251,31 @@ export async function translateDubbingCues(input: {
   readonly context: DubbingContext;
   readonly externalTextConsent: boolean;
   readonly provider: TranslationProvider;
+  readonly totalDurationMs?: number | undefined;
+  readonly onTextDelta?: ((length: number) => void) | undefined;
   readonly signal?: AbortSignal | undefined;
 }): Promise<readonly DubbingCue[]> {
   if (!input.externalTextConsent) {
     throw new Error('PROVIDER_CONSENT_REQUIRED');
   }
 
-  const unlocked = input.cues.filter((c) => !c.locked);
-  if (unlocked.length === 0) return input.cues;
+  const unlockedWithIdx = input.cues
+    .map((cue, index) => ({ cue, index }))
+    .filter(({ cue }) => !cue.locked);
+  if (unlockedWithIdx.length === 0) return input.cues;
 
   const translated = await input.provider({
+    mode: 'translate',
+    onTextDelta: input.onTextDelta,
     sourceLanguage: input.sourceLanguage,
     targetLanguage: input.targetLanguage,
     context: input.context,
     signal: input.signal,
-    cues: unlocked.map((c) => ({
-      id: c.id,
-      speakerId: c.speakerId,
-      durationMs: Math.max(100, c.endMs - c.startMs),
-      sourceText: c.sourceText,
+    cues: unlockedWithIdx.map(({ cue, index }) => ({
+      id: cue.id,
+      speakerId: cue.speakerId,
+      durationMs: computeCueBudgetMs(input.cues, index, input.totalDurationMs),
+      sourceText: cue.sourceText,
     })),
   });
 
@@ -279,6 +291,84 @@ export async function translateDubbingCues(input: {
       status: 'needs_review',
     };
   });
+}
+
+/**
+ * Targeted rephrase pass for ONLY unlocked cues whose synthesized audio overflowed their
+ * available speaking window (`flagged_duration`). Ready and locked cues are preserved untouched
+ * so their cached audio is never regenerated.
+ */
+export async function rephraseOverflowingCues(input: {
+  readonly cues: readonly DubbingCue[];
+  readonly sourceLanguage: string;
+  readonly targetLanguage: string;
+  readonly context: DubbingContext;
+  readonly externalTextConsent: boolean;
+  readonly provider: TranslationProvider;
+  readonly totalDurationMs?: number | undefined;
+  readonly onTextDelta?: ((length: number) => void) | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<{ readonly cues: readonly DubbingCue[]; readonly rephrasedIds: readonly string[] }> {
+  if (!input.externalTextConsent) {
+    throw new Error('PROVIDER_CONSENT_REQUIRED');
+  }
+
+  const overflowing = input.cues
+    .map((cue, index) => ({ cue, index }))
+    .filter(
+      ({ cue }) =>
+        !cue.locked &&
+        cue.status === 'flagged_duration' &&
+        cue.generatedDurationMs !== null &&
+        cue.spokenText.trim().length > 0,
+    );
+
+  if (overflowing.length === 0) {
+    return { cues: input.cues, rephrasedIds: [] };
+  }
+
+  const rephrased = await input.provider({
+    mode: 'rephrase_overflow',
+    onTextDelta: input.onTextDelta,
+    sourceLanguage: input.sourceLanguage,
+    targetLanguage: input.targetLanguage,
+    context: input.context,
+    signal: input.signal,
+    cues: overflowing.map(({ cue, index }) => ({
+      id: cue.id,
+      speakerId: cue.speakerId,
+      durationMs: computeCueBudgetMs(input.cues, index, input.totalDurationMs),
+      sourceText: cue.sourceText,
+      currentSpokenText: cue.spokenText,
+      currentCaptionText: cue.captionText,
+      actualDurationMs: cue.generatedDurationMs ?? undefined,
+    })),
+  });
+
+  const byId = new Map(rephrased.map((t) => [t.id, t]));
+  const rephrasedIds: string[] = [];
+  const nextCues = input.cues.map((cue) => {
+    if (cue.locked || cue.status !== 'flagged_duration') return cue;
+    const hit = byId.get(cue.id);
+    if (!hit) return cue;
+    const nextSpoken = hit.spokenText.trim();
+    if (!nextSpoken || nextSpoken === cue.spokenText.trim()) return cue;
+    rephrasedIds.push(cue.id);
+    return {
+      ...cue,
+      captionText: hit.captionText.trim() || cue.captionText,
+      spokenText: nextSpoken,
+      status: 'needs_review' as const,
+      cacheKey: null,
+    };
+  });
+
+  return { cues: nextCues, rephrasedIds };
+}
+
+function estimateTargetSpokenChars(durationMs: number): number {
+  // Natural spoken Khmer averages ~7.5 non-space characters per second in VoxPocket.
+  return Math.max(4, Math.floor((durationMs / 1000) * 7.5));
 }
 
 /**
@@ -300,18 +390,55 @@ export function buildDubbingTranslationPrompt(request: TranslationProviderReques
     ctxLines.push(`Glossary (use these exact names/terms): ${entries}`);
   }
 
+  if (request.mode === 'rephrase_overflow') {
+    const payload = request.cues.map((c) => {
+      const currentChars = Math.max(1, (c.currentSpokenText ?? '').replace(/\s+/g, '').length);
+      const ratio =
+        c.actualDurationMs && c.actualDurationMs > 0
+          ? Math.min(0.95, Math.max(0.35, c.durationMs / c.actualDurationMs))
+          : 0.75;
+      const targetSpokenChars = Math.max(4, Math.floor(currentChars * ratio * 0.92));
+      return {
+        id: c.id,
+        speakerId: c.speakerId,
+        budgetMs: c.durationMs,
+        actualDurationMs: c.actualDurationMs,
+        targetSpokenChars,
+        sourceText: c.sourceText,
+        currentCaptionText: c.currentCaptionText,
+        currentSpokenText: c.currentSpokenText,
+      };
+    });
+
+    return [
+      `Shorten ONLY the overflowing spoken ${request.targetLanguage} lines below so each fits comfortably within budgetMs at natural speaking speed.`,
+      'Return every input id exactly once, unchanged. Never combine, omit or renumber cues.',
+      'For each cue:',
+      '- "captionText": keep the subtitle accurate and readable (preserve or tighten currentCaptionText).',
+      '- "spokenText": rephrase currentSpokenText into tighter, natural conversational spoken Khmer around targetSpokenChars characters, cutting filler words while preserving core meaning, tone, and character names.',
+      'Do not call any tools.',
+      ...(ctxLines.length > 0 ? ['Context:', ...ctxLines] : []),
+      'Return ONLY valid JSON matching this exact schema:',
+      '{"cues":[{"id":"...","captionText":"...","spokenText":"..."}]}',
+      'Overflowing cues:',
+      JSON.stringify(payload),
+    ].join('\n');
+  }
+
   const payload = request.cues.map((c) => ({
     id: c.id,
     speakerId: c.speakerId,
     durationMs: c.durationMs,
+    targetSpokenChars: estimateTargetSpokenChars(c.durationMs),
     sourceText: c.sourceText,
   }));
 
   return [
     `Translate the following timed video cues from ${request.sourceLanguage} to ${request.targetLanguage}.`,
+    'Return every input id exactly once, unchanged. Never combine, omit or renumber cues.',
     'For each cue, produce:',
     '- "captionText": concise, readable Khmer subtitle text (use "|" for an optional line break when helpful).',
-    '- "spokenText": natural, conversational spoken Khmer sized to fit within durationMs without rushing.',
+    '- "spokenText": concise, natural conversational spoken Khmer sized to fit within durationMs (aim for around targetSpokenChars non-space characters or fewer; avoid wordy literal expansion or formal filler so the voice does not rush or overflow).',
     'Preserve character names, tone, and speaker relationships. Do not call any tools.',
     ...(ctxLines.length > 0 ? ['Context:', ...ctxLines] : []),
     'Return ONLY valid JSON matching this exact schema:',
@@ -363,10 +490,8 @@ export function parseDubbingTranslationResponse(
     if (!id || !captionText || !spokenText) {
       throw new Error('TRANSLATION_INVALID_RESPONSE');
     }
-    if (expectedSet.size > 0 && !expectedSet.has(id)) {
-      continue;
-    }
-    if (seen.has(id)) continue;
+    if ((expectedSet.size > 0 && !expectedSet.has(id)) || seen.has(id))
+      throw new Error('TRANSLATION_INVALID_RESPONSE');
     seen.add(id);
     result.push({ id, captionText, spokenText });
   }
@@ -383,14 +508,21 @@ export function parseDubbingTranslationResponse(
  */
 export function createSessionTranslationProvider(
   sessionManager: Pick<SessionManager, 'runTextTranslationTurn'>,
-  options?: { readonly provider?: Exclude<ProviderKind, 'mock'> | undefined },
+  options?: {
+    readonly model?: string;
+    readonly reasoningEffort?: string | undefined;
+    readonly provider?: Exclude<ProviderKind, 'mock'> | undefined;
+  },
 ): TranslationProvider {
   return async (request) => {
     const prompt = buildDubbingTranslationPrompt(request);
     const turn = await sessionManager.runTextTranslationTurn({
       prompt,
       consentGranted: true,
+      onTextDelta: request.onTextDelta,
       provider: options?.provider,
+      model: options?.model,
+      reasoningEffort: options?.reasoningEffort,
       signal: request.signal,
     });
     return parseDubbingTranslationResponse(

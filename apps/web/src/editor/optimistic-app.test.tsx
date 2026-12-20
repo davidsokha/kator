@@ -107,7 +107,7 @@ class FakeServer {
       return json({ serverUrl: 'http://127.0.0.1:4173', projectId: 'proj-1', token: 't' });
     }
     if (url.endsWith('/media-grants')) return json({ grants: [] });
-    if (url.endsWith('/sessions') && init?.method === 'POST') {
+    if (/\/api\/projects\/[^/]+\/sessions$/.test(url) && init?.method === 'POST') {
       this.prompts.push((JSON.parse(String(init.body)) as { prompt: string }).prompt);
       return json({ error: 'TEST', message: 'captured' }, 500);
     }

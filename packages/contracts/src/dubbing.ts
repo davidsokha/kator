@@ -66,6 +66,7 @@ export interface KhmerVoicePreset {
 }
 
 export interface UserVoicePreset {
+  readonly assessment?: string;
   readonly id: string;
   readonly label: string;
   readonly gender: 'female' | 'male' | 'neutral';
@@ -254,6 +255,23 @@ export interface DubbingSession {
   readonly sourceLanguage: string;
   readonly targetLanguage: string;
   readonly stage: DubbingStage;
+  readonly failedStep?: DubbingStage | null;
+  readonly mixAvailable?: boolean;
+  readonly activity?:
+    | 'decoding'
+    | 'separating'
+    | 'checking'
+    | 'silence'
+    | 'asr'
+    | 'ocr'
+    | 'tightening'
+    | 'rendering'
+    | 'verifying'
+    | undefined;
+  readonly speechModel?: 'VoxCPM2' | 'VoxPocket';
+  readonly voiceBackend?: 'cuda' | 'vulkan' | 'cpu' | 'cpu-fallback' | null;
+  readonly workFraction?: number | null;
+  readonly translatedCharacters?: number;
   readonly progress: number | null;
   readonly separation: SeparationResult | null;
   readonly voices: readonly DubbingVoiceAssignment[];

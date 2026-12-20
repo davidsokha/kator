@@ -5,11 +5,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { DubbingCue, DubbingVoiceAssignment } from '@kator/contracts';
 import {
   MAX_GENTLE_TEMPO,
+  analyzePcmWav,
   computeCueBudgetMs,
   computeCueCacheKey,
   evaluateDurationFit,
   formatDubbingSrt,
   synthesizeDubbingBatch,
+  trimPcmWavSilence,
 } from './dubbing-tts.js';
 
 function makeToneWav(durationMs: number, amplitude = 0.25, sampleRate = 24000): Buffer {
@@ -151,17 +153,137 @@ describe('dubbing-tts', () => {
     expect(unauth.cues[0]!.status).toBe('failed');
   });
 
-  it('computes non-overlapping cue budgets and formats SRT cleanly', () => {
-    const budget = computeCueBudgetMs(
+  it('computes non-overlapping cue budgets, borrows unused silence, and formats SRT cleanly', () => {
+    const tightBudget = computeCueBudgetMs(
       [
         { startMs: 1000, endMs: 2500 },
         { startMs: 2600, endMs: 4000 },
       ],
       0,
     );
-    expect(budget).toBe(1560); // 2600 - 40 - 1000
+    expect(tightBudget).toBe(1560); // 2600 - 40 - 1000
+
+    // With 2000ms of silence before the next cue, borrows up to 1200ms without overlapping
+    const silenceBorrowBudget = computeCueBudgetMs(
+      [
+        { startMs: 1000, endMs: 2500 },
+        { startMs: 4500, endMs: 6000 },
+      ],
+      0,
+    );
+    expect(silenceBorrowBudget).toBe(2700); // (2500 + 1200) - 1000
+
     const srt = formatDubbingSrt([makeCue({ captionText: 'Line 1|Line 2' })]);
     expect(srt).toContain('00:00:07,050 --> 00:00:08,600');
     expect(srt).toContain('Line 1\nLine 2');
+  });
+
+  it('upgrades cached flagged_duration cues to ready when borrowed silence fits without regenerating', async () => {
+    const flaggedCue = makeCue({
+      id: 'cue-refit',
+      startMs: 1000,
+      endMs: 2500,
+      status: 'flagged_duration',
+      generationId: 'gen-cached',
+      generatedDurationMs: 2400,
+      appliedTempo: MAX_GENTLE_TEMPO,
+      warnings: ['duration_overflow'],
+    });
+    const cachedFlagged: DubbingCue = {
+      ...flaggedCue,
+      cacheKey: computeCueCacheKey(flaggedCue, VOICE),
+    };
+    const nextCue = makeCue({
+      id: 'cue-next',
+      index: 1,
+      startMs: 4500,
+      endMs: 6000,
+      status: 'ready',
+      generationId: 'gen-next',
+      generatedDurationMs: 1200,
+    });
+    const cachedNext: DubbingCue = {
+      ...nextCue,
+      cacheKey: computeCueCacheKey(nextCue, VOICE),
+    };
+
+    let synthCalls = 0;
+    const res = await synthesizeDubbingBatch({
+      cues: [cachedFlagged, cachedNext],
+      voices: [VOICE],
+      synthesizer: async () => {
+        synthCalls += 1;
+        throw new Error('should not regenerate cached clips that fit borrowed silence');
+      },
+    });
+    expect(synthCalls).toBe(0);
+    expect(res.cues[0]!.status).toBe('ready');
+    expect(res.cues[0]!.warnings).not.toContain('duration_overflow');
+    expect(res.cues[0]!.generationId).toBe('gen-cached');
+  });
+
+  it('trims leading and trailing silence padding from PCM WAVs without clipping speech', () => {
+    // 400ms leading silence + 1100ms speech + 400ms trailing silence = 1900ms total
+    const sampleRate = 24000;
+    const totalSamples = Math.round(1.9 * sampleRate);
+    const dataBytes = totalSamples * 2;
+    const buf = Buffer.alloc(44 + dataBytes);
+    buf.write('RIFF', 0, 'ascii');
+    buf.writeUInt32LE(36 + dataBytes, 4);
+    buf.write('WAVE', 8, 'ascii');
+    buf.write('fmt ', 12, 'ascii');
+    buf.writeUInt32LE(16, 16);
+    buf.writeUInt16LE(1, 20);
+    buf.writeUInt16LE(1, 22);
+    buf.writeUInt32LE(sampleRate, 24);
+    buf.writeUInt32LE(sampleRate * 2, 28);
+    buf.writeUInt16LE(2, 32);
+    buf.writeUInt16LE(16, 34);
+    buf.write('data', 36, 'ascii');
+    buf.writeUInt32LE(dataBytes, 40);
+    const speechStart = Math.round(0.4 * sampleRate);
+    const speechEnd = Math.round(1.5 * sampleRate);
+    for (let i = speechStart; i < speechEnd; i++) {
+      const val = Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.25 * 32767);
+      buf.writeInt16LE(val, 44 + i * 2);
+    }
+
+    const { buffer: trimmed, trimmed: didTrim } = trimPcmWavSilence(buf);
+    expect(didTrim).toBe(true);
+    const info = analyzePcmWav(trimmed);
+    // 1100ms speech + 25ms head pad + 35ms tail pad ≈ 1160ms
+    expect(info.durationMs).toBeGreaterThanOrEqual(1120);
+    expect(info.durationMs).toBeLessThanOrEqual(1220);
+    expect(info.silent).toBe(false);
+  });
+
+  it('synthesizes cues in parallel when concurrency is 2 while preserving cue order', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kator-dub-par-'));
+    tempDirs.push(dir);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const cues = [
+      makeCue({ id: 'c1', index: 0, startMs: 0, endMs: 2000, spokenText: 'បន្ទាត់ទី១' }),
+      makeCue({ id: 'c2', index: 1, startMs: 2500, endMs: 4500, spokenText: 'បន្ទាត់ទី២' }),
+      makeCue({ id: 'c3', index: 2, startMs: 5000, endMs: 7000, spokenText: 'បន្ទាត់ទី៣' }),
+      makeCue({ id: 'c4', index: 3, startMs: 7500, endMs: 9500, spokenText: 'បន្ទាត់ទី៤' }),
+    ];
+    const res = await synthesizeDubbingBatch({
+      cues,
+      voices: [VOICE],
+      concurrency: 2,
+      synthesizer: async ({ cue }) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, cue.index % 2 === 0 ? 40 : 15));
+        inFlight -= 1;
+        const filePath = path.join(dir, `${cue.id}.wav`);
+        await fsp.writeFile(filePath, makeToneWav(1200));
+        return { generationId: `gen-${cue.id}`, filePath, durationMs: 1200 };
+      },
+    });
+    expect(maxInFlight).toBe(2);
+    expect(res.cues.map((c) => c.id)).toEqual(['c1', 'c2', 'c3', 'c4']);
+    expect(res.cues.every((c) => c.status === 'ready')).toBe(true);
   });
 });

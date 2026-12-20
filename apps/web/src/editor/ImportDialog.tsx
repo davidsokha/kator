@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import type { MediaImportProgress } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
 import { useI18n } from '../i18n/index.js';
@@ -63,24 +63,58 @@ export function ImportDialog({
     }
   }
 
-  async function chooseNativeFiles() {
-    setBusy(true);
-    setError(null);
-    try {
-      const paths = await invokeDesktop<string[]>('pick_media_files', {
-        title: t('native.pickMediaTitle'),
-        filterName: t('native.pickMediaFilter'),
-      });
-      setBusy(false);
-      await importPaths(paths);
-    } catch (err) {
-      setBusy(false);
-      setError(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
-    }
-  }
-
   const count = selected.length;
   const desktopAvailable = isDesktopShell();
+  const finishPick = useEffectEvent((paths: string[]) => {
+    if (paths.length === 0) onClose();
+    else void importPaths(paths);
+  });
+  const title = t('native.pickMediaTitle');
+  const filterName = t('native.pickMediaFilter');
+  useEffect(() => {
+    if (!open || !desktopAvailable) return;
+    let active = true;
+    // Defer past Strict Mode's setup/cleanup pass so only one OS picker opens.
+    queueMicrotask(async () => {
+      if (!active) return;
+      try {
+        const paths = await invokeDesktop<string[]>('pick_media_files', { title, filterName });
+        if (active) finishPick(paths);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, desktopAvailable, title, filterName]);
+
+  const progressText = progress
+    ? t('import.readingProgress', {
+        name: progress.name,
+        done: progress.done + 1,
+        total: progress.total,
+      })
+    : t('import.importing');
+
+  if (desktopAvailable) {
+    if (!busy && !notice && !error) return null;
+    return (
+      <Modal
+        open={open}
+        title={t('import.title')}
+        size="sm"
+        onClose={() => {
+          if (!busy) onClose();
+        }}
+      >
+        {busy ? <span role="status">{progressText}</span> : null}
+        {notice ? <Notice tone="warning">{notice}</Notice> : null}
+        {error ? <InlineError>{error}</InlineError> : null}
+      </Modal>
+    );
+  }
+
   return (
     <Modal
       open={open}
@@ -100,27 +134,8 @@ export function ImportDialog({
             onChange={setPlace}
           />
           <span className="kator-spacer kator-import-dialog__status" role="status">
-            {busy && progress
-              ? t('import.readingProgress', {
-                  name: progress.name,
-                  done: progress.done + 1,
-                  total: progress.total,
-                })
-              : busy
-                ? t('import.importing')
-                : ''}
+            {busy ? progressText : ''}
           </span>
-          {desktopAvailable ? (
-            <Button
-              size="md"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => void chooseNativeFiles()}
-            >
-              <FolderOpenIcon size={16} />
-              {t('import.chooseFiles')}
-            </Button>
-          ) : null}
           <Button
             size="md"
             variant="primary"

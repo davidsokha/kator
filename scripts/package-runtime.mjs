@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  copyGitRuntime,
   findPreparedVoxpocket,
+  withoutCudaVariant,
   findPreparedWhisper,
   sha256File,
   toolCacheDirectory,
@@ -68,6 +70,8 @@ const target = argValue(
 );
 const outDir = path.resolve(argValue('--out', path.join(repoRoot, 'build', 'runtime')));
 const allowMissingTools = args.includes('--allow-missing-tools');
+/** Leaves the CUDA voice worker out; users can install it later as a separate package. */
+const withoutCuda = args.includes('--without-cuda');
 const ffmpegDirArg = argValue('--ffmpeg-dir', '');
 const voxpocketBinArg = argValue('--voxpocket-bin', process.env['KATOR_VOXPOCKET_BINARY'] ?? '');
 const sherpaDllArg = argValue('--sherpa-dll', process.env['KATOR_SHERPA_ONNX_DLL'] ?? '');
@@ -180,7 +184,11 @@ function stagePinnedTool(tool, runtimeDirectory) {
     }
     throw new Error(`Refusing to package unverified or missing pinned ${tool} for ${target}`);
   }
-  copyPreparedTool(verified.cacheDir, path.join(outDir, runtimeDirectory));
+  if (tool === 'git' && target.startsWith('win32-')) {
+    copyGitRuntime(verified.cacheDir, path.join(outDir, runtimeDirectory));
+  } else {
+    copyPreparedTool(verified.cacheDir, path.join(outDir, runtimeDirectory));
+  }
   const stagedBinaryPath = path.join(
     outDir,
     runtimeDirectory,
@@ -323,13 +331,14 @@ function stageOcrWorker() {
 const ocrWorker = stageOcrWorker();
 
 function stageSeparationWorker() {
-  const binaryName =
-    process.platform === 'win32' ? 'kator-htdemucs-worker.exe' : 'kator-htdemucs-worker';
-  const crateDir = path.join(repoRoot, 'tools', 'benchmarks', 'separation', 'htdemucs-rs');
-  const builtBinary = path.join(crateDir, 'target', 'release', binaryName);
-  if (!fs.existsSync(builtBinary)) {
+  const pin = pins?.separationWorker;
+  if (!pin) return null;
+  if (allowMissingTools) {
+    console.warn('Warning: packaging without the vocal separation worker (--allow-missing-tools).');
     return null;
   }
+  const { binaryName } = pin;
+  const builtBinary = buildRustCrate(pin, 'vocal separation worker');
   const workersDir = path.join(outDir, 'workers');
   fs.mkdirSync(workersDir, { recursive: true });
   const workerTarget = path.join(workersDir, binaryName);
@@ -535,16 +544,22 @@ function stagePreparedNativeBuild(prepared, rootRelative, label) {
 }
 
 /**
- * Bundles the verified CPU build from scripts/build-voxpocket-runtime.mjs into
+ * Bundles the verified CPU, Vulkan and CUDA builds from scripts/build-voxpocket-runtime.mjs into
  * workers/voxpocket/.
  */
 function stagePreparedVoxpocket(pin) {
-  const prepared = findPreparedVoxpocket(cacheRoot, { target, pin });
+  const found = findPreparedVoxpocket(cacheRoot, { target, pin });
+  const prepared = found && withoutCuda ? withoutCudaVariant(found) : found;
   if (!prepared) {
     console.warn(
       `Warning: packaging without the native VoxPocket runtime; run "node scripts/build-voxpocket-runtime.mjs" first (or pass --voxpocket-bin).`,
     );
     return null;
+  }
+  if (!withoutCuda && !prepared.metadata.variants.includes('cuda')) {
+    console.warn(
+      'Warning: the packaged voice runtime has no CUDA worker; NVIDIA GPUs will use Vulkan. Run "pnpm runtime:voxpocket" with the CUDA Toolkit 13.x installed to include it.',
+    );
   }
   const rootRelative = 'workers/voxpocket';
   const files = stagePreparedNativeBuild(prepared, rootRelative, 'VoxPocket');

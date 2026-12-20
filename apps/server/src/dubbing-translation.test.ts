@@ -1,3 +1,4 @@
+import { buildNativeTurnResult } from './agent/cli-runner.js';
 import os from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProviderAdapter } from './agent/provider-adapter.js';
@@ -9,10 +10,39 @@ import {
   mockKhmerTranslationProvider,
   parseDubbingTranslationResponse,
   reconcileAsrAndOcrCues,
+  rephraseOverflowingCues,
   translateDubbingCues,
 } from './dubbing-translation.js';
 
 describe('dubbing-translation', () => {
+  it('preserves 46 translated cues beyond the chat preview limit', () => {
+    const cues = Array.from({ length: 46 }, (_, i) => ({
+      id: 'dub-cue-' + i,
+      captionText: 'មានព្រះនាងបីអង្គ',
+      spokenText: 'មានព្រះនាងបីអង្គ',
+    }));
+    const input = {
+      message: JSON.stringify({ cues }),
+      providerSessionRef: 'test',
+      state: { toolCalls: 0 },
+      exitCode: 0,
+      latencyMs: 1,
+      inputTokens: null,
+      outputTokens: null,
+      resumable: false,
+    };
+    expect(buildNativeTurnResult(input).message).toHaveLength(2000);
+    const reply = buildNativeTurnResult({ ...input, translationOnly: true });
+    expect(
+      parseDubbingTranslationResponse(
+        reply.message,
+        cues.map((c) => c.id),
+      ),
+    ).toEqual(cues);
+    expect(() => parseDubbingTranslationResponse(reply.message, ['dub-cue-0'])).toThrow(
+      'TRANSLATION_INVALID_RESPONSE',
+    );
+  });
   it('filters hallucinated dialogue during drama silence (75-115s) and preserves silence', () => {
     const res = reconcileAsrAndOcrCues({
       asrCues: [
@@ -88,6 +118,7 @@ describe('dubbing-translation', () => {
     expect(prompt).toContain('Wedding Drama');
     expect(prompt).toContain('江舒白 -> ជាំង ស៊ូប៉ៃ (groom)');
     expect(prompt).toContain('"durationMs":1800');
+    expect(prompt).toContain('"targetSpokenChars":13');
 
     const parsed = parseDubbingTranslationResponse(
       '```json\n{"cues":[{"id":"c1","captionText":"ជាំង ស៊ូប៉ៃ!","spokenText":"ជាំង ស៊ូប៉ៃ!"}]}\n```',
@@ -102,11 +133,16 @@ describe('dubbing-translation', () => {
 
   it('runs a hermetic codex translation turn via AgentSessionManager and refuses tools / unconsented / mock-only', async () => {
     let capturedPrompt = '';
+    let capturedEffort: string | undefined;
+    let capturedModel: string | undefined;
     let toolError: unknown = null;
     const codexStub: ProviderAdapter = {
       kind: 'codex',
       async runTurn(input) {
+        expect(input.translationOnly).toBe(true);
         capturedPrompt = input.prompt;
+        capturedModel = input.model;
+        capturedEffort = input.reasoningEffort;
         // Attempt a tool call inside translation turn -> must be refused with PERMISSION_DENIED
         try {
           await input.callTool('get_project_summary', {});
@@ -143,6 +179,12 @@ describe('dubbing-translation', () => {
     } as unknown as ProjectManager;
     const manager = new SessionManager(fakePm, {
       adapters: [codexStub],
+      providerCatalog: [
+        {
+          provider: 'codex',
+          models: ['default', 'chosen'].map((id) => ({ id, label: id, reasoningEfforts: [] })),
+        },
+      ],
       policy: {
         allowLiveExecution: true,
       },
@@ -154,7 +196,11 @@ describe('dubbing-translation', () => {
       ocrCues: [],
     });
 
-    const provider = createSessionTranslationProvider(manager);
+    const provider = createSessionTranslationProvider(manager, {
+      provider: 'codex',
+      model: 'chosen',
+      reasoningEffort: 'high',
+    });
     const translated = await translateDubbingCues({
       cues: reconciled.cues,
       sourceLanguage: 'zh',
@@ -164,6 +210,16 @@ describe('dubbing-translation', () => {
       provider,
     });
 
+    expect(capturedModel).toBe('chosen');
+    expect(capturedEffort).toBe('high');
+    await expect(
+      manager.runTextTranslationTurn({
+        prompt: 'test',
+        consentGranted: true,
+        provider: 'codex',
+        model: '--unsafe',
+      }),
+    ).rejects.toThrow(/Translation model unavailable/);
     expect(capturedPrompt).toContain('ជាំង ស៊ូប៉ៃ');
     expect(toolError).toBeTruthy();
     expect(translated[0]!.captionText).toBe('ជាំង ស៊ូប៉ៃ!|ឈប់ភ្លាម!');
@@ -177,5 +233,79 @@ describe('dubbing-translation', () => {
       },
     });
     expect(mockOnlyManager.hasLiveTranslationProvider()).toBe(false);
+  });
+
+  it('rephrases ONLY unlocked flagged_duration cues while preserving ready and locked cues', async () => {
+    const cues = reconcileAsrAndOcrCues({
+      asrCues: [
+        { startMs: 0, endMs: 2000, text: 'Line one', speakerId: 'narrator' },
+        { startMs: 2100, endMs: 4100, text: 'Line two is way too long', speakerId: 'narrator' },
+        { startMs: 4200, endMs: 6200, text: 'Line three is locked', speakerId: 'narrator' },
+      ],
+      ocrCues: [],
+    }).cues.map((c, idx) =>
+      idx === 0
+        ? {
+            ...c,
+            captionText: 'បន្ទាត់ទី១',
+            spokenText: 'បន្ទាត់ទី១',
+            status: 'ready' as const,
+            generatedDurationMs: 1400,
+            cacheKey: 'keep-1',
+          }
+        : idx === 1
+          ? {
+              ...c,
+              captionText: 'បន្ទាត់ទី២វែងពេក',
+              spokenText: 'បន្ទាត់ទី២វែងពេកសម្រាប់ពេលខ្លីនេះ',
+              status: 'flagged_duration' as const,
+              generatedDurationMs: 3600,
+              cacheKey: 'old-2',
+            }
+          : {
+              ...c,
+              captionText: 'បន្ទាត់ទី៣',
+              spokenText: 'បន្ទាត់ទី៣វែងតែជាប់សោ',
+              status: 'flagged_duration' as const,
+              locked: true,
+              generatedDurationMs: 3600,
+              cacheKey: 'keep-3',
+            },
+    );
+
+    let capturedMode: string | undefined;
+    let capturedIds: string[] = [];
+    let capturedPrompt = '';
+
+    const result = await rephraseOverflowingCues({
+      cues,
+      sourceLanguage: 'en',
+      targetLanguage: 'km',
+      context: {},
+      externalTextConsent: true,
+      provider: async (req) => {
+        capturedMode = req.mode;
+        capturedIds = req.cues.map((c) => c.id);
+        capturedPrompt = buildDubbingTranslationPrompt(req);
+        return req.cues.map((c) => ({
+          id: c.id,
+          captionText: c.currentCaptionText ?? c.sourceText,
+          spokenText: 'បន្ទាត់ទី២ខ្លី',
+        }));
+      },
+    });
+
+    expect(capturedMode).toBe('rephrase_overflow');
+    expect(capturedIds).toEqual(['dub-cue-2']);
+    expect(capturedPrompt).toContain('"actualDurationMs":3600');
+    expect(capturedPrompt).toContain('Shorten ONLY the overflowing spoken');
+    expect(result.rephrasedIds).toEqual(['dub-cue-2']);
+    expect(result.cues[0]!.cacheKey).toBe('keep-1');
+    expect(result.cues[0]!.status).toBe('ready');
+    expect(result.cues[1]!.spokenText).toBe('បន្ទាត់ទី២ខ្លី');
+    expect(result.cues[1]!.cacheKey).toBeNull();
+    expect(result.cues[1]!.status).toBe('needs_review');
+    expect(result.cues[2]!.cacheKey).toBe('keep-3');
+    expect(result.cues[2]!.locked).toBe(true);
   });
 });

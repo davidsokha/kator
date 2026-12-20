@@ -7,10 +7,12 @@ import {
   type DubbingSession,
   type EditCommand,
   type EditRequest,
+  type LocalTaskKind,
   type ProviderKind,
   type MediaAssetRecord,
   type OcrReadiness,
   type SelectedAudioStream,
+  type ServerActivityKind,
   type SourceTranscript,
   type ServerHealth,
   type TranscriptReviewErrorCode,
@@ -90,18 +92,19 @@ import {
   type OpenedLibraryProject,
   type ProjectLibrary,
 } from './project-library.js';
-import { LocalModelManager } from './local-models.js';
+import type { LocalModelsResponse } from '@kator/contracts';
+import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
 import { DubbingRouteController } from './dubbing-routes.js';
 import { createSessionTranslationProvider } from './dubbing-translation.js';
-import { resolveUserVoicePreset } from './user-voices.js';
+import { resolveUserVoiceForSynthesis } from './user-voices.js';
 import { resolveBuiltinVoicePreset } from './voice-presets.js';
 import {
   TTS_ERROR_STATUS,
   TtsGenerationError,
   generateKhmerSpeech,
-  ttsModelAvailable,
+  speechInventory,
 } from './tts-generation.js';
 import { resolveStateDir } from './project-launch.js';
 import {
@@ -250,6 +253,32 @@ export function createServerHealthPayload(config: Pick<ServerRuntimeConfig, 'hos
     bindHost,
     phase: 'phase-0',
   };
+}
+
+const TASK_ACTIVITY = {
+  asr: 'transcription',
+  ocr: 'transcription',
+  tts: 'voice',
+  separation: 'dubbing',
+} as const satisfies Record<LocalTaskKind, ServerActivityKind>;
+
+/** Work that a restart would interrupt. Previews and other derived media are simply rebuilt. */
+function runningActivity(
+  runtime: ServerProjectRuntime | undefined,
+  localModels: LocalModelManager | undefined,
+  localTasks: LocalTaskSupervisor | undefined,
+): readonly ServerActivityKind[] {
+  const active = new Set<ServerActivityKind>();
+  if (runtime && mediaExportManagers.get(runtime)?.hasRunningJob()) active.add('export');
+  if (runtime?.sessionManager.hasActiveTurn()) active.add('agent');
+  if (dubbingController.isRunning()) active.add('dubbing');
+  for (const task of localTasks?.list().tasks ?? []) {
+    if (['queued', 'running', 'cancelling'].includes(task.state)) {
+      active.add(TASK_ACTIVITY[task.kind]);
+    }
+  }
+  if (localModels?.isBusy()) active.add('models');
+  return [...active];
 }
 
 function writeJson(res: ServerResponse, statusCode: number, body: unknown): void {
@@ -543,8 +572,8 @@ function transcriptSummary(stored: StoredTranscript, status: string) {
   };
 }
 
-/** Methods the browser may use from an allowed origin. PUT is the transcript review save. */
-const CORS_ALLOWED_METHODS = 'GET, POST, PUT, OPTIONS';
+/** Methods the browser may use from an allowed origin. PUT/PATCH/DELETE support review and dubbing edits. */
+const CORS_ALLOWED_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 
 /** Reads and writes a transcript's review overlay with optimistic versions. */
 async function handleTranscriptReview(
@@ -2229,6 +2258,11 @@ export function handleLocalRequest(
     return;
   }
 
+  if (url.pathname === '/api/activity' && req.method === 'GET') {
+    writeJson(res, 200, { active: runningActivity(runtime, localModels, localTasks) });
+    return;
+  }
+
   if (url.pathname === '/api/library/native-grants' && req.method === 'POST') {
     const secretHeader = req.headers['x-kator-native-grant'];
     if (
@@ -2323,14 +2357,16 @@ export function handleLocalRequest(
   }
 
   if (localModels && url.pathname.startsWith('/api/models')) {
-    void handleLocalModelsRequest(req, res, url, localModels, switcher).catch((err: unknown) => {
-      if (err instanceof ServerOperationError) {
-        writeJson(res, err.statusCode, { error: err.code, message: err.message });
-        return;
-      }
-      const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
-      writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
-    });
+    void handleLocalModelsRequest(req, res, url, localModels, switcher, localTasks).catch(
+      (err: unknown) => {
+        if (err instanceof ServerOperationError) {
+          writeJson(res, err.statusCode, { error: err.code, message: err.message });
+          return;
+        }
+        const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+        writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+      },
+    );
     return;
   }
 
@@ -2349,7 +2385,25 @@ export function handleLocalRequest(
         models: localModels,
         tasks: localTasks,
         stateDir: resolveStateDir(),
+        checkpointIdentity: (assetId) => {
+          if (!activeProject || switcher?.current() !== activeProject) return null;
+          const { metadata } = activeProject.projectManager.readState();
+          const asset = metadata.assets.find((item) => item.assetId === assetId);
+          if (!asset) return null;
+          return { projectId: metadata.projectId, fingerprint: asset.sha256 };
+        },
         translationProvider,
+        resolveTranslationProvider: (provider, model, reasoningEffort) => {
+          const manager = activeProject?.sessionManager;
+          if (
+            !manager ||
+            (provider !== 'codex' && provider !== 'claude') ||
+            !manager.availableProviders().includes(provider) ||
+            !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(model)
+          )
+            return undefined;
+          return createSessionTranslationProvider(manager, { provider, model, reasoningEffort });
+        },
         resolveAssetPath: async (assetId) => {
           const active = switcher?.current();
           if (!active) return null;
@@ -2389,7 +2443,8 @@ export function handleLocalRequest(
             .metadata.assets.find((item) => item.assetId === assetId);
           if (!asset) return [];
           const target = await ocrVideoTargetFor(active, asset);
-          const { transcript } = await acquireOcrSubtitle({
+          const scan = await acquireOcrSubtitle({
+            allowEmpty: true,
             asset,
             durationSeconds: target.durationSeconds,
             width: target.width,
@@ -2400,7 +2455,8 @@ export function handleLocalRequest(
             tasks: localTasks,
             commit: (candidate) => candidate,
           });
-          return transcript.cues.map((c) => ({
+          if (!scan) return [];
+          return scan.transcript.cues.map((c) => ({
             startMs: Math.round(rationalTimeToSeconds(c.start) * 1000),
             endMs: Math.round(rationalTimeToSeconds(c.end) * 1000),
             text: c.text,
@@ -2418,7 +2474,7 @@ export function handleLocalRequest(
               authorized: true,
             };
           }
-          const userVoice = await resolveUserVoicePreset(referenceId, resolveStateDir());
+          const userVoice = await resolveUserVoiceForSynthesis(referenceId, resolveStateDir());
           if (userVoice) {
             return {
               audioPath: userVoice.audioPath,
@@ -2504,6 +2560,15 @@ export function handleLocalRequest(
       return;
     }
     void handleTtsGenerate(req, res, localModels, localTasks).catch((err: unknown) => {
+      if (res.destroyed) return;
+      if (res.headersSent) {
+        res.end(
+          JSON.stringify({
+            error: err instanceof TtsGenerationError ? err.code : 'TTS_GENERATION_FAILED',
+          }) + '\n',
+        );
+        return;
+      }
       if (err instanceof TtsGenerationError) {
         writeJson(res, TTS_ERROR_STATUS[err.code], { error: err.code });
         return;
@@ -2610,7 +2675,8 @@ async function handleTtsReadiness(
   models: LocalModelManager,
   tasks: LocalTaskSupervisor | undefined,
 ): Promise<void> {
-  const modelInstalled = await ttsModelAvailable(models);
+  const inventory = await speechInventory(models);
+  const modelInstalled = inventory.premiumInstalled || inventory.pocketInstalled;
   const worker = tasks?.ttsWorkerAvailability() ?? {
     available: false,
     problem: 'worker-missing' as const,
@@ -2619,6 +2685,7 @@ async function handleTtsReadiness(
     modelInstalled,
     workerAvailable: worker.available,
     workerProblem: worker.problem,
+    ...inventory,
     experimental: true as const,
   });
 }
@@ -2631,17 +2698,67 @@ async function handleTtsGenerate(
 ): Promise<void> {
   if (!tasks) throw new TtsGenerationError('TTS_WORKER_UNAVAILABLE');
   const body = (await readJsonBody(req)) as Record<string, unknown>;
-  const outputDir = path.join(resolveStateDir(), 'tts-outputs');
+  const stateDir = resolveStateDir();
+  const outputDir = path.join(stateDir, 'tts-outputs');
+  const controller = new AbortController();
+  if (res.destroyed) return;
+  res.once('close', () => controller.abort());
+  const stream = body['stream'] === true;
+  const onProgress = (progress: import('@kator/contracts').TtsProgress) => {
+    if (stream && !res.destroyed) res.write(JSON.stringify({ progress }) + '\n');
+  };
+  if (stream) {
+    res.setHeader('Content-Type', 'application/x-ndjson');
+    res.setHeader('Cache-Control', 'no-store');
+    onProgress({ stage: 'preparing' });
+  }
+  const presetId =
+    typeof body['voicePresetId'] === 'string' && body['voicePresetId'].trim()
+      ? body['voicePresetId'].trim()
+      : null;
+
+  let referenceAudioPath = body['referenceAudioPath'];
+  let referenceText = body['referenceText'];
+  let referenceAuthorized = body['referenceAuthorized'];
+
+  if (presetId) {
+    const resolved =
+      (await resolveBuiltinVoicePreset(presetId, stateDir, {
+        models,
+        tasks,
+        signal: controller.signal,
+      })) ?? (await resolveUserVoiceForSynthesis(presetId, stateDir));
+    if (!resolved) {
+      throw new TtsGenerationError('TTS_REFERENCE_INVALID');
+    }
+    referenceAudioPath = resolved.audioPath;
+    referenceText = resolved.referenceText;
+    referenceAuthorized = true;
+  }
+
   const { result } = await generateKhmerSpeech({
     text: body['text'],
-    referenceAudioPath: body['referenceAudioPath'],
-    referenceText: body['referenceText'],
-    referenceAuthorized: body['referenceAuthorized'],
+    quality:
+      body['quality'] === 'fast'
+        ? 'fast'
+        : body['quality'] === 'balanced'
+          ? 'balanced'
+          : body['quality'] === 'draft'
+            ? 'draft'
+            : body['quality'] === 'studio'
+              ? 'studio'
+              : 'standard',
+    signal: controller.signal,
+    onProgress,
+    referenceAudioPath,
+    referenceText,
+    referenceAuthorized,
     models,
     tasks,
     outputDir,
   });
-  writeJson(res, 200, { generation: result });
+  if (stream) res.end(JSON.stringify({ generation: result }) + '\n');
+  else writeJson(res, 200, { generation: result });
 }
 
 let dubbingStageCounter = 0;
@@ -2819,9 +2936,33 @@ async function handleLocalModelsRequest(
   url: URL,
   manager: LocalModelManager,
   switcher: ProjectSwitcher | undefined,
+  localTasks: LocalTaskSupervisor | undefined,
 ): Promise<void> {
+  // NVIDIA acceleration appears only where it can help, or where it is already on disk.
+  const send = async (response: LocalModelsResponse) => {
+    const hidden = response.models.some(
+      (m) => m.package.id === CUDA_VOICE_ID && m.state === 'not-installed',
+    )
+      ? !(await localTasks?.cudaVoiceOffered())
+      : false;
+    writeJson(
+      res,
+      200,
+      hidden
+        ? { ...response, models: response.models.filter((m) => m.package.id !== CUDA_VOICE_ID) }
+        : response,
+    );
+  };
+  const assertInstallable = async (modelId: string) => {
+    if (modelId === CUDA_VOICE_ID && !(await localTasks?.cudaVoiceOffered()))
+      throw new ServerOperationError(
+        'MODEL_UNAVAILABLE',
+        'NVIDIA acceleration is not available for this computer or is already included.',
+        400,
+      );
+  };
   if (url.pathname === '/api/models' && req.method === 'GET') {
-    writeJson(res, 200, await manager.list());
+    await send(await manager.list());
     return;
   }
   if (
@@ -2829,18 +2970,13 @@ async function handleLocalModelsRequest(
     req.method === 'POST'
   ) {
     const body = await readJsonBody(req);
-    writeJson(
-      res,
-      200,
-      await manager.installDownload(
-        url.pathname.endsWith('-whisper')
-          ? 'whisper-large-v3-turbo'
-          : typeof body['modelId'] === 'string'
-            ? body['modelId']
-            : '',
-        body['consent'],
-      ),
-    );
+    const modelId = url.pathname.endsWith('-whisper')
+      ? 'whisper-large-v3-turbo'
+      : typeof body['modelId'] === 'string'
+        ? body['modelId']
+        : '';
+    await assertInstallable(modelId);
+    await send(await manager.installDownload(modelId, body['consent']));
     return;
   }
   if (url.pathname === '/api/models/import' && req.method === 'POST') {
@@ -2855,7 +2991,8 @@ async function handleLocalModelsRequest(
     }
     const roots = switcher?.library.roots ?? browseRoots();
     const resolved = resolveBrowsable(sourceDir, roots);
-    writeJson(res, 200, await manager.importPackage(modelId, resolved));
+    await assertInstallable(modelId);
+    await send(await manager.importPackage(modelId, resolved));
     return;
   }
   if (url.pathname === '/api/models/verify' && req.method === 'POST') {
@@ -2864,7 +3001,7 @@ async function handleLocalModelsRequest(
     if (typeof modelId !== 'string' || !modelId.trim()) {
       throw new ServerOperationError('MODEL_INVALID', 'Choose a model to verify.', 400);
     }
-    writeJson(res, 200, await manager.verifyPackage(modelId));
+    await send(await manager.verifyPackage(modelId));
     return;
   }
   if (url.pathname === '/api/models/remove' && req.method === 'POST') {
@@ -2873,7 +3010,15 @@ async function handleLocalModelsRequest(
     if (typeof modelId !== 'string' || !modelId.trim()) {
       throw new ServerOperationError('MODEL_INVALID', 'Choose a model to remove.', 400);
     }
-    writeJson(res, 200, await manager.removePackage(modelId));
+    const remove = () => manager.removePackage(modelId);
+    await send(
+      modelId === CUDA_VOICE_ID && localTasks
+        ? await localTasks.removingCudaVoice(
+            path.join(manager.directoryFor(CUDA_VOICE_ID), CUDA_VOICE_BINARY),
+            remove,
+          )
+        : await remove(),
+    );
     return;
   }
   writeJson(res, 404, { error: 'NOT_FOUND' });

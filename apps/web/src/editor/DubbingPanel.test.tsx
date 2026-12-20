@@ -1,3 +1,4 @@
+import { useTranslationModel } from './use-translation-model.js';
 // @vitest-environment jsdom
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import { createAgent } from '@ui-sdk/react/agent';
@@ -5,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DubbingSession } from '@kator/contracts';
 import { DubbingPanel } from './DubbingPanel.js';
 import { DubbingWorkspace, formatDubbingErrorMessage } from './DubbingWorkspace.js';
-import type { DubbingClient } from './dubbing-client.js';
+import { DubFailure, type DubbingClient } from './dubbing-client.js';
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = function () {};
@@ -83,6 +84,30 @@ function makeSession(overrides: Partial<DubbingSession> = {}): DubbingSession {
 }
 
 describe('DubbingPanel', () => {
+  it.each([
+    ['cuda', 'GPU (CUDA)'],
+    ['vulkan', 'GPU (Vulkan)'],
+    ['cpu', 'CPU'],
+    ['cpu-fallback', 'CPU fallback'],
+  ] as const)('reports %s during speech synthesis', (voiceBackend, label) => {
+    const session = makeSession({ stage: 'synthesizing', voiceBackend });
+    render(
+      <DubbingPanel
+        session={session}
+        snapshot={session}
+        onModeChange={vi.fn()}
+        onGenerateDub={vi.fn()}
+        onCancel={vi.fn()}
+        onInstallMissingModel={vi.fn()}
+        onUpdateCue={vi.fn()}
+        onRegenerateCue={vi.fn()}
+        onAuditionCue={vi.fn()}
+        onUpdateVoice={vi.fn()}
+        onStageDub={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/lines voiced/).textContent).toContain('· ' + label);
+  });
   it('renders named controls, data-agent-confirm on persistent actions, and per-line review', () => {
     const onGenerateDub = vi.fn();
     const onStageDub = vi.fn();
@@ -110,7 +135,7 @@ describe('DubbingPanel', () => {
     const stageBtn = screen.getByRole('button', { name: 'Stage to Timeline' });
     expect(stageBtn.getAttribute('data-agent-confirm')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Audition Dub' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dub' }));
     expect(onAuditionCue).toHaveBeenCalledWith('c1', 'dub');
 
     fireEvent.click(screen.getByRole('button', { name: 'Lock' }));
@@ -289,11 +314,92 @@ describe('DubbingPanel', () => {
     expect(onStageDub).toHaveBeenCalledTimes(1);
   });
 
+  it('uses the advertised default on Generate and displays the active worker step', async () => {
+    const client = {
+      createSession: vi.fn().mockResolvedValue(makeSession({ cues: [] })),
+      generate: vi.fn().mockReturnValue(new Promise(() => {})),
+      getSession: vi
+        .fn()
+        .mockResolvedValue(makeSession({ stage: 'separating', workFraction: 0.35 })),
+    } as unknown as DubbingClient;
+    function Harness() {
+      const translationPicker = useTranslationModel([
+        {
+          provider: 'codex',
+          models: [
+            { id: 'first', label: 'First', reasoningEfforts: [] },
+            {
+              id: 'custom',
+              label: 'Test model',
+              isDefault: true,
+              reasoningEfforts: [{ id: 'medium', label: 'Medium' }],
+            },
+          ],
+        },
+      ]);
+      return (
+        <DubbingWorkspace client={client} assetId="asset-1" translationPicker={translationPicker} />
+      );
+    }
+    render(<Harness />);
+    const button = await screen.findByRole('button', { name: 'Generate Khmer Dub' });
+    expect(screen.getByRole('button', { name: /Test model.*Medium/i })).toBeTruthy();
+    expect(client.generate).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(client.generate).toHaveBeenCalledWith('dub-1', {
+      externalTextConsent: true,
+      translationProvider: 'codex',
+      translationModel: 'custom',
+      reasoningEffort: 'medium',
+    });
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(screen.getByRole('timer', { name: 'Elapsed time' })).toBeTruthy();
+    expect(await screen.findByText(/Separating dialogue/)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('1 / 5');
+    expect(screen.getByText('35%')).toBeTruthy();
+  });
+
+  it('reopens a failed mix and retries on the same session without translation', async () => {
+    const failed = makeSession({
+      stage: 'failed',
+      failedStep: 'mixing',
+      errorCode: 'DUBBING_FAILED',
+    });
+    const client = {
+      createSession: vi.fn().mockResolvedValue(makeSession()),
+      getSession: vi.fn().mockResolvedValue(failed),
+      generate: vi
+        .fn()
+        .mockRejectedValueOnce(new DubFailure('DUBBING_FAILED', failed))
+        .mockResolvedValue(makeSession()),
+    } as unknown as DubbingClient;
+    const view = <DubbingWorkspace client={client} assetId={failed.assetId} projectId="p" />;
+    const first = render(view);
+    fireEvent.click(await screen.findByRole('button', { name: 'Generate Khmer Dub' }));
+    expect(await screen.findByRole('button', { name: 'Retry audio mix' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Stage to Timeline' })).toBeNull();
+    first.unmount();
+    render(view);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry audio mix' }));
+    expect(await screen.findByRole('button', { name: 'Stage to Timeline' })).toBeTruthy();
+    expect(client.createSession).toHaveBeenCalledTimes(1);
+    expect(client.generate).toHaveBeenLastCalledWith(failed.sessionId, {
+      externalTextConsent: false,
+    });
+  });
+
   it('shows actionable UI messages for missing translation provider and separation worker while keeping controls mounted', async () => {
     expect(formatDubbingErrorMessage('PROVIDER_UNAVAILABLE')).toMatch(
       /No translation provider is configured/i,
     );
     expect(formatDubbingErrorMessage('SEPARATION_WORKER_UNAVAILABLE')).toMatch(/HTDemucs/i);
+    expect(formatDubbingErrorMessage('PROVIDER_USAGE_LIMIT')).toMatch(
+      /usage or rate limit.*saved locally.*Retry translation/i,
+    );
+    expect(formatDubbingErrorMessage('Codex turn failed (usageLimitExceeded)')).toMatch(
+      /Codex reached its usage or rate limit.*saved locally.*Retry translation/i,
+    );
+    expect(formatDubbingErrorMessage('PROVIDER_AUTH_REQUIRED')).toMatch(/not signed in.*Settings/i);
 
     const fakeClient = {
       createSession: vi.fn().mockResolvedValue(makeSession()),
@@ -312,5 +418,91 @@ describe('DubbingPanel', () => {
     expect(alert.textContent).toMatch(/No translation provider is configured/i);
     // Panel remains mounted and actionable
     expect(screen.getByRole('button', { name: 'Stage to Timeline' })).toBeTruthy();
+  });
+
+  it('replaces technical flagged_duration warnings with clear review instructions and a repair action', () => {
+    const onGenerateDub = vi.fn();
+    const session = makeSession({
+      cues: [
+        {
+          id: 'c1',
+          index: 0,
+          startMs: 0,
+          endMs: 2000,
+          speakerId: 'narrator',
+          sourceText: 'Long line',
+          sourceOrigin: 'asr',
+          captionText: 'ប្រយោគវែង',
+          spokenText: 'ប្រយោគវែងពេកសម្រាប់ពេលខ្លីនេះ។',
+          status: 'flagged_duration',
+          locked: false,
+          generationId: 'g1',
+          generatedDurationMs: 3400,
+          appliedTempo: 1.12,
+          appliedPitch: 1,
+          warnings: ['duration_overflow'],
+          cacheKey: 'k1',
+        },
+      ],
+      quality: {
+        totalCues: 1,
+        readyCues: 0,
+        flaggedCues: 1,
+        lockedCues: 0,
+        hallucinatedSilenceFiltered: 0,
+        runawayTtsPrevented: 0,
+        overlappingCues: 0,
+        clippingCues: 0,
+      },
+    });
+
+    const picker: NonNullable<import('./use-translation-model.js').TranslationModel> = {
+      provider: 'codex',
+      model: 'gpt-5',
+      reasoningEffort: 'low',
+      providerOptions: [{ value: 'codex', label: 'Codex' }],
+      modelOptions: [
+        {
+          id: 'gpt-5',
+          label: 'GPT-5',
+          reasoningEfforts: [{ id: 'low', label: 'Low' }],
+        },
+      ],
+      onProviderChange: vi.fn(),
+      onModelChange: vi.fn(),
+      onReasoningChange: vi.fn(),
+    };
+
+    render(
+      <DubbingPanel
+        session={session}
+        translationPicker={picker}
+        onModeChange={vi.fn()}
+        onGenerateDub={onGenerateDub}
+        onCancel={vi.fn()}
+        onInstallMissingModel={vi.fn()}
+        onUpdateCue={vi.fn()}
+        onRegenerateCue={vi.fn()}
+        onAuditionCue={vi.fn()}
+        onUpdateVoice={vi.fn()}
+        onStageDub={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText('flagged_duration')).toBeNull();
+    expect(screen.queryByText('duration_overflow')).toBeNull();
+    expect(screen.getByText('Too long')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toMatch(/3\.4s.*2\.0s.*Shorten/i);
+
+    const fixBtn = screen.getByRole('button', { name: 'Fix 1 overflowing line' });
+    expect(fixBtn.getAttribute('data-agent-confirm')).toBeTruthy();
+    fireEvent.click(fixBtn);
+    expect(onGenerateDub).toHaveBeenCalledWith({
+      externalTextConsent: true,
+      repairOverflow: true,
+      translationProvider: 'codex',
+      translationModel: 'gpt-5',
+      reasoningEffort: 'low',
+    });
   });
 });

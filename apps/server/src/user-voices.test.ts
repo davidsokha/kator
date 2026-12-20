@@ -10,6 +10,7 @@ import {
   deleteUserVoicePreset,
   listUserVoicePresets,
   resolveUserVoicePreset,
+  resolveUserVoiceForSynthesis,
 } from './user-voices.js';
 
 function makePcmToneWav(durationMs = 2_000, sampleRate = 44_100): Buffer {
@@ -72,9 +73,19 @@ describe('user-voices', () => {
     expect(wavInfo.sampleRate).toBe(24_000);
     expect(wavInfo.channels).toBe(1);
 
+    const before = await fsp.readFile(resolved!.audioPath);
+    const prompt = await resolveUserVoiceForSynthesis(created.id, dir);
+    expect(prompt!.audioPath).not.toBe(resolved!.audioPath);
+    const stamp = fs.statSync(prompt!.audioPath).mtimeMs;
+    expect((await resolveUserVoiceForSynthesis(created.id, dir))!.audioPath).toBe(
+      prompt!.audioPath,
+    );
+    expect(fs.statSync(prompt!.audioPath).mtimeMs).toBe(stamp);
+    expect(before.equals(await fsp.readFile(resolved!.audioPath))).toBe(true);
     expect(await deleteUserVoicePreset(dir, created.id)).toBe(true);
     expect(await listUserVoicePresets(dir)).toHaveLength(0);
     expect(fs.existsSync(resolved!.audioPath)).toBe(false);
+    expect(fs.existsSync(prompt!.audioPath)).toBe(false);
   });
 
   it('refuses unauthorized creation and path traversal IDs', async () => {

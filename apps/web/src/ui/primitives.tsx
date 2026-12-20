@@ -877,14 +877,22 @@ export function Modal({
   footer,
 }: ModalProps) {
   const { t } = useI18n();
+  // Native modal inertness blocks even the exposed frameless window controls.
+  const hasTitlebar =
+    typeof document !== 'undefined' && !!document.querySelector('.kator-editor-header--desktop');
   return (
     <UiDialog
       open={open}
+      modal={hasTitlebar ? 'trap-focus' : true}
+      closeOnOutsidePress={!hasTitlebar}
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
     >
-      <UiDialogBackdrop className="kator-modal__backdrop" />
+      <UiDialogBackdrop
+        className="kator-modal__backdrop"
+        onClick={hasTitlebar ? onClose : undefined}
+      />
       <UiDialogContent
         className={['kator-modal', `kator-modal--${size}`, className].filter(Boolean).join(' ')}
       >
@@ -1462,7 +1470,7 @@ export interface PopoverProps {
   readonly ariaLabel: string;
   readonly width?: number | undefined;
   readonly side?: 'top' | 'bottom' | undefined;
-  readonly align?: 'start' | 'center' | undefined;
+  readonly align?: 'start' | 'center' | 'end' | undefined;
   readonly className?: string | undefined;
   readonly children: ReactNode;
 }
@@ -1534,16 +1542,28 @@ export function Popover({
       );
     };
     function updatePosition() {
-      const rect = anchorRef.current?.getBoundingClientRect();
+      const anchor = anchorRef.current;
+      const trigger = align === 'end' ? anchor?.querySelector('button') : anchor;
+      const rect = trigger?.getBoundingClientRect();
       if (!rect || (rect.width === 0 && rect.height === 0)) return;
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 800;
-      const rawLeft = align === 'center' ? rect.left + rect.width / 2 - width / 2 : rect.left;
+      const rawLeft =
+        align === 'end'
+          ? rect.right - width
+          : align === 'center'
+            ? rect.left + rect.width / 2 - width / 2
+            : rect.left;
       const left = Math.min(Math.max(8, rawLeft), Math.max(8, vw - width - 8));
       const preferTop =
-        side === 'top' ? rect.top >= 280 || rect.top >= vh - rect.bottom : rect.bottom + 280 > vh;
+        side === 'top'
+          ? rect.top >= (align === 'end' ? 154 : 280) || rect.top >= vh - rect.bottom
+          : rect.bottom + 280 > vh;
       if (preferTop) {
-        const bottom = Math.min(Math.max(8, vh - rect.top + 6), Math.max(8, vh - 16));
+        const bottom = Math.min(
+          Math.max(8, vh - rect.top + (align === 'end' ? 4 : 6)),
+          Math.max(8, vh - 16),
+        );
         applyStyle({
           width: `${width}px`,
           left: `${left}px`,
@@ -1573,6 +1593,8 @@ export function Popover({
     const observer =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleUpdate) : null;
     if (observer && anchorRef.current) {
+      const trigger = anchorRef.current.querySelector('button');
+      if (trigger) observer.observe(trigger);
       let node: HTMLElement | null = anchorRef.current;
       while (node && node !== document.body) {
         observer.observe(node);
@@ -1623,6 +1645,10 @@ export function Popover({
       selectOpenAtEscapeRef.current = Boolean(
         document.querySelector('.kator-select-menu[data-open]'),
       );
+      // Dismiss the nested popup before the dialog handles Escape.
+      if (contentRef.current?.closest('.kator-modal') && !selectOpenAtEscapeRef.current) {
+        handleKeyDown(event);
+      }
     }
     function handleKeyDown(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape') return;
@@ -1716,7 +1742,8 @@ export function Popover({
             >
               {children}
             </div>,
-            document.body,
+            // A body portal sits below the dialog's top layer, outside its focus scope.
+            anchorRef.current?.closest('.kator-modal') ?? document.body,
           )
         : null}
     </span>

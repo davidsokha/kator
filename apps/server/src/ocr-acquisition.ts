@@ -101,7 +101,7 @@ export async function ocrModelAvailable(models: LocalModelManager): Promise<bool
  * original is read-only; the model must be installed and verified; only the closed refusal codes
  * escape. No partial transcript is stored when the task is cancelled or fails.
  */
-export async function acquireOcrSubtitle(input: {
+interface OcrAcquisitionInput {
   readonly asset: AcquisitionAsset;
   readonly durationSeconds: number | null;
   readonly width: number;
@@ -117,7 +117,18 @@ export async function acquireOcrSubtitle(input: {
   readonly commit: (
     transcript: SourceTranscript,
   ) => SourceTranscript | void | Promise<SourceTranscript | void>;
-}): Promise<{ readonly transcript: SourceTranscript; readonly output: OcrWorkerOutput }> {
+}
+type OcrAcquisitionResult = {
+  readonly transcript: SourceTranscript;
+  readonly output: OcrWorkerOutput;
+};
+export function acquireOcrSubtitle(input: OcrAcquisitionInput): Promise<OcrAcquisitionResult>;
+export function acquireOcrSubtitle(
+  input: OcrAcquisitionInput & { readonly allowEmpty: true },
+): Promise<OcrAcquisitionResult | null>;
+export async function acquireOcrSubtitle(
+  input: OcrAcquisitionInput & { readonly allowEmpty?: boolean },
+): Promise<OcrAcquisitionResult | null> {
   const model = await resolveInstalledModel(input.models);
   const region = input.region === undefined ? DEFAULT_OCR_REGION : parseOcrRegion(input.region);
   if (!region) throw new SubtitleAcquisitionError('OCR_REGION_INVALID');
@@ -152,7 +163,6 @@ export async function acquireOcrSubtitle(input: {
       region,
       models: model,
       confirmOutput: async (output) => {
-        if (output.cues.length === 0) return 'LOCAL_TASK_EMPTY_OUTPUT';
         try {
           const after = fs.statSync(input.asset.locator);
           if (!after.isFile() || after.size !== before.size || after.mtimeMs !== before.mtimeMs) {
@@ -161,6 +171,7 @@ export async function acquireOcrSubtitle(input: {
         } catch {
           return 'LOCAL_TASK_SOURCE_CHANGED';
         }
+        if (output.cues.length === 0) return input.allowEmpty ? null : 'LOCAL_TASK_EMPTY_OUTPUT';
         let transcript: SourceTranscript;
         try {
           transcript = buildOcrTranscript({
@@ -200,6 +211,7 @@ export async function acquireOcrSubtitle(input: {
   }
   const outcome = await handle.settled;
   if (!outcome.ok) throw new SubtitleAcquisitionError(taskErrorCode(outcome.errorCode));
+  if (input.allowEmpty && outcome.output.cues.length === 0) return null;
   if (committed === null) throw new SubtitleAcquisitionError('OCR_FAILED');
   return { transcript: committed, output: outcome.output };
 }

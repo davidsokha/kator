@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { VoiceSession } from './voice-session.js';
 import { LocalTaskError, LocalTaskSupervisor, type OcrWorkerRequest } from './local-tasks.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { createDefaultServerConfig, startLocalServer } from './index.js';
@@ -680,6 +681,10 @@ describe('local task routes', () => {
 
       const submitted = supervisor.submitOcr(request);
       await waitFor(() => supervisor.list().tasks[0]?.state === 'running');
+      const activity = async () =>
+        (await (await fetch(`${handle.url}/api/activity`, { headers: auth })).json()) as unknown;
+      expect((await fetch(`${handle.url}/api/activity`)).status).toBe(401);
+      expect(await activity()).toEqual({ active: ['transcription'] });
       const listResponse = await fetch(`${handle.url}/api/local-tasks`, { headers: auth });
       expect(listResponse.status).toBe(200);
       const listed = (await listResponse.json()) as {
@@ -702,6 +707,7 @@ describe('local task routes', () => {
         ok: false,
         errorCode: 'LOCAL_TASK_CANCELLED',
       });
+      expect(await activity()).toEqual({ active: [] });
       const missing = await fetch(`${handle.url}/api/local-tasks/task-missing/cancel`, {
         method: 'POST',
         headers: auth,
@@ -712,4 +718,186 @@ describe('local task routes', () => {
       await handle.close();
     }
   });
+});
+
+it('uses CPU during a temporary Vulkan failure and returns to GPU on a later line', async () => {
+  const root = tempDir('voice-retry');
+  for (const backend of ['cpu', 'vulkan']) {
+    fs.mkdirSync(path.join(root, backend));
+    fs.writeFileSync(path.join(root, backend, 'worker'), '');
+  }
+  fs.writeFileSync(path.join(root, 'pipe-v1'), '1');
+  let now = Date.now();
+  const report = {
+    contract: 'kator-gpu-devices',
+    vulkanAvailable: true,
+    devices: [
+      {
+        index: 1,
+        name: 'Test',
+        kind: 'discrete',
+        apiVersion: '1.3',
+        deviceLocalBytes: 8 * 1024 ** 3,
+      },
+    ],
+  };
+  const tasks = new LocalTaskSupervisor({
+    taskDir: path.join(root, 'tasks'),
+    now: () => new Date(now),
+    voxpocketBin: path.join(root, 'cpu', 'worker'),
+    speechWorkerBin: process.execPath,
+    speechWorkerPrefixArgs: ['-e', 'console.log(' + JSON.stringify(JSON.stringify(report)) + ')'],
+  });
+  const backends: string[] = [];
+  const run = vi
+    .spyOn(VoiceSession.prototype, 'run')
+    .mockResolvedValueOnce(1)
+    .mockImplementation(async (job) => {
+      fs.writeFileSync(job.fields[3]!, 'audio');
+      return 0;
+    });
+  try {
+    for (const elapsed of [0, 1000, 60000]) {
+      now += elapsed;
+      const result = await tasks.submitTts({
+        assetId: 'test',
+        text: 'test',
+        modelPath: path.join(root, 'pipe-v1'),
+        onBackend: (b) => backends.push(b),
+      }).settled;
+      expect(result.ok).toBe(true);
+    }
+    expect(backends).toEqual(['vulkan', 'cpu-fallback', 'cpu-fallback', 'vulkan']);
+    expect(run.mock.calls.at(-1)?.[0].env['GGML_VK_VISIBLE_DEVICES']).toBe('1');
+  } finally {
+    run.mockRestore();
+  }
+});
+
+it('prefers CUDA on NVIDIA discrete GPUs when available and falls back to Vulkan before CPU', async () => {
+  const root = tempDir('voice-cuda');
+  for (const backend of ['cpu', 'vulkan', 'cuda']) {
+    fs.mkdirSync(path.join(root, backend));
+    fs.writeFileSync(path.join(root, backend, 'worker'), '');
+  }
+  fs.writeFileSync(path.join(root, 'pipe-v1'), '1');
+  let now = Date.now();
+  const report = {
+    contract: 'kator-gpu-devices',
+    vulkanAvailable: true,
+    devices: [
+      {
+        index: 0,
+        name: 'NVIDIA GeForce RTX 3080 Laptop GPU',
+        kind: 'discrete',
+        apiVersion: '1.3',
+        deviceLocalBytes: 8 * 1024 ** 3,
+      },
+    ],
+  };
+  const tasks = new LocalTaskSupervisor({
+    taskDir: path.join(root, 'tasks'),
+    now: () => new Date(now),
+    voxpocketBin: path.join(root, 'cpu', 'worker'),
+    speechWorkerBin: process.execPath,
+    speechWorkerPrefixArgs: ['-e', 'console.log(' + JSON.stringify(JSON.stringify(report)) + ')'],
+  });
+  const backends: string[] = [];
+  const run = vi
+    .spyOn(VoiceSession.prototype, 'run')
+    .mockResolvedValueOnce(1) // CUDA fails once -> should fall back to Vulkan, NOT CPU
+    .mockImplementation(async (job) => {
+      fs.writeFileSync(job.fields[3]!, 'audio');
+      return 0;
+    });
+  try {
+    for (const elapsed of [0, 1000, 60000]) {
+      now += elapsed;
+      const result = await tasks.submitTts({
+        assetId: 'test',
+        text: 'test',
+        modelPath: path.join(root, 'pipe-v1'),
+        onBackend: (b) => backends.push(b),
+      }).settled;
+      expect(result.ok).toBe(true);
+    }
+    expect(backends).toEqual(['cuda', 'vulkan', 'vulkan', 'cuda']);
+  } finally {
+    run.mockRestore();
+  }
+});
+
+it('uses a separately installed CUDA worker and offers it only on supported NVIDIA GPUs', async () => {
+  const root = tempDir('voice-cuda-addon');
+  for (const backend of ['cpu', 'vulkan', 'addon']) {
+    fs.mkdirSync(path.join(root, backend));
+    fs.writeFileSync(path.join(root, backend, 'worker'), '');
+  }
+  fs.writeFileSync(path.join(root, 'pipe-v1'), '1');
+  const addon = path.join(root, 'addon', 'worker');
+  let installed: string | null = null;
+  const supervisor = (name: string, withAddon = true) => {
+    const report = {
+      contract: 'kator-gpu-devices',
+      vulkanAvailable: true,
+      devices: [
+        { index: 0, name, kind: 'discrete', apiVersion: '1.3', deviceLocalBytes: 8 * 1024 ** 3 },
+      ],
+    };
+    return new LocalTaskSupervisor({
+      taskDir: path.join(root, 'tasks'),
+      voxpocketBin: path.join(root, 'cpu', 'worker'),
+      speechWorkerBin: process.execPath,
+      speechWorkerPrefixArgs: ['-e', 'console.log(' + JSON.stringify(JSON.stringify(report)) + ')'],
+      ...(withAddon ? { installedCudaVoice: async () => installed } : {}),
+    });
+  };
+  const rtx = supervisor('NVIDIA GeForce RTX 3080 Laptop GPU');
+  expect(await rtx.cudaVoiceOffered()).toBe(true);
+  expect(await supervisor('NVIDIA GeForce GTX 1660 Ti').cudaVoiceOffered()).toBe(true);
+  expect(await supervisor('NVIDIA GeForce GTX 1080 Ti').cudaVoiceOffered()).toBe(false);
+  expect(await supervisor('AMD Radeon RX 7900 XTX').cudaVoiceOffered()).toBe(false);
+  expect(await supervisor('NVIDIA GeForce RTX 3080', false).cudaVoiceOffered()).toBe(false);
+
+  const bins: string[] = [];
+  const backends: string[] = [];
+  const run = vi.spyOn(VoiceSession.prototype, 'run').mockImplementation(async (job) => {
+    bins.push(job.bin);
+    fs.writeFileSync(job.fields[3]!, 'audio');
+    return 0;
+  });
+  const speak = async () => {
+    const result = await rtx.submitTts({
+      assetId: 'test',
+      text: 'test',
+      modelPath: path.join(root, 'pipe-v1'),
+      onBackend: (b) => backends.push(b),
+    }).settled;
+    expect(result.ok).toBe(true);
+  };
+  try {
+    await speak();
+    installed = addon;
+    await speak();
+    await rtx.removingCudaVoice(addon, speak);
+    expect(backends).toEqual(['vulkan', 'cuda', 'vulkan']);
+    expect(bins[1]).toBe(addon);
+  } finally {
+    run.mockRestore();
+  }
+
+  const release = vi.spyOn(VoiceSession.prototype, 'releaseExecutable').mockResolvedValue(false);
+  const remove = vi.fn();
+  try {
+    await expect(rtx.removingCudaVoice(addon, remove)).rejects.toMatchObject({
+      code: 'MODEL_BUSY',
+    });
+    expect(remove).not.toHaveBeenCalled();
+  } finally {
+    release.mockRestore();
+  }
+  // A worker bundled with the app makes the separate package redundant.
+  fs.mkdirSync(path.join(root, 'cuda'));
+  fs.writeFileSync(path.join(root, 'cuda', 'worker'), '');
+  expect(await rtx.cudaVoiceOffered()).toBe(false);
 });

@@ -92,4 +92,65 @@ describe('dubbing-mixdown (real FFmpeg)', () => {
     const intervals = await detectSilenceIntervals(silentPath, { minDurationSec: 1.5 });
     expect(intervals.length).toBeGreaterThanOrEqual(1);
   });
+
+  it('sidechain-ducks me_bed during active speech and preserves bed level during pauses', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kator-duck-'));
+    tempDirs.push(dir);
+    const bedPath = path.join(dir, 'me_bed.wav');
+    const cuePath = path.join(dir, 'cue0.wav');
+    const outPath = path.join(dir, 'dub-mix.wav');
+    // Steady 0.30 bed for 3s; speech cue at 1.0s..2.0s (loud 0.40 tone)
+    await fsp.writeFile(bedPath, makeSineWav(3000, 0.3));
+    await fsp.writeFile(cuePath, makeSineWav(1000, 0.4, 24000, 1));
+
+    const cue: DubbingCue = {
+      id: 'c1',
+      index: 0,
+      startMs: 1000,
+      endMs: 2000,
+      speakerId: 'narrator',
+      sourceText: 'Speech',
+      sourceOrigin: 'asr',
+      captionText: 'សួស្ដី',
+      spokenText: 'សួស្ដី',
+      status: 'ready',
+      locked: false,
+      generationId: 'g1',
+      generatedDurationMs: 1000,
+      appliedTempo: 1.0,
+      appliedPitch: 1.0,
+      warnings: [],
+      cacheKey: 'k1',
+    };
+
+    const res = await mixDubbingAudio({
+      cues: [{ cue, wavPath: cuePath }],
+      totalDurationMs: 3000,
+      outputPath: outPath,
+      meBedPath: bedPath,
+    });
+    expect(res.durationMs).toBeGreaterThanOrEqual(2900);
+
+    // Measure RMS in pause window [0.2s..0.8s] vs right after speech ends [2.02s..2.12s]
+    // (where speech is silent and sidechain release hasn't finished yet -> bed must be ducked)
+    const wav = await fsp.readFile(outPath);
+    const rmsWindow = (startSec: number, endSec: number) => {
+      const startFrame = Math.floor(startSec * 44100);
+      const endFrame = Math.floor(endSec * 44100);
+      let sumSq = 0;
+      let count = 0;
+      for (let f = startFrame; f < endFrame; f++) {
+        const s = wav.readInt16LE(44 + f * 4) / 32768;
+        sumSq += s * s;
+        count += 1;
+      }
+      return Math.sqrt(sumSq / Math.max(1, count));
+    };
+    const pauseRms = rmsWindow(0.2, 0.8);
+    const tailDuckedRms = rmsWindow(2.02, 2.12);
+    const recoveredRms = rmsWindow(2.6, 2.9);
+    // Sidechain must duck bed by > 40% (> 4.5 dB) right after speech and recover in the pause
+    expect(tailDuckedRms).toBeLessThan(pauseRms * 0.6);
+    expect(recoveredRms).toBeGreaterThan(pauseRms * 0.85);
+  });
 });

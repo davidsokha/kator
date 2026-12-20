@@ -304,6 +304,7 @@ function sheetTilePosition(tile: ReturnType<typeof resolveContactSheetTile>): CS
   return {
     backgroundSize: `${String((tile.sheetWidth / tile.tileWidth) * 100)}% ${String((tile.sheetHeight / tile.tileHeight) * 100)}%`,
     backgroundPosition: `${String(spanX > 0 ? (tile.offsetX / spanX) * 100 : 0)}% ${String(spanY > 0 ? (tile.offsetY / spanY) * 100 : 0)}%`,
+    backgroundRepeat: 'no-repeat',
   };
 }
 
@@ -1938,15 +1939,17 @@ export function PreviewMonitor({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      backgroundColor: activeRect ? '#000' : 'rgba(0, 0, 0, 0.85)',
+                      backgroundColor:
+                        activeRect || ocrPictureRect ? '#000' : 'rgba(0, 0, 0, 0.85)',
                     }}
                   >
-                    {activeRect ? (
-                      // A reframed clip is scrubbed in the same place it plays.
+                    {activeRect || ocrPictureRect ? (
+                      // Scrub in the exact fitted or reframed picture rectangle so the preview
+                      // matches the video and selection handles with zero aspect/size jump.
                       <div
                         style={{
                           position: 'absolute',
-                          ...rectStyle(activeRect, stage),
+                          ...rectStyle((activeRect ?? ocrPictureRect)!, stage),
                           backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
                           ...sheetTilePosition(displayedScrubOverlay.tile),
                         }}
@@ -1954,13 +1957,13 @@ export function PreviewMonitor({
                     ) : (
                       <div
                         style={{
-                          width: `${String(displayedScrubOverlay.tile.tileWidth)}px`,
-                          height: `${String(displayedScrubOverlay.tile.tileHeight)}px`,
+                          width: '100%',
+                          height: '100%',
+                          maxWidth: '100%',
+                          maxHeight: '100%',
+                          aspectRatio: `${String(displayedScrubOverlay.tile.tileWidth)} / ${String(displayedScrubOverlay.tile.tileHeight)}`,
                           backgroundImage: `url("${displayedScrubOverlay.sheet.imageUrl}")`,
-                          backgroundPosition: `-${String(displayedScrubOverlay.tile.offsetX)}px -${String(displayedScrubOverlay.tile.offsetY)}px`,
-                          backgroundSize: `${String(displayedScrubOverlay.tile.sheetWidth)}px ${String(displayedScrubOverlay.tile.sheetHeight)}px`,
-                          backgroundRepeat: 'no-repeat',
-                          transform: 'scale(2)',
+                          ...sheetTilePosition(displayedScrubOverlay.tile),
                         }}
                       />
                     )}

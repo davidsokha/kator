@@ -140,7 +140,7 @@
 
   /* Typography & layout geometry */
   --kator-font-sans:
-    Inter, 'Kator UI Khmer', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Kator UI Khmer', sans-serif;
   --kator-font-caption: 'Kator Caption Khmer', var(--kator-font-sans);
   /* One type scale. Weights: 400 for reading and values, 500 for controls and names, 600 for
      titles, section labels and the main action. */

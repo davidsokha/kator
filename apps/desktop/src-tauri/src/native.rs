@@ -65,6 +65,46 @@ fn register_native_grants(
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct ServerActivity {
+    active: Vec<String>,
+}
+
+/// Kinds of work the local server is doing that a restart would interrupt.
+pub(crate) fn server_activity(connection: &ConnectionInfo) -> Result<Vec<String>, String> {
+    let port = connection
+        .server_url
+        .parse::<Url>()
+        .ok()
+        .filter(|url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
+        .and_then(|url| url.port_or_known_default())
+        .ok_or("Server activity requires the loopback server")?;
+    let request = || -> std::io::Result<String> {
+        let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        // HTTP/1.0 keeps the reply free of chunk markers.
+        let request = format!(
+            "GET /api/activity HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\n\r\n",
+            connection.token
+        );
+        stream.write_all(request.as_bytes())?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response)?;
+        Ok(response)
+    };
+    let response = request().map_err(|error| format!("Could not read server activity: {error}"))?;
+    let (head, body) = response
+        .split_once("\r\n\r\n")
+        .ok_or("Invalid server activity response")?;
+    if head.split(' ').nth(1) != Some("200") {
+        return Err("The local server refused the activity request".to_string());
+    }
+    serde_json::from_str::<ServerActivity>(body)
+        .map(|activity| activity.active)
+        .map_err(|error| format!("Invalid server activity: {error}"))
+}
+
 fn register_selected(app: &AppHandle, paths: &[String]) -> Result<(), String> {
     let state = app
         .try_state::<ShellState>()
@@ -142,6 +182,33 @@ pub async fn pick_subtitle_file(
     }
     register_selected(&app, &paths)?;
     Ok(paths)
+}
+
+#[tauri::command]
+pub async fn pick_export_file(
+    app: AppHandle,
+    title: String,
+    filename: String,
+) -> Result<Option<(String, String)>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter("MP4", &["mp4"])
+        .set_file_name(filename)
+        .blocking_save_file();
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|error| error.to_string())?;
+    let folder = path.parent().ok_or("Missing export folder")?;
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Invalid export filename")?;
+    let directory = path_string(folder);
+    register_selected(&app, std::slice::from_ref(&directory))?;
+    Ok(Some((directory, name.to_owned())))
 }
 
 #[tauri::command]

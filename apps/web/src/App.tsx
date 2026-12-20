@@ -488,7 +488,7 @@ export function App() {
             tts: {
               listFolder: (folderPath) => client.listFolder(folderPath),
               readiness: () => client.getTtsReadiness(),
-              generate: (input) => client.generateKhmerSpeech(input),
+              generate: (input, options) => client.generateKhmerSpeech(input, options),
               fetchOutput: (generationId) => client.fetchTtsOutput(generationId),
             },
             ocrSample: (assetId, input) =>
@@ -1961,6 +1961,9 @@ export function App() {
           : undefined
       }
       transcripts={transcriptApi}
+      translationCatalog={providerCatalog.filter((entry) =>
+        projectSnap?.availableProviders?.includes(entry.provider),
+      )}
       dubbingClient={dubbingClient}
       localAiApi={localAiApi}
       audioTracks={audioTrackApi}

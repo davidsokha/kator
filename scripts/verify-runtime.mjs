@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256File } from './runtime-cache.mjs';
+import { componentDigest, resolveRuntimePath } from './runtime-components.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const runtimeRoot = path.resolve(process.argv[2] ?? path.join(repoRoot, 'build', 'runtime'));
@@ -13,14 +14,25 @@ if (!fs.existsSync(manifestPath)) {
   throw new Error(`No runtime-manifest.json in ${runtimeRoot}; run "pnpm package:runtime" first`);
 }
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+const inRuntime = (...segments) => resolveRuntimePath(runtimeRoot, manifest, segments.join('/'));
+
+// Tools the installer keeps beside the runtime: each folder name carries its content digest.
+for (const [runtimePath, folder] of Object.entries(manifest.components ?? {})) {
+  const directory = inRuntime(runtimePath);
+  if (!fs.existsSync(directory)) throw new Error(`Runtime component missing: ${folder}`);
+  if (!folder.endsWith(`-${componentDigest(directory)}`)) {
+    throw new Error(`Runtime component does not match its digest: ${folder}`);
+  }
+}
 
 function requireInside(relativePath) {
   const fullPath = path.resolve(runtimeRoot, relativePath);
   if (!fullPath.startsWith(`${runtimeRoot}${path.sep}`)) {
     throw new Error(`Manifest path escapes runtime root: ${relativePath}`);
   }
-  if (!fs.existsSync(fullPath)) throw new Error(`Runtime file missing: ${relativePath}`);
-  return fullPath;
+  const realPath = inRuntime(relativePath);
+  if (!fs.existsSync(realPath)) throw new Error(`Runtime file missing: ${relativePath}`);
+  return realPath;
 }
 
 const serverEntry = requireInside(manifest.serverEntry);
@@ -44,8 +56,9 @@ for (const tool of ['node', 'git', 'ffmpeg']) {
   ]) {
     const relative = expected[relativeField];
     if (!relative) continue;
-    const binaryPath = path.resolve(runtimeRoot, tool, ...String(relative).split('/'));
-    if (!binaryPath.startsWith(`${runtimeRoot}${path.sep}`)) {
+    const toolRoot = inRuntime(tool);
+    const binaryPath = path.resolve(toolRoot, ...String(relative).split('/'));
+    if (!binaryPath.startsWith(`${toolRoot}${path.sep}`)) {
       throw new Error(`Recorded ${label} path escapes the runtime root`);
     }
     if (!fs.existsSync(binaryPath)) throw new Error(`Staged ${label} is missing`);
@@ -54,11 +67,7 @@ for (const tool of ['node', 'git', 'ffmpeg']) {
     }
   }
 }
-const nodeExecutable = path.join(
-  runtimeRoot,
-  'node',
-  process.platform === 'win32' ? 'node.exe' : 'node',
-);
+const nodeExecutable = inRuntime('node', process.platform === 'win32' ? 'node.exe' : 'node');
 const bundledNode = fs.existsSync(nodeExecutable);
 if (manifest.bundledTools?.node && !bundledNode) {
   throw new Error('The manifest lists Node.js but the bundled executable is missing');
@@ -105,7 +114,7 @@ function verifyFfmpeg() {
     ['ffmpeg', ['ffmpeg', 'bin', 'ffmpeg.exe'], 'ffmpeg version'],
     ['ffprobe', ['ffmpeg', 'bin', 'ffprobe.exe'], 'ffprobe version'],
   ]) {
-    const binaryPath = path.join(runtimeRoot, ...relativePath);
+    const binaryPath = inRuntime(...relativePath);
     const version = spawnSync(binaryPath, ['-version'], {
       env: controlledEnv,
       encoding: 'utf8',
@@ -119,7 +128,7 @@ function verifyFfmpeg() {
   }
   for (const filter of ['ass', 'drawtext']) {
     const help = spawnSync(
-      path.join(runtimeRoot, 'ffmpeg', 'bin', 'ffmpeg.exe'),
+      inRuntime('ffmpeg', 'bin', 'ffmpeg.exe'),
       ['-hide_banner', '-h', `filter=${filter}`],
       { env: controlledEnv, encoding: 'utf8', timeout: 10_000 },
     );
@@ -362,7 +371,7 @@ function verifyProviderSandbox() {
   }
   const denied = path.join(scratch, 'provider-sandbox-denied.txt');
   fs.writeFileSync(denied, 'outside-sandbox');
-  const nodeExe = path.join(runtimeRoot, 'node', 'node.exe');
+  const nodeExe = inRuntime('node', 'node.exe');
   const specPath = path.join(scratch, 'provider-sandbox-spec.json');
   fs.writeFileSync(
     specPath,
@@ -424,12 +433,7 @@ function verifyProviderSandbox() {
 
 function verifyGit() {
   if (!manifest.bundledTools?.git) return;
-  const gitExecutable = path.join(
-    runtimeRoot,
-    'git',
-    'cmd',
-    process.platform === 'win32' ? 'git.exe' : 'git',
-  );
+  const gitExecutable = inRuntime('git', 'cmd', process.platform === 'win32' ? 'git.exe' : 'git');
   if (!fs.existsSync(gitExecutable)) throw new Error('Bundled Git executable is missing');
   const version = spawnSync(gitExecutable, ['--version'], {
     env: controlledEnv,
@@ -469,6 +473,17 @@ function verifyGit() {
   ]);
   if (!/^[0-9a-f]{40}$/.test(gitRun(['rev-parse', 'HEAD']))) {
     throw new Error('Bundled Git did not create a checkpoint commit');
+  }
+  // The remaining commands project history uses, plus the repack that Git starts on its own.
+  if (gitRun(['ls-tree', '-r', '--name-only', 'HEAD']) !== '.gitignore') {
+    throw new Error('Bundled Git did not list the checkpoint files');
+  }
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'changed\n');
+  if (!gitRun(['status', '--porcelain'])) throw new Error('Bundled Git missed a changed file');
+  gitRun(['checkout', 'HEAD', '--', '.gitignore']);
+  gitRun(['gc', '--quiet']);
+  if (gitRun(['show', 'HEAD:.gitignore']) !== 'media/' || gitRun(['status', '--porcelain'])) {
+    throw new Error('Bundled Git did not restore the checkpoint');
   }
 }
 

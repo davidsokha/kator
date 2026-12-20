@@ -10,6 +10,8 @@ use tauri::{
 
 mod native;
 mod supervisor;
+mod update_files;
+mod updater;
 mod window;
 
 pub(crate) struct ShellState {
@@ -18,7 +20,7 @@ pub(crate) struct ShellState {
     pub(crate) native_grant_secret: String,
 }
 
-fn stop_supervisor(handle: &AppHandle) {
+pub(crate) fn stop_supervisor(handle: &AppHandle) {
     let Some(state) = handle.try_state::<ShellState>() else {
         return;
     };
@@ -59,16 +61,23 @@ pub fn run() {
             focus_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             native::pick_media_files,
             native::pick_subtitle_file,
             native::pick_project_folder,
+            native::pick_export_file,
             native::open_folder,
             window::window_minimize,
             window::window_toggle_maximize,
             window::window_is_maximized,
             window::window_close,
-            window::window_set_background_color
+            window::window_set_background_color,
+            updater::update_status,
+            updater::update_check,
+            updater::update_download,
+            updater::update_cancel,
+            updater::update_install
         ])
         .setup(|app| {
             let state_dir = resolve_state_dir(app).map_err(io::Error::other)?;
@@ -76,8 +85,9 @@ pub fn run() {
             let supervisor = SidecarSupervisor::start(&state_dir).map_err(io::Error::other)?;
             let connection = supervisor.connection().clone();
             let native_grant_secret = supervisor.native_grant_secret().to_string();
-            let url: Url = supervisor.server_url().parse().map_err(io::Error::other)?;
-            let port = url.port_or_known_default();
+            let server_url: Url = supervisor.server_url().parse().map_err(io::Error::other)?;
+            let server_port = server_url.port_or_known_default();
+            let (window_url, dev_port) = resolve_window_url(server_url);
             let initialization_script = supervisor
                 .initialization_script()
                 .map_err(io::Error::other)?;
@@ -86,7 +96,10 @@ pub fn run() {
                 connection,
                 native_grant_secret,
             });
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+            let _ = app.manage(updater::UpdaterState::new(app.handle(), &state_dir));
+            let handle = app.handle().clone();
+            std::thread::spawn(move || updater::clean_up(&handle));
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(window_url))
                 .title("Kator")
                 .decorations(false)
                 .background_color(tauri::window::Color(19, 19, 19, 255))
@@ -94,9 +107,10 @@ pub fn run() {
                 .min_inner_size(900.0, 670.0)
                 .initialization_script(initialization_script)
                 .on_navigation(move |target| {
+                    let p = target.port_or_known_default();
                     target.scheme() == "http"
                         && target.host_str() == Some("127.0.0.1")
-                        && target.port_or_known_default() == port
+                        && (p == server_port || (dev_port.is_some() && p == dev_port))
                 })
                 .build()?;
             Ok(())
@@ -119,4 +133,45 @@ pub fn run() {
             stop_supervisor(handle);
         }
     });
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn parse_loopback_dev_url(raw: &str) -> Option<Url> {
+    let parsed = Url::parse(raw.trim()).ok()?;
+    if parsed.scheme() == "http"
+        && parsed.host_str() == Some("127.0.0.1")
+        && parsed.port().is_some()
+    {
+        Some(parsed)
+    } else {
+        None
+    }
+}
+
+/// In debug builds only, allows `pnpm desktop:dev` to point the webview at a loopback Vite HMR
+/// server (`http://127.0.0.1:<port>`) while still connecting to the local sidecar backend.
+/// Compiled out in release builds so packaged installers can never redirect the webview.
+fn resolve_window_url(server_url: Url) -> (Url, Option<u16>) {
+    #[cfg(debug_assertions)]
+    if let Ok(raw) = std::env::var("KATOR_DEV_FRONTEND_URL")
+        && let Some(dev_url) = parse_loopback_dev_url(&raw)
+    {
+        let dev_port = dev_url.port_or_known_default();
+        return (dev_url, dev_port);
+    }
+    (server_url, None)
+}
+
+#[cfg(all(test, debug_assertions))]
+mod dev_url_tests {
+    use super::parse_loopback_dev_url;
+
+    #[test]
+    fn accepts_only_http_loopback_with_explicit_port() {
+        assert!(parse_loopback_dev_url("http://127.0.0.1:5173").is_some());
+        assert!(parse_loopback_dev_url("http://192.168.1.50:5173").is_none());
+        assert!(parse_loopback_dev_url("https://127.0.0.1:5173").is_none());
+        assert!(parse_loopback_dev_url("http://localhost:5173").is_none());
+        assert!(parse_loopback_dev_url("http://127.0.0.1").is_none());
+    }
 }

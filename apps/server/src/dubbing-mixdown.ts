@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { DubbingCue } from '@kator/contracts';
 import type { SilenceInterval } from './dubbing-translation.js';
 import { resolveRuntimeTool } from './runtime-tools.js';
+import { MAX_GENTLE_TEMPO } from './dubbing-tts.js';
 import { validateWavBuffer } from './tts-generation.js';
 
 function runFfmpeg(
@@ -97,12 +98,15 @@ export interface MixdownCueInput {
 
 /**
  * Builds a synchronized Khmer dub audio track (`dub-mix.wav`) at 44.1 kHz stereo PCM:
- * - Applies gentle tempo stretching (`atempo` up to 1.12x) and optional pitch shift per cue
+ * - Applies gentle tempo stretching (`atempo` up to `MAX_GENTLE_TEMPO`) per cue
  * - Places each cue at its exact `startMs` using FFmpeg `adelay` + `amix`
- * - Mixes over `meBedPath` (preserved music/effects bed) when provided, with gentle ducking
+ * - Mixes over `meBedPath` (preserved music/effects bed) when provided, with real
+ *   sidechain ducking (`sidechaincompress`) during active Khmer speech to mask residual
+ *   separation bleed while letting music recover smoothly during pauses
  * - Validates the resulting WAV before returning
  */
 export async function mixDubbingAudio(input: {
+  readonly onVerifying?: () => void;
   readonly cues: readonly MixdownCueInput[];
   readonly totalDurationMs: number;
   readonly outputPath: string;
@@ -112,22 +116,22 @@ export async function mixDubbingAudio(input: {
 }): Promise<{ readonly outputPath: string; readonly durationMs: number }> {
   await fsp.mkdir(path.dirname(input.outputPath), { recursive: true });
   const durationSec = Math.max(0.5, input.totalDurationMs / 1000);
+  const durStr = durationSec.toFixed(3);
   const args: string[] = ['-v', 'error', '-y'];
   const filterParts: string[] = [];
-  const mixLabels: string[] = [];
+  const cueLabels: string[] = [];
+  const gain = input.meBedGain ?? 0.75;
+  const useBed = Boolean(input.meBedPath && gain > 0.001);
 
   // Input 0: base bed (either preserved me_bed.wav or silent 44.1kHz stereo bed)
-  if (input.meBedPath) {
+  if (useBed && input.meBedPath) {
     args.push('-i', input.meBedPath);
-    const gain = input.meBedGain ?? 0.85;
     filterParts.push(
-      `[0:a]aresample=44100,aformat=channel_layouts=stereo,volume=${gain},apad=whole_dur=${durationSec.toFixed(3)},atrim=0:${durationSec.toFixed(3)}[bed]`,
+      `[0:a]aresample=44100,aformat=channel_layouts=stereo,highpass=f=60,volume=${gain.toFixed(3)},apad=whole_dur=${durStr},atrim=0:${durStr}[bed]`,
     );
-    mixLabels.push('[bed]');
   } else {
-    args.push('-f', 'lavfi', '-i', `anullsrc=r=44100:cl=stereo:d=${durationSec.toFixed(3)}`);
+    args.push('-f', 'lavfi', '-i', `anullsrc=r=44100:cl=stereo:d=${durStr}`);
     filterParts.push(`[0:a]aformat=channel_layouts=stereo[bed]`);
-    mixLabels.push('[bed]');
   }
 
   // Inputs 1..N: synthesized Khmer cues
@@ -137,24 +141,43 @@ export async function mixDubbingAudio(input: {
     args.push('-i', wavPath);
 
     const tempo =
-      cue.appliedTempo && cue.appliedTempo > 1.001 ? Math.min(1.12, cue.appliedTempo) : 1.0;
+      cue.appliedTempo && cue.appliedTempo > 1.001
+        ? Math.min(MAX_GENTLE_TEMPO, cue.appliedTempo)
+        : 1.0;
     const delayMs = Math.max(0, Math.round(cue.startMs));
     const chain: string[] = ['aresample=44100', 'aformat=channel_layouts=stereo'];
     if (tempo > 1.001) {
       chain.push(`atempo=${tempo.toFixed(4)}`);
     }
-    chain.push('afade=t=in:st=0:d=0.005');
+    chain.push('afade=t=in:st=0:d=0.005,areverse,afade=t=in:st=0:d=0.015,areverse');
     if (delayMs > 0) {
       chain.push(`adelay=${delayMs}|${delayMs}`);
     }
     const label = `[c${i}]`;
     filterParts.push(`[${inputIdx}:a]${chain.join(',')}${label}`);
-    mixLabels.push(label);
+    cueLabels.push(label);
   }
 
-  filterParts.push(
-    `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]`,
-  );
+  if (cueLabels.length === 0) {
+    filterParts.push(`[bed]alimiter=limit=0.95[out]`);
+  } else if (useBed) {
+    // Combine all Khmer cues onto a full-duration silent bus so speech_mix and speech_sc
+    // match [bed] sample-for-sample, then sidechain-duck the M&E bed during active speech.
+    filterParts.push(`anullsrc=r=44100:cl=stereo:d=${durStr}[speech_base]`);
+    filterParts.push(
+      `[speech_base]${cueLabels.join('')}amix=inputs=${cueLabels.length + 1}:duration=first:dropout_transition=0:normalize=0,asplit=2[speech_mix][speech_sc]`,
+    );
+    filterParts.push(
+      `[bed][speech_sc]sidechaincompress=threshold=0.025:ratio=3.5:attack=30:release=650:makeup=1[bed_ducked]`,
+    );
+    filterParts.push(
+      `[bed_ducked][speech_mix]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]`,
+    );
+  } else {
+    filterParts.push(
+      `[bed]${cueLabels.join('')}amix=inputs=${cueLabels.length + 1}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]`,
+    );
+  }
 
   args.push(
     '-filter_complex',
@@ -171,6 +194,7 @@ export async function mixDubbingAudio(input: {
   );
 
   await runFfmpeg(args, input.signal);
+  input.onVerifying?.();
   const buf = await fsp.readFile(input.outputPath);
   const info = validateWavBuffer(buf);
   return { outputPath: input.outputPath, durationMs: info.durationMs };

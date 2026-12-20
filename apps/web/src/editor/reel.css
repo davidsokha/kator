@@ -186,6 +186,7 @@
 }
 
 .kator-start__search {
+  --kator-input-border: transparent;
   width: 168px;
 }
 
@@ -482,7 +483,7 @@
   gap: var(--kator-space-3);
   width: 100%;
   padding: var(--kator-space-3);
-  border: 1px solid var(--kator-border-subtle);
+  border: none;
   border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-elevated);
   color: var(--kator-text-primary);
@@ -499,7 +500,6 @@
 
 .kator-start__project:hover {
   background-color: var(--kator-surface-control);
-  border-color: var(--kator-border-strong);
 }
 
 .kator-start__project:hover .kator-start__project-icon {
@@ -706,8 +706,9 @@
 }
 
 /* ---- Export ---- */
-.kator-export-dialog {
-  width: min(440px, calc(100vw - 32px));
+.kator-export-dialog.kator-modal {
+  --kator-input-border: transparent;
+  width: min(560px, calc(100vw - 32px));
 }
 
 .kator-browser-dialog {
@@ -772,31 +773,34 @@
   pointer-events: none;
 }
 
-.kator-export__save-location {
+.kator-export__destination {
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  gap: var(--kator-space-2);
-  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .kator-export__save-location .kator-input {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.kator-export__choose-folder {
-  flex: none;
+  width: 100%;
+  text-overflow: ellipsis;
 }
 
 .kator-export__summary {
-  padding: var(--kator-space-3);
-  border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-base);
-  font-size: var(--kator-size-title);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--kator-space-3);
+  margin: 0;
+  font-size: var(--kator-size-base);
+}
+
+.kator-export__summary dt {
+  color: var(--kator-text-muted);
 }
 
 .kator-export__summary dd {
-  white-space: normal;
+  margin: var(--kator-space-1) 0 0;
+  font-weight: 500;
 }
 
 .kator-export__range {
@@ -1741,4 +1745,524 @@
   resize: vertical;
   font-size: var(--kator-size-base);
   line-height: 1.5;
+}
+
+/* ---- Khmer dubbing workspace ---- */
+.kator-voice-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-3);
+  min-width: 0;
+}
+
+.kator-voice-tab__switch {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.kator-dubbing-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-3);
+  min-width: 0;
+}
+
+.kator-dubbing-error {
+  padding: var(--kator-space-2) var(--kator-space-3);
+  border: 1px solid var(--kator-danger-border, var(--kator-border-subtle));
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-danger-subtle, var(--kator-surface-subtle));
+  color: var(--kator-text-primary);
+  font-size: var(--kator-size-small);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.kator-dubbing-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-3);
+  min-width: 0;
+}
+
+.kator-dubbing-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  min-width: 0;
+}
+
+.kator-dubbing-header h3 {
+  margin: 0;
+  font-size: var(--kator-size-title);
+  font-weight: 600;
+  color: var(--kator-text-primary);
+}
+
+.kator-dubbing-header p {
+  margin: 2px 0 0;
+  font-size: var(--kator-size-small);
+}
+
+.kator-dubbing-mode {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--kator-space-1);
+  padding: var(--kator-space-1);
+  border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-dubbing-mode > .kator-btn {
+  width: 100%;
+  min-width: 0;
+  padding-inline: var(--kator-space-2);
+  justify-content: center;
+}
+
+.kator-dubbing-field .kator-chat-model-slot {
+  flex: none;
+  width: 100%;
+}
+
+.kator-dubbing-field .kator-chat-model {
+  width: 100%;
+  justify-content: flex-start;
+  padding-inline: var(--kator-space-2);
+  gap: var(--kator-space-2);
+  background-color: var(--kator-surface-control);
+  color: var(--kator-text-primary);
+}
+
+.kator-dubbing-field .kator-chat-model:hover {
+  background-color: var(--kator-surface-hover);
+}
+
+.kator-dubbing-field .kator-chat-model__value {
+  margin-inline-end: auto;
+}
+
+.kator-dubbing-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+}
+
+.kator-dubbing-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--kator-space-2);
+  font-size: var(--kator-size-small);
+  line-height: 1.4;
+  color: var(--kator-text-muted);
+  cursor: pointer;
+}
+
+.kator-dubbing-consent input[type='checkbox'] {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--kator-accent);
+}
+
+.kator-dubbing-action-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+}
+
+.kator-dubbing-action-buttons > .kator-btn {
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
+}
+
+.kator-dubbing-mix {
+  width: 100%;
+  margin-block: var(--kator-space-2);
+}
+
+.kator-dubbing-meter {
+  width: 100%;
+  height: 5px;
+  accent-color: var(--kator-status-success);
+}
+
+.kator-dubbing-progress__track [data-current='true'] {
+  position: relative;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kator-dubbing-progress__track [data-current='true']::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--kator-text-primary);
+    opacity: 0.6;
+    animation: dub-activity 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes dub-activity {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.kator-dubbing-progress__head,
+.kator-dubbing-progress__detail {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+}
+
+.kator-dubbing-progress__head {
+  flex-wrap: wrap;
+  font-size: var(--kator-size-title);
+}
+
+.kator-dubbing-progress .kator-num {
+  color: var(--kator-text-muted);
+  white-space: nowrap;
+  margin-inline-start: auto;
+}
+
+.kator-dubbing-progress__track {
+  display: flex;
+  gap: var(--kator-space-1);
+}
+
+.kator-dubbing-progress__track span {
+  flex: 1;
+  height: 4px;
+  border-radius: var(--kator-radius-md);
+  background: var(--kator-surface-control);
+}
+
+.kator-dubbing-progress__track [data-current='true'],
+.kator-dubbing-progress .kator-voice-wave span {
+  background: var(--kator-status-success);
+}
+
+.kator-dubbing-progress {
+  display: grid;
+  gap: var(--kator-space-3);
+  padding: var(--kator-space-3);
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-surface-subtle);
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-primary);
+}
+
+.kator-dubbing-missing,
+.kator-dubbing-voices,
+.kator-dubbing-my-voices,
+.kator-dubbing-cues {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  min-width: 0;
+  padding-top: var(--kator-space-2);
+  border-top: 1px solid var(--kator-border-subtle);
+}
+
+.kator-dubbing-missing h4,
+.kator-dubbing-voices h4,
+.kator-dubbing-my-voices h4 {
+  margin: 0;
+  font-size: var(--kator-size-small);
+  font-weight: 600;
+  color: var(--kator-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.kator-dubbing-missing ul,
+.kator-dubbing-voices ul,
+.kator-dubbing-my-voices ul,
+.kator-dubbing-cues ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kator-dubbing-missing li,
+.kator-dubbing-voices li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+  min-width: 0;
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-primary);
+}
+
+.kator-dubbing-voices li > .kator-select,
+.kator-dubbing-voices li button {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.kator-dubbing-my-voices li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-2);
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-dubbing-voice-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+  flex-shrink: 0;
+}
+
+.kator-dubbing-voice-delete:hover,
+.kator-dubbing-voice-delete:focus-visible {
+  color: var(--kator-status-danger);
+}
+
+.kator-dubbing-add-voice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  min-width: 0;
+  padding: var(--kator-space-2);
+  border: 1px solid var(--kator-border-subtle);
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-dubbing-add-voice input[type='file'] {
+  width: 100%;
+  max-width: 100%;
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-muted);
+}
+
+.kator-dubbing-add-voice input[type='file']::file-selector-button {
+  margin-inline-end: var(--kator-space-2);
+  padding: var(--kator-space-1) var(--kator-space-2);
+  border: 1px solid var(--kator-border-subtle);
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-surface-active);
+  color: var(--kator-text-primary);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.kator-dubbing-add-voice input[type='file']::file-selector-button:hover {
+  background-color: var(--kator-surface-hover);
+}
+
+.kator-dubbing-add-voice > .kator-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.kator-dubbing-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kator-space-2);
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-muted);
+}
+
+.kator-dubbing-cue-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-2);
+  border: 1px solid var(--kator-border-subtle);
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-dubbing-cue-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+  font-size: var(--kator-size-small);
+  color: var(--kator-text-muted);
+}
+
+.kator-dubbing-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+  min-width: 0;
+}
+
+.kator-dubbing-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+  font-size: var(--kator-size-small);
+}
+
+.kator-dubbing-field-label {
+  font-size: var(--kator-size-small);
+  font-weight: 600;
+  color: var(--kator-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.kator-dubbing-builtin-voices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  min-width: 0;
+  padding-top: var(--kator-space-2);
+  border-top: 1px solid var(--kator-border-subtle);
+}
+
+.kator-dubbing-builtin-voices h4 {
+  margin: 0;
+  font-size: var(--kator-size-small);
+  font-weight: 600;
+  color: var(--kator-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.kator-dubbing-builtin-voices ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kator-dubbing-builtin-voices li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-2);
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-dubbing-voice-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.kator-dubbing-voice-name {
+  font-size: var(--kator-size-base);
+  font-weight: 500;
+  color: var(--kator-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kator-dubbing-cue-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+}
+
+.kator-dubbing-cue-controls,
+.kator-dubbing-cue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kator-space-1);
+}
+
+.kator-voice-text-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-1);
+}
+
+.kator-voice-generating {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-3);
+  padding: var(--kator-space-3);
+  border: 1px solid var(--kator-border-subtle);
+  border-radius: var(--kator-radius-md);
+  background-color: var(--kator-surface-subtle);
+}
+
+.kator-voice-generating__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kator-voice-generating__title {
+  font-size: var(--kator-size-base);
+  font-weight: 500;
+  color: var(--kator-text-primary);
+}
+
+.kator-voice-wave {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  flex: none;
+}
+
+.kator-voice-wave span {
+  display: block;
+  width: 3px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: var(--kator-accent);
+  animation: kator-voice-wave-pulse 1s var(--kator-ease-standard) infinite;
+}
+
+.kator-voice-wave span:nth-child(2) {
+  animation-delay: 0.12s;
+}
+
+.kator-voice-wave span:nth-child(3) {
+  animation-delay: 0.24s;
+}
+
+.kator-voice-wave span:nth-child(4) {
+  animation-delay: 0.36s;
+}
+
+.kator-voice-wave span:nth-child(5) {
+  animation-delay: 0.48s;
+}
+
+@keyframes kator-voice-wave-pulse {
+  0%,
+  100% {
+    height: 6px;
+    opacity: 0.45;
+  }
+  50% {
+    height: 20px;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kator-voice-wave span {
+    animation: none;
+    height: 12px;
+    opacity: 0.8;
+  }
 }

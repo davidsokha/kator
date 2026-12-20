@@ -1,13 +1,26 @@
+import {
+  compactPauses,
+  inspectSpeech,
+  prepareSpeech,
+  joinSpeech,
+  type Take,
+} from './speech-quality.js';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { LocalTaskErrorCode, TtsErrorCode, TtsGenerationResult } from '@kator/contracts';
 import type { LocalModelManager } from './local-models.js';
-import { LocalTaskError, type LocalTaskSupervisor } from './local-tasks.js';
+import { LocalTaskError, type LocalTaskSupervisor, type TtsWorkerRequest } from './local-tasks.js';
 
 const VOXPOCKET_MODEL_ID = 'voxpocket-v6.3' as const;
 const VOXPOCKET_ARTIFACT = 'voxpocket-v6.3-Q8_0.gguf' as const;
+// Keep only the last Speak request in memory. Never reuse a take for an explicit
+// regeneration of identical input. Dub owns its separate per-cue cache.
+const previousSpeech = new WeakMap<
+  LocalTaskSupervisor,
+  { key: string; text: string; takes: Map<string, Take> }
+>();
 const MAX_TEXT_LENGTH = 2_000;
 const MAX_REFERENCE_TEXT_LENGTH = 500;
 const MAX_OUTPUT_WAV_BYTES = 64 * 1024 * 1024;
@@ -131,24 +144,36 @@ function taskErrorCode(code: LocalTaskErrorCode): TtsErrorCode {
   }
 }
 
-async function resolveInstalledVoxpocketModel(models: LocalModelManager): Promise<string> {
-  const listed = await models.list();
-  const status = listed.models.find((item) => item.package.id === VOXPOCKET_MODEL_ID);
+export async function speechInventory(models: LocalModelManager) {
+  return installedSpeech((await models.list()).models);
+}
+function installedSpeech(list: Awaited<ReturnType<LocalModelManager['list']>>['models']) {
+  const installed = (id: string) =>
+    list.some((item) => item.package.id === id && item.owned && item.state === 'installed');
+  return { premiumInstalled: installed('voxcpm2'), pocketInstalled: installed(VOXPOCKET_MODEL_ID) };
+}
+function resolveSpeechModel(
+  listed: Awaited<ReturnType<LocalModelManager['list']>>,
+  premium: boolean,
+): string {
+  const status = listed.models.find(
+    (item) => item.package.id === (premium ? 'voxcpm2' : VOXPOCKET_MODEL_ID),
+  );
   if (!status || status.state !== 'installed' || !status.owned) {
     throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
   }
   const artifact = status.package.artifacts.find(
-    (item) => item.relativePath === VOXPOCKET_ARTIFACT,
+    (item) => item.relativePath === (premium ? 'voxcpm2-Q8_0.gguf' : VOXPOCKET_ARTIFACT),
   );
   if (!artifact) throw new TtsGenerationError('TTS_MODEL_NOT_INSTALLED');
   return path.join(status.directory, ...artifact.relativePath.split('/'));
 }
 
-/** Whether the verified VoxPocket v6.3 Q8_0 model is installed and owned; never exposes paths. */
+/** Whether a verified speech model is installed and owned; never exposes paths. */
 export async function ttsModelAvailable(models: LocalModelManager): Promise<boolean> {
   try {
-    await resolveInstalledVoxpocketModel(models);
-    return true;
+    const status = await speechInventory(models);
+    return status.premiumInstalled || status.pocketInstalled;
   } catch {
     return false;
   }
@@ -159,6 +184,11 @@ export async function ttsModelAvailable(models: LocalModelManager): Promise<bool
  * resulting WAV header and audio bounds, and publishes it atomically to a Kator-owned output dir.
  */
 export async function generateKhmerSpeech(input: {
+  readonly signal?: AbortSignal | undefined;
+  readonly onProgress?: (progress: import('@kator/contracts').TtsProgress) => void;
+  readonly premium?: boolean;
+  readonly quality?: import('@kator/contracts').SpeechQuality;
+  readonly onBackend?: TtsWorkerRequest['onBackend'];
   readonly text: unknown;
   readonly referenceAudioPath: unknown;
   readonly referenceText: unknown;
@@ -195,66 +225,191 @@ export async function generateKhmerSpeech(input: {
     throw new TtsGenerationError('TTS_REFERENCE_INVALID');
   }
 
-  const modelPath = await resolveInstalledVoxpocketModel(input.models);
+  const listed = await input.models.list();
+  const available = installedSpeech(listed.models);
+  const premium =
+    !unconditional &&
+    (input.premium ??
+      (available.premiumInstalled &&
+        (!available.pocketInstalled ||
+          (input.quality !== 'draft' &&
+            input.quality !== 'fast' &&
+            input.quality !== 'balanced'))));
+  const modelPath = resolveSpeechModel(listed, premium);
   const generationId = `tts-${randomBytes(8).toString('hex')}`;
   const finalPath = path.join(input.outputDir, `${generationId}.wav`);
-  let published: TtsGenerationResult | null = null;
-
-  let handle;
-  try {
-    handle = input.tasks.submitTts({
-      assetId: generationId,
-      text: input.text.trim(),
-      modelPath,
-      referenceAudioPath: unconditional ? null : (input.referenceAudioPath as string),
-      referenceText: unconditional ? null : (input.referenceText as string).trim(),
-      steps: 5,
-      confirmOutput: async (wavPath) => {
-        let buf: Buffer;
+  const text = input.text.trim();
+  const all = unconditional ? [text] : prepareSpeech(text);
+  const chunks = input.quality === 'draft' ? all.slice(0, 1) : all;
+  if (!chunks.length || chunks.length > 100 || chunks.some((c) => c.length > MAX_TEXT_LENGTH))
+    throw new TtsGenerationError('TTS_TEXT_INVALID');
+  const mode = input.quality ?? 'standard';
+  const takes: Take[] = [];
+  const cache = new Map<string, Take>();
+  const previous = input.quality ? previousSpeech.get(input.tasks) : undefined;
+  const refStat = input.quality ? await fsp.stat(input.referenceAudioPath as string) : null;
+  const key = createHash('sha256')
+    .update(
+      JSON.stringify([
+        input.outputDir,
+        input.referenceAudioPath,
+        refStat?.mtimeMs,
+        refStat?.size,
+        input.referenceText,
+        modelPath,
+        mode === 'studio',
+        mode === 'balanced',
+      ]),
+    )
+    .digest('hex');
+  const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+  const requestHash = digest(JSON.stringify(chunks));
+  const reusable =
+    previous?.key === key && previous.text !== requestHash ? previous.takes : undefined;
+  let totalBytes = 0;
+  for (const chunk of chunks) {
+    if (input.signal?.aborted) throw new TtsGenerationError('TTS_CANCELLED');
+    const id = digest(chunk);
+    let best = cache.get(id) ?? reusable?.get(id);
+    if (!best) {
+      const candidates = mode === 'studio' ? 2 : 1;
+      for (let attempt = 1; attempt <= candidates + 1; attempt++) {
+        const report = (p: import('@kator/contracts').TtsProgress) =>
+          input.onProgress?.({ ...p, total: chunks.length, completed: takes.length, attempt });
+        const steps = premium || mode === 'balanced' ? 10 : mode === 'studio' ? 8 : 5;
+        let take: Take;
         try {
-          buf = await fsp.readFile(wavPath);
-        } catch {
-          return 'LOCAL_TASK_INVALID_OUTPUT';
+          take = await render(chunk, steps, attempt, report);
+        } catch (error) {
+          if (
+            error instanceof TtsGenerationError &&
+            error.code === 'TTS_INVALID_OUTPUT' &&
+            attempt <= candidates
+          )
+            continue;
+          throw error;
         }
-        let wavInfo: ValidatedWavInfo;
-        try {
-          wavInfo = validateWavBuffer(buf);
-        } catch {
-          return 'LOCAL_TASK_INVALID_OUTPUT';
-        }
-        const sha256 = createHash('sha256').update(buf).digest('hex');
-        try {
-          await fsp.mkdir(input.outputDir, { recursive: true, mode: 0o700 });
-          const tempPath = `${finalPath}.tmp`;
-          await fsp.writeFile(tempPath, buf, { mode: 0o600 });
-          await fsp.rename(tempPath, finalPath);
-          published = {
-            generationId,
-            durationMs: wavInfo.durationMs,
-            sampleRate: wavInfo.sampleRate,
-            channels: wavInfo.channels,
-            bytes: buf.length,
-            sha256,
-          };
-          return null;
-        } catch {
-          return 'LOCAL_TASK_STORAGE_UNAVAILABLE';
-        }
-      },
-    });
-  } catch (error) {
-    if (error instanceof LocalTaskError) {
-      throw new TtsGenerationError(taskErrorCode(error.code));
+        if (!take.issue && (!best || take.score < best.score)) best = take;
+        if (best && attempt >= candidates) break;
+      }
+      if (!best) throw new TtsGenerationError('TTS_INVALID_OUTPUT');
     }
-    throw error;
+    cache.set(id, best);
+    totalBytes += best.samples.byteLength;
+    if (totalBytes > MAX_OUTPUT_WAV_BYTES) throw new TtsGenerationError('TTS_INVALID_OUTPUT');
+    takes.push(premium ? compactPauses(best) : best);
   }
-
-  const outcome = await handle.settled;
-  if (!outcome.ok) {
-    throw new TtsGenerationError(taskErrorCode(outcome.errorCode));
+  input.onProgress?.({ stage: 'joining', completed: takes.length, total: chunks.length });
+  if (input.signal?.aborted) throw new TtsGenerationError('TTS_CANCELLED');
+  let buf: Buffer;
+  try {
+    buf = joinSpeech(takes);
+  } catch {
+    throw new TtsGenerationError('TTS_INVALID_OUTPUT');
   }
-  if (!published) {
+  const info = validateWavBuffer(buf);
+  const temp = finalPath + '.tmp';
+  try {
+    await fsp.mkdir(input.outputDir, { recursive: true, mode: 0o700 });
+    await fsp.writeFile(temp, buf, { mode: 0o600, flag: 'wx' });
+    if (input.signal?.aborted) throw new TtsGenerationError('TTS_CANCELLED');
+    await fsp.rename(temp, finalPath);
+  } catch (error) {
+    await fsp.rm(temp, { force: true }).catch(() => undefined);
+    if (error instanceof TtsGenerationError) throw error;
     throw new TtsGenerationError('TTS_STORAGE_UNAVAILABLE');
   }
-  return { result: published, filePath: finalPath };
+  if (input.quality) {
+    previousSpeech.delete(input.tasks);
+    if (totalBytes <= 16 * 1024 * 1024) {
+      const entry = { key, text: requestHash, takes: cache };
+      const supervisor = input.tasks;
+      previousSpeech.set(supervisor, entry);
+      const token = new WeakRef(entry);
+      setTimeout(() => {
+        if (previousSpeech.get(supervisor) === token.deref()) previousSpeech.delete(supervisor);
+      }, 300_000).unref();
+    }
+  }
+  return {
+    result: {
+      generationId,
+      durationMs: info.durationMs,
+      sampleRate: info.sampleRate,
+      channels: info.channels,
+      bytes: buf.length,
+      sha256: createHash('sha256').update(buf).digest('hex'),
+    },
+    filePath: finalPath,
+  };
+
+  async function render(
+    chunk: string,
+    steps: number,
+    attempt: number,
+    report: (p: import('@kator/contracts').TtsProgress) => void,
+  ): Promise<Take> {
+    let rendered: Take | undefined;
+    if (input.signal?.aborted) throw new TtsGenerationError('TTS_CANCELLED');
+    report({ stage: 'queued' });
+    let handle;
+    try {
+      handle = input.tasks.submitTts({
+        onBackend: (backend) => {
+          input.onBackend?.(backend);
+          report({ stage: 'synthesizing', backend });
+        },
+        assetId: generationId,
+        text: chunk,
+        modelPath,
+        referenceOnly: premium,
+        referenceAudioPath: unconditional ? null : (input.referenceAudioPath as string),
+        referenceText: unconditional
+          ? null
+          : (input.referenceText as string).replace(/\u200b/g, ' ').trim(),
+        steps,
+        cfg:
+          attempt === 3
+            ? 2.2
+            : (attempt === 1) !== (mode === 'studio' && takes.length % 2 === 1)
+              ? 2
+              : 1.8,
+        confirmOutput: async (wavPath) => {
+          let buf: Buffer;
+          try {
+            buf = await fsp.readFile(wavPath);
+          } catch {
+            return 'LOCAL_TASK_INVALID_OUTPUT';
+          }
+          report({ stage: 'validating' });
+          let wavInfo: ValidatedWavInfo;
+          try {
+            wavInfo = validateWavBuffer(buf);
+          } catch {
+            return 'LOCAL_TASK_INVALID_OUTPUT';
+          }
+          if (wavInfo.channels !== 1 || wavInfo.bitsPerSample !== 16)
+            return 'LOCAL_TASK_INVALID_OUTPUT';
+          rendered = inspectSpeech(buf, wavInfo.sampleRate, chunk.length);
+          return null;
+        },
+      });
+    } catch (error) {
+      if (error instanceof LocalTaskError) {
+        throw new TtsGenerationError(taskErrorCode(error.code));
+      }
+      throw error;
+    }
+
+    const cancel = () => input.tasks.cancel(handle.task.taskId);
+    input.signal?.addEventListener('abort', cancel, { once: true });
+    if (input.signal?.aborted) cancel();
+    const outcome = await handle.settled.finally(() =>
+      input.signal?.removeEventListener('abort', cancel),
+    );
+    if (input.signal?.aborted) throw new TtsGenerationError('TTS_CANCELLED');
+    if (!outcome.ok) throw new TtsGenerationError(taskErrorCode(outcome.errorCode));
+    if (!rendered) throw new TtsGenerationError('TTS_INVALID_OUTPUT');
+    return rendered;
+  }
 }

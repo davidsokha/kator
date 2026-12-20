@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveRuntimePath } from './runtime-components.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const executable = path.resolve(
@@ -25,6 +26,9 @@ if (!fs.existsSync(path.join(runtimeRoot, 'runtime-manifest.json'))) {
   throw new Error(`Runtime not found at ${runtimeRoot}. Run "pnpm package:runtime" first.`);
 }
 
+const manifest = JSON.parse(
+  fs.readFileSync(path.join(runtimeRoot, 'runtime-manifest.json'), 'utf8'),
+);
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-desktop-verify-'));
 
 function powershell(script, env = {}) {
@@ -223,7 +227,7 @@ function createSyntheticClip() {
   const mediaDir = path.join(scratch, 'media');
   fs.mkdirSync(mediaDir, { recursive: true });
   const clip = path.join(mediaDir, 'desktop-input.mp4');
-  const ffmpeg = path.join(runtimeRoot, 'ffmpeg', 'bin', 'ffmpeg.exe');
+  const ffmpeg = resolveRuntimePath(runtimeRoot, manifest, 'ffmpeg/bin/ffmpeg.exe');
   const result = spawnSync(
     ffmpeg,
     [
@@ -364,7 +368,7 @@ async function verifyMediaWorkflow(connection) {
   if (fs.statSync(exportJob.outputPath).size <= 0) throw new Error('Desktop export is empty');
   if (sha256(clip) !== originalHash) throw new Error('The imported original was modified');
   const probe = spawnSync(
-    path.join(runtimeRoot, 'ffmpeg', 'bin', 'ffprobe.exe'),
+    resolveRuntimePath(runtimeRoot, manifest, 'ffmpeg/bin/ffprobe.exe'),
     [
       '-v',
       'error',

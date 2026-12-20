@@ -1,3 +1,9 @@
+import {
+  dubbingScope,
+  restoreDub,
+  saveDub,
+  type DubbingRecord as SessionRecord,
+} from './dubbing-checkpoint.js';
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -28,6 +34,7 @@ import {
 } from './dubbing-session.js';
 import {
   reconcileAsrAndOcrCues,
+  rephraseOverflowingCues,
   translateDubbingCues,
   type TimedTextCue,
   type TranslationProvider,
@@ -36,10 +43,11 @@ import {
   formatDubbingSrt,
   resolveDubbingAudioOutputDir,
   synthesizeDubbingBatch,
+  type CueSynthesizer,
 } from './dubbing-tts.js';
 import type { LocalModelManager } from './local-models.js';
 import type { LocalTaskSupervisor } from './local-tasks.js';
-import { generateKhmerSpeech } from './tts-generation.js';
+import { generateKhmerSpeech, speechInventory } from './tts-generation.js';
 
 export interface VoiceReferenceGrant {
   readonly assetId: string;
@@ -48,6 +56,9 @@ export interface VoiceReferenceGrant {
 }
 
 export interface DubbingRouteDeps {
+  readonly checkpointIdentity?: (
+    assetId: string,
+  ) => { projectId: string; fingerprint: string } | null;
   readonly models: LocalModelManager;
   readonly tasks: LocalTaskSupervisor | undefined;
   readonly stateDir: string;
@@ -73,6 +84,11 @@ export interface DubbingRouteDeps {
         readonly baseRevision?: string | undefined;
       }) => Promise<{ readonly proposalId: string; readonly status: string }>)
     | undefined;
+  readonly resolveTranslationProvider?: (
+    provider: string,
+    model: string,
+    reasoningEffort?: string,
+  ) => TranslationProvider | undefined;
   readonly translationProvider?: TranslationProvider | undefined;
   readonly synthesizeSpeech?:
     | ((input: {
@@ -90,13 +106,21 @@ export interface DubbingRouteDeps {
   readonly writeJson: (res: ServerResponse, status: number, payload: unknown) => void;
 }
 
-interface SessionRecord {
-  session: DubbingSession;
-  abortController: AbortController | null;
-  dialoguePath: string | null;
-  meBedPath: string | null;
-  mixAudioPath: string | null;
-  cueAudioPaths: Map<string, string>;
+function normalizeDubbingErrorCode(raw: string): string {
+  if (/^[A-Z0-9_]{1,80}$/.test(raw)) return raw;
+  if (/usage.?limit|rate.?limit|quota|too.?many.?requests|429/i.test(raw)) {
+    return 'PROVIDER_USAGE_LIMIT';
+  }
+  if (/not signed in|codex login|claude.*login|unauthoriz|invalid.?api.?key|401/i.test(raw)) {
+    return 'PROVIDER_AUTH_REQUIRED';
+  }
+  if (/context.?window|context.?length|max.?tokens/i.test(raw)) {
+    return 'PROVIDER_CONTEXT_LIMIT';
+  }
+  if (/timeout|timed out|overloaded|econn|enotfound|network|502|503/i.test(raw)) {
+    return 'PROVIDER_CONNECTION_FAILED';
+  }
+  return raw;
 }
 
 export class DubbingRouteController {
@@ -104,6 +128,10 @@ export class DubbingRouteController {
 
   getSession(sessionId: string): DubbingSession | null {
     return this.#sessions.get(sessionId)?.session ?? null;
+  }
+
+  isRunning(): boolean {
+    return Array.from(this.#sessions.values()).some((record) => record.abortController !== null);
   }
 
   listSessions(): readonly DubbingSession[] {
@@ -194,8 +222,24 @@ export class DubbingRouteController {
       return true;
     }
 
+    const scopeFor = (assetId: string) => {
+      const identity = deps.checkpointIdentity?.(assetId);
+      return identity ? dubbingScope(identity.projectId, assetId, identity.fingerprint) : null;
+    };
+    const owns = (record: SessionRecord) =>
+      !deps.checkpointIdentity ||
+      (record.scope !== null && scopeFor(record.session.assetId) === record.scope);
+    const lookup = (id: string) => {
+      const record = this.#sessions.get(id);
+      return record && owns(record) ? record : undefined;
+    };
+    const checkpoint = (record: SessionRecord) => saveDub(deps.stateDir, record);
     if (url.pathname === '/api/dubbing/sessions' && req.method === 'GET') {
-      deps.writeJson(res, 200, { sessions: this.listSessions() });
+      deps.writeJson(res, 200, {
+        sessions: Array.from(this.#sessions.values())
+          .filter(owns)
+          .map((rec) => rec.session),
+      });
       return true;
     }
 
@@ -205,6 +249,36 @@ export class DubbingRouteController {
       if (!assetId) {
         deps.writeJson(res, 400, { error: 'DUBBING_ASSET_REQUIRED' });
         return true;
+      }
+      const scope = scopeFor(assetId);
+      if (deps.checkpointIdentity && !scope) {
+        deps.writeJson(res, 404, { error: 'MISSING_ASSET' });
+        return true;
+      }
+      if (scope && body['resume'] === true) {
+        const live = Array.from(this.#sessions.values())
+          .reverse()
+          .find((r) => r.scope === scope && (r.abortController || r.session.stage !== 'idle'));
+        if (live) {
+          deps.writeJson(res, 200, { session: live.session });
+          return true;
+        }
+        let restored;
+        try {
+          restored = restoreDub(deps.stateDir, scope, assetId);
+        } catch {
+          deps.writeJson(res, 409, { error: 'DUBBING_CHECKPOINT_INVALID' });
+          return true;
+        }
+        if (restored) {
+          restored.session = {
+            ...restored.session,
+            missingModels: await inspectMissingDubbingModels(deps.models, restored.session.mode),
+          };
+          this.#sessions.set(restored.session.sessionId, restored);
+          deps.writeJson(res, 200, { session: restored.session });
+          return true;
+        }
       }
       const mode: DubbingMode =
         body['mode'] === 'narration' || body['mode'] === 'dialogue' ? body['mode'] : 'auto';
@@ -222,6 +296,7 @@ export class DubbingRouteController {
         missingModels,
       });
       this.#sessions.set(session.sessionId, {
+        scope,
         session,
         abortController: null,
         dialoguePath: null,
@@ -235,12 +310,27 @@ export class DubbingRouteController {
 
     const sessionMatch = /^\/api\/dubbing\/sessions\/([A-Za-z0-9-]{1,80})$/.exec(url.pathname);
     if (sessionMatch?.[1] && req.method === 'GET') {
-      const rec = this.#sessions.get(sessionMatch[1]);
+      const rec = lookup(sessionMatch[1]);
       if (!rec) {
         deps.writeJson(res, 404, { error: 'DUBBING_SESSION_NOT_FOUND' });
         return true;
       }
-      deps.writeJson(res, 200, { session: rec.session });
+      const { activity, assetId, stage } = rec.session;
+      const task =
+        stage === 'extracting_cues' && (activity === 'asr' || activity === 'ocr')
+          ? deps.tasks
+              ?.list()
+              .tasks.find(
+                (t) => t.assetId === assetId && t.kind === activity && t.state === 'running',
+              )
+          : undefined;
+      deps.writeJson(res, 200, {
+        session: {
+          ...rec.session,
+          workFraction:
+            stage === 'separating' ? (rec.session.workFraction ?? null) : (task?.progress ?? null),
+        },
+      });
       return true;
     }
 
@@ -249,7 +339,7 @@ export class DubbingRouteController {
         url.pathname,
       );
     if (cuePatchMatch?.[1] && cuePatchMatch?.[2] && req.method === 'PATCH') {
-      const rec = this.#sessions.get(cuePatchMatch[1]);
+      const rec = lookup(cuePatchMatch[1]);
       if (!rec) {
         deps.writeJson(res, 404, { error: 'DUBBING_SESSION_NOT_FOUND' });
         return true;
@@ -260,7 +350,13 @@ export class DubbingRouteController {
           'captionText' | 'spokenText' | 'startMs' | 'endMs' | 'speakerId' | 'locked'
         >
       >;
+      const previous = rec.session.cues.find((c) => c.id === cuePatchMatch[2]);
       rec.session = updateDubbingCueInSession(rec.session, cuePatchMatch[2], body);
+      if (previous?.cacheKey && !rec.session.cues.find((c) => c.id === previous.id)?.cacheKey) {
+        rec.mixAudioPath = null;
+        rec.session = { ...rec.session, mixAvailable: false };
+      }
+      checkpoint(rec);
       deps.writeJson(res, 200, { session: rec.session });
       return true;
     }
@@ -270,7 +366,7 @@ export class DubbingRouteController {
         url.pathname,
       );
     if (voicePatchMatch?.[1] && voicePatchMatch?.[2] && req.method === 'PATCH') {
-      const rec = this.#sessions.get(voicePatchMatch[1]);
+      const rec = lookup(voicePatchMatch[1]);
       if (!rec) {
         deps.writeJson(res, 404, { error: 'DUBBING_SESSION_NOT_FOUND' });
         return true;
@@ -307,12 +403,21 @@ export class DubbingRouteController {
           ? { ...cue, cacheKey: null, status: 'needs_review' as const }
           : cue,
       );
+      rec.mixAudioPath = null;
       rec.session = {
         ...rec.session,
+        mixAvailable: false,
         voices,
         cues,
+        quality: computeDubbingQualitySummary(
+          cues,
+          rec.session.quality.hallucinatedSilenceFiltered,
+          rec.session.quality.runawayTtsPrevented,
+        ),
+        errorCode: null,
         updatedAt: new Date().toISOString(),
       };
+      checkpoint(rec);
       deps.writeJson(res, 200, { session: rec.session });
       return true;
     }
@@ -321,19 +426,19 @@ export class DubbingRouteController {
       url.pathname,
     );
     if (cancelMatch?.[1] && req.method === 'POST') {
-      const rec = this.#sessions.get(cancelMatch[1]);
+      const rec = lookup(cancelMatch[1]);
       if (!rec) {
         deps.writeJson(res, 404, { error: 'DUBBING_SESSION_NOT_FOUND' });
         return true;
       }
       rec.abortController?.abort();
-      rec.abortController = null;
       rec.session = {
         ...rec.session,
         stage: 'cancelled',
         progress: null,
         updatedAt: new Date().toISOString(),
       };
+      checkpoint(rec);
       deps.writeJson(res, 200, { session: rec.session });
       return true;
     }
@@ -342,7 +447,7 @@ export class DubbingRouteController {
       url.pathname,
     );
     if (generateMatch?.[1] && req.method === 'POST') {
-      const rec = this.#sessions.get(generateMatch[1]);
+      const rec = lookup(generateMatch[1]);
       if (!rec) {
         deps.writeJson(res, 404, { error: 'DUBBING_SESSION_NOT_FOUND' });
         return true;
@@ -357,6 +462,7 @@ export class DubbingRouteController {
         typeof body['regenerateCueId'] === 'string' && body['regenerateCueId'].trim()
           ? body['regenerateCueId'].trim()
           : undefined;
+      const repairOverflow = body['repairOverflow'] === true;
       const rawVoiceRefs =
         body['voiceReferences'] && typeof body['voiceReferences'] === 'object'
           ? (body['voiceReferences'] as Record<string, unknown>)
@@ -382,10 +488,49 @@ export class DubbingRouteController {
         }
       }
 
+      if (
+        rec.abortController ||
+        (rec.scope &&
+          Array.from(this.#sessions.values()).some(
+            (other) => other.scope === rec.scope && other.abortController,
+          ))
+      ) {
+        deps.writeJson(res, 409, { error: 'DUBBING_BUSY' });
+        return true;
+      }
+      const provider = body['translationProvider'];
+      const model = body['translationModel'];
+      const translator =
+        provider === undefined && model === undefined
+          ? deps.translationProvider
+          : typeof provider === 'string' && typeof model === 'string'
+            ? deps.resolveTranslationProvider?.(
+                provider,
+                model,
+                typeof body['reasoningEffort'] === 'string' ? body['reasoningEffort'] : undefined,
+              )
+            : undefined;
+      const hasOverflowingCues = rec.session.cues.some(
+        (c) => !c.locked && c.status === 'flagged_duration',
+      );
+      const needsTranslation =
+        asrCues.length > 0 ||
+        ocrCues.length > 0 ||
+        rec.session.cues.length === 0 ||
+        rec.session.cues.some((c) => !c.captionText || !c.spokenText) ||
+        (repairOverflow && hasOverflowingCues);
+      if (needsTranslation && (!externalTextConsent || !translator)) {
+        deps.writeJson(res, externalTextConsent ? 503 : 403, {
+          error: externalTextConsent ? 'PROVIDER_UNAVAILABLE' : 'PROVIDER_CONSENT_REQUIRED',
+          session: rec.session,
+        });
+        return true;
+      }
       const controller = new AbortController();
       rec.abortController = controller;
 
       try {
+        rec.session = { ...rec.session, errorCode: null, failedStep: null, mixAvailable: false };
         const assetPath = await deps.resolveAssetPath(rec.session.assetId);
         if (!assetPath) {
           deps.writeJson(res, 404, { error: 'MISSING_ASSET' });
@@ -396,8 +541,15 @@ export class DubbingRouteController {
 
         // 1. Background separation
         if (!skipSeparation && !rec.meBedPath) {
-          rec.session = { ...rec.session, stage: 'separating', progress: 0.1 };
+          rec.session = { ...rec.session, stage: 'separating', workFraction: null, progress: 0.1 };
+          checkpoint(rec);
           const sep = await separateBackgroundAudio({
+            onProgress: (workFraction) => {
+              rec.session = { ...rec.session, workFraction };
+            },
+            onActivity: (activity) => {
+              rec.session = { ...rec.session, activity };
+            },
             assetId: rec.session.assetId,
             sourceMediaPath: assetPath,
             models: deps.models,
@@ -421,15 +573,31 @@ export class DubbingRouteController {
             );
           }
         } else {
-          rec.session = { ...rec.session, stage: 'extracting_cues', progress: 0.4 };
+          rec.session = {
+            ...rec.session,
+            stage: 'extracting_cues',
+            activity: 'silence',
+            progress: 0.4,
+          };
+          checkpoint(rec);
           const silences = rec.dialoguePath
             ? await detectSilenceIntervals(rec.dialoguePath, { signal: controller.signal })
             : [];
           if (asrCues.length === 0 && deps.acquireAsrCues) {
-            asrCues = [...(await deps.acquireAsrCues(rec.session.assetId, asrMode))];
+            rec.session = { ...rec.session, activity: 'asr' };
+            asrCues =
+              rec.asr?.mode === asrMode
+                ? rec.asr.cues
+                : [...(await deps.acquireAsrCues(rec.session.assetId, asrMode))];
+            if (asrCues.length) {
+              rec.asr = { mode: asrMode, cues: asrCues };
+              checkpoint(rec);
+            }
           }
+          controller.signal.throwIfAborted();
           if (ocrCues.length === 0 && deps.acquireOcrCues) {
             try {
+              rec.session = { ...rec.session, activity: 'ocr' };
               ocrCues = [...(await deps.acquireOcrCues(rec.session.assetId))];
             } catch {
               // OCR is optional when burned-in captions are absent or model is not installed
@@ -442,6 +610,7 @@ export class DubbingRouteController {
             silenceIntervals: silences,
             mode: rec.session.mode,
           });
+          delete rec.asr;
           cues = reconciled.cues;
           hallucinatedSilenceFiltered = reconciled.hallucinatedSilenceFiltered;
           rec.session = {
@@ -453,6 +622,8 @@ export class DubbingRouteController {
           };
         }
 
+        controller.signal.throwIfAborted();
+        if (!cues.length) throw new Error('DUBBING_NO_CUES');
         // 3. Consent-aware real translation (never silent mock in production)
         if (cues.length > 0 && cues.some((c) => !c.captionText || !c.spokenText)) {
           if (!externalTextConsent) {
@@ -464,69 +635,184 @@ export class DubbingRouteController {
             deps.writeJson(res, 403, { error: 'PROVIDER_CONSENT_REQUIRED', session: rec.session });
             return true;
           }
-          if (!deps.translationProvider) {
+          if (!translator) {
             rec.session = { ...rec.session, stage: 'failed', errorCode: 'PROVIDER_UNAVAILABLE' };
             deps.writeJson(res, 503, { error: 'PROVIDER_UNAVAILABLE', session: rec.session });
             return true;
           }
-          rec.session = { ...rec.session, stage: 'translating', progress: 0.6 };
+          rec.session = {
+            ...rec.session,
+            stage: 'translating',
+            activity: undefined,
+            translatedCharacters: 0,
+            progress: 0.6,
+          };
+          checkpoint(rec);
           cues = await translateDubbingCues({
             cues,
             sourceLanguage: rec.session.sourceLanguage,
             targetLanguage: rec.session.targetLanguage,
             context: rec.session.context,
             externalTextConsent,
-            provider: deps.translationProvider,
+            provider: translator,
+            totalDurationMs: rec.session.separation?.durationMs,
+            onTextDelta: (length) => {
+              rec.session = {
+                ...rec.session,
+                translatedCharacters: (rec.session.translatedCharacters ?? 0) + length,
+              };
+            },
             signal: controller.signal,
           });
           rec.session = { ...rec.session, cues, progress: 0.7 };
         }
 
         // 4. Batch VoxPocket TTS + duration fitting (approved voice reference IDs only)
+        let totalRunawayPrevented = rec.session.quality.runawayTtsPrevented;
         if (
           cues.length > 0 &&
           (deps.tasks || deps.synthesizeSpeech) &&
           deps.resolveVoiceReference
         ) {
-          rec.session = { ...rec.session, stage: 'synthesizing', progress: 0.75 };
-          const batch = await synthesizeDubbingBatch({
-            cues,
-            voices: rec.session.voices,
-            totalDurationMs: rec.session.separation?.durationMs,
-            signal: controller.signal,
-            synthesizer: async ({ cue, voice }) => {
-              const grant = voiceReferences.get(voice.referenceId);
-              const resolved = await deps.resolveVoiceReference!(voice.referenceId, grant);
-              if (!resolved || !resolved.authorized || !resolved.referenceText.trim()) {
-                throw new Error('TTS_REFERENCE_UNAUTHORIZED');
-              }
-              if (deps.synthesizeSpeech) {
-                return deps.synthesizeSpeech({
-                  text: cue.spokenText,
-                  referenceAudioPath: resolved.audioPath,
-                  referenceText: resolved.referenceText.trim(),
-                  outputDir: path.join(outDir, 'cues'),
-                });
-              }
-              const { result, filePath } = await generateKhmerSpeech({
+          const premium = (await speechInventory(deps.models)).premiumInstalled;
+          const runSynthesizer: CueSynthesizer = async ({ cue, voice }) => {
+            const grant = voiceReferences.get(voice.referenceId);
+            const resolved = await deps.resolveVoiceReference!(voice.referenceId, grant);
+            if (!resolved || !resolved.authorized || !resolved.referenceText.trim()) {
+              throw new Error('TTS_REFERENCE_UNAUTHORIZED');
+            }
+            if (deps.synthesizeSpeech) {
+              return deps.synthesizeSpeech({
                 text: cue.spokenText,
                 referenceAudioPath: resolved.audioPath,
                 referenceText: resolved.referenceText.trim(),
-                referenceAuthorized: true,
-                models: deps.models,
-                tasks: deps.tasks!,
                 outputDir: path.join(outDir, 'cues'),
               });
-              return {
-                generationId: result.generationId,
-                filePath,
-                durationMs: result.durationMs,
-              };
-            },
-          });
+            }
+            const { result, filePath } = await generateKhmerSpeech({
+              premium,
+              signal: controller.signal,
+              onBackend: (voiceBackend) => {
+                rec.session = { ...rec.session, voiceBackend };
+              },
+              text: cue.spokenText,
+              referenceAudioPath: resolved.audioPath,
+              referenceText: resolved.referenceText.trim(),
+              referenceAuthorized: true,
+              models: deps.models,
+              tasks: deps.tasks!,
+              outputDir: path.join(outDir, 'cues'),
+            });
+            return {
+              generationId: result.generationId,
+              filePath,
+              durationMs: result.durationMs,
+            };
+          };
+
+          const runSynthesisPass = async (currentCues: readonly DubbingCue[]) => {
+            const concurrency =
+              typeof deps.tasks?.recommendedTtsBatchConcurrency === 'function'
+                ? await deps.tasks.recommendedTtsBatchConcurrency()
+                : 1;
+            const execute = () =>
+              synthesizeDubbingBatch({
+                premium,
+                concurrency,
+                existingPaths: rec.cueAudioPaths,
+                onCueReady: (cue, file) => {
+                  rec.cueAudioPaths.set(cue.id, file);
+                  rec.session = {
+                    ...rec.session,
+                    cues: rec.session.cues.map((old) => (old.id === cue.id ? cue : old)),
+                  };
+                  checkpoint(rec);
+                },
+                cues: currentCues,
+                voices: rec.session.voices,
+                totalDurationMs: rec.session.separation?.durationMs,
+                signal: controller.signal,
+                synthesizer: runSynthesizer,
+              });
+            return typeof deps.tasks?.runTtsBatch === 'function'
+              ? deps.tasks.runTtsBatch(execute, controller.signal)
+              : execute();
+          };
+
+          rec.session = {
+            ...rec.session,
+            stage: 'synthesizing',
+            activity: undefined,
+            speechModel: premium ? 'VoxCPM2' : 'VoxPocket',
+            voiceBackend: null,
+            progress: 0.75,
+          };
+          checkpoint(rec);
+          const batch = await runSynthesisPass(cues);
           cues = batch.cues;
-          for (const [id, fp] of batch.generatedPaths.entries()) {
-            rec.cueAudioPaths.set(id, fp);
+          totalRunawayPrevented += batch.runawayPrevented;
+          rec.session = { ...rec.session, cues };
+          if (cues.some((c) => c.status === 'failed')) throw new Error('DUBBING_SPEECH_FAILED');
+
+          // 4b. Automatic duration-overflow repair: rephrase and regenerate ONLY overflowing
+          // unlocked cues (preserving all ready/locked cues and their cached audio).
+          if (!regenerateCueId && externalTextConsent && translator) {
+            const MAX_DURATION_REPAIR_ROUNDS = 2;
+            for (let round = 1; round <= MAX_DURATION_REPAIR_ROUNDS; round++) {
+              const hasOverflow = cues.some(
+                (c) =>
+                  !c.locked && c.status === 'flagged_duration' && c.generatedDurationMs !== null,
+              );
+              if (!hasOverflow) break;
+              controller.signal.throwIfAborted();
+              rec.session = {
+                ...rec.session,
+                stage: 'translating',
+                activity: 'tightening',
+                translatedCharacters: 0,
+                progress: 0.8 + round * 0.03,
+              };
+              checkpoint(rec);
+              let rephrased: Awaited<ReturnType<typeof rephraseOverflowingCues>>;
+              try {
+                rephrased = await rephraseOverflowingCues({
+                  cues,
+                  sourceLanguage: rec.session.sourceLanguage,
+                  targetLanguage: rec.session.targetLanguage,
+                  context: rec.session.context,
+                  externalTextConsent,
+                  provider: translator,
+                  totalDurationMs: rec.session.separation?.durationMs,
+                  onTextDelta: (length) => {
+                    rec.session = {
+                      ...rec.session,
+                      translatedCharacters: (rec.session.translatedCharacters ?? 0) + length,
+                    };
+                  },
+                  signal: controller.signal,
+                });
+              } catch (repairErr) {
+                if (controller.signal.aborted) throw repairErr;
+                // Preserve already-generated clips if optional auto-rephrase fails
+                if (repairOverflow) throw repairErr;
+                break;
+              }
+              if (rephrased.rephrasedIds.length === 0) break;
+              cues = rephrased.cues;
+              rec.session = {
+                ...rec.session,
+                cues,
+                stage: 'synthesizing',
+                activity: undefined,
+                progress: 0.82 + round * 0.03,
+              };
+              checkpoint(rec);
+              const repairBatch = await runSynthesisPass(cues);
+              cues = repairBatch.cues;
+              totalRunawayPrevented += repairBatch.runawayPrevented;
+              rec.session = { ...rec.session, cues };
+              if (cues.some((c) => c.status === 'failed')) throw new Error('DUBBING_SPEECH_FAILED');
+            }
           }
 
           // 5. FFmpeg mixdown over preserved me_bed.wav
@@ -534,11 +820,15 @@ export class DubbingRouteController {
             .filter((c) => rec.cueAudioPaths.has(c.id))
             .map((cue) => ({ cue, wavPath: rec.cueAudioPaths.get(cue.id)! }));
           if (readyInputs.length > 0) {
-            rec.session = { ...rec.session, stage: 'mixing', progress: 0.9 };
+            rec.session = { ...rec.session, stage: 'mixing', activity: 'rendering', progress: 0.9 };
+            checkpoint(rec);
             const totalDurationMs =
               rec.session.separation?.durationMs ?? Math.max(...cues.map((c) => c.endMs)) + 500;
             const mixPath = path.join(outDir, 'dub-mix.wav');
             await mixDubbingAudio({
+              onVerifying: () => {
+                rec.session = { ...rec.session, activity: 'verifying' };
+              },
               cues: readyInputs,
               totalDurationMs,
               outputPath: mixPath,
@@ -546,6 +836,7 @@ export class DubbingRouteController {
               signal: controller.signal,
             });
             rec.mixAudioPath = mixPath;
+            rec.session = { ...rec.session, mixAvailable: true };
           }
         }
 
@@ -553,21 +844,30 @@ export class DubbingRouteController {
           ...rec.session,
           cues,
           stage: 'review',
+          activity: undefined,
           progress: 1,
-          quality: computeDubbingQualitySummary(cues, hallucinatedSilenceFiltered, 0),
+          quality: computeDubbingQualitySummary(
+            cues,
+            hallucinatedSilenceFiltered,
+            totalRunawayPrevented,
+          ),
           errorCode: null,
           updatedAt: new Date().toISOString(),
         };
+        checkpoint(rec);
         deps.writeJson(res, 200, { session: rec.session });
         return true;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'DUBBING_FAILED';
+        const rawMsg = err instanceof Error ? err.message : 'DUBBING_FAILED';
+        const msg = normalizeDubbingErrorCode(rawMsg);
         rec.session = {
           ...rec.session,
+          failedStep: rec.session.stage,
           stage: controller.signal.aborted ? 'cancelled' : 'failed',
           errorCode: msg,
           updatedAt: new Date().toISOString(),
         };
+        if (msg !== 'DUBBING_CHECKPOINT_FAILED') checkpoint(rec);
         deps.writeJson(res, controller.signal.aborted ? 499 : 422, {
           error: msg,
           session: rec.session,
@@ -582,7 +882,7 @@ export class DubbingRouteController {
       url.pathname,
     );
     if (audioMixMatch?.[1] && req.method === 'GET') {
-      const rec = this.#sessions.get(audioMixMatch[1]);
+      const rec = lookup(audioMixMatch[1]);
       if (!rec?.mixAudioPath || !fs.existsSync(rec.mixAudioPath)) {
         deps.writeJson(res, 404, { error: 'DUBBING_AUDIO_NOT_FOUND' });
         return true;
@@ -597,7 +897,7 @@ export class DubbingRouteController {
         url.pathname,
       );
     if (audioCueMatch?.[1] && audioCueMatch?.[2] && req.method === 'GET') {
-      const rec = this.#sessions.get(audioCueMatch[1]);
+      const rec = lookup(audioCueMatch[1]);
       const cuePath = rec?.cueAudioPaths.get(audioCueMatch[2]);
       if (!cuePath || !fs.existsSync(cuePath)) {
         deps.writeJson(res, 404, { error: 'DUBBING_AUDIO_NOT_FOUND' });
@@ -610,9 +910,13 @@ export class DubbingRouteController {
 
     const stageMatch = /^\/api\/dubbing\/sessions\/([A-Za-z0-9-]{1,80})\/stage$/.exec(url.pathname);
     if (stageMatch?.[1] && req.method === 'POST') {
-      const rec = this.#sessions.get(stageMatch[1]);
+      const rec = lookup(stageMatch[1]);
       if (!rec) {
         deps.writeJson(res, 404, { error: 'DUBBING_SESSION_NOT_FOUND' });
+        return true;
+      }
+      if (rec.session.stage === 'failed' || rec.abortController) {
+        deps.writeJson(res, 409, { error: 'DUBBING_NOT_READY' });
         return true;
       }
       if (!deps.stageProposal) {
@@ -645,6 +949,7 @@ export class DubbingRouteController {
         stagedProposalId: staged.proposalId,
         updatedAt: new Date().toISOString(),
       };
+      checkpoint(rec);
       deps.writeJson(res, 200, { session: rec.session, proposalId: staged.proposalId, srtContent });
       return true;
     }

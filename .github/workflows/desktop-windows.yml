@@ -26,6 +26,7 @@ on:
       - 'tools/windows-provider-sandbox/**'
       - 'tools/benchmarks/ocr/ppocrv6-rs/**'
       - 'tools/benchmarks/speech/kator-speech-rs/**'
+      - 'tools/benchmarks/separation/htdemucs-rs/**'
       - 'tools/benchmarks/voxpocket/LICENSE.Apache-2.0'
       - 'tools/benchmarks/voxpocket/NOTICE'
       - 'package.json'
@@ -97,11 +98,12 @@ jobs:
       - name: Prepare pinned runtime tools
         run: pnpm runtime:tools
       - name: Build pinned speech runtimes
-        run: pnpm runtime:whisper && pnpm runtime:voxpocket
+        # Hosted runners have no CUDA Toolkit, so this installer uses Vulkan on NVIDIA GPUs.
+        run: pnpm runtime:whisper && node scripts/build-voxpocket-runtime.mjs --without-cuda
       - name: Build Windows installer
         env:
           KATOR_CI_OCR_CACHE: ${{ steps.pins.outputs.ocr }}
-        run: pnpm package:runtime && pnpm exec tauri build --config apps/desktop/src-tauri/tauri.conf.json --ci
+        run: pnpm package:runtime && node scripts/split-runtime.mjs && pnpm desktop:bundle
       - name: Verify staged runtime
         run: node scripts/verify-runtime.mjs build/runtime
       - name: Install and verify on the disposable Windows runner
@@ -119,7 +121,7 @@ jobs:
           }
           if ('vulkan' -notin $manifest.whisperRuntime.variants) { throw 'Missing Whisper Vulkan runtime' }
           if ('vulkan' -notin $manifest.voxpocketRuntime.variants) { throw 'Missing VoxPocket Vulkan runtime' }
-          Get-Item "$runtime/workers/voxpocket/pipe-v1" -ErrorAction Stop
+          Get-Item "$dest/kator-components/$($manifest.components.'workers/voxpocket')/pipe-v1" -ErrorAction Stop
           node scripts/verify-runtime.mjs $runtime
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4

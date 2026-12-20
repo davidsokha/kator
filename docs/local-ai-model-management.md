@@ -7,7 +7,7 @@ model packages. The model download amendment below adds one optional network pat
 ## Inventory
 
 [`packages/contracts/src/local-models.ts`](../packages/contracts/src/local-models.ts) is the single
-frozen inventory for the seven research packages. Each package records its capability, model,
+frozen inventory for the seven research packages and the optional CUDA voice worker. Each package records its capability, model,
 runtime, exact artifact paths, exact byte sizes, pinned 64-hex SHA-256 digests, licence and
 distribution/acceptance status.
 
@@ -15,9 +15,19 @@ distribution/acceptance status.
   `2.087 GiB` / `4.544 GiB` figures omit PP-OCR's `v6_small_rec/dict.txt` (93,655 bytes); the
   contract counts it because it is a required, verified artifact.
 - VoxPocket voice generation remains experimental. Both the verified local folder and direct download are supported.
-- VoxCPM2 has unresolved distribution rights and is not installable.
+- VoxCPM2 supports consented, resumable downloads of [the verified Kator conversion](https://huggingface.co/kator-app/VoxCPM2-GGUF/tree/c473db762d5bcc662433b371e5a39dcd3165081e) and local folder installation. Verify SHA-256 before activation. Quality and Dub prefer this model with 10 steps and reference-only conditioning when installed.
 - SenseVoiceSmall's licence review and other research caveats remain recorded on the package
   entries; installation does not claim redistribution clearance.
+
+## NVIDIA acceleration package
+
+`voxpocket-cuda` is a native worker, not a model, and uses the same install, verify and remove path. It holds the CUDA build of `voxcpm_tts`, its cuBLAS and Visual C++ DLLs, and their licences (635,569,636 bytes). It lives in the model store, so app updates keep it.
+
+- Kator lists it only when the app has no CUDA worker of its own and the selected GPU is an NVIDIA RTX or GTX 16 card with at least 4 GiB. An existing installation stays listed so it can be removed. Installation is refused elsewhere.
+- The pinned digests match one worker build. After an update that changes the worker, the old package shows as needing attention and voice generation uses Vulkan until it is removed and installed again.
+- Removal stops the idle worker first and is refused during generation.
+- The download has two sources. The worker, Visual C++ DLLs and licences come from [Kator on Hugging Face](https://huggingface.co/kator-app/kator-cuda-voice-worker/tree/104af44b767150d64b6b723c7b918ad82e8fc42a). The two cuBLAS DLLs come from NVIDIA's own [CUDA 13.2.1 archive](https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.4.0.1-archive.zip), fetched by pinned byte range, so Kator does not host them. Every file is checked by SHA-256.
+- A new worker build needs a new upload, revision and digests. A new CUDA Toolkit also needs a new archive and byte ranges.
 
 ## Package format and storage
 
