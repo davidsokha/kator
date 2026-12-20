@@ -9,6 +9,7 @@ import {
   verifyPreparedTool,
   writeToolMetadata,
 } from './runtime-cache.mjs';
+import { systemTar } from './native-build.mjs';
 import { ensureVerifiedArchive, extractZip, findFile } from './runtime-download.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
 
@@ -221,7 +222,8 @@ async function prepareSherpaOnnx(pin, target, cacheRoot, downloadsDir, force) {
   try {
     fs.rmSync(extractDir, { recursive: true, force: true });
     fs.mkdirSync(extractDir, { recursive: true });
-    const untar = spawnSync('tar', ['-xjf', archive, '-C', extractDir], { stdio: 'inherit' });
+    const tar = process.platform === 'win32' ? systemTar() : 'tar';
+    const untar = spawnSync(tar, ['-xjf', archive, '-C', extractDir], { stdio: 'inherit' });
     if (untar.status !== 0) {
       throw new Error(`Could not extract ${pin.archiveName} with tar`);
     }

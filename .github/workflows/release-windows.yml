@@ -17,15 +17,14 @@ jobs:
     environment: release
     outputs:
       version: ${{ steps.version.outputs.version }}
-    defaults:
-      run:
-        shell: bash
+    # Build steps use the default PowerShell: Git Bash puts its own tar and link first on PATH.
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Check that the version is new
         id: version
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
