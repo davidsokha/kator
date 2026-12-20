@@ -54,6 +54,26 @@ function processes() {
   });
   return output.split(/\s+/).filter(Boolean).map(Number);
 }
+function registeredVersion() {
+  const { stdout } = spawnSync('reg', ['query', UNINSTALL_KEY, '/v', 'DisplayVersion'], {
+    encoding: 'utf8',
+  });
+  return /REG_SZ\s+(\S+)/.exec(stdout)?.[1];
+}
+/** Presses Yes in the message box of the app under test. */
+function answerYes() {
+  const script = `
+Add-Type -Namespace Test -Name Win -MemberDefinition '
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);'
+foreach ($i in 1..120) {
+  $box = [Test.Win]::FindWindowW('#32770', '${PRODUCT}')
+  if ($box -ne [IntPtr]::Zero) { [Test.Win]::PostMessageW($box, 0x111, [IntPtr]6, [IntPtr]0); exit 0 }
+  Start-Sleep -Milliseconds 250
+}
+exit 1`;
+  return spawnSync('powershell.exe', ['-NoProfile', '-Command', script]).status === 0;
+}
 const stopAll = () => spawnSync('taskkill', ['/f', '/t', '/im', `${BINARY}.exe`]);
 
 function build(version, runtime, hooks, withComponents) {
@@ -177,23 +197,21 @@ try {
   fs.writeFileSync(path.join(toolSource, 'changed.txt'), 'version 2');
   const newTool = `workers-whisper-${componentDigest(toolSource)}`;
   const components = { ...manifest.components, 'workers/whisper': newTool };
-  const runtime2 = path.join(work, 'runtime2');
-  fs.cpSync(path.join(staged, 'runtime'), runtime2, { recursive: true });
-  fs.writeFileSync(
-    path.join(runtime2, 'runtime-manifest.json'),
-    JSON.stringify({ ...manifest, components }),
-  );
+  const stageRuntime = (appVersion, map) => {
+    const directory = path.join(work, `runtime-${appVersion}`);
+    fs.cpSync(path.join(staged, 'runtime'), directory, { recursive: true });
+    const text = JSON.stringify({ ...manifest, appVersion, dataFormat: 1, components: map });
+    fs.writeFileSync(path.join(directory, 'runtime-manifest.json'), text);
+    return directory;
+  };
+  const runtime1 = stageRuntime('1.0.0', manifest.components);
+  const runtime2 = stageRuntime('1.1.0', components);
   const hooks = path.join(work, 'update-hooks.nsh');
   fs.writeFileSync(
     hooks,
     updateInstallerHooks(Object.values(components), path.join(tauriDir, 'nsis/update-hooks.nsh')),
   );
-  const setup = build(
-    '1.0.0',
-    path.join(staged, 'runtime'),
-    path.join(tauriDir, 'nsis/hooks.nsh'),
-    true,
-  );
+  const setup = build('1.0.0', runtime1, path.join(tauriDir, 'nsis/hooks.nsh'), true);
   const update = build('1.1.0', runtime2, hooks, false);
 
   const key = path.join(work, 'key');
@@ -241,17 +259,19 @@ try {
 
   const debugPort = await freePort();
   const stateDir = path.join(work, 'state');
-  const app = spawn(at(`${BINARY}.exe`), [], {
-    stdio: 'ignore',
-    env: {
-      ...process.env,
-      KATOR_STATE_DIR: stateDir,
-      KATOR_UPDATE_FEED_URL: `${base}/latest.json`,
-      KATOR_UPDATE_PUBLIC_KEY: fs.readFileSync(`${key}.pub`, 'utf8').trim(),
-      WEBVIEW2_USER_DATA_FOLDER: path.join(work, 'webview'),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`,
-    },
-  });
+  const launch = () =>
+    spawn(at(`${BINARY}.exe`), [], {
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        KATOR_STATE_DIR: stateDir,
+        KATOR_UPDATE_FEED_URL: `${base}/latest.json`,
+        KATOR_UPDATE_PUBLIC_KEY: fs.readFileSync(`${key}.pub`, 'utf8').trim(),
+        WEBVIEW2_USER_DATA_FOLDER: path.join(work, 'webview'),
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`,
+      },
+    });
+  const app = launch();
   const exited = new Promise((resolve) => app.once('exit', resolve));
   const { invoke, send } = await connect(debugPort);
   const phase = (wanted, timeout = 60_000) =>
@@ -322,18 +342,74 @@ try {
     () =>
       fs.existsSync(at('runtime/runtime-manifest.json')) &&
       fs.readFileSync(at('runtime/runtime-manifest.json'), 'utf8').includes(newTool) &&
-      !fs.existsSync(at('runtime-previous')),
+      registeredVersion() === '1.1.0',
     60_000,
   );
   check('version 2 replaces version 1', Boolean(updated));
   check('Kator opens again', Boolean(await until(() => processes().length > 0, 30_000)));
-  const removed = await until(() => !fs.existsSync(at(`kator-components/${oldTool}`)), 40_000);
-  check('version 2 starts its server, then removes the old tool', Boolean(removed));
   check(
     'every tool version 2 needs is present',
     Object.values(components).every((folder) => fs.existsSync(at(`kator-components/${folder}`))),
   );
-  check('user data in the install folder survives', fs.existsSync(at('projects/film.html')));
+
+  // The app that the installer opened has no test settings, so continue in one that has them.
+  const reopen = async () => {
+    stopAll();
+    await until(() => processes().length === 0, 10_000);
+    launch();
+    return connect(debugPort);
+  };
+  const tool = (folder) => fs.existsSync(at(`kator-components/${folder}`));
+  const second = await reopen();
+  const offered = (await second.invoke('update_status')).previous;
+  check('version 2 offers to go back to version 1', offered?.version === '1.0.0');
+  await sleep(3_000);
+  check('version 2 keeps the tools of both versions', tool(oldTool) && tool(newTool));
+
+  // Used below to fail a start of the same version.
+  const copy = path.join(work, 'version-2');
+  stopAll();
+  await until(() => processes().length === 0, 10_000);
+  fs.cpSync(installDir, copy, { recursive: true });
+
+  const third = await reopen();
+  await third.send('update_rollback');
+  const isVersion1 = () =>
+    fs.existsSync(at('runtime/runtime-manifest.json')) &&
+    JSON.parse(fs.readFileSync(at('runtime/runtime-manifest.json'), 'utf8')).appVersion ===
+      '1.0.0' &&
+    registeredVersion() === '1.0.0';
+  check('going back restores version 1 in Windows too', Boolean(await until(isVersion1, 60_000)));
+  // The old window closes first, so wait until the new one answers with its own version.
+  const askVersion = async () => {
+    const { invoke: ask } = await connect(debugPort);
+    return ask('update_status');
+  };
+  const back = await until(async () => {
+    const status = await Promise.race([askVersion().catch(() => null), sleep(10_000)]);
+    return status?.currentVersion === '1.0.0' ? status : null;
+  }, 90_000);
+  check('version 1 opens by itself', Boolean(back), `previous ${JSON.stringify(back?.previous)}`);
+  const cleaned = await until(
+    () => !tool(newTool) && !fs.existsSync(at('kator-discarded')),
+    30_000,
+  );
+  check(
+    'version 1 removes version 2 and keeps its own tools',
+    Boolean(cleaned) && Object.values(manifest.components).every(tool),
+  );
+  check('user data survives going back', fs.existsSync(at('projects/film.html')));
+
+  stopAll();
+  await until(() => processes().length === 0, 10_000);
+  fs.rmSync(installDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  fs.renameSync(copy, installDir);
+  fs.writeFileSync(at('runtime/apps/server/dist/kator.js'), 'process.exit(1);');
+  launch();
+  check('a version that cannot start asks to go back', answerYes());
+  check('answering Yes restores version 1', Boolean(await until(isVersion1, 60_000)));
+  const { invoke: ask } = await connect(debugPort);
+  check('version 1 starts again', (await ask('update_status')).currentVersion === '1.0.0');
 } finally {
   stopAll();
   await sleep(1_000);

@@ -9,6 +9,7 @@ use tauri::{
 };
 
 mod native;
+mod rollback;
 mod supervisor;
 mod update_files;
 mod updater;
@@ -77,12 +78,16 @@ pub fn run() {
             updater::update_check,
             updater::update_download,
             updater::update_cancel,
-            updater::update_install
+            updater::update_install,
+            updater::update_rollback
         ])
         .setup(|app| {
             let state_dir = resolve_state_dir(app).map_err(io::Error::other)?;
             fs::create_dir_all(&state_dir).map_err(io::Error::other)?;
-            let supervisor = SidecarSupervisor::start(&state_dir).map_err(io::Error::other)?;
+            let supervisor = SidecarSupervisor::start(&state_dir).map_err(|error| {
+                updater::offer_rollback_after_failed_start(app.handle(), &state_dir);
+                io::Error::other(error)
+            })?;
             let connection = supervisor.connection().clone();
             let native_grant_secret = supervisor.native_grant_secret().to_string();
             let server_url: Url = supervisor.server_url().parse().map_err(io::Error::other)?;

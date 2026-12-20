@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   copyGitRuntime,
   findPreparedVoxpocket,
@@ -629,10 +629,19 @@ if (ffmpegSource) {
 }
 
 const packageJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+const { version: appVersion } = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'),
+);
+const { DATA_FORMAT_VERSION } = await import(
+  pathToFileURL(path.join(repoRoot, 'packages/contracts/dist/index.js')).href
+);
 const manifest = {
   schemaVersion: 1,
   product: 'Kator',
   version: packageJson.version,
+  // The desktop app compares these before it goes back to an older version.
+  appVersion,
+  dataFormat: DATA_FORMAT_VERSION,
   target,
   serverEntry: 'apps/server/dist/kator.js',
   webRoot: 'apps/web/dist',

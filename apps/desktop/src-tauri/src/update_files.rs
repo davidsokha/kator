@@ -28,6 +28,7 @@ pub enum UpdateError {
     Invalid,
     Disk,
     Unavailable,
+    Rollback,
 }
 
 impl From<io::Error> for UpdateError {
@@ -77,6 +78,9 @@ impl PendingUpdate {
 
 #[derive(Debug, Clone)]
 pub struct Installation {
+    pub directory: PathBuf,
+    /// File name of the app's program.
+    pub executable: String,
     pub components_dir: PathBuf,
     pub folders: Vec<String>,
 }
@@ -113,24 +117,34 @@ fn hex(bytes: impl AsRef<[u8]>) -> String {
 /// Only a copy made by the installer can be updated by it.
 pub fn installation() -> Option<Installation> {
     let executable = std::env::current_exe().ok()?;
-    installation_at(executable.parent()?)
+    installation_at(executable.parent()?, executable.file_name()?.to_str()?)
 }
 
-fn installation_at(directory: &Path) -> Option<Installation> {
+pub fn has_component(install_dir: &Path, folder: &str) -> bool {
+    is_component_folder(folder) && install_dir.join(COMPONENTS_DIR).join(folder).is_dir()
+}
+
+/// The tool folders that a runtime manifest names.
+pub fn manifest_folders(manifest: &serde_json::Value) -> Option<Vec<String>> {
+    manifest
+        .get("components")?
+        .as_object()?
+        .values()
+        .map(|folder| folder.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn installation_at(directory: &Path, executable: &str) -> Option<Installation> {
     if !directory.join("uninstall.exe").is_file() {
         return None;
     }
     let manifest = fs::read(directory.join("runtime").join("runtime-manifest.json")).ok()?;
     let manifest: serde_json::Value = serde_json::from_slice(&manifest).ok()?;
-    let folders = manifest
-        .get("components")?
-        .as_object()?
-        .values()
-        .map(|folder| folder.as_str().map(str::to_owned))
-        .collect::<Option<Vec<_>>>()?;
     Some(Installation {
+        directory: directory.to_path_buf(),
+        executable: executable.to_owned(),
         components_dir: directory.join(COMPONENTS_DIR),
-        folders,
+        folders: manifest_folders(&manifest)?,
     })
 }
 
@@ -339,7 +353,13 @@ fn matches_folder(files: &[PackedFile], folder: &str) -> bool {
     within_limits && folder.rsplit_once('-').map(|(_, expected)| expected) == Some(digest.as_str())
 }
 
-pub fn clean_up_at(installation: &Installation, work_dir: &Path, version: &str) {
+/// `previous` are the tools of the version that Kator can go back to.
+pub fn clean_up_at(
+    installation: &Installation,
+    work_dir: &Path,
+    version: &str,
+    previous: &[String],
+) {
     let pending_path = work_dir.join(PENDING_FILE);
     let pending = fs::read(&pending_path)
         .ok()
@@ -349,6 +369,7 @@ pub fn clean_up_at(installation: &Installation, work_dir: &Path, version: &str) 
         let _ = fs::remove_file(&pending_path);
     }
     let mut keep = installation.folders.clone();
+    keep.extend_from_slice(previous);
     keep.extend(pending.into_iter().flat_map(|pending| pending.folders));
     let Ok(entries) = fs::read_dir(&installation.components_dir) else {
         return;
@@ -486,9 +507,9 @@ mod tests {
         fs::create_dir_all(&runtime).expect("runtime");
         let manifest = serde_json::json!({ "components": { "node": folder("node", 'a') } });
         fs::write(runtime.join("runtime-manifest.json"), manifest.to_string()).expect("manifest");
-        assert!(installation_at(&scratch.0).is_none());
+        assert!(installation_at(&scratch.0, "kator-desktop.exe").is_none());
         fs::write(scratch.0.join("uninstall.exe"), "").expect("uninstaller");
-        let found = installation_at(&scratch.0).expect("installation");
+        let found = installation_at(&scratch.0, "kator-desktop.exe").expect("installation");
         assert_eq!(found.folders, [folder("node", 'a')]);
     }
 
@@ -496,6 +517,8 @@ mod tests {
     fn cleanup_keeps_tools_in_use_pending_tools_and_unknown_folders() {
         let scratch = Scratch::new("cleanup");
         let installation = Installation {
+            directory: scratch.0.clone(),
+            executable: "kator-desktop.exe".to_owned(),
             components_dir: scratch.0.join(COMPONENTS_DIR),
             folders: vec![folder("node", 'a')],
         };
@@ -505,6 +528,7 @@ mod tests {
             folder("node", 'a'),
             folder("node", 'b'),
             folder("git", 'c'),
+            folder("git", 'd'),
             ".partial-1-0".to_owned(),
             "projects".to_owned(),
         ] {
@@ -516,15 +540,16 @@ mod tests {
         };
         pending.save(&work_dir).expect("pending");
 
-        clean_up_at(&installation, &work_dir, "1.0.0");
+        clean_up_at(&installation, &work_dir, "1.0.0", &[folder("git", 'd')]);
         let kept = [
+            folder("git", 'd'),
             folder("node", 'a'),
             folder("node", 'b'),
             "projects".to_owned(),
         ];
         assert_eq!(names(&installation.components_dir), kept);
 
-        clean_up_at(&installation, &work_dir, "1.1.0");
+        clean_up_at(&installation, &work_dir, "1.1.0", &[]);
         let kept = [folder("node", 'a'), "projects".to_owned()];
         assert_eq!(names(&installation.components_dir), kept);
         assert!(!work_dir.join(PENDING_FILE).exists());

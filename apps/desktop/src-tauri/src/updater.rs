@@ -5,6 +5,7 @@
 
 use crate::ShellState;
 use crate::native::server_activity;
+use crate::rollback::{self, PreviousVersion};
 use crate::update_files::{
     Component, Installation, PendingUpdate, UpdateError, clean_up_at, download_component,
     feed_components, installation, is_allowed_download, unpack_component,
@@ -20,7 +21,10 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 pub const RELEASES_URL: &str = "https://github.com/davidsokha/kator/releases/download/";
 pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(30);
 const PUBLIC_KEY: &str = include_str!("../update-key.pub");
+/// Left in the work folder when going back failed, for the next start to report.
+const ROLLBACK_FAILED_FILE: &str = "rollback-failed";
 const STATUS_EVENT: &str = "kator://update";
+const VOICE_RUNTIME_PREFIX: &str = "workers-voxpocket-";
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -48,7 +52,18 @@ pub struct UpdateStatus {
     received_bytes: u64,
     /// The voice runtime changes, so the optional NVIDIA package must be downloaded again.
     replaces_voice_runtime: bool,
+    /// The version that Kator can go back to.
+    previous: Option<PreviousStatus>,
     error: Option<UpdateError>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviousStatus {
+    version: String,
+    /// False when this version may have saved data that the older one cannot read.
+    can_read_data: bool,
+    replaces_voice_runtime: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -78,8 +93,19 @@ pub struct UpdaterState {
 impl UpdaterState {
     pub fn new(app: &AppHandle, state_dir: &Path) -> Self {
         let installation = installation();
+        let work_dir = state_dir.join("updates");
+        let previous = installation.as_ref().and_then(|installation| {
+            let previous = previous_version(installation)?;
+            Some(PreviousStatus {
+                replaces_voice_runtime: voice_runtime(&previous.folders)
+                    != voice_runtime(&installation.folders),
+                version: previous.version,
+                can_read_data: previous.can_read_data,
+            })
+        });
+        let rollback_failed = fs::remove_file(work_dir.join(ROLLBACK_FAILED_FILE)).is_ok();
         Self {
-            work_dir: state_dir.join("updates"),
+            work_dir,
             inner: Mutex::new(Inner {
                 status: UpdateStatus {
                     supported: installation.is_some(),
@@ -90,7 +116,8 @@ impl UpdaterState {
                     total_bytes: 0,
                     received_bytes: 0,
                     replaces_voice_runtime: false,
-                    error: None,
+                    previous,
+                    error: rollback_failed.then_some(UpdateError::Rollback),
                 },
                 update: None,
                 missing: Vec::new(),
@@ -132,6 +159,16 @@ impl UpdaterState {
         };
         let _ = app.emit(STATUS_EVENT, &status);
     }
+}
+
+fn previous_version(installation: &Installation) -> Option<PreviousVersion> {
+    rollback::find_previous(&installation.directory, &installation.executable)
+}
+
+fn voice_runtime(folders: &[String]) -> Option<&String> {
+    folders
+        .iter()
+        .find(|folder| folder.starts_with(VOICE_RUNTIME_PREFIX))
 }
 
 /// Testers set `KATOR_UPDATE_CHANNEL=test` to receive a release before everyone else.
@@ -249,7 +286,7 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateStatus, ()> {
                 status.replaces_voice_runtime = inner
                     .missing
                     .iter()
-                    .any(|entry| entry.folder.starts_with("workers-voxpocket-"));
+                    .any(|entry| entry.folder.starts_with(VOICE_RUNTIME_PREFIX));
                 status.version = Some(update.version.clone());
                 status.phase = Phase::Available;
                 inner.update = Some(update);
@@ -310,6 +347,97 @@ pub fn update_cancel(app: AppHandle) -> UpdateStatus {
     })
 }
 
+/// The reason not to restart now: work in the local server that a restart would interrupt.
+async fn running_work(app: &AppHandle) -> Option<InstallResult> {
+    let connection = app.state::<ShellState>().connection.clone();
+    let activity = tauri::async_runtime::spawn_blocking(move || server_activity(&connection)).await;
+    // Without an answer Kator cannot tell whether work would be lost, so it does not restart.
+    let (blocked_by, error) = match activity {
+        Ok(Ok(active)) if active.is_empty() => return None,
+        Ok(Ok(active)) => (active, None),
+        _ => (Vec::new(), Some(UpdateError::Unavailable)),
+    };
+    let status = app
+        .state::<UpdaterState>()
+        .change(app, |inner| inner.status.error = error);
+    Some(InstallResult { blocked_by, status })
+}
+
+/// Goes back to the version that the last update replaced, and restarts. On success the process
+/// exits and this never returns.
+#[tauri::command]
+pub async fn update_rollback(app: AppHandle) -> Result<InstallResult, ()> {
+    let state = app.state::<UpdaterState>();
+    let unchanged = |status| {
+        Ok(InstallResult {
+            blocked_by: Vec::new(),
+            status,
+        })
+    };
+    let Some(installation) = state.installation.clone() else {
+        return unchanged(state.status());
+    };
+    if let Some(blocked) = running_work(&app).await {
+        return Ok(blocked);
+    }
+    let previous = previous_version(&installation).filter(|previous| previous.can_read_data);
+    let mut started = false;
+    let status = state.change(&app, |inner| {
+        if previous.is_none() {
+            inner.status.error = Some(UpdateError::Rollback);
+        } else if !matches!(
+            inner.status.phase,
+            Phase::Checking | Phase::Downloading | Phase::Installing
+        ) {
+            begin_task(inner, Phase::Installing);
+            started = true;
+        }
+    });
+    let (Some(previous), true) = (previous, started) else {
+        return unchanged(status);
+    };
+    let handle = app.clone();
+    let work_dir = state.work_dir.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        crate::stop_supervisor(&handle);
+        go_back(&handle, &installation, &previous, &work_dir);
+    })
+    .await;
+    // The server has stopped, so Kator restarts even when the files could not be swapped.
+    app.restart()
+}
+
+fn go_back(
+    app: &AppHandle,
+    installation: &Installation,
+    previous: &PreviousVersion,
+    work_dir: &Path,
+) {
+    if rollback::swap(&installation.directory, &installation.executable).is_ok() {
+        rollback::register_version(&app.package_info().name, &previous.version);
+    } else {
+        let _ = fs::create_dir_all(work_dir);
+        let _ = fs::write(work_dir.join(ROLLBACK_FAILED_FILE), "");
+    }
+}
+
+/// Offers the previous version when this one cannot start its server. Returns if there is none or
+/// the user declines.
+pub fn offer_rollback_after_failed_start(app: &AppHandle, state_dir: &Path) {
+    let Some(installation) = installation() else {
+        return;
+    };
+    let Some(previous) = previous_version(&installation).filter(|found| found.can_read_data) else {
+        return;
+    };
+    let info = app.package_info();
+    let current = info.version.to_string();
+    if rollback::ask_after_failed_start(&info.name, &current, &previous.version) {
+        go_back(app, &installation, &previous, &state_dir.join("updates"));
+        app.restart();
+    }
+}
+
 /// Replaces this version and restarts. On success the process exits and this never returns.
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<InstallResult, ()> {
@@ -318,18 +446,8 @@ pub async fn update_install(app: AppHandle) -> Result<InstallResult, ()> {
     if state.status().phase != Phase::Ready {
         return result(Vec::new(), state.status());
     }
-    let connection = app.state::<ShellState>().connection.clone();
-    let activity = tauri::async_runtime::spawn_blocking(move || server_activity(&connection)).await;
-    // Without an answer Kator cannot tell whether work would be lost, so it does not restart.
-    let Ok(Ok(blocked_by)) = activity else {
-        let status = state.change(&app, |inner| {
-            inner.status.error = Some(UpdateError::Unavailable);
-        });
-        return result(Vec::new(), status);
-    };
-    if !blocked_by.is_empty() {
-        let status = state.change(&app, |inner| inner.status.error = None);
-        return result(blocked_by, status);
+    if let Some(blocked) = running_work(&app).await {
+        return Ok(blocked);
     }
     let mut package = None;
     state.change(&app, |inner| {
@@ -404,12 +522,16 @@ async fn download_all(
     Ok(installer)
 }
 
-/// Removes tools that neither this version nor a downloaded update uses. Runs after this version's
+/// Removes tools that neither this version, the previous one nor a downloaded update uses. Runs after this version's
 /// server has started.
 pub fn clean_up(app: &AppHandle) {
     let state = app.state::<UpdaterState>();
     if let Some(installation) = &state.installation {
         let version = app.package_info().version.to_string();
-        clean_up_at(installation, &state.work_dir, &version);
+        rollback::remove_discarded(&installation.directory);
+        let previous = previous_version(installation)
+            .map(|previous| previous.folders)
+            .unwrap_or_default();
+        clean_up_at(installation, &state.work_dir, &version, &previous);
     }
 }
