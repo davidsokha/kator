@@ -54,6 +54,45 @@ function companionRelativePath(tool, target) {
   return target.startsWith('win32-') ? 'bin/ffprobe.exe' : 'bin/ffprobe';
 }
 
+/**
+ * The MinGit files Kator ships on Windows. Project history only runs local built-in commands
+ * (init, add, commit, status, rev-parse, ls-tree, checkout, show), so the network transports,
+ * credential manager, SSH, MSYS2 shell and Perl/shell scripts are left out. The DLLs are the full
+ * import closure of git.exe; recheck them when the MinGit pin changes.
+ */
+export const GIT_RUNTIME_PATHS = [
+  'LICENSE.txt',
+  'cmd/git.exe',
+  'etc/gitattributes',
+  'etc/gitconfig',
+  'etc/package-versions.txt',
+  'ucrt64/bin/git.exe',
+  'ucrt64/bin/libiconv-2.dll',
+  'ucrt64/bin/libintl-8.dll',
+  'ucrt64/bin/libpcre2-8-0.dll',
+  'ucrt64/bin/libz-1.dll',
+  'ucrt64/share/git-core/templates/description',
+  'ucrt64/share/git-core/templates/info/exclude',
+  // License directories for the DLLs above and the statically linked MinGW runtime.
+  'ucrt64/share/licenses/gettext-runtime',
+  'ucrt64/share/licenses/libgcc',
+  'ucrt64/share/licenses/libiconv',
+  'ucrt64/share/licenses/libwinpthread',
+  'ucrt64/share/licenses/pcre2',
+  'ucrt64/share/licenses/zlib',
+];
+
+/** Copies only GIT_RUNTIME_PATHS and fails when a new pin no longer contains one of them. */
+export function copyGitRuntime(source, destination) {
+  for (const relativePath of GIT_RUNTIME_PATHS) {
+    const from = path.join(source, ...relativePath.split('/'));
+    if (!fs.existsSync(from)) throw new Error(`The pinned MinGit has no ${relativePath}`);
+    const to = path.join(destination, ...relativePath.split('/'));
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.cpSync(from, to, { recursive: true });
+  }
+}
+
 function isWithin(root, candidate) {
   const relative = path.relative(root, candidate);
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));

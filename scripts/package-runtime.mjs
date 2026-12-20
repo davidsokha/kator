@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  copyGitRuntime,
   findPreparedVoxpocket,
   withoutCudaVariant,
   findPreparedWhisper,
@@ -183,7 +184,11 @@ function stagePinnedTool(tool, runtimeDirectory) {
     }
     throw new Error(`Refusing to package unverified or missing pinned ${tool} for ${target}`);
   }
-  copyPreparedTool(verified.cacheDir, path.join(outDir, runtimeDirectory));
+  if (tool === 'git' && target.startsWith('win32-')) {
+    copyGitRuntime(verified.cacheDir, path.join(outDir, runtimeDirectory));
+  } else {
+    copyPreparedTool(verified.cacheDir, path.join(outDir, runtimeDirectory));
+  }
   const stagedBinaryPath = path.join(
     outDir,
     runtimeDirectory,

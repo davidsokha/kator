@@ -1,0 +1,151 @@
+# Split updates — design proposal
+
+**Status:** layout and spike approved by the owner 2026-12-20. The spike passed. Slices 1–3 are not implemented. [ADR-D01](adr-d01-native-desktop.md) does not authorize an automatic updater or a release, and Gate 6 stays open.
+
+## Problem
+
+Tauri's official [updater](https://v2.tauri.app/plugin/updater/) downloads and runs a complete installer for each release. Most of Kator's installer is third-party tools that rarely change.
+
+| Component | Compressed | Changes |
+| --- | --- | --- |
+| `app`: server, web UI, packages, sandbox helper, voice presets | 1.8 MB | Every release |
+| `shell`: `kator-desktop.exe` | 2.8 MB | Every release |
+| `ffmpeg` | 57.5 MB | Rarely |
+| `node` | 22.5 MB | Security updates |
+| `workers-onnx`: OCR, speech, separation and their libraries | 7.3 MB | Sometimes |
+| `workers-voxpocket`: CPU and Vulkan | 6.0 MB | Sometimes |
+| `workers-whisper`: CPU and Vulkan | 5.0 MB | Rarely |
+| `git`: trimmed MinGit | 3.1 MB | Rarely |
+
+Measured 2026-12-20 on the Windows x64 runtime without CUDA, using `xz -6` on each component. NSIS results will differ slightly.
+
+**Target:** a release that changes only Kator's code downloads about 5 MB. Changing one tool adds only that tool.
+
+## Proposal
+
+Each release publishes:
+
+1. **Full installer**, for new users and recovery. It works offline, as today.
+2. **Update installer**, containing only `shell`, `app` and the runtime manifest.
+3. **Component archives**, one for each component version. Releases reuse an archive until its contents change.
+4. **Update feed** (`latest.json`), in Tauri's format plus the URL, size and SHA-256 of each component archive. It lives on a fixed `updater` release, because GitHub's `/releases/latest` skips pre-releases.
+
+### Installed layout
+
+```text
+<install dir>/
+  kator-desktop.exe
+  runtime/                     app files and runtime-manifest.json
+  kator-components/
+    ffmpeg-<sha256>/
+    node-<sha256>/
+    ...
+```
+
+`runtime-manifest.json` maps each component to one exact digest. There are no version ranges, so a release runs only with the tools it was tested with. Component folders are never modified after installation, so old and new versions can sit side by side.
+
+The server resolves bundled paths in `runtime-tools.ts` and `local-tasks.ts`, and the shell resolves Node in `supervisor.rs`. All of them would read the component map. When a runtime has no map, they keep today's single-folder layout, which Desktop Dev still uses. Directory junctions would avoid that change, but they complicate path containment checks and make uninstalling riskier, so this design does not use them.
+
+### Update flow
+
+1. Kator checks the feed with Tauri's updater plugin, which offers only newer versions.
+2. The user sees the version, release notes and actual download size, then chooses **Download**.
+3. Kator downloads only the missing components and the update installer, checks each component's size and SHA-256, and unpacks each component into a staging folder. It renames the folder into place only when complete. An interrupted download can resume.
+4. The user chooses **Restart to update**. Kator refuses while an export, agent session, dubbing, voice, transcription or model job is running, and names the job.
+5. The server stops cleanly, then the plugin verifies the update installer again. The installer stops if a component it needs is missing. Otherwise it replaces `shell` and `app` and restarts Kator.
+6. After the new server reports ready, Kator removes components that neither the current nor the previous version uses.
+
+Cancelling or failing before step 5 leaves the installed version untouched.
+
+### Recovery
+
+- **Missing or damaged component at startup:** Kator fails closed and offers to download it again or open the full installer page. It never falls back to a tool on PATH.
+- **New version does not start:** Kator keeps the previous update installer and its components until the new version has started once. The user can then go back. This is blocked if the new version has already migrated a project to a schema the old one cannot read. See [project lifecycle](11-project-lifecycle.md).
+- **Update installer used on a clean PC:** it stops and points to the full installer.
+
+## Security
+
+- The updater uses `requireSignedVersion`. The signature then covers both the installer and its version, so a tampered feed cannot offer an old signed installer as a new one (checked in `tauri-plugin-updater` 2.14.1).
+- The feed itself is not signed. Its component hashes only guide the download. The signed update installer contains the exact digests the app will use, so a substituted component is never run.
+- The private key stays outside source, CI logs and artifacts. Losing it means existing installs cannot accept updates, so it needs an offline backup and a documented replacement process.
+- Updater signatures do not replace Windows code signing. Unsigned installers can still trigger SmartScreen. Per the [release policy](12-release-maintenance.md), updates stay user-started until code signing is available.
+- Archives are unpacked with path containment checks and limits on file count and unpacked size.
+
+## Privacy
+
+Update checks contact only the release host. That host sees the IP address and request headers. Kator sends no project data, installation ID or analytics.
+
+No automatic checks by default. **Settings → Check for updates** starts one, and an optional setting checks at startup. `PRIVACY.md` must describe this before it ships.
+
+## Build rules
+
+- Component digests must not change when their inputs do not. Native workers are not guaranteed to rebuild byte for byte, so a release reuses the published archive for the same pins and build inputs instead of rebuilding it. Otherwise every update would download the workers again.
+- A release check fails if an unchanged component has a new digest, and reports the download size from the previous release.
+- The optional NVIDIA package remains separate. It is tied to the worker version, so updating `workers-voxpocket` means downloading it again. The update prompt must say so.
+- Component archives contain their own licenses and notices.
+
+## Options not chosen
+
+| Option | Reason |
+| --- | --- |
+| Full installer for every update | Simplest, but downloads about 105 MB each time. It is the fallback if the spike fails. |
+| Binary patches between installers | Smallest downloads. One [third-party Tauri plugin](https://github.com/Chahdane/tauri-updater) does this, but it is pre-release and turns off installer compression, which would make the first download much larger. |
+| Tiny installer that downloads everything | Same total download, no offline install, and setup fails if the connection drops. |
+
+## Work plan
+
+| Step | Result |
+| --- | --- |
+| **Spike** (done) | On a test install, prove that the update installer keeps `kator-components/`, removes obsolete `app` files, and that uninstalling removes only Kator's files |
+| 1. Component layout | Packager, server and shell support the component map. Full installer only, with no network access |
+| 2. Release files | Archives, signed update installer, feed, digest reuse check and size report |
+| 3. Updater | Check, download, verify, restart, recovery, Settings UI in English and Khmer, privacy text |
+
+The spike matters because the generated NSIS script removes a fixed list of files on uninstall. It would not know about components downloaded later, or delete files that a new version dropped. The [spike](#spike-results-2026-12-20) handles both with an [installer hook](https://v2.tauri.app/distribute/windows-installer/) limited to Kator's own folders.
+
+### Required tests
+
+- App-only update, one changed tool, several skipped versions, and no change.
+- Wrong signature, hash, channel, target or size; replayed older manifest; unsafe archive paths.
+- Connection loss, full disk, and the process being killed at each step.
+- Restart refused during each type of active job.
+- Failed first start followed by going back, including a project schema change.
+- Uninstall after updates leaves projects, originals and user settings in place.
+- Clean Windows PC without developer tools, and Defender behavior on the exact files.
+
+## Owner decisions (2026-12-20)
+
+- The split layout and the spike are approved.
+- Update checks are manual, with an optional check at startup that is off by default.
+- Updates are hosted on public GitHub Releases.
+- Kator will not buy a Windows code signing certificate before the first public release. Windows may warn users when they install it, and updates stay user-started.
+
+**Still open:** who holds the update signing key and its offline backup. This free key is separate from a Windows certificate. The updater must not ship without it, because the app could not tell a genuine update from a tampered one.
+
+## Reference: Gaming Hub
+
+The owner's Gaming Hub app already ships Tauri updates from a separate public release repository, with a signing key stored as a GitHub Actions secret. Kator should reuse these parts:
+
+- Tauri's updater plugin and signing, instead of a custom signed manifest.
+- A fixed `updater` release for the feed and a separate `updater-test` channel for testing real updates.
+- Download first, then install only when the user chooses **Restart to update**.
+
+Kator does not need a separate release repository, because its source repository is already public. Kator also differs in three ways. It does not check or download automatically by default. It refuses to restart during active jobs. It splits the download, because Gaming Hub's full installer is only 13 MB and Kator's is 105 MB. Kator also needs its own signing key.
+
+## Spike results (2026-12-20)
+
+`node tools/benchmarks/split-update/spike.mjs` passed 14 of 14 checks on one Windows 11 PC. It builds real NSIS installers for a throwaway product, with the real shell and app files and small stand-in components. The update installer was **4.8 MB**.
+
+- An update keeps bundled and downloaded components and removes files the new version dropped.
+- A missing component, a locked file or an older version stops the update and leaves the installed version working.
+- Uninstalling removes all Kator files, including components downloaded later.
+- The update installer refuses to run on a PC without Kator, or when opened by hand.
+
+Findings that slices 1 and 3 must keep:
+
+1. **The install folder can contain user data.** The default is `%LOCALAPPDATA%\Kator`, which source runs also use for state, including projects. Cleanup must remove only the named Kator folders. This is why the component folder is called `kator-components`.
+2. **NSIS `RMDir /r` follows directory links.** The first run deleted a file outside the install folder through a test junction. The hooks now use `rd /s /q`, which removes only the link.
+3. **Opened by hand, Tauri's installer offers to uninstall first.** That would remove components the small installer cannot restore, so it stops unless Kator started it with `/UPDATE`.
+4. The template closes the running app after the pre-install hook, so the hook must do it before moving files.
+
+Not tested: closing and restarting a running Kator, a process kill or power loss during installation, and a clean Windows PC. These remain in the required tests. The hooks are not used by the production installer.

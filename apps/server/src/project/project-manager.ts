@@ -90,7 +90,9 @@ function gitEnvironment(gitBinary: string): NodeJS.ProcessEnv {
 
 function runGit(projectDir: string, args: readonly string[]): string {
   const gitBinary = resolveRuntimeTool('git');
-  return execFileSync(gitBinary, [...args], {
+  // This history is internal to Kator. Never run the user's global or repository hooks on it; they
+  // could block a checkpoint, and the packaged Git has no shell to run them with.
+  return execFileSync(gitBinary, ['-c', 'core.hooksPath=/dev/null', ...args], {
     cwd: projectDir,
     encoding: 'utf8',
     windowsHide: true,

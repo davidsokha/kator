@@ -6,7 +6,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  copyGitRuntime,
   findPreparedVoxpocket,
+  GIT_RUNTIME_PATHS,
   findPreparedWhisper,
   sha256File,
   TOOL_METADATA_FILE,
@@ -34,6 +36,29 @@ function scratch(t) {
   });
   return directory;
 }
+
+test('packaged Git keeps only the local-history files and fails when one is missing', (t) => {
+  const root = scratch(t);
+  const source = path.join(root, 'mingit');
+  const extra = ['ucrt64/bin/git-credential-manager.exe', 'usr/bin/sh.exe'];
+  for (const relativePath of [...GIT_RUNTIME_PATHS, ...extra]) {
+    const isDirectory = relativePath.includes('/licenses/');
+    const file = path.join(source, relativePath, ...(isDirectory ? ['COPYING'] : []));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, relativePath);
+  }
+  const staged = path.join(root, 'staged');
+  copyGitRuntime(source, staged);
+  for (const relativePath of GIT_RUNTIME_PATHS) {
+    assert.ok(fs.existsSync(path.join(staged, relativePath)), relativePath);
+  }
+  for (const relativePath of extra) {
+    assert.equal(fs.existsSync(path.join(staged, relativePath)), false, relativePath);
+  }
+
+  fs.rmSync(path.join(source, 'ucrt64/bin/libz-1.dll'));
+  assert.throws(() => copyGitRuntime(source, path.join(root, 'incomplete')), /libz-1\.dll/);
+});
 
 test('prepared tool cache is keyed by version and checksum and verifies its binary digest', (t) => {
   const root = scratch(t);

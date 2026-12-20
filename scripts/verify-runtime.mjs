@@ -470,6 +470,17 @@ function verifyGit() {
   if (!/^[0-9a-f]{40}$/.test(gitRun(['rev-parse', 'HEAD']))) {
     throw new Error('Bundled Git did not create a checkpoint commit');
   }
+  // The remaining commands project history uses, plus the repack that Git starts on its own.
+  if (gitRun(['ls-tree', '-r', '--name-only', 'HEAD']) !== '.gitignore') {
+    throw new Error('Bundled Git did not list the checkpoint files');
+  }
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'changed\n');
+  if (!gitRun(['status', '--porcelain'])) throw new Error('Bundled Git missed a changed file');
+  gitRun(['checkout', 'HEAD', '--', '.gitignore']);
+  gitRun(['gc', '--quiet']);
+  if (gitRun(['show', 'HEAD:.gitignore']) !== 'media/' || gitRun(['status', '--porcelain'])) {
+    throw new Error('Bundled Git did not restore the checkpoint');
+  }
 }
 
 async function verifyServer() {
