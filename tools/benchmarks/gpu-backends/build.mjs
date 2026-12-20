@@ -87,13 +87,16 @@ const WHISPER_CUDA124 = {
   url: 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cuda-12.4.0-x64.zip',
   sha256: '34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039',
 };
-const CUDA_ARCHS = '-DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;120-real;120-virtual';
+const CUDA_ARCHS =
+  '-DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;120-real;120-virtual';
 
 function vulkanArgs() {
   const env = build('vk-env', 'Library');
   for (const required of ['bin/glslc.exe', 'lib/vulkan-1.lib', 'include/vulkan/vulkan.h']) {
     if (!fs.existsSync(path.join(env, required))) {
-      throw new Error(`The scoped Vulkan build environment is missing ${required} (see README.md).`);
+      throw new Error(
+        `The scoped Vulkan build environment is missing ${required} (see README.md).`,
+      );
     }
   }
   return [
@@ -170,7 +173,9 @@ function whisperSource() {
     run('git', ['-C', dir, 'checkout', '--quiet', '--detach', WHISPER_TAG]);
   }
   const head = run('git', ['-C', dir, 'rev-parse', 'HEAD'], { capture: true }).trim();
-  const tagged = run('git', ['-C', dir, 'rev-list', '-n', '1', WHISPER_TAG], { capture: true }).trim();
+  const tagged = run('git', ['-C', dir, 'rev-list', '-n', '1', WHISPER_TAG], {
+    capture: true,
+  }).trim();
   if (head !== tagged) throw new Error(`whisper.cpp checkout ${head} is not tag ${WHISPER_TAG}.`);
   return dir;
 }
@@ -201,7 +206,9 @@ function toolDirs() {
     .map((name) => path.join(tools, name))
     .find((dir) => fs.existsSync(path.join(dir, 'ninja.exe')));
   if (!cmake || !ninja) {
-    throw new Error('Run "node scripts/build-voxpocket-runtime.mjs" first for the verified CMake/Ninja.');
+    throw new Error(
+      'Run "node scripts/build-voxpocket-runtime.mjs" first for the verified CMake/Ninja.',
+    );
   }
   return { cmake, ninja };
 }
@@ -284,7 +291,8 @@ const jsonSource = build('vox', 'json', 'json');
 
 for (const name of names) {
   const spec = TARGETS[name];
-  if (!spec) throw new Error(`Unknown target ${name}; choose from ${Object.keys(TARGETS).join(', ')}`);
+  if (!spec)
+    throw new Error(`Unknown target ${name}; choose from ${Object.keys(TARGETS).join(', ')}`);
   const source = spec.source();
   const extra = name.startsWith('voxcpm')
     ? [`-DFETCHCONTENT_SOURCE_DIR_JSON="${jsonSource}"`, '-DFETCHCONTENT_FULLY_DISCONNECTED=ON']
