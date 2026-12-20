@@ -1,6 +1,6 @@
 # Split updates — design proposal
 
-**Status:** layout and spike approved by the owner 2026-12-20. The spike passed and slice 1 is implemented. Slices 2 and 3 are not. [ADR-D01](adr-d01-native-desktop.md) does not authorize an automatic updater or a release, and Gate 6 stays open.
+**Status:** layout and spike approved by the owner 2026-12-20. The spike passed and slice 1 is implemented. Slice 2 builds the release files but does not publish them. Slice 3 is not started. [ADR-D01](adr-d01-native-desktop.md) does not authorize an automatic updater or a release, and Gate 6 stays open.
 
 ## Problem
 
@@ -80,7 +80,9 @@ No automatic checks by default. **Settings → Check for updates** starts one, a
 ## Build rules
 
 - Component digests must not change when their inputs do not. Native workers are not guaranteed to rebuild byte for byte, so a release reuses the published archive for the same pins and build inputs instead of rebuilding it. Otherwise every update would download the workers again.
-- A release check fails if an unchanged component has a new digest, and reports the download size from the previous release.
+- The feed records what each component was built from. With the same inputs, `build-release.mjs` downloads the published archive, verifies it and packages that instead of the new build. If the file list differs, it stops until `COMPONENT_REVISIONS` is raised.
+- A component archive (`.pack.zst`) is a zstd stream of a file list with hashes, then the file contents. It cannot hold links or unsafe paths.
+- The script reports the download size from the previous release, and which tools changed.
 - The optional NVIDIA package remains separate. It is tied to the worker version, so updating `workers-voxpocket` means downloading it again. The update prompt must say so.
 - Component archives contain their own licenses and notices.
 
@@ -98,7 +100,7 @@ No automatic checks by default. **Settings → Check for updates** starts one, a
 | --- | --- |
 | **Spike** (done) | On a test install, prove that the update installer keeps `kator-components/`, removes obsolete `app` files, and that uninstalling removes only Kator's files |
 | 1. Component layout (done) | Packager, server and shell support the component map. Full installer only, with no network access |
-| 2. Release files | Archives, signed update installer, feed, digest reuse check and size report |
+| 2. Release files (built, not published) | Archives, signed update installer, feed, digest reuse check and size report |
 | 3. Updater | Check, download, verify, restart, recovery, Settings UI in English and Khmer, privacy text |
 
 The spike matters because the generated NSIS script removes a fixed list of files on uninstall. It would not know about components downloaded later, or delete files that a new version dropped. The [spike](#spike-results-2026-12-20) handles both with an [installer hook](https://v2.tauri.app/distribute/windows-installer/) limited to Kator's own folders.

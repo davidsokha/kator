@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { zstdCompressSync } from 'node:zlib';
 import {
   copyGitRuntime,
   findPreparedVoxpocket,
@@ -24,7 +26,15 @@ import {
   writeWhisperMetadata,
 } from './runtime-cache.mjs';
 import { CUDA_RUNTIME_DLLS, findCudaToolkit } from './native-build.mjs';
-import { resolveRuntimePath, splitRuntime } from './runtime-components.mjs';
+import {
+  componentInputs,
+  packComponent,
+  reusePublishedComponents,
+  unpackComponent,
+  updateFeed,
+  updateSize,
+} from './release-files.mjs';
+import { componentDigest, resolveRuntimePath, splitRuntime } from './runtime-components.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -82,6 +92,153 @@ test('the installer layout moves tools into content-named folders and keeps them
   assert.equal(newTool.components.node, first.components.node);
 
   assert.throws(() => resolveRuntimePath(root, { components: { node: '../evil' } }, 'node/x'));
+});
+
+test('component archives restore the same files and reject damaged or unsafe content', (t) => {
+  const root = scratch(t);
+  const source = path.join(root, 'tool');
+  fs.mkdirSync(path.join(source, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'bin', 'tool.exe'), 'program');
+  fs.writeFileSync(path.join(source, 'LICENSE'), '');
+  const packed = packComponent(source, path.join(root, 'tool.pack.zst'));
+  const archive = fs.readFileSync(path.join(root, 'tool.pack.zst'));
+  assert.deepEqual(packed, {
+    size: archive.length,
+    sha256: sha256File(path.join(root, 'tool.pack.zst')),
+  });
+  unpackComponent(archive, path.join(root, 'copy'));
+  assert.equal(componentDigest(path.join(root, 'copy')), componentDigest(source));
+
+  const damaged = Buffer.from(archive);
+  damaged[damaged.length - 6] ^= 1;
+  assert.throws(() => unpackComponent(damaged, path.join(root, 'damaged')));
+
+  const forge = (name, body = 'x', hash = createHash('sha256').update('x').digest('hex')) => {
+    const header = Buffer.from(JSON.stringify([{ path: name, size: 1, sha256: hash }]));
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(header.length);
+    return zstdCompressSync(
+      Buffer.concat([Buffer.from('KATORPK1'), length, header, Buffer.from(body)]),
+    );
+  };
+  for (const name of ['../evil', 'a/../../evil', '/evil', 'C:/evil', 'a\\evil', './evil', '']) {
+    assert.throws(() => unpackComponent(forge(name), path.join(root, 'bad')), /Unsafe path/, name);
+  }
+  assert.throws(() => unpackComponent(forge('a', 'y'), path.join(root, 'bad')), /Damaged file/);
+  assert.throws(() => unpackComponent(forge('a', 'xx'), path.join(root, 'bad')), /Unexpected data/);
+  assert.equal(fs.existsSync(path.join(root, 'bad')), false);
+  assert.equal(fs.existsSync(path.join(root, 'bad.partial')), false);
+  assert.equal(fs.existsSync(path.join(root, 'evil')), false);
+});
+
+test('a release reuses published tools with unchanged inputs, so updates stay small', async (t) => {
+  const root = scratch(t);
+  const runtimeFiles = {
+    'apps/server/dist/kator.js': 'app',
+    'node/node.exe': 'node',
+    'workers/kator-speech-worker.exe': 'build one',
+  };
+  const build = (name, files) => {
+    const source = path.join(root, `${name}-source`);
+    for (const [file, text] of Object.entries({ ...runtimeFiles, ...files })) {
+      fs.mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
+      fs.writeFileSync(path.join(source, file), text);
+    }
+    const speechWorker = {
+      binaryRelativePath: 'workers/kator-speech-worker.exe',
+      binarySha256: sha256File(path.join(source, 'workers/kator-speech-worker.exe')),
+    };
+    fs.writeFileSync(path.join(source, 'runtime-manifest.json'), JSON.stringify({ speechWorker }));
+    const desktopDir = path.join(root, name);
+    return { desktopDir, components: splitRuntime(source, desktopDir) };
+  };
+  const inputs = { node: 'n1', 'workers-onnx': 'w1' };
+  const names = { node: 'node', workers: 'workers-onnx' };
+  const first = build('first', {});
+  const archives = {};
+  const components = {};
+  for (const [runtimePath, folder] of Object.entries(first.components)) {
+    const file = path.join(root, `${folder}.pack.zst`);
+    const packed = packComponent(path.join(first.desktopDir, 'kator-components', folder), file);
+    const url = `https://example.test/${folder}`;
+    archives[url] = fs.readFileSync(file);
+    components[runtimePath] = { folder, url, ...packed, inputs: inputs[names[runtimePath]] };
+  }
+  const feed = (version, entries) =>
+    updateFeed({
+      version,
+      notes: '',
+      date: '',
+      url: '',
+      signature: '',
+      size: 5,
+      components: entries,
+    });
+  const previous = feed('1.0.0', components);
+  const download = async (url) => archives[url];
+
+  // A rebuild with different bytes but the same inputs goes back to the published worker.
+  const second = build('second', { 'workers/kator-speech-worker.exe': 'build two' });
+  assert.notEqual(second.components.workers, first.components.workers);
+  const kept = await reusePublishedComponents({ ...second, inputs, previous, download });
+  assert.deepEqual(kept.manifest.components, first.components);
+  const worker = resolveRuntimePath(
+    path.join(second.desktopDir, 'runtime'),
+    kept.manifest,
+    'workers/kator-speech-worker.exe',
+  );
+  assert.equal(fs.readFileSync(worker, 'utf8'), 'build one');
+  assert.equal(kept.manifest.speechWorker.binarySha256, sha256File(worker));
+  assert.deepEqual(updateSize(feed('2.0.0', kept.reused), previous), { changed: [], bytes: 5 });
+
+  // Changed inputs keep the new build, and only that tool is downloaded.
+  const third = build('third', { 'workers/kator-speech-worker.exe': 'build three' });
+  const changed = await reusePublishedComponents({
+    ...third,
+    inputs: { ...inputs, 'workers-onnx': 'w2' },
+    previous,
+    download,
+  });
+  assert.deepEqual(Object.keys(changed.reused), ['node']);
+  const next = { ...changed.reused, workers: { folder: third.components.workers, size: 7 } };
+  assert.deepEqual(updateSize(feed('3.0.0', next), previous), {
+    changed: [third.components.workers],
+    bytes: 12,
+  });
+
+  // A tampered archive or a changed file list stops the release.
+  const tampered = build('tampered', { 'workers/kator-speech-worker.exe': 'build four' });
+  await assert.rejects(
+    reusePublishedComponents({
+      ...tampered,
+      inputs,
+      previous,
+      download: async () => Buffer.alloc(9),
+    }),
+    /does not match the previous feed/,
+  );
+  const extra = build('extra', { 'workers/new.dll': 'new' });
+  await assert.rejects(
+    reusePublishedComponents({ ...extra, inputs, previous, download }),
+    /COMPONENT_REVISIONS/,
+  );
+});
+
+test('component inputs change only for the tool whose pin or source changed', () => {
+  const pins = RUNTIME_TARGETS['win32-x64'];
+  const base = componentInputs(pins, (file) => `object ${file}`);
+  assert.equal(Object.keys(base).length, 6);
+  const changed = (next) => Object.keys(base).filter((name) => next[name] !== base[name]);
+  assert.deepEqual(
+    changed(
+      componentInputs({ ...pins, node: { ...pins.node, version: '9' } }, (f) => `object ${f}`),
+    ),
+    ['node'],
+  );
+  assert.deepEqual(
+    changed(componentInputs(pins, (f) => (f.includes('kator-speech-rs') ? 'new' : `object ${f}`))),
+    ['workers-onnx'],
+  );
 });
 
 test('packaged Git keeps only the local-history files and fails when one is missing', (t) => {

@@ -331,13 +331,14 @@ function stageOcrWorker() {
 const ocrWorker = stageOcrWorker();
 
 function stageSeparationWorker() {
-  const binaryName =
-    process.platform === 'win32' ? 'kator-htdemucs-worker.exe' : 'kator-htdemucs-worker';
-  const crateDir = path.join(repoRoot, 'tools', 'benchmarks', 'separation', 'htdemucs-rs');
-  const builtBinary = path.join(crateDir, 'target', 'release', binaryName);
-  if (!fs.existsSync(builtBinary)) {
+  const pin = pins?.separationWorker;
+  if (!pin) return null;
+  if (allowMissingTools) {
+    console.warn('Warning: packaging without the vocal separation worker (--allow-missing-tools).');
     return null;
   }
+  const { binaryName } = pin;
+  const builtBinary = buildRustCrate(pin, 'vocal separation worker');
   const workersDir = path.join(outDir, 'workers');
   fs.mkdirSync(workersDir, { recursive: true });
   const workerTarget = path.join(workersDir, binaryName);

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { updateInstallerHooks } from '../../../scripts/release-files.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
@@ -47,13 +48,12 @@ function bundle(version, kind, components) {
     resources[`${path.join(root, 'components').replaceAll('\\', '/')}/`] = 'kator-components/';
   } else {
     hooks = path.join(root, 'hooks.nsh');
-    const checks = components.map(
-      (name) =>
-        `  \${IfNot} \${FileExists} "\${KATOR_COMPONENTS}\\${name}\\*.*"\n    !insertmacro KATOR_FAIL "Kator is missing ${name}. Use the full installer."\n  \${EndIf}\n`,
-    );
     write(
       hooks,
-      `!macro KATOR_REQUIRE_COMPONENTS\n${checks.join('')}!macroend\n!include "${path.join(here, 'update-hooks.nsh')}"\n`,
+      updateInstallerHooks(
+        components,
+        path.join(repoRoot, 'apps/desktop/src-tauri/nsis/update-hooks.nsh'),
+      ),
     );
   }
   const config = path.join(root, 'tauri.json');
