@@ -8,6 +8,7 @@ import type {
   ProviderReasoningOption,
 } from '@kator/contracts';
 import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
+import type { DesktopUpdate } from '../desktop-update.js';
 import { useI18n, type LocalePreference, type MessageKey } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
@@ -36,6 +37,7 @@ import {
 } from '../ui/primitives.js';
 import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
+import { UpdateSettings } from './UpdateSettings.js';
 import { PROVIDER_SUMMARY_KEYS } from './provider-guidance.js';
 
 export type SettingsSectionId = 'general' | 'agents' | 'local-ai' | 'about';
@@ -99,7 +101,8 @@ const SETTINGS_SECTIONS: readonly {
     label: 'About',
     labelKey: 'settings.section.about',
     group: 'Resources',
-    terms: 'about kator version license mit privacy github អំពី កំណែ ឯកជនភាព អាជ្ញាប័ណ្ណ',
+    terms:
+      'about kator version update license mit privacy github អំពី កំណែ បច្ចុប្បន្នភាព ឯកជនភាព អាជ្ញាប័ណ្ណ',
   },
 ];
 
@@ -139,6 +142,8 @@ export interface SettingsDialogProps {
   readonly translationPicker?: import('./use-translation-model.js').TranslationModel;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly localAiApi?: LocalAiApi | undefined;
+  /** Present only in the desktop app. */
+  readonly desktopUpdate?: DesktopUpdate | null | undefined;
 }
 
 function modelSizeLabel(bytes: number): string {
@@ -168,6 +173,7 @@ export function SettingsDialog({
   translationPicker,
   agentSettings,
   localAiApi,
+  desktopUpdate,
 }: SettingsDialogProps) {
   const {
     t,
@@ -666,7 +672,13 @@ export function SettingsDialog({
                       <span className="kator-settings__row-label">
                         {t('settings.about.appTitle')}
                       </span>
-                      <span className="kator-muted">{t('settings.about.appDesc')}</span>
+                      <span className="kator-muted">
+                        {desktopUpdate
+                          ? t('settings.about.appVersion', {
+                              version: desktopUpdate.status.currentVersion,
+                            })
+                          : t('settings.about.appDesc')}
+                      </span>
                     </div>
                     <KatorMark size={20} />
                   </div>
@@ -688,6 +700,7 @@ export function SettingsDialog({
                     </LinkButton>
                   </div>
                 </div>
+                {desktopUpdate ? <UpdateSettings update={desktopUpdate} /> : null}
                 <div className="kator-settings__group">
                   <h4 className="kator-settings__group-title">{t('settings.about.legalGroup')}</h4>
                   <div className="kator-settings__row">

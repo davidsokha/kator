@@ -66,6 +66,7 @@ import {
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
 import { DesktopWindowControls } from './DesktopWindowControls.js';
 import { isDesktopShell } from '../desktop-native.js';
+import { useDesktopUpdate } from '../desktop-update.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft } from './CaptionsPanel.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
@@ -423,6 +424,8 @@ interface EditorHeaderProps extends Pick<
   readonly showHome?: boolean | undefined;
   readonly onToggleHome?: (() => void) | undefined;
   readonly onOpenDialog: (dialog: EditorDialog) => void;
+  /** Set while an update can be downloaded or installed. */
+  readonly onOpenUpdate?: (() => void) | undefined;
 }
 
 /** Memoized, with the tabs below: the shell redraws on every playback step. */
@@ -452,6 +455,7 @@ const EditorHeader = memo(function EditorHeader({
   showHome,
   onToggleHome,
   onOpenDialog,
+  onOpenUpdate,
 }: EditorHeaderProps) {
   const { t } = useI18n();
   const desktopShell = isDesktopShell();
@@ -615,6 +619,11 @@ const EditorHeader = memo(function EditorHeader({
 
           <div className="kator-editor-header__right">
             <LocalTasksIndicator api={localTasksApi} />
+            {onOpenUpdate ? (
+              <Button variant="secondary" size="sm" aria-haspopup="dialog" onClick={onOpenUpdate}>
+                {t('settings.update.headerAction')}
+              </Button>
+            ) : null}
             <IconButton
               variant="ghost"
               size="sm"
@@ -1359,6 +1368,12 @@ export function EditorShell({
       }),
     [],
   );
+  const desktopUpdate = useDesktopUpdate();
+  const updateFound = ['available', 'ready'].includes(desktopUpdate?.status.phase ?? '');
+  const openUpdate = useCallback(() => {
+    setSettingsSection('about');
+    setOpenDialog('settings');
+  }, []);
   const openDialogRef = useRef(openDialog);
   openDialogRef.current = openDialog;
   const lastRequestedSettingsSeqRef = useRef(0);
@@ -1720,6 +1735,7 @@ export function EditorShell({
   return (
     <div className="kator-editor-shell">
       <EditorHeader
+        onOpenUpdate={updateFound ? openUpdate : undefined}
         project={project}
         resolvedTheme={resolvedTheme}
         projects={projects}
@@ -2142,6 +2158,7 @@ export function EditorShell({
           translationPicker={translationPicker}
           agentSettings={agentSettings}
           localAiApi={localAiApi}
+          desktopUpdate={desktopUpdate}
         />
       ) : null}
       <div

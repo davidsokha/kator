@@ -1,6 +1,6 @@
 # Split updates — design proposal
 
-**Status:** layout and spike approved by the owner 2026-12-20. The spike passed and slice 1 is implemented. Slice 2 has workflows that build, sign and publish release files, but they have not run on GitHub and nothing has been released. Slice 3 is not started. [ADR-D01](adr-d01-native-desktop.md) does not authorize an automatic updater or a release, and Gate 6 stays open.
+**Status:** layout and spike approved by the owner 2026-12-20. The spike passed and slice 1 is implemented. Slice 2 has workflows that build, sign and publish release files, but they have not run on GitHub and nothing has been released. Slice 3, the in-app updater, is implemented except for going back to the previous version. [ADR-D01](adr-d01-native-desktop.md) does not authorize an automatic updater or a release, and Gate 6 stays open.
 
 ## Problem
 
@@ -57,7 +57,15 @@ The server resolves bundled paths in `runtime-tools.ts` and `local-tasks.ts`, an
 
 Cancelling or failing before step 5 leaves the installed version untouched.
 
+### In the app
+
+`apps/desktop/src-tauri/src/updater.rs` owns the state and `update_files.rs` handles the tools. **Settings → About → Updates** shows them. A header button appears once a check finds an update. Before restarting, the shell asks the local server for running work (`GET /api/activity`) and refuses if there is any, or if the server does not answer.
+
+Testers set the environment variable `KATOR_UPDATE_CHANNEL=test` to use the test feed. Debug builds also accept a local feed and key, which `node tools/benchmarks/split-update/update-e2e.mjs` uses to update a throwaway installation from start to finish.
+
 ### Recovery
+
+None of the steps below are built yet. If a new version does not start, the user installs the full installer again.
 
 - **Missing or damaged component at startup:** Kator fails closed and offers to download it again or open the full installer page. It never falls back to a tool on PATH.
 - **New version does not start:** Kator keeps the previous update installer and its components until the new version has started once. The user can then go back. This is blocked if the new version has already migrated a project to a schema the old one cannot read. See [project lifecycle](11-project-lifecycle.md).
@@ -113,7 +121,7 @@ Only the signing command can read the key. Both channels refuse an older version
 | **Spike** (done) | On a test install, prove that the update installer keeps `kator-components/`, removes obsolete `app` files, and that uninstalling removes only Kator's files |
 | 1. Component layout (done) | Packager, server and shell support the component map. Full installer only, with no network access |
 | 2. Release files (implemented, not run on GitHub) | Archives, signed update installer, feed, digest reuse check and size report |
-| 3. Updater | Check, download, verify, restart, recovery, Settings UI in English and Khmer, privacy text |
+| 3. Updater (implemented, no rollback) | Check, download, verify, restart, recovery, Settings UI in English and Khmer, privacy text |
 
 The spike matters because the generated NSIS script removes a fixed list of files on uninstall. It would not know about components downloaded later, or delete files that a new version dropped. The [spike](#spike-results-2026-12-20) handles both with an [installer hook](https://v2.tauri.app/distribute/windows-installer/) limited to Kator's own folders.
 

@@ -681,6 +681,10 @@ describe('local task routes', () => {
 
       const submitted = supervisor.submitOcr(request);
       await waitFor(() => supervisor.list().tasks[0]?.state === 'running');
+      const activity = async () =>
+        (await (await fetch(`${handle.url}/api/activity`, { headers: auth })).json()) as unknown;
+      expect((await fetch(`${handle.url}/api/activity`)).status).toBe(401);
+      expect(await activity()).toEqual({ active: ['transcription'] });
       const listResponse = await fetch(`${handle.url}/api/local-tasks`, { headers: auth });
       expect(listResponse.status).toBe(200);
       const listed = (await listResponse.json()) as {
@@ -703,6 +707,7 @@ describe('local task routes', () => {
         ok: false,
         errorCode: 'LOCAL_TASK_CANCELLED',
       });
+      expect(await activity()).toEqual({ active: [] });
       const missing = await fetch(`${handle.url}/api/local-tasks/task-missing/cancel`, {
         method: 'POST',
         headers: auth,

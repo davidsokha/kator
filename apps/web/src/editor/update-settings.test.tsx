@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  UPDATE_CHECK_STORAGE_KEY,
+  useDesktopUpdate,
+  type UpdateStatus,
+} from '../desktop-update.js';
+import { UpdateSettings } from './UpdateSettings.js';
+
+const IDLE: UpdateStatus = {
+  supported: true,
+  currentVersion: '1.0.0',
+  testChannel: false,
+  phase: 'idle',
+  version: null,
+  totalBytes: 0,
+  receivedBytes: 0,
+  replacesVoiceRuntime: false,
+  error: null,
+};
+const AVAILABLE: UpdateStatus = {
+  ...IDLE,
+  phase: 'available',
+  version: '1.1.0',
+  totalBytes: 5_000_000,
+};
+
+function Harness() {
+  const update = useDesktopUpdate();
+  return update ? <UpdateSettings update={update} /> : <p>No updater</p>;
+}
+
+/** Installs a fake shell and returns its calls and a way to push status events. */
+function fakeShell(replies: Record<string, unknown>) {
+  const calls: string[] = [];
+  let handler: ((event: { payload: unknown }) => void) | null = null;
+  Object.defineProperty(window, '__TAURI__', {
+    configurable: true,
+    value: {
+      core: {
+        invoke: vi.fn(async (command: string) => {
+          calls.push(command);
+          return replies[command];
+        }),
+      },
+      event: {
+        listen: vi.fn(async (_event: string, next: typeof handler) => {
+          handler = next;
+          return () => {};
+        }),
+      },
+    },
+  });
+  return { calls, push: (payload: UpdateStatus) => act(() => handler?.({ payload })) };
+}
+
+const button = (name: string) => screen.findByRole('button', { name });
+
+describe('UpdateSettings', () => {
+  beforeEach(() => window.localStorage.clear());
+  afterEach(() => {
+    cleanup();
+    Reflect.deleteProperty(window, '__TAURI__');
+  });
+
+  it('is absent in a browser', () => {
+    render(<Harness />);
+    expect(screen.getByText('No updater')).toBeTruthy();
+  });
+
+  it('makes no update check until the user asks', async () => {
+    const shell = fakeShell({ update_status: IDLE, update_check: AVAILABLE });
+    render(<Harness />);
+    const check = await button('Check for updates');
+    expect(shell.calls).toEqual(['update_status']);
+
+    fireEvent.click(check);
+    const download = await button('Download');
+    expect(screen.getByRole('status').textContent).toContain('1.1.0');
+    expect(download.getAttribute('data-agent-confirm')).toContain('1.1.0');
+    expect(shell.calls).toEqual(['update_status', 'update_check']);
+  });
+
+  it('checks at startup only after the user turns it on, and never downloads by itself', async () => {
+    const first = fakeShell({ update_status: IDLE });
+    render(<Harness />);
+    fireEvent.click(await screen.findByRole('switch', { name: /when Kator starts/ }));
+    expect(window.localStorage.getItem(UPDATE_CHECK_STORAGE_KEY)).toBe('true');
+    expect(first.calls).toEqual(['update_status']);
+    cleanup();
+
+    const second = fakeShell({ update_status: IDLE, update_check: AVAILABLE });
+    render(<Harness />);
+    await button('Download');
+    expect(second.calls).toEqual(['update_status', 'update_check']);
+  });
+
+  it('shows real progress and can be cancelled', async () => {
+    const shell = fakeShell({ update_status: AVAILABLE, update_cancel: AVAILABLE });
+    render(<Harness />);
+    await button('Download');
+    shell.push({ ...AVAILABLE, phase: 'downloading', receivedBytes: 1_250_000 });
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('25');
+    fireEvent.click(await button('Cancel'));
+    await button('Download');
+    expect(shell.calls).toContain('update_cancel');
+  });
+
+  it('names the running work that blocks a restart', async () => {
+    const ready: UpdateStatus = { ...AVAILABLE, phase: 'ready' };
+    fakeShell({
+      update_status: ready,
+      update_install: { blockedBy: ['export', 'models'], status: ready },
+    });
+    render(<Harness />);
+    const restart = await button('Restart to update');
+    expect(restart.getAttribute('data-agent-confirm')).toContain('restarts');
+    fireEvent.click(restart);
+    expect((await screen.findByText(/Finish or stop this first/)).textContent).toContain(
+      'export, model download or check',
+    );
+    await button('Restart to update');
+  });
+
+  it('explains failures and keeps a retry available', async () => {
+    fakeShell({ update_status: IDLE, update_check: { ...IDLE, error: 'network' } });
+    render(<Harness />);
+    fireEvent.click(await button('Check for updates'));
+    expect((await screen.findByRole('alert')).textContent).toContain('Check your connection');
+    await button('Check for updates');
+  });
+
+  it('offers nothing in a development build', async () => {
+    fakeShell({ update_status: { ...IDLE, supported: false } });
+    render(<Harness />);
+    await screen.findByText(/only in the installed app/);
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+});

@@ -7,10 +7,12 @@ import {
   type DubbingSession,
   type EditCommand,
   type EditRequest,
+  type LocalTaskKind,
   type ProviderKind,
   type MediaAssetRecord,
   type OcrReadiness,
   type SelectedAudioStream,
+  type ServerActivityKind,
   type SourceTranscript,
   type ServerHealth,
   type TranscriptReviewErrorCode,
@@ -251,6 +253,32 @@ export function createServerHealthPayload(config: Pick<ServerRuntimeConfig, 'hos
     bindHost,
     phase: 'phase-0',
   };
+}
+
+const TASK_ACTIVITY = {
+  asr: 'transcription',
+  ocr: 'transcription',
+  tts: 'voice',
+  separation: 'dubbing',
+} as const satisfies Record<LocalTaskKind, ServerActivityKind>;
+
+/** Work that a restart would interrupt. Previews and other derived media are simply rebuilt. */
+function runningActivity(
+  runtime: ServerProjectRuntime | undefined,
+  localModels: LocalModelManager | undefined,
+  localTasks: LocalTaskSupervisor | undefined,
+): readonly ServerActivityKind[] {
+  const active = new Set<ServerActivityKind>();
+  if (runtime && mediaExportManagers.get(runtime)?.hasRunningJob()) active.add('export');
+  if (runtime?.sessionManager.hasActiveTurn()) active.add('agent');
+  if (dubbingController.isRunning()) active.add('dubbing');
+  for (const task of localTasks?.list().tasks ?? []) {
+    if (['queued', 'running', 'cancelling'].includes(task.state)) {
+      active.add(TASK_ACTIVITY[task.kind]);
+    }
+  }
+  if (localModels?.isBusy()) active.add('models');
+  return [...active];
 }
 
 function writeJson(res: ServerResponse, statusCode: number, body: unknown): void {
@@ -2227,6 +2255,11 @@ export function handleLocalRequest(
 
   if (req.method === 'GET' && url.pathname === '/health') {
     writeJson(res, 200, createServerHealthPayload(config));
+    return;
+  }
+
+  if (url.pathname === '/api/activity' && req.method === 'GET') {
+    writeJson(res, 200, { active: runningActivity(runtime, localModels, localTasks) });
     return;
   }
 

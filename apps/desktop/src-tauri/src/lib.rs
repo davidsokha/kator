@@ -10,6 +10,8 @@ use tauri::{
 
 mod native;
 mod supervisor;
+mod update_files;
+mod updater;
 mod window;
 
 pub(crate) struct ShellState {
@@ -18,7 +20,7 @@ pub(crate) struct ShellState {
     pub(crate) native_grant_secret: String,
 }
 
-fn stop_supervisor(handle: &AppHandle) {
+pub(crate) fn stop_supervisor(handle: &AppHandle) {
     let Some(state) = handle.try_state::<ShellState>() else {
         return;
     };
@@ -59,6 +61,7 @@ pub fn run() {
             focus_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             native::pick_media_files,
             native::pick_subtitle_file,
@@ -69,7 +72,12 @@ pub fn run() {
             window::window_toggle_maximize,
             window::window_is_maximized,
             window::window_close,
-            window::window_set_background_color
+            window::window_set_background_color,
+            updater::update_status,
+            updater::update_check,
+            updater::update_download,
+            updater::update_cancel,
+            updater::update_install
         ])
         .setup(|app| {
             let state_dir = resolve_state_dir(app).map_err(io::Error::other)?;
@@ -88,6 +96,9 @@ pub fn run() {
                 connection,
                 native_grant_secret,
             });
+            let _ = app.manage(updater::UpdaterState::new(app.handle(), &state_dir));
+            let handle = app.handle().clone();
+            std::thread::spawn(move || updater::clean_up(&handle));
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(window_url))
                 .title("Kator")
                 .decorations(false)
@@ -127,7 +138,9 @@ pub fn run() {
 #[cfg(debug_assertions)]
 pub(crate) fn parse_loopback_dev_url(raw: &str) -> Option<Url> {
     let parsed = Url::parse(raw.trim()).ok()?;
-    if parsed.scheme() == "http" && parsed.host_str() == Some("127.0.0.1") && parsed.port().is_some()
+    if parsed.scheme() == "http"
+        && parsed.host_str() == Some("127.0.0.1")
+        && parsed.port().is_some()
     {
         Some(parsed)
     } else {

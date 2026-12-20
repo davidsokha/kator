@@ -130,6 +130,10 @@ export class DubbingRouteController {
     return this.#sessions.get(sessionId)?.session ?? null;
   }
 
+  isRunning(): boolean {
+    return Array.from(this.#sessions.values()).some((record) => record.abortController !== null);
+  }
+
   listSessions(): readonly DubbingSession[] {
     return Array.from(this.#sessions.values()).map((r) => r.session);
   }

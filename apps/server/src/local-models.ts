@@ -155,6 +155,11 @@ export class LocalModelManager {
     this.#byId = new Map(this.#inventory.map((model) => [model.id, model]));
   }
 
+  /** A model is being downloaded, imported, verified or removed. */
+  isBusy(): boolean {
+    return this.#busy.size > 0;
+  }
+
   inventory(): readonly LocalModelPackage[] {
     return this.#inventory;
   }

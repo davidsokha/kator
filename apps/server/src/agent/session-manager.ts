@@ -979,6 +979,10 @@ export class SessionManager {
     return { session: updated, orphanRemaining };
   }
 
+  hasActiveTurn(): boolean {
+    return this.activeTurns.size > 0;
+  }
+
   /** Settle all provider work before the launcher closes its project store. */
   async cancelActiveSessions(): Promise<void> {
     const result = await Promise.allSettled(

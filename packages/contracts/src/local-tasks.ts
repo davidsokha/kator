@@ -2,6 +2,17 @@
 export const LOCAL_TASK_KINDS = ['ocr', 'asr', 'tts', 'separation'] as const;
 export type LocalTaskKind = (typeof LOCAL_TASK_KINDS)[number];
 
+/** Kinds of work that `GET /api/activity` reports and that block restarting for an update. */
+export const SERVER_ACTIVITY_KINDS = [
+  'export',
+  'agent',
+  'dubbing',
+  'voice',
+  'transcription',
+  'models',
+] as const;
+export type ServerActivityKind = (typeof SERVER_ACTIVITY_KINDS)[number];
+
 export const LOCAL_TASK_STATES = [
   'queued',
   'running',
