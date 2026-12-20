@@ -13,7 +13,7 @@ import {
 import { validateWavBuffer } from './tts-generation.js';
 
 const HTDEMUCS_MODEL_ID = 'htdemucs' as const;
-const HTDEMUCS_ARTIFACT = 'hdemucs_high_fp32.onnx' as const;
+const HTDEMUCS_ARTIFACT = 'htdemucs_ft_vocals.onnx' as const;
 
 export class AudioSeparationError extends Error {
   override readonly name = 'AudioSeparationError';
@@ -37,7 +37,10 @@ export const SEPARATION_ERROR_STATUS: Readonly<Record<SeparationErrorCode, numbe
   SEPARATION_STORAGE_UNAVAILABLE: 503,
 };
 
+type SeparationProgress = (fraction: number) => void;
+
 export interface SeparationWorkerRunInput {
+  readonly onProgress?: SeparationProgress | undefined;
   readonly workerPath: string;
   readonly modelPath: string;
   readonly modelSha256: string;
@@ -121,6 +124,7 @@ async function runProcess(
   args: readonly string[],
   signal?: AbortSignal,
   extraEnv?: NodeJS.ProcessEnv,
+  onProgress?: SeparationProgress,
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     if (signal?.aborted) {
@@ -131,6 +135,18 @@ async function runProcess(
       env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    // Drain stderr without recording paths or worker diagnostics.
+    let remainder = '';
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (!onProgress) return;
+      const lines = (remainder + chunk.toString('utf8')).split(/\r?\n/);
+      remainder = (lines.pop() ?? '').slice(-96);
+      for (const line of lines) {
+        const match = /^KATOR_SEPARATION_PROGRESS (\d{1,9})\/(\d{1,9})$/.exec(line);
+        if (match && Number(match[2]) > 0 && Number(match[1]) <= Number(match[2]))
+          onProgress(Number(match[1]) / Number(match[2]));
+      }
     });
     let stdout = '';
     child.stdout?.on('data', (chunk: Buffer) => {
@@ -184,6 +200,7 @@ async function defaultWorkerRunner(
       ],
       input.signal,
       ortDylib ? { ORT_DYLIB_PATH: ortDylib } : undefined,
+      input.onProgress,
     );
     const jsonStart = stdout.indexOf('{');
     const jsonEnd = stdout.lastIndexOf('}');
@@ -203,9 +220,11 @@ async function sha256File(filePath: string): Promise<string> {
 
 /**
  * Separates a media asset's audio into `dialogue.wav` and `me_bed.wav` using the hardened
- * local HTDemucs ONNX worker (`hdemucs_high_fp32.onnx`). Originals are never modified.
+ * local HTDemucs ONNX worker (`htdemucs_ft_vocals.onnx`). Originals are never modified.
  */
 export async function separateBackgroundAudio(input: {
+  readonly onProgress?: SeparationProgress;
+  readonly onActivity?: (activity: 'decoding' | 'separating' | 'checking') => void;
   readonly assetId: string;
   readonly sourceMediaPath: string;
   readonly models: LocalModelManager;
@@ -218,6 +237,7 @@ export async function separateBackgroundAudio(input: {
   if (input.signal?.aborted) {
     throw new AudioSeparationError('SEPARATION_CANCELLED');
   }
+  input.onActivity?.('decoding');
   const model = await resolveInstalledHtdemucs(input.models);
   const workerPath =
     input.workerPathOverride !== undefined
@@ -265,7 +285,9 @@ export async function separateBackgroundAudio(input: {
     const reportPath = path.join(tempDir, 'report.json');
     const cancelFilePath = path.join(tempDir, 'cancel.flag');
     const runner = input.workerRunner ?? defaultWorkerRunner;
+    input.onActivity?.('separating');
     const report = await runner({
+      onProgress: input.onProgress,
       workerPath,
       modelPath: model.path,
       modelSha256: model.sha256,
@@ -289,6 +311,7 @@ export async function separateBackgroundAudio(input: {
       throw new AudioSeparationError('SEPARATION_INVALID_OUTPUT');
     }
 
+    input.onActivity?.('checking');
     const dialogueBuf = await fsp.readFile(dialoguePath);
     const meBedBuf = await fsp.readFile(meBedPath);
     let dialogueInfo;

@@ -14,12 +14,14 @@ import {
   verifyPreparedTool,
   voxpocketBuildInputs,
   voxpocketCacheDirectory,
+  withoutCudaVariant,
   writeToolMetadata,
   writeVoxpocketMetadata,
   whisperBuildInputs,
   whisperCacheDirectory,
   writeWhisperMetadata,
 } from './runtime-cache.mjs';
+import { CUDA_RUNTIME_DLLS, findCudaToolkit } from './native-build.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -87,7 +89,7 @@ test('prepared ONNX Runtime cache verifies its pinned library and runtime pin', 
   assert.equal(pins.speechWorker.toolchain, '1.100.0');
   assert.equal(pins.speechWorker.binaryName, 'kator-speech-worker.exe');
   assert.equal(pins.speechWorker.crateDir, 'tools/benchmarks/speech/kator-speech-rs');
-  assert.equal(pins.voxpocketRuntime.version, '0.3.0-e5b8953');
+  assert.equal(pins.voxpocketRuntime.version, '0.3.2-e5b8953');
   assert.equal(pins.voxpocketRuntime.upstreamCommit, 'e5b89534e379c79b923c9969b79c3858d140bedb');
   assert.equal(pins.voxpocketRuntime.binaryName, 'voxcpm_tts.exe');
   assert.equal(
@@ -191,17 +193,69 @@ test('prepared VoxPocket build is keyed by its build inputs and verifies every f
   assert.equal(findPreparedVoxpocket(cacheRoot, { target: 'win32-x64', pin }), null);
 });
 
+test('a prepared VoxPocket build packages its CUDA worker and verifies its cuBLAS files', (t) => {
+  const pin = RUNTIME_TARGETS['win32-x64'].voxpocketRuntime;
+  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-vox-cache-'));
+  t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
+  const inputs = voxpocketBuildInputs(pin, { cuda: [] }, { version: '13.2.1' });
+  assert.notDeepEqual(inputs, voxpocketBuildInputs(pin, { cuda: [] }, { version: '13.3.0' }));
+  const cacheDir = voxpocketCacheDirectory(cacheRoot, pin, inputs);
+  for (const variant of ['cpu', 'vulkan', 'cuda']) {
+    fs.mkdirSync(path.join(cacheDir, variant), { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, variant, pin.binaryName), `${variant} build`);
+  }
+  const cublas = path.join(cacheDir, 'cuda', 'cublas64_13.dll');
+  fs.writeFileSync(cublas, 'cublas');
+  writeVoxpocketMetadata(cacheDir, { target: 'win32-x64', pin, buildInputs: inputs, build: {} });
+  const prepared = findPreparedVoxpocket(cacheRoot, { target: 'win32-x64', pin });
+  assert.deepEqual(prepared?.metadata.variants, ['cpu', 'vulkan', 'cuda']);
+  assert.ok(prepared.metadata.files['cuda/cublas64_13.dll']);
+
+  const slim = withoutCudaVariant(prepared).metadata;
+  assert.deepEqual(slim.variants, ['cpu', 'vulkan']);
+  assert.equal(
+    Object.keys(slim.files).some((file) => file.startsWith('cuda/')),
+    false,
+  );
+
+  // The separate CUDA package must be re-pinned whenever the voice worker version changes.
+  const contract = fs.readFileSync(
+    path.resolve(scriptsDir, '..', 'packages', 'contracts', 'src', 'local-models.ts'),
+    'utf8',
+  );
+  assert.equal(/workerVersion: '([^']+)'/.exec(contract)?.[1], pin.version);
+
+  fs.rmSync(cublas);
+  assert.equal(findPreparedVoxpocket(cacheRoot, { target: 'win32-x64', pin }), null);
+});
+
+test('the CUDA toolkit lookup rejects missing, unsupported and incomplete installs', (t) => {
+  const root = scratch(t);
+  assert.throws(() => findCudaToolkit(path.join(root, 'absent')), /--without-cuda/);
+  fs.mkdirSync(path.join(root, 'bin', 'x64'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'bin', 'nvcc.exe'), '');
+  const version = (value) =>
+    fs.writeFileSync(path.join(root, 'version.json'), JSON.stringify({ cuda: { version: value } }));
+  version('12.4.0');
+  assert.throws(() => findCudaToolkit(root), /12\.4\.0/);
+  version('13.2.1');
+  assert.throws(() => findCudaToolkit(root), /cublas64_13\.dll/);
+  for (const dll of CUDA_RUNTIME_DLLS) fs.writeFileSync(path.join(root, 'bin', 'x64', dll), '');
+  assert.throws(() => findCudaToolkit(root), /EULA/);
+  fs.writeFileSync(path.join(root, 'EULA.txt'), 'terms');
+  assert.deepEqual(Object.keys(findCudaToolkit(root).dlls), CUDA_RUNTIME_DLLS);
+});
+
 test('a prepared VoxPocket build with an unshipped variant is not reused', (t) => {
   const pin = RUNTIME_TARGETS['win32-x64'].voxpocketRuntime;
   const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-vox-cache-'));
   t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
   const inputs = voxpocketBuildInputs(pin, { cpu: [] });
   const cacheDir = voxpocketCacheDirectory(cacheRoot, pin, inputs);
-  for (const variant of ['cpu', 'cuda']) {
+  for (const variant of ['cpu', 'metal']) {
     fs.mkdirSync(path.join(cacheDir, variant), { recursive: true });
     fs.writeFileSync(path.join(cacheDir, variant, pin.binaryName), `${variant} build`);
   }
-  fs.writeFileSync(path.join(cacheDir, 'cuda', 'cublas64_13.dll'), 'cublas');
   writeVoxpocketMetadata(cacheDir, { target: 'win32-x64', pin, buildInputs: inputs, build: {} });
   assert.equal(findPreparedVoxpocket(cacheRoot, { target: 'win32-x64', pin }), null);
 });

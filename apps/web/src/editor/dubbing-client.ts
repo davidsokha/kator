@@ -13,6 +13,14 @@ export interface DubbingClientConfig {
   readonly token?: string | undefined;
 }
 
+export class DubFailure extends Error {
+  constructor(
+    code: string,
+    readonly session: DubbingSession,
+  ) {
+    super(code);
+  }
+}
 export class DubbingClient {
   readonly #baseUrl: string;
   readonly #token: string | undefined;
@@ -33,6 +41,15 @@ export class DubbingClient {
     });
     const data = (await res.json()) as T & { error?: string };
     if (!res.ok) {
+      if (
+        path.endsWith('/generate') &&
+        data.error &&
+        data &&
+        typeof data === 'object' &&
+        'session' in data &&
+        data.session
+      )
+        throw new DubFailure(data.error, data.session as DubbingSession);
       throw new Error(data.error ?? `HTTP_${res.status}`);
     }
     return data;
@@ -44,6 +61,7 @@ export class DubbingClient {
   }
 
   async createSession(input: {
+    readonly resume?: boolean;
     readonly assetId: string;
     readonly mode?: DubbingMode | undefined;
     readonly sourceLanguage?: string | undefined;
@@ -57,9 +75,19 @@ export class DubbingClient {
     return data.session;
   }
 
+  async getSession(id: string): Promise<DubbingSession> {
+    const { session } = await this.#fetch<{ session: DubbingSession }>(
+      `/api/dubbing/sessions/${encodeURIComponent(id)}`,
+    );
+    return session;
+  }
+
   async generate(
     sessionId: string,
     input: {
+      readonly translationProvider?: string;
+      readonly translationModel?: string;
+      readonly reasoningEffort?: string;
       readonly externalTextConsent: boolean;
       readonly voiceReferences?:
         | Readonly<
@@ -75,6 +103,7 @@ export class DubbingClient {
         | undefined;
       readonly skipSeparation?: boolean | undefined;
       readonly regenerateCueId?: string | undefined;
+      readonly repairOverflow?: boolean | undefined;
     },
   ): Promise<DubbingSession> {
     const data = await this.#fetch<{ session: DubbingSession }>(
@@ -144,6 +173,15 @@ export class DubbingClient {
     return `${this.#baseUrl}/api/dubbing/voices/${encodeURIComponent(voiceId)}/audio`;
   }
 
+  async loadUserVoiceAudio(voiceId: string, signal?: AbortSignal) {
+    const response = await fetch(this.getUserVoiceAudioUrl(voiceId), {
+      ...(signal ? { signal } : {}),
+      headers: this.#token ? { Authorization: 'Bearer ' + this.#token } : {},
+    });
+    if (!response.ok) throw new Error('DUBBING_AUDIO_NOT_FOUND');
+    return response.blob();
+  }
+
   async updateVoice(
     sessionId: string,
     speakerId: string,
@@ -185,6 +223,24 @@ export class DubbingClient {
 
   getCueAudioUrl(sessionId: string, cueId: string): string {
     return `${this.#baseUrl}/api/dubbing/sessions/${encodeURIComponent(sessionId)}/audio/cues/${encodeURIComponent(cueId)}`;
+  }
+
+  async loadCueAudio(sessionId: string, cueId: string, signal?: AbortSignal) {
+    const response = await fetch(this.getCueAudioUrl(sessionId, cueId), {
+      ...(signal ? { signal } : {}),
+      headers: this.#token ? { Authorization: 'Bearer ' + this.#token } : {},
+    });
+    if (!response.ok) throw new Error('DUBBING_AUDIO_NOT_FOUND');
+    return response.blob();
+  }
+
+  async loadMix(sessionId: string, signal: AbortSignal) {
+    const response = await fetch(this.getMixAudioUrl(sessionId), {
+      signal,
+      headers: this.#token ? { Authorization: 'Bearer ' + this.#token } : {},
+    });
+    if (!response.ok) throw new Error('DUBBING_AUDIO_NOT_FOUND');
+    return response.blob();
   }
 
   getMixAudioUrl(sessionId: string): string {

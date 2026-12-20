@@ -55,6 +55,7 @@ export interface ProviderRuntimePolicy {
 }
 
 export interface ProviderTurnContext {
+  readonly translationOnly?: boolean;
   readonly sessionId: string;
   readonly projectId: string;
   readonly provider: ProviderKind;

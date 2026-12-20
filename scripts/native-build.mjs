@@ -88,6 +88,34 @@ export function findVcRuntime(vcvars) {
   return dlls;
 }
 
+/** cuBLAS DLLs the CUDA voice build loads (listed in Attachment A of the CUDA Toolkit EULA). */
+export const CUDA_RUNTIME_DLLS = ['cublas64_13.dll', 'cublasLt64_13.dll'];
+
+/** The installed CUDA Toolkit 13.x, from CUDA_PATH. Throws when it is missing or incomplete. */
+export function findCudaToolkit(root = process.env['CUDA_PATH']) {
+  const hint =
+    'Install the NVIDIA CUDA Toolkit 13.x, or pass --without-cuda to build only CPU and Vulkan.';
+  if (!root || !fs.existsSync(path.join(root, 'bin', 'nvcc.exe'))) {
+    throw new Error(`The CUDA Toolkit was not found (CUDA_PATH=${String(root)}). ${hint}`);
+  }
+  const version = JSON.parse(fs.readFileSync(path.join(root, 'version.json'), 'utf8')).cuda
+    ?.version;
+  if (!/^13\./.test(version ?? '')) {
+    throw new Error(`CUDA Toolkit ${String(version)} at ${root} is not supported. ${hint}`);
+  }
+  const dlls = {};
+  for (const dll of CUDA_RUNTIME_DLLS) {
+    const found = [path.join(root, 'bin', 'x64', dll), path.join(root, 'bin', dll)].find((file) =>
+      fs.existsSync(file),
+    );
+    if (!found) throw new Error(`The CUDA Toolkit at ${root} has no ${dll}. ${hint}`);
+    dlls[dll] = found;
+  }
+  const eula = path.join(root, 'EULA.txt');
+  if (!fs.existsSync(eula)) throw new Error(`The CUDA Toolkit at ${root} has no EULA.txt.`);
+  return { root, version, dlls, eula };
+}
+
 export function msvcVersion(vcvars) {
   const match = /Version ([0-9.]+)/.exec(
     spawnSync('cmd.exe', ['/d', '/s', '/c', `"call "${vcvars}" >nul && cl"`], {

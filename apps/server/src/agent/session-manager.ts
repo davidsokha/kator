@@ -166,7 +166,10 @@ export class SessionManager {
    */
   async runTextTranslationTurn(input: {
     readonly prompt: string;
+    readonly model?: string | undefined;
+    readonly reasoningEffort?: string | undefined;
     readonly consentGranted: boolean;
+    readonly onTextDelta?: ((length: number) => void) | undefined;
     readonly provider?: Exclude<ProviderKind, 'mock'> | undefined;
     readonly signal?: AbortSignal | undefined;
   }): Promise<{
@@ -192,9 +195,14 @@ export class SessionManager {
     }
 
     const adapter = this.assertAuthorizedProviderPolicy(chosen);
+    if (input.model !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(input.model)) {
+      throw new ServerOperationError('PROVIDER_UNAVAILABLE', 'Translation model unavailable', 503);
+    }
+    const reasoningEffort = normalizeReasoningEffort(input.reasoningEffort);
     this.reserveTurn(chosen);
 
     const model =
+      input.model ??
       this.providerCatalog.find((entry) => entry.provider === chosen)?.models[0]?.id ??
       (chosen === 'codex' ? 'gpt-5.4' : 'claude-sonnet-4-6');
     const { metadata } = this.projectManager.readState();
@@ -216,10 +224,12 @@ export class SessionManager {
 
     try {
       const ctx: ProviderTurnContext = {
+        translationOnly: true,
         sessionId: `dub-translate-${randomUUID().slice(0, 8)}`,
         projectId: metadata.projectId,
         provider: chosen,
         model,
+        ...(reasoningEffort ? { reasoningEffort } : {}),
         threadId: `dub-translate-thread-${randomUUID().slice(0, 8)}`,
         baseRevision: metadata.activeRevision,
         prompt: input.prompt,
@@ -228,7 +238,10 @@ export class SessionManager {
         sandboxRuntimeDir: this.projectManager.runtimeDir,
         canonicalProjectDir: this.projectManager.projectDir,
         signal: controller.signal,
-        emitEvent: () => undefined,
+        emitEvent: (type, payload) => {
+          if (type === 'assistant.delta' && typeof payload['text'] === 'string')
+            input.onTextDelta?.(payload['text'].length);
+        },
         callTool: async () => {
           throw new ServerOperationError(
             'PERMISSION_DENIED',

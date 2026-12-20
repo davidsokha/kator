@@ -9,7 +9,7 @@ import { createRationalTime } from '@kator/core';
 import { ProjectManager, sha256Hex, stageDubbingSessionProposal } from './index.js';
 import type { LocalModelManager } from './local-models.js';
 import { DubbingRouteController } from './dubbing-routes.js';
-import { mockKhmerTranslationProvider } from './dubbing-translation.js';
+import { mockKhmerTranslationProvider, type TranslationProvider } from './dubbing-translation.js';
 
 const tempDirs: string[] = [];
 
@@ -108,9 +108,7 @@ describe('dubbing-routes', () => {
     // 2. Refuse generate without externalTextConsent
     await controller.handleRequest(
       mockReq('POST', {
-        skipSeparation: true,
         externalTextConsent: false,
-        asrCues: [{ startMs: 0, endMs: 2000, text: 'Hello world' }],
       }),
       {} as ServerResponse,
       new URL(`http://localhost/api/dubbing/sessions/${sessionId}/generate`),
@@ -119,17 +117,45 @@ describe('dubbing-routes', () => {
     expect(lastStatus).toBe(403);
     expect(lastBody['error']).toBe('PROVIDER_CONSENT_REQUIRED');
 
+    // A failed translation must keep the transcript for a retry without another ASR call.
+    let transcriptions = 0;
+    await controller.handleRequest(
+      mockReq('POST', { skipSeparation: true, externalTextConsent: true }),
+      {} as ServerResponse,
+      new URL(`http://localhost/api/dubbing/sessions/${sessionId}/generate`),
+      {
+        ...deps,
+        acquireAsrCues: async () => {
+          transcriptions++;
+          return [{ startMs: 0, endMs: 2000, text: 'Hello world' }];
+        },
+        translationProvider: async () => {
+          throw new Error('TRANSLATION_INVALID_RESPONSE');
+        },
+      },
+    );
+    expect(lastStatus).toBe(422);
+    expect(lastBody['session']).toMatchObject({
+      failedStep: 'translating',
+      cues: [{ sourceText: 'Hello world' }],
+    });
     // 3. Generate with consent -> review state
     await controller.handleRequest(
       mockReq('POST', {
         skipSeparation: true,
         externalTextConsent: true,
-        asrCues: [{ startMs: 0, endMs: 2000, text: 'Hello world' }],
       }),
       {} as ServerResponse,
       new URL(`http://localhost/api/dubbing/sessions/${sessionId}/generate`),
-      deps,
+      {
+        ...deps,
+        acquireAsrCues: async () => {
+          transcriptions++;
+          return [];
+        },
+      },
     );
+    expect(transcriptions).toBe(1);
     expect(lastStatus).toBe(200);
     const reviewSession = lastBody['session'] as { stage: string; cues: { id: string }[] };
     expect(reviewSession.stage).toBe('review');
@@ -283,7 +309,7 @@ describe('dubbing-routes', () => {
   it('preserves unrelated accepted cue audio when regenerating a single cue', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-dub-regen-'));
     tempDirs.push(tmpDir);
-    const controller = new DubbingRouteController();
+    let controller = new DubbingRouteController();
     let lastStatus = 0;
     let lastBody: Record<string, unknown> = {};
     let synthCount = 0;
@@ -293,6 +319,7 @@ describe('dubbing-routes', () => {
       models: fakeModels(),
       tasks: undefined,
       stateDir: tmpDir,
+      checkpointIdentity: () => ({ projectId: 'test', fingerprint: 'source-1' }),
       resolveAssetPath: async () => path.join(tmpDir, 'video.mp4'),
       translationProvider: mockKhmerTranslationProvider,
       resolveVoiceReference: async (
@@ -311,6 +338,7 @@ describe('dubbing-routes', () => {
         };
       },
       synthesizeSpeech: async ({ text, outputDir }: { text: string; outputDir: string }) => {
+        if (failSecond && text.includes('Second line')) throw new Error('worker failed');
         synthCount += 1;
         synthesizedTexts.push(text);
         fs.mkdirSync(outputDir, { recursive: true });
@@ -349,6 +377,7 @@ describe('dubbing-routes', () => {
       },
     };
 
+    let failSecond = true;
     // Initial generation synthesizes both cues
     await controller.handleRequest(
       mockReq('POST', {
@@ -364,6 +393,35 @@ describe('dubbing-routes', () => {
       new URL(`http://localhost/api/dubbing/sessions/${sessionId}/generate`),
       deps,
     );
+    expect(lastStatus).toBe(422);
+    expect(lastBody['session']).toMatchObject({
+      failedStep: 'synthesizing',
+      cues: [{ generationId: 'gen-1' }, { status: 'failed' }],
+    });
+    const restart = async () => {
+      controller = new DubbingRouteController();
+      await controller.handleRequest(
+        mockReq('POST', { assetId: 'asset-1', resume: true }),
+        {} as ServerResponse,
+        new URL('http://localhost/api/dubbing/sessions'),
+        deps,
+      );
+      expect(lastStatus).toBe(200);
+      expect(lastBody['session']).toMatchObject({ sessionId });
+    };
+    await restart();
+    expect(lastBody['session']).toMatchObject({
+      stage: 'failed',
+      failedStep: 'synthesizing',
+      cues: [{ generationId: 'gen-1' }, { status: 'failed' }],
+    });
+    failSecond = false;
+    await controller.handleRequest(
+      mockReq('POST', { skipSeparation: true, externalTextConsent: false, voiceReferences }),
+      {} as ServerResponse,
+      new URL(`http://localhost/api/dubbing/sessions/${sessionId}/generate`),
+      deps,
+    );
     expect(lastStatus).toBe(200);
     const initialCues = (lastBody['session'] as { cues: { id: string; generationId: string }[] })
       .cues;
@@ -371,6 +429,31 @@ describe('dubbing-routes', () => {
     expect(synthCount).toBe(2);
     const secondCueGenId = initialCues[1]!.generationId;
 
+    await restart();
+    expect(lastBody['session']).toMatchObject({ stage: 'review', mixAvailable: true });
+    const folder = path.join(tmpDir, 'dubbing', sessionId);
+    fs.unlinkSync(path.join(folder, 'dub-mix.wav'));
+    await restart();
+    expect(lastBody['session']).toMatchObject({
+      stage: 'failed',
+      failedStep: 'mixing',
+      mixAvailable: false,
+    });
+    await controller.handleRequest(
+      mockReq('POST', { skipSeparation: true, externalTextConsent: false, voiceReferences }),
+      {} as ServerResponse,
+      new URL(`http://localhost/api/dubbing/sessions/${sessionId}/generate`),
+      deps,
+    );
+    expect(lastStatus).toBe(200);
+    expect(synthCount).toBe(2);
+    fs.unlinkSync(path.join(folder, 'cues', 'gen-1.wav'));
+    await restart();
+    expect(lastBody['session']).toMatchObject({
+      stage: 'failed',
+      failedStep: 'synthesizing',
+      cues: [{ generationId: null }, { generationId: secondCueGenId }],
+    });
     // Regenerate ONLY the first cue: cue 2 must keep its accepted generationId untouched
     await controller.handleRequest(
       mockReq('POST', {
@@ -554,5 +637,108 @@ describe('dubbing-routes', () => {
     } finally {
       pm.close();
     }
+  });
+
+  it('automatically rephrases and regenerates ONLY overflowing cues while preserving ready audio', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-dub-autofit-'));
+    tempDirs.push(dir);
+    const refWav = path.join(dir, 'ref.wav');
+    fs.writeFileSync(refWav, makeValidPcmWav(1000));
+
+    const controller = new DubbingRouteController();
+    let lastStatus = 0;
+    let lastBody: Record<string, unknown> = {};
+    const synthCallsByText: string[] = [];
+    const translationModes: Array<string | undefined> = [];
+    let genSeq = 0;
+
+    const deps = {
+      models: fakeModels(),
+      tasks: undefined,
+      stateDir: dir,
+      resolveAssetPath: async () => path.join(dir, 'video.mp4'),
+      resolveVoiceReference: async () => ({
+        audioPath: refWav,
+        referenceText: 'សួស្ដី',
+        authorized: true,
+      }),
+      translationProvider: (async (req) => {
+        translationModes.push(req.mode);
+        if (req.mode === 'rephrase_overflow') {
+          expect(req.cues.map((c) => c.id)).toEqual(['dub-cue-2']);
+          return req.cues.map((c) => ({
+            id: c.id,
+            captionText: c.currentCaptionText ?? 'ចំណងជើងទី២',
+            spokenText: 'ខ្លីល្មម',
+          }));
+        }
+        return [
+          { id: 'dub-cue-1', captionText: 'បន្ទាត់ទី១', spokenText: 'បន្ទាត់ទី១' },
+          {
+            id: 'dub-cue-2',
+            captionText: 'ចំណងជើងទី២',
+            spokenText: 'បន្ទាត់ទី២វែងពេកដែលត្រូវការបង្រួម',
+          },
+        ];
+      }) satisfies TranslationProvider,
+      synthesizeSpeech: async ({ text, outputDir }: { text: string; outputDir: string }) => {
+        synthCallsByText.push(text);
+        genSeq += 1;
+        fs.mkdirSync(outputDir, { recursive: true });
+        // Long initial text overflows (>1.3x budget); shortened text fits (1200ms)
+        const durationMs = text.includes('វែងពេក') ? 4200 : 1200;
+        const filePath = path.join(outputDir, `gen-${genSeq}.wav`);
+        fs.writeFileSync(filePath, makeValidPcmWav(durationMs));
+        return { generationId: `gen-${genSeq}`, filePath, durationMs };
+      },
+      readJsonBody: async (req: IncomingMessage) => {
+        let raw = '';
+        for await (const chunk of req) raw += chunk.toString();
+        return raw ? JSON.parse(raw) : {};
+      },
+      writeJson: (_res: ServerResponse, status: number, payload: unknown) => {
+        lastStatus = status;
+        lastBody = payload as Record<string, unknown>;
+      },
+    };
+
+    await controller.handleRequest(
+      mockReq('POST', { assetId: 'asset-fit', mode: 'narration' }),
+      {} as ServerResponse,
+      new URL('http://localhost/api/dubbing/sessions'),
+      deps,
+    );
+    expect(lastStatus).toBe(201);
+    const sessionId = (lastBody['session'] as { sessionId: string }).sessionId;
+
+    await controller.handleRequest(
+      mockReq('POST', {
+        externalTextConsent: true,
+        skipSeparation: true,
+        asrCues: [
+          { startMs: 0, endMs: 1500, text: 'First line' },
+          { startMs: 1600, endMs: 3100, text: 'Second line that starts out too long' },
+          // Adjacent third cue forces cue 2 to have a tight budget (~1560ms)
+        ],
+      }),
+      {} as ServerResponse,
+      new URL(`http://localhost/api/dubbing/sessions/${sessionId}/generate`),
+      deps,
+    );
+
+    expect(lastStatus).toBe(200);
+    const session = lastBody['session'] as {
+      stage: string;
+      quality: { readyCues: number; flaggedCues: number };
+      cues: Array<{ id: string; status: string; spokenText: string }>;
+    };
+    expect(session.stage).toBe('review');
+    expect(session.quality.readyCues).toBe(2);
+    expect(session.quality.flaggedCues).toBe(0);
+    expect(translationModes).toEqual(['translate', 'rephrase_overflow']);
+    // Cue 1 synthesized once; Cue 2 synthesized twice (overflow -> shortened)
+    expect(synthCallsByText).toEqual(['បន្ទាត់ទី១', 'បន្ទាត់ទី២វែងពេកដែលត្រូវការបង្រួម', 'ខ្លីល្មម']);
+    expect(session.cues[1]!.spokenText).toBe('ខ្លីល្មម');
+    expect(session.cues[1]!.status).toBe('ready');
   });
 });

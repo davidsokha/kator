@@ -197,6 +197,67 @@ describe('SettingsDialog in EditorShell', () => {
     expect(within(dialog).queryByRole('combobox', { hidden: true })).toBeNull();
   });
 
+  it('remembers the translation model across projects independently from Agent', async () => {
+    const agent = vi.fn();
+    const open = (projectId: string) =>
+      render(
+        <EditorShell
+          initialProject={{ ...PROJECT, projectId }}
+          agentSettings={{
+            serverUrl: 'http://127.0.0.1:4173',
+            provider: 'codex',
+            model: 'agent-only',
+            providerOptions: [{ value: 'codex', label: 'Codex' }],
+            connected: true,
+            serverReachable: true,
+            busyReason: null,
+            onProviderChange: vi.fn(),
+            onModelChange: agent,
+          }}
+          translationCatalog={[
+            {
+              provider: 'codex',
+              models: [
+                { id: 'one', label: 'One', reasoningEfforts: [] },
+                {
+                  id: 'two',
+                  label: 'Two',
+                  reasoningEfforts: [
+                    { id: 'low', label: 'Low' },
+                    { id: 'high', label: 'High' },
+                  ],
+                },
+              ],
+            },
+          ]}
+          requestedSettings={{ section: 'agents', seq: 1 }}
+        />,
+      );
+    const first = open('first');
+    expect(screen.getByText('Default models')).toBeTruthy();
+    const trigger = screen.getByRole('button', { hidden: true, name: /Model: One/ });
+    const settings = trigger.closest('.kator-modal') as HTMLElement;
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(720, 370, 120, 28));
+    fireEvent.click(trigger);
+    const picker = await within(settings).findByRole('button', { hidden: true, name: 'Two' });
+    expect(picker.closest('.kator-popover')?.parentElement).toBe(settings);
+    const popup = picker.closest<HTMLElement>('.kator-popover');
+    expect(popup?.style.left).toBe('380px');
+    expect(popup?.style.bottom).toBe(`${window.innerHeight - 370 + 4}px`);
+    fireEvent.keyDown(picker, { key: 'Escape' });
+    expect(settings.isConnected).toBe(true);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(trigger);
+    fireEvent.click(await within(settings).findByRole('button', { hidden: true, name: 'Two' }));
+    fireEvent.click(screen.getByRole('button', { hidden: true, name: 'High' }));
+    expect(agent).not.toHaveBeenCalled();
+    first.unmount();
+    open('second');
+    expect(
+      screen.getByRole('button', { hidden: true, name: /Model: Two, reasoning High/ }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { hidden: true, name: /Model: agent-only/ })).toBeTruthy();
+  });
   it('switches providers from the list and blocks changes while busy', () => {
     const onProviderChange = vi.fn();
     const agentSettings: AgentSettingsConfig = {
@@ -651,58 +712,66 @@ describe('SettingsDialog Local AI model management', () => {
     );
   });
 });
-it.each(['whisper-large-v3-turbo', 'pp-ocrv6-small', 'sensevoice-small', 'voxpocket-v6.3'])(
-  'offers an explicit %s download alongside folder installation',
-  async (id) => {
-    const base = modelsResponse(false);
-    const data = {
-      ...base,
-      models: [
-        {
-          ...base.models[0]!,
-          package: LOCAL_MODEL_INVENTORY.find((pkg) => pkg.id === id)!,
-        },
-        base.models[1]!,
-      ],
-    };
-    const downloadModel = vi.fn().mockResolvedValue(data);
-    const api: LocalAiApi = {
-      list: async () => data,
-      downloadModel,
-      importPackage: vi.fn(),
-      verify: vi.fn(),
-      remove: vi.fn(),
-      listFolder: vi.fn(),
-    };
-    render(
-      <SettingsDialog
-        open
-        initialSection="local-ai"
-        onClose={() => {}}
-        themePreference="dark"
-        resolvedTheme="dark"
-        onThemePreferenceChange={() => {}}
-        localAiApi={api}
-      />,
-    );
-    const button = await screen.findByRole('button', {
+it.each([
+  'whisper-large-v3-turbo',
+  'pp-ocrv6-small',
+  'sensevoice-small',
+  'voxpocket-v6.3',
+  'voxpocket-cuda',
+])('offers an explicit %s download alongside folder installation', async (id) => {
+  const base = modelsResponse(false);
+  const data = {
+    ...base,
+    models: [
+      {
+        ...base.models[0]!,
+        package: LOCAL_MODEL_INVENTORY.find((pkg) => pkg.id === id)!,
+        downloadable: true,
+      },
+      base.models[1]!,
+    ],
+  };
+  const downloadModel = vi.fn().mockResolvedValue(data);
+  const api: LocalAiApi = {
+    list: async () => data,
+    downloadModel,
+    importPackage: vi.fn(),
+    verify: vi.fn(),
+    remove: vi.fn(),
+    listFolder: vi.fn(),
+  };
+  render(
+    <SettingsDialog
+      open
+      initialSection="local-ai"
+      onClose={() => {}}
+      themePreference="dark"
+      resolvedTheme="dark"
+      onThemePreferenceChange={() => {}}
+      localAiApi={api}
+    />,
+  );
+  const button = await screen.findByRole('button', {
+    hidden: true,
+    name:
+      id === 'voxpocket-cuda'
+        ? /Download from Hugging Face and NVIDIA .*\d/i
+        : /Download from Hugging Face \(.*\d/i,
+  });
+  expect(button.getAttribute('data-agent-confirm')).toBeTruthy();
+  if (id === 'voxpocket-v6.3') {
+    const row = within(button.closest('.kator-local-model') as HTMLElement);
+    expect(row.getByText(/VoxPocket, Ing Muyleang/)).toBeTruthy();
+    expect(row.getByText('Experimental')).toBeTruthy();
+  }
+  if (id === 'voxpocket-cuda') expect(screen.getByText(/faster on this NVIDIA GPU/)).toBeTruthy();
+  expect(downloadModel).not.toHaveBeenCalled();
+  expect(
+    within(button.closest('.kator-local-model') as HTMLElement).getByRole('button', {
       hidden: true,
-      name: /Download from Hugging Face .*\d/i,
-    });
-    expect(button.getAttribute('data-agent-confirm')).toBeTruthy();
-    if (id === 'voxpocket-v6.3') {
-      const row = within(button.closest('.kator-local-model') as HTMLElement);
-      expect(row.getByText(/VoxPocket, Ing Muyleang/)).toBeTruthy();
-      expect(row.getByText('Experimental')).toBeTruthy();
-    }
-    expect(downloadModel).not.toHaveBeenCalled();
-    expect(
-      within(button.closest('.kator-local-model') as HTMLElement).getByRole('button', {
-        hidden: true,
-        name: /Install from folder/,
-      }),
-    ).toBeTruthy();
-    button.click();
-    await waitFor(() => expect(downloadModel).toHaveBeenCalledWith(id));
-  },
-);
+      name: /Install from folder/,
+    }),
+  ).toBeTruthy();
+  button.click();
+  await waitFor(() => expect(downloadModel).toHaveBeenCalledWith(id));
+});

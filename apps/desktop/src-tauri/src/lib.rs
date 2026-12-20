@@ -63,6 +63,7 @@ pub fn run() {
             native::pick_media_files,
             native::pick_subtitle_file,
             native::pick_project_folder,
+            native::pick_export_file,
             native::open_folder,
             window::window_minimize,
             window::window_toggle_maximize,

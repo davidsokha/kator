@@ -25,6 +25,13 @@ function fakeModels(installedIds: readonly string[]): LocalModelManager {
 }
 
 describe('dubbing-session', () => {
+  it('accepts VoxCPM2 without requiring VoxPocket', async () => {
+    const missing = await inspectMissingDubbingModels(
+      fakeModels(['voxcpm2', 'htdemucs', 'whisper-large-v3-turbo']),
+      'narration',
+    );
+    expect(missing.filter((m) => m.required)).toEqual([]);
+  });
   it('lists missing models with exact sizes and reasons', async () => {
     const missing = await inspectMissingDubbingModels(fakeModels(['voxpocket-v6.3']), 'dialogue');
     const ids = missing.map((m) => m.id);
@@ -32,7 +39,7 @@ describe('dubbing-session', () => {
     expect(ids).toContain('whisper-large-v3-turbo');
     expect(ids).toContain('pyannote-campplus');
     expect(ids).not.toContain('voxpocket-v6.3');
-    expect(missing.find((m) => m.id === 'htdemucs')!.totalBytes).toBe(335_508_274);
+    expect(missing.find((m) => m.id === 'htdemucs')!.totalBytes).toBe(316_446_953);
   });
 
   it('invalidates cache only for edited cue while preserving unaffected cues', () => {

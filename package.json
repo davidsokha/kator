@@ -25,7 +25,7 @@
     "desktop:dev": "node scripts/desktop-dev.mjs",
     "desktop:build": "pnpm package:runtime && cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "desktop:test": "pnpm package:runtime && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
-    "desktop:installer": "pnpm package:runtime && pnpm exec tauri build --config apps/desktop/src-tauri/tauri.conf.json --ci",
+    "desktop:installer": "pnpm build && node scripts/package-runtime.mjs --without-cuda && pnpm exec tauri build --config apps/desktop/src-tauri/tauri.conf.json --ci",
     "verify:desktop": "node scripts/verify-desktop.mjs"
   },
   "devDependencies": {

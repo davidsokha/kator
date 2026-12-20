@@ -101,7 +101,11 @@ export async function inspectMissingDubbingModels(
     { id: 'htdemucs', required: true, reason: 'Separate dialogue from music and effects' },
     { id: 'whisper-large-v3-turbo', required: true, reason: 'Transcribe source speech accurately' },
     { id: 'pp-ocrv6-small', required: false, reason: 'Read burned-in subtitles and verify names' },
-    { id: 'voxpocket-v6.3', required: true, reason: 'Generate natural Khmer voice' },
+    {
+      id: installedIds.has('voxcpm2') ? 'voxcpm2' : 'voxpocket-v6.3',
+      required: true,
+      reason: 'Generate natural Khmer voice',
+    },
   ];
   if (mode === 'dialogue' || mode === 'auto') {
     requiredSpec.push({

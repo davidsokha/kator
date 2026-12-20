@@ -1,9 +1,10 @@
+import { compactPauses, inspectSpeech, joinSpeech, prepareSpeech } from './speech-quality.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalModelManager } from './local-models.js';
-import { LocalTaskSupervisor } from './local-tasks.js';
+import { LocalTaskSupervisor, type TtsWorkerRequest } from './local-tasks.js';
 import {
   TtsGenerationError,
   generateKhmerSpeech,
@@ -123,4 +124,134 @@ describe('TTS generation & WAV validation', () => {
 
     await tasks.close();
   });
+});
+
+it('prepares Khmer sentences and spoken numbers without losing text', () => {
+  expect(prepareSpeech('មាន ១២ គូ។\nតម្លៃ 20.5។')).toEqual(['មាន ដប់ពីរ គូ។', 'តម្លៃ ម្ភៃក្បៀសប្រាំ។']);
+  const long = 'សួស្តីអ្នកទាំងអស់គ្នា '.repeat(16);
+  const chunks = prepareSpeech(long);
+  expect(chunks.length).toBeGreaterThan(1);
+  expect(chunks.join('').replace(/\s/g, '')).toBe(long.replace(/\s/g, ''));
+});
+it('detects bad takes and joins at bounded levels', () => {
+  const wav = createMinimalPcmWav(24000, 1, 1000);
+  const check = () => inspectSpeech(wav, 24000, 25);
+  expect(check().issue).toBe('silent');
+  for (let i = 0; i < 24000; i++)
+    wav.writeInt16LE(Math.round(8000 * Math.sin((i * 2 * Math.PI * 900) / 24000)), 44 + i * 2);
+  expect(check().issue).toBe('tone');
+  wav.fill(0x7f, 44);
+  for (let i = 44; i < wav.length; i += 2) wav.writeInt16LE(32767, i);
+  expect(check().issue).toBe('clipped');
+  for (let i = 0; i < 24000; i++)
+    wav.writeInt16LE(Math.round(8000 * Math.sin(i * 0.051 + i * i * 0.0000005)), 44 + i * 2);
+  const take = check();
+  expect(take.issue).toBeNull();
+  const output = joinSpeech([take, take]);
+  expect(validateWavBuffer(output).durationMs).toBe(2120);
+  expect(output.readInt16LE(output.length - 2)).toBe(0);
+});
+
+it('repairs only the bad segment, reuses unchanged lines and never publishes rejected takes', async () => {
+  const root = makeTempDir('kator-speech-qa-');
+  const requests: TtsWorkerRequest[] = [];
+  let premium = false;
+  const calls: string[] = [];
+  let rejectAll = false;
+  const good = createMinimalPcmWav(24000, 1, 1000);
+  for (let i = 0; i < 24000; i++)
+    good.writeInt16LE(Math.round(8000 * Math.sin(i * 0.051 + i * i * 0.0000005)), 44 + i * 2);
+  const ref = path.join(root, 'ref.wav');
+  fs.writeFileSync(ref, good);
+  const tasks = {
+    submitTts(req: TtsWorkerRequest) {
+      requests.push(req);
+      calls.push(req.text);
+      const bad = rejectAll || calls.length === 2;
+      const file = path.join(root, 'worker.wav');
+      fs.writeFileSync(file, bad ? createMinimalPcmWav(24000, 1, 1000) : good);
+      return {
+        task: { taskId: 'test' },
+        settled: Promise.resolve(req.confirmOutput!(file)).then((errorCode) => ({
+          ok: !errorCode,
+          errorCode,
+        })),
+      };
+    },
+  } as unknown as LocalTaskSupervisor;
+  const models = {
+    list: async () => ({
+      models: [
+        ...(premium
+          ? [
+              {
+                state: 'installed',
+                owned: true,
+                directory: root,
+                package: { id: 'voxcpm2', artifacts: [{ relativePath: 'voxcpm2-Q8_0.gguf' }] },
+              },
+            ]
+          : []),
+        {
+          state: 'installed',
+          owned: true,
+          directory: root,
+          package: {
+            id: 'voxpocket-v6.3',
+            artifacts: [{ relativePath: 'voxpocket-v6.3-Q8_0.gguf' }],
+          },
+        },
+      ],
+    }),
+  } as unknown as LocalModelManager;
+  const outputDir = path.join(root, 'published');
+  const run = (
+    text: string,
+    quality: 'standard' | 'draft' | 'studio' | 'fast' | 'balanced' = 'standard',
+  ) =>
+    generateKhmerSpeech({
+      quality,
+      text,
+      models,
+      tasks,
+      outputDir,
+      referenceAuthorized: true,
+      referenceAudioPath: ref,
+      referenceText: 'test',
+    });
+  await run('One! Two!');
+  expect(calls).toEqual(['One!', 'Two!', 'Two!']);
+  await run('One! Three!');
+  expect(calls.slice(3)).toEqual(['Three!']);
+  await run('One! Three!');
+  expect(calls.slice(4)).toEqual(['One!', 'Three!']);
+  await run('Draft! Next!', 'draft');
+  expect(calls.slice(6)).toEqual(['Draft!']);
+  await run('Studio!', 'studio');
+  expect(calls.slice(7)).toEqual(['Studio!', 'Studio!']);
+  rejectAll = true;
+  await expect(run('Bad!')).rejects.toMatchObject({ code: 'TTS_INVALID_OUTPUT' });
+  expect(fs.readdirSync(outputDir)).toHaveLength(5);
+  rejectAll = false;
+  premium = true;
+  await run('New model!');
+  expect(requests.at(-1)).toMatchObject({
+    referenceOnly: true,
+    steps: 10,
+    modelPath: path.join(root, 'voxcpm2-Q8_0.gguf'),
+  });
+  await run('Fast!', 'fast');
+  expect(requests.at(-1)).toMatchObject({ referenceOnly: false, steps: 5 });
+  await run('Balanced!', 'balanced');
+  expect(requests.at(-1)).toMatchObject({ referenceOnly: false, steps: 10 });
+});
+it('compresses only extended near-silence and preserves voiced boundaries', () => {
+  const samples = new Int16Array(24000);
+  samples.fill(1500, 0, 2400);
+  samples.fill(-2000, 21600);
+  const result = compactPauses({ samples, rate: 24000, score: 0, issue: null });
+  expect(result.samples.length).toBe(12360);
+  expect(result.samples[2399]).toBe(1500);
+  expect(result.samples.at(-2400)).toBe(-2000);
+  expect(compactPauses(result).samples).toEqual(result.samples);
 });

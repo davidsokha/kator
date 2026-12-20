@@ -9,7 +9,13 @@ import type {
 } from '@kator/contracts';
 import { validateWavBuffer } from './tts-generation.js';
 
-export const MAX_GENTLE_TEMPO = 1.12;
+export const MAX_GENTLE_TEMPO = 1.3;
+export const MAX_TAIL_BORROW_MS = 1_200;
+export const MIN_CUE_GAP_MS = 40;
+export const SILENCE_TRIM_THRESHOLD = 0.01; // -40 dB
+export const SILENCE_TRIM_HEAD_PAD_MS = 25;
+export const SILENCE_TRIM_TAIL_PAD_MS = 35;
+export const SILENCE_TRIM_MIN_SAVED_MS = 40;
 export const RUNAWAY_TTS_RATIO = 2.2;
 export const RUNAWAY_TTS_MIN_MS = 6_000;
 export const MIN_AUDIO_DURATION_MS = 200;
@@ -56,6 +62,7 @@ export type CueSynthesizer = (input: CueSynthesizerInput) => Promise<CueSynthesi
 export function computeCueCacheKey(
   cue: Pick<DubbingCue, 'spokenText' | 'speakerId' | 'startMs' | 'endMs'>,
   voice: Pick<DubbingVoiceAssignment, 'referenceId' | 'pitchRatio'>,
+  premium = false,
 ): string {
   return createHash('sha256')
     .update(
@@ -64,6 +71,7 @@ export function computeCueCacheKey(
         speakerId: cue.speakerId,
         referenceId: voice.referenceId,
         pitchRatio: Number(voice.pitchRatio.toFixed(3)),
+        ...(premium ? { model: 'voxcpm2-10' } : {}),
         budgetWindow: cue.endMs - cue.startMs,
       }),
     )
@@ -73,8 +81,9 @@ export function computeCueCacheKey(
 
 /**
  * Computes the non-overlapping time budget for cue `index` in milliseconds.
- * Allows up to 280 ms gentle tail spill if the next cue is far enough away,
- * while always preserving at least a 40 ms gap before the next cue.
+ * Borrows unused silence after `cue.endMs` (up to `MAX_TAIL_BORROW_MS`) when the
+ * next cue is far enough away, while always preserving at least `MIN_CUE_GAP_MS`
+ * before the next cue so dialogue never overlaps.
  */
 export function computeCueBudgetMs(
   cues: readonly Pick<DubbingCue, 'startMs' | 'endMs'>[],
@@ -85,11 +94,90 @@ export function computeCueBudgetMs(
   const next = cues[index + 1];
   const tailLimit =
     next !== undefined
-      ? Math.min(cue.endMs + 280, next.startMs - 40)
+      ? Math.min(cue.endMs + MAX_TAIL_BORROW_MS, next.startMs - MIN_CUE_GAP_MS)
       : totalDurationMs !== undefined
-        ? Math.min(cue.endMs + 280, totalDurationMs - 30)
-        : cue.endMs + 280;
+        ? Math.min(cue.endMs + MAX_TAIL_BORROW_MS, totalDurationMs - 30)
+        : cue.endMs + MAX_TAIL_BORROW_MS;
   return Math.max(100, tailLimit - cue.startMs);
+}
+
+/**
+ * Trims dead leading and trailing silence from a 16-bit PCM WAV buffer while keeping a small
+ * consonant-safe head/tail pad. Returns the original buffer if not 16-bit PCM, if audio would
+ * become too short, or if less than `SILENCE_TRIM_MIN_SAVED_MS` would be removed.
+ */
+export function trimPcmWavSilence(buf: Buffer): {
+  readonly buffer: Buffer;
+  readonly trimmed: boolean;
+} {
+  const info = validateWavBuffer(buf);
+  if (info.bitsPerSample !== 16) return { buffer: buf, trimmed: false };
+
+  let dataHeaderOffset = 12;
+  let foundData = false;
+  while (dataHeaderOffset + 8 <= buf.length) {
+    const id = buf.toString('ascii', dataHeaderOffset, dataHeaderOffset + 4);
+    const size = buf.readUInt32LE(dataHeaderOffset + 4);
+    if (id === 'data') {
+      foundData = true;
+      break;
+    }
+    dataHeaderOffset += 8 + size + (size % 2);
+  }
+  if (!foundData) return { buffer: buf, trimmed: false };
+
+  const dataOffset = dataHeaderOffset + 8;
+  const bytesPerFrame = info.channels * 2;
+  const totalFrames = Math.floor(Math.min(info.dataBytes, buf.length - dataOffset) / bytesPerFrame);
+  if (totalFrames <= 0) return { buffer: buf, trimmed: false };
+
+  const windowFrames = Math.max(1, Math.round((info.sampleRate * 10) / 1000));
+  let firstActiveFrame = -1;
+  let lastActiveFrame = -1;
+
+  for (let frame = 0; frame < totalFrames; frame += windowFrames) {
+    const endFrame = Math.min(totalFrames, frame + windowFrames);
+    let peak = 0;
+    for (let f = frame; f < endFrame; f++) {
+      for (let ch = 0; ch < info.channels; ch++) {
+        const sample = Math.abs(buf.readInt16LE(dataOffset + f * bytesPerFrame + ch * 2) / 32768);
+        if (sample > peak) peak = sample;
+      }
+    }
+    if (peak >= SILENCE_TRIM_THRESHOLD) {
+      if (firstActiveFrame === -1) firstActiveFrame = frame;
+      lastActiveFrame = endFrame;
+    }
+  }
+
+  if (firstActiveFrame === -1 || lastActiveFrame <= firstActiveFrame) {
+    return { buffer: buf, trimmed: false };
+  }
+
+  const headPadFrames = Math.round((info.sampleRate * SILENCE_TRIM_HEAD_PAD_MS) / 1000);
+  const tailPadFrames = Math.round((info.sampleRate * SILENCE_TRIM_TAIL_PAD_MS) / 1000);
+  const startFrame = Math.max(0, firstActiveFrame - headPadFrames);
+  const endFrame = Math.min(totalFrames, lastActiveFrame + tailPadFrames);
+  const keptFrames = endFrame - startFrame;
+  const keptDurationMs = (keptFrames / info.sampleRate) * 1000;
+  const savedMs = ((totalFrames - keptFrames) / info.sampleRate) * 1000;
+
+  if (keptDurationMs < MIN_AUDIO_DURATION_MS || savedMs < SILENCE_TRIM_MIN_SAVED_MS) {
+    return { buffer: buf, trimmed: false };
+  }
+
+  const keptBytes = keptFrames * bytesPerFrame;
+  const out = Buffer.alloc(dataOffset + keptBytes);
+  buf.copy(out, 0, 0, dataOffset);
+  buf.copy(
+    out,
+    dataOffset,
+    dataOffset + startFrame * bytesPerFrame,
+    dataOffset + endFrame * bytesPerFrame,
+  );
+  out.writeUInt32LE(out.length - 8, 4);
+  out.writeUInt32LE(keptBytes, dataHeaderOffset + 4);
+  return { buffer: out, trimmed: true };
 }
 
 /**
@@ -221,7 +309,11 @@ export function evaluateDurationFit(input: {
 export async function synthesizeDubbingBatch(input: {
   readonly cues: readonly DubbingCue[];
   readonly voices: readonly DubbingVoiceAssignment[];
+  readonly premium?: boolean;
   readonly synthesizer: CueSynthesizer;
+  readonly concurrency?: number | undefined;
+  readonly existingPaths?: ReadonlyMap<string, string> | undefined;
+  readonly onCueReady?: (cue: DubbingCue, path: string) => void;
   readonly totalDurationMs?: number | undefined;
   readonly onProgress?: ((completed: number, total: number) => void) | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -231,42 +323,102 @@ export async function synthesizeDubbingBatch(input: {
   readonly runawayPrevented: number;
 }> {
   const voiceBySpeaker = new Map(input.voices.map((v) => [v.speakerId, v]));
-  const updatedCues: DubbingCue[] = [];
+  const updatedCues = new Array<DubbingCue>(input.cues.length);
   const generatedPaths = new Map<string, string>();
   let runawayPrevented = 0;
+  let nextIndex = 0;
+  let completedCount = 0;
+  let fatalError: unknown = null;
 
-  for (let i = 0; i < input.cues.length; i++) {
+  const processCue = async (i: number) => {
     if (input.signal?.aborted) {
       throw new Error('DUBBING_CANCELLED');
     }
     const cue = input.cues[i]!;
     const voice = voiceBySpeaker.get(cue.speakerId) ?? input.voices[0];
     if (!voice || !voice.referenceAuthorized) {
-      updatedCues.push({
+      updatedCues[i] = {
         ...cue,
         status: 'failed',
         warnings: [...cue.warnings],
-      });
-      input.onProgress?.(i + 1, input.cues.length);
-      continue;
-    }
-
-    const cacheKey = computeCueCacheKey(cue, voice);
-    if (cue.locked || (cue.cacheKey === cacheKey && cue.generationId && cue.status === 'ready')) {
-      updatedCues.push(cue);
-      input.onProgress?.(i + 1, input.cues.length);
-      continue;
+      };
+      completedCount += 1;
+      input.onProgress?.(completedCount, input.cues.length);
+      return;
     }
 
     const budgetMs = computeCueBudgetMs(input.cues, i, input.totalDurationMs);
+    const cacheKey = computeCueCacheKey(cue, voice, input.premium);
+    if (cue.locked) {
+      updatedCues[i] = cue;
+      completedCount += 1;
+      input.onProgress?.(completedCount, input.cues.length);
+      return;
+    }
+    if (
+      cue.cacheKey === cacheKey &&
+      cue.generationId &&
+      (cue.status === 'ready' ||
+        cue.status === 'flagged_quality' ||
+        cue.status === 'flagged_duration')
+    ) {
+      if (cue.status === 'flagged_duration' && cue.generatedDurationMs !== null) {
+        let effectiveDurationMs = cue.generatedDurationMs;
+        const existingPath = input.existingPaths?.get(cue.id);
+        if (existingPath) {
+          try {
+            const rawBuf = await fsp.readFile(existingPath);
+            const trimmed = trimPcmWavSilence(rawBuf);
+            if (trimmed.trimmed) {
+              await fsp.writeFile(existingPath, trimmed.buffer);
+              effectiveDurationMs = analyzePcmWav(trimmed.buffer).durationMs;
+            }
+          } catch {
+            // Keep existing duration if cached file cannot be trimmed
+          }
+        }
+        const refit = evaluateDurationFit({
+          generatedDurationMs: effectiveDurationMs,
+          budgetMs,
+          spokenText: cue.spokenText,
+        });
+        const preservedWarnings = cue.warnings.filter(
+          (w) => w !== 'duration_overflow' && w !== 'runaway_tts',
+        );
+        const mergedWarnings = Array.from(new Set([...preservedWarnings, ...refit.warnings]));
+        const hasQualityWarning = mergedWarnings.some(
+          (w) => w === 'clipping_detected' || w === 'repetition_suspected' || w === 'short_audio',
+        );
+        updatedCues[i] = {
+          ...cue,
+          generatedDurationMs: effectiveDurationMs,
+          status: refit.status === 'ready' && hasQualityWarning ? 'flagged_quality' : refit.status,
+          appliedTempo: refit.appliedTempo,
+          warnings: mergedWarnings,
+        };
+      } else {
+        updatedCues[i] = cue;
+      }
+      completedCount += 1;
+      input.onProgress?.(completedCount, input.cues.length);
+      return;
+    }
     let finalCue: DubbingCue | null = null;
     let finalPath: string | null = null;
     let hadWorkerRetry = false;
 
     for (let attempt = 1; attempt <= MAX_TTS_RETRIES + 1; attempt++) {
+      if (input.signal?.aborted) {
+        throw new Error('DUBBING_CANCELLED');
+      }
       try {
         const synth = await input.synthesizer({ cue, voice, attempt });
-        const wavBuf = await fsp.readFile(synth.filePath);
+        const rawWavBuf = await fsp.readFile(synth.filePath);
+        const trimmed = trimPcmWavSilence(rawWavBuf);
+        const wavBuf = trimmed.buffer;
+        if (trimmed.trimmed) {
+          await fsp.writeFile(synth.filePath, wavBuf);
+        }
         const analysis = analyzePcmWav(wavBuf);
         const fit = evaluateDurationFit({
           generatedDurationMs: analysis.durationMs,
@@ -313,13 +465,33 @@ export async function synthesizeDubbingBatch(input: {
       }
     }
 
-    if (finalCue) updatedCues.push(finalCue);
+    if (finalCue) updatedCues[i] = finalCue;
     if (finalPath && finalCue?.generationId) {
       generatedPaths.set(finalCue.id, finalPath);
+      input.onCueReady?.(finalCue, finalPath);
     }
-    input.onProgress?.(i + 1, input.cues.length);
-  }
+    completedCount += 1;
+    input.onProgress?.(completedCount, input.cues.length);
+  };
 
+  const workerCount = Math.min(Math.max(1, input.concurrency ?? 1), Math.max(1, input.cues.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (!fatalError) {
+        const i = nextIndex;
+        if (i >= input.cues.length) break;
+        nextIndex += 1;
+        try {
+          await processCue(i);
+        } catch (err) {
+          fatalError ??= err;
+          break;
+        }
+      }
+    }),
+  );
+
+  if (fatalError) throw fatalError;
   return { cues: updatedCues, generatedPaths, runawayPrevented };
 }
 

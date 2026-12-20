@@ -1,15 +1,17 @@
 /**
  * Builds the native VoxPocket TTS runtime (VoxCPM.cpp `voxcpm_tts`) from its pinned upstream
- * commit plus Kator's reviewed Windows patch, with a private pipe protocol for CPU and Vulkan.
+ * commit plus Kator's reviewed Windows patch, with a private pipe protocol for CPU, Vulkan and
+ * CUDA.
  *
  * Every download (CMake, Ninja, nlohmann/json) is verified against `runtime-pins.mjs`; the patch
  * is verified against its pinned digest; the upstream checkout is verified to be the pinned
  * commit. Output goes to `build/runtime-deps/<target>/tools/voxpocket/<version>-<inputs hash>/`
  * with a metadata file recording every staged file's SHA-256, which packaging re-verifies.
  *
- * Requirements (Windows x64): Visual Studio 2022 with the C++ workload, and Git.
+ * Requirements (Windows x64): Visual Studio 2022 with the C++ workload, Git, and the NVIDIA CUDA
+ * Toolkit 13.x (CUDA_PATH). `--without-cuda` builds only CPU and Vulkan on machines without it.
  *
- *   node scripts/build-voxpocket-runtime.mjs [--force] [--jobs N]
+ *   node scripts/build-voxpocket-runtime.mjs [--force] [--jobs N] [--without-cuda]
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -26,6 +28,7 @@ import {
 } from './runtime-cache.mjs';
 import {
   cmakeBuild,
+  findCudaToolkit,
   findVcRuntime,
   findVcvars,
   isolatedStartupCheck,
@@ -51,6 +54,7 @@ if (target !== 'win32-x64') {
 }
 const pin = RUNTIME_TARGETS[target].voxpocketRuntime;
 const force = args.includes('--force');
+const cudaToolkit = args.includes('--without-cuda') ? null : findCudaToolkit();
 const jobs = Number(argValue('--jobs', String(Math.min(8, os.availableParallelism()))));
 
 const cacheRoot = path.join(repoRoot, 'build', 'runtime-deps', target);
@@ -59,7 +63,7 @@ const downloadsDir = path.join(cacheRoot, '_downloads');
 const workRoot = path.join(repoRoot, 'build', 'vox');
 const sourceDir = path.join(workRoot, 'src');
 
-/** Portable CPU code, no optional codecs or CUDA. */
+/** Portable CPU code, no optional codecs. Each variant adds its own backend. */
 const COMMON_CMAKE_ARGS = [
   '-G',
   'Ninja',
@@ -77,7 +81,6 @@ const COMMON_CMAKE_ARGS = [
   '-DGGML_FMA=ON',
   '-DGGML_F16C=ON',
   '-DGGML_BMI2=ON',
-  '-DVOXCPM_CUDA=OFF',
 ];
 const vulkanEnv = path.join(workRoot, 'vulkan-sdk');
 const vulkanInfo = path.join(workRoot, 'vulkan-info');
@@ -113,12 +116,22 @@ async function prepareVulkanSdk() {
   }
   return library;
 }
-const variants = ['cpu', 'vulkan'];
+const variants = ['cpu', 'vulkan', ...(cudaToolkit ? ['cuda'] : [])];
 const cmakeArgsRecord = {
-  cpu: COMMON_CMAKE_ARGS,
-  vulkan: [...COMMON_CMAKE_ARGS, '-DVOXCPM_VULKAN=ON'],
+  cpu: [...COMMON_CMAKE_ARGS, '-DVOXCPM_CUDA=OFF'],
+  vulkan: [...COMMON_CMAKE_ARGS, '-DVOXCPM_CUDA=OFF', '-DVOXCPM_VULKAN=ON'],
+  ...(cudaToolkit
+    ? {
+        // GTX 16 and RTX 20 series through RTX 50 series, plus PTX for newer GPUs.
+        cuda: [
+          ...COMMON_CMAKE_ARGS,
+          '-DVOXCPM_CUDA=ON',
+          '-DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;120-real;120-virtual',
+        ],
+      }
+    : {}),
 };
-const buildInputs = voxpocketBuildInputs(pin, cmakeArgsRecord);
+const buildInputs = voxpocketBuildInputs(pin, cmakeArgsRecord, cudaToolkit);
 const cacheDir = voxpocketCacheDirectory(cacheRoot, pin, buildInputs);
 
 async function prepareJsonSource() {
@@ -211,7 +224,12 @@ function buildVariant(variant, { vcvars, cmakeBin, ninjaDir, jsonSource }) {
         ]
       : [];
   return cmakeBuild({
-    extraPath: variant === 'vulkan' ? [path.join(vulkanLibrary, 'bin')] : [],
+    extraPath:
+      variant === 'vulkan'
+        ? [path.join(vulkanLibrary, 'bin')]
+        : variant === 'cuda'
+          ? [path.join(cudaToolkit.root, 'bin')]
+          : [],
     vcvars,
     cmakeBin,
     ninjaDir,
@@ -241,6 +259,7 @@ const REQUIRED_NOTICES = [
   'GGML-LICENSE.txt',
   'NLOHMANN-JSON-LICENSE.MIT.txt',
   'MINIAUDIO-LICENSE.txt',
+  ...(cudaToolkit ? ['NVIDIA-CUDA-LICENSE.txt'] : []),
 ];
 const existing = findPreparedVoxpocket(cacheRoot, { target, pin });
 if (
@@ -277,6 +296,14 @@ for (const variant of variants) {
   for (const [dll, source] of Object.entries(vcRuntime)) {
     fs.copyFileSync(source, path.join(variantDir, dll));
   }
+}
+if (cudaToolkit) {
+  // The CUDA runtime is linked statically; only cuBLAS is loaded as a DLL. Both files are
+  // distributable under Attachment A of the CUDA Toolkit EULA, which ships beside them.
+  for (const [dll, source] of Object.entries(cudaToolkit.dlls)) {
+    fs.copyFileSync(source, path.join(cacheDir, 'cuda', dll));
+  }
+  fs.copyFileSync(cudaToolkit.eula, path.join(cacheDir, 'NVIDIA-CUDA-LICENSE.txt'));
 }
 for (const [sourceRelative, stagedName] of pin.licenseFiles) {
   fs.copyFileSync(
@@ -335,6 +362,7 @@ const metadata = writeVoxpocketMetadata(cacheDir, {
   build: {
     builtAt: new Date().toISOString(),
     msvcVersion: msvcVersion(vcvars),
+    ...(cudaToolkit ? { cudaToolkitVersion: cudaToolkit.version } : {}),
   },
 });
 const verified = verifyPreparedVoxpocket(cacheDir, { target, pin });

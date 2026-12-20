@@ -21,6 +21,7 @@ import { parseGpuDevicesReport, selectWhisperVulkanDevice } from './gpu-selectio
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { mediaJobTimeoutMs } from './media-proxy.js';
 import { ocrPixelRegion, parseOcrRegion } from './ocr-region.js';
+import { ServerOperationError } from './project/project-manager.js';
 import { resolveRuntimeRoot, resolveRuntimeTool } from './runtime-tools.js';
 
 /**
@@ -165,11 +166,14 @@ export interface AsrTaskHandle {
 }
 
 export interface TtsWorkerRequest {
+  readonly onBackend?: ((backend: 'cuda' | 'vulkan' | 'cpu' | 'cpu-fallback') => void) | undefined;
   readonly assetId: string;
   readonly text: string;
   readonly modelPath: string;
   readonly referenceAudioPath?: string | null | undefined;
   readonly referenceText?: string | null | undefined;
+  readonly referenceOnly?: boolean;
+  readonly cfg?: number;
   readonly steps?: number | undefined;
   readonly confirmOutput?: (
     wavPath: string,
@@ -213,6 +217,8 @@ export interface LocalTaskSupervisorOptions {
    * runtime's `workers/voxpocket`, then `build/runtime-deps/.../tools/voxpocket/*`).
    */
   readonly voxpocketRuntimeRoots?: readonly string[] | undefined;
+  /** The separately installed CUDA voice worker, or null. Only set where that package can run. */
+  readonly installedCudaVoice?: (() => Promise<string | null>) | undefined;
   readonly ffmpegBin?: string | undefined;
   readonly ffprobeBin?: string | undefined;
   /** Test/development override prefix for the probe binary. */
@@ -608,9 +614,20 @@ export class LocalTaskSupervisor {
   readonly #whisperRuntimeRoots: readonly string[] | undefined;
   /** The Vulkan device chosen once per process; null means the CPU build. */
   readonly #voice = new VoiceSession();
-  #voiceGpuFailed = false;
-  #whisperGpu: Promise<{ readonly index: number; readonly voiceEligible: boolean } | null> | null =
-    null;
+  #cudaRetryAt = 0;
+  /** Set while the installed CUDA worker is being removed, so no new line starts it. */
+  #cudaRemoving = false;
+  readonly #installedCudaVoice: (() => Promise<string | null>) | undefined;
+  #voiceRetryAt = 0;
+  #probeRetryAt = 0;
+  #ttsBatchSlotDepth = 0;
+  #whisperGpu: Promise<{
+    readonly index: number;
+    readonly voiceEligible: boolean;
+    readonly parallelVoiceEligible: boolean;
+    readonly nvidia: boolean;
+    readonly cudaSupported: boolean;
+  } | null> | null = null;
   /** Set after a Vulkan transcription fails; later runs go straight to the CPU build. */
   #whisperVulkanFailed = false;
   readonly #voxpocketBin: string | undefined;
@@ -637,6 +654,7 @@ export class LocalTaskSupervisor {
     this.#voxpocketBin = options.voxpocketBin;
     this.#voxpocketPrefixArgs = options.voxpocketPrefixArgs ?? [];
     this.#voxpocketRuntimeRoots = options.voxpocketRuntimeRoots;
+    this.#installedCudaVoice = options.installedCudaVoice;
     this.#ffmpegBin = options.ffmpegBin;
     this.#ffprobeBin = options.ffprobeBin;
     this.#ffprobePrefixArgs = options.ffprobePrefixArgs ?? [];
@@ -923,6 +941,73 @@ export class LocalTaskSupervisor {
     return { ok: true, worker: { bin, prefixArgs: this.#voxpocketPrefixArgs } };
   }
 
+  /**
+   * Whether to offer the separate CUDA voice worker: this build has no CUDA worker of its own, its
+   * voice runtime can use one, and the selected GPU is a supported NVIDIA GPU.
+   */
+  async cudaVoiceOffered(): Promise<boolean> {
+    if (!this.#installedCudaVoice) return false;
+    const resolved = this.#tryResolveTtsWorker();
+    if (!resolved.ok) return false;
+    const { bin } = resolved.worker;
+    const root = path.dirname(path.dirname(bin));
+    if (
+      path.basename(path.dirname(bin)) !== 'cpu' ||
+      !isExistingFile(path.join(root, 'pipe-v1')) ||
+      isExecutableAvailable(path.join(root, 'cuda', path.basename(bin)))
+    )
+      return false;
+    const probe = this.#speechProbe();
+    const gpu = probe ? await this.#whisperGpuDevice(probe) : null;
+    return Boolean(gpu?.voiceEligible && gpu.cudaSupported);
+  }
+
+  /** Runs `remove` with the installed CUDA worker stopped. Refuses while it is generating. */
+  async removingCudaVoice<T>(bin: string, remove: () => Promise<T>): Promise<T> {
+    this.#cudaRemoving = true;
+    try {
+      if (!(await this.#voice.releaseExecutable(bin)))
+        throw new ServerOperationError(
+          'MODEL_BUSY',
+          'Wait for voice generation to finish, then remove NVIDIA acceleration.',
+          409,
+        );
+      return await remove();
+    } finally {
+      this.#cudaRemoving = false;
+    }
+  }
+
+  /**
+   * Acquires the shared media-job slot once for a multi-line dubbing TTS batch so
+   * `submitTts` calls within the batch can run concurrently on a multi-slot GPU pool
+   * while still excluding export/ASR/OCR contention.
+   */
+  async runTtsBatch<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (this.#ttsBatchSlotDepth > 0) return fn();
+    return withSharedMediaJobSlot(
+      async () => {
+        this.#ttsBatchSlotDepth += 1;
+        try {
+          return await fn();
+        } finally {
+          this.#ttsBatchSlotDepth -= 1;
+        }
+      },
+      { signal },
+    );
+  }
+
+  /**
+   * Returns the recommended batch TTS concurrency. Measured on RTX 3080 Laptop (8 GB VRAM):
+   * 1 CUDA worker already saturates GPU bandwidth (4 lines: 22.4 s @ ~2.6 GB VRAM vs 22.0 s
+   * @ ~6.5 GB VRAM for 2 workers, 1.02x), so single-GPU setups stay at 1 to preserve VRAM
+   * headroom and avoid contention.
+   */
+  async recommendedTtsBatchConcurrency(): Promise<number> {
+    return 1;
+  }
+
   async #runTtsTask(
     record: TaskRecord,
     request: TtsWorkerRequest,
@@ -930,10 +1015,12 @@ export class LocalTaskSupervisor {
   ): Promise<TtsTaskOutcome> {
     let outcome: TtsTaskOutcome;
     try {
-      const result = await withSharedMediaJobSlot(
-        () => this.#executeTtsWorker(record, request, worker),
-        { signal: record.controller.signal },
-      );
+      const result =
+        this.#ttsBatchSlotDepth > 0
+          ? await this.#executeTtsWorker(record, request, worker)
+          : await withSharedMediaJobSlot(() => this.#executeTtsWorker(record, request, worker), {
+              signal: record.controller.signal,
+            });
       if (result.kind === 'ok') {
         outcome = { ok: true, output: result.output };
       } else if (result.kind === 'cancelled') {
@@ -990,16 +1077,46 @@ export class LocalTaskSupervisor {
         path.basename(path.dirname(worker.bin)) === 'cpu' &&
         isExistingFile(path.join(root, 'pipe-v1'))
       ) {
+        const bundledCuda = path.join(root, 'cuda', path.basename(worker.bin));
+        const cuda = isExecutableAvailable(bundledCuda)
+          ? bundledCuda
+          : ((await this.#installedCudaVoice?.()) ?? bundledCuda);
         const vulkan = path.join(root, 'vulkan', path.basename(worker.bin));
+        const hasCuda = !this.#cudaRemoving && isExecutableAvailable(cuda);
+        const hasVulkan = isExecutableAvailable(vulkan);
+        const nowMs = this.#now().getTime();
         const probe =
-          !this.#voiceGpuFailed && isExecutableAvailable(vulkan) ? this.#speechProbe() : null;
+          (hasCuda && nowMs >= this.#cudaRetryAt) || (hasVulkan && nowMs >= this.#voiceRetryAt)
+            ? this.#speechProbe()
+            : null;
         const gpu = probe ? await this.#whisperGpuDevice(probe) : null;
-        for (const backend of gpu?.voiceEligible ? ['vulkan', 'cpu'] : ['cpu']) {
+        const backends: Array<'cuda' | 'vulkan' | 'cpu'> = [];
+        if (gpu?.voiceEligible && gpu.nvidia && hasCuda && nowMs >= this.#cudaRetryAt) {
+          backends.push('cuda');
+        }
+        if (gpu?.voiceEligible && hasVulkan && nowMs >= this.#voiceRetryAt) {
+          backends.push('vulkan');
+        }
+        backends.push('cpu');
+        for (const backend of backends) {
           if (cancellationRequested(record)) return { kind: 'cancelled' };
           const env = workerEnvironment();
+          if (request.referenceOnly) env['KATOR_REFERENCE_ONLY'] = '1';
           if (backend === 'vulkan') env['GGML_VK_VISIBLE_DEVICES'] = String(gpu?.index);
+          request.onBackend?.(
+            backend === 'cuda' || backend === 'vulkan'
+              ? backend
+              : this.#now().getTime() < this.#voiceRetryAt ||
+                  this.#now().getTime() < this.#probeRetryAt ||
+                  (hasCuda && !hasVulkan && this.#now().getTime() < this.#cudaRetryAt)
+                ? 'cpu-fallback'
+                : 'cpu',
+          );
+          const bin = backend === 'cuda' ? cuda : backend === 'vulkan' ? vulkan : worker.bin;
+          const maxConcurrency =
+            backend !== 'cpu' && gpu?.parallelVoiceEligible && request.text.length <= 160 ? 2 : 1;
           const code = await this.#voice.run({
-            bin: backend === 'cpu' ? worker.bin : vulkan,
+            bin,
             args: [
               ...worker.prefixArgs,
               '--model-path',
@@ -1011,7 +1128,7 @@ export class LocalTaskSupervisor {
               '--inference-timesteps',
               steps,
               '--cfg-value',
-              '2.0',
+              (request.cfg ?? 2).toFixed(1),
               '--text',
               'pipe',
               '--output',
@@ -1023,6 +1140,7 @@ export class LocalTaskSupervisor {
               request.referenceAudioPath ?? '',
               wavPath,
             ],
+            maxConcurrency,
             owner: record,
             env,
             timeout: timeoutMs,
@@ -1033,12 +1151,15 @@ export class LocalTaskSupervisor {
           if (code === -1) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
           if (code === 12 || backend === 'cpu')
             return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
-          this.#voiceGpuFailed = true;
+          // Retry on a later cue after transient GPU pressure, without reloading on every line.
+          if (backend === 'cuda') this.#cudaRetryAt = this.#now().getTime() + 60_000;
+          else this.#voiceRetryAt = this.#now().getTime() + 60_000;
           await fsp.rm(wavPath, { force: true });
         }
       } else {
         // Flags as accepted by VoxCPM.cpp's voxcpm_tts (see its --help) and used by the
-        // VoxPocket benchmark: CFG 2.0, CPU backend (GPU acceleration is not shipped yet).
+        // VoxPocket benchmark for legacy CPU-only workers.
+        request.onBackend?.('cpu');
         const args = [
           ...worker.prefixArgs,
           '--model-path',
@@ -1050,9 +1171,16 @@ export class LocalTaskSupervisor {
           '--inference-timesteps',
           steps,
           '--cfg-value',
-          '2.0',
+          (request.cfg ?? 2).toFixed(1),
           ...(request.referenceAudioPath && request.referenceText
-            ? ['--prompt-audio', request.referenceAudioPath, '--prompt-text', request.referenceText]
+            ? request.referenceOnly
+              ? ['--reference-audio', request.referenceAudioPath]
+              : [
+                  '--prompt-audio',
+                  request.referenceAudioPath,
+                  '--prompt-text',
+                  request.referenceText,
+                ]
             : []),
           '--text',
           request.text,
@@ -1262,7 +1390,17 @@ export class LocalTaskSupervisor {
   #whisperGpuDevice(worker: {
     readonly bin: string;
     readonly prefixArgs: readonly string[];
-  }): Promise<{ readonly index: number; readonly voiceEligible: boolean } | null> {
+  }): Promise<{
+    readonly index: number;
+    readonly voiceEligible: boolean;
+    readonly parallelVoiceEligible: boolean;
+    readonly nvidia: boolean;
+    readonly cudaSupported: boolean;
+  } | null> {
+    if (this.#probeRetryAt && this.#now().getTime() >= this.#probeRetryAt) {
+      this.#whisperGpu = null;
+      this.#probeRetryAt = 0;
+    }
     this.#whisperGpu ??= new Promise((resolve) => {
       execFile(
         worker.bin,
@@ -1276,6 +1414,7 @@ export class LocalTaskSupervisor {
         },
         (error, stdout) => {
           if (error) {
+            this.#probeRetryAt = this.#now().getTime() + 60_000;
             resolve(null);
             return;
           }
@@ -1286,6 +1425,11 @@ export class LocalTaskSupervisor {
                   index: device.index,
                   voiceEligible:
                     device.kind === 'discrete' && device.deviceLocalBytes >= 4 * 1024 ** 3,
+                  parallelVoiceEligible:
+                    device.kind === 'discrete' && device.deviceLocalBytes >= 7.5 * 1024 ** 3,
+                  nvidia: /nvidia/i.test(device.name),
+                  // CUDA 13 starts at Turing; GTX 10 series and older have no kernels in the build.
+                  cudaSupported: /nvidia.*\b(?:RTX|GTX 16\d\d)\b/i.test(device.name),
                 }
               : null,
           );

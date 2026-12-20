@@ -1,3 +1,4 @@
+import { inspectSpeech } from './speech-quality.js';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -85,7 +86,11 @@ async function writeIndexAtomic(
   await fsp.rename(tmp, target);
 }
 
-async function transcodeToReferenceWav(inputPath: string, outputPath: string): Promise<void> {
+async function transcodeToReferenceWav(
+  inputPath: string,
+  outputPath: string,
+  clean = false,
+): Promise<void> {
   const ffmpeg = resolveRuntimeTool('ffmpeg') ?? 'ffmpeg';
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
@@ -102,7 +107,9 @@ async function transcodeToReferenceWav(inputPath: string, outputPath: string): P
         '-ar',
         '24000',
         '-af',
-        'silenceremove=start_periods=1:start_threshold=-45dB:detection=peak,areverse,silenceremove=start_periods=1:start_threshold=-45dB:detection=peak,areverse',
+        clean
+          ? 'highpass=f=75,afftdn=nf=-40:nr=22:tn=1,agate=threshold=0.015:ratio=3:attack=3:release=90'
+          : 'silenceremove=start_periods=1:start_threshold=-45dB:detection=peak,areverse,silenceremove=start_periods=1:start_threshold=-45dB:detection=peak,areverse',
         '-c:a',
         'pcm_s16le',
         outputPath,
@@ -130,7 +137,36 @@ async function transcodeToReferenceWav(inputPath: string, outputPath: string): P
 
 export async function listUserVoicePresets(stateDir: string): Promise<readonly UserVoicePreset[]> {
   const items = await readIndex(stateDir);
-  return items.filter((item) => fs.existsSync(path.join(voicesDir(stateDir), `${item.id}.wav`)));
+  const available: UserVoicePreset[] = [];
+  for (const item of items) {
+    const file = wavPathFor(stateDir, item.id);
+    try {
+      const stat = await fsp.stat(file);
+      if (!stat.isFile() || stat.size > MAX_USER_VOICE_BYTES) continue;
+      const wav = await fsp.readFile(file);
+      const info = validateWavBuffer(wav);
+      const { issue } = inspectSpeech(wav, info.sampleRate, item.referenceText.length);
+      const pace = (item.referenceText.replace(/\s/g, '').length * 1000) / info.durationMs;
+      const assessment =
+        issue === 'clipped'
+          ? 'Clipping detected'
+          : issue === 'silent'
+            ? 'Too quiet'
+            : issue === 'tone'
+              ? 'Persistent tone'
+              : issue === 'repetition'
+                ? 'Check recording'
+                : info.durationMs < 3000
+                  ? 'Try a longer clip'
+                  : pace > 20 || pace < 5
+                    ? 'Check pace and transcript'
+                    : 'Levels checked';
+      available.push({ ...item, assessment });
+    } catch {
+      continue;
+    }
+  }
+  return available;
 }
 
 export async function resolveUserVoicePreset(
@@ -152,6 +188,48 @@ export async function resolveUserVoicePreset(
   };
 }
 
+// Presets are immutable. Keep preview audio untouched and reuse one cleaned prompt
+// per preset so the persistent worker can also reuse its audio features.
+function promptPath(source: string) {
+  return source + '.prompt-v1.wav';
+}
+
+export async function resolveUserVoiceForSynthesis(
+  voiceId: string,
+  stateDir: string,
+): Promise<ResolvedUserVoicePreset | null> {
+  const original = await resolveUserVoicePreset(voiceId, stateDir);
+  if (!original) return null;
+  const target = promptPath(original.audioPath);
+  const temp = target + '.' + randomBytes(8).toString('hex') + '.wav';
+  try {
+    const source = await fsp.stat(original.audioPath);
+    const cached = await fsp.lstat(target).catch(() => null);
+    if (cached?.isFile() && cached.mtimeMs >= source.mtimeMs) {
+      validateWavBuffer(await fsp.readFile(target));
+    } else {
+      await transcodeToReferenceWav(original.audioPath, temp, true);
+      const data = await fsp.readFile(temp);
+      const info = validateWavBuffer(data);
+      // Avoid attenuating quiet recordings into an unusable conditioning signal.
+      const start = data.indexOf('data') + 8;
+      let peak = 0;
+      for (let i = start; i + 1 < data.length; i += 2)
+        peak = Math.max(peak, Math.abs(data.readInt16LE(i)));
+      if (peak < 1000 || Math.abs(info.durationMs - original.preset.durationMs) > 50)
+        return original;
+      if (!fs.existsSync(original.audioPath)) return null;
+      await fsp.rename(temp, target);
+    }
+    return { ...original, audioPath: target };
+  } catch {
+    // An unavailable filter must not make an authorized preset unusable.
+    return original;
+  } finally {
+    await fsp.rm(temp, { force: true }).catch(() => undefined);
+  }
+}
+
 export async function deleteUserVoicePreset(stateDir: string, voiceId: string): Promise<boolean> {
   if (!USER_VOICE_ID_PATTERN.test(voiceId)) return false;
   const items = await readIndex(stateDir);
@@ -160,6 +238,7 @@ export async function deleteUserVoicePreset(stateDir: string, voiceId: string): 
   const existed = next.length !== items.length || fs.existsSync(audioPath);
   if (!existed) return false;
   await fsp.rm(audioPath, { force: true }).catch(() => undefined);
+  await fsp.rm(promptPath(audioPath), { force: true });
   await writeIndexAtomic(stateDir, next);
   return true;
 }

@@ -253,8 +253,7 @@ function verifyPreparedNativeBuild(cacheDir, { tool, label, variants, required, 
         };
       }
     }
-    // Only shipped variants may be packaged; an older build with other variants (such as the
-    // evaluated CUDA build and its cuBLAS DLLs) is not reused.
+    // Only shipped variants may be packaged; a build with any other variant is not reused.
     const unshipped = Object.keys(files).find((file) => {
       const folder = file.includes('/') ? file.slice(0, file.indexOf('/')) : null;
       return folder !== null && !variants.includes(folder);
@@ -309,7 +308,7 @@ function findPreparedNativeBuild(cacheRoot, options) {
 
 export const VOXPOCKET_TOOL = 'voxpocket';
 /** Build variants, each in its own folder. CPU is required. */
-export const VOXPOCKET_VARIANTS = /** @type {const} */ (['cpu', 'vulkan']);
+export const VOXPOCKET_VARIANTS = /** @type {const} */ (['cpu', 'vulkan', 'cuda']);
 const voxpocketOptions = {
   tool: VOXPOCKET_TOOL,
   label: 'VoxPocket',
@@ -317,13 +316,14 @@ const voxpocketOptions = {
   required: ['cpu'],
 };
 
-export function voxpocketBuildInputs(pin, cmakeArgs) {
+export function voxpocketBuildInputs(pin, cmakeArgs, cudaToolkit = null) {
   return {
     upstreamCommit: pin.upstreamCommit,
     patchSha256: pin.patchSha256,
     jsonSha256: pin.jsonTarball.sha256,
     cmakeSha256: pin.buildTools.cmake.sha256,
     ninjaSha256: pin.buildTools.ninja.sha256,
+    ...(cudaToolkit ? { cudaToolkitVersion: cudaToolkit.version } : {}),
     cmakeArgs,
   };
 }
@@ -348,6 +348,23 @@ export function verifyPreparedVoxpocket(cacheDir, { target, pin }) {
 
 export function findPreparedVoxpocket(cacheRoot, { target, pin }) {
   return findPreparedNativeBuild(cacheRoot, { ...voxpocketOptions, target, pin });
+}
+
+/** A prepared VoxPocket build as packaged without its CUDA worker and NVIDIA files. */
+export function withoutCudaVariant(prepared) {
+  const { metadata } = prepared;
+  return {
+    ...prepared,
+    metadata: {
+      ...metadata,
+      variants: metadata.variants.filter((variant) => variant !== 'cuda'),
+      files: Object.fromEntries(
+        Object.entries(metadata.files).filter(
+          ([file]) => !file.startsWith('cuda/') && file !== 'NVIDIA-CUDA-LICENSE.txt',
+        ),
+      ),
+    },
+  };
 }
 
 /**

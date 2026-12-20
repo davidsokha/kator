@@ -1,12 +1,39 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createReadStream } from 'node:fs';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createInflateRaw } from 'node:zlib';
 import type { LocalModelArtifact, LocalModelPackage } from '@kator/contracts';
 
 const whisper =
   'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin';
 
-async function request(source: string, offset: number, signal: AbortSignal) {
+/**
+ * One deflated file inside a published zip archive, fetched by its pinned byte range. The artifact's
+ * own SHA-256 verifies the result, so a changed archive can never install.
+ */
+export interface ArchiveMember {
+  readonly archive: string;
+  readonly archiveBytes: number;
+  readonly start: number;
+  readonly compressedBytes: number;
+}
+export type DownloadSource = string | ArchiveMember;
+
+const NVIDIA_HOST = 'developer.download.nvidia.com';
+function allowedHost(hostname: string, source: string) {
+  // A download may only move between hosts of the service it started at.
+  if (new URL(source).hostname === NVIDIA_HOST) return hostname === NVIDIA_HOST;
+  return (
+    hostname === 'huggingface.co' ||
+    hostname.endsWith('.huggingface.co') ||
+    hostname.endsWith('.hf.co')
+  );
+}
+
+async function request(source: string, range: string | null, signal: AbortSignal) {
   let url = new URL(source);
   for (let i = 0; i < 6; i++) {
     if (
@@ -14,11 +41,7 @@ async function request(source: string, offset: number, signal: AbortSignal) {
       url.port ||
       url.username ||
       url.password ||
-      !(
-        url.hostname === 'huggingface.co' ||
-        url.hostname.endsWith('.huggingface.co') ||
-        url.hostname.endsWith('.hf.co')
-      )
+      !allowedHost(url.hostname, source)
     )
       throw Error();
     const response = await fetch(url, {
@@ -27,7 +50,7 @@ async function request(source: string, offset: number, signal: AbortSignal) {
       credentials: 'omit',
       headers: {
         'accept-encoding': 'identity',
-        ...(offset ? { Range: 'bytes=' + offset + '-' } : {}),
+        ...(range ? { Range: range } : {}),
       },
     });
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
@@ -43,11 +66,49 @@ const rec =
   'https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/';
 const sense =
   'https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/';
-const sources: Partial<Record<LocalModelPackage['id'], Record<string, string>>> = {
+export type DownloadSources = Partial<
+  Record<LocalModelPackage['id'], Record<string, DownloadSource>>
+>;
+const cudaVoice =
+  'https://huggingface.co/kator-app/kator-cuda-voice-worker/resolve/104af44b767150d64b6b723c7b918ad82e8fc42a/';
+// NVIDIA's own redistributable archive for CUDA Toolkit 13.2.1. Kator does not host these files.
+const cublas = {
+  archive:
+    'https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.4.0.1-archive.zip',
+  archiveBytes: 388_161_049,
+};
+const sources: DownloadSources = {
   'whisper-large-v3-turbo': { 'ggml-large-v3-turbo-q5_0.bin': whisper },
+  htdemucs: {
+    'htdemucs_ft_vocals.onnx':
+      'https://huggingface.co/StemSplitio/htdemucs-ft-vocals-onnx/resolve/main/htdemucs_ft_vocals.onnx',
+  },
+  voxcpm2: {
+    'voxcpm2-Q8_0.gguf':
+      'https://huggingface.co/kator-app/VoxCPM2-GGUF/resolve/c473db762d5bcc662433b371e5a39dcd3165081e/voxcpm2-Q8_0.gguf',
+  },
   'voxpocket-v6.3': {
     'voxpocket-v6.3-Q8_0.gguf':
       'https://huggingface.co/kator-app/VoxPocket-Khmer-GGUF/resolve/946842acf454d8b033f4b6a71e8f64a5c0252bc1/voxpocket-v6.3-Q8_0.gguf',
+  },
+  'voxpocket-cuda': {
+    ...Object.fromEntries(
+      [
+        'voxcpm_tts.exe',
+        'msvcp140.dll',
+        'vcomp140.dll',
+        'vcruntime140.dll',
+        'vcruntime140_1.dll',
+        'NVIDIA-CUDA-LICENSE.txt',
+        'VOXPOCKET-LICENSE.Apache-2.0',
+        'VOXPOCKET-NOTICE',
+        'GGML-LICENSE.txt',
+        'NLOHMANN-JSON-LICENSE.MIT.txt',
+        'MINIAUDIO-LICENSE.txt',
+      ].map((file) => [file, cudaVoice + file]),
+    ),
+    'cublas64_13.dll': { ...cublas, start: 16_125, compressedBytes: 47_543_861 },
+    'cublasLt64_13.dll': { ...cublas, start: 47_560_083, compressedBytes: 340_322_914 },
   },
   'sensevoice-small': {
     'model.int8.onnx': sense + 'model.int8.onnx',
@@ -60,8 +121,8 @@ const sources: Partial<Record<LocalModelPackage['id'], Record<string, string>>> 
     'v6_small_rec/dict.txt': rec + 'inference.yml',
   },
 };
-export function canDownload(model: LocalModelPackage) {
-  const files = sources[model.id];
+export function canDownload(model: LocalModelPackage, from: DownloadSources = sources) {
+  const files = from[model.id];
   return (
     model.installable &&
     (model.distribution === 'cleared' ||
@@ -92,9 +153,13 @@ function dictionary(input: string) {
   );
 }
 
-export async function downloadPackage(root: string, model: LocalModelPackage) {
-  if (!canDownload(model)) throw Error();
-  const files = sources[model.id]!;
+export async function downloadPackage(
+  root: string,
+  model: LocalModelPackage,
+  from: DownloadSources = sources,
+) {
+  if (!canDownload(model, from)) throw Error();
+  const files = from[model.id]!;
   const dir = path.join(
     root,
     model.id === 'whisper-large-v3-turbo'
@@ -122,7 +187,8 @@ export async function downloadPackage(root: string, model: LocalModelPackage) {
     await fs.mkdir(parent, { recursive: true, mode: 0o700 });
     if (!(await fs.lstat(parent)).isDirectory()) throw Error();
     const source = files[artifact.relativePath]!;
-    if (source.endsWith('/inference.yml')) {
+    if (typeof source !== 'string') await fetchMember(file, artifact, source);
+    else if (source.endsWith('/inference.yml')) {
       const yaml = path.join(dir, config.relativePath);
       await fetchFile(yaml, config, source);
       const bytes = await fs.readFile(yaml);
@@ -143,7 +209,57 @@ export async function downloadPackage(root: string, model: LocalModelPackage) {
   }
   return dir;
 }
-async function fetchFile(file: string, artifact: LocalModelArtifact, source: string) {
+/** Largest temporary file beyond the package itself that a download needs. */
+export function downloadOverheadBytes(model: LocalModelPackage, from: DownloadSources = sources) {
+  return Math.max(
+    0,
+    ...Object.values(from[model.id] ?? {}).map((source) =>
+      typeof source === 'string' ? 0 : source.compressedBytes,
+    ),
+  );
+}
+
+async function fetchMember(file: string, artifact: LocalModelArtifact, source: ArchiveMember) {
+  const existing = await fs.lstat(file).catch(() => null);
+  if (existing?.isFile() && existing.nlink === 1 && existing.size === artifact.bytes) return;
+  if (existing) await fs.unlink(file);
+  const packed = file + '.deflate';
+  await fetchFile(packed, { bytes: source.compressedBytes }, source.archive, source);
+  const partial = file + '.partial';
+  await fs.rm(partial, { force: true });
+  let bytes = 0;
+  const handle = await fs.open(partial, 'wx', 0o600);
+  try {
+    await pipeline(
+      createReadStream(packed),
+      createInflateRaw(),
+      new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          bytes += chunk.length;
+          // Bounded: a wrong stream must not fill the disk.
+          callback(bytes > artifact.bytes ? Error() : null, chunk);
+        },
+      }),
+      handle.createWriteStream(),
+    );
+    if (bytes !== artifact.bytes) throw Error();
+    await fs.rename(partial, file);
+  } catch (error) {
+    await fs.rm(partial, { force: true });
+    throw error;
+  } finally {
+    await handle.close().catch(() => undefined);
+    // Finished or unusable either way; only an interrupted transfer is worth resuming.
+    await fs.rm(packed, { force: true });
+  }
+}
+
+async function fetchFile(
+  file: string,
+  artifact: Pick<LocalModelArtifact, 'bytes'>,
+  source: string,
+  member?: ArchiveMember,
+) {
   const existing = await fs.lstat(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
     return null;
@@ -155,18 +271,24 @@ async function fetchFile(file: string, artifact: LocalModelArtifact, source: str
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30 * 60_000);
   try {
-    const response = await request(source, offset, controller.signal);
+    const start = member?.start ?? 0;
+    const total = member?.archiveBytes ?? artifact.bytes;
+    const last = start + artifact.bytes - 1;
+    const response = await request(
+      source,
+      member ? `bytes=${start + offset}-${last}` : offset ? `bytes=${offset}-` : null,
+      controller.signal,
+    );
     if (
       !response.body ||
       (response.headers.get('content-encoding') &&
         !['identity'].includes(response.headers.get('content-encoding')!))
     )
       throw Error();
-    if (response.status === 200) offset = 0;
+    if (response.status === 200 && !member) offset = 0;
     else if (
       response.status !== 206 ||
-      response.headers.get('content-range') !==
-        'bytes ' + offset + '-' + (artifact.bytes - 1) + '/' + artifact.bytes
+      response.headers.get('content-range') !== `bytes ${start + offset}-${last}/${total}`
     )
       throw Error();
     const length = response.headers.get('content-length');

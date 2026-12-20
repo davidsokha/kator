@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   findPreparedVoxpocket,
+  withoutCudaVariant,
   findPreparedWhisper,
   sha256File,
   toolCacheDirectory,
@@ -68,6 +69,8 @@ const target = argValue(
 );
 const outDir = path.resolve(argValue('--out', path.join(repoRoot, 'build', 'runtime')));
 const allowMissingTools = args.includes('--allow-missing-tools');
+/** Leaves the CUDA voice worker out; users can install it later as a separate package. */
+const withoutCuda = args.includes('--without-cuda');
 const ffmpegDirArg = argValue('--ffmpeg-dir', '');
 const voxpocketBinArg = argValue('--voxpocket-bin', process.env['KATOR_VOXPOCKET_BINARY'] ?? '');
 const sherpaDllArg = argValue('--sherpa-dll', process.env['KATOR_SHERPA_ONNX_DLL'] ?? '');
@@ -535,16 +538,22 @@ function stagePreparedNativeBuild(prepared, rootRelative, label) {
 }
 
 /**
- * Bundles the verified CPU build from scripts/build-voxpocket-runtime.mjs into
+ * Bundles the verified CPU, Vulkan and CUDA builds from scripts/build-voxpocket-runtime.mjs into
  * workers/voxpocket/.
  */
 function stagePreparedVoxpocket(pin) {
-  const prepared = findPreparedVoxpocket(cacheRoot, { target, pin });
+  const found = findPreparedVoxpocket(cacheRoot, { target, pin });
+  const prepared = found && withoutCuda ? withoutCudaVariant(found) : found;
   if (!prepared) {
     console.warn(
       `Warning: packaging without the native VoxPocket runtime; run "node scripts/build-voxpocket-runtime.mjs" first (or pass --voxpocket-bin).`,
     );
     return null;
+  }
+  if (!withoutCuda && !prepared.metadata.variants.includes('cuda')) {
+    console.warn(
+      'Warning: the packaged voice runtime has no CUDA worker; NVIDIA GPUs will use Vulkan. Run "pnpm runtime:voxpocket" with the CUDA Toolkit 13.x installed to include it.',
+    );
   }
   const rootRelative = 'workers/voxpocket';
   const files = stagePreparedNativeBuild(prepared, rootRelative, 'VoxPocket');

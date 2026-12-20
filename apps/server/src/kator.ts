@@ -11,7 +11,7 @@ import {
   startLocalServer,
 } from './index.js';
 import { ProjectLibrary } from './project-library.js';
-import { LocalModelManager } from './local-models.js';
+import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
 import { LocalTaskSupervisor } from './local-tasks.js';
 import type { ProjectManager } from './project/project-manager.js';
 import {
@@ -168,6 +168,7 @@ async function main(): Promise<void> {
     ),
     ...(nativeGrantSecret ? { nativeGrantSecret } : {}),
   };
+  const localModels = new LocalModelManager({ modelsDir: path.join(stateDir, 'models') });
   const handle = await startLocalServer(
     serverConfig,
     manager
@@ -175,8 +176,15 @@ async function main(): Promise<void> {
       : undefined,
     {
       library,
-      localModels: new LocalModelManager({ modelsDir: path.join(stateDir, 'models') }),
-      localTasks: new LocalTaskSupervisor({ taskDir: path.join(stateDir, 'local-tasks') }),
+      localModels,
+      localTasks: new LocalTaskSupervisor({
+        taskDir: path.join(stateDir, 'local-tasks'),
+        ...(process.platform === 'win32' && process.arch === 'x64'
+          ? {
+              installedCudaVoice: () => localModels.installedFile(CUDA_VOICE_ID, CUDA_VOICE_BINARY),
+            }
+          : {}),
+      }),
       createSessionManager,
       onProjectOpened: (opened) => {
         if (desktopControl) return;

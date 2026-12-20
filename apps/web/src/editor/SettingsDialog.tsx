@@ -1,3 +1,4 @@
+import { ModelPicker } from './AgentChatPanel.js';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type {
   LocalModelPackage,
@@ -122,6 +123,8 @@ export interface AgentSettingsConfig {
   readonly onReasoningChange?: ((effort: string) => void) | undefined;
 }
 
+export type PreviewProxyMode = 'proxy' | 'original';
+
 export interface SettingsDialogProps {
   readonly open: boolean;
   readonly initialSection?: SettingsSectionId | undefined;
@@ -129,8 +132,11 @@ export interface SettingsDialogProps {
   readonly themePreference: ThemePreference;
   readonly resolvedTheme: ResolvedTheme;
   readonly onThemePreferenceChange: (preference: ThemePreference) => void;
+  readonly previewProxyMode?: PreviewProxyMode | undefined;
+  readonly onPreviewProxyModeChange?: ((mode: PreviewProxyMode) => void) | undefined;
   readonly localePreference?: LocalePreference | undefined;
   readonly onLocalePreferenceChange?: ((preference: LocalePreference) => void) | undefined;
+  readonly translationPicker?: import('./use-translation-model.js').TranslationModel;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly localAiApi?: LocalAiApi | undefined;
 }
@@ -155,8 +161,11 @@ export function SettingsDialog({
   themePreference,
   resolvedTheme,
   onThemePreferenceChange,
+  previewProxyMode = 'proxy',
+  onPreviewProxyModeChange,
   localePreference: localePreferenceProp,
   onLocalePreferenceChange: onLocalePreferenceChangeProp,
+  translationPicker,
   agentSettings,
   localAiApi,
 }: SettingsDialogProps) {
@@ -493,6 +502,32 @@ export function SettingsDialog({
                     />
                   </div>
                 </div>
+                {onPreviewProxyModeChange ? (
+                  <div className="kator-settings__group">
+                    <h4 className="kator-settings__group-title">Playback &amp; scrubbing</h4>
+                    <div className="kator-settings__row">
+                      <div className="kator-settings__row-copy">
+                        <span className="kator-settings__row-label">Preview quality</span>
+                        <span className="kator-muted">
+                          {previewProxyMode === 'proxy'
+                            ? 'Uses 540p preview proxies and scrub thumbnails for smooth editing.'
+                            : 'Plays and scrubs original media directly at full resolution.'}
+                        </span>
+                      </div>
+                      <Segmented
+                        ariaLabel="Preview quality"
+                        size="lg"
+                        fit="content"
+                        value={previewProxyMode}
+                        options={[
+                          { value: 'proxy' as const, label: 'Proxy (fast)' },
+                          { value: 'original' as const, label: 'Full quality' },
+                        ]}
+                        onChange={onPreviewProxyModeChange}
+                      />
+                    </div>
+                  </div>
+                ) : null}
               </section>
             ) : null}
 
@@ -563,6 +598,44 @@ export function SettingsDialog({
                         })}
                       </div>
                     </div>
+                    {agentSettings.onProviderChange && agentSettings.onModelChange && (
+                      <div className="kator-settings__group">
+                        <h4 className="kator-settings__group-title">
+                          {t('settings.providers.defaults')}
+                        </h4>
+                        <div className="kator-settings__row">
+                          <span className="kator-settings__row-label">
+                            {t('settings.providers.agentGroup')}
+                          </span>
+                          <ModelPicker
+                            provider={provider}
+                            providerOptions={agentSettings.providerOptions}
+                            model={agentSettings.model}
+                            modelOptions={agentSettings.modelOptions}
+                            reasoningEffort={agentSettings.reasoningEffort}
+                            onProviderChange={agentSettings.onProviderChange}
+                            onModelChange={agentSettings.onModelChange}
+                            onReasoningChange={agentSettings.onReasoningChange}
+                            isRunning={agentLocked}
+                          />
+                        </div>
+                        {translationPicker && (
+                          <div className="kator-settings__row">
+                            <span className="kator-settings__row-label">
+                              {t('settings.providers.translation')}
+                            </span>
+                            <ModelPicker
+                              {...translationPicker}
+                              isRunning={agentLocked}
+                              hint={t('settings.providers.translationHint')}
+                            />
+                          </div>
+                        )}
+                        <p className="kator-settings__hint">
+                          {t('settings.providers.defaultsHint')}
+                        </p>
+                      </div>
+                    )}
                     {agentSettings.busyReason ? (
                       <Notice tone="warning">{agentSettings.busyReason}</Notice>
                     ) : null}
@@ -752,6 +825,11 @@ export function SettingsDialog({
                                   {t('settings.localAi.unresolvedRights')}
                                 </span>
                               ) : null}
+                              {pkg.id === 'voxpocket-cuda' ? (
+                                <span className="kator-settings__hint">
+                                  {t('settings.localAi.cudaVoiceHint')}
+                                </span>
+                              ) : null}
                               {status.problem ? (
                                 <span className="kator-local-model__problem" role="status">
                                   {status.problem}
@@ -805,18 +883,15 @@ export function SettingsDialog({
                                   {t('settings.localAi.removeFilesBtn')}
                                 </Button>
                               ) : null}
-                              {canInstall &&
-                              [
-                                'whisper-large-v3-turbo',
-                                'sensevoice-small',
-                                'pp-ocrv6-small',
-                                'voxpocket-v6.3',
-                              ].includes(pkg.id) &&
-                              localAiApi?.downloadModel ? (
+                              {canInstall && status.downloadable && localAiApi?.downloadModel ? (
                                 <Button
                                   size="sm"
                                   variant="secondary"
-                                  data-agent-confirm="Downloads this model from Hugging Face and installs it locally"
+                                  data-agent-confirm={
+                                    pkg.id === 'voxpocket-cuda'
+                                      ? 'Downloads this package from Hugging Face and NVIDIA and installs it locally'
+                                      : 'Downloads this model from Hugging Face and installs it locally'
+                                  }
                                   disabled={Boolean(modelBusy)}
                                   onClick={() =>
                                     void runModelAction(
@@ -826,9 +901,12 @@ export function SettingsDialog({
                                     )
                                   }
                                 >
-                                  {t('settings.localAi.downloadModel', {
-                                    size: formatDiskBytes(pkg.totalBytes),
-                                  })}
+                                  {t(
+                                    pkg.id === 'voxpocket-cuda'
+                                      ? 'settings.localAi.downloadCudaVoice'
+                                      : 'settings.localAi.downloadModel',
+                                    { size: formatDiskBytes(pkg.downloadBytes ?? pkg.totalBytes) },
+                                  )}
                                 </Button>
                               ) : null}
                               {canInstall ? (

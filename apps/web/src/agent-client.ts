@@ -547,13 +547,49 @@ export class KatorAgentRpcClient {
   }
 
   /** Generates standalone Khmer speech via the supervised VoxPocket runtime. */
-  generateKhmerSpeech(input: {
-    readonly text: string;
-    readonly referenceAudioPath: string;
-    readonly referenceText: string;
-    readonly referenceAuthorized: boolean;
-  }): Promise<{ readonly generation: TtsGenerationResult }> {
-    return this.request('POST', '/api/local-ai/tts/generate', input);
+  async generateKhmerSpeech(
+    input: {
+      readonly quality?: import('@kator/contracts').SpeechQuality;
+      readonly text: string;
+      readonly voicePresetId?: string | undefined;
+      readonly referenceAudioPath?: string | undefined;
+      readonly referenceText?: string | undefined;
+      readonly referenceAuthorized?: boolean | undefined;
+    },
+    options?: {
+      signal: AbortSignal;
+      onProgress: (p: import('@kator/contracts').TtsProgress) => void;
+    },
+  ): Promise<{ readonly generation: TtsGenerationResult }> {
+    const endpoint = '/api/local-ai/tts/generate';
+    if (!options) return this.request('POST', endpoint, input);
+    const response = await fetch(this.conn.baseUrl + endpoint, {
+      method: 'POST',
+      signal: options.signal,
+      headers: {
+        authorization: 'Bearer ' + this.conn.capabilityToken,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ ...input, stream: true }),
+    });
+    if (!response.body) throw new Error('Missing speech response');
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      pending += value ?? '';
+      const lines = pending.split('\n');
+      pending = lines.pop() ?? '';
+      if (done && pending) lines.push(pending);
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event.error) throw new KatorRpcError(event.error, response.status, event.error);
+        if (event.progress) options.onProgress(event.progress);
+        if (event.generation) return { generation: event.generation };
+      }
+      if (done) throw new Error('Incomplete speech response');
+    }
   }
 
   /** Loopback URL for previewing or downloading a generated WAV. */

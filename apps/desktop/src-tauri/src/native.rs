@@ -145,6 +145,33 @@ pub async fn pick_subtitle_file(
 }
 
 #[tauri::command]
+pub async fn pick_export_file(
+    app: AppHandle,
+    title: String,
+    filename: String,
+) -> Result<Option<(String, String)>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter("MP4", &["mp4"])
+        .set_file_name(filename)
+        .blocking_save_file();
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|error| error.to_string())?;
+    let folder = path.parent().ok_or("Missing export folder")?;
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Invalid export filename")?;
+    let directory = path_string(folder);
+    register_selected(&app, std::slice::from_ref(&directory))?;
+    Ok(Some((directory, name.to_owned())))
+}
+
+#[tauri::command]
 pub async fn pick_project_folder(
     app: AppHandle,
     title: Option<String>,

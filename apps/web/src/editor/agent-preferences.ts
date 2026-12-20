@@ -1,6 +1,7 @@
 import type { ProviderKind } from '@kator/contracts';
 
 const STORAGE_KEY = 'kator.agent.preferences';
+export const TRANSLATION_KEY = 'kator.translation.preferences';
 const PROVIDER_KINDS: readonly ProviderKind[] = ['mock', 'codex', 'claude'];
 const REASONING_ID_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
 
@@ -33,10 +34,13 @@ function readStringMap(
 }
 
 /** The provider, model and reasoning chosen per provider, kept locally like other view prefs. */
-export function readAgentPreferences(storage: Storage | null = safeStorage()): AgentPreferences {
+export function readAgentPreferences(
+  storage: Storage | null = safeStorage(),
+  key: typeof STORAGE_KEY | typeof TRANSLATION_KEY = STORAGE_KEY,
+): AgentPreferences {
   if (!storage) return defaultAgentPreferences();
   try {
-    const raw: unknown = JSON.parse(storage.getItem(STORAGE_KEY) ?? 'null');
+    const raw: unknown = JSON.parse(storage.getItem(key) ?? 'null');
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultAgentPreferences();
     const record = raw as Record<string, unknown>;
     const models = readStringMap(record['models'], (text) =>
@@ -58,10 +62,11 @@ export function readAgentPreferences(storage: Storage | null = safeStorage()): A
 export function saveAgentPreferences(
   preferences: AgentPreferences,
   storage: Storage | null = safeStorage(),
+  key: typeof STORAGE_KEY | typeof TRANSLATION_KEY = STORAGE_KEY,
 ): void {
   if (!storage) return;
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(preferences));
+    storage.setItem(key, JSON.stringify(preferences));
   } catch {
     // Storage can be unavailable (private window); the choice still applies for now.
   }

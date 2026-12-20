@@ -97,7 +97,8 @@ jobs:
       - name: Prepare pinned runtime tools
         run: pnpm runtime:tools
       - name: Build pinned speech runtimes
-        run: pnpm runtime:whisper && pnpm runtime:voxpocket
+        # Hosted runners have no CUDA Toolkit, so this installer uses Vulkan on NVIDIA GPUs.
+        run: pnpm runtime:whisper && node scripts/build-voxpocket-runtime.mjs --without-cuda
       - name: Build Windows installer
         env:
           KATOR_CI_OCR_CACHE: ${{ steps.pins.outputs.ocr }}

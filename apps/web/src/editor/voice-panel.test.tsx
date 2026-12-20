@@ -1,10 +1,21 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { VoicePanel, type VoiceGenerationApi } from './VoicePanel.js';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  resetPersistedVoicePanelState,
+  VoicePanel,
+  type VoiceGenerationApi,
+} from './VoicePanel.js';
+
+beforeAll(() => {
+  Element.prototype.getAnimations = () => [];
+  HTMLElement.prototype.showPopover = function () {};
+  HTMLElement.prototype.hidePopover = function () {};
+});
 
 afterEach(() => {
   cleanup();
+  resetPersistedVoicePanelState();
   localStorage.clear();
 });
 
@@ -70,9 +81,14 @@ describe('VoicePanel', () => {
     const view = render(<VoicePanel api={api} />);
 
     const textInput = await screen.findByLabelText('Khmer text to synthesize');
+    const generateBtn = screen.getByRole('button', { name: 'Generate speech' });
+
+    // Switch to Custom WAV reference to verify manual authorization enforcement
+    fireEvent.click(screen.getByRole('combobox', { name: 'Khmer voice' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Custom WAV reference…', hidden: true }));
+
     const refPath = screen.getByLabelText('Reference audio path');
     const refText = screen.getByLabelText('Reference audio transcript');
-    const generateBtn = screen.getByRole('button', { name: 'Generate speech' });
 
     fireEvent.change(textInput, { target: { value: 'សួស្តីកម្ពុជា' } });
     fireEvent.input(refPath, { target: { value: 'C:\\voices\\ref.wav' } });
@@ -87,12 +103,15 @@ describe('VoicePanel', () => {
     fireEvent.click(generateBtn);
 
     await waitFor(() => {
-      expect(api.generate).toHaveBeenCalledWith({
-        text: 'សួស្តីកម្ពុជា',
-        referenceAudioPath: 'C:\\voices\\ref.wav',
-        referenceText: 'សួស្តី',
-        referenceAuthorized: true,
-      });
+      expect(api.generate).toHaveBeenCalledWith(
+        {
+          text: 'សួស្តីកម្ពុជា',
+          referenceAudioPath: 'C:\\voices\\ref.wav',
+          referenceText: 'សួស្តី',
+          referenceAuthorized: true,
+        },
+        expect.objectContaining({ signal: expect.anything() }),
+      );
     });
 
     expect(await screen.findByLabelText('Generated Khmer voice preview')).toBeTruthy();
@@ -106,6 +125,34 @@ describe('VoicePanel', () => {
     );
 
     view.unmount();
+    // Persisted audio survives tab unmount until replaced or reset
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    resetPersistedVoicePanelState();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:kator/take-1');
   });
+});
+
+it('shows worker progress and cancels the current speech request', async () => {
+  let stopped = false;
+  const api = createApi({
+    generate: (_input, { signal, onProgress }) =>
+      new Promise((_resolve, reject) => {
+        onProgress({ stage: 'synthesizing', backend: 'cuda' });
+        signal.addEventListener('abort', () => {
+          stopped = true;
+          reject(signal.reason);
+        });
+      }),
+  });
+  render(<VoicePanel api={api} />);
+  fireEvent.change(await screen.findByLabelText('Khmer text to synthesize'), {
+    target: { value: 'សួស្តី' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Generate speech' }));
+  expect(await screen.findByText(/GPU \(CUDA\)/)).toBeTruthy();
+  expect(screen.getByRole('progressbar', { name: 'Speech generation' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await screen.findByRole('button', { name: 'Generate speech' });
+  expect(stopped).toBe(true);
+  expect(api.fetchOutput).not.toHaveBeenCalled();
 });

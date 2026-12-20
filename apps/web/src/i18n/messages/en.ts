@@ -197,6 +197,8 @@ export const EN_MESSAGES = {
   'import.actionCount.other': 'Import {count} files',
   'import.unreadable.one': 'Not imported, because Kator could not read it: {names}.',
   'import.unreadable.other': 'Not imported, because Kator could not read them: {names}.',
+  'export.invalidFilename':
+    'Choose a shorter MP4 name using letters, numbers, spaces, dots, hyphens or underscores.',
   'export.title': 'Export MP4',
   'export.cancelExport': 'Cancel Export',
   'export.emptyTimeline': 'Add media to the timeline to export.',
@@ -225,6 +227,7 @@ export const EN_MESSAGES = {
   'export.minutesAndSeconds': 'Minutes and seconds',
   'export.picture': 'Picture',
   'export.verticalTag': ' · 9:16 Vertical',
+  'export.duration': 'Duration',
   'export.timeline': 'Timeline',
   'export.sound': 'Sound',
   'export.soundIncluded': 'Included',
@@ -1061,6 +1064,8 @@ export const EN_MESSAGES = {
   'settings.localAi.modelsGroup': 'Models',
   'settings.localAi.unresolvedRights':
     'Not available for installation while distribution rights are unresolved.',
+  'settings.localAi.cudaVoiceHint':
+    'Optional. Generates Khmer voice faster on this NVIDIA GPU. Without it, Kator uses Vulkan or the CPU.',
   'settings.localAi.verifyingFiles': 'Verifying installed files.',
   'settings.localAi.installingFiles': 'Installing and verifying.',
   'settings.localAi.status.installed': 'Installed',
@@ -1076,6 +1081,7 @@ export const EN_MESSAGES = {
   'settings.localAi.removeBtn': 'Remove…',
   'settings.localAi.removeFilesBtn': 'Remove files…',
   'settings.localAi.downloadModel': 'Download from Hugging Face ({size})',
+  'settings.localAi.downloadCudaVoice': 'Download from Hugging Face and NVIDIA ({size})',
   'settings.localAi.installFromFolderBtn': 'Install from folder…',
   'settings.localAi.storageLabel': 'Model folder: ',
   'settings.localAi.diskFreeSuffix': ' · {size} free',
@@ -1124,6 +1130,11 @@ export const EN_MESSAGES = {
     'The local server is not answering. Restart Kator and reopen the project.',
   'settings.providers.openProject':
     'Open a project to choose the provider and model its agent will use.',
+  'settings.providers.defaults': 'Default models',
+  'settings.providers.translation': 'Translation',
+  'settings.providers.translationHint': 'Only subtitle text is sent when you generate a dub.',
+  'settings.providers.defaultsHint':
+    'Selections here and in the editor apply across projects on this device.',
   'settings.providers.agentGroup': 'Agent',
   'settings.providers.active': 'Active',
   'settings.providers.selectBtn': 'Use',
