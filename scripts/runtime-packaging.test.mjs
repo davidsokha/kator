@@ -39,6 +39,7 @@ import {
   verifyPublishedFeed,
   verifyUpdateSignature,
 } from './release-files.mjs';
+import { reuseRustProgram } from './rust-programs.mjs';
 import { chooseArtifact, isTrustedRun } from './release-cache.mjs';
 import {
   RUNTIME_COMPONENTS,
@@ -284,6 +285,44 @@ test('a release reuses build results only from its own successful runs on main',
   assert.equal(chooseArtifact([files, old, wanted], wanted.name), wanted);
   assert.equal(chooseArtifact([files, old], wanted.name), old);
   assert.equal(chooseArtifact([files, artifact(wanted.name, true)], wanted.name), null);
+});
+
+test('a helper program is compiled again when its source, compiler or file changes', (t) => {
+  const root = scratch(t);
+  const crateDir = path.join(root, 'crate');
+  const programsDir = path.join(root, 'programs');
+  const built = path.join(crateDir, 'target/release/tool.exe');
+  const source = path.join(crateDir, 'src/main.rs');
+  for (const file of [built, source]) fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(source, 'one');
+  let builds = 0;
+  const pin = { toolchain: '1.0.0', binaryName: 'tool.exe' };
+  const run = (changes = {}) =>
+    reuseRustProgram({
+      crateDir,
+      pin: { ...pin, ...changes },
+      programsDir,
+      build: () => {
+        builds += 1;
+        fs.writeFileSync(built, `build ${builds}`);
+        return built;
+      },
+    });
+
+  assert.equal(run().reused, false);
+  const kept = run();
+  assert.equal(kept.reused, true);
+  assert.equal(fs.readFileSync(kept.program, 'utf8'), 'build 1');
+
+  fs.writeFileSync(source, 'two');
+  assert.equal(run().reused, false);
+  fs.writeFileSync(path.join(crateDir, 'src/added.rs'), '');
+  assert.equal(run().reused, false);
+  assert.equal(run({ toolchain: '1.0.1' }).reused, false);
+  fs.writeFileSync(kept.program, 'damaged');
+  assert.equal(run({ toolchain: '1.0.1' }).reused, false);
+  assert.equal(run({ toolchain: '1.0.1' }).reused, true);
+  assert.equal(builds, 5);
 });
 
 test('component inputs change only for the tool whose pin or source changed', () => {

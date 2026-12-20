@@ -13,6 +13,7 @@ import {
   verifyPreparedTool,
 } from './runtime-cache.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
+import { RUST_PROGRAMS_DIR, reuseRustProgram } from './rust-programs.mjs';
 import { resetStagingDirectory, validateStagingTarget } from './runtime-staging.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -341,20 +342,29 @@ function buildRustCrate(pin, label) {
   requireFile(path.join(crateDir, 'Cargo.toml'), `The ${label} crate is missing`);
   requireFile(path.join(crateDir, 'Cargo.lock'), `The ${label} lockfile is missing`);
   requireFile(path.join(crateDir, 'rust-toolchain.toml'), `The ${label} toolchain pin is missing`);
-  const cargo = process.env['KATOR_CARGO_BINARY']?.trim() || 'cargo';
-  const build = spawnSync(cargo, ['build', '--release', '--locked'], {
-    cwd: crateDir,
-    stdio: 'inherit',
+  const { program, reused } = reuseRustProgram({
+    crateDir,
+    pin,
+    programsDir: path.join(cacheRoot, RUST_PROGRAMS_DIR),
+    build: () => {
+      const cargo = process.env['KATOR_CARGO_BINARY']?.trim() || 'cargo';
+      const build = spawnSync(cargo, ['build', '--release', '--locked'], {
+        cwd: crateDir,
+        stdio: 'inherit',
+      });
+      if (build.error) {
+        throw new Error(`Could not run Cargo to build ${label}: ${build.error.message}`);
+      }
+      if (build.status !== 0) {
+        throw new Error(`The pinned ${label} build failed (exit ${String(build.status)})`);
+      }
+      const binary = path.join(crateDir, 'target', 'release', pin.binaryName);
+      requireFile(binary, `The ${label} build did not produce its binary`);
+      return binary;
+    },
   });
-  if (build.error) {
-    throw new Error(`Could not run Cargo to build ${label}: ${build.error.message}`);
-  }
-  if (build.status !== 0) {
-    throw new Error(`The pinned ${label} build failed (exit ${String(build.status)})`);
-  }
-  const binary = path.join(crateDir, 'target', 'release', pin.binaryName);
-  requireFile(binary, `The ${label} build did not produce its binary`);
-  return binary;
+  if (reused) console.log(`Reusing the ${label}: its source and compiler are unchanged`);
+  return program;
 }
 
 function stageProviderSandbox() {
