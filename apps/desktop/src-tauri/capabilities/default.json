@@ -13,6 +13,7 @@
     "allow-pick-media-files",
     "allow-pick-subtitle-file",
     "allow-pick-project-folder",
+    "allow-pick-export-file",
     "allow-open-folder",
     "allow-window-minimize",
     "allow-window-toggle-maximize",

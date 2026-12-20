@@ -4,6 +4,7 @@ fn main() {
             "pick_media_files",
             "pick_subtitle_file",
             "pick_project_folder",
+            "pick_export_file",
             "open_folder",
             "window_minimize",
             "window_toggle_maximize",
