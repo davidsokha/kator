@@ -64,7 +64,7 @@ pnpm kator "path/to/My Film.kator"
 
 ### Experimental desktop runtime staging (Windows x64 first)
 
-The production runtime stages under `build/runtime` without Vite, pnpm workspace links or an installer. This is experimental packaging development permitted by the [ADR-D01 amendment](docs/adr-d01-native-desktop.md#amendment--experimental-desktop-packaging-2026-12-16); Gate 6 remains required for release approval. Pinned Node.js `22.23.2`, MinGit `2.56.1.2` and FFmpeg/FFprobe `9.1-36-g6a99270c64` archives are downloaded and checksum-verified by `pnpm runtime:tools`; the staged runtime is started with only its bundled tools on a minimal `PATH`. The Tauri shell (PR B) and native media integration (PR C: native dialogs, drag-and-drop, application data directories and bundled media tools) are implemented; the Windows installer remains PR D.
+The production runtime stages under `build/runtime` without Vite, pnpm workspace links or an installer. This is experimental packaging development permitted by the [ADR-D01 amendment](docs/adr-d01-native-desktop.md#amendment--experimental-desktop-packaging-2026-12-16); Gate 6 remains required for release approval. Pinned Node.js `22.24.0`, MinGit `2.56.1.2` and FFmpeg/FFprobe `9.1-55-g7b14643730` archives are downloaded and checksum-verified by `pnpm runtime:tools`; the staged runtime is started with only its bundled tools on a minimal `PATH`. The Tauri shell (PR B) and native media integration (PR C: native dialogs, drag-and-drop, application data directories and bundled media tools) are implemented; the Windows installer remains PR D.
 
 ```sh
 pnpm runtime:tools     # verify and cache pinned Node.js + MinGit archives for win32-x64

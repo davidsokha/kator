@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { UserVoicePreset } from '@kator/contracts';
-import { resolveRuntimeTool } from './runtime-tools.js';
+import { resolveRuntimeTool, SELF_CONTAINED_FORMATS } from './runtime-tools.js';
 import { validateWavBuffer } from './tts-generation.js';
 
 export const USER_VOICE_ID_PATTERN = /^uv-[a-f0-9]{12}$/;
@@ -99,6 +99,10 @@ async function transcodeToReferenceWav(
         '-v',
         'error',
         '-y',
+        '-protocol_whitelist',
+        'file',
+        '-format_whitelist',
+        SELF_CONTAINED_FORMATS,
         '-i',
         inputPath,
         '-vn',

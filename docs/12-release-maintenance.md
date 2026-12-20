@@ -26,6 +26,7 @@ The [split-update design](split-update-design.md) proposes small app updates wit
 
 - Exact release commit, required checks and reviewed changes; no silent baseline replacement.
 - End-to-end import, manual/agent edits, review, restart/recovery and export on supported Windows build.
+- Bundled programs are checked for known vulnerabilities, because Dependabot does not cover them. Compare every pin in `scripts/runtime-pins.mjs` with its newest release and published advisories, and run `cargo audit` on each shipped `Cargo.lock` and `pnpm audit --prod`. Update or record a reason for each finding. Pin FFmpeg to a month-end build: daily builds are deleted after about two weeks.
 - Project integrity, sandbox, egress/redaction and applicable accessibility/visual tests pass; document unsupported formats and provider constraints.
 - Dependency/license/brand rights review, signed artifact or explicit experimental distribution decision, reproducible install/update evidence and verified recovery path.
 - Release notes include known issues, privacy behavior, migration/backup instructions and supported version policy.
