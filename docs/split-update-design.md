@@ -122,7 +122,11 @@ The spike matters because the generated NSIS script removes a fixed list of file
 - Updates are hosted on public GitHub Releases.
 - Kator will not buy a Windows code signing certificate before the first public release. Windows may warn users when they install it, and updates stay user-started.
 
-**Still open:** who holds the update signing key and its offline backup. This free key is separate from a Windows certificate. The updater must not ship without it, because the app could not tell a genuine update from a tampered one.
+**Update signing key (decided 2026-12-20):** Kator has its own key. The private key and its password are secrets of the GitHub `release` environment, which only workflows on `main` can use. The owner keeps an offline backup. This free key is separate from a Windows certificate. The updater must be built with this public key:
+
+```text
+dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE4Mzc2MzY3MDMwRUI3NzMKUldSenR3NERaMk0zR0hGdDhaM1hTb0kzWXVYd3Q0VElJTTNvaVhRMW5ZU0NGU0hCRzhzUEN6QVIK
+```
 
 ## Reference: Gaming Hub
 
