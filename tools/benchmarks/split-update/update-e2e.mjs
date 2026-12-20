@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   packComponent,
+  packTools,
   updateFeed,
   updateInstallerHooks,
 } from '../../../scripts/release-files.mjs';
@@ -76,7 +77,7 @@ exit 1`;
 }
 const stopAll = () => spawnSync('taskkill', ['/f', '/t', '/im', `${BINARY}.exe`]);
 
-function build(version, runtime, hooks, withComponents) {
+function build(version, runtime, hooks, compression) {
   const config = path.join(work, `${version}.json`);
   fs.writeFileSync(
     config,
@@ -89,13 +90,10 @@ function build(version, runtime, hooks, withComponents) {
         resources: {
           '../../../build/runtime/': null,
           [`${posix(runtime)}/`]: 'runtime/',
-          ...(withComponents
-            ? { [`${posix(path.join(staged, 'kator-components'))}/`]: 'kator-components/' }
-            : {}),
         },
         windows: {
           allowDowngrades: false,
-          nsis: { installerHooks: hooks, compression: withComponents ? 'none' : 'lzma' },
+          nsis: { installerHooks: hooks, compression },
         },
       },
     }),
@@ -211,8 +209,13 @@ try {
     hooks,
     updateInstallerHooks(Object.values(components), path.join(tauriDir, 'nsis/update-hooks.nsh')),
   );
-  const setup = build('1.0.0', runtime1, path.join(tauriDir, 'nsis/hooks.nsh'), true);
-  const update = build('1.1.0', runtime2, hooks, false);
+  await packTools({
+    desktopDir: staged,
+    outDir: path.join(staged, 'kator-tools'),
+    cacheDir: path.join(repoRoot, 'build/tool-archives'),
+  });
+  const setup = build('1.0.0', runtime1, path.join(tauriDir, 'nsis/hooks.nsh'), 'none');
+  const update = build('1.1.0', runtime2, hooks, 'lzma');
 
   const key = path.join(work, 'key');
   tauri(['signer', 'generate', '--ci', '-p', 'test', '-w', key]);
@@ -222,7 +225,7 @@ try {
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'test',
   });
   const archive = path.join(work, `${newTool}.pack.zst`);
-  const packed = packComponent(toolSource, archive);
+  const packed = await packComponent(toolSource, archive);
   const files = {
     'update.exe': fs.readFileSync(update),
     [path.basename(archive)]: fs.readFileSync(archive),

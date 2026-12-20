@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { updateInstallerHooks } from '../../../scripts/release-files.mjs';
+import { packTools, updateInstallerHooks } from '../../../scripts/release-files.mjs';
+import { componentDigest } from '../../../scripts/runtime-components.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
@@ -28,7 +29,14 @@ function write(file, text) {
 const registered = () =>
   spawnSync('reg', ['query', UNINSTALL_KEY], { stdio: 'ignore' }).status === 0;
 
-function bundle(version, kind, components) {
+/** A stand-in tool folder, named by its contents like the real ones. */
+function tool(name) {
+  const staging = path.join(work, 'tools', name);
+  write(path.join(staging, 'tool.txt'), name);
+  return `${name}-${componentDigest(staging)}`;
+}
+
+async function bundle(version, kind, components, prepared) {
   const root = path.join(work, `${kind}-${version}`);
   // The real app layer gives a realistic update size; components are small stand-ins.
   for (const part of ['apps', 'packages', 'node_modules', 'provider-sandbox', 'voice-presets']) {
@@ -44,8 +52,17 @@ function bundle(version, kind, components) {
   };
   let hooks = path.join(repoRoot, 'apps/desktop/src-tauri/nsis/hooks.nsh');
   if (kind === 'full') {
-    for (const name of components) write(path.join(root, 'components', name, 'tool.txt'), name);
-    resources[`${path.join(root, 'components').replaceAll('\\', '/')}/`] = 'kator-components/';
+    for (const folder of components) {
+      const name = folder.slice(0, folder.lastIndexOf('-'));
+      write(path.join(root, 'kator-components', folder, 'tool.txt'), name);
+    }
+    const archives = prepared ?? path.join(root, 'archives');
+    if (!prepared) {
+      await packTools({ desktopDir: root, outDir: archives, cacheDir: path.join(work, 'cache') });
+    }
+    const production = hooks;
+    hooks = path.join(root, 'hooks.nsh');
+    write(hooks, `!define KATOR_TOOL_ARCHIVES "${archives}"\n!include "${production}"\n`);
   } else {
     hooks = path.join(root, 'hooks.nsh');
     write(
@@ -65,7 +82,13 @@ function bundle(version, kind, components) {
       identifier: 'app.kator.updatespike',
       bundle: {
         resources,
-        windows: { allowDowngrades: false, nsis: { installerHooks: hooks } },
+        windows: {
+          allowDowngrades: false,
+          nsis: {
+            installerHooks: hooks,
+            compression: kind === 'full' ? 'none' : 'lzma',
+          },
+        },
       },
     }),
   );
@@ -107,14 +130,18 @@ async function uninstall(dir) {
 
 if (registered()) throw new Error(`${PRODUCT} is already installed; uninstall it first`);
 try {
-  const v1 = bundle('1.0.0', 'full', ['node-aaa', 'ffmpeg-bbb']);
-  const v2 = bundle('2.0.0', 'update', ['node-ccc', 'ffmpeg-bbb']);
-  const v3 = bundle('3.0.0', 'full', ['node-ddd', 'ffmpeg-bbb']);
+  const [node1, node2, node3, ffmpeg] = ['node-a', 'node-b', 'node-c', 'ffmpeg-a'].map(tool);
+  const v1 = await bundle('1.0.0', 'full', [node1, ffmpeg]);
+  const v2 = await bundle('2.0.0', 'update', [node2, ffmpeg]);
+  const v3 = await bundle('3.0.0', 'full', [node3, ffmpeg]);
   const dir = path.join(work, 'install');
   const at = (...parts) => path.join(dir, ...parts);
   const has = (...parts) => fs.existsSync(at(...parts));
 
-  check('full install succeeds', run(v1, dir, '/S') === 0 && has('kator-components/node-aaa'));
+  check(
+    'full install succeeds',
+    run(v1, dir, '/S') === 0 && has('kator-components', node1, 'tool.txt'),
+  );
   // User data in the install folder, and a link that must never be followed.
   write(at('projects/mine.json'), 'keep');
   write(path.join(work, 'outside/original.mp4'), 'keep');
@@ -124,12 +151,12 @@ try {
     'update is refused while a component is missing, and nothing changes',
     run(v2, dir) !== 0 && has('runtime/only-in-1.0.0.js'),
   );
-  write(at('kator-components/node-ccc/tool.txt'), 'downloaded');
+  write(at('kator-components', node2, 'tool.txt'), 'downloaded');
 
   const opened = run(v2, dir, '/KATORTEST');
   check(
     'update installer opened by hand stops before uninstalling',
-    opened !== 0 && has('runtime/only-in-1.0.0.js') && has('kator-components/ffmpeg-bbb'),
+    opened !== 0 && has('runtime/only-in-1.0.0.js') && has('kator-components', ffmpeg),
     `exit ${opened}`,
   );
 
@@ -164,9 +191,7 @@ try {
   check('files dropped by the new version are gone', !has('runtime/only-in-1.0.0.js'));
   check(
     'bundled and downloaded components survive',
-    ['node-aaa', 'ffmpeg-bbb', 'node-ccc'].every((name) =>
-      has('kator-components', name, 'tool.txt'),
-    ),
+    [node1, ffmpeg, node2].every((name) => has('kator-components', name, 'tool.txt')),
   );
   check('user data in the install folder survives the update', has('projects/mine.json'));
   check('an older version is refused', run(v1, dir) !== 0 && has('runtime/only-in-2.0.0.js'));
@@ -174,7 +199,7 @@ try {
   const lockedTool = spawn('powershell', [
     '-NoProfile',
     '-Command',
-    `$f=[IO.File]::Open('${at('kator-components/ffmpeg-bbb/tool.txt')}','Open','Read','None');'held';Start-Sleep 60`,
+    `$f=[IO.File]::Open('${at('kator-components', ffmpeg, 'tool.txt')}','Open','Read','None');'held';Start-Sleep 60`,
   ]);
   await new Promise((resolve) => lockedTool.stdout.once('data', resolve));
   const toolLocked = run(v3, dir);
@@ -182,16 +207,31 @@ try {
   await new Promise((resolve) => lockedTool.once('close', resolve));
   check(
     'a locked tool fails a full upgrade and keeps the old version whole',
-    toolLocked !== 0 && has('runtime/only-in-2.0.0.js') && has('kator-components/node-ccc'),
+    toolLocked !== 0 &&
+      has('runtime/only-in-2.0.0.js') &&
+      has('kator-components', node2) &&
+      !has('kator-components-new'),
     `exit ${toolLocked}`,
   );
   check(
     'a full upgrade replaces the app and drops older components',
     run(v3, dir) === 0 &&
       has('runtime/only-in-3.0.0.js') &&
-      fs.readdirSync(at('kator-components')).sort().join() === 'ffmpeg-bbb,node-ddd' &&
+      fs.readdirSync(at('kator-components')).sort().join() === [ffmpeg, node3].join() &&
       !has('kator-previous') &&
       has('projects/mine.json'),
+  );
+  const damaged = path.join(work, 'full-3.0.0/archives', `${node3}.pack.zst`);
+  const bytes = fs.readFileSync(damaged);
+  bytes[bytes.length >> 1] ^= 0xff;
+  fs.writeFileSync(damaged, bytes);
+  const broken = await bundle('4.0.0', 'full', [node3, ffmpeg], path.dirname(damaged));
+  check(
+    'a damaged tool stops a full upgrade and keeps the old version whole',
+    run(broken, dir) !== 0 &&
+      has('runtime/only-in-3.0.0.js') &&
+      has('kator-components', node3, 'tool.txt') &&
+      !has('kator-components-new'),
   );
   fs.symlinkSync(path.join(work, 'outside'), at('kator-components/link'), 'junction');
 

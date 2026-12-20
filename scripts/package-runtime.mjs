@@ -231,46 +231,6 @@ stagePinnedTool('node', 'node');
 stagePinnedTool('git', 'git');
 stagePinnedTool('ffmpeg', 'ffmpeg');
 
-function buildOcrWorker(workerPin) {
-  const crateDir = path.join(repoRoot, workerPin.crateDir);
-  requireFile(path.join(crateDir, 'Cargo.toml'), 'The native OCR worker crate is missing');
-  requireFile(path.join(crateDir, 'Cargo.lock'), 'The native OCR worker lockfile is missing');
-  requireFile(
-    path.join(crateDir, 'rust-toolchain.toml'),
-    'The native OCR worker toolchain pin is missing',
-  );
-  const binary = path.join(crateDir, 'target', 'release', workerPin.binaryName);
-  const cache = process.env.GITHUB_ACTIONS === 'true' && process.env.KATOR_CI_OCR_CACHE;
-  const cachedBinary = path.join(cacheRoot, 'ocr', workerPin.binaryName);
-  const digest = cachedBinary + '.sha256';
-  if (cache && fs.existsSync(cachedBinary) && fs.existsSync(digest)) {
-    if (fs.readFileSync(digest, 'utf8') === sha256File(cachedBinary)) {
-      console.log('Reusing verified OCR worker');
-      return cachedBinary;
-    }
-    console.warn('Cached OCR worker digest mismatch. Rebuilding from locked source.');
-  }
-  const cargo = process.env['KATOR_CARGO_BINARY']?.trim() || 'cargo';
-  const build = spawnSync(cargo, ['build', '--release', '--locked'], {
-    cwd: crateDir,
-    stdio: 'inherit',
-  });
-  if (build.error) {
-    throw new Error(`Could not run Cargo to build the native OCR worker: ${build.error.message}`);
-  }
-  if (build.status !== 0) {
-    throw new Error(`The pinned native OCR worker build failed (exit ${String(build.status)})`);
-  }
-
-  requireFile(binary, 'The native OCR worker build did not produce its binary');
-  if (cache) {
-    fs.mkdirSync(path.dirname(cachedBinary), { recursive: true });
-    fs.copyFileSync(binary, cachedBinary);
-    fs.writeFileSync(digest, sha256File(binary));
-  }
-  return binary;
-}
-
 function stageOcrWorker() {
   if (!pins) return null;
   const workerPin = pins.ocrWorker;
@@ -281,7 +241,7 @@ function stageOcrWorker() {
     );
     return null;
   }
-  const workerBuild = buildOcrWorker(workerPin);
+  const workerBuild = buildRustCrate(workerPin, 'native OCR worker');
   const ort = verifiedPreparedTool('onnxruntime');
   if (!ort) {
     throw new Error(`Refusing to package unverified or missing pinned onnxruntime for ${target}`);

@@ -5,9 +5,20 @@
 ; directory, which is also the default install directory. Only ever remove these named folders.
 !define KATOR_COMPONENTS "$INSTDIR\kator-components"
 !define KATOR_COMPONENTS_PREVIOUS "$INSTDIR\kator-components-previous"
+!define KATOR_COMPONENTS_NEW "$INSTDIR\kator-components-new"
 ; The version that an in-app update replaced, so Kator can go back to it (src/rollback.rs).
 !define KATOR_PREVIOUS "$INSTDIR\kator-previous"
 !define KATOR_DISCARDED "$INSTDIR\kator-discarded"
+
+; The full installer carries the tools as the archives that updates download, already compressed
+; (scripts/pack-tools.mjs). tauri.installer.conf.json turns off Tauri's solid compression, which
+; would compress them again for minutes. Other files are compressed one by one.
+!ifndef KATOR_UPDATE_ONLY
+  SetCompress auto
+  !ifndef KATOR_TOOL_ARCHIVES
+    !define KATOR_TOOL_ARCHIVES "${TAURIDIR}\..\..\..\build\desktop\kator-tools"
+  !endif
+!endif
 
 ; NSIS `RMDir /r` deletes the contents of linked folders. `rd` removes only the link.
 !macro KATOR_REMOVE_DIR directory
@@ -21,9 +32,31 @@
   Abort "${message}"
 !macroend
 
+; Unpacks and checks the tools next to the installed ones, which stay in place until it is done.
+!macro KATOR_UNPACK_TOOLS
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR\kator-tools"
+  SetCompress off
+  File "${KATOR_TOOL_ARCHIVES}\*.pack.zst"
+  SetCompress auto
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=kator-unpack.exe" "${MAINBINARYSRCPATH}"
+  !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_NEW}"
+  nsExec::Exec '"$PLUGINSDIR\kator-unpack.exe" --install-tools "$PLUGINSDIR\kator-tools" "${KATOR_COMPONENTS_NEW}"'
+  Pop $0
+  SetOutPath "$INSTDIR"
+  RMDir /r "$PLUGINSDIR\kator-tools"
+  ${If} $0 != 0
+    !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_NEW}"
+    !insertmacro KATOR_FAIL "Could not unpack Kator's tools. Check free disk space and try again."
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   !ifdef KATOR_UPDATE_ONLY
     !insertmacro KATOR_REQUIRE_COMPONENTS
+  !else
+    !insertmacro KATOR_UNPACK_TOOLS
   !endif
   ; Close the app before touching its files. The template only checks after this hook.
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
@@ -48,14 +81,24 @@
   ${EndIf}
   ; The full installer brings every component, so older ones go too.
   !ifndef KATOR_UPDATE_ONLY
+    !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_PREVIOUS}"
+    ClearErrors
     ${If} ${FileExists} "${KATOR_COMPONENTS}\*.*"
-      !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_PREVIOUS}"
-      ClearErrors
       Rename "${KATOR_COMPONENTS}" "${KATOR_COMPONENTS_PREVIOUS}"
-      ${If} ${Errors}
-        Rename "${KATOR_PREVIOUS}\runtime" "$INSTDIR\runtime"
-        !insertmacro KATOR_FAIL "Kator files are in use. Close Kator and try again."
+    ${EndIf}
+    ; Reading the error flag clears it.
+    ${If} ${Errors}
+      SetErrors
+    ${Else}
+      Rename "${KATOR_COMPONENTS_NEW}" "${KATOR_COMPONENTS}"
+    ${EndIf}
+    ${If} ${Errors}
+      ${IfNot} ${FileExists} "${KATOR_COMPONENTS}\*.*"
+        Rename "${KATOR_COMPONENTS_PREVIOUS}" "${KATOR_COMPONENTS}"
       ${EndIf}
+      Rename "${KATOR_PREVIOUS}\runtime" "$INSTDIR\runtime"
+      !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_NEW}"
+      !insertmacro KATOR_FAIL "Kator files are in use. Close Kator and try again."
     ${EndIf}
   !endif
 !macroend
@@ -73,6 +116,7 @@
   ${If} $UpdateMode <> 1
     !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS}"
     !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_PREVIOUS}"
+    !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_NEW}"
     !insertmacro KATOR_REMOVE_DIR "${KATOR_PREVIOUS}"
     !insertmacro KATOR_REMOVE_DIR "${KATOR_DISCARDED}"
   ${EndIf}

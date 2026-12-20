@@ -1,6 +1,7 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { GIT_RUNTIME_PATHS, sha256File } from './runtime-cache.mjs';
 import { COMPONENTS_DIR, RUNTIME_COMPONENTS, componentDigest } from './runtime-components.mjs';
@@ -14,6 +15,7 @@ export const RELEASES_URL = 'https://github.com/davidsokha/kator/releases/downlo
  * files, then their bytes in order. It has no links, permissions or timestamps, so unpacking only
  * has to check names, sizes and hashes.
  */
+export const ARCHIVE_SUFFIX = '.pack.zst';
 const MAGIC = Buffer.from('KATORPK1');
 const WINDOW_LOG = 27;
 const MAX_FILES = 2_000;
@@ -21,7 +23,9 @@ const MAX_UNPACKED_BYTES = 1024 ** 3;
 const SAFE_FILE = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9 ._+@()-]+(?:\/[A-Za-z0-9 ._+@()-]+)*$/;
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
-export function packComponent(directory, archivePath) {
+const zstdCompress = promisify(zlib.zstdCompress);
+
+export async function packComponent(directory, archivePath) {
   const names = fs
     .readdirSync(directory, { recursive: true, withFileTypes: true })
     .filter((entry) => !entry.isDirectory())
@@ -37,7 +41,7 @@ export function packComponent(directory, archivePath) {
   const header = Buffer.from(JSON.stringify(files));
   const length = Buffer.alloc(4);
   length.writeUInt32LE(header.length);
-  const archive = zlib.zstdCompressSync(Buffer.concat([MAGIC, length, header, ...bodies]), {
+  const archive = await zstdCompress(Buffer.concat([MAGIC, length, header, ...bodies]), {
     params: {
       [zlib.constants.ZSTD_c_compressionLevel]: 19,
       [zlib.constants.ZSTD_c_windowLog]: WINDOW_LOG,
@@ -76,6 +80,43 @@ export function unpackComponent(archive, directory) {
     fs.renameSync(staging, directory);
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Writes one archive per tool of `desktopDir` into `outDir`. An archive in `cacheDir` is used again
+ * when it unpacks to exactly the folder's contents, because strong compression is slow.
+ */
+export async function packTools({ desktopDir, outDir, cacheDir }) {
+  const root = path.join(desktopDir, COMPONENTS_DIR);
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const pack = async (folder) => {
+    const cached = path.join(cacheDir, `${folder}${ARCHIVE_SUFFIX}`);
+    const reused = archiveMatches(cached, folder);
+    if (!reused) {
+      const partial = `${cached}.partial`;
+      await packComponent(path.join(root, folder), partial);
+      fs.renameSync(partial, cached);
+    }
+    fs.copyFileSync(cached, path.join(outDir, path.basename(cached)));
+    return [folder, reused];
+  };
+  return Object.fromEntries(await Promise.all(fs.readdirSync(root).map(pack)));
+}
+
+function archiveMatches(archive, folder) {
+  if (!fs.existsSync(archive)) return false;
+  const directory = `${archive}.check`;
+  fs.rmSync(directory, { recursive: true, force: true });
+  try {
+    unpackComponent(fs.readFileSync(archive), directory);
+    return folder.endsWith(`-${componentDigest(directory)}`);
+  } catch {
+    return false;
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -150,9 +191,15 @@ export function assertReleasable(manifest) {
 
 /**
  * Replaces each rebuilt component with the published one when its inputs are unchanged. `download`
- * returns the bytes for a URL. Returns the previous feed entries that stay valid.
+ * returns the bytes for a URL. Downloaded archives are kept in `archiveDir` for packing. Returns the previous feed entries that stay valid.
  */
-export async function reusePublishedComponents({ desktopDir, inputs, previous, download }) {
+export async function reusePublishedComponents({
+  desktopDir,
+  archiveDir,
+  inputs,
+  previous,
+  download,
+}) {
   const manifestPath = path.join(desktopDir, 'runtime', 'runtime-manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const root = path.join(desktopDir, COMPONENTS_DIR);
@@ -179,6 +226,8 @@ export async function reusePublishedComponents({ desktopDir, inputs, previous, d
         );
       }
       fs.rmSync(path.join(root, built), { recursive: true });
+      fs.mkdirSync(archiveDir, { recursive: true });
+      fs.writeFileSync(path.join(archiveDir, `${published.folder}${ARCHIVE_SUFFIX}`), archive);
       manifest.components[runtimePath] = published.folder;
       replaceDigests(manifest, runtimePath, path.join(root, published.folder));
     }

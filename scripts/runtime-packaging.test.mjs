@@ -31,6 +31,7 @@ import {
   compareVersions,
   componentInputs,
   packComponent,
+  packTools,
   reusePublishedComponents,
   unpackComponent,
   updateFeed,
@@ -38,6 +39,7 @@ import {
   verifyPublishedFeed,
   verifyUpdateSignature,
 } from './release-files.mjs';
+import { chooseArtifact, isTrustedRun } from './release-cache.mjs';
 import {
   RUNTIME_COMPONENTS,
   componentDigest,
@@ -103,13 +105,13 @@ test('the installer layout moves tools into content-named folders and keeps them
   assert.throws(() => resolveRuntimePath(root, { components: { node: '../evil' } }, 'node/x'));
 });
 
-test('component archives restore the same files and reject damaged or unsafe content', (t) => {
+test('component archives restore the same files and reject damaged or unsafe content', async (t) => {
   const root = scratch(t);
   const source = path.join(root, 'tool');
   fs.mkdirSync(path.join(source, 'bin'), { recursive: true });
   fs.writeFileSync(path.join(source, 'bin', 'tool.exe'), 'program');
   fs.writeFileSync(path.join(source, 'LICENSE'), '');
-  const packed = packComponent(source, path.join(root, 'tool.pack.zst'));
+  const packed = await packComponent(source, path.join(root, 'tool.pack.zst'));
   const archive = fs.readFileSync(path.join(root, 'tool.pack.zst'));
   assert.deepEqual(packed, {
     size: archive.length,
@@ -168,7 +170,10 @@ test('a release reuses published tools with unchanged inputs, so updates stay sm
   const components = {};
   for (const [runtimePath, folder] of Object.entries(first.components)) {
     const file = path.join(root, `${folder}.pack.zst`);
-    const packed = packComponent(path.join(first.desktopDir, 'kator-components', folder), file);
+    const packed = await packComponent(
+      path.join(first.desktopDir, 'kator-components', folder),
+      file,
+    );
     const url = `https://example.test/${folder}`;
     archives[url] = fs.readFileSync(file);
     components[runtimePath] = { folder, url, ...packed, inputs: inputs[names[runtimePath]] };
@@ -185,11 +190,18 @@ test('a release reuses published tools with unchanged inputs, so updates stay sm
     });
   const previous = feed('1.0.0', components);
   const download = async (url) => archives[url];
+  const archiveDir = path.join(root, 'archives');
 
   // A rebuild with different bytes but the same inputs goes back to the published worker.
   const second = build('second', { 'workers/kator-speech-worker.exe': 'build two' });
   assert.notEqual(second.components.workers, first.components.workers);
-  const kept = await reusePublishedComponents({ ...second, inputs, previous, download });
+  const kept = await reusePublishedComponents({
+    ...second,
+    archiveDir,
+    inputs,
+    previous,
+    download,
+  });
   assert.deepEqual(kept.manifest.components, first.components);
   const worker = resolveRuntimePath(
     path.join(second.desktopDir, 'runtime'),
@@ -200,10 +212,22 @@ test('a release reuses published tools with unchanged inputs, so updates stay sm
   assert.equal(kept.manifest.speechWorker.binarySha256, sha256File(worker));
   assert.deepEqual(updateSize(feed('2.0.0', kept.reused), previous), { changed: [], bytes: 5 });
 
+  // The full installer gets the published archives. A damaged copy in the cache is packed again.
+  const pack = (outDir) =>
+    packTools({ ...second, outDir: path.join(root, outDir), cacheDir: archiveDir });
+  const { node, workers } = first.components;
+  assert.deepEqual(await pack('tools'), { [node]: false, [workers]: true });
+  const shipped = path.join(root, 'tools', `${workers}.pack.zst`);
+  assert.deepEqual(fs.readFileSync(shipped), archives[components.workers.url]);
+  fs.writeFileSync(path.join(archiveDir, `${node}.pack.zst`), 'damaged');
+  assert.deepEqual(await pack('again'), { [node]: false, [workers]: true });
+  assert.equal(sha256File(path.join(root, 'again', `${node}.pack.zst`)), components.node.sha256);
+
   // Changed inputs keep the new build, and only that tool is downloaded.
   const third = build('third', { 'workers/kator-speech-worker.exe': 'build three' });
   const changed = await reusePublishedComponents({
     ...third,
+    archiveDir,
     inputs: { ...inputs, 'workers-onnx': 'w2' },
     previous,
     download,
@@ -220,6 +244,7 @@ test('a release reuses published tools with unchanged inputs, so updates stay sm
   await assert.rejects(
     reusePublishedComponents({
       ...tampered,
+      archiveDir,
       inputs,
       previous,
       download: async () => Buffer.alloc(9),
@@ -228,9 +253,37 @@ test('a release reuses published tools with unchanged inputs, so updates stay sm
   );
   const extra = build('extra', { 'workers/new.dll': 'new' });
   await assert.rejects(
-    reusePublishedComponents({ ...extra, inputs, previous, download }),
+    reusePublishedComponents({ ...extra, archiveDir, inputs, previous, download }),
     /COMPONENT_REVISIONS/,
   );
+});
+
+test('a release reuses build results only from its own successful runs on main', () => {
+  const run = {
+    path: '.github/workflows/release-windows.yml',
+    event: 'workflow_dispatch',
+    head_branch: 'main',
+    conclusion: 'success',
+    head_repository: { full_name: 'owner/kator' },
+  };
+  assert.equal(isTrustedRun(run, 'owner/kator'), true);
+  for (const change of [
+    { path: '.github/workflows/ci.yml' },
+    { event: 'pull_request' },
+    { head_branch: 'feature' },
+    { conclusion: 'failure' },
+    { head_repository: { full_name: 'fork/kator' } },
+    { head_repository: null },
+  ]) {
+    assert.equal(isTrustedRun({ ...run, ...change }, 'owner/kator'), false);
+  }
+
+  const artifact = (name, expired = false) => ({ name, expired });
+  const [old, wanted] = [artifact('release-cache-old'), artifact('release-cache-new')];
+  const files = artifact('release-files');
+  assert.equal(chooseArtifact([files, old, wanted], wanted.name), wanted);
+  assert.equal(chooseArtifact([files, old], wanted.name), old);
+  assert.equal(chooseArtifact([files, artifact(wanted.name, true)], wanted.name), null);
 });
 
 test('component inputs change only for the tool whose pin or source changed', () => {
