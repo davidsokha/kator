@@ -24,6 +24,7 @@ import {
   writeWhisperMetadata,
 } from './runtime-cache.mjs';
 import { CUDA_RUNTIME_DLLS, findCudaToolkit } from './native-build.mjs';
+import { resolveRuntimePath, splitRuntime } from './runtime-components.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +37,52 @@ function scratch(t) {
   });
   return directory;
 }
+
+test('the installer layout moves tools into content-named folders and keeps them when only the app changes', (t) => {
+  const root = scratch(t);
+  const stage = (name, files) => {
+    for (const [file, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, name, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, name, file), text);
+    }
+    const out = path.join(root, `${name}-split`);
+    return { out, components: splitRuntime(path.join(root, name), out) };
+  };
+  const files = {
+    'runtime-manifest.json': '{"product":"Kator"}',
+    'apps/server/dist/kator.js': 'v1',
+    'node/node.exe': 'node',
+    'ffmpeg/bin/ffmpeg.exe': 'ffmpeg',
+    'workers/kator-speech-worker.exe': 'speech',
+    'workers/whisper/cpu/whisper-cli.exe': 'whisper',
+  };
+  const first = stage('first', files);
+  assert.deepEqual(Object.keys(first.components).sort(), [
+    'ffmpeg',
+    'node',
+    'workers',
+    'workers/whisper',
+  ]);
+  const runtimeRoot = path.join(first.out, 'runtime');
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(runtimeRoot, 'runtime-manifest.json'), 'utf8'),
+  );
+  assert.equal(manifest.product, 'Kator');
+  for (const [file, text] of Object.entries(files).slice(1)) {
+    const resolved = resolveRuntimePath(runtimeRoot, manifest, file);
+    assert.equal(fs.readFileSync(resolved, 'utf8'), text, file);
+    assert.equal(resolved.startsWith(runtimeRoot + path.sep), file.startsWith('apps/'), file);
+  }
+  assert.equal(fs.existsSync(path.join(root, 'first', 'node', 'node.exe')), true);
+
+  const appOnly = stage('second', { ...files, 'apps/server/dist/kator.js': 'v2' });
+  assert.deepEqual(appOnly.components, first.components);
+  const newTool = stage('third', { ...files, 'ffmpeg/bin/ffmpeg.exe': 'newer' });
+  assert.notEqual(newTool.components.ffmpeg, first.components.ffmpeg);
+  assert.equal(newTool.components.node, first.components.node);
+
+  assert.throws(() => resolveRuntimePath(root, { components: { node: '../evil' } }, 'node/x'));
+});
 
 test('packaged Git keeps only the local-history files and fails when one is missing', (t) => {
   const root = scratch(t);

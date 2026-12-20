@@ -102,7 +102,7 @@ jobs:
       - name: Build Windows installer
         env:
           KATOR_CI_OCR_CACHE: ${{ steps.pins.outputs.ocr }}
-        run: pnpm package:runtime && pnpm exec tauri build --config apps/desktop/src-tauri/tauri.conf.json --ci
+        run: pnpm package:runtime && node scripts/split-runtime.mjs && pnpm desktop:bundle
       - name: Verify staged runtime
         run: node scripts/verify-runtime.mjs build/runtime
       - name: Install and verify on the disposable Windows runner
@@ -120,7 +120,7 @@ jobs:
           }
           if ('vulkan' -notin $manifest.whisperRuntime.variants) { throw 'Missing Whisper Vulkan runtime' }
           if ('vulkan' -notin $manifest.voxpocketRuntime.variants) { throw 'Missing VoxPocket Vulkan runtime' }
-          Get-Item "$runtime/workers/voxpocket/pipe-v1" -ErrorAction Stop
+          Get-Item "$dest/kator-components/$($manifest.components.'workers/voxpocket')/pipe-v1" -ErrorAction Stop
           node scripts/verify-runtime.mjs $runtime
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4

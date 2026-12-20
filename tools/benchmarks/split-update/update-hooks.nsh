@@ -1,6 +1,6 @@
-; Spike hooks for the small update installer. spike.mjs defines KATOR_REQUIRE_COMPONENTS.
+; Hooks for the small update installer, not shipped yet. spike.mjs defines KATOR_REQUIRE_COMPONENTS.
 !define KATOR_UPDATE_ONLY
-!include "${__FILEDIR__}\full-hooks.nsh"
+!include "${__FILEDIR__}\..\..\..\apps\desktop\src-tauri\nsis\hooks.nsh"
 
 ; Opened by hand, the template would offer to uninstall first and remove the tools this installer
 ; does not carry. Stop before any page is shown.

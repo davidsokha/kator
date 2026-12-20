@@ -96,7 +96,7 @@ pnpm desktop:installer
 
 Windows installer CI runs on desktop, native runtime, packaging and build configuration changes. Editor styling, component tests and ordinary server logic use the normal workspace checks. The workflow caches pinned tools, Whisper, VoxPocket and the OCR worker separately and verifies restored outputs. Use **Desktop Windows installer → Run workflow** for an installer from any revision. Leave **Bypass native caches** enabled for clean qualification. Version tags always bypass native caches.
 
-The installer bundles the staged runtime as `runtime/` beside the installed executable and installs per-user without requiring Node.js, pnpm, Rust, Git or FFmpeg on the machine. It is an experimental, unsigned internal build: Gate 6, signing, Defender behavior and the final license/SBOM review remain release prerequisites, and no automatic updater is included. Uninstalling removes installed application files and leaves user project folders untouched.
+The installer places the app in `runtime/` and its third-party tools in `kator-components/` beside the executable, and installs per-user without requiring Node.js, pnpm, Rust, Git or FFmpeg on the machine. It is an experimental, unsigned internal build: Gate 6, signing, Defender behavior and the final license/SBOM review remain release prerequisites, and no automatic updater is included. Uninstalling removes installed application files and leaves user project folders untouched.
 
 Run the production-served browser smoke test against the built editor with:
 

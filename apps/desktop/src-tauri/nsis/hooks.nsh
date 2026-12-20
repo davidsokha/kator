@@ -1,8 +1,10 @@
-; Spike hooks for docs/split-update-design.md. Not used by the production installer.
+; Installer hooks for the split layout (docs/split-update-design.md).
+; tools/benchmarks/split-update/spike.mjs tests them with a throwaway product.
 ;
 ; The install directory can hold user data: source runs use %LOCALAPPDATA%\Kator as their state
 ; directory, which is also the default install directory. Only ever remove these named folders.
 !define KATOR_COMPONENTS "$INSTDIR\kator-components"
+!define KATOR_COMPONENTS_PREVIOUS "$INSTDIR\kator-components-previous"
 !define KATOR_PREVIOUS "$INSTDIR\runtime-previous"
 
 ; NSIS `RMDir /r` deletes the contents of linked folders. `rd` removes only the link.
@@ -32,15 +34,29 @@
       !insertmacro KATOR_FAIL "Kator files are in use. Close Kator and try again."
     ${EndIf}
   ${EndIf}
+  ; The full installer brings every component, so older ones go too.
+  !ifndef KATOR_UPDATE_ONLY
+    ${If} ${FileExists} "${KATOR_COMPONENTS}\*.*"
+      !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_PREVIOUS}"
+      ClearErrors
+      Rename "${KATOR_COMPONENTS}" "${KATOR_COMPONENTS_PREVIOUS}"
+      ${If} ${Errors}
+        Rename "${KATOR_PREVIOUS}" "$INSTDIR\runtime"
+        !insertmacro KATOR_FAIL "Kator files are in use. Close Kator and try again."
+      ${EndIf}
+    ${EndIf}
+  !endif
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
   !insertmacro KATOR_REMOVE_DIR "${KATOR_PREVIOUS}"
+  !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_PREVIOUS}"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS}"
+    !insertmacro KATOR_REMOVE_DIR "${KATOR_COMPONENTS_PREVIOUS}"
     !insertmacro KATOR_REMOVE_DIR "${KATOR_PREVIOUS}"
   ${EndIf}
 !macroend

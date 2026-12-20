@@ -22,7 +22,7 @@ import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { mediaJobTimeoutMs } from './media-proxy.js';
 import { ocrPixelRegion, parseOcrRegion } from './ocr-region.js';
 import { ServerOperationError } from './project/project-manager.js';
-import { resolveRuntimeRoot, resolveRuntimeTool } from './runtime-tools.js';
+import { resolveRuntimeRoot, resolveRuntimeTool, runtimePath } from './runtime-tools.js';
 
 /**
  * Narrow supervisor for the native PP-OCRv6 worker. It adds no orchestration framework:
@@ -922,7 +922,7 @@ export class LocalTaskSupervisor {
     // The packaged CPU build, then prepared builds; then single-binary layouts from earlier
     // packaging and the research build.
     const roots = this.#voxpocketRuntimeRoots ?? [
-      ...(runtimeRoot ? [path.join(runtimeRoot, 'workers', 'voxpocket')] : []),
+      ...(runtimeRoot ? [runtimePath(runtimeRoot, 'workers', 'voxpocket')] : []),
       ...prepared,
     ];
     const candidates = this.#voxpocketBin
@@ -932,7 +932,7 @@ export class LocalTaskSupervisor {
         : [
             process.env['KATOR_VOXPOCKET_BINARY']?.trim(),
             ...roots.map((root) => path.join(root, 'cpu', exeName)),
-            runtimeRoot ? path.join(runtimeRoot, 'workers', exeName) : undefined,
+            runtimeRoot ? runtimePath(runtimeRoot, 'workers', exeName) : undefined,
             runtimeRoot ? path.join(runtimeRoot, 'bin', exeName) : undefined,
             ...prepared.map((dir) => path.join(dir, exeName)),
           ].filter((value): value is string => Boolean(value));
@@ -1274,7 +1274,7 @@ export class LocalTaskSupervisor {
       ? [this.#speechWorkerBin]
       : [
           process.env['KATOR_SPEECH_WORKER_BINARY']?.trim(),
-          runtimeRoot ? path.join(runtimeRoot, 'workers', exeName) : undefined,
+          runtimeRoot ? runtimePath(runtimeRoot, 'workers', exeName) : undefined,
           runtimeRoot ? path.join(runtimeRoot, 'bin', exeName) : undefined,
           path.resolve(
             'tools',
@@ -1329,7 +1329,7 @@ export class LocalTaskSupervisor {
       const sherpaCandidates = [
         this.#sherpaDll,
         process.env['KATOR_SHERPA_ONNX_DLL']?.trim(),
-        runtimeRoot ? path.join(runtimeRoot, 'workers', 'sherpa-onnx-c-api.dll') : undefined,
+        runtimeRoot ? runtimePath(runtimeRoot, 'workers', 'sherpa-onnx-c-api.dll') : undefined,
         preparedSherpaDll,
       ].filter((value): value is string => Boolean(value));
       const sherpaDll = sherpaCandidates.find((candidate) => isExistingFile(candidate));
@@ -1371,7 +1371,7 @@ export class LocalTaskSupervisor {
           .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
       : [];
     const roots = this.#whisperRuntimeRoots ?? [
-      ...(runtimeRoot ? [path.join(runtimeRoot, 'workers', 'whisper')] : []),
+      ...(runtimeRoot ? [runtimePath(runtimeRoot, 'workers', 'whisper')] : []),
       ...prepared,
     ];
     for (const root of roots) {
@@ -1811,7 +1811,7 @@ export class LocalTaskSupervisor {
         const root = resolveRuntimeRoot();
         const exe = workerExecutableName();
         const candidates = [
-          path.join(root, 'workers', exe),
+          runtimePath(root, 'workers', exe),
           path.join(root, 'bin', exe),
           path.join(root, 'tools', 'benchmarks', 'ocr', 'ppocrv6-rs', 'target', 'release', exe),
           path.join(root, 'tools', 'benchmarks', 'ocr', 'ppocrv6-rs', 'target', 'debug', exe),

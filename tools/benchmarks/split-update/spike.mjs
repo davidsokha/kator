@@ -41,7 +41,7 @@ function bundle(version, kind, components) {
     '../../../build/runtime/': null,
     [`${path.join(root, 'runtime').replaceAll('\\', '/')}/`]: 'runtime/',
   };
-  let hooks = path.join(here, 'full-hooks.nsh');
+  let hooks = path.join(repoRoot, 'apps/desktop/src-tauri/nsis/hooks.nsh');
   if (kind === 'full') {
     for (const name of components) write(path.join(root, 'components', name, 'tool.txt'), name);
     resources[`${path.join(root, 'components').replaceAll('\\', '/')}/`] = 'kator-components/';
@@ -109,6 +109,7 @@ if (registered()) throw new Error(`${PRODUCT} is already installed; uninstall it
 try {
   const v1 = bundle('1.0.0', 'full', ['node-aaa', 'ffmpeg-bbb']);
   const v2 = bundle('2.0.0', 'update', ['node-ccc', 'ffmpeg-bbb']);
+  const v3 = bundle('3.0.0', 'full', ['node-ddd', 'ffmpeg-bbb']);
   const dir = path.join(work, 'install');
   const at = (...parts) => path.join(dir, ...parts);
   const has = (...parts) => fs.existsSync(at(...parts));
@@ -162,6 +163,29 @@ try {
   );
   check('user data in the install folder survives the update', has('projects/mine.json'));
   check('an older version is refused', run(v1, dir) !== 0 && has('runtime/only-in-2.0.0.js'));
+
+  const lockedTool = spawn('powershell', [
+    '-NoProfile',
+    '-Command',
+    `$f=[IO.File]::Open('${at('kator-components/ffmpeg-bbb/tool.txt')}','Open','Read','None');'held';Start-Sleep 60`,
+  ]);
+  await new Promise((resolve) => lockedTool.stdout.once('data', resolve));
+  const toolLocked = run(v3, dir);
+  lockedTool.kill();
+  await new Promise((resolve) => lockedTool.once('close', resolve));
+  check(
+    'a locked tool fails a full upgrade and keeps the old version whole',
+    toolLocked !== 0 && has('runtime/only-in-2.0.0.js') && has('kator-components/node-ccc'),
+    `exit ${toolLocked}`,
+  );
+  check(
+    'a full upgrade replaces the app and drops older components',
+    run(v3, dir) === 0 &&
+      has('runtime/only-in-3.0.0.js') &&
+      fs.readdirSync(at('kator-components')).sort().join() === 'ffmpeg-bbb,node-ddd' &&
+      has('projects/mine.json'),
+  );
+  fs.symlinkSync(path.join(work, 'outside'), at('kator-components/link'), 'junction');
 
   await uninstall(dir);
   const left = fs.existsSync(dir) ? fs.readdirSync(dir) : [];

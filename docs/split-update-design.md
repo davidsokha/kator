@@ -1,6 +1,6 @@
 # Split updates — design proposal
 
-**Status:** layout and spike approved by the owner 2026-12-20. The spike passed. Slices 1–3 are not implemented. [ADR-D01](adr-d01-native-desktop.md) does not authorize an automatic updater or a release, and Gate 6 stays open.
+**Status:** layout and spike approved by the owner 2026-12-20. The spike passed and slice 1 is implemented. Slices 2 and 3 are not. [ADR-D01](adr-d01-native-desktop.md) does not authorize an automatic updater or a release, and Gate 6 stays open.
 
 ## Problem
 
@@ -42,9 +42,9 @@ Each release publishes:
     ...
 ```
 
-`runtime-manifest.json` maps each component to one exact digest. There are no version ranges, so a release runs only with the tools it was tested with. Component folders are never modified after installation, so old and new versions can sit side by side.
+`runtime-manifest.json` maps each component to one exact digest of its file names and contents. There are no version ranges, so a release runs only with the tools it was tested with. Component folders are never modified after installation, so old and new versions can sit side by side.
 
-The server resolves bundled paths in `runtime-tools.ts` and `local-tasks.ts`, and the shell resolves Node in `supervisor.rs`. All of them would read the component map. When a runtime has no map, they keep today's single-folder layout, which Desktop Dev still uses. Directory junctions would avoid that change, but they complicate path containment checks and make uninstalling riskier, so this design does not use them.
+The server resolves bundled paths in `runtime-tools.ts` and `local-tasks.ts`, and the shell resolves Node in `supervisor.rs`. All of them read the component map. When a runtime has no map, they keep today's single-folder layout, which Desktop Dev still uses. Directory junctions would avoid that change, but they complicate path containment checks and make uninstalling riskier, so this design does not use them.
 
 ### Update flow
 
@@ -65,7 +65,7 @@ Cancelling or failing before step 5 leaves the installed version untouched.
 
 ## Security
 
-- The updater uses `requireSignedVersion`. The signature then covers both the installer and its version, so a tampered feed cannot offer an old signed installer as a new one (checked in `tauri-plugin-updater` 2.14.1).
+- The updater will use `requireSignedVersion`. The signature then covers both the installer and its version, so a tampered feed cannot offer an old signed installer as a new one (checked in `tauri-plugin-updater` 2.14.1).
 - The feed itself is not signed. Its component hashes only guide the download. The signed update installer contains the exact digests the app will use, so a substituted component is never run.
 - The private key stays outside source, CI logs and artifacts. Losing it means existing installs cannot accept updates, so it needs an offline backup and a documented replacement process.
 - Updater signatures do not replace Windows code signing. Unsigned installers can still trigger SmartScreen. Per the [release policy](12-release-maintenance.md), updates stay user-started until code signing is available.
@@ -97,7 +97,7 @@ No automatic checks by default. **Settings → Check for updates** starts one, a
 | Step | Result |
 | --- | --- |
 | **Spike** (done) | On a test install, prove that the update installer keeps `kator-components/`, removes obsolete `app` files, and that uninstalling removes only Kator's files |
-| 1. Component layout | Packager, server and shell support the component map. Full installer only, with no network access |
+| 1. Component layout (done) | Packager, server and shell support the component map. Full installer only, with no network access |
 | 2. Release files | Archives, signed update installer, feed, digest reuse check and size report |
 | 3. Updater | Check, download, verify, restart, recovery, Settings UI in English and Khmer, privacy text |
 
@@ -134,7 +134,7 @@ Kator does not need a separate release repository, because its source repository
 
 ## Spike results (2026-12-20)
 
-`node tools/benchmarks/split-update/spike.mjs` passed 14 of 14 checks on one Windows 11 PC. It builds real NSIS installers for a throwaway product, with the real shell and app files and small stand-in components. The update installer was **4.8 MB**.
+`node tools/benchmarks/split-update/spike.mjs` passed 14 of 14 checks on one Windows 11 PC. With the production hooks and a full upgrade added, it passes 16 of 16. It builds real NSIS installers for a throwaway product, with the real shell and app files and small stand-in components. The update installer was **4.8 MB**.
 
 - An update keeps bundled and downloaded components and removes files the new version dropped.
 - A missing component, a locked file or an older version stops the update and leaves the installed version working.
@@ -148,4 +148,4 @@ Findings that slices 1 and 3 must keep:
 3. **Opened by hand, Tauri's installer offers to uninstall first.** That would remove components the small installer cannot restore, so it stops unless Kator started it with `/UPDATE`.
 4. The template closes the running app after the pre-install hook, so the hook must do it before moving files.
 
-Not tested: closing and restarting a running Kator, a process kill or power loss during installation, and a clean Windows PC. These remain in the required tests. The hooks are not used by the production installer.
+Not tested: closing and restarting a running Kator, a process kill or power loss during installation, and a clean Windows PC. These remain in the required tests. The full installer now uses these hooks. The update installer does not ship yet.

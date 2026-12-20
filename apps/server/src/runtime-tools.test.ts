@@ -11,6 +11,7 @@ import {
   resolveRuntimeTool,
   resolveSeparationWorkerBinary,
   resolveWindowsProviderSandbox,
+  runtimePath,
   runtimeToolCandidates,
   WINDOWS_PROVIDER_SANDBOX_ENV,
 } from './runtime-tools.js';
@@ -174,6 +175,48 @@ describe('runtime tool resolution', () => {
         runtimeRoot: root,
       }),
     ).toThrow(/existing absolute git executable/);
+  });
+
+  it('finds tools in the component folders named by an installed runtime manifest', () => {
+    const install = scratch();
+    const root = path.join(install, 'runtime');
+    const folder = (name: string) => `${name}-${'0f'.repeat(32)}`;
+    const component = (name: string, ...file: string[]) =>
+      path.join(install, 'kator-components', folder(name), ...file);
+    const manifest = path.join(root, 'runtime-manifest.json');
+    touch(manifest);
+    fs.writeFileSync(
+      manifest,
+      JSON.stringify({
+        components: {
+          git: folder('git'),
+          workers: folder('workers-onnx'),
+          'workers/whisper': folder('workers-whisper'),
+        },
+      }),
+    );
+    touch(component('git', 'cmd', 'git.exe'));
+    touch(component('workers-onnx', 'kator-htdemucs-worker.exe'));
+
+    expect(resolveRuntimeTool('git', { env: {}, platform: 'win32', runtimeRoot: root })).toBe(
+      component('git', 'cmd', 'git.exe'),
+    );
+    expect(resolveSeparationWorkerBinary({}, root, 'win32')).toBe(
+      component('workers-onnx', 'kator-htdemucs-worker.exe'),
+    );
+    expect(runtimePath(root, 'workers', 'whisper', 'cpu')).toBe(
+      component('workers-whisper', 'cpu'),
+    );
+    expect(runtimePath(root, 'apps', 'server')).toBe(path.join(root, 'apps', 'server'));
+
+    // A missing component must not fall back to a tool on PATH.
+    fs.rmSync(component('git'), { recursive: true });
+    expect(() =>
+      resolveRuntimeTool('git', { env: {}, platform: 'win32', runtimeRoot: root }),
+    ).toThrow(/bundled git executable is missing/);
+
+    fs.writeFileSync(manifest, JSON.stringify({ components: { git: '../../evil' } }));
+    expect(() => runtimePath(root, 'git', 'cmd')).toThrow(/invalid folder for git/);
   });
 
   it('resolves packaged HTDemucs worker and shared OCR ONNX Runtime library', () => {
