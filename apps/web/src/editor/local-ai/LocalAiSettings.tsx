@@ -135,7 +135,7 @@ export function LocalAiSettings({
               }}
             >
               <SearchField
-                size="lg"
+                size="sm"
                 ariaLabel="Search settings"
                 placeholder="Search"
                 value={search}

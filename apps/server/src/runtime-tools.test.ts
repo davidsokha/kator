@@ -6,9 +6,12 @@ import {
   RuntimeToolError,
   assertRuntimeReady,
   isPackagedRuntime,
+  resolvePackagedOnnxRuntime,
   resolveRuntimeRoot,
   resolveRuntimeTool,
+  resolveSeparationWorkerBinary,
   resolveWindowsProviderSandbox,
+  runtimePath,
   runtimeToolCandidates,
   WINDOWS_PROVIDER_SANDBOX_ENV,
 } from './runtime-tools.js';
@@ -172,5 +175,78 @@ describe('runtime tool resolution', () => {
         runtimeRoot: root,
       }),
     ).toThrow(/existing absolute git executable/);
+  });
+
+  it('finds tools in the component folders named by an installed runtime manifest', () => {
+    const install = scratch();
+    const root = path.join(install, 'runtime');
+    const folder = (name: string) => `${name}-${'0f'.repeat(32)}`;
+    const component = (name: string, ...file: string[]) =>
+      path.join(install, 'kator-components', folder(name), ...file);
+    const manifest = path.join(root, 'runtime-manifest.json');
+    touch(manifest);
+    fs.writeFileSync(
+      manifest,
+      JSON.stringify({
+        components: {
+          git: folder('git'),
+          workers: folder('workers-onnx'),
+          'workers/whisper': folder('workers-whisper'),
+        },
+      }),
+    );
+    touch(component('git', 'cmd', 'git.exe'));
+    touch(component('workers-onnx', 'kator-htdemucs-worker.exe'));
+
+    expect(resolveRuntimeTool('git', { env: {}, platform: 'win32', runtimeRoot: root })).toBe(
+      component('git', 'cmd', 'git.exe'),
+    );
+    expect(resolveSeparationWorkerBinary({}, root, 'win32')).toBe(
+      component('workers-onnx', 'kator-htdemucs-worker.exe'),
+    );
+    expect(runtimePath(root, 'workers', 'whisper', 'cpu')).toBe(
+      component('workers-whisper', 'cpu'),
+    );
+    expect(runtimePath(root, 'apps', 'server')).toBe(path.join(root, 'apps', 'server'));
+
+    // A missing component must not fall back to a tool on PATH.
+    fs.rmSync(component('git'), { recursive: true });
+    expect(() =>
+      resolveRuntimeTool('git', { env: {}, platform: 'win32', runtimeRoot: root }),
+    ).toThrow(/bundled git executable is missing/);
+
+    fs.writeFileSync(manifest, JSON.stringify({ components: { git: '../../evil' } }));
+    expect(() => runtimePath(root, 'git', 'cmd')).toThrow(/invalid folder for git/);
+  });
+
+  it('resolves packaged HTDemucs worker and shared OCR ONNX Runtime library', () => {
+    const packaged = scratch();
+    const stagedWorker = path.join(packaged, 'workers', 'kator-htdemucs-worker.exe');
+    const sharedOrt = path.join(packaged, 'workers', 'onnxruntime.dll');
+    touch(stagedWorker);
+    touch(sharedOrt);
+
+    expect(resolveSeparationWorkerBinary({}, packaged, 'win32')).toBe(stagedWorker);
+    expect(resolvePackagedOnnxRuntime({}, packaged, 'win32')).toBe(sharedOrt);
+
+    const checkout = scratch();
+    const devWorker = path.join(
+      checkout,
+      'tools',
+      'benchmarks',
+      'separation',
+      'htdemucs-rs',
+      'target',
+      'release',
+      'kator-htdemucs-worker',
+    );
+    const linuxOrt = path.join(checkout, 'workers', 'libonnxruntime.so');
+    touch(devWorker);
+    touch(linuxOrt);
+
+    expect(resolveSeparationWorkerBinary({}, checkout, 'linux')).toBe(devWorker);
+    expect(resolvePackagedOnnxRuntime({}, checkout, 'linux')).toBe(linuxOrt);
+    expect(resolveSeparationWorkerBinary({}, scratch(), 'win32')).toBeNull();
+    expect(resolvePackagedOnnxRuntime({}, scratch(), 'win32')).toBeNull();
   });
 });

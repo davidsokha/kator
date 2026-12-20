@@ -140,7 +140,10 @@ describe('Short-Drama to Reel UX workflow', () => {
     const openFolder = within(footer as HTMLElement).getByRole('button', { name: 'Open folder' });
     expect(openFolder.textContent).toContain('Open folder');
     expect(completedDialog.querySelector('a[download]')).toBeNull();
-    expect(footer?.textContent).toContain('Export again');
+    expect(within(completedDialog).queryByRole('textbox', { name: 'File name' })).toBeNull();
+    fireEvent.click(within(completedDialog).getByRole('button', { name: 'Export again' }));
+    expect(within(completedDialog).getByRole('textbox', { name: 'File name' })).toBeTruthy();
+    expect(onExport).toHaveBeenCalledTimes(1);
   });
 
   it('shows and sends a chosen export save location', () => {
@@ -165,9 +168,13 @@ describe('Short-Drama to Reel UX workflow', () => {
     });
   });
 
-  it('uses the native desktop folder picker and opens the finished export folder', async () => {
-    const invoke = vi.fn((command: string) =>
-      Promise.resolve(command === 'pick_project_folder' ? 'D:\\Renders' : undefined),
+  it('handles native Save As cancellation and opens the finished export folder', async () => {
+    const pick = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(['D:\\Renders', 'Chosen.mp4']);
+    const invoke = vi.fn(async (command: string) =>
+      command === 'pick_export_file' ? pick() : undefined,
     );
     const tauri = {
       core: { invoke },
@@ -179,18 +186,20 @@ describe('Short-Drama to Reel UX workflow', () => {
       render(<EditorShell initialProject={REEL_PROJECT} onExport={onExport} />);
       fireEvent.click(screen.getByRole('button', { name: 'Export' }));
       const dialog = screen.getByRole('dialog', { name: 'Export MP4' });
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Choose folder' }));
+      const save = within(dialog).getByRole('button', { name: 'Export' });
+      fireEvent.click(save);
+      await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false));
+      expect(invoke).toHaveBeenCalledWith('pick_export_file', {
+        title: 'Export MP4',
+        filename: expect.stringMatching(/\.mp4$/),
+      });
+      expect(onExport).not.toHaveBeenCalled();
+      fireEvent.click(save);
       await waitFor(() =>
-        expect(invoke).toHaveBeenCalledWith('pick_project_folder', {
-          title: 'Choose export save location',
-        }),
+        expect(onExport).toHaveBeenCalledWith(
+          expect.objectContaining({ outputDirectory: 'D:\\Renders', outputFilename: 'Chosen.mp4' }),
+        ),
       );
-      const saveLocation = screen.getByRole('textbox', {
-        name: 'Save location',
-      }) as HTMLInputElement;
-      await waitFor(() => expect(saveLocation.value).toBe('D:\\Renders'));
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Export' }));
-      expect(onExport.mock.calls[0]![0]).toMatchObject({ outputDirectory: 'D:\\Renders' });
       cleanup();
 
       render(

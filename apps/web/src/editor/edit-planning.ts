@@ -48,7 +48,11 @@ export interface PlannedEdit {
   readonly ok: true;
   readonly commands: readonly EditCommand[];
   /** Where the clip would sit after the edit, in project frames, for the drag preview. */
-  readonly preview: { readonly start: number; readonly length: number };
+  readonly preview: {
+    readonly start: number;
+    readonly length: number;
+    readonly trackId?: string | undefined;
+  };
   readonly summary: string;
 }
 
@@ -300,30 +304,49 @@ function nearestFreeStart(
   return best;
 }
 
-/** Moves a clip along its track by `deltaFrames` into free space, jumping over neighbours. */
+/** Moves a clip along its track (or onto a compatible target track) into free space. */
 export function planMove(
   project: WorkspaceProjectView,
   clipId: string,
   deltaFrames: number,
+  targetTrackId?: string,
 ): EditPlan {
   const clip = findClip(project, clipId);
   if (!clip) return { ok: false, reason: 'That clip is no longer on the timeline.' };
   if (isPropertyLocked(clip, 'move')) return { ok: false, reason: LOCK_REASONS.move };
+  let destinationTrackId = clip.trackId;
+  if (targetTrackId && targetTrackId !== clip.trackId && !clip.caption) {
+    const sourceTrack = project.tracks.find((item) => item.id === clip.trackId);
+    const targetTrack = project.tracks.find((item) => item.id === targetTrackId);
+    if (
+      targetTrack &&
+      !targetTrack.locked &&
+      targetTrack.kind !== 'captions' &&
+      (sourceTrack?.kind === 'audio' ? targetTrack.kind === 'audio' : targetTrack.kind !== 'audio')
+    ) {
+      destinationTrackId = targetTrack.id;
+    }
+  }
   const tb = project;
   const f = clipFrames(clip, tb);
   const length = f.sourceOut - f.sourceIn;
   const end = f.start + length;
-  const desiredStart = f.start + deltaFrames;
+  const desiredStart = Math.max(0, f.start + deltaFrames);
   const desiredEnd = desiredStart + length;
   const neighbours = project.clips
-    .filter((other) => other.id !== clip.id && other.trackId === clip.trackId)
+    .filter((other) => other.id !== clip.id && other.trackId === destinationTrackId)
     .map((other) => {
       const start = toFrames(other.startTime, tb);
       return { id: other.id, start, end: start + toFrames(other.durationTime, tb) };
     });
-  const originalOverlaps = new Set(
-    neighbours.filter((other) => other.start < end && other.end > f.start).map((other) => other.id),
-  );
+  const originalOverlaps =
+    destinationTrackId === clip.trackId
+      ? new Set(
+          neighbours
+            .filter((other) => other.start < end && other.end > f.start)
+            .map((other) => other.id),
+        )
+      : new Set<string>();
   const desiredOverlaps = neighbours.filter(
     (other) => other.start < desiredEnd && other.end > desiredStart,
   );
@@ -333,9 +356,9 @@ export function planMove(
   if (desiredStart >= 0 && desiredOverlaps.every((other) => originalOverlaps.has(other.id))) {
     newStart = desiredStart;
   } else {
-    newStart = nearestFreeStart(project, clip.trackId, clip.id, length, desiredStart, tb);
+    newStart = nearestFreeStart(project, destinationTrackId, clip.id, length, desiredStart, tb);
   }
-  if (newStart === f.start) {
+  if (newStart === f.start && destinationTrackId === clip.trackId) {
     if (deltaFrames === 0) return noChange();
     return {
       ok: false,
@@ -350,8 +373,11 @@ export function planMove(
   }
   return {
     ok: true,
-    commands: [{ kind: 'move', clipId, trackId: clip.trackId, at: fromFrames(newStart, tb) }],
-    preview: { start: newStart, length },
+    commands: [{ kind: 'move', clipId, trackId: destinationTrackId, at: fromFrames(newStart, tb) }],
+    preview:
+      destinationTrackId !== clip.trackId
+        ? { start: newStart, length, trackId: destinationTrackId }
+        : { start: newStart, length },
     summary: `Move ${clip.label}`,
   };
 }

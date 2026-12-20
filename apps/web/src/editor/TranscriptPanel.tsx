@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  AsrMode,
+  AsrReadiness,
   CueReviewEdit,
   CueReviewStatus,
   LocalTaskStatus,
@@ -20,7 +22,7 @@ import {
   type TranscriptSummary,
 } from '../agent-client.js';
 import { translate, useI18n, type MessageKey, type SupportedLocale } from '../i18n/index.js';
-import { CaptionsIcon, TrashIcon } from '../ui/icons.js';
+import { CaptionsIcon, CheckIcon, TrashIcon } from '../ui/icons.js';
 import {
   Button,
   EmptyState,
@@ -30,6 +32,9 @@ import {
   Modal,
   Notice,
   Progress,
+  Field,
+  Segmented,
+  Select,
   StatusBadge,
   ToggleButton,
 } from '../ui/primitives.js';
@@ -37,6 +42,7 @@ import { formatClock } from './clock.js';
 import { planAddTranscriptCaptions } from './edit-planning.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 import { InspectorSection } from './InspectorSection.js';
+import type { VoiceGenerationApi } from './VoicePanel.js';
 import { planTranscriptApplication, transcriptPlacements } from './transcript-plan.js';
 import type { PlannedEdit } from './edit-planning.js';
 import type { WorkspaceProjectView } from './workspace-store.js';
@@ -64,6 +70,10 @@ export interface TranscriptApi {
   ) => Promise<{ readonly review: TranscriptReview }>;
   /** Local OCR model/worker readiness; absent means unknown (offer OCR). */
   readonly ocrReadiness?: (() => Promise<OcrReadiness>) | undefined;
+  /** Local ASR model/worker readiness; absent means unknown. */
+  readonly asrReadiness?: (() => Promise<AsrReadiness>) | undefined;
+  /** Standalone Khmer voice generation API; absent when unavailable. */
+  readonly tts?: VoiceGenerationApi | undefined;
   /** Recognizes one frame from the chosen subtitle region; nothing is stored. */
   readonly ocrSample: (
     assetId: string,
@@ -133,7 +143,9 @@ function sourceName(summary: TranscriptSummary, t: ReturnType<typeof useI18n>['t
     ? summary.origin.sourceName
     : summary.origin.kind === 'embedded'
       ? t('transcript.trackLabel', { index: summary.origin.streamIndex })
-      : t('transcript.source.ocr');
+      : summary.origin.kind === 'asr'
+        ? 'Speech transcription'
+        : t('transcript.source.ocr');
 }
 
 function ocrWorkerProblemText(
@@ -179,6 +191,47 @@ export function ocrSampleTimeMs(
 
 // ---------------------------------------------------------------------------------------------
 
+function asrWorkerProblemText(problem: AsrReadiness['fast']['workerProblem']): string {
+  switch (problem) {
+    case 'ffmpeg-missing':
+      return 'Needs FFmpeg, which isn’t available on this computer.';
+    case 'sherpa-missing':
+    case 'whisper-cli-missing':
+      return 'This speed isn’t set up on this computer yet. See Settings → Local AI.';
+    case 'worker-missing':
+    case null:
+      return 'Speech transcription isn’t available on this computer.';
+  }
+}
+
+const FAST_ASR_LANGUAGES: readonly { value: string; label: string }[] = [
+  { value: 'auto', label: 'Auto-detect' },
+  { value: 'en', label: 'English' },
+  { value: 'zh', label: 'Chinese' },
+  { value: 'yue', label: 'Cantonese' },
+  { value: 'ko', label: 'Korean' },
+  { value: 'ja', label: 'Japanese' },
+];
+
+const ACCURATE_ASR_LANGUAGES: readonly { value: string; label: string }[] = [
+  ...FAST_ASR_LANGUAGES.filter((item) => item.value !== 'yue'),
+  { value: 'km', label: 'Khmer' },
+  { value: 'th', label: 'Thai' },
+  { value: 'vi', label: 'Vietnamese' },
+];
+
+/** Languages each speed's model can be told to expect; anything else stays on auto-detect. */
+function asrLanguageOptions(mode: AsrMode): readonly { value: string; label: string }[] {
+  return mode === 'fast' ? FAST_ASR_LANGUAGES : ACCURATE_ASR_LANGUAGES;
+}
+
+/** How a transcript is captured: from speech, from text on screen, or from a subtitle file. */
+type CaptureMethod = 'speech' | 'ocr' | 'file';
+
+function asrModeReady(readiness: AsrReadiness | null, mode: AsrMode): boolean {
+  return readiness === null || (readiness[mode].modelInstalled && readiness[mode].workerAvailable);
+}
+
 function ReadSubtitles({
   project,
   api,
@@ -187,6 +240,8 @@ function ReadSubtitles({
   modelRevision,
   ocrRegion,
   onOcrRegionChange,
+  ocrBoundaryActive = false,
+  onOcrBoundaryActiveChange,
   previewSeconds,
   onAssetChange,
   onAcquired,
@@ -198,6 +253,8 @@ function ReadSubtitles({
   readonly modelRevision: number;
   readonly ocrRegion: OcrRegion;
   readonly onOcrRegionChange: (region: OcrRegion) => void;
+  readonly ocrBoundaryActive?: boolean | undefined;
+  readonly onOcrBoundaryActiveChange?: ((active: boolean) => void) | undefined;
   readonly previewSeconds: number;
   readonly onAssetChange: (assetId: string) => void;
   readonly onAcquired: (transcriptId: string) => void;
@@ -217,6 +274,13 @@ function ReadSubtitles({
     api.ocrReadiness ? null : { modelInstalled: true, workerAvailable: true, workerProblem: null },
   );
   const [ocrCheckFailed, setOcrCheckFailed] = useState(false);
+  const [asrReadiness, setAsrReadiness] = useState<AsrReadiness | null>(null);
+  const [asrCheckFailed, setAsrCheckFailed] = useState(false);
+  const [asrMode, setAsrMode] = useState<AsrMode>('fast');
+  const [asrLanguage, setAsrLanguage] = useState('auto');
+  const [captureMethod, setCaptureMethod] = useState<CaptureMethod>(
+    api.asrReadiness ? 'speech' : 'ocr',
+  );
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleResult, setSampleResult] = useState<OcrSampleResult | null>(null);
   const [sampleError, setSampleError] = useState<string | null>(null);
@@ -226,10 +290,11 @@ function ReadSubtitles({
   const request = useRef(0);
 
   useEffect(() => {
-    if ((busy !== 'ocr' && !sampleBusy) || !api.tasks) {
+    if ((busy !== 'ocr' && busy !== 'asr' && !sampleBusy) || !api.tasks) {
       setOcrTask(null);
       return;
     }
+    const targetKind = busy === 'asr' ? 'asr' : 'ocr';
     const listTasks = api.tasks;
     let stopped = false;
     let timer: number | null = null;
@@ -240,6 +305,7 @@ function ReadSubtitles({
           const active = response.tasks
             .filter(
               (item) =>
+                item.kind === targetKind &&
                 item.assetId === assetId &&
                 (item.state === 'queued' ||
                   item.state === 'running' ||
@@ -298,6 +364,30 @@ function ReadSubtitles({
         if (!cancelled) {
           setOcrCheckFailed(true);
           setOcrReadiness(null);
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, modelRevision]);
+
+  useEffect(() => {
+    if (!api.asrReadiness) {
+      setAsrReadiness(null);
+      setAsrCheckFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setAsrCheckFailed(false);
+    api.asrReadiness().then(
+      (ready) => {
+        if (!cancelled) setAsrReadiness(ready);
+      },
+      () => {
+        if (!cancelled) {
+          setAsrReadiness(null);
+          setAsrCheckFailed(true);
         }
       },
     );
@@ -394,16 +484,26 @@ function ReadSubtitles({
             });
   const ocrProgressLabel = sampleBusy
     ? t('transcript.ocr.testingSample')
-    : ocrTask?.state === 'queued'
-      ? t('transcript.ocr.queued')
-      : ocrTask?.state === 'cancelling'
-        ? t('transcript.ocr.cancelling')
-        : ocrScannedSeconds !== null && ocrDurationSeconds !== null
-          ? t('transcript.ocr.scanningProgress', {
-              done: wholeClock(ocrScannedSeconds),
-              total: wholeClock(ocrDurationSeconds),
-            })
-          : t('transcript.ocr.scanning');
+    : busy === 'asr'
+      ? ocrTask?.state === 'queued'
+        ? 'Queued for transcription…'
+        : ocrTask?.state === 'cancelling'
+          ? 'Stopping transcription…'
+          : ocrProgress !== null && ocrProgress >= 0.9
+            ? 'Saving transcript…'
+            : ocrProgress !== null && ocrProgress >= 0.35
+              ? 'Transcribing speech…'
+              : 'Extracting audio…'
+      : ocrTask?.state === 'queued'
+        ? t('transcript.ocr.queued')
+        : ocrTask?.state === 'cancelling'
+          ? t('transcript.ocr.cancelling')
+          : ocrScannedSeconds !== null && ocrDurationSeconds !== null
+            ? t('transcript.ocr.scanningProgress', {
+                done: wholeClock(ocrScannedSeconds),
+                total: wholeClock(ocrDurationSeconds),
+              })
+            : t('transcript.ocr.scanning');
   const ocrProgressHint = sampleBusy
     ? ''
     : ocrTask?.state === 'queued'
@@ -412,149 +512,268 @@ function ReadSubtitles({
         ? t('transcript.ocr.stoppingHint')
         : ocrEtaText !== null
           ? t('transcript.ocr.etaHint', { eta: ocrEtaText })
-          : ocrProgress !== null
-            ? t('transcript.ocr.estimatingHint')
-            : t('transcript.readingOcr');
+          : busy === 'asr'
+            ? 'Running locally on this computer…'
+            : ocrProgress !== null
+              ? t('transcript.ocr.estimatingHint')
+              : t('transcript.readingOcr');
   return (
     <div className="kator-transcript__group">
       {videos.length === 0 ? (
         <p className="kator-inspector-hint">{t('transcript.importVideoFirst')}</p>
       ) : (
         <>
-          <div className="kator-transcript__source">
-            <label className="kator-transcript__field">
-              <span className="kator-section-label">{t('transcript.forThisVideo')}</span>
-              <select
-                className="kator-input"
-                value={assetId}
-                disabled={disabled || busy !== null}
-                onChange={(event) => onAssetChange(event.target.value)}
-              >
-                {videos.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Button
+          <Field label={t('transcript.forThisVideo')}>
+            <Select
+              ariaLabel={t('transcript.forThisVideo')}
               size="sm"
-              disabled={disabled || busy !== null || !assetId}
-              onClick={() => {
-                setError(null);
-                setPicking(true);
-              }}
-            >
-              <CaptionsIcon size={14} />
-              {t('transcript.subtitleFileBtn')}
-            </Button>
-          </div>
+              className="kator-transcript__select"
+              value={assetId}
+              disabled={disabled || busy !== null}
+              options={videos.map((item) => ({ value: item.id, label: item.name }))}
+              onChange={onAssetChange}
+            />
+          </Field>
 
-          <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
-            <legend className="kator-section-label">{t('transcript.ocr.legend')}</legend>
-            {ocrCheckFailed ? (
-              <p className="kator-inspector-hint" role="status">
-                {t('transcript.ocr.checkFailed')}
-              </p>
-            ) : ocrReadiness === null ? (
-              <p className="kator-inspector-hint" role="status">
-                {t('transcript.ocr.checking')}
-              </p>
-            ) : !ocrReadiness.modelInstalled ? (
-              <p className="kator-inspector-hint">{t('transcript.ocr.modelMissing')}</p>
-            ) : !ocrReadiness.workerAvailable ? (
-              <p className="kator-inspector-hint">
-                {ocrWorkerProblemText(ocrReadiness.workerProblem, t)}
-              </p>
-            ) : (
-              <>
-                <p className="kator-inspector-hint">{t('transcript.ocr.hint')}</p>
-                <div className="kator-transcript__ocr-controls">
-                  <Input
-                    className="kator-transcript__ocr-language"
-                    ariaLabel={t('transcript.ocr.languageAria')}
-                    placeholder={t('transcript.ocr.languagePlaceholder')}
-                    value={ocrLanguage}
-                    onValueChange={setOcrLanguage}
+          <Segmented<CaptureMethod>
+            ariaLabel="Capture method"
+            size="md"
+            value={captureMethod}
+            disabled={disabled || busy !== null}
+            options={[
+              ...(api.asrReadiness ? [{ value: 'speech' as const, label: 'Speech' }] : []),
+              { value: 'ocr' as const, label: 'On-screen' },
+              { value: 'file' as const, label: 'File' },
+            ]}
+            onChange={(next) => {
+              setCaptureMethod(next);
+              if (next !== 'ocr') onOcrBoundaryActiveChange?.(false);
+            }}
+          />
+
+          {api.asrReadiness && captureMethod === 'speech' ? (
+            <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
+              <div className="kator-field-grid">
+                <Field label="Speed">
+                  <Select<AsrMode>
+                    ariaLabel="Transcription mode"
+                    size="sm"
+                    className="kator-transcript__select"
+                    value={asrMode}
                     disabled={disabled || busy !== null}
+                    options={[
+                      { value: 'fast', label: 'Fast (CPU)' },
+                      { value: 'accurate', label: 'Accurate' },
+                    ]}
+                    onChange={setAsrMode}
                   />
-                  <Button
+                </Field>
+                <Field label="Language">
+                  <Select
+                    ariaLabel="Speech language"
                     size="sm"
-                    variant="ghost"
-                    disabled={disabled || busy !== null || sampleBusy}
-                    onClick={() => onOcrRegionChange(DEFAULT_OCR_REGION)}
-                  >
-                    {t('transcript.ocr.resetAreaBtn')}
-                  </Button>
-                </div>
-                <div className="kator-transcript__row">
-                  <span className="kator-muted kator-transcript__ocr-area">
-                    {t('transcript.ocr.regionBadge', {
-                      w: Math.round(ocrRegion.w),
-                      h: Math.round(ocrRegion.h),
-                    })}
-                  </span>
-                  <Button
-                    size="sm"
-                    disabled={disabled || busy !== null || sampleBusy || !assetId}
-                    onClick={() => void testSample()}
-                  >
-                    {sampleBusy
-                      ? t('transcript.ocr.testingSample')
-                      : t('transcript.ocr.testSampleBtn')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={disabled || busy !== null || sampleBusy || !assetId}
-                    onClick={() =>
-                      void read(
-                        {
-                          kind: 'ocr',
-                          language: ocrLanguage.trim() || undefined,
-                          region: ocrRegion,
-                        },
-                        'ocr',
-                      )
+                    className="kator-transcript__select"
+                    value={
+                      asrLanguageOptions(asrMode).some((o) => o.value === asrLanguage)
+                        ? asrLanguage
+                        : 'auto'
+                    }
+                    disabled={disabled || busy !== null}
+                    options={asrLanguageOptions(asrMode)}
+                    onChange={setAsrLanguage}
+                  />
+                </Field>
+              </div>
+              <Button
+                size="sm"
+                variant="primary"
+                className="kator-full-btn"
+                disabled={
+                  disabled ||
+                  busy !== null ||
+                  !assetId ||
+                  asrReadiness === null ||
+                  !asrModeReady(asrReadiness, asrMode)
+                }
+                onClick={() =>
+                  void read(
+                    {
+                      kind: 'asr',
+                      mode: asrMode,
+                      language:
+                        asrLanguage !== 'auto' &&
+                        asrLanguageOptions(asrMode).some((o) => o.value === asrLanguage)
+                          ? asrLanguage
+                          : undefined,
+                    },
+                    'asr',
+                  )
+                }
+              >
+                <CaptionsIcon size={14} />
+                Transcribe speech
+              </Button>
+              {asrCheckFailed ? (
+                <p className="kator-inspector-hint" role="status">
+                  Could not check speech recognition availability.
+                </p>
+              ) : asrReadiness === null ? (
+                <p className="kator-inspector-hint" role="status">
+                  Checking speech recognition availability…
+                </p>
+              ) : !asrReadiness[asrMode].modelInstalled ? (
+                <p className="kator-inspector-hint">
+                  Install the speech model in Settings → Local AI to use this speed.
+                </p>
+              ) : !asrReadiness[asrMode].workerAvailable ? (
+                <p className="kator-inspector-hint">
+                  {asrWorkerProblemText(asrReadiness[asrMode].workerProblem)}
+                </p>
+              ) : null}
+            </fieldset>
+          ) : null}
+
+          {captureMethod === 'ocr' ? (
+            <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
+              {ocrCheckFailed ? (
+                <p className="kator-inspector-hint" role="status">
+                  {t('transcript.ocr.checkFailed')}
+                </p>
+              ) : ocrReadiness === null ? (
+                <p className="kator-inspector-hint" role="status">
+                  {t('transcript.ocr.checking')}
+                </p>
+              ) : !ocrReadiness.modelInstalled ? (
+                <p className="kator-inspector-hint">{t('transcript.ocr.modelMissing')}</p>
+              ) : !ocrReadiness.workerAvailable ? (
+                <p className="kator-inspector-hint">
+                  {ocrWorkerProblemText(ocrReadiness.workerProblem, t)}
+                </p>
+              ) : (
+                <>
+                  <Field label={t('transcript.ocr.languageLabel')}>
+                    <Input
+                      ariaLabel={t('transcript.ocr.languageAria')}
+                      placeholder={t('transcript.ocr.languagePlaceholder')}
+                      value={ocrLanguage}
+                      onValueChange={setOcrLanguage}
+                      disabled={disabled || busy !== null}
+                    />
+                  </Field>
+                  <Field
+                    label={t('transcript.ocr.areaLabel')}
+                    hint={
+                      ocrBoundaryActive
+                        ? t('transcript.ocr.hint')
+                        : t('transcript.ocr.regionBadge', {
+                            w: Math.round(ocrRegion.w),
+                            h: Math.round(ocrRegion.h),
+                          })
                     }
                   >
-                    <CaptionsIcon size={14} />
-                    {t('transcript.ocr.readBtn')}
-                  </Button>
-                </div>
-                {sampleError ? <InlineError>{sampleError}</InlineError> : null}
-                {sampleResult ? (
-                  <div className="kator-transcript__ocr-sample" role="status">
-                    <span className="kator-section-label">
-                      {t('transcript.ocr.sampleTitle', {
-                        time: formatClock(sampleResult.atMs / 1000, 1),
-                      })}
-                    </span>
-                    {sampleResult.text ? (
-                      <>
-                        <span className="kator-transcript__ocr-sample-text">
-                          {sampleResult.text}
-                        </span>
-                        {sampleResult.confidence !== null ? (
-                          <span className="kator-muted">
-                            {t('transcript.ocr.sampleConfidence', {
-                              percent: Math.round(sampleResult.confidence * 100),
-                            })}
-                          </span>
-                        ) : null}
-                      </>
-                    ) : (
-                      <span className="kator-muted">{t('transcript.ocr.sampleEmpty')}</span>
-                    )}
+                    <div className="kator-field-grid">
+                      <Button
+                        size="sm"
+                        variant={ocrBoundaryActive ? 'primary' : 'secondary'}
+                        aria-pressed={ocrBoundaryActive}
+                        disabled={disabled || busy !== null || sampleBusy}
+                        onClick={() => onOcrBoundaryActiveChange?.(!ocrBoundaryActive)}
+                      >
+                        {ocrBoundaryActive
+                          ? t('transcript.ocr.doneAreaBtn')
+                          : t('transcript.ocr.setAreaBtn')}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={disabled || busy !== null || sampleBusy}
+                        onClick={() => onOcrRegionChange(DEFAULT_OCR_REGION)}
+                      >
+                        {t('transcript.ocr.resetAreaBtn')}
+                      </Button>
+                    </div>
+                  </Field>
+                  <div className="kator-field-grid">
+                    <Button
+                      size="sm"
+                      disabled={disabled || busy !== null || sampleBusy || !assetId}
+                      onClick={() => void testSample()}
+                    >
+                      {sampleBusy
+                        ? t('transcript.ocr.testingSample')
+                        : t('transcript.ocr.testSampleBtn')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={disabled || busy !== null || sampleBusy || !assetId}
+                      onClick={() =>
+                        void read(
+                          {
+                            kind: 'ocr',
+                            language: ocrLanguage.trim() || undefined,
+                            region: ocrRegion,
+                          },
+                          'ocr',
+                        )
+                      }
+                    >
+                      <CaptionsIcon size={14} />
+                      {t('transcript.ocr.readBtn')}
+                    </Button>
                   </div>
-                ) : null}
-              </>
-            )}
-          </fieldset>
+                  {sampleError ? <InlineError>{sampleError}</InlineError> : null}
+                  {sampleResult ? (
+                    <div className="kator-transcript__ocr-sample" role="status">
+                      <span className="kator-section-label">
+                        {t('transcript.ocr.sampleTitle', {
+                          time: formatClock(sampleResult.atMs / 1000, 1),
+                        })}
+                      </span>
+                      {sampleResult.text ? (
+                        <>
+                          <span className="kator-transcript__ocr-sample-text">
+                            {sampleResult.text}
+                          </span>
+                          {sampleResult.confidence !== null ? (
+                            <span className="kator-muted">
+                              {t('transcript.ocr.sampleConfidence', {
+                                percent: Math.round(sampleResult.confidence * 100),
+                              })}
+                            </span>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="kator-muted">{t('transcript.ocr.sampleEmpty')}</span>
+                      )}
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </fieldset>
+          ) : null}
 
-          {tracks === null || tracks.length > 0 ? (
+          {captureMethod === 'file' ? (
+            <Field hint={t('transcript.fileHint')}>
+              <Button
+                size="sm"
+                variant="primary"
+                className="kator-full-btn"
+                disabled={disabled || busy !== null || !assetId}
+                onClick={() => {
+                  setError(null);
+                  setPicking(true);
+                }}
+              >
+                <CaptionsIcon size={14} />
+                {t('transcript.subtitleFileBtn')}
+              </Button>
+            </Field>
+          ) : null}
+
+          {captureMethod === 'file' && (tracks === null || tracks.length > 0) ? (
             <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
-              <legend className="kator-section-label">{t('transcript.tracksInVideo')}</legend>
+              <legend className="kator-field__label">{t('transcript.tracksInVideo')}</legend>
               {tracks === null ? (
                 <p className="kator-inspector-hint" role="status">
                   {t('transcript.lookingForTracks')}
@@ -598,10 +817,12 @@ function ReadSubtitles({
           ) : null}
         </>
       )}
-      {busy === 'ocr' || sampleBusy ? (
+      {busy === 'ocr' || busy === 'asr' || sampleBusy ? (
         <div className="kator-transcript__ocr-progress" role="status" aria-live="polite">
           <Progress
-            ariaLabel={t('transcript.ocr.progressAria')}
+            ariaLabel={
+              busy === 'asr' ? 'Speech transcription progress' : t('transcript.ocr.progressAria')
+            }
             label={ocrProgressLabel}
             value={sampleBusy || ocrProgress === null ? null : Math.round(ocrProgress * 100)}
           />
@@ -815,6 +1036,8 @@ export interface TranscriptPanelProps {
   /** Shared normalized subtitle region; when absent the panel keeps its own default. */
   readonly ocrRegion?: OcrRegion | undefined;
   readonly onOcrRegionChange?: ((region: OcrRegion) => void) | undefined;
+  readonly ocrBoundaryActive?: boolean | undefined;
+  readonly onOcrBoundaryActiveChange?: ((active: boolean) => void) | undefined;
   /** Preview playhead in seconds, used to pick the sample frame. */
   readonly previewSeconds?: number | undefined;
 }
@@ -833,6 +1056,8 @@ export function TranscriptPanel({
   modelRevision = 0,
   ocrRegion: inputOcrRegion,
   onOcrRegionChange,
+  ocrBoundaryActive = false,
+  onOcrBoundaryActiveChange,
   previewSeconds = 0,
 }: TranscriptPanelProps) {
   const [localOcrRegion, setLocalOcrRegion] = useState<OcrRegion>(DEFAULT_OCR_REGION);
@@ -861,7 +1086,9 @@ export function TranscriptPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [shown, setShown] = useState(PAGE);
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  // Placements the user opted out of; every place the video plays is included by default.
+  const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
+  const [editingPlaces, setEditingPlaces] = useState(false);
   const [applyNotice, setApplyNotice] = useState<string | null>(null);
   const [showAddedActions, setShowAddedActions] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -923,7 +1150,8 @@ export function TranscriptPanel({
   useEffect(() => {
     setShown(PAGE);
     setFilter('all');
-    setChosen(new Set());
+    setExcluded(new Set());
+    setEditingPlaces(false);
     setApplyNotice(null);
     setShowAddedActions(false);
     setNotice(null);
@@ -1004,8 +1232,13 @@ export function TranscriptPanel({
     [project, transcript],
   );
   const chosenClips = useMemo(
-    () => (placements.length === 1 ? new Set([placements[0]!.clipId]) : chosen),
-    [placements, chosen],
+    () =>
+      new Set(
+        placements
+          .map((placement) => placement.clipId)
+          .filter((clipId) => placements.length === 1 || !excluded.has(clipId)),
+      ),
+    [placements, excluded],
   );
   const application = useMemo(
     () =>
@@ -1041,6 +1274,8 @@ export function TranscriptPanel({
   }, [project.media, transcript]);
   const track = project.tracks.find((item) => item.kind === 'captions');
   const addCount = application?.result.added.length ?? 0;
+  const alreadyCount =
+    application?.skipped.filter((item) => item.reason === 'already-applied').length ?? 0;
   const blockedBy = application
     ? application.result.unresolved.length > 0
       ? tPlural('transcript.blocked.overlaps', application.result.unresolved.length)
@@ -1089,6 +1324,8 @@ export function TranscriptPanel({
           modelRevision={modelRevision}
           ocrRegion={ocrRegion}
           onOcrRegionChange={setOcrRegion}
+          ocrBoundaryActive={ocrBoundaryActive}
+          onOcrBoundaryActiveChange={onOcrBoundaryActiveChange}
           previewSeconds={previewSeconds}
           onAssetChange={setAssetId}
           onAcquired={(transcriptId) => {
@@ -1248,19 +1485,39 @@ export function TranscriptPanel({
                     })}
                   </Notice>
                 ) : null}
-                {placements.length > 1 ? (
+                {placements.length > 1 && !showAddedActions ? (
+                  <div className="kator-transcript__places">
+                    <span className="kator-inspector-hint">
+                      {chosenClips.size === placements.length
+                        ? t('transcript.placesAll', { count: placements.length })
+                        : t('transcript.placesSome', {
+                            count: chosenClips.size,
+                            total: placements.length,
+                          })}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-expanded={editingPlaces}
+                      onClick={() => setEditingPlaces((open) => !open)}
+                    >
+                      {editingPlaces ? t('transcript.placesDone') : t('transcript.placesChange')}
+                    </Button>
+                  </div>
+                ) : null}
+                {placements.length > 1 && !showAddedActions && editingPlaces ? (
                   <fieldset className="kator-transcript__tracks">
-                    <legend className="kator-section-label">{t('transcript.whereItPlays')}</legend>
+                    <legend className="kator-field__label">{t('transcript.whereItPlays')}</legend>
                     {placements.map((placement) => (
                       <label key={placement.clipId} className="kator-transcript__track">
                         <input
                           type="checkbox"
-                          checked={chosen.has(placement.clipId)}
+                          checked={chosenClips.has(placement.clipId)}
                           onChange={(event) => {
-                            const next = new Set(chosen);
-                            if (event.target.checked) next.add(placement.clipId);
-                            else next.delete(placement.clipId);
-                            setChosen(next);
+                            const next = new Set(excluded);
+                            if (event.target.checked) next.delete(placement.clipId);
+                            else next.add(placement.clipId);
+                            setExcluded(next);
                           }}
                         />
                         <span>
@@ -1273,7 +1530,20 @@ export function TranscriptPanel({
                     ))}
                   </fieldset>
                 ) : null}
-                {application ? (
+                {application && !showAddedActions && chosenClips.size === 0 ? (
+                  <p className="kator-inspector-hint" role="status">
+                    {t('transcript.choosePlacement')}
+                  </p>
+                ) : null}
+                {application && !showAddedActions && addCount === 0 && alreadyCount > 0 ? (
+                  <p className="kator-inspector-hint" role="status">
+                    {t('transcript.allAlreadyAdded', { count: alreadyCount })}
+                  </p>
+                ) : null}
+                {application &&
+                !showAddedActions &&
+                chosenClips.size > 0 &&
+                !(addCount === 0 && alreadyCount > 0) ? (
                   <>
                     <p className="kator-inspector-hint" role="status">
                       {tPlural('transcript.summaryAdd', addCount)}
@@ -1301,13 +1571,7 @@ export function TranscriptPanel({
                         ? ` · ${t('transcript.summarySkipped', { count: application.rejected })}`
                         : ''}
                     </p>
-                    {application.unreviewed > 0 ? (
-                      <p className="kator-inspector-hint">{t('transcript.reviewedHint')}</p>
-                    ) : null}
-                    {application.candidates.some((item) => item.notes.length > 0) ? (
-                      <p className="kator-inspector-hint">{t('transcript.roundingHint')}</p>
-                    ) : null}
-                    {application.leftOut.length > 0 ? (
+                    {!applyNotice && application.leftOut.length > 0 ? (
                       <Notice tone="warning">
                         {tPlural('transcript.leftOut', application.leftOut.length)}
                       </Notice>
@@ -1344,10 +1608,16 @@ export function TranscriptPanel({
                 ) : null}
               </>
             )}
-            {applyNotice ? (
-              <Notice tone={showAddedActions ? 'info' : 'warning'}>
-                <span>{applyNotice}</span>
-                {showAddedActions ? (
+            {applyNotice && !showAddedActions ? (
+              <Notice tone="warning">{applyNotice}</Notice>
+            ) : null}
+            {applyNotice && showAddedActions ? (
+              <div className="kator-transcript__added" role="status">
+                <span className="kator-transcript__added-text">
+                  <CheckIcon size={14} />
+                  {applyNotice}
+                </span>
+                {onOpenSubtitles || onUndo ? (
                   <div className="kator-transcript__added-actions">
                     {onOpenSubtitles ? (
                       <Button size="sm" variant="secondary" onClick={onOpenSubtitles}>
@@ -1361,7 +1631,7 @@ export function TranscriptPanel({
                     ) : null}
                   </div>
                 ) : null}
-              </Notice>
+              </div>
             ) : null}
           </InspectorSection>
         </>

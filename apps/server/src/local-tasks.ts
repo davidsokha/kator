@@ -1,19 +1,28 @@
+import { VoiceSession } from './voice-session.js';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {
+  type AsrMode,
+  type AsrRange,
+  type AsrWorkerProblem,
   type LocalTaskErrorCode,
+  type LocalTaskKind,
   type LocalTaskStatus,
   type LocalTasksResponse,
   type OcrRegion,
   type OcrWorkerProblem,
+  type TtsWorkerProblem,
 } from '@kator/contracts';
+import { parseGpuDevicesReport, selectWhisperVulkanDevice } from './gpu-selection.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { mediaJobTimeoutMs } from './media-proxy.js';
 import { ocrPixelRegion, parseOcrRegion } from './ocr-region.js';
-import { resolveRuntimeRoot, resolveRuntimeTool } from './runtime-tools.js';
+import { ServerOperationError } from './project/project-manager.js';
+import { resolveRuntimeRoot, resolveRuntimeTool, runtimePath } from './runtime-tools.js';
 
 /**
  * Narrow supervisor for the native PP-OCRv6 worker. It adds no orchestration framework:
@@ -111,11 +120,105 @@ export interface OcrTaskHandle {
   readonly settled: Promise<OcrTaskOutcome>;
 }
 
+export interface AsrWorkerRequest {
+  readonly assetId: string;
+  readonly inputPath: string;
+  readonly durationSeconds: number | null;
+  readonly mode: AsrMode;
+  readonly language?: string | null | undefined;
+  readonly range?: AsrRange | undefined;
+  readonly model:
+    | {
+        readonly id: 'sensevoice-small';
+        readonly model: OcrWorkerModelArtifact;
+        readonly tokens: OcrWorkerModelArtifact;
+      }
+    | {
+        readonly id: 'whisper-large-v3-turbo';
+        readonly model: OcrWorkerModelArtifact;
+      };
+  readonly threads?: number | undefined;
+  readonly confirmOutput?: (
+    output: AsrWorkerOutput,
+  ) => LocalTaskErrorCode | null | Promise<LocalTaskErrorCode | null>;
+}
+
+export interface AsrWorkerSegment {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly text: string;
+  readonly language: string | null;
+}
+
+export interface AsrWorkerOutput {
+  readonly segments: readonly AsrWorkerSegment[];
+  readonly engine: string;
+  readonly device: string;
+}
+
+export type AsrTaskOutcome =
+  | { readonly ok: true; readonly output: AsrWorkerOutput }
+  | { readonly ok: false; readonly errorCode: LocalTaskErrorCode };
+
+export interface AsrTaskHandle {
+  readonly task: LocalTaskStatus;
+  readonly settled: Promise<AsrTaskOutcome>;
+}
+
+export interface TtsWorkerRequest {
+  readonly onBackend?: ((backend: 'cuda' | 'vulkan' | 'cpu' | 'cpu-fallback') => void) | undefined;
+  readonly assetId: string;
+  readonly text: string;
+  readonly modelPath: string;
+  readonly referenceAudioPath?: string | null | undefined;
+  readonly referenceText?: string | null | undefined;
+  readonly referenceOnly?: boolean;
+  readonly cfg?: number;
+  readonly steps?: number | undefined;
+  readonly confirmOutput?: (
+    wavPath: string,
+  ) => LocalTaskErrorCode | null | Promise<LocalTaskErrorCode | null>;
+}
+
+export interface TtsWorkerOutput {
+  readonly wavPath: string;
+}
+
+export type TtsTaskOutcome =
+  | { readonly ok: true; readonly output: TtsWorkerOutput }
+  | { readonly ok: false; readonly errorCode: LocalTaskErrorCode };
+
+export interface TtsTaskHandle {
+  readonly task: LocalTaskStatus;
+  readonly settled: Promise<TtsTaskOutcome>;
+}
+
 export interface LocalTaskSupervisorOptions {
   readonly taskDir: string;
   /** Test/development override; defaults to the bundled worker, env override, or built worker. */
   readonly workerBin?: string | undefined;
   readonly workerPrefixArgs?: readonly string[] | undefined;
+  /** Test/development override for the native speech worker. */
+  readonly speechWorkerBin?: string | undefined;
+  readonly speechWorkerPrefixArgs?: readonly string[] | undefined;
+  readonly sherpaDll?: string | undefined;
+  /** Test/development override: one whisper-cli build, always run as the CPU backend. */
+  readonly whisperCliBin?: string | undefined;
+  /**
+   * Test override for the folders searched for whisper builds (`cpu/` and optional `vulkan/`;
+   * normally the packaged runtime's `workers/whisper`, then `build/runtime-deps/.../tools/whisper/*`).
+   */
+  readonly whisperRuntimeRoots?: readonly string[] | undefined;
+  /** Test/development override for the native VoxPocket TTS binary. */
+  readonly voxpocketBin?: string | undefined;
+  readonly voxpocketPrefixArgs?: readonly string[] | undefined;
+  /**
+   * Test override for the folders searched for a `cpu/` VoxPocket build (normally the packaged
+   * runtime's `workers/voxpocket`, then `build/runtime-deps/.../tools/voxpocket/*`).
+   */
+  readonly voxpocketRuntimeRoots?: readonly string[] | undefined;
+  /** The separately installed CUDA voice worker, or null. Only set where that package can run. */
+  readonly installedCudaVoice?: (() => Promise<string | null>) | undefined;
   readonly ffmpegBin?: string | undefined;
   readonly ffprobeBin?: string | undefined;
   /** Test/development override prefix for the probe binary. */
@@ -145,10 +248,12 @@ type WorkerRunResult =
 
 interface TaskRecord {
   readonly id: string;
-  readonly request: OcrWorkerRequest;
+  readonly kind: LocalTaskKind;
+  readonly assetId: string;
+  readonly request?: OcrWorkerRequest;
   readonly controller: AbortController;
   readonly createdAt: string;
-  readonly settled: Promise<OcrTaskOutcome>;
+  readonly settled: Promise<unknown>;
   state: LocalTaskStatus['state'];
   progress: number | null;
   errorCode: LocalTaskErrorCode | null;
@@ -182,6 +287,59 @@ function cancellationRequested(record: TaskRecord): boolean {
 
 function workerExecutableName(): string {
   return process.platform === 'win32' ? 'kator-ppocrv6-worker.exe' : 'kator-ppocrv6-worker';
+}
+
+function speechWorkerExecutableName(): string {
+  return process.platform === 'win32' ? 'kator-speech-worker.exe' : 'kator-speech-worker';
+}
+
+function parseAsrWorkerOutput(raw: string, rangeOffsetMs: number): AsrWorkerOutput {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj['contract'] !== 'kator-transcript-draft' || !Array.isArray(obj['segments'])) {
+    throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
+  }
+  const engine =
+    typeof obj['engine'] === 'string' && obj['engine'] ? obj['engine'] : 'kator-speech-worker';
+  const device = typeof obj['device'] === 'string' && obj['device'] ? obj['device'] : 'cpu';
+  const segments: AsrWorkerSegment[] = [];
+  for (const item of obj['segments']) {
+    if (segments.length >= MAX_CUES) break;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
+    }
+    const seg = item as Record<string, unknown>;
+    const startRaw = seg['start_ms'];
+    const endRaw = seg['end_ms'];
+    const textRaw = seg['text'];
+    if (
+      typeof startRaw !== 'number' ||
+      !Number.isFinite(startRaw) ||
+      startRaw < 0 ||
+      typeof endRaw !== 'number' ||
+      !Number.isFinite(endRaw) ||
+      endRaw < startRaw ||
+      typeof textRaw !== 'string'
+    ) {
+      throw new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
+    }
+    const text = textRaw.trim().slice(0, MAX_CUE_TEXT_LENGTH);
+    if (!text) continue;
+    const startMs = Math.round(startRaw) + rangeOffsetMs;
+    const endMs = Math.max(startMs + 1, Math.round(endRaw) + rangeOffsetMs);
+    const language =
+      typeof seg['language'] === 'string' && seg['language'].trim() ? seg['language'].trim() : null;
+    segments.push({ startMs, endMs, text, language });
+  }
+  return { segments, engine, device };
 }
 
 function isExecutableAvailable(bin: string): boolean {
@@ -425,10 +583,56 @@ function parseWorkerOutput(
   return { cues, framesDecoded, ocrCalls };
 }
 
+interface SpawnResult {
+  readonly code: number | null;
+  readonly error: NodeJS.ErrnoException | null;
+  readonly timedOut: boolean;
+}
+
+/** whisper-cli builds next to each other: CPU always, Vulkan when packaged. */
+interface WhisperBuilds {
+  readonly cpu: string;
+  readonly vulkan?: string | undefined;
+}
+
+type WhisperAttempt =
+  | { readonly backend: 'vulkan'; readonly bin: string; readonly device: number }
+  | { readonly backend: 'cpu'; readonly bin: string };
+
+/** kator-speech-worker `whisper` exits 4 when whisper-cli cannot start and 5 when it fails. */
+const WHISPER_BACKEND_FAILURE_EXITS = new Set([4, 5]);
+const GPU_PROBE_TIMEOUT_MS = 15_000;
+
 export class LocalTaskSupervisor {
   readonly taskDir: string;
   readonly #workerBin: string | undefined;
   readonly #workerPrefixArgs: readonly string[];
+  readonly #speechWorkerBin: string | undefined;
+  readonly #speechWorkerPrefixArgs: readonly string[];
+  readonly #sherpaDll: string | undefined;
+  readonly #whisperCliBin: string | undefined;
+  readonly #whisperRuntimeRoots: readonly string[] | undefined;
+  /** The Vulkan device chosen once per process; null means the CPU build. */
+  readonly #voice = new VoiceSession();
+  #cudaRetryAt = 0;
+  /** Set while the installed CUDA worker is being removed, so no new line starts it. */
+  #cudaRemoving = false;
+  readonly #installedCudaVoice: (() => Promise<string | null>) | undefined;
+  #voiceRetryAt = 0;
+  #probeRetryAt = 0;
+  #ttsBatchSlotDepth = 0;
+  #whisperGpu: Promise<{
+    readonly index: number;
+    readonly voiceEligible: boolean;
+    readonly parallelVoiceEligible: boolean;
+    readonly nvidia: boolean;
+    readonly cudaSupported: boolean;
+  } | null> | null = null;
+  /** Set after a Vulkan transcription fails; later runs go straight to the CPU build. */
+  #whisperVulkanFailed = false;
+  readonly #voxpocketBin: string | undefined;
+  readonly #voxpocketPrefixArgs: readonly string[];
+  readonly #voxpocketRuntimeRoots: readonly string[] | undefined;
   readonly #ffmpegBin: string | undefined;
   readonly #ffprobeBin: string | undefined;
   readonly #ffprobePrefixArgs: readonly string[];
@@ -442,6 +646,15 @@ export class LocalTaskSupervisor {
     this.taskDir = path.resolve(options.taskDir);
     this.#workerBin = options.workerBin;
     this.#workerPrefixArgs = options.workerPrefixArgs ?? [];
+    this.#speechWorkerBin = options.speechWorkerBin;
+    this.#speechWorkerPrefixArgs = options.speechWorkerPrefixArgs ?? [];
+    this.#sherpaDll = options.sherpaDll;
+    this.#whisperCliBin = options.whisperCliBin;
+    this.#whisperRuntimeRoots = options.whisperRuntimeRoots;
+    this.#voxpocketBin = options.voxpocketBin;
+    this.#voxpocketPrefixArgs = options.voxpocketPrefixArgs ?? [];
+    this.#voxpocketRuntimeRoots = options.voxpocketRuntimeRoots;
+    this.#installedCudaVoice = options.installedCudaVoice;
     this.#ffmpegBin = options.ffmpegBin;
     this.#ffprobeBin = options.ffprobeBin;
     this.#ffprobePrefixArgs = options.ffprobePrefixArgs ?? [];
@@ -455,6 +668,28 @@ export class LocalTaskSupervisor {
   /** Whether the native OCR worker and its media-tool dependencies can be started. */
   workerAvailability(): { readonly available: boolean; readonly problem: OcrWorkerProblem | null } {
     const resolved = this.#tryResolveWorker();
+    return resolved.ok
+      ? { available: true, problem: null }
+      : { available: false, problem: resolved.problem };
+  }
+
+  /** Whether the native speech worker and its dependencies can be started for a mode. */
+  asrWorkerAvailability(mode: AsrMode): {
+    readonly available: boolean;
+    readonly problem: AsrWorkerProblem | null;
+  } {
+    const resolved = this.#tryResolveAsrWorker(mode);
+    return resolved.ok
+      ? { available: true, problem: null }
+      : { available: false, problem: resolved.problem };
+  }
+
+  /** Whether the native VoxPocket TTS runtime binary can be started. */
+  ttsWorkerAvailability(): {
+    readonly available: boolean;
+    readonly problem: TtsWorkerProblem | null;
+  } {
+    const resolved = this.#tryResolveTtsWorker();
     return resolved.ok
       ? { available: true, problem: null }
       : { available: false, problem: resolved.problem };
@@ -488,7 +723,7 @@ export class LocalTaskSupervisor {
 
   /** Cancels every queued/running task and waits for workers and staging cleanup. */
   async close(): Promise<void> {
-    const pending: Promise<OcrTaskOutcome>[] = [];
+    const pending: Promise<unknown>[] = [];
     for (const task of this.#tasks.values()) {
       if (isActiveTaskState(task.state)) {
         this.cancel(task.id);
@@ -496,6 +731,7 @@ export class LocalTaskSupervisor {
       }
     }
     await Promise.allSettled(pending);
+    this.#voice.release();
   }
 
   /**
@@ -511,8 +747,10 @@ export class LocalTaskSupervisor {
     const settled = new Promise<OcrTaskOutcome>((resolve) => {
       resolveSettled = resolve;
     });
-    const record: TaskRecord = {
+    const record: TaskRecord & { readonly request: OcrWorkerRequest } = {
       id: taskId,
+      kind: 'ocr',
+      assetId: normalized.assetId,
       request: normalized,
       controller: new AbortController(),
       createdAt: this.#now().toISOString(),
@@ -542,6 +780,958 @@ export class LocalTaskSupervisor {
         resolveSettled(outcome);
       });
     return { task, settled };
+  }
+
+  /**
+   * Starts one native speech-to-text (ASR) worker task on the shared background slot.
+   * Extracts 16 kHz mono PCM WAV into the task's private directory, invokes `kator-speech-worker`,
+   * validates the draft transcript JSON, and calls `confirmOutput` before completion.
+   */
+  submitAsr(request: AsrWorkerRequest): AsrTaskHandle {
+    const normalized = this.#validateAsrRequest(request);
+    const worker = this.#resolveAsrWorker(normalized.mode);
+    this.#sweepStaleTasks();
+    const taskId = `task-${randomBytes(8).toString('hex')}`;
+    let resolveSettled!: (outcome: AsrTaskOutcome) => void;
+    const settled = new Promise<AsrTaskOutcome>((resolve) => {
+      resolveSettled = resolve;
+    });
+    const record: TaskRecord = {
+      id: taskId,
+      kind: 'asr',
+      assetId: normalized.assetId,
+      controller: new AbortController(),
+      createdAt: this.#now().toISOString(),
+      settled,
+      state: 'queued',
+      progress: null,
+      errorCode: null,
+      startedAt: null,
+      finishedAt: null,
+      child: null,
+      workDir: null,
+      cancelFile: null,
+      cancelTimer: null,
+    };
+    this.#tasks.set(taskId, record);
+    this.#active.add(taskId);
+    this.#trim();
+    const task = this.#status(record);
+    void this.#runAsrTask(record, normalized, worker)
+      .then((outcome) => resolveSettled(outcome))
+      .catch(() => {
+        const outcome: AsrTaskOutcome = {
+          ok: false,
+          errorCode: 'LOCAL_TASK_WORKER_FAILED',
+        };
+        this.#finishRecord(record, outcome);
+        resolveSettled(outcome);
+      });
+    return { task, settled };
+  }
+
+  /**
+   * Starts one native VoxPocket TTS generation task on the shared background slot.
+   * Writes a staging WAV inside the task's private directory and runs `confirmOutput`
+   * before the staging directory is cleaned up.
+   */
+  submitTts(request: TtsWorkerRequest): TtsTaskHandle {
+    const invalid = () => new LocalTaskError('LOCAL_TASK_INVALID_REQUEST');
+    const hasRefAudio =
+      typeof request.referenceAudioPath === 'string' && request.referenceAudioPath.length > 0;
+    const hasRefText =
+      typeof request.referenceText === 'string' && request.referenceText.trim().length > 0;
+    const refMismatch = hasRefAudio !== hasRefText;
+    if (
+      !request ||
+      !request.assetId ||
+      request.assetId.length > 128 ||
+      typeof request.text !== 'string' ||
+      !request.text.trim() ||
+      !isAbsoluteExistingFile(request.modelPath) ||
+      refMismatch ||
+      (hasRefAudio && !isAbsoluteExistingFile(request.referenceAudioPath!))
+    ) {
+      throw invalid();
+    }
+    const resolved = this.#tryResolveTtsWorker();
+    if (!resolved.ok) throw new LocalTaskError('LOCAL_TASK_WORKER_UNAVAILABLE');
+    this.#sweepStaleTasks();
+    const taskId = `task-${randomBytes(8).toString('hex')}`;
+    let resolveSettled!: (outcome: TtsTaskOutcome) => void;
+    const settled = new Promise<TtsTaskOutcome>((resolve) => {
+      resolveSettled = resolve;
+    });
+    const record: TaskRecord = {
+      id: taskId,
+      kind: 'tts',
+      assetId: request.assetId,
+      controller: new AbortController(),
+      createdAt: this.#now().toISOString(),
+      settled,
+      state: 'queued',
+      progress: null,
+      errorCode: null,
+      startedAt: null,
+      finishedAt: null,
+      child: null,
+      workDir: null,
+      cancelFile: null,
+      cancelTimer: null,
+    };
+    this.#tasks.set(taskId, record);
+    this.#active.add(taskId);
+    this.#trim();
+    const task = this.#status(record);
+    void this.#runTtsTask(record, request, resolved.worker)
+      .then((outcome) => resolveSettled(outcome))
+      .catch(() => {
+        const outcome: TtsTaskOutcome = {
+          ok: false,
+          errorCode: 'LOCAL_TASK_WORKER_FAILED',
+        };
+        this.#finishRecord(record, outcome);
+        resolveSettled(outcome);
+      });
+    return { task, settled };
+  }
+
+  #tryResolveTtsWorker():
+    | {
+        readonly ok: true;
+        readonly worker: { readonly bin: string; readonly prefixArgs: readonly string[] };
+      }
+    | { readonly ok: false; readonly problem: TtsWorkerProblem } {
+    const runtimeRoot = resolveRuntimeRoot();
+    const exeName = process.platform === 'win32' ? 'voxcpm_tts.exe' : 'voxcpm_tts';
+    // Builds from scripts/build-voxpocket-runtime.mjs, newest first.
+    const preparedVoxDir = path.resolve(
+      'build',
+      'runtime-deps',
+      `${process.platform}-${process.arch}`,
+      'tools',
+      'voxpocket',
+    );
+    const prepared = fs.existsSync(preparedVoxDir)
+      ? fs
+          .readdirSync(preparedVoxDir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => path.join(preparedVoxDir, entry.name))
+          .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+      : [];
+    // The packaged CPU build, then prepared builds; then single-binary layouts from earlier
+    // packaging and the research build.
+    const roots = this.#voxpocketRuntimeRoots ?? [
+      ...(runtimeRoot ? [runtimePath(runtimeRoot, 'workers', 'voxpocket')] : []),
+      ...prepared,
+    ];
+    const candidates = this.#voxpocketBin
+      ? [this.#voxpocketBin]
+      : this.#voxpocketRuntimeRoots
+        ? roots.map((root) => path.join(root, 'cpu', exeName))
+        : [
+            process.env['KATOR_VOXPOCKET_BINARY']?.trim(),
+            ...roots.map((root) => path.join(root, 'cpu', exeName)),
+            runtimeRoot ? runtimePath(runtimeRoot, 'workers', exeName) : undefined,
+            runtimeRoot ? path.join(runtimeRoot, 'bin', exeName) : undefined,
+            ...prepared.map((dir) => path.join(dir, exeName)),
+          ].filter((value): value is string => Boolean(value));
+    const bin = candidates.find((candidate) => isExecutableAvailable(candidate));
+    if (!bin) return { ok: false, problem: 'worker-missing' };
+    return { ok: true, worker: { bin, prefixArgs: this.#voxpocketPrefixArgs } };
+  }
+
+  /**
+   * Whether to offer the separate CUDA voice worker: this build has no CUDA worker of its own, its
+   * voice runtime can use one, and the selected GPU is a supported NVIDIA GPU.
+   */
+  async cudaVoiceOffered(): Promise<boolean> {
+    if (!this.#installedCudaVoice) return false;
+    const resolved = this.#tryResolveTtsWorker();
+    if (!resolved.ok) return false;
+    const { bin } = resolved.worker;
+    const root = path.dirname(path.dirname(bin));
+    if (
+      path.basename(path.dirname(bin)) !== 'cpu' ||
+      !isExistingFile(path.join(root, 'pipe-v1')) ||
+      isExecutableAvailable(path.join(root, 'cuda', path.basename(bin)))
+    )
+      return false;
+    const probe = this.#speechProbe();
+    const gpu = probe ? await this.#whisperGpuDevice(probe) : null;
+    return Boolean(gpu?.voiceEligible && gpu.cudaSupported);
+  }
+
+  /** Runs `remove` with the installed CUDA worker stopped. Refuses while it is generating. */
+  async removingCudaVoice<T>(bin: string, remove: () => Promise<T>): Promise<T> {
+    this.#cudaRemoving = true;
+    try {
+      if (!(await this.#voice.releaseExecutable(bin)))
+        throw new ServerOperationError(
+          'MODEL_BUSY',
+          'Wait for voice generation to finish, then remove NVIDIA acceleration.',
+          409,
+        );
+      return await remove();
+    } finally {
+      this.#cudaRemoving = false;
+    }
+  }
+
+  /**
+   * Acquires the shared media-job slot once for a multi-line dubbing TTS batch so
+   * `submitTts` calls within the batch can run concurrently on a multi-slot GPU pool
+   * while still excluding export/ASR/OCR contention.
+   */
+  async runTtsBatch<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (this.#ttsBatchSlotDepth > 0) return fn();
+    return withSharedMediaJobSlot(
+      async () => {
+        this.#ttsBatchSlotDepth += 1;
+        try {
+          return await fn();
+        } finally {
+          this.#ttsBatchSlotDepth -= 1;
+        }
+      },
+      { signal },
+    );
+  }
+
+  /**
+   * Returns the recommended batch TTS concurrency. Measured on RTX 3080 Laptop (8 GB VRAM):
+   * 1 CUDA worker already saturates GPU bandwidth (4 lines: 22.4 s @ ~2.6 GB VRAM vs 22.0 s
+   * @ ~6.5 GB VRAM for 2 workers, 1.02x), so single-GPU setups stay at 1 to preserve VRAM
+   * headroom and avoid contention.
+   */
+  async recommendedTtsBatchConcurrency(): Promise<number> {
+    return 1;
+  }
+
+  async #runTtsTask(
+    record: TaskRecord,
+    request: TtsWorkerRequest,
+    worker: { readonly bin: string; readonly prefixArgs: readonly string[] },
+  ): Promise<TtsTaskOutcome> {
+    let outcome: TtsTaskOutcome;
+    try {
+      const result =
+        this.#ttsBatchSlotDepth > 0
+          ? await this.#executeTtsWorker(record, request, worker)
+          : await withSharedMediaJobSlot(() => this.#executeTtsWorker(record, request, worker), {
+              signal: record.controller.signal,
+            });
+      if (result.kind === 'ok') {
+        outcome = { ok: true, output: result.output };
+      } else if (result.kind === 'cancelled') {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_CANCELLED' };
+      } else {
+        outcome = { ok: false, errorCode: result.code };
+      }
+    } catch (error) {
+      if (cancellationRequested(record)) {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_CANCELLED' };
+      } else if (error instanceof Error && error.message === 'MEDIA_JOB_QUEUE_FULL') {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_QUEUE_FULL' };
+      } else if (error instanceof LocalTaskError) {
+        outcome = { ok: false, errorCode: error.code };
+      } else {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_WORKER_FAILED' };
+      }
+    }
+    this.#finishRecord(record, outcome);
+    return outcome;
+  }
+
+  async #executeTtsWorker(
+    record: TaskRecord,
+    request: TtsWorkerRequest,
+    worker: { readonly bin: string; readonly prefixArgs: readonly string[] },
+  ): Promise<
+    | { readonly kind: 'ok'; readonly output: TtsWorkerOutput }
+    | { readonly kind: 'cancelled' }
+    | { readonly kind: 'failed'; readonly code: LocalTaskErrorCode }
+  > {
+    if (cancellationRequested(record)) return { kind: 'cancelled' };
+    record.state = 'running';
+    record.startedAt = this.#now().toISOString();
+    record.progress = 0.1;
+    const workDir = path.join(this.taskDir, record.id);
+    const wavPath = path.join(workDir, 'output.wav');
+    record.workDir = workDir;
+    // The CPU build runs at several times real time, so long text needs far more than a fixed
+    // two minutes; budget one second per character on top of model load, capped at 30 minutes.
+    const timeoutMs =
+      this.#timeoutMs ?? Math.min(30 * 60_000, 120_000 + request.text.length * 1_000);
+
+    try {
+      await fsp.mkdir(workDir, { recursive: true, mode: 0o700 });
+      await fsp.writeFile(
+        path.join(workDir, TASK_OWNER_FILE),
+        JSON.stringify({ schema: 1, taskId: record.id }),
+        { mode: 0o600 },
+      );
+      const steps = String(request.steps ?? 5);
+      const root = path.dirname(path.dirname(worker.bin));
+      if (
+        path.basename(path.dirname(worker.bin)) === 'cpu' &&
+        isExistingFile(path.join(root, 'pipe-v1'))
+      ) {
+        const bundledCuda = path.join(root, 'cuda', path.basename(worker.bin));
+        const cuda = isExecutableAvailable(bundledCuda)
+          ? bundledCuda
+          : ((await this.#installedCudaVoice?.()) ?? bundledCuda);
+        const vulkan = path.join(root, 'vulkan', path.basename(worker.bin));
+        const hasCuda = !this.#cudaRemoving && isExecutableAvailable(cuda);
+        const hasVulkan = isExecutableAvailable(vulkan);
+        const nowMs = this.#now().getTime();
+        const probe =
+          (hasCuda && nowMs >= this.#cudaRetryAt) || (hasVulkan && nowMs >= this.#voiceRetryAt)
+            ? this.#speechProbe()
+            : null;
+        const gpu = probe ? await this.#whisperGpuDevice(probe) : null;
+        const backends: Array<'cuda' | 'vulkan' | 'cpu'> = [];
+        if (gpu?.voiceEligible && gpu.nvidia && hasCuda && nowMs >= this.#cudaRetryAt) {
+          backends.push('cuda');
+        }
+        if (gpu?.voiceEligible && hasVulkan && nowMs >= this.#voiceRetryAt) {
+          backends.push('vulkan');
+        }
+        backends.push('cpu');
+        for (const backend of backends) {
+          if (cancellationRequested(record)) return { kind: 'cancelled' };
+          const env = workerEnvironment();
+          if (request.referenceOnly) env['KATOR_REFERENCE_ONLY'] = '1';
+          if (backend === 'vulkan') env['GGML_VK_VISIBLE_DEVICES'] = String(gpu?.index);
+          request.onBackend?.(
+            backend === 'cuda' || backend === 'vulkan'
+              ? backend
+              : this.#now().getTime() < this.#voiceRetryAt ||
+                  this.#now().getTime() < this.#probeRetryAt ||
+                  (hasCuda && !hasVulkan && this.#now().getTime() < this.#cudaRetryAt)
+                ? 'cpu-fallback'
+                : 'cpu',
+          );
+          const bin = backend === 'cuda' ? cuda : backend === 'vulkan' ? vulkan : worker.bin;
+          const maxConcurrency =
+            backend !== 'cpu' && gpu?.parallelVoiceEligible && request.text.length <= 160 ? 2 : 1;
+          const code = await this.#voice.run({
+            bin,
+            args: [
+              ...worker.prefixArgs,
+              '--model-path',
+              request.modelPath,
+              '--backend',
+              backend,
+              '--threads',
+              String(Math.min(8, os.availableParallelism())),
+              '--inference-timesteps',
+              steps,
+              '--cfg-value',
+              (request.cfg ?? 2).toFixed(1),
+              '--text',
+              'pipe',
+              '--output',
+              'unused.wav',
+            ],
+            fields: [
+              request.text,
+              request.referenceText ?? '',
+              request.referenceAudioPath ?? '',
+              wavPath,
+            ],
+            maxConcurrency,
+            owner: record,
+            env,
+            timeout: timeoutMs,
+            cancelled: () => cancellationRequested(record),
+          });
+          if (cancellationRequested(record)) return { kind: 'cancelled' };
+          if (code === 0) break;
+          if (code === -1) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
+          if (code === 12 || backend === 'cpu')
+            return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+          // Retry on a later cue after transient GPU pressure, without reloading on every line.
+          if (backend === 'cuda') this.#cudaRetryAt = this.#now().getTime() + 60_000;
+          else this.#voiceRetryAt = this.#now().getTime() + 60_000;
+          await fsp.rm(wavPath, { force: true });
+        }
+      } else {
+        // Flags as accepted by VoxCPM.cpp's voxcpm_tts (see its --help) and used by the
+        // VoxPocket benchmark for legacy CPU-only workers.
+        request.onBackend?.('cpu');
+        const args = [
+          ...worker.prefixArgs,
+          '--model-path',
+          request.modelPath,
+          '--backend',
+          'cpu',
+          '--threads',
+          String(Math.max(1, Math.min(8, os.availableParallelism()))),
+          '--inference-timesteps',
+          steps,
+          '--cfg-value',
+          (request.cfg ?? 2).toFixed(1),
+          ...(request.referenceAudioPath && request.referenceText
+            ? request.referenceOnly
+              ? ['--reference-audio', request.referenceAudioPath]
+              : [
+                  '--prompt-audio',
+                  request.referenceAudioPath,
+                  '--prompt-text',
+                  request.referenceText,
+                ]
+            : []),
+          '--text',
+          request.text,
+          '--output',
+          wavPath,
+        ];
+        const exit = await this.#spawnTracked(record, worker.bin, args, timeoutMs);
+        if (cancellationRequested(record)) return { kind: 'cancelled' };
+        if (exit.timedOut) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
+        if (exit.error) {
+          return {
+            kind: 'failed',
+            code:
+              exit.error.code === 'ENOENT'
+                ? 'LOCAL_TASK_WORKER_UNAVAILABLE'
+                : 'LOCAL_TASK_WORKER_FAILED',
+          };
+        }
+        if (exit.code !== 0) return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+      }
+      if (!isExistingFile(wavPath)) {
+        return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+      }
+      record.progress = 0.9;
+      if (request.confirmOutput) {
+        let problem: LocalTaskErrorCode | null;
+        try {
+          problem = await request.confirmOutput(wavPath);
+        } catch {
+          return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+        }
+        if (problem) return { kind: 'failed', code: problem };
+      }
+      return { kind: 'ok', output: { wavPath } };
+    } catch (error) {
+      if (cancellationRequested(record)) return { kind: 'cancelled' };
+      if (error instanceof LocalTaskError) return { kind: 'failed', code: error.code };
+      return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+    } finally {
+      if (record.cancelTimer) {
+        clearTimeout(record.cancelTimer);
+        record.cancelTimer = null;
+      }
+      record.child = null;
+      await fsp.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  #validateAsrRequest(request: AsrWorkerRequest): AsrWorkerRequest {
+    const invalid = () => new LocalTaskError('LOCAL_TASK_INVALID_REQUEST');
+    if (!request || !request.assetId || request.assetId.length > 128) throw invalid();
+    if (typeof request.inputPath !== 'string' || !isAbsoluteExistingFile(request.inputPath)) {
+      throw invalid();
+    }
+    if (request.mode !== 'fast' && request.mode !== 'accurate') throw invalid();
+    if (request.range !== undefined) {
+      if (
+        !Number.isFinite(request.range.startMs) ||
+        !Number.isFinite(request.range.endMs) ||
+        request.range.startMs < 0 ||
+        request.range.endMs <= request.range.startMs
+      ) {
+        throw invalid();
+      }
+    }
+    if (request.model.id === 'sensevoice-small') {
+      if (request.mode !== 'fast') throw invalid();
+      for (const artifact of [request.model.model, request.model.tokens]) {
+        if (!isAbsoluteExistingFile(artifact.path) || !SHA256_PATTERN.test(artifact.sha256)) {
+          throw invalid();
+        }
+      }
+    } else if (request.model.id === 'whisper-large-v3-turbo') {
+      if (request.mode !== 'accurate') throw invalid();
+      if (
+        !isAbsoluteExistingFile(request.model.model.path) ||
+        !SHA256_PATTERN.test(request.model.model.sha256)
+      ) {
+        throw invalid();
+      }
+    } else {
+      throw invalid();
+    }
+    return request;
+  }
+
+  #speechProbe() {
+    const runtimeRoot = resolveRuntimeRoot();
+    const exeName = speechWorkerExecutableName();
+    const candidates = this.#speechWorkerBin
+      ? [this.#speechWorkerBin]
+      : [
+          process.env['KATOR_SPEECH_WORKER_BINARY']?.trim(),
+          runtimeRoot ? runtimePath(runtimeRoot, 'workers', exeName) : undefined,
+          runtimeRoot ? path.join(runtimeRoot, 'bin', exeName) : undefined,
+          path.resolve(
+            'tools',
+            'benchmarks',
+            'speech',
+            'kator-speech-rs',
+            'target',
+            'release',
+            exeName,
+          ),
+        ].filter((value): value is string => Boolean(value));
+    const bin = candidates.find((candidate) => isExecutableAvailable(candidate));
+    return bin ? { bin, prefixArgs: this.#speechWorkerPrefixArgs } : null;
+  }
+  #tryResolveAsrWorker(mode: AsrMode):
+    | {
+        readonly ok: true;
+        readonly worker: {
+          readonly bin: string;
+          readonly prefixArgs: readonly string[];
+          readonly ffmpegBin: string;
+          readonly sherpaDll?: string | undefined;
+          readonly whisper?: WhisperBuilds | undefined;
+        };
+      }
+    | { readonly ok: false; readonly problem: AsrWorkerProblem } {
+    const runtimeRoot = resolveRuntimeRoot();
+    const probe = this.#speechProbe();
+    if (!probe) return { ok: false, problem: 'worker-missing' };
+    const bin = probe.bin;
+    const ffmpegBin = this.#ffmpegBin ?? resolveRuntimeTool('ffmpeg');
+    if (!isExecutableAvailable(ffmpegBin)) return { ok: false, problem: 'ffmpeg-missing' };
+
+    if (mode === 'fast') {
+      const preparedSherpaDir = path.resolve(
+        'build',
+        'runtime-deps',
+        `${process.platform}-${process.arch}`,
+        'tools',
+        'sherpaOnnx',
+      );
+      let preparedSherpaDll: string | undefined;
+      if (fs.existsSync(preparedSherpaDir)) {
+        for (const entry of fs.readdirSync(preparedSherpaDir)) {
+          const candidate = path.join(preparedSherpaDir, entry, 'sherpa-onnx-c-api.dll');
+          if (isExistingFile(candidate)) {
+            preparedSherpaDll = candidate;
+            break;
+          }
+        }
+      }
+      const sherpaCandidates = [
+        this.#sherpaDll,
+        process.env['KATOR_SHERPA_ONNX_DLL']?.trim(),
+        runtimeRoot ? runtimePath(runtimeRoot, 'workers', 'sherpa-onnx-c-api.dll') : undefined,
+        preparedSherpaDll,
+      ].filter((value): value is string => Boolean(value));
+      const sherpaDll = sherpaCandidates.find((candidate) => isExistingFile(candidate));
+      if (!sherpaDll) return { ok: false, problem: 'sherpa-missing' };
+      return {
+        ok: true,
+        worker: { bin, prefixArgs: this.#speechWorkerPrefixArgs, ffmpegBin, sherpaDll },
+      };
+    }
+
+    const whisper = this.#resolveWhisperBuilds(runtimeRoot);
+    if (!whisper) return { ok: false, problem: 'whisper-cli-missing' };
+    return {
+      ok: true,
+      worker: { bin, prefixArgs: this.#speechWorkerPrefixArgs, ffmpegBin, whisper },
+    };
+  }
+
+  /**
+   * The whisper-cli builds to use: a CPU build is required; a Vulkan build next to it is optional.
+   * An explicit single binary (option or KATOR_WHISPER_CLI_BINARY) always runs as the CPU backend.
+   */
+  #resolveWhisperBuilds(runtimeRoot: string | null): WhisperBuilds | null {
+    const exeName = process.platform === 'win32' ? 'whisper-cli.exe' : 'whisper-cli';
+    const single = this.#whisperCliBin ?? process.env['KATOR_WHISPER_CLI_BINARY']?.trim();
+    if (single) return isExecutableAvailable(single) ? { cpu: single } : null;
+    const preparedDir = path.resolve(
+      'build',
+      'runtime-deps',
+      `${process.platform}-${process.arch}`,
+      'tools',
+      'whisper',
+    );
+    const prepared = fs.existsSync(preparedDir)
+      ? fs
+          .readdirSync(preparedDir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => path.join(preparedDir, entry.name))
+          .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+      : [];
+    const roots = this.#whisperRuntimeRoots ?? [
+      ...(runtimeRoot ? [runtimePath(runtimeRoot, 'workers', 'whisper')] : []),
+      ...prepared,
+    ];
+    for (const root of roots) {
+      const cpu = path.join(root, 'cpu', exeName);
+      if (!isExecutableAvailable(cpu)) continue;
+      const vulkan = path.join(root, 'vulkan', exeName);
+      return isExecutableAvailable(vulkan) ? { cpu, vulkan } : { cpu };
+    }
+    return null;
+  }
+
+  /**
+   * Asks the speech worker once per process which Vulkan devices exist and picks one. Any failure
+   * (no driver, no vulkan-1.dll, a crash, a malformed report) selects the CPU build.
+   */
+  #whisperGpuDevice(worker: {
+    readonly bin: string;
+    readonly prefixArgs: readonly string[];
+  }): Promise<{
+    readonly index: number;
+    readonly voiceEligible: boolean;
+    readonly parallelVoiceEligible: boolean;
+    readonly nvidia: boolean;
+    readonly cudaSupported: boolean;
+  } | null> {
+    if (this.#probeRetryAt && this.#now().getTime() >= this.#probeRetryAt) {
+      this.#whisperGpu = null;
+      this.#probeRetryAt = 0;
+    }
+    this.#whisperGpu ??= new Promise((resolve) => {
+      execFile(
+        worker.bin,
+        [...worker.prefixArgs, 'gpu-devices'],
+        {
+          env: workerEnvironment(),
+          windowsHide: true,
+          timeout: GPU_PROBE_TIMEOUT_MS,
+          maxBuffer: MAX_STDOUT_BYTES,
+          encoding: 'utf8',
+        },
+        (error, stdout) => {
+          if (error) {
+            this.#probeRetryAt = this.#now().getTime() + 60_000;
+            resolve(null);
+            return;
+          }
+          const device = selectWhisperVulkanDevice(parseGpuDevicesReport(stdout));
+          resolve(
+            device
+              ? {
+                  index: device.index,
+                  voiceEligible:
+                    device.kind === 'discrete' && device.deviceLocalBytes >= 4 * 1024 ** 3,
+                  parallelVoiceEligible:
+                    device.kind === 'discrete' && device.deviceLocalBytes >= 7.5 * 1024 ** 3,
+                  nvidia: /nvidia/i.test(device.name),
+                  // CUDA 13 starts at Turing; GTX 10 series and older have no kernels in the build.
+                  cudaSupported: /nvidia.*\b(?:RTX|GTX 16\d\d)\b/i.test(device.name),
+                }
+              : null,
+          );
+        },
+      );
+    });
+    return this.#whisperGpu;
+  }
+
+  #resolveAsrWorker(mode: AsrMode) {
+    const resolved = this.#tryResolveAsrWorker(mode);
+    if (!resolved.ok) throw new LocalTaskError('LOCAL_TASK_WORKER_UNAVAILABLE');
+    return resolved.worker;
+  }
+
+  async #runAsrTask(
+    record: TaskRecord,
+    request: AsrWorkerRequest,
+    worker: {
+      readonly bin: string;
+      readonly prefixArgs: readonly string[];
+      readonly ffmpegBin: string;
+      readonly sherpaDll?: string | undefined;
+      readonly whisper?: WhisperBuilds | undefined;
+    },
+  ): Promise<AsrTaskOutcome> {
+    let outcome: AsrTaskOutcome;
+    try {
+      const result = await withSharedMediaJobSlot(
+        () => this.#executeAsrWorker(record, request, worker),
+        { signal: record.controller.signal },
+      );
+      if (result.kind === 'ok') {
+        outcome = { ok: true, output: result.output };
+      } else if (result.kind === 'cancelled') {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_CANCELLED' };
+      } else {
+        outcome = { ok: false, errorCode: result.code };
+      }
+    } catch (error) {
+      if (cancellationRequested(record)) {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_CANCELLED' };
+      } else if (error instanceof Error && error.message === 'MEDIA_JOB_QUEUE_FULL') {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_QUEUE_FULL' };
+      } else if (error instanceof LocalTaskError) {
+        outcome = { ok: false, errorCode: error.code };
+      } else {
+        outcome = { ok: false, errorCode: 'LOCAL_TASK_WORKER_FAILED' };
+      }
+    }
+    this.#finishRecord(record, outcome);
+    return outcome;
+  }
+
+  async #executeAsrWorker(
+    record: TaskRecord,
+    request: AsrWorkerRequest,
+    worker: {
+      readonly bin: string;
+      readonly prefixArgs: readonly string[];
+      readonly ffmpegBin: string;
+      readonly sherpaDll?: string | undefined;
+      readonly whisper?: WhisperBuilds | undefined;
+    },
+  ): Promise<
+    | { readonly kind: 'ok'; readonly output: AsrWorkerOutput }
+    | { readonly kind: 'cancelled' }
+    | { readonly kind: 'failed'; readonly code: LocalTaskErrorCode }
+  > {
+    if (cancellationRequested(record)) return { kind: 'cancelled' };
+    this.#voice.release();
+    record.state = 'running';
+    record.startedAt = this.#now().toISOString();
+    record.progress = 0.05;
+    const workDir = path.join(this.taskDir, record.id);
+    const wavPath = path.join(workDir, 'input-16k.wav');
+    const outputPath = path.join(workDir, 'output.json');
+    const cancelFile = path.join(workDir, 'cancel.flag');
+    record.workDir = workDir;
+    record.cancelFile = cancelFile;
+    const timeoutMs = this.#timeoutMs ?? mediaJobTimeoutMs(30_000, request.durationSeconds);
+
+    try {
+      await fsp.mkdir(workDir, { recursive: true, mode: 0o700 });
+      await fsp.writeFile(
+        path.join(workDir, TASK_OWNER_FILE),
+        JSON.stringify({ schema: 1, taskId: record.id }),
+        { mode: 0o600 },
+      );
+
+      // Step 1: extract 16 kHz mono PCM WAV from read-only source media.
+      const ffmpegArgs: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
+      if (request.range) {
+        ffmpegArgs.push('-ss', (request.range.startMs / 1000).toFixed(3));
+      }
+      ffmpegArgs.push('-i', request.inputPath);
+      if (request.range) {
+        const durS = (request.range.endMs - request.range.startMs) / 1000;
+        ffmpegArgs.push('-t', durS.toFixed(3));
+      }
+      ffmpegArgs.push('-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', wavPath);
+
+      const ffExit = await this.#spawnTracked(record, worker.ffmpegBin, ffmpegArgs, timeoutMs);
+      if (cancellationRequested(record)) return { kind: 'cancelled' };
+      if (ffExit.timedOut) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
+      if (ffExit.error || ffExit.code !== 0 || !isExistingFile(wavPath)) {
+        return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+      }
+
+      record.progress = 0.35;
+
+      // Step 2: invoke kator-speech-worker.
+      const workerArgs: string[] = [...worker.prefixArgs];
+      const language = request.language?.trim() || 'auto';
+      const threads = String(request.threads ?? DEFAULT_THREADS);
+      if (request.model.id === 'sensevoice-small') {
+        workerArgs.push(
+          'sensevoice',
+          '--sherpa-dll',
+          worker.sherpaDll!,
+          '--model',
+          request.model.model.path,
+          '--model-sha256',
+          request.model.model.sha256,
+          '--tokens',
+          request.model.tokens.path,
+          '--tokens-sha256',
+          request.model.tokens.sha256,
+          '--language',
+          language,
+          '--threads',
+          threads,
+          '--input',
+          wavPath,
+          '--output',
+          outputPath,
+          '--cancel-file',
+          cancelFile,
+        );
+      }
+
+      // Whisper runs on the chosen Vulkan device when there is one, and on the CPU build
+      // otherwise or when the GPU run fails. Cancellation and timeouts are never retried.
+      const attempts: WhisperAttempt[] = [];
+      if (request.model.id !== 'sensevoice-small') {
+        const whisper = worker.whisper!;
+        const gpu =
+          whisper.vulkan && !this.#whisperVulkanFailed
+            ? await this.#whisperGpuDevice(worker)
+            : null;
+        if (cancellationRequested(record)) return { kind: 'cancelled' };
+        if (gpu && whisper.vulkan) {
+          attempts.push({ backend: 'vulkan', bin: whisper.vulkan, device: gpu.index });
+        }
+        attempts.push({ backend: 'cpu', bin: whisper.cpu });
+      }
+
+      let exit: SpawnResult | null = null;
+      for (const attempt of attempts.length > 0 ? attempts : [null]) {
+        const args = [...workerArgs];
+        if (attempt) {
+          args.push(
+            'whisper',
+            '--backend',
+            attempt.backend,
+            ...(attempt.backend === 'vulkan' ? ['--vulkan-device', String(attempt.device)] : []),
+            '--whisper-bin',
+            attempt.bin,
+            '--model',
+            request.model.model.path,
+            '--model-sha256',
+            request.model.model.sha256,
+            '--language',
+            language,
+            '--threads',
+            threads,
+            '--input',
+            wavPath,
+            '--output',
+            outputPath,
+            '--cancel-file',
+            cancelFile,
+          );
+        }
+        await fsp.rm(outputPath, { force: true });
+        exit = await this.#spawnTracked(
+          record,
+          worker.bin,
+          args,
+          timeoutMs,
+          worker.sherpaDll ? [path.dirname(worker.sherpaDll)] : [],
+        );
+        if (cancellationRequested(record) || exit.code === 130) return { kind: 'cancelled' };
+        if (exit.timedOut) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
+        const backendFailed =
+          !exit.error && exit.code !== null && WHISPER_BACKEND_FAILURE_EXITS.has(exit.code);
+        if (attempt?.backend !== 'vulkan' || !backendFailed) break;
+        // whisper-cli itself failed on the GPU (driver, memory or shader problem): remember it
+        // for this process and transcribe on the CPU build instead.
+        this.#whisperVulkanFailed = true;
+      }
+      if (!exit) return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+      if (exit.error) {
+        return {
+          kind: 'failed',
+          code:
+            exit.error.code === 'ENOENT'
+              ? 'LOCAL_TASK_WORKER_UNAVAILABLE'
+              : 'LOCAL_TASK_WORKER_FAILED',
+        };
+      }
+      if (exit.code !== 0) return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+
+      record.progress = 0.9;
+      const stat = await fsp.lstat(outputPath).catch(() => null);
+      if (!stat || !stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_OUTPUT_BYTES) {
+        return { kind: 'failed', code: 'LOCAL_TASK_INVALID_OUTPUT' };
+      }
+      const raw = await fsp.readFile(outputPath, 'utf8');
+      const output = parseAsrWorkerOutput(raw, request.range?.startMs ?? 0);
+      if (request.confirmOutput) {
+        let problem: LocalTaskErrorCode | null;
+        try {
+          problem = await request.confirmOutput(output);
+        } catch {
+          return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+        }
+        if (problem) return { kind: 'failed', code: problem };
+      }
+      return { kind: 'ok', output };
+    } catch (error) {
+      if (cancellationRequested(record)) return { kind: 'cancelled' };
+      if (error instanceof LocalTaskError) return { kind: 'failed', code: error.code };
+      return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+    } finally {
+      if (record.cancelTimer) {
+        clearTimeout(record.cancelTimer);
+        record.cancelTimer = null;
+      }
+      record.child = null;
+      await fsp.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  #spawnTracked(
+    record: TaskRecord,
+    bin: string,
+    args: readonly string[],
+    timeoutMs: number,
+    extraPathDirs: readonly string[] = [],
+  ): Promise<SpawnResult> {
+    return new Promise((resolve) => {
+      const env = workerEnvironment();
+      if (extraPathDirs.length > 0) {
+        const existing = env['PATH'] ?? env['Path'] ?? '';
+        const merged = [...extraPathDirs, ...(existing ? [existing] : [])].join(path.delimiter);
+        env['PATH'] = merged;
+        if (process.platform === 'win32') env['Path'] = merged;
+      }
+      const child = spawn(bin, args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env,
+        windowsHide: true,
+        detached: process.platform !== 'win32',
+      });
+      record.child = child;
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        this.#terminateChild(record);
+      }, timeoutMs);
+      timer.unref?.();
+
+      let stderrBytes = 0;
+      child.stdout?.on('data', () => {
+        // Bounded discard; raw worker output is never forwarded.
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderrBytes += chunk.length;
+        if (stderrBytes > MAX_STDOUT_BYTES) return;
+        for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+          const match = PROGRESS_PATTERN.exec(line.trim());
+          if (match && match[1]) {
+            const value = Number(match[1]);
+            if (Number.isFinite(value) && value >= 0 && value <= 1) {
+              record.progress = value;
+            }
+          }
+        }
+      });
+
+      child.once('error', (error: NodeJS.ErrnoException) => {
+        clearTimeout(timer);
+        record.child = null;
+        resolve({ code: null, error, timedOut });
+      });
+      child.once('close', (code) => {
+        clearTimeout(timer);
+        record.child = null;
+        resolve({ code, error: null, timedOut });
+      });
+    });
   }
 
   // ---- validation / resolution -------------------------------------------------------------
@@ -621,7 +1811,7 @@ export class LocalTaskSupervisor {
         const root = resolveRuntimeRoot();
         const exe = workerExecutableName();
         const candidates = [
-          path.join(root, 'workers', exe),
+          runtimePath(root, 'workers', exe),
           path.join(root, 'bin', exe),
           path.join(root, 'tools', 'benchmarks', 'ocr', 'ppocrv6-rs', 'target', 'release', exe),
           path.join(root, 'tools', 'benchmarks', 'ocr', 'ppocrv6-rs', 'target', 'debug', exe),
@@ -680,7 +1870,10 @@ export class LocalTaskSupervisor {
 
   // ---- lifecycle ---------------------------------------------------------------------------
 
-  async #runTask(record: TaskRecord, worker: ResolvedWorker): Promise<OcrTaskOutcome> {
+  async #runTask(
+    record: TaskRecord & { readonly request: OcrWorkerRequest },
+    worker: ResolvedWorker,
+  ): Promise<OcrTaskOutcome> {
     let outcome: OcrTaskOutcome = { ok: false, errorCode: 'LOCAL_TASK_WORKER_FAILED' };
     try {
       await withSharedMediaJobSlot(
@@ -715,7 +1908,10 @@ export class LocalTaskSupervisor {
     return outcome;
   }
 
-  #finishRecord(record: TaskRecord, outcome: OcrTaskOutcome): void {
+  #finishRecord(
+    record: TaskRecord,
+    outcome: { readonly ok: true } | { readonly ok: false; readonly errorCode: LocalTaskErrorCode },
+  ): void {
     if (record.cancelTimer) {
       clearTimeout(record.cancelTimer);
       record.cancelTimer = null;
@@ -737,8 +1933,8 @@ export class LocalTaskSupervisor {
   #status(record: TaskRecord): LocalTaskStatus {
     return {
       taskId: record.id,
-      kind: 'ocr',
-      assetId: record.request.assetId,
+      kind: record.kind,
+      assetId: record.assetId,
       state: record.state,
       progress: record.state === 'running' ? record.progress : null,
       errorCode: record.errorCode,
@@ -758,7 +1954,10 @@ export class LocalTaskSupervisor {
 
   // ---- worker process ----------------------------------------------------------------------
 
-  async #runWorker(record: TaskRecord, worker: ResolvedWorker): Promise<WorkerRunResult> {
+  async #runWorker(
+    record: TaskRecord & { readonly request: OcrWorkerRequest },
+    worker: ResolvedWorker,
+  ): Promise<WorkerRunResult> {
     const workDir = path.join(this.taskDir, record.id);
     const outputPath = path.join(workDir, 'output.json');
     const cancelFile = path.join(workDir, 'cancel');

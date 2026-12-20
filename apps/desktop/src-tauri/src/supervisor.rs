@@ -72,7 +72,7 @@ impl SidecarSupervisor {
             ));
         }
         let node_name = if cfg!(windows) { "node.exe" } else { "node" };
-        let node = runtime_root.join("node").join(node_name);
+        let node = node_directory(&runtime_root, &manifest)?.join(node_name);
         let server_entry = runtime_root
             .join("apps")
             .join("server")
@@ -103,6 +103,13 @@ impl SidecarSupervisor {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(debug_assertions)]
+        if let Ok(raw) = std::env::var("KATOR_DEV_FRONTEND_URL")
+            && let Some(dev_url) = crate::parse_loopback_dev_url(&raw)
+            && let Some(dev_port) = dev_url.port()
+        {
+            command.arg("--web-port").arg(dev_port.to_string());
+        }
         let (mut child, job) = spawn_in_job(&mut command)?;
         let stdin = child.stdin.take();
 
@@ -404,6 +411,27 @@ fn resolve_runtime_root() -> Result<PathBuf, String> {
     ))
 }
 
+/// The folder holding Node.js. The installer keeps it beside the runtime in
+/// `kator-components/<name>-<digest>/` and names the folder in the manifest; a runtime without
+/// that map has its own `node` folder. The server resolves the other tools the same way.
+fn node_directory(runtime_root: &Path, manifest: &Path) -> Result<PathBuf, String> {
+    let text = std::fs::read_to_string(manifest)
+        .map_err(|error| format!("Kator runtime manifest is unreadable: {error}"))?;
+    let manifest: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|error| format!("Kator runtime manifest is invalid: {error}"))?;
+    let Some(folder) = manifest.pointer("/components/node") else {
+        return Ok(runtime_root.join("node"));
+    };
+    let digest = folder.as_str().and_then(|name| name.strip_prefix("node-"));
+    let valid = digest.is_some_and(|digest| {
+        digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+    });
+    match (folder.as_str(), runtime_root.parent()) {
+        (Some(name), Some(parent)) if valid => Ok(parent.join("kator-components").join(name)),
+        _ => Err("Kator runtime manifest has an invalid Node.js folder".to_string()),
+    }
+}
+
 fn validate_runtime_root(root: PathBuf) -> Result<PathBuf, String> {
     let canonical = dunce::canonicalize(root)
         .map_err(|error| format!("Kator runtime root is unavailable: {error}"))?;
@@ -600,6 +628,41 @@ mod tests {
             .err()
             .expect("missing node must fail");
         assert!(error.contains("Bundled Node.js is missing"));
+        fs::remove_dir_all(directory).expect("cleanup scratch directory");
+    }
+
+    #[test]
+    fn node_comes_from_the_component_folder_named_in_the_manifest() {
+        let directory = scratch_dir("components");
+        let runtime = directory.join("runtime");
+        fs::create_dir_all(&runtime).expect("runtime directory");
+        let manifest = runtime.join("runtime-manifest.json");
+
+        fs::write(&manifest, "{}\n").expect("write manifest");
+        assert_eq!(
+            node_directory(&runtime, &manifest),
+            Ok(runtime.join("node"))
+        );
+
+        let name = format!("node-{}", "a1".repeat(32));
+        fs::write(
+            &manifest,
+            format!(r#"{{"components":{{"node":"{name}"}}}}"#),
+        )
+        .expect("write manifest");
+        assert_eq!(
+            node_directory(&runtime, &manifest),
+            Ok(directory.join("kator-components").join(name))
+        );
+
+        for unsafe_name in [r#""../../evil""#, r#""node-..""#, "7"] {
+            fs::write(
+                &manifest,
+                format!(r#"{{"components":{{"node":{unsafe_name}}}}}"#),
+            )
+            .expect("write manifest");
+            assert!(node_directory(&runtime, &manifest).is_err());
+        }
         fs::remove_dir_all(directory).expect("cleanup scratch directory");
     }
 

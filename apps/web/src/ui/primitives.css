@@ -16,6 +16,8 @@ body,
   font-family: var(--kator-font-sans);
   font-size: var(--kator-size-title);
   line-height: 1.4;
+  font-synthesis-weight: none;
+  -webkit-font-smoothing: antialiased;
 }
 
 :root:lang(km) body,
@@ -64,7 +66,33 @@ strong {
   display: flex;
   flex-direction: column;
   gap: var(--kator-space-1);
+  min-width: 0;
   font-size: var(--kator-size-base);
+}
+
+/* Field labels name a control; they stay quieter than section titles. */
+.kator-field__label {
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+  font-weight: var(--kator-weight-medium);
+}
+
+.kator-field__hint {
+  margin: 0;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-small);
+  line-height: var(--kator-line-height-ui);
+}
+
+/* Two related fields side by side, or two equal actions. */
+.kator-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--kator-space-2);
+}
+
+.kator-field-grid > .kator-btn {
+  width: 100%;
 }
 
 /* Buttons are told apart by fill, never by an outline. The clear border is only there for
@@ -76,7 +104,7 @@ strong {
   justify-content: center;
   gap: var(--kator-space-1);
   border: 1px solid transparent;
-  border-radius: var(--kator-radius-sm);
+  border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-control);
   color: var(--kator-text-primary);
   font-family: inherit;
@@ -86,10 +114,17 @@ strong {
   cursor: pointer;
   white-space: nowrap;
   user-select: none;
+  touch-action: manipulation;
   transition:
     background-color var(--kator-duration-fast) var(--kator-ease-standard),
     border-color var(--kator-duration-fast) var(--kator-ease-standard),
-    color var(--kator-duration-fast) var(--kator-ease-standard);
+    color var(--kator-duration-fast) var(--kator-ease-standard),
+    transform var(--kator-duration-fast) var(--kator-ease-standard);
+}
+
+.kator-btn:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 0ms;
 }
 
 a.kator-btn {
@@ -110,7 +145,6 @@ a.kator-btn {
   min-height: var(--kator-control-lg);
   padding: 0 var(--kator-space-4);
   font-size: var(--kator-size-large);
-  border-radius: var(--kator-radius-lg);
 }
 
 .kator-btn--icon {
@@ -152,8 +186,8 @@ a.kator-btn {
 }
 
 .kator-btn--danger {
-  background-color: var(--kator-status-danger-bg);
-  color: var(--kator-status-danger);
+  background-color: var(--kator-status-danger-solid);
+  color: var(--kator-on-danger);
 }
 
 .kator-btn:hover:not(:disabled) {
@@ -172,13 +206,13 @@ a.kator-btn {
 }
 
 .kator-btn--danger:hover:not(:disabled) {
-  background-color: var(--kator-status-danger-border);
-  color: var(--kator-text-primary);
+  background-color: var(--kator-status-danger-solid-hover);
+  color: var(--kator-on-danger);
 }
 
 .kator-btn:not(.kator-btn--primary):not(.kator-btn--export)[aria-pressed='true'],
 .kator-btn:not(.kator-btn--primary):not(.kator-btn--export)[data-pressed] {
-  background-color: var(--kator-surface-selected);
+  background-color: var(--kator-surface-control);
   color: var(--kator-text-primary);
 }
 
@@ -197,6 +231,7 @@ a.kator-btn {
 .kator-btn:focus-visible,
 .kator-tab:focus-visible,
 .kator-input:focus-visible,
+.kator-textarea:focus-visible,
 .kator-select:focus-visible {
   outline: 2px solid var(--kator-focus-ring);
   outline-offset: var(--kator-focus-offset);
@@ -210,6 +245,7 @@ a.kator-btn {
   gap: var(--kator-space-2);
   padding: var(--kator-space-2) var(--kator-space-3);
   min-height: 40px;
+  contain: layout style;
 }
 
 .kator-panel-header__meta {
@@ -248,23 +284,24 @@ a.kator-btn {
   padding: var(--kator-space-1) var(--kator-space-2);
   border-bottom: 1px solid var(--kator-border-subtle);
   background-color: var(--kator-surface-elevated);
+  contain: layout style;
 }
 
 .kator-tabs--segmented {
-  padding: 2px;
-  gap: 2px;
+  padding: var(--kator-space-1);
+  gap: var(--kator-space-1);
   border-bottom: none;
-  border-radius: var(--kator-radius-md);
+  border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-subtle);
 }
 
 .kator-tabs--segmented .kator-tab {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   justify-content: center;
 }
 
 .kator-tabs--bar {
-  padding: 0 var(--kator-space-2);
+  padding: 0;
   border-bottom: none;
   background-color: transparent;
 }
@@ -272,17 +309,19 @@ a.kator-btn {
 .kator-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--kator-space-2);
   min-height: var(--kator-control-sm);
-  padding: 0 var(--kator-space-2);
+  padding: 0 var(--kator-space-3);
   border: none;
-  border-radius: var(--kator-radius-sm);
+  border-radius: var(--kator-radius-md);
   background-color: transparent;
   color: var(--kator-text-muted);
   font-family: inherit;
   font-size: var(--kator-size-base);
   font-weight: var(--kator-weight-medium);
+  white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     background-color var(--kator-duration-fast) var(--kator-ease-standard),
     color var(--kator-duration-fast) var(--kator-ease-standard);
@@ -299,6 +338,11 @@ a.kator-btn {
   background-color: var(--kator-surface-control);
 }
 
+.kator-tabs--segmented .kator-tab[aria-selected='true'],
+.kator-tabs--segmented .kator-tab[data-selected] {
+  background-color: var(--kator-surface-active);
+}
+
 .kator-tab__dot {
   width: 6px;
   height: 6px;
@@ -312,7 +356,7 @@ a.kator-btn {
   position: relative;
   z-index: 2;
   flex-shrink: 0;
-  background: transparent;
+  background-color: var(--kator-surface-elevated);
   touch-action: none;
 }
 
@@ -386,43 +430,98 @@ a.kator-btn {
   --resizable-panel-size: initial;
 }
 
-.kator-badge {
+.kator-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--kator-space-1);
+  min-width: 0;
+  max-width: 100%;
   padding: 2px 6px;
-  border-radius: var(--kator-radius-sm);
   border: none;
+  border-radius: var(--kator-radius-md);
   background-color: var(--kator-surface-control);
   color: var(--kator-text-muted);
-  font-size: var(--kator-size-small);
-  font-weight: 500;
-  line-height: 1.2;
+  font-family: inherit;
+  font-size: var(--kator-size-base);
+  font-weight: var(--kator-weight-medium);
+  line-height: var(--kator-line-height-tight);
   white-space: nowrap;
 }
 
-.kator-badge--success {
-  color: var(--kator-status-success);
+.kator-chip--subtle,
+.kator-chip--caption {
+  padding: var(--kator-space-1) 6px;
+}
+
+.kator-chip--caption {
+  font-size: var(--kator-size-small);
+}
+
+.kator-chip--soft {
+  background-color: var(--kator-surface-subtle);
+  color: var(--kator-text-muted);
+}
+
+.kator-chip--gray {
+  background-color: var(--kator-surface-selected);
+  color: var(--kator-text-primary);
+}
+
+.kator-chip--success {
   background-color: var(--kator-status-success-bg);
-  border-color: var(--kator-status-success-border);
+  color: var(--kator-status-success);
 }
 
-.kator-badge--warning {
-  color: var(--kator-status-warning);
+.kator-chip--warning {
   background-color: var(--kator-status-warning-bg);
-  border-color: var(--kator-status-warning-border);
+  color: var(--kator-status-warning);
 }
 
-.kator-badge--danger {
-  color: var(--kator-status-danger);
+.kator-chip--danger {
   background-color: var(--kator-status-danger-bg);
-  border-color: var(--kator-status-danger-border);
+  color: var(--kator-status-danger);
 }
 
-.kator-badge--info {
-  color: var(--kator-status-info);
+.kator-chip--info {
   background-color: var(--kator-status-info-bg);
-  border-color: var(--kator-status-info-border);
+  color: var(--kator-status-info);
+}
+
+.kator-chip--overlay {
+  background-color: var(--kator-overlay-plate);
+  color: var(--kator-on-overlay);
+}
+
+.kator-chip--button {
+  min-height: var(--kator-control-sm);
+  padding: 0 var(--kator-space-2);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--kator-duration-fast) var(--kator-ease-standard),
+    color var(--kator-duration-fast) var(--kator-ease-standard);
+}
+
+.kator-chip--button:hover:not(:disabled) {
+  background-color: var(--kator-surface-hover);
+  color: var(--kator-text-primary);
+}
+
+.kator-chip--button[aria-pressed='true'],
+.kator-chip--button[data-pressed] {
+  background-color: var(--kator-surface-selected);
+  color: var(--kator-text-primary);
+}
+
+.kator-chip--button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kator-chip--button:focus-visible {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: var(--kator-focus-offset);
 }
 
 .kator-empty-state {
@@ -453,17 +552,55 @@ a.kator-btn {
   color: var(--kator-text-muted);
 }
 
+/* Text fields share the filled, borderless look of buttons and select triggers. */
 .kator-input,
-.kator-select {
+.kator-select,
+.kator-textarea {
   min-height: var(--kator-control-sm);
   padding: 3px var(--kator-space-2);
   border: 1px solid var(--kator-input-border, var(--kator-border-strong));
-  border-radius: var(--kator-radius-sm);
+  border-radius: var(--kator-radius-lg);
   background-color: var(--kator-input-bg, var(--kator-surface-input));
   color: var(--kator-text-primary);
   font-family: inherit;
   font-size: var(--kator-size-base);
   line-height: var(--kator-line-height-ui);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.kator-textarea {
+  width: 100%;
+  min-height: 72px;
+  padding: 6px var(--kator-space-2);
+  resize: vertical;
+}
+
+.kator-input:hover:not(:disabled):not(:focus),
+.kator-textarea:hover:not(:disabled):not(:focus) {
+  border-color: var(--kator-input-border, var(--kator-border-strong));
+}
+
+/* Pointer focus shows the border only; keyboard focus keeps the shared focus ring. */
+.kator-input:focus,
+.kator-textarea:focus {
+  border-color: var(--kator-focus-ring);
+}
+
+.kator-input:focus:not(:focus-visible),
+.kator-textarea:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.kator-input:disabled,
+.kator-textarea:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.kator-textarea::placeholder {
+  color: var(--kator-text-muted);
 }
 
 .kator-input--sm {
@@ -474,14 +611,12 @@ a.kator-btn {
 .kator-input--md {
   min-height: var(--kator-control-md);
   padding: 4px var(--kator-space-3);
-  border-radius: var(--kator-radius-md);
   font-size: var(--kator-size-title);
 }
 
 .kator-input--lg {
   min-height: var(--kator-control-lg);
   padding: var(--kator-space-2) var(--kator-space-3);
-  border-radius: var(--kator-radius-lg);
   font-size: var(--kator-size-large);
 }
 
@@ -515,6 +650,12 @@ a.kator-btn {
   padding-inline-start: 30px;
 }
 
+.kator-search-field__input::-webkit-search-decoration,
+.kator-search-field__input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .kator-search-field__input--clearable {
   padding-inline-end: 30px;
 }
@@ -527,6 +668,19 @@ a.kator-btn {
   height: 24px;
   min-height: 24px;
   padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--kator-duration-fast) var(--kator-ease-standard),
+    background-color var(--kator-duration-fast) var(--kator-ease-standard),
+    color var(--kator-duration-fast) var(--kator-ease-standard);
+}
+
+.kator-search-field:hover .kator-search-field__clear,
+.kator-search-field:focus-within .kator-search-field__clear,
+.kator-search-field__clear:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .kator-search-field--lg .kator-search-field__icon {
@@ -559,14 +713,14 @@ a.kator-btn {
   align-items: stretch;
   min-height: var(--kator-control-sm);
   border: 1px solid transparent;
-  border-radius: var(--kator-radius-sm);
+  border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-control);
   overflow: hidden;
+  contain: layout style;
 }
 
 .kator-number-input--md {
   min-height: var(--kator-control-md);
-  border-radius: var(--kator-radius-md);
 }
 
 .kator-number-input:focus-within {
@@ -576,7 +730,7 @@ a.kator-btn {
 
 .kator-number-input__control {
   font-family: inherit;
-  width: 68px;
+  width: 56px;
   min-width: 0;
   padding: 0 var(--kator-space-2);
   border: none;
@@ -595,7 +749,7 @@ a.kator-btn {
 .kator-number-input__unit {
   display: inline-flex;
   align-items: center;
-  padding-right: 6px;
+  padding-right: var(--kator-space-2);
   font-size: var(--kator-size-small);
   color: var(--kator-text-muted);
 }
@@ -604,19 +758,30 @@ a.kator-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
+  width: 24px;
+  margin: 2px 2px 2px 0;
   padding: 0;
   border: none;
-  border-left: 1px solid var(--kator-border-subtle);
-  background-color: var(--kator-surface-control);
-  color: var(--kator-text-primary);
+  border-radius: var(--kator-radius-md);
+  background-color: transparent;
+  color: var(--kator-text-muted);
   font-family: inherit;
-  font-size: var(--kator-size-base);
   cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--kator-duration-fast) var(--kator-ease-standard),
+    color var(--kator-duration-fast) var(--kator-ease-standard),
+    transform var(--kator-duration-fast) var(--kator-ease-standard);
 }
 
 .kator-number-input__step:hover:not([data-disabled]) {
   background-color: var(--kator-surface-hover);
+  color: var(--kator-text-primary);
+}
+
+.kator-number-input__step:active:not([data-disabled]) {
+  transform: scale(0.94);
+  transition-duration: 0ms;
 }
 
 .kator-number-input__step[data-disabled] {
@@ -629,6 +794,7 @@ a.kator-btn {
   position: relative;
   display: inline-flex;
   min-width: 0;
+  contain: layout style;
 }
 
 .kator-select-trigger {
@@ -638,35 +804,41 @@ a.kator-btn {
   gap: var(--kator-space-2);
   width: 100%;
   border: 1px solid transparent;
-  border-radius: var(--kator-radius-sm);
+  border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-control);
   color: var(--kator-text-primary);
   font-family: inherit;
   font-weight: 500;
   cursor: pointer;
+  touch-action: manipulation;
   text-align: left;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease;
+    background-color var(--kator-duration-fast) var(--kator-ease-standard),
+    border-color var(--kator-duration-fast) var(--kator-ease-standard),
+    color var(--kator-duration-fast) var(--kator-ease-standard),
+    transform var(--kator-duration-fast) var(--kator-ease-standard);
+}
+
+.kator-select-trigger:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 0ms;
 }
 
 .kator-select-trigger--sm {
   min-height: var(--kator-control-sm);
-  padding: 0 6px;
+  padding: 0 var(--kator-space-2);
   font-size: var(--kator-size-base);
 }
 
 .kator-select-trigger--md {
   min-height: var(--kator-control-md);
-  padding: 0 var(--kator-space-2);
+  padding: 0 var(--kator-space-3);
   font-size: var(--kator-size-base);
 }
 
 .kator-select-trigger--lg {
   min-height: var(--kator-control-lg);
   padding: 0 var(--kator-space-3);
-  border-radius: var(--kator-radius-lg);
   font-size: var(--kator-size-large);
 }
 
@@ -703,12 +875,13 @@ a.kator-btn {
   flex-direction: column;
   gap: 2px;
   margin: 0;
-  padding: 4px;
+  padding: var(--kator-space-1);
   border: 1px solid var(--kator-border-strong);
-  border-radius: var(--kator-radius-md);
-  background-color: var(--kator-surface-elevated);
+  border-radius: var(--kator-radius-lg);
+  background-color: var(--kator-surface-menu);
   box-shadow: var(--kator-shadow-popover);
   overscroll-behavior: contain;
+  animation: kator-popover-in var(--kator-duration-fast) var(--kator-ease-standard);
 }
 
 .kator-select-option {
@@ -719,13 +892,14 @@ a.kator-btn {
   min-height: 26px;
   padding: 0 var(--kator-space-2);
   border: none;
-  border-radius: var(--kator-radius-sm);
+  border-radius: var(--kator-radius-md);
   background-color: transparent;
   color: var(--kator-text-primary);
   font-family: inherit;
   font-size: var(--kator-size-base);
   text-align: left;
   cursor: pointer;
+  touch-action: manipulation;
   white-space: nowrap;
   transition:
     background-color 120ms ease,
@@ -809,25 +983,26 @@ a.kator-btn {
 
 .kator-modal__backdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--kator-header-height, 0px) 0 0 0;
   width: auto;
   height: auto;
   margin: 0;
   padding: 0;
   border: none;
   background-color: var(--kator-backdrop-scrim);
+  animation: kator-fade-in var(--kator-duration-normal) var(--kator-ease-standard);
 }
 
 .kator-modal {
   --kator-modal-inset: var(--kator-space-6);
   position: fixed;
-  inset: 0;
+  inset: var(--kator-header-height, 0px) 0 0 0;
   display: flex;
   flex-direction: column;
   width: min(520px, calc(100vw - 32px));
   max-width: none;
   height: fit-content;
-  max-height: calc(100dvh - 48px);
+  max-height: calc(100dvh - var(--kator-header-height, 0px) - 32px);
   margin: auto;
   padding: 0;
   overflow: hidden;
@@ -838,6 +1013,7 @@ a.kator-btn {
   color: var(--kator-text-primary);
   font-family: var(--kator-font-sans);
   font-size: var(--kator-size-title);
+  animation: kator-modal-in var(--kator-duration-normal) var(--kator-ease-standard);
 }
 
 .kator-modal--sm {
@@ -863,16 +1039,16 @@ a.kator-btn {
 
 .kator-modal__header .kator-modal__close {
   flex: none;
-  width: 36px;
-  min-height: 36px;
+  width: 32px;
+  min-height: 32px;
   padding: 0;
   border-radius: 50%;
-  background-color: var(--kator-surface-subtle);
+  background-color: var(--kator-surface-control);
   color: var(--kator-text-primary);
 }
 
 .kator-modal__header .kator-modal__close:hover {
-  background-color: var(--kator-surface-control);
+  background-color: var(--kator-surface-hover);
 }
 
 .kator-modal__heading {
@@ -915,8 +1091,8 @@ a.kator-btn {
   background-color: var(--kator-surface-base);
 }
 
-.kator-modal .kator-input {
-  border-color: var(--kator-modal-control-border);
+.kator-modal {
+  --kator-input-border: var(--kator-modal-control-border);
 }
 
 .kator-modal .kator-input::placeholder {
@@ -943,10 +1119,11 @@ a.kator-btn {
 /* Slider with its value */
 .kator-range-field {
   display: grid;
-  grid-template-columns: 68px minmax(0, 1fr) 66px;
-  gap: var(--kator-space-2);
+  grid-template-columns: 68px minmax(0, 1fr) 72px;
+  gap: var(--kator-space-3);
   align-items: center;
-  min-height: 26px;
+  min-height: var(--kator-control-sm);
+  contain: layout style;
 }
 
 .kator-range-field__label {
@@ -961,6 +1138,41 @@ a.kator-btn {
   min-width: 0;
 }
 
+.kator-range-field__slider-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-bottom: 6px;
+}
+
+.kator-range-field__ticks {
+  position: absolute;
+  inset-inline: 7px;
+  top: calc(50% + 4px);
+  height: 4px;
+  pointer-events: none;
+}
+
+.kator-range-field__tick {
+  position: absolute;
+  top: 0;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background-color: var(--kator-border-strong);
+  transform: translateX(-50%);
+}
+
+.kator-range-field__tick[data-active] {
+  background-color: var(--kator-accent);
+}
+
+.kator-range-field__slider-wrap .kator-scrub-slider {
+  position: relative;
+  z-index: 1;
+}
+
 /* One soft field holding a number with its name or unit inside, so neither needs its own box. */
 .kator-field-box {
   display: flex;
@@ -970,7 +1182,7 @@ a.kator-btn {
   min-height: 28px;
   padding: 0 var(--kator-space-2);
   border: 1px solid transparent;
-  border-radius: var(--kator-radius-sm);
+  border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-control);
   font-size: var(--kator-size-base);
   cursor: text;
@@ -995,18 +1207,29 @@ a.kator-btn {
 .kator-field-box > input {
   flex: 1 1 0;
   width: 0;
-  min-width: 0;
+  min-width: 28px;
   padding: 0;
   border: none;
   background: transparent;
   color: var(--kator-text-primary);
   font-size: inherit;
+  font-variant-numeric: tabular-nums;
   outline: none;
 }
 
 .kator-field-box__note {
   flex: none;
   color: var(--kator-text-muted);
+}
+
+.kator-field-box__scrub {
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: none;
+}
+
+.kator-field-box:has(:disabled) .kator-field-box__scrub {
+  cursor: not-allowed;
 }
 
 .kator-field-pair {
@@ -1019,17 +1242,18 @@ a.kator-btn {
   display: inline-flex;
   align-items: center;
   gap: var(--kator-space-2);
-  min-height: 24px;
+  min-height: var(--kator-control-sm);
   font-size: var(--kator-size-base);
   cursor: pointer;
 }
 
 .kator-check-field input {
   flex: none;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   margin: 0;
   accent-color: var(--kator-accent);
+  cursor: pointer;
 }
 
 .kator-check-field:has(input:disabled) {
@@ -1037,31 +1261,115 @@ a.kator-btn {
   cursor: not-allowed;
 }
 
+.kator-switch-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  min-height: var(--kator-control-sm);
+  font-size: var(--kator-size-base);
+  cursor: pointer;
+}
+
+.kator-switch-field:has(.kator-switch[data-disabled]) {
+  color: var(--kator-text-muted);
+  cursor: not-allowed;
+}
+
+.kator-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  border: 1px solid var(--kator-border-strong);
+  border-radius: 999px;
+  background-color: var(--kator-surface-control);
+  cursor: pointer;
+  transition:
+    background-color var(--kator-duration-fast) var(--kator-ease-standard),
+    border-color var(--kator-duration-fast) var(--kator-ease-standard);
+}
+
+.kator-switch:hover:not([data-disabled]) {
+  background-color: var(--kator-surface-hover);
+}
+
+.kator-switch[data-checked] {
+  background-color: var(--kator-accent);
+  border-color: var(--kator-accent);
+}
+
+.kator-switch[data-checked]:hover:not([data-disabled]) {
+  background-color: var(--kator-accent-hover);
+  border-color: var(--kator-accent-hover);
+}
+
+.kator-switch[data-disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kator-switch:focus-visible {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: var(--kator-focus-offset);
+}
+
+.kator-switch__thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background-color: var(--kator-switch-thumb);
+  will-change: transform;
+  transition: transform var(--kator-duration-fast) var(--kator-ease-standard);
+}
+
+.kator-switch[data-checked] .kator-switch__thumb {
+  transform: translateX(14px);
+  background-color: var(--kator-on-accent);
+}
+
+:dir(rtl) .kator-switch[data-checked] .kator-switch__thumb {
+  transform: translateX(-14px);
+}
+
 .kator-segmented {
   display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--kator-radius-md);
+  gap: var(--kator-space-1);
+  padding: var(--kator-space-1);
+  border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-subtle);
+  contain: layout style;
 }
 
 .kator-segmented button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--kator-space-1);
+  gap: var(--kator-space-2);
   flex: 1 1 0;
   min-width: 0;
   min-height: 24px;
-  padding: 0 var(--kator-space-2);
+  padding: 0 var(--kator-space-3);
   border: none;
-  border-radius: var(--kator-radius-sm);
+  border-radius: var(--kator-radius-md);
   background: transparent;
   color: var(--kator-text-muted);
   font: inherit;
   font-size: var(--kator-size-base);
   white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--kator-duration-fast) var(--kator-ease-standard),
+    color var(--kator-duration-fast) var(--kator-ease-standard),
+    transform var(--kator-duration-fast) var(--kator-ease-standard);
+}
+
+.kator-segmented button:active:not(:disabled) {
+  transform: scale(0.97);
+  transition-duration: 0ms;
 }
 
 .kator-segmented button.kator-segmented__icon-btn {
@@ -1075,7 +1383,7 @@ a.kator-btn {
 }
 
 .kator-segmented button[aria-pressed='true'] {
-  background-color: var(--kator-surface-selected);
+  background-color: var(--kator-surface-active);
   color: var(--kator-text-primary);
 }
 
@@ -1096,20 +1404,17 @@ a.kator-btn {
 .kator-segmented--lg {
   gap: var(--kator-space-1);
   padding: var(--kator-space-1);
-  border-radius: var(--kator-radius-lg);
 }
 
 .kator-segmented--lg button {
   min-height: var(--kator-control-md);
   gap: var(--kator-space-2);
   padding: 0 var(--kator-space-3);
-  border-radius: var(--kator-radius-md);
   font-size: var(--kator-size-large);
 }
 
 .kator-segmented--lg button[aria-pressed='true'] {
-  background-color: var(--kator-surface-input);
-  box-shadow: inset 0 0 0 1px var(--kator-border-strong);
+  background-color: var(--kator-surface-active);
   font-weight: var(--kator-weight-semibold);
 }
 
@@ -1130,11 +1435,12 @@ a.kator-btn {
   gap: var(--kator-space-2);
   min-height: 30px;
   padding: 0 10px;
-  border-radius: var(--kator-radius-sm);
+  border-radius: var(--kator-radius-md);
   color: var(--kator-text-primary);
   font-family: var(--kator-font-sans);
   font-size: var(--kator-size-base);
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .kator-menu-item[data-highlighted],
@@ -1148,20 +1454,20 @@ a.kator-btn {
 
 .kator-context-menu {
   min-width: 188px;
-  padding: 4px 0;
-  border-radius: 8px;
+  padding: var(--kator-space-1);
+  border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-menu);
 }
 
 .kator-context-menu .kator-menu-item {
-  min-height: 28px;
-  padding: 0 14px;
-  gap: 24px;
-  border-radius: 0;
+  min-height: var(--kator-control-sm);
+  padding: 0 var(--kator-space-2);
+  gap: var(--kator-space-2);
+  border-radius: var(--kator-radius-md);
 }
 
 .kator-context-menu .kator-menu-separator {
-  margin: 4px 0;
+  margin: var(--kator-space-1) var(--kator-space-2);
 }
 
 .kator-menu-item[data-disabled] {
@@ -1219,11 +1525,12 @@ a.kator-btn {
   overflow-y: auto;
   margin: 0;
   padding: var(--kator-space-3);
-  border-radius: var(--kator-radius-md);
-  border: 1px solid var(--kator-border-strong);
-  background-color: var(--kator-surface-elevated);
+  border-radius: var(--kator-radius-lg);
+  border: 1px solid var(--kator-border-subtle);
+  background-color: var(--kator-surface-menu);
   color: var(--kator-text-primary);
   box-shadow: var(--kator-shadow-popover);
+  animation: kator-popover-in var(--kator-duration-fast) var(--kator-ease-standard);
 }
 
 .kator-section {
@@ -1369,7 +1676,39 @@ a.kator-btn {
 
 .kator-progress__fill--indeterminate {
   width: 38%;
+  will-change: transform;
   animation: kator-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes kator-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes kator-modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes kator-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 @keyframes kator-progress-slide {

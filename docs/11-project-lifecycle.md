@@ -20,6 +20,10 @@ A Git checkpoint is not a media backup. Document exactly which files a checkpoin
 
 Maintain server-side project mutation locking and revision checks across windows/processes. Reconcile interrupted filesystem, Git and SQLite changes before accepting new edits. Restore creates a new accepted revision, not destructive history truncation. Preserve the distinction between user-deleted project data, recoverable drafts, and disposable caches. Never promise recovery after data loss without verified backup.
 
+### Dubbing recovery
+
+The desktop server stores the latest dubbing checkpoint for each project ID, asset ID and source fingerprint under its local state directory. Checkpoints contain transcript and translation text, speaker assignments, edits, locks and references to locally generated audio. They are derived work outside the canonical composition and do not travel with project copies. They remain on the device across restarts. The server replaces the checkpoint atomically at step boundaries and after each generated line. Opening a project does not resume processing, send provider requests, or stage edits. A user resumes interrupted work in Voice → Dub. Missing derived audio requires regeneration. An unreadable checkpoint is reported and preserved.
+
 ## 4. Resource lifecycle
 
 Derived artifacts include proxies, thumbnails, waveforms, transcripts, contact sheets and temporary render outputs; transcripts and images remain private content despite being rebuildable. Use fingerprint + algorithm/version/configuration cache keys. Invalidate only affected artifacts. Cache indexes must record ownership and active job leases; cleanup only Kator-owned derived paths, never linked originals, user exports or required recovery state. Canonicalize paths at open/delete, reject escaping symlinks/junctions, do not follow unexpected targets.

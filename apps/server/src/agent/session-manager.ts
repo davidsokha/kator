@@ -151,6 +151,123 @@ export class SessionManager {
     });
   }
 
+  /**
+   * True when a live, non-mock CLI provider (`codex` or `claude`) is configured and authorized
+   * under the active runtime policy. Never treats the CI mock adapter as a live provider.
+   */
+  hasLiveTranslationProvider(): boolean {
+    return this.availableProviders().some((p) => p === 'codex' || p === 'claude');
+  }
+
+  /**
+   * Runs a single read-only, tool-disabled text translation turn on an authorized Codex or Claude
+   * adapter. Enforces explicit external-text consent, runtime sandbox policy, turn limits, and
+   * process-group cancellation without exposing project tools or media files.
+   */
+  async runTextTranslationTurn(input: {
+    readonly prompt: string;
+    readonly model?: string | undefined;
+    readonly reasoningEffort?: string | undefined;
+    readonly consentGranted: boolean;
+    readonly onTextDelta?: ((length: number) => void) | undefined;
+    readonly provider?: Exclude<ProviderKind, 'mock'> | undefined;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<{
+    readonly provider: Exclude<ProviderKind, 'mock'>;
+    readonly model: string;
+    readonly message: string;
+  }> {
+    if (input.consentGranted !== true) {
+      throw new ServerOperationError('PERMISSION_DENIED', 'PROVIDER_CONSENT_REQUIRED', 403);
+    }
+    const liveProviders = this.availableProviders().filter(
+      (p): p is Exclude<ProviderKind, 'mock'> => p === 'codex' || p === 'claude',
+    );
+    const chosen = input.provider
+      ? liveProviders.find((p) => p === input.provider)
+      : (liveProviders.find((p) => p === 'codex') ?? liveProviders[0]);
+    if (!chosen) {
+      throw new ServerOperationError(
+        'PROVIDER_UNAVAILABLE',
+        'No live translation provider is configured',
+        503,
+      );
+    }
+
+    const adapter = this.assertAuthorizedProviderPolicy(chosen);
+    if (input.model !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(input.model)) {
+      throw new ServerOperationError('PROVIDER_UNAVAILABLE', 'Translation model unavailable', 503);
+    }
+    const reasoningEffort = normalizeReasoningEffort(input.reasoningEffort);
+    this.reserveTurn(chosen);
+
+    const model =
+      input.model ??
+      this.providerCatalog.find((entry) => entry.provider === chosen)?.models[0]?.id ??
+      (chosen === 'codex' ? 'gpt-5.4' : 'claude-sonnet-4-6');
+    const { metadata } = this.projectManager.readState();
+    const controller = new AbortController();
+    const pids = new Set<number>();
+    const onAbort = (): void => {
+      controller.abort();
+      for (const pid of pids) {
+        terminateProcessGroup(pid);
+      }
+    };
+    if (input.signal) {
+      if (input.signal.aborted) {
+        onAbort();
+      } else {
+        input.signal.addEventListener('abort', onAbort, { once: true });
+      }
+    }
+
+    try {
+      const ctx: ProviderTurnContext = {
+        translationOnly: true,
+        sessionId: `dub-translate-${randomUUID().slice(0, 8)}`,
+        projectId: metadata.projectId,
+        provider: chosen,
+        model,
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        threadId: `dub-translate-thread-${randomUUID().slice(0, 8)}`,
+        baseRevision: metadata.activeRevision,
+        prompt: input.prompt,
+        consentGranted: true,
+        policy: this.policy,
+        sandboxRuntimeDir: this.projectManager.runtimeDir,
+        canonicalProjectDir: this.projectManager.projectDir,
+        signal: controller.signal,
+        emitEvent: (type, payload) => {
+          if (type === 'assistant.delta' && typeof payload['text'] === 'string')
+            input.onTextDelta?.(payload['text'].length);
+        },
+        callTool: async () => {
+          throw new ServerOperationError(
+            'PERMISSION_DENIED',
+            'Translation turns cannot invoke project tools',
+            403,
+          );
+        },
+        requestPermission: async () => false,
+        registerProcessGroup: (pid) => {
+          pids.add(pid);
+        },
+        unregisterProcessGroup: (pid) => {
+          pids.delete(pid);
+        },
+      };
+      const result = await adapter.runTurn(ctx);
+      return {
+        provider: chosen,
+        model,
+        message: result.message,
+      };
+    } finally {
+      input.signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
   private reserveTurn(provider: ProviderKind): void {
     const limit = this.policy.maxTurnsPerProvider;
     if (provider === 'mock' || limit === undefined) return;
@@ -860,6 +977,10 @@ export class SessionManager {
     }
     const updated = this.projectManager.store.getSession(sessionId) ?? existing;
     return { session: updated, orphanRemaining };
+  }
+
+  hasActiveTurn(): boolean {
+    return this.activeTurns.size > 0;
   }
 
   /** Settle all provider work before the launcher closes its project store. */

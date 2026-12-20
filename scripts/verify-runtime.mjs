@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256File } from './runtime-cache.mjs';
+import { componentDigest, resolveRuntimePath } from './runtime-components.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const runtimeRoot = path.resolve(process.argv[2] ?? path.join(repoRoot, 'build', 'runtime'));
@@ -13,14 +14,25 @@ if (!fs.existsSync(manifestPath)) {
   throw new Error(`No runtime-manifest.json in ${runtimeRoot}; run "pnpm package:runtime" first`);
 }
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+const inRuntime = (...segments) => resolveRuntimePath(runtimeRoot, manifest, segments.join('/'));
+
+// Tools the installer keeps beside the runtime: each folder name carries its content digest.
+for (const [runtimePath, folder] of Object.entries(manifest.components ?? {})) {
+  const directory = inRuntime(runtimePath);
+  if (!fs.existsSync(directory)) throw new Error(`Runtime component missing: ${folder}`);
+  if (!folder.endsWith(`-${componentDigest(directory)}`)) {
+    throw new Error(`Runtime component does not match its digest: ${folder}`);
+  }
+}
 
 function requireInside(relativePath) {
   const fullPath = path.resolve(runtimeRoot, relativePath);
   if (!fullPath.startsWith(`${runtimeRoot}${path.sep}`)) {
     throw new Error(`Manifest path escapes runtime root: ${relativePath}`);
   }
-  if (!fs.existsSync(fullPath)) throw new Error(`Runtime file missing: ${relativePath}`);
-  return fullPath;
+  const realPath = inRuntime(relativePath);
+  if (!fs.existsSync(realPath)) throw new Error(`Runtime file missing: ${relativePath}`);
+  return realPath;
 }
 
 const serverEntry = requireInside(manifest.serverEntry);
@@ -44,8 +56,9 @@ for (const tool of ['node', 'git', 'ffmpeg']) {
   ]) {
     const relative = expected[relativeField];
     if (!relative) continue;
-    const binaryPath = path.resolve(runtimeRoot, tool, ...String(relative).split('/'));
-    if (!binaryPath.startsWith(`${runtimeRoot}${path.sep}`)) {
+    const toolRoot = inRuntime(tool);
+    const binaryPath = path.resolve(toolRoot, ...String(relative).split('/'));
+    if (!binaryPath.startsWith(`${toolRoot}${path.sep}`)) {
       throw new Error(`Recorded ${label} path escapes the runtime root`);
     }
     if (!fs.existsSync(binaryPath)) throw new Error(`Staged ${label} is missing`);
@@ -54,11 +67,7 @@ for (const tool of ['node', 'git', 'ffmpeg']) {
     }
   }
 }
-const nodeExecutable = path.join(
-  runtimeRoot,
-  'node',
-  process.platform === 'win32' ? 'node.exe' : 'node',
-);
+const nodeExecutable = inRuntime('node', process.platform === 'win32' ? 'node.exe' : 'node');
 const bundledNode = fs.existsSync(nodeExecutable);
 if (manifest.bundledTools?.node && !bundledNode) {
   throw new Error('The manifest lists Node.js but the bundled executable is missing');
@@ -105,7 +114,7 @@ function verifyFfmpeg() {
     ['ffmpeg', ['ffmpeg', 'bin', 'ffmpeg.exe'], 'ffmpeg version'],
     ['ffprobe', ['ffmpeg', 'bin', 'ffprobe.exe'], 'ffprobe version'],
   ]) {
-    const binaryPath = path.join(runtimeRoot, ...relativePath);
+    const binaryPath = inRuntime(...relativePath);
     const version = spawnSync(binaryPath, ['-version'], {
       env: controlledEnv,
       encoding: 'utf8',
@@ -119,7 +128,7 @@ function verifyFfmpeg() {
   }
   for (const filter of ['ass', 'drawtext']) {
     const help = spawnSync(
-      path.join(runtimeRoot, 'ffmpeg', 'bin', 'ffmpeg.exe'),
+      inRuntime('ffmpeg', 'bin', 'ffmpeg.exe'),
       ['-hide_banner', '-h', `filter=${filter}`],
       { env: controlledEnv, encoding: 'utf8', timeout: 10_000 },
     );
@@ -176,6 +185,168 @@ function verifyOcrWorker() {
   }
 }
 
+function verifySpeechWorker() {
+  const worker = manifest.speechWorker;
+  if (!worker) {
+    if (manifest.target === 'win32-x64') {
+      throw new Error('The Windows x64 runtime must include the pinned native speech worker');
+    }
+    return;
+  }
+  const binaryPath = requireInside(worker.binaryRelativePath);
+  const stat = fs.lstatSync(binaryPath);
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new Error(`Speech worker binary is not a regular file: ${worker.binaryRelativePath}`);
+  }
+  if (sha256File(binaryPath) !== worker.binarySha256) {
+    throw new Error('Staged speech worker binary does not match its pinned digest');
+  }
+  for (const [field, label] of [['sherpaRuntime', 'sherpa-onnx runtime library']]) {
+    const dep = worker[field];
+    if (!dep) continue;
+    const depPath = requireInside(dep.binaryRelativePath);
+    const depStat = fs.lstatSync(depPath);
+    if (!depStat.isFile() || depStat.isSymbolicLink()) {
+      throw new Error(`Staged ${label} is not a regular file: ${dep.binaryRelativePath}`);
+    }
+    if (sha256File(depPath) !== dep.binarySha256) {
+      throw new Error(`Staged ${label} does not match its pinned digest`);
+    }
+  }
+  const check = spawnSync(binaryPath, ['--check-runtime'], {
+    env: controlledEnv,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (check.status !== 0 || !check.stdout.includes('kator-speech-worker runtime ok')) {
+    throw new Error(
+      `Bundled speech worker failed its runtime check: ${check.stderr || check.error?.message || check.stdout}`,
+    );
+  }
+}
+
+/** Per-variant layout from scripts/build-voxpocket-runtime.mjs (manifest schema 2). */
+function verifyVoxpocketVariants(runtime) {
+  for (const [relativePath, digest] of Object.entries(runtime.files ?? {})) {
+    const filePath = requireInside(relativePath);
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`VoxPocket runtime file is not a regular file: ${relativePath}`);
+    }
+    if (sha256File(filePath) !== digest) {
+      throw new Error(`Staged VoxPocket runtime file does not match its digest: ${relativePath}`);
+    }
+  }
+  if (!runtime.variants?.includes('cpu')) {
+    throw new Error('The bundled VoxPocket runtime has no CPU build');
+  }
+  for (const variant of runtime.variants) {
+    if (
+      variant === 'vulkan' &&
+      !fs.existsSync(path.join(process.env.SystemRoot ?? 'C:/Windows', 'System32', 'vulkan-1.dll'))
+    ) {
+      console.log('Skipped VoxPocket Vulkan startup because the host has no Vulkan loader.');
+      continue;
+    }
+    const binaryPath = requireInside(
+      `${runtime.rootRelativePath}/${variant}/${runtime.binaryName}`,
+    );
+    const check = spawnSync(binaryPath, ['--help'], {
+      env: controlledEnv,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    const output = `${check.stdout ?? ''}${check.stderr ?? ''}`;
+    if (check.error || !output.includes('--model-path')) {
+      throw new Error(
+        `Bundled VoxPocket ${variant} build failed its startup check: ${check.error?.message || output}`,
+      );
+    }
+  }
+}
+
+/**
+ * The whisper.cpp builds from scripts/build-whisper-runtime.mjs: every digest, and a startup check
+ * of each build. The Vulkan build imports the GPU driver's vulkan-1.dll, which machines without a
+ * vendor display driver (CI, VMs) lack; there it is not started, as the server would not use it.
+ */
+function verifyWhisperRuntime() {
+  const runtime = manifest.whisperRuntime;
+  if (!runtime) return;
+  for (const [relativePath, digest] of Object.entries(runtime.files ?? {})) {
+    const filePath = requireInside(relativePath);
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`whisper.cpp runtime file is not a regular file: ${relativePath}`);
+    }
+    if (sha256File(filePath) !== digest) {
+      throw new Error(`Staged whisper.cpp runtime file does not match its digest: ${relativePath}`);
+    }
+  }
+  if (!runtime.variants?.includes('cpu')) {
+    throw new Error('The bundled whisper.cpp runtime has no CPU build');
+  }
+  const vulkanLoader = path.join(
+    process.env['SystemRoot'] ?? 'C:\\Windows',
+    'System32',
+    'vulkan-1.dll',
+  );
+  for (const variant of runtime.variants) {
+    if (variant === 'vulkan' && !fs.existsSync(vulkanLoader)) {
+      console.log(
+        'Skipped the whisper.cpp Vulkan startup check: no Vulkan driver on this machine.',
+      );
+      continue;
+    }
+    const binaryPath = requireInside(
+      `${runtime.rootRelativePath}/${variant}/${runtime.binaryName}`,
+    );
+    const check = spawnSync(binaryPath, ['--help'], {
+      env: controlledEnv,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    const output = `${check.stdout ?? ''}${check.stderr ?? ''}`;
+    if (check.error || !output.includes('--model')) {
+      throw new Error(
+        `Bundled whisper.cpp ${variant} build failed its startup check: ${check.error?.message || output}`,
+      );
+    }
+  }
+}
+
+function verifyVoxpocketRuntime() {
+  const runtime = manifest.voxpocketRuntime;
+  if (!runtime) return;
+  if (runtime.schemaVersion === 2) {
+    verifyVoxpocketVariants(runtime);
+    return;
+  }
+  const binaryPath = requireInside(runtime.binaryRelativePath);
+  const stat = fs.lstatSync(binaryPath);
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new Error(
+      `VoxPocket runtime binary is not a regular file: ${runtime.binaryRelativePath}`,
+    );
+  }
+  if (sha256File(binaryPath) !== runtime.binarySha256) {
+    throw new Error('Staged VoxPocket runtime binary does not match its pinned digest');
+  }
+  for (const relativePath of runtime.licenseRelativePaths ?? []) {
+    requireInside(relativePath);
+  }
+  const check = spawnSync(binaryPath, ['--help'], {
+    env: controlledEnv,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (check.error || check.status !== 0) {
+    throw new Error(
+      `Bundled VoxPocket runtime failed its startup check: ${check.stderr || check.error?.message || check.stdout}`,
+    );
+  }
+}
+
 function verifyProviderSandbox() {
   if (manifest.target !== 'win32-x64') return;
   const sandbox = manifest.windowsProviderSandbox;
@@ -200,7 +371,7 @@ function verifyProviderSandbox() {
   }
   const denied = path.join(scratch, 'provider-sandbox-denied.txt');
   fs.writeFileSync(denied, 'outside-sandbox');
-  const nodeExe = path.join(runtimeRoot, 'node', 'node.exe');
+  const nodeExe = inRuntime('node', 'node.exe');
   const specPath = path.join(scratch, 'provider-sandbox-spec.json');
   fs.writeFileSync(
     specPath,
@@ -262,12 +433,7 @@ function verifyProviderSandbox() {
 
 function verifyGit() {
   if (!manifest.bundledTools?.git) return;
-  const gitExecutable = path.join(
-    runtimeRoot,
-    'git',
-    'cmd',
-    process.platform === 'win32' ? 'git.exe' : 'git',
-  );
+  const gitExecutable = inRuntime('git', 'cmd', process.platform === 'win32' ? 'git.exe' : 'git');
   if (!fs.existsSync(gitExecutable)) throw new Error('Bundled Git executable is missing');
   const version = spawnSync(gitExecutable, ['--version'], {
     env: controlledEnv,
@@ -307,6 +473,17 @@ function verifyGit() {
   ]);
   if (!/^[0-9a-f]{40}$/.test(gitRun(['rev-parse', 'HEAD']))) {
     throw new Error('Bundled Git did not create a checkpoint commit');
+  }
+  // The remaining commands project history uses, plus the repack that Git starts on its own.
+  if (gitRun(['ls-tree', '-r', '--name-only', 'HEAD']) !== '.gitignore') {
+    throw new Error('Bundled Git did not list the checkpoint files');
+  }
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'changed\n');
+  if (!gitRun(['status', '--porcelain'])) throw new Error('Bundled Git missed a changed file');
+  gitRun(['checkout', 'HEAD', '--', '.gitignore']);
+  gitRun(['gc', '--quiet']);
+  if (gitRun(['show', 'HEAD:.gitignore']) !== 'media/' || gitRun(['status', '--porcelain'])) {
+    throw new Error('Bundled Git did not restore the checkpoint');
   }
 }
 
@@ -410,6 +587,9 @@ try {
   verifyGit();
   verifyFfmpeg();
   verifyOcrWorker();
+  verifySpeechWorker();
+  verifyVoxpocketRuntime();
+  verifyWhisperRuntime();
   verifyProviderSandbox();
   await verifyServer();
 } finally {

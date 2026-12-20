@@ -5,7 +5,7 @@ import type { RationalTime } from './index.js';
  * as acquired. It is derived analysis, immutable once acquired, and never composition content.
  * Human corrections and review state belong to a separate overlay (M1-E), not to this record.
  */
-import type { OcrRegion } from './local-tasks.js';
+import type { AsrMode, AsrRange, OcrRegion } from './local-tasks.js';
 
 export const SOURCE_TRANSCRIPT_SCHEMA_VERSION = 'kator.source-transcript.v1' as const;
 
@@ -44,6 +44,24 @@ export type TranscriptOrigin =
         readonly recSha256: string;
         readonly dictSha256: string;
       };
+    }
+  | {
+      readonly kind: 'asr';
+      readonly engine: 'kator-speech-worker';
+      readonly engineVersion: string;
+      readonly parserVersion: string;
+      readonly mode: AsrMode;
+      readonly range?: AsrRange | undefined;
+      readonly model:
+        | {
+            readonly id: 'sensevoice-small';
+            readonly modelSha256: string;
+            readonly tokensSha256: string;
+          }
+        | {
+            readonly id: 'whisper-large-v3-turbo';
+            readonly modelSha256: string;
+          };
     };
 
 export interface TranscriptLanguage {
@@ -129,6 +147,17 @@ export const SUBTITLE_ACQUISITION_ERROR_CODES = [
   'OCR_NO_CUES',
   'OCR_REGION_INVALID',
   'OCR_SAMPLE_TIME_INVALID',
+  'ASR_MODEL_NOT_INSTALLED',
+  'ASR_SOURCE_UNSUPPORTED',
+  'ASR_WORKER_UNAVAILABLE',
+  'ASR_QUEUE_FULL',
+  'ASR_FAILED',
+  'ASR_TIMEOUT',
+  'ASR_CANCELLED',
+  'ASR_INVALID_OUTPUT',
+  'ASR_SOURCE_CHANGED',
+  'ASR_NO_CUES',
+  'ASR_RANGE_INVALID',
   /** A transcript could not be durably stored; acquisition reports failure, not success. */
   'TRANSCRIPT_STORAGE_UNAVAILABLE',
 ] as const;

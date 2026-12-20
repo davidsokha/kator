@@ -16,6 +16,91 @@ export class RuntimeToolError extends Error {
 
 export const WINDOWS_PROVIDER_SANDBOX_ENV = 'KATOR_WINDOWS_SANDBOX_BINARY';
 
+const COMPONENT_FOLDER = /^[a-z0-9-]+-[0-9a-f]{64}$/;
+
+/**
+ * Resolves a path inside the runtime. The installer keeps third-party tools beside the runtime in
+ * `kator-components/<name>-<digest>/` and maps each runtime path to its folder in the manifest
+ * (docs/split-update-design.md). A runtime without that map keeps every file under its own root.
+ */
+export function runtimePath(runtimeRoot: string, ...segments: readonly string[]): string {
+  const plain = path.join(runtimeRoot, ...segments);
+  let components: unknown;
+  try {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(runtimeRoot, 'runtime-manifest.json'), 'utf8'),
+    ) as { readonly components?: unknown };
+    components = manifest.components;
+  } catch {
+    return plain;
+  }
+  if (!components || typeof components !== 'object') return plain;
+  const map = components as Readonly<Record<string, unknown>>;
+  for (let length = segments.length; length > 0; length -= 1) {
+    const prefix = segments.slice(0, length).join('/');
+    if (!Object.hasOwn(map, prefix)) continue;
+    const folder = map[prefix];
+    if (typeof folder !== 'string' || !COMPONENT_FOLDER.test(folder)) {
+      throw new Error(`The runtime manifest has an invalid folder for ${prefix}`);
+    }
+    const root = path.join(path.dirname(path.resolve(runtimeRoot)), 'kator-components', folder);
+    return path.join(root, ...segments.slice(length));
+  }
+  return plain;
+}
+
+/**
+ * Locates the packaged or locally built `kator-htdemucs-worker` binary.
+ * Packaged runtimes stage it in `workers/` alongside `kator-ppocrv6-worker` and the shared
+ * ONNX Runtime library; source checkouts fall back to `tools/benchmarks/separation/htdemucs-rs`.
+ */
+export function resolveSeparationWorkerBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  runtimeRoot: string = resolveRuntimeRoot(env),
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const binaryName = platform === 'win32' ? 'kator-htdemucs-worker.exe' : 'kator-htdemucs-worker';
+  const candidates = [
+    runtimePath(runtimeRoot, 'workers', binaryName),
+    path.join(runtimeRoot, 'workers', 'separation', binaryName),
+    path.join(
+      runtimeRoot,
+      'tools',
+      'benchmarks',
+      'separation',
+      'htdemucs-rs',
+      'target',
+      'release',
+      binaryName,
+    ),
+  ];
+  return candidates.find(isExistingFile) ?? null;
+}
+
+/**
+ * Locates the shared ONNX Runtime dynamic library staged for OCR in `workers/` so HTDemucs
+ * reuses the exact same pinned library without duplicating it or loading an older system DLL.
+ */
+export function resolvePackagedOnnxRuntime(
+  env: NodeJS.ProcessEnv = process.env,
+  runtimeRoot: string = resolveRuntimeRoot(env),
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const override = env['ORT_DYLIB_PATH']?.trim();
+  if (override && isExistingFile(override)) return path.resolve(override);
+  const libName =
+    platform === 'win32'
+      ? 'onnxruntime.dll'
+      : platform === 'darwin'
+        ? 'libonnxruntime.dylib'
+        : 'libonnxruntime.so';
+  const candidates = [
+    runtimePath(runtimeRoot, 'workers', libName),
+    path.join(runtimeRoot, 'build', 'runtime', 'workers', libName),
+  ];
+  return candidates.find(isExistingFile) ?? null;
+}
+
 /**
  * Locates the Windows AppContainer launcher staged beside the runtime or built from the checkout.
  * Local signed-in providers on Windows fail closed without it.
@@ -105,18 +190,18 @@ export function runtimeToolCandidates(
   const executable = platform === 'win32' ? `${tool}.exe` : tool;
   if (tool === 'git') {
     return [
-      path.join(runtimeRoot, 'git', 'cmd', executable),
-      path.join(runtimeRoot, 'git', 'bin', executable),
+      runtimePath(runtimeRoot, 'git', 'cmd', executable),
+      runtimePath(runtimeRoot, 'git', 'bin', executable),
       path.join(runtimeRoot, 'bin', executable),
     ];
   }
   if (tool === 'ffmpeg' || tool === 'ffprobe') {
     return [
-      path.join(runtimeRoot, 'ffmpeg', 'bin', executable),
+      runtimePath(runtimeRoot, 'ffmpeg', 'bin', executable),
       path.join(runtimeRoot, 'bin', executable),
     ];
   }
-  return [path.join(runtimeRoot, 'node', executable), path.join(runtimeRoot, 'bin', executable)];
+  return [runtimePath(runtimeRoot, 'node', executable), path.join(runtimeRoot, 'bin', executable)];
 }
 
 /**

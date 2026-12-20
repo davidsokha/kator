@@ -21,6 +21,12 @@ function taskTitle(task: LocalTaskStatus): string {
   switch (task.kind) {
     case 'ocr':
       return 'Reading subtitles';
+    case 'asr':
+      return 'Transcribing speech';
+    case 'tts':
+      return 'Generating Khmer voice';
+    case 'separation':
+      return 'Separating dialogue and music';
   }
 }
 

@@ -2,24 +2,32 @@
 
 **Status:** production model-management slice (2026-12-16), following the owner's visual approval of
 the Local AI editor UX prototype (PR #126 / `ADR-LA-01`). It installs, verifies and removes local
-model packages only. It does not download from the network and does not run inference; native
-worker supervision and OCR integration remain PR B and PR C.
+model packages. The model download amendment below adds one optional network path.
 
 ## Inventory
 
 [`packages/contracts/src/local-models.ts`](../packages/contracts/src/local-models.ts) is the single
-frozen inventory for the seven research packages. Each package records its capability, model,
+frozen inventory for the seven research packages and the optional CUDA voice worker. Each package records its capability, model,
 runtime, exact artifact paths, exact byte sizes, pinned 64-hex SHA-256 digests, licence and
 distribution/acceptance status.
 
 - `LOCAL_MODEL_INVENTORY_BYTES` sums every required artifact. The research summary's rounded
   `2.087 GiB` / `4.544 GiB` figures omit PP-OCR's `v6_small_rec/dict.txt` (93,655 bytes); the
   contract counts it because it is a required, verified artifact.
-- VoxPocket is marked experimental with pending acceptance: its package can be installed from a
-  verified local package, but generation is not enabled in this slice.
-- VoxCPM2 has unresolved distribution rights and is not installable.
+- VoxPocket voice generation remains experimental. Both the verified local folder and direct download are supported.
+- VoxCPM2 supports consented, resumable downloads of [the verified Kator conversion](https://huggingface.co/kator-app/VoxCPM2-GGUF/tree/c473db762d5bcc662433b371e5a39dcd3165081e) and local folder installation. Verify SHA-256 before activation. Quality and Dub prefer this model with 10 steps and reference-only conditioning when installed.
 - SenseVoiceSmall's licence review and other research caveats remain recorded on the package
   entries; installation does not claim redistribution clearance.
+
+## NVIDIA acceleration package
+
+`voxpocket-cuda` is a native worker, not a model, and uses the same install, verify and remove path. It holds the CUDA build of `voxcpm_tts`, its cuBLAS and Visual C++ DLLs, and their licences (635,569,636 bytes). It lives in the model store, so app updates keep it.
+
+- Kator lists it only when the app has no CUDA worker of its own and the selected GPU is an NVIDIA RTX or GTX 16 card with at least 4 GiB. An existing installation stays listed so it can be removed. Installation is refused elsewhere.
+- The pinned digests match one worker build. After an update that changes the worker, the old package shows as needing attention and voice generation uses Vulkan until it is removed and installed again.
+- Removal stops the idle worker first and is refused during generation.
+- The download has two sources. The worker, Visual C++ DLLs and licences come from [Kator on Hugging Face](https://huggingface.co/kator-app/kator-cuda-voice-worker/tree/104af44b767150d64b6b723c7b918ad82e8fc42a). The two cuBLAS DLLs come from NVIDIA's own [CUDA 13.2.1 archive](https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.4.0.1-archive.zip), fetched by pinned byte range, so Kator does not host them. Every file is checked by SHA-256.
+- A new worker build needs a new upload, revision and digests. A new CUDA Toolkit also needs a new archive and byte ranges.
 
 ## Package format and storage
 
@@ -79,9 +87,16 @@ unavailable state, installed/needs-attention/unmanaged badges, and actions:
   install or remove action.
 - Storage folder and free space are shown in the section; model names appear only here.
 
-No automatic network download is exposed yet because verified release URLs and distribution
-clearance are not available in this repository. Installing from an already downloaded verified
-package is explicitly user-initiated and local.
+## Model download amendment
+
+The Local AI button names Hugging Face and shows the package size. POST `/api/models/download` requires a supported `modelId` and explicit `consent: true`. The older `/api/models/download-whisper` endpoint remains Whisper-only. Clients cannot select a source URL.
+
+- VoxPocket v6.3 Q8_0 downloads the [Kator GGUF conversion](https://huggingface.co/kator-app/VoxPocket-Khmer-GGUF/tree/946842acf454d8b033f4b6a71e8f64a5c0252bc1) without a token. The original [VoxPocket, Ing Muyleang](https://huggingface.co/muyleanging/VoxPocket-v6) model is Apache-2.0. Voice recordings and transcripts are excluded.
+- Whisper Q5_0 uses ggerganov/whisper.cpp.
+- SenseVoiceSmall INT8 downloads the ONNX model and tokens directly from [csukuangfj](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07). This is an experimental local install. Redistribution review remains pending.
+- PP-OCRv6 Small uses PaddlePaddle’s [detector](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/tree/28fe5895c24fd108c19eb3e8479f4ab385fbfc62) and [recognizer](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/tree/b8f84f0b80c529de40b4fbb3544b84fa7233a513). The downloader verifies the pinned inference.yml and reproduces the benchmark dictionary with CRLF endings. The 150,579-byte config replaces the 93,655-byte dictionary in transit.
+
+Retry resumes the interrupted file with HTTP Range and skips completed files. The folder installer checks every size and SHA-256 before publishing the complete package atomically. A hash mismatch discards the failed package cache. Budget space for two copies plus normal headroom. Other models remain excluded from downloads.
 
 ## Limitations / open gates
 

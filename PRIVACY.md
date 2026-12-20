@@ -23,3 +23,11 @@ Any later remote analytics or automatic crash reporting requires a separate appr
 ## Contact and changes
 
 Use the official repository for general policy questions without posting private data. For sensitive matters follow [SECURITY.md](SECURITY.md) and request a private contact channel. Review this policy before distributing any application; update it when the actual data flows change and obtain fresh permission for material expansions. See the [technical telemetry specification](docs/10-telemetry-diagnostics.md) for implementation and testing requirements.
+
+## App updates
+
+The installed Windows app contacts GitHub about updates only when the user selects **Check for updates**, or at startup if the user turns on that setting, which is off by default. It never downloads or installs an update on its own. Checks and downloads go to github.com and its download hosts, which receive your IP address and request headers. Kator sends no project data, installation ID or analytics. Builds run from source cannot update themselves.
+
+## Optional model downloads
+
+Selecting Download from Hugging Face in Local AI requests only the selected package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. The NVIDIA acceleration package also requests NVIDIA's cuBLAS files from developer.download.nvidia.com. These hosts receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.

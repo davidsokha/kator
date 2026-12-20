@@ -75,7 +75,7 @@ for (const viewport of VIEWPORTS) {
       await openEditor(page);
       await page.getByRole('button', { name: 'Toggle sidebar' }).click();
       await page.getByRole('button', { name: 'Toggle inspector panel' }).click();
-      await expect(page.getByRole('complementary', { name: 'Media panel' })).toHaveCount(0);
+      await expect(page.getByRole('complementary', { name: 'Asset library' })).toHaveCount(0);
       await blur(page);
       await waitForMediaSettled(page);
       await expect(page).toHaveScreenshot(`collapsed-${viewport.name}.png`);

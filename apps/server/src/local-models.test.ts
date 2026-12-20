@@ -12,6 +12,7 @@ import {
   type LocalModelPackage,
 } from '@kator/contracts';
 import { LocalModelManager } from './local-models.js';
+import type { LocalTaskSupervisor } from './local-tasks.js';
 import { createDefaultServerConfig, startLocalServer, ServerOperationError } from './index.js';
 import { ProjectLibrary } from './project-library.js';
 import type { SessionManager } from './agent/session-manager.js';
@@ -84,7 +85,7 @@ afterEach(() => {
 });
 
 describe('frozen local model inventory', () => {
-  it('contains seven packages with verified artifact metadata and exact sums', () => {
+  it('contains every package with verified artifact metadata and exact sums', () => {
     expect(LOCAL_MODEL_INVENTORY.map((model) => model.id)).toEqual([
       'pp-ocrv6-small',
       'sensevoice-small',
@@ -93,6 +94,7 @@ describe('frozen local model inventory', () => {
       'htdemucs',
       'voxpocket-v6.3',
       'voxcpm2',
+      'voxpocket-cuda',
     ]);
     for (const model of LOCAL_MODEL_INVENTORY) {
       expect(model.artifacts.length).toBeGreaterThan(0);
@@ -107,11 +109,11 @@ describe('frozen local model inventory', () => {
       );
     }
     const voxcpm2 = LOCAL_MODEL_INVENTORY.find((model) => model.id === 'voxcpm2');
-    expect(voxcpm2?.installable).toBe(false);
+    expect(voxcpm2?.installable).toBe(true);
     expect(LOCAL_MODEL_INVENTORY_BYTES - (voxcpm2?.totalBytes ?? 0)).toBe(
       LOCAL_MODEL_INVENTORY_BYTES_WITHOUT_VOXCPM2,
     );
-    expect(LOCAL_MODEL_INVENTORY_BYTES).toBeGreaterThan(4_879_000_000);
+    expect(LOCAL_MODEL_INVENTORY_BYTES).toBeGreaterThan(4_850_000_000);
   });
 });
 
@@ -406,6 +408,63 @@ describe('local model API routes', () => {
       expect(
         ((await removed.json()) as { models: Array<{ state: string }> }).models[0]?.state,
       ).toBe('not-installed');
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it('offers NVIDIA acceleration only when supported and stops its worker before removal', async () => {
+    const { model: base, content } = packageFixture('cuda worker\n');
+    const model = { ...base, id: 'voxpocket-cuda' as const };
+    const root = tempDir('cuda-source');
+    const sourceDir = await writePackage(root, model, content);
+    const stateDir = tempDir('state');
+    const manager = new LocalModelManager({
+      modelsDir: path.join(stateDir, 'models'),
+      inventory: [model],
+    });
+    let offered = false;
+    const removing: string[] = [];
+    const config = createDefaultServerConfig(0);
+    const handle = await startLocalServer(config, undefined, {
+      library: new ProjectLibrary({ stateDir, roots: [root] }),
+      createSessionManager: (() => {
+        throw new Error('No sessions are opened by this test.');
+      }) as unknown as () => SessionManager,
+      localModels: manager,
+      localTasks: {
+        cudaVoiceOffered: async () => offered,
+        removingCudaVoice: async (bin: string, remove: () => Promise<unknown>) => {
+          removing.push(bin);
+          return remove();
+        },
+        close: async () => undefined,
+      } as unknown as LocalTaskSupervisor,
+    });
+    const call = async (name: string, body?: unknown) => {
+      const response = await fetch(`${handle.url}/api/models${name}`, {
+        ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+        headers: {
+          authorization: `Bearer ${config.capabilityToken}`,
+          'content-type': 'application/json',
+        },
+      });
+      const json = (await response.json()) as { models?: Array<{ state: string }> };
+      return { status: response.status, states: json.models?.map((m) => m.state) };
+    };
+    try {
+      expect((await call('')).states).toEqual([]);
+      expect((await call('/import', { modelId: model.id, sourceDir })).status).toBe(400);
+      offered = true;
+      expect((await call('')).states).toEqual(['not-installed']);
+      expect((await call('/import', { modelId: model.id, sourceDir })).states).toEqual([
+        'installed',
+      ]);
+      // Still listed, so it can be removed after the GPU changes.
+      offered = false;
+      expect((await call('')).states).toEqual(['installed']);
+      expect((await call('/remove', { modelId: model.id })).states).toEqual([]);
+      expect(removing).toEqual([path.join(manager.directoryFor(model.id), 'voxcpm_tts.exe')]);
     } finally {
       await handle.close();
     }

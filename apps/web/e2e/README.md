@@ -2,6 +2,17 @@
 
 Gate 4 workspace fixtures and browser interaction tests. They run in Chromium through Playwright, against the real Kator server and the Vite dev server. Routine `pnpm test` does not need a browser. It runs only the baseline manifest check described below.
 
+## Focused browser checks
+
+Use the smallest matching check when behavior depends on the browser. The smoke configuration selects ten existing interaction and transcript tests. It uses the normal server build, synthetic media, FFmpeg, FFprobe and Playwright Chromium. It skips screenshot specs and the fontconfig preflight. Docker is optional.
+
+```sh
+pnpm --filter @kator/web test:smoke --grep "visible focus|editing shortcuts"
+pnpm --filter @kator/web test:smoke
+```
+
+Run a specific spec with the standard configuration for risks outside that selection. Reserve the full suite for release qualification, broad browser changes or an explicit request. Report unrelated failures separately. Do not rerun the entire suite on a clean checkout or regenerate screenshots as routine PR preparation. Keep the pinned environment and owner review for intentional baseline changes.
+
 ## Setup
 
 - Node and pnpm as pinned in the repository root.

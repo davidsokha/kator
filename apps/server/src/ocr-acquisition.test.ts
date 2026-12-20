@@ -203,6 +203,23 @@ async function setup(
 }
 
 describe('OCR transcript acquisition', () => {
+  it('completes an optional dubbing scan without creating an empty transcript', async () => {
+    const context = await setup('no-cues');
+    const scan = await acquireOcrSubtitle({
+      asset: context.asset,
+      durationSeconds: 12,
+      width: 640,
+      height: 360,
+      models: context.models,
+      tasks: context.tasks,
+      allowEmpty: true,
+      commit: () => {
+        throw new Error('Unexpected commit');
+      },
+    });
+    expect(scan).toBeNull();
+  });
+
   it('turns validated worker cues into a deterministic source transcript', async () => {
     const context = await setup('success');
     const committed: SourceTranscript[] = [];

@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { LocalModelPackage, LocalModelsResponse } from '@kator/contracts';
+import {
+  LOCAL_MODEL_INVENTORY,
+  type LocalModelPackage,
+  type LocalModelsResponse,
+} from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateLoopbackServerUrl } from '../agent-client.js';
@@ -48,6 +52,8 @@ beforeAll(() => {
   Element.prototype.checkVisibility ??= () => true;
 });
 
+afterEach(() => cleanup());
+
 describe('SettingsDialog in EditorShell', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -55,8 +61,6 @@ describe('SettingsDialog in EditorShell', () => {
     document.documentElement.style.colorScheme = '';
     document.documentElement.lang = 'en';
   });
-
-  afterEach(() => cleanup());
 
   it('opens from the header Settings button, switches theme, and closes cleanly', () => {
     render(<EditorShell initialProject={PROJECT} />);
@@ -167,7 +171,7 @@ describe('SettingsDialog in EditorShell', () => {
     expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
   });
 
-  it('keeps the automatic server status separate from the provider choices', () => {
+  it('never asks for a server URL or token in Providers', () => {
     const agentSettings: AgentSettingsConfig = {
       serverUrl: 'http://127.0.0.1:4173',
       provider: 'mock',
@@ -188,80 +192,86 @@ describe('SettingsDialog in EditorShell', () => {
     const dialog = screen.getByRole('dialog', { hidden: true });
     expect(within(dialog).getByText('Runs on this computer and sends nothing out.')).toBeTruthy();
     expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Server URL' })).toBeNull();
-
-    fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Server' }));
-    expect(
-      within(dialog).getByText(
-        'Kator connects to its local server automatically. There is nothing to configure here.',
-      ),
-    ).toBeTruthy();
-    expect(within(dialog).getByText('http://127.0.0.1:4173')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { hidden: true, name: 'Server' })).toBeNull();
     expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
     expect(within(dialog).queryByRole('combobox', { hidden: true })).toBeNull();
   });
 
-  it('shows reported reasoning levels and applies reasoning changes', () => {
-    const onReasoningChange = vi.fn();
+  it('remembers the translation model across projects independently from Agent', async () => {
+    const agent = vi.fn();
+    const open = (projectId: string) =>
+      render(
+        <EditorShell
+          initialProject={{ ...PROJECT, projectId }}
+          agentSettings={{
+            serverUrl: 'http://127.0.0.1:4173',
+            provider: 'codex',
+            model: 'agent-only',
+            providerOptions: [{ value: 'codex', label: 'Codex' }],
+            connected: true,
+            serverReachable: true,
+            busyReason: null,
+            onProviderChange: vi.fn(),
+            onModelChange: agent,
+          }}
+          translationCatalog={[
+            {
+              provider: 'codex',
+              models: [
+                { id: 'one', label: 'One', reasoningEfforts: [] },
+                {
+                  id: 'two',
+                  label: 'Two',
+                  reasoningEfforts: [
+                    { id: 'low', label: 'Low' },
+                    { id: 'high', label: 'High' },
+                  ],
+                },
+              ],
+            },
+          ]}
+          requestedSettings={{ section: 'agents', seq: 1 }}
+        />,
+      );
+    const first = open('first');
+    expect(screen.getByText('Default models')).toBeTruthy();
+    const trigger = screen.getByRole('button', { hidden: true, name: /Model: One/ });
+    const settings = trigger.closest('.kator-modal') as HTMLElement;
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(720, 370, 120, 28));
+    fireEvent.click(trigger);
+    const picker = await within(settings).findByRole('button', { hidden: true, name: 'Two' });
+    expect(picker.closest('.kator-popover')?.parentElement).toBe(settings);
+    const popup = picker.closest<HTMLElement>('.kator-popover');
+    expect(popup?.style.left).toBe('380px');
+    expect(popup?.style.bottom).toBe(`${window.innerHeight - 370 + 4}px`);
+    fireEvent.keyDown(picker, { key: 'Escape' });
+    expect(settings.isConnected).toBe(true);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(trigger);
+    fireEvent.click(await within(settings).findByRole('button', { hidden: true, name: 'Two' }));
+    fireEvent.click(screen.getByRole('button', { hidden: true, name: 'High' }));
+    expect(agent).not.toHaveBeenCalled();
+    first.unmount();
+    open('second');
+    expect(
+      screen.getByRole('button', { hidden: true, name: /Model: Two, reasoning High/ }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { hidden: true, name: /Model: agent-only/ })).toBeTruthy();
+  });
+  it('switches providers from the list and blocks changes while busy', () => {
+    const onProviderChange = vi.fn();
     const agentSettings: AgentSettingsConfig = {
       serverUrl: 'http://127.0.0.1:4173',
       provider: 'claude',
       model: 'claude-opus-5-5',
-      modelOptions: [
-        {
-          id: 'claude-opus-5-5',
-          label: 'Claude Opus 5.5',
-          isDefault: true,
-          defaultReasoningEffort: 'medium',
-          reasoningEfforts: [
-            { id: 'low', label: 'Low' },
-            { id: 'medium', label: 'Medium' },
-            { id: 'high', label: 'High' },
-          ],
-        },
+      providerOptions: [
+        { value: 'claude', label: 'Claude Code CLI' },
+        { value: 'codex', label: 'Codex CLI' },
       ],
-      reasoningEffort: 'medium',
-      reasoningOptions: [
-        { id: 'low', label: 'Low' },
-        { id: 'medium', label: 'Medium' },
-        { id: 'high', label: 'High' },
-      ],
-      providerOptions: [{ value: 'claude', label: 'Claude Code CLI' }],
       connected: true,
       serverReachable: true,
       busyReason: null,
-      onReasoningChange,
-    };
-    render(
-      <EditorShell
-        initialProject={PROJECT}
-        agentSettings={agentSettings}
-        requestedSettings={{ section: 'agents', seq: 1 }}
-      />,
-    );
-    const dialog = screen.getByRole('dialog', { hidden: true });
-    expect(within(dialog).getByText(/Claude Opus 5.5 ·/)).toBeTruthy();
-    expect(
-      within(dialog).getByText('How much effort Claude Code CLI spends before replying.'),
-    ).toBeTruthy();
-    const reasoning = within(dialog).getByRole('combobox', {
-      hidden: true,
-      name: 'Reasoning',
-    });
-    expect(reasoning.textContent).toContain('Medium');
-    expect(onReasoningChange).not.toHaveBeenCalled();
-  });
-
-  it('applies a model change immediately and blocks changes while busy', () => {
-    const onModelChange = vi.fn();
-    const agentSettings: AgentSettingsConfig = {
-      serverUrl: 'http://127.0.0.1:4173',
-      provider: 'mock',
-      model: 'mock-v1',
-      providerOptions: [{ value: 'mock', label: 'Mock (CI)' }],
-      connected: true,
-      serverReachable: true,
-      busyReason: null,
-      onModelChange,
+      onProviderChange,
     };
     const { rerender } = render(
       <EditorShell
@@ -272,13 +282,12 @@ describe('SettingsDialog in EditorShell', () => {
     );
 
     const dialog = screen.getByRole('dialog', { hidden: true });
-    const modelInput = within(dialog).getByRole('textbox', {
-      hidden: true,
-      name: 'Model',
-    }) as HTMLInputElement;
-    fireEvent.input(modelInput, { target: { value: 'next-model' } });
-    fireEvent.change(modelInput, { target: { value: 'next-model' } });
-    expect(onModelChange).toHaveBeenLastCalledWith('next-model');
+    expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
+    expect(within(dialog).queryByRole('combobox', { hidden: true, name: 'Reasoning' })).toBeNull();
+
+    const useButton = within(dialog).getByRole('radio', { hidden: true, name: 'Use' });
+    fireEvent.click(useButton);
+    expect(onProviderChange).toHaveBeenCalledWith('codex');
 
     rerender(
       <EditorShell
@@ -287,7 +296,7 @@ describe('SettingsDialog in EditorShell', () => {
         requestedSettings={{ section: 'agents', seq: 2 }}
       />,
     );
-    expect(modelInput.disabled).toBe(true);
+    expect((useButton as HTMLButtonElement).disabled).toBe(true);
     expect(within(dialog).getByText('Turn in progress.')).toBeTruthy();
   });
 
@@ -324,6 +333,39 @@ describe('SettingsDialog in EditorShell', () => {
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('km');
     expect(within(dialog).getByText('ការកំណត់')).toBeTruthy();
     expect(within(dialog).getByText('ភាសា')).toBeTruthy();
+  });
+
+  it('auto-selects the first matching section when search filters out the active section', () => {
+    render(
+      <SettingsDialog
+        open
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+        agentSettings={{
+          serverUrl: 'http://127.0.0.1:43110',
+          provider: 'mock',
+          model: 'mock-v1',
+          providerOptions: [{ value: 'mock', label: 'Mock' }],
+          connected: true,
+          serverReachable: true,
+          busyReason: null,
+        }}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    const searchBox = within(dialog).getByRole('searchbox', {
+      hidden: true,
+      name: 'Search settings',
+    });
+    fireEvent.input(searchBox, { target: { value: 'claude' } });
+    expect(
+      within(dialog)
+        .getByRole('button', { hidden: true, name: 'Providers' })
+        .getAttribute('aria-current'),
+    ).toBe('page');
+    expect(within(dialog).getByRole('heading', { hidden: true, name: 'Providers' })).toBeTruthy();
   });
 });
 
@@ -669,4 +711,67 @@ describe('SettingsDialog Local AI model management', () => {
       ),
     );
   });
+});
+it.each([
+  'whisper-large-v3-turbo',
+  'pp-ocrv6-small',
+  'sensevoice-small',
+  'voxpocket-v6.3',
+  'voxpocket-cuda',
+])('offers an explicit %s download alongside folder installation', async (id) => {
+  const base = modelsResponse(false);
+  const data = {
+    ...base,
+    models: [
+      {
+        ...base.models[0]!,
+        package: LOCAL_MODEL_INVENTORY.find((pkg) => pkg.id === id)!,
+        downloadable: true,
+      },
+      base.models[1]!,
+    ],
+  };
+  const downloadModel = vi.fn().mockResolvedValue(data);
+  const api: LocalAiApi = {
+    list: async () => data,
+    downloadModel,
+    importPackage: vi.fn(),
+    verify: vi.fn(),
+    remove: vi.fn(),
+    listFolder: vi.fn(),
+  };
+  render(
+    <SettingsDialog
+      open
+      initialSection="local-ai"
+      onClose={() => {}}
+      themePreference="dark"
+      resolvedTheme="dark"
+      onThemePreferenceChange={() => {}}
+      localAiApi={api}
+    />,
+  );
+  const button = await screen.findByRole('button', {
+    hidden: true,
+    name:
+      id === 'voxpocket-cuda'
+        ? /Download from Hugging Face and NVIDIA .*\d/i
+        : /Download from Hugging Face \(.*\d/i,
+  });
+  expect(button.getAttribute('data-agent-confirm')).toBeTruthy();
+  if (id === 'voxpocket-v6.3') {
+    const row = within(button.closest('.kator-local-model') as HTMLElement);
+    expect(row.getByText(/VoxPocket, Ing Muyleang/)).toBeTruthy();
+    expect(row.getByText('Experimental')).toBeTruthy();
+  }
+  if (id === 'voxpocket-cuda') expect(screen.getByText(/faster on this NVIDIA GPU/)).toBeTruthy();
+  expect(downloadModel).not.toHaveBeenCalled();
+  expect(
+    within(button.closest('.kator-local-model') as HTMLElement).getByRole('button', {
+      hidden: true,
+      name: /Install from folder/,
+    }),
+  ).toBeTruthy();
+  button.click();
+  await waitFor(() => expect(downloadModel).toHaveBeenCalledWith(id));
 });

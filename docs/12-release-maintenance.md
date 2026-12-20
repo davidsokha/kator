@@ -20,6 +20,8 @@ Review exact Tauri, WebView2, bundled Node.js 22, FFmpeg/ffprobe and other distr
 
 A release must be explicitly authorized. Update checks and downloads follow [privacy commitments](../PRIVACY.md); no project data attached. Never force an update while a project has unsaved work or an export is active. Verify installation, upgrade, uninstall, failed update and recovery; uninstall must not silently delete user projects or originals. Rollback must respect project schema compatibility; preserve recovery snapshots and block unsupported downgrade writes. Do not promise one-click rollback until tested.
 
+The [split-update design](split-update-design.md) proposes small app updates with separately versioned tools. The installer uses the approved layout, but the updater is not implemented.
+
 ## 4. Release acceptance
 
 - Exact release commit, required checks and reviewed changes; no silent baseline replacement.

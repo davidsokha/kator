@@ -133,7 +133,7 @@ export function TemplateComposer({
       onSubmit={handleSubmit}
     >
       <div className="kator-template-composer__field">
-        <span className="kator-section-label">{t('template.style')}</span>
+        <span className="kator-template-composer__label">{t('template.style')}</span>
         <Select
           ariaLabel={t('template.styleAria')}
           size="sm"
@@ -146,8 +146,8 @@ export function TemplateComposer({
 
       <label className="kator-template-composer__field">
         <div className="kator-template-composer__label-row">
-          <span className="kator-section-label">{t('template.text')}</span>
-          <span className="kator-num kator-muted">
+          <span className="kator-template-composer__label">{t('template.text')}</span>
+          <span className="kator-template-composer__count kator-num">
             {text.length}/{limits.text}
           </span>
         </div>
@@ -166,8 +166,8 @@ export function TemplateComposer({
 
       <label className="kator-template-composer__field">
         <div className="kator-template-composer__label-row">
-          <span className="kator-section-label">{t('template.secondLine')}</span>
-          <span className="kator-num kator-muted">
+          <span className="kator-template-composer__label">{t('template.secondLine')}</span>
+          <span className="kator-template-composer__count kator-num">
             {subtitle.length}/{limits.subtitle}
           </span>
         </div>
@@ -183,7 +183,7 @@ export function TemplateComposer({
       <div className="kator-template-composer__row">
         {templateId === 'callout' ? (
           <div className="kator-template-composer__field">
-            <span className="kator-section-label">{t('template.anchor')}</span>
+            <span className="kator-template-composer__label">{t('template.anchor')}</span>
             <Select
               ariaLabel={t('template.anchorAria')}
               size="sm"
@@ -195,8 +195,8 @@ export function TemplateComposer({
           </div>
         ) : null}
 
-        <div className="kator-template-composer__field">
-          <span className="kator-section-label">{t('template.duration')}</span>
+        <div className="kator-template-composer__field kator-template-composer__field--inline">
+          <span className="kator-template-composer__label">{t('template.duration')}</span>
           <NumberInput
             ariaLabel={t('template.durationAria')}
             value={durationSeconds}

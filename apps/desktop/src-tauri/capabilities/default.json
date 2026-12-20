@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Core, native dialog and window controls permissions for the Kator desktop window loaded from its loopback sidecar.",
+  "description": "Core, native dialog, window control and update permissions for the Kator desktop window loaded from its loopback sidecar.",
   "windows": ["main"],
   "remote": {
     "urls": ["http://127.0.0.1:*"]
@@ -13,11 +13,17 @@
     "allow-pick-media-files",
     "allow-pick-subtitle-file",
     "allow-pick-project-folder",
+    "allow-pick-export-file",
     "allow-open-folder",
     "allow-window-minimize",
     "allow-window-toggle-maximize",
     "allow-window-is-maximized",
     "allow-window-close",
-    "allow-window-set-background-color"
+    "allow-window-set-background-color",
+    "allow-update-status",
+    "allow-update-check",
+    "allow-update-download",
+    "allow-update-cancel",
+    "allow-update-install"
   ]
 }

@@ -26,6 +26,7 @@ import {
   type PendingPermissionRequest,
 } from './editor/AgentChatPanel.js';
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
+import { DubbingClient } from './editor/dubbing-client.js';
 import { EditorShell } from './editor/EditorShell.js';
 import type { AudioTrackApi } from './editor/AudioTrackSection.js';
 import type { ProxyPreparationApi } from './editor/proxy-preparation.js';
@@ -359,6 +360,10 @@ export function App() {
         : null,
     [token, serverUrl],
   );
+  const dubbingClient = useMemo(
+    () => (token && serverUrl ? new DubbingClient({ baseUrl: serverUrl, token }) : undefined),
+    [token, serverUrl],
+  );
   const chatProjectId = projectSnap?.metadata.projectId ?? null;
   const [localModelRevision, setLocalModelRevision] = useState(0);
 
@@ -416,6 +421,13 @@ export function App() {
       client
         ? {
             list: () => client.listLocalModels(),
+            downloadModel: async (modelId) => {
+              try {
+                return await client.downloadModel(modelId);
+              } finally {
+                setLocalModelRevision((revision) => revision + 1);
+              }
+            },
             importPackage: async (modelId, sourceDir) => {
               try {
                 return await client.importLocalModel(modelId, sourceDir);
@@ -472,6 +484,13 @@ export function App() {
             saveReview: (id, version, edits) =>
               client.saveTranscriptReview(transcriptProjectId, id, version, edits),
             ocrReadiness: () => client.getOcrReadiness(),
+            asrReadiness: () => client.getAsrReadiness(),
+            tts: {
+              listFolder: (folderPath) => client.listFolder(folderPath),
+              readiness: () => client.getTtsReadiness(),
+              generate: (input, options) => client.generateKhmerSpeech(input, options),
+              fetchOutput: (generationId) => client.fetchTtsOutput(generationId),
+            },
             ocrSample: (assetId, input) =>
               client.recognizeOcrSample(transcriptProjectId, assetId, input),
             tasks: () => client.listLocalTasks(),
@@ -1942,6 +1961,10 @@ export function App() {
           : undefined
       }
       transcripts={transcriptApi}
+      translationCatalog={providerCatalog.filter((entry) =>
+        projectSnap?.availableProviders?.includes(entry.provider),
+      )}
+      dubbingClient={dubbingClient}
       localAiApi={localAiApi}
       audioTracks={audioTrackApi}
       proxyPreparation={proxyPreparationApi}

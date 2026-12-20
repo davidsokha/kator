@@ -1,4 +1,6 @@
+import { ClipboardText } from '@phosphor-icons/react/dist/ssr/ClipboardText';
 import type { CSSProperties } from 'react';
+import { Funnel } from '@phosphor-icons/react/dist/ssr/Funnel';
 import { Folder } from '@phosphor-icons/react/dist/ssr/Folder';
 import { FolderOpen } from '@phosphor-icons/react/dist/ssr/FolderOpen';
 import { Gear } from '@phosphor-icons/react/dist/ssr/Gear';
@@ -10,6 +12,7 @@ import { Cpu } from '@phosphor-icons/react/dist/ssr/Cpu';
 import { DotsThree } from '@phosphor-icons/react/dist/ssr/DotsThree';
 import { FileText } from '@phosphor-icons/react/dist/ssr/FileText';
 import { Microphone } from '@phosphor-icons/react/dist/ssr/Microphone';
+import { MusicNotes } from '@phosphor-icons/react/dist/ssr/MusicNotes';
 import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
 import { Translate } from '@phosphor-icons/react/dist/ssr/Translate';
 import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
@@ -18,9 +21,11 @@ import { Crop } from '@phosphor-icons/react/dist/ssr/Crop';
 import { CaretUp } from '@phosphor-icons/react/dist/ssr/CaretUp';
 import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
+import { ArrowsLeftRight } from '@phosphor-icons/react/dist/ssr/ArrowsLeftRight';
 import { ArrowUp } from '@phosphor-icons/react/dist/ssr/ArrowUp';
 import { ArrowUUpLeft } from '@phosphor-icons/react/dist/ssr/ArrowUUpLeft';
 import { ArrowUUpRight } from '@phosphor-icons/react/dist/ssr/ArrowUUpRight';
+import { ArrowsClockwise } from '@phosphor-icons/react/dist/ssr/ArrowsClockwise';
 import { CaretDown } from '@phosphor-icons/react/dist/ssr/CaretDown';
 import { CaretLeft } from '@phosphor-icons/react/dist/ssr/CaretLeft';
 import { CaretRight } from '@phosphor-icons/react/dist/ssr/CaretRight';
@@ -39,6 +44,7 @@ import { House } from '@phosphor-icons/react/dist/ssr/House';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { MagnifyingGlassMinus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassMinus';
 import { MagnifyingGlassPlus } from '@phosphor-icons/react/dist/ssr/MagnifyingGlassPlus';
+import { Minus } from '@phosphor-icons/react/dist/ssr/Minus';
 import { Pause } from '@phosphor-icons/react/dist/ssr/Pause';
 import { Paperclip } from '@phosphor-icons/react/dist/ssr/Paperclip';
 import { PencilSimpleLine } from '@phosphor-icons/react/dist/ssr/PencilSimpleLine';
@@ -55,6 +61,7 @@ import { SlidersHorizontal } from '@phosphor-icons/react/dist/ssr/SlidersHorizon
 import { SpeakerHigh } from '@phosphor-icons/react/dist/ssr/SpeakerHigh';
 import { SpeakerSlash } from '@phosphor-icons/react/dist/ssr/SpeakerSlash';
 import { SquaresFour } from '@phosphor-icons/react/dist/ssr/SquaresFour';
+import { Star } from '@phosphor-icons/react/dist/ssr/Star';
 import { Stop } from '@phosphor-icons/react/dist/ssr/Stop';
 import { TerminalWindow } from '@phosphor-icons/react/dist/ssr/TerminalWindow';
 import { TextT } from '@phosphor-icons/react/dist/ssr/TextT';
@@ -582,6 +589,18 @@ export function RedoIcon({ size = 16, className, style }: IconProps) {
   );
 }
 
+export function RefreshIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowsClockwise
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
 export function ArrowUpIcon({ size = 16, className, style }: IconProps) {
   return (
     <ArrowUp
@@ -607,6 +626,17 @@ export function NewChatIcon({ size = 16, className, style }: IconProps) {
   );
 }
 
+export function PasteIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ClipboardText
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
 export function CopyIcon({ size = 16, className, style }: IconProps) {
   return (
     <Copy size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
@@ -640,6 +670,18 @@ export function ArrowRightIcon({ size = 16, className, style }: IconProps) {
 export function PlusIcon({ size = 16, className, style }: IconProps) {
   return (
     <Plus size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function MinusIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Minus
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 
@@ -906,4 +948,50 @@ export function DotsThreeIcon({ size = 16, className, style }: IconProps) {
       aria-hidden="true"
     />
   );
+}
+
+export function FunnelIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Funnel
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function MusicIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <MusicNotes
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function TransitionsIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowsLeftRight
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function StarIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Star size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function StarFilledIcon({ size = 16, className, style }: IconProps) {
+  return <Star size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
 }

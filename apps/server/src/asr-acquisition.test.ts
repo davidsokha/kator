@@ -1,0 +1,134 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  ASR_ENGINE_VERSION,
+  ASR_PARSER_VERSION,
+  acquireAsrTranscript,
+  asrModelAvailable,
+  parseAsrMode,
+  parseAsrRange,
+} from './asr-acquisition.js';
+import { LocalModelManager } from './local-models.js';
+import { LocalTaskSupervisor } from './local-tasks.js';
+import {
+  SubtitleAcquisitionError,
+  buildAsrTranscript,
+  sourceKeyFor,
+} from './subtitle-acquisition.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('ASR acquisition', () => {
+  it('validates mode and range inputs with closed refusal codes', () => {
+    expect(parseAsrMode(undefined)).toBe('fast');
+    expect(parseAsrMode('fast')).toBe('fast');
+    expect(parseAsrMode('accurate')).toBe('accurate');
+    expect(() => parseAsrMode('turbo')).toThrowError(SubtitleAcquisitionError);
+
+    expect(parseAsrRange(undefined, 10)).toBeUndefined();
+    expect(parseAsrRange({ startMs: 1000, endMs: 5000 }, 10)).toEqual({
+      startMs: 1000,
+      endMs: 5000,
+    });
+    expect(() => parseAsrRange({ startMs: 5000, endMs: 5000 }, 10)).toThrowError(
+      'ASR_RANGE_INVALID',
+    );
+    expect(() => parseAsrRange({ startMs: 0, endMs: 20_000 }, 10)).toThrowError(
+      'ASR_RANGE_INVALID',
+    );
+  });
+
+  it('builds immutable ASR transcripts with draft-timestamp warning and distinct source keys', () => {
+    const fast = buildAsrTranscript({
+      asset: { assetId: 'asset-1', sha256: 'a'.repeat(64) },
+      origin: {
+        kind: 'asr',
+        engine: 'kator-speech-worker',
+        engineVersion: ASR_ENGINE_VERSION,
+        parserVersion: ASR_PARSER_VERSION,
+        mode: 'fast',
+        model: {
+          id: 'sensevoice-small',
+          modelSha256: 'b'.repeat(64),
+          tokensSha256: 'c'.repeat(64),
+        },
+      },
+      language: { tag: 'zh', basis: 'user' },
+      cues: [{ startMs: 500, endMs: 1800, text: 'Hello' }],
+    });
+
+    expect(fast.cues).toHaveLength(1);
+    expect(fast.report.warnings[0]).toMatch(/draft timestamps require human review/i);
+    expect(sourceKeyFor(fast.origin, null)).toBe('asr:kator-speech-worker:fast');
+
+    const accurate = buildAsrTranscript({
+      asset: { assetId: 'asset-1', sha256: 'a'.repeat(64) },
+      origin: {
+        kind: 'asr',
+        engine: 'kator-speech-worker',
+        engineVersion: ASR_ENGINE_VERSION,
+        parserVersion: ASR_PARSER_VERSION,
+        mode: 'accurate',
+        model: {
+          id: 'whisper-large-v3-turbo',
+          modelSha256: 'd'.repeat(64),
+        },
+      },
+      language: { tag: 'en', basis: 'user' },
+      cues: [{ startMs: 500, endMs: 1800, text: 'Hello' }],
+    });
+
+    expect(sourceKeyFor(accurate.origin, null)).toBe('asr:kator-speech-worker:accurate');
+    expect(fast.transcriptId).not.toBe(accurate.transcriptId);
+  });
+
+  it('refuses acquisition with ASR_MODEL_NOT_INSTALLED when no ASR model is installed', async () => {
+    const stateDir = makeTempDir('kator-asr-models-');
+    const taskDir = makeTempDir('kator-asr-tasks-');
+    const mediaFile = path.join(stateDir, 'sample.mp4');
+    fs.writeFileSync(mediaFile, 'synthetic');
+
+    const models = new LocalModelManager({
+      modelsDir: path.join(stateDir, 'models'),
+    });
+    const tasks = new LocalTaskSupervisor({
+      taskDir,
+      speechWorkerBin: path.join(taskDir, 'missing-worker.exe'),
+    });
+
+    expect(await asrModelAvailable(models, 'fast')).toBe(false);
+    expect(await asrModelAvailable(models, 'accurate')).toBe(false);
+    expect(tasks.asrWorkerAvailability('fast')).toEqual({
+      available: false,
+      problem: 'worker-missing',
+    });
+
+    await expect(
+      acquireAsrTranscript({
+        asset: { assetId: 'asset-1', sha256: 'a'.repeat(64), locator: mediaFile },
+        durationSeconds: 10,
+        mode: 'fast',
+        models,
+        tasks,
+        commit: () => undefined,
+      }),
+    ).rejects.toMatchObject({ code: 'ASR_MODEL_NOT_INSTALLED' });
+
+    await tasks.close();
+  });
+});

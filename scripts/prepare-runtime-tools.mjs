@@ -1,9 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import {
   sha256File,
@@ -12,6 +9,8 @@ import {
   verifyPreparedTool,
   writeToolMetadata,
 } from './runtime-cache.mjs';
+import { systemTar } from './native-build.mjs';
+import { ensureVerifiedArchive, extractZip, findFile } from './runtime-download.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,95 +19,6 @@ const args = process.argv.slice(2);
 function argValue(name, fallback) {
   const index = args.indexOf(name);
   return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
-}
-
-async function downloadVerified(url, destination, expectedSha256) {
-  fs.mkdirSync(path.dirname(destination), { recursive: true });
-  const temp = `${destination}.part`;
-  const response = await fetch(url, {
-    redirect: 'follow',
-    headers: { 'user-agent': 'kator-runtime-tools/1' },
-  });
-  if (!response.ok || !response.body) {
-    throw new Error(`Download failed (${String(response.status)}) for ${url}`);
-  }
-  const hash = createHash('sha256');
-  let bytes = 0;
-  const hashPassThrough = new Transform({
-    transform(chunk, _encoding, callback) {
-      hash.update(chunk);
-      bytes += chunk.length;
-      callback(null, chunk);
-    },
-  });
-  try {
-    await pipeline(Readable.fromWeb(response.body), hashPassThrough, fs.createWriteStream(temp));
-    const digest = hash.digest('hex');
-    if (digest !== expectedSha256) {
-      throw new Error(
-        `Checksum mismatch for ${path.basename(destination)}: expected ${expectedSha256}, got ${digest}`,
-      );
-    }
-    fs.rmSync(destination, { force: true });
-    fs.renameSync(temp, destination);
-    return bytes;
-  } catch (error) {
-    fs.rmSync(temp, { force: true });
-    throw error;
-  }
-}
-
-function extractZip(archivePath, destination) {
-  fs.rmSync(destination, { recursive: true, force: true });
-  fs.mkdirSync(destination, { recursive: true });
-  const attempts =
-    process.platform === 'win32'
-      ? [
-          ['tar', ['-xf', archivePath, '-C', destination]],
-          [
-            'powershell.exe',
-            [
-              '-NoProfile',
-              '-NonInteractive',
-              '-Command',
-              `Expand-Archive -LiteralPath '${archivePath.replaceAll("'", "''")}' -DestinationPath '${destination.replaceAll("'", "''")}' -Force`,
-            ],
-          ],
-        ]
-      : [
-          ['unzip', ['-q', archivePath, '-d', destination]],
-          ['python3', ['-m', 'zipfile', '-e', archivePath, destination]],
-        ];
-  const errors = [];
-  for (const [command, commandArgs] of attempts) {
-    const result = spawnSync(command, commandArgs, { encoding: 'utf8' });
-    if (result.status === 0) return;
-    errors.push(`${command}: ${result.error?.message ?? result.stderr?.trim() ?? result.status}`);
-  }
-  throw new Error(`Could not extract ${archivePath}: ${errors.join(' | ')}`);
-}
-
-function findFile(directory, predicate, maxDepth = 4, depth = 0) {
-  if (depth > maxDepth) return null;
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const fullPath = path.join(directory, entry.name);
-    if (entry.isFile() && predicate(entry.name, fullPath)) return fullPath;
-    if (entry.isDirectory()) {
-      const found = findFile(fullPath, predicate, maxDepth, depth + 1);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
-function ensureVerifiedArchive(pin, downloadsDir, label, force) {
-  const archive = path.join(downloadsDir, pin.archiveName);
-  if (!force && fs.existsSync(archive) && sha256File(archive) === pin.sha256) {
-    console.log(`Using verified cached ${pin.archiveName}`);
-    return archive;
-  }
-  console.log(`Downloading ${label} ${pin.version} (${pin.archiveName})...`);
-  return downloadVerified(pin.url, archive, pin.sha256).then(() => archive);
 }
 
 async function prepareNode(pin, target, cacheRoot, downloadsDir, force) {
@@ -298,6 +208,57 @@ async function prepareOnnxRuntime(pin, target, cacheRoot, downloadsDir, force) {
   }
 }
 
+async function prepareSherpaOnnx(pin, target, cacheRoot, downloadsDir, force) {
+  const cacheDir = toolCacheDirectory(cacheRoot, 'sherpaOnnx', pin);
+  if (!force) {
+    const cached = verifyPreparedTool(cacheDir, { target, tool: 'sherpaOnnx', pin });
+    if (cached.ok) {
+      console.log(`Using verified sherpa-onnx ${pin.version} cache`);
+      return cacheDir;
+    }
+  }
+  const archive = await ensureVerifiedArchive(pin, downloadsDir, 'sherpa-onnx', force);
+  const extractDir = path.join(downloadsDir, `extract-sherpa-onnx-${process.pid}`);
+  try {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+    fs.mkdirSync(extractDir, { recursive: true });
+    const tar = process.platform === 'win32' ? systemTar() : 'tar';
+    const untar = spawnSync(tar, ['-xjf', archive, '-C', extractDir], { stdio: 'inherit' });
+    if (untar.status !== 0) {
+      throw new Error(`Could not extract ${pin.archiveName} with tar`);
+    }
+    const sherpaDll = findFile(
+      extractDir,
+      (name) => name.toLowerCase() === 'sherpa-onnx-c-api.dll',
+      4,
+    );
+    if (!sherpaDll) {
+      throw new Error(`sherpa-onnx-c-api.dll was not found in ${pin.archiveName}`);
+    }
+    const ortDll = findFile(extractDir, (name) => name.toLowerCase() === 'onnxruntime.dll', 4);
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.copyFileSync(sherpaDll, path.join(cacheDir, 'sherpa-onnx-c-api.dll'));
+    if (ortDll) {
+      fs.copyFileSync(ortDll, path.join(cacheDir, 'onnxruntime.dll'));
+    }
+    fs.rmSync(path.join(cacheDir, TOOL_METADATA_FILE), { force: true });
+    writeToolMetadata(cacheDir, {
+      target,
+      tool: 'sherpaOnnx',
+      pin,
+      binaryRelativePath: 'sherpa-onnx-c-api.dll',
+    });
+    const verified = verifyPreparedTool(cacheDir, { target, tool: 'sherpaOnnx', pin });
+    if (!verified.ok) {
+      throw new Error(`Prepared sherpa-onnx failed verification: ${verified.reason}`);
+    }
+    return cacheDir;
+  } finally {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  }
+}
+
 const target = argValue('--target', `${process.platform}-${process.arch}`);
 const pinSet = RUNTIME_TARGETS[target];
 if (!pinSet) {
@@ -315,6 +276,13 @@ const gitCacheDir = await prepareGit(pinSet.git, target, cacheRoot, downloadsDir
 const ffmpegCacheDir = await prepareFfmpeg(pinSet.ffmpeg, target, cacheRoot, downloadsDir, force);
 const onnxRuntimeCacheDir = await prepareOnnxRuntime(
   pinSet.onnxruntime,
+  target,
+  cacheRoot,
+  downloadsDir,
+  force,
+);
+const sherpaOnnxCacheDir = await prepareSherpaOnnx(
+  pinSet.sherpaOnnx,
   target,
   cacheRoot,
   downloadsDir,
@@ -349,6 +317,12 @@ const metadata = {
       archive: pinSet.onnxruntime.archiveName,
       sha256: pinSet.onnxruntime.sha256,
       cacheDirectory: path.relative(repoRoot, onnxRuntimeCacheDir),
+    },
+    sherpaOnnx: {
+      version: pinSet.sherpaOnnx.version,
+      archive: pinSet.sherpaOnnx.archiveName,
+      sha256: pinSet.sherpaOnnx.sha256,
+      cacheDirectory: path.relative(repoRoot, sherpaOnnxCacheDir),
     },
   },
 };
