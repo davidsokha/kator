@@ -4,6 +4,40 @@ import { fileURLToPath } from 'node:url';
 
 export type RuntimeToolName = 'node' | 'git' | 'ffmpeg' | 'ffprobe';
 
+/**
+ * FFmpeg formats accepted from a chosen file: ones that hold their own media. FFmpeg picks a format
+ * from the content, not the name, so without this a playlist renamed to `.mp4` would open other
+ * files. Unlisted formats (`concat`, `hls`, `dash` and others) are refused before they are read.
+ */
+export const SELF_CONTAINED_FORMATS = [
+  'mov',
+  'matroska',
+  'webm',
+  'avi',
+  'asf',
+  'mpegts',
+  'mpeg',
+  'flv',
+  'mp3',
+  'wav',
+  'w64',
+  'aac',
+  'flac',
+  'ogg',
+  'aiff',
+  'caf',
+  'amr',
+  'image2',
+  'jpeg_pipe',
+  'png_pipe',
+  'webp_pipe',
+  'webp_anim',
+  'apng',
+  'gif',
+  'bmp_pipe',
+  'tiff_pipe',
+].join(',');
+
 export class RuntimeToolError extends Error {
   override readonly name = 'RuntimeToolError';
   readonly tool: RuntimeToolName;
