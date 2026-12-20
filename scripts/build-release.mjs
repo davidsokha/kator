@@ -1,19 +1,24 @@
 // Builds every file of a Windows release into build/release/<version>. It uploads nothing.
 //   pnpm desktop:release --first-release
 //   pnpm desktop:release --previous <latest.json path or https URL> [--notes-file <file>]
-// Signing reads TAURI_SIGNING_PRIVATE_KEY (or _PATH) and TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
+// Signing reads TAURI_SIGNING_PRIVATE_KEY (or _PATH) and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, and
+// must match update-key.pub. For a test key, pass --public-key <file>.
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  RELEASES_URL,
   assertReleasable,
+  compareVersions,
   componentInputs,
+  downloadFile,
   packComponent,
   reusePublishedComponents,
   updateFeed,
   updateInstallerHooks,
   updateSize,
+  verifyUpdateSignature,
 } from './release-files.mjs';
 import { COMPONENTS_DIR, RUNTIME_COMPONENTS } from './runtime-components.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
@@ -38,16 +43,15 @@ if (!args.includes('--allow-dirty') && git('status', '--porcelain', '--untracked
   throw new Error('Commit or undo local changes first, so the release matches a commit');
 }
 
-async function download(url) {
-  if (new URL(url).protocol !== 'https:') throw new Error(`Refusing to download from ${url}`);
-  const response = await fetch(url, { signal: AbortSignal.timeout(600_000) });
-  if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
-  return Buffer.from(await response.arrayBuffer());
-}
+// Only the signer sees the key; builds run third-party code.
+const buildEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('TAURI_SIGNING_')),
+);
 function tauri(...tauriArgs) {
   const cli = path.join(repoRoot, 'node_modules/@tauri-apps/cli/tauri.js');
   const result = spawnSync(process.execPath, [cli, ...tauriArgs], {
     cwd: repoRoot,
+    env: tauriArgs[0] === 'signer' ? process.env : buildEnv,
     stdio: ['ignore', 'inherit', 'inherit'],
   });
   if (result.status !== 0) throw new Error(`tauri ${tauriArgs[0]} failed`);
@@ -56,11 +60,13 @@ function tauri(...tauriArgs) {
 const previous = previousSource
   ? JSON.parse(
       previousSource.startsWith('https:')
-        ? (await download(previousSource)).toString('utf8')
+        ? (await downloadFile(previousSource)).toString('utf8')
         : fs.readFileSync(previousSource, 'utf8'),
     )
   : null;
-if (previous?.version === version) throw new Error(`${version} is already the published version`);
+if (previous && compareVersions(version, previous.version) <= 0) {
+  throw new Error(`${version} is not newer than the published ${previous.version}`);
+}
 
 const inputs = componentInputs(RUNTIME_TARGETS['win32-x64'], (file) =>
   git('rev-parse', `HEAD:${file}`),
@@ -72,7 +78,7 @@ const { manifest, reused } = await reusePublishedComponents({
   desktopDir,
   inputs,
   previous,
-  download,
+  download: downloadFile,
 });
 
 const outDir = path.join(repoRoot, 'build/release', version);
@@ -110,12 +116,17 @@ fs.copyFileSync(built, update);
 fs.copyFileSync(setup, built);
 tauri('signer', 'sign', '--app-version', version, update);
 const signature = fs.readFileSync(`${update}.sig`, 'utf8').trim();
-if (!Buffer.from(signature, 'base64').toString('utf8').includes(`version:${version}`)) {
-  throw new Error('The signature does not include the version');
-}
+verifyUpdateSignature({
+  data: fs.readFileSync(update),
+  signature,
+  publicKey: fs.readFileSync(
+    option('--public-key') ?? path.join(tauriDir, 'update-key.pub'),
+    'utf8',
+  ),
+  version,
+});
 
-const releaseUrl =
-  option('--release-url') ?? `https://github.com/davidsokha/kator/releases/download/v${version}`;
+const releaseUrl = option('--release-url') ?? `${RELEASES_URL}/v${version}`;
 const components = {};
 for (const { name, runtimePath } of RUNTIME_COMPONENTS) {
   if (reused[runtimePath]) {

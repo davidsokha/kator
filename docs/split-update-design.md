@@ -1,6 +1,6 @@
 # Split updates — design proposal
 
-**Status:** layout and spike approved by the owner 2026-12-20. The spike passed and slice 1 is implemented. Slice 2 builds the release files but does not publish them. Slice 3 is not started. [ADR-D01](adr-d01-native-desktop.md) does not authorize an automatic updater or a release, and Gate 6 stays open.
+**Status:** layout and spike approved by the owner 2026-12-20. The spike passed and slice 1 is implemented. Slice 2 has workflows that build, sign and publish release files, but they have not run on GitHub and nothing has been released. Slice 3 is not started. [ADR-D01](adr-d01-native-desktop.md) does not authorize an automatic updater or a release, and Gate 6 stays open.
 
 ## Problem
 
@@ -86,6 +86,18 @@ No automatic checks by default. **Settings → Check for updates** starts one, a
 - The optional NVIDIA package remains separate. It is tied to the worker version, so updating `workers-voxpocket` means downloading it again. The update prompt must say so.
 - Component archives contain their own licenses and notices.
 
+## Publishing a release
+
+Each release still needs the owner's authorization under the [release policy](12-release-maintenance.md).
+
+1. Raise the version in `tauri.conf.json` and `Cargo.toml`, and merge to `main`.
+2. Run **Draft Windows release** on `main`. It builds without caches, signs, installs and updates on the runner, then saves a draft. The files are also a workflow artifact for 3 days, which signed-in GitHub users can download.
+3. Review the draft and publish it as a pre-release. **Offer update** then downloads and verifies every file and updates the `updater-test` feed.
+4. Test the update on a PC that uses the test channel.
+5. Run **Offer update** on `main` with the tag. It verifies again and updates the `updater` feed for everyone, using the same files that were tested.
+
+Only the signing command can read the key. Both channels refuse an older version. Keep published releases, because later feeds point to their component archives.
+
 ## Options not chosen
 
 | Option | Reason |
@@ -100,7 +112,7 @@ No automatic checks by default. **Settings → Check for updates** starts one, a
 | --- | --- |
 | **Spike** (done) | On a test install, prove that the update installer keeps `kator-components/`, removes obsolete `app` files, and that uninstalling removes only Kator's files |
 | 1. Component layout (done) | Packager, server and shell support the component map. Full installer only, with no network access |
-| 2. Release files (built, not published) | Archives, signed update installer, feed, digest reuse check and size report |
+| 2. Release files (implemented, not run on GitHub) | Archives, signed update installer, feed, digest reuse check and size report |
 | 3. Updater | Check, download, verify, restart, recovery, Settings UI in English and Khmer, privacy text |
 
 The spike matters because the generated NSIS script removes a fixed list of files on uninstall. It would not know about components downloaded later, or delete files that a new version dropped. The [spike](#spike-results-2026-12-20) handles both with an [installer hook](https://v2.tauri.app/distribute/windows-installer/) limited to Kator's own folders.
@@ -122,7 +134,7 @@ The spike matters because the generated NSIS script removes a fixed list of file
 - Updates are hosted on public GitHub Releases.
 - Kator will not buy a Windows code signing certificate before the first public release. Windows may warn users when they install it, and updates stay user-started.
 
-**Update signing key (decided 2026-12-20):** Kator has its own key. The private key and its password are secrets of the GitHub `release` environment, which only workflows on `main` can use. The owner keeps an offline backup. This free key is separate from a Windows certificate. The updater must be built with this public key:
+**Update signing key (decided 2026-12-20):** Kator has its own key. The private key and its password are secrets of the GitHub `release` environment, which only workflows on `main` can use. The owner keeps an offline backup. This free key is separate from a Windows certificate. The updater must be built with this public key, also stored in `apps/desktop/src-tauri/update-key.pub`:
 
 ```text
 dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE4Mzc2MzY3MDMwRUI3NzMKUldSenR3NERaMk0zR0hGdDhaM1hTb0kzWXVYd3Q0VElJTTNvaVhRMW5ZU0NGU0hCRzhzUEN6QVIK
@@ -140,7 +152,7 @@ Kator does not need a separate release repository, because its source repository
 
 ## Spike results (2026-12-20)
 
-`node tools/benchmarks/split-update/spike.mjs` passed 14 of 14 checks on one Windows 11 PC. With the production hooks and a full upgrade added, it passes 16 of 16. It builds real NSIS installers for a throwaway product, with the real shell and app files and small stand-in components. The update installer was **4.8 MB**.
+`node tools/benchmarks/split-update/spike.mjs` passed 14 of 14 checks on one Windows 11 PC. With the production hooks and a full upgrade added, it passed 16 of 16. A later check that the same version can be installed again makes 17 of 17. It builds real NSIS installers for a throwaway product, with the real shell and app files and small stand-in components. The update installer was **4.8 MB**.
 
 - An update keeps bundled and downloaded components and removes files the new version dropped.
 - A missing component, a locked file or an older version stops the update and leaves the installed version working.

@@ -1,9 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { GIT_RUNTIME_PATHS, sha256File } from './runtime-cache.mjs';
 import { COMPONENTS_DIR, RUNTIME_COMPONENTS, componentDigest } from './runtime-components.mjs';
+
+export const RELEASES_URL = 'https://github.com/davidsokha/kator/releases/download';
 
 /**
  * Release files for split updates (docs/split-update-design.md).
@@ -229,6 +231,99 @@ export function updateFeed({ version, notes, date, url, signature, size, compone
     installerSize: size,
     components,
   };
+}
+
+const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
+
+/** Orders two versions by SemVer precedence: negative, zero or positive. */
+export function compareVersions(left, right) {
+  const [a, b] = [left, right].map((version) => {
+    const match = SEMVER.exec(version);
+    if (!match) throw new Error(`Invalid version: ${version}`);
+    return { core: match.slice(1, 4).map(Number), pre: match[4]?.split('.') };
+  });
+  for (let index = 0; index < 3; index += 1) {
+    if (a.core[index] !== b.core[index]) return a.core[index] - b.core[index];
+  }
+  if (!a.pre || !b.pre) return Number(Boolean(b.pre)) - Number(Boolean(a.pre));
+  for (let index = 0; index < Math.max(a.pre.length, b.pre.length); index += 1) {
+    const [x, y] = [a.pre[index], b.pre[index]];
+    if (x === y) continue;
+    if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
+    const [xNumber, yNumber] = [x, y].map((part) => /^\d+$/.test(part));
+    if (xNumber && yNumber) return Number(x) - Number(y);
+    if (xNumber !== yNumber) return xNumber ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/**
+ * Checks an update installer the way the app will: a minisign signature from Kator's key, over both
+ * the file and a comment that names the version. Both values are base64 text, as Tauri stores them.
+ */
+export function verifyUpdateSignature({ data, signature, publicKey, version }) {
+  const line = (text, index) =>
+    Buffer.from(text, 'base64').toString('utf8').split('\n')[index] ?? '';
+  const key = Buffer.from(line(publicKey, 1), 'base64');
+  const signed = Buffer.from(line(signature, 1), 'base64');
+  if (key.length !== 42 || signed.length !== 74 || signed.toString('latin1', 0, 2) !== 'ED') {
+    throw new Error('Unsupported update key or signature');
+  }
+  if (!key.subarray(2, 10).equals(signed.subarray(2, 10))) {
+    throw new Error('The update was signed with a different key');
+  }
+  const ed25519 = createPublicKey({
+    key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), key.subarray(10)]),
+    format: 'der',
+    type: 'spki',
+  });
+  const comment = line(signature, 2)
+    .trimEnd()
+    .replace(/^trusted comment: /, '');
+  const global = Buffer.concat([signed.subarray(10), Buffer.from(comment)]);
+  if (
+    !verify(null, createHash('blake2b512').update(data).digest(), ed25519, signed.subarray(10)) ||
+    !verify(null, global, ed25519, Buffer.from(line(signature, 3), 'base64'))
+  ) {
+    throw new Error('The update signature is not valid');
+  }
+  if (!comment.split('\t').includes(`version:${version}`)) {
+    throw new Error(`The update signature is not for version ${version}`);
+  }
+}
+
+/** Downloads everything a feed points to and checks it, before any installed app can see the feed. */
+export async function verifyPublishedFeed({ feed, version, current, publicKey, download }) {
+  if (feed.version !== version) throw new Error(`The feed is for ${feed.version}, not ${version}`);
+  if (current && compareVersions(version, current.version) < 0) {
+    throw new Error(`${version} is older than ${current.version}, which this channel offers now`);
+  }
+  const { url, signature } = feed.platforms['windows-x86_64'];
+  const entries = RUNTIME_COMPONENTS.map(({ name, runtimePath }) => {
+    const entry = feed.components?.[runtimePath];
+    if (!entry) throw new Error(`The feed is missing ${name}`);
+    return { name, ...entry };
+  });
+  for (const link of [url, ...entries.map((entry) => entry.url)]) {
+    if (!link.startsWith(`${RELEASES_URL}/`)) throw new Error(`Unexpected download: ${link}`);
+  }
+  const data = await download(url);
+  if (data.length !== feed.installerSize) throw new Error('The update installer has a wrong size');
+  verifyUpdateSignature({ data, signature, publicKey, version });
+  for (const { name, url: link, size, sha256: expected } of entries) {
+    const archive = await download(link);
+    if (archive.length !== size || sha256(archive) !== expected) {
+      throw new Error(`The published ${name} archive does not match the feed`);
+    }
+  }
+}
+
+export async function downloadFile(url) {
+  if (new URL(url).protocol !== 'https:') throw new Error(`Refusing to download from ${url}`);
+  const response = await fetch(url, { signal: AbortSignal.timeout(600_000) });
+  if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
+  return Buffer.from(await response.arrayBuffer());
 }
 
 /** Download size for someone updating from the previous release. */

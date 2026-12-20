@@ -1,0 +1,111 @@
+# Builds and signs a Windows release, then saves it as a draft. Nothing is public until the owner
+# publishes the draft. update-feed.yml then offers it to installed apps.
+name: Draft Windows release
+on:
+  workflow_dispatch:
+concurrency:
+  group: release
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    # Holds the update signing key. Only main can use it.
+    environment: release
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check that the version is new
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          tags=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if grep -Fxq "v$version" <<< "$tags"; then
+            echo "::error::v$version already exists. Raise the version in tauri.conf.json and Cargo.toml."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if grep -Fxq updater-test <<< "$tags"; then
+            gh release download updater-test --pattern latest.json --dir "$RUNNER_TEMP/previous"
+            echo "previous=--previous $(cygpath -m "$RUNNER_TEMP")/previous/latest.json" >> "$GITHUB_OUTPUT"
+          elif grep -q '^v' <<< "$tags"; then
+            echo "::error::A release exists but the updater-test feed does not. Publish it first."
+            exit 1
+          else
+            echo "previous=--first-release" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+      # Releases use no build caches, so a cache written by another workflow cannot reach users.
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Prepare pinned runtime tools
+        run: pnpm runtime:tools
+      - name: Build pinned speech runtimes
+        run: pnpm runtime:whisper && node scripts/build-voxpocket-runtime.mjs --without-cuda
+      - name: Build the app
+        run: pnpm desktop:release:stage
+      - name: Build and sign the release files
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/build-release.mjs ${{ steps.version.outputs.previous }}
+      - name: Install, update and verify on the disposable Windows runner
+        shell: pwsh
+        run: |
+          $files = "build/release/${{ steps.version.outputs.version }}"
+          $dest = Join-Path $env:RUNNER_TEMP 'KatorRelease'
+          foreach ($step in @(@('setup', '/S'), @('update', '/S /UPDATE'))) {
+            $installer = Get-Item "$files/*-$($step[0]).exe"
+            $process = Start-Process -FilePath $installer.FullName -ArgumentList "$($step[1]) /D=$dest" -WindowStyle Hidden -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "$($step[0]) failed with exit code $($process.ExitCode)" }
+            Get-Item "$dest/kator-desktop.exe", "$dest/uninstall.exe" -ErrorAction Stop
+            node scripts/verify-runtime.mjs "$dest/runtime"
+            if ($LASTEXITCODE -ne 0) { throw "The runtime check failed after $($step[0])" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: build/release/${{ steps.version.outputs.version }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: files
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.build.outputs.version }}
+        run: |
+          # The build job cannot see drafts.
+          if gh release list --limit 1000 --json tagName --jq '.[].tagName' | grep -Fxq "$TAG"; then
+            echo "::error::A $TAG draft or release already exists. Delete the old draft and run again."
+            exit 1
+          fi
+          gh release create "$TAG" files/* --draft --prerelease --target "$GITHUB_SHA" \
+            --title "Kator $TAG" --generate-notes

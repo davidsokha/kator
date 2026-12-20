@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,14 +27,23 @@ import {
 } from './runtime-cache.mjs';
 import { CUDA_RUNTIME_DLLS, findCudaToolkit } from './native-build.mjs';
 import {
+  RELEASES_URL,
+  compareVersions,
   componentInputs,
   packComponent,
   reusePublishedComponents,
   unpackComponent,
   updateFeed,
   updateSize,
+  verifyPublishedFeed,
+  verifyUpdateSignature,
 } from './release-files.mjs';
-import { componentDigest, resolveRuntimePath, splitRuntime } from './runtime-components.mjs';
+import {
+  RUNTIME_COMPONENTS,
+  componentDigest,
+  resolveRuntimePath,
+  splitRuntime,
+} from './runtime-components.mjs';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -520,6 +529,115 @@ test('a prepared whisper.cpp build needs both its CPU and Vulkan builds and no o
 
   write(['cpu', 'vulkan', 'cuda']);
   assert.equal(findPreparedWhisper(cacheRoot, { target: 'win32-x64', pin }), null);
+});
+
+test('release versions follow SemVer order', () => {
+  const ordered = ['0.1.0-alpha', '0.1.0-alpha.1', '0.1.0-alpha.2', '0.1.0-alpha.10', '0.1.0-beta'];
+  ordered.push('0.1.0', '0.1.1-alpha.1', '0.2.0', '0.10.0', '1.0.0');
+  for (let left = 0; left < ordered.length; left += 1) {
+    for (let right = 0; right < ordered.length; right += 1) {
+      const order = Math.sign(compareVersions(ordered[left], ordered[right]));
+      assert.equal(order, Math.sign(left - right), `${ordered[left]} and ${ordered[right]}`);
+    }
+  }
+  assert.throws(() => compareVersions('v1.0.0', '1.0.0'), /Invalid version/);
+});
+
+function signer() {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const id = Buffer.from(`key-${Math.random()}`.padEnd(8).slice(-8));
+  const raw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
+  const text = (...lines) => Buffer.from(`${lines.join('\n')}\n`).toString('base64');
+  return {
+    publicKey: text(
+      'untrusted comment: x',
+      Buffer.concat([Buffer.from('Ed'), id, raw]).toString('base64'),
+    ),
+    sign(data, version) {
+      const body = sign(null, createHash('blake2b512').update(data).digest(), privateKey);
+      const comment = `timestamp:1\tfile:a.exe\tversion:${version}`;
+      const global = sign(null, Buffer.concat([body, Buffer.from(comment)]), privateKey);
+      return text(
+        'untrusted comment: x',
+        Buffer.concat([Buffer.from('ED'), id, body]).toString('base64'),
+        `trusted comment: ${comment}`,
+        global.toString('base64'),
+      );
+    },
+  };
+}
+
+test('update signatures must match the key, the file and the version', () => {
+  const kator = signer();
+  const data = Buffer.from('installer');
+  const signature = kator.sign(data, '1.0.0');
+  const check = (changes) =>
+    verifyUpdateSignature({
+      data,
+      signature,
+      publicKey: kator.publicKey,
+      version: '1.0.0',
+      ...changes,
+    });
+  check({});
+  assert.throws(() => check({ data: Buffer.from('changed') }), /not valid/);
+  assert.throws(() => check({ publicKey: signer().publicKey }), /different key/);
+  assert.throws(() => check({ version: '1.0' }), /not for version/);
+  const relabelled = Buffer.from(signature, 'base64')
+    .toString()
+    .replace('version:1.0.0', 'version:2.0.0');
+  assert.throws(
+    () => check({ signature: Buffer.from(relabelled).toString('base64'), version: '2.0.0' }),
+    /not valid/,
+  );
+  assert.throws(() => check({ signature: '' }), /Unsupported/);
+});
+
+test('a feed is offered only when everything it points to is published and intact', async () => {
+  const kator = signer();
+  const base = `${RELEASES_URL}/v1.0.0`;
+  const files = { [`${base}/update.exe`]: Buffer.from('installer') };
+  const components = {};
+  for (const { name, runtimePath } of RUNTIME_COMPONENTS) {
+    const url = `${base}/${name}.pack.zst`;
+    files[url] = Buffer.from(name);
+    components[runtimePath] = {
+      url,
+      size: name.length,
+      sha256: createHash('sha256').update(name).digest('hex'),
+    };
+  }
+  const feed = updateFeed({
+    version: '1.0.0',
+    url: `${base}/update.exe`,
+    signature: kator.sign(files[`${base}/update.exe`], '1.0.0'),
+    size: 9,
+    components,
+  });
+  const check = (changes) =>
+    verifyPublishedFeed({
+      feed,
+      version: '1.0.0',
+      current: { version: '0.9.0' },
+      publicKey: kator.publicKey,
+      download: async (url) => files[url],
+      ...changes,
+    });
+  await check({});
+  await check({ current: null });
+  await check({ current: feed });
+  await assert.rejects(check({ current: { version: '1.0.1' } }), /older than/);
+  await assert.rejects(check({ version: '1.0.1' }), /not 1\.0\.1/);
+  await assert.rejects(check({ feed: { ...feed, components: {} } }), /missing/);
+  await assert.rejects(
+    check({
+      download: async (url) => (url.includes('ffmpeg') ? Buffer.from('FFMPEG') : files[url]),
+    }),
+    /ffmpeg archive does not match/,
+  );
+  const elsewhere = structuredClone(feed);
+  elsewhere.components.node.url = 'https://example.com/node.pack.zst';
+  await assert.rejects(check({ feed: elsewhere }), /Unexpected download/);
 });
 
 test('packaging refuses an unrelated existing directory and preserves its sentinel file', (t) => {

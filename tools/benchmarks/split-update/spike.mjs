@@ -153,6 +153,8 @@ try {
 
   const updated = run(v2, dir);
   check('update succeeds', updated === 0 && has('runtime/only-in-2.0.0.js'), `exit ${updated}`);
+  const again = run(v2, dir);
+  check('the same version can be installed again', again === 0, `exit ${again}`);
   check('files dropped by the new version are gone', !has('runtime/only-in-1.0.0.js'));
   check('the temporary copy of the old version is gone', !has('runtime-previous'));
   check(
