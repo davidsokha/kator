@@ -16,7 +16,11 @@
  * script used before production dropped its CUDA variant. `whisper-cuda124-official` fetches the
  * official whisper.cpp b5907 CUDA 12.4 release archive, checksum-verified.
  *
- *   node tools/benchmarks/gpu-backends/build.mjs [voxcpm-vulkan|voxcpm-cuda|whisper-cpu|whisper-vulkan|whisper-cuda|whisper-cuda124-official ...]
+ * The persistent-worker experiment builds `voxcpm-server` (server-cpu|server-cuda|server-vulkan)
+ * from a separate worktree of the same pinned commit with windows.patch plus server-ref.patch, so
+ * the verified production checkout stays untouched.
+ *
+ *   node tools/benchmarks/gpu-backends/build.mjs [voxcpm-vulkan|voxcpm-cuda|whisper-*|server-* ...]
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -87,6 +91,7 @@ const WHISPER_CUDA124 = {
   url: 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cuda-12.4.0-x64.zip',
   sha256: '34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039',
 };
+const VOXCPM_COMMIT = 'e5b89534e379c79b923c9969b79c3858d140bedb';
 const CUDA_ARCHS =
   '-DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;120-real;120-virtual';
 
@@ -149,6 +154,30 @@ const TARGETS = {
     exe: 'whisper-cli.exe',
     extraDlls: ['cublas64_13.dll', 'cublasLt64_13.dll'],
   },
+  'server-cpu': {
+    source: serverSource,
+    buildDir: build('gpu-bench', 'server-build', 'cpu'),
+    args: () => [...VOXCPM_COMMON, '-DVOXCPM_CUDA=OFF'],
+    target: 'voxcpm-server',
+    exe: 'voxcpm-server.exe',
+    extraDlls: [],
+  },
+  'server-vulkan': {
+    source: serverSource,
+    buildDir: build('gpu-bench', 'server-build', 'vulkan'),
+    args: () => [...VOXCPM_COMMON, '-DVOXCPM_VULKAN=ON', ...vulkanArgs()],
+    target: 'voxcpm-server',
+    exe: 'voxcpm-server.exe',
+    extraDlls: [],
+  },
+  'server-cuda': {
+    source: serverSource,
+    buildDir: build('gpu-bench', 'server-build', 'cuda'),
+    args: () => [...VOXCPM_COMMON, '-DVOXCPM_CUDA=ON', CUDA_ARCHS],
+    target: 'voxcpm-server',
+    exe: 'voxcpm-server.exe',
+    extraDlls: ['cublas64_13.dll', 'cublasLt64_13.dll'],
+  },
 };
 
 function run(command, args, options = {}) {
@@ -177,6 +206,24 @@ function whisperSource() {
     capture: true,
   }).trim();
   if (head !== tagged) throw new Error(`whisper.cpp checkout ${head} is not tag ${WHISPER_TAG}.`);
+  return dir;
+}
+
+/** Pinned VoxCPM.cpp + windows.patch + server-ref.patch, as a worktree of build/vox/src. */
+function serverSource() {
+  const dir = build('gpu-bench', 'server-src');
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const patches = [
+    path.join(repoRoot, 'tools', 'benchmarks', 'voxpocket', 'windows.patch'),
+    path.join(here, 'server-ref.patch'),
+  ];
+  if (!fs.existsSync(path.join(dir, '.git'))) {
+    run('git', ['-C', build('vox', 'src'), 'worktree', 'add', '--detach', dir, VOXCPM_COMMIT]);
+    for (const patch of patches) run('git', ['-C', dir, 'apply', patch]);
+  }
+  const head = run('git', ['-C', dir, 'rev-parse', 'HEAD'], { capture: true }).trim();
+  if (head !== VOXCPM_COMMIT) throw new Error(`server checkout ${head} is not ${VOXCPM_COMMIT}.`);
+  for (const patch of patches) run('git', ['-C', dir, 'apply', '--reverse', '--check', patch]);
   return dir;
 }
 
@@ -294,9 +341,10 @@ for (const name of names) {
   if (!spec)
     throw new Error(`Unknown target ${name}; choose from ${Object.keys(TARGETS).join(', ')}`);
   const source = spec.source();
-  const extra = name.startsWith('voxcpm')
-    ? [`-DFETCHCONTENT_SOURCE_DIR_JSON="${jsonSource}"`, '-DFETCHCONTENT_FULLY_DISCONNECTED=ON']
-    : [];
+  const extra =
+    name.startsWith('voxcpm') || name.startsWith('server')
+      ? [`-DFETCHCONTENT_SOURCE_DIR_JSON="${jsonSource}"`, '-DFETCHCONTENT_FULLY_DISCONNECTED=ON']
+      : [];
   const script = [
     '@echo off',
     `call "${vcvars}" >nul || exit /b 1`,
