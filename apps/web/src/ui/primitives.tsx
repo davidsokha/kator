@@ -54,6 +54,11 @@ import {
 } from '@ui-sdk/react/select';
 import { Tabs as UiTabs, TabsList as UiTabsList, TabsTab as UiTabsTab } from '@ui-sdk/react/tabs';
 import { Switch as UiSwitch, SwitchThumb as UiSwitchThumb } from '@ui-sdk/react/switch';
+import {
+  Field as UiField,
+  FieldDescription as UiFieldDescription,
+  FieldLabel as UiFieldLabel,
+} from '@ui-sdk/react/field';
 import { Toggle as UiToggle } from '@ui-sdk/react/toggle';
 import { useI18n } from '../i18n/index.js';
 import { CheckIcon, ChevronDownIcon, CloseIcon, MinusIcon, PlusIcon, SearchIcon } from './icons.js';
@@ -1195,6 +1200,8 @@ export function Field({ label, hint, className, children }: FieldProps) {
 
 export interface SwitchFieldProps {
   readonly label: string;
+  /** Explains the setting under its label; the switch then sits at the end of the row. */
+  readonly description?: string | undefined;
   readonly checked: boolean;
   readonly disabled?: boolean | undefined;
   readonly onChange: (checked: boolean) => void;
@@ -1215,7 +1222,27 @@ export function CheckField({ label, checked, disabled, onChange }: SwitchFieldPr
 }
 
 /** Accessible on/off switch backed by @ui-sdk/react Switch. */
-export function SwitchField({ label, checked, disabled, onChange }: SwitchFieldProps) {
+export function SwitchField({ label, description, checked, disabled, onChange }: SwitchFieldProps) {
+  if (description !== undefined) {
+    return (
+      <UiField className="kator-switch-field kator-switch-field--row">
+        <span className="kator-switch-field__copy">
+          <UiFieldLabel className="kator-switch-field__label">{label}</UiFieldLabel>
+          <UiFieldDescription className="kator-switch-field__description">
+            {description}
+          </UiFieldDescription>
+        </span>
+        <UiSwitch
+          className="kator-switch"
+          checked={checked}
+          {...(disabled !== undefined ? { disabled } : {})}
+          onCheckedChange={(nextChecked) => onChange(nextChecked)}
+        >
+          <UiSwitchThumb className="kator-switch__thumb" />
+        </UiSwitch>
+      </UiField>
+    );
+  }
   return (
     <label className="kator-switch-field">
       <UiSwitch

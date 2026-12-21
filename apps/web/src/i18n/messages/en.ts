@@ -1111,15 +1111,25 @@ export const EN_MESSAGES = {
   'settings.about.appDesc': 'Local-first video editor · Phase 0 (v0.0.0)',
   'settings.about.appVersion': 'Local-first video editor · {version}',
   'settings.update.group': 'Updates',
-  'settings.update.installed': 'Kator {version}',
-  'settings.update.idle': 'Check GitHub for a newer version.',
-  'settings.update.checking': 'Checking for updates…',
-  'settings.update.current': 'You have the latest version.',
-  'settings.update.available': 'Version {version} is available. Download size: {size}.',
-  'settings.update.downloading': 'Downloading version {version}…',
-  'settings.update.ready': 'Version {version} is ready. Kator closes, updates and opens again.',
   'settings.update.installing': 'Restarting Kator…',
   'settings.update.unsupported': 'Updates work only in the installed app.',
+  'settings.update.idle': 'Check for a newer version',
+  'settings.update.idleHint': 'Kator contacts GitHub only when you check.',
+  'settings.update.idleAuto': 'Kator checks when it starts.',
+  'settings.update.updatedFrom': 'Updated from {version}.',
+  'settings.update.checking': 'Checking for updates…',
+  'settings.update.current': 'Kator is up to date',
+  'settings.update.available': 'Version {version} is available',
+  'settings.update.availableHint': 'Download size: {size}.',
+  'settings.update.downloading': 'Downloading version {version}',
+  'settings.update.ready': 'Version {version} is ready to install',
+  'settings.update.readyHint':
+    'Kator closes, updates and opens again. Your projects stay as they are.',
+  'settings.update.auto': 'Download updates automatically',
+  'settings.update.autoHint':
+    'Kator checks GitHub when it starts and downloads new versions. It installs only when you restart. GitHub sees your IP address; Kator sends no project data.',
+  'settings.update.previous': 'Go back to {version}',
+  'settings.update.headerReady': 'Update ready',
   'settings.update.check': 'Check for updates',
   'settings.update.download': 'Download',
   'settings.update.cancel': 'Cancel',
@@ -1134,7 +1144,6 @@ export const EN_MESSAGES = {
   'settings.update.blocked': 'Finish or stop this first: {work}.',
   'settings.update.voiceRuntime':
     'This update replaces the voice tool. If you use NVIDIA acceleration, download it again in Local AI.',
-  'settings.update.previous': 'Previous version: {version}',
   'settings.update.previousHint': 'Go back if this version causes problems.',
   'settings.update.previousBlocked':
     'You cannot go back, because the previous version cannot read data saved by this one.',
@@ -1144,8 +1153,6 @@ export const EN_MESSAGES = {
   'settings.update.goBackVoiceRuntime':
     'If you use NVIDIA acceleration, you may need to download it again in Local AI.',
   'settings.update.goBackRestart': 'Go back and restart',
-  'settings.update.atStartup': 'Check for updates when Kator starts',
-  'settings.update.privacy': 'GitHub sees your IP address. Kator sends no project data.',
   'settings.update.error.network':
     'Could not reach the update server. Check your connection and try again.',
   'settings.update.error.invalid':

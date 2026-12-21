@@ -3897,6 +3897,21 @@
   min-width: 0;
 }
 
+.kator-update__status {
+  align-items: flex-start;
+}
+
+.kator-update__copy {
+  flex: 1 1 auto;
+}
+
+.kator-update__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  flex: none;
+}
+
 .kator-settings__row-label {
   font-size: var(--kator-size-large);
   font-weight: 500;

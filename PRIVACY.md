@@ -26,7 +26,7 @@ Use the official repository for general policy questions without posting private
 
 ## App updates
 
-The installed Windows app contacts GitHub about updates only when the user selects **Check for updates**, or at startup if the user turns on that setting, which is off by default. It never downloads or installs an update on its own. Checks and downloads go to github.com and its download hosts, which receive your IP address and request headers. Kator sends no project data, installation ID or analytics. Builds run from source cannot update themselves.
+The installed Windows app contacts GitHub about updates only when the user selects **Check for updates**, or at startup if the user turns on **Download updates automatically**, which is off by default. With that setting on, Kator also downloads a new version by itself; it never installs one until the user selects **Restart to update**. With it off, nothing is downloaded until the user selects **Download**. Checks and downloads go to github.com and its download hosts, which receive your IP address and request headers. Kator sends no project data, installation ID or analytics. Builds run from source cannot update themselves.
 
 ## Optional model downloads
 

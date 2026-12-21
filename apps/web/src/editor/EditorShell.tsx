@@ -426,6 +426,8 @@ interface EditorHeaderProps extends Pick<
   readonly onOpenDialog: (dialog: EditorDialog) => void;
   /** Set while an update can be downloaded or installed. */
   readonly onOpenUpdate?: (() => void) | undefined;
+  /** The update is downloaded and waits only for a restart. */
+  readonly updateReady?: boolean | undefined;
 }
 
 /** Memoized, with the tabs below: the shell redraws on every playback step. */
@@ -456,6 +458,7 @@ const EditorHeader = memo(function EditorHeader({
   onToggleHome,
   onOpenDialog,
   onOpenUpdate,
+  updateReady,
 }: EditorHeaderProps) {
   const { t } = useI18n();
   const desktopShell = isDesktopShell();
@@ -621,7 +624,7 @@ const EditorHeader = memo(function EditorHeader({
             <LocalTasksIndicator api={localTasksApi} />
             {onOpenUpdate ? (
               <Button variant="secondary" size="sm" aria-haspopup="dialog" onClick={onOpenUpdate}>
-                {t('settings.update.headerAction')}
+                {t(updateReady ? 'settings.update.headerReady' : 'settings.update.headerAction')}
               </Button>
             ) : null}
             <IconButton
@@ -1736,6 +1739,7 @@ export function EditorShell({
     <div className="kator-editor-shell">
       <EditorHeader
         onOpenUpdate={updateFound ? openUpdate : undefined}
+        updateReady={desktopUpdate?.status.phase === 'ready'}
         project={project}
         resolvedTheme={resolvedTheme}
         projects={projects}

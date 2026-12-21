@@ -107,7 +107,12 @@ export const PRIMITIVE_INVENTORY: readonly PrimitiveInventoryEntry[] = [
     summary: 'Slider plus exact-value field with single commit.',
   },
   { name: 'CheckField', page: 'forms', summary: 'Labelled native checkbox.' },
-  { name: 'SwitchField', page: 'forms', summary: 'Labelled switch built on the shared toggle.' },
+  {
+    name: 'SwitchField',
+    page: 'forms',
+    summary:
+      'Labelled switch built on the shared toggle; with a description it fills a settings row.',
+  },
   {
     name: 'InlineError',
     page: 'forms',

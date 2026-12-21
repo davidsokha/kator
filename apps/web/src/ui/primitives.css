@@ -1270,6 +1270,35 @@ a.kator-btn {
   cursor: pointer;
 }
 
+.kator-switch-field--row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--kator-space-4);
+  width: 100%;
+  cursor: default;
+}
+
+.kator-switch-field__copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-1);
+  min-width: 0;
+}
+
+.kator-switch-field__label {
+  font-size: var(--kator-size-large);
+  font-weight: 500;
+  color: var(--kator-text-primary);
+  cursor: pointer;
+}
+
+.kator-switch-field__description {
+  margin: 0;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+  line-height: 1.4;
+}
+
 .kator-switch-field:has(.kator-switch[data-disabled]) {
   color: var(--kator-text-muted);
   cursor: not-allowed;

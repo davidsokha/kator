@@ -92,7 +92,7 @@ The update installer already stops on a PC without Kator and points to the full 
 
 Update checks contact only the release host. That host sees the IP address and request headers. Kator sends no project data, installation ID or analytics.
 
-No automatic checks by default. **Settings → Check for updates** starts one, and an optional setting checks at startup. `PRIVACY.md` must describe this before it ships.
+No automatic checks by default. **Settings → Check for updates** starts one. The optional **Download updates automatically** setting checks at startup and downloads a found version by itself, so the user only selects **Restart to update**. A failed or cancelled automatic download is not retried until the next start. `PRIVACY.md` describes both.
 
 ## Build rules
 
@@ -158,7 +158,7 @@ The spike matters because the generated NSIS script removes a fixed list of file
 ## Owner decisions (2026-12-20)
 
 - The split layout and the spike are approved.
-- Update checks are manual, with an optional check at startup that is off by default.
+- Update checks are manual, with an optional automatic check and download at startup that is off by default. Installing always waits for **Restart to update**.
 - Updates are hosted on public GitHub Releases.
 - Kator will not buy a Windows code signing certificate before the first public release. Windows may warn users when they install it, and updates stay user-started.
 
