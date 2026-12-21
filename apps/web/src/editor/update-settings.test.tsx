@@ -35,13 +35,15 @@ function Harness() {
 /** Installs a fake shell and returns its calls and a way to push status events. */
 function fakeShell(replies: Record<string, unknown>) {
   const calls: string[] = [];
+  const args: unknown[] = [];
   let handler: ((event: { payload: unknown }) => void) | null = null;
   Object.defineProperty(window, '__TAURI__', {
     configurable: true,
     value: {
       core: {
-        invoke: vi.fn(async (command: string) => {
+        invoke: vi.fn(async (command: string, commandArgs?: unknown) => {
           calls.push(command);
+          args.push(commandArgs);
           return replies[command];
         }),
       },
@@ -53,7 +55,7 @@ function fakeShell(replies: Record<string, unknown>) {
       },
     },
   });
-  return { calls, push: (payload: UpdateStatus) => act(() => handler?.({ payload })) };
+  return { calls, args, push: (payload: UpdateStatus) => act(() => handler?.({ payload })) };
 }
 
 const button = (name: string) => screen.findByRole('button', { name });
@@ -130,6 +132,36 @@ describe('UpdateSettings', () => {
     fireEvent.click(await button('Check for updates'));
     expect((await screen.findByRole('alert')).textContent).toContain('Check your connection');
     await button('Check for updates');
+  });
+
+  it('says when the channel has no update yet instead of blaming the connection', async () => {
+    fakeShell({ update_status: IDLE, update_check: { ...IDLE, error: 'notOffered' } });
+    render(<Harness />);
+    fireEvent.click(await button('Check for updates'));
+    expect((await screen.findByRole('alert')).textContent).toContain('no update for this channel');
+  });
+
+  it('switches to test versions and remembers it in the shell', async () => {
+    const shell = fakeShell({
+      update_status: IDLE,
+      update_set_channel: { ...IDLE, testChannel: true },
+    });
+    render(<Harness />);
+    const toggle = await screen.findByRole('switch', { name: 'Get test versions early' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.click(toggle);
+    await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+    expect(shell.calls).toEqual(['update_status', 'update_set_channel']);
+    expect(shell.args[1]).toEqual({ test: true });
+    expect(window.localStorage.length).toBe(0);
+
+    shell.push({ ...AVAILABLE, testChannel: true, phase: 'downloading' });
+    expect(
+      (await screen.findByRole('switch', { name: 'Get test versions early' })).hasAttribute(
+        'disabled',
+      ),
+    ).toBe(true);
   });
 
   it('goes back to the previous version only after a confirmation', async () => {

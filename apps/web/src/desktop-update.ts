@@ -4,7 +4,8 @@ import { getDesktopBridge } from './desktop-native.js';
 
 export type UpdatePhase =
   'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing';
-export type UpdateErrorCode = 'network' | 'invalid' | 'disk' | 'unavailable' | 'rollback';
+export type UpdateErrorCode =
+  'network' | 'invalid' | 'disk' | 'unavailable' | 'rollback' | 'notOffered';
 
 /** Reported by the desktop shell (`updater.rs`), which owns all update state. */
 export interface UpdateStatus {
@@ -32,6 +33,8 @@ export interface DesktopUpdate {
   readonly blockedBy: readonly ServerActivityKind[];
   readonly checkAtStartup: boolean;
   readonly setCheckAtStartup: (enabled: boolean) => void;
+  /** Switches to test versions, which arrive before everyone gets them. */
+  readonly setTestChannel: (enabled: boolean) => void;
   readonly check: () => void;
   readonly download: () => void;
   readonly cancel: () => void;
@@ -76,12 +79,12 @@ export function useDesktopUpdate(): DesktopUpdate | null {
   const [checkAtStartup, setCheckAtStartupState] = useState(readCheckAtStartup);
   const checkedAtStartup = useRef(false);
 
-  const run = useCallback(async (command: string) => {
+  const run = useCallback(async (command: string, args?: Record<string, unknown>) => {
     const bridge = getDesktopBridge();
     if (!bridge) return;
     setBlockedBy([]);
     try {
-      const result = await bridge.invoke<unknown>(command);
+      const result = await bridge.invoke<unknown>(command, args);
       if (isUpdateStatus(result)) setStatus(result);
       else if (typeof result === 'object' && result !== null && 'blockedBy' in result) {
         const install = result as { blockedBy: ServerActivityKind[]; status: UpdateStatus };
@@ -132,6 +135,7 @@ export function useDesktopUpdate(): DesktopUpdate | null {
       writeCheckAtStartup(enabled);
       setCheckAtStartupState(enabled);
     },
+    setTestChannel: (enabled) => void run('update_set_channel', { test: enabled }),
     check: () => void run('update_check'),
     download: () => void run('update_download'),
     cancel: () => void run('update_cancel'),

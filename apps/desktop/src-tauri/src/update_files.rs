@@ -30,6 +30,8 @@ pub enum UpdateError {
     Disk,
     Unavailable,
     Rollback,
+    /// The channel has no release yet, or GitHub did not return it.
+    NotOffered,
 }
 
 impl From<io::Error> for UpdateError {
@@ -48,7 +50,9 @@ impl From<tauri_plugin_updater::Error> for UpdateError {
     fn from(error: tauri_plugin_updater::Error) -> Self {
         use tauri_plugin_updater::Error;
         match error {
-            Error::Reqwest(_) | Error::Network(_) | Error::ReleaseNotFound => Self::Network,
+            Error::Reqwest(_) | Error::Network(_) => Self::Network,
+            // Every unsuccessful answer from GitHub, such as 404 for a channel with no release.
+            Error::ReleaseNotFound => Self::NotOffered,
             Error::Io(_) => Self::Disk,
             _ => Self::Invalid,
         }

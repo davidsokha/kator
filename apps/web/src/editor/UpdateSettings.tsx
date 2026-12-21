@@ -8,7 +8,6 @@ import {
   LinkButton,
   Notice,
   Progress,
-  StatusBadge,
   SwitchField,
 } from '../ui/primitives.js';
 
@@ -18,6 +17,7 @@ const ERROR_KEYS: Record<UpdateErrorCode, MessageKey> = {
   disk: 'settings.update.error.disk',
   unavailable: 'settings.update.error.unavailable',
   rollback: 'settings.update.error.rollback',
+  notOffered: 'settings.update.error.notOffered',
 };
 
 const ACTIVITY_KEYS: Record<ServerActivityKind, MessageKey> = {
@@ -107,9 +107,6 @@ export function UpdateSettings({ update }: { readonly update: DesktopUpdate }) {
             {summary}
           </span>
         </div>
-        {status.testChannel ? (
-          <StatusBadge tone="info" label={t('settings.update.testChannel')} />
-        ) : null}
         {status.supported && status.version ? (
           <LinkButton
             href={`https://github.com/davidsokha/kator/releases/tag/v${version}`}
@@ -194,6 +191,17 @@ export function UpdateSettings({ update }: { readonly update: DesktopUpdate }) {
               checked={update.checkAtStartup}
               onChange={update.setCheckAtStartup}
             />
+          </div>
+          <div className="kator-settings__row">
+            <div className="kator-settings__row-copy">
+              <SwitchField
+                label={t('settings.update.testChannel')}
+                checked={status.testChannel}
+                disabled={['downloading', 'ready', 'installing'].includes(status.phase)}
+                onChange={update.setTestChannel}
+              />
+              <span className="kator-muted">{t('settings.update.testChannelHint')}</span>
+            </div>
           </div>
           <p className="kator-settings__hint">{t('settings.update.privacy')}</p>
         </>

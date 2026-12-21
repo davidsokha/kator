@@ -25,6 +25,7 @@
     "allow-update-download",
     "allow-update-cancel",
     "allow-update-install",
-    "allow-update-rollback"
+    "allow-update-rollback",
+    "allow-update-set-channel"
   ]
 }
