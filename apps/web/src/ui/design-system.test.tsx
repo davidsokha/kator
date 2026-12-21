@@ -369,6 +369,25 @@ describe('PR B normalized primitives and shared patterns', () => {
     expect(onSwitch).toHaveBeenCalledWith(true);
   });
 
+  it('connects a SwitchField description and toggles from its label', () => {
+    const onSwitch = vi.fn();
+    render(
+      <SwitchField
+        label="Download updates automatically"
+        description="Installs only when you restart."
+        checked={false}
+        onChange={onSwitch}
+      />,
+    );
+    const sw = screen.getByRole('switch', { name: 'Download updates automatically' });
+    const describedBy = sw.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(describedBy)?.textContent).toBe(
+      'Installs only when you restart.',
+    );
+    fireEvent.click(screen.getByText('Download updates automatically'));
+    expect(onSwitch).toHaveBeenCalledWith(true);
+  });
+
   it('renders increment tick marks and snaps typed values on RangeField with showTicks', () => {
     const onCommit = vi.fn();
     render(

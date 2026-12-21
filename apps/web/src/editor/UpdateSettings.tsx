@@ -29,7 +29,11 @@ const ACTIVITY_KEYS: Record<ServerActivityKind, MessageKey> = {
   models: 'settings.update.activity.models',
 };
 
-/** Settings → About → Updates. Every step waits for the user; nothing downloads on its own. */
+/**
+ * Settings → About → Updates. One status row says what is happening and holds the next step.
+ * Nothing downloads unless the user asks or turned on automatic updates; installing always waits
+ * for the user.
+ */
 export function UpdateSettings({ update }: { readonly update: DesktopUpdate }) {
   const { t, formatBytes } = useI18n();
   const { status, blockedBy } = update;
@@ -38,17 +42,25 @@ export function UpdateSettings({ update }: { readonly update: DesktopUpdate }) {
   const busy = ['checking', 'downloading', 'installing'].includes(status.phase);
   const version = status.version ?? '';
   const size = formatBytes(status.totalBytes);
+  const quietHint = previous
+    ? t('settings.update.updatedFrom', { version: previous.version })
+    : update.autoUpdate
+      ? t('settings.update.idleAuto')
+      : t('settings.update.idleHint');
 
-  const summary = !status.supported
-    ? t('settings.update.unsupported')
+  const [title, detail] = !status.supported
+    ? [t('settings.update.unsupported'), null]
     : {
-        idle: t('settings.update.idle'),
-        checking: t('settings.update.checking'),
-        current: t('settings.update.current'),
-        available: t('settings.update.available', { version, size }),
-        downloading: t('settings.update.downloading', { version }),
-        ready: t('settings.update.ready', { version }),
-        installing: t('settings.update.installing'),
+        idle: [t('settings.update.idle'), quietHint],
+        checking: [t('settings.update.checking'), null],
+        current: [t('settings.update.current'), previous ? quietHint : null],
+        available: [
+          t('settings.update.available', { version }),
+          t('settings.update.availableHint', { size }),
+        ],
+        downloading: [t('settings.update.downloading', { version }), null],
+        ready: [t('settings.update.ready', { version }), t('settings.update.readyHint')],
+        installing: [t('settings.update.installing'), null],
       }[status.phase];
 
   const action = {
@@ -98,47 +110,74 @@ export function UpdateSettings({ update }: { readonly update: DesktopUpdate }) {
   return (
     <div className="kator-settings__group">
       <h4 className="kator-settings__group-title">{t('settings.update.group')}</h4>
-      <div className="kator-settings__row">
-        <div className="kator-settings__row-copy">
-          <span className="kator-settings__row-label">
-            {t('settings.update.installed', { version: status.currentVersion })}
-          </span>
-          <span className="kator-muted" role="status">
-            {summary}
-          </span>
+      <div className="kator-settings__row kator-update__status">
+        <div className="kator-settings__row-copy kator-update__copy">
+          <div className="kator-settings__row-copy" role="status">
+            <span className="kator-settings__row-label">{title}</span>
+            {detail ? <span className="kator-muted">{detail}</span> : null}
+          </div>
+          {status.phase === 'downloading' ? (
+            <Progress
+              ariaLabel={t('settings.update.progress')}
+              label={t('settings.update.progressBytes', {
+                received: formatBytes(status.receivedBytes),
+                total: size,
+              })}
+              value={
+                status.totalBytes > 0 ? (status.receivedBytes / status.totalBytes) * 100 : null
+              }
+            />
+          ) : null}
+          {status.error ? <InlineError>{t(ERROR_KEYS[status.error])}</InlineError> : null}
+          {blockedBy.length > 0 ? (
+            <Notice tone="warning">
+              {t('settings.update.blocked', {
+                work: blockedBy.map((kind) => t(ACTIVITY_KEYS[kind])).join(', '),
+              })}
+            </Notice>
+          ) : null}
+          {status.replacesVoiceRuntime ? (
+            <Notice>{t('settings.update.voiceRuntime')}</Notice>
+          ) : null}
         </div>
-        {status.supported && status.version ? (
-          <LinkButton
-            href={`https://github.com/davidsokha/kator/releases/tag/v${version}`}
-            target="_blank"
-            rel="noreferrer"
-            size="sm"
-            variant="ghost"
-          >
-            {t('settings.update.notes')}
-          </LinkButton>
+        {status.supported ? (
+          <div className="kator-update__actions">
+            {status.version ? (
+              <LinkButton
+                href={`https://github.com/davidsokha/kator/releases/tag/v${version}`}
+                target="_blank"
+                rel="noreferrer"
+                size="sm"
+                variant="ghost"
+              >
+                {t('settings.update.notes')}
+              </LinkButton>
+            ) : null}
+            {action}
+          </div>
         ) : null}
-        {status.supported ? action : null}
       </div>
-      {status.phase === 'downloading' ? (
-        <Progress
-          ariaLabel={t('settings.update.progress')}
-          label={t('settings.update.progressBytes', {
-            received: formatBytes(status.receivedBytes),
-            total: size,
-          })}
-          value={status.totalBytes > 0 ? (status.receivedBytes / status.totalBytes) * 100 : null}
-        />
+      {status.supported ? (
+        <>
+          <div className="kator-settings__row">
+            <SwitchField
+              label={t('settings.update.auto')}
+              description={t('settings.update.autoHint')}
+              checked={update.autoUpdate}
+              onChange={update.setAutoUpdate}
+            />
+          </div>
+          <div className="kator-settings__row">
+            <SwitchField
+              label={t('settings.update.testChannel')}
+              description={t('settings.update.testChannelHint')}
+              checked={status.testChannel}
+              disabled={['downloading', 'ready', 'installing'].includes(status.phase)}
+              onChange={update.setTestChannel}
+            />
+          </div>
+        </>
       ) : null}
-      {status.error ? <InlineError>{t(ERROR_KEYS[status.error])}</InlineError> : null}
-      {blockedBy.length > 0 ? (
-        <Notice tone="warning">
-          {t('settings.update.blocked', {
-            work: blockedBy.map((kind) => t(ACTIVITY_KEYS[kind])).join(', '),
-          })}
-        </Notice>
-      ) : null}
-      {status.replacesVoiceRuntime ? <Notice>{t('settings.update.voiceRuntime')}</Notice> : null}
       {previous ? (
         <div className="kator-settings__row">
           <div className="kator-settings__row-copy">
@@ -157,7 +196,7 @@ export function UpdateSettings({ update }: { readonly update: DesktopUpdate }) {
             </span>
           </div>
           {!previous.canReadData ? null : confirmGoBack ? (
-            <>
+            <div className="kator-update__actions">
               <Button size="sm" variant="ghost" onClick={() => setConfirmGoBack(false)}>
                 {t('settings.update.cancel')}
               </Button>
@@ -170,7 +209,7 @@ export function UpdateSettings({ update }: { readonly update: DesktopUpdate }) {
               >
                 {t('settings.update.goBackRestart')}
               </Button>
-            </>
+            </div>
           ) : (
             <Button
               size="sm"
@@ -182,29 +221,6 @@ export function UpdateSettings({ update }: { readonly update: DesktopUpdate }) {
             </Button>
           )}
         </div>
-      ) : null}
-      {status.supported ? (
-        <>
-          <div className="kator-settings__row">
-            <SwitchField
-              label={t('settings.update.atStartup')}
-              checked={update.checkAtStartup}
-              onChange={update.setCheckAtStartup}
-            />
-          </div>
-          <div className="kator-settings__row">
-            <div className="kator-settings__row-copy">
-              <SwitchField
-                label={t('settings.update.testChannel')}
-                checked={status.testChannel}
-                disabled={['downloading', 'ready', 'installing'].includes(status.phase)}
-                onChange={update.setTestChannel}
-              />
-              <span className="kator-muted">{t('settings.update.testChannelHint')}</span>
-            </div>
-          </div>
-          <p className="kator-settings__hint">{t('settings.update.privacy')}</p>
-        </>
       ) : null}
     </div>
   );

@@ -125,6 +125,12 @@ export function FormsPage() {
         <div className="kator-gallery__row">
           <CheckField label="Preserve audio sync" checked={checked} onChange={setChecked} />
           <SwitchField label="Auto-duck music" checked={switched} onChange={setSwitched} />
+          <SwitchField
+            label="Download updates automatically"
+            description="With a description, the switch moves to the end of the row."
+            checked={switched}
+            onChange={setSwitched}
+          />
         </div>
       </section>
     </div>

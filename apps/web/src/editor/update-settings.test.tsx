@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  UPDATE_CHECK_STORAGE_KEY,
-  useDesktopUpdate,
-  type UpdateStatus,
-} from '../desktop-update.js';
+import { AUTO_UPDATE_STORAGE_KEY, useDesktopUpdate, type UpdateStatus } from '../desktop-update.js';
 import { UpdateSettings } from './UpdateSettings.js';
 
 const IDLE: UpdateStatus = {
@@ -85,18 +81,47 @@ describe('UpdateSettings', () => {
     expect(shell.calls).toEqual(['update_status', 'update_check']);
   });
 
-  it('checks at startup only after the user turns it on, and never downloads by itself', async () => {
-    const first = fakeShell({ update_status: IDLE });
+  it('downloads by itself only after the user turns on automatic updates', async () => {
+    const downloading: UpdateStatus = { ...AVAILABLE, phase: 'downloading' };
+    const first = fakeShell({
+      update_status: IDLE,
+      update_check: AVAILABLE,
+      update_download: downloading,
+    });
     render(<Harness />);
-    fireEvent.click(await screen.findByRole('switch', { name: /when Kator starts/ }));
-    expect(window.localStorage.getItem(UPDATE_CHECK_STORAGE_KEY)).toBe('true');
-    expect(first.calls).toEqual(['update_status']);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Download updates automatically' }));
+    expect(window.localStorage.getItem(AUTO_UPDATE_STORAGE_KEY)).toBe('true');
+    await vi.waitFor(() =>
+      expect(first.calls).toEqual(['update_status', 'update_check', 'update_download']),
+    );
+    // Installing still waits for the user.
+    first.push({ ...AVAILABLE, phase: 'ready' });
+    await button('Restart to update');
+    expect(first.calls).not.toContain('update_install');
     cleanup();
 
-    const second = fakeShell({ update_status: IDLE, update_check: AVAILABLE });
+    const second = fakeShell({
+      update_status: IDLE,
+      update_check: AVAILABLE,
+      update_download: downloading,
+    });
     render(<Harness />);
+    await vi.waitFor(() =>
+      expect(second.calls).toEqual(['update_status', 'update_check', 'update_download']),
+    );
+  });
+
+  it('does not retry an automatic download that failed or was cancelled', async () => {
+    window.localStorage.setItem(AUTO_UPDATE_STORAGE_KEY, 'true');
+    const shell = fakeShell({
+      update_status: AVAILABLE,
+      update_download: { ...AVAILABLE, error: 'network' },
+    });
+    render(<Harness />);
+    await screen.findByRole('alert');
+    shell.push(AVAILABLE);
     await button('Download');
-    expect(second.calls).toEqual(['update_status', 'update_check']);
+    expect(shell.calls.filter((call) => call === 'update_download')).toHaveLength(1);
   });
 
   it('shows real progress and can be cancelled', async () => {

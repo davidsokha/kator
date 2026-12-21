@@ -31,8 +31,9 @@ export interface DesktopUpdate {
   readonly status: UpdateStatus;
   /** Running work that stopped the last restart. */
   readonly blockedBy: readonly ServerActivityKind[];
-  readonly checkAtStartup: boolean;
-  readonly setCheckAtStartup: (enabled: boolean) => void;
+  /** Check at startup and download by itself; installing still waits for the user. */
+  readonly autoUpdate: boolean;
+  readonly setAutoUpdate: (enabled: boolean) => void;
   /** Switches to test versions, which arrive before everyone gets them. */
   readonly setTestChannel: (enabled: boolean) => void;
   readonly check: () => void;
@@ -42,21 +43,25 @@ export interface DesktopUpdate {
   readonly goBack: () => void;
 }
 
-export const UPDATE_CHECK_STORAGE_KEY = 'kator.settings.checkForUpdates';
+/**
+ * A new key, because the old one (`kator.settings.checkForUpdates`) only allowed a check: turning
+ * that on was not consent to downloads.
+ */
+export const AUTO_UPDATE_STORAGE_KEY = 'kator.settings.autoUpdate';
 const UPDATE_EVENT = 'kator://update';
 
 /** Off unless the user turned it on: Kator makes no unrequested network calls. */
-export function readCheckAtStartup(): boolean {
+export function readAutoUpdate(): boolean {
   try {
-    return window.localStorage.getItem(UPDATE_CHECK_STORAGE_KEY) === 'true';
+    return window.localStorage.getItem(AUTO_UPDATE_STORAGE_KEY) === 'true';
   } catch {
     return false;
   }
 }
 
-function writeCheckAtStartup(enabled: boolean): void {
+function writeAutoUpdate(enabled: boolean): void {
   try {
-    window.localStorage.setItem(UPDATE_CHECK_STORAGE_KEY, String(enabled));
+    window.localStorage.setItem(AUTO_UPDATE_STORAGE_KEY, String(enabled));
   } catch {
     // The choice still applies until Kator closes.
   }
@@ -76,8 +81,10 @@ function isUpdateStatus(value: unknown): value is UpdateStatus {
 export function useDesktopUpdate(): DesktopUpdate | null {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [blockedBy, setBlockedBy] = useState<readonly ServerActivityKind[]>([]);
-  const [checkAtStartup, setCheckAtStartupState] = useState(readCheckAtStartup);
+  const [autoUpdate, setAutoUpdateState] = useState(readAutoUpdate);
   const checkedAtStartup = useRef(false);
+  /** Versions already downloaded automatically, so a failure or a cancel is not retried. */
+  const autoDownloaded = useRef(new Set<string>());
 
   const run = useCallback(async (command: string, args?: Record<string, unknown>) => {
     const bridge = getDesktopBridge();
@@ -111,7 +118,7 @@ export function useDesktopUpdate(): DesktopUpdate | null {
         const initial = await bridge.invoke<unknown>('update_status');
         if (!active || !isUpdateStatus(initial)) return;
         setStatus(initial);
-        if (initial.supported && initial.phase === 'idle' && readCheckAtStartup()) {
+        if (initial.supported && initial.phase === 'idle' && readAutoUpdate()) {
           if (checkedAtStartup.current) return;
           checkedAtStartup.current = true;
           await run('update_check');
@@ -126,14 +133,24 @@ export function useDesktopUpdate(): DesktopUpdate | null {
     };
   }, [run]);
 
+  // With automatic updates on, a found update downloads at once; only the restart waits.
+  const foundVersion =
+    status?.supported && status.phase === 'available' && !status.error ? status.version : null;
+  useEffect(() => {
+    if (!autoUpdate || !foundVersion || autoDownloaded.current.has(foundVersion)) return;
+    autoDownloaded.current.add(foundVersion);
+    void run('update_download');
+  }, [autoUpdate, foundVersion, run]);
+
   if (!status) return null;
   return {
     status,
     blockedBy,
-    checkAtStartup,
-    setCheckAtStartup: (enabled) => {
-      writeCheckAtStartup(enabled);
-      setCheckAtStartupState(enabled);
+    autoUpdate,
+    setAutoUpdate: (enabled) => {
+      writeAutoUpdate(enabled);
+      setAutoUpdateState(enabled);
+      if (enabled && status.supported && status.phase === 'idle') void run('update_check');
     },
     setTestChannel: (enabled) => void run('update_set_channel', { test: enabled }),
     check: () => void run('update_check'),
