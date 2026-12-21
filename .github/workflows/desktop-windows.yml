@@ -23,6 +23,7 @@ on:
       - 'scripts/stage-installer.mjs'
       - 'scripts/pack-tools.mjs'
       - 'scripts/release-files.mjs'
+      - 'scripts/rust-programs.mjs'
       - 'scripts/native-build.mjs'
       - 'scripts/windows-cache-keys.mjs'
       - 'scripts/*.patch'

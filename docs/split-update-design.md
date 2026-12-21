@@ -110,9 +110,9 @@ The first release builds took about 24 minutes. Most of that repeated work whose
 - **The full installer carries the component archives** that updates download, instead of the loose files. Nothing is compressed twice. Before changing the installed version, the installer unpacks them with the app's own verified unpacker (`kator-desktop.exe --install-tools`). A damaged archive or full disk stops the installation and leaves the old version working.
 - **Archives are kept while a tool is the same.** Each one is checked against the tool's contents before it is used again.
 - **The app and the desktop program build at the same time** (`scripts/stage-installer.mjs`).
-- **Voice programs, compiled Rust libraries and archives are reused** from earlier release runs (`scripts/release-cache.mjs`).
+- **Voice programs, the four Rust helper programs, the desktop program's libraries and archives are reused** from earlier release runs (`scripts/release-cache.mjs`).
 
-Releases do not use GitHub's shared cache, because other workflows can write to it. They accept only an artifact from a successful, manually started run of `release-windows.yml` on `main`. These expire after 90 days, which forces a full rebuild. Kator's own code is compiled for every release.
+Releases do not use GitHub's shared cache, because other workflows can write to it. They accept only an artifact from a successful, manually started run of `release-windows.yml` on `main`. These expire after 90 days, which forces a full rebuild. A helper program is compiled again when any file in its crate or its compiler version changes. The app and the desktop program are compiled for every release.
 
 ## Publishing a release
 

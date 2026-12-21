@@ -3,40 +3,38 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUNTIME_TARGETS } from './runtime-pins.mjs';
+import { RUST_PROGRAMS_DIR, rustProgramInputs } from './rust-programs.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pins = RUNTIME_TARGETS['win32-x64'];
-const crateDirs = [
-  'apps/desktop/src-tauri',
-  pins.ocrWorker.crateDir,
-  pins.speechWorker.crateDir,
-  pins.separationWorker.crateDir,
-  pins.providerSandbox.crateDir,
-];
+const desktopDir = 'apps/desktop/src-tauri';
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const read = (file) => fs.readFileSync(path.join(repoRoot, file), 'utf8').replaceAll('\r\n', '\n');
 
 /**
  * Slow build results worth keeping between runs. Each is checked when it is used: voice programs
- * by their inputs and file digests, tool archives by their contents, and Rust libraries by Cargo.
+ * and helper programs by their inputs and file digests, tool archives by their contents, and the
+ * desktop program's libraries by Cargo.
  */
 export const BUILD_CACHE_PATHS = [
   'build/runtime-deps/win32-x64/tools/whisper',
   'build/runtime-deps/win32-x64/tools/voxpocket',
   'build/tool-archives',
-  ...crateDirs.map((directory) => `${directory}/target/release/build`),
+  `build/runtime-deps/win32-x64/${RUST_PROGRAMS_DIR}`,
+  `${desktopDir}/target/release/build`,
 ];
 
-/** Changes when any of them has to be built again. Kator's own code does not count. */
+/** Changes when any of them has to be built again. The desktop program itself does not count. */
 export function buildCacheKey() {
   const { ocrWorker, speechWorker, separationWorker, providerSandbox, ...tools } = pins;
   return sha256(
     JSON.stringify([
       tools,
-      [ocrWorker, speechWorker, separationWorker, providerSandbox],
-      crateDirs.map((directory) =>
-        read(`${directory}/Cargo.lock`).replace(/(name = "kator-.*"\nversion = ).*/g, '$1'),
+      [ocrWorker, speechWorker, separationWorker, providerSandbox].map((pin) =>
+        rustProgramInputs(path.join(repoRoot, pin.crateDir), pin),
       ),
+      // Without Kator's own version, which changes in every release.
+      read(`${desktopDir}/Cargo.lock`).replace(/(name = "kator-.*"\nversion = ).*/g, '$1'),
       [
         'scripts/build-whisper-runtime.mjs',
         'scripts/build-voxpocket-runtime.mjs',
