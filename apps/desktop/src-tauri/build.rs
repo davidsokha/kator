@@ -17,6 +17,7 @@ fn main() {
             "update_cancel",
             "update_install",
             "update_rollback",
+            "update_set_channel",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

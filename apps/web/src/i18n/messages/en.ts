@@ -1126,7 +1126,9 @@ export const EN_MESSAGES = {
   'settings.update.restart': 'Restart to update',
   'settings.update.notes': 'Release notes',
   'settings.update.headerAction': 'Update available',
-  'settings.update.testChannel': 'Test channel',
+  'settings.update.testChannel': 'Get test versions early',
+  'settings.update.testChannelHint':
+    'Test versions arrive before everyone gets them and may have problems. You can go back after an update.',
   'settings.update.progress': 'Update download',
   'settings.update.progressBytes': '{received} of {total}',
   'settings.update.blocked': 'Finish or stop this first: {work}.',
@@ -1151,6 +1153,7 @@ export const EN_MESSAGES = {
   'settings.update.error.disk': 'Could not save the update. Check free disk space and try again.',
   'settings.update.error.unavailable': 'Could not confirm that all work is finished. Try again.',
   'settings.update.error.rollback': 'Could not go back. Kator is still on this version.',
+  'settings.update.error.notOffered': 'GitHub has no update for this channel yet. Try again later.',
   'settings.update.activity.export': 'export',
   'settings.update.activity.agent': 'agent chat',
   'settings.update.activity.dubbing': 'dubbing',

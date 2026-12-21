@@ -61,7 +61,7 @@ Cancelling or failing before step 5 leaves the installed version untouched.
 
 `apps/desktop/src-tauri/src/updater.rs` owns the state and `update_files.rs` handles the tools. **Settings → About → Updates** shows them. A header button appears once a check finds an update. Before restarting, the shell asks the local server for running work (`GET /api/activity`) and refuses if there is any, or if the server does not answer.
 
-Testers set the environment variable `KATOR_UPDATE_CHANNEL=test` to use the test feed. Debug builds also accept a local feed and key, which `node tools/benchmarks/split-update/update-e2e.mjs` uses to update a throwaway installation from start to finish.
+Testers turn on **Get test versions early** in Settings → About → Updates to use the test feed. Kator remembers the choice in its update folder, and the environment variable `KATOR_UPDATE_CHANNEL=test` also selects it. A channel with no release yet makes GitHub answer 404, which Kator reports as no update for that channel instead of a connection problem. Debug builds also accept a local feed and key, which `node tools/benchmarks/split-update/update-e2e.mjs` uses to update a throwaway installation from start to finish.
 
 ### Recovery
 
@@ -121,7 +121,7 @@ Each release still needs the owner's authorization under the [release policy](12
 1. Raise the version in `tauri.conf.json` and `Cargo.toml`, and merge to `main`.
 2. Run **Draft Windows release** on `main`. It builds, signs, installs and updates on the runner, then saves a draft. [Slow build results](#build-time) come from earlier release runs; select **clean** to build everything again. The files are also a workflow artifact for 3 days, which signed-in GitHub users can download.
 3. Review the draft and publish it as a pre-release. **Offer update** then downloads and verifies every file and updates the `updater-test` feed.
-4. Test the update on a PC that uses the test channel.
+4. Test the update on a PC with **Get test versions early** turned on.
 5. Run **Offer update** on `main` with the tag. It verifies again and updates the `updater` feed for everyone, using the same files that were tested.
 
 Only the signing command can read the key. Both channels refuse an older version. Keep published releases, because later feeds point to their component archives.

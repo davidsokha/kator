@@ -94,7 +94,8 @@ pub fn run() {
             updater::update_download,
             updater::update_cancel,
             updater::update_install,
-            updater::update_rollback
+            updater::update_rollback,
+            updater::update_set_channel
         ])
         .setup(|app| {
             let state_dir = resolve_state_dir(app).map_err(io::Error::other)?;

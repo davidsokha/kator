@@ -23,6 +23,8 @@ pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(30);
 const PUBLIC_KEY: &str = include_str!("../update-key.pub");
 /// Left in the work folder when going back failed, for the next start to report.
 const ROLLBACK_FAILED_FILE: &str = "rollback-failed";
+/// Present in the work folder while the user has chosen the test channel in Settings.
+const TEST_CHANNEL_FILE: &str = "test-channel";
 const STATUS_EVENT: &str = "kator://update";
 const VOICE_RUNTIME_PREFIX: &str = "workers-voxpocket-";
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
@@ -104,13 +106,14 @@ impl UpdaterState {
             })
         });
         let rollback_failed = fs::remove_file(work_dir.join(ROLLBACK_FAILED_FILE)).is_ok();
+        let test_channel = uses_test_channel(&work_dir);
         Self {
             work_dir,
             inner: Mutex::new(Inner {
                 status: UpdateStatus {
                     supported: installation.is_some(),
                     current_version: app.package_info().version.to_string(),
-                    test_channel: uses_test_channel(),
+                    test_channel,
                     phase: Phase::Idle,
                     version: None,
                     total_bytes: 0,
@@ -171,9 +174,23 @@ fn voice_runtime(folders: &[String]) -> Option<&String> {
         .find(|folder| folder.starts_with(VOICE_RUNTIME_PREFIX))
 }
 
-/// Testers set `KATOR_UPDATE_CHANNEL=test` to receive a release before everyone else.
-fn uses_test_channel() -> bool {
-    std::env::var("KATOR_UPDATE_CHANNEL").is_ok_and(|value| value == "test")
+/// Testers receive a release before everyone else. They choose it in Settings, or set
+/// `KATOR_UPDATE_CHANNEL=test`.
+fn uses_test_channel(work_dir: &Path) -> bool {
+    work_dir.join(TEST_CHANNEL_FILE).is_file()
+        || std::env::var("KATOR_UPDATE_CHANNEL").is_ok_and(|value| value == "test")
+}
+
+/// Saves the channel choice for later starts.
+fn save_test_channel(work_dir: &Path, enabled: bool) -> Result<(), UpdateError> {
+    let path = work_dir.join(TEST_CHANNEL_FILE);
+    if enabled {
+        fs::create_dir_all(work_dir)?;
+        fs::write(path, b"")?;
+    } else if path.exists() {
+        fs::remove_file(path)?;
+    }
+    Ok(())
 }
 
 /// Debug builds can point at a local feed with its own key. Release builds have no override.
@@ -185,9 +202,9 @@ fn debug_override(name: &str) -> Option<String> {
     }
 }
 
-fn feed_url() -> String {
+fn feed_url(test_channel: bool) -> String {
     debug_override("KATOR_UPDATE_FEED_URL").unwrap_or_else(|| {
-        let channel = if uses_test_channel() {
+        let channel = if test_channel {
             "updater-test"
         } else {
             "updater"
@@ -196,8 +213,10 @@ fn feed_url() -> String {
     })
 }
 
-async fn find_update(app: &AppHandle) -> Result<Option<Update>, UpdateError> {
-    let endpoint: Url = feed_url().parse().map_err(|_| UpdateError::Invalid)?;
+async fn find_update(app: &AppHandle, test_channel: bool) -> Result<Option<Update>, UpdateError> {
+    let endpoint: Url = feed_url(test_channel)
+        .parse()
+        .map_err(|_| UpdateError::Invalid)?;
     let key = debug_override("KATOR_UPDATE_PUBLIC_KEY").unwrap_or_else(|| PUBLIC_KEY.to_owned());
     let handle = app.clone();
     let update = app
@@ -258,7 +277,7 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateStatus, ()> {
     let Some(task) = task else {
         return Ok(status);
     };
-    let found = match find_update(&app).await {
+    let found = match find_update(&app, status.test_channel).await {
         Ok(Some(update)) => feed_components(&update.raw_json).map(|all| Some((update, all))),
         Ok(None) => Ok(None),
         Err(error) => Err(error),
@@ -332,6 +351,37 @@ pub fn update_download(app: AppHandle) -> UpdateStatus {
                 }
             });
         }));
+    })
+}
+
+/// Switches between the test channel and the channel for everyone. Allowed only while nothing is
+/// downloading or waiting to install; a found update is forgotten, because it came from the other
+/// channel.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)]
+pub fn update_set_channel(app: AppHandle, test: bool) -> UpdateStatus {
+    let state = app.state::<UpdaterState>();
+    state.change(&app, |inner| {
+        if inner.status.test_channel == test
+            || !matches!(
+                inner.status.phase,
+                Phase::Idle | Phase::Current | Phase::Available | Phase::Checking
+            )
+        {
+            return;
+        }
+        begin_task(inner, Phase::Idle);
+        inner.update = None;
+        inner.installer = None;
+        inner.missing.clear();
+        inner.status.version = None;
+        inner.status.total_bytes = 0;
+        inner.status.received_bytes = 0;
+        inner.status.replaces_voice_runtime = false;
+        match save_test_channel(&state.work_dir, test) {
+            Ok(()) => inner.status.test_channel = test,
+            Err(error) => inner.status.error = Some(error),
+        }
     })
 }
 
@@ -533,5 +583,30 @@ pub fn clean_up(app: &AppHandle) {
             .map(|previous| previous.folders)
             .unwrap_or_default();
         clean_up_at(installation, &state.work_dir, &version, &previous);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembers_the_test_channel_choice() {
+        if std::env::var_os("KATOR_UPDATE_CHANNEL").is_some() {
+            return;
+        }
+        let work_dir =
+            std::env::temp_dir().join(format!("kator-update-channel-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&work_dir);
+        assert!(!uses_test_channel(&work_dir));
+        // Turning it off when it was never on is not an error.
+        save_test_channel(&work_dir, false).unwrap();
+        save_test_channel(&work_dir, true).unwrap();
+        assert!(uses_test_channel(&work_dir));
+        assert!(feed_url(true).ends_with("/updater-test/latest.json"));
+        save_test_channel(&work_dir, false).unwrap();
+        assert!(!uses_test_channel(&work_dir));
+        assert!(feed_url(false).ends_with("/updater/latest.json"));
+        fs::remove_dir_all(&work_dir).unwrap();
     }
 }

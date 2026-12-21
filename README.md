@@ -88,7 +88,7 @@ pnpm desktop:test
 pnpm verify:desktop
 ```
 
-To build the experimental Windows x64 NSIS installer (`apps/desktop/src-tauri/target/release/bundle/nsis/Kator_0.1.0-alpha.1_x64-setup.exe`):
+To build the experimental Windows x64 NSIS installer (`apps/desktop/src-tauri/target/release/bundle/nsis/Kator_0.1.0-alpha.2_x64-setup.exe`):
 
 ```sh
 pnpm desktop:installer
@@ -96,7 +96,7 @@ pnpm desktop:installer
 
 Windows installer CI runs on desktop, native runtime, packaging and build configuration changes. Editor styling, component tests and ordinary server logic use the normal workspace checks. The workflow caches the pinned tools and slow build results (Whisper, VoxPocket, Rust helper programs, desktop libraries and tool archives) and verifies restored outputs. Use **Desktop Windows installer → Run workflow** for an installer from any revision. Leave **Bypass native caches** enabled for clean qualification. Version tags always bypass native caches.
 
-The installer places the app in `runtime/` and its third-party tools in `kator-components/` beside the executable, and installs per-user without requiring Node.js, pnpm, Rust, Git or FFmpeg on the machine. It is an experimental, unsigned internal build: Gate 6, signing, Defender behavior and the final license/SBOM review remain release prerequisites, and no release or update feed is published yet. The installed app can check for updates in **Settings → About → Updates**; it never checks or downloads on its own unless the user turns on the startup check. Uninstalling removes installed application files and leaves user project folders untouched.
+The installer places the app in `runtime/` and its third-party tools in `kator-components/` beside the executable, and installs per-user without requiring Node.js, pnpm, Rust, Git or FFmpeg on the machine. It is an experimental, unsigned internal build: Gate 6, signing, Defender behavior and the final license/SBOM review remain release prerequisites. Version 0.1.0-alpha.1 is published as a pre-release and offered only on the test update channel. The installed app can check for updates in **Settings → About → Updates**; it never checks or downloads on its own unless the user turns on the startup check. Testers turn on **Get test versions early** there to receive the test channel. Uninstalling removes installed application files and leaves user project folders untouched.
 
 Run the production-served browser smoke test against the built editor with:
 

@@ -1102,7 +1102,9 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.update.restart': 'ចាប់ផ្ដើមឡើងវិញដើម្បីធ្វើបច្ចុប្បន្នភាព',
   'settings.update.notes': 'កំណត់ចំណាំកំណែ',
   'settings.update.headerAction': 'មានបច្ចុប្បន្នភាព',
-  'settings.update.testChannel': 'ឆានែលសាកល្បង',
+  'settings.update.testChannel': 'ទទួលកំណែសាកល្បងមុនគេ',
+  'settings.update.testChannelHint':
+    'កំណែសាកល្បងមកដល់មុនអ្នកផ្សេង ហើយអាចមានបញ្ហា។ អ្នកអាចត្រឡប់ទៅកំណែមុនវិញបាន ក្រោយពេលធ្វើបច្ចុប្បន្នភាព។',
   'settings.update.progress': 'ការទាញយកបច្ចុប្បន្នភាព',
   'settings.update.progressBytes': '{received} នៃ {total}',
   'settings.update.blocked': 'សូមបញ្ចប់ ឬបញ្ឈប់ការងារនេះជាមុនសិន៖ {work}។',
@@ -1125,6 +1127,8 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.update.error.disk': 'មិនអាចរក្សាទុកបច្ចុប្បន្នភាពបានទេ។ សូមពិនិត្យទំហំថាសទំនេរ រួចព្យាយាមម្ដងទៀត។',
   'settings.update.error.unavailable': 'មិនអាចបញ្ជាក់ថាការងារទាំងអស់បានបញ្ចប់ទេ។ សូមព្យាយាមម្ដងទៀត។',
   'settings.update.error.rollback': 'មិនអាចត្រឡប់ទៅកំណែមុនបានទេ។ Kator នៅប្រើកំណែនេះដដែល។',
+  'settings.update.error.notOffered':
+    'GitHub មិនទាន់មានបច្ចុប្បន្នភាពសម្រាប់ឆានែលនេះនៅឡើយទេ។ សូមព្យាយាមម្ដងទៀតពេលក្រោយ។',
   'settings.update.activity.export': 'ការនាំចេញ',
   'settings.update.activity.agent': 'ការជជែកជាមួយភ្នាក់ងារ',
   'settings.update.activity.dubbing': 'ការបញ្ចូលសំឡេង',
