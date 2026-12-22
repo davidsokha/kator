@@ -26,11 +26,12 @@ export const BUILD_CACHE_PATHS = [
 
 /** Changes when any of them has to be built again. The desktop program itself does not count. */
 export function buildCacheKey() {
-  const { ocrWorker, speechWorker, separationWorker, providerSandbox, ...tools } = pins;
+  const { ocrWorker, speechWorker, separationWorker, kramaWorker, providerSandbox, ...tools } =
+    pins;
   return sha256(
     JSON.stringify([
       tools,
-      [ocrWorker, speechWorker, separationWorker, providerSandbox].map((pin) =>
+      [ocrWorker, speechWorker, separationWorker, kramaWorker, providerSandbox].map((pin) =>
         rustProgramInputs(path.join(repoRoot, pin.crateDir), pin),
       ),
       // Without Kator's own version, which changes in every release.

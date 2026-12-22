@@ -28,6 +28,7 @@ import {
   LinkButton,
   Modal,
   Notice,
+  Progress,
   SearchField,
   Segmented,
   Select,
@@ -44,8 +45,10 @@ export type SettingsSectionId = 'general' | 'agents' | 'local-ai' | 'about';
 
 /** Server-backed model management actions surfaced in Settings → Local AI. */
 export interface LocalAiApi {
+  readonly kramaReady?: () => Promise<boolean | undefined>;
   readonly list: () => Promise<LocalModelsResponse>;
   readonly downloadModel?: (modelId: string) => Promise<LocalModelsResponse>;
+  readonly cancelDownload?: (modelId: string) => Promise<LocalModelsResponse>;
   readonly importPackage: (modelId: string, sourceDir: string) => Promise<LocalModelsResponse>;
   readonly verify: (modelId: string) => Promise<LocalModelsResponse>;
   readonly remove: (modelId: string) => Promise<LocalModelsResponse>;
@@ -146,11 +149,6 @@ export interface SettingsDialogProps {
   readonly desktopUpdate?: DesktopUpdate | null | undefined;
 }
 
-function modelSizeLabel(bytes: number): string {
-  const mib = bytes / (1024 * 1024);
-  return mib >= 1024 ? `${(mib / 1024).toFixed(2)} GiB` : `${mib.toFixed(2)} MiB`;
-}
-
 function modelErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error) {
     return error.message.replace(/^[A-Z_]+:\s*/, '');
@@ -189,11 +187,15 @@ export function SettingsDialog({
   const [search, setSearch] = useState('');
   const contentRef = useRef<HTMLDivElement>(null);
 
+  const [kramaReady, setKramaReady] = useState<boolean>();
   const [localModels, setLocalModels] = useState<LocalModelsResponse | null>(null);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [modelsNotice, setModelsNotice] = useState<string | null>(null);
   const [modelBusy, setModelBusy] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [cancelRequested, setCancelRequested] = useState(false);
+  const downloadingRef = useRef<string | null>(null);
   const [importPicking, setImportPicking] = useState<string | null>(null);
   const [importTarget, setImportTarget] = useState<LocalModelPackage | null>(null);
   const [importFolder, setImportFolder] = useState<string | null>(null);
@@ -216,7 +218,12 @@ export function SettingsDialog({
     setModelsLoading(true);
     setModelsError(null);
     try {
-      setLocalModels(await localAiApi.list());
+      const [models, ready] = await Promise.all([
+        localAiApi.list(),
+        localAiApi.kramaReady?.().catch(() => undefined),
+      ]);
+      setKramaReady(ready);
+      setLocalModels(models);
     } catch (err) {
       setModelsError(modelErrorMessage(err, t('settings.localAi.genericError')));
     } finally {
@@ -235,18 +242,66 @@ export function SettingsDialog({
     modelId: string,
     action: () => Promise<LocalModelsResponse>,
     successMessage: string,
+    download = false,
   ) {
     if (!localAiApi) return;
     setModelBusy(modelId);
     setModelsError(null);
     setModelsNotice(null);
+    if (download) {
+      downloadingRef.current = modelId;
+      setDownloadingId(modelId);
+      setCancelRequested(false);
+    }
     try {
-      setLocalModels(await action());
+      const result = await action();
+      downloadingRef.current = null;
+      if (modelId === 'krama-km')
+        setKramaReady(await localAiApi.kramaReady?.().catch(() => undefined));
+      setLocalModels(result);
       setModelsNotice(successMessage);
     } catch (err) {
-      setModelsError(modelErrorMessage(err, t('settings.localAi.genericError')));
+      downloadingRef.current = null;
+      const message = modelErrorMessage(err, t('settings.localAi.genericError'));
+      if (err instanceof Error && err.message.startsWith('MODEL_CANCELLED')) {
+        setModelsNotice(message);
+        void localAiApi
+          .list()
+          .then(setLocalModels)
+          .catch(() => undefined);
+      } else setModelsError(message);
     } finally {
+      downloadingRef.current = null;
+      setDownloadingId(null);
       setModelBusy(null);
+    }
+  }
+
+  // Measured progress: poll the server's byte count while a download request is open.
+  useEffect(() => {
+    if (!downloadingId || !localAiApi) return;
+    let stopped = false;
+    const timer = window.setInterval(() => {
+      void localAiApi
+        .list()
+        .then((result) => {
+          if (!stopped && downloadingRef.current === downloadingId) setLocalModels(result);
+        })
+        .catch(() => undefined);
+    }, 750);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [downloadingId, localAiApi]);
+
+  async function cancelDownload(modelId: string) {
+    if (!localAiApi?.cancelDownload) return;
+    setCancelRequested(true);
+    try {
+      await localAiApi.cancelDownload(modelId);
+    } catch {
+      setCancelRequested(false);
     }
   }
 
@@ -774,6 +829,32 @@ export function SettingsDialog({
                       {t('settings.localAi.modelsGroup')}
                     </h4>
                     <div className="kator-local-models">
+                      {kramaReady !== undefined &&
+                        !localModels.models.some((m) => m.package.id === 'krama-km') && (
+                          <div className="kator-local-model" data-model-id="krama-preview">
+                            <div className="kator-local-model__copy">
+                              <div className="kator-local-model__title">
+                                <span className="kator-settings__row-label">
+                                  {t('settings.localAi.krama')}
+                                </span>
+                                <StatusBadge
+                                  tone={kramaReady ? 'success' : 'warning'}
+                                  label={
+                                    kramaReady
+                                      ? t('settings.localAi.kramaReady')
+                                      : t('settings.localAi.status.unavailable')
+                                  }
+                                />
+                              </div>
+                              <span className="kator-local-model__meta">
+                                {t('transcript.krama.preview')} ·{' '}
+                                {kramaReady
+                                  ? t('settings.localAi.kramaUsage')
+                                  : t('transcript.krama.missing')}
+                              </span>
+                            </div>
+                          </div>
+                        )}
                       {localModels.models.map((status) => {
                         const pkg = status.package;
                         const installed = status.state === 'installed';
@@ -792,7 +873,11 @@ export function SettingsDialog({
                           >
                             <div className="kator-local-model__copy">
                               <div className="kator-local-model__title">
-                                <span className="kator-settings__row-label">{pkg.capability}</span>
+                                <span className="kator-settings__row-label">
+                                  {pkg.id === 'krama-km'
+                                    ? t('settings.localAi.krama')
+                                    : pkg.capability}
+                                </span>
                                 {installed ? (
                                   <StatusBadge
                                     tone="success"
@@ -833,6 +918,13 @@ export function SettingsDialog({
                                 {pkg.license}
                                 {pkg.licenseNote ? ` · ${pkg.licenseNote}` : ''}
                               </span>
+                              {pkg.id === 'krama-km' && (
+                                <span className="kator-settings__hint">
+                                  {installed && kramaReady === false
+                                    ? t('transcript.krama.missing')
+                                    : t('settings.localAi.kramaUsage')}
+                                </span>
+                              )}
                               {pkg.distribution === 'unresolved' ? (
                                 <span className="kator-settings__hint">
                                   {t('settings.localAi.unresolvedRights')}
@@ -848,7 +940,37 @@ export function SettingsDialog({
                                   {status.problem}
                                 </span>
                               ) : null}
-                              {busy ? (
+                              {busy && downloadingId === pkg.id ? (
+                                <div className="kator-local-model__progress">
+                                  {status.activity?.phase === 'downloading' ? (
+                                    <Progress
+                                      ariaLabel={t('settings.localAi.downloadingAria', {
+                                        model: pkg.model,
+                                      })}
+                                      label={t('settings.localAi.downloadProgress', {
+                                        received: formatDiskBytes(status.activity.receivedBytes),
+                                        total: formatDiskBytes(status.activity.totalBytes),
+                                      })}
+                                      value={
+                                        (100 * status.activity.receivedBytes) /
+                                        Math.max(1, status.activity.totalBytes)
+                                      }
+                                    />
+                                  ) : (
+                                    <Progress
+                                      ariaLabel={t('settings.localAi.downloadingAria', {
+                                        model: pkg.model,
+                                      })}
+                                      label={
+                                        status.activity?.phase === 'verifying'
+                                          ? t('settings.localAi.verifyingDownload')
+                                          : t('settings.localAi.startingDownload')
+                                      }
+                                      value={null}
+                                    />
+                                  )}
+                                </div>
+                              ) : busy ? (
                                 <span className="kator-settings__hint" role="status">
                                   {installed
                                     ? t('settings.localAi.verifyingFiles')
@@ -857,9 +979,27 @@ export function SettingsDialog({
                               ) : null}
                             </div>
                             <div className="kator-local-model__actions">
-                              <span className="kator-local-model__size kator-num">
-                                {modelSizeLabel(pkg.totalBytes)}
-                              </span>
+                              {busy && downloadingId === pkg.id ? (
+                                status.activity?.phase !== 'verifying' &&
+                                localAiApi?.cancelDownload ? (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={cancelRequested}
+                                    onClick={() => void cancelDownload(pkg.id)}
+                                  >
+                                    {cancelRequested
+                                      ? t('settings.localAi.cancellingDownload')
+                                      : t('settings.localAi.cancelDownload')}
+                                  </Button>
+                                ) : null
+                              ) : canInstall &&
+                                status.downloadable &&
+                                localAiApi?.downloadModel ? null : (
+                                <span className="kator-local-model__size kator-num">
+                                  {formatDiskBytes(pkg.totalBytes)}
+                                </span>
+                              )}
                               {installed ? (
                                 <>
                                   <Button
@@ -896,14 +1036,19 @@ export function SettingsDialog({
                                   {t('settings.localAi.removeFilesBtn')}
                                 </Button>
                               ) : null}
-                              {canInstall && status.downloadable && localAiApi?.downloadModel ? (
+                              {canInstall &&
+                              status.downloadable &&
+                              localAiApi?.downloadModel &&
+                              !(busy && downloadingId === pkg.id) ? (
                                 <Button
                                   size="sm"
                                   variant="secondary"
                                   data-agent-confirm={
-                                    pkg.id === 'voxpocket-cuda'
-                                      ? 'Downloads this package from Hugging Face and NVIDIA and installs it locally'
-                                      : 'Downloads this model from Hugging Face and installs it locally'
+                                    pkg.id === 'krama-km'
+                                      ? 'Downloads Krama from Hugging Face and Silero VAD from GitHub and installs them locally'
+                                      : pkg.id === 'voxpocket-cuda'
+                                        ? 'Downloads this package from Hugging Face and NVIDIA and installs it locally'
+                                        : 'Downloads this model from Hugging Face and installs it locally'
                                   }
                                   disabled={Boolean(modelBusy)}
                                   onClick={() =>
@@ -911,18 +1056,21 @@ export function SettingsDialog({
                                       pkg.id,
                                       () => localAiApi.downloadModel!(pkg.id),
                                       t('settings.localAi.installedNotice', { model: pkg.model }),
+                                      true,
                                     )
                                   }
                                 >
                                   {t(
-                                    pkg.id === 'voxpocket-cuda'
-                                      ? 'settings.localAi.downloadCudaVoice'
-                                      : 'settings.localAi.downloadModel',
+                                    pkg.id === 'krama-km'
+                                      ? 'settings.localAi.downloadKrama'
+                                      : pkg.id === 'voxpocket-cuda'
+                                        ? 'settings.localAi.downloadCudaVoice'
+                                        : 'settings.localAi.downloadModel',
                                     { size: formatDiskBytes(pkg.downloadBytes ?? pkg.totalBytes) },
                                   )}
                                 </Button>
                               ) : null}
-                              {canInstall ? (
+                              {canInstall && !(busy && downloadingId === pkg.id) ? (
                                 <Button
                                   size="sm"
                                   variant="secondary"

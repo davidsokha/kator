@@ -186,6 +186,13 @@ describe('planTranscriptApplication', () => {
     ]);
     expect(overlapping.result.unresolved).toEqual([]);
     expect(overlapping.autoFitted).toBe(1);
+    // Lines that only touch, off a frame boundary, are not reported as overlaps.
+    const touching = apply(project(), [
+      effective('a', 12_000, 13_010, 'reviewed one'),
+      effective('b', 13_010, 15_000, 'not yet', 'unreviewed'),
+    ]);
+    expect(touching.autoFitted).toBe(0);
+    expect(touching.result.cues).toHaveLength(2);
     expect(overlapping.result.cues?.map((cue) => [cue.text, cue.startMs, cue.endMs])).toEqual([
       ['reviewed one', 2000, 3000],
       ['not yet', 3000, 5000],

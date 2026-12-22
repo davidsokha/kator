@@ -4209,6 +4209,11 @@
   white-space: nowrap;
 }
 
+.kator-local-model__progress {
+  margin-top: var(--kator-space-1);
+  max-width: 28rem;
+}
+
 .kator-local-model__problem {
   color: var(--kator-status-warning);
   font-size: var(--kator-size-small);

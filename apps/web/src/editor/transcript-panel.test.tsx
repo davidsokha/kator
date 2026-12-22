@@ -202,6 +202,41 @@ async function open(
 afterEach(() => cleanup());
 
 describe('TranscriptPanel', () => {
+  it('enables the named Krama action only for Accurate Khmer without Whisper', async () => {
+    Element.prototype.getAnimations ??= () => [];
+    const missing = { workerAvailable: false, modelInstalled: false, workerProblem: null };
+    const api = {
+      ...fakeApi(),
+      asrReadiness: async () => ({ fast: missing, accurate: missing, kramaAvailable: true }),
+      acquire: vi.fn().mockRejectedValue(new Error('unavailable')),
+    };
+    render(<TranscriptPanel project={PROJECT} api={api} disabled={false} onSubmitEdit={vi.fn()} />);
+    const action = (await screen.findByRole('button', {
+      name: 'Transcribe speech',
+    })) as HTMLButtonElement;
+    expect(action.disabled).toBe(true);
+    await screen.findByText('Model · SenseVoiceSmall INT8');
+    for (const [name, label] of [
+      ['Transcription mode', 'Accurate'],
+      ['Speech language', 'Khmer'],
+    ] as const) {
+      fireEvent.click(screen.getByRole('combobox', { name }));
+      fireEvent.click(await screen.findByRole('option', { name: label, hidden: true }));
+      if (label === 'Accurate') {
+        await screen.findByText('Model · Whisper Large v3 Turbo Q5_0');
+        expect(screen.getByText('Choose Khmer to use Krama.')).toBeTruthy();
+      }
+    }
+    await screen.findByText('Model · Krama INT8');
+    expect(action.hasAttribute('data-agent-confirm')).toBe(true);
+    expect(action.disabled).toBe(false);
+    fireEvent.click(action);
+    expect(api.acquire).toHaveBeenCalledWith('m1', {
+      kind: 'asr',
+      mode: 'accurate',
+      language: 'km',
+    });
+  });
   it('shows an empty state and no review before anything is read', async () => {
     const api = fakeApi();
     (api.list as ReturnType<typeof vi.fn>).mockResolvedValue([]);

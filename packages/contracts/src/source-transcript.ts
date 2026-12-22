@@ -47,7 +47,7 @@ export type TranscriptOrigin =
     }
   | {
       readonly kind: 'asr';
-      readonly engine: 'kator-speech-worker';
+      readonly engine: 'kator-speech-worker' | 'krama-worker' | 'krama-preview';
       readonly engineVersion: string;
       readonly parserVersion: string;
       readonly mode: AsrMode;
@@ -59,7 +59,7 @@ export type TranscriptOrigin =
             readonly tokensSha256: string;
           }
         | {
-            readonly id: 'whisper-large-v3-turbo';
+            readonly id: 'whisper-large-v3-turbo' | 'krama-km';
             readonly modelSha256: string;
           };
     };

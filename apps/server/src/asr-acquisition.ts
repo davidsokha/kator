@@ -1,3 +1,5 @@
+import { resolveKrama, kramaConfigured, KRAMA_ENCODER } from './krama.js';
+import { refineKhmerSubtitleCues } from '@kator/core';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -152,8 +154,18 @@ export async function acquireAsrTranscript(input: {
   const mode = parseAsrMode(input.mode);
   const range = parseAsrRange(input.range, input.durationSeconds);
   const language = userLanguage(input.language);
-  const model = await resolveInstalledAsrModel(input.models, mode);
+  const useKrama = mode === 'accurate' && language.tag?.toLowerCase() === 'km' && kramaConfigured();
+  const preview = useKrama ? await resolveKrama(input.models) : null;
+  if (useKrama && !preview) throw new SubtitleAcquisitionError('ASR_MODEL_NOT_INSTALLED');
+  const model: AsrWorkerRequest['model'] = preview
+    ? { id: 'krama-km', model: { path: preview.encoder, sha256: KRAMA_ENCODER } }
+    : await resolveInstalledAsrModel(input.models, mode);
 
+  if (
+    preview &&
+    (range ? range.endMs - range.startMs : (input.durationSeconds ?? 0) * 1000) > 1800000
+  )
+    throw new SubtitleAcquisitionError('ASR_RANGE_INVALID');
   let initialStat: fs.Stats;
   try {
     initialStat = fs.statSync(input.asset.locator);
@@ -194,22 +206,39 @@ export async function acquireAsrTranscript(input: {
                 tokensSha256: model.tokens.sha256,
               }
             : {
-                id: 'whisper-large-v3-turbo' as const,
+                id: model.id,
                 modelSha256: model.model.sha256,
               };
+        const cues = preview
+          ? refineKhmerSubtitleCues(output.segments, {
+              maxDurationMs: 4000,
+              maxGraphemesPerLine: 26,
+              maxLines: 2,
+              repeatDropThreshold: Number.MAX_SAFE_INTEGER,
+            }).cues
+          : output.segments;
+        if (!cues.length) return 'LOCAL_TASK_EMPTY_OUTPUT';
         const transcript = buildAsrTranscript({
           asset: { assetId: input.asset.assetId, sha256: input.asset.sha256 },
           origin: {
             kind: 'asr',
-            engine: 'kator-speech-worker',
-            engineVersion: ASR_ENGINE_VERSION,
+            engine: preview
+              ? preview.kind === 'native'
+                ? 'krama-worker'
+                : 'krama-preview'
+              : 'kator-speech-worker',
+            engineVersion: preview
+              ? preview.kind === 'native'
+                ? 'krama-babc41ec-greedy-v1'
+                : 'krama-babc41ec-beam12-v1'
+              : ASR_ENGINE_VERSION,
             parserVersion: ASR_PARSER_VERSION,
             mode,
             ...(range ? { range } : {}),
             model: originModel,
           },
           language,
-          cues: output.segments.map((seg) => ({
+          cues: cues.map((seg) => ({
             startMs: seg.startMs,
             endMs: seg.endMs,
             text: seg.text,

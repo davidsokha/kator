@@ -1,3 +1,4 @@
+import { kramaPreview, KRAMA_ENCODER } from './krama.js';
 import { VoiceSession } from './voice-session.js';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -134,7 +135,7 @@ export interface AsrWorkerRequest {
         readonly tokens: OcrWorkerModelArtifact;
       }
     | {
-        readonly id: 'whisper-large-v3-turbo';
+        readonly id: 'whisper-large-v3-turbo' | 'krama-km';
         readonly model: OcrWorkerModelArtifact;
       };
   readonly threads?: number | undefined;
@@ -218,6 +219,7 @@ export interface LocalTaskSupervisorOptions {
    */
   readonly voxpocketRuntimeRoots?: readonly string[] | undefined;
   /** The separately installed CUDA voice worker, or null. Only set where that package can run. */
+  readonly kramaRoot?: string;
   readonly installedCudaVoice?: (() => Promise<string | null>) | undefined;
   readonly ffmpegBin?: string | undefined;
   readonly ffprobeBin?: string | undefined;
@@ -617,6 +619,7 @@ export class LocalTaskSupervisor {
   #cudaRetryAt = 0;
   /** Set while the installed CUDA worker is being removed, so no new line starts it. */
   #cudaRemoving = false;
+  readonly #kramaRoot: string | undefined;
   readonly #installedCudaVoice: (() => Promise<string | null>) | undefined;
   #voiceRetryAt = 0;
   #probeRetryAt = 0;
@@ -654,6 +657,7 @@ export class LocalTaskSupervisor {
     this.#voxpocketBin = options.voxpocketBin;
     this.#voxpocketPrefixArgs = options.voxpocketPrefixArgs ?? [];
     this.#voxpocketRuntimeRoots = options.voxpocketRuntimeRoots;
+    this.#kramaRoot = options.kramaRoot;
     this.#installedCudaVoice = options.installedCudaVoice;
     this.#ffmpegBin = options.ffmpegBin;
     this.#ffprobeBin = options.ffprobeBin;
@@ -789,7 +793,11 @@ export class LocalTaskSupervisor {
    */
   submitAsr(request: AsrWorkerRequest): AsrTaskHandle {
     const normalized = this.#validateAsrRequest(request);
-    const worker = this.#resolveAsrWorker(normalized.mode);
+    const worker =
+      normalized.model.id === 'krama-km'
+        ? this.#kramaWorker()
+        : this.#resolveAsrWorker(normalized.mode);
+    if (!worker) throw new LocalTaskError('LOCAL_TASK_WORKER_UNAVAILABLE');
     this.#sweepStaleTasks();
     const taskId = `task-${randomBytes(8).toString('hex')}`;
     let resolveSettled!: (outcome: AsrTaskOutcome) => void;
@@ -1253,6 +1261,14 @@ export class LocalTaskSupervisor {
           throw invalid();
         }
       }
+    } else if (request.model.id === 'krama-km') {
+      if (
+        request.mode !== 'accurate' ||
+        request.language?.toLowerCase() !== 'km' ||
+        request.model.model.path !== kramaPreview(this.#kramaRoot)?.encoder ||
+        request.model.model.sha256 !== KRAMA_ENCODER
+      )
+        throw invalid();
     } else if (request.model.id === 'whisper-large-v3-turbo') {
       if (request.mode !== 'accurate') throw invalid();
       if (
@@ -1265,6 +1281,30 @@ export class LocalTaskSupervisor {
       throw invalid();
     }
     return request;
+  }
+
+  #kramaWorker() {
+    const preview = kramaPreview(this.#kramaRoot);
+    if (!preview) return null;
+    const ffmpegBin = this.#ffmpegBin ?? resolveRuntimeTool('ffmpeg');
+    if (!isExecutableAvailable(ffmpegBin)) return null;
+    return preview.kind === 'native'
+      ? {
+          bin: preview.bin,
+          prefixArgs: ['--ort-dylib', preview.ortDylib, preview.root],
+          ffmpegBin,
+          kramaEngine: 'krama-worker',
+        }
+      : {
+          bin: preview.python,
+          prefixArgs: ['-I', '-B', preview.script, preview.root],
+          ffmpegBin,
+          kramaEngine: 'krama-preview',
+        };
+  }
+
+  kramaAvailable() {
+    return !!this.#kramaWorker();
   }
 
   #speechProbe() {
@@ -1492,6 +1532,7 @@ export class LocalTaskSupervisor {
       readonly prefixArgs: readonly string[];
       readonly ffmpegBin: string;
       readonly sherpaDll?: string | undefined;
+      readonly kramaEngine?: string | undefined;
       readonly whisper?: WhisperBuilds | undefined;
     },
   ): Promise<
@@ -1574,7 +1615,20 @@ export class LocalTaskSupervisor {
       // Whisper runs on the chosen Vulkan device when there is one, and on the CPU build
       // otherwise or when the GPU run fails. Cancellation and timeouts are never retried.
       const attempts: WhisperAttempt[] = [];
-      if (request.model.id !== 'sensevoice-small') {
+      if (request.model.id === 'krama-km') {
+        const slowed = path.join(workDir, 'slow.wav');
+        const tempo = await this.#spawnTracked(
+          record,
+          worker.ffmpegBin,
+          ['-nostdin', '-v', 'error', '-i', wavPath, '-af', 'atempo=0.65', slowed],
+          timeoutMs,
+        );
+        if (cancellationRequested(record)) return { kind: 'cancelled' };
+        if (tempo.timedOut) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
+        if (tempo.error || tempo.code !== 0)
+          return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
+        workerArgs.push(wavPath, slowed, outputPath, cancelFile);
+      } else if (request.model.id === 'whisper-large-v3-turbo') {
         const whisper = worker.whisper!;
         const gpu =
           whisper.vulkan && !this.#whisperVulkanFailed
@@ -1650,6 +1704,8 @@ export class LocalTaskSupervisor {
       }
       const raw = await fsp.readFile(outputPath, 'utf8');
       const output = parseAsrWorkerOutput(raw, request.range?.startMs ?? 0);
+      if (request.model.id === 'krama-km' && output.engine !== worker.kramaEngine)
+        return { kind: 'failed', code: 'LOCAL_TASK_INVALID_OUTPUT' };
       if (request.confirmOutput) {
         let problem: LocalTaskErrorCode | null;
         try {

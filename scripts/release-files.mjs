@@ -137,7 +137,7 @@ const COMPONENT_REVISIONS = {
  */
 export function componentInputs(pins, gitObject) {
   const builders = ['scripts/native-build.mjs'].map(gitObject);
-  const crates = [pins.ocrWorker, pins.speechWorker, pins.separationWorker];
+  const crates = [pins.ocrWorker, pins.speechWorker, pins.separationWorker, pins.kramaWorker];
   const inputs = {
     node: [pins.node],
     git: [pins.git, GIT_RUNTIME_PATHS],
@@ -171,6 +171,7 @@ export function componentInputs(pins, gitObject) {
 /** Refuses to release a runtime that lacks a feature or carries the optional CUDA worker. */
 export function assertReleasable(manifest) {
   for (const part of [
+    'kramaWorker',
     'ocrWorker',
     'separationWorker',
     'speechWorker',

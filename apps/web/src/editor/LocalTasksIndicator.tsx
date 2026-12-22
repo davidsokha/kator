@@ -79,6 +79,8 @@ function taskDetail(task: LocalTaskStatus, nowMs: number): string {
   if (task.state === 'cancelling') return 'Stopping.';
   if (task.state === 'queued') return 'Waiting for another background task to finish';
   if (task.progress === null) return 'Estimating time remaining…';
+  // Speech, voice and separation tasks spend uneven time per step, so no estimate is shown.
+  if (task.kind !== 'ocr') return 'Running locally on this computer';
   const eta = etaLabel(taskEtaSeconds(task, nowMs));
   return eta ? `Scanning frames · ${eta}` : 'Scanning frames for subtitle text';
 }

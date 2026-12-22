@@ -7,6 +7,7 @@ export const LOCAL_MODEL_IDS = [
   'voxpocket-v6.3',
   'voxcpm2',
   'voxpocket-cuda',
+  'krama-km',
 ] as const;
 
 export type LocalModelId = (typeof LOCAL_MODEL_IDS)[number];
@@ -301,6 +302,15 @@ export interface LocalModelStatus {
   readonly problem: string | null;
   /** Whether this build can download the package itself; otherwise it installs from a folder. */
   readonly downloadable?: boolean;
+  /** Present while a download or its verification runs. Bytes are measured, never estimated. */
+  readonly activity?: LocalModelActivity | undefined;
+}
+
+export interface LocalModelActivity {
+  /** downloading: bytes arriving (resumed bytes included); verifying: checking file digests. */
+  readonly phase: 'downloading' | 'verifying';
+  readonly receivedBytes: number;
+  readonly totalBytes: number;
 }
 
 export interface LocalModelsResponse {

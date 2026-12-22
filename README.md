@@ -2,6 +2,8 @@
 
 In **Settings → Local AI**, select **Download from Hugging Face** for PP-OCRv6 Small (31 MB), SenseVoiceSmall INT8 (240 MB), Whisper Large v3 Turbo (574 MB), VoxPocket v6.3 Q8_0 (1.03 GB) or VoxCPM2 Q8_0 (2.64 GB). SenseVoice is experimental and its redistribution review remains open. Click again after an interruption to resume. Kator verifies the SHA-256 before installation. **Install from folder** remains available offline.
 
+For local Khmer speech recognition, download **Krama INT8** in **Settings → Local AI → Khmer transcription**. It runs on the native Krama worker (no Python); see [Krama Khmer speech](docs/research/khmer-asr/krama-preview.md) for source-build setup and evidence. Auto-detect in Accurate mode uses Whisper. Choose **Transcript → Speech → Accurate → Khmer** and check for the Krama label before transcribing.
+
 <img src="assets/brand/logo.svg" alt="Kator icon" width="96" />
 
 **កាត់ត · Cut. Join. Create.**

@@ -74,6 +74,7 @@ export interface AsrModeReadiness {
 }
 
 export interface AsrReadiness {
+  readonly kramaAvailable?: boolean;
   readonly fast: AsrModeReadiness;
   readonly accurate: AsrModeReadiness;
 }

@@ -24,6 +24,8 @@ export type DownloadSource = string | ArchiveMember;
 
 const NVIDIA_HOST = 'developer.download.nvidia.com';
 function allowedHost(hostname: string, source: string) {
+  if (new URL(source).hostname === 'raw.githubusercontent.com')
+    return hostname === 'raw.githubusercontent.com';
   // A download may only move between hosts of the service it started at.
   if (new URL(source).hostname === NVIDIA_HOST) return hostname === NVIDIA_HOST;
   return (
@@ -77,7 +79,19 @@ const cublas = {
     'https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.4.0.1-archive.zip',
   archiveBytes: 388_161_049,
 };
+const krama =
+  'https://huggingface.co/Nukthean/krama-asr-khmer-onnx/resolve/babc41ecce6157039fe5e74bb24fac81bbca19d2/';
 const sources: DownloadSources = {
+  'krama-km': {
+    ...Object.fromEntries(
+      ['encoder.int8.onnx', 'logmel_params.npz', 'config.json', 'vocab.json'].map((file) => [
+        'krama/' + file,
+        krama + file,
+      ]),
+    ),
+    'vad.onnx':
+      'https://raw.githubusercontent.com/snakers4/silero-vad/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/src/silero_vad/data/silero_vad.onnx',
+  },
   'whisper-large-v3-turbo': { 'ggml-large-v3-turbo-q5_0.bin': whisper },
   htdemucs: {
     'htdemucs_ft_vocals.onnx':
@@ -126,7 +140,8 @@ export function canDownload(model: LocalModelPackage, from: DownloadSources = so
   return (
     model.installable &&
     (model.distribution === 'cleared' ||
-      (model.id === 'sensevoice-small' && model.distribution === 'review-required')) &&
+      ((model.id === 'sensevoice-small' || model.id === 'krama-km') &&
+        model.distribution === 'review-required')) &&
     !!files &&
     Object.keys(files).length === model.artifacts.length &&
     model.artifacts.every((a) => Object.hasOwn(files, a.relativePath))
@@ -153,11 +168,26 @@ function dictionary(input: string) {
   );
 }
 
+export interface DownloadOptions {
+  /** Aborts the transfer; partial files stay for a later resume. */
+  readonly signal?: AbortSignal | undefined;
+  /** Bytes of the package present so far, resumed bytes included. */
+  readonly onProgress?: ((receivedBytes: number) => void) | undefined;
+}
+
 export async function downloadPackage(
   root: string,
   model: LocalModelPackage,
   from: DownloadSources = sources,
+  options: DownloadOptions = {},
 ) {
+  const done = new Map<string, number>();
+  const report = (relativePath: string, bytes: number) => {
+    done.set(relativePath, bytes);
+    let sum = 0;
+    for (const value of done.values()) sum += value;
+    options.onProgress?.(Math.min(sum, model.totalBytes));
+  };
   if (!canDownload(model, from)) throw Error();
   const files = from[model.id]!;
   const dir = path.join(
@@ -182,15 +212,19 @@ export async function downloadPackage(
   )
     throw Error();
   for (const artifact of model.artifacts) {
+    options.signal?.throwIfAborted();
     const file = path.join(dir, artifact.relativePath);
     const parent = path.dirname(file);
     await fs.mkdir(parent, { recursive: true, mode: 0o700 });
     if (!(await fs.lstat(parent)).isDirectory()) throw Error();
     const source = files[artifact.relativePath]!;
-    if (typeof source !== 'string') await fetchMember(file, artifact, source);
+    const progress = (fraction: number) =>
+      report(artifact.relativePath, Math.round(artifact.bytes * Math.min(1, fraction)));
+    if (typeof source !== 'string')
+      await fetchMember(file, artifact, source, options.signal, progress);
     else if (source.endsWith('/inference.yml')) {
       const yaml = path.join(dir, config.relativePath);
-      await fetchFile(yaml, config, source);
+      await fetchFile(yaml, config, source, undefined, options.signal);
       const bytes = await fs.readFile(yaml);
       if (createHash('sha256').update(bytes).digest('hex') !== config.sha256) {
         await fs.unlink(yaml);
@@ -205,7 +239,8 @@ export async function downloadPackage(
           if (err.code !== 'EEXIST') throw err;
         });
       if (!(await fs.lstat(file)).isFile()) throw Error();
-    } else await fetchFile(file, artifact, source);
+    } else await fetchFile(file, artifact, source, undefined, options.signal, progress);
+    progress(1);
   }
   return dir;
 }
@@ -219,12 +254,25 @@ export function downloadOverheadBytes(model: LocalModelPackage, from: DownloadSo
   );
 }
 
-async function fetchMember(file: string, artifact: LocalModelArtifact, source: ArchiveMember) {
+async function fetchMember(
+  file: string,
+  artifact: LocalModelArtifact,
+  source: ArchiveMember,
+  signal?: AbortSignal,
+  progress?: (fraction: number) => void,
+) {
   const existing = await fs.lstat(file).catch(() => null);
   if (existing?.isFile() && existing.nlink === 1 && existing.size === artifact.bytes) return;
   if (existing) await fs.unlink(file);
   const packed = file + '.deflate';
-  await fetchFile(packed, { bytes: source.compressedBytes }, source.archive, source);
+  await fetchFile(
+    packed,
+    { bytes: source.compressedBytes },
+    source.archive,
+    source,
+    signal,
+    progress,
+  );
   const partial = file + '.partial';
   await fs.rm(partial, { force: true });
   let bytes = 0;
@@ -259,6 +307,8 @@ async function fetchFile(
   artifact: Pick<LocalModelArtifact, 'bytes'>,
   source: string,
   member?: ArchiveMember,
+  signal?: AbortSignal,
+  progress?: (fraction: number) => void,
 ) {
   const existing = await fs.lstat(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
@@ -267,9 +317,13 @@ async function fetchFile(
   if (existing && (!existing.isFile() || existing.nlink !== 1 || existing.size > artifact.bytes))
     throw Error();
   let offset = existing?.size ?? 0;
+  progress?.(offset / artifact.bytes);
   if (offset === artifact.bytes) return;
+  signal?.throwIfAborted();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30 * 60_000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
     const start = member?.start ?? 0;
     const total = member?.archiveBytes ?? artifact.bytes;
@@ -311,6 +365,7 @@ async function fetchFile(
           pos += bytesWritten;
           offset += bytesWritten;
         }
+        progress?.(offset / artifact.bytes);
       }
       if (offset !== artifact.bytes) throw Error();
     } finally {
@@ -319,6 +374,7 @@ async function fetchFile(
     return;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
     controller.abort();
   }
 }

@@ -259,7 +259,11 @@ export interface TranscriptSummary {
     | { readonly kind: 'external-file'; readonly format: string; readonly sourceName: string }
     | { readonly kind: 'embedded'; readonly streamIndex: number; readonly codecName: string }
     | { readonly kind: 'ocr'; readonly engine: string }
-    | { readonly kind: 'asr'; readonly engine: string };
+    | {
+        readonly kind: 'asr';
+        readonly engine: string;
+        readonly modelId?: 'krama-km' | 'whisper-large-v3-turbo' | 'sensevoice-small';
+      };
   readonly language: { readonly tag: string | null; readonly basis: string };
   readonly cueCount: number;
   readonly dropped: number;
@@ -652,6 +656,10 @@ export class KatorAgentRpcClient {
 
   downloadModel(modelId: string): Promise<LocalModelsResponse> {
     return this.request('POST', '/api/models/download', { modelId, consent: true });
+  }
+
+  cancelModelDownload(modelId: string): Promise<LocalModelsResponse> {
+    return this.request('POST', '/api/models/cancel', { modelId });
   }
   importLocalModel(modelId: string, sourceDir: string): Promise<LocalModelsResponse> {
     return this.request('POST', '/api/models/import', { modelId, sourceDir });

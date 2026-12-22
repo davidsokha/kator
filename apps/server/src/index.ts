@@ -95,6 +95,7 @@ import {
 } from './project-library.js';
 import type { LocalModelsResponse } from '@kator/contracts';
 import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
+import { kramaConfigured, resolveKrama } from './krama.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
 import { DubbingRouteController } from './dubbing-routes.js';
@@ -562,7 +563,12 @@ function transcriptSummary(stored: StoredTranscript, status: string) {
               codecName: transcript.origin.codecName,
             }
           : transcript.origin.kind === 'asr'
-            ? { kind: 'asr', engine: transcript.origin.engine, mode: transcript.origin.mode }
+            ? {
+                kind: 'asr',
+                engine: transcript.origin.engine,
+                mode: transcript.origin.mode,
+                modelId: transcript.origin.model.id,
+              }
             : { kind: 'ocr', engine: transcript.origin.engine },
     language: transcript.language,
     cueCount: transcript.cues.length,
@@ -2711,6 +2717,9 @@ async function handleAsrReadiness(
     problem: 'worker-missing' as const,
   };
   writeJson(res, 200, {
+    ...(kramaConfigured()
+      ? { kramaAvailable: !!(await resolveKrama(models)) && !!tasks?.kramaAvailable?.() }
+      : {}),
     fast: {
       modelInstalled: fastModelInstalled,
       workerAvailable: fastWorker.available,
@@ -3031,6 +3040,13 @@ async function handleLocalModelsRequest(
         : '';
     await assertInstallable(modelId);
     await send(await manager.installDownload(modelId, body['consent']));
+    return;
+  }
+  if (url.pathname === '/api/models/cancel' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const modelId = typeof body['modelId'] === 'string' ? body['modelId'] : '';
+    manager.cancelDownload(modelId);
+    await send(await manager.list());
     return;
   }
   if (url.pathname === '/api/models/import' && req.method === 'POST') {
