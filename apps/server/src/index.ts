@@ -85,6 +85,7 @@ import { audioKeySuffix } from './playback-audio.js';
 import { ProxyPreparations, type ProxyPreparationRequest } from './proxy-preparation.js';
 import { LocalTaskSupervisor } from './local-tasks.js';
 import { probeFileForImport, projectRateFor, type ProbedFile } from './media-import.js';
+import { receiveUpload } from './media-upload.js';
 import {
   browseRoots,
   listFolder,
@@ -1110,11 +1111,22 @@ async function handleMediaImport(
     throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
   }
   const files = [...new Set(paths)].map((item) => resolveBrowsable(item, roots));
+  await importFiles(res, projectManager, files, requestId);
+}
+
+/** Probes and registers chosen files on the revision-checked import path. */
+async function importFiles(
+  res: ServerResponse,
+  projectManager: ProjectManager,
+  files: readonly string[],
+  requestId: string,
+  displayNames: readonly string[] = files.map((file) => path.basename(file)),
+): Promise<void> {
   const probed: ProbedFile[] = [];
   const unreadable: string[] = [];
   try {
     for (const [index, file] of files.entries()) {
-      const name = path.basename(file);
+      const name = displayNames[index] ?? path.basename(file);
       importProgress.set(projectManager, { done: index, total: files.length, name });
       const result = await probeFileForImport(file);
       if (result) probed.push(result);
@@ -1129,6 +1141,43 @@ async function handleMediaImport(
   } finally {
     importProgress.delete(projectManager);
   }
+}
+
+/**
+ * Browser upload: the page cannot see file paths, so it sends the bytes of one file. They are
+ * stored as a Kator-owned copy outside every project (see media-upload.ts) and then imported on
+ * the same revision-checked path as Import media. The person's original is never touched.
+ */
+async function handleMediaUpload(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  projectManager: ProjectManager,
+): Promise<void> {
+  const requestId = url.searchParams.get('requestId') ?? '';
+  const name = url.searchParams.get('name') ?? '';
+  const baseRevision = url.searchParams.get('baseRevision') ?? '';
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(requestId) || !name || name.length > 255) {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Choose a file to upload', 400);
+  }
+  if (req.headers['content-type'] !== 'application/octet-stream') {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Send the file as raw bytes', 415);
+  }
+  const stale = () =>
+    new ServerOperationError('STALE_REVISION', 'The project changed; try again', 409);
+  if (baseRevision !== projectManager.readState().metadata.activeRevision) throw stale();
+  if (importProgress.has(projectManager)) {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
+  }
+  const stored = await receiveUpload(req, {
+    uploadsDir: path.join(resolveStateDir(), 'uploads'),
+    name,
+  });
+  if (baseRevision !== projectManager.readState().metadata.activeRevision) throw stale();
+  if (importProgress.has(projectManager)) {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
+  }
+  await importFiles(res, projectManager, [stored], requestId);
 }
 
 /**
@@ -1248,6 +1297,11 @@ async function handleProjectApiRequest(
 
   if (subPath === '/media' && req.method === 'POST' && switcher) {
     await handleMediaImport(req, res, projectManager, switcher.library.roots);
+    return;
+  }
+
+  if (subPath === '/media-upload' && req.method === 'POST') {
+    await handleMediaUpload(req, res, url, projectManager);
     return;
   }
 
@@ -3063,6 +3117,9 @@ export async function startLocalServer(
   const server = http.createServer((req, res) => {
     handleLocalRequest(req, res, config, actualPort, runtime, switcher, localModels, localTasks);
   });
+
+  // Node's 5-minute default would cut off a very large media upload; headers keep their own limit.
+  server.requestTimeout = 60 * 60 * 1000;
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

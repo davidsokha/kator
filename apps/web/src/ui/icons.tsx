@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { Funnel } from '@phosphor-icons/react/dist/ssr/Funnel';
 import { Folder } from '@phosphor-icons/react/dist/ssr/Folder';
 import { FolderOpen } from '@phosphor-icons/react/dist/ssr/FolderOpen';
+import { UploadSimple } from '@phosphor-icons/react/dist/ssr/UploadSimple';
 import { Gear } from '@phosphor-icons/react/dist/ssr/Gear';
 import { Desktop } from '@phosphor-icons/react/dist/ssr/Desktop';
 import { Sun } from '@phosphor-icons/react/dist/ssr/Sun';
@@ -815,6 +816,18 @@ export function FolderIcon({ size = 16, className, style }: IconProps) {
 export function FolderOpenIcon({ size = 16, className, style }: IconProps) {
   return (
     <FolderOpen
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function UploadIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <UploadSimple
       size={size}
       weight={ICON_WEIGHT}
       className={className}

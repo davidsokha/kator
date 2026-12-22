@@ -1,10 +1,11 @@
-import { useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import type { LibraryResponse } from '../agent-client.js';
-import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
+import { invokeDesktop, isDesktopShell, onNativeDrop } from '../desktop-native.js';
 import { useI18n } from '../i18n/index.js';
 import { ArrowRightIcon, FilmIcon, FolderOpenIcon, PlusIcon } from '../ui/icons.js';
 import { Button, InlineError, Input, Modal, SearchField } from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
+import { UPLOAD_ACCEPT, isImportableName, type InitialMedia } from './media-files.js';
 
 const FORMATS = [
   { id: 'reel', labelKey: 'start.format.reel', detail: '9:16', width: 1080, height: 1920 },
@@ -48,11 +49,22 @@ export interface ProjectStartProps {
     readonly width: number;
     readonly height: number;
   }) => Promise<void>;
+  /** Creates a project, then imports the chosen media into it. */
+  readonly onCreateWithMedia: (
+    input: { readonly name: string; readonly width: number; readonly height: number },
+    media: InitialMedia,
+  ) => Promise<void>;
   readonly onOpen: (path: string) => Promise<void>;
 }
 
 /** Creates a project or opens one: shown before any project is open, and from the project menu. */
-export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectStartProps) {
+export function ProjectStart({
+  library,
+  listFolder,
+  onCreate,
+  onCreateWithMedia,
+  onOpen,
+}: ProjectStartProps) {
   const { t, formatDateTime } = useI18n();
   const [name, setName] = useState(() => t('start.defaultProjectName'));
   const [format, setFormat] = useState<(typeof FORMATS)[number]['id']>('reel');
@@ -87,19 +99,69 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
     void run(() => onCreate({ name: name.trim(), width: chosen.width, height: chosen.height }));
   }
 
-  function createFromMediaFile(file: File) {
-    const cleanName = file.name.replace(/\.[^/.]+$/, '').trim() || t('start.defaultProjectName');
+  function createFromMedia(media: InitialMedia) {
+    if (busy) return;
+    const names =
+      media.kind === 'files'
+        ? media.files.map((file) => file.name)
+        : media.paths.map((item) => item.split(/[\\/]/).pop() ?? item);
+    const first = names.find(isImportableName);
+    if (!first) {
+      if (names.length > 0) setError(t('start.unsupportedMedia'));
+      return;
+    }
+    const cleanName = first.replace(/\.[^/.]+$/, '').trim() || t('start.defaultProjectName');
     const chosen = FORMATS.find((item) => item.id === format)!;
-    setDroppingName(file.name);
-    void run(() => onCreate({ name: cleanName, width: chosen.width, height: chosen.height }));
+    setDroppingName(first);
+    void run(() =>
+      onCreateWithMedia({ name: cleanName, width: chosen.width, height: chosen.height }, media),
+    );
+  }
+
+  const handleNativeDrop = useEffectEvent((paths: readonly string[]) =>
+    createFromMedia({ kind: 'paths', paths }),
+  );
+  useEffect(() => onNativeDrop((paths) => handleNativeDrop(paths)), []);
+
+  /** Desktop picks real paths; a browser page only ever gets file contents. */
+  function browseMedia() {
+    if (busy) return;
+    if (!isDesktopShell()) {
+      fileInputRef.current?.click();
+      return;
+    }
+    void run(async () => {
+      const paths = await invokeDesktop<string[]>('pick_media_files', {
+        title: t('native.pickMediaTitle'),
+        filterName: t('native.pickMediaFilter'),
+      });
+      const first = paths[0]?.split(/[\\/]/).pop();
+      if (!first) return;
+      const chosen = FORMATS.find((item) => item.id === format)!;
+      await onCreateWithMedia(
+        {
+          name: first.replace(/\.[^/.]+$/, '').trim() || t('start.defaultProjectName'),
+          width: chosen.width,
+          height: chosen.height,
+        },
+        { kind: 'paths', paths },
+      );
+    });
+  }
+
+  function handleDrag(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    // The project list can sit over an open project, which must not take this drop.
+    event.stopPropagation();
+    if (!busy) setDropActive(true);
   }
 
   function handleDrop(event: DragEvent<HTMLElement>) {
     event.preventDefault();
+    event.stopPropagation();
     setDropActive(false);
-    if (busy) return;
-    const file = event.dataTransfer.files?.[0];
-    if (file) createFromMediaFile(file);
+    createFromMedia({ kind: 'files', files: [...event.dataTransfer.files] });
   }
 
   function chooseNativeProject() {
@@ -123,40 +185,35 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
   const desktopAvailable = isDesktopShell();
 
   return (
-    <div className="kator-start-shell">
+    <div
+      className={['kator-start-shell', dropActive ? 'kator-start-shell--drop' : '']
+        .filter(Boolean)
+        .join(' ')}
+      onDragEnter={handleDrag}
+      onDragOver={handleDrag}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropActive(false);
+      }}
+      onDrop={handleDrop}
+    >
       {isFtux ? (
         <section
           className={['kator-start__dropzone', dropActive ? 'kator-start__dropzone--active' : '']
             .filter(Boolean)
             .join(' ')}
-          onClick={() => {
-            if (!busy) fileInputRef.current?.click();
-          }}
-          onDragEnter={(event) => {
-            event.preventDefault();
-            setDropActive(true);
-          }}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setDropActive(true);
-          }}
-          onDragLeave={(event) => {
-            event.preventDefault();
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-              setDropActive(false);
-            }
-          }}
-          onDrop={handleDrop}
+          onClick={browseMedia}
         >
           <input
             ref={fileInputRef}
             type="file"
-            accept="video/*,audio/*"
+            accept={UPLOAD_ACCEPT}
+            multiple
             hidden
+            onClick={(event) => event.stopPropagation()}
             onChange={(event) => {
-              const file = event.target.files?.[0];
+              const files = [...(event.target.files ?? [])];
               event.target.value = '';
-              if (file) createFromMediaFile(file);
+              createFromMedia({ kind: 'files', files });
             }}
           />
           <div className="kator-start__dropzone-lead">
@@ -176,7 +233,7 @@ export function ProjectStart({ library, listFolder, onCreate, onOpen }: ProjectS
             disabled={busy}
             onClick={(event) => {
               event.stopPropagation();
-              fileInputRef.current?.click();
+              browseMedia();
             }}
           >
             <FolderOpenIcon size={14} />
