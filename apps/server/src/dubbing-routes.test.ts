@@ -105,6 +105,13 @@ describe('dubbing-routes', () => {
     expect(lastStatus).toBe(201);
     const sessionId = (lastBody['session'] as { sessionId: string }).sessionId;
 
+    await controller.handleRequest(
+      mockReq('POST', { speechQuality: 'draft' }),
+      {} as ServerResponse,
+      new URL(`http://localhost/api/dubbing/sessions/${sessionId}/generate`),
+      deps,
+    );
+    expect(lastStatus).toBe(400);
     // 2. Refuse generate without externalTextConsent
     await controller.handleRequest(
       mockReq('POST', {
@@ -461,12 +468,14 @@ describe('dubbing-routes', () => {
         externalTextConsent: false,
         voiceReferences,
         regenerateCueId: initialCues[0]!.id,
+        speechQuality: 'studio',
       }),
       {} as ServerResponse,
       new URL(`http://localhost/api/dubbing/sessions/${sessionId}/generate`),
       deps,
     );
     expect(lastStatus).toBe(200);
+    expect(lastBody['session']).toMatchObject({ speechQuality: 'studio' });
     const nextCues = (lastBody['session'] as { cues: { id: string; generationId: string }[] }).cues;
     expect(synthCount).toBe(3);
     expect(nextCues[0]!.generationId).toBe('gen-3');

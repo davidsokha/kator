@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { BUILTIN_KHMER_VOICE_PRESETS } from '@kator/contracts';
+import { DubbingClient } from './dubbing-client.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
@@ -155,4 +157,24 @@ it('shows worker progress and cancels the current speech request', async () => {
   await screen.findByRole('button', { name: 'Generate speech' });
   expect(stopped).toBe(true);
   expect(api.fetchOutput).not.toHaveBeenCalled();
+});
+
+it('shows the local pack in the named Khmer voice selector', async () => {
+  const client = new DubbingClient({ baseUrl: '' });
+  vi.spyOn(client, 'listVoices').mockResolvedValue({
+    presets: [
+      {
+        ...BUILTIN_KHMER_VOICE_PRESETS[0]!,
+        id: 'km-drama-female-lead',
+        label: 'Drama Female Lead',
+      },
+    ],
+    userPresets: [],
+  });
+  render(<VoicePanel api={createApi()} dubbingClient={client} />);
+  const selector = await screen.findByRole('combobox', { name: 'Khmer voice' });
+  await waitFor(() => expect(selector.textContent).toContain('Drama Female Lead'));
+  fireEvent.click(selector);
+  expect(screen.getByRole('option', { name: 'Drama Female Lead', hidden: true })).toBeTruthy();
+  expect(screen.queryByRole('option', { name: /Warm Narrator/, hidden: true })).toBeNull();
 });

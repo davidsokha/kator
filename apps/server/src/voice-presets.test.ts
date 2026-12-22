@@ -4,7 +4,12 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BUILTIN_KHMER_VOICE_PRESETS } from '@kator/contracts';
 import { validateWavBuffer } from './tts-generation.js';
-import { findBuiltinVoicePreset, resolveBuiltinVoicePreset } from './voice-presets.js';
+import { createDubbingSession } from './dubbing-session.js';
+import {
+  listBuiltinVoicePresets,
+  findBuiltinVoicePreset,
+  resolveBuiltinVoicePreset,
+} from './voice-presets.js';
 
 const tempDirs: string[] = [];
 
@@ -105,4 +110,42 @@ describe('voice-presets', () => {
     expect(findBuiltinVoicePreset('custom-asset-99')).toBeNull();
     expect(await resolveBuiltinVoicePreset('custom-asset-99', stateDir)).toBeNull();
   });
+});
+
+it('uses a complete Drama pack for new sessions and never substitutes broken references', async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-drama-'));
+  tempDirs.push(stateDir);
+  const dir = path.join(stateDir, 'voice-presets');
+  fs.mkdirSync(dir);
+  const ids = ['female-lead', 'young-maid', 'mature-lady', 'young-male', 'elder-male'].map(
+    (key) => 'km-drama-' + key,
+  );
+  for (const id of ids) {
+    fs.writeFileSync(path.join(dir, id + '.wav'), makeValidPcmWav(3000));
+    fs.writeFileSync(
+      path.join(dir, id + '.kator-preset.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        presetId: id,
+        source: 'authorized-local-pack',
+        referenceText: 'sample',
+        pitchRatio: 1,
+        provenance: 'user-local-voice',
+      }),
+    );
+  }
+  const presets = await listBuiltinVoicePresets(stateDir);
+  expect(presets.map((p) => p.id)).toEqual(ids);
+  expect(createDubbingSession({ assetId: 'test', presets }).voices[0]?.referenceId).toBe(ids[0]);
+  expect(
+    createDubbingSession({ assetId: 'test', mode: 'dialogue', presets }).voices.map(
+      (v) => v.referenceId,
+    ),
+  ).toEqual([ids[0], ids[3], ids[2]]);
+  fs.writeFileSync(path.join(dir, ids[0] + '.wav'), 'invalid');
+  expect(await listBuiltinVoicePresets(stateDir)).toEqual(BUILTIN_KHMER_VOICE_PRESETS);
+  expect(await resolveBuiltinVoicePreset(ids[0]!, stateDir)).toBeNull();
+  expect((await resolveBuiltinVoicePreset('km-narrator-warm', stateDir))?.source).toBe(
+    'bundled-curated-v1',
+  );
 });

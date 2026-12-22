@@ -1,3 +1,4 @@
+import { SpeechQualitySelector } from './VoicePanel.js';
 import { ModelPicker } from './AgentChatPanel.js';
 import { useEffect, useState } from 'react';
 import {
@@ -8,6 +9,7 @@ import {
   type DubbingSession,
   type DubbingVoiceAssignment,
   type UserVoicePreset,
+  type KhmerVoicePreset,
 } from '@kator/contracts';
 import { Button, Input, Segmented, Select, StatusBadge } from '../ui/primitives.js';
 import {
@@ -178,8 +180,11 @@ export interface DubbingPanelProps {
   readonly session: DubbingSession;
   readonly view?: DubbingPanelView | undefined;
   readonly onOpenVoices?: (() => void) | undefined;
+  readonly builtinPresets?: readonly KhmerVoicePreset[] | undefined;
   readonly userPresets?: readonly UserVoicePreset[] | undefined;
   readonly onModeChange: (mode: DubbingMode) => void;
+  readonly speechQuality?: import('@kator/contracts').DubQuality;
+  readonly onSpeechQualityChange?: (quality: import('@kator/contracts').DubQuality) => void;
   readonly onGenerateDub: (options: {
     readonly externalTextConsent: boolean;
     readonly repairOverflow?: boolean;
@@ -280,12 +285,15 @@ export function DubbingPanel({
   session,
   view = 'all',
   onOpenVoices,
+  builtinPresets = BUILTIN_KHMER_VOICE_PRESETS,
   userPresets = [],
   onModeChange,
   onOpenAgentSettings,
   translationPicker,
   snapshot,
   pendingStep,
+  speechQuality = 'standard',
+  onSpeechQualityChange,
   onGenerateDub,
   onCancel,
   onInstallMissingModel,
@@ -395,7 +403,7 @@ export function DubbingPanel({
               </div>
               <ul>
                 {session.voices.map((voice) => {
-                  const builtinOptions = BUILTIN_KHMER_VOICE_PRESETS.map((preset) => ({
+                  const builtinOptions = builtinPresets.map((preset) => ({
                     value: preset.id,
                     label: preset.label,
                   }));
@@ -422,9 +430,7 @@ export function DubbingPanel({
                         options={options}
                         disabled={isBusy}
                         onChange={(presetId) => {
-                          const chosenBuiltin = BUILTIN_KHMER_VOICE_PRESETS.find(
-                            (p) => p.id === presetId,
-                          );
+                          const chosenBuiltin = builtinPresets.find((p) => p.id === presetId);
                           const chosenUser = userPresets.find((p) => p.id === presetId);
                           const pitchRatio = chosenBuiltin?.pitchRatio ?? chosenUser?.pitchRatio;
                           onUpdateVoice(voice.speakerId, {
@@ -440,6 +446,19 @@ export function DubbingPanel({
             </div>
           )}
 
+          {onSpeechQualityChange &&
+            session.speechInventory &&
+            (session.speechInventory.pocketInstalled ||
+              session.speechInventory.premiumInstalled) && (
+              <SpeechQualitySelector
+                readiness={session.speechInventory}
+                quality={speechQuality}
+                disabled={isBusy}
+                setQuality={(q) => {
+                  if (q !== 'draft') onSpeechQualityChange(q);
+                }}
+              />
+            )}
           <div className="kator-dubbing-actions">
             {showModelPicker && (
               <div className="kator-dubbing-field">
@@ -689,7 +708,7 @@ export function DubbingPanel({
         >
           <h4>Built-in Khmer Voices</h4>
           <ul>
-            {BUILTIN_KHMER_VOICE_PRESETS.map((preset) => (
+            {builtinPresets.map((preset) => (
               <li key={preset.id}>
                 <div className="kator-dubbing-voice-meta">
                   <span className="kator-dubbing-voice-name">{preset.label}</span>

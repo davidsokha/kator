@@ -247,7 +247,13 @@ export interface DubbingMissingModel {
   readonly reason: string;
 }
 
+export type DubQuality = Exclude<import('./local-tasks.js').SpeechQuality, 'draft'>;
 export interface DubbingSession {
+  readonly speechInventory?: {
+    readonly premiumInstalled: boolean;
+    readonly pocketInstalled: boolean;
+  };
+  readonly speechQuality?: DubQuality;
   readonly sessionId: string;
   readonly assetId: string;
   readonly mode: DubbingMode;

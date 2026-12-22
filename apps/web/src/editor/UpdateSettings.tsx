@@ -142,17 +142,15 @@ export function UpdateSettings({ update }: { readonly update: DesktopUpdate }) {
         </div>
         {status.supported ? (
           <div className="kator-update__actions">
-            {status.version ? (
-              <LinkButton
-                href={`https://github.com/davidsokha/kator/releases/tag/v${version}`}
-                target="_blank"
-                rel="noreferrer"
-                size="sm"
-                variant="ghost"
-              >
-                {t('settings.update.notes')}
-              </LinkButton>
-            ) : null}
+            <LinkButton
+              href={`https://github.com/davidsokha/kator/releases/tag/v${status.version ?? status.currentVersion}`}
+              target="_blank"
+              rel="noreferrer"
+              size="sm"
+              variant="ghost"
+            >
+              {t('settings.update.notes')}
+            </LinkButton>
             {action}
           </div>
         ) : null}

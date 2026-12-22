@@ -120,3 +120,7 @@ Agents should prefer validated editing tools. If an advanced agent writes raw HT
 ## Review model
 
 Show base and proposed revision, duration delta, added/removed/moved/trimmed clips, changed template parameters, lock conflicts, lint diagnostics and preview. Preview and export must share composition semantics and rational timing. Preview may use derived proxies and approximate scrub imagery; export uses the captured authoritative composition and verified originals. Unsupported export semantics must be refused rather than silently omitted. Before/after time mapping is explicit when duration changes. A review is not evidence that every frame is correct; distinguish sampled checks from whole-sequence verification.
+
+## Dub speech quality
+
+The session generate request accepts optional `speechQuality` with values `fast`, `balanced`, `standard` (default) or `studio`. Draft previews are excluded from dubbing. The session reports the installed speech models in `speechInventory`. The selector changes synthesis independently of translation. A full generation reuses matching cue audio by voice, text, timing, model and quality. Regenerating one cue preserves other completed takes. Locked cues keep their existing audio.

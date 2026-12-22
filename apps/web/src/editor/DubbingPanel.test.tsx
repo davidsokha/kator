@@ -316,7 +316,12 @@ describe('DubbingPanel', () => {
 
   it('uses the advertised default on Generate and displays the active worker step', async () => {
     const client = {
-      createSession: vi.fn().mockResolvedValue(makeSession({ cues: [] })),
+      createSession: vi.fn().mockResolvedValue(
+        makeSession({
+          cues: [],
+          speechInventory: { premiumInstalled: true, pocketInstalled: true },
+        }),
+      ),
       generate: vi.fn().mockReturnValue(new Promise(() => {})),
       getSession: vi
         .fn()
@@ -344,9 +349,14 @@ describe('DubbingPanel', () => {
     render(<Harness />);
     const button = await screen.findByRole('button', { name: 'Generate Khmer Dub' });
     expect(screen.getByRole('button', { name: /Test model.*Medium/i })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Speech quality' })).toBeTruthy();
+    expect(screen.getByText('VoxCPM2 · 10 steps')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Balanced' }));
+    expect(screen.getByText('VoxPocket · 10 steps')).toBeTruthy();
     expect(client.generate).not.toHaveBeenCalled();
     fireEvent.click(button);
     expect(client.generate).toHaveBeenCalledWith('dub-1', {
+      speechQuality: 'balanced',
       externalTextConsent: true,
       translationProvider: 'codex',
       translationModel: 'custom',
@@ -384,6 +394,7 @@ describe('DubbingPanel', () => {
     expect(await screen.findByRole('button', { name: 'Stage to Timeline' })).toBeTruthy();
     expect(client.createSession).toHaveBeenCalledTimes(1);
     expect(client.generate).toHaveBeenLastCalledWith(failed.sessionId, {
+      speechQuality: 'standard',
       externalTextConsent: false,
     });
   });

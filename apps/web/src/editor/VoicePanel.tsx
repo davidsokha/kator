@@ -130,6 +130,7 @@ export function VoicePanel({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [readiness, setReadiness] = useState<TtsReadiness | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
+  const [builtinPresets, setBuiltinPresets] = useState(BUILTIN_KHMER_VOICE_PRESETS);
   const [userPresets, setUserPresets] = useState<readonly UserVoicePreset[]>([]);
   const [quality, setQuality] = useState<import('@kator/contracts').SpeechQuality>('standard');
   const [selectedVoice, setSelectedVoice] = useState<string>(() => persistedSpeak.selectedVoice);
@@ -189,7 +190,19 @@ export function VoicePanel({
     void dubbingClient
       .listVoices()
       .then((res) => {
-        if (active) setUserPresets(res.userPresets);
+        if (active) {
+          setUserPresets(res.userPresets);
+          const first = res.presets?.[0];
+          if (first) {
+            setBuiltinPresets(res.presets);
+            setSelectedVoice((current) =>
+              current === DEFAULT_VOICE_ID ||
+              (current.startsWith('km-') && !res.presets.some((p) => p.id === current))
+                ? first.id
+                : current,
+            );
+          }
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -233,7 +246,7 @@ export function VoicePanel({
       value: preset.id,
       label: `My Voice: ${preset.label}`,
     })),
-    ...BUILTIN_KHMER_VOICE_PRESETS.map((preset) => ({
+    ...builtinPresets.map((preset) => ({
       value: preset.id,
       label: preset.label,
     })),
@@ -450,35 +463,12 @@ export function VoicePanel({
               />
             </div>
 
-            <div className="kator-stack">
-              <Segmented
-                ariaLabel="Speech quality"
-                size="sm"
-                disabled={busy || disabled}
-                value={quality}
-                onChange={setQuality}
-                options={[
-                  ...(readiness.pocketInstalled === false
-                    ? []
-                    : [
-                        { value: 'fast' as const, label: 'Fast' },
-                        { value: 'balanced' as const, label: 'Balanced' },
-                      ]),
-                  { value: 'standard' as const, label: 'Quality' },
-                  { value: 'studio' as const, label: 'Studio' },
-                ]}
-              />
-              <span className="kator-muted">
-                {readiness.premiumInstalled && quality !== 'fast' && quality !== 'balanced'
-                  ? 'VoxCPM2 · 10 steps'
-                  : quality === 'balanced'
-                    ? 'VoxPocket · 10 steps'
-                    : quality === 'studio'
-                      ? 'VoxPocket · 8 steps'
-                      : 'VoxPocket · 5 steps'}
-                {quality === 'studio' ? ' · Two takes per segment' : ''}
-              </span>
-            </div>
+            <SpeechQualitySelector
+              readiness={readiness}
+              disabled={busy || disabled}
+              quality={quality}
+              setQuality={setQuality}
+            />
             {isCustomVoice ? (
               <>
                 <Field label="Reference voice (WAV)">
@@ -646,6 +636,50 @@ export function VoicePanel({
           </div>
         </Modal>
       ) : null}
+    </div>
+  );
+}
+
+export function SpeechQualitySelector({
+  readiness,
+  disabled,
+  quality,
+  setQuality,
+}: {
+  readiness: Pick<TtsReadiness, 'premiumInstalled' | 'pocketInstalled'>;
+  disabled: boolean;
+  quality: import('@kator/contracts').SpeechQuality;
+  setQuality: (value: import('@kator/contracts').SpeechQuality) => void;
+}) {
+  return (
+    <div className="kator-stack">
+      <Segmented
+        ariaLabel="Speech quality"
+        size="sm"
+        disabled={disabled}
+        value={quality}
+        onChange={setQuality}
+        options={[
+          ...(readiness.pocketInstalled === false
+            ? []
+            : [
+                { value: 'fast' as const, label: 'Fast' },
+                { value: 'balanced' as const, label: 'Balanced' },
+              ]),
+          { value: 'standard' as const, label: 'Quality' },
+          { value: 'studio' as const, label: 'Studio' },
+        ]}
+      />
+      <span className="kator-muted">
+        {readiness.premiumInstalled && quality !== 'fast' && quality !== 'balanced'
+          ? 'VoxCPM2 · 10 steps'
+          : quality === 'balanced'
+            ? 'VoxPocket · 10 steps'
+            : quality === 'studio'
+              ? 'VoxPocket · 8 steps'
+              : 'VoxPocket · 5 steps'}
+        {quality === 'studio' ? ' · Two takes per segment' : ''}
+      </span>
     </div>
   );
 }

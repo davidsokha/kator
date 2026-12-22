@@ -68,8 +68,53 @@ function resolveBundledAnchorPath(presetId: string): string | null {
   return null;
 }
 
+// Local pack references stay outside the repository and use distinct IDs so
+// saved sessions continue to resolve the voice originally selected.
+const dramaVoices = [
+  ['female-lead', 'Female Lead', 'female', 'adult', 'narrator'],
+  ['young-maid', 'Young Maid', 'female', 'young', 'female'],
+  ['mature-lady', 'Mature Lady', 'female', 'mature', 'female'],
+  ['young-male', 'Young Male', 'male', 'young', 'male'],
+  ['elder-male', 'Elder Male', 'male', 'mature', 'male'],
+] as const;
+
+const dramaPresets: readonly KhmerVoicePreset[] = dramaVoices.map(
+  ([key, name, gender, ageGroup, role]) => ({
+    id: 'km-drama-' + key,
+    label: 'Drama ' + name,
+    gender,
+    ageGroup,
+    role,
+    style: 'Drama',
+    pitchRatio: 1,
+    referenceText: '',
+    provenance: 'authorized-local-pack',
+    authorized: true,
+  }),
+);
+
+export async function listBuiltinVoicePresets(
+  stateDir: string,
+): Promise<readonly KhmerVoicePreset[]> {
+  const pack: KhmerVoicePreset[] = [];
+  for (const preset of dramaPresets) {
+    const resolved = await resolveBuiltinVoicePreset(preset.id, stateDir);
+    if (!resolved) return BUILTIN_KHMER_VOICE_PRESETS;
+    pack.push({
+      ...preset,
+      referenceText: resolved.referenceText,
+      pitchRatio: resolved.pitchRatio,
+    });
+  }
+  return pack;
+}
+
 export function findBuiltinVoicePreset(presetId: string): KhmerVoicePreset | null {
-  return BUILTIN_KHMER_VOICE_PRESETS.find((p) => p.id === presetId) ?? null;
+  return (
+    dramaPresets.find((p) => p.id === presetId) ??
+    BUILTIN_KHMER_VOICE_PRESETS.find((p) => p.id === presetId) ??
+    null
+  );
 }
 
 let cachedHasRubberband: boolean | null = null;
@@ -168,7 +213,8 @@ export async function resolveBuiltinVoicePreset(
   if (!preset) return null;
 
   const presetsDir = path.join(stateDir, 'voice-presets');
-  await fsp.mkdir(presetsDir, { recursive: true });
+  if (preset.provenance !== 'authorized-local-pack')
+    await fsp.mkdir(presetsDir, { recursive: true });
   const audioPath = path.join(presetsDir, `${preset.id}.wav`);
   const sidecarPath = path.join(presetsDir, `${preset.id}.kator-preset.json`);
 
@@ -193,6 +239,9 @@ export async function resolveBuiltinVoicePreset(
       // Fall through to bundled curated anchor
     }
   }
+
+  // Never synthesize a substitute for a missing or damaged private recording.
+  if (preset.provenance === 'authorized-local-pack') return null;
 
   if (!options.disableBundledLookup) {
     const bundledPath = resolveBundledAnchorPath(preset.id);
