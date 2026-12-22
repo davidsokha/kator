@@ -964,6 +964,59 @@ export class KatorAgentRpcClient {
     return res.blob();
   }
 
+  /** Translates existing timed subtitle cues using the authorized live translation provider. */
+  async translateCaptions(
+    projectId: string,
+    input: {
+      readonly targetLanguage: 'km' | 'en';
+      readonly cues: readonly {
+        readonly id: string;
+        readonly startMs: number;
+        readonly endMs: number;
+        readonly text: string;
+      }[];
+      readonly provider?: 'codex' | 'claude' | undefined;
+      readonly model?: string | undefined;
+      readonly reasoningEffort?: string | undefined;
+      readonly consentGranted: true;
+    },
+    signal?: AbortSignal,
+  ): Promise<{
+    readonly sourceLanguage: string;
+    readonly targetLanguage: 'km' | 'en';
+    readonly provider: 'codex' | 'claude';
+    readonly model: string;
+    readonly cues: readonly { readonly id: string; readonly text: string }[];
+  }> {
+    const res = await fetch(
+      `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/captions/translate`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${this.conn.capabilityToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(input),
+        ...(signal ? { signal } : {}),
+      },
+    );
+    const parsed = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      throw new KatorRpcError(
+        typeof parsed['error'] === 'string' ? parsed['error'] : 'TRANSLATION_FAILED',
+        res.status,
+        typeof parsed['message'] === 'string' ? parsed['message'] : res.statusText,
+      );
+    }
+    return parsed as {
+      readonly sourceLanguage: string;
+      readonly targetLanguage: 'km' | 'en';
+      readonly provider: 'codex' | 'claude';
+      readonly model: string;
+      readonly cues: readonly { readonly id: string; readonly text: string }[];
+    };
+  }
+
   /** An absolute URL for a path the server signed. */
   signedUrl(path: string): string {
     return `${this.conn.baseUrl}${path}`;

@@ -69,7 +69,7 @@ import { DesktopWindowControls } from './DesktopWindowControls.js';
 import { isDesktopShell, onNativeDrop } from '../desktop-native.js';
 import { useDesktopUpdate } from '../desktop-update.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
-import { CaptionsPanel, type NewLineDraft } from './CaptionsPanel.js';
+import { CaptionsPanel, type NewLineDraft, type TranslateCaptionsFn } from './CaptionsPanel.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
 import { DubbingClient } from './dubbing-client.js';
 import { DubbingWorkspace } from './DubbingWorkspace.js';
@@ -193,6 +193,16 @@ export interface EditorShellProps {
   readonly hasReviewableProposal?: boolean | undefined;
   /** Draws one subtitle for the preview with the export's renderer. */
   readonly loadCaptionImage?: CaptionImageLoader | undefined;
+  readonly translateCaptions?:
+    | ((
+        input: Parameters<TranslateCaptionsFn>[0] & {
+          readonly provider?: 'codex' | 'claude' | undefined;
+          readonly model?: string | undefined;
+          readonly reasoningEffort?: string | undefined;
+        },
+        signal?: AbortSignal,
+      ) => ReturnType<TranslateCaptionsFn>)
+    | undefined;
   /** Creating and opening projects; absent without a server. */
   readonly projects?:
     | {
@@ -764,6 +774,7 @@ export function EditorShell({
   onSelectionSummaryChange,
   hasReviewableProposal,
   loadCaptionImage,
+  translateCaptions,
   projects,
   importing,
   transcripts,
@@ -2130,6 +2141,30 @@ export function EditorShell({
                                     newLineRef={newLineRef}
                                     onDraft={setDraft}
                                     onSubmitEdit={submitEdit}
+                                    onTranslate={
+                                      translateCaptions && translationPicker
+                                        ? (input, signal) =>
+                                            translateCaptions(
+                                              {
+                                                ...input,
+                                                provider:
+                                                  translationPicker.provider === 'codex' ||
+                                                  translationPicker.provider === 'claude'
+                                                    ? translationPicker.provider
+                                                    : undefined,
+                                                model: translationPicker.model || undefined,
+                                                reasoningEffort: translationPicker.reasoningEffort,
+                                              },
+                                              signal,
+                                            )
+                                        : undefined
+                                    }
+                                    translationModelLabel={
+                                      translationPicker?.modelOptions.find(
+                                        (m) => m.id === translationPicker.model,
+                                      )?.label ??
+                                      (translationPicker?.model || undefined)
+                                    }
                                   />
                                 )}
                               </LivePlayhead>

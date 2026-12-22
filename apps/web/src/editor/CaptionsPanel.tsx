@@ -31,6 +31,7 @@ import {
   SearchIcon,
   SlidersIcon,
   StopIcon,
+  TranslateIcon,
   TrashIcon,
 } from '../ui/icons.js';
 import {
@@ -50,6 +51,7 @@ import {
   captionCuesOf,
   captionTrackOf,
   planCaptionStyle,
+  planReplaceCaptionCues,
   planReplaceCaptions,
   planReplaceText,
   planSetCaption,
@@ -328,6 +330,37 @@ export interface NewLineDraft {
   readonly text: string;
 }
 
+export type TranslateCaptionsFn = (
+  input: {
+    readonly targetLanguage: 'km' | 'en';
+    readonly cues: readonly {
+      readonly id: string;
+      readonly startMs: number;
+      readonly endMs: number;
+      readonly text: string;
+    }[];
+  },
+  signal?: AbortSignal,
+) => Promise<{
+  readonly targetLanguage: 'km' | 'en';
+  readonly model: string;
+  readonly cues: readonly { readonly id: string; readonly text: string }[];
+}>;
+
+function defaultTranslateTarget(cues: readonly CaptionCue[]): 'km' | 'en' {
+  let khmer = 0;
+  let latin = 0;
+  for (const cue of cues) {
+    for (const ch of cue.text) {
+      const cp = ch.codePointAt(0)!;
+      if (cp >= 0x1780 && cp <= 0x17ff) khmer += 1;
+      else if ((cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a)) latin += 1;
+    }
+  }
+  const total = khmer + latin;
+  return total > 0 && khmer / total >= 0.25 ? 'en' : 'km';
+}
+
 export interface CaptionsPanelProps {
   readonly project: WorkspaceProjectView;
   readonly playheadSeconds: number;
@@ -345,6 +378,8 @@ export interface CaptionsPanelProps {
   readonly newLineRef?: RefObject<NewLineDraft | null> | undefined;
   readonly onDraft: (draft: WorkspaceDraft | null) => void;
   readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+  readonly onTranslate?: TranslateCaptionsFn | undefined;
+  readonly translationModelLabel?: string | undefined;
 }
 
 /** Subtitles as a list to write, time, style, import and save. */
@@ -362,6 +397,8 @@ export function CaptionsPanel({
   newLineRef,
   onDraft,
   onSubmitEdit,
+  onTranslate,
+  translationModelLabel,
 }: CaptionsPanelProps) {
   const { t, tPlural } = useI18n();
   const cues = useMemo(() => captionCuesOf(project), [project]);
@@ -383,6 +420,10 @@ export function CaptionsPanel({
   const [replacement, setReplacement] = useState('');
   const speakersId = useId();
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeTone, setNoticeTone] = useState<'warning' | 'info'>('warning');
+  const [translating, setTranslating] = useState(false);
+  const translateAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => translateAbortRef.current?.abort(), []);
   const [replaced, setReplaced] = useState<string | null>(null);
   const [incoming, setIncoming] = useState<{ name: string; parsed: SrtParseResult } | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -414,7 +455,63 @@ export function CaptionsPanel({
     },
   }));
 
+  const targetLang = useMemo(() => defaultTranslateTarget(cues), [cues]);
+  const targetLangName = t(targetLang === 'km' ? 'captions.language.km' : 'captions.language.en');
+
+  async function translateAll() {
+    if (!onTranslate || cues.length === 0 || translating) return;
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
+    setNotice(null);
+    setTranslating(true);
+    try {
+      const result = await onTranslate(
+        {
+          targetLanguage: targetLang,
+          cues: cues.map((cue) => ({
+            id: cue.clipId,
+            startMs: cue.startMs,
+            endMs: cue.endMs,
+            text: cue.text,
+          })),
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      const byId = new Map(result.cues.map((item) => [item.id, item.text]));
+      const nextCues = cues.map((cue) => ({ ...cue, text: byId.get(cue.clipId) ?? cue.text }));
+      const problem = send(
+        planReplaceCaptionCues(project, nextCues, `Translate subtitles to ${targetLangName}`),
+      );
+      if (problem) {
+        setNoticeTone('warning');
+        setNotice(problem);
+      } else {
+        setNoticeTone('info');
+        setNotice(
+          t('captions.translatedDone', {
+            count: result.cues.length,
+            language: targetLangName,
+            model: result.model || translationModelLabel || 'AI',
+          }),
+        );
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setNoticeTone('warning');
+      setNotice(
+        t('captions.translateFailed', {
+          reason: err instanceof Error ? err.message : 'Unknown error',
+        }),
+      );
+    } finally {
+      if (translateAbortRef.current === controller) translateAbortRef.current = null;
+      setTranslating(false);
+    }
+  }
+
   function startAdding() {
+    setNoticeTone('warning');
     setNotice(null);
     const span = newCaptionSpan(cues, playheadMs);
     if (!span) {
@@ -535,6 +632,29 @@ export function CaptionsPanel({
         <div className="kator-captions__bar-actions">
           {cues.length > 0 ? (
             <>
+              {onTranslate ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={locked || translating}
+                  data-agent-confirm="Sends subtitle text to the chosen AI provider and replaces the subtitles"
+                  title={
+                    translationModelLabel
+                      ? t('captions.translateTitle', { model: translationModelLabel })
+                      : t('captions.translateUnavailableTitle')
+                  }
+                  onClick={() => void translateAll()}
+                >
+                  <TranslateIcon size={14} />
+                  <span>
+                    {t(
+                      targetLang === 'km'
+                        ? 'captions.translateToKhmer'
+                        : 'captions.translateToEnglish',
+                    )}
+                  </span>
+                </Button>
+              ) : null}
               <ToggleButton
                 variant="ghost"
                 pressed={styleOpen}
@@ -619,7 +739,21 @@ export function CaptionsPanel({
           </div>
         </div>
       ) : null}
-      {notice ? <Notice tone="warning">{notice}</Notice> : null}
+      {translating ? (
+        <Notice tone="info">
+          <span>
+            {t('captions.translating', {
+              count: cues.length,
+              language: targetLangName,
+              model: translationModelLabel || 'AI',
+            })}
+          </span>{' '}
+          <Button size="sm" variant="ghost" onClick={() => translateAbortRef.current?.abort()}>
+            {t('captions.translatingCancel')}
+          </Button>
+        </Notice>
+      ) : null}
+      {notice ? <Notice tone={noticeTone}>{notice}</Notice> : null}
       {late > 0 && mediaEndSeconds > 0 ? (
         <Notice tone="warning">{tPlural('captions.lateWarning', late)}</Notice>
       ) : null}

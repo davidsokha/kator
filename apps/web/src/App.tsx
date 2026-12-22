@@ -1928,6 +1928,29 @@ export function App() {
     [client, templateProjectId],
   );
 
+  const translateCaptions = useMemo(
+    () =>
+      client && templateProjectId
+        ? (
+            input: {
+              readonly targetLanguage: 'km' | 'en';
+              readonly cues: readonly {
+                readonly id: string;
+                readonly startMs: number;
+                readonly endMs: number;
+                readonly text: string;
+              }[];
+              readonly provider?: 'codex' | 'claude' | undefined;
+              readonly model?: string | undefined;
+              readonly reasoningEffort?: string | undefined;
+            },
+            signal?: AbortSignal,
+          ) =>
+            client.translateCaptions(templateProjectId, { ...input, consentGranted: true }, signal)
+        : undefined,
+    [client, templateProjectId],
+  );
+
   const agentBusyReason = agentRunning
     ? t('settings.agents.busyTurn')
     : pendingEdits > 0 || mutationInFlightRef.current || editQueueRef.current.length > 0
@@ -2012,6 +2035,7 @@ export function App() {
       onCancelExport={exportJobId ? handleCancelExport : undefined}
       loadTemplateImage={loadTemplateImage}
       loadCaptionImage={loadCaptionImage}
+      translateCaptions={translateCaptions}
       projects={
         client && (projectSnap || library)
           ? {

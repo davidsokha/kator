@@ -23,6 +23,7 @@ import {
   type ProviderRuntimePolicy,
   type ProviderTurnContext,
 } from './provider-adapter.js';
+import type { AgentMediaToolsHost } from './agent-media-tools.js';
 import { ScopedProjectToolRouter } from './tool-router.js';
 import { UiClientHub, type UiCommandTarget } from './ui-client-hub.js';
 
@@ -98,6 +99,7 @@ export class SessionManager {
       readonly autoApprovePermissions?: boolean;
       readonly uiClients?: UiClientHub;
       readonly diagnostics?: DiagnosticsStore;
+      readonly mediaTools?: AgentMediaToolsHost;
       readonly onToolExecution?: (event: {
         readonly toolName: string;
         readonly args: Record<string, unknown>;
@@ -119,20 +121,29 @@ export class SessionManager {
       this.diagnostics.record({ type: 'proposal.committed', outcome });
     });
     this.uiClients = options.uiClients ?? new UiClientHub();
-    this.toolRouter = new ScopedProjectToolRouter(projectManager, (sessionId, command) => {
-      const target = this.uiBindings.get(sessionId);
-      if (!target || target.projectId !== this.projectManager.readState().metadata.projectId) {
-        return Promise.resolve({
-          ok: false,
-          error: { code: 'UNAVAILABLE', message: 'No editor window is bound to this session' },
-        });
-      }
-      return this.uiClients.dispatch(target, command);
-    });
+    this.toolRouter = new ScopedProjectToolRouter(
+      projectManager,
+      (sessionId, command) => {
+        const target = this.uiBindings.get(sessionId);
+        if (!target || target.projectId !== this.projectManager.readState().metadata.projectId) {
+          return Promise.resolve({
+            ok: false,
+            error: { code: 'UNAVAILABLE', message: 'No editor window is bound to this session' },
+          });
+        }
+        return this.uiClients.dispatch(target, command);
+      },
+      options.mediaTools,
+    );
     this.policy = options.policy ?? { allowLiveExecution: false };
     this.providerCatalog = options.providerCatalog ?? [];
     this.autoApprovePermissions = options.autoApprovePermissions ?? false;
     this.recoverInterruptedSessions();
+  }
+
+  /** Attaches the server's local AI/transcript host so agent tools share live runtime services. */
+  setMediaToolsHost(host: AgentMediaToolsHost | undefined): void {
+    this.toolRouter.setMediaToolsHost(host);
   }
 
   /** Models and reasoning levels reported for the available providers in this server run. */

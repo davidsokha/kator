@@ -36,6 +36,7 @@ import {
   resolvePlaybackAudio,
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
+import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
@@ -99,7 +100,10 @@ import { kramaConfigured, resolveKrama } from './krama.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
 import { DubbingRouteController } from './dubbing-routes.js';
-import { createSessionTranslationProvider } from './dubbing-translation.js';
+import { BUILTIN_KHMER_VOICE_PRESETS } from '@kator/contracts';
+import { detectSilenceIntervals } from './dubbing-mixdown.js';
+import { listUserVoicePresets } from './user-voices.js';
+import { createSessionTranslationProvider, translateTimedCaptions } from './dubbing-translation.js';
 import { resolveUserVoiceForSynthesis } from './user-voices.js';
 import { resolveBuiltinVoicePreset } from './voice-presets.js';
 import {
@@ -1406,6 +1410,116 @@ async function handleProjectApiRequest(
     });
     res.end(png);
     return;
+  }
+
+  // One-click subtitle translation using the authorized live provider (Codex/Claude), tool-disabled.
+  if (subPath === '/captions/translate' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    if (body['consentGranted'] !== true) {
+      throw new ServerOperationError(
+        'PERMISSION_DENIED',
+        'Consent is required before sending subtitle text to a translation provider',
+        403,
+      );
+    }
+    const targetLanguage = body['targetLanguage'];
+    if (targetLanguage !== 'km' && targetLanguage !== 'en') {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'targetLanguage must be "km" or "en"',
+        400,
+      );
+    }
+    const rawCues = body['cues'];
+    if (!Array.isArray(rawCues) || rawCues.length === 0 || rawCues.length > 1000) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'cues must be a non-empty array of at most 1000 items',
+        400,
+      );
+    }
+    const cues: { id: string; durationMs: number; text: string }[] = [];
+    const seenIds = new Set<string>();
+    for (const item of rawCues) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Each cue must be an object', 400);
+      }
+      const rec = item as Record<string, unknown>;
+      const id = typeof rec['id'] === 'string' ? rec['id'].trim() : '';
+      const text = typeof rec['text'] === 'string' ? rec['text'].trim() : '';
+      const startMs = typeof rec['startMs'] === 'number' ? rec['startMs'] : NaN;
+      const endMs = typeof rec['endMs'] === 'number' ? rec['endMs'] : NaN;
+      if (
+        !id ||
+        id.length > 64 ||
+        seenIds.has(id) ||
+        !text ||
+        text.length > 240 ||
+        !Number.isFinite(startMs) ||
+        !Number.isFinite(endMs) ||
+        endMs <= startMs
+      ) {
+        throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Invalid subtitle cue payload', 400);
+      }
+      seenIds.add(id);
+      cues.push({ id, durationMs: Math.round(endMs - startMs), text });
+    }
+    if (!runtime.sessionManager.hasLiveTranslationProvider()) {
+      writeJson(res, 503, {
+        error: 'NO_TRANSLATION_PROVIDER',
+        message: 'No live translation provider is configured. Sign in to Codex or Claude first.',
+      });
+      return;
+    }
+    const provider =
+      body['provider'] === 'codex' || body['provider'] === 'claude' ? body['provider'] : undefined;
+    const model =
+      typeof body['model'] === 'string' && body['model'].trim() ? body['model'].trim() : undefined;
+    const reasoningEffort =
+      typeof body['reasoningEffort'] === 'string' && body['reasoningEffort'].trim()
+        ? body['reasoningEffort'].trim()
+        : undefined;
+    const aborter = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) aborter.abort();
+    };
+    res.once('close', onClose);
+    try {
+      const result = await translateTimedCaptions({
+        sessionManager: runtime.sessionManager,
+        targetLanguage,
+        cues,
+        provider,
+        model,
+        reasoningEffort,
+        signal: aborter.signal,
+        validateText: captionTextProblem,
+      });
+      if (aborter.signal.aborted || res.writableEnded || res.destroyed) return;
+      writeJson(res, 200, result);
+      return;
+    } catch (err) {
+      if (aborter.signal.aborted || res.writableEnded || res.destroyed) return;
+      if (err instanceof ServerOperationError) {
+        writeJson(res, err.statusCode, { error: err.code, message: err.message });
+        return;
+      }
+      const code = err instanceof Error ? err.message : '';
+      if (code.startsWith('TRANSLATION_TEXT_INVALID:')) {
+        writeJson(res, 502, {
+          error: 'TRANSLATION_TEXT_INVALID',
+          message: `Translated line could not be displayed: ${code.slice('TRANSLATION_TEXT_INVALID:'.length)}`,
+        });
+        return;
+      }
+      writeJson(res, 502, {
+        error: code === 'TRANSLATION_INVALID_RESPONSE' ? code : 'TRANSLATION_FAILED',
+        message: 'Could not translate subtitles. Please try again.',
+      });
+      return;
+    } finally {
+      res.off('close', onClose);
+    }
   }
 
   if (subPath === '/export' && req.method === 'POST') {
@@ -3094,6 +3208,264 @@ async function handleLocalModelsRequest(
   writeJson(res, 404, { error: 'NOT_FOUND' });
 }
 
+function createAgentMediaToolsHost(
+  runtime: ServerProjectRuntime,
+  localModels: LocalModelManager,
+  localTasks: LocalTaskSupervisor | undefined,
+): AgentMediaToolsHost {
+  const store = transcriptStoreFor(runtime);
+  const currentAssets = () => runtime.projectManager.readState().metadata.assets;
+  return {
+    getCapabilities: async () => {
+      const [fastModelInstalled, accurateModelInstalled, ocrInstalled, inventory] =
+        await Promise.all([
+          asrModelAvailable(localModels, 'fast'),
+          asrModelAvailable(localModels, 'accurate'),
+          ocrModelAvailable(localModels),
+          speechInventory(localModels),
+        ]);
+      const fastWorker = localTasks?.asrWorkerAvailability('fast') ?? {
+        available: false,
+        problem: 'worker-missing' as const,
+      };
+      const accurateWorker = localTasks?.asrWorkerAvailability('accurate') ?? {
+        available: false,
+        problem: 'worker-missing' as const,
+      };
+      const ocrWorker = localTasks?.workerAvailability() ?? {
+        available: false,
+        problem: 'worker-missing' as const,
+      };
+      const ttsWorker = localTasks?.ttsWorkerAvailability() ?? {
+        available: false,
+        problem: 'worker-missing' as const,
+      };
+      return {
+        asr: {
+          ...(kramaConfigured()
+            ? {
+                kramaAvailable:
+                  !!(await resolveKrama(localModels)) && !!localTasks?.kramaAvailable(),
+              }
+            : {}),
+          fast: {
+            modelInstalled: fastModelInstalled,
+            workerAvailable: fastWorker.available,
+            ...(fastWorker.problem ? { workerProblem: fastWorker.problem } : {}),
+          },
+          accurate: {
+            modelInstalled: accurateModelInstalled,
+            workerAvailable: accurateWorker.available,
+            ...(accurateWorker.problem ? { workerProblem: accurateWorker.problem } : {}),
+          },
+        },
+        ocr: {
+          modelInstalled: ocrInstalled,
+          workerAvailable: ocrWorker.available,
+          ...(ocrWorker.problem ? { workerProblem: ocrWorker.problem } : {}),
+        },
+        tts: {
+          modelInstalled: inventory.premiumInstalled || inventory.pocketInstalled,
+          workerAvailable: ttsWorker.available,
+          ...(ttsWorker.problem ? { workerProblem: ttsWorker.problem } : {}),
+        },
+        translationProviderAvailable: runtime.sessionManager.hasLiveTranslationProvider(),
+      };
+    },
+    getLocalTasks: () =>
+      (localTasks?.list().tasks ?? []).map((task) => ({
+        taskId: task.taskId,
+        kind: task.kind,
+        assetId: task.assetId,
+        state: task.state,
+        progress: task.progress,
+        errorCode: task.errorCode,
+      })),
+    listAudioTracks: async (asset) => {
+      const inventory = await streamInventoryFor(runtime).get(asset);
+      return describeAudioTracks(asset, inventory);
+    },
+    selectAudioTrack: async ({ requestId, baseRevision, asset, streamIndex }) => {
+      const inventory = await streamInventoryFor(runtime).get(asset);
+      let selection: SelectedAudioStream | null = null;
+      if (streamIndex !== null) {
+        const stream = inventory.streams.find(
+          (item) => item.index === streamIndex && item.codecType === 'audio',
+        );
+        if (!stream || stream.codecName === null) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'That stream index is not an audio track',
+            400,
+          );
+        }
+        selection = { streamIndex: stream.index, codecName: stream.codecName };
+      }
+      const outcome = await runtime.projectManager.setAudioStream({
+        requestId,
+        baseRevision,
+        assetId: asset.assetId,
+        selection,
+        inventory,
+      });
+      return {
+        activeRevision: outcome.result.revisionId,
+        streamIndex: selection?.streamIndex ?? null,
+      };
+    },
+    listVoices: async () => {
+      const custom = await listUserVoicePresets(resolveStateDir()).catch(() => []);
+      return {
+        builtin: BUILTIN_KHMER_VOICE_PRESETS.map((p) => ({
+          id: p.id,
+          label: p.label,
+          gender: p.gender,
+          ageGroup: p.ageGroup,
+          style: p.style,
+        })),
+        custom: custom.map((p) => ({
+          id: p.id,
+          label: p.label,
+          gender: p.gender,
+          style: p.style,
+          durationMs: p.durationMs,
+        })),
+      };
+    },
+    detectSilences: async ({ asset, noiseDb, minDurationSec }) => {
+      if (!originalIsPresent(asset.locator)) {
+        throw new ServerOperationError('MISSING_ASSET', 'Original media file is unavailable', 404);
+      }
+      return detectSilenceIntervals(asset.locator, { noiseDb, minDurationSec });
+    },
+    sampleOcr: async ({ asset, atMs, region, language }) => {
+      if (!localTasks) throw new SubtitleAcquisitionError('OCR_WORKER_UNAVAILABLE');
+      const target = await ocrVideoTargetFor(runtime, asset);
+      return recognizeOcrSample({
+        asset,
+        durationSeconds: target.durationSeconds,
+        width: target.width,
+        height: target.height,
+        atMs,
+        region,
+        language,
+        models: localModels,
+        tasks: localTasks,
+      });
+    },
+    translateCaptions: async ({ targetLanguage, cues }) => {
+      if (!runtime.sessionManager.hasLiveTranslationProvider()) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'No live translation provider is configured. Sign in to Codex or Claude in Settings.',
+          503,
+        );
+      }
+      return translateTimedCaptions({
+        sessionManager: runtime.sessionManager,
+        targetLanguage,
+        cues,
+        validateText: captionTextProblem,
+      });
+    },
+    listSubtitleStreams: async (asset) => {
+      try {
+        const inventory = await streamInventoryFor(runtime).get(asset);
+        return inventory.streams
+          .filter((stream) => stream.codecType === 'subtitle')
+          .map((stream) => ({
+            index: stream.index,
+            codecName: stream.codecName,
+            language: stream.language,
+            supported: stream.subtitle?.supported ?? false,
+            default: stream.dispositions.includes('default'),
+            forced: stream.dispositions.includes('forced'),
+          }));
+      } catch (err) {
+        if (err instanceof StreamInventoryError) return [];
+        throw err;
+      }
+    },
+    listTranscripts: () => {
+      const assets = currentAssets();
+      return store.list().map((stored) => ({
+        transcriptId: stored.transcript.transcriptId,
+        assetId: stored.transcript.asset.assetId,
+        originKind: stored.transcript.origin.kind,
+        language: stored.transcript.language.tag,
+        cueCount: stored.transcript.cues.length,
+        status: transcriptStatus(stored, assets),
+        acquiredAt: stored.acquiredAt,
+      }));
+    },
+    getTranscript: (transcriptId) => {
+      const stored = store.get(transcriptId);
+      if (!stored) return null;
+      return {
+        transcript: stored.transcript,
+        status: transcriptStatus(stored, currentAssets()),
+      };
+    },
+    extractEmbeddedSubtitles: async ({ asset, streamIndex }) => {
+      const inventory = await streamInventoryFor(runtime).get(asset);
+      const { transcript } = await acquireEmbeddedSubtitle({ asset, inventory, streamIndex });
+      const stored = store.put({
+        transcript,
+        locator: null,
+        sourceKey: sourceKeyFor(transcript.origin, null),
+      });
+      return stored.transcript;
+    },
+    startAsrJob: async ({ asset, mode, language }) => {
+      if (!localTasks) throw new SubtitleAcquisitionError('ASR_WORKER_UNAVAILABLE');
+      let saved: SourceTranscript | null = null;
+      const { transcript } = await acquireAsrTranscript({
+        asset,
+        durationSeconds: rationalTimeToSeconds(asset.duration),
+        mode,
+        language,
+        models: localModels,
+        tasks: localTasks,
+        commit: (candidate) => {
+          const stored = store.put({
+            transcript: candidate,
+            locator: null,
+            sourceKey: sourceKeyFor(candidate.origin, null),
+          });
+          saved = stored.transcript;
+          return stored.transcript;
+        },
+      });
+      return saved ?? transcript;
+    },
+    startOcrJob: async ({ asset, region, language }) => {
+      if (!localTasks) throw new SubtitleAcquisitionError('OCR_WORKER_UNAVAILABLE');
+      const target = await ocrVideoTargetFor(runtime, asset);
+      let saved: SourceTranscript | null = null;
+      const { transcript } = await acquireOcrSubtitle({
+        asset,
+        durationSeconds: target.durationSeconds,
+        width: target.width,
+        height: target.height,
+        region,
+        language,
+        models: localModels,
+        tasks: localTasks,
+        commit: (candidate) => {
+          const stored = store.put({
+            transcript: candidate,
+            locator: null,
+            sourceKey: sourceKeyFor(candidate.origin, null),
+          });
+          saved = stored.transcript;
+          return stored.transcript;
+        },
+      });
+      return saved ?? transcript;
+    },
+  };
+}
+
 /** Starts a loopback-only Phase 0 health & RPC server with zero external egress. */
 export async function startLocalServer(
   config: ServerRuntimeConfig,
@@ -3104,6 +3476,15 @@ export async function startLocalServer(
   let actualPort = config.port;
   let runtime = initialRuntime;
   const localTasks = libraryOptions?.localTasks;
+  const localModels =
+    libraryOptions?.localModels ??
+    new LocalModelManager({ modelsDir: path.join(resolveStateDir(), 'models') });
+
+  if (runtime) {
+    runtime.sessionManager.setMediaToolsHost(
+      createAgentMediaToolsHost(runtime, localModels, localTasks),
+    );
+  }
 
   const switcher: ProjectSwitcher | undefined = libraryOptions
     ? {
@@ -3111,10 +3492,14 @@ export async function startLocalServer(
         current: () => runtime,
         activate: async (opened) => {
           const previous = runtime;
-          runtime = {
+          const next: ServerProjectRuntime = {
             projectManager: opened.manager,
             sessionManager: libraryOptions.createSessionManager(opened.manager),
           };
+          next.sessionManager.setMediaToolsHost(
+            createAgentMediaToolsHost(next, localModels, localTasks),
+          );
+          runtime = next;
           runtime.sessionManager.diagnostics.startIdleRetention();
           libraryOptions.onProjectOpened?.(opened);
           if (previous) {
@@ -3127,9 +3512,6 @@ export async function startLocalServer(
       }
     : undefined;
 
-  const localModels =
-    libraryOptions?.localModels ??
-    new LocalModelManager({ modelsDir: path.join(resolveStateDir(), 'models') });
   const server = http.createServer((req, res) => {
     handleLocalRequest(req, res, config, actualPort, runtime, switcher, localModels, localTasks);
   });

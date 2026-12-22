@@ -13,9 +13,16 @@ export type UiCommand =
   | { readonly tool: 'select_media'; readonly mediaId: string | null }
   | { readonly tool: 'open_tab'; readonly tab: UiPanelTab };
 
-export type UiPanelTab = 'inspector' | 'agent' | 'review';
+export type UiPanelTab = 'inspector' | 'captions' | 'transcript' | 'voice' | 'review' | 'agent';
 
-export const UI_PANEL_TABS: readonly UiPanelTab[] = ['inspector', 'agent', 'review'];
+export const UI_PANEL_TABS: readonly UiPanelTab[] = [
+  'inspector',
+  'captions',
+  'transcript',
+  'voice',
+  'review',
+  'agent',
+];
 
 /** Agent-facing tool names, mapped one-to-one to {@link UiCommand} variants. */
 export const UI_AGENT_TOOL_NAMES = {

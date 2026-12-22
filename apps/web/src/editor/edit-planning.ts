@@ -919,6 +919,30 @@ export function planSetCaption(
   ]);
 }
 
+/** Replaces subtitle text in place, keeping IDs, timing, speakers and style for one undo. */
+export function planReplaceCaptionCues(
+  project: WorkspaceProjectView,
+  cues: readonly CaptionCue[],
+  summary = 'Translate subtitles',
+): EditPlan {
+  const track = captionTrackOf(project);
+  if (track?.locked) return { ok: false, reason: 'Unlock the subtitle track first.' };
+  return clipSettingPlan(summary, [
+    {
+      kind: 'setCaptions',
+      trackId: track?.id ?? 't-captions',
+      cues: cues.map(({ clipId, startMs, endMs, text, speaker }) => ({
+        clipId,
+        startMs,
+        endMs,
+        text,
+        ...(speaker ? { speaker } : {}),
+      })),
+      style: track?.captionStyle ?? DEFAULT_CAPTION_STYLE,
+    },
+  ]);
+}
+
 /** Replaces every subtitle, for example with an imported file, keeping the current style. */
 export function planReplaceCaptions(
   project: WorkspaceProjectView,
