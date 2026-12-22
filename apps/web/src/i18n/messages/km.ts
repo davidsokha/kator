@@ -1055,6 +1055,22 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
 
   // Settings -> Local AI (#129)
   'settings.section.localAi': 'AI ក្នុងម៉ាស៊ីន',
+  'settings.uploads.title': 'មេឌៀដែលបានផ្ទុកឡើង',
+  'settings.uploads.none': 'គ្មានមេឌៀដែលបានផ្ទុកឡើង',
+  'settings.uploads.total.one': 'ឯកសារបានផ្ទុកឡើង {count}, {size}',
+  'settings.uploads.total.other': 'ឯកសារបានផ្ទុកឡើង {count}, {size}',
+  'settings.uploads.hint':
+    'ឯកសារដែលបន្ថែមតាមកម្មវិធីរុករក ត្រូវបានចម្លងទុកក្នុងកុំព្យូទ័រនេះ។ អ្នកអាចដកច្បាប់ចម្លងដែលគ្មានគម្រោងណាប្រើ។',
+  'settings.uploads.usedBy': 'ប្រើដោយ {names}',
+  'settings.uploads.unused': 'គ្មានគម្រោងណាប្រើ',
+  'settings.uploads.projectMissing': 'ប្រើដោយ {names} ដែល Kator រកមិនឃើញទៀតទេ',
+  'settings.uploads.removeUnused': 'ដកឯកសារមិនប្រើ ({size})…',
+  'settings.uploads.removeNamed': 'ដក {name}…',
+  'settings.uploads.confirmTitle.one': 'ដកឯកសារបានផ្ទុកឡើង {count} ឬ?',
+  'settings.uploads.confirmTitle.other': 'ដកឯកសារបានផ្ទុកឡើង {count} ឬ?',
+  'settings.uploads.confirmDesc': 'វានឹងសន្សំទំហំ {size}។ ឯកសារដើមដែលអ្នកបានផ្ទុកឡើងមិនត្រូវបានកែប្រែទេ។',
+  'settings.uploads.confirmMissing': 'បើអ្នកបានផ្លាស់ទី {names} ឬវានៅលើថាសដែលមិនបានភ្ជាប់ វានឹងបាត់មេឌៀនេះ។',
+  'settings.uploads.confirmBtn': 'ដកចេញ',
   'settings.localAi.genericError': 'មិនអាចដំណើរការបានទេ។ សូមព្យាយាមម្ដងទៀត។',
   'settings.localAi.reading': 'កំពុងអានម៉ូដែលដែលបានដំឡើង។',
   'settings.localAi.refresh': 'ផ្ទុកឡើងវិញ',

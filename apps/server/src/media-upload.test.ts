@@ -194,6 +194,26 @@ describe('POST /api/projects/:id/media-upload', () => {
     );
     expect(await again.json()).toMatchObject({ result: null, existingIds: ['asset-01'] });
 
+    // The project uses the copy, so it is listed as used and cannot be removed.
+    const headers = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' };
+    const listed = await fetch(`${handle.url}/api/uploads`, { headers });
+    expect(await listed.json()).toMatchObject({
+      totalBytes: video.length,
+      uploads: [{ id: sha, name: 'My clip.mp4', usedBy: ['Upload test'] }],
+    });
+    const remove = (body: unknown, auth = headers) =>
+      fetch(`${handle.url}/api/uploads/remove`, {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify(body),
+      });
+    expect((await remove({ ids: [sha] })).status).toBe(409);
+    expect((await remove({ ids: 'all' })).status).toBe(400);
+    expect((await remove({ ids: [sha] }, { ...headers, authorization: '' })).status).toBe(401);
+    expect(fs.existsSync(asset.locator)).toBe(true);
+    const usage = fs.readFileSync(path.join(root, 'state', 'uploads', 'usage.json'), 'utf8');
+    expect(JSON.parse(usage)).toMatchObject({ uploads: { [sha]: [{ name: 'Upload test' }] } });
+
     const unauthorized = await fetch(`${handle.url}/api/projects/${projectId}/media-upload`, {
       method: 'POST',
       body: new Uint8Array(video),

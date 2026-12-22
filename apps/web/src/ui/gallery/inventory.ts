@@ -552,6 +552,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
   },
 
   {
+    name: 'UploadsSettings',
+    displayName: 'UploadsSettings',
+    source: 'apps/web/src/editor/UploadsSettings.tsx',
+    group: 'dialogs',
+    summary: 'Settings section that lists uploaded media and removes copies no project uses.',
+  },
+  {
     name: 'UpdateSettings',
     displayName: 'UpdateSettings',
     source: 'apps/web/src/editor/UpdateSettings.tsx',

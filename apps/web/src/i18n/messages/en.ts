@@ -1079,6 +1079,24 @@ export const EN_MESSAGES = {
 
   // Settings -> Local AI (#129)
   'settings.section.localAi': 'Local AI',
+  'settings.uploads.title': 'Uploaded media',
+  'settings.uploads.none': 'No uploaded media',
+  'settings.uploads.total.one': '{count} uploaded file, {size}',
+  'settings.uploads.total.other': '{count} uploaded files, {size}',
+  'settings.uploads.hint':
+    'Files added through the browser are copied to this computer. You can remove copies that no project uses.',
+  'settings.uploads.usedBy': 'Used by {names}',
+  'settings.uploads.unused': 'Not used by any project',
+  'settings.uploads.projectMissing': 'Used by {names}, which Kator can no longer find',
+  'settings.uploads.removeUnused': 'Remove unused ({size})…',
+  'settings.uploads.removeNamed': 'Remove {name}…',
+  'settings.uploads.confirmTitle.one': 'Remove {count} uploaded file?',
+  'settings.uploads.confirmTitle.other': 'Remove {count} uploaded files?',
+  'settings.uploads.confirmDesc':
+    'This frees {size}. The original files you uploaded are not changed.',
+  'settings.uploads.confirmMissing':
+    'If you moved {names} or it is on a disconnected drive, it will lose this media.',
+  'settings.uploads.confirmBtn': 'Remove',
   'settings.localAi.genericError': 'That did not work. Try again.',
   'settings.localAi.reading': 'Reading installed models.',
   'settings.localAi.refresh': 'Refresh',
