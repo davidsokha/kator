@@ -9,15 +9,16 @@ import type {
 import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 import {
   KatorAgentRpcClient,
+  KatorRpcError,
   canApproveProposal,
   validateLoopbackServerUrl,
   type LibraryResponse,
   type MediaImportProgress,
+  type MediaUploadProgress,
   type ProjectSnapshotResponse,
   type SessionSnapshotResponse,
 } from './agent-client.js';
 import { readInjectedConnection } from './desktop-connection.js';
-import { getDesktopBridge } from './desktop-native.js';
 import { useI18n } from './i18n/index.js';
 import {
   AgentChatPanel,
@@ -28,6 +29,7 @@ import {
 import type { CaptionImageLoader } from './editor/caption-overlay.js';
 import { DubbingClient } from './editor/dubbing-client.js';
 import { EditorShell } from './editor/EditorShell.js';
+import { isImportableName } from './editor/media-files.js';
 import type { AudioTrackApi } from './editor/AudioTrackSection.js';
 import type { ProxyPreparationApi } from './editor/proxy-preparation.js';
 import type { TranscriptApi } from './editor/TranscriptPanel.js';
@@ -257,6 +259,8 @@ export function App() {
   const [rpcError, setRpcError] = useState<string | null>(null);
   const [library, setLibrary] = useState<LibraryResponse | null>(null);
   const [importProgress, setImportProgress] = useState<MediaImportProgress | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<MediaUploadProgress | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [exportJobId, setExportJobId] = useState<string | null>(null);
   const [exportState, setExportState] = useState<ExportState>({ status: 'idle', progress: 0 });
   const [serverMediaUrls, setServerMediaUrls] = useState<ReadonlyMap<string, string>>(
@@ -878,16 +882,33 @@ export function App() {
     if (exportJobId) throw new Error('Wait for the export to finish, or cancel it first.');
   }
 
+  /**
+   * Waits for edits that are still saving, then returns the state they produced. Media dropped right
+   * after an edit imports on the new revision instead of being refused.
+   */
+  async function settledProject(expectedProjectId: string) {
+    const deadline = Date.now() + 30_000;
+    while (mutationInFlightRef.current || editQueueRef.current.length > 0) {
+      if (Date.now() > deadline) {
+        throw new Error('Wait for the last edit to finish saving, then import again.');
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    const shown = displayRef.current ?? projectSnap;
+    if (!shown || shown.metadata.projectId !== expectedProjectId) {
+      throw new Error('The open project changed. Import again.');
+    }
+    return shown;
+  }
+
   /** Links files into the project and, when asked, places them on the timeline. */
   async function handleImportMedia(
     paths: readonly string[],
     placeOnTimeline: boolean,
   ): Promise<ImportOutcome> {
     if (!client || !projectSnap) throw new Error('Open a project first.');
-    if (mutationInFlightRef.current || editQueueRef.current.length > 0) {
-      throw new Error('Wait for the last edit to finish saving, then import again.');
-    }
-    const { projectId: activeProjectId, activeRevision: baseRevision } = projectSnap.metadata;
+    const saved = await settledProject(projectSnap.metadata.projectId);
+    const { projectId: activeProjectId, activeRevision: baseRevision } = saved.metadata;
     mutationInFlightRef.current = true;
     setImportProgress(null);
     const poll = window.setInterval(() => {
@@ -938,33 +959,85 @@ export function App() {
     return outcome;
   }
 
-  const importMediaForDropRef = useRef(handleImportMedia);
-  importMediaForDropRef.current = handleImportMedia;
-  useEffect(() => {
-    const bridge = getDesktopBridge();
-    if (!bridge) return undefined;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void bridge
-      .listen<string[]>('kator://native-drop', (event) => {
-        const paths = Array.isArray(event.payload)
-          ? event.payload.filter((item) => typeof item === 'string')
-          : [];
-        if (paths.length === 0) return;
-        void importMediaForDropRef.current(paths, false).catch((err: unknown) => {
-          setRpcError(err instanceof Error ? err.message : String(err));
+  /**
+   * Browser upload: sends each file's bytes (the page cannot see paths), one at a time, on the same
+   * revision-checked import path. Unsupported types are reported without uploading them.
+   */
+  async function handleUploadMedia(
+    files: readonly File[],
+    placeOnTimeline: boolean,
+  ): Promise<ImportOutcome> {
+    if (!client || !projectSnap) throw new Error('Open a project first.');
+    const saved = await settledProject(projectSnap.metadata.projectId);
+    const activeProjectId = saved.metadata.projectId;
+    let baseRevision = saved.metadata.activeRevision;
+    const supported = (file: File) => isImportableName(file.name);
+    const unreadable = files.filter((file) => !supported(file)).map((file) => file.name);
+    const queue = files.filter(supported);
+    const placeIds: string[] = [];
+    let alreadyThere = 0;
+    let cancelled = false;
+    let state = displayRef.current;
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    mutationInFlightRef.current = true;
+    try {
+      for (const [index, file] of queue.entries()) {
+        setUploadProgress({
+          name: file.name,
+          index,
+          total: queue.length,
+          sentBytes: 0,
+          totalBytes: file.size,
         });
-      })
-      .then((stop) => {
-        if (disposed) stop();
-        else unlisten = stop;
-      })
-      .catch(() => {});
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
+        let imported;
+        try {
+          imported = await client.uploadMedia(activeProjectId, baseRevision, file, {
+            signal: controller.signal,
+            onProgress: (sentBytes) =>
+              setUploadProgress((current) => (current ? { ...current, sentBytes } : current)),
+          });
+        } catch (err) {
+          // Files that finished before the cancel stay imported and are shown below.
+          if (err instanceof KatorRpcError && err.code === 'UPLOAD_CANCELLED') {
+            cancelled = true;
+            break;
+          }
+          throw err;
+        }
+        unreadable.push(...imported.unreadable);
+        alreadyThere += imported.existingIds.length;
+        placeIds.push(...imported.importedIds, ...imported.existingIds);
+        if (imported.result) {
+          // The timeline is unchanged, so steps that undo by restoring still apply to it.
+          const stateId = historyStateId(baseRevision);
+          acceptedHistoryState.current = {
+            revision: imported.result.metadata.activeRevision,
+            stateId,
+          };
+          showProjectState(imported.result.metadata, imported.result.document);
+          baseRevision = imported.result.metadata.activeRevision;
+          state = imported.result;
+        }
+        if (imported.relinkedIds.length > 0) setMediaGrantNonce((value) => value + 1);
+      }
+    } finally {
+      uploadAbortRef.current = null;
+      setUploadProgress(null);
+      mutationInFlightRef.current = false;
+    }
+    const view = state
+      ? projectSnapshotToWorkspaceView({ metadata: state.metadata, document: state.document })
+      : null;
+    if (placeOnTimeline && view && placeIds.length > 0) {
+      const plan = planPlaceImported(view, placeIds);
+      if (plan.ok) enqueueEdit(plan.commands, 'edit');
+      else setEditError(plan.reason);
+    } else {
+      void handleRefreshProject();
+    }
+    return { unreadable, alreadyThere, cancelled };
+  }
 
   /**
    * Chooses the audio track a video plays (ADR-M1-02). It is one revision on the same
@@ -1859,7 +1932,7 @@ export function App() {
       ? t('settings.agents.busyEdits')
       : exportState.status === 'running' || Boolean(exportJobId)
         ? t('settings.agents.busyExport')
-        : importProgress !== null
+        : importProgress !== null || uploadProgress !== null
           ? t('settings.agents.busyImport')
           : hasUnreconciled
             ? t('settings.agents.busyRecovery')
@@ -1957,7 +2030,13 @@ export function App() {
       }
       importing={
         client && projectSnap
-          ? { progress: importProgress, onImport: handleImportMedia }
+          ? {
+              progress: importProgress,
+              onImport: handleImportMedia,
+              uploadProgress,
+              onUpload: handleUploadMedia,
+              onCancelUpload: () => uploadAbortRef.current?.abort(),
+            }
           : undefined
       }
       transcripts={transcriptApi}

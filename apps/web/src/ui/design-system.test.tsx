@@ -682,6 +682,7 @@ describe('PR C workspace consolidation parity', () => {
         roots: [],
       })),
       onCreate: vi.fn(async () => {}),
+      onCreateWithMedia: vi.fn(async () => {}),
       onOpen: vi.fn(async () => {}),
     };
 

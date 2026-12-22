@@ -223,6 +223,16 @@ export interface MediaImportProgress {
   readonly name: string;
 }
 
+/** A browser upload in progress: bytes are what the browser reports as sent. */
+export interface MediaUploadProgress {
+  readonly name: string;
+  /** Zero-based position of this file among the files being uploaded. */
+  readonly index: number;
+  readonly total: number;
+  readonly sentBytes: number;
+  readonly totalBytes: number;
+}
+
 export interface ExportRange {
   readonly startSec: number;
   readonly endSec: number;
@@ -790,6 +800,72 @@ export class KatorAgentRpcClient {
       requestId: `import-${crypto.randomUUID()}`,
       baseRevision,
       paths,
+    });
+  }
+
+  /**
+   * Browser upload of one file: the page cannot see file paths, so the server stores a Kator-owned
+   * copy outside the project and imports it on the same revision-checked path. XMLHttpRequest is
+   * used because fetch cannot report upload progress. Cancelling rejects with UPLOAD_CANCELLED.
+   */
+  uploadMedia(
+    projectId: string,
+    baseRevision: string,
+    file: Blob & { readonly name: string },
+    options: {
+      readonly signal?: AbortSignal;
+      readonly onProgress?: (sentBytes: number) => void;
+    } = {},
+  ): Promise<MediaImportResponse> {
+    return new Promise((resolve, reject) => {
+      if (options.signal?.aborted) {
+        reject(new KatorRpcError('UPLOAD_CANCELLED', 0, 'Upload cancelled.'));
+        return;
+      }
+      const query = new URLSearchParams({
+        requestId: `upload-${crypto.randomUUID()}`,
+        baseRevision,
+        name: file.name,
+      });
+      const xhr = new XMLHttpRequest();
+      xhr.open(
+        'POST',
+        `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/media-upload?${query.toString()}`,
+      );
+      xhr.setRequestHeader('authorization', `Bearer ${this.conn.capabilityToken}`);
+      xhr.setRequestHeader('content-type', 'application/octet-stream');
+      xhr.upload.onprogress = (event) => options.onProgress?.(event.loaded);
+      const onAbort = () => xhr.abort();
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+      const done = () => options.signal?.removeEventListener('abort', onAbort);
+      xhr.onload = () => {
+        done();
+        let parsed: Record<string, unknown> = {};
+        try {
+          parsed = JSON.parse(xhr.responseText) as Record<string, unknown>;
+        } catch {
+          // Reported below as a failed upload.
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(parsed as unknown as MediaImportResponse);
+          return;
+        }
+        const code = typeof parsed['error'] === 'string' ? parsed['error'] : 'RPC_ERROR';
+        const msg =
+          typeof parsed['message'] === 'string' ? parsed['message'] : 'The upload failed.';
+        reject(new KatorRpcError(code, xhr.status, msg));
+      };
+      xhr.onerror = () => {
+        done();
+        reject(
+          new KatorRpcError('UPLOAD_FAILED', 0, 'The upload failed. Check that Kator is running.'),
+        );
+      };
+      xhr.onabort = () => {
+        done();
+        reject(new KatorRpcError('UPLOAD_CANCELLED', 0, 'Upload cancelled.'));
+      };
+      xhr.send(file);
     });
   }
 

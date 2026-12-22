@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -65,7 +66,7 @@ import {
 } from '../ui/agent-bridge.js';
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
 import { DesktopWindowControls } from './DesktopWindowControls.js';
-import { isDesktopShell } from '../desktop-native.js';
+import { isDesktopShell, onNativeDrop } from '../desktop-native.js';
 import { useDesktopUpdate } from '../desktop-update.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft } from './CaptionsPanel.js';
@@ -79,6 +80,7 @@ import { applyDraft, type WorkspaceDraft } from './clip-draft.js';
 import { ExportDialog, type ExportOptions, type ExportState } from './ExportDialog.js';
 import type { ListFolder } from './FileBrowser.js';
 import { ImportDialog, type ImportDialogProps } from './ImportDialog.js';
+import type { InitialMedia } from './media-files.js';
 import { LocalTasksIndicator, type LocalTasksApi } from './LocalTasksIndicator.js';
 import { MediaPanel } from './MediaPanel.js';
 import { useMediaTimelineDrag } from './media-timeline-drag.js';
@@ -207,6 +209,9 @@ export interface EditorShellProps {
     | {
         readonly progress: MediaImportProgress | null;
         readonly onImport: ImportDialogProps['onImport'];
+        readonly uploadProgress?: ImportDialogProps['uploadProgress'];
+        readonly onUpload?: ImportDialogProps['onUpload'];
+        readonly onCancelUpload?: ImportDialogProps['onCancelUpload'];
       }
     | undefined;
   /** Reading, reviewing and adding subtitles from a transcript; the tab is hidden without it. */
@@ -1317,6 +1322,10 @@ export function EditorShell({
   }, [editNotice]);
   const [openDialog, setOpenDialog] = useState<EditorDialog | null>(null);
   const [showHome, setShowHome] = useState(false);
+  // Media chosen before the import dialog opened: a drop on the editor, or the start screen.
+  const [importInitial, setImportInitial] = useState<InitialMedia>();
+  const [pendingStartMedia, setPendingStartMedia] = useState<InitialMedia>();
+  const [dropActive, setDropActive] = useState(false);
   const translationPicker = useTranslationModel(translationCatalog);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
   const [previewProxyMode, setPreviewProxyModeState] = useState<PreviewProxyMode>(() => {
@@ -1579,6 +1588,51 @@ export function EditorShell({
   openImportRef.current = openImport;
   const canImport = Boolean(openImport);
   const handleOpenImport = useCallback(() => openImportRef.current?.(), []);
+  // Browser uploads only: the desktop app receives dropped files as paths from the OS instead.
+  const desktopShell = isDesktopShell();
+  const uploadAvailable = Boolean(importing?.onUpload) && !desktopShell;
+  const canDropUpload = uploadAvailable && canImport && canSubmitEdits && !showHome;
+
+  // A project created from the start screen with media imports that media once it is open.
+  useEffect(() => {
+    if (!pendingStartMedia || !project || !importing || showHome) return;
+    if (pendingStartMedia.kind === 'files' && !importing.onUpload) return;
+    setImportInitial(pendingStartMedia);
+    setPendingStartMedia(undefined);
+    setOpenDialog('import');
+  }, [pendingStartMedia, project, importing, showHome]);
+
+  // A file dropped anywhere outside a drop target must never replace the editor page.
+  useEffect(() => {
+    if (desktopShell) return undefined;
+    const block = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+    };
+    window.addEventListener('dragover', block);
+    window.addEventListener('drop', block);
+    return () => {
+      window.removeEventListener('dragover', block);
+      window.removeEventListener('drop', block);
+    };
+  }, [desktopShell]);
+
+  const createWithMedia: ProjectStartProps['onCreateWithMedia'] = async (input, media) => {
+    if (!projects) return;
+    await projects.onCreate(input);
+    // Together, so closing the project list cannot also close the import that follows.
+    setShowHome(false);
+    setOpenDialog(null);
+    setPendingStartMedia(media);
+  };
+
+  // While the start screen shows, it takes the drop itself and creates a project from it.
+  const handleNativeDrop = useEffectEvent((paths: readonly string[]) => {
+    if (!project || showHome || openDialog === 'projects' || openDialog === 'import') return;
+    if (!canImport) return;
+    setImportInitial({ kind: 'paths', paths, place: false });
+    setOpenDialog('import');
+  });
+  useEffect(() => onNativeDrop((paths) => handleNativeDrop(paths)), []);
 
   const runEditIntent = (intent: EditIntent) => {
     if (!project || !canSubmitEdits) return;
@@ -1736,7 +1790,40 @@ export function EditorShell({
   }, [sidebarId]);
 
   return (
-    <div className="kator-editor-shell">
+    <div
+      className={['kator-editor-shell', dropActive ? 'kator-editor-shell--drop' : '']
+        .filter(Boolean)
+        .join(' ')}
+      onDragEnter={(event) => {
+        if (!canDropUpload || !event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        setDropActive(true);
+      }}
+      onDragOver={(event) => {
+        if (!canDropUpload || !event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+        setDropActive(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropActive(false);
+      }}
+      onDrop={(event) => {
+        setDropActive(false);
+        if (!canDropUpload) return;
+        const files = [...event.dataTransfer.files];
+        if (files.length === 0) return;
+        event.preventDefault();
+        if (openDialog === 'import') return;
+        setImportInitial({ kind: 'files', files, place: false });
+        setOpenDialog('import');
+      }}
+    >
+      {dropActive ? (
+        <div className="kator-editor-shell__drop" aria-hidden="true">
+          <span>{t('import.dropToUpload')}</span>
+        </div>
+      ) : null}
       <EditorHeader
         onOpenUpdate={updateFound ? openUpdate : undefined}
         updateReady={desktopUpdate?.status.phase === 'ready'}
@@ -1776,6 +1863,7 @@ export function EditorShell({
               await projects.onCreate(input);
               setShowHome(false);
             }}
+            onCreateWithMedia={createWithMedia}
             onOpen={async (path) => {
               await projects.onOpen(path);
               setShowHome(false);
@@ -2119,11 +2207,18 @@ export function EditorShell({
         openDialog === 'import' ? (
           <ImportDialog
             open
-            onClose={() => setOpenDialog(null)}
+            onClose={() => {
+              setOpenDialog(null);
+              setImportInitial(undefined);
+            }}
             listFolder={projects.listFolder}
             timelineEmpty={project.clips.length === 0}
             progress={importing.progress}
             onImport={importing.onImport}
+            onUpload={uploadAvailable ? importing.onUpload : undefined}
+            uploadProgress={importing.uploadProgress}
+            onCancelUpload={importing.onCancelUpload}
+            initialMedia={importInitial}
           />
         ) : null
       ) : null}
@@ -2142,6 +2237,7 @@ export function EditorShell({
               await projects.onCreate(input);
               setOpenDialog(null);
             }}
+            onCreateWithMedia={createWithMedia}
             onOpen={async (path) => {
               await projects.onOpen(path);
               setOpenDialog(null);

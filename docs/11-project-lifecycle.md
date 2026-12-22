@@ -12,6 +12,15 @@ Opening an unknown newer schema must refuse writes with actionable explanation, 
 
 Import policy explicitly distinguishes linking existing media versus copying to a managed location. Original source files are read-only to editing/analysis. Asset identity uses verified fingerprint and relevant stream metadata; size/mtime are hints only. Missing media remains a visible unresolved reference; offer relink without silently replacing content. A mismatched fingerprint requires explicit replacement approval and revalidation of affected timing, caches and proposals. Respect Unicode paths, Khmer and spaces, case differences, removable drives, symlinks/junctions and containment.
 
+### Managed browser uploads
+
+A browser page receives file bytes without a path, so it cannot link an original. `POST /api/projects/:id/media-upload` streams one file to `<state directory>/uploads/<sha256>/<name>`, outside every project and Git worktree, and then imports it through the same revision-checked path as a linked file. The managed copy is the project's source from then on; the file the user chose is never touched.
+
+- Identical content is stored once. Copies are read-only. A file may be up to 32 GiB, a request may take up to one hour, and an upload that would leave less than 1 GiB free is refused.
+- A cancelled, interrupted or failed upload deletes its partial file and creates no revision. Files that finished earlier in the same batch stay imported. Partial files left by a crash are removed after 24 hours.
+- Uploads are source media, not cache: automatic cleanup never removes them, and deleting a project does not delete its uploads, because another project may use the same copy. There is no in-app control to remove unused uploads yet.
+- The desktop app receives real paths and links files in place, so it does not upload.
+
 A portable project export (later UI) includes accepted creative files, manifest, needed template/version metadata and optional lightweight history, with media inclusion explicit. It excludes credentials, provider sessions by default, caches and machine-local settings. A manifest records what is omitted and how to relink. Copy or move to a new directory must not change originals or reuse another project's runtime identity inadvertently. Verify target path, free space, hashes and rights; stage before publishing, refuse unexpected overwrite, handle cancellation without leaving a misleading complete archive.
 
 ## 3. Backup, migrations and recovery

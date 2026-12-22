@@ -1,16 +1,19 @@
-import { useEffect, useEffectEvent, useState } from 'react';
-import type { MediaImportProgress } from '../agent-client.js';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import type { MediaImportProgress, MediaUploadProgress } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
 import { useI18n } from '../i18n/index.js';
-import { FolderOpenIcon } from '../ui/icons.js';
-import { Button, CheckField, InlineError, Modal, Notice } from '../ui/primitives.js';
+import { FolderOpenIcon, UploadIcon } from '../ui/icons.js';
+import { Button, CheckField, InlineError, Modal, Notice, Progress } from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
+import { UPLOAD_ACCEPT, type InitialMedia } from './media-files.js';
 
 export interface ImportOutcome {
   /** File names that could not be read as video, sound or a picture. */
   readonly unreadable: readonly string[];
   /** How many of the chosen files were already in the project. */
   readonly alreadyThere: number;
+  /** True when an upload was cancelled; files finished before it stay imported. */
+  readonly cancelled?: boolean | undefined;
 }
 
 export interface ImportDialogProps {
@@ -21,6 +24,13 @@ export interface ImportDialogProps {
   readonly timelineEmpty: boolean;
   readonly progress: MediaImportProgress | null;
   readonly onImport: (paths: readonly string[], placeOnTimeline: boolean) => Promise<ImportOutcome>;
+  /** Browser upload of files the page cannot see paths for; absent in the desktop app. */
+  readonly onUpload?:
+    ((files: readonly File[], placeOnTimeline: boolean) => Promise<ImportOutcome>) | undefined;
+  readonly uploadProgress?: MediaUploadProgress | null | undefined;
+  readonly onCancelUpload?: (() => void) | undefined;
+  /** Media chosen before the dialog opened (a drop, or the start screen), imported at once. */
+  readonly initialMedia?: InitialMedia | undefined;
 }
 
 export function ImportDialog({
@@ -30,32 +40,52 @@ export function ImportDialog({
   timelineEmpty,
   progress,
   onImport,
+  onUpload,
+  uploadProgress,
+  onCancelUpload,
+  initialMedia,
 }: ImportDialogProps) {
-  const { t, tPlural } = useI18n();
+  const { t, tPlural, formatBytes } = useI18n();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [cancelRequested, setCancelRequested] = useState(false);
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [place, setPlace] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const placeOnTimeline = place ?? timelineEmpty;
+  const placeOnTimeline = place ?? initialMedia?.place ?? timelineEmpty;
 
   async function importPaths(paths: readonly string[]) {
     if (paths.length === 0) return;
+    await run(() => onImport(paths, placeOnTimeline));
+  }
+
+  async function uploadFiles(files: readonly File[]) {
+    if (files.length === 0 || !onUpload) return;
+    setCancelRequested(false);
+    await run(() => onUpload(files, placeOnTimeline));
+  }
+
+  async function run(action: () => Promise<ImportOutcome>) {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const outcome = await onImport(paths, placeOnTimeline);
+      const outcome = await action();
       setSelected([]);
-      if (outcome.unreadable.length === 0) {
+      if (outcome.unreadable.length === 0 && !outcome.cancelled) {
         onClose();
         return;
       }
-      setNotice(
-        tPlural('import.unreadable', outcome.unreadable.length, {
-          names: outcome.unreadable.join(', '),
-        }),
-      );
+      const notes = [
+        outcome.cancelled ? t('import.uploadCancelled') : '',
+        outcome.unreadable.length > 0
+          ? tPlural('import.unreadable', outcome.unreadable.length, {
+              names: outcome.unreadable.join(', '),
+            })
+          : '',
+      ].filter(Boolean);
+      setNotice(notes.join(' '));
     } catch (err) {
       setError(err instanceof Error ? err.message.replace(/^[A-Z_]+:\s*/, '') : String(err));
     } finally {
@@ -69,10 +99,21 @@ export function ImportDialog({
     if (paths.length === 0) onClose();
     else void importPaths(paths);
   });
+  const startInitial = useEffectEvent(() => {
+    if (initialMedia?.kind === 'files') void uploadFiles(initialMedia.files);
+    else if (initialMedia?.kind === 'paths') void importPaths(initialMedia.paths);
+  });
+  const initialStarted = useRef(false);
+  useEffect(() => {
+    if (!open || !initialMedia || initialStarted.current) return;
+    initialStarted.current = true;
+    // Defer past Strict Mode's setup/cleanup pass so the media is imported once.
+    queueMicrotask(() => startInitial());
+  }, [open, initialMedia]);
   const title = t('native.pickMediaTitle');
   const filterName = t('native.pickMediaFilter');
   useEffect(() => {
-    if (!open || !desktopAvailable) return;
+    if (!open || !desktopAvailable || initialMedia) return;
     let active = true;
     // Defer past Strict Mode's setup/cleanup pass so only one OS picker opens.
     queueMicrotask(async () => {
@@ -87,7 +128,54 @@ export function ImportDialog({
     return () => {
       active = false;
     };
-  }, [open, desktopAvailable, title, filterName]);
+  }, [open, desktopAvailable, title, filterName, initialMedia]);
+
+  const uploadPanel = uploadProgress ? (
+    <div
+      className="kator-import-dialog__upload"
+      role="group"
+      aria-label={t('import.uploadingAria')}
+    >
+      <Progress
+        ariaLabel={t('import.uploadingAria')}
+        label={
+          uploadProgress.total > 1
+            ? t('import.uploadingMany', {
+                name: uploadProgress.name,
+                done: uploadProgress.index + 1,
+                total: uploadProgress.total,
+              })
+            : t('import.uploadingOne', { name: uploadProgress.name })
+        }
+        value={
+          uploadProgress.sentBytes >= uploadProgress.totalBytes
+            ? null
+            : (100 * uploadProgress.sentBytes) / Math.max(1, uploadProgress.totalBytes)
+        }
+      />
+      <span className="kator-settings__hint kator-num">
+        {uploadProgress.sentBytes >= uploadProgress.totalBytes
+          ? t('import.uploadReading')
+          : t('import.uploadBytes', {
+              sent: formatBytes(uploadProgress.sentBytes),
+              total: formatBytes(uploadProgress.totalBytes),
+            })}
+      </span>
+      {onCancelUpload ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={cancelRequested}
+          onClick={() => {
+            setCancelRequested(true);
+            onCancelUpload();
+          }}
+        >
+          {t('import.cancelUpload')}
+        </Button>
+      ) : null}
+    </div>
+  ) : null;
 
   const progressText = progress
     ? t('import.readingProgress', {
@@ -122,7 +210,7 @@ export function ImportDialog({
         if (!busy) onClose();
       }}
       title={t('import.title')}
-      description={t('import.description')}
+      description={t(onUpload ? 'import.descriptionUpload' : 'import.description')}
       size="lg"
       className="kator-browser-dialog kator-import-dialog"
       footer={
@@ -133,8 +221,36 @@ export function ImportDialog({
             disabled={busy}
             onChange={setPlace}
           />
+          {onUpload ? (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                hidden
+                accept={UPLOAD_ACCEPT}
+                aria-hidden="true"
+                tabIndex={-1}
+                onChange={(event) => {
+                  const files = [...(event.target.files ?? [])];
+                  event.target.value = '';
+                  void uploadFiles(files);
+                }}
+              />
+              <Button
+                size="md"
+                variant="secondary"
+                disabled={busy}
+                data-agent-confirm="Uploads chosen files as copies into Kator and imports them"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <UploadIcon size={16} />
+                {t('import.upload')}
+              </Button>
+            </>
+          ) : null}
           <span className="kator-spacer kator-import-dialog__status" role="status">
-            {busy ? progressText : ''}
+            {busy && !uploadProgress ? progressText : ''}
           </span>
           <Button
             size="md"
@@ -149,6 +265,7 @@ export function ImportDialog({
         </>
       }
     >
+      {uploadPanel}
       <FileBrowser
         listFolder={listFolder}
         mode="media"

@@ -50,3 +50,27 @@ export async function invokeDesktop<T>(
     throw new Error('This native desktop feature is only available in the Kator desktop shell.');
   return bridge.invoke<T>(command, args);
 }
+
+/** Media files dropped on the desktop window, as paths the shell has granted. Returns a stop. */
+export function onNativeDrop(handler: (paths: readonly string[]) => void): () => void {
+  const bridge = getDesktopBridge();
+  if (!bridge) return () => {};
+  let disposed = false;
+  let unlisten: (() => void) | undefined;
+  void bridge
+    .listen<string[]>('kator://native-drop', (event) => {
+      const paths = Array.isArray(event.payload)
+        ? event.payload.filter((item) => typeof item === 'string')
+        : [];
+      if (!disposed && paths.length > 0) handler(paths);
+    })
+    .then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+}

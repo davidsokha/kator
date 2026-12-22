@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react';
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ImportDialog } from './ImportDialog.js';
+import { ImportDialog, type ImportOutcome } from './ImportDialog.js';
+import { ProjectStart } from './ProjectStart.js';
 
 afterEach(() => {
   cleanup();
@@ -43,3 +44,83 @@ it.each([[], ['C:/a.mp4', 'C:/b.wav']].map((paths) => ({ paths })))(
     else expect(onImport).not.toHaveBeenCalled();
   },
 );
+
+it('uploads dropped browser files at once, with measured progress and cancel', async () => {
+  const files = [new File(['abcd'], 'a.mp4')];
+  let finish!: (outcome: ImportOutcome) => void;
+  const onUpload = vi.fn(() => new Promise<ImportOutcome>((resolve) => (finish = resolve)));
+  const onCancelUpload = vi.fn();
+  const onClose = vi.fn();
+  const listFolder = vi.fn(async () => ({
+    path: '/m',
+    name: 'm',
+    parent: null,
+    entries: [],
+    truncated: false,
+    roots: [],
+  }));
+  const dialog = (sentBytes: number | null) => (
+    <StrictMode>
+      <ImportDialog
+        open
+        timelineEmpty
+        progress={null}
+        onClose={onClose}
+        onImport={vi.fn()}
+        listFolder={listFolder}
+        onUpload={onUpload}
+        onCancelUpload={onCancelUpload}
+        initialMedia={initial}
+        uploadProgress={
+          sentBytes === null
+            ? null
+            : { name: 'a.mp4', index: 0, total: 1, sentBytes, totalBytes: 4 }
+        }
+      />
+    </StrictMode>
+  );
+  const initial = { kind: 'files', files, place: false } as const;
+  const { rerender } = render(dialog(null));
+  await waitFor(() => expect(onUpload).toHaveBeenCalledWith(files, false));
+  expect(onUpload).toHaveBeenCalledTimes(1);
+  rerender(dialog(1));
+  const bar = () => screen.getByRole('progressbar', { name: 'Uploading media', hidden: true });
+  expect(bar().getAttribute('aria-valuenow')).toBe('25');
+  // All bytes sent: the server is still reading the file, so no percentage is claimed.
+  rerender(dialog(4));
+  expect(bar().getAttribute('aria-valuenow')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel upload', hidden: true }));
+  expect(onCancelUpload).toHaveBeenCalledTimes(1);
+  finish({ unreadable: [], alreadyThere: 0, cancelled: true });
+  expect(await screen.findByText(/Upload cancelled/)).toBeTruthy();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it('creates a project from dropped media and hands the files over', async () => {
+  const onCreate = vi.fn();
+  const onCreateWithMedia = vi.fn(async () => {});
+  const { container } = render(
+    <ProjectStart
+      library={null}
+      listFolder={vi.fn()}
+      onCreate={onCreate}
+      onCreateWithMedia={onCreateWithMedia}
+      onOpen={vi.fn()}
+    />,
+  );
+  const target = container.querySelector('.kator-start-shell')!;
+  const drop = (files: File[]) =>
+    fireEvent.drop(target, { dataTransfer: { files, types: ['Files'] } });
+  drop([new File(['x'], 'notes.txt')]);
+  expect(await screen.findByText(/cannot import this file type/)).toBeTruthy();
+  expect(onCreateWithMedia).not.toHaveBeenCalled();
+  const files = [new File(['x'], 'My clip.mp4'), new File(['y'], 'voice.wav')];
+  drop(files);
+  await waitFor(() =>
+    expect(onCreateWithMedia).toHaveBeenCalledWith(
+      { name: 'My clip', width: 1080, height: 1920 },
+      { kind: 'files', files },
+    ),
+  );
+  expect(onCreate).not.toHaveBeenCalled();
+});
