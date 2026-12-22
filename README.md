@@ -91,7 +91,7 @@ pnpm desktop:test
 pnpm verify:desktop
 ```
 
-To build the experimental Windows x64 NSIS installer (`apps/desktop/src-tauri/target/release/bundle/nsis/Kator_0.1.0-alpha.3_x64-setup.exe`):
+To build the experimental Windows x64 NSIS installer (`apps/desktop/src-tauri/target/release/bundle/nsis/Kator_0.1.0-alpha.4_x64-setup.exe`):
 
 ```sh
 pnpm desktop:installer
