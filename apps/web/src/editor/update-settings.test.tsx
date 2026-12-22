@@ -72,10 +72,13 @@ describe('UpdateSettings', () => {
     const shell = fakeShell({ update_status: IDLE, update_check: AVAILABLE });
     render(<Harness />);
     const check = await button('Check for updates');
+    const notes = () => screen.getByRole('link', { name: 'Release notes' }).getAttribute('href');
+    expect(notes()).toBe('https://github.com/davidsokha/kator/releases/tag/v1.0.0');
     expect(shell.calls).toEqual(['update_status']);
 
     fireEvent.click(check);
     const download = await button('Download');
+    expect(notes()).toBe('https://github.com/davidsokha/kator/releases/tag/v1.1.0');
     expect(screen.getByRole('status').textContent).toContain('1.1.0');
     expect(download.getAttribute('data-agent-confirm')).toContain('1.1.0');
     expect(shell.calls).toEqual(['update_status', 'update_check']);

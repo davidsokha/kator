@@ -15,7 +15,7 @@ import {
   CheckIcon,
   CpuIcon,
   DarkThemeIcon,
-  KatorMark,
+  InfoIcon,
   LightThemeIcon,
   ProviderIcon,
   SlidersIcon,
@@ -481,7 +481,7 @@ export function SettingsDialog({
                           ) : section.id === 'local-ai' ? (
                             <CpuIcon size={16} />
                           ) : section.id === 'about' ? (
-                            <KatorMark size={16} />
+                            <InfoIcon size={16} />
                           ) : (
                             <TerminalIcon size={16} />
                           )}
@@ -741,7 +741,6 @@ export function SettingsDialog({
                           : t('settings.about.appDesc')}
                       </span>
                     </div>
-                    <KatorMark size={20} />
                   </div>
                   <div className="kator-settings__row">
                     <div className="kator-settings__row-copy">

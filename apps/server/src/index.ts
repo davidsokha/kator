@@ -101,12 +101,12 @@ import { kramaConfigured, resolveKrama } from './krama.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
 import { DubbingRouteController } from './dubbing-routes.js';
-import { BUILTIN_KHMER_VOICE_PRESETS } from '@kator/contracts';
+
 import { detectSilenceIntervals } from './dubbing-mixdown.js';
 import { listUserVoicePresets } from './user-voices.js';
 import { createSessionTranslationProvider, translateTimedCaptions } from './dubbing-translation.js';
 import { resolveUserVoiceForSynthesis } from './user-voices.js';
-import { resolveBuiltinVoicePreset } from './voice-presets.js';
+import { resolveBuiltinVoicePreset, listBuiltinVoicePresets } from './voice-presets.js';
 import {
   TTS_ERROR_STATUS,
   TtsGenerationError,
@@ -3391,7 +3391,7 @@ function createAgentMediaToolsHost(
     listVoices: async () => {
       const custom = await listUserVoicePresets(resolveStateDir()).catch(() => []);
       return {
-        builtin: BUILTIN_KHMER_VOICE_PRESETS.map((p) => ({
+        builtin: (await listBuiltinVoicePresets(resolveStateDir())).map((p) => ({
           id: p.id,
           label: p.label,
           gender: p.gender,

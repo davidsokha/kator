@@ -8,7 +8,6 @@ import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import {
-  BUILTIN_KHMER_VOICE_PRESETS,
   type DubbingContext,
   type DubbingCue,
   type DubbingMode,
@@ -24,7 +23,7 @@ import {
   listUserVoicePresets,
   resolveUserVoicePreset,
 } from './user-voices.js';
-import { findBuiltinVoicePreset } from './voice-presets.js';
+import { findBuiltinVoicePreset, listBuiltinVoicePresets } from './voice-presets.js';
 import { detectSilenceIntervals, mixDubbingAudio } from './dubbing-mixdown.js';
 import {
   computeDubbingQualitySummary,
@@ -95,6 +94,7 @@ export interface DubbingRouteDeps {
         readonly text: string;
         readonly referenceAudioPath: string;
         readonly referenceText: string;
+        readonly speechQuality: import('@kator/contracts').DubQuality;
         readonly outputDir: string;
       }) => Promise<{
         readonly generationId: string;
@@ -148,7 +148,10 @@ export class DubbingRouteController {
 
     if (url.pathname === '/api/dubbing/voices' && req.method === 'GET') {
       const userPresets = await listUserVoicePresets(deps.stateDir);
-      deps.writeJson(res, 200, { presets: BUILTIN_KHMER_VOICE_PRESETS, userPresets });
+      deps.writeJson(res, 200, {
+        presets: await listBuiltinVoicePresets(deps.stateDir),
+        userPresets,
+      });
       return true;
     }
 
@@ -273,6 +276,7 @@ export class DubbingRouteController {
         if (restored) {
           restored.session = {
             ...restored.session,
+            speechInventory: await speechInventory(deps.models),
             missingModels: await inspectMissingDubbingModels(deps.models, restored.session.mode),
           };
           this.#sessions.set(restored.session.sessionId, restored);
@@ -283,18 +287,24 @@ export class DubbingRouteController {
       const mode: DubbingMode =
         body['mode'] === 'narration' || body['mode'] === 'dialogue' ? body['mode'] : 'auto';
       const missingModels = await inspectMissingDubbingModels(deps.models, mode);
-      const session = createDubbingSession({
-        assetId,
-        mode,
-        sourceLanguage:
-          typeof body['sourceLanguage'] === 'string' ? body['sourceLanguage'] : 'auto',
-        targetLanguage: typeof body['targetLanguage'] === 'string' ? body['targetLanguage'] : 'km',
-        context:
-          body['context'] && typeof body['context'] === 'object'
-            ? (body['context'] as DubbingContext)
-            : {},
-        missingModels,
-      });
+      const presets = await listBuiltinVoicePresets(deps.stateDir);
+      const session = {
+        speechInventory: await speechInventory(deps.models),
+        ...createDubbingSession({
+          presets,
+          assetId,
+          mode,
+          sourceLanguage:
+            typeof body['sourceLanguage'] === 'string' ? body['sourceLanguage'] : 'auto',
+          targetLanguage:
+            typeof body['targetLanguage'] === 'string' ? body['targetLanguage'] : 'km',
+          context:
+            body['context'] && typeof body['context'] === 'object'
+              ? (body['context'] as DubbingContext)
+              : {},
+          missingModels,
+        }),
+      };
       this.#sessions.set(session.sessionId, {
         scope,
         session,
@@ -453,6 +463,17 @@ export class DubbingRouteController {
         return true;
       }
       const body = (await deps.readJsonBody(req)) as Record<string, unknown>;
+      const speechQuality =
+        body['speechQuality'] === undefined ? 'standard' : body['speechQuality'];
+      if (
+        speechQuality !== 'fast' &&
+        speechQuality !== 'balanced' &&
+        speechQuality !== 'standard' &&
+        speechQuality !== 'studio'
+      ) {
+        deps.writeJson(res, 400, { error: 'INVALID_SPEECH_QUALITY' });
+        return true;
+      }
       const externalTextConsent = body['externalTextConsent'] === true;
       let asrCues = Array.isArray(body['asrCues']) ? (body['asrCues'] as TimedTextCue[]) : [];
       let ocrCues = Array.isArray(body['ocrCues']) ? (body['ocrCues'] as TimedTextCue[]) : [];
@@ -674,7 +695,12 @@ export class DubbingRouteController {
           (deps.tasks || deps.synthesizeSpeech) &&
           deps.resolveVoiceReference
         ) {
-          const premium = (await speechInventory(deps.models)).premiumInstalled;
+          const inventory = await speechInventory(deps.models);
+          const premium =
+            inventory.premiumInstalled &&
+            (!inventory.pocketInstalled ||
+              (speechQuality !== 'fast' && speechQuality !== 'balanced'));
+          rec.session = { ...rec.session, speechQuality, speechInventory: inventory };
           const runSynthesizer: CueSynthesizer = async ({ cue, voice }) => {
             const grant = voiceReferences.get(voice.referenceId);
             const resolved = await deps.resolveVoiceReference!(voice.referenceId, grant);
@@ -683,6 +709,7 @@ export class DubbingRouteController {
             }
             if (deps.synthesizeSpeech) {
               return deps.synthesizeSpeech({
+                speechQuality,
                 text: cue.spokenText,
                 referenceAudioPath: resolved.audioPath,
                 referenceText: resolved.referenceText.trim(),
@@ -690,6 +717,7 @@ export class DubbingRouteController {
               });
             }
             const { result, filePath } = await generateKhmerSpeech({
+              ...(speechQuality === 'standard' ? {} : { quality: speechQuality }),
               premium,
               signal: controller.signal,
               onBackend: (voiceBackend) => {
@@ -717,6 +745,8 @@ export class DubbingRouteController {
                 : 1;
             const execute = () =>
               synthesizeDubbingBatch({
+                speechQuality,
+                regenerateCueId,
                 premium,
                 concurrency,
                 existingPaths: rec.cueAudioPaths,

@@ -287,3 +287,15 @@ describe('dubbing-tts', () => {
     expect(res.cues.every((c) => c.status === 'ready')).toBe(true);
   });
 });
+
+it('separates cached takes by quality and preserves legacy standard keys', () => {
+  const cue = makeCue();
+  expect(computeCueCacheKey(cue, VOICE)).toBe(computeCueCacheKey(cue, VOICE, false, 'standard'));
+  expect(
+    new Set(
+      (['standard', 'fast', 'balanced', 'studio'] as const).map((q) =>
+        computeCueCacheKey(cue, VOICE, false, q),
+      ),
+    ).size,
+  ).toBe(4);
+});

@@ -63,6 +63,7 @@ export function computeCueCacheKey(
   cue: Pick<DubbingCue, 'spokenText' | 'speakerId' | 'startMs' | 'endMs'>,
   voice: Pick<DubbingVoiceAssignment, 'referenceId' | 'pitchRatio'>,
   premium = false,
+  speechQuality: import('@kator/contracts').DubQuality = 'standard',
 ): string {
   return createHash('sha256')
     .update(
@@ -72,6 +73,7 @@ export function computeCueCacheKey(
         referenceId: voice.referenceId,
         pitchRatio: Number(voice.pitchRatio.toFixed(3)),
         ...(premium ? { model: 'voxcpm2-10' } : {}),
+        ...(speechQuality === 'standard' ? {} : { speechQuality }),
         budgetWindow: cue.endMs - cue.startMs,
       }),
     )
@@ -310,6 +312,8 @@ export async function synthesizeDubbingBatch(input: {
   readonly cues: readonly DubbingCue[];
   readonly voices: readonly DubbingVoiceAssignment[];
   readonly premium?: boolean;
+  readonly speechQuality?: import('@kator/contracts').DubQuality;
+  readonly regenerateCueId?: string | undefined;
   readonly synthesizer: CueSynthesizer;
   readonly concurrency?: number | undefined;
   readonly existingPaths?: ReadonlyMap<string, string> | undefined;
@@ -348,8 +352,14 @@ export async function synthesizeDubbingBatch(input: {
     }
 
     const budgetMs = computeCueBudgetMs(input.cues, i, input.totalDurationMs);
-    const cacheKey = computeCueCacheKey(cue, voice, input.premium);
-    if (cue.locked) {
+    const cacheKey = computeCueCacheKey(cue, voice, input.premium, input.speechQuality);
+    if (
+      cue.locked ||
+      (input.regenerateCueId &&
+        cue.id !== input.regenerateCueId &&
+        cue.generationId &&
+        cue.cacheKey)
+    ) {
       updatedCues[i] = cue;
       completedCount += 1;
       input.onProgress?.(completedCount, input.cues.length);

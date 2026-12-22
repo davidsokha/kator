@@ -102,6 +102,7 @@ export class DubbingClient {
           >
         | undefined;
       readonly skipSeparation?: boolean | undefined;
+      readonly speechQuality?: import('@kator/contracts').DubQuality;
       readonly regenerateCueId?: string | undefined;
       readonly repairOverflow?: boolean | undefined;
     },

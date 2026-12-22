@@ -9,6 +9,7 @@ import { Desktop } from '@phosphor-icons/react/dist/ssr/Desktop';
 import { Sun } from '@phosphor-icons/react/dist/ssr/Sun';
 import { Moon } from '@phosphor-icons/react/dist/ssr/Moon';
 import { ClosedCaptioning } from '@phosphor-icons/react/dist/ssr/ClosedCaptioning';
+import { Info } from '@phosphor-icons/react/dist/ssr/Info';
 import { Cpu } from '@phosphor-icons/react/dist/ssr/Cpu';
 import { DotsThree } from '@phosphor-icons/react/dist/ssr/DotsThree';
 import { FileText } from '@phosphor-icons/react/dist/ssr/FileText';
@@ -906,6 +907,12 @@ export function CaretUpIcon({ size = 16, className, style }: IconProps) {
 export function GearIcon({ size = 16, className, style }: IconProps) {
   return (
     <Gear size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function InfoIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Info size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
   );
 }
 

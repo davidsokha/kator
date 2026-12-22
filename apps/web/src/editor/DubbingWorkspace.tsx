@@ -5,6 +5,7 @@ import type {
   DubbingSession,
   DubbingVoiceAssignment,
   UserVoicePreset,
+  KhmerVoicePreset,
 } from '@kator/contracts';
 import { DubFailure, DubbingClient } from './dubbing-client.js';
 import { DubbingPanel, type DubbingPanelView } from './DubbingPanel.js';
@@ -124,7 +125,12 @@ export function DubbingWorkspace({
   onStaged,
 }: DubbingWorkspaceProps) {
   const sessionKey = JSON.stringify([projectId, assetId]);
+  const [selection, setSelection] = useState<{
+    id: string;
+    quality: import('@kator/contracts').DubQuality;
+  }>();
   const [session, setSession] = useState<DubbingSession | null>(null);
+  const [builtinPresets, setBuiltinPresets] = useState<readonly KhmerVoicePreset[]>();
   const [userPresets, setUserPresets] = useState<readonly UserVoicePreset[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -134,7 +140,10 @@ export function DubbingWorkspace({
     void client
       .listVoices()
       .then((res) => {
-        if (active) setUserPresets(res.userPresets);
+        if (active) {
+          setBuiltinPresets(res.presets);
+          setUserPresets(res.userPresets);
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -247,6 +256,15 @@ export function DubbingWorkspace({
     };
   }, [client, pending, session]);
 
+  const chosen =
+    selection && selection.id === sessionKey
+      ? selection.quality
+      : (session?.speechQuality ?? 'standard');
+  const speechQuality =
+    session?.speechInventory?.pocketInstalled === false &&
+    (chosen === 'fast' || chosen === 'balanced')
+      ? 'standard'
+      : chosen;
   const handleGenerate = useCallback(
     (opts: {
       readonly externalTextConsent: boolean;
@@ -262,7 +280,7 @@ export function DubbingWorkspace({
       setStep('starting');
       setPending(session.sessionId);
       void client
-        .generate(session.sessionId, opts)
+        .generate(session.sessionId, { ...opts, speechQuality })
         .then(setSession)
         .catch((err: unknown) => {
           if (err instanceof DubFailure && err.session.sessionId === session.sessionId)
@@ -271,7 +289,7 @@ export function DubbingWorkspace({
         })
         .finally(() => setPending(null));
     },
-    [client, session, pending],
+    [client, session, pending, speechQuality],
   );
 
   const handleCancel = useCallback(() => {
@@ -534,8 +552,11 @@ export function DubbingWorkspace({
         pendingStep={pending ? step : null}
         view={view}
         onOpenVoices={onOpenVoices}
+        builtinPresets={builtinPresets}
         userPresets={userPresets}
         onModeChange={handleModeChange}
+        speechQuality={speechQuality}
+        onSpeechQualityChange={(quality) => setSelection({ id: sessionKey, quality })}
         onGenerateDub={handleGenerate}
         onCancel={handleCancel}
         onInstallMissingModel={(modelId) => onInstallModel?.(modelId)}

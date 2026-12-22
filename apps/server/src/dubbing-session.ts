@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   LOCAL_MODEL_INVENTORY,
+  type KhmerVoicePreset,
   type DubbingContext,
   type DubbingCue,
   type DubbingMissingModel,
@@ -132,6 +133,7 @@ export async function inspectMissingDubbingModels(
 }
 
 export function createDubbingSession(input: {
+  readonly presets?: readonly KhmerVoicePreset[];
   readonly assetId: string;
   readonly mode?: DubbingMode | undefined;
   readonly sourceLanguage?: string | undefined;
@@ -151,7 +153,20 @@ export function createDubbingSession(input: {
     stage: 'idle',
     progress: null,
     separation: null,
-    voices: resolvedMode === 'dialogue' ? DEFAULT_DIALOGUE_VOICES : DEFAULT_NARRATION_VOICES,
+    voices: (resolvedMode === 'dialogue' ? DEFAULT_DIALOGUE_VOICES : DEFAULT_NARRATION_VOICES).map(
+      (voice) => {
+        const id =
+          voice.role === 'male'
+            ? 'km-drama-young-male'
+            : voice.role === 'other'
+              ? 'km-drama-mature-lady'
+              : 'km-drama-female-lead';
+        const preset = input.presets?.find((p) => p.id === id);
+        return preset
+          ? { ...voice, label: preset.label, referenceId: preset.id, pitchRatio: preset.pitchRatio }
+          : voice;
+      },
+    ),
     cues: [],
     context: input.context ?? {},
     quality: computeDubbingQualitySummary([]),
