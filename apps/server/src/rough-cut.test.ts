@@ -753,13 +753,28 @@ describe('native agent captions', () => {
     };
   }
 
-  it('offers the caption commands and tells the agent not to invent dialogue', () => {
-    const kinds = PROPOSAL_JSON_SCHEMA.properties.commands.items.anyOf.map(
-      (variant) => variant.properties.kind.enum[0],
+  it('offers the expanded editing commands and guides subtitle discovery without inventing dialogue', () => {
+    const variants = PROPOSAL_JSON_SCHEMA.properties.commands.items.anyOf;
+    const kinds = variants.map((variant) => variant.properties.kind.enum[0]);
+    expect(kinds).toEqual(
+      expect.arrayContaining([
+        'addTrack',
+        'removeTrack',
+        'setTrack',
+        'setStage',
+        'join',
+        'setFraming',
+        'setMasks',
+        'setClipAudio',
+        'setCaptions',
+        'setCaption',
+        'setCaptionStyle',
+      ]),
     );
-    expect(kinds).toEqual(expect.arrayContaining(['addTrack', 'setCaption', 'setCaptionStyle']));
-    expect(kinds).not.toContain('setCaptions');
-    expect(KATOR_NATIVE_INSTRUCTIONS).toContain('write only words the user gave you');
+    const setTrackVariant = variants.find((v) => v.properties.kind.enum[0] === 'setTrack');
+    expect(setTrackVariant?.properties).not.toHaveProperty('locked');
+    expect(KATOR_NATIVE_INSTRUCTIONS).toContain('never invent dialogue');
+    expect(KATOR_NATIVE_INSTRUCTIONS).toContain('transcribe_asset');
   });
 
   it('stages a caption track and a subtitle for review without changing the project', async () => {

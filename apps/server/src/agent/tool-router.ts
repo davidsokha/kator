@@ -11,7 +11,10 @@ import {
   CoreValidationError,
   assertHalfOpenInterval,
   assertWithinSourceBounds,
+  captionTrackCues,
+  captionTrackStyle,
   createRationalTime,
+  findCaptionTrack,
   validateEditRequest,
   type AssembleRoughCutPlan,
   type RoughCutMode,
@@ -21,6 +24,14 @@ import {
 import { ServerOperationError, type ProjectManager } from '../project/project-manager.js';
 import { projectMediaManager } from '../media-proxy.js';
 import { resolveContainedPath } from '../security.js';
+import { SubtitleAcquisitionError } from '../subtitle-acquisition.js';
+import {
+  awaitBoundedLocalJob,
+  buildCaptionsPage,
+  buildTranscriptPage,
+  describeMediaJobError,
+  type AgentMediaToolsHost,
+} from './agent-media-tools.js';
 import {
   findShots,
   getContactSheet,
@@ -39,6 +50,22 @@ export type UiCommandDispatcher = (
 const ALLOWED_SCOPED_TOOLS = new Set([
   'get_project_summary',
   'get_revision',
+  'list_checkpoints',
+  'get_capabilities',
+  'get_local_tasks',
+  'list_audio_tracks',
+  'select_audio_track',
+  'list_subtitle_streams',
+  'list_transcripts',
+  'list_voices',
+  'get_captions',
+  'get_transcript',
+  'detect_silences',
+  'sample_ocr',
+  'extract_subtitles',
+  'transcribe_asset',
+  'ocr_subtitles',
+  'translate_captions',
   'find_shots',
   'get_contact_sheet',
   'propose_revision',
@@ -177,10 +204,46 @@ function parseRationalArg(value: unknown, label: string): RationalTime {
  * Raw shell / filesystem write tools are unconditionally denied; mutating tools only stage proposals.
  */
 export class ScopedProjectToolRouter {
+  private mediaToolsHost: AgentMediaToolsHost | undefined;
+
   constructor(
     private readonly projectManager: ProjectManager,
     private readonly uiDispatch?: UiCommandDispatcher,
-  ) {}
+    mediaToolsHost?: AgentMediaToolsHost,
+  ) {
+    this.mediaToolsHost = mediaToolsHost;
+  }
+
+  /** Attaches the server's local AI/transcript host once the project runtime is bound. */
+  setMediaToolsHost(host: AgentMediaToolsHost | undefined): void {
+    this.mediaToolsHost = host;
+  }
+
+  private requireMediaToolsHost(): AgentMediaToolsHost {
+    if (!this.mediaToolsHost) {
+      throw new ServerOperationError(
+        'PROVIDER_UNAVAILABLE',
+        'Local media and transcript tools are unavailable in this runtime',
+        503,
+      );
+    }
+    return this.mediaToolsHost;
+  }
+
+  private requireAsset(
+    assets: ReturnType<ProjectManager['readState']>['metadata']['assets'],
+    rawAssetId: unknown,
+    toolName: string,
+  ) {
+    if (typeof rawAssetId !== 'string' || !rawAssetId.trim() || rawAssetId.trim().length > 128) {
+      throw new ServerOperationError('MISSING_ASSET', `${toolName} requires a valid assetId`, 400);
+    }
+    const asset = assets.find((a) => a.assetId === rawAssetId.trim());
+    if (!asset) {
+      throw new ServerOperationError('MISSING_ASSET', `Unknown assetId "${rawAssetId}"`, 404);
+    }
+    return asset;
+  }
 
   async execute(input: {
     readonly sessionId: string;
@@ -254,6 +317,448 @@ export class ScopedProjectToolRouter {
           activeRevision: metadata.activeRevision,
         },
       };
+    }
+
+    if (normalizedTool === 'get_capabilities') {
+      return { result: await this.requireMediaToolsHost().getCapabilities() };
+    }
+
+    if (normalizedTool === 'list_checkpoints') {
+      const checkpoints = this.projectManager.store
+        .listCheckpoints()
+        .slice(0, 50)
+        .map((cp) => ({
+          checkpointId: cp.checkpointId,
+          revisionId: cp.revisionId,
+          parentRevisionId: cp.parentRevisionId,
+          authorKind: cp.authorKind,
+          summary: cp.summary,
+          createdAt: cp.createdAt,
+        }));
+      return { result: { activeRevision: metadata.activeRevision, checkpoints } };
+    }
+
+    if (normalizedTool === 'get_local_tasks') {
+      const host = this.requireMediaToolsHost();
+      return { result: { tasks: host.getLocalTasks?.() ?? [] } };
+    }
+
+    if (normalizedTool === 'list_audio_tracks') {
+      const host = this.requireMediaToolsHost();
+      if (!host.listAudioTracks) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Audio track inspection is unavailable in this runtime',
+          503,
+        );
+      }
+      const asset = this.requireAsset(metadata.assets, args['assetId'], 'list_audio_tracks');
+      return { result: { assetId: asset.assetId, ...(await host.listAudioTracks(asset)) } };
+    }
+
+    if (normalizedTool === 'select_audio_track') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "select_audio_track" requires explicit session permission grant',
+          403,
+        );
+      }
+      const host = this.requireMediaToolsHost();
+      if (!host.selectAudioTrack) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Audio track selection is unavailable in this runtime',
+          503,
+        );
+      }
+      const asset = this.requireAsset(metadata.assets, args['assetId'], 'select_audio_track');
+      const rawIdx = args['streamIndex'];
+      if (!(
+        rawIdx === null ||
+        (typeof rawIdx === 'number' && Number.isInteger(rawIdx) && rawIdx >= 0)
+      )) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'select_audio_track.streamIndex must be a non-negative integer or null',
+          400,
+        );
+      }
+      const baseRevision =
+        typeof args['baseRevision'] === 'string' && args['baseRevision'].trim()
+          ? args['baseRevision'].trim()
+          : metadata.activeRevision;
+      const requestId =
+        typeof args['requestId'] === 'string' && args['requestId'].trim()
+          ? args['requestId'].trim()
+          : `aud-${sessionId}-${randomUUID().slice(0, 8)}`;
+      return {
+        result: await host.selectAudioTrack({
+          requestId,
+          baseRevision,
+          asset,
+          streamIndex: rawIdx,
+        }),
+      };
+    }
+
+    if (normalizedTool === 'list_voices') {
+      const host = this.requireMediaToolsHost();
+      if (!host.listVoices) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Voice preset listing is unavailable in this runtime',
+          503,
+        );
+      }
+      return { result: await host.listVoices() };
+    }
+
+    if (normalizedTool === 'detect_silences') {
+      const host = this.requireMediaToolsHost();
+      if (!host.detectSilences) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Silence detection is unavailable in this runtime',
+          503,
+        );
+      }
+      const asset = this.requireAsset(metadata.assets, args['assetId'], 'detect_silences');
+      const noiseDb =
+        typeof args['noiseDb'] === 'number' && Number.isFinite(args['noiseDb'])
+          ? Math.max(-90, Math.min(-5, args['noiseDb']))
+          : undefined;
+      const minDurationSec =
+        typeof args['minDurationSec'] === 'number' && Number.isFinite(args['minDurationSec'])
+          ? Math.max(0.1, Math.min(60, args['minDurationSec']))
+          : undefined;
+      const silences = await host.detectSilences({ asset, noiseDb, minDurationSec });
+      return {
+        result: {
+          assetId: asset.assetId,
+          noiseDb: noiseDb ?? -38,
+          minDurationSec: minDurationSec ?? 0.6,
+          totalDetected: silences.length,
+          truncated: silences.length > 200,
+          silences: silences.slice(0, 200),
+        },
+      };
+    }
+
+    if (normalizedTool === 'sample_ocr') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "sample_ocr" requires explicit session permission grant',
+          403,
+        );
+      }
+      const host = this.requireMediaToolsHost();
+      if (!host.sampleOcr) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'OCR sampling is unavailable in this runtime',
+          503,
+        );
+      }
+      const asset = this.requireAsset(metadata.assets, args['assetId'], 'sample_ocr');
+      const atMs = args['atMs'] === undefined ? 0 : args['atMs'];
+      if (typeof atMs !== 'number' || !Number.isFinite(atMs) || atMs < 0) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'sample_ocr.atMs must be a non-negative number',
+          400,
+        );
+      }
+      const language =
+        typeof args['language'] === 'string' && args['language'].trim()
+          ? args['language'].trim().slice(0, 32)
+          : undefined;
+      try {
+        return {
+          result: await host.sampleOcr({ asset, atMs, region: args['region'], language }),
+        };
+      } catch (err) {
+        if (err instanceof SubtitleAcquisitionError) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            describeMediaJobError(err.code),
+            422,
+          );
+        }
+        throw err;
+      }
+    }
+
+    if (normalizedTool === 'translate_captions') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "translate_captions" requires explicit session permission grant',
+          403,
+        );
+      }
+      const host = this.requireMediaToolsHost();
+      if (!host.translateCaptions) {
+        throw new ServerOperationError(
+          'PROVIDER_UNAVAILABLE',
+          'Caption translation is unavailable in this runtime',
+          503,
+        );
+      }
+      const targetLanguage = args['targetLanguage'];
+      if (targetLanguage !== 'km' && targetLanguage !== 'en') {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'translate_captions.targetLanguage must be "km" or "en"',
+          400,
+        );
+      }
+      let cues: { id: string; durationMs: number; text: string }[];
+      if (Array.isArray(args['cues']) && args['cues'].length > 0) {
+        if (args['cues'].length > 1000) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'translate_captions.cues cannot exceed 1000 items',
+            400,
+          );
+        }
+        cues = args['cues'].map((rawCue, index) => {
+          if (!isPlainObject(rawCue)) {
+            throw new ServerOperationError(
+              'UNSUPPORTED_MUTATION',
+              `Cue ${String(index + 1)} must be an object`,
+              400,
+            );
+          }
+          const id = assertBoundedString(rawCue['id'], `cues[${String(index)}].id`, 64);
+          const text = assertBoundedString(rawCue['text'], `cues[${String(index)}].text`, 240);
+          const startMs = typeof rawCue['startMs'] === 'number' ? rawCue['startMs'] : NaN;
+          const endMs = typeof rawCue['endMs'] === 'number' ? rawCue['endMs'] : NaN;
+          if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+            throw new ServerOperationError(
+              'UNSUPPORTED_MUTATION',
+              `Cue ${String(index + 1)} requires valid startMs and endMs`,
+              400,
+            );
+          }
+          return { id, durationMs: Math.round(endMs - startMs), text };
+        });
+      } else {
+        const track = findCaptionTrack(document);
+        if (!track) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'No caption track exists yet. Pass cues or add captions first.',
+            400,
+          );
+        }
+        cues = captionTrackCues(track).map((cue) => ({
+          id: cue.clipId,
+          durationMs: cue.endMs - cue.startMs,
+          text: cue.text,
+        }));
+        if (cues.length === 0) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            'The caption track is empty. Pass cues or add captions first.',
+            400,
+          );
+        }
+      }
+      return {
+        result: await host.translateCaptions({ targetLanguage, cues }),
+      };
+    }
+
+    if (normalizedTool === 'list_subtitle_streams') {
+      const asset = this.requireAsset(metadata.assets, args['assetId'], 'list_subtitle_streams');
+      const streams = await this.requireMediaToolsHost().listSubtitleStreams(asset);
+      return { result: { assetId: asset.assetId, streams } };
+    }
+
+    if (normalizedTool === 'list_transcripts') {
+      const assetFilter =
+        typeof args['assetId'] === 'string' && args['assetId'].trim()
+          ? args['assetId'].trim()
+          : null;
+      const all = this.requireMediaToolsHost().listTranscripts();
+      const transcripts = assetFilter ? all.filter((item) => item.assetId === assetFilter) : all;
+      return { result: { transcripts } };
+    }
+
+    if (normalizedTool === 'get_captions') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "get_captions" requires explicit session permission grant',
+          403,
+        );
+      }
+      const track = findCaptionTrack(document);
+      return {
+        result: buildCaptionsPage({
+          trackId: track?.id ?? null,
+          style: track ? captionTrackStyle(track) : null,
+          cues: track ? captionTrackCues(track) : [],
+          cursor: args['cursor'],
+        }),
+      };
+    }
+
+    if (normalizedTool === 'get_transcript') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "get_transcript" requires explicit session permission grant',
+          403,
+        );
+      }
+      const transcriptId = assertBoundedString(
+        args['transcriptId'],
+        'get_transcript.transcriptId',
+        128,
+      );
+      const found = this.requireMediaToolsHost().getTranscript(transcriptId);
+      if (!found) {
+        throw new ServerOperationError(
+          'MISSING_ASSET',
+          `Unknown transcript "${transcriptId}"`,
+          404,
+        );
+      }
+      return {
+        result: buildTranscriptPage({
+          transcript: found.transcript,
+          status: found.status,
+          cursor: args['cursor'],
+        }),
+      };
+    }
+
+    if (normalizedTool === 'extract_subtitles') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "extract_subtitles" requires explicit session permission grant',
+          403,
+        );
+      }
+      const asset = this.requireAsset(metadata.assets, args['assetId'], 'extract_subtitles');
+      const streamIndex = args['streamIndex'];
+      if (
+        typeof streamIndex !== 'number' ||
+        !Number.isSafeInteger(streamIndex) ||
+        streamIndex < 0
+      ) {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'extract_subtitles.streamIndex must be a non-negative integer',
+          400,
+        );
+      }
+      try {
+        const transcript = await this.requireMediaToolsHost().extractEmbeddedSubtitles({
+          asset,
+          streamIndex,
+        });
+        return {
+          result: {
+            status: 'completed',
+            transcriptId: transcript.transcriptId,
+            assetId: transcript.asset.assetId,
+            originKind: transcript.origin.kind,
+            language: transcript.language.tag,
+            cueCount: transcript.cues.length,
+          },
+        };
+      } catch (err) {
+        if (err instanceof SubtitleAcquisitionError) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            describeMediaJobError(err.code),
+            422,
+          );
+        }
+        throw err;
+      }
+    }
+
+    if (normalizedTool === 'transcribe_asset') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "transcribe_asset" requires explicit session permission grant',
+          403,
+        );
+      }
+      const asset = this.requireAsset(metadata.assets, args['assetId'], 'transcribe_asset');
+      const rawMode = args['mode'];
+      if (rawMode !== undefined && rawMode !== 'fast' && rawMode !== 'accurate') {
+        throw new ServerOperationError(
+          'UNSUPPORTED_MUTATION',
+          'transcribe_asset.mode must be "fast" or "accurate"',
+          400,
+        );
+      }
+      const mode: 'fast' | 'accurate' = rawMode ?? 'fast';
+      const language =
+        typeof args['language'] === 'string' && args['language'].trim()
+          ? args['language'].trim().slice(0, 32)
+          : undefined;
+      const host = this.requireMediaToolsHost();
+      try {
+        const result = await awaitBoundedLocalJob({
+          job: host.startAsrJob({ asset, mode, language }),
+          assetId: asset.assetId,
+          sourceKind: 'asr',
+          waitMs: host.jobWaitMs,
+        });
+        return { result };
+      } catch (err) {
+        if (err instanceof SubtitleAcquisitionError) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            describeMediaJobError(err.code),
+            422,
+          );
+        }
+        throw err;
+      }
+    }
+
+    if (normalizedTool === 'ocr_subtitles') {
+      if (!permissionApproved) {
+        throw new ServerOperationError(
+          'PERMISSION_DENIED',
+          'Tool "ocr_subtitles" requires explicit session permission grant',
+          403,
+        );
+      }
+      const asset = this.requireAsset(metadata.assets, args['assetId'], 'ocr_subtitles');
+      const language =
+        typeof args['language'] === 'string' && args['language'].trim()
+          ? args['language'].trim().slice(0, 32)
+          : undefined;
+      const host = this.requireMediaToolsHost();
+      try {
+        const result = await awaitBoundedLocalJob({
+          job: host.startOcrJob({ asset, region: args['region'], language }),
+          assetId: asset.assetId,
+          sourceKind: 'ocr',
+          waitMs: host.jobWaitMs,
+        });
+        return { result };
+      } catch (err) {
+        if (err instanceof SubtitleAcquisitionError) {
+          throw new ServerOperationError(
+            'UNSUPPORTED_MUTATION',
+            describeMediaJobError(err.code),
+            422,
+          );
+        }
+        throw err;
+      }
     }
 
     if (normalizedTool === 'find_shots') {

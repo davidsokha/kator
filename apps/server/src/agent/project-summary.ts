@@ -1,6 +1,7 @@
 import type { ProjectMetadata, RationalTime } from '@kator/contracts';
 import {
   compareRationalTime,
+  findCaptionTrack,
   isCaptionClip,
   rationalTimeToSeconds,
   subtractRationalTime,
@@ -91,6 +92,7 @@ export function buildProjectSummary(input: {
     clips.push(described);
   }
   const next = offset + clips.length;
+  const captionTrack = findCaptionTrack(document);
 
   return {
     projectId: metadata.projectId,
@@ -98,6 +100,12 @@ export function buildProjectSummary(input: {
     activeRevision: metadata.activeRevision,
     timebase: metadata.defaultTimebase,
     stage: { width: document.width, height: document.height },
+    captionTrack: captionTrack
+      ? {
+          id: captionTrack.id,
+          cueCount: captionTrack.clips.filter((c) => !c.disabled && isCaptionClip(c)).length,
+        }
+      : null,
     tracks: document.tracks.map((t) => ({
       id: t.id,
       locked: t.locked,

@@ -448,6 +448,112 @@ export function buildDubbingTranslationPrompt(request: TranslationProviderReques
   ].join('\n');
 }
 
+export function buildCaptionTranslationPrompt(input: {
+  readonly sourceLanguage: string;
+  readonly targetLanguage: 'km' | 'en';
+  readonly cues: readonly {
+    readonly id: string;
+    readonly durationMs: number;
+    readonly text: string;
+  }[];
+}): string {
+  const targetName = input.targetLanguage === 'km' ? 'Khmer' : 'English';
+  const payload = input.cues.map((c) => ({
+    id: c.id,
+    durationMs: c.durationMs,
+    sourceText: c.text,
+  }));
+  return [
+    `Translate the following timed video subtitles from ${input.sourceLanguage} to ${targetName}.`,
+    'Return every input id exactly once, unchanged. Never combine, omit, or renumber cues.',
+    'Keep each subtitle concise, natural, and easy to read within durationMs.',
+    `Use "|" for an optional line break inside "captionText". Do not use curly braces or backslashes.`,
+    `Put the translated subtitle in both "captionText" and "spokenText". Do not call any tools.`,
+    'Return ONLY valid JSON matching this exact schema:',
+    '{"cues":[{"id":"...","captionText":"...","spokenText":"..."}]}',
+    'Input cues:',
+    JSON.stringify(payload),
+  ].join('\n');
+}
+
+export async function translateTimedCaptions(input: {
+  readonly sessionManager: Pick<SessionManager, 'runTextTranslationTurn'>;
+  readonly targetLanguage: 'km' | 'en';
+  readonly cues: readonly {
+    readonly id: string;
+    readonly durationMs: number;
+    readonly text: string;
+  }[];
+  readonly provider?: Exclude<ProviderKind, 'mock'> | undefined;
+  readonly model?: string | undefined;
+  readonly reasoningEffort?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly validateText?: ((text: string) => string | null) | undefined;
+}): Promise<{
+  readonly sourceLanguage: string;
+  readonly targetLanguage: 'km' | 'en';
+  readonly provider: Exclude<ProviderKind, 'mock'>;
+  readonly model: string;
+  readonly cues: readonly { readonly id: string; readonly text: string }[];
+}> {
+  const sourceLanguage = detectSourceLanguage(input.cues.map((c) => c.text));
+  const translated: { id: string; text: string }[] = [];
+  let usedProvider: Exclude<ProviderKind, 'mock'> | undefined;
+  let usedModel = input.model ?? '';
+  const batchSize = 25;
+  for (let i = 0; i < input.cues.length; i += batchSize) {
+    if (input.signal?.aborted) {
+      throw new Error('TRANSLATION_CANCELLED');
+    }
+    const batch = input.cues.slice(i, i + batchSize);
+    const prompt = buildCaptionTranslationPrompt({
+      sourceLanguage,
+      targetLanguage: input.targetLanguage,
+      cues: batch,
+    });
+    const turn = await input.sessionManager.runTextTranslationTurn({
+      prompt,
+      consentGranted: true,
+      ...(input.provider ? { provider: input.provider } : {}),
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+    usedProvider = turn.provider;
+    usedModel = turn.model;
+    const parsed = parseDubbingTranslationResponse(
+      turn.message,
+      batch.map((c) => c.id),
+    );
+    const byId = new Map(parsed.map((item) => [item.id, item]));
+    for (const cue of batch) {
+      const out = byId.get(cue.id);
+      if (!out) throw new Error('TRANSLATION_INVALID_RESPONSE');
+      const cleaned = out.captionText
+        .replace(/\|/g, '\n')
+        .replace(/[{}]/g, '')
+        .replace(/\\/g, '')
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map((line) => line.replace(/[^\S\n]+/g, ' ').trim())
+        .filter(Boolean)
+        .join('\n');
+      const problem = input.validateText?.(cleaned) ?? null;
+      if (problem) {
+        throw new Error(`TRANSLATION_TEXT_INVALID:${problem}`);
+      }
+      translated.push({ id: cue.id, text: cleaned });
+    }
+  }
+  return {
+    sourceLanguage,
+    targetLanguage: input.targetLanguage,
+    provider: usedProvider ?? input.provider ?? 'codex',
+    model: usedModel,
+    cues: translated,
+  };
+}
+
 /**
  * Parses and validates a provider's JSON translation response (handling optional markdown fences).
  * Throws `Error('TRANSLATION_INVALID_RESPONSE')` on malformed JSON or missing/empty fields.

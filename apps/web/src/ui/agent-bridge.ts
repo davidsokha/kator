@@ -20,11 +20,13 @@ export interface UiBridgeNotFoundError {
   readonly message: string;
 }
 
+import type { UiPanelTab } from '@kator/contracts';
+
 export type KatorUiToolCommand =
   | { readonly tool: 'seek'; readonly seconds: number }
   | { readonly tool: 'select_clip'; readonly clipId: string | null }
   | { readonly tool: 'select_media'; readonly mediaId: string | null }
-  | { readonly tool: 'open_tab'; readonly tab: 'inspector' | 'agent' | 'review' };
+  | { readonly tool: 'open_tab'; readonly tab: UiPanelTab };
 
 export type UiBridgeToolHandlerResult =
   | { readonly ok: true; readonly state: Record<string, unknown> }
@@ -46,7 +48,7 @@ export interface KatorUiToolHandlers {
   readonly seek: (seconds: number) => UiBridgeToolHandlerResult;
   readonly select_clip: (clipId: string | null) => UiBridgeToolHandlerResult;
   readonly select_media: (mediaId: string | null) => UiBridgeToolHandlerResult;
-  readonly open_tab: (tab: 'inspector' | 'agent' | 'review') => UiBridgeToolHandlerResult;
+  readonly open_tab: (tab: UiPanelTab) => UiBridgeToolHandlerResult;
 }
 
 export type UiBridgeInstance = ReturnType<typeof createAgent>;
