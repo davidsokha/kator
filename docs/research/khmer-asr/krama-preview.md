@@ -6,7 +6,7 @@ Krama runs locally on CPU in the native `kator-krama-worker` (Rust, [tools/bench
 
 Krama appears in Settings → Local AI → Khmer transcription whenever the worker binary and the pinned ONNX Runtime library are present: `workers/` in a packaged runtime, or `tools/benchmarks/khmer-asr/krama-rs/target/release` plus `ORT_DYLIB_PATH` (or `build/runtime/workers`) in a source checkout. Download from Hugging Face and GitHub verifies 353,206,260 bytes across five pinned files: the Krama encoder, log-mel parameters, config and vocabulary, and Silero VAD. The decoder and the Python helper are no longer downloaded. The worker re-verifies every digest before loading. Runtime packaging builds the crate from `scripts/runtime-pins.mjs` (`kramaWorker`) and stages it in `workers/`.
 
-The pipeline is unchanged except for decoding: the supervisor extracts mono 16 kHz PCM and a 65% tempo copy, Silero picks speech spans on the original, and Krama transcribes the matching slow regions with greedy CTC. Exit codes: 0 ok, 1 failure (fixed category on stderr, no paths or text), 2 usage, 130 cancelled. The output file is created exclusively and never overwritten. Transcripts record `engine: krama-worker`, `engineVersion: krama-babc41ec-greedy-v1`.
+The pipeline is unchanged except for decoding: the supervisor extracts mono 16 kHz PCM and a 65% tempo copy, Silero picks speech spans on the original, and Krama transcribes the matching slow regions with greedy CTC. Exit codes: 0 ok, 1 failure (fixed category on stderr, no paths or text), 2 usage, 130 cancelled. The output file is created exclusively and never overwritten. Transcripts record `engine: krama-worker`, `engineVersion: krama-babc41ec-greedy-v2` (v2 adds text times; the text is unchanged).
 
 ### Greedy versus decoder rescoring (2026-12-22)
 
@@ -54,4 +54,20 @@ The row appears only when the server reports a configured preview. Refresh check
 
 The worker prints `KATOR_TASK_PROGRESS` on stderr from measured samples: 0.35–0.40 while scanning for speech, then up to 0.90 by the share of speech transcribed. Remaining time is estimated from transcription speed only, once 8% of the range has been measured.
 
-Krama text has no spaces. `refineKhmerSubtitleCues` now breaks lines and cues only between words found by the runtime's Khmer dictionary (`Intl.Segmenter`), balances their length and prefers pauses. Misheard words can leave stray consonants, which stay attached to their neighbours. Cue times inside a speech region are still proportional to text length, and a speech region longer than 11 seconds is still cut at its quietest point, which can fall inside a word.
+Krama text has no spaces. `refineKhmerSubtitleCues` now breaks lines and cues only between words found by the runtime's Khmer dictionary (`Intl.Segmenter`), balances their length and prefers pauses. Misheard words can leave stray consonants, which stay attached to their neighbours. See the next section for cue times.
+
+### Measured text times (2026-12-22)
+
+The worker now reports when each piece of text is spoken: `marks`, a list of `[UTF-16 offset, milliseconds]` per segment, taken from the CTC frame that emitted it (about 26 ms resolution). Emissions trail the sound, so 220 ms is subtracted; the median distance from detected speech onset to the first emission was 229 ms on the second recording and 203 ms on 20 concatenated FLEURS clips. The server rejects marks that do not ascend or leave their segment.
+
+`refineKhmerSubtitleCues` uses the marks to choose breaks at pauses, start and end each cue with its own words, and rejoin speech regions that were cut without a pause. A region over 11 seconds is still recognized in two parts, so sounds at that cut can be misheard, but the text is no longer forced to break there. Without marks (the Python preview) times stay proportional to text length.
+
+Check: the audio was cut at each cue's times, each cut was transcribed alone, and the result compared with the cue's text. Mismatch includes recognition differences caused by the cutting itself, so only the comparison is meaningful. The correction was chosen on the first 110 seconds of the FLEURS audio and onset distances; the second recording was not used to tune the break rules, but its onset distance informed the 220 ms value.
+
+| Timing | FLEURS, first 110 s: mismatch / matching edges | Second recording: mismatch / matching edges |
+|---|---:|---:|
+| Proportional (before) | 13.0% / 67% | 23.3% / 50% |
+| Measured, no delay correction | 20.5% / 40% | 25.9% / 24% |
+| Measured, 200 ms (FLEURS) or 220 ms (second) | 10.9% / 77% | 13.9% / 74% |
+
+These are single runs without human-labelled times, not a boundary-error qualification.

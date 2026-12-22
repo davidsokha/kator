@@ -207,4 +207,5 @@ export {
   type RefineKhmerOptions,
   type RefineKhmerResult,
   type SilenceSpan,
+  type TimedSubtitleCue,
 } from './khmer-subtitles.js';

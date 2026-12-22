@@ -57,6 +57,93 @@ describe('khmer subtitle refinement', () => {
     }
   });
 
+  describe('with measured text times', () => {
+    const words = ['បងប្អូន', 'ថ្ងៃនេះ', 'គឺ', 'មាន', 'អាជីវកម្ម', 'នៅ', 'សាលារៀន'];
+    const text = words.join('');
+    /** One mark per word: a word every 500 ms, plus a pause before the word at `pauseAt`. */
+    const timed = (pauseAt: number, pauseMs: number) => {
+      let offset = 0;
+      return words.map((word, i) => {
+        const mark = [offset, 200 + i * 500 + (i >= pauseAt ? pauseMs : 0)] as const;
+        offset += word.length;
+        return mark;
+      });
+    };
+    const options = { maxDurationMs: 4000, maxGraphemesPerLine: 26, maxLines: 2 };
+
+    it('breaks at the pause and times each cue from its own words', () => {
+      const { cues } = refineKhmerSubtitleCues(
+        [{ startMs: 0, endMs: 5400, text, marks: timed(3, 1500) }],
+        options,
+      );
+      expect(cues.map((cue) => cue.text.replace('\n', ''))).toEqual([
+        'បងប្អូនថ្ងៃនេះគឺ',
+        'មានអាជីវកម្មនៅសាលារៀន',
+      ]);
+      // The first line ends after its last word, not at the next line across a long pause.
+      expect(cues[0]).toMatchObject({ startMs: 120, endMs: 1650 });
+      expect(cues[1]).toMatchObject({ startMs: 3120, endMs: 5400 });
+    });
+
+    it('rejoins a word cut between touching regions, but not across a gap', () => {
+      const cut = text.indexOf('អាជីវកម្ម') + 'អាជី'.length;
+      const marks = timed(words.length, 0);
+      const regions = (gap: number) => [
+        {
+          startMs: 0,
+          endMs: 2300,
+          text: text.slice(0, cut),
+          marks: marks.filter(([offset]) => offset < cut),
+        },
+        {
+          startMs: 2300 + gap,
+          endMs: 4000 + gap,
+          text: text.slice(cut),
+          marks: [
+            [0, 2400 + gap] as const,
+            ...marks
+              .filter(([offset]) => offset >= cut)
+              .map(([offset, ms]) => [offset - cut, ms + gap] as const),
+          ],
+        },
+      ];
+      const lines = (gap: number) =>
+        refineKhmerSubtitleCues(regions(gap), options).cues.flatMap((c) => c.text.split('\n'));
+      expect(lines(0).join('')).toBe(text);
+      expect(lines(0).some((line) => line.includes('អាជីវកម្ម'))).toBe(true);
+      expect(lines(900).some((line) => line.includes('អាជីវកម្ម'))).toBe(false);
+    });
+
+    it('stays ordered, keeps the text, and tolerates spaces and one mark for several words', () => {
+      const spaced = `  ${words.slice(0, 3).join('  ')} ${words.slice(3).join('')}`;
+      const { cues } = refineKhmerSubtitleCues(
+        [
+          {
+            startMs: 1000,
+            endMs: 9000,
+            text: spaced,
+            marks: [
+              [2, 1200],
+              [20, 6000],
+            ],
+          },
+        ],
+        options,
+      );
+      expect(
+        cues
+          .map((cue) => cue.text)
+          .join('')
+          .replace(/\s/g, ''),
+      ).toBe(text);
+      cues.forEach((cue, i) => {
+        expect(cue.endMs - cue.startMs).toBeGreaterThanOrEqual(100);
+        expect(cue.startMs).toBeGreaterThanOrEqual(i ? cues[i - 1]!.endMs : 1000);
+        expect(cue.endMs).toBeLessThanOrEqual(9000);
+      });
+    });
+  });
+
   it('keeps misheard stray consonants attached and numbers whole', () => {
     // The dictionary leaves ត and ព as fragments after មាន; none may start a line.
     const lines = wrapKhmerSubtitle('ថ្ងៃនេះគឺមានតពណើឬក៏អាជីវកម្ម', {

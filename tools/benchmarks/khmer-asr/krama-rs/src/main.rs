@@ -32,6 +32,9 @@ const N_FREQ: usize = FFT_LENGTH / 2 + 1;
 const N_MELS: usize = 128;
 const MEL_FLOOR: f32 = 0.001;
 const VOCAB_SIZE: usize = 3072;
+/// Krama emits a piece of text this long after its sound begins, in original time: the median
+/// distance from detected speech onset to the first emission was 203-229 ms on two recordings.
+const EMISSION_DELAY: usize = SAMPLE_RATE * 220 / 1000;
 const MAX_SECONDS: usize = 3600;
 const MAX_TEXT_CHARS: usize = 2000;
 const MAX_SEGMENTS: usize = 20_000;
@@ -66,6 +69,8 @@ struct Segment {
     end_ms: i64,
     text: String,
     language: &'static str,
+    /// When each piece of text is spoken: [UTF-16 offset into `text`, milliseconds].
+    marks: Vec<(usize, i64)>,
 }
 
 #[derive(Serialize)]
@@ -365,10 +370,11 @@ impl Krama {
         (feats, mask, frames)
     }
 
-    fn transcribe(&mut self, wav: &[f32]) -> R<String> {
+    /// Text plus, for each emitted piece, its UTF-16 offset and position in `wav` (0 to 1).
+    fn transcribe(&mut self, wav: &[f32]) -> R<(String, Vec<(usize, f64)>)> {
         let (feats, mask, frames) = self.logmel(wav);
         if frames == 0 {
-            return Ok(String::new());
+            return Ok((String::new(), Vec::new()));
         }
         let feats_t = Tensor::from_array(([1usize, frames, N_MELS], feats))?;
         let mask_t = Tensor::from_array(([1usize, frames], mask))?;
@@ -386,6 +392,8 @@ impl Krama {
             .count()
             .min(lshape[1] as usize);
         let mut text = String::new();
+        let mut marks = Vec::new();
+        let mut offset = 0usize;
         let mut prev = usize::MAX;
         for t in 0..t_len {
             let row = &logits[t * VOCAB_SIZE..(t + 1) * VOCAB_SIZE];
@@ -400,11 +408,13 @@ impl Krama {
                 && best != BLANK_ID
                 && best < self.tokens.len()
             {
+                marks.push((offset, t as f64 / t_len as f64));
+                offset += self.tokens[best].encode_utf16().count();
                 text.push_str(&self.tokens[best]);
             }
             prev = best;
         }
-        Ok(text)
+        Ok((text, marks))
     }
 }
 
@@ -452,7 +462,7 @@ fn run(args: &Args) -> R<()> {
         report_progress(PROGRESS_SCANNED, PROGRESS_END, transcribed, speech);
         let a = ((start as f64 / SLOW).round() as usize).min(slow.len());
         let b = ((end as f64 / SLOW).round() as usize).min(slow.len());
-        let text = krama.transcribe(&slow[a..b])?;
+        let (text, marks) = krama.transcribe(&slow[a..b])?;
         transcribed += end - start;
         if text.chars().count() > MAX_TEXT_CHARS || segments.len() >= MAX_SEGMENTS {
             return err("output limit");
@@ -463,6 +473,14 @@ fn run(args: &Args) -> R<()> {
                 end_ms: (end as f64 / 16.0).round() as i64,
                 text,
                 language: "km",
+                marks: marks
+                    .into_iter()
+                    .map(|(offset, share)| {
+                        let emitted = start as f64 + share * (end - start) as f64;
+                        let sample = (emitted - EMISSION_DELAY as f64).max(start as f64);
+                        (offset, (sample / 16.0).round() as i64)
+                    })
+                    .collect(),
             });
         }
     }
