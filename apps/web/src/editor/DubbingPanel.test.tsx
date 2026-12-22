@@ -316,14 +316,12 @@ describe('DubbingPanel', () => {
 
   it('uses the advertised default on Generate and displays the active worker step', async () => {
     const client = {
-      createSession: vi
-        .fn()
-        .mockResolvedValue(
-          makeSession({
-            cues: [],
-            speechInventory: { premiumInstalled: true, pocketInstalled: true },
-          }),
-        ),
+      createSession: vi.fn().mockResolvedValue(
+        makeSession({
+          cues: [],
+          speechInventory: { premiumInstalled: true, pocketInstalled: true },
+        }),
+      ),
       generate: vi.fn().mockReturnValue(new Promise(() => {})),
       getSession: vi
         .fn()
