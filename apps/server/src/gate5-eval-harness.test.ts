@@ -636,5 +636,6 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
       hasCompareRationalTime: true,
       hasSchemaVersion: true,
     });
-  }, 30_000);
+    // 16-28 s on CI depending on the runner, so 30 s failed at random.
+  }, 60_000);
 });
