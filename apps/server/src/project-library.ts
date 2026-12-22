@@ -12,6 +12,7 @@ import {
   runtimeDirFor,
 } from './project-launch.js';
 import { ProjectManager, ServerOperationError } from './project/project-manager.js';
+import { recordUploadUse } from './upload-usage.js';
 
 /**
  * Creating, finding and opening projects from the editor, and browsing for media to import.
@@ -293,6 +294,11 @@ export class ProjectLibrary {
     const temp = `${this.#recentFile}.${String(process.pid)}.tmp`;
     fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(temp, this.#recentFile);
+    try {
+      recordUploadUse(path.join(this.#stateDir, 'uploads'), { path: real, name });
+    } catch {
+      // Never blocks opening a project; a damaged record blocks removing uploads instead.
+    }
   }
 
   /** Creates an empty project in its own new folder; an existing folder is never reused. */

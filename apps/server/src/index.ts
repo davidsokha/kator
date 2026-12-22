@@ -87,6 +87,7 @@ import { ProxyPreparations, type ProxyPreparationRequest } from './proxy-prepara
 import { LocalTaskSupervisor } from './local-tasks.js';
 import { probeFileForImport, projectRateFor, type ProbedFile } from './media-import.js';
 import { receiveUpload } from './media-upload.js';
+import { listUploads, recordUploadUse, removeUploads } from './upload-usage.js';
 import {
   browseRoots,
   listFolder,
@@ -1153,6 +1154,45 @@ async function importFiles(
   }
 }
 
+// Uploads and their removal never overlap, so a copy that is still being imported is never removed.
+let activeUploads = 0;
+let removingUploads = false;
+
+/** Lists uploaded copies and removes ones no project uses (see upload-usage.ts). */
+async function handleUploadsRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  library: ProjectLibrary,
+): Promise<void> {
+  const uploadsDir = path.join(resolveStateDir(), 'uploads');
+  if (url.pathname === '/api/uploads' && req.method === 'GET') {
+    writeJson(res, 200, await listUploads(uploadsDir, library.recent()));
+    return;
+  }
+  if (url.pathname === '/api/uploads/remove' && req.method === 'POST') {
+    const { ids } = await readJsonBody(req);
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) {
+      throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Choose uploads to remove', 400);
+    }
+    if (activeUploads > 0 || removingUploads) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'An upload is still running. Try again when it finishes.',
+        409,
+      );
+    }
+    removingUploads = true;
+    try {
+      writeJson(res, 200, await removeUploads(uploadsDir, library.recent(), ids));
+    } finally {
+      removingUploads = false;
+    }
+    return;
+  }
+  writeJson(res, 404, { error: 'NOT_FOUND' });
+}
+
 /**
  * Browser upload: the page cannot see file paths, so it sends the bytes of one file. They are
  * stored as a Kator-owned copy outside every project (see media-upload.ts) and then imported on
@@ -1179,15 +1219,36 @@ async function handleMediaUpload(
   if (importProgress.has(projectManager)) {
     throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
   }
-  const stored = await receiveUpload(req, {
-    uploadsDir: path.join(resolveStateDir(), 'uploads'),
-    name,
-  });
-  if (baseRevision !== projectManager.readState().metadata.activeRevision) throw stale();
-  if (importProgress.has(projectManager)) {
-    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
+  if (removingUploads) {
+    throw new ServerOperationError(
+      'UNSUPPORTED_MUTATION',
+      'Uploads are being removed. Try again in a moment.',
+      409,
+    );
   }
-  await importFiles(res, projectManager, [stored], requestId);
+  const uploadsDir = path.join(resolveStateDir(), 'uploads');
+  activeUploads += 1;
+  try {
+    const stored = await receiveUpload(req, {
+      uploadsDir,
+      name,
+    });
+    if (baseRevision !== projectManager.readState().metadata.activeRevision) throw stale();
+    if (importProgress.has(projectManager)) {
+      throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
+    }
+    await importFiles(res, projectManager, [stored], requestId);
+    try {
+      recordUploadUse(uploadsDir, {
+        path: fs.realpathSync(projectManager.projectDir),
+        name: projectManager.readState().metadata.name,
+      });
+    } catch {
+      // The import is already saved and answered; a damaged record blocks removing uploads.
+    }
+  } finally {
+    activeUploads -= 1;
+  }
 }
 
 /**
@@ -2527,6 +2588,20 @@ export function handleLocalRequest(
         const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
         writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
       });
+    return;
+  }
+
+  if (switcher && /^\/api\/uploads(?:\/|$)/.test(url.pathname)) {
+    void handleUploadsRequest(req, res, url, switcher.library).catch((err: unknown) => {
+      if (err instanceof ServerOperationError) {
+        writeJson(res, err.statusCode, { error: err.code, message: err.message });
+        return;
+      }
+      writeJson(res, 500, {
+        error: 'INTERNAL_ERROR',
+        message: 'Kator could not check which projects use these uploads.',
+      });
+    });
     return;
   }
 

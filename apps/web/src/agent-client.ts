@@ -7,6 +7,7 @@ import type {
   CueReviewEdit,
   EditRequest,
   LocalModelsResponse,
+  UploadsResponse,
   LocalTaskStatus,
   LocalTasksResponse,
   AsrMode,
@@ -648,6 +649,14 @@ export class KatorAgentRpcClient {
       ...(files === 'subtitle' ? ['files=subtitle'] : []),
     ].join('&');
     return this.request('GET', `/api/library/files${query ? `?${query}` : ''}`);
+  }
+
+  listUploads(): Promise<UploadsResponse> {
+    return this.request('GET', '/api/uploads');
+  }
+
+  removeUploads(ids: readonly string[]): Promise<UploadsResponse> {
+    return this.request('POST', '/api/uploads/remove', { ids });
   }
 
   listLocalModels(): Promise<LocalModelsResponse> {

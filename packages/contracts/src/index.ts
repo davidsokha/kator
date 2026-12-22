@@ -68,4 +68,5 @@ export * from './audio-artifact.js';
 export * from './local-tasks.js';
 export * from './ui-transport.js';
 export * from './local-models.js';
+export * from './uploads.js';
 export * from './dubbing.js';

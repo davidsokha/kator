@@ -97,6 +97,7 @@ import {
   SettingsDialog,
   type AgentSettingsConfig,
   type LocalAiApi,
+  type UploadsApi,
   type PreviewProxyMode,
   type SettingsSectionId,
 } from './SettingsDialog.js';
@@ -232,6 +233,7 @@ export interface EditorShellProps {
   readonly dubbingClient?: DubbingClient | undefined;
   /** Settings → Local AI model management; the section is hidden without it. */
   readonly localAiApi?: LocalAiApi | undefined;
+  readonly uploadsApi?: UploadsApi | undefined;
   /** Lists and chooses a video's audio track (Matroska files). */
   readonly audioTracks?: AudioTrackApi | undefined;
   /** Builds and reports preview proxies for the monitor. */
@@ -781,6 +783,7 @@ export function EditorShell({
   translationCatalog,
   dubbingClient,
   localAiApi,
+  uploadsApi,
   audioTracks,
   proxyPreparation,
   localTasksApi,
@@ -2293,6 +2296,7 @@ export function EditorShell({
           translationPicker={translationPicker}
           agentSettings={agentSettings}
           localAiApi={localAiApi}
+          uploadsApi={uploadsApi}
           desktopUpdate={desktopUpdate}
         />
       ) : null}

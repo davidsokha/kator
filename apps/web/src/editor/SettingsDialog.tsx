@@ -39,7 +39,10 @@ import {
 import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 import { UpdateSettings } from './UpdateSettings.js';
+import { UploadsSettings, type UploadsApi } from './UploadsSettings.js';
 import { PROVIDER_SUMMARY_KEYS } from './provider-guidance.js';
+
+export type { UploadsApi };
 
 export type SettingsSectionId = 'general' | 'agents' | 'local-ai' | 'about';
 
@@ -145,6 +148,7 @@ export interface SettingsDialogProps {
   readonly translationPicker?: import('./use-translation-model.js').TranslationModel;
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly localAiApi?: LocalAiApi | undefined;
+  readonly uploadsApi?: UploadsApi | undefined;
   /** Present only in the desktop app. */
   readonly desktopUpdate?: DesktopUpdate | null | undefined;
 }
@@ -171,6 +175,7 @@ export function SettingsDialog({
   translationPicker,
   agentSettings,
   localAiApi,
+  uploadsApi,
   desktopUpdate,
 }: SettingsDialogProps) {
   const {
@@ -589,6 +594,7 @@ export function SettingsDialog({
                     </div>
                   </div>
                 ) : null}
+                {uploadsApi ? <UploadsSettings api={uploadsApi} /> : null}
               </section>
             ) : null}
 

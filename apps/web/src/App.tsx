@@ -44,6 +44,7 @@ import { groupAssistantDeltas } from './editor/turn-deltas.js';
 import type {
   AgentSettingsConfig,
   LocalAiApi,
+  UploadsApi,
   SettingsSectionId,
 } from './editor/SettingsDialog.js';
 import type { TemplateImageLoader } from './editor/template-overlay.js';
@@ -419,6 +420,14 @@ export function App() {
       cancelled = true;
     };
   }, [client, chatProjectId]);
+
+  const uploadsApi = useMemo<UploadsApi | undefined>(
+    () =>
+      client
+        ? { list: () => client.listUploads(), remove: (ids) => client.removeUploads(ids) }
+        : undefined,
+    [client],
+  );
 
   const localAiApi = useMemo<LocalAiApi | undefined>(
     () =>
@@ -2071,6 +2080,7 @@ export function App() {
       )}
       dubbingClient={dubbingClient}
       localAiApi={localAiApi}
+      uploadsApi={uploadsApi}
       audioTracks={audioTrackApi}
       proxyPreparation={proxyPreparationApi}
       localTasksApi={localTasksApi}
