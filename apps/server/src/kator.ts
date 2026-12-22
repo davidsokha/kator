@@ -179,6 +179,7 @@ async function main(): Promise<void> {
       localModels,
       localTasks: new LocalTaskSupervisor({
         taskDir: path.join(stateDir, 'local-tasks'),
+        kramaRoot: localModels.directoryFor('krama-km'),
         ...(process.platform === 'win32' && process.arch === 'x64'
           ? {
               installedCudaVoice: () => localModels.installedFile(CUDA_VOICE_ID, CUDA_VOICE_BINARY),

@@ -116,6 +116,14 @@ export function planTranscriptApplication(input: {
     resolutions: input.resolutions,
     autoFitNewOverlaps: input.autoFitNewOverlaps ?? true,
   });
+  // Lines that merely touch share one frame, because starts round down and ends round up. Closing
+  // that gap is rounding, not an overlap worth reporting.
+  const frameMs = Math.ceil((1000 * input.project.fpsDenominator) / input.project.fpsNumerator);
+  const spans = new Map(candidates.map((item) => [item.candidateId, item]));
+  const touching = (key: string) => {
+    const [earlier, later] = key.split('|').map((id) => spans.get(id));
+    return Boolean(earlier && later && earlier.endMs - later.startMs <= frameMs);
+  };
   return {
     candidates,
     skipped,
@@ -123,7 +131,7 @@ export function planTranscriptApplication(input: {
     unreviewed,
     leftOut,
     autoFitted: result.resolutions.filter(
-      (item) => item.automatic && item.resolution.kind === 'trim',
+      (item) => item.automatic && item.resolution.kind === 'trim' && !touching(item.key),
     ).length,
     autoSkipped: result.resolutions.filter(
       (item) => item.automatic && item.resolution.kind === 'skip',

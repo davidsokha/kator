@@ -5,10 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { LOCAL_MODEL_INVENTORY } from '@kator/contracts';
+import { kramaPackage, resolveKrama } from './krama.js';
 import { LocalModelManager } from './local-models.js';
 const roots: string[] = [];
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 function setup() {
@@ -303,4 +305,138 @@ it('keeps NVIDIA downloads on the NVIDIA host and refuses whole-archive replies'
     });
   expect(request).toHaveBeenCalledTimes(3);
   expect((await manager.list()).models[0]?.state).toBe('not-installed');
+});
+
+it('offers managed Krama only with the native worker and verifies all five files before use', async () => {
+  const runtimeRoot = tempRoot();
+  vi.stubEnv('KATOR_RUNTIME_ROOT', runtimeRoot);
+  vi.stubEnv('KATOR_KRAMA_HOME', '');
+  vi.stubEnv('KATOR_KRAMA_PYTHON', '');
+  vi.stubEnv('ORT_DYLIB_PATH', '');
+  const modelsDir = tempRoot();
+  expect(new LocalModelManager({ modelsDir }).inventory()).not.toContainEqual(kramaPackage);
+  const workers = path.join(runtimeRoot, 'workers');
+  fs.mkdirSync(workers);
+  const exe = process.platform === 'win32' ? 'kator-krama-worker.exe' : 'kator-krama-worker';
+  fs.writeFileSync(path.join(workers, exe), '');
+  // A worker without the pinned ONNX Runtime library is not usable.
+  expect(new LocalModelManager({ modelsDir }).inventory()).not.toContainEqual(kramaPackage);
+  const ort =
+    process.platform === 'win32'
+      ? 'onnxruntime.dll'
+      : process.platform === 'darwin'
+        ? 'libonnxruntime.dylib'
+        : 'libonnxruntime.so';
+  fs.writeFileSync(path.join(workers, ort), '');
+  const models = new LocalModelManager({ modelsDir });
+  expect((await models.list()).models.find((m) => m.package.id === 'krama-km')?.downloadable).toBe(
+    true,
+  );
+  expect(kramaPackage.artifacts.reduce((sum, a) => sum + a.bytes, 0)).toBe(kramaPackage.totalBytes);
+  const request = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', request);
+  await expect(models.installDownload('krama-km', false)).rejects.toMatchObject({
+    code: 'MODEL_INVALID',
+  });
+  expect(request).not.toHaveBeenCalled();
+  const data = 'abc';
+  const pkg = {
+    ...kramaPackage,
+    totalBytes: 15,
+    artifacts: kramaPackage.artifacts.map((a) => ({
+      ...a,
+      bytes: 3,
+      sha256: createHash('sha256').update(data).digest('hex'),
+    })),
+  };
+  const manager = new LocalModelManager({ modelsDir, inventory: [pkg] });
+  request.mockImplementation(async () => new Response('bad'));
+  await expect(manager.installDownload('krama-km', true)).rejects.toMatchObject({
+    code: 'MODEL_HASH_MISMATCH',
+  });
+  expect(await resolveKrama(manager)).toBeNull();
+  request.mockClear().mockImplementation(async () => new Response(data));
+  await manager.installDownload('krama-km', true);
+  expect(request).toHaveBeenCalledTimes(5);
+  expect(request.mock.calls.map(([url]) => new URL(String(url)).hostname)).toEqual([
+    ...Array(4).fill('huggingface.co'),
+    'raw.githubusercontent.com',
+  ]);
+  const runner = await resolveKrama(manager);
+  expect(runner).toMatchObject({
+    kind: 'native',
+    root: manager.directoryFor('krama-km'),
+    bin: path.join(workers, exe),
+    ortDylib: path.join(workers, ort),
+  });
+});
+
+it('reports measured progress, cancels on request and resumes from the kept bytes', async () => {
+  const data = 'abcdefgh';
+  const sha = createHash('sha256').update(data).digest('hex');
+  const pkg = {
+    ...kramaPackage,
+    totalBytes: kramaPackage.artifacts.length * 8,
+    artifacts: kramaPackage.artifacts.map((a) => ({ ...a, bytes: 8, sha256: sha })),
+  };
+  const manager = new LocalModelManager({ modelsDir: tempRoot(), inventory: [pkg] });
+  const ranges: (string | null)[] = [];
+  let sentHalf!: () => void;
+  const half = new Promise<void>((resolve) => (sentHalf = resolve));
+  // First request: four bytes, then the connection stalls until the download is cancelled.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(async (_url, init) => {
+      ranges.push(new Headers(init?.headers).get('range'));
+      const signal = init!.signal!;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(data.slice(0, 4)));
+          sentHalf();
+          signal.addEventListener('abort', () => controller.error(signal.reason));
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'content-length': '8' } });
+    }),
+  );
+  const first = manager.installDownload('krama-km', true);
+  await half;
+  await vi.waitFor(async () => {
+    const status = (await manager.list()).models.find((m) => m.package.id === 'krama-km');
+    expect(status?.activity).toEqual({ phase: 'downloading', receivedBytes: 4, totalBytes: 40 });
+  });
+  expect(manager.cancelDownload('krama-km')).toBe(true);
+  await expect(first).rejects.toMatchObject({ code: 'MODEL_CANCELLED' });
+  expect(
+    (await manager.list()).models.find((m) => m.package.id === 'krama-km')?.activity,
+  ).toBeUndefined();
+  expect(manager.cancelDownload('krama-km')).toBe(false);
+
+  // Retry resumes the first file from byte 4 and fetches the rest whole.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(async (_url, init) => {
+      const range = new Headers(init?.headers).get('range');
+      ranges.push(range);
+      return range
+        ? new Response(data.slice(4), {
+            status: 206,
+            headers: { 'content-range': 'bytes 4-7/8', 'content-length': '4' },
+          })
+        : new Response(data);
+    }),
+  );
+  const seen: number[] = [];
+  const done = manager.installDownload('krama-km', true);
+  const poll = setInterval(() => {
+    void manager.list().then((r) => {
+      const a = r.models[0]?.activity;
+      if (a) seen.push(a.receivedBytes);
+    });
+  }, 1);
+  const result = await done;
+  clearInterval(poll);
+  expect(result.models.find((m) => m.package.id === 'krama-km')?.state).toBe('installed');
+  expect(ranges).toEqual([null, 'bytes=4-', null, null, null, null]);
+  expect(seen.every((bytes, i) => bytes >= (seen[i - 1] ?? 0) && bytes <= 40)).toBe(true);
 });

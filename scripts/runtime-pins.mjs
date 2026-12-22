@@ -56,6 +56,13 @@ export const RUNTIME_TARGETS = {
       toolchain: '1.100.0',
       binaryName: 'kator-htdemucs-worker.exe',
     },
+    kramaWorker: {
+      // Native Krama Khmer ASR (Silero VAD + Krama INT8 CTC); loads the shared ONNX Runtime.
+      version: '0.1.0',
+      crateDir: 'tools/benchmarks/khmer-asr/krama-rs',
+      toolchain: '1.100.0',
+      binaryName: 'kator-krama-worker.exe',
+    },
     voxpocketRuntime: {
       // 0.2.0: portable CPU rebuild by scripts/build-voxpocket-runtime.mjs (AVX2 baseline instead
       // of the research machine's native CPU flags and SM86-only CUDA build).

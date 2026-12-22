@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ASR_ENGINE_VERSION,
   ASR_PARSER_VERSION,
@@ -27,6 +27,7 @@ function makeTempDir(prefix: string): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
@@ -95,6 +96,44 @@ describe('ASR acquisition', () => {
 
     expect(sourceKeyFor(accurate.origin, null)).toBe('asr:kator-speech-worker:accurate');
     expect(fast.transcriptId).not.toBe(accurate.transcriptId);
+  });
+
+  it('fails closed for incomplete Khmer preview configuration without consulting Whisper', async () => {
+    vi.stubEnv('KATOR_PACKAGED_RUNTIME', '0');
+    vi.stubEnv('KATOR_KRAMA_HOME', makeTempDir('krama-incomplete-'));
+    vi.stubEnv('KATOR_KRAMA_PYTHON', process.execPath);
+    vi.stubEnv('ORT_DYLIB_PATH', '');
+    const models = new LocalModelManager({ modelsDir: makeTempDir('krama-models-') });
+    const list = vi.spyOn(models, 'list');
+    const tasks = new LocalTaskSupervisor({ taskDir: makeTempDir('krama-tasks-') });
+    const commit = vi.fn();
+    try {
+      expect(tasks.kramaAvailable()).toBe(false);
+      const request = {
+        asset: { assetId: 'asset-1', sha256: 'a'.repeat(64), locator: 'absent' },
+        durationSeconds: 10,
+        mode: 'accurate',
+        models,
+        tasks,
+        commit,
+      };
+      await expect(acquireAsrTranscript({ ...request, language: 'km' })).rejects.toMatchObject({
+        code: 'ASR_MODEL_NOT_INSTALLED',
+      });
+      expect(list).not.toHaveBeenCalled();
+      await expect(acquireAsrTranscript({ ...request, language: 'en' })).rejects.toMatchObject({
+        code: 'ASR_MODEL_NOT_INSTALLED',
+      });
+      expect(list).toHaveBeenCalledOnce();
+      vi.stubEnv('KATOR_PACKAGED_RUNTIME', '1');
+      await expect(acquireAsrTranscript({ ...request, language: 'km' })).rejects.toMatchObject({
+        code: 'ASR_MODEL_NOT_INSTALLED',
+      });
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      await tasks.close();
+    }
   });
 
   it('refuses acquisition with ASR_MODEL_NOT_INSTALLED when no ASR model is installed', async () => {

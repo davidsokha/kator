@@ -455,7 +455,14 @@ describe('SettingsDialog Local AI model management', () => {
       truncated: false,
       roots: [{ name: 'Test', path: 'C:/Users/Test' }],
     });
-    const api: LocalAiApi = { list, importPackage, verify, remove, listFolder };
+    const api: LocalAiApi = {
+      list,
+      importPackage,
+      verify,
+      remove,
+      listFolder,
+      kramaReady: async () => true,
+    };
     render(
       <SettingsDialog
         open
@@ -470,6 +477,10 @@ describe('SettingsDialog Local AI model management', () => {
     const dialog = screen.getAllByRole('dialog', { hidden: true }).at(-1)!;
 
     await waitFor(() => expect(within(dialog).getByText('PP-OCRv6 Small')).toBeTruthy());
+    const preview = within(dialog).getByText('Khmer transcription').closest('.kator-local-model')!;
+    expect(preview.textContent).toContain('Ready');
+    expect(preview.textContent).toContain('Krama');
+    expect(preview.querySelector('button')).toBeNull();
     expect(within(dialog).getByText('VoxCPM2 Q8_0')).toBeTruthy();
     expect(within(dialog).getByText(/C:\/Kator\/models/)).toBeTruthy();
     const unavailableRow = within(dialog).getByText('VoxCPM2 Q8_0').closest('.kator-local-model');
@@ -543,6 +554,168 @@ describe('SettingsDialog Local AI model management', () => {
     await waitFor(() =>
       expect(within(dialog).getByText('PP-OCRv6 Small removed from this computer.')).toBeTruthy(),
     );
+  });
+
+  it('offers one confirmed Krama download with both hosts and no duplicate preview', async () => {
+    const response = (installed: boolean): LocalModelsResponse => {
+      const base = modelsResponse(installed);
+      const status = base.models[0]!;
+      return {
+        ...base,
+        models: [
+          {
+            ...status,
+            downloadable: true,
+            package: {
+              ...status.package,
+              id: 'krama-km',
+              model: 'Krama INT8',
+              totalBytes: 378248773,
+            },
+          },
+        ],
+      };
+    };
+    const downloadModel = vi
+      .fn<NonNullable<LocalAiApi['downloadModel']>>()
+      .mockResolvedValue(response(true));
+    const api: LocalAiApi = {
+      list: async () => response(false),
+      kramaReady: async () => downloadModel.mock.calls.length > 0,
+      downloadModel,
+      importPackage: vi.fn(),
+      verify: vi.fn(),
+      remove: vi.fn(),
+      listFolder: vi.fn(),
+    };
+    render(
+      <SettingsDialog
+        open
+        initialSection="local-ai"
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+        localAiApi={api}
+      />,
+    );
+    const button = await screen.findByRole('button', {
+      name: /Download from Hugging Face and GitHub/,
+      hidden: true,
+    });
+    expect(screen.getAllByText('Khmer transcription')).toHaveLength(1);
+    expect(button.getAttribute('data-agent-confirm')).toContain('GitHub');
+    expect(downloadModel).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await screen.findByText('Installed');
+    expect(downloadModel).toHaveBeenCalledWith('krama-km');
+    expect(screen.queryByText(/Krama preview unavailable/)).toBeNull();
+  });
+
+  it('shows measured download progress, one size, cancel and checking steps', async () => {
+    const MiB = 1024 * 1024;
+    const response = (activity?: LocalModelsResponse['models'][number]['activity']) => {
+      const base = modelsResponse(false);
+      const status = base.models[0]!;
+      return {
+        ...base,
+        models: [
+          {
+            ...status,
+            downloadable: true,
+            ...(activity ? { activity } : {}),
+            package: {
+              ...status.package,
+              id: 'krama-km' as const,
+              model: 'Krama INT8',
+              totalBytes: 400 * MiB,
+            },
+          },
+        ],
+      };
+    };
+    let finish!: (value: LocalModelsResponse) => void;
+    let fail!: (error: Error) => void;
+    const downloadModel = vi.fn<NonNullable<LocalAiApi['downloadModel']>>(
+      () =>
+        new Promise<LocalModelsResponse>((resolve, reject) => {
+          finish = resolve;
+          fail = reject;
+        }),
+    );
+    let current = response();
+    const cancelDownload = vi
+      .fn<NonNullable<LocalAiApi['cancelDownload']>>()
+      .mockImplementation(async () => current);
+    const api: LocalAiApi = {
+      list: async () => current,
+      downloadModel,
+      cancelDownload,
+      importPackage: vi.fn(),
+      verify: vi.fn(),
+      remove: vi.fn(),
+      listFolder: vi.fn(),
+    };
+    render(
+      <SettingsDialog
+        open
+        initialSection="local-ai"
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+        localAiApi={api}
+      />,
+    );
+    const button = await screen.findByRole('button', {
+      name: /Download from Hugging Face and GitHub \(400 MB\)/,
+      hidden: true,
+    });
+    // The size appears once, on the button, in one unit.
+    expect(screen.queryByText(/MiB/)).toBeNull();
+    expect(screen.queryByText('400 MB')).toBeNull();
+    fireEvent.click(button);
+    expect(await screen.findByText('Starting download…')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Download from/, hidden: true })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Install from folder…', hidden: true })).toBeNull();
+
+    current = response({ phase: 'downloading', receivedBytes: 100 * MiB, totalBytes: 400 * MiB });
+    expect(await screen.findByText('100 MB of 400 MB', {}, { timeout: 3000 })).toBeTruthy();
+    const bar = screen.getByRole('progressbar', { name: 'Downloading Krama INT8', hidden: true });
+    expect(bar.getAttribute('aria-valuenow')).toBe('25');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }));
+    await waitFor(() => expect(cancelDownload).toHaveBeenCalledWith('krama-km'));
+    expect(screen.getByRole('button', { name: 'Cancelling…', hidden: true })).toBeTruthy();
+    current = response();
+    fail(
+      new Error(
+        'MODEL_CANCELLED: Download cancelled. Downloaded files are kept so the next download resumes.',
+      ),
+    );
+    expect(await screen.findByText(/Downloaded files are kept/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('progressbar', { hidden: true })).toBeNull();
+
+    // Second attempt: verification has no fake percentage and cannot be cancelled.
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: /Download from Hugging Face and GitHub/,
+        hidden: true,
+      }),
+    );
+    current = response({ phase: 'verifying', receivedBytes: 400 * MiB, totalBytes: 400 * MiB });
+    expect(
+      await screen.findByText('Checking downloaded files…', {}, { timeout: 3000 }),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole('progressbar', { name: 'Downloading Krama INT8', hidden: true })
+        .getAttribute('aria-valuenow'),
+    ).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel', hidden: true })).toBeNull();
+    finish(modelsResponse(true));
+    expect(await screen.findByText('Installed')).toBeTruthy();
   });
 
   it('uses the native desktop folder picker for model packages', async () => {

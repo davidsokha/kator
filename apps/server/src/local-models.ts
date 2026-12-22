@@ -1,3 +1,4 @@
+import { managedKrama, kramaPackage } from './krama.js';
 import {
   canDownload,
   downloadOverheadBytes,
@@ -146,11 +147,22 @@ export class LocalModelManager {
   readonly #inventory: readonly LocalModelPackage[];
   readonly #byId: ReadonlyMap<LocalModelId, LocalModelPackage>;
   readonly #busy = new Set<LocalModelId>();
+  /** Live download state, reported by list() so the UI can show measured progress. */
+  readonly #activity = new Map<
+    LocalModelId,
+    { phase: 'downloading' | 'verifying'; receivedBytes: number; controller: AbortController }
+  >();
   readonly #downloadSources: DownloadSources | undefined;
 
   constructor(options: LocalModelManagerOptions) {
     this.modelsDir = path.resolve(options.modelsDir);
-    this.#inventory = options.inventory ?? LOCAL_MODEL_INVENTORY;
+    this.#inventory =
+      options.inventory ??
+      (managedKrama()
+        ? LOCAL_MODEL_INVENTORY.flatMap((pkg) =>
+            pkg.id === 'whisper-large-v3-turbo' ? [pkg, kramaPackage] : [pkg],
+          )
+        : LOCAL_MODEL_INVENTORY);
     this.#downloadSources = options.downloadSources;
     this.#byId = new Map(this.#inventory.map((model) => [model.id, model]));
   }
@@ -327,10 +339,22 @@ export class LocalModelManager {
 
   async list(): Promise<LocalModelsResponse> {
     const models = await Promise.all(
-      this.#inventory.map(async (model) => ({
-        ...(await this.#statusFor(model)),
-        downloadable: canDownload(model, this.#downloadSources),
-      })),
+      this.#inventory.map(async (model) => {
+        const activity = this.#activity.get(model.id);
+        return {
+          ...(await this.#statusFor(model)),
+          downloadable: canDownload(model, this.#downloadSources),
+          ...(activity
+            ? {
+                activity: {
+                  phase: activity.phase,
+                  receivedBytes: activity.receivedBytes,
+                  totalBytes: model.totalBytes,
+                },
+              }
+            : {}),
+        };
+      }),
     );
     return {
       models,
@@ -344,6 +368,12 @@ export class LocalModelManager {
     if (consent !== true || !canDownload(model, this.#downloadSources))
       throw new ServerOperationError('MODEL_INVALID', 'Confirm the model download.', 400);
     this.#acquire(model);
+    const activity = {
+      phase: 'downloading' as 'downloading' | 'verifying',
+      receivedBytes: 0,
+      controller: new AbortController(),
+    };
+    this.#activity.set(model.id, activity);
     let dir: string;
     try {
       if ((await this.#statusFor(model)).state !== 'not-installed')
@@ -363,9 +393,21 @@ export class LocalModelManager {
           'Free space for the download and installation first.',
           400,
         );
-      dir = await downloadPackage(this.modelsDir, model, this.#downloadSources);
+      dir = await downloadPackage(this.modelsDir, model, this.#downloadSources, {
+        signal: activity.controller.signal,
+        onProgress: (bytes) => {
+          activity.receivedBytes = bytes;
+        },
+      });
     } catch (error) {
+      this.#activity.delete(model.id);
       if (error instanceof ServerOperationError) throw error;
+      if (activity.controller.signal.aborted)
+        throw new ServerOperationError(
+          'MODEL_CANCELLED',
+          'Download cancelled. Downloaded files are kept so the next download resumes.',
+          409,
+        );
       throw new ServerOperationError(
         'MODEL_UNAVAILABLE',
         'Model download interrupted. Retry to resume or install from a folder.',
@@ -374,6 +416,8 @@ export class LocalModelManager {
     } finally {
       this.#busy.delete(model.id);
     }
+    activity.phase = 'verifying';
+    activity.receivedBytes = model.totalBytes;
     try {
       const result = await this.importPackage(model.id, dir);
       for (const artifact of model.artifacts)
@@ -384,7 +428,18 @@ export class LocalModelManager {
         for (const artifact of model.artifacts)
           await fsp.unlink(path.join(dir, artifact.relativePath)).catch(() => {});
       throw error;
+    } finally {
+      this.#activity.delete(model.id);
     }
+  }
+
+  /** Stops a running download. Verification, once started, runs to completion. */
+  cancelDownload(modelId: string): boolean {
+    const model = this.packageFor(modelId);
+    const activity = this.#activity.get(model.id);
+    if (!activity || activity.phase !== 'downloading') return false;
+    activity.controller.abort();
+    return true;
   }
 
   async importPackage(modelId: string, sourceDir: string): Promise<LocalModelsResponse> {

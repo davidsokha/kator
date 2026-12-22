@@ -195,3 +195,16 @@ export {
   type DuckSpan,
   type PixelRect,
 } from './reel.js';
+
+export {
+  hasBrokenKhmerGrapheme,
+  normalizeKhmerText,
+  refineKhmerSubtitleCues,
+  segmentKhmerGraphemes,
+  wrapKhmerSubtitle,
+  type KhmerWrapOptions,
+  type RawSubtitleCue,
+  type RefineKhmerOptions,
+  type RefineKhmerResult,
+  type SilenceSpan,
+} from './khmer-subtitles.js';

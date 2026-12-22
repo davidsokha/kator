@@ -138,13 +138,25 @@ const STATUS_LABEL_KEYS: Readonly<Record<TranscriptStatus, MessageKey | null>> =
   'source-file-missing': 'transcript.status.fileMissing',
 };
 
+/** The part of a speech task's progress that is transcription; see local-tasks.ts. */
+const ASR_WORK_START = 0.35;
+const ASR_WORK_END = 0.9;
+
+const speechModels = {
+  'krama-km': 'Krama INT8',
+  'whisper-large-v3-turbo': 'Whisper Large v3 Turbo Q5_0',
+  'sensevoice-small': 'SenseVoiceSmall INT8',
+} as const;
+
 function sourceName(summary: TranscriptSummary, t: ReturnType<typeof useI18n>['t']): string {
   return summary.origin.kind === 'external-file'
     ? summary.origin.sourceName
     : summary.origin.kind === 'embedded'
       ? t('transcript.trackLabel', { index: summary.origin.streamIndex })
       : summary.origin.kind === 'asr'
-        ? 'Speech transcription'
+        ? summary.origin.modelId
+          ? `Speech transcription · ${speechModels[summary.origin.modelId]}`
+          : 'Speech transcription'
         : t('transcript.source.ocr');
 }
 
@@ -278,6 +290,16 @@ function ReadSubtitles({
   const [asrCheckFailed, setAsrCheckFailed] = useState(false);
   const [asrMode, setAsrMode] = useState<AsrMode>('fast');
   const [asrLanguage, setAsrLanguage] = useState('auto');
+  const kramaReady =
+    asrMode === 'accurate' && asrLanguage === 'km' ? asrReadiness?.kramaAvailable : undefined;
+  const speechModel =
+    speechModels[
+      asrMode === 'fast'
+        ? 'sensevoice-small'
+        : kramaReady !== undefined
+          ? 'krama-km'
+          : 'whisper-large-v3-turbo'
+    ];
   const [captureMethod, setCaptureMethod] = useState<CaptureMethod>(
     api.asrReadiness ? 'speech' : 'ocr',
   );
@@ -286,6 +308,8 @@ function ReadSubtitles({
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [ocrTask, setOcrTask] = useState<LocalTaskStatus | null>(null);
   const [ocrNowMs, setOcrNowMs] = useState(() => Date.now());
+  // When transcription itself began, so its time estimate ignores the quick audio extraction.
+  const asrStart = useRef<{ taskId: string; atMs: number; progress: number } | null>(null);
   const [cancellingOcr, setCancellingOcr] = useState(false);
   const request = useRef(0);
 
@@ -312,7 +336,19 @@ function ReadSubtitles({
                   item.state === 'cancelling'),
             )
             .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-          setOcrTask(active[0] ?? null);
+          const task = active[0] ?? null;
+          if (
+            task?.kind === 'asr' &&
+            (task.progress ?? 0) >= ASR_WORK_START &&
+            asrStart.current?.taskId !== task.taskId
+          ) {
+            asrStart.current = {
+              taskId: task.taskId,
+              atMs: Date.now(),
+              progress: task.progress!,
+            };
+          }
+          setOcrTask(task);
           setOcrNowMs(Date.now());
         })
         .catch(() => {
@@ -465,6 +501,13 @@ function ReadSubtitles({
     if (ocrProgress === null) return null;
     if (ocrProgress >= 1) return 0;
     if (ocrProgress <= 0.01) return null;
+    if (ocrTask?.kind === 'asr') {
+      const start = asrStart.current;
+      // No estimate until enough speech is transcribed to measure a speed.
+      if (start?.taskId !== ocrTask.taskId || ocrProgress - start.progress < 0.08) return null;
+      const perShare = (ocrNowMs - start.atMs) / (ocrProgress - start.progress);
+      return Math.max(0, Math.round((perShare * (ASR_WORK_END - ocrProgress)) / 1000));
+    }
     const startedMs = Date.parse(ocrTask?.startedAt ?? ocrTask?.createdAt ?? '');
     if (!Number.isFinite(startedMs)) return null;
     const elapsedMs = Math.max(0, ocrNowMs - startedMs);
@@ -584,16 +627,27 @@ function ReadSubtitles({
                   />
                 </Field>
               </div>
+              {asrReadiness && (
+                <div className="kator-inspector-hint" role="status">
+                  <strong>{t('transcript.speechModel', { model: speechModel })}</strong>
+                  {asrMode === 'accurate' &&
+                    asrLanguage === 'auto' &&
+                    asrReadiness.kramaAvailable !== undefined && (
+                      <div>{t('transcript.chooseKhmer')}</div>
+                    )}
+                </div>
+              )}
               <Button
                 size="sm"
                 variant="primary"
                 className="kator-full-btn"
+                data-agent-confirm="Creates a local draft transcript from this video"
                 disabled={
                   disabled ||
                   busy !== null ||
                   !assetId ||
                   asrReadiness === null ||
-                  !asrModeReady(asrReadiness, asrMode)
+                  !(kramaReady ?? asrModeReady(asrReadiness, asrMode))
                 }
                 onClick={() =>
                   void read(
@@ -621,9 +675,13 @@ function ReadSubtitles({
                 <p className="kator-inspector-hint" role="status">
                   Checking speech recognition availability…
                 </p>
+              ) : kramaReady !== undefined ? (
+                <p className="kator-inspector-hint">
+                  {t(kramaReady ? 'transcript.krama.ready' : 'transcript.krama.install')}
+                </p>
               ) : !asrReadiness[asrMode].modelInstalled ? (
                 <p className="kator-inspector-hint">
-                  Install the speech model in Settings → Local AI to use this speed.
+                  {t('transcript.installSpeech', { model: speechModel })}
                 </p>
               ) : !asrReadiness[asrMode].workerAvailable ? (
                 <p className="kator-inspector-hint">

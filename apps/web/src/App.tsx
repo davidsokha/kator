@@ -425,6 +425,7 @@ export function App() {
       client
         ? {
             list: () => client.listLocalModels(),
+            kramaReady: async () => (await client.getAsrReadiness()).kramaAvailable,
             downloadModel: async (modelId) => {
               try {
                 return await client.downloadModel(modelId);
@@ -432,6 +433,7 @@ export function App() {
                 setLocalModelRevision((revision) => revision + 1);
               }
             },
+            cancelDownload: (modelId) => client.cancelModelDownload(modelId),
             importPackage: async (modelId, sourceDir) => {
               try {
                 return await client.importLocalModel(modelId, sourceDir);

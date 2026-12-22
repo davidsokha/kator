@@ -316,6 +316,31 @@ function stageSeparationWorker() {
 
 const separationWorker = stageSeparationWorker();
 
+function stageKramaWorker() {
+  const pin = pins?.kramaWorker;
+  if (!pin) return null;
+  if (allowMissingTools) {
+    console.warn('Warning: packaging without the Khmer speech worker (--allow-missing-tools).');
+    return null;
+  }
+  const { binaryName } = pin;
+  const builtBinary = buildRustCrate(pin, 'Khmer speech worker');
+  const workersDir = path.join(outDir, 'workers');
+  fs.mkdirSync(workersDir, { recursive: true });
+  const workerTarget = path.join(workersDir, binaryName);
+  fs.copyFileSync(builtBinary, workerTarget);
+  return {
+    schemaVersion: 1,
+    crate: 'kator-krama-worker',
+    binaryRelativePath: `workers/${binaryName}`,
+    binarySha256: sha256File(workerTarget),
+    reusesOcrOnnxRuntime: Boolean(ocrWorker?.onnxRuntime),
+    onnxRuntimeRelativePath: ocrWorker?.onnxRuntime?.binaryRelativePath ?? null,
+  };
+}
+
+const kramaWorker = stageKramaWorker();
+
 function stageVoicePresets() {
   const srcDir = path.join(repoRoot, 'apps', 'server', 'assets', 'voice-presets');
   if (!fs.existsSync(srcDir)) return null;
@@ -620,6 +645,7 @@ const manifest = {
   toolVerification,
   ...(ocrWorker ? { ocrWorker } : {}),
   ...(separationWorker ? { separationWorker } : {}),
+  ...(kramaWorker ? { kramaWorker } : {}),
   ...(voicePresets ? { voicePresets } : {}),
   ...(speechWorker ? { speechWorker } : {}),
   ...(voxpocketRuntime ? { voxpocketRuntime } : {}),

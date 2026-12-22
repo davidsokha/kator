@@ -1073,6 +1073,9 @@ export const EN_MESSAGES = {
   'settings.localAi.refresh': 'Refresh',
   'settings.localAi.offlineHint':
     'Models stay on this computer and are used offline. Kator installs a copy only from a package whose files match the verified sizes and SHA-256 hashes.',
+  'settings.localAi.krama': 'Khmer transcription',
+  'settings.localAi.kramaReady': 'Ready',
+  'settings.localAi.kramaUsage': 'Transcript → Speech → Accurate → Khmer',
   'settings.localAi.modelsGroup': 'Models',
   'settings.localAi.unresolvedRights':
     'Not available for installation while distribution rights are unresolved.',
@@ -1080,6 +1083,12 @@ export const EN_MESSAGES = {
     'Optional. Generates Khmer voice faster on this NVIDIA GPU. Without it, Kator uses Vulkan or the CPU.',
   'settings.localAi.verifyingFiles': 'Verifying installed files.',
   'settings.localAi.installingFiles': 'Installing and verifying.',
+  'settings.localAi.downloadingAria': 'Downloading {model}',
+  'settings.localAi.downloadProgress': '{received} of {total}',
+  'settings.localAi.startingDownload': 'Starting download…',
+  'settings.localAi.verifyingDownload': 'Checking downloaded files…',
+  'settings.localAi.cancelDownload': 'Cancel',
+  'settings.localAi.cancellingDownload': 'Cancelling…',
   'settings.localAi.status.installed': 'Installed',
   'settings.localAi.status.needsAttention': 'Needs attention',
   'settings.localAi.status.unmanaged': 'Unmanaged folder',
@@ -1327,6 +1336,15 @@ export const EN_MESSAGES = {
   'transcript.source.ocr': 'Burned-in subtitles',
   'transcript.ocr.legend': 'Burned-in subtitles',
   'transcript.ocr.checking': 'Checking the local OCR model and worker.',
+  'settings.localAi.downloadKrama': 'Download from Hugging Face and GitHub ({size})',
+  'transcript.speechModel': 'Model · {model}',
+  'transcript.chooseKhmer': 'Choose Khmer to use Krama.',
+  'transcript.krama.ready': 'Ready · Khmer preview (CPU)',
+  'transcript.krama.install':
+    'Install Krama INT8 in Settings → Local AI or check the preview runtime.',
+  'transcript.installSpeech': 'Install {model} in Settings → Local AI.',
+  'transcript.krama.preview': 'Krama · Khmer preview (CPU)',
+  'transcript.krama.missing': 'Krama preview unavailable. Check the local worker and model files.',
   'transcript.ocr.checkFailed': 'Could not check the local OCR model and worker. Try again.',
   'transcript.ocr.modelMissing':
     'PP-OCRv6 Small is not installed. Install it in Settings → Local AI to read burned-in subtitles.',
