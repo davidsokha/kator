@@ -229,7 +229,7 @@ export async function acquireAsrTranscript(input: {
               : 'kator-speech-worker',
             engineVersion: preview
               ? preview.kind === 'native'
-                ? 'krama-babc41ec-greedy-v1'
+                ? 'krama-babc41ec-greedy-v2'
                 : 'krama-babc41ec-beam12-v1'
               : ASR_ENGINE_VERSION,
             parserVersion: ASR_PARSER_VERSION,

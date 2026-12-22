@@ -149,6 +149,8 @@ export interface AsrWorkerSegment {
   readonly endMs: number;
   readonly text: string;
   readonly language: string | null;
+  /** When each piece of `text` is spoken, as [UTF-16 offset, milliseconds]; Krama only. */
+  readonly marks?: readonly (readonly [number, number])[] | undefined;
 }
 
 export interface AsrWorkerOutput {
@@ -295,7 +297,39 @@ function speechWorkerExecutableName(): string {
   return process.platform === 'win32' ? 'kator-speech-worker.exe' : 'kator-speech-worker';
 }
 
-function parseAsrWorkerOutput(raw: string, rangeOffsetMs: number): AsrWorkerOutput {
+/** Optional text timing. Offsets and times must ascend and stay inside the segment. */
+function parseSegmentMarks(
+  value: unknown,
+  raw: string,
+  text: string,
+  rangeOffsetMs: number,
+  startMs: number,
+  endMs: number,
+): (readonly [number, number])[] | undefined {
+  if (value === undefined) return undefined;
+  const invalid = () => new LocalTaskError('LOCAL_TASK_INVALID_OUTPUT');
+  if (!Array.isArray(value) || value.length > raw.length) throw invalid();
+  const trimmed = raw.length - raw.trimStart().length;
+  const marks: (readonly [number, number])[] = [];
+  let lastOffset = -1;
+  let lastMs = startMs;
+  for (const item of value as unknown[]) {
+    if (!Array.isArray(item) || item.length !== 2) throw invalid();
+    const [offset, at] = item as unknown[];
+    if (!Number.isInteger(offset) || !Number.isInteger(at)) throw invalid();
+    const ms = (at as number) + rangeOffsetMs;
+    if ((offset as number) <= lastOffset || ms < lastMs || ms > endMs) throw invalid();
+    lastOffset = offset as number;
+    lastMs = ms;
+    const shifted = Math.max(0, lastOffset - trimmed);
+    if (shifted >= text.length) break;
+    marks.push([shifted, ms]);
+  }
+  return marks.length > 0 ? marks : undefined;
+}
+
+/** Validates a speech worker result; exported for tests. */
+export function parseAsrWorkerOutput(raw: string, rangeOffsetMs: number): AsrWorkerOutput {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -339,7 +373,8 @@ function parseAsrWorkerOutput(raw: string, rangeOffsetMs: number): AsrWorkerOutp
     const endMs = Math.max(startMs + 1, Math.round(endRaw) + rangeOffsetMs);
     const language =
       typeof seg['language'] === 'string' && seg['language'].trim() ? seg['language'].trim() : null;
-    segments.push({ startMs, endMs, text, language });
+    const marks = parseSegmentMarks(seg['marks'], textRaw, text, rangeOffsetMs, startMs, endMs);
+    segments.push({ startMs, endMs, text, language, ...(marks ? { marks } : {}) });
   }
   return { segments, engine, device };
 }

@@ -6,6 +6,12 @@ export interface RawSubtitleCue {
   readonly text: string;
 }
 
+/** A cue whose recognizer also reported when each piece of its text is spoken. */
+export interface TimedSubtitleCue extends RawSubtitleCue {
+  /** Ascending [UTF-16 offset into `text`, start in milliseconds] pairs. */
+  readonly marks?: readonly (readonly [offset: number, startMs: number])[] | undefined;
+}
+
 export interface SilenceSpan {
   readonly startMs: number;
   readonly endMs: number;
@@ -336,6 +342,152 @@ function splitLongCue(
   return out;
 }
 
+/** Time one spoken cluster usually takes; longer gaps between clusters count as pauses. */
+const USUAL_CLUSTER_MS = 250;
+/** A line appears slightly before its first sound and stays briefly after its last one. */
+const CUE_LEAD_MS = 80;
+const CUE_TAIL_MS = 450;
+/** Shorter gaps between lines are closed, so subtitles do not flicker. */
+const CUE_BRIDGE_MS = 500;
+/** Below this a cue is hard to read. */
+const SHORT_CUE_MS = 1200;
+
+/** Joins speech regions that were cut without a pause, so a cut inside a word is undone. */
+function joinContinuousSpeech(cues: readonly TimedSubtitleCue[]): TimedSubtitleCue[] {
+  const out: TimedSubtitleCue[] = [];
+  for (const cue of cues) {
+    const previous = out[out.length - 1];
+    if (previous?.marks?.length && cue.marks?.length && cue.startMs === previous.endMs) {
+      const shift = previous.text.length;
+      out[out.length - 1] = {
+        startMs: previous.startMs,
+        endMs: cue.endMs,
+        text: previous.text + cue.text,
+        marks: [
+          ...previous.marks,
+          ...cue.marks.map(([offset, ms]) => [offset + shift, ms] as const),
+        ],
+      };
+    } else out.push(cue);
+  }
+  return out;
+}
+
+/**
+ * Splits a cue using the measured time of its text. Every break is between words; the cheapest set
+ * of breaks wins, where pauses are cheap and very short, very long or over-full cues are costly.
+ */
+function splitTimedCue(
+  cue: TimedSubtitleCue,
+  maxDurationMs: number,
+  maxGraphemesPerCue: number,
+  maxCharsPerCue: number,
+): RawSubtitleCue[] | null {
+  const marks = cue.marks ?? [];
+  const clean = normalizeKhmerText(cue.text);
+  if (!clean || marks.length === 0) return null;
+
+  // Normalizing changes only spacing and order, so visible characters keep their count and rank.
+  const isSpace = (ch: string) => /[\s\u200B-\u200D]/.test(ch);
+  const rankTimes: { rank: number; ms: number }[] = [];
+  let rank = 0;
+  let next = 0;
+  for (let i = 0; i < cue.text.length; i += 1) {
+    while (next < marks.length && marks[next]![0] <= i) {
+      rankTimes.push({ rank, ms: marks[next]![1] });
+      next += 1;
+    }
+    if (!isSpace(cue.text[i]!)) rank += 1;
+  }
+
+  // Words with the time of their first and last cluster.
+  interface Word {
+    readonly tokens: WrapToken[];
+    graphemes: number;
+    chars: number;
+    readonly startMs: number;
+    lastMs: number;
+  }
+  const words: Word[] = [];
+  let seen = 0;
+  let mark = 0;
+  for (const token of tokenizeForWrap(clean)) {
+    const visible = [...token.text].filter((ch) => !isSpace(ch)).join('').length;
+    const first = rankTimes[Math.min(mark, rankTimes.length - 1)]!.ms;
+    let last: number | null = null;
+    while (mark < rankTimes.length && rankTimes[mark]!.rank < seen + visible) {
+      last = rankTimes[mark]!.ms;
+      mark += 1;
+    }
+    seen += visible;
+    const current = words[words.length - 1];
+    if (!current || token.startsWord) {
+      words.push({
+        tokens: [token],
+        graphemes: token.graphemes,
+        chars: token.text.length,
+        // A word with no mark of its own shares the piece that contains it.
+        startMs: last === null && current ? current.lastMs : first,
+        lastMs: last ?? current?.lastMs ?? first,
+      });
+    } else {
+      current.tokens.push(token);
+      current.graphemes += token.graphemes;
+      current.chars += token.text.length;
+      current.lastMs = last ?? current.lastMs;
+    }
+  }
+
+  const count = words.length;
+  const cost = new Array<number>(count + 1).fill(Number.POSITIVE_INFINITY);
+  const from = new Array<number>(count + 1).fill(0);
+  cost[0] = 0;
+  for (let end = 1; end <= count; end += 1) {
+    let graphemes = 0;
+    let chars = 0;
+    for (let start = end - 1; start >= 0; start -= 1) {
+      const first = words[start]!;
+      const last = words[end - 1]!;
+      graphemes += first.graphemes;
+      chars += first.chars;
+      const durationMs = last.lastMs - first.startMs + USUAL_CLUSTER_MS;
+      const fits =
+        durationMs <= maxDurationMs && graphemes <= maxGraphemesPerCue && chars <= maxCharsPerCue;
+      // A single word is always allowed, however long.
+      if (!fits && start < end - 1) break;
+      let price = 1 + (durationMs / maxDurationMs) ** 2 * 0.5;
+      if (durationMs < SHORT_CUE_MS) price += 2 * (1 - durationMs / SHORT_CUE_MS);
+      if (end < count) {
+        const pauseMs = words[end]!.startMs - last.lastMs - USUAL_CLUSTER_MS;
+        const punctuated = last.tokens[last.tokens.length - 1]!.pause;
+        price += 1 - Math.min(1, Math.max(0, pauseMs) / 400);
+        if (punctuated) price -= 0.75;
+      }
+      if (cost[start]! + price < cost[end]!) {
+        cost[end] = cost[start]! + price;
+        from[end] = start;
+      }
+    }
+  }
+
+  const ranges: [number, number][] = [];
+  for (let end = count; end > 0; end = from[end]!) ranges.unshift([from[end]!, end]);
+  const out: RawSubtitleCue[] = [];
+  for (const [index, [start, end]] of ranges.entries()) {
+    const text = joinTokens(words.slice(start, end).flatMap((word) => word.tokens));
+    if (!text) continue;
+    const startMs = Math.max(cue.startMs, words[start]!.startMs - CUE_LEAD_MS);
+    const following = ranges[index + 1];
+    const limit = following
+      ? Math.max(cue.startMs, words[following[0]]!.startMs - CUE_LEAD_MS)
+      : cue.endMs;
+    const spokenEnd = words[end - 1]!.lastMs + CUE_TAIL_MS;
+    const endMs = limit - spokenEnd <= CUE_BRIDGE_MS ? limit : spokenEnd;
+    out.push({ startMs, endMs: Math.max(startMs + MIN_CAPTION_MS, endMs), text });
+  }
+  return out;
+}
+
 function insideSilence(cue: RawSubtitleCue, silences: readonly SilenceSpan[]): boolean {
   const mid = (cue.startMs + cue.endMs) / 2;
   return silences.some((s) => mid >= s.startMs && mid <= s.endMs);
@@ -352,7 +504,7 @@ function repeatKey(text: string): string {
  * grapheme-safe subtitle cues suitable for Kator's caption track and SRT export.
  */
 export function refineKhmerSubtitleCues(
-  rawCues: readonly RawSubtitleCue[],
+  rawCues: readonly TimedSubtitleCue[],
   options: RefineKhmerOptions = {},
 ): RefineKhmerResult {
   const silences = options.silenceIntervals ?? [];
@@ -372,10 +524,11 @@ export function refineKhmerSubtitleCues(
     .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
 
   const filtered: RawSubtitleCue[] = [];
+  const joined = joinContinuousSpeech(sorted);
   let lastKey = '';
   let repeatRun = 0;
 
-  for (const raw of sorted) {
+  for (const raw of joined) {
     const text = normalizeKhmerText(raw.text);
     if (!text) continue;
     const startMs = Math.max(0, Math.round(raw.startMs));
@@ -396,12 +549,14 @@ export function refineKhmerSubtitleCues(
       lastKey = key;
       repeatRun = 1;
     }
-    const pieces = splitLongCue(
-      { startMs, endMs, text },
-      maxDurationMs,
-      maxGraphemesPerCue,
-      maxCharsPerCue,
-    );
+    const pieces =
+      splitTimedCue(
+        { startMs, endMs, text: raw.text, marks: raw.marks },
+        maxDurationMs,
+        maxGraphemesPerCue,
+        maxCharsPerCue,
+      ) ??
+      splitLongCue({ startMs, endMs, text }, maxDurationMs, maxGraphemesPerCue, maxCharsPerCue);
     if (pieces.length > 1) splitCount += pieces.length - 1;
     filtered.push(...pieces);
   }
