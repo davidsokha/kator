@@ -637,6 +637,7 @@ export function CaptionsPanel({
                   size="sm"
                   variant="ghost"
                   disabled={locked || translating}
+                  data-agent-confirm="Sends subtitle text to the chosen AI provider and replaces the subtitles"
                   title={
                     translationModelLabel
                       ? t('captions.translateTitle', { model: translationModelLabel })
