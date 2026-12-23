@@ -8,7 +8,13 @@
  *   (FFmpeg's default pick) is kept exactly, so an existing project never switches tracks.
  */
 export type PlaybackAudio =
-  | { readonly kind: 'stream'; readonly streamIndex: number; readonly codecName: string }
+  | {
+      readonly kind: 'stream';
+      readonly streamIndex: number;
+      readonly codecName: string;
+      /** How long after the picture this stream starts, in whole ms; absent when it does not. */
+      readonly delayMs?: number;
+    }
   | { readonly kind: 'none' }
   | { readonly kind: 'legacy' };
 
@@ -19,7 +25,9 @@ export function audioMapArg(audio: PlaybackAudio): string | null {
 
 /** A cache-key suffix; empty for `legacy`, so existing derived files keep their keys. */
 export function audioKeySuffix(audio: PlaybackAudio): string {
-  if (audio.kind === 'stream') return `-a${String(audio.streamIndex)}`;
+  if (audio.kind === 'stream') {
+    return `-a${String(audio.streamIndex)}${audio.delayMs ? `-d${String(audio.delayMs)}` : ''}`;
+  }
   if (audio.kind === 'none') return '-a-none';
   return '';
 }

@@ -106,6 +106,8 @@ export interface PlannedExportClip {
    * assets that keep FFmpeg's default pick (the first audio stream, as before).
    */
   readonly audioStreamIndex?: number;
+  /** How long after the picture the original's sound starts; absent when it does not. */
+  readonly audioDelayMs?: number;
   /** Templates: the template's own duration and fade, so split parts fade as one. */
   readonly templateDurationSec?: number;
   readonly fadeSec?: number;
@@ -555,7 +557,7 @@ export async function tryBuildStreamCopyArgs(
   const gain = gainFilter(clip, rangeStart, plan.totalDurationSec);
   args.push(
     '-filter_complex',
-    `[${audioSrc}]atrim=start=0:end=${totalDur},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${gain}[aout]`,
+    `[${audioSrc}]${trimAudioFilter(clip, '0', totalDur)}${gain}[aout]`,
     '-map',
     '0:v:0',
     '-map',
@@ -940,6 +942,7 @@ export async function buildCompositionRenderPlan(
 
       let hasAudio = false;
       let audioStreamIndex: number | undefined;
+      let audioDelayMs: number | undefined;
       if (clip.tag === 'audio') {
         hasAudio = true;
       } else if (clip.tag === 'video') {
@@ -953,6 +956,7 @@ export async function buildCompositionRenderPlan(
         if (audio.kind === 'stream') {
           hasAudio = true;
           audioStreamIndex = audio.streamIndex;
+          audioDelayMs = audio.delayMs;
         } else if (audio.kind === 'legacy') {
           const cached = audioStreamCache.get(asset.locator);
           if (cached !== undefined) {
@@ -997,6 +1001,7 @@ export async function buildCompositionRenderPlan(
           ? { sourceWidth: asset.width, sourceHeight: asset.height }
           : {}),
         ...(audioStreamIndex !== undefined ? { audioStreamIndex } : {}),
+        ...(audioDelayMs !== undefined ? { audioDelayMs } : {}),
       });
     }
   }
@@ -1019,6 +1024,19 @@ export async function buildCompositionRenderPlan(
     ...(captionSpec ? { captionSpec } : {}),
     clips,
   };
+}
+
+/**
+ * Trims a clip's sound and restarts it at zero, at 48 kHz stereo. When the original's sound starts
+ * after its picture, the gap is filled with silence instead of being closed. The gap comes from the
+ * decoded timestamps: FFmpeg versions differ in whether AAC priming counts towards a stated start.
+ */
+function trimAudioFilter(item: PlannedExportClip, start: string, end: string): string {
+  const trim = `atrim=start=${start}:end=${end}`;
+  const restart = item.audioDelayMs
+    ? `asetpts=PTS-${start}/TB,aresample=48000:async=1:first_pts=0`
+    : 'asetpts=PTS-STARTPTS,aresample=48000';
+  return `${trim},${restart},aformat=channel_layouts=stereo`;
 }
 
 /** The clip's audio input: its chosen stream by absolute index, or the input's first audio. */
@@ -1480,7 +1498,7 @@ export function buildCompositionFfmpegArgs(
         // Shift ducking spans into clip-local time because `asetpts=PTS-STARTPTS` starts at t=0.
         const gain = gainFilter(clip.item, rangeStart + clip.effectiveAt, clip.effectiveDuration);
         filters.push(
-          `[${audioInputLabel(clip.inputIdx, clip.item)}]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=${String(sampleRate)},aformat=channel_layouts=stereo${gain},apad=pad_len=${String(segSamples)},atrim=end_sample=${String(segSamples)},asetpts=PTS-STARTPTS[${label}]`,
+          `[${audioInputLabel(clip.inputIdx, clip.item)}]${trimAudioFilter(clip.item, startStr, endStr)}${gain},apad=pad_len=${String(segSamples)},atrim=end_sample=${String(segSamples)},asetpts=PTS-STARTPTS[${label}]`,
         );
         audioSegments.push({ label, filterIdx });
         cursorSample = entry.endSample;
@@ -1509,7 +1527,7 @@ export function buildCompositionFfmpegArgs(
         const delayMs = Math.max(0, Math.round(clip.effectiveAt * 1000));
         const delayFilter = delayMs > 0 ? `,adelay=${String(delayMs)}|${String(delayMs)}` : '';
         filters.push(
-          `[${audioInputLabel(clip.inputIdx, item)}]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=${String(sampleRate)},aformat=channel_layouts=stereo${delayFilter}${gainFilter(item, rangeStart, plan.totalDurationSec)}[${aLabel}]`,
+          `[${audioInputLabel(clip.inputIdx, item)}]${trimAudioFilter(item, startStr, endStr)}${delayFilter}${gainFilter(item, rangeStart, plan.totalDurationSec)}[${aLabel}]`,
         );
         audioLabels.push(`[${aLabel}]`);
       }
