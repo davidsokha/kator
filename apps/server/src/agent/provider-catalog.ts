@@ -1,11 +1,14 @@
 import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import type {
   ProviderCatalogEntry,
   ProviderModelOption,
   ProviderReasoningOption,
 } from '@kator/contracts';
 import type { ProviderRuntimePolicy } from './provider-adapter.js';
+import { buildCleanAcpEnv } from './acp-provider.js';
 
 const REASONING_LABELS: Readonly<Record<string, string>> = {
   low: 'Low',
@@ -291,6 +294,251 @@ function probeClaudeVersion(executable: string, env: NodeJS.ProcessEnv): string 
   }
 }
 
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+const EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/i;
+const LABEL_EFFORT_SUFFIX_RE = /\s*\((Low|Medium|High|XHigh|Extra High|Max)\)\s*$/i;
+
+/** Parses dynamic models from an ACP `session/new` response (OpenCode configOptions or Antigravity availableModels). */
+export function parseAcpSessionModels(result: unknown): readonly ProviderModelOption[] {
+  if (!result || typeof result !== 'object') return [];
+  const record = result as Record<string, unknown>;
+  const models: ProviderModelOption[] = [];
+
+  // Antigravity format: { models: { availableModels: [{ modelId, name }] } }
+  // Group effort-suffixed variants (e.g. gemini-4-neon-high / "Gemini Neon (High)") into one
+  // model with selectable reasoningEfforts so the Reasoning pane works cleanly.
+  const agyModels = record['models'];
+  if (
+    agyModels &&
+    typeof agyModels === 'object' &&
+    Array.isArray((agyModels as Record<string, unknown>)['availableModels'])
+  ) {
+    const list = (agyModels as { availableModels: unknown[] }).availableModels;
+    const grouped = new Map<
+      string,
+      {
+        id: string;
+        label: string;
+        efforts: Set<string>;
+        defaultEffort?: string;
+      }
+    >();
+    const order: string[] = [];
+
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const entry = item as Record<string, unknown>;
+      const rawId = typeof entry['modelId'] === 'string' ? entry['modelId'] : '';
+      if (!rawId) continue;
+      const rawLabel = typeof entry['name'] === 'string' && entry['name'] ? entry['name'] : rawId;
+      const effortMatch = rawId.match(EFFORT_SUFFIX_RE);
+      if (effortMatch) {
+        const effort = effortMatch[1]!.toLowerCase();
+        const baseId = rawId.slice(0, rawId.length - effortMatch[0].length);
+        const baseLabel = rawLabel.replace(LABEL_EFFORT_SUFFIX_RE, '').trim() || baseId;
+        let bucket = grouped.get(baseId);
+        if (!bucket) {
+          bucket = { id: baseId, label: baseLabel, efforts: new Set(), defaultEffort: effort };
+          grouped.set(baseId, bucket);
+          order.push(baseId);
+        }
+        bucket.efforts.add(effort);
+      } else if (!grouped.has(rawId)) {
+        grouped.set(rawId, { id: rawId, label: rawLabel, efforts: new Set() });
+        order.push(rawId);
+      }
+    }
+
+    for (const [index, key] of order.entries()) {
+      const bucket = grouped.get(key)!;
+      const sortedEfforts = [...bucket.efforts].sort((a, b) => {
+        const ai = EFFORT_ORDER.indexOf(a as (typeof EFFORT_ORDER)[number]);
+        const bi = EFFORT_ORDER.indexOf(b as (typeof EFFORT_ORDER)[number]);
+        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+      });
+      models.push({
+        id: bucket.id,
+        label: bucket.label,
+        ...(index === 0 ? { isDefault: true } : {}),
+        ...(bucket.defaultEffort ? { defaultReasoningEffort: bucket.defaultEffort } : {}),
+        reasoningEfforts: sortedEfforts.map((id) => reasoningOption(id)),
+      });
+    }
+    if (models.length > 0) return models;
+  }
+
+  // OpenCode format: { configOptions: [{ id: 'model', currentValue, options: [{ value, name }] }, { id: 'effort', category: 'thought_level', ... }] }
+  if (Array.isArray(record['configOptions'])) {
+    let variantEfforts: ProviderReasoningOption[] = [];
+    let defaultVariant: string | undefined;
+    for (const opt of record['configOptions']) {
+      if (!opt || typeof opt !== 'object') continue;
+      const config = opt as Record<string, unknown>;
+      const isEffortConfig =
+        config['id'] === 'effort' ||
+        config['id'] === 'variant' ||
+        config['category'] === 'thought_level' ||
+        config['category'] === 'reasoning';
+      if (!isEffortConfig) continue;
+      const current = typeof config['currentValue'] === 'string' ? config['currentValue'] : '';
+      if (current && current !== 'default' && current !== 't3:default') {
+        defaultVariant = current;
+      }
+      const rawOptions = Array.isArray(config['options']) ? (config['options'] as unknown[]) : [];
+      const seen = new Set<string>();
+      const parsed: ProviderReasoningOption[] = [];
+      for (const raw of rawOptions) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as Record<string, unknown>;
+        const id = typeof item['value'] === 'string' ? item['value'].toLowerCase() : '';
+        if (!id || id === 'default' || id === 't3:default' || seen.has(id)) continue;
+        seen.add(id);
+        parsed.push(reasoningOption(id));
+      }
+      // OpenCode reports effort options for the initial default model only (e.g. low/high/max),
+      // while other models in the same catalog support medium/xhigh. Ensure standard levels are
+      // selectable whenever OpenCode advertises the effort/thought_level config option.
+      for (const standard of EFFORT_ORDER) {
+        if (!seen.has(standard)) {
+          seen.add(standard);
+          parsed.push(reasoningOption(standard));
+        }
+      }
+      parsed.sort((a, b) => {
+        const ai = EFFORT_ORDER.indexOf(a.id as (typeof EFFORT_ORDER)[number]);
+        const bi = EFFORT_ORDER.indexOf(b.id as (typeof EFFORT_ORDER)[number]);
+        if (ai === -1 && bi === -1) return a.id.localeCompare(b.id);
+        if (ai === -1) return -1;
+        if (bi === -1) return 1;
+        return ai - bi;
+      });
+      variantEfforts = parsed;
+    }
+
+    for (const opt of record['configOptions']) {
+      if (!opt || typeof opt !== 'object') continue;
+      const config = opt as Record<string, unknown>;
+      if (config['id'] !== 'model' && config['category'] !== 'model') continue;
+      const currentValue = typeof config['currentValue'] === 'string' ? config['currentValue'] : '';
+      const rawOptions = Array.isArray(config['options']) ? (config['options'] as unknown[]) : [];
+      for (const raw of rawOptions) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as Record<string, unknown>;
+        const id = typeof item['value'] === 'string' ? item['value'] : '';
+        if (!id) continue;
+        const rawName = typeof item['name'] === 'string' && item['name'] ? item['name'] : id;
+        const slashIdx = rawName.indexOf(' / ');
+        const upstream = slashIdx > 0 ? rawName.slice(0, slashIdx).trim() : undefined;
+        const label = slashIdx > 0 ? rawName.slice(slashIdx + 3).trim() || rawName : rawName;
+        models.push({
+          id,
+          label,
+          ...(upstream ? { description: upstream } : {}),
+          ...(id === currentValue ? { isDefault: true } : {}),
+          ...(defaultVariant ? { defaultReasoningEffort: defaultVariant } : {}),
+          reasoningEfforts: variantEfforts,
+        });
+      }
+    }
+  }
+  return models;
+}
+
+async function probeAcpModelCatalog(input: {
+  readonly provider: 'opencode' | 'antigravity';
+  readonly executable: string;
+  readonly env: NodeJS.ProcessEnv;
+}): Promise<readonly ProviderModelOption[]> {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `kator-acp-probe-${input.provider}-`));
+  const args =
+    input.provider === 'antigravity'
+      ? ['acp', '--disable-telemetry', '--include-default-customizations=false']
+      : ['acp'];
+  const env: NodeJS.ProcessEnv = buildCleanAcpEnv(input.env, tmpDir);
+  if (input.provider === 'opencode') {
+    const cfg = path.join(tmpDir, 'opencode.json');
+    fs.writeFileSync(
+      cfg,
+      JSON.stringify({ permission: { '*': 'deny' }, autoupdate: false, share: 'disabled' }),
+      'utf8',
+    );
+    env['OPENCODE_CONFIG'] = cfg;
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let buffer = '';
+    const child = spawn(input.executable, args, {
+      cwd: tmpDir,
+      env,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    const finish = (models: readonly ProviderModelOption[]): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        child.stdin.end();
+      } catch {
+        // Ignore already-closed stdin.
+      }
+      child.kill();
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch {
+        // Ignore post-exit temp lock.
+      }
+      resolve(models);
+    };
+    const timer = setTimeout(() => finish([]), 15_000);
+    const send = (payload: Record<string, unknown>): void => {
+      if (!child.stdin.destroyed && child.stdin.writable) {
+        child.stdin.write(`${JSON.stringify(payload)}\n`);
+      }
+    };
+    child.on('error', () => finish([]));
+    child.on('exit', () => finish([]));
+    child.stdout.on('data', (chunk: Buffer | string) => {
+      buffer += chunk.toString();
+      let newline = buffer.indexOf('\n');
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (line) {
+          try {
+            const event = JSON.parse(line) as Record<string, unknown>;
+            if (event['id'] === 1 && event['method'] === undefined) {
+              send({
+                jsonrpc: '2.0',
+                id: 2,
+                method: 'session/new',
+                params: { cwd: tmpDir, mcpServers: [] },
+              });
+            } else if (event['id'] === 2 && event['method'] === undefined) {
+              finish(parseAcpSessionModels(event['result']));
+              return;
+            }
+          } catch {
+            // Ignore malformed probe lines.
+          }
+        }
+        newline = buffer.indexOf('\n');
+      }
+    });
+    send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: 1,
+        clientCapabilities: {},
+        clientInfo: { name: 'kator', version: '0.1.0' },
+      },
+    });
+  });
+}
+
 /** Builds the model/reasoning catalog for locally registered providers only. */
 export async function loadProviderCatalog(
   policy: ProviderRuntimePolicy,
@@ -310,6 +558,26 @@ export async function loadProviderCatalog(
       provider: 'claude',
       models: claudeModelCatalog(probeClaudeVersion(policy.claudeExecutablePath, env)),
     });
+  }
+  const [opencodeModels, antigravityModels] = await Promise.all([
+    policy.opencodeExecutablePath
+      ? probeAcpModelCatalog({
+          provider: 'opencode',
+          executable: policy.opencodeExecutablePath,
+          env,
+        })
+      : Promise.resolve([]),
+    policy.antigravityExecutablePath
+      ? probeAcpModelCatalog({
+          provider: 'antigravity',
+          executable: policy.antigravityExecutablePath,
+          env,
+        })
+      : Promise.resolve([]),
+  ]);
+  if (opencodeModels.length > 0) entries.push({ provider: 'opencode', models: opencodeModels });
+  if (antigravityModels.length > 0) {
+    entries.push({ provider: 'antigravity', models: antigravityModels });
   }
   return entries;
 }

@@ -127,6 +127,8 @@ const PROVIDER_OPTIONS: readonly SelectOption<ProviderKind>[] = [
   { value: 'mock', label: 'Mock (CI)' },
   { value: 'codex', label: 'Codex CLI' },
   { value: 'claude', label: 'Claude Code CLI' },
+  { value: 'opencode', label: 'OpenCode CLI' },
+  { value: 'antigravity', label: 'Antigravity CLI' },
 ];
 
 /** The model a provider starts with before the person chooses one. Only the mock has a fixed model. */

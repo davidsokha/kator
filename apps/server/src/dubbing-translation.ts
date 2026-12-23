@@ -490,7 +490,7 @@ export async function translateTimedCaptions(input: {
     readonly durationMs: number;
     readonly text: string;
   }[];
-  readonly provider?: Exclude<ProviderKind, 'mock'> | undefined;
+  readonly provider?: 'codex' | 'claude' | undefined;
   readonly model?: string | undefined;
   readonly reasoningEffort?: string | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -498,13 +498,13 @@ export async function translateTimedCaptions(input: {
 }): Promise<{
   readonly sourceLanguage: string;
   readonly targetLanguage: 'km' | 'en';
-  readonly provider: Exclude<ProviderKind, 'mock'>;
+  readonly provider: 'codex' | 'claude';
   readonly model: string;
   readonly cues: readonly { readonly id: string; readonly text: string }[];
 }> {
   const sourceLanguage = detectSourceLanguage(input.cues.map((c) => c.text));
   const translated: { id: string; text: string }[] = [];
-  let usedProvider: Exclude<ProviderKind, 'mock'> | undefined;
+  let usedProvider: 'codex' | 'claude' | undefined;
   let usedModel = input.model ?? '';
   const batchSize = 25;
   for (let i = 0; i < input.cues.length; i += batchSize) {
@@ -623,7 +623,7 @@ export function createSessionTranslationProvider(
   options?: {
     readonly model?: string;
     readonly reasoningEffort?: string | undefined;
-    readonly provider?: Exclude<ProviderKind, 'mock'> | undefined;
+    readonly provider?: 'codex' | 'claude' | undefined;
   },
 ): TranslationProvider {
   return async (request) => {

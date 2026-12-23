@@ -24,6 +24,13 @@ export function stageProviderCredential(
   profile: LocalProviderProfile,
   configDir: string,
 ): StagedProviderCredential {
+  if (profile.kind !== 'codex' && profile.kind !== 'claude') {
+    throw new ServerOperationError(
+      'PROVIDER_UNAVAILABLE',
+      `Credential staging is not supported for "${profile.kind}"`,
+      400,
+    );
+  }
   const name = CREDENTIAL_FILES[profile.kind];
   const staged = path.join(configDir, name);
   let source: string;

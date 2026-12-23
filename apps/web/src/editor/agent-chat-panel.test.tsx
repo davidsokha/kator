@@ -430,14 +430,12 @@ describe('AgentChatPanel', () => {
     expect(props.onModelChange).toHaveBeenCalledWith('claude-custom');
   });
 
-  it('says that changing provider starts a new session', () => {
+  it('keeps the composer free of a provider-switch note when switching providers', () => {
     const idle = {
       session: { status: 'idle', provider: 'claude', usage: { available: false } },
     } as unknown as SessionSnapshotResponse;
     renderPanel({ provider: 'mock', sessionSnap: idle });
-    const note = screen.getByRole('note').textContent ?? '';
-    expect(note).toContain('starts a new Mock (CI) session');
-    expect(note).toContain('stays with Claude Code CLI');
+    expect(screen.queryByRole('note')).toBeNull();
   });
 
   it('copies a reply and confirms it', async () => {

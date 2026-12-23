@@ -8,6 +8,7 @@ import type {
   ProposalRecord,
   ProviderKind,
 } from '@kator/contracts';
+import { getLiveProviderDescriptor } from './provider-descriptors.js';
 
 export type OsSandboxMode = 'required' | 'auto' | 'disabled';
 
@@ -36,6 +37,10 @@ export interface ProviderRuntimePolicy {
   readonly codexReasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh';
   readonly claudeReasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   readonly claudeExecutablePath?: string;
+  readonly opencodeExecutablePath?: string;
+  readonly antigravityExecutablePath?: string;
+  /** Auto-approve ACP tool permission requests (default: true). */
+  readonly acpAutoApprove?: boolean;
   /** Test-only bypass for fake local CLI binaries; never enable in application runtime config. */
   readonly allowHermeticTestExecutables?: boolean;
   /** Optional opt-in permission for the selected provider API key in the isolated subprocess environment. */
@@ -151,47 +156,26 @@ export function buildScrubbedProviderEnv(
     });
   }
 
+  const descriptor = getLiveProviderDescriptor(provider);
   if (sandboxDirs?.configDir) {
-    if (provider === 'codex') {
-      scrubbed['CODEX_HOME'] = sandboxDirs.configDir;
-    } else if (provider === 'claude') {
-      scrubbed['CLAUDE_CONFIG_DIR'] = sandboxDirs.configDir;
-    }
+    scrubbed[descriptor.configDirEnvVar] = sandboxDirs.configDir;
   }
-  if (provider === 'claude') {
-    // Kator's MCP tools must be listed up front, and no optional traffic is sent.
-    scrubbed['ENABLE_TOOL_SEARCH'] = 'false';
-    scrubbed['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] = '1';
-  }
+  Object.assign(scrubbed, descriptor.staticEnv);
 
   if (!passProviderAuthEnv) {
     return scrubbed;
   }
 
-  if (provider === 'codex') {
-    if (hostEnv['OPENAI_API_KEY']) scrubbed['OPENAI_API_KEY'] = hostEnv['OPENAI_API_KEY'];
-    if (!sandboxDirs?.configDir && hostEnv['CODEX_HOME']) {
-      scrubbed['CODEX_HOME'] = hostEnv['CODEX_HOME'];
-    }
-  } else if (provider === 'claude') {
-    if (hostEnv['ANTHROPIC_API_KEY']) scrubbed['ANTHROPIC_API_KEY'] = hostEnv['ANTHROPIC_API_KEY'];
-    if (!sandboxDirs?.configDir && hostEnv['CLAUDE_CONFIG_DIR']) {
-      scrubbed['CLAUDE_CONFIG_DIR'] = hostEnv['CLAUDE_CONFIG_DIR'];
-    }
+  if (hostEnv[descriptor.apiKeyEnvVar]) {
+    scrubbed[descriptor.apiKeyEnvVar] = hostEnv[descriptor.apiKeyEnvVar]!;
+  }
+  if (!sandboxDirs?.configDir && hostEnv[descriptor.configDirEnvVar]) {
+    scrubbed[descriptor.configDirEnvVar] = hostEnv[descriptor.configDirEnvVar]!;
   }
 
   // Defense in depth: ensure no stray secret outside the explicit provider keys survives.
   for (const key of Object.keys(scrubbed)) {
-    if (
-      ALWAYS_STRIPPED_ENV_RE.test(key) &&
-      ![
-        'OPENAI_API_KEY',
-        'CODEX_HOME',
-        'ANTHROPIC_API_KEY',
-        'CLAUDE_CONFIG_DIR',
-        'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
-      ].includes(key)
-    ) {
+    if (ALWAYS_STRIPPED_ENV_RE.test(key) && !descriptor.allowedScrubbedEnvKeys.includes(key)) {
       delete scrubbed[key];
     }
   }

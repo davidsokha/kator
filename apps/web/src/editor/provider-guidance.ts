@@ -10,4 +10,6 @@ export const PROVIDER_SUMMARY_KEYS: Record<ProviderKind, MessageKey> = {
   mock: 'provider.summary.mock',
   codex: 'provider.summary.codex',
   claude: 'provider.summary.claude',
+  opencode: 'provider.summary.opencode',
+  antigravity: 'provider.summary.antigravity',
 };

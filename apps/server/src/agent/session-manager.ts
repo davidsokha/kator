@@ -181,10 +181,10 @@ export class SessionManager {
     readonly reasoningEffort?: string | undefined;
     readonly consentGranted: boolean;
     readonly onTextDelta?: ((length: number) => void) | undefined;
-    readonly provider?: Exclude<ProviderKind, 'mock'> | undefined;
+    readonly provider?: 'codex' | 'claude' | undefined;
     readonly signal?: AbortSignal | undefined;
   }): Promise<{
-    readonly provider: Exclude<ProviderKind, 'mock'>;
+    readonly provider: 'codex' | 'claude';
     readonly model: string;
     readonly message: string;
   }> {
@@ -192,7 +192,7 @@ export class SessionManager {
       throw new ServerOperationError('PERMISSION_DENIED', 'PROVIDER_CONSENT_REQUIRED', 403);
     }
     const liveProviders = this.availableProviders().filter(
-      (p): p is Exclude<ProviderKind, 'mock'> => p === 'codex' || p === 'claude',
+      (p): p is 'codex' | 'claude' => p === 'codex' || p === 'claude',
     );
     const chosen = input.provider
       ? liveProviders.find((p) => p === input.provider)

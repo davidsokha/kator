@@ -1259,6 +1259,10 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'provider.summary.mock': 'ដំណើរការលើកុំព្យូទ័រនេះ ហើយមិនផ្ញើអ្វីចេញក្រៅទេ។',
   'provider.summary.codex': 'ប្រើគណនី OpenAI របស់អ្នក តាមរយៈ Codex CLI។',
   'provider.summary.claude': 'ប្រើគណនី Anthropic របស់អ្នក តាមរយៈ Claude Code CLI។',
+  'provider.summary.opencode':
+    'ប្រើ OpenCode CLI ដែលបានដំឡើងតាមរយៈ ACP។ ប្រើកូនសោ API ឬការចូលគណនីផ្លូវការ ជៀសវាងកម្មវិធីជំនួយ Antigravity OAuth ក្រៅផ្លូវការ។',
+  'provider.summary.antigravity':
+    'ដំណើរការ CLI agy ដើមដែលបានដំឡើងតាមរយៈ ACP ហើយមិនដែលអាន ឬរក្សាទុកព័ត៌មានសម្ងាត់ Google របស់អ្នកឡើយ។',
   'agent.reasoning': 'កម្រិតគិត',
   'agent.suggestionsAria': 'សំណើគំរូ',
   'agent.noSignedInCli':

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { AcpCliAdapter } from './acp-provider.js';
 import { ClaudeCliAdapter } from './claude-adapter.js';
 import { CodexCliAdapter } from './codex-adapter.js';
 import { assertProviderDockerRuntime, type ProviderDockerRuntime } from './docker-provider.js';
@@ -10,6 +11,7 @@ import type {
   ProviderRuntimePolicy,
 } from './provider-adapter.js';
 import { detectBubblewrapSupport, resolveExecutableOnPath } from './sandbox.js';
+import { getLiveProviderDescriptor, type LiveProviderKind } from './provider-descriptors.js';
 import { resolveWindowsProviderSandbox } from '../runtime-tools.js';
 
 export const NATIVE_ACCEPTANCE_TIMEOUT_MS = 25_000;
@@ -122,44 +124,13 @@ function findExecutableUnder(
 
 /** Resolves an npm/global .cmd shim to the native signed-in CLI it launches on Windows. */
 export function resolveWindowsNativeProvider(
-  provider: 'codex' | 'claude',
+  provider: LiveProviderKind,
   resolved: string,
 ): string | undefined {
   if (path.extname(resolved).toLowerCase() === '.exe') return realPath(resolved);
   const shimDir = path.dirname(resolved);
   const executableName = `${provider}.exe`;
-  const roots =
-    provider === 'codex'
-      ? [
-          path.join(
-            shimDir,
-            'node_modules',
-            '@openai',
-            'codex',
-            'node_modules',
-            '@openai',
-            'codex-win32-x64',
-            'vendor',
-          ),
-          path.join(shimDir, 'node_modules', '@openai', 'codex-win32-x64', 'vendor'),
-          path.join(
-            shimDir,
-            '..',
-            '@openai',
-            'codex',
-            'node_modules',
-            '@openai',
-            'codex-win32-x64',
-            'vendor',
-          ),
-          path.join(shimDir, '..', 'node_modules', '@openai', 'codex', 'vendor'),
-          path.join(shimDir, '..', '@openai', 'codex-win32-x64', 'vendor'),
-        ]
-      : [
-          path.join(shimDir, 'node_modules', '@anthropic-ai', 'claude-code'),
-          path.join(shimDir, '..', '@anthropic-ai', 'claude-code'),
-          path.join(shimDir, '..', 'node_modules', '@anthropic-ai', 'claude-code'),
-        ];
+  const roots = getLiveProviderDescriptor(provider).windowsShimSearchRoots(shimDir);
   for (const root of roots) {
     if (!isDirectory(root)) continue;
     const found = findExecutableUnder(root, executableName);
@@ -169,10 +140,10 @@ export function resolveWindowsNativeProvider(
 }
 
 function resolveLocalBinary(
-  provider: 'codex' | 'claude',
+  provider: LiveProviderKind,
   env: NodeJS.ProcessEnv,
 ): string | undefined {
-  const overrideName = provider === 'codex' ? 'KATOR_CODEX_BINARY' : 'KATOR_CLAUDE_BINARY';
+  const overrideName = getLiveProviderDescriptor(provider).binaryOverrideEnvVar;
   const override = env[overrideName]?.trim();
   let resolved: string | undefined;
   if (override) {
@@ -187,6 +158,32 @@ function resolveLocalBinary(
   if (!resolved) return undefined;
   if (process.platform === 'win32') return resolveWindowsNativeProvider(provider, resolved);
   return resolved;
+}
+
+function resolveAcpBinary(
+  provider: 'opencode' | 'antigravity',
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const overrideName = getLiveProviderDescriptor(provider).binaryOverrideEnvVar;
+  const override = env[overrideName]?.trim();
+  if (override) {
+    if (!path.isAbsolute(override)) throw new Error(`${overrideName} must be an absolute path`);
+    return isFile(override) ? override : undefined;
+  }
+  const commandName = provider === 'antigravity' ? 'agy' : 'opencode';
+  const fromPath =
+    resolveExecutableOnPath(commandName, env['PATH'] ?? env['Path'], {
+      pathExt: env['PATHEXT'],
+    }) ?? undefined;
+  if (fromPath) return fromPath;
+  if (process.platform === 'win32' && provider === 'antigravity') {
+    const localAppData =
+      env['LOCALAPPDATA']?.trim() ||
+      path.join(env['USERPROFILE']?.trim() || os.homedir(), 'AppData', 'Local');
+    const defaultAgy = path.join(localAppData, 'agy', 'bin', 'agy.exe');
+    if (isFile(defaultAgy)) return defaultAgy;
+  }
+  return undefined;
 }
 
 /** Local signed-in CLIs on Linux (bubblewrap) or Windows (AppContainer); no Docker or env setup. */
@@ -228,6 +225,14 @@ function localProviderOptions(env: NodeJS.ProcessEnv): {
       claudeExecutablePath = binary;
     }
   }
+  const opencodeExecutablePath = resolveAcpBinary('opencode', env);
+  if (opencodeExecutablePath) {
+    adapters.push(new AcpCliAdapter('opencode'));
+  }
+  const antigravityExecutablePath = resolveAcpBinary('antigravity', env);
+  if (antigravityExecutablePath) {
+    adapters.push(new AcpCliAdapter('antigravity'));
+  }
   if (adapters.length === 0) return offline();
   return {
     adapters,
@@ -238,6 +243,9 @@ function localProviderOptions(env: NodeJS.ProcessEnv): {
       localProfiles,
       ...(codexExecutablePath ? { codexExecutablePath } : {}),
       ...(claudeExecutablePath ? { claudeExecutablePath } : {}),
+      ...(opencodeExecutablePath ? { opencodeExecutablePath } : {}),
+      ...(antigravityExecutablePath ? { antigravityExecutablePath } : {}),
+      acpAutoApprove: true,
       ...(windowsSandboxExecutable ? { windowsSandboxExecutable } : {}),
     },
   };

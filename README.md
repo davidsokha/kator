@@ -4,11 +4,11 @@
 
 **កាត់ត · Cut. Join. Create.**
 
-Kator is a local-first video editor for Windows. Trim clips, generate Khmer subtitles and dubbing, and export MP4s. Ask Codex or Claude for a rough cut and review each change before accepting it.
+Kator is a local-first video editor for Windows. Trim clips, generate Khmer subtitles and dubbing, and export MP4s. Ask Codex, Claude, OpenCode or Antigravity for a rough cut and review each change before accepting it.
 
 ## Get started
 
-Download the [Windows x64 alpha installer](https://github.com/davidsokha/kator/releases/tag/v0.1.0-alpha.5). Check for updates in **Settings → About → Updates**.
+Download the [Windows x64 alpha installer](https://github.com/davidsokha/kator/releases/tag/v0.1.0-alpha.6). Check for updates in **Settings → About → Updates**.
 
 1. Create a project and drag in your media.
 2. In **Settings → Local AI**, install Krama for Khmer transcription or VoxPocket or VoxCPM2 for speech synthesis.

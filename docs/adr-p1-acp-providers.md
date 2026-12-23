@@ -1,0 +1,55 @@
+# ADR-P1-ACP — Optional ACP Agent Providers (OpenCode & Google Antigravity)
+
+- **Status:** Proposed (2026-12-23) — owner review and isolated feasibility spikes required before implementation.
+- **Scope:** Post-Phase 0 / parallel experimental track. Does **not** alter Gate 6 acceptance criteria, Phase 0's four-package workspace boundary, or [ADR-G3-02](08-roadmap-decisions.md#adr-g3-02--first-validated-provider-and-gate-3-feasibility)'s Phase 0 provider boundary.
+- **Related:** [ACP Agent Provider Specification](acp-agent-providers.md), [ADR-D01](adr-d01-native-desktop.md), [04 — Agent and model efficiency](04-agent-intelligence.md), [05 — Security and reliability](05-security-reliability.md), [PRIVACY.md](../PRIVACY.md).
+
+## Context
+
+Kator currently supports Codex App Server and Claude Code CLI behind `ProviderAdapter` (`apps/server/src/agent/`). Users want optional support for user-installed OpenCode (`opencode`) and Google Antigravity (`agy`) CLIs via the Agent Client Protocol (ACP) over stdio JSON-RPC, without bundling third-party binaries or violating vendor Terms of Service.
+
+Isolated Windows spikes on 2026-12-23 ([acp-spikes-2026-12-23.md](evidence/acp-spikes-2026-12-23.md)) proved that wrapping user-installed ACP CLIs in Kator's outer Windows AppContainer breaks both providers:
+1. **Google Antigravity (`agy v1.6.3`):** `initialize` succeeds inside AppContainer, but `session/new` fails with `-32000: Authentication required` because AppContainer blocks Windows Credential Manager (the OS keyring `agy` uses for sign-in). Outside AppContainer (with isolated scratch `cwd`), `agy acp --disable-telemetry` authenticates natively and succeeds.
+2. **OpenCode (`opencode v2.6.7`):** Bun's global shim fails to remap inside AppContainer, and even with the resolved binary (`@opencode/cli/bin/opencode.exe`), `session/new` fails with `-32603: ClientError` under AppContainer's `internetClient`-only capability. Outside AppContainer (with `OPENCODE_CONFIG` deny-all policy and isolated `cwd`), `opencode acp` succeeds cleanly.
+
+Following T3 Code's established local-CLI model ([gate-3-evidence.md](gate-3-evidence.md)), user-installed ACP CLIs are launched directly under the user's own account with subprocess supervision rather than wrapped in an outer AppContainer.
+
+## Decision
+
+1. **Shared turn-based `AcpAgentProvider` (v1):**
+   - Implement a single ACP-over-stdio JSON-RPC 2.0 adapter (`AcpAgentProvider`) conforming to Kator's existing turn-based `ProviderAdapter` (`runTurn` / `resumeTurn`).
+   - One isolated subprocess per turn in v1: `initialize` → `session/new` or `session/resume` → `session/prompt` → graceful `session/cancel`/shutdown → process-tree termination. Persistent warm subprocesses are deferred until startup latency is measured.
+   - Defer secondary headless CLI modes, `opencode serve`, and `@opencode/sdk` (which runs in-process and bypasses OS containment) out of v1.
+
+2. **Strict write and tool containment (fail-closed):**
+   - Spawn the CLI in Kator's isolated per-session `sandboxRuntimeDir` and pass that same scratch directory as ACP `session/new.cwd`. Never pass the canonical `.kator` project directory or `additionalDirectories`.
+   - Advertise **no** ACP `fs` or `terminal` client capabilities.
+   - Generate isolated provider configuration that denies all built-in file, shell, web, subagent, plugin, hook, and external MCP tools by default. Verify at startup/preflight that built-in tool attempts are refused; refuse to register the provider if any built-in tool succeeds.
+   - Pass Kator's scoped MCP server exclusively via `session/new.mcpServers` (never mutate user config with `opencode mcp add` or `agy mcp`). All project mutations must flow through Kator's existing MCP tools (`propose_revision`, `assemble_rough_cut`) into `ProposalRecord` review.
+   - Expose an **Auto-approve tool requests** option (`autoApprove`, **default: enabled**) for ACP sessions so turns run smoothly without per-tool prompts; when disabled (strict mode), auto-approve only exact Kator MCP tools and reject all other permission requests. Never send `allow_always`. All canonical project edits still flow through `ProposalRecord` human review.
+
+3. **Direct supervised local-CLI execution & zero credential touching (T3 Code model):**
+   - Launch user-installed `opencode` and `agy` directly under the user's own account (no outer Windows AppContainer) inside a kill-on-close Windows Job Object / POSIX process group so cancel/crash leaves zero orphan processes.
+   - Kator **never** reads, copies, stages, or inspects provider credentials or OS keyring entries. `agy` uses Windows Credential Manager natively; `opencode` uses its own sign-in directly.
+   - Disclose the containment trade-off transparently in Settings: user-installed ACP CLIs run under the user's normal OS account with Kator's isolated scratch `cwd`, protocol/config tool restrictions, and `ProposalRecord` review—not an OS-level AppContainer filesystem sandbox.
+
+4. **Exhaustive provider descriptors before adding `ProviderKind` values:**
+   - Refactor existing "not Codex ⇒ Claude" branches in `sandbox.ts`, `launcher-providers.ts`, `cli-runner.ts`, `provider-catalog.ts`, and `provider-adapter.ts` into exhaustive per-provider descriptors with no behavior change before registering any new `ProviderKind`.
+
+5. **Privacy, egress, and ToS boundaries:**
+   - Exclude `agy` from Kator's tool-free text translation / dubbing turns (`runTextTranslationTurn`) to avoid resembling a prohibited raw LLM proxy.
+   - Pass `--disable-telemetry` to `agy acp` and perform an egress audit (telemetry, update checks, sharing, model-catalog fetches) before enabling either provider by default.
+   - Disclose in UI copy that OpenCode's Google AI Ultra sign-in is a Google pilot under Unpaid Services Terms and display the actual upstream model provider rather than only "OpenCode."
+   - Keep executable path overrides restricted to environment variables in v1 (never arbitrary HTTP-supplied paths from Settings; native file-picker grants may be added later under ADR-D01).
+
+6. **Platform & CI parity:**
+   - Routine Linux and Windows CI tests must run hermetically against a fake ACP agent binary with no network access or live vendor CLIs.
+   - Live provider runs remain explicitly consent- and budget-gated.
+
+## Delivery Sequence
+
+1. **ADR & Spec:** This document and [ACP Agent Provider Specification](acp-agent-providers.md).
+2. **Provider descriptor refactor (Done):** Exhaustive per-provider descriptors in `apps/server/src/agent/provider-descriptors.ts` (no behavior change to Codex/Claude).
+3. **`AcpAgentProvider` + hermetic fake-ACP CI suite (Done):** `apps/server/src/agent/acp-provider.ts` and `acp-provider.test.ts`.
+4. **Protocol & handshake spikes (Done):** Recorded in [acp-spikes-2026-12-23.md](evidence/acp-spikes-2026-12-23.md) for `opencode v2.6.7` and `agy v1.6.3`.
+5. **OpenCode & Antigravity experimental integration:** Register behind an experimental flag with MCP stdio injection, dynamic model discovery (`session/new.configOptions` / `models.availableModels`), Job-Object process supervision, egress audit, and Settings UI rows.
