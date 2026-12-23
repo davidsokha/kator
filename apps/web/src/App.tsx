@@ -1831,6 +1831,9 @@ export function App() {
             status: job.status,
             progress: job.progress,
             outputPath: job.outputPath,
+            outputPaths: job.outputPaths,
+            partCount: job.partCount,
+            currentPart: job.currentPart,
             error: job.error,
             fileUrl: job.downloadPath ? client.signedUrl(job.downloadPath) : undefined,
           });
@@ -1875,6 +1878,7 @@ export function App() {
           ...(outputFilename ? { outputFilename } : {}),
           ...(options.outputDirectory ? { outputDirectory: options.outputDirectory } : {}),
           ...(options.range ? { range: options.range } : {}),
+          ...(options.splitSec ? { splitSec: options.splitSec } : {}),
         })
         .then((job) => {
           setExportJobId(job.jobId);
@@ -1882,6 +1886,9 @@ export function App() {
             status: job.status,
             progress: job.progress,
             outputPath: job.outputPath,
+            outputPaths: job.outputPaths,
+            partCount: job.partCount,
+            currentPart: job.currentPart,
             error: job.error,
             fileUrl: job.downloadPath ? client.signedUrl(job.downloadPath) : undefined,
           });

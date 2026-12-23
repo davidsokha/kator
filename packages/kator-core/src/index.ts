@@ -209,3 +209,10 @@ export {
   type SilenceSpan,
   type TimedSubtitleCue,
 } from './khmer-subtitles.js';
+
+export {
+  EXPORT_PARTS_MAX,
+  EXPORT_PART_MIN_SECONDS,
+  planExportParts,
+  type ExportPartRange,
+} from './export-parts.js';

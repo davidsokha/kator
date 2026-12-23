@@ -246,7 +246,11 @@ export interface ExportJobResponse {
   readonly revision: string;
   readonly status: 'running' | 'completed' | 'cancelled' | 'failed';
   readonly progress: number;
+  /** The finished file; the first one when the export was split. */
   readonly outputPath?: string;
+  readonly outputPaths?: readonly string[];
+  readonly partCount?: number;
+  readonly currentPart?: number;
   readonly error?: string;
   /** Signed path of the finished file, for playing or downloading it. */
   readonly downloadPath?: string;
@@ -511,7 +515,7 @@ export class KatorAgentRpcClient {
     );
   }
 
-  /** Starts an authoritative MP4 export for `baseRevision`, whole or limited to `range`. */
+  /** Starts an authoritative MP4 export for `baseRevision`, whole, limited to `range` or split into files. */
   startExport(
     projectId: string,
     baseRevision: string,
@@ -519,6 +523,7 @@ export class KatorAgentRpcClient {
       readonly outputFilename?: string;
       readonly outputDirectory?: string;
       readonly range?: ExportRange;
+      readonly splitSec?: number;
     } = {},
   ): Promise<ExportJobResponse> {
     return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/export`, {
@@ -526,6 +531,7 @@ export class KatorAgentRpcClient {
       ...(options.outputFilename ? { outputFilename: options.outputFilename } : {}),
       ...(options.outputDirectory ? { outputDirectory: options.outputDirectory } : {}),
       ...(options.range ? { range: options.range } : {}),
+      ...(options.splitSec ? { splitSec: options.splitSec } : {}),
     });
   }
 
