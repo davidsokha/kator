@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SUPPORTED_MEDIA, createRationalTime } from '@kator/core';
+import { SUPPORTED_MEDIA, createRationalTime, rationalTimeToSeconds } from '@kator/core';
 import { createDefaultServerConfig, startLocalServer, SessionManager } from './index.js';
 import {
   AudioSelectionError,
@@ -234,6 +234,8 @@ function flashAndBeep(file: string): { flash: number; beep: number } {
     'ffmpeg',
     [
       '-hide_banner',
+      // Keep the file's own times: FFmpeg otherwise moves a negative (AAC priming) start to zero.
+      '-copyts',
       '-i',
       file,
       '-map',
@@ -250,6 +252,16 @@ function flashAndBeep(file: string): { flash: number; beep: number } {
   expect(flash).toBeDefined();
   expect(beep).not.toBeNull();
   return { flash: Number(flash![0]), beep: Number(beep![1]) };
+}
+
+/**
+ * How far the proxy and the export may move the sound. FFmpeg before 8.1 states AAC priming as a negative
+ * start and moves the file to zero, so the sound is off by the priming (about 21 ms).
+ * Later versions, which Kator ships, state zero and get no allowance.
+ */
+function statedPrimingSec(inventory: Awaited<ReturnType<typeof probeStreamInventory>>): number {
+  const { start } = inventory.container;
+  return start ? Math.max(0, -rationalTimeToSeconds(start)) : 0;
 }
 
 function makeSyncMatroska(file: string): void {
@@ -724,7 +736,9 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
     const derived = flashAndBeep(proxy);
     // Within a millisecond or so of the source for the picture; the sound is not touched.
     expect(Math.abs(derived.flash - reference.flash)).toBeLessThan(0.005);
-    expect(Math.abs(derived.beep - reference.beep)).toBeLessThan(0.005);
+    expect(Math.abs(derived.beep - reference.beep)).toBeLessThan(
+      0.005 + statedPrimingSec(inventory),
+    );
 
     // A trimmed export from the same file: half a second in, so the flash lands half a second in.
     const mediaDir = path.join(root, 'media');
@@ -762,7 +776,9 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
     expect(run.status).toBe(0);
     const out = flashAndBeep(exported);
     expect(Math.abs(out.flash - 0.5)).toBeLessThan(0.02);
-    expect(Math.abs(out.beep - out.flash - (reference.beep - reference.flash))).toBeLessThan(0.02);
+    expect(Math.abs(out.beep - out.flash - (reference.beep - reference.flash))).toBeLessThan(
+      0.005 + statedPrimingSec(inventory),
+    );
   }, 60_000);
 
   it.each([
@@ -876,6 +892,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
       expect(Math.abs(reference - audioSec)).toBeLessThan(0.003);
 
       const inventory = await probeStreamInventory(source, sha256Of(source));
+      const limit = 0.005 + statedPrimingSec(inventory);
       const audio = resolvePlaybackAudioFromInventory(
         { container: 'matroska', sha256: sha256Of(source) },
         inventory,
@@ -889,7 +906,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
           audio,
         },
       );
-      expect(Math.abs(gapOf(proxy) - reference)).toBeLessThan(0.005);
+      expect(Math.abs(gapOf(proxy) - reference)).toBeLessThan(limit);
 
       const created = createProjectFromMedia({
         projectDir: path.join(root, 'project'),
@@ -925,7 +942,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
         const run = (args: readonly string[]) =>
           expect(spawnSync('ffmpeg', [...args], { stdio: 'ignore' }).status).toBe(0);
         run(buildCompositionFfmpegArgs(plan, exported));
-        expect(Math.abs(gapOf(exported) - reference)).toBeLessThan(0.005);
+        expect(Math.abs(gapOf(exported) - reference)).toBeLessThan(limit);
         if (frames > 0) continue;
         // The faster export that copies the picture, with the sound copied and then re-encoded.
         for (const volume of [undefined, 0.8]) {
@@ -936,7 +953,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
           const args = await tryBuildStreamCopyArgs({ ...plan, clips }, copied);
           expect(args).not.toBeNull();
           run(args!);
-          expect(Math.abs(gapOf(copied) - reference)).toBeLessThan(0.005);
+          expect(Math.abs(gapOf(copied) - reference)).toBeLessThan(limit);
         }
       }
     },

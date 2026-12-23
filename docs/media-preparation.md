@@ -21,13 +21,13 @@ A derived record of every relevant stream, produced from one bounded `ffprobe -s
 - **Stream identity:** `(assetSha256, streamIndex, codecType, codecName)`. The index is stable for a given fingerprint because the bytes are pinned.
 - **Fields (proposed):**
 
-| Scope | Fields |
-| --- | --- |
-| Container | format name, container start time and duration as `RationalTime` or `null` |
+| Scope        | Fields                                                                                                                                                                                                                                                                                                                                                           |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Container    | format name, container start time and duration as `RationalTime` or `null`                                                                                                                                                                                                                                                                                       |
 | Every stream | index, `codecType` (`video`/`audio`/`subtitle`/`data`/`attachment`/`other`), codec name, language tag as reported (untrusted string, bounded), disposition flags (default, forced, hearing-impaired, attached picture, comment), stream time base (rational), start time (`start_pts` x time base, rational, `null` when absent), duration (`null` when unknown) |
-| Video | coded and displayed width/height, rotation, average and real frame rate as rationals, field order when reported |
-| Audio | sample rate, channel count, channel layout, sample format, bits per sample when reported |
-| Subtitle | codec, `textual` or `bitmap` classification, `supported` flag for acquisition |
+| Video        | coded and displayed width/height, rotation, average and real frame rate as rationals, field order when reported                                                                                                                                                                                                                                                  |
+| Audio        | sample rate, channel count, channel layout, sample format, bits per sample when reported                                                                                                                                                                                                                                                                         |
+| Subtitle     | codec, `textual` or `bitmap` classification, `supported` flag for acquisition                                                                                                                                                                                                                                                                                    |
 
 - **Bounds:** cap ffprobe output size, stream count and string lengths. Exceeding a bound is reported as `truncated`, not hidden. Run via `execFile` with an argument array and the existing timeout pattern; never use a shell.
 - **Selection is explicit.** The existing import keeps using the first video/audio stream for the asset record. The inventory does not change that. When a file has more than one audio or subtitle stream, the stream used for extraction is recorded in the resulting record, defaults to the stream flagged `default` only when exactly one is, and otherwise requires a user choice. No language guessing.
@@ -48,10 +48,10 @@ A derived record of every relevant stream, produced from one bounded `ffprobe -s
 
 Two profiles with different purposes. Neither replaces original media in final export (ADR-G6-01 keeps verified originals authoritative).
 
-| Profile | Purpose | Format (candidate, finalized in M1-D with evidence) |
-| --- | --- | --- |
-| `analysis-v1` | Input for speech recognition and listening | Mono, 16 kHz, signed 16-bit PCM WAV. Size is `32,000` bytes per second, about `115 MB` per hour (arithmetic, not a measurement). |
-| `editing-v1` | Reusable audio asset for editing | Source sample rate and channel layout preserved, lossless (PCM, or stream copy where the container permits). Never a lossy re-encode or a downmix by default. Size for 48 kHz stereo 16-bit is about `691 MB` per hour (arithmetic). |
+| Profile       | Purpose                                    | Format (candidate, finalized in M1-D with evidence)                                                                                                                                                                                  |
+| ------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `analysis-v1` | Input for speech recognition and listening | Mono, 16 kHz, signed 16-bit PCM WAV. Size is `32,000` bytes per second, about `115 MB` per hour (arithmetic, not a measurement).                                                                                                     |
+| `editing-v1`  | Reusable audio asset for editing           | Source sample rate and channel layout preserved, lossless (PCM, or stream copy where the container permits). Never a lossy re-encode or a downmix by default. Size for 48 kHz stereo 16-bit is about `691 MB` per hour (arithmetic). |
 
 Requirements:
 
@@ -90,14 +90,14 @@ Two source classes feed the same transcript record.
 
 ### 4.3 Format support
 
-| Format | Initial support | Notes |
-| --- | --- | --- |
-| SRT | Parse via the existing timestamp grammar | Reuse the grammar and tag stripping. Do **not** reuse `parseSrt`'s post-processing: it shortens overlapping cues and drops colliding ones, which is a caption-track rule, not a transcript rule. The Captions panel's current import behavior stays unchanged and regression-tested. |
-| WebVTT | Supported text subset | Header, cue identifiers, `start --> end` with optional hours, cue text. Cue settings, `STYLE`, `REGION`, `NOTE` blocks and inline tags are skipped and counted. Timestamp tags inside cue text are stripped. |
-| ASS/SSA | `[Events]` `Dialogue` lines: timing and text | Columns follow the `Format:` line. Override blocks `{...}` are removed; `\N`, `\n`, `\h` become line break or space. Text inside drawing mode (`\p`) is vector data and is never emitted as dialogue. `Comment:` lines are not cues. Styles, layers, margins, effects, `[Fonts]` and `[Graphics]` sections are not interpreted, decoded or written to disk. Nothing referenced is fetched or evaluated. The report lists counts of each ignored construct and states that ASS fidelity is not claimed. |
-| Embedded text | FFmpeg extraction as above | SRT/WebVTT output only. |
-| PGS / VobSub / other bitmap | Explicit unsupported-format response | |
-| Burned-in | OCR with installed `PP-OCRv6 Small` (PR C, region selection/sample test in PR E) | The native worker scans a chosen normalized subtitle region (default lower-centre) at 10 FPS, with a preview drag/resize overlay and one-frame sample test; approximate display timing, review before adding. Accuracy and low-profile hardware qualification remain open. |
+| Format                      | Initial support                                                                  | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| SRT                         | Parse via the existing timestamp grammar                                         | Reuse the grammar and tag stripping. Do **not** reuse `parseSrt`'s post-processing: it shortens overlapping cues and drops colliding ones, which is a caption-track rule, not a transcript rule. The Captions panel's current import behavior stays unchanged and regression-tested.                                                                                                                                                                                                                   |
+| WebVTT                      | Supported text subset                                                            | Header, cue identifiers, `start --> end` with optional hours, cue text. Cue settings, `STYLE`, `REGION`, `NOTE` blocks and inline tags are skipped and counted. Timestamp tags inside cue text are stripped.                                                                                                                                                                                                                                                                                           |
+| ASS/SSA                     | `[Events]` `Dialogue` lines: timing and text                                     | Columns follow the `Format:` line. Override blocks `{...}` are removed; `\N`, `\n`, `\h` become line break or space. Text inside drawing mode (`\p`) is vector data and is never emitted as dialogue. `Comment:` lines are not cues. Styles, layers, margins, effects, `[Fonts]` and `[Graphics]` sections are not interpreted, decoded or written to disk. Nothing referenced is fetched or evaluated. The report lists counts of each ignored construct and states that ASS fidelity is not claimed. |
+| Embedded text               | FFmpeg extraction as above                                                       | SRT/WebVTT output only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| PGS / VobSub / other bitmap | Explicit unsupported-format response                                             |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Burned-in                   | OCR with installed `PP-OCRv6 Small` (PR C, region selection/sample test in PR E) | The native worker scans a chosen normalized subtitle region (default lower-centre) at 10 FPS, with a preview drag/resize overlay and one-frame sample test; approximate display timing, review before adding. Accuracy and low-profile hardware qualification remain open.                                                                                                                                                                                                                             |
 
 Bounds (initial, adjustable with evidence): file size, cue count, cue text length and line count are capped; exceeding a cap refuses or reports truncation explicitly. Encoding: UTF-8 (with or without BOM) and UTF-16 with BOM only, as the existing `decodeSubtitleFile` does (it currently lives in the web package; M1-C moves the shared decoder to where the server can use it without changing its behavior). Other encodings are refused with a message, never guessed.
 
@@ -129,9 +129,14 @@ interface SourceTranscript {
   asset: { assetId: string; sha256: string };
   stream: { index: number; codecName: string } | null; // embedded source stream
   origin:
-    | { kind: 'external-file'; fileSha256: string; format: 'srt' | 'vtt' | 'ass'; offset: RationalTime | null }
+    | {
+        kind: 'external-file';
+        fileSha256: string;
+        format: 'srt' | 'vtt' | 'ass';
+        offset: RationalTime | null;
+      }
     | { kind: 'embedded'; extractor: string; extractorVersion: string }
-    | { kind: 'asr'; /* reserved, research A */ }
+    | { kind: 'asr' /* reserved, research A */ }
     | {
         kind: 'ocr';
         engine: 'kator-ppocrv6-worker';
@@ -158,7 +163,17 @@ interface TranscriptReview {
   transcriptId: string;
   baseContentHash: string;
   version: number; // optimistic concurrency for overlay writes
-  cues: Record<string, { text?: string; start?: RationalTime; end?: RationalTime; speaker?: string | null; status: 'unreviewed' | 'reviewed' | 'rejected'; note?: string }>;
+  cues: Record<
+    string,
+    {
+      text?: string;
+      start?: RationalTime;
+      end?: RationalTime;
+      speaker?: string | null;
+      status: 'unreviewed' | 'reviewed' | 'rejected';
+      note?: string;
+    }
+  >;
   translations: []; // reserved; see below
 }
 ```
@@ -204,20 +219,20 @@ Integration is with the existing script table and `setCaptions`/`setCaption` com
 
 ## Owner decisions after review of #67 to #75 (2026-12-14)
 
-| Decision | Direction |
-| --- | --- |
-| Review overlay storage | Stays in the runtime directory (`<runtimeDir>/review`). |
-| Overlay timing edits | Deferred until Trial 1A. |
-| `editing-v1` precision | Float-decoded sources keep `pcm_f32le`. |
+| Decision                   | Direction                                                                                                                                                                    |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Review overlay storage     | Stays in the runtime directory (`<runtimeDir>/review`).                                                                                                                      |
+| Overlay timing edits       | Deferred until Trial 1A.                                                                                                                                                     |
+| `editing-v1` precision     | Float-decoded sources keep `pcm_f32le`.                                                                                                                                      |
 | MKV audio-stream selection | Persisted on the canonical asset record, bound to the asset fingerprint (see [ADR-M1-02](08-roadmap-decisions.md#adr-m1-02--matroska-mkv-import-owner-approved-2026-12-14)). |
 
 **Three kinds of data, three lifetimes.**
 
-| Data | Storage | Lifecycle |
-| --- | --- | --- |
-| Acquired source transcript | `<runtimeDir>/derived/transcripts` | Rebuildable analysis |
-| Human transcript corrections (review overlay) | `<runtimeDir>/review` | Durable. Not a cache: cache cleanup never touches it |
-| Approved timeline captions | The canonical composition (`film.html`) | Revision-controlled |
+| Data                                          | Storage                                 | Lifecycle                                            |
+| --------------------------------------------- | --------------------------------------- | ---------------------------------------------------- |
+| Acquired source transcript                    | `<runtimeDir>/derived/transcripts`      | Rebuildable analysis                                 |
+| Human transcript corrections (review overlay) | `<runtimeDir>/review`                   | Durable. Not a cache: cache cleanup never touches it |
+| Approved timeline captions                    | The canonical composition (`film.html`) | Revision-controlled                                  |
 
 Copying or moving the project folder does **not** transfer unapplied transcript corrections: they stay on the machine that made them, because they live in the runtime directory, not in the project folder. Lines already added to the subtitles are in the composition and travel with it. The same holds for the pinned copy of an acquired transcript that a review refers to. Full-project backup and portable export must include review data when they are built; until then this is a documented limit, and no extra database or portability UI is part of M1.
 
@@ -225,11 +240,11 @@ Copying or moving the project folder does **not** transfer unapplied transcript 
 
 **Audio precision and size.** `editing-v1` keeps the decoder's precision rather than quantizing it. Calculated size per hour of audio, excluding container overhead:
 
-| Profile | Format | Size per hour |
-| --- | --- | --- |
-| Analysis | 16 kHz mono PCM16 | 115.2 MB |
-| Editing | 48 kHz stereo PCM16 | 691.2 MB |
-| Editing | 48 kHz stereo float32 | 1,382.4 MB |
+| Profile  | Format                | Size per hour |
+| -------- | --------------------- | ------------- |
+| Analysis | 16 kHz mono PCM16     | 115.2 MB      |
+| Editing  | 48 kHz stereo PCM16   | 691.2 MB      |
+| Editing  | 48 kHz stereo float32 | 1,382.4 MB    |
 
 The saving is in not extracting unnecessarily (on demand, one profile at a time, cached), not in lowering precision early. The 2 GiB audio cache budget is an initial working value. **Known limit:** the proxy and audio caches each enforce their own budget and check free-space headroom before a large write (the shared helpers in `media-proxy.ts`); other derived data (thumbnails, frames, peaks, transcripts) is small or checked separately and was not audited for this note. There is no combined budget across caches, so together they can use more than any one of them is allowed. A shared accounting is not part of M1; it is recorded here so it is not assumed. The three duration bases (`stream`, `container-upper-bound`, `unavailable`) stay distinct everywhere they are shown or stored, and must never be presented as equivalent.
 
@@ -253,15 +268,15 @@ The saving is in not extracting unnecessarily (on demand, one profile at a time,
 
 Regression tests ship inside each implementation PR. M1-A changes documentation only.
 
-| PR | Scope | New dependencies | Required evidence (minimum) |
-| --- | --- | --- | --- |
-| M1-A | ADR and this contract | None | Review of consistency with existing specs and code references. |
-| M1-B | Stream inventory | None | Fixtures: audio-only, multi-audio, multi-subtitle, attachment stream, rotation, no audio, truncated/corrupt file, ffprobe failure, oversize output bound, nonzero stream start; cache invalidation on fingerprint and schema version. |
-| M1-C | External and embedded subtitle acquisition | None | SRT, VTT and ASS parsers: BOM, UTF-16, CRLF, empty and invalid cues, overlaps preserved, ASS drawing/override/Comment/font sections, VTT NOTE/STYLE/REGION, cue and size caps; bitmap refusal; embedded extraction; replaced-file invalidation of only its transcript; existing Captions import unchanged; exact rational conversion. |
-| M1-D | Cached audio extraction | None | Both profiles; nonzero audio start offset; sample-exact duration; no audio stream; cache hit, lease and eviction; disk-headroom refusal; cancellation and timeout cleanup; shared-slot queue limit; originals unchanged. |
-| M1-E | Source transcript integration with the script table | None | Review overlay persistence and cleanup-survival; optimistic version conflicts; stale source; mapping through split/trimmed/multiple clips; frame-boundary quantization; blocked apply on overlap and on undrawable text; stale revision and lock refusal; no partial mutation; undo. |
-| Research A | Local ASR feasibility | Conditional | See section 9. |
-| Research B | Local OCR feasibility | Conditional | See section 9. |
+| PR         | Scope                                               | New dependencies | Required evidence (minimum)                                                                                                                                                                                                                                                                                                           |
+| ---------- | --------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M1-A       | ADR and this contract                               | None             | Review of consistency with existing specs and code references.                                                                                                                                                                                                                                                                        |
+| M1-B       | Stream inventory                                    | None             | Fixtures: audio-only, multi-audio, multi-subtitle, attachment stream, rotation, no audio, truncated/corrupt file, ffprobe failure, oversize output bound, nonzero stream start; cache invalidation on fingerprint and schema version.                                                                                                 |
+| M1-C       | External and embedded subtitle acquisition          | None             | SRT, VTT and ASS parsers: BOM, UTF-16, CRLF, empty and invalid cues, overlaps preserved, ASS drawing/override/Comment/font sections, VTT NOTE/STYLE/REGION, cue and size caps; bitmap refusal; embedded extraction; replaced-file invalidation of only its transcript; existing Captions import unchanged; exact rational conversion. |
+| M1-D       | Cached audio extraction                             | None             | Both profiles; nonzero audio start offset; sample-exact duration; no audio stream; cache hit, lease and eviction; disk-headroom refusal; cancellation and timeout cleanup; shared-slot queue limit; originals unchanged.                                                                                                              |
+| M1-E       | Source transcript integration with the script table | None             | Review overlay persistence and cleanup-survival; optimistic version conflicts; stale source; mapping through split/trimmed/multiple clips; frame-boundary quantization; blocked apply on overlap and on undrawable text; stale revision and lock refusal; no partial mutation; undo.                                                  |
+| Research A | Local ASR feasibility                               | Conditional      | See section 9.                                                                                                                                                                                                                                                                                                                        |
+| Research B | Local OCR feasibility                               | Conditional      | See section 9.                                                                                                                                                                                                                                                                                                                        |
 
 Each implementation PR also records exact commit, commands, outcomes and skipped tests, and updates the relevant specification. Visual baselines change only with explicit owner review.
 
@@ -308,9 +323,10 @@ Implemented in one PR on top of M1-A to M1-E. It adds `.mkv` to the supported me
 
   **Late sound is kept, not closed up (updated 2026-12-23).** A sound that starts up to 50 ms after the picture keeps its delay in the proxy, the waveform and the export, so it is no longer an export error. `PlaybackAudio` carries `delayMs` and the proxy and peaks keys carry `-d<ms>`. The export and the waveform fill the gap from the decoded timestamps, not from the stated start, because FFmpeg versions differ by the AAC priming (about 21 ms). Measured on Windows with FFmpeg 9.1 (bundled) and 8.1.1: sound 0, 19 and 40 ms late stays within 5 ms of the source in the proxy (single pass and joined parts), the export, trims at 1 and 15 frames, and both stream-copy exports.
 
-  **Why 20 ms for a late picture.** This direction is not corrected. The Gate 6 marker-based export synchronization limit is 33.4 ms (about one frame at 30 fps). The exported error equals the effective start difference: across ten measured fixtures (real proxy and real export, FFmpeg 8.0.1) it matched to within 1 ms, for example a 0.033 s late picture gave 0.033 s. A 20 ms limit therefore keeps the worst accepted export error at 20 ms, inside 33.4 ms, and refuses a picture that is a whole frame late. In the proxy the source offset is preserved, so a source with a late picture can still differ between preview and export by up to that 20 ms; the AAC-priming-only case differs by 0. The 50 ms picture limit alone was not enough (a 43 ms late picture exported 43 ms off), which is why the audio-versus-picture limit is separate.
+  **Why 20 ms for a late picture.** This direction is not corrected. The Gate 6 marker-based export synchronization limit is 33.4 ms (about one frame at 30 fps). The exported error equals the effective start difference: across ten measured fixtures (real proxy and real export, FFmpeg 8.0.1) it matched to within 1 ms, for example a 0.033 s late picture gave 0.033 s. A 20 ms limit therefore keeps the worst accepted export error at 20 ms, inside 33.4 ms, and refuses a picture that is a whole frame late. In the proxy the source offset is preserved, so a source with a late picture can still differ between preview and export by up to that 20 ms; the AAC-priming-only case differs by 0 with the bundled FFmpeg 9.1. FFmpeg 8.0.1 states priming as a negative start, and there the proxy and the export can place the sound about 21 ms off; earlier measurements missed this because they measured the source the same way. Kator does not ship that version. The 50 ms picture limit alone was not enough (a 43 ms late picture exported 43 ms off), which is why the audio-versus-picture limit is separate.
 
   The proxy, waveform and export all call the resolver, so they refuse together (409 on the proxy and peaks routes, a failed export job with the same code). A trim cannot get around it because the whole source is refused. Non-Matroska assets keep today's behavior. Audio extraction (M1-D) is not refused, because it records the stream start rather than correcting it. Choosing a track does not pre-check timing, so a refused track is reported when the preview or export is built. Tests: refusal for audio 1 s, 100 ms late and for a 1-frame-late picture (proxy, peaks, export plan, trims before and after the audio start); acceptance at AAC priming only and at 19 and 40 ms audio delay with the proxy and export error measured under 5 ms; unknown start refused for audio, picture and silent files.
+
 - **Evidence and gaps.** `apps/server/src/matroska-import.test.ts` (FFmpeg-generated fixtures only) covers the full consistency flow: create, 409 before choice, track list, choose (stale and subtitle-stream refusals), proxy, peaks, extraction, export, change and undo, reopen, original SHA-256 unchanged. `apps/web/e2e/matroska.e2e.ts` runs the same in a real browser. Screenshots are in `docs/evidence/m1-mkv/` as evidence only, not baselines. **Not covered and unavailable, not zero:** a real PGS/VobSub MKV (the available FFmpeg cannot generate one; safety is shown by the mapping arguments and a proxy built from a file with SRT and ASS streams); an undecodable video codec; Windows FFmpeg; large real-world or variable-frame-rate MKV; HEVC, AV1 or VP9 video; a picture up to 20 ms later than the sound (kept in the proxy, restarted at zero in the export); Matroska timestamp gaps; proxy build time on long sources. Windows hardware acceptance is still required before release.
 
 ## 12. Long-source preview readiness (ADR-M1-03)
@@ -349,10 +365,9 @@ Direction and decision: [ADR-M1-03](08-roadmap-decisions.md#adr-m1-03--long-sour
 
 **Real-episode observation (one source, one run each).** A 65-minute, 2.8 GB H.264 1080p Matroska episode used read-only and in place, on a heavily loaded 12-core machine (load average about 6 at the end of the run; other work was running). These are single-run observations under contention, not benchmarks, and say nothing about an unloaded machine. The footage is used by owner direction; no written rights statement exists yet.
 
-| Profile | Budget | Outcome | Time | Output |
-| --- | --- | --- | --- | --- |
-| standard (default, OS temp) | 512 MiB | refused before any encoding with `PROXY_ESTIMATE_EXCEEDS_CAPACITY` | 0.25 s | none |
-| extended (`KATOR_MEDIA_CACHE_PROFILE=extended`, physical ext4 directory outside the project) | 2 GiB | `ready` | 430 s | 1,037,597,578 bytes |
+| Profile                                                                                      | Budget  | Outcome                                                            | Time   | Output              |
+| -------------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------ | ------ | ------------------- |
+| standard (default, OS temp)                                                                  | 512 MiB | refused before any encoding with `PROXY_ESTIMATE_EXCEEDS_CAPACITY` | 0.25 s | none                |
+| extended (`KATOR_MEDIA_CACHE_PROFILE=extended`, physical ext4 directory outside the project) | 2 GiB   | `ready`                                                            | 430 s  | 1,037,597,578 bytes |
 
 Extended phases observed: `preparing` about 20 s (disk checks and the original's SHA-256), `generating` about 330 s with FFmpeg progress rising from 0 to 100 %, `verifying` about 80 s, then `ready`. The earlier unguarded run spent 571 s encoding before failing at the 512 MiB limit; the estimate now refuses the same source in a quarter of a second. The verifying time is dominated by timing and frame checks under load and has not been analysed further. The original's hash was not changed by this work and has not been measured on an unloaded machine.
-
