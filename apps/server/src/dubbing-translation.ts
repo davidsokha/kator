@@ -261,7 +261,7 @@ export async function translateDubbingCues(input: {
 
   const unlockedWithIdx = input.cues
     .map((cue, index) => ({ cue, index }))
-    .filter(({ cue }) => !cue.locked);
+    .filter(({ cue }) => !cue.locked && (!cue.captionText.trim() || !cue.spokenText.trim()));
   if (unlockedWithIdx.length === 0) return input.cues;
 
   const translated = await input.provider({
@@ -280,8 +280,14 @@ export async function translateDubbingCues(input: {
   });
 
   const byId = new Map(translated.map((t) => [t.id, t]));
+  if (
+    byId.size !== translated.length ||
+    translated.length !== unlockedWithIdx.length ||
+    unlockedWithIdx.some(({ cue }) => !byId.get(cue.id)?.captionText.trim())
+  )
+    throw new Error('TRANSLATION_INVALID_RESPONSE');
   return input.cues.map((cue) => {
-    if (cue.locked) return cue;
+    if (cue.locked || (cue.captionText.trim() && cue.spokenText.trim())) return cue;
     const hit = byId.get(cue.id);
     if (!hit) return cue;
     return {

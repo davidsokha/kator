@@ -119,6 +119,9 @@ export interface TimelineClipView {
         readonly text: string;
         readonly startMs: number;
         readonly endMs: number;
+        /** Only the inactive subtitle version is stored alongside the displayed text. */
+        readonly originalText?: string | undefined;
+        readonly translatedText?: string | undefined;
         readonly speaker?: string | undefined;
       }
     | undefined;
@@ -344,6 +347,8 @@ export function projectSnapshotToWorkspaceView(input: {
             ? {
                 caption: {
                   text: caption.text,
+                  ...(caption.originalText ? { originalText: caption.originalText } : {}),
+                  ...(caption.translatedText ? { translatedText: caption.translatedText } : {}),
                   startMs: caption.startMs,
                   endMs: caption.endMs,
                   ...(caption.speaker ? { speaker: caption.speaker } : {}),

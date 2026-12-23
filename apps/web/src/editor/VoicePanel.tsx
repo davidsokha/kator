@@ -120,15 +120,46 @@ export function VoicePanel({
   onOpenVoices,
   disabled = false,
   modelRevision = 0,
+  libraryOpen = false,
+  onStageSpeech,
+  onRepairEngine,
+  onOpenModels,
+  onOpenUpdates,
 }: {
   readonly api: VoiceGenerationApi;
   readonly dubbingClient?: DubbingClient | undefined;
   readonly onOpenVoices?: (() => void) | undefined;
   readonly disabled?: boolean | undefined;
+  readonly onRepairEngine?: (() => Promise<void>) | undefined;
+  readonly onOpenModels?: (() => void) | undefined;
+  readonly onOpenUpdates?: (() => void) | undefined;
+  readonly onStageSpeech?: ((generationId: string) => Promise<void>) | undefined;
+  readonly libraryOpen?: boolean;
   readonly modelRevision?: number | undefined;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [readiness, setReadiness] = useState<TtsReadiness | null>(null);
+  const [recheck, setRecheck] = useState(0);
+  const [repairing, setRepairing] = useState(false);
+  const [repairFailed, setRepairFailed] = useState(false);
+  function retry() {
+    setReadiness(null);
+    setCheckFailed(false);
+    setRecheck((n) => n + 1);
+  }
+  async function repair() {
+    if (!onRepairEngine || repairing) return;
+    setRepairing(true);
+    setRepairFailed(false);
+    try {
+      await onRepairEngine();
+      retry();
+    } catch {
+      setRepairFailed(true);
+    } finally {
+      setRepairing(false);
+    }
+  }
   const [checkFailed, setCheckFailed] = useState(false);
   const [builtinPresets, setBuiltinPresets] = useState(BUILTIN_KHMER_VOICE_PRESETS);
   const [userPresets, setUserPresets] = useState<readonly UserVoicePreset[]>([]);
@@ -146,6 +177,7 @@ export function VoicePanel({
   const [pickedPaths, setPickedPaths] = useState<readonly string[]>([]);
   const request = useRef<AbortController | null>(null);
   const [progress, setProgress] = useState<TtsProgress>({ stage: 'preparing' });
+  const [staging, setStaging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -197,6 +229,7 @@ export function VoicePanel({
             setBuiltinPresets(res.presets);
             setSelectedVoice((current) =>
               current === DEFAULT_VOICE_ID ||
+              (current.startsWith('uv-') && !res.userPresets.some((p) => p.id === current)) ||
               (current.startsWith('km-') && !res.presets.some((p) => p.id === current))
                 ? first.id
                 : current,
@@ -204,11 +237,13 @@ export function VoicePanel({
           }
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (active) setError('Could not load saved voices. Reopen Voices to retry.');
+      });
     return () => {
       active = false;
     };
-  }, [dubbingClient]);
+  }, [dubbingClient, libraryOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -227,7 +262,7 @@ export function VoicePanel({
     return () => {
       cancelled = true;
     };
-  }, [api, modelRevision]);
+  }, [api, modelRevision, recheck]);
 
   const isCustomVoice = selectedVoice === CUSTOM_VOICE_ID;
   const ready = readiness !== null && readiness.modelInstalled && readiness.workerAvailable;
@@ -269,33 +304,40 @@ export function VoicePanel({
         setText((prev) => (prev ? `${prev}${clip}` : clip));
       }
     } catch {
-      // Clipboard permission may be unavailable in restricted contexts.
+      setError('Could not access the clipboard. Paste with Ctrl+V.');
     }
   }
 
-  function copySelection() {
+  async function copySelection() {
     const el = textareaRef.current;
     const selected =
       el && el.selectionStart !== el.selectionEnd
         ? text.slice(el.selectionStart, el.selectionEnd)
         : text;
     if (!selected) return;
-    void navigator.clipboard?.writeText(selected).catch(() => undefined);
+    try {
+      await navigator.clipboard.writeText(selected);
+    } catch {
+      setError('Could not copy text. Try Ctrl+C.');
+    }
   }
 
-  function cutSelection() {
+  async function cutSelection() {
     const el = textareaRef.current;
     if (!el) return;
     const start = el.selectionStart;
     const end = el.selectionEnd;
     const selected = start !== end ? text.slice(start, end) : text;
     if (!selected) return;
-    void navigator.clipboard?.writeText(selected).catch(() => undefined);
-    if (start !== end) {
-      setText((prev) => `${prev.slice(0, start)}${prev.slice(end)}`);
-    } else {
-      setText('');
+    try {
+      await navigator.clipboard.writeText(selected);
+    } catch {
+      setError('Could not cut text. Your text is unchanged. Try Ctrl+X.');
+      return;
     }
+    setText((prev) =>
+      prev !== text ? prev : start === end ? '' : prev.slice(0, start) + prev.slice(end),
+    );
   }
 
   const textContextMenu: readonly ContextMenuEntry[] = [
@@ -387,21 +429,65 @@ export function VoicePanel({
     <div className="kator-transcript">
       <div className="kator-transcript__group">
         {checkFailed ? (
-          <p className="kator-inspector-hint" role="status">
-            Could not check Khmer voice generation availability.
-          </p>
+          <>
+            <p className="kator-inspector-hint" role="alert">
+              Could not check Khmer voice generation availability.
+            </p>
+            <Button size="sm" onClick={retry}>
+              Retry
+            </Button>
+          </>
         ) : readiness === null ? (
           <p className="kator-inspector-hint" role="status">
             Checking Khmer voice generation availability…
           </p>
         ) : !readiness.modelInstalled ? (
-          <p className="kator-inspector-hint">
-            Install the Khmer voice model in Settings → Local AI to generate speech.
-          </p>
+          <>
+            <p className="kator-inspector-hint">
+              Install the Khmer voice model in Settings → Local AI to generate speech.
+            </p>
+            {onOpenModels && (
+              <Button size="sm" onClick={onOpenModels}>
+                Open Local AI
+              </Button>
+            )}
+          </>
         ) : !readiness.workerAvailable ? (
-          <p className="kator-inspector-hint">
-            The local Khmer voice runtime is not available on this computer.
-          </p>
+          <>
+            <strong>Voice engine missing</strong>
+            <p className="kator-inspector-hint" role="status">
+              {repairing
+                ? 'Downloading and verifying the voice engine…'
+                : repairFailed
+                  ? 'Repair failed. Check your connection, update Kator or reinstall it. Your voice model is already installed.'
+                  : onRepairEngine
+                    ? 'Repair downloads the matching engine from GitHub. Your text and voices stay on this computer.'
+                    : import.meta.env.DEV
+                      ? 'Check the desktop:dev terminal for voice setup progress. Retry when the build finishes.'
+                      : 'Update or reinstall Kator on the computer running the local server. Your voice model is already installed.'}
+            </p>
+            <div className="kator-row">
+              {onRepairEngine && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={repairing}
+                  data-agent-confirm="Download and install the voice engine from GitHub"
+                  onClick={() => void repair()}
+                >
+                  Repair voice engine
+                </Button>
+              )}
+              <Button size="sm" disabled={repairing} onClick={retry}>
+                Retry
+              </Button>
+              {repairFailed && onOpenUpdates && (
+                <Button size="sm" variant="ghost" onClick={onOpenUpdates}>
+                  Updates
+                </Button>
+              )}
+            </div>
+          </>
         ) : (
           <>
             <div className="kator-dubbing-field">
@@ -590,6 +676,27 @@ export function VoicePanel({
               </div>
             ) : null}
 
+            {onStageSpeech && result && audioUrl && !busy && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={disabled || staging}
+                data-agent-confirm="Stage speech at the playhead for review"
+                onClick={() => {
+                  setStaging(true);
+                  setError(null);
+                  void onStageSpeech(result.generationId)
+                    .catch(() =>
+                      setError(
+                        'Could not stage speech. Check the playhead position and speech track, then try again.',
+                      ),
+                    )
+                    .finally(() => setStaging(false));
+                }}
+              >
+                Add at playhead
+              </Button>
+            )}
             {error ? <InlineError>{error}</InlineError> : null}
 
             {result && audioUrl && !busy ? (

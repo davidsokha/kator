@@ -27,7 +27,14 @@ async function stageRuntime() {
   if (!pnpm) throw new Error('Run this through pnpm: pnpm desktop:release:stage');
   const runtime = 'build/runtime-installer';
   await run('Build app', pnpm, 'build');
-  await run('Package', 'scripts/package-runtime.mjs', '--without-cuda', '--out', runtime);
+  await run(
+    'Package',
+    'scripts/package-runtime.mjs',
+    '--without-cuda',
+    '--require-engines',
+    '--out',
+    runtime,
+  );
   await run('Split', 'scripts/split-runtime.mjs', runtime);
 }
 

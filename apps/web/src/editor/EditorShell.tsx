@@ -53,6 +53,7 @@ import {
   ResizableGroup,
   ResizablePane,
   Segmented,
+  Select,
   StatusBadge,
   Tabs,
   ToggleButton,
@@ -67,6 +68,7 @@ import {
 import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js';
 import { DesktopWindowControls } from './DesktopWindowControls.js';
 import { isDesktopShell, onNativeDrop } from '../desktop-native.js';
+import { getDesktopBridge } from '../desktop-native.js';
 import { useDesktopUpdate } from '../desktop-update.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft, type TranslateCaptionsFn } from './CaptionsPanel.js';
@@ -154,6 +156,7 @@ export interface EditorShellProps {
   readonly agentSlot?: ReactNode | undefined;
   /** A turn is running; shown on the Agent button, as the panel may be closed. */
   readonly agentBusy?: boolean | undefined;
+  readonly onAudioStaged?: (id: string) => void;
   readonly reviewSlot?: ReactNode | undefined;
   readonly serverStatusLabel?: string | undefined;
   /** Whether the local server is reachable; shown beside the project title. */
@@ -434,6 +437,7 @@ interface EditorHeaderProps extends Pick<
   readonly sidebarId: string;
   readonly sidebarOpen: boolean;
   readonly inspectorOpen: boolean;
+  readonly onOpenDubTask?: (() => void) | undefined;
   readonly canImport: boolean;
   readonly onOpenImport: () => void;
   readonly onToggleSidebar: () => void;
@@ -463,6 +467,7 @@ const EditorHeader = memo(function EditorHeader({
   sidebarOpen,
   agentBusy,
   localTasksApi,
+  onOpenDubTask,
   inspectorOpen,
   exportState,
   onExport,
@@ -638,7 +643,7 @@ const EditorHeader = memo(function EditorHeader({
           </div>
 
           <div className="kator-editor-header__right">
-            <LocalTasksIndicator api={localTasksApi} />
+            <LocalTasksIndicator api={localTasksApi} onOpenDub={onOpenDubTask} />
             {onOpenUpdate ? (
               <Button variant="secondary" size="sm" aria-haspopup="dialog" onClick={onOpenUpdate}>
                 {t(updateReady ? 'settings.update.headerReady' : 'settings.update.headerAction')}
@@ -751,6 +756,7 @@ export function EditorShell({
   clientId = 'client-local-1',
   agentSlot,
   agentBusy,
+  onAudioStaged,
   reviewSlot,
   serverStatusLabel = 'Server: disconnected',
   connected = false,
@@ -1489,6 +1495,72 @@ export function EditorShell({
   }));
   const [voiceToolMode, setVoiceToolMode] = useState<'dub' | 'tts' | 'voices'>('dub');
   const drafted = useMemo(() => applyDraft(project, draft), [project, draft]);
+  const dubClips = useMemo(
+    () =>
+      project?.clips.filter(
+        (c) =>
+          !c.caption &&
+          !c.template &&
+          project.media.some((m) => m.id === c.mediaId && m.kind !== 'image'),
+      ) ?? [],
+    [project],
+  );
+  const activeIds =
+    state.activeSelectionContext === 'timeline'
+      ? state.timelineSelection
+      : state.activeSelectionContext === 'media'
+        ? state.mediaSelection
+        : [];
+  const dubContext = JSON.stringify([
+    project?.projectId,
+    project?.revision,
+    state.activeSelectionContext,
+    activeIds,
+  ]);
+
+  const selectedDubClips = activeIds.length
+    ? dubClips.filter((c) =>
+        activeIds.includes(state.activeSelectionContext === 'timeline' ? c.id : c.mediaId),
+      )
+    : dubClips;
+  const [dubRunning, setDubRunning] = useState(false);
+  const [pinnedDub, setPinnedDub] = useState<{
+    projectId: string | undefined;
+    context: string;
+    id: string;
+    source: string;
+  }>();
+  const manual =
+    pinnedDub &&
+    (pinnedDub.context === dubContext || (dubRunning && pinnedDub.projectId === project?.projectId))
+      ? pinnedDub
+      : undefined;
+  const underPlayhead = selectedDubClips.filter(
+    (c) =>
+      playheadSeconds >= rationalTimeToSeconds(c.startTime) &&
+      playheadSeconds < rationalTimeToSeconds(c.startTime) + rationalTimeToSeconds(c.durationTime),
+  );
+  const dubClip = manual
+    ? dubClips.find((c) => c.id === manual.id)
+    : selectedDubClips.length === 1
+      ? selectedDubClips[0]
+      : !activeIds.length && underPlayhead.length === 1
+        ? underPlayhead[0]
+        : undefined;
+  const dubVisible = state.activeRightTab === 'voice' && voiceToolMode === 'dub';
+  const chosenId = dubClip?.id;
+  useEffect(() => {
+    if (!dubVisible || !chosenId || dubRunning) return;
+    setPinnedDub((prev) =>
+      prev?.context === dubContext
+        ? prev
+        : { projectId: project?.projectId, context: dubContext, id: chosenId, source: 'auto' },
+    );
+  }, [dubVisible, chosenId, dubContext, dubRunning, project?.projectId]);
+  const dubTarget =
+    project && dubClip
+      ? { clipId: dubClip.id, revision: project.revision, source: manual?.source ?? 'auto' }
+      : undefined;
   // Memoized so the inspector panel is not rendered again on every playback frame.
   const transcriptSlot = useMemo(
     () =>
@@ -1497,6 +1569,35 @@ export function EditorShell({
           key={drafted.projectId}
           project={drafted}
           api={transcripts}
+          preferredAssetId={dubClip?.mediaId}
+          onOpenModels={() => {
+            setSettingsSection('local-ai');
+            setOpenDialog('settings');
+          }}
+          onOpenUpdates={desktopUpdate?.status.supported ? openUpdate : undefined}
+          onRepairWhisper={
+            desktopUpdate?.status.supported
+              ? async () => {
+                  const bridge = getDesktopBridge();
+                  if (!bridge) throw new Error('Desktop unavailable');
+                  await bridge.invoke('repair_whisper_engine');
+                }
+              : undefined
+          }
+          onDubTranscript={
+            dubbingClient && !dubRunning
+              ? (id, transcriptId) => {
+                  setPinnedDub({
+                    projectId: project?.projectId,
+                    context: dubContext,
+                    id,
+                    source: 'transcript-' + transcriptId,
+                  });
+                  setVoiceToolMode('dub');
+                  dispatch({ type: 'set_right_tab', tab: 'voice' });
+                }
+              : undefined
+          }
           modelRevision={localModelRevision}
           ocrRegion={ocrRegion}
           onOcrRegionChange={handleOcrRegionChange}
@@ -1515,6 +1616,13 @@ export function EditorShell({
       drafted,
       transcripts,
       transcriptOpened,
+      desktopUpdate?.status.supported,
+      openUpdate,
+      project?.projectId,
+      dubContext,
+      dubClip?.mediaId,
+      dubbingClient,
+      dubRunning,
       canSubmitEdits,
       submitEdit,
       localModelRevision,
@@ -1642,11 +1750,24 @@ export function EditorShell({
   // While the start screen shows, it takes the drop itself and creates a project from it.
   const handleNativeDrop = useEffectEvent((paths: readonly string[]) => {
     if (!project || showHome || openDialog === 'projects' || openDialog === 'import') return;
-    if (!canImport) return;
+    if (!canImport) {
+      setEditNotice(t('shell.dropUnavailable'));
+      return;
+    }
     setImportInitial({ kind: 'paths', paths, place: false });
     setOpenDialog('import');
   });
-  useEffect(() => onNativeDrop((paths) => handleNativeDrop(paths)), []);
+  const handleDropRefused = useEffectEvent(() => {
+    if (project && !showHome && openDialog !== 'projects') setEditNotice(t('shell.dropFailed'));
+  });
+  useEffect(
+    () =>
+      onNativeDrop(
+        (paths) => handleNativeDrop(paths),
+        () => handleDropRefused(),
+      ),
+    [],
+  );
 
   const runEditIntent = (intent: EditIntent) => {
     if (!project || !canSubmitEdits) return;
@@ -1854,6 +1975,15 @@ export function EditorShell({
         sidebarId={sidebarId}
         sidebarOpen={sidebarOpen}
         agentBusy={agentBusy}
+        onOpenDubTask={
+          dubRunning
+            ? () => {
+                setVoiceToolMode('dub');
+                dispatch({ type: 'toggle_inspector_collapsed', collapsed: false });
+                dispatch({ type: 'set_right_tab', tab: 'voice' });
+              }
+            : undefined
+        }
         localTasksApi={localTasksApi}
         inspectorOpen={!state.inspectorCollapsed}
         exportState={exportState}
@@ -2056,64 +2186,156 @@ export function EditorShell({
                           audioTracks={audioTracks}
                           transcriptSlot={transcriptSlot}
                           voiceSlot={
-                            transcripts?.tts || (dubbingClient && drafted?.media[0]) ? (
+                            transcripts?.tts || (dubbingClient && drafted) ? (
                               <div className="kator-voice-tab">
                                 <Segmented
                                   ariaLabel="Voice workflow"
                                   size="md"
                                   value={voiceToolMode}
                                   options={[
-                                    ...(dubbingClient && drafted?.media[0]
+                                    ...(dubbingClient && drafted
                                       ? [{ value: 'dub' as const, label: 'Dub' }]
                                       : []),
                                     ...(transcripts?.tts
                                       ? [{ value: 'tts' as const, label: 'Speak' }]
                                       : []),
-                                    ...(dubbingClient && drafted?.media[0]
+                                    ...(dubbingClient && drafted
                                       ? [{ value: 'voices' as const, label: 'Voices' }]
                                       : []),
                                   ]}
                                   onChange={setVoiceToolMode}
                                 />
-                                {dubbingClient && drafted?.media[0] ? (
+                                {dubbingClient && drafted ? (
                                   <div hidden={voiceToolMode === 'tts'}>
-                                    <DubbingWorkspace
-                                      key={JSON.stringify([drafted.projectId, drafted.media[0].id])}
-                                      projectId={drafted.projectId}
-                                      onOpenAgentSettings={() => {
-                                        setOpenDialog('settings');
-                                        setSettingsSection('agents');
-                                      }}
-                                      translationPicker={translationPicker}
-                                      client={dubbingClient}
-                                      assetId={drafted.media[0].id}
-                                      view={voiceToolMode === 'voices' ? 'voices' : 'dub'}
-                                      onOpenVoices={() => setVoiceToolMode('voices')}
-                                      onSeekOriginal={(seconds) => {
-                                        uiToolHandlersRef.current?.seek(seconds);
-                                        dispatch({ type: 'toggle_playing', playing: true });
-                                      }}
-                                      onPauseOriginal={() => {
-                                        dispatch({ type: 'toggle_playing', playing: false });
-                                      }}
-                                      isPreviewPlaying={state.isPlaying}
-                                      onStaged={() =>
-                                        dispatch({ type: 'set_right_tab', tab: 'review' })
-                                      }
-                                    />
+                                    {voiceToolMode === 'dub' &&
+                                      (dubClips.length ? (
+                                        <div className="kator-dubbing-field">
+                                          <span className="kator-dubbing-field-label">
+                                            Timeline clip
+                                          </span>
+                                          <Select
+                                            disabled={dubRunning}
+                                            ariaLabel="Timeline clip for dubbing"
+                                            size="sm"
+                                            value={dubClip?.id ?? ''}
+                                            options={[
+                                              ...(!dubClip
+                                                ? [{ value: '', label: 'Choose a timeline clip' }]
+                                                : []),
+                                              ...dubClips.map((c) => ({
+                                                value: c.id,
+                                                label:
+                                                  c.label + ' · ' + formatTimecode(c.startTime),
+                                              })),
+                                            ]}
+                                            onChange={(id) =>
+                                              setPinnedDub({
+                                                projectId: project?.projectId,
+                                                context: dubContext,
+                                                id,
+                                                source: 'auto',
+                                              })
+                                            }
+                                          />
+                                        </div>
+                                      ) : (
+                                        <span className="kator-muted">
+                                          Place a video or audio clip on the timeline to dub it.
+                                        </span>
+                                      ))}
+                                    {((dubClip && (dubVisible || dubRunning)) ||
+                                      (voiceToolMode === 'voices' &&
+                                        state.activeRightTab === 'voice')) && (
+                                      <DubbingWorkspace
+                                        key={JSON.stringify([
+                                          drafted.projectId,
+                                          dubTarget,
+                                          localModelRevision,
+                                        ])}
+                                        onBusyChange={setDubRunning}
+                                        projectId={drafted.projectId}
+                                        onInstallModel={() => {
+                                          setSettingsSection('local-ai');
+                                          setOpenDialog('settings');
+                                        }}
+                                        onOpenAgentSettings={() => {
+                                          setOpenDialog('settings');
+                                          setSettingsSection('agents');
+                                        }}
+                                        translationPicker={translationPicker}
+                                        client={dubbingClient}
+                                        assetId={
+                                          dubVisible || dubRunning ? (dubClip?.mediaId ?? '') : ''
+                                        }
+                                        target={dubTarget}
+                                        onSourceChange={(source) =>
+                                          dubClip &&
+                                          setPinnedDub({
+                                            projectId: project?.projectId,
+                                            context: dubContext,
+                                            id: dubClip.id,
+                                            source,
+                                          })
+                                        }
+                                        view={voiceToolMode === 'voices' ? 'voices' : 'dub'}
+                                        onOpenVoices={() => setVoiceToolMode('voices')}
+                                        onSeekOriginal={(seconds) => {
+                                          uiToolHandlersRef.current?.seek(seconds);
+                                          dispatch({ type: 'toggle_playing', playing: true });
+                                        }}
+                                        onPauseOriginal={() => {
+                                          dispatch({ type: 'toggle_playing', playing: false });
+                                        }}
+                                        isPreviewPlaying={state.isPlaying}
+                                        onStaged={(id) => {
+                                          onAudioStaged?.(id);
+                                          dispatch({ type: 'set_right_tab', tab: 'review' });
+                                        }}
+                                      />
+                                    )}
                                   </div>
                                 ) : null}
                                 {transcripts?.tts ? (
                                   <div hidden={voiceToolMode !== 'tts'}>
                                     <VoicePanel
                                       api={transcripts.tts}
+                                      onOpenModels={() => {
+                                        setSettingsSection('local-ai');
+                                        setOpenDialog('settings');
+                                      }}
+                                      onOpenUpdates={openUpdate}
+                                      onRepairEngine={
+                                        desktopUpdate?.status.supported
+                                          ? async () => {
+                                              const bridge = getDesktopBridge();
+                                              if (!bridge) throw new Error('Desktop unavailable');
+                                              await bridge.invoke('repair_voice_engine');
+                                            }
+                                          : undefined
+                                      }
                                       dubbingClient={dubbingClient}
                                       onOpenVoices={
-                                        dubbingClient && drafted?.media[0]
+                                        dubbingClient && drafted
                                           ? () => setVoiceToolMode('voices')
                                           : undefined
                                       }
                                       disabled={editingDisabled}
+                                      onStageSpeech={
+                                        dubbingClient && project
+                                          ? async (generationId) => {
+                                              const { proposalId } =
+                                                await dubbingClient.stageSpeech(
+                                                  project.projectId,
+                                                  project.revision,
+                                                  generationId,
+                                                  playheadSeconds,
+                                                );
+                                              onAudioStaged?.(proposalId);
+                                              dispatch({ type: 'set_right_tab', tab: 'review' });
+                                            }
+                                          : undefined
+                                      }
+                                      libraryOpen={voiceToolMode === 'voices'}
                                       modelRevision={localModelRevision}
                                     />
                                   </div>
@@ -2122,10 +2344,10 @@ export function EditorShell({
                             ) : undefined
                           }
                           captionsSlot={
-                            drafted && state.activeRightTab === 'captions' ? (
+                            drafted ? (
                               <LivePlayhead
                                 clock={playbackClock}
-                                live={state.isPlaying}
+                                live={state.isPlaying && state.activeRightTab === 'captions'}
                                 fallback={previewPlayhead}
                               >
                                 {(time) => (

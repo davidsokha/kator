@@ -21,6 +21,8 @@ The TypeScript server remains the only project and runtime-state authority; Rust
 
 ## Commands
 
+Run `pnpm desktop:dev` for live UI changes. On Windows x64, missing Whisper and VoxPocket engines build in the background with pinned downloads and Visual Studio C++ tools. Select **Retry** in Transcript or Speak when the terminal reports readiness. Installer staging and runtime verification require both engines. The first run stages a missing runtime and builds Rust dependencies. Linked worktrees reuse Cargo intermediates under the user cache while keeping their own executables and runtimes. Explicit Cargo build or target directory environment variables take precedence. Run `pnpm package:runtime` after changing the server or workers.
+
 From the repository root (requires Rust 1.94+ with the MSVC toolchain, WebView2, and the staged runtime):
 
 ```sh

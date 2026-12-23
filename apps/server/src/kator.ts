@@ -247,6 +247,12 @@ async function main(): Promise<void> {
         },
       );
   };
+  // A stray background failure must not take the editor down. Only its type is logged.
+  process.on('unhandledRejection', (reason) => {
+    const { name, code } = (reason ?? {}) as { name?: unknown; code?: unknown };
+    const label = [name, code].filter((part) => /^\w{1,64}$/.test(String(part ?? ''))).join(' ');
+    process.stderr.write(`kator: unhandled background failure (${label || 'unknown'})\n`);
+  });
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   if (desktopControl) {

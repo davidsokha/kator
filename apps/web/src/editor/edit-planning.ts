@@ -176,6 +176,8 @@ function planCaptionTiming(
           startMs: frameToMs(start, project),
           endMs: frameToMs(end, project),
           text: clip.caption?.text ?? '',
+          ...(clip.caption?.originalText ? { originalText: clip.caption.originalText } : {}),
+          ...(clip.caption?.translatedText ? { translatedText: clip.caption.translatedText } : {}),
           ...(clip.caption?.speaker ? { speaker: clip.caption.speaker } : {}),
         },
       },
@@ -870,7 +872,10 @@ export function planClipAudio(clipId: string, volume: number, duckOthers: number
   return clipSettingPlan('Change volume', [{ kind: 'setClipAudio', clipId, volume, duckOthers }]);
 }
 
-export type CaptionText = Pick<CaptionCue, 'startMs' | 'endMs' | 'text' | 'speaker'>;
+export type CaptionText = Pick<
+  CaptionCue,
+  'startMs' | 'endMs' | 'text' | 'speaker' | 'originalText' | 'translatedText'
+>;
 
 export function captionTrackOf(project: WorkspaceProjectView) {
   return project.tracks.find((track) => track.kind === 'captions') ?? null;
@@ -900,6 +905,8 @@ export function planSetCaption(
     startMs: Math.max(0, Math.round(cue.startMs)),
     endMs: Math.round(cue.endMs),
     text: normalizeCaptionText(cue.text),
+    ...(cue.originalText ? { originalText: cue.originalText } : {}),
+    ...(cue.translatedText ? { translatedText: cue.translatedText } : {}),
     ...(speaker ? { speaker } : {}),
   };
   if (full.endMs - full.startMs < MIN_CAPTION_MS) {
@@ -931,7 +938,9 @@ export function planReplaceCaptionCues(
     {
       kind: 'setCaptions',
       trackId: track?.id ?? 't-captions',
-      cues: cues.map(({ clipId, startMs, endMs, text, speaker }) => ({
+      cues: cues.map(({ clipId, startMs, endMs, text, speaker, originalText, translatedText }) => ({
+        ...(originalText ? { originalText } : {}),
+        ...(translatedText ? { translatedText } : {}),
         clipId,
         startMs,
         endMs,

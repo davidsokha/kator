@@ -185,6 +185,7 @@ export interface DubbingPanelProps {
   readonly onModeChange: (mode: DubbingMode) => void;
   readonly speechQuality?: import('@kator/contracts').DubQuality;
   readonly onSpeechQualityChange?: (quality: import('@kator/contracts').DubQuality) => void;
+  readonly onSourceChange?: ((source: string) => void) | undefined;
   readonly onGenerateDub: (options: {
     readonly externalTextConsent: boolean;
     readonly repairOverflow?: boolean;
@@ -206,14 +207,16 @@ export interface DubbingPanelProps {
     speakerId: string,
     patch: Partial<Pick<DubbingVoiceAssignment, 'referenceId' | 'pitchRatio'>>,
   ) => void;
-  readonly onCreateUserVoice?: (input: {
-    readonly label: string;
-    readonly referenceText: string;
-    readonly authorized: boolean;
-    readonly audioBase64: string;
-  }) => void;
-  readonly onDeleteUserVoice?: (voiceId: string) => void;
-  readonly onPreviewUserVoice?: (voiceId: string) => void;
+  readonly onCreateUserVoice?:
+    | ((input: {
+        readonly label: string;
+        readonly referenceText: string;
+        readonly authorized: boolean;
+        readonly audioBase64: string;
+      }) => void)
+    | undefined;
+  readonly onDeleteUserVoice?: ((voiceId: string) => void) | undefined;
+  readonly onPreviewUserVoice?: ((voiceId: string) => void) | undefined;
   readonly previewingVoiceId?: string | null | undefined;
   readonly onStageDub: () => void;
 }
@@ -295,6 +298,7 @@ export function DubbingPanel({
   speechQuality = 'standard',
   onSpeechQualityChange,
   onGenerateDub,
+  onSourceChange,
   onCancel,
   onInstallMissingModel,
   onUpdateCue,
@@ -313,11 +317,6 @@ export function DubbingPanel({
   const hint = selected
     ? `Generate sends subtitle text to ${selected.provider === 'codex' ? 'Codex' : 'Claude'}. Audio and video stay local.`
     : 'Enter a custom model or choose another provider to translate subtitles.';
-  const [addVoiceOpen, setAddVoiceOpen] = useState(view === 'all');
-  const [voiceName, setVoiceName] = useState('');
-  const [voiceTranscript, setVoiceTranscript] = useState('');
-  const [voiceAudioBase64, setVoiceAudioBase64] = useState('');
-  const [voiceAuthorized, setVoiceAuthorized] = useState(false);
   const overflowingCount = session.cues.filter(
     (c) => !c.locked && c.status === 'flagged_duration',
   ).length;
@@ -332,6 +331,10 @@ export function DubbingPanel({
     session.stage === 'synthesizing' ||
     session.stage === 'mixing';
 
+  const styleLocked = Boolean(
+    session.target &&
+    (session.stage !== 'idle' || session.cues.some((c) => c.locked || c.status !== 'pending')),
+  );
   const requiredMissing = session.missingModels.filter((m) => m.required);
   const showDub = view === 'all' || view === 'dub';
   const showVoices = view === 'all' || view === 'voices';
@@ -340,6 +343,26 @@ export function DubbingPanel({
     <section className="kator-dubbing-panel" aria-label="Khmer Dubbing">
       {showDub && (
         <>
+          {session.target && session.placement && onSourceChange && (
+            <div className="kator-dubbing-field">
+              <span className="kator-dubbing-field-label">Text source</span>
+              <Select
+                ariaLabel="Dub text source"
+                size="sm"
+                disabled={isBusy}
+                value={session.target.source}
+                options={session.placement.options}
+                onChange={onSourceChange}
+              />
+              {session.target.source !== 'speech' && (
+                <span className="kator-muted">
+                  {needsConsent
+                    ? 'Uses existing text. No transcription needed.'
+                    : 'Uses Khmer text locally. No translation needed.'}
+                </span>
+              )}
+            </div>
+          )}
           <div className="kator-dubbing-field">
             <div className="kator-dubbing-field-head">
               <span className="kator-dubbing-field-label">Style</span>
@@ -353,7 +376,7 @@ export function DubbingPanel({
             <Segmented
               ariaLabel="Dubbing mode"
               size="md"
-              disabled={isBusy}
+              disabled={isBusy || styleLocked}
               value={session.mode}
               options={[
                 { value: 'auto' as const, label: 'Auto' },
@@ -361,7 +384,7 @@ export function DubbingPanel({
                 { value: 'dialogue' as const, label: 'Dialogue' },
               ]}
               onChange={(mode) => {
-                if (!isBusy) onModeChange(mode);
+                if (!isBusy && !styleLocked) onModeChange(mode);
               }}
             />
           </div>
@@ -487,7 +510,7 @@ export function DubbingPanel({
                 />
               ) : (
                 <Button
-                  variant="export"
+                  variant="primary"
                   size="md"
                   disabled={requiredMissing.length > 0 || (needsConsent && !selected)}
                   data-agent-confirm="Generate Khmer dub for this clip"
@@ -543,16 +566,23 @@ export function DubbingPanel({
                 </Button>
               ) : null}
 
-              {!isBusy && session.stage !== 'failed' && session.cues.length > 0 ? (
+              {!isBusy &&
+              session.stage !== 'failed' &&
+              session.cues.length > 0 &&
+              (!session.target || session.mixAvailable) ? (
                 <Button
                   variant="primary"
                   size="md"
                   disabled={isBusy}
-                  data-agent-confirm="Stage Khmer dub and subtitles to timeline proposal"
+                  data-agent-confirm={
+                    session.target
+                      ? 'Stage dubbed audio for review'
+                      : 'Stage Khmer dub and subtitles to timeline proposal'
+                  }
                   onClick={onStageDub}
                 >
                   <CheckIcon size={14} />
-                  <span>Stage to Timeline</span>
+                  <span>{session.target ? 'Review audio on timeline' : 'Stage to Timeline'}</span>
                 </Button>
               ) : null}
             </div>
@@ -560,7 +590,175 @@ export function DubbingPanel({
         </>
       )}
 
-      {showVoices && (onCreateUserVoice || userPresets.length > 0 || view === 'voices') && (
+      {showVoices && (
+        <VoiceLibrary
+          {...{
+            view,
+            userPresets,
+            builtinPresets,
+            onCreateUserVoice,
+            onDeleteUserVoice,
+            onPreviewUserVoice,
+            previewingVoiceId,
+          }}
+        />
+      )}
+      {showDub && !isBusy && session.stage !== 'failed' && session.cues.length > 0 && (
+        <div className="kator-dubbing-summary" aria-label="Quality summary">
+          <span>
+            Cues: {session.quality.readyCues}/{session.quality.totalCues} ready
+          </span>
+          {session.quality.flaggedCues > 0 && (
+            <span> · {session.quality.flaggedCues} need review</span>
+          )}
+          {session.quality.hallucinatedSilenceFiltered > 0 && (
+            <span>
+              {' '}
+              · {session.quality.hallucinatedSilenceFiltered} silence hallucinations filtered
+            </span>
+          )}
+          {session.sourceNotices?.includes('ocr_failed') && (
+            <span role="status"> · On-screen text could not be read. Used speech only.</span>
+          )}
+          {session.sourceNotices?.includes('edge_lines_skipped') && (
+            <span role="status">
+              {' '}
+              · Lines cut off at the clip edge were skipped. Extend the clip to include them.
+            </span>
+          )}
+        </div>
+      )}
+
+      {showDub && !isBusy && session.stage !== 'failed' && session.cues.length > 0 && (
+        <div className="kator-dubbing-cues" role="region" aria-label="Synchronized Khmer cues">
+          {session.cues.map((cue) => {
+            const badge = formatCueStatus(cue.status);
+            return (
+              <div key={cue.id} className="kator-dubbing-cue-row" data-status={cue.status}>
+                <div className="kator-dubbing-cue-meta">
+                  <span>
+                    #{cue.index + 1} · {formatTimeMs(cue.startMs)}–{formatTimeMs(cue.endMs)} ·{' '}
+                    {cue.speakerId}
+                  </span>
+                  <StatusBadge tone={badge.tone} label={badge.label} />
+                  {cue.warnings.length > 0 && (
+                    <span role="alert">
+                      {cue.warnings.map((w) => formatCueWarning(w, cue)).join(' ')}
+                    </span>
+                  )}
+                </div>
+
+                <div className="kator-dubbing-cue-fields">
+                  {cue.sourceText !== cue.captionText && (
+                    <span className="kator-muted">{cue.sourceText}</span>
+                  )}
+                  <Input
+                    aria-label={`Khmer caption for cue ${cue.index + 1}`}
+                    value={cue.captionText}
+                    disabled={cue.locked}
+                    onValueChange={(value) =>
+                      onUpdateCue(cue.id, {
+                        captionText: value,
+                        ...(cue.spokenText === cue.captionText ? { spokenText: value } : {}),
+                      })
+                    }
+                  />
+                  <Input
+                    aria-label={`Spoken Khmer for cue ${cue.index + 1}`}
+                    value={cue.spokenText}
+                    disabled={cue.locked}
+                    onValueChange={(value) => onUpdateCue(cue.id, { spokenText: value })}
+                  />
+                </div>
+
+                <div className="kator-dubbing-cue-controls">
+                  {(() => {
+                    const origPlaying =
+                      playingAudition?.cueId === cue.id && playingAudition.source === 'original';
+                    const dubPlaying =
+                      playingAudition?.cueId === cue.id && playingAudition.source === 'dub';
+                    return (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-pressed={origPlaying}
+                          onClick={() => onAuditionCue(cue.id, 'original')}
+                        >
+                          {origPlaying ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
+                          <span>Original</span>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={!cue.generationId}
+                          aria-pressed={dubPlaying}
+                          onClick={() => onAuditionCue(cue.id, 'dub')}
+                        >
+                          {dubPlaying ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
+                          <span>Dub</span>
+                        </Button>
+                      </>
+                    );
+                  })()}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={
+                      cue.locked || isBusy || !cue.spokenText.trim() || requiredMissing.length > 0
+                    }
+                    onClick={() => onRegenerateCue(cue.id)}
+                  >
+                    <RefreshIcon size={13} />
+                    <span>{cue.generationId ? 'Regenerate' : 'Generate line'}</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!cue.generationId && !cue.locked}
+                    aria-pressed={cue.locked}
+                    onClick={() => onUpdateCue(cue.id, { locked: !cue.locked })}
+                  >
+                    {cue.locked ? <UnlockIcon size={13} /> : <LockIcon size={13} />}
+                    <span>{cue.locked ? 'Unlock' : 'Lock'}</span>
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function VoiceLibrary({
+  view = 'voices',
+  userPresets = [],
+  builtinPresets = BUILTIN_KHMER_VOICE_PRESETS,
+  onCreateUserVoice,
+  onDeleteUserVoice,
+  onPreviewUserVoice,
+  previewingVoiceId,
+}: Pick<
+  DubbingPanelProps,
+  | 'view'
+  | 'userPresets'
+  | 'builtinPresets'
+  | 'onCreateUserVoice'
+  | 'onDeleteUserVoice'
+  | 'onPreviewUserVoice'
+  | 'previewingVoiceId'
+>) {
+  const [addVoiceOpen, setAddVoiceOpen] = useState(view === 'all');
+  const [voiceName, setVoiceName] = useState('');
+  const [voiceTranscript, setVoiceTranscript] = useState('');
+  const [voiceAudioBase64, setVoiceAudioBase64] = useState('');
+  const [voiceAuthorized, setVoiceAuthorized] = useState(false);
+  return (
+    <>
+      {' '}
+      {(onCreateUserVoice || userPresets.length > 0 || view === 'voices') && (
         <div className="kator-dubbing-my-voices" role="region" aria-label="My Voices">
           <div className="kator-dubbing-field-head">
             <h4>My Voices</h4>
@@ -699,7 +897,6 @@ export function DubbingPanel({
           )}
         </div>
       )}
-
       {view === 'voices' && (
         <div
           className="kator-dubbing-builtin-voices"
@@ -723,111 +920,6 @@ export function DubbingPanel({
           </ul>
         </div>
       )}
-
-      {showDub && !isBusy && session.stage !== 'failed' && session.cues.length > 0 && (
-        <div className="kator-dubbing-summary" aria-label="Quality summary">
-          <span>
-            Cues: {session.quality.readyCues}/{session.quality.totalCues} ready
-          </span>
-          {session.quality.flaggedCues > 0 && (
-            <span> · {session.quality.flaggedCues} need review</span>
-          )}
-          {session.quality.hallucinatedSilenceFiltered > 0 && (
-            <span>
-              {' '}
-              · {session.quality.hallucinatedSilenceFiltered} silence hallucinations filtered
-            </span>
-          )}
-        </div>
-      )}
-
-      {showDub && !isBusy && session.stage !== 'failed' && session.cues.length > 0 && (
-        <div className="kator-dubbing-cues" role="region" aria-label="Synchronized Khmer cues">
-          {session.cues.map((cue) => {
-            const badge = formatCueStatus(cue.status);
-            return (
-              <div key={cue.id} className="kator-dubbing-cue-row" data-status={cue.status}>
-                <div className="kator-dubbing-cue-meta">
-                  <span>
-                    #{cue.index + 1} · {formatTimeMs(cue.startMs)}–{formatTimeMs(cue.endMs)} ·{' '}
-                    {cue.speakerId}
-                  </span>
-                  <StatusBadge tone={badge.tone} label={badge.label} />
-                  {cue.warnings.length > 0 && (
-                    <span role="alert">
-                      {cue.warnings.map((w) => formatCueWarning(w, cue)).join(' ')}
-                    </span>
-                  )}
-                </div>
-
-                <div className="kator-dubbing-cue-fields">
-                  <Input
-                    aria-label={`Khmer caption for cue ${cue.index + 1}`}
-                    value={cue.captionText}
-                    disabled={cue.locked}
-                    onValueChange={(value) => onUpdateCue(cue.id, { captionText: value })}
-                  />
-                  <Input
-                    aria-label={`Spoken Khmer for cue ${cue.index + 1}`}
-                    value={cue.spokenText}
-                    disabled={cue.locked}
-                    onValueChange={(value) => onUpdateCue(cue.id, { spokenText: value })}
-                  />
-                </div>
-
-                <div className="kator-dubbing-cue-controls">
-                  {(() => {
-                    const origPlaying =
-                      playingAudition?.cueId === cue.id && playingAudition.source === 'original';
-                    const dubPlaying =
-                      playingAudition?.cueId === cue.id && playingAudition.source === 'dub';
-                    return (
-                      <>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-pressed={origPlaying}
-                          onClick={() => onAuditionCue(cue.id, 'original')}
-                        >
-                          {origPlaying ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
-                          <span>Original</span>
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-pressed={dubPlaying}
-                          onClick={() => onAuditionCue(cue.id, 'dub')}
-                        >
-                          {dubPlaying ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
-                          <span>Dub</span>
-                        </Button>
-                      </>
-                    );
-                  })()}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={cue.locked || isBusy}
-                    onClick={() => onRegenerateCue(cue.id)}
-                  >
-                    <RefreshIcon size={13} />
-                    <span>Regenerate</span>
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-pressed={cue.locked}
-                    onClick={() => onUpdateCue(cue.id, { locked: !cue.locked })}
-                  >
-                    {cue.locked ? <UnlockIcon size={13} /> : <LockIcon size={13} />}
-                    <span>{cue.locked ? 'Unlock' : 'Lock'}</span>
-                  </Button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </section>
+    </>
   );
 }

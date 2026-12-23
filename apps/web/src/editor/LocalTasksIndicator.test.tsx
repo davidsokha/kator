@@ -26,6 +26,14 @@ function response(...tasks: LocalTaskStatus[]): LocalTasksResponse {
 }
 
 describe('LocalTasksIndicator', () => {
+  it('shows a failed first status check even with no known tasks', async () => {
+    const api = { list: vi.fn().mockRejectedValue(new Error('offline')), cancel: vi.fn() };
+    render(<LocalTasksIndicator api={api} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Background tasks, status unavailable' }),
+    );
+    expect(screen.getByText(/Retrying automatically/)).toBeTruthy();
+  });
   it('shows real progress, dynamic ETA text, opens the popover, and cancels an active task', async () => {
     const running = task({
       progress: 0.4,

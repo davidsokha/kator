@@ -99,6 +99,19 @@ const ERROR_TEXT_KEYS: Readonly<Record<string, MessageKey>> = {
   SUBTITLE_STREAM_UNSUPPORTED: 'transcript.error.SUBTITLE_STREAM_UNSUPPORTED',
   SUBTITLE_EXTRACTION_FAILED: 'transcript.error.SUBTITLE_EXTRACTION_FAILED',
   SUBTITLE_EXTRACTION_TIMEOUT: 'transcript.error.SUBTITLE_EXTRACTION_TIMEOUT',
+  ASR_MODEL_NOT_INSTALLED: 'transcript.error.ASR_MODEL_NOT_INSTALLED',
+  ASR_SOURCE_UNSUPPORTED: 'transcript.error.ASR_SOURCE_UNSUPPORTED',
+  ASR_WORKER_UNAVAILABLE: 'transcript.error.ASR_WORKER_UNAVAILABLE',
+  ASR_QUEUE_FULL: 'transcript.error.ASR_QUEUE_FULL',
+  ASR_FAILED: 'transcript.error.ASR_FAILED',
+  ASR_TIMEOUT: 'transcript.error.ASR_TIMEOUT',
+  ASR_CANCELLED: 'transcript.error.ASR_CANCELLED',
+  ASR_INVALID_OUTPUT: 'transcript.error.ASR_INVALID_OUTPUT',
+  ASR_OUTPUT_UNRELIABLE: 'transcript.error.ASR_OUTPUT_UNRELIABLE',
+  ASR_SOURCE_CHANGED: 'transcript.error.ASR_SOURCE_CHANGED',
+  ASR_NO_CUES: 'transcript.error.ASR_NO_CUES',
+  ASR_RANGE_INVALID: 'transcript.error.ASR_RANGE_INVALID',
+  SERVER_UNREACHABLE: 'error.serverUnreachable',
   OCR_MODEL_NOT_INSTALLED: 'transcript.error.OCR_MODEL_NOT_INSTALLED',
   OCR_SOURCE_UNSUPPORTED: 'transcript.error.OCR_SOURCE_UNSUPPORTED',
   OCR_WORKER_UNAVAILABLE: 'transcript.error.OCR_WORKER_UNAVAILABLE',
@@ -208,8 +221,9 @@ function asrWorkerProblemText(problem: AsrReadiness['fast']['workerProblem']): s
     case 'ffmpeg-missing':
       return 'Needs FFmpeg, which isn’t available on this computer.';
     case 'sherpa-missing':
+      return 'The Fast speech engine is missing. Update or reinstall Kator.';
     case 'whisper-cli-missing':
-      return 'This speed isn’t set up on this computer yet. See Settings → Local AI.';
+      return 'The Whisper engine for Accurate transcription is missing.';
     case 'worker-missing':
     case null:
       return 'Speech transcription isn’t available on this computer.';
@@ -244,7 +258,16 @@ function asrModeReady(readiness: AsrReadiness | null, mode: AsrMode): boolean {
   return readiness === null || (readiness[mode].modelInstalled && readiness[mode].workerAvailable);
 }
 
+interface EngineActions {
+  readonly onRepairWhisper?: (() => Promise<void>) | undefined;
+  readonly onOpenModels?: (() => void) | undefined;
+  readonly onOpenUpdates?: (() => void) | undefined;
+}
+
 function ReadSubtitles({
+  onRepairWhisper,
+  onOpenModels,
+  onOpenUpdates,
   project,
   api,
   disabled,
@@ -270,7 +293,7 @@ function ReadSubtitles({
   readonly previewSeconds: number;
   readonly onAssetChange: (assetId: string) => void;
   readonly onAcquired: (transcriptId: string) => void;
-}) {
+} & EngineActions) {
   const { locale, t } = useI18n();
   const videos = project.media.filter((item) => item.kind !== 'image');
   const [tracks, setTracks] = useState<readonly SubtitleSource[] | null>(null);
@@ -287,6 +310,37 @@ function ReadSubtitles({
   );
   const [ocrCheckFailed, setOcrCheckFailed] = useState(false);
   const [asrReadiness, setAsrReadiness] = useState<AsrReadiness | null>(null);
+  const [retryCount, retry] = useState(0);
+  const [repairing, setRepairing] = useState(false);
+  const [repairFailed, setRepairFailed] = useState(false);
+  async function repairWhisper() {
+    if (!onRepairWhisper || repairing) return;
+    setRepairing(true);
+    setRepairFailed(false);
+    try {
+      await onRepairWhisper();
+      retry((n) => n + 1);
+    } catch {
+      setRepairFailed(true);
+    } finally {
+      setRepairing(false);
+    }
+  }
+  const retryButton = (
+    <Button size="sm" disabled={repairing} onClick={() => retry((n) => n + 1)}>
+      Retry
+    </Button>
+  );
+  const modelsButton = onOpenModels && (
+    <Button size="sm" onClick={onOpenModels}>
+      Open Local AI
+    </Button>
+  );
+  const updatesButton = onOpenUpdates && (
+    <Button size="sm" onClick={onOpenUpdates}>
+      Updates
+    </Button>
+  );
   const [asrCheckFailed, setAsrCheckFailed] = useState(false);
   const [asrMode, setAsrMode] = useState<AsrMode>('fast');
   const [asrLanguage, setAsrLanguage] = useState('auto');
@@ -306,6 +360,7 @@ function ReadSubtitles({
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleResult, setSampleResult] = useState<OcrSampleResult | null>(null);
   const [sampleError, setSampleError] = useState<string | null>(null);
+  const [progressUnavailable, setProgressUnavailable] = useState(false);
   const [ocrTask, setOcrTask] = useState<LocalTaskStatus | null>(null);
   const [ocrNowMs, setOcrNowMs] = useState(() => Date.now());
   // When transcription itself began, so its time estimate ignores the quick audio extraction.
@@ -315,6 +370,7 @@ function ReadSubtitles({
 
   useEffect(() => {
     if ((busy !== 'ocr' && busy !== 'asr' && !sampleBusy) || !api.tasks) {
+      setProgressUnavailable(false);
       setOcrTask(null);
       return;
     }
@@ -326,6 +382,7 @@ function ReadSubtitles({
       void listTasks()
         .then((response) => {
           if (stopped) return;
+          setProgressUnavailable(false);
           const active = response.tasks
             .filter(
               (item) =>
@@ -352,7 +409,10 @@ function ReadSubtitles({
           setOcrNowMs(Date.now());
         })
         .catch(() => {
-          if (!stopped) setOcrTask(null);
+          if (!stopped) {
+            setProgressUnavailable(true);
+            setOcrTask(null);
+          }
         })
         .finally(() => {
           if (!stopped) timer = window.setTimeout(poll, 250);
@@ -406,7 +466,7 @@ function ReadSubtitles({
     return () => {
       cancelled = true;
     };
-  }, [api, modelRevision]);
+  }, [api, modelRevision, retryCount]);
 
   useEffect(() => {
     if (!api.asrReadiness) {
@@ -430,7 +490,7 @@ function ReadSubtitles({
     return () => {
       cancelled = true;
     };
-  }, [api, modelRevision]);
+  }, [api, modelRevision, retryCount]);
 
   useEffect(() => {
     const mine = ++request.current;
@@ -688,11 +748,65 @@ function ReadSubtitles({
                   {asrWorkerProblemText(asrReadiness[asrMode].workerProblem)}
                 </p>
               ) : null}
+              {asrCheckFailed
+                ? retryButton
+                : kramaReady === false
+                  ? modelsButton
+                  : kramaReady === undefined &&
+                    asrReadiness &&
+                    (!asrReadiness[asrMode].modelInstalled
+                      ? modelsButton
+                      : !asrReadiness[asrMode].workerAvailable && (
+                          <>
+                            {asrReadiness[asrMode].workerProblem === 'whisper-cli-missing' &&
+                              (onRepairWhisper ? (
+                                <>
+                                  <p className="kator-inspector-hint" role="status">
+                                    {repairing
+                                      ? 'Downloading and verifying Whisper…'
+                                      : repairFailed
+                                        ? 'Repair failed. Check your connection, update Kator or reinstall it.'
+                                        : 'Repair downloads the matching engine from GitHub. Your media stays local.'}
+                                  </p>
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    disabled={repairing}
+                                    data-agent-confirm="Download and install Whisper from GitHub"
+                                    onClick={() => void repairWhisper()}
+                                  >
+                                    Repair Whisper
+                                  </Button>
+                                </>
+                              ) : (
+                                <p className="kator-inspector-hint">
+                                  {import.meta.env.DEV
+                                    ? 'Check desktop:dev for build progress. Retry when Whisper is ready.'
+                                    : 'Update or reinstall Kator on the computer running the server.'}
+                                </p>
+                              ))}
+                            <div className="kator-row">
+                              {retryButton}
+                              {updatesButton}
+                            </div>
+                          </>
+                        ))}
             </fieldset>
           ) : null}
 
           {captureMethod === 'ocr' ? (
             <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
+              {ocrCheckFailed
+                ? retryButton
+                : ocrReadiness &&
+                  (!ocrReadiness.modelInstalled
+                    ? modelsButton
+                    : !ocrReadiness.workerAvailable && (
+                        <div className="kator-row">
+                          {retryButton}
+                          {updatesButton}
+                        </div>
+                      ))}
               {ocrCheckFailed ? (
                 <p className="kator-inspector-hint" role="status">
                   {t('transcript.ocr.checkFailed')}
@@ -907,6 +1021,7 @@ function ReadSubtitles({
           {t('transcript.readingSubtitles')}
         </p>
       ) : null}
+      {progressUnavailable && <p role="status">Progress unavailable. Retrying automatically…</p>}
       {error && !picking ? <InlineError>{error}</InlineError> : null}
 
       <Modal
@@ -1079,13 +1194,15 @@ function CueRow({
 
 // ---------------------------------------------------------------------------------------------
 
-export interface TranscriptPanelProps {
+export interface TranscriptPanelProps extends EngineActions {
   readonly project: WorkspaceProjectView;
   readonly api: TranscriptApi;
   /** True while the project cannot be edited, for example during an agent run. */
   readonly disabled: boolean;
   readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
   /** Switches the right panel to the normal subtitle editor after adding. */
+  readonly preferredAssetId?: string | undefined;
+  readonly onDubTranscript?: ((clipId: string, transcriptId: string) => void) | undefined;
   readonly onOpenSubtitles?: (() => void) | undefined;
   /** Undo the accepted subtitle edit after adding. */
   readonly onUndo?: (() => void) | undefined;
@@ -1110,8 +1227,13 @@ export function TranscriptPanel({
   disabled,
   onSubmitEdit,
   onOpenSubtitles,
+  preferredAssetId,
+  onDubTranscript,
   onUndo,
   modelRevision = 0,
+  onRepairWhisper,
+  onOpenModels,
+  onOpenUpdates,
   ocrRegion: inputOcrRegion,
   onOcrRegionChange,
   ocrBoundaryActive = false,
@@ -1125,7 +1247,10 @@ export function TranscriptPanel({
   const videoAssets = project.media.filter((item) => item.kind !== 'image');
   const firstVideoId =
     (videoAssets.find((item) => item.kind === 'video') ?? videoAssets[0])?.id ?? '';
-  const [assetId, setAssetId] = useState(firstVideoId);
+  const [assetId, setAssetId] = useState(preferredAssetId ?? firstVideoId);
+  useEffect(() => {
+    if (preferredAssetId) setAssetId(preferredAssetId);
+  }, [preferredAssetId]);
   const selectedAssetId = videoAssets.some((item) => item.id === assetId) ? assetId : firstVideoId;
   useEffect(() => {
     if (selectedAssetId !== assetId) setAssetId(selectedAssetId);
@@ -1380,6 +1505,9 @@ export function TranscriptPanel({
           disabled={disabled}
           assetId={selectedAssetId}
           modelRevision={modelRevision}
+          onRepairWhisper={onRepairWhisper}
+          onOpenModels={onOpenModels}
+          onOpenUpdates={onOpenUpdates}
           ocrRegion={ocrRegion}
           onOcrRegionChange={setOcrRegion}
           ocrBoundaryActive={ocrBoundaryActive}
@@ -1535,6 +1663,19 @@ export function TranscriptPanel({
               <p className="kator-inspector-hint">{t('transcript.putVideoOnTimeline')}</p>
             ) : (
               <>
+                {onDubTranscript && chosenClips.size === 1 && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={disabled || applying}
+                    onClick={() => {
+                      const id = [...chosenClips][0];
+                      if (id && !saving.current) onDubTranscript(id, transcript.transcriptId);
+                    }}
+                  >
+                    {t('transcript.dub')}
+                  </Button>
+                )}
                 {densityWarning ? (
                   <Notice tone="warning">
                     {t('transcript.ocr.densityWarning', {

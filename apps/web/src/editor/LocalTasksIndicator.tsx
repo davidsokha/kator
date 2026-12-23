@@ -90,7 +90,13 @@ function taskDetail(task: LocalTaskStatus, nowMs: number): string {
  * the worker reports none, and cancellation for active tasks. It renders nothing when there is no
  * active or failed task to show.
  */
-export function LocalTasksIndicator({ api }: { readonly api?: LocalTasksApi | undefined }) {
+export function LocalTasksIndicator({
+  api,
+  onOpenDub,
+}: {
+  readonly onOpenDub?: (() => void) | undefined;
+  readonly api?: LocalTasksApi | undefined;
+}) {
   const [tasks, setTasks] = useState<readonly LocalTaskStatus[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
@@ -100,6 +106,7 @@ export function LocalTasksIndicator({ api }: { readonly api?: LocalTasksApi | un
 
   useEffect(() => {
     if (!api) {
+      setListError(false);
       setTasks([]);
       setOpen(false);
       return;
@@ -130,12 +137,13 @@ export function LocalTasksIndicator({ api }: { readonly api?: LocalTasksApi | un
 
   const visible = tasks.filter(isVisibleTask);
   const activeCount = visible.filter(isActiveTask).length;
+  const hasTasks = visible.length > 0 || !!onOpenDub || listError;
 
   useEffect(() => {
-    if (visible.length === 0 && open) setOpen(false);
-  }, [visible.length, open]);
+    if (!hasTasks && open) setOpen(false);
+  }, [hasTasks, open]);
 
-  if (!api || visible.length === 0) return null;
+  if (!hasTasks) return null;
 
   async function cancelTask(taskId: string): Promise<void> {
     if (!api || cancellingId) return;
@@ -151,20 +159,26 @@ export function LocalTasksIndicator({ api }: { readonly api?: LocalTasksApi | un
     }
   }
 
-  const triggerLabel =
-    activeCount > 0 ? (
-      <>
-        <AudioWaveformIcon size={14} />
-        <span>
-          Processing · {activeCount} {activeCount === 1 ? 'task' : 'tasks'}
-        </span>
-      </>
-    ) : (
-      <>
-        <AudioWaveformIcon size={14} />
-        <span>Task failed</span>
-      </>
-    );
+  const triggerLabel = listError ? (
+    <span>Task status unavailable</span>
+  ) : onOpenDub && activeCount === 0 ? (
+    <>
+      {' '}
+      <AudioWaveformIcon size={14} /> Dubbing{' '}
+    </>
+  ) : activeCount > 0 ? (
+    <>
+      <AudioWaveformIcon size={14} />
+      <span>
+        Processing · {activeCount} {activeCount === 1 ? 'task' : 'tasks'}
+      </span>
+    </>
+  ) : (
+    <>
+      <AudioWaveformIcon size={14} />
+      <span>Task failed</span>
+    </>
+  );
 
   return (
     <Popover
@@ -173,7 +187,13 @@ export function LocalTasksIndicator({ api }: { readonly api?: LocalTasksApi | un
       onOpenChange={setOpen}
       triggerLabel={triggerLabel}
       triggerAriaLabel={
-        activeCount > 0 ? `Background tasks, ${activeCount} active` : 'Background tasks, 1 failed'
+        listError
+          ? 'Background tasks, status unavailable'
+          : onOpenDub && activeCount === 0
+            ? 'Background tasks, dubbing'
+            : activeCount > 0
+              ? `Background tasks, ${activeCount} active`
+              : 'Background tasks, 1 failed'
       }
       triggerTitle="Show background tasks"
       triggerClassName="kator-local-tasks__trigger"
@@ -187,9 +207,21 @@ export function LocalTasksIndicator({ api }: { readonly api?: LocalTasksApi | un
           <strong>Background tasks</strong>
           <span className="kator-muted">Editing stays available</span>
         </div>
+        {onOpenDub && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setOpen(false);
+              onOpenDub();
+            }}
+          >
+            Return to active dub
+          </Button>
+        )}
         {listError ? (
           <p className="kator-local-tasks__message" role="status">
-            Task status is temporarily unavailable.
+            Task status is temporarily unavailable. Retrying automatically…
           </p>
         ) : null}
         {cancelError ? (

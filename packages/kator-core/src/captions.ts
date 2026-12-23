@@ -137,7 +137,11 @@ export function normalizeSpeaker(raw: string): string | undefined {
 const CUE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 
 export function validateCaptionCue(raw: unknown): CaptionCue {
-  const value = exactKeys(raw, ['clipId', 'startMs', 'endMs', 'text', 'speaker'], 'caption cue');
+  const value = exactKeys(
+    raw,
+    ['clipId', 'startMs', 'endMs', 'text', 'speaker', 'originalText', 'translatedText'],
+    'caption cue',
+  );
   const { clipId, startMs, endMs, text, speaker } = value;
   if (typeof clipId !== 'string' || !CUE_ID_RE.test(clipId)) reject('Invalid caption clip ID');
   if (!Number.isInteger(startMs) || !Number.isInteger(endMs)) {
@@ -157,6 +161,13 @@ export function validateCaptionCue(raw: unknown): CaptionCue {
   if (speaker !== undefined && typeof speaker !== 'string') {
     reject(`Caption "${clipId}" has an invalid speaker`);
   }
+  const { originalText, translatedText } = value;
+  if (originalText !== undefined && translatedText !== undefined)
+    reject('Only one inactive subtitle version is allowed');
+  for (const other of [originalText, translatedText]) {
+    if (other !== undefined && (typeof other !== 'string' || captionTextProblem(other)))
+      reject('Invalid alternate subtitle text');
+  }
   const name = speaker === undefined ? undefined : normalizeSpeaker(speaker);
   if (name && [...name].length > MAX_SPEAKER_CHARS) {
     reject(`A speaker name can hold at most ${String(MAX_SPEAKER_CHARS)} characters`);
@@ -166,6 +177,12 @@ export function validateCaptionCue(raw: unknown): CaptionCue {
     startMs: start,
     endMs: end,
     text: normalizeCaptionText(text),
+    ...(typeof originalText === 'string'
+      ? { originalText: normalizeCaptionText(originalText) }
+      : {}),
+    ...(typeof translatedText === 'string'
+      ? { translatedText: normalizeCaptionText(translatedText) }
+      : {}),
     ...(name ? { speaker: name } : {}),
   };
 }
@@ -214,6 +231,8 @@ export function captionCueToClip(cue: CaptionCue): ParsedClip {
     disabled: false,
     attrs: {
       [CAPTION_TEXT_ATTR]: cue.text,
+      ...(cue.originalText ? { 'data-kator-original': cue.originalText } : {}),
+      ...(cue.translatedText ? { 'data-kator-translated': cue.translatedText } : {}),
       ...(cue.speaker ? { [CAPTION_SPEAKER_ATTR]: cue.speaker } : {}),
     },
   };
@@ -223,11 +242,15 @@ export function clipToCaptionCue(clip: ParsedClip): CaptionCue {
   const startMs = Math.round(rationalTimeToSeconds(clip.at) * 1000);
   const duration = rationalTimeToSeconds(clip.sourceOut) - rationalTimeToSeconds(clip.sourceIn);
   const speaker = clip.attrs[CAPTION_SPEAKER_ATTR];
+  const originalText = clip.attrs['data-kator-original'];
+  const translatedText = clip.attrs['data-kator-translated'];
   return {
     clipId: clip.id,
     startMs,
     endMs: startMs + Math.round(duration * 1000),
     text: String(clip.attrs[CAPTION_TEXT_ATTR] ?? ''),
+    ...(typeof originalText === 'string' ? { originalText } : {}),
+    ...(typeof translatedText === 'string' ? { translatedText } : {}),
     ...(typeof speaker === 'string' && speaker ? { speaker } : {}),
   };
 }

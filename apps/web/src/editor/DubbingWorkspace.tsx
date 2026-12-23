@@ -7,8 +7,9 @@ import type {
   UserVoicePreset,
   KhmerVoicePreset,
 } from '@kator/contracts';
+import { Button } from '../ui/primitives.js';
 import { DubFailure, DubbingClient } from './dubbing-client.js';
-import { DubbingPanel, type DubbingPanelView } from './DubbingPanel.js';
+import { VoiceLibrary, DubbingPanel, type DubbingPanelView } from './DubbingPanel.js';
 
 // Keep identifiers only, scoped to the current server connection and project.
 const runningStages = new Set<DubbingSession['stage']>([
@@ -21,6 +22,9 @@ const runningStages = new Set<DubbingSession['stage']>([
 const recentSessions = new WeakMap<DubbingClient, Map<string, string>>();
 
 export interface DubbingWorkspaceProps {
+  readonly target?: import('@kator/contracts').DubTarget | undefined;
+  readonly onSourceChange?: ((value: string) => void) | undefined;
+  readonly onBusyChange?: (busy: boolean) => void;
   readonly projectId?: string;
   readonly onOpenAgentSettings?: (() => void) | undefined;
   readonly translationPicker?: import('./use-translation-model.js').TranslationModel;
@@ -38,6 +42,8 @@ export interface DubbingWorkspaceProps {
 
 export function formatDubbingErrorMessage(code: string): string {
   switch (code) {
+    case 'DUBBING_SOURCE_CHANGED':
+      return 'The source changed. Reopen Dub and choose the current text.';
     case 'DUBBING_INTERRUPTED':
       return 'Dubbing paused when Kator closed. Resume from the last saved step.';
     case 'DUBBING_MISSING_AUDIO':
@@ -59,6 +65,21 @@ export function formatDubbingErrorMessage(code: string): string {
       return 'Could not reach the translation provider. Your transcript is saved locally — check your connection or switch models, then click Retry translation.';
     case 'DUBBING_SPEECH_FAILED':
       return 'Some lines could not be voiced. Retry to generate only the missing lines.';
+    case 'SERVER_UNREACHABLE':
+    case 'INVALID_RESPONSE':
+      return 'Kator’s local server is not responding. Restart Kator, then resume from the last saved step.';
+    case 'ASR_OUTPUT_UNRELIABLE':
+      return 'The speech model could not understand this clip. Transcribe it with the spoken language selected, or add subtitles, then dub from that text.';
+    case 'ASR_MODEL_NOT_INSTALLED':
+      return 'The speech model is not installed. Download it in Settings → Local AI, then try again.';
+    case 'ASR_WORKER_UNAVAILABLE':
+      return 'The speech engine is missing. Repair it from Transcript, then try again.';
+    case 'DUBBING_CANCEL_FAILED':
+      return 'Could not cancel dubbing. Check progress and try again.';
+    case 'DUBBING_PLAY_FAILED':
+      return 'Could not play the preview. Check audio output and try again.';
+    case 'DUBBING_VOICES_FAILED':
+      return 'Could not load saved voices. Reopen Voices to retry.';
     case 'DUBBING_AUDIO_NOT_FOUND':
       return 'Could not load the audio preview.';
     case 'DUBBING_BUSY':
@@ -115,6 +136,9 @@ export function DubbingWorkspace({
   translationPicker,
   assetId,
   projectId,
+  target,
+  onSourceChange,
+  onBusyChange,
   view = 'all',
   onOpenVoices,
   onInstallModel,
@@ -124,7 +148,9 @@ export function DubbingWorkspace({
   isPreviewPlaying,
   onStaged,
 }: DubbingWorkspaceProps) {
-  const sessionKey = JSON.stringify([projectId, assetId]);
+  const sessionKey = JSON.stringify([projectId, assetId, target]);
+  const targetRef = useRef(target);
+  targetRef.current = target;
   const [selection, setSelection] = useState<{
     id: string;
     quality: import('@kator/contracts').DubQuality;
@@ -145,7 +171,9 @@ export function DubbingWorkspace({
           setUserPresets(res.userPresets);
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (active) setError('DUBBING_VOICES_FAILED');
+      });
     return () => {
       active = false;
     };
@@ -154,16 +182,23 @@ export function DubbingWorkspace({
   useEffect(() => {
     let active = true;
     setError(null);
+    if (!assetId) return;
     const restore = async () => {
       const prior = recentSessions.get(client)?.get(sessionKey);
-      if (prior) {
+      if (prior && !targetRef.current) {
         try {
           return await client.getSession(prior);
         } catch (err) {
           if (!(err instanceof Error) || err.message !== 'DUBBING_SESSION_NOT_FOUND') throw err;
         }
       }
-      return client.createSession({ assetId, mode: 'auto', targetLanguage: 'km', resume: true });
+      return client.createSession({
+        assetId,
+        target: targetRef.current,
+        mode: 'auto',
+        targetLanguage: 'km',
+        resume: true,
+      });
     };
     void restore()
       .then((created) => {
@@ -184,7 +219,7 @@ export function DubbingWorkspace({
   }, [client, assetId, sessionKey]);
 
   useEffect(() => {
-    if (!session || session.assetId !== assetId) return;
+    if (!session || targetRef.current || session.assetId !== assetId) return;
     let ids = recentSessions.get(client);
     if (!ids) {
       ids = new Map();
@@ -196,14 +231,19 @@ export function DubbingWorkspace({
   const handleModeChange = useCallback(
     (mode: DubbingMode) => {
       void client
-        .createSession({ assetId, mode, targetLanguage: 'km' })
+        .createSession({ assetId, target: targetRef.current, mode, targetLanguage: 'km' })
         .then(setSession)
         .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
     },
     [client, assetId],
   );
 
+  const [pollFailed, setPollFailed] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
+  useEffect(() => {
+    onBusyChange?.(!!pending);
+    return () => onBusyChange?.(false);
+  }, [pending, onBusyChange]);
   const [snapshot, setSnapshot] = useState<DubbingSession | null>(null);
   const [mix, setMix] = useState<string | null>(null);
   const mixId = session?.mixAvailable && !pending ? session.sessionId : null;
@@ -236,6 +276,7 @@ export function DubbingWorkspace({
       try {
         const current = await client.getSession(pending);
         if (!active) return;
+        setPollFailed(false);
         if (session && runningStages.has(session.stage) && !runningStages.has(current.stage)) {
           setSession(current);
           setError(current.errorCode);
@@ -245,7 +286,7 @@ export function DubbingWorkspace({
         setSnapshot(current);
         setStep(current.stage);
       } catch {
-        // The generation response remains authoritative if a status read fails.
+        if (active) setPollFailed(true);
       }
       if (active) timer = setTimeout(poll, 1500);
     };
@@ -297,7 +338,7 @@ export function DubbingWorkspace({
     void client
       .cancel(session.sessionId)
       .then(setSession)
-      .catch(() => undefined);
+      .catch(() => setError('DUBBING_CANCEL_FAILED'));
   }, [client, session]);
 
   const [playingAudition, setPlayingAudition] = useState<{
@@ -347,7 +388,10 @@ export function DubbingWorkspace({
       }
       stopAudition();
       if (source === 'original') {
-        onSeekOriginal?.(cue.startMs / 1000);
+        const offset =
+          (session.placement?.atMs ?? 0) -
+          (session.target?.source === 'speech' ? (session.placement?.inMs ?? 0) : 0);
+        onSeekOriginal?.((cue.startMs + offset) / 1000);
         setPlayingAudition({ cueId, source: 'original' });
         return;
       }
@@ -378,6 +422,7 @@ export function DubbingWorkspace({
           void audio.play().catch(() => {
             if (auditionRef.current?.audio === audio) {
               stopAudition();
+              setError('DUBBING_PLAY_FAILED');
             }
           });
         })
@@ -497,6 +542,7 @@ export function DubbingWorkspace({
           void audio.play().catch(() => {
             if (auditionRef.current?.audio === audio) {
               stopAudition();
+              setError('DUBBING_PLAY_FAILED');
               setPreviewingVoiceId(null);
             }
           });
@@ -523,11 +569,30 @@ export function DubbingWorkspace({
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   }, [client, session, onStaged]);
 
+  if (view === 'voices')
+    return (
+      <div className="kator-dubbing-panel">
+        {error && <div role="alert">{formatDubbingErrorMessage(error)}</div>}
+        <VoiceLibrary
+          userPresets={userPresets}
+          builtinPresets={builtinPresets}
+          onCreateUserVoice={handleCreateUserVoice}
+          onDeleteUserVoice={handleDeleteUserVoice}
+          onPreviewUserVoice={handlePreviewUserVoice}
+          previewingVoiceId={previewingVoiceId}
+        />
+      </div>
+    );
   if (!session) {
     if (error) {
       return (
         <div role="alert" className="kator-dubbing-error">
           {formatDubbingErrorMessage(error)}
+          {onSourceChange && target && target.source !== 'auto' && (
+            <Button size="sm" variant="secondary" onClick={() => onSourceChange('auto')}>
+              Choose another source
+            </Button>
+          )}
         </div>
       );
     }
@@ -541,7 +606,8 @@ export function DubbingWorkspace({
           <span>{formatDubbingErrorMessage(error)}</span>
         </div>
       ) : null}
-      {mix && view !== 'voices' ? (
+      {pending && pollFailed && <p role="status">Progress unavailable. Retrying automatically…</p>}
+      {mix ? (
         <audio className="kator-dubbing-mix" controls aria-label="Khmer dub preview" src={mix} />
       ) : null}
       <DubbingPanel
@@ -549,6 +615,7 @@ export function DubbingWorkspace({
         onOpenAgentSettings={onOpenAgentSettings}
         translationPicker={translationPicker}
         session={session}
+        onSourceChange={onSourceChange}
         pendingStep={pending ? step : null}
         view={view}
         onOpenVoices={onOpenVoices}

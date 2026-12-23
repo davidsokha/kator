@@ -4390,3 +4390,30 @@
   z-index: 12;
   pointer-events: none;
 }
+
+.kator-translation-review {
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.kator-translation-review > div {
+  padding-block: 0.35rem;
+}
+
+.kator-error-notices {
+  position: fixed;
+  bottom: var(--kator-space-4);
+  left: 50%;
+  z-index: var(--kator-z-toast);
+  display: grid;
+  gap: var(--kator-space-2);
+  width: min(480px, calc(100vw - 2 * var(--kator-space-4)));
+  transform: translateX(-50%);
+}
+
+.kator-crash {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+}

@@ -684,6 +684,11 @@ describe('SettingsDialog Local AI model management', () => {
     const bar = screen.getByRole('progressbar', { name: 'Downloading Krama INT8', hidden: true });
     expect(bar.getAttribute('aria-valuenow')).toBe('25');
 
+    // A cancel that fails says so and leaves Cancel usable.
+    cancelDownload.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }));
+    expect(await screen.findByRole('alert', { hidden: true })).toBeTruthy();
+
     fireEvent.click(screen.getByRole('button', { name: 'Cancel', hidden: true }));
     await waitFor(() => expect(cancelDownload).toHaveBeenCalledWith('krama-km'));
     expect(screen.getByRole('button', { name: 'Cancelling…', hidden: true })).toBeTruthy();

@@ -52,7 +52,11 @@ export async function invokeDesktop<T>(
 }
 
 /** Media files dropped on the desktop window, as paths the shell has granted. Returns a stop. */
-export function onNativeDrop(handler: (paths: readonly string[]) => void): () => void {
+export function onNativeDrop(
+  handler: (paths: readonly string[]) => void,
+  /** The shell saw a drop but could not grant any of its files. */
+  onRefused: () => void,
+): () => void {
   const bridge = getDesktopBridge();
   if (!bridge) return () => {};
   let disposed = false;
@@ -62,7 +66,9 @@ export function onNativeDrop(handler: (paths: readonly string[]) => void): () =>
       const paths = Array.isArray(event.payload)
         ? event.payload.filter((item) => typeof item === 'string')
         : [];
-      if (!disposed && paths.length > 0) handler(paths);
+      if (disposed) return;
+      if (paths.length > 0) handler(paths);
+      else onRefused();
     })
     .then((stop) => {
       if (disposed) stop();

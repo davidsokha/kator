@@ -121,6 +121,17 @@ async function resolveInstalledAsrModel(
   };
 }
 
+/**
+ * Speech models can get stuck repeating one fragment on speech they do not know (Whisper on Khmer)
+ * and still exit successfully. True when such loops make up most of the text.
+ */
+export function isRepetitionLoop(texts: readonly string[]): boolean {
+  const text = texts.join('').replace(/\s+/g, '');
+  if (text.length < 30) return false;
+  const looped = [...text.matchAll(/(.{1,40}?)\1{9,}/gsu)].reduce((sum, m) => sum + m[0].length, 0);
+  return looped / text.length > 0.6;
+}
+
 /** Whether the verified ASR model for a mode is installed and owned; never exposes file paths. */
 export async function asrModelAvailable(
   models: LocalModelManager,
@@ -177,6 +188,7 @@ export async function acquireAsrTranscript(input: {
   }
 
   let committedTranscript: SourceTranscript | null = null;
+  let unreliable = false;
   let handle;
   try {
     handle = input.tasks.submitAsr({
@@ -189,6 +201,10 @@ export async function acquireAsrTranscript(input: {
       model,
       confirmOutput: async (output) => {
         if (output.segments.length === 0) return 'LOCAL_TASK_EMPTY_OUTPUT';
+        if (isRepetitionLoop(output.segments.map((segment) => segment.text))) {
+          unreliable = true;
+          return 'LOCAL_TASK_INVALID_OUTPUT';
+        }
         let currentStat: fs.Stats;
         try {
           currentStat = fs.statSync(input.asset.locator);
@@ -261,6 +277,7 @@ export async function acquireAsrTranscript(input: {
   }
 
   const outcome = await handle.settled;
+  if (unreliable) throw new SubtitleAcquisitionError('ASR_OUTPUT_UNRELIABLE');
   if (!outcome.ok) {
     throw new SubtitleAcquisitionError(taskErrorCode(outcome.errorCode));
   }

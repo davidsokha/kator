@@ -214,6 +214,8 @@ function diffCaptions(
       prev.text !== cue.text ||
       prev.startMs !== cue.startMs ||
       prev.endMs !== cue.endMs ||
+      prev.originalText !== cue.originalText ||
+      prev.translatedText !== cue.translatedText ||
       prev.speaker !== cue.speaker
     ) {
       changes.push({ clipId, before: prev, after: cue });

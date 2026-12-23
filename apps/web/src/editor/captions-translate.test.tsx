@@ -15,6 +15,8 @@ function makeProject(
     endMs: number;
     text: string;
     speaker?: string;
+    originalText?: string;
+    translatedText?: string;
   }[],
 ): WorkspaceProjectView {
   return {
@@ -48,6 +50,8 @@ function makeProject(
       missing: false,
       caption: {
         text: cue.text,
+        ...(cue.originalText ? { originalText: cue.originalText } : {}),
+        ...(cue.translatedText ? { translatedText: cue.translatedText } : {}),
         startMs: cue.startMs,
         endMs: cue.endMs,
         ...(cue.speaker ? { speaker: cue.speaker } : {}),
@@ -57,7 +61,63 @@ function makeProject(
 }
 
 describe('one-click subtitle translation', () => {
-  it('translates English lines to Khmer in one click and preserves IDs, times, and speakers', async () => {
+  it('switches both ways offline, preserving edits, speakers and untranslated lines', async () => {
+    const submit = vi.fn().mockResolvedValue(undefined);
+    const translate = vi.fn().mockResolvedValue({
+      targetLanguage: 'km',
+      model: 'test',
+      cues: [{ id: 'c2', text: 'សួស្តី' }],
+    });
+    const renderPanel = (project: WorkspaceProjectView) => (
+      <I18nProvider locale="en">
+        <CaptionsPanel
+          project={project}
+          playheadSeconds={0}
+          mediaEndSeconds={10}
+          selectedClipIds={[]}
+          disabled={false}
+          table
+          onSeekSeconds={vi.fn()}
+          onPlayLine={vi.fn()}
+          onSelectClip={vi.fn()}
+          onDraft={vi.fn()}
+          onSubmitEdit={submit}
+          onTranslate={translate}
+        />
+      </I18nProvider>
+    );
+    const first = {
+      clipId: 'c1',
+      startMs: 0,
+      endMs: 1000,
+      text: 'សួស្តី',
+      originalText: 'Hello',
+      speaker: 'A',
+    };
+    const second = { clipId: 'c2', startMs: 1200, endMs: 2000, text: 'Untranslated' };
+    const view = render(renderPanel(makeProject([first, second])));
+    const original = screen.getByRole('button', { name: 'Original' });
+    expect(original.closest('[data-agent-confirm]')).toBeTruthy();
+    fireEvent.click(original);
+    const cues = submit.mock.calls[0]![0].commands[0].cues;
+    expect(cues).toEqual([
+      { clipId: 'c1', startMs: 0, endMs: 1000, text: 'Hello', translatedText: 'សួស្តី', speaker: 'A' },
+      second,
+    ]);
+    view.rerender(renderPanel(makeProject([{ ...cues[0], text: 'Hi' }, second])));
+    fireEvent.click(screen.getByRole('button', { name: 'Translated' }));
+    expect(submit.mock.calls[1]![0].commands[0].cues).toEqual([
+      { ...first, originalText: 'Hi' },
+      second,
+    ]);
+    expect(translate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
+    expect(translate.mock.calls[0]![0].cues).toEqual([
+      { id: 'c2', startMs: 1200, endMs: 2000, text: 'Untranslated' },
+    ]);
+    await screen.findByRole('button', { name: 'Apply translation' });
+  });
+  it('translates English lines to Khmer after review and preserves IDs, times, and speakers', async () => {
     const onSubmitEdit = vi.fn().mockResolvedValue(undefined);
     const onTranslate = vi.fn().mockResolvedValue({
       targetLanguage: 'km' as const,
@@ -98,6 +158,9 @@ describe('one-click subtitle translation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Translate to Khmer' }));
 
+    const apply = await screen.findByRole('button', { name: 'Apply translation' });
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+    fireEvent.click(apply);
     await waitFor(() => expect(onSubmitEdit).toHaveBeenCalledTimes(1));
     expect(onTranslate).toHaveBeenCalledWith(
       {
@@ -119,6 +182,7 @@ describe('one-click subtitle translation', () => {
           clipId: 'c1',
           startMs: 0,
           endMs: 2000,
+          originalText: 'The king had three daughters.',
           text: 'ព្រះរាជាមានបុត្រីបីអង្គ។',
           speaker: 'Narrator',
         },

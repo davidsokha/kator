@@ -255,6 +255,20 @@ describe('ducking', () => {
 });
 
 describe('captions', () => {
+  it('round trips both subtitle versions and rejects ambiguous or invalid alternatives', () => {
+    const original = 'Original "A" & <B>\nline two';
+    const translated = 'សួស្តី';
+    const shown = { ...cue('cap-1', 0, 1000, translated), originalText: original };
+    const hidden = { ...cue('cap-1', 0, 1000, original), translatedText: translated };
+    const html = run(base, [setCaptions([shown])]).nextHtml;
+    expect(captionTrackCues(findCaptionTrack(parseFilmComposition(html))!)).toEqual([shown]);
+    const swapped = run(html, [setCaptions([hidden])]).nextHtml;
+    expect(captionTrackCues(findCaptionTrack(parseFilmComposition(swapped))!)).toEqual([hidden]);
+    const both = { ...shown, translatedText: translated };
+    expect(() => run(html, [setCaptions([both])])).toThrow();
+    const empty = { ...shown, originalText: '  ' };
+    expect(() => run(html, [setCaptions([empty])])).toThrow();
+  });
   it('stores multi-line Khmer text in film.html and reads it back unchanged', () => {
     const text = 'ខ្ញុំស្រឡាញ់អ្នក\n"EP 1" & <more>';
     const out = run(base, [setCaptions([cue('cap-1', 500, 2000, text)])]);

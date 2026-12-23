@@ -90,6 +90,8 @@ pub fn run() {
             window::window_close,
             window::window_set_background_color,
             updater::update_status,
+            updater::repair_voice_engine,
+            updater::repair_whisper_engine,
             updater::update_check,
             updater::update_download,
             updater::update_cancel,
@@ -139,11 +141,10 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             WindowEvent::Destroyed => stop_supervisor(window.app_handle()),
             WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
-                if let Ok(granted) = native::register_dropped_paths(window.app_handle(), paths)
-                    && !granted.is_empty()
-                {
-                    let _ = window.emit("kator://native-drop", granted);
-                }
+                // An empty list tells the editor that the drop could not be used.
+                let granted =
+                    native::register_dropped_paths(window.app_handle(), paths).unwrap_or_default();
+                let _ = window.emit("kator://native-drop", granted);
             }
             _ => {}
         })

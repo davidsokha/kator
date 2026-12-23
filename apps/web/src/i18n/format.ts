@@ -1,3 +1,4 @@
+import { segmentKhmerGraphemes } from '@kator/core';
 import { intlLocaleTag, type SupportedLocale } from './locale.js';
 
 const pluralRulesCache = new Map<SupportedLocale, Intl.PluralRules>();
@@ -79,30 +80,13 @@ export function formatLocalizedDuration(
 }
 
 /**
- * Truncates text at grapheme cluster boundaries (`Intl.Segmenter`) so Khmer subscripts and
- * combining vowels are never sliced in half.
+ * Truncates text at grapheme cluster boundaries so Khmer subscripts and combining vowels are never
+ * sliced in half. `Intl.Segmenter` alone splits after a coeng in runtimes with older Unicode data.
  */
-export function truncateGraphemes(
-  text: string,
-  maxGraphemes: number,
-  locale: SupportedLocale = 'en',
-): string {
+export function truncateGraphemes(text: string, maxGraphemes: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   if (maxGraphemes <= 0) return '';
-  const SegmenterCtor = (
-    Intl as unknown as {
-      Segmenter?: new (
-        loc: string,
-        opts: { granularity: 'grapheme' },
-      ) => { segment(s: string): Iterable<{ segment: string }> };
-    }
-  ).Segmenter;
-  const graphemes = SegmenterCtor
-    ? Array.from(
-        new SegmenterCtor(locale, { granularity: 'grapheme' }).segment(flat),
-        (s) => s.segment,
-      )
-    : Array.from(flat);
+  const graphemes = segmentKhmerGraphemes(flat);
   if (graphemes.length <= maxGraphemes) return flat;
   const keep = Math.max(0, maxGraphemes - 1);
   return `${graphemes.slice(0, keep).join('')}…`;
