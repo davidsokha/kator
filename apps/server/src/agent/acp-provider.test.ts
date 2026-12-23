@@ -21,7 +21,11 @@ function writeFakeAcpAgent(dir: string, scriptBody: string): string {
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
-    fs.rmSync(dir, { recursive: true, force: true });
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {
+      // Best-effort temp cleanup on Windows.
+    }
   }
 });
 

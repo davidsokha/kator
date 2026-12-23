@@ -540,8 +540,8 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
     settled = true;
     clearTimeout(timeoutHandle);
     options.signal.removeEventListener('abort', onAbort);
-    if (child.exitCode === null && !child.killed && child.pid) {
-      void terminateProcessGroup(child.pid, 0);
+    if (child.exitCode === null && !child.killed) {
+      await shutdownChild(false);
     }
   }
 }
