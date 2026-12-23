@@ -53,7 +53,9 @@ const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const packageScript = path.join(scriptsDir, 'package-runtime.mjs');
 
 function scratch(t) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-packaging-test-'));
+  const directory = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'kator-packaging-test-')),
+  );
   t.after(() => {
     fs.rmSync(directory, { recursive: true, force: true });
   });
