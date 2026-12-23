@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { MockProviderAdapter } from './agent/mock-adapter.js';
 import { SessionManager } from './agent/session-manager.js';
@@ -507,12 +507,22 @@ suite('proxy preparation with real FFmpeg', () => {
     expect(manager.leaseReadyProxy(requestA)).toBeNull();
     expect(fs.readdirSync(cacheDir).filter((f) => f.includes('.tmp.'))).toEqual([]);
     const states = new Set<string>();
+    // Recorded where it is reported: a fast encode can report once and finish between two polls.
     const progress: number[] = [];
+    const build = manager.ensureProxy.bind(manager);
+    vi.spyOn(manager, 'ensureProxy').mockImplementation((input) =>
+      build({
+        ...input,
+        onProgress: (fraction) => {
+          progress.push(fraction);
+          input.onProgress?.(fraction);
+        },
+      }),
+    );
     preparations.prepare(requestA);
     for (let i = 0; i < 8000; i += 1) {
       const status = preparations.status(requestA);
       states.add(status.state);
-      if (status.progress !== null) progress.push(status.progress);
       // Ready is only ever reported for a file that exists.
       if (status.state === 'ready') {
         expect(manager.peekProxy(requestA)).not.toBeNull();
