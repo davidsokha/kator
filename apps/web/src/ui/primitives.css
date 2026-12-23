@@ -229,12 +229,16 @@ a.kator-btn {
 }
 
 .kator-btn:focus-visible,
-.kator-tab:focus-visible,
+.kator-tab:focus-visible {
+  outline: 2px solid var(--kator-focus-ring);
+  outline-offset: var(--kator-focus-offset);
+}
+
 .kator-input:focus-visible,
 .kator-textarea:focus-visible,
 .kator-select:focus-visible {
   outline: 2px solid var(--kator-focus-ring);
-  outline-offset: var(--kator-focus-offset);
+  outline-offset: var(--kator-field-focus-offset);
 }
 
 .kator-panel-header {
@@ -622,6 +626,7 @@ a.kator-btn {
 
 .kator-input[aria-invalid='true'] {
   border-color: var(--kator-status-danger-border);
+  outline-color: var(--kator-status-danger-border);
 }
 
 .kator-input::placeholder {
@@ -725,7 +730,7 @@ a.kator-btn {
 
 .kator-number-input:focus-within {
   outline: 2px solid var(--kator-focus-ring);
-  outline-offset: var(--kator-focus-offset);
+  outline-offset: var(--kator-field-focus-offset);
 }
 
 .kator-number-input__control {
@@ -848,7 +853,7 @@ a.kator-btn {
 
 .kator-select-trigger:focus-visible {
   outline: 2px solid var(--kator-focus-ring);
-  outline-offset: var(--kator-focus-offset);
+  outline-offset: var(--kator-field-focus-offset);
 }
 
 .kator-select-trigger:disabled {
@@ -1194,10 +1199,12 @@ a.kator-btn {
 
 .kator-field-box:focus-within {
   outline: 2px solid var(--kator-focus-ring);
+  outline-offset: var(--kator-field-focus-offset);
 }
 
 .kator-field-box:has([aria-invalid='true']) {
   border-color: var(--kator-status-danger-border);
+  outline-color: var(--kator-status-danger-border);
 }
 
 .kator-field-box:has(:disabled) {

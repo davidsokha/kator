@@ -13,6 +13,7 @@ Download the [Windows x64 alpha installer](https://github.com/davidsokha/kator/r
 1. Create a project and drag in your media.
 2. In **Settings → Local AI**, install Krama for Khmer transcription or VoxPocket or VoxCPM2 for speech synthesis.
 3. Use **Transcript** for captions, **Speak** for narration or **Dub** for a Khmer audio track.
+4. Choose **Export** to save an MP4. In source builds, **Split into parts** saves a long video as numbered files of 1, 5 or 10 minutes, or a length you choose.
 
 In source builds, switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Approve audio in **Review**.
 

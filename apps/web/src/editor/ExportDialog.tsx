@@ -1,5 +1,11 @@
 import { useId, useState } from 'react';
-import { secondsToRationalTime } from '@kator/core';
+import {
+  EXPORT_PARTS_MAX,
+  EXPORT_PART_MIN_SECONDS,
+  planExportParts,
+  type ExportPartRange,
+  secondsToRationalTime,
+} from '@kator/core';
 import type { ExportRange } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
 import { translate, type SupportedLocale, useI18n } from '../i18n/index.js';
@@ -22,6 +28,10 @@ export interface ExportState {
   readonly status: 'idle' | 'running' | 'completed' | 'cancelled' | 'failed';
   readonly progress: number;
   readonly outputPath?: string | undefined;
+  /** Every file of a split export; `outputPath` is the first. */
+  readonly outputPaths?: readonly string[] | undefined;
+  readonly partCount?: number | undefined;
+  readonly currentPart?: number | undefined;
   readonly error?: string | undefined;
   /** Signed URL of the finished file. */
   readonly fileUrl?: string | undefined;
@@ -32,6 +42,8 @@ export interface ExportOptions {
   /** User-chosen save folder; omitted to use the project's default exports folder. */
   readonly outputDirectory?: string | undefined;
   readonly range?: ExportRange | undefined;
+  /** Saves consecutive files of this many seconds. */
+  readonly splitSec?: number | undefined;
 }
 
 export interface ExportDialogProps {
@@ -93,6 +105,24 @@ export function exportFilename(raw: string): string | null {
   return name ? `${name.slice(0, 100)}.mp4` : null;
 }
 
+/** A part length: a plain number is minutes (`7.5`), a colon makes it a time (`7:30`). */
+export function parsePartLength(text: string): number | null {
+  const value = text.trim();
+  if (value.includes(':')) return parseClock(value);
+  return /^\d+(?:[.,]\d+)?$/.test(value) ? Number(value.replace(',', '.')) * 60 : null;
+}
+
+/** A part's length to the second: `5:00`, `1:05:00`. */
+function formatPartLength(seconds: number): string {
+  const total = Math.max(1, Math.round(seconds));
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  return `${hours ? `${String(hours)}:${pad(minutes)}` : String(minutes)}:${pad(total % 60)}`;
+}
+
+const PART_MINUTES = ['1', '5', '10'] as const;
+
 /** A server error code as a sentence that says what to do; the code stays for a bug report. */
 export function exportErrorText(error: string | undefined, locale: SupportedLocale = 'en'): string {
   const code = error ?? '';
@@ -104,6 +134,7 @@ export function exportErrorText(error: string | undefined, locale: SupportedLoca
     ['EXPORT_ALREADY_RUNNING', 'export.error.EXPORT_ALREADY_RUNNING'],
     ['STALE_REVISION', 'export.error.STALE_REVISION'],
     ['ORIGINAL_MEDIA_', 'export.error.ORIGINAL_MEDIA_'],
+    ['EXPORT_SPLIT_TOO_MANY_PARTS', 'export.error.EXPORT_SPLIT_TOO_MANY_PARTS'],
     ['EXPORT_OUTPUT_', 'export.error.EXPORT_OUTPUT_'],
   ] as const;
   const match = known.find(([part]) => code.includes(part));
@@ -124,7 +155,7 @@ export function ExportDialog({
   onExport,
   onCancelExport,
 }: ExportDialogProps) {
-  const { locale, t } = useI18n();
+  const { locale, t, tPlural } = useI18n();
   const stage = stageOf(project);
   const [name, setName] = useState('');
   const [saveLocation, setSaveLocation] = useState(
@@ -133,11 +164,15 @@ export function ExportDialog({
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browsedFolder, setBrowsedFolder] = useState<string | null>(null);
   const [pickingFile, setPickingFile] = useState(false);
-  const [part, setPart] = useState<'whole' | 'range'>('whole');
+  const [part, setPart] = useState<'whole' | 'range' | 'split'>('whole');
+  const [partLength, setPartLength] = useState<(typeof PART_MINUTES)[number] | 'custom'>('5');
+  const [customLength, setCustomLength] = useState('5');
   const [start, setStart] = useState('0:00.0');
   const [end, setEnd] = useState(() => formatClock(durationSeconds));
   const [error, setError] = useState<string | null>(null);
   const rangeHint = useId();
+  const partHint = useId();
+  const [playingPart, setPlayingPart] = useState(0);
   const desktopAvailable = isDesktopShell();
 
   const status = exportState?.status ?? 'idle';
@@ -155,12 +190,42 @@ export function ExportDialog({
     );
   });
 
-  const from = part === 'whole' ? 0 : parseClock(start);
-  const to = part === 'whole' ? durationSeconds : parseClock(end);
+  const splitSec =
+    part === 'split' ? parsePartLength(partLength === 'custom' ? customLength : partLength) : null;
+  let parts: readonly ExportPartRange[] = [];
+  let splitError: string | null = null;
+  if (part === 'split' && durationSeconds > 0) {
+    if (splitSec === null || splitSec < EXPORT_PART_MIN_SECONDS) {
+      splitError = t('export.error.invalidPartLength');
+    } else {
+      try {
+        parts = planExportParts({ startSec: 0, endSec: durationSeconds }, splitSec, fps);
+      } catch {
+        splitError = t('export.error.tooManyParts', { count: EXPORT_PARTS_MAX });
+      }
+    }
+  }
+  const seconds = (range: ExportPartRange) => formatPartLength(range.endSec - range.startSec);
+  const splitSummary =
+    parts.length === 0
+      ? null
+      : parts.length === 1
+        ? t('export.splitOne')
+        : seconds(parts[0]!) === seconds(parts.at(-1)!)
+          ? t('export.splitEven', { count: parts.length, length: seconds(parts[0]!) })
+          : t('export.splitUneven', {
+              count: parts.length,
+              length: seconds(parts[0]!),
+              last: seconds(parts.at(-1)!),
+            });
+
+  const from = part !== 'range' ? 0 : parseClock(start);
+  const to = part !== 'range' ? durationSeconds : parseClock(end);
   const selectedDuration = from === null || to === null ? 0 : Math.min(to, durationSeconds) - from;
 
   async function submit() {
     setError(null);
+    setPlayingPart(0);
     let range: ExportRange | undefined;
     if (part === 'range') {
       const startSec = parseClock(start);
@@ -179,6 +244,8 @@ export function ExportDialog({
       }
       range = { startSec, endSec: Math.min(endSec, durationSeconds) };
     }
+    if (splitError) return;
+    const split = splitSec === null ? {} : { splitSec };
     if (desktopAvailable) {
       setPickingFile(true);
       try {
@@ -195,7 +262,7 @@ export function ExportDialog({
         }
         setName(outputFilename);
         setEditingAgain(false);
-        onExport?.({ outputFilename, outputDirectory, range });
+        onExport?.({ outputFilename, outputDirectory, range, ...split });
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -209,7 +276,7 @@ export function ExportDialog({
       trimmedLocation && trimmedLocation !== defaultExportDirectory ? trimmedLocation : undefined;
     rememberExportLocation(outputDirectory ?? '', defaultExportDirectory);
     setEditingAgain(false);
-    onExport?.({ outputFilename, outputDirectory, range });
+    onExport?.({ outputFilename, outputDirectory, range, ...split });
   }
 
   function chooseFolder() {
@@ -235,6 +302,8 @@ export function ExportDialog({
     }
   }
 
+  const partFiles = exportState?.outputPaths;
+  const shownPart = partFiles && playingPart < partFiles.length ? playingPart : 0;
   const outputFolder = exportFolderFromPath(exportState?.outputPath);
 
   return (
@@ -277,7 +346,7 @@ export function ExportDialog({
                 <Button
                   size="md"
                   variant="export"
-                  disabled={!onExport || durationSeconds <= 0 || pickingFile}
+                  disabled={!onExport || durationSeconds <= 0 || pickingFile || splitError !== null}
                   data-agent-confirm="Exports the timeline to a new MP4 file"
                   onClick={() => void submit()}
                 >
@@ -357,10 +426,70 @@ export function ExportDialog({
                   options={[
                     { value: 'whole', label: t('export.wholeTimeline') },
                     { value: 'range', label: t('export.customRange') },
+                    { value: 'split', label: t('export.splitParts') },
                   ]}
                   onChange={setPart}
                 />
               </div>
+              {part === 'split' ? (
+                <div className="kator-export__field">
+                  <span className="kator-section-label">{t('export.partLength')}</span>
+                  <Segmented
+                    ariaLabel={t('export.partLength')}
+                    size="lg"
+                    value={partLength}
+                    options={[
+                      ...PART_MINUTES.map((minutes) => ({
+                        value: minutes,
+                        label: t('export.partMinutes', { minutes }),
+                      })),
+                      { value: 'custom' as const, label: t('export.partCustom') },
+                    ]}
+                    onChange={setPartLength}
+                  />
+                  {partLength === 'custom' ? (
+                    <div className="kator-export__custom">
+                      <Input
+                        ariaLabel={t('export.partCustomLength')}
+                        ariaDescribedBy={partHint}
+                        invalid={splitError !== null}
+                        autoFocus
+                        size="md"
+                        className="kator-num"
+                        value={customLength}
+                        onValueChange={setCustomLength}
+                      />
+                      <span id={partHint} className="kator-muted">
+                        {t('export.partCustomHint')}
+                      </span>
+                    </div>
+                  ) : null}
+                  {splitError ? <InlineError>{splitError}</InlineError> : null}
+                  {splitSummary ? (
+                    <div className="kator-export__parts">
+                      {parts.length > 1 ? (
+                        <div
+                          className="kator-export__parts-bar"
+                          data-dense={parts.length > 20 ? 'true' : undefined}
+                          aria-hidden="true"
+                        >
+                          {parts.map((range, i) => (
+                            <span
+                              key={range.startSec}
+                              style={{ flexGrow: range.endSec - range.startSec }}
+                            >
+                              {parts.length > 20 ? null : i + 1}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                      <p className="kator-num" role="status">
+                        {splitSummary}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               {part === 'range' ? (
                 <div className="kator-export__range" aria-describedby={rangeHint}>
                   {(
@@ -433,7 +562,16 @@ export function ExportDialog({
             <div role="status">
               <Progress
                 ariaLabel={t('export.progressAria')}
-                label={pct >= 100 ? t('export.checkingFile') : t('export.rendering')}
+                label={
+                  pct >= 100
+                    ? t('export.checkingFile')
+                    : exportState?.partCount && exportState.currentPart
+                      ? t('export.renderingPart', {
+                          part: exportState.currentPart,
+                          count: exportState.partCount,
+                        })
+                      : t('export.rendering')
+                }
                 value={pct}
               />
             </div>
@@ -444,18 +582,54 @@ export function ExportDialog({
           {status === 'cancelled' ? <Notice tone="info">{t('export.cancelled')}</Notice> : null}
           {completed ? (
             <div className="kator-export__result" role="status">
-              <StatusBadge tone="success" label={t('export.exported')} />
+              <StatusBadge
+                tone="success"
+                label={
+                  exportState?.outputPaths
+                    ? tPlural('export.exportedFiles', exportState.outputPaths.length)
+                    : t('export.exported')
+                }
+              />
               {exportState?.fileUrl ? (
                 <video
                   className="kator-export__player"
-                  src={exportState.fileUrl}
+                  src={
+                    partFiles
+                      ? `${exportState.fileUrl}&part=${String(shownPart + 1)}`
+                      : exportState.fileUrl
+                  }
                   controls
                   preload="metadata"
                   playsInline
-                  aria-label={t('export.exportedVideoAria')}
+                  aria-label={
+                    partFiles
+                      ? t('export.partVideoAria', { part: shownPart + 1 })
+                      : t('export.exportedVideoAria')
+                  }
                 />
               ) : null}
-              {exportState?.outputPath ? (
+              {exportState?.outputPaths ? (
+                <>
+                  <p className="kator-muted kator-export__path">
+                    {t('export.partsSavedIn', { path: outputFolder ?? '' })}
+                  </p>
+                  <ul className="kator-export__files">
+                    {exportState.outputPaths.map((file, i) => (
+                      <li key={file}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-pressed={i === shownPart}
+                          title={t('export.showPart', { part: i + 1 })}
+                          onClick={() => setPlayingPart(i)}
+                        >
+                          {file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1)}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : exportState?.outputPath ? (
                 <p className="kator-muted kator-export__path">
                   {t('export.savedAt', { path: exportState.outputPath })}
                 </p>
