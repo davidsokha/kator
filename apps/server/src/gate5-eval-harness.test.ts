@@ -621,7 +621,8 @@ describe('Gate 5 executable evaluation harness & budget controls (offline)', () 
           '@kator/server',
           'build',
         ],
-        { cwd: repoRoot, stdio: 'ignore' },
+        // pnpm is a .cmd file on Windows, which only a shell can start. The arguments are fixed.
+        { cwd: repoRoot, stdio: 'ignore', shell: process.platform === 'win32' },
       );
     }
     const stdout = execFileSync(

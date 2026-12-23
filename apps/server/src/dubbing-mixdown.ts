@@ -117,6 +117,9 @@ export async function mixDubbingAudio(input: {
   await fsp.mkdir(path.dirname(input.outputPath), { recursive: true });
   const durationSec = Math.max(0.5, input.totalDurationMs / 1000);
   const durStr = durationSec.toFixed(3);
+  // FFmpeg 9.1's `sidechaincompress` can drop the last 50-120 ms of its input. Duck a longer mix
+  // and trim it at the end, so what is dropped is padding and not the end of the soundtrack.
+  const paddedStr = (durationSec + 1).toFixed(3);
   const args: string[] = ['-v', 'error', '-y'];
   const filterParts: string[] = [];
   const cueLabels: string[] = [];
@@ -127,7 +130,7 @@ export async function mixDubbingAudio(input: {
   if (useBed && input.meBedPath) {
     args.push('-i', input.meBedPath);
     filterParts.push(
-      `[0:a]aresample=44100,aformat=channel_layouts=stereo,highpass=f=60,volume=${gain.toFixed(3)},apad=whole_dur=${durStr},atrim=0:${durStr}[bed]`,
+      `[0:a]aresample=44100,aformat=channel_layouts=stereo,highpass=f=60,volume=${gain.toFixed(3)},apad=whole_dur=${paddedStr},atrim=0:${paddedStr}[bed]`,
     );
   } else {
     args.push('-f', 'lavfi', '-i', `anullsrc=r=44100:cl=stereo:d=${durStr}`);
@@ -159,11 +162,11 @@ export async function mixDubbingAudio(input: {
   }
 
   if (cueLabels.length === 0) {
-    filterParts.push(`[bed]alimiter=limit=0.95[out]`);
+    filterParts.push(`[bed]alimiter=limit=0.95,atrim=0:${durStr}[out]`);
   } else if (useBed) {
     // Combine all Khmer cues onto a full-duration silent bus so speech_mix and speech_sc
     // match [bed] sample-for-sample, then sidechain-duck the M&E bed during active speech.
-    filterParts.push(`anullsrc=r=44100:cl=stereo:d=${durStr}[speech_base]`);
+    filterParts.push(`anullsrc=r=44100:cl=stereo:d=${paddedStr}[speech_base]`);
     filterParts.push(
       `[speech_base]${cueLabels.join('')}amix=inputs=${cueLabels.length + 1}:duration=first:dropout_transition=0:normalize=0,asplit=2[speech_mix][speech_sc]`,
     );
@@ -171,7 +174,7 @@ export async function mixDubbingAudio(input: {
       `[bed][speech_sc]sidechaincompress=threshold=0.025:ratio=3.5:attack=30:release=650:makeup=1[bed_ducked]`,
     );
     filterParts.push(
-      `[bed_ducked][speech_mix]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]`,
+      `[bed_ducked][speech_mix]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95,atrim=0:${durStr}[out]`,
     );
   } else {
     filterParts.push(
