@@ -242,7 +242,7 @@ describe('SettingsDialog in EditorShell', () => {
     const picker = await within(settings).findByRole('button', { hidden: true, name: 'Two' });
     expect(picker.closest('.kator-popover')?.parentElement).toBe(settings);
     const popup = picker.closest<HTMLElement>('.kator-popover');
-    expect(popup?.style.left).toBe('380px');
+    expect(popup?.style.left).toBe('300px');
     expect(popup?.style.bottom).toBe(`${window.innerHeight - 370 + 4}px`);
     fireEvent.keyDown(picker, { key: 'Escape' });
     expect(settings.isConnected).toBe(true);

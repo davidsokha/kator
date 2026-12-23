@@ -1,6 +1,6 @@
 import type { KatorErrorCode, PHASE_0_PROJECT_SCHEMA_VERSION, RationalTime } from './index.js';
 
-export type ProviderKind = 'mock' | 'codex' | 'claude';
+export type ProviderKind = 'mock' | 'codex' | 'claude' | 'opencode' | 'antigravity';
 
 /** One reasoning level a provider model accepts, as reported by the provider or its catalog. */
 export interface ProviderReasoningOption {

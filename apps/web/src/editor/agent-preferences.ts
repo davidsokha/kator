@@ -2,7 +2,13 @@ import type { ProviderKind } from '@kator/contracts';
 
 const STORAGE_KEY = 'kator.agent.preferences';
 export const TRANSLATION_KEY = 'kator.translation.preferences';
-const PROVIDER_KINDS: readonly ProviderKind[] = ['mock', 'codex', 'claude'];
+const PROVIDER_KINDS: readonly ProviderKind[] = [
+  'mock',
+  'codex',
+  'claude',
+  'opencode',
+  'antigravity',
+];
 const REASONING_ID_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
 
 export interface AgentPreferences {

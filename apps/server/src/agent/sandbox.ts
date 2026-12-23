@@ -17,6 +17,7 @@ import {
   type LocalProviderProfile,
   type OsSandboxMode,
 } from './provider-adapter.js';
+import { getLiveProviderDescriptor } from './provider-descriptors.js';
 
 export interface SandboxLaunchSpec {
   readonly command: string;
@@ -239,7 +240,10 @@ export function prepareProviderSandbox(input: {
     }
   }
   // Native sign-in: the provider's own profile volume. API-key mode stays an explicit opt-in.
-  const profileVolume = docker?.profileVolumes?.[input.provider];
+  const profileVolume =
+    input.provider === 'codex' || input.provider === 'claude'
+      ? docker?.profileVolumes?.[input.provider]
+      : undefined;
   const nativeProfile = Boolean(profileVolume);
   if ((nativeProfile || localProfile) && input.passProviderAuthEnv) {
     throw new ServerOperationError(
@@ -295,7 +299,7 @@ export function prepareProviderSandbox(input: {
     );
   }
   if (docker) assertProviderDockerRuntime(docker);
-  const credentialName = input.provider === 'codex' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY';
+  const credentialName = getLiveProviderDescriptor(input.provider).apiKeyEnvVar;
   if (input.allowLiveExecution && !nativeProfile && !localProfile && !hostEnv[credentialName]) {
     throw new ServerOperationError(
       'PROVIDER_CONSENT_REQUIRED',
@@ -870,11 +874,14 @@ export function prepareProviderSandbox(input: {
           bwrapArgs.push(mount.writable ? '--bind' : '--ro-bind', mount.source, mount.target);
         }
         if (localProfile) {
-          const profileTarget =
-            localProfile.kind === 'codex' ? '/sandbox/home/.codex' : '/sandbox/home/.claude';
-          bwrapArgs.push('--bind', localProfile.configDir, profileTarget);
-          if (localProfile.configFile) {
-            bwrapArgs.push('--bind', localProfile.configFile, '/sandbox/home/.claude.json');
+          const profileDescriptor = getLiveProviderDescriptor(localProfile.kind);
+          bwrapArgs.push('--bind', localProfile.configDir, profileDescriptor.sandboxProfileTarget);
+          if (localProfile.configFile && profileDescriptor.sandboxConfigFileTarget) {
+            bwrapArgs.push(
+              '--bind',
+              localProfile.configFile,
+              profileDescriptor.sandboxConfigFileTarget,
+            );
           }
         }
 

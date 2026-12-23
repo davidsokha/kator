@@ -1321,6 +1321,10 @@ export const EN_MESSAGES = {
   'provider.summary.mock': 'Runs on this computer and sends nothing out.',
   'provider.summary.codex': 'Uses your own OpenAI account through Codex CLI.',
   'provider.summary.claude': 'Uses your own Anthropic account through Claude Code CLI.',
+  'provider.summary.opencode':
+    'Uses your installed OpenCode CLI over ACP. Use API keys or official sign-in; avoid unofficial Antigravity OAuth plugins.',
+  'provider.summary.antigravity':
+    'Runs your installed, unmodified agy CLI over ACP and never reads or stores your Google credentials.',
   'agent.reasoning': 'Reasoning',
   'agent.suggestionsAria': 'Suggested prompts',
   'agent.noSignedInCli':

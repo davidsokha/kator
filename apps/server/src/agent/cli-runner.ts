@@ -10,6 +10,7 @@ import {
   type ProviderTurnContext,
   type ProviderTurnResult,
 } from './provider-adapter.js';
+import { getLiveProviderDescriptor } from './provider-descriptors.js';
 import type { PreparedProviderSandbox, SandboxLaunchSpec } from './sandbox.js';
 import type { ContactSheetResult } from './media-context.js';
 
@@ -401,10 +402,11 @@ export function assertAuthorizedCliInvocation(
       403,
     );
   }
+  const descriptor = getLiveProviderDescriptor(provider);
   if (
     ctx.policy.dockerRuntime &&
     (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(ctx.model) ||
-      !(provider === 'codex' ? ctx.policy.codexReasoningEffort : ctx.policy.claudeReasoningEffort))
+      !descriptor.getPolicyReasoningEffort(ctx.policy))
   ) {
     throw new ServerOperationError(
       'UNSUPPORTED_MUTATION',
@@ -412,8 +414,7 @@ export function assertAuthorizedCliInvocation(
       400,
     );
   }
-  const overridePath =
-    provider === 'codex' ? ctx.policy.codexExecutablePath : ctx.policy.claudeExecutablePath;
+  const overridePath = descriptor.getPolicyExecutablePath(ctx.policy);
   const authorizedHermeticOverride = Boolean(
     overridePath && ctx.policy.allowHermeticTestExecutables,
   );
@@ -500,7 +501,7 @@ export function assertSafeAdapterInvocation(input: {
         403,
       );
     }
-  } else {
+  } else if (input.provider === 'claude') {
     const allowedIdx = input.rawArgs.indexOf('--allowedTools');
     const allowed = allowedIdx === -1 ? [] : (input.rawArgs[allowedIdx + 1] ?? '').split(',');
     const mcpIdx = input.rawArgs.indexOf('--mcp-config');
@@ -527,6 +528,21 @@ export function assertSafeAdapterInvocation(input: {
         403,
       );
     }
+  } else if (input.provider === 'opencode' || input.provider === 'antigravity') {
+    if (!input.rawArgs.includes('acp')) {
+      throw new ServerOperationError(
+        'PERMISSION_DENIED',
+        `${input.provider} invocation must use ACP transport`,
+        403,
+      );
+    }
+  } else {
+    const exhaustive: never = input.provider;
+    throw new ServerOperationError(
+      'PERMISSION_DENIED',
+      `No preflight containment assertions defined for provider "${String(exhaustive)}"`,
+      403,
+    );
   }
 }
 

@@ -2227,7 +2227,7 @@
 /* Model list on the left, reasoning levels for the selected model on the right. */
 .kator-chat-model-picker__panes {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
 }
 
 .kator-chat-model-picker__models {

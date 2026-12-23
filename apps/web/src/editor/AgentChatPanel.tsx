@@ -738,17 +738,6 @@ export function AgentChatPanel({
       {showComposer ? (
         <div className="kator-chat-composer">
           <div className="kator-chat-input">
-            {connectionReady &&
-            provider &&
-            sessionSnap &&
-            sessionSnap.session.provider !== provider ? (
-              <p className="kator-chat-input__note" role="note">
-                {t('agent.newSessionNote', {
-                  provider: providerLabel(provider),
-                  previous: providerLabel(sessionSnap.session.provider),
-                })}
-              </p>
-            ) : null}
             {selectionContextLabel ? (
               <Chip
                 variant="caption"
@@ -1017,7 +1006,7 @@ export function ModelPicker({
         triggerSize="sm"
         triggerClassName={`kator-chat-model${model ? ' kator-chat-model--set' : ''}`}
         triggerDisabled={isRunning}
-        width={hasCatalog ? 460 : 340}
+        width={hasCatalog ? 540 : 340}
         align="end"
         side="top"
         className="kator-chat-model-popover"
@@ -1079,7 +1068,11 @@ export function ModelPicker({
                         type="button"
                         className="kator-chat-model-row"
                         aria-pressed={option.id === model}
-                        title={option.description}
+                        title={
+                          option.description
+                            ? `${option.label} (${option.description})`
+                            : option.label
+                        }
                         onClick={() => onModelChange(option.id)}
                       >
                         <ProviderIcon provider={provider} size={16} />
