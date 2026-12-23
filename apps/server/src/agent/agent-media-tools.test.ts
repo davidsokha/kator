@@ -7,7 +7,7 @@ import { DIAGNOSTIC_ALLOWED_TOOL_NAMES } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { ProjectManager, sha256Hex } from '../index.js';
 import { SubtitleAcquisitionError } from '../subtitle-acquisition.js';
-import type { AgentMediaToolsHost } from './agent-media-tools.js';
+import { buildCaptionsPage, type AgentMediaToolsHost } from './agent-media-tools.js';
 import {
   KATOR_NATIVE_INSTRUCTIONS,
   KATOR_NATIVE_TOOLS,
@@ -212,6 +212,16 @@ describe('agent media, transcript, and editing tools', () => {
     expect(transcripts.isError).toBe(false);
     expect(transcripts.text).not.toContain('Hello princess');
     expect(askPermission).not.toHaveBeenCalled();
+  });
+
+  it('keeps inactive subtitle text out of agent caption pages', () => {
+    const cue = { clipId: 'c1', startMs: 0, endMs: 1000, text: 'Visible', speaker: 'A' };
+    const page = buildCaptionsPage({
+      trackId: 'captions',
+      style: null,
+      cues: [{ ...cue, originalText: 'Private' }],
+    });
+    expect(page.cues).toEqual([cue]);
   });
 
   it('gates get_transcript and get_captions behind read permission and marks text untrusted', async () => {

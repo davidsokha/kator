@@ -455,7 +455,76 @@ export function CaptionsPanel({
     },
   }));
 
-  const targetLang = useMemo(() => defaultTranslateTarget(cues), [cues]);
+  const selectedLines = cues.filter((c) => selectedClipIds.includes(c.clipId));
+  const [scope, setScope] = useState<'all' | 'selected'>('selected');
+  const scopedLines = scope === 'selected' && selectedLines.length ? selectedLines : cues;
+  const missing = scopedLines.filter((c) => !c.originalText && !c.translatedText);
+  const lines = missing.length ? missing : scopedLines.filter((c) => c.translatedText);
+  const hasTranslated = cues.some((c) => c.originalText);
+  const hasOriginal = cues.some((c) => c.translatedText);
+  const version = hasTranslated && hasOriginal ? null : hasTranslated ? 'translated' : 'original';
+  function switchVersion(next: 'original' | 'translated') {
+    if (locked || next === version || translating || translation) return;
+    const updated = cues.map((c) => {
+      if (next === 'original' && c.originalText) {
+        const { originalText, ...rest } = c;
+        return { ...rest, text: originalText, translatedText: c.text };
+      }
+      if (next === 'translated' && c.translatedText) {
+        const { translatedText, ...rest } = c;
+        return { ...rest, text: translatedText, originalText: c.text };
+      }
+      return c;
+    });
+    const problem = send(
+      planReplaceCaptionCues(
+        project,
+        updated,
+        next === 'original' ? 'Show original subtitles' : 'Show translated subtitles',
+      ),
+    );
+    setNoticeTone('warning');
+    setNotice(problem);
+  }
+  const targetLang = defaultTranslateTarget(lines);
+  const [translation, setTranslation] = useState<{
+    revision: string;
+    projectId: string;
+    language: string;
+    model: string;
+    byId: Map<string, string>;
+  } | null>(null);
+  const stale =
+    translation &&
+    (translation.revision !== project.revision || translation.projectId !== project.projectId);
+  function applyTranslation() {
+    if (!translation || stale || locked) return;
+    const next = cues.map((c) => {
+      const text = translation.byId.get(c.clipId);
+      if (!text) return c;
+      return {
+        clipId: c.clipId,
+        startMs: c.startMs,
+        endMs: c.endMs,
+        ...(c.speaker ? { speaker: c.speaker } : {}),
+        originalText: c.text,
+        text,
+      };
+    });
+    const problem = send(
+      planReplaceCaptionCues(project, next, 'Translate subtitles to ' + translation.language),
+    );
+    setNoticeTone(problem ? 'warning' : 'info');
+    setNotice(
+      problem ??
+        t('captions.translatedDone', {
+          count: translation.byId.size,
+          language: translation.language,
+          model: translation.model,
+        }),
+    );
+    if (!problem) setTranslation(null);
+  }
   const targetLangName = t(targetLang === 'km' ? 'captions.language.km' : 'captions.language.en');
 
   async function translateAll() {
@@ -468,7 +537,7 @@ export function CaptionsPanel({
       const result = await onTranslate(
         {
           targetLanguage: targetLang,
-          cues: cues.map((cue) => ({
+          cues: lines.map((cue) => ({
             id: cue.clipId,
             startMs: cue.startMs,
             endMs: cue.endMs,
@@ -479,23 +548,19 @@ export function CaptionsPanel({
       );
       if (controller.signal.aborted) return;
       const byId = new Map(result.cues.map((item) => [item.id, item.text]));
-      const nextCues = cues.map((cue) => ({ ...cue, text: byId.get(cue.clipId) ?? cue.text }));
-      const problem = send(
-        planReplaceCaptionCues(project, nextCues, `Translate subtitles to ${targetLangName}`),
-      );
-      if (problem) {
-        setNoticeTone('warning');
-        setNotice(problem);
-      } else {
-        setNoticeTone('info');
-        setNotice(
-          t('captions.translatedDone', {
-            count: result.cues.length,
-            language: targetLangName,
-            model: result.model || translationModelLabel || 'AI',
-          }),
-        );
-      }
+      if (
+        byId.size !== lines.length ||
+        result.cues.length !== lines.length ||
+        lines.some((c) => !byId.get(c.clipId)?.trim())
+      )
+        throw new Error(t('captions.incompleteTranslation'));
+      setTranslation({
+        revision: project.revision,
+        projectId: project.projectId,
+        language: targetLangName,
+        model: result.model || translationModelLabel || 'AI',
+        byId,
+      });
     } catch (err) {
       if (controller.signal.aborted) return;
       setNoticeTone('warning');
@@ -632,12 +697,12 @@ export function CaptionsPanel({
         <div className="kator-captions__bar-actions">
           {cues.length > 0 ? (
             <>
-              {onTranslate ? (
+              {onTranslate && lines.length > 0 ? (
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={locked || translating}
-                  data-agent-confirm="Sends subtitle text to the chosen AI provider and replaces the subtitles"
+                  disabled={locked || translating || !!translation}
+                  data-agent-confirm="Send subtitle text to the chosen provider for translation review"
                   title={
                     translationModelLabel
                       ? t('captions.translateTitle', { model: translationModelLabel })
@@ -739,11 +804,73 @@ export function CaptionsPanel({
           </div>
         </div>
       ) : null}
+      {(hasOriginal || hasTranslated) && (
+        <div data-agent-confirm="Change the subtitle version in the project">
+          <Segmented<'original' | 'translated'>
+            ariaLabel={t('captions.version')}
+            value={version}
+            options={[
+              { value: 'original', label: t('captions.original') },
+              { value: 'translated', label: t('captions.translated') },
+            ]}
+            disabled={locked || translating || !!translation}
+            onChange={switchVersion}
+          />
+        </div>
+      )}
+      {onTranslate && lines.length > 0 && !translating && !translation && (
+        <div className="kator-row">
+          {selectedLines.length > 0 && selectedLines.length < cues.length && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setScope(scope === 'all' ? 'selected' : 'all')}
+            >
+              {t(scope === 'all' ? 'captions.useSelection' : 'captions.useAll')}
+            </Button>
+          )}
+          <span className="kator-muted">
+            {t('captions.sendScope', { count: lines.length, model: translationModelLabel || 'AI' })}
+          </span>
+        </div>
+      )}
+      {translation && (
+        <div className="kator-captions__confirm">
+          {stale ? (
+            <Notice tone="warning">{t('captions.staleTranslation')}</Notice>
+          ) : (
+            <div className="kator-translation-review">
+              {cues
+                .filter((c) => translation.byId.has(c.clipId))
+                .map((c) => (
+                  <div key={c.clipId}>
+                    <span className="kator-muted">{c.text}</span>
+                    <div>{translation.byId.get(c.clipId)}</div>
+                  </div>
+                ))}
+            </div>
+          )}
+          <div className="kator-row">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={locked || !!stale}
+              data-agent-confirm="Apply reviewed translations to subtitles"
+              onClick={applyTranslation}
+            >
+              {t('captions.applyTranslation')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setTranslation(null)}>
+              {t('captions.keepMineBtn')}
+            </Button>
+          </div>
+        </div>
+      )}
       {translating ? (
         <Notice tone="info">
           <span>
             {t('captions.translating', {
-              count: cues.length,
+              count: lines.length,
               language: targetLangName,
               model: translationModelLabel || 'AI',
             })}

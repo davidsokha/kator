@@ -93,8 +93,8 @@ describe('locale preference and Western numerals', () => {
   it('truncates Khmer text on grapheme cluster boundaries without splitting coeng/vowels', () => {
     // Each Khmer syllable like "ខ្ញុំ" or "សួស្ដី" consists of multiple Unicode code points.
     const khmerText = 'ខ្ញុំសូមស្វាគមន៍មកកាន់កម្មវិធីកាត់តវីដេអូ';
-    const truncated = truncateGraphemes(khmerText, 6, 'km');
-    expect(truncated.endsWith('…')).toBe(true);
+    const truncated = truncateGraphemes(khmerText, 6);
+    expect(truncated).toBe('ខ្ញុំសូមស្វាគ…');
     // Must not leave a trailing standalone virama/coeng sign (U+17D2).
     expect(truncated.slice(0, -1).endsWith('\u17D2')).toBe(false);
   });

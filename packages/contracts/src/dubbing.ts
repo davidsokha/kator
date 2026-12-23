@@ -248,7 +248,22 @@ export interface DubbingMissingModel {
 }
 
 export type DubQuality = Exclude<import('./local-tasks.js').SpeechQuality, 'draft'>;
+export interface DubTarget {
+  readonly clipId: string;
+  readonly revision: string;
+  readonly source: string;
+}
 export interface DubbingSession {
+  /** Source text the last analysis could not use. The dub still completes without it. */
+  readonly sourceNotices?: readonly ('ocr_failed' | 'edge_lines_skipped')[] | undefined;
+  readonly target?: DubTarget;
+  readonly placement?: {
+    readonly atMs: number;
+    readonly inMs: number;
+    readonly durationMs: number;
+    readonly options: readonly { value: string; label: string }[];
+    readonly signature: string;
+  };
   readonly speechInventory?: {
     readonly premiumInstalled: boolean;
     readonly pocketInstalled: boolean;

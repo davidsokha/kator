@@ -14,7 +14,11 @@ Download the [Windows x64 alpha installer](https://github.com/davidsokha/kator/r
 2. In **Settings → Local AI**, install Krama for Khmer transcription or VoxPocket or VoxCPM2 for speech synthesis.
 3. Use **Transcript** for captions, **Speak** for narration or **Dub** for a Khmer audio track.
 
+In source builds, switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Approve audio in **Review**.
+
 Speech processing and rendering run locally. Translation sends subtitle text to your provider. Agents can receive approved project context. See [Privacy](PRIVACY.md).
+
+For a missing engine, use **Repair Whisper** in Transcript or **Repair voice engine** in Speak. If repair fails, update or reinstall Kator.
 
 Dub supports Fast, Balanced, Quality and Studio settings depending on installed models. The optional Drama voice pack stays local. Its recordings are excluded from the installer.
 

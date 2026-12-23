@@ -239,7 +239,8 @@ export function buildCaptionsPage(input: {
   const offset = parseCueCursor(input.cursor, input.cues.length, 'get_captions');
   const cues: CaptionCue[] = [];
   let bytes = 0;
-  for (const cue of input.cues.slice(offset)) {
+  for (const { clipId, startMs, endMs, text, speaker } of input.cues.slice(offset)) {
+    const cue = { clipId, startMs, endMs, text, ...(speaker ? { speaker } : {}) };
     bytes += Buffer.byteLength(JSON.stringify(cue)) + 1;
     if (cues.length > 0 && bytes > MAX_PAGE_BYTES) break;
     cues.push(cue);
@@ -326,6 +327,8 @@ export function describeMediaJobError(code: string): string {
     case 'ASR_NO_CUES':
     case 'OCR_NO_CUES':
       return 'Processing completed but detected no dialogue or text cues.';
+    case 'ASR_OUTPUT_UNRELIABLE':
+      return 'The speech model produced repeated garbage, so nothing was saved. Retry with the spoken language set; use accurate mode with language km for Khmer.';
     case 'ASR_QUEUE_FULL':
     case 'OCR_QUEUE_FULL':
       return 'Another local AI task is already running. Try again after it completes.';

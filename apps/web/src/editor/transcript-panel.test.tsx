@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { SUBTITLE_ACQUISITION_ERROR_CODES } from '@kator/contracts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_OCR_REGION } from '@kator/contracts';
@@ -202,6 +203,47 @@ async function open(
 afterEach(() => cleanup());
 
 describe('TranscriptPanel', () => {
+  it('offers explicit Whisper repair and rechecks without starting transcription', async () => {
+    Element.prototype.getAnimations ??= () => [];
+    const ready = { workerAvailable: true, modelInstalled: true, workerProblem: null };
+    const missing = {
+      ...ready,
+      workerAvailable: false,
+      workerProblem: 'whisper-cli-missing' as const,
+    };
+    const repair = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
+    const api = {
+      ...fakeApi(),
+      asrReadiness: vi
+        .fn()
+        .mockResolvedValueOnce({ fast: ready, accurate: missing })
+        .mockResolvedValue({ fast: ready, accurate: ready }),
+      acquire: vi.fn(),
+    };
+    render(
+      <TranscriptPanel
+        project={PROJECT}
+        api={api}
+        disabled={false}
+        onSubmitEdit={vi.fn()}
+        onRepairWhisper={repair}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Transcription mode' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Accurate', hidden: true }));
+    const button = await screen.findByRole('button', { name: 'Repair Whisper' });
+    expect(button.hasAttribute('data-agent-confirm')).toBe(true);
+    expect(repair).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await screen.findByText(/Repair failed/);
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Transcribe speech' }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    expect(api.acquire).not.toHaveBeenCalled();
+  });
   it('enables the named Krama action only for Accurate Khmer without Whisper', async () => {
     Element.prototype.getAnimations ??= () => [];
     const missing = { workerAvailable: false, modelInstalled: false, workerProblem: null };
@@ -762,6 +804,12 @@ describe('TranscriptPanel', () => {
 });
 
 describe('describeTranscriptError', () => {
+  it.each(SUBTITLE_ACQUISITION_ERROR_CODES)('explains %s in its own words', (code) => {
+    expect(describeTranscriptError(new KatorRpcError(code, 422, 'x'))).not.toBe(
+      'That did not work. Try again.',
+    );
+  });
+
   it('uses plain wording and never the server message or a path', () => {
     const text = describeTranscriptError(
       new KatorRpcError('SUBTITLE_ENCODING_UNSUPPORTED', 422, '/home/me/secret.srt is bad'),

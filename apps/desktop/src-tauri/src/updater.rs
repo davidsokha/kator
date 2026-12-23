@@ -26,6 +26,7 @@ const ROLLBACK_FAILED_FILE: &str = "rollback-failed";
 /// Present in the work folder while the user has chosen the test channel in Settings.
 const TEST_CHANNEL_FILE: &str = "test-channel";
 const STATUS_EVENT: &str = "kator://update";
+const WHISPER_RUNTIME_PREFIX: &str = "workers-whisper-";
 const VOICE_RUNTIME_PREFIX: &str = "workers-voxpocket-";
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -89,6 +90,7 @@ struct Inner {
 pub struct UpdaterState {
     work_dir: PathBuf,
     installation: Option<Installation>,
+    repairing: std::sync::atomic::AtomicBool,
     inner: Mutex<Inner>,
 }
 
@@ -108,6 +110,7 @@ impl UpdaterState {
         let rollback_failed = fs::remove_file(work_dir.join(ROLLBACK_FAILED_FILE)).is_ok();
         let test_channel = uses_test_channel(&work_dir);
         Self {
+            repairing: Default::default(),
             work_dir,
             inner: Mutex::new(Inner {
                 status: UpdateStatus {
@@ -200,6 +203,91 @@ fn debug_override(name: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+// Only restore the exact component pinned by this installation. Never accept
+// a URL, folder or version from the renderer.
+fn repair_component(feed: &serde_json::Value, expected: &str) -> Result<Component, UpdateError> {
+    feed_components(feed)?
+        .into_iter()
+        .find(|c| {
+            c.folder == expected
+                && (c.folder.starts_with(VOICE_RUNTIME_PREFIX)
+                    || c.folder.starts_with(WHISPER_RUNTIME_PREFIX))
+        })
+        .ok_or(UpdateError::NotOffered)
+}
+
+#[tauri::command]
+pub async fn repair_voice_engine(app: AppHandle) -> Result<(), UpdateError> {
+    repair_engine(app, VOICE_RUNTIME_PREFIX).await
+}
+
+#[tauri::command]
+pub async fn repair_whisper_engine(app: AppHandle) -> Result<(), UpdateError> {
+    repair_engine(app, WHISPER_RUNTIME_PREFIX).await
+}
+
+async fn repair_engine(app: AppHandle, prefix: &str) -> Result<(), UpdateError> {
+    use std::sync::atomic::Ordering;
+    let state = app.state::<UpdaterState>();
+    let install = state
+        .installation
+        .as_ref()
+        .ok_or(UpdateError::Unavailable)?;
+    let folder = install
+        .folders
+        .iter()
+        .find(|name| name.starts_with(prefix))
+        .ok_or(UpdateError::Unavailable)?;
+    if state.repairing.swap(true, Ordering::AcqRel) {
+        return Err(UpdateError::Unavailable);
+    }
+    let channel = state.lock().status.test_channel;
+    let result = restore_engine(install, folder, &state.work_dir, channel).await;
+    state.repairing.store(false, Ordering::Release);
+    result
+}
+
+async fn restore_engine(
+    install: &Installation,
+    folder: &str,
+    work: &Path,
+    channel: bool,
+) -> Result<(), UpdateError> {
+    let mut response = reqwest::Client::builder()
+        .user_agent("kator-updater")
+        .https_only(true)
+        .timeout(NETWORK_TIMEOUT)
+        .build()?
+        .get(feed_url(channel))
+        .send()
+        .await?
+        .error_for_status()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len() + chunk.len() > 1024 * 1024 {
+            return Err(UpdateError::Invalid);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let feed = serde_json::from_slice(&bytes).map_err(|_| UpdateError::Invalid)?;
+    let component = repair_component(&feed, folder)?;
+    fs::create_dir_all(work)?;
+    let archive = work.join(format!("repair-{folder}.part"));
+    download_component(&component, &archive, |_| {}).await?;
+    let directory = install.components_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = crate::update_files::restore_engine_files(
+            File::open(&archive)?,
+            &component.folder,
+            &directory,
+        );
+        let _ = fs::remove_file(archive);
+        result
+    })
+    .await
+    .map_err(|_| UpdateError::Disk)?
 }
 
 fn feed_url(test_channel: bool) -> String {
@@ -477,11 +565,12 @@ pub fn offer_rollback_after_failed_start(app: &AppHandle, state_dir: &Path) {
     let Some(installation) = installation() else {
         return;
     };
-    let Some(previous) = previous_version(&installation).filter(|found| found.can_read_data) else {
-        return;
-    };
     let info = app.package_info();
     let current = info.version.to_string();
+    let Some(previous) = previous_version(&installation).filter(|found| found.can_read_data) else {
+        rollback::tell_failed_start(&info.name, &current);
+        return;
+    };
     if rollback::ask_after_failed_start(&info.name, &current, &previous.version) {
         go_back(app, &installation, &previous, &state_dir.join("updates"));
         app.restart();
@@ -589,6 +678,23 @@ pub fn clean_up(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repair_requires_the_installed_voice_digest() {
+        let folder = format!("{VOICE_RUNTIME_PREFIX}{}", "a".repeat(64));
+        let feed = serde_json::json!({"components":{"workers/voxpocket":{
+            "folder":folder,"url":format!("{RELEASES_URL}v1/tool.pack.zst"),
+            "size":123,"sha256":"b".repeat(64)
+        }}});
+        assert_eq!(repair_component(&feed, &folder).unwrap().folder, folder);
+        assert!(repair_component(&feed, &folder.replace('a', "c")).is_err());
+        assert!(repair_component(&serde_json::json!({}), &folder).is_err());
+        let whisper = folder.replace(VOICE_RUNTIME_PREFIX, WHISPER_RUNTIME_PREFIX);
+        assert!(repair_component(&feed, &whisper).is_err());
+        let mut speech = feed.clone();
+        speech["components"]["workers/voxpocket"]["folder"] = serde_json::json!(whisper);
+        assert_eq!(repair_component(&speech, &whisper).unwrap().folder, whisper);
+    }
 
     #[test]
     fn remembers_the_test_channel_choice() {

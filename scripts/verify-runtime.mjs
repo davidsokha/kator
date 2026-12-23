@@ -35,6 +35,22 @@ function requireInside(relativePath) {
   return realPath;
 }
 
+if (manifest.target === 'win32-x64') {
+  for (const [key, command] of [
+    ['whisperRuntime', 'runtime:whisper'],
+    ['voxpocketRuntime', 'runtime:voxpocket'],
+  ]) {
+    if (!manifest[key])
+      throw new Error('Missing ' + key + '. Run pnpm ' + command + ' and restage the runtime.');
+  }
+  for (const key of ['separationWorker', 'kramaWorker']) {
+    const worker = manifest[key];
+    if (!worker) throw new Error('Missing ' + key + '. Restage the Windows runtime.');
+    const file = requireInside(worker.binaryRelativePath);
+    if (!fs.lstatSync(file).isFile() || sha256File(file) !== worker.binarySha256)
+      throw new Error(key + ' failed verification.');
+  }
+}
 const serverEntry = requireInside(manifest.serverEntry);
 requireInside(path.join(manifest.webRoot, 'index.html'));
 for (const packageName of manifest.workspacePackages) {

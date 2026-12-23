@@ -1,3 +1,4 @@
+import { KatorRpcError, readServerJson, serverFetch } from './server-fetch.js';
 import type {
   AgentEventRecord,
   AgentSessionRecord,
@@ -251,7 +252,6 @@ export interface ExportJobResponse {
   readonly downloadPath?: string;
 }
 
-/** A refused RPC call, keeping the server's error code and HTTP status. */
 /** One transcript in the project's list; the cues are fetched separately. */
 export interface TranscriptSummary {
   readonly transcriptId: string;
@@ -322,16 +322,7 @@ export interface ProxyPreparationStatus {
   readonly cacheFallbackReason?: string;
 }
 
-export class KatorRpcError extends Error {
-  constructor(
-    readonly code: string,
-    readonly status: number,
-    message: string,
-  ) {
-    super(`${code}: ${message}`);
-    this.name = 'KatorRpcError';
-  }
-}
+export { KatorRpcError };
 
 /** Typed loopback RPC client for Kator local server agent & proposal actions. */
 export class KatorAgentRpcClient {
@@ -349,14 +340,14 @@ export class KatorAgentRpcClient {
     if (body !== undefined) {
       headers['content-type'] = 'application/json';
     }
-    const res = await fetch(`${this.conn.baseUrl}${pathname}`, {
+    const res = await serverFetch(`${this.conn.baseUrl}${pathname}`, {
       method,
       headers,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       ...(init.signal ? { signal: init.signal } : {}),
       ...(init.keepalive ? { keepalive: true } : {}),
     });
-    const parsed = (await res.json()) as Record<string, unknown>;
+    const parsed = await readServerJson(res, init.signal);
     if (!res.ok) {
       const code = typeof parsed['error'] === 'string' ? parsed['error'] : 'RPC_ERROR';
       const msg = typeof parsed['message'] === 'string' ? parsed['message'] : res.statusText;
@@ -390,7 +381,7 @@ export class KatorAgentRpcClient {
     endpoint: string,
     signal?: AbortSignal,
   ): Promise<{ image: Blob; durationSeconds: number }> {
-    const res = await fetch(endpoint, {
+    const res = await serverFetch(endpoint, {
       headers: { authorization: `Bearer ${this.conn.capabilityToken}` },
       ...(signal ? { signal } : {}),
     });
@@ -578,7 +569,7 @@ export class KatorAgentRpcClient {
   ): Promise<{ readonly generation: TtsGenerationResult }> {
     const endpoint = '/api/local-ai/tts/generate';
     if (!options) return this.request('POST', endpoint, input);
-    const response = await fetch(this.conn.baseUrl + endpoint, {
+    const response = await serverFetch(this.conn.baseUrl + endpoint, {
       method: 'POST',
       signal: options.signal,
       headers: {
@@ -613,7 +604,7 @@ export class KatorAgentRpcClient {
    * download links cannot send, so the caller plays and saves it from a local object URL.
    */
   async fetchTtsOutput(generationId: string): Promise<Blob> {
-    const res = await fetch(
+    const res = await serverFetch(
       `${this.conn.baseUrl}/api/local-ai/tts/output/${encodeURIComponent(generationId)}`,
       { headers: { authorization: `Bearer ${this.conn.capabilityToken}` } },
     );
@@ -950,7 +941,7 @@ export class KatorAgentRpcClient {
     },
     signal?: AbortSignal,
   ): Promise<Blob> {
-    const res = await fetch(
+    const res = await serverFetch(
       `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/captions/render`,
       {
         method: 'POST',
@@ -997,7 +988,7 @@ export class KatorAgentRpcClient {
     readonly model: string;
     readonly cues: readonly { readonly id: string; readonly text: string }[];
   }> {
-    const res = await fetch(
+    const res = await serverFetch(
       `${this.conn.baseUrl}/api/projects/${encodeURIComponent(projectId)}/captions/translate`,
       {
         method: 'POST',

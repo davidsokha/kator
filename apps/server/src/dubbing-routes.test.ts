@@ -5,7 +5,8 @@ import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LOCAL_MODEL_INVENTORY, type ProjectMetadata } from '@kator/contracts';
-import { createRationalTime } from '@kator/core';
+import { linesInRange } from './dub-placement.js';
+import { createRationalTime, rationalTimeToSeconds } from '@kator/core';
 import { ProjectManager, sha256Hex, stageDubbingSessionProposal } from './index.js';
 import type { LocalModelManager } from './local-models.js';
 import { DubbingRouteController } from './dubbing-routes.js';
@@ -528,6 +529,7 @@ describe('dubbing-routes', () => {
 <body>
 <section id="track-main">
   <video id="clip-01" src="assets/originals/clip-01.mp4#t=0,1.001" at="0"></video>
+<video id="clip-02" src="assets/originals/clip-01.mp4#t=1.001,2.002" at="3.003"></video>
 </section>
 </body>
 </html>
@@ -600,12 +602,14 @@ describe('dubbing-routes', () => {
       expect(pm.readState().document.tracks.map((t) => t.id)).toEqual(['track-main']);
 
       // 2. Stage one proposal (captions + dub audio), then reject it -> timeline stays unchanged
+      const beforeStage = pm.readState().metadata;
       const first = await stageDubbingSessionProposal(pm, {
         session,
         mixAudioPath: mixWavPath,
       });
       expect(first.status, JSON.stringify(first.diagnostics)).toBe('reviewable');
       await pm.rejectProposal(first.proposalId);
+      expect(pm.readState().metadata).toEqual(beforeStage);
       expect(pm.readState().document.tracks.map((t) => t.id)).toEqual(['track-main']);
 
       // 3. Stage again and accept -> captions-km + audio-dub-km added in one reversible revision
@@ -640,13 +644,40 @@ describe('dubbing-routes', () => {
         1,
       );
 
+      const target = {
+        clipId: 'clip-02',
+        source: 'captions',
+        revision: afterRepeat.metadata.activeRevision,
+      };
+      const scoped = await stageDubbingSessionProposal(pm, {
+        session: { ...session, target },
+        mixAudioPath: mixWavPath,
+      });
+      expect(scoped.status, JSON.stringify(scoped.diagnostics)).toBe('reviewable');
+      await pm.approveProposal(scoped.proposalId, target.revision);
+      const placed = pm.readState();
+      const audio = placed.document.tracks.find((t) => t.id === 'audio-dub-km')!.clips;
+      expect(audio).toHaveLength(2);
+      expect(rationalTimeToSeconds(audio[1]!.at)).toBeCloseTo(3.003);
+      expect(rationalTimeToSeconds(audio[1]!.sourceOut)).toBeCloseTo(1.001);
+      expect(placed.document.tracks.find((t) => t.id === 't-captions-km')).toEqual(
+        afterRepeat.document.tracks.find((t) => t.id === 't-captions-km'),
+      );
+      const conflict = await stageDubbingSessionProposal(pm, {
+        session: { ...session, target: { ...target, revision: placed.metadata.activeRevision } },
+        mixAudioPath: mixWavPath,
+      });
+      expect(conflict.status).toBe('rejected');
+      expect(pm.readState().metadata.activeRevision).toBe(placed.metadata.activeRevision);
+
       // 5. Reversible: restoring checkpoint before accept cleanly removes both captions and dub audio
       await pm.restoreCheckpoint(revBeforeAccept, 'req-restore-dub');
       expect(pm.readState().document.tracks.map((t) => t.id)).toEqual(['track-main']);
     } finally {
       pm.close();
     }
-  });
+    // Many real Git commits: slow on Windows.
+  }, 30_000);
 
   it('automatically rephrases and regenerates ONLY overflowing cues while preserving ready audio', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-dub-autofit-'));
@@ -750,4 +781,150 @@ describe('dubbing-routes', () => {
     expect(session.cues[1]!.spokenText).toBe('ខ្លីល្មម');
     expect(session.cues[1]!.status).toBe('ready');
   });
+});
+
+it('maps source and timeline time exactly once and rejects ambiguous cuts', () => {
+  const line = { startMs: 7000, endMs: 8600, text: 'Reviewed' };
+  expect(linesInRange([line], 5000, 24000)).toEqual([{ ...line, startMs: 2000, endMs: 3600 }]);
+  expect(linesInRange([{ ...line, startMs: 20000, endMs: 21600 }], 18000, 24000)).toEqual(
+    linesInRange([line], 5000, 24000),
+  );
+  expect(linesInRange([line], 7100, 24000)).toBeNull();
+  expect(linesInRange([line, line], 5000, 24000)).toBeNull();
+});
+
+it('generates only the requested Khmer line offline and refuses stale input', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-placement-'));
+  tempDirs.push(dir);
+  const controller = new DubbingRouteController();
+  const target = { clipId: 'second', revision: 'r1', source: 'captions' };
+  const lines = [
+    { startMs: 200, endMs: 1200, text: 'សួស្តី' },
+    { startMs: 1500, endMs: 2500, text: 'អរគុណ' },
+  ];
+  let signature = 'v1';
+  let called = 0;
+  const generated: string[] = [];
+  const request = async (pathname: string, body: object) => {
+    let code = 0;
+    let session: import('@kator/contracts').DubbingSession | undefined;
+    await controller.handleRequest(
+      mockReq('POST', body),
+      {} as ServerResponse,
+      new URL('http://localhost/api/dubbing/sessions' + pathname),
+      {
+        models: fakeModels(),
+        tasks: undefined,
+        stateDir: dir,
+        placement: () => ({
+          target,
+          lines,
+          placement: { atMs: 18000, inMs: 5000, durationMs: 3000, options: [], signature },
+        }),
+        resolveAssetPath: async () => '/unused',
+        acquireAsrCues: async () => {
+          called++;
+          return [];
+        },
+        acquireOcrCues: async () => {
+          called++;
+          return [];
+        },
+        translationProvider: async () => {
+          called++;
+          return [];
+        },
+        resolveVoiceReference: async () => ({
+          audioPath: 'mock',
+          referenceText: 'sample',
+          authorized: true,
+        }),
+        synthesizeSpeech: async ({ text, outputDir }) => {
+          generated.push(text);
+          fs.mkdirSync(outputDir, { recursive: true });
+          const filePath = path.join(outputDir, 'gen-1.wav');
+          fs.writeFileSync(filePath, makeValidPcmWav());
+          return { generationId: 'gen-1', durationMs: 1000, filePath };
+        },
+        readJsonBody: async () => body,
+        writeJson: (_res, status, payload) => {
+          code = status;
+          session = (payload as { session: import('@kator/contracts').DubbingSession }).session;
+        },
+      },
+    );
+    return { code, session: session! };
+  };
+  const created = await request('', { assetId: 'asset-1', target });
+  expect(created.code).toBe(201);
+  const url = '/' + created.session.sessionId + '/generate';
+  const preview = await request(url, { regenerateCueId: created.session.cues[1]!.id });
+  expect(preview.code).toBe(200);
+  expect(preview.session.mixAvailable).toBe(false);
+  expect(generated).toEqual(['អរគុណ']);
+  expect(called).toBe(0);
+  signature = 'v2';
+  expect((await request(url, {})).code).toBe(409);
+  expect(generated).toHaveLength(1);
+});
+
+it.each([
+  ['OCR_FAILED', ['ocr_failed', 'edge_lines_skipped']],
+  ['OCR_MODEL_NOT_INSTALLED', ['edge_lines_skipped']],
+])('reports source text the analysis could not use (%s)', async (ocrError, notices) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-notices-'));
+  tempDirs.push(dir);
+  const controller = new DubbingRouteController();
+  const target = { clipId: 'c1', revision: 'r1', source: 'captions' };
+  const request = async (pathname: string, body: object) => {
+    let result = { code: 0, session: {} as import('@kator/contracts').DubbingSession };
+    await controller.handleRequest(
+      mockReq('POST', body),
+      {} as ServerResponse,
+      new URL('http://localhost/api/dubbing/sessions' + pathname),
+      {
+        models: fakeModels(),
+        tasks: undefined,
+        stateDir: dir,
+        placement: () => ({
+          target,
+          lines: [],
+          placement: { atMs: 0, inMs: 5000, durationMs: 3000, options: [], signature: 'v1' },
+        }),
+        resolveAssetPath: async () => '/unused',
+        acquireAsrCues: async () => [
+          { startMs: 4500, endMs: 5400, text: 'Cut off' },
+          { startMs: 5600, endMs: 6600, text: 'Hello' },
+          { startMs: 9000, endMs: 9900, text: 'Outside' },
+        ],
+        acquireOcrCues: async () => {
+          throw new Error(ocrError);
+        },
+        translationProvider: async ({ cues }) =>
+          cues.map((cue) => ({ id: cue.id, captionText: 'សួស្តី', spokenText: 'សួស្តី' })),
+        resolveVoiceReference: async () => ({
+          audioPath: 'mock',
+          referenceText: 'sample',
+          authorized: true,
+        }),
+        synthesizeSpeech: async ({ outputDir }) => {
+          fs.mkdirSync(outputDir, { recursive: true });
+          const filePath = path.join(outputDir, 'gen-1.wav');
+          fs.writeFileSync(filePath, makeValidPcmWav());
+          return { generationId: 'gen-1', durationMs: 1000, filePath };
+        },
+        readJsonBody: async () => body,
+        writeJson: (_res, code, payload) => {
+          result = { code, session: (payload as typeof result).session };
+        },
+      },
+    );
+    return result;
+  };
+  const created = await request('', { assetId: 'asset-1', target });
+  const done = await request('/' + created.session.sessionId + '/generate', {
+    externalTextConsent: true,
+  });
+  expect(done.session.cues.map((cue) => cue.sourceText)).toEqual(['Hello']);
+  expect(done.session.sourceNotices).toEqual(notices);
 });

@@ -124,3 +124,9 @@ Show base and proposed revision, duration delta, added/removed/moved/trimmed cli
 ## Dub speech quality
 
 The session generate request accepts optional `speechQuality` with values `fast`, `balanced`, `standard` (default) or `studio`. Draft previews are excluded from dubbing. The session reports the installed speech models in `speechInventory`. The selector changes synthesis independently of translation. A full generation reuses matching cue audio by voice, text, timing, model and quality. Regenerating one cue preserves other completed takes. Locked cues keep their existing audio.
+
+## Subtitle versions and generated audio
+
+A caption's `text` is the active version for editing, preview, export and translation requests. A cue may retain one inactive version in `originalText` or `translatedText`, serialized as `data-kator-original` or `data-kator-translated` in film.html. Both use the same validation as active text. Switching swaps paired lines in a single revision-aware `setCaptions` edit. Unpaired lines stay visible. Timing, speaker and styling are shared. Applying a new translation replaces the previous translation for those lines.
+
+A targeted dub binds the asset, timeline clip, revision and chosen text to one placement. Saved text uses placement-relative time. Fresh analysis uses source time. Staging a dub or a Speak take freezes the generated audio by hash. Approval registers the audio and inserts it in one validated change. Rejection leaves the project untouched.

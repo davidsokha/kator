@@ -21,6 +21,8 @@
     "allow-window-close",
     "allow-window-set-background-color",
     "allow-update-status",
+    "allow-repair-voice-engine",
+    "allow-repair-whisper-engine",
     "allow-update-check",
     "allow-update-download",
     "allow-update-cancel",

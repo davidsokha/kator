@@ -5,6 +5,7 @@ import './ui/primitives.css';
 import './editor/editor.css';
 import './editor/reel.css';
 import { App } from './App.js';
+import { ErrorBoundary, ErrorNotices } from './ErrorSurface.js';
 import { I18nProvider, useLocalePreference } from './i18n/index.js';
 import { isDevGalleryRequested } from './ui/gallery/route.js';
 import {
@@ -40,17 +41,20 @@ function Root() {
   const { preference, resolvedLocale, setPreference } = useLocalePreference();
   return (
     <I18nProvider locale={resolvedLocale} preference={preference} setPreference={setPreference}>
-      {showLocalAi && DevLocalAiPrototype ? (
-        <Suspense fallback={null}>
-          <DevLocalAiPrototype initialScene={prototypeSceneFromSearch(search)} />
-        </Suspense>
-      ) : showGallery && DevGallery ? (
-        <Suspense fallback={null}>
-          <DevGallery />
-        </Suspense>
-      ) : (
-        <App />
-      )}
+      <ErrorNotices />
+      <ErrorBoundary>
+        {showLocalAi && DevLocalAiPrototype ? (
+          <Suspense fallback={null}>
+            <DevLocalAiPrototype initialScene={prototypeSceneFromSearch(search)} />
+          </Suspense>
+        ) : showGallery && DevGallery ? (
+          <Suspense fallback={null}>
+            <DevGallery />
+          </Suspense>
+        ) : (
+          <App />
+        )}
+      </ErrorBoundary>
     </I18nProvider>
   );
 }

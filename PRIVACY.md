@@ -24,6 +24,10 @@ Any later remote analytics or automatic crash reporting requires a separate appr
 
 Use the official repository for general policy questions without posting private data. For sensitive matters follow [SECURITY.md](SECURITY.md) and request a private contact channel. Review this policy before distributing any application; update it when the actual data flows change and obtain fresh permission for material expansions. See the [technical telemetry specification](docs/10-telemetry-diagnostics.md) for implementation and testing requirements.
 
+## Local engine repair
+
+Selecting **Repair voice engine** or **Repair Whisper** contacts GitHub and its download hosts for the update feed and matching engine archive. They receive your IP address and request headers. Kator sends no project data, text or voice samples.
+
 ## App updates
 
 The installed Windows app contacts GitHub about updates only when the user selects **Check for updates**, or at startup if the user turns on **Download updates automatically**, which is off by default. With that setting on, Kator also downloads a new version by itself; it never installs one until the user selects **Restart to update**. With it off, nothing is downloaded until the user selects **Download**. Checks and downloads go to github.com and its download hosts, which receive your IP address and request headers. Kator sends no project data, installation ID or analytics. Builds run from source cannot update themselves.

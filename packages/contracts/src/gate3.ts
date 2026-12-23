@@ -85,6 +85,9 @@ export interface CaptionCue {
   readonly startMs: number;
   readonly endMs: number;
   readonly text: string;
+  /** Only the inactive subtitle version is stored alongside the displayed text. */
+  readonly originalText?: string | undefined;
+  readonly translatedText?: string | undefined;
   /** Who says the line. A working note for the script; it is never drawn on the picture. */
   readonly speaker?: string | undefined;
 }

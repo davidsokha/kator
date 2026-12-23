@@ -54,7 +54,7 @@ export function createI18nValue(
     formatDateTime: (value, options) => formatLocalizedDateTime(locale, value, options),
     formatBytes: (bytes) => formatLocalizedBytes(locale, bytes),
     formatDuration: (durationMs) => formatLocalizedDuration(locale, durationMs),
-    truncate: (text, maxGraphemes) => truncateGraphemes(text, maxGraphemes, locale),
+    truncate: (text, maxGraphemes) => truncateGraphemes(text, maxGraphemes),
   };
 }
 

@@ -53,6 +53,46 @@ function createApi(overrides: Partial<VoiceGenerationApi> = {}): VoiceGeneration
 }
 
 describe('VoicePanel', () => {
+  it('repairs a missing engine and rechecks availability without generating speech', async () => {
+    const api = createApi();
+    vi.mocked(api.readiness).mockResolvedValueOnce({
+      modelInstalled: true,
+      workerAvailable: false,
+      workerProblem: 'worker-missing',
+      experimental: true,
+    });
+    const repair = vi.fn().mockResolvedValue(undefined);
+    render(<VoicePanel api={api} onRepairEngine={repair} />);
+    const button = await screen.findByRole('button', { name: 'Repair voice engine' });
+    expect(button.hasAttribute('data-agent-confirm')).toBe(true);
+    expect(repair).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(await screen.findByLabelText('Khmer text to synthesize')).toBeTruthy();
+    expect(api.readiness).toHaveBeenCalledTimes(2);
+    expect(api.generate).not.toHaveBeenCalled();
+  });
+  it('offers update and retry after failed repair', async () => {
+    const api = createApi();
+    vi.mocked(api.readiness).mockResolvedValueOnce({
+      modelInstalled: true,
+      workerAvailable: false,
+      workerProblem: 'worker-missing',
+      experimental: true,
+    });
+    const updates = vi.fn();
+    render(
+      <VoicePanel
+        api={api}
+        onRepairEngine={vi.fn().mockRejectedValue('network')}
+        onOpenUpdates={updates}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Repair voice engine' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Updates' }));
+    expect(updates).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByLabelText('Khmer text to synthesize')).toBeTruthy();
+  });
   it('shows model-missing guidance when VoxPocket is not installed', async () => {
     const api = createApi({
       readiness: vi.fn(async () => ({
@@ -80,7 +120,8 @@ describe('VoicePanel', () => {
       delete (URL as { revokeObjectURL?: unknown }).revokeObjectURL;
     });
     const api = createApi();
-    const view = render(<VoicePanel api={api} />);
+    const stage = vi.fn().mockResolvedValue(undefined);
+    const view = render(<VoicePanel api={api} onStageSpeech={stage} />);
 
     const textInput = await screen.findByLabelText('Khmer text to synthesize');
     const generateBtn = screen.getByRole('button', { name: 'Generate speech' });
@@ -126,6 +167,10 @@ describe('VoicePanel', () => {
       'blob:kator/take-1',
     );
 
+    const add = screen.getByRole('button', { name: 'Add at playhead' });
+    expect(add.hasAttribute('data-agent-confirm')).toBe(true);
+    fireEvent.click(add);
+    expect(stage).toHaveBeenCalledWith('tts-0123456789abcdef');
     view.unmount();
     // Persisted audio survives tab unmount until replaced or reset
     expect(revokeObjectURL).not.toHaveBeenCalled();

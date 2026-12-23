@@ -12,6 +12,8 @@ fn main() {
             "window_close",
             "window_set_background_color",
             "update_status",
+            "repair_voice_engine",
+            "repair_whisper_engine",
             "update_check",
             "update_download",
             "update_cancel",

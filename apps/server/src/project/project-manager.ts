@@ -32,7 +32,7 @@ import { resolveContainedPath } from '../security.js';
 import { resolveRuntimeTool } from '../runtime-tools.js';
 import { KatorSqliteStore, type StoredJournalDetails } from '../store/sqlite-store.js';
 import { selectionMatches } from '../audio-selection.js';
-import { sha256FileContents, type ImportedAsset } from '../media-import.js';
+import { probeFileForImport, sha256FileContents, type ImportedAsset } from '../media-import.js';
 
 export type CrashFaultStage =
   'before_rename' | 'after_rename_before_git' | 'after_git_before_journal_commit';
@@ -717,17 +717,68 @@ export class ProjectManager {
     return record;
   }
 
+  /** Freeze a generated take outside the mutable worker output directory. */
+  async prepareGeneratedAudio(file: string) {
+    const hash = sha256FileContents(file);
+    const target = resolveContainedPath(this.runtimeDir, 'generated-audio/' + hash + '.wav');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    if (!fs.existsSync(target)) fs.copyFileSync(file, target, fs.constants.COPYFILE_EXCL);
+    return this.generatedAudio(hash);
+  }
+
+  private async generatedAudio(hash: string) {
+    const file = resolveContainedPath(this.runtimeDir, 'generated-audio/' + hash + '.wav');
+    const audio = await probeFileForImport(file);
+    if (!audio || audio.kind !== 'audio' || audio.record.sha256 !== hash) {
+      throw new ServerOperationError(
+        'MISSING_ASSET',
+        'The generated recording changed. Generate it again.',
+        409,
+      );
+    }
+    return {
+      ...audio.record,
+      assetId: 'generated-' + hash,
+      aliasPath: 'assets/originals/generated-' + hash + '.wav',
+    };
+  }
+
+  // Only server-created audio proposals can introduce a new asset. Never take a path from a command.
+  async proposalMetadata(
+    metadata: ProjectMetadata,
+    proposal: Pick<ProposalRecord, 'proposalId' | 'commands'>,
+  ) {
+    if (!proposal.proposalId.startsWith('prop-audio-')) return metadata;
+    const insert = proposal.commands.find((c) => c.kind === 'insertClip');
+    const hash = insert && /^generated-([a-f0-9]{64})$/.exec(insert.mediaId)?.[1];
+    if (!hash) throw new ServerOperationError('MISSING_ASSET', 'Invalid generated recording', 409);
+    const audio = await this.generatedAudio(hash);
+    const existing = metadata.assets.find((a) => a.assetId === audio.assetId);
+    if (existing && (existing.sha256 !== hash || existing.locator !== audio.locator))
+      throw new ServerOperationError(
+        'STALE_REVISION',
+        'Generated audio no longer matches this project',
+        409,
+      );
+    return existing ? metadata : { ...metadata, assets: [...metadata.assets, audio] };
+  }
+
   /** Stages an agent proposal without mutating canonical film.html or project revision. */
   async stageProposal(input: {
     readonly sessionId: string | null;
     readonly request: EditRequest;
     readonly summary: string;
+    readonly generatedAudio?: boolean;
   }): Promise<ProposalRecord> {
-    return this.runSerialized(() => {
-      const { metadata, filmHtml } = this.readState();
+    return this.runSerialized(async () => {
+      const { metadata: base, filmHtml } = this.readState();
       const now = new Date().toISOString();
-      const proposalId = `prop-${randomUUID().slice(0, 8)}`;
+      const proposalId = `prop-${input.generatedAudio ? 'audio-' : ''}${randomUUID().slice(0, 8)}`;
 
+      const metadata = await this.proposalMetadata(base, {
+        proposalId,
+        commands: input.request.commands,
+      });
       try {
         const compiled = validateAndCompileEditBatch({
           html: filmHtml,
@@ -842,8 +893,8 @@ export class ProjectManager {
     expectedBaseRevision: string,
     faultInjection?: CrashFaultStage,
   ): Promise<AppliedMutationResult> {
-    return this.runSerialized(() => {
-      const { metadata, filmHtml } = this.readState();
+    return this.runSerialized(async () => {
+      let { metadata, filmHtml } = this.readState();
       this.assertReconciled(metadata.projectId);
 
       const proposal = this.store.getProposal(proposalId);
@@ -903,6 +954,7 @@ export class ProjectManager {
         );
       }
 
+      metadata = await this.proposalMetadata(metadata, proposal);
       const compiled = this.compileWithServerErrors(filmHtml, metadata, {
         projectId: metadata.projectId,
         baseRevision: proposal.baseRevision,

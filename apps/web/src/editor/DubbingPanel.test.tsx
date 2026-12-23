@@ -108,6 +108,25 @@ describe('DubbingPanel', () => {
     );
     expect(screen.getByText(/lines voiced/).textContent).toContain('· ' + label);
   });
+  it('says which source text the dub left out', () => {
+    render(
+      <DubbingPanel
+        session={makeSession({ sourceNotices: ['ocr_failed', 'edge_lines_skipped'] })}
+        onModeChange={vi.fn()}
+        onGenerateDub={vi.fn()}
+        onCancel={vi.fn()}
+        onInstallMissingModel={vi.fn()}
+        onUpdateCue={vi.fn()}
+        onRegenerateCue={vi.fn()}
+        onAuditionCue={vi.fn()}
+        onUpdateVoice={vi.fn()}
+        onStageDub={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/On-screen text could not be read/)).toBeTruthy();
+    expect(screen.getByText(/Lines cut off at the clip edge were skipped/)).toBeTruthy();
+  });
+
   it('renders named controls, data-agent-confirm on persistent actions, and per-line review', () => {
     const onGenerateDub = vi.fn();
     const onStageDub = vi.fn();

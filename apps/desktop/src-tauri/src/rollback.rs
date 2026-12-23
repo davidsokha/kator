@@ -176,6 +176,33 @@ pub fn ask_after_failed_start(_product: &str, _current: &str, _previous: &str) -
     false
 }
 
+/// Says that Kator could not start when there is no earlier version to go back to. Without it a
+/// release build ends with no window and no message.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn tell_failed_start(product: &str, current: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+    };
+    let text = wide(&format!(
+        "Kator {current} could not start.\n\nRestart your computer and try again. If it still fails, reinstall Kator. Your projects stay as they are.\n\n\
+         Kator {current} មិនអាចចាប់ផ្ដើមបានទេ។ សូមបើកកុំព្យូទ័រឡើងវិញ ហើយព្យាយាមម្ដងទៀត។ បើនៅតែមិនបាន សូមដំឡើង Kator ឡើងវិញ។ គម្រោងរបស់អ្នកនៅដដែល។"
+    ));
+    let title = wide(product);
+    // SAFETY: both strings are NUL-terminated and outlive the call; no owner window is needed.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn tell_failed_start(_product: &str, _current: &str) {}
+
 #[cfg(windows)]
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()

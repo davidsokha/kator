@@ -303,10 +303,12 @@ export function SettingsDialog({
   async function cancelDownload(modelId: string) {
     if (!localAiApi?.cancelDownload) return;
     setCancelRequested(true);
+    setModelsError(null);
     try {
       await localAiApi.cancelDownload(modelId);
-    } catch {
+    } catch (err) {
       setCancelRequested(false);
+      setModelsError(modelErrorMessage(err, t('settings.localAi.genericError')));
     }
   }
 

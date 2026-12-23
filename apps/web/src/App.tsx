@@ -316,6 +316,7 @@ export function App() {
         token?: string;
       };
     };
+    let connecting = false;
     void loadConnection()
       .then(async (conn) => {
         if (cancelled || !conn?.serverUrl || !conn.token) return;
@@ -323,6 +324,7 @@ export function App() {
         const urlCheck = validateLoopbackServerUrl(conn.serverUrl);
         if (!urlCheck.ok) return;
         const autoServerUrl = urlCheck.url;
+        connecting = true;
         setServerUrl(autoServerUrl);
         setToken(conn.token);
         const autoClient = new KatorAgentRpcClient({
@@ -351,7 +353,13 @@ export function App() {
           setLibrary(opened);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        // Without a server to talk to, the browser build simply starts disconnected.
+        if (!cancelled && connecting)
+          setEditError(
+            'Could not load your project from the local server. Restart Kator to retry.',
+          );
+      });
 
     return () => {
       cancelled = true;
@@ -415,7 +423,12 @@ export function App() {
         setSessionSnap(detail);
         lastProcessedSeqRef.current = detail.session.lastSeq;
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled)
+          setRpcError(
+            'Could not reconnect to the last agent session. Reopen the project to retry.',
+          );
+      });
     return () => {
       cancelled = true;
     };
@@ -2001,6 +2014,10 @@ export function App() {
       agentSlot={agentSlot}
       agentBusy={agentRunning}
       reviewSlot={reviewSlot}
+      onAudioStaged={(id) => {
+        setSelectedProposalId(id);
+        void handleRefreshProject();
+      }}
       canUndo={Boolean(
         client &&
         projectSnap &&

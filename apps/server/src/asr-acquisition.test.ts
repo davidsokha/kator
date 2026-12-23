@@ -7,6 +7,7 @@ import {
   ASR_PARSER_VERSION,
   acquireAsrTranscript,
   asrModelAvailable,
+  isRepetitionLoop,
   parseAsrMode,
   parseAsrRange,
 } from './asr-acquisition.js';
@@ -35,6 +36,16 @@ afterEach(() => {
 });
 
 describe('ASR acquisition', () => {
+  it('recognizes looping model output without refusing real speech', () => {
+    expect(isRepetitionLoop(['ឡ្' + 'ម្'.repeat(40)])).toBe(true);
+    expect(isRepetitionLoop(Array.from({ length: 20 }, () => 'Thank you.'))).toBe(true);
+    expect(isRepetitionLoop(['The quick brown fox jumps over the lazy dog.'])).toBe(false);
+    expect(isRepetitionLoop(['No no no no no!', 'I told you already, we are leaving now.'])).toBe(
+      false,
+    );
+    expect(isRepetitionLoop(['ហាហាហាហាហា'])).toBe(false);
+  });
+
   it('validates mode and range inputs with closed refusal codes', () => {
     expect(parseAsrMode(undefined)).toBe('fast');
     expect(parseAsrMode('fast')).toBe('fast');

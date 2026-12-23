@@ -612,6 +612,11 @@ function stageWhisperRuntime() {
 }
 
 const whisperRuntime = stageWhisperRuntime();
+if (args.includes('--require-engines') && (!whisperRuntime || !voxpocketRuntime)) {
+  throw new Error(
+    'Installer requires Whisper and VoxPocket. Run pnpm runtime:whisper and pnpm runtime:voxpocket before staging.',
+  );
+}
 
 const ffmpegSource = !pins && ffmpegDirArg ? path.resolve(ffmpegDirArg) : null;
 if (ffmpegSource) {

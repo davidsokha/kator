@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import os from 'node:os';
@@ -19,8 +20,12 @@ import {
 } from '@kator/contracts';
 import {
   CoreValidationError,
+  effectiveTranscriptCues,
+  subtractRationalTime,
+  compareRationalTime,
   buildProposalComparison,
   createRationalTime,
+  secondsToRationalTime,
   captionTextProblem,
   normalizeCaptionText,
   parseTemplateShot,
@@ -38,7 +43,7 @@ import {
 import type { PlaybackAudio } from './playback-audio.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
 import type { SessionManager } from './agent/session-manager.js';
-import { ProjectManager, ServerOperationError } from './project/project-manager.js';
+import { ProjectManager, ServerOperationError, sha256Hex } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
 import { MEDIA_PEAKS_ROUTE, serveMediaPeaks } from './media-peaks.js';
 import {
@@ -100,6 +105,7 @@ import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-mod
 import { kramaConfigured, resolveKrama } from './krama.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
 import { acquireOcrSubtitle, ocrModelAvailable, recognizeOcrSample } from './ocr-acquisition.js';
+import { linesInRange, resolveDubPlacement, type DubLine } from './dub-placement.js';
 import { DubbingRouteController } from './dubbing-routes.js';
 
 import { detectSilenceIntervals } from './dubbing-mixdown.js';
@@ -289,6 +295,11 @@ function runningActivity(
 }
 
 function writeJson(res: ServerResponse, statusCode: number, body: unknown): void {
+  // A failure after the answer began cannot be reported in it; cutting the connection shows it.
+  if (res.headersSent) {
+    if (!res.writableEnded) res.destroy();
+    return;
+  }
   const payload = JSON.stringify(body);
   res.writeHead(statusCode, {
     'content-type': 'application/json; charset=utf-8',
@@ -1421,6 +1432,92 @@ async function handleProjectApiRequest(
     return;
   }
 
+  if (subPath === '/speech/stage' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const id = body['generationId'];
+    const seconds = body['atSeconds'];
+    if (
+      typeof id !== 'string' ||
+      !/^tts-[a-f0-9]{16}$/.test(id) ||
+      typeof seconds !== 'number' ||
+      !Number.isFinite(seconds) ||
+      seconds < 0
+    ) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'Invalid speech take or position',
+        400,
+      );
+    }
+    if (body['baseRevision'] !== metadata.activeRevision)
+      throw new ServerOperationError(
+        'STALE_REVISION',
+        'The edit changed. Choose the insertion point again.',
+        409,
+      );
+    const file = resolveContainedPath(resolveStateDir(), 'tts-outputs/' + id + '.wav');
+    if (!fs.existsSync(file) || !fs.lstatSync(file).isFile())
+      throw new ServerOperationError('MISSING_ASSET', 'Generate a new take before staging.', 404);
+    const audio = await projectManager.prepareGeneratedAudio(file);
+    const trackId = 'audio-speech';
+    const track = projectManager.readState().document.tracks.find((t) => t.id === trackId);
+    const at = secondsToRationalTime(
+      seconds,
+      metadata.defaultTimebase.rateNumerator,
+      metadata.defaultTimebase.rateDenominator,
+    );
+    const start = rationalTimeToSeconds(at);
+    if (
+      track?.locked ||
+      track?.clips.some(
+        (c) =>
+          rationalTimeToSeconds(c.at) < start + rationalTimeToSeconds(audio.duration) &&
+          rationalTimeToSeconds(c.at) +
+            rationalTimeToSeconds(subtractRationalTime(c.sourceOut, c.sourceIn)) >
+            start,
+      )
+    ) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'Choose free space on the speech track.',
+        409,
+      );
+    }
+    const commands: EditCommand[] = [];
+    if (!track) commands.push({ kind: 'addTrack', trackId, trackKind: 'audio' });
+    const suffix = randomUUID().slice(0, 8);
+    commands.push({
+      kind: 'insertClip',
+      trackId,
+      clipId: 'speech-' + suffix,
+      mediaId: audio.assetId,
+      at,
+      sourceIn: createRationalTime(
+        '0',
+        audio.duration.rateNumerator,
+        audio.duration.rateDenominator,
+      ),
+      sourceOut: audio.duration,
+    });
+    const proposal = await projectManager.stageProposal({
+      sessionId: null,
+      generatedAudio: true,
+      summary: 'Insert Khmer speech at playhead',
+      request: {
+        requestId: 'speech-' + suffix,
+        projectId: metadata.projectId,
+        baseRevision: metadata.activeRevision,
+        actor: 'agent',
+        commands,
+      },
+    });
+    writeJson(res, proposal.status === 'reviewable' ? 200 : 409, {
+      proposalId: proposal.proposalId,
+      status: proposal.status,
+    });
+    return;
+  }
+
   // One caption as it will export. Content-addressed: the text need not be saved yet.
   if (subPath === '/captions/render' && req.method === 'POST') {
     const body = await readJsonBody(req);
@@ -1901,7 +1998,7 @@ async function handleProjectApiRequest(
     }
     const { comparison } = buildProposalComparison({
       baseHtml: state.filmHtml,
-      metadata: state.metadata,
+      metadata: await projectManager.proposalMetadata(state.metadata, proposal),
       currentRevision: state.metadata.activeRevision,
       proposal,
       baseShotFiles,
@@ -1935,7 +2032,7 @@ async function handleProjectApiRequest(
     }
     const { comparison, shotFiles } = buildProposalComparison({
       baseHtml: state.filmHtml,
-      metadata: state.metadata,
+      metadata: await projectManager.proposalMetadata(state.metadata, proposal),
       currentRevision: state.metadata.activeRevision,
       proposal,
     });
@@ -2634,6 +2731,62 @@ export function handleLocalRequest(
         models: localModels,
         tasks: localTasks,
         stateDir: resolveStateDir(),
+        placement: (assetId, request) => {
+          if (!activeProject || activeProject !== switcher?.current()) return null;
+          const state = activeProject.projectManager.readState();
+          const hit = resolveDubPlacement(state, assetId, request.clipId, request.revision);
+          if (!hit) return null;
+          const { atMs, inMs, durationMs } = hit;
+          const options: { value: string; label: string }[] = [];
+          const candidates = new Map<string, readonly DubLine[]>();
+          const add = (value: string, label: string, lines: readonly DubLine[] | null) => {
+            if (!lines?.length) return;
+            candidates.set(value, lines);
+            options.push({ value, label: label + ' · ' + lines.length + ' lines' });
+          };
+          add('captions', 'Timeline subtitles', linesInRange(hit.captions, atMs, durationMs));
+          for (const saved of transcriptStoreFor(activeProject).list()) {
+            const t = saved.transcript;
+            if (
+              t.asset.assetId !== assetId ||
+              transcriptStatus(saved, state.metadata.assets) !== 'current'
+            )
+              continue;
+            const review = transcriptReviewFor(activeProject).get(t);
+            const lines = effectiveTranscriptCues(t, review)
+              .filter((c) => c.status !== 'rejected')
+              .map(({ cue }) => ({
+                startMs: Math.round(rationalTimeToSeconds(cue.start) * 1000),
+                endMs: Math.round(rationalTimeToSeconds(cue.end) * 1000),
+                text: cue.text,
+                speaker: cue.speaker,
+              }));
+            add(
+              'transcript-' + t.transcriptId,
+              (review ? 'Reviewed ' : '') +
+                t.origin.kind.toUpperCase() +
+                ' · ' +
+                t.transcriptId.slice(-6),
+              linesInRange(lines, inMs, durationMs),
+            );
+          }
+          options.push({ value: 'speech', label: 'Analyze source audio' });
+          const source = request.source === 'auto' ? options[0]!.value : request.source;
+          if (!options.some((o) => o.value === source)) return null;
+          const target = { clipId: request.clipId, revision: request.revision, source };
+          const lines = candidates.get(source) ?? [];
+          return {
+            target,
+            lines,
+            placement: {
+              atMs,
+              inMs,
+              durationMs,
+              options,
+              signature: sha256Hex(JSON.stringify([target, lines])),
+            },
+          };
+        },
         checkpointIdentity: (assetId) => {
           if (!activeProject || switcher?.current() !== activeProject) return null;
           const { metadata } = activeProject.projectManager.readState();
@@ -3035,91 +3188,114 @@ export async function stageDubbingSessionProposal(
 }> {
   const { session, mixAudioPath, baseRevision } = input;
   const { metadata } = projectManager.readState();
-  const requestedBase = baseRevision ?? metadata.activeRevision;
+  const target = session.target;
+  const placement = target
+    ? resolveDubPlacement(
+        projectManager.readState(),
+        session.assetId,
+        target.clipId,
+        target.revision,
+      )
+    : null;
+  if (target && (!placement || !mixAudioPath))
+    return { proposalId: 'rejected-' + session.sessionId, status: 'rejected' };
+  const requestedBase = target?.revision ?? baseRevision ?? metadata.activeRevision;
   if (requestedBase !== metadata.activeRevision) {
     return {
       proposalId: `rejected-${session.sessionId}`,
       status: 'rejected',
     };
   }
-  const commands: EditCommand[] = [
-    {
-      kind: 'setCaptions',
-      trackId: 't-captions-km',
-      cues: session.cues.map((c) => ({
-        clipId: c.id,
-        startMs: c.startMs,
-        endMs: c.endMs,
-        text: c.captionText.replace(/\|/g, '\n'),
-        speaker: c.speakerId,
-      })),
-      style: {
-        preset: 'outline',
-        size: 6.5,
-        bottom: 24,
-        color: 'FFFFFF',
-      },
-    },
-  ];
-  let proposalBaseRevision = metadata.activeRevision;
+  const commands: EditCommand[] = placement
+    ? []
+    : [
+        {
+          kind: 'setCaptions',
+          trackId: 't-captions-km',
+          cues: session.cues.map((c) => ({
+            clipId: c.id,
+            startMs: c.startMs,
+            endMs: c.endMs,
+            text: c.captionText.replace(/\|/g, '\n'),
+            speaker: c.speakerId,
+          })),
+          style: {
+            preset: 'outline',
+            size: 6.5,
+            bottom: 24,
+            color: 'FFFFFF',
+          },
+        },
+      ];
   dubbingStageCounter += 1;
   const stageSuffix = `${Date.now().toString(36)}-${String(dubbingStageCounter)}`;
-  if (mixAudioPath && fs.existsSync(mixAudioPath)) {
-    const probed = await probeFileForImport(mixAudioPath);
-    if (probed) {
-      const imported = await projectManager.importMedia({
-        requestId: `dub-import-${session.sessionId}-${stageSuffix}`,
-        assets: [probed],
+  if (mixAudioPath) {
+    const dubAsset = await projectManager.prepareGeneratedAudio(mixAudioPath);
+    const refreshed = projectManager.readState();
+    const existingDubTrack = refreshed.document.tracks.find((t) => t.id === 'audio-dub-km');
+    if (!existingDubTrack) {
+      commands.push({
+        kind: 'addTrack',
+        trackId: 'audio-dub-km',
+        trackKind: 'audio',
       });
-      const mediaId = imported.importedIds[0] ?? imported.existingIds[0] ?? imported.relinkedIds[0];
-      if (imported.result) {
-        proposalBaseRevision = imported.result.revisionId;
-      }
-      if (mediaId) {
-        const refreshed = projectManager.readState();
-        const dubAsset = refreshed.metadata.assets.find((a) => a.assetId === mediaId);
-        if (dubAsset) {
-          const existingDubTrack = refreshed.document.tracks.find((t) => t.id === 'audio-dub-km');
-          if (!existingDubTrack) {
-            commands.push({
-              kind: 'addTrack',
-              trackId: 'audio-dub-km',
-              trackKind: 'audio',
-            });
-          } else {
-            for (const existingClip of existingDubTrack.clips) {
-              commands.push({
-                kind: 'removeClip',
-                clipId: existingClip.id,
-              });
-            }
-          }
-          const zero = createRationalTime(
-            '0',
-            dubAsset.duration.rateNumerator,
-            dubAsset.duration.rateDenominator,
+    } else {
+      for (const existingClip of existingDubTrack.clips) {
+        const start = rationalTimeToSeconds(existingClip.at);
+        const end =
+          start +
+          rationalTimeToSeconds(
+            subtractRationalTime(existingClip.sourceOut, existingClip.sourceIn),
           );
-          commands.push({
-            kind: 'insertClip',
-            clipId: `dub-${session.sessionId.replace(/[^A-Za-z0-9_-]/g, '')}-${stageSuffix}`,
-            mediaId: dubAsset.assetId,
-            trackId: 'audio-dub-km',
-            at: zero,
-            sourceIn: zero,
-            sourceOut: dubAsset.duration,
-          });
-        }
+        const at = placement ? rationalTimeToSeconds(placement.clip.at) : 0;
+        const until =
+          at + (placement ? placement.durationMs / 1000 : rationalTimeToSeconds(dubAsset.duration));
+        if (end <= at || start >= until) continue;
+        if (
+          placement ||
+          !existingClip.id.startsWith('dub-') ||
+          start !== 0 ||
+          Math.abs(end - until) > 0.001
+        )
+          return { proposalId: 'conflict-' + session.sessionId, status: 'rejected' };
+
+        commands.push({
+          kind: 'removeClip',
+          clipId: existingClip.id,
+        });
       }
     }
+    const zero = createRationalTime(
+      '0',
+      dubAsset.duration.rateNumerator,
+      dubAsset.duration.rateDenominator,
+    );
+    const sourceIn = placement && target?.source === 'speech' ? placement.clip.sourceIn : zero;
+    const limit = placement
+      ? target?.source === 'speech'
+        ? placement.clip.sourceOut
+        : subtractRationalTime(placement.clip.sourceOut, placement.clip.sourceIn)
+      : dubAsset.duration;
+    const sourceOut = compareRationalTime(limit, dubAsset.duration) > 0 ? dubAsset.duration : limit;
+    commands.push({
+      kind: 'insertClip',
+      clipId: `dub-${session.sessionId.replace(/[^A-Za-z0-9_-]/g, '')}-${stageSuffix}`,
+      mediaId: dubAsset.assetId,
+      trackId: 'audio-dub-km',
+      at: placement?.clip.at ?? zero,
+      sourceIn,
+      sourceOut,
+    });
   }
   const proposal = await projectManager.stageProposal({
+    generatedAudio: Boolean(mixAudioPath),
     sessionId: null,
     summary: `Khmer dubbing (${session.resolvedMode}, ${session.cues.length} cues)`,
     request: {
       requestId: `dub-stage-${session.sessionId}-${stageSuffix}`,
       projectId: metadata.projectId,
       actor: 'agent',
-      baseRevision: proposalBaseRevision,
+      baseRevision: requestedBase,
       commands,
     },
   });
@@ -3588,7 +3764,13 @@ export async function startLocalServer(
     : undefined;
 
   const server = http.createServer((req, res) => {
-    handleLocalRequest(req, res, config, actualPort, runtime, switcher, localModels, localTasks);
+    try {
+      handleLocalRequest(req, res, config, actualPort, runtime, switcher, localModels, localTasks);
+    } catch (err) {
+      // One request that throws must not stop the server for the rest of the editor.
+      const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+      writeJson(res, 500, { error: 'INTERNAL_ERROR', message });
+    }
   });
 
   // Node's 5-minute default would cut off a very large media upload; headers keep their own limit.

@@ -629,7 +629,48 @@ export const EN_MESSAGES = {
   'captions.newTextAria': 'New subtitle text',
   'captions.addAtPlayhead': 'Add at playhead',
   'captions.findReplace': 'Find and replace',
+  'transcript.error.ASR_MODEL_NOT_INSTALLED':
+    'The speech model is not installed. Download it in Settings → Local AI.',
+  'transcript.error.ASR_SOURCE_UNSUPPORTED': 'Kator cannot read speech from this file.',
+  'transcript.error.ASR_WORKER_UNAVAILABLE':
+    'The speech engine is missing. Repair it, or update Kator.',
+  'transcript.error.ASR_QUEUE_FULL':
+    'Another local AI task is running. Try again when it finishes.',
+  'transcript.error.ASR_FAILED':
+    'Transcription failed. Try again, or switch the transcription mode.',
+  'transcript.error.ASR_TIMEOUT':
+    'Transcription took too long and was stopped. Try a shorter range.',
+  'transcript.error.ASR_CANCELLED': 'Transcription was stopped.',
+  'transcript.error.ASR_INVALID_OUTPUT':
+    'The speech engine returned an unreadable result. Try again.',
+  'transcript.error.ASR_OUTPUT_UNRELIABLE':
+    'The model could not understand this speech, so nothing was saved. Choose the spoken language and try again. For Khmer, use Accurate with Krama.',
+  'transcript.error.ASR_SOURCE_CHANGED':
+    'The video changed while it was being transcribed. Try again.',
+  'transcript.error.ASR_NO_CUES': 'No speech was found in this video.',
+  'transcript.error.ASR_RANGE_INVALID':
+    'Choose a valid time range. Khmer with Krama is limited to 30 minutes.',
+  'error.serverUnreachable':
+    'Kator’s local server stopped responding. Restart Kator. Saved edits are safe.',
+  'error.unexpected':
+    'Something went wrong, and your last action may not have finished. Saved edits are safe.',
+  'error.dismiss': 'Dismiss',
+  'error.crashTitle': 'Kator ran into a problem',
+  'error.crashBody': 'Your saved edits are safe. Reload to continue.',
+  'error.reload': 'Reload',
+  'shell.dropFailed': 'Kator could not use the dropped files. Try Import instead.',
+  'shell.dropUnavailable': 'Files cannot be imported right now. Try again in a moment.',
   'captions.style': 'Style',
+  'transcript.dub': 'Dub from this transcript',
+  'captions.applyTranslation': 'Apply translation',
+  'captions.useAll': 'Use all lines',
+  'captions.useSelection': 'Use selection',
+  'captions.version': 'Subtitle version',
+  'captions.original': 'Original',
+  'captions.translated': 'Translated',
+  'captions.sendScope': 'Translate sends {count} lines to {model}.',
+  'captions.staleTranslation': 'Subtitles changed. Discard this preview and translate again.',
+  'captions.incompleteTranslation': 'Translation returned missing or unexpected lines.',
   'captions.translateToKhmer': 'Translate to Khmer',
   'captions.translateToEnglish': 'Translate to English',
   'captions.translateTitle': 'Translate all subtitle lines with {model}',

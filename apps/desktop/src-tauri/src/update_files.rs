@@ -289,6 +289,36 @@ pub fn unpack_component(
     result
 }
 
+/// Restore a missing component, or just its missing CPU executable after quarantine.
+/// Never replace an existing file or merge unverified archive contents.
+pub fn restore_engine_files(
+    archive: File,
+    folder: &str,
+    components: &Path,
+) -> Result<(), UpdateError> {
+    let destination = components.join(folder);
+    if !destination.exists() {
+        return unpack_component(archive, folder, components);
+    }
+    let cpu = destination.join("cpu");
+    if !destination.symlink_metadata()?.is_dir() || !cpu.symlink_metadata()?.is_dir() {
+        return Err(UpdateError::Invalid);
+    }
+    let binary = if folder.starts_with("workers-whisper-") {
+        "whisper-cli.exe"
+    } else {
+        "voxcpm_tts.exe"
+    };
+    let staging = components.join(format!("{PARTIAL_PREFIX}engine-{}", std::process::id()));
+    fs::create_dir(&staging)?;
+    let result = unpack_into(archive, folder, &staging).and_then(|()| {
+        fs::hard_link(staging.join("cpu").join(binary), cpu.join(binary))?;
+        Ok(())
+    });
+    let _ = fs::remove_dir_all(staging);
+    result
+}
+
 /// Unpacks every tool archive the full installer carries into `components_dir`.
 pub fn install_tools(archives: &Path, components_dir: &Path) -> Result<(), UpdateError> {
     let mut tools = Vec::new();
@@ -499,6 +529,50 @@ mod tests {
         let result = unpack_component(cut, FIXTURE_FOLDER.trim(), &scratch.0);
         assert_eq!(result, Err(UpdateError::Invalid));
         assert_eq!(names(&scratch.0), ["cut.zst"]);
+    }
+
+    #[test]
+    fn restores_only_a_missing_engine_binary() {
+        let scratch = Scratch::new("restore");
+        let files = [("cpu/other.dll", "new"), ("cpu/whisper-cli.exe", "engine")]
+            .map(|(path, text)| (path, text, hex(Sha256::digest(text))));
+        let mut listing = Sha256::new();
+        for (path, _, digest) in &files {
+            listing.update(format!("{digest}  {path}\n"));
+        }
+        let name = format!("workers-whisper-{}", hex(listing.finalize()));
+        let header = serde_json::to_vec(&serde_json::Value::from_iter(files.iter().map(
+            |(path, text, digest)| {
+                serde_json::json!({"path": path, "size": text.len(), "sha256": digest})
+            },
+        )))
+        .expect("header");
+        let mut data = ARCHIVE_MAGIC.to_vec();
+        data.extend((header.len() as u32).to_le_bytes());
+        data.extend(header);
+        data.extend(files.iter().flat_map(|(_, text, _)| text.bytes()));
+        let archive = scratch.0.join("engine.zst");
+        fs::write(&archive, zstd::encode_all(&data[..], 1).expect("pack")).expect("write");
+        let tools = scratch.0.join("tools");
+        let cpu = tools.join(&name).join("cpu");
+        fs::create_dir_all(&cpu).expect("cpu");
+        fs::write(cpu.join("other.dll"), "kept").expect("write");
+        let restore = || restore_engine_files(File::open(&archive)?, &name, &tools);
+        let read = |file: &str| fs::read_to_string(cpu.join(file)).expect("file");
+
+        restore().expect("restore");
+        assert_eq!(read("whisper-cli.exe"), "engine");
+        assert_eq!(read("other.dll"), "kept");
+
+        // An existing binary is never replaced, and no staging folder is left behind.
+        fs::write(cpu.join("whisper-cli.exe"), "present").expect("write");
+        assert!(restore().is_err());
+        assert_eq!(read("whisper-cli.exe"), "present");
+        assert_eq!(names(&tools), [name.as_str()]);
+
+        fs::remove_dir_all(tools.join(&name)).expect("remove");
+        restore().expect("full restore");
+        assert_eq!(read("other.dll"), "new");
     }
 
     #[test]

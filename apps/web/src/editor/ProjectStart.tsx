@@ -121,7 +121,15 @@ export function ProjectStart({
   const handleNativeDrop = useEffectEvent((paths: readonly string[]) =>
     createFromMedia({ kind: 'paths', paths }),
   );
-  useEffect(() => onNativeDrop((paths) => handleNativeDrop(paths)), []);
+  const handleDropRefused = useEffectEvent(() => setError(t('shell.dropFailed')));
+  useEffect(
+    () =>
+      onNativeDrop(
+        (paths) => handleNativeDrop(paths),
+        () => handleDropRefused(),
+      ),
+    [],
+  );
 
   /** Desktop picks real paths; a browser page only ever gets file contents. */
   function browseMedia() {

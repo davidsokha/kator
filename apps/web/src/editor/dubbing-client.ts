@@ -1,3 +1,4 @@
+import { KatorRpcError, readServerJson, serverFetch } from '../server-fetch.js';
 import type {
   DubbingContext,
   DubbingCue,
@@ -7,6 +8,12 @@ import type {
   KhmerVoicePreset,
   UserVoicePreset,
 } from '@kator/contracts';
+
+/** Dubbing reports failures by code alone, so keep only the code of a transport error. */
+function asDubError(error: unknown): never {
+  throw error instanceof KatorRpcError ? new Error(error.code) : error;
+}
+const dubFetch = (url: string, init?: RequestInit) => serverFetch(url, init).catch(asDubError);
 
 export interface DubbingClientConfig {
   readonly baseUrl: string;
@@ -35,11 +42,13 @@ export class DubbingClient {
       'Content-Type': 'application/json',
       ...(this.#token ? { Authorization: `Bearer ${this.#token}` } : {}),
     };
-    const res = await fetch(`${this.#baseUrl}${path}`, {
+    const res = await dubFetch(`${this.#baseUrl}${path}`, {
       ...init,
       headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
     });
-    const data = (await res.json()) as T & { error?: string };
+    const data = (await readServerJson(res, init?.signal).catch(asDubError)) as T & {
+      error?: string;
+    };
     if (!res.ok) {
       if (
         path.endsWith('/generate') &&
@@ -55,12 +64,25 @@ export class DubbingClient {
     return data;
   }
 
+  async stageSpeech(
+    projectId: string,
+    baseRevision: string,
+    generationId: string,
+    atSeconds: number,
+  ) {
+    return this.#fetch<{ proposalId: string }>(
+      '/api/projects/' + encodeURIComponent(projectId) + '/speech/stage',
+      { method: 'POST', body: JSON.stringify({ generationId, atSeconds, baseRevision }) },
+    );
+  }
+
   async listSessions(): Promise<readonly DubbingSession[]> {
     const data = await this.#fetch<{ sessions: DubbingSession[] }>('/api/dubbing/sessions');
     return data.sessions;
   }
 
   async createSession(input: {
+    readonly target?: import('@kator/contracts').DubTarget | undefined;
     readonly resume?: boolean;
     readonly assetId: string;
     readonly mode?: DubbingMode | undefined;
@@ -175,7 +197,7 @@ export class DubbingClient {
   }
 
   async loadUserVoiceAudio(voiceId: string, signal?: AbortSignal) {
-    const response = await fetch(this.getUserVoiceAudioUrl(voiceId), {
+    const response = await dubFetch(this.getUserVoiceAudioUrl(voiceId), {
       ...(signal ? { signal } : {}),
       headers: this.#token ? { Authorization: 'Bearer ' + this.#token } : {},
     });
@@ -227,7 +249,7 @@ export class DubbingClient {
   }
 
   async loadCueAudio(sessionId: string, cueId: string, signal?: AbortSignal) {
-    const response = await fetch(this.getCueAudioUrl(sessionId, cueId), {
+    const response = await dubFetch(this.getCueAudioUrl(sessionId, cueId), {
       ...(signal ? { signal } : {}),
       headers: this.#token ? { Authorization: 'Bearer ' + this.#token } : {},
     });
@@ -236,7 +258,7 @@ export class DubbingClient {
   }
 
   async loadMix(sessionId: string, signal: AbortSignal) {
-    const response = await fetch(this.getMixAudioUrl(sessionId), {
+    const response = await dubFetch(this.getMixAudioUrl(sessionId), {
       signal,
       headers: this.#token ? { Authorization: 'Bearer ' + this.#token } : {},
     });

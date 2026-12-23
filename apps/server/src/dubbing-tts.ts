@@ -353,13 +353,7 @@ export async function synthesizeDubbingBatch(input: {
 
     const budgetMs = computeCueBudgetMs(input.cues, i, input.totalDurationMs);
     const cacheKey = computeCueCacheKey(cue, voice, input.premium, input.speechQuality);
-    if (
-      cue.locked ||
-      (input.regenerateCueId &&
-        cue.id !== input.regenerateCueId &&
-        cue.generationId &&
-        cue.cacheKey)
-    ) {
+    if (cue.locked || (input.regenerateCueId && cue.id !== input.regenerateCueId)) {
       updatedCues[i] = cue;
       completedCount += 1;
       input.onProgress?.(completedCount, input.cues.length);
