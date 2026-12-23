@@ -340,6 +340,67 @@
   overflow: hidden;
 }
 
+/* The timeline's monitor keeps its state while a source is shown in its place. */
+.kator-timeline-monitor {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.kator-timeline-monitor[hidden] {
+  display: none;
+}
+
+.kator-source-monitor {
+  min-height: 0;
+  outline: none;
+}
+
+.kator-source-monitor__header {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-2) var(--kator-space-3);
+  background-color: var(--kator-surface-elevated);
+}
+
+.kator-source-monitor__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kator-source-monitor__insert {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.kator-source-monitor__picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--kator-space-2);
+}
+
+.kator-source-monitor__picture > video,
+.kator-source-monitor__picture > img {
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.kator-source-monitor__seek {
+  margin: var(--kator-space-2) var(--kator-space-3) 0;
+}
+
 /* Asset library (left column) */
 .kator-side-panel--left {
   container-type: inline-size;
@@ -1466,6 +1527,10 @@
   color: var(--kator-text-muted);
 }
 
+.kator-timeline-clip__speed {
+  font-size: var(--kator-size-small);
+}
+
 .kator-track-flag--warning {
   color: var(--kator-status-warning);
 }
@@ -1657,6 +1722,10 @@
   border-color: var(--kator-accent);
   box-shadow: inset 0 0 0 1px var(--kator-accent);
   z-index: 1;
+}
+
+.kator-timeline-clip[data-linked-selected='true'] {
+  border-color: color-mix(in srgb, var(--kator-accent) 60%, transparent);
 }
 
 .kator-timeline-clip[data-proposal-diff='added'] {

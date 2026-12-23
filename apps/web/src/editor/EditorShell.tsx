@@ -93,6 +93,7 @@ import { useMediaTimelineDrag } from './media-timeline-drag.js';
 import type { ClipEditHandlers } from './PreviewTransform.js';
 import { ProjectStart, type ProjectStartProps } from './ProjectStart.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
+import { SourceMonitor, type SourceControls } from './SourceMonitor.js';
 import { LivePlayhead, PlaybackClock, usePlaybackTicks } from './playback-clock.js';
 import type { ProxyPreparationApi } from './proxy-preparation.js';
 import type { TemplateImageLoader } from './template-overlay.js';
@@ -138,6 +139,8 @@ import {
   toFrames,
   type EditPlan,
   type PlannedEdit,
+  linkedPartners,
+  type MediaParts,
 } from './edit-planning.js';
 import {
   createInitialWorkspaceState,
@@ -150,6 +153,7 @@ import {
   workspaceReducer,
   type PreviewZoomMode,
   type RightPanelTab,
+  type TimelineClipView,
   type WorkspaceProjectView,
   clipCoversTime,
 } from './workspace-store.js';
@@ -769,6 +773,17 @@ const SidebarTabs = memo(function SidebarTabs({
 /** Persistent viewport-bounded Phase 0 editor shell (docs/09-ux-ui-guidelines.md). */
 const LAYOUT_STORAGE_KEY = 'kator.workspace.layout.v1';
 
+/** The separated sound of a video on the timeline, which is offered as that one video. */
+function isSoundOfPicture(project: WorkspaceProjectView, clip: TimelineClipView): boolean {
+  const kinds = new Map(project.tracks.map((track) => [track.id, track.kind]));
+  return (
+    kinds.get(clip.trackId) === 'audio' &&
+    linkedPartners(project, clip).some(
+      (other) => other.mediaId === clip.mediaId && kinds.get(other.trackId) !== 'audio',
+    )
+  );
+}
+
 export function EditorShell({
   initialProject = null,
   clientId = 'client-local-1',
@@ -993,12 +1008,29 @@ export function EditorShell({
   rightTabRef.current = state.activeRightTab;
   const scriptTableRef = useRef(state.scriptTable);
   scriptTableRef.current = state.scriptTable;
+  // The media item open in the preview panel. Playing, seeking or selecting on the timeline shows
+  // the timeline again.
+  const [sourceMediaId, setSourceMediaId] = useState<string | null>(null);
+  const sourceMedia =
+    (!previewProject && project?.media.find((item) => item.id === sourceMediaId)) || null;
+  const sourceControlsRef = useRef<SourceControls | null>(null);
+  const sourceOpenRef = useRef(false);
+  sourceOpenRef.current = sourceMedia !== null;
+  const handlePreviewMedia = useCallback((mediaId: string) => {
+    dispatch({ type: 'toggle_playing', playing: false });
+    setSourceMediaId(mediaId);
+  }, []);
+  const handleCloseSource = useCallback(() => setSourceMediaId(null), []);
+  useEffect(() => {
+    if (state.isPlaying) setSourceMediaId(null);
+  }, [state.isPlaying]);
   const handleSelectTimelineClip = useCallback(
     (
       id: string | undefined,
       mode: 'replace' | 'toggle' | 'range' | 'clear',
       orderedIds: readonly string[],
     ) => {
+      if (id) setSourceMediaId(null);
       dispatch({ type: 'select_timeline', id, mode, orderedIds });
       if (!id || mode !== 'replace') return;
       // Show the tab that edits what was picked, unless the Review tab is in use.
@@ -1033,6 +1065,7 @@ export function EditorShell({
   const wasPlayingBeforeScrubRef = useRef(false);
 
   const handleUserSeek = useCallback((time: RationalTime, intent: SeekIntent = 'commit') => {
+    setSourceMediaId(null);
     if (intent === 'scrub') {
       if (isPlayingRef.current && !wasPlayingBeforeScrubRef.current) {
         wasPlayingBeforeScrubRef.current = true;
@@ -1085,6 +1118,7 @@ export function EditorShell({
       if (!orderedIds.includes(clipId)) {
         return { ok: false, error: { code: 'NOT_FOUND', message: `Clip "${clipId}" not found.` } };
       }
+      setSourceMediaId(null);
       dispatch({ type: 'select_timeline', id: clipId, mode: 'replace', orderedIds });
       return { ok: true, state: { selectedClipId: clipId } };
     },
@@ -1273,7 +1307,7 @@ export function EditorShell({
           clip.sourceOut &&
           compareRationalTime(prev.sourceOut, clip.sourceOut) !== 0);
       const settings = (c: typeof clip) =>
-        JSON.stringify([c.framing, c.masks, c.volume, c.duckOthers, c.caption]);
+        JSON.stringify([c.framing, c.masks, c.volume, c.duckOthers, c.caption, c.speed]);
       if (moved || resized || trimmed || settings(prev) !== settings(clip)) {
         modifiedIds.add(clip.id);
       }
@@ -1417,6 +1451,10 @@ export function EditorShell({
     () => dispatch({ type: 'toggle_inspector_collapsed' }),
     [],
   );
+  const handleSelectPreviewClip = useCallback(
+    (clipId: string) => handleSelectTimelineClip(clipId, 'replace', [clipId]),
+    [handleSelectTimelineClip],
+  );
   const handleClearSelection = useCallback(() => {
     dispatch({ type: 'select_timeline', id: undefined, mode: 'clear', orderedIds: [] });
     dispatch({ type: 'select_media', id: undefined, mode: 'clear', orderedIds: [] });
@@ -1489,11 +1527,11 @@ export function EditorShell({
     onNotice: setEditNotice,
   });
   const handleInsertMediaById = useCallback(
-    (mediaId: string) => {
+    (mediaId: string, parts: MediaParts = 'both') => {
       if (!project || !canSubmitEdits) return;
       const media = project.media.find((item) => item.id === mediaId);
       if (!media) return;
-      const plan = planPlaceMedia(project, media.id, toFrames(playheadRef.current, project));
+      const plan = planPlaceMedia(project, media.id, toFrames(playheadRef.current, project), parts);
       if (!plan.ok) {
         setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
         return;
@@ -1533,6 +1571,9 @@ export function EditorShell({
         (c) =>
           !c.caption &&
           !c.template &&
+          // A dub follows its source second by second, so a clip at another speed cannot take one.
+          !c.speed &&
+          !isSoundOfPicture(project, c) &&
           project.media.some((m) => m.id === c.mediaId && m.kind !== 'image'),
       ) ?? [],
     [project],
@@ -1552,7 +1593,10 @@ export function EditorShell({
 
   const selectedDubClips = activeIds.length
     ? dubClips.filter((c) =>
-        activeIds.includes(state.activeSelectionContext === 'timeline' ? c.id : c.mediaId),
+        state.activeSelectionContext === 'timeline'
+          ? activeIds.includes(c.id) ||
+            (project && linkedPartners(project, c).some((other) => activeIds.includes(other.id)))
+          : activeIds.includes(c.mediaId),
       )
     : dubClips;
   const [dubRunning, setDubRunning] = useState(false);
@@ -1803,7 +1847,13 @@ export function EditorShell({
 
   const runEditIntent = (intent: EditIntent) => {
     if (!project || !canSubmitEdits) return;
-    if (intent.kind === 'remove' && state.activeSelectionContext !== 'timeline') return;
+    if (
+      (intent.kind === 'remove' ||
+        intent.kind === 'ripple_remove' ||
+        intent.kind === 'toggle_link') &&
+      state.activeSelectionContext !== 'timeline'
+    )
+      return;
     const media =
       intent.kind === 'insert_media' &&
       state.activeSelectionContext === 'media' &&
@@ -1830,7 +1880,9 @@ export function EditorShell({
   );
 
   const togglePlayRef = useRef(handleTogglePlay);
-  togglePlayRef.current = handleTogglePlay;
+  togglePlayRef.current = sourceMedia
+    ? () => sourceControlsRef.current?.toggle()
+    : handleTogglePlay;
 
   // Handle playback before focused controls receive Space, except where it operates a sidebar
   // control, menu, modal, or text field.
@@ -1933,9 +1985,25 @@ export function EditorShell({
         return;
       }
 
+      if (sourceOpenRef.current && event.key === 'Escape' && !isTextEntryTarget(target)) {
+        event.preventDefault();
+        setSourceMediaId(null);
+        return;
+      }
       const action = resolveEditorShortcut(event, shortcutContextRef.current);
       if (!action) return;
       event.preventDefault();
+      // While a source is open, the playback keys move through it and leave the timeline alone.
+      if (sourceOpenRef.current) {
+        if (action.type === 'step_playhead_frames') {
+          sourceControlsRef.current?.step(action.frames);
+          return;
+        }
+        if (action.type === 'set_playhead') {
+          sourceControlsRef.current?.seek(event.key === 'Home' ? 'start' : 'end');
+          return;
+        }
+      }
       if (
         (action.type === 'toggle_media_collapsed' || action.type === 'toggle_agent_collapsed') &&
         document.getElementById(sidebarId)?.contains(document.activeElement)
@@ -2107,6 +2175,7 @@ export function EditorShell({
                     onSelectMedia={handleSelectMedia}
                     onClearSelection={handleClearSelection}
                     onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
+                    onPreviewMedia={previewProject ? undefined : handlePreviewMedia}
                     onMediaPointerDown={
                       canSubmitEdits ? mediaTimelineDrag.onMediaPointerDown : undefined
                     }
@@ -2142,60 +2211,78 @@ export function EditorShell({
                       className="kator-center-column"
                       aria-label={t('shell.editorWorkspaceAria')}
                     >
-                      <PreviewMonitor
-                        proxyPreparation={proxyPreparation}
-                        onOpenPreviewStorage={previewStorageApi ? openGeneralSettings : undefined}
-                        lowSpecProfile={previewProxyMode === 'proxy'}
-                        project={draftedPreview}
-                        inspectorOpen={!state.inspectorCollapsed}
-                        onToggleInspector={handleToggleInspector}
-                        isDraftingCaptionStyle={draft?.kind === 'captionStyle'}
-                        playhead={previewPlayhead}
-                        projectDuration={activePreviewDuration}
-                        isPlaying={state.isPlaying}
-                        zoom={state.previewZoom}
-                        onClearSelection={handleClearSelection}
-                        seekVersion={seekVersion}
-                        seekIntent={seekIntent}
-                        onTogglePlay={handleTogglePlay}
-                        onStepFrames={handleStepFrames}
-                        onSeekTime={handleUserSeek}
-                        onJumpStart={() =>
-                          handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
-                        }
-                        onJumpEnd={() => handleUserSeek(activePreviewDuration)}
-                        onZoomChange={handlePreviewZoom}
-                        playbackClock={playbackClock}
-                        onPlaybackTick={(time) => playbackClock.set(time)}
-                        onPlaybackStop={() => dispatch({ type: 'toggle_playing', playing: false })}
-                        onVideoElementChange={setPreviewVideoEl}
-                        onAudioElementChange={setPreviewAudioEl}
-                        onMutedChange={setPreviewMuted}
-                        loadTemplateImage={loadTemplateImage}
-                        loadCaptionImage={loadCaptionImage}
-                        selectedClipId={
-                          state.timelineSelection.length === 1
-                            ? state.timelineSelection[0]
-                            : undefined
-                        }
-                        clipEditing={canSubmitEdits ? clipEditing : undefined}
-                        emptyAction={
-                          canImport && canSubmitEdits ? (
-                            <Button variant="primary" onClick={handleOpenImport}>
-                              <FolderOpenIcon size={14} />
-                              {t('import.title')}
-                            </Button>
-                          ) : undefined
-                        }
-                        ocrRegion={ocrRegion}
-                        ocrRegionActive={Boolean(
-                          transcripts &&
-                          ocrBoundaryActive &&
-                          state.activeRightTab === 'transcript' &&
-                          !state.inspectorCollapsed,
-                        )}
-                        onOcrRegionChange={handleOcrRegionChange}
-                      />
+                      {sourceMedia && project ? (
+                        <SourceMonitor
+                          key={sourceMedia.id}
+                          media={sourceMedia}
+                          fpsNumerator={project.fpsNumerator}
+                          fpsDenominator={project.fpsDenominator}
+                          lowSpecProfile={previewProxyMode === 'proxy'}
+                          proxyPreparation={proxyPreparation}
+                          controlsRef={sourceControlsRef}
+                          onClose={handleCloseSource}
+                          onInsert={canSubmitEdits ? handleInsertMediaById : undefined}
+                        />
+                      ) : null}
+                      <div className="kator-timeline-monitor" hidden={sourceMedia !== null}>
+                        <PreviewMonitor
+                          proxyPreparation={proxyPreparation}
+                          onOpenPreviewStorage={previewStorageApi ? openGeneralSettings : undefined}
+                          lowSpecProfile={previewProxyMode === 'proxy'}
+                          project={draftedPreview}
+                          inspectorOpen={!state.inspectorCollapsed}
+                          onToggleInspector={handleToggleInspector}
+                          isDraftingCaptionStyle={draft?.kind === 'captionStyle'}
+                          playhead={previewPlayhead}
+                          projectDuration={activePreviewDuration}
+                          isPlaying={state.isPlaying}
+                          zoom={state.previewZoom}
+                          onClearSelection={handleClearSelection}
+                          onSelectClip={handleSelectPreviewClip}
+                          seekVersion={seekVersion}
+                          seekIntent={seekIntent}
+                          onTogglePlay={handleTogglePlay}
+                          onStepFrames={handleStepFrames}
+                          onSeekTime={handleUserSeek}
+                          onJumpStart={() =>
+                            handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
+                          }
+                          onJumpEnd={() => handleUserSeek(activePreviewDuration)}
+                          onZoomChange={handlePreviewZoom}
+                          playbackClock={playbackClock}
+                          onPlaybackTick={(time) => playbackClock.set(time)}
+                          onPlaybackStop={() =>
+                            dispatch({ type: 'toggle_playing', playing: false })
+                          }
+                          onVideoElementChange={setPreviewVideoEl}
+                          onAudioElementChange={setPreviewAudioEl}
+                          onMutedChange={setPreviewMuted}
+                          loadTemplateImage={loadTemplateImage}
+                          loadCaptionImage={loadCaptionImage}
+                          selectedClipId={
+                            state.timelineSelection.length === 1
+                              ? state.timelineSelection[0]
+                              : undefined
+                          }
+                          clipEditing={canSubmitEdits ? clipEditing : undefined}
+                          emptyAction={
+                            canImport && canSubmitEdits ? (
+                              <Button variant="primary" onClick={handleOpenImport}>
+                                <FolderOpenIcon size={14} />
+                                {t('import.title')}
+                              </Button>
+                            ) : undefined
+                          }
+                          ocrRegion={ocrRegion}
+                          ocrRegionActive={Boolean(
+                            transcripts &&
+                            ocrBoundaryActive &&
+                            state.activeRightTab === 'transcript' &&
+                            !state.inspectorCollapsed,
+                          )}
+                          onOcrRegionChange={handleOcrRegionChange}
+                        />
+                      </div>
                     </main>
                   </ResizablePane>
 

@@ -8,7 +8,12 @@ import type {
   TemplateId,
 } from '@kator/contracts';
 import { validateAndCompileEditBatch, type CompiledEditResult } from './commands.js';
-import { parseFilmComposition, type ParsedClip, type ParsedFilmDocument } from './film.js';
+import {
+  clipTimelineDuration,
+  parseFilmComposition,
+  type ParsedClip,
+  type ParsedFilmDocument,
+} from './film.js';
 import { inferTrackKind } from './media-kind.js';
 import {
   CoreValidationError,
@@ -73,7 +78,7 @@ interface LintResult {
 function exactClipSpan(clip: ParsedClip): { start: RationalTime; end: RationalTime } {
   return {
     start: clip.at,
-    end: addRationalTime(clip.at, subtractRationalTime(clip.sourceOut, clip.sourceIn)),
+    end: addRationalTime(clip.at, clipTimelineDuration(clip)),
   };
 }
 

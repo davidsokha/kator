@@ -21,6 +21,8 @@ export interface ProbedMedia {
   readonly codec: string;
   readonly width: number;
   readonly height: number;
+  /** Videos only: whether the file has an audio stream. */
+  readonly hasAudio?: boolean;
   /** `matroska` when a `.mkv` file's container was confirmed. */
   readonly container?: 'matroska';
 }
@@ -162,6 +164,7 @@ export function probeMedia(filePath: string, kind: MediaKind): ProbedMedia | nul
     codec: primary['codec_name'],
     width,
     height,
+    ...(kind === 'video' ? { hasAudio: audio !== undefined } : {}),
     ...(matroska ? { container: 'matroska' as const } : {}),
   };
 }
@@ -223,6 +226,7 @@ export function scanMediaFolder(mediaDir: string): MediaFolderScan {
         width: probed.width,
         height: probed.height,
         readOnly: true,
+        ...(probed.hasAudio === undefined ? {} : { hasAudio: probed.hasAudio }),
         ...matroska,
       },
     });
@@ -276,6 +280,7 @@ export async function probeFileForImport(filePath: string): Promise<ProbedFile |
       width: probed.width,
       height: probed.height,
       readOnly: true,
+      ...(probed.hasAudio === undefined ? {} : { hasAudio: probed.hasAudio }),
       ...matroska,
     },
   };

@@ -9,6 +9,9 @@ import type {
 } from '@kator/contracts';
 import { validateAndCompileEditBatch } from './commands.js';
 import {
+  SPEED_ATTR,
+  clipSpeed,
+  clipTimelineDuration,
   computeCompositionDuration,
   parseFilmComposition,
   type ParsedClip,
@@ -32,12 +35,7 @@ import {
   clipVolume,
 } from './reel.js';
 import { parseTemplateShot } from './templates.js';
-import {
-  CoreValidationError,
-  compareRationalTime,
-  rationalTimeToSeconds,
-  subtractRationalTime,
-} from './timing.js';
+import { CoreValidationError, compareRationalTime, rationalTimeToSeconds } from './timing.js';
 
 export interface ProposalClipSummary {
   readonly clipId: string;
@@ -92,7 +90,7 @@ export interface ProposalOverrideChange {
 /** A changed clip setting, in words a person reviewing the proposal can read. */
 export interface ProposalSettingChange {
   readonly clipId: string;
-  readonly setting: 'framing' | 'masks' | 'volume' | 'ducking';
+  readonly setting: 'framing' | 'masks' | 'volume' | 'ducking' | 'speed';
   readonly before: string;
   readonly after: string;
 }
@@ -163,7 +161,7 @@ function toClipSummary(trackId: string, clip: ParsedClip): ProposalClipSummary {
     tag: clip.tag,
     sourcePath: clip.sourcePath,
     at: clip.at,
-    duration: subtractRationalTime(clip.sourceOut, clip.sourceIn),
+    duration: clipTimelineDuration(clip),
     ...(typeof tpl === 'string' ? { templateId: tpl as TemplateId } : {}),
   };
 }
@@ -286,6 +284,11 @@ function diffSettings(before: ParsedClip | undefined, after: ParsedClip): Propos
       },
       initial: 'Off',
     },
+    speed: {
+      attr: SPEED_ATTR,
+      text: (clip: ParsedClip) => `${String(Number((clipSpeed(clip) * 100).toFixed(2)))}%`,
+      initial: '100%',
+    },
   } as const;
   return Object.entries(describe).flatMap(([setting, { attr, text, initial }]) =>
     before?.attrs[attr] === after.attrs[attr]
@@ -334,6 +337,26 @@ function findLockConflicts(
           property: 'locked',
           reason: `Track "${cmd.trackId}" is locked against agent lock/state changes`,
         });
+      }
+      continue;
+    }
+    if ('clipIds' in cmd) {
+      for (const clipId of cmd.clipIds) {
+        const tr = clipTrack.get(clipId);
+        if (tr?.locked) {
+          add({ clipId, trackId: tr.id, reason: `Track "${tr.id}" is locked` });
+        }
+        const property = cmd.kind === 'shiftClips' ? 'move' : cmd.kind;
+        for (const lock of metadata.locks) {
+          if (lock.clipId !== clipId || (lock.property !== '*' && lock.property !== property)) {
+            continue;
+          }
+          add({
+            clipId,
+            property: lock.property,
+            reason: `Property "${lock.property}" on clip "${clipId}" is manually locked`,
+          });
+        }
       }
       continue;
     }

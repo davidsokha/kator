@@ -211,7 +211,7 @@ export function ocrSampleTimeMs(
   const duration = Math.max(0, rationalTimeToSeconds(clip.durationTime));
   const sourceIn = clip.sourceIn ? rationalTimeToSeconds(clip.sourceIn) : 0;
   const offset = Math.min(Math.max(previewSeconds - start, 0), Math.max(0, duration - 0.001));
-  return Math.max(0, Math.round((sourceIn + offset) * 1000));
+  return Math.max(0, Math.round((sourceIn + offset * (clip.speed ?? 1)) * 1000));
 }
 
 // ---------------------------------------------------------------------------------------------

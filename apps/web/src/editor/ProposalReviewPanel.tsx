@@ -49,11 +49,13 @@ const SETTING_LABEL_KEYS: Record<
   | 'review.setting.masks'
   | 'review.setting.volume'
   | 'review.setting.ducking'
+  | 'review.setting.speed'
 > = {
   framing: 'review.setting.framing',
   masks: 'review.setting.masks',
   volume: 'review.setting.volume',
   ducking: 'review.setting.ducking',
+  speed: 'review.setting.speed',
 };
 const MAX_CAPTION_CHANGES = 40;
 

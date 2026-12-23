@@ -710,3 +710,14 @@ The owner asked for three fixes after a review of Settings.
 - **Preview storage** is now a choice in Settings → General: 512 MB (default) or 2 GB for each project. A video of about 27 minutes or more does not fit 512 MB, and the only way out was to start Kator with `KATOR_MEDIA_CACHE_PROFILE=extended`. The saved choice wins over that variable; the location rules are unchanged. A change stops running previews, removes the old ones and starts those on screen again. It is refused while an export or agent turn runs. Going back to 512 MB also removes the larger previews of other projects when they are next opened.
 - **Settings search** matches page names and what each page holds, in English and Khmer.
 - **Recent projects** follow the saved voices rule: the start page says when the list could not be fully read, a damaged list is copied to `recent-projects.damaged-*.json` before a new one is written, and a list that cannot be opened is never replaced.
+
+### Linked clips, ripple delete and clip speed (2026-12-24)
+
+Requested by the owner. All of it uses the existing revision-aware command path; no new package or timeline database.
+
+- **Separate, linked sound.** A video with sound placed on the timeline becomes a picture clip and a sound clip on an audio track, linked. Generated speech and dub tracks are not used for it. Editors can also add only the picture or only the sound. Imports that would exceed 100 commands keep the sound in the picture clips. Existing projects are not converted; **Separate audio** does it clip by clip.
+- **Links.** Moves, trims, splits, removals and speed changes apply to every linked clip or to none. A locked partner refuses the edit.
+- **Ripple delete.** On the main picture track the whole film closes, including titles and subtitles. On another track only that track closes. Locked tracks stay. An edit that would create an overlap or break sync is refused.
+- **Speed.** 10% to 1000%, constant for the clip, with pitch preserved. The rounded timeline length is saved with the clip, so pieces of a split clip meet exactly. Dubbing refuses clips with a changed speed. Browsers may mute preview sound at extreme speeds; export includes it.
+- **Preview.** Opening a source and selecting in the preview are transient and create no revision.
+- **Agents.** The four new commands are not in the proposal schema yet.

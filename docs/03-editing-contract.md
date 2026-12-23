@@ -52,8 +52,12 @@ type EditRequest = {
   commands: readonly EditCommand[];
 };
 type EditCommand =
-  | { kind: 'insertClip'; clipId: string; mediaId: string; trackId: string; at: Time; sourceIn: Time; sourceOut: Time }
+  | { kind: 'insertClip'; clipId: string; mediaId: string; trackId: string; at: Time; sourceIn: Time; sourceOut: Time; linkId?: string; embeddedAudio?: false }
   | { kind: 'removeClip'; clipId: string }
+  | { kind: 'setLink'; clipIds: readonly string[]; linkId: string | null }
+  | { kind: 'setEmbeddedAudio'; clipId: string; enabled: boolean }
+  | { kind: 'setSpeed'; clipId: string; speed: number; duration?: Time }
+  | { kind: 'shiftClips'; clipIds: readonly string[]; delta: Time }
   | { kind: 'trim'; clipId: string; sourceIn: Time; sourceOut: Time }
   | { kind: 'split'; clipId: string; at: Time; newClipId: string }
   | { kind: 'join'; clipId: string; nextClipId: string }
@@ -86,6 +90,8 @@ type Time = { ticks: string; rateNumerator: number; rateDenominator: number };
 Define Time as `ticks × rateDenominator / rateNumerator` seconds, with positive rational rate, validated integer tick string and explicit conversion functions. Command schemas evolve only through validated contract changes. `join` is the bounded inverse of a split, not arbitrary deletion; `setStage` accepts even whole-pixel sides from 16 to 7680 without reframing footage. `setTrack` preserves omitted flags; agents cannot change locks. Mute/hide applies to preview and the merged FFmpeg export foundation; complete composition parity remains an acceptance requirement. Not every manual command is exposed in provider tool schemas. No arbitrary shell command, path or executable code is accepted through editing DTOs. Template props are schema-validated per template/version. In v1, `text` (required) and `subtitle` apply to all three templates and `anchor` to the callout only. Unknown keys, characters the template font cannot draw, and text that does not fit the stage are refused ([ADR-G5-03](08-roadmap-decisions.md#adr-g5-03--three-templates-drawn-once-by-ffmpeg-shown-by-preview-and-export)).
 
 `insertClip` resolves registered media IDs only, validates source bounds before and after timing serialization, checks track compatibility, and refuses existing clip IDs or locked targets. `removeClip` refuses any property/element lock and leaves gaps; neither command ripples other clips or modifies originals. See [ADR-G5-01](08-roadmap-decisions.md#adr-g5-01--insert-and-remove-through-the-shared-editing-contract).
+
+Linked clips share a `linkId` (`data-kator-link`). A video with `embeddedAudio: false` (`data-kator-audio="off"`) leaves its sound to a clip of the same asset on an audio track. Preview and export play a linked pair whose timing still matches as one clip. `setSpeed` accepts 0.1 to 10 and saves the resulting timeline length with the clip. `shiftClips` moves several clips by one amount in one command; ripple delete and speed changes use it. Moves, trims, splits and removals of linked clips are expanded to all of them before validation, and a locked partner refuses the edit. See [linked clips, ripple and speed](08-roadmap-decisions.md#linked-clips-ripple-delete-and-clip-speed-2026-12-24).
 
 Framing, covered areas, volume and ducking are optional attributes of a clip in `film.html`; a clip without them plays as before. Masks use fractions of the displayed source picture, so they stay on the same part of the footage when the clip is reframed. Volume is 0–100% of the recorded level. Caption cues are clips on one caption track, timed in whole milliseconds. `removeTrack` refuses a track that still holds media. See [ADR-P1-01](08-roadmap-decisions.md#adr-p1-01--short-drama-reel-editing-in-the-existing-composition-and-export-path).
 

@@ -1,0 +1,309 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createRationalTime } from '@kator/core';
+import { createAgent } from '@ui-sdk/react/agent';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EditorShell, type EditorShellProps } from './EditorShell.js';
+import { resolveEditShortcut } from './shortcuts.js';
+import type { WorkspaceProjectView } from './workspace-store.js';
+
+const t = (frames: number) => createRationalTime(String(frames), 30, 1);
+
+const PROJECT: WorkspaceProjectView = {
+  projectId: 'proj-ux',
+  projectName: 'Clip editing',
+  revision: 'rev-0001',
+  fpsNumerator: 30,
+  fpsDenominator: 1,
+  media: [
+    {
+      id: 'ep',
+      name: 'episode.mp4',
+      kind: 'video',
+      durationSeconds: 10,
+      durationTime: t(300),
+      timebaseNumerator: 30,
+      timebaseDenominator: 1,
+      status: 'ready',
+      width: 1920,
+      height: 1080,
+      previewUrl: 'http://localhost/ep.mp4',
+      hasAudio: true,
+    },
+    {
+      id: 'mute',
+      name: 'silent.mp4',
+      kind: 'video',
+      durationSeconds: 4,
+      durationTime: t(120),
+      timebaseNumerator: 30,
+      timebaseDenominator: 1,
+      status: 'ready',
+      previewUrl: 'http://localhost/mute.mp4',
+      hasAudio: false,
+    },
+  ],
+  tracks: [
+    { id: 'v1', label: 'V1', kind: 'video', locked: false, muted: false },
+    { id: 'a1', label: 'A1', kind: 'audio', locked: false, muted: false },
+  ],
+  clips: [
+    {
+      id: 'pic',
+      mediaId: 'ep',
+      trackId: 'v1',
+      label: 'Scene',
+      startTime: t(0),
+      durationTime: t(90),
+      sourceIn: t(0),
+      sourceOut: t(90),
+      linkId: 'k1',
+      embeddedAudio: false,
+      locked: false,
+      missing: false,
+    },
+    {
+      id: 'snd',
+      mediaId: 'ep',
+      trackId: 'a1',
+      label: 'Scene sound',
+      startTime: t(0),
+      durationTime: t(90),
+      sourceIn: t(0),
+      sourceOut: t(90),
+      linkId: 'k1',
+      locked: false,
+      missing: false,
+    },
+    {
+      id: 'next',
+      mediaId: 'ep',
+      trackId: 'v1',
+      label: 'Next',
+      startTime: t(90),
+      durationTime: t(60),
+      sourceIn: t(120),
+      sourceOut: t(180),
+      locked: false,
+      missing: false,
+    },
+  ],
+};
+
+let agent: ReturnType<typeof createAgent>;
+
+beforeAll(() => {
+  HTMLElement.prototype.showPopover = function () {};
+  HTMLElement.prototype.hidePopover = function () {};
+  Element.prototype.getAnimations = () => [];
+  Element.prototype.checkVisibility = () => true;
+  agent = createAgent({ allow: (step) => !step.confirm });
+});
+
+beforeEach(() => {
+  window.localStorage.clear();
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (
+    this: HTMLMediaElement,
+  ) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false });
+    fireEvent.play(this);
+    return Promise.resolve();
+  });
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (
+    this: HTMLMediaElement,
+  ) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true });
+    fireEvent.pause(this);
+  });
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function open() {
+  const onSubmitEdit = vi.fn<NonNullable<EditorShellProps['onSubmitEdit']>>(async () => {});
+  render(<EditorShell initialProject={PROJECT} onSubmitEdit={onSubmitEdit} />);
+  return {
+    onSubmitEdit,
+    commands: () => onSubmitEdit.mock.calls.at(-1)?.[0].commands,
+  };
+}
+
+const mediaCard = (name: RegExp) => screen.getByRole('option', { name });
+const timelineClip = (name: RegExp) => screen.getByRole('button', { name });
+const source = () => screen.queryByRole('region', { name: /Source preview/ });
+const menuItem = (name: RegExp) =>
+  within(screen.getByRole('menu', { hidden: true })).getByRole('menuitem', { hidden: true, name });
+
+describe('previewing media from the asset library', () => {
+  it('opens on double-click without an edit, plays with Space and closes with Escape', async () => {
+    const { onSubmitEdit } = open();
+    fireEvent.doubleClick(mediaCard(/episode\.mp4/));
+    const region = source()!;
+    expect(region.querySelector('video')?.getAttribute('src')).toContain('ep.mp4');
+    expect(document.activeElement).toBe(region);
+
+    await act(async () => void fireEvent.keyDown(region, { key: ' ', code: 'Space' }));
+    expect(within(region).getByRole('button', { name: 'Pause source' })).toBeTruthy();
+    // The timeline underneath does not start.
+    expect(screen.queryByRole('button', { name: 'Pause preview' })).toBeNull();
+
+    fireEvent.keyDown(region, { key: 'ArrowRight' });
+    expect(region.querySelector('video')?.currentTime).toBeCloseTo(1 / 30, 3);
+
+    fireEvent.keyDown(region, { key: 'Escape' });
+    expect(source()).toBeNull();
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+  });
+
+  it('opens with Enter and gives way when a timeline clip is selected', () => {
+    open();
+    fireEvent.keyDown(mediaCard(/episode\.mp4/), { key: 'Enter' });
+    expect(source()).not.toBeNull();
+    fireEvent.click(timelineClip(/^Next on V1/));
+    expect(source()).toBeNull();
+  });
+
+  it('says so when the file cannot be played', () => {
+    open();
+    fireEvent.doubleClick(mediaCard(/episode\.mp4/));
+    fireEvent.error(source()!.querySelector('video')!);
+    // A proxy may fail first and fall back to the original.
+    const again = source()!.querySelector('video');
+    if (again) fireEvent.error(again);
+    expect(within(source()!).getByText('Media unavailable')).toBeTruthy();
+  });
+
+  it('is named for agents, which cannot add to the timeline alone', async () => {
+    const { onSubmitEdit } = open();
+    fireEvent.doubleClick(mediaCard(/episode\.mp4/));
+    const labels = JSON.stringify(agent.snapshot());
+    for (const name of ['Close source preview', 'Play source', 'Add to timeline']) {
+      expect(labels).toContain(name);
+    }
+    const add = within(source()!).getByRole('button', { name: 'Add to timeline' });
+    expect(add.closest('[data-agent-confirm]')).not.toBeNull();
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+  });
+});
+
+describe('adding one part of a video', () => {
+  it('adds only the picture or only the sound from the media menu', () => {
+    const { commands } = open();
+    fireEvent.contextMenu(mediaCard(/episode\.mp4/));
+    fireEvent.click(menuItem(/Add video only/));
+    expect(commands()).toMatchObject([
+      { kind: 'insertClip', mediaId: 'ep', trackId: 'v1', embeddedAudio: false },
+    ]);
+    expect(commands()?.[0]).not.toHaveProperty('linkId');
+
+    fireEvent.contextMenu(mediaCard(/episode\.mp4/));
+    fireEvent.click(menuItem(/Add audio only/));
+    const inserts = commands()?.filter((command) => command.kind === 'insertClip');
+    expect(inserts).toHaveLength(1);
+    expect(inserts?.[0]).toMatchObject({ mediaId: 'ep', trackId: expect.stringMatching(/^a/) });
+  });
+
+  it('offers no sound for a silent video', () => {
+    open();
+    fireEvent.contextMenu(mediaCard(/silent\.mp4/));
+    expect(menuItem(/Add audio only/).getAttribute('aria-disabled')).toBe('true');
+    expect(menuItem(/Add video only/).getAttribute('aria-disabled')).not.toBe('true');
+  });
+});
+
+describe('linked clips on the timeline', () => {
+  it('shows the link and highlights the partner of the selected clip', () => {
+    open();
+    fireEvent.click(timelineClip(/^Scene on V1/));
+    const sound = timelineClip(/^Scene sound on A1, linked/);
+    expect(sound.dataset['linkedSelected']).toBe('true');
+    expect(sound.getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('unlinks from the toolbar, the key and the menu', () => {
+    const { commands, onSubmitEdit } = open();
+    fireEvent.click(timelineClip(/^Scene on V1/));
+    fireEvent.click(screen.getByRole('button', { name: 'Unlink selected clips' }));
+    fireEvent.keyDown(window, { key: 'l' });
+    fireEvent.contextMenu(timelineClip(/^Scene on V1/));
+    fireEvent.click(menuItem(/Unlink clips/));
+    expect(onSubmitEdit).toHaveBeenCalledTimes(3);
+    for (const [plan] of onSubmitEdit.mock.calls) {
+      expect(plan.commands).toEqual([{ kind: 'setLink', clipIds: ['pic', 'snd'], linkId: null }]);
+    }
+    expect(commands()).toBeDefined();
+  });
+
+  it('ripple deletes with Shift+Delete', () => {
+    const { commands } = open();
+    fireEvent.click(timelineClip(/^Scene on V1/));
+    fireEvent.keyDown(window, { key: 'Delete', shiftKey: true });
+    expect(commands()).toEqual([
+      { kind: 'removeClip', clipId: 'pic' },
+      { kind: 'removeClip', clipId: 'snd' },
+      { kind: 'shiftClips', clipIds: ['next'], delta: t(-90) },
+    ]);
+  });
+});
+
+describe('selecting in the preview', () => {
+  it('selects the clip under the click and clears beside the stage', () => {
+    open();
+    const stage = document.querySelector<HTMLElement>('.kator-preview-stage')!;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 960,
+      height: 540,
+    } as DOMRect);
+    fireEvent.click(stage, { clientX: 480, clientY: 270 });
+    expect(timelineClip(/^Scene on V1/).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(document.querySelector('.kator-preview-viewport')!);
+    expect(timelineClip(/^Scene on V1/).getAttribute('aria-selected')).toBe('false');
+  });
+});
+
+describe('speed and duration in the inspector', () => {
+  const enter = (name: string, value: string) => {
+    const field = screen.getByRole('textbox', { name });
+    fireEvent.change(field, { target: { value } });
+    fireEvent.blur(field);
+  };
+
+  it('sets both linked clips and moves the clip behind', () => {
+    const { commands } = open();
+    fireEvent.click(timelineClip(/^Scene on V1/));
+    enter('Clip speed, percent', '200');
+    expect(commands()).toEqual([
+      { kind: 'setSpeed', clipId: 'pic', speed: 2 },
+      { kind: 'setSpeed', clipId: 'snd', speed: 2 },
+      { kind: 'shiftClips', clipIds: ['next'], delta: t(-45) },
+    ]);
+    enter('Clip duration, seconds', '6');
+    expect(commands()?.[0]).toEqual({ kind: 'setSpeed', clipId: 'pic', speed: 0.5 });
+  });
+
+  it('explains why a slower clip does not fit when later clips stay', () => {
+    const { onSubmitEdit } = open();
+    fireEvent.click(timelineClip(/^Scene on V1/));
+    fireEvent.click(screen.getByLabelText('Move later clips'));
+    enter('Clip speed, percent', '50');
+    expect(onSubmitEdit).not.toHaveBeenCalled();
+    expect(screen.getByText(/would cover the next one/)).toBeTruthy();
+  });
+});
+
+describe('shortcuts', () => {
+  it('tells ripple delete from delete and takes L on a Khmer keyboard', () => {
+    const key = (init: object) => resolveEditShortcut({ key: '', ...init }, 30, 1);
+    expect(key({ key: 'Delete' })).toEqual({ kind: 'remove' });
+    expect(key({ key: 'Backspace', shiftKey: true })).toEqual({ kind: 'ripple_remove' });
+    expect(key({ key: 'ល', code: 'KeyL' })).toEqual({ kind: 'toggle_link' });
+    expect(key({ key: 'l', ctrlKey: true })).toBeNull();
+  });
+});

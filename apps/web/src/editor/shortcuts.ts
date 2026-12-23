@@ -47,6 +47,16 @@ export const EDITOR_SHORTCUTS: readonly ShortcutBinding[] = [
     description: 'Remove selected timeline clips, leaving gaps',
   },
   {
+    id: 'ripple_remove',
+    keys: 'Shift+Delete / Shift+Backspace',
+    description: 'Remove selected timeline clips and close the gap',
+  },
+  {
+    id: 'toggle_link',
+    keys: 'L',
+    description: 'Link the selected video and audio clips, or unlink them',
+  },
+  {
     id: 'select_all',
     keys: 'Ctrl+A',
     description: 'Select every clip on the timeline (with the timeline focused)',
@@ -59,6 +69,8 @@ export const EDITOR_SHORTCUTS: readonly ShortcutBinding[] = [
 export type EditIntent =
   | { readonly kind: 'split' }
   | { readonly kind: 'remove' }
+  | { readonly kind: 'ripple_remove' }
+  | { readonly kind: 'toggle_link' }
   | { readonly kind: 'insert_media' }
   | { readonly kind: 'trim_to_playhead'; readonly edge: 'start' | 'end' }
   | { readonly kind: 'nudge'; readonly frames: number };
@@ -238,6 +250,8 @@ export function resolveLogicalKey(
   switch (event.code) {
     case 'KeyI':
       return 'i';
+    case 'KeyL':
+      return 'l';
     case 'KeyS':
       return 's';
     case 'KeyQ':
@@ -367,7 +381,7 @@ export function resolveEditShortcut(
   if (shouldSuppressShortcut(event.target, logicalKey)) return null;
   if (event.altKey) return null;
   if (logicalKey === 'Delete' || logicalKey === 'Backspace')
-    return event.repeat ? null : { kind: 'remove' };
+    return event.repeat ? null : { kind: event.shiftKey ? 'ripple_remove' : 'remove' };
   const second = Math.max(1, Math.round(fpsNumerator / fpsDenominator));
   // Comma and period nudge by a frame; with Shift they arrive as < and > and nudge by a second.
   if (logicalKey === ',') return { kind: 'nudge', frames: -1 };
@@ -378,6 +392,7 @@ export function resolveEditShortcut(
   const key = logicalKey.toLowerCase();
   if (key === 'i') return { kind: 'insert_media' };
   if (key === 's') return { kind: 'split' };
+  if (key === 'l') return event.repeat ? null : { kind: 'toggle_link' };
   if (key === 'q') return { kind: 'trim_to_playhead', edge: 'start' };
   if (key === 'w') return { kind: 'trim_to_playhead', edge: 'end' };
   return null;

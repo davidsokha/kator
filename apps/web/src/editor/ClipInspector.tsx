@@ -1,23 +1,37 @@
 import { useState } from 'react';
 import type { ClipFraming, ClipMask } from '@kator/contracts';
-import { DEFAULT_FRAMING, FRAMING_ZOOM_MAX, FRAMING_ZOOM_MIN, MAX_CLIP_MASKS } from '@kator/core';
+import {
+  DEFAULT_FRAMING,
+  FRAMING_ZOOM_MAX,
+  FRAMING_ZOOM_MIN,
+  MAX_CLIP_MASKS,
+  SPEED_MAX,
+  SPEED_MIN,
+} from '@kator/core';
 import { useI18n } from '../i18n/index.js';
-import { PlusIcon, TrashIcon } from '../ui/icons.js';
+import { AudioWaveformIcon, PlusIcon, TrashIcon, VolumeIcon } from '../ui/icons.js';
 import {
   Button,
   CheckField,
   IconButton,
+  InlineError,
   NumberField,
   RangeField,
   Segmented,
 } from '../ui/primitives.js';
 import {
+  canInsertPart,
+  linkedPartners,
   planClipAudio,
   planFraming,
   planMasks,
+  planRestoreAudio,
+  planSeparateAudio,
+  toFrames,
   type EditPlan,
   type PlannedEdit,
 } from './edit-planning.js';
+import { planSpeed, speedForDuration } from './ripple-planning.js';
 import { AudioTrackSection, type AudioTrackApi } from './AudioTrackSection.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { WorkspaceDraft } from './clip-draft.js';
@@ -66,7 +80,13 @@ export function ClipInspector({
   const locked = disabled || clip.locked;
   const band = subtitleBand(media ?? {});
   const hasPicture = media?.kind === 'video' || media?.kind === 'image';
-  const hasSound = media?.kind === 'video' || media?.kind === 'audio';
+  const onPicture = project.tracks.find((track) => track.id === clip.trackId)?.kind !== 'audio';
+  const hasSound = media?.kind === 'audio' || (media ? canInsertPart(media, 'audio') : false);
+  /** A picture whose sound plays from another clip, or not at all. */
+  const soundOff = clip.embeddedAudio === false;
+  const soundClip = soundOff
+    ? linkedPartners(project, clip).find((partner) => partner.mediaId === clip.mediaId)
+    : undefined;
   // Clips that can take the same framing: other unlocked pictures on the same track.
   const siblings = project.clips.filter(
     (other) =>
@@ -269,41 +289,179 @@ export function ClipInspector({
         </InspectorSection>
       ) : null}
 
+      {media?.kind === 'video' || media?.kind === 'audio' ? (
+        <SpeedSection project={project} clip={clip} disabled={locked} onSubmitEdit={onSubmitEdit} />
+      ) : null}
+
       {hasSound ? (
-        <InspectorSection title={t('inspector.sound')}>
+        <InspectorSection
+          title={t('inspector.sound')}
+          actions={
+            media?.kind === 'video' && onPicture && !soundClip ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={locked}
+                onClick={() =>
+                  send(
+                    soundOff
+                      ? planRestoreAudio(project, clip.id)
+                      : planSeparateAudio(project, clip.id),
+                  )
+                }
+              >
+                {soundOff ? <VolumeIcon size={14} /> : <AudioWaveformIcon size={14} />}
+                <span>
+                  {soundOff ? t('timeline.ctx.useClipSound') : t('timeline.ctx.separateAudio')}
+                </span>
+              </Button>
+            ) : undefined
+          }
+        >
           {audioTracks &&
           media?.kind === 'video' &&
           (media.container === 'matroska' || media.audioStreamIndex !== undefined) ? (
             <AudioTrackSection media={media} api={audioTracks} disabled={disabled} />
           ) : null}
-          <RangeField
-            label={t('inspector.volume')}
-            value={volume}
-            min={0}
-            max={100}
-            step={1}
-            unit="%"
-            disabled={locked}
-            onChange={(next) => onDraft({ kind: 'clip', clipId: clip.id, volume: next })}
-            onCommit={(next) => send(planClipAudio(clip.id, next, duckOthers))}
-          />
-          <CheckField
-            label={t('inspector.duckOthers')}
-            checked={duckOthers !== null}
-            disabled={locked}
-            onChange={(on) => send(planClipAudio(clip.id, volume, on ? DEFAULT_DUCK : null))}
-          />
-          {duckOthers !== null ? (
-            <DuckLevel
-              key={duckOthers}
-              level={duckOthers}
-              disabled={locked}
-              onCommit={(level) => send(planClipAudio(clip.id, volume, level))}
-            />
-          ) : null}
+          {soundOff ? (
+            <p className="kator-inspector-hint">
+              {soundClip
+                ? t('inspector.soundOnTrack', {
+                    track: soundClip.trackId.toUpperCase(),
+                  })
+                : t('inspector.soundOff')}
+            </p>
+          ) : (
+            <>
+              <RangeField
+                label={t('inspector.volume')}
+                value={volume}
+                min={0}
+                max={100}
+                step={1}
+                unit="%"
+                disabled={locked}
+                onChange={(next) => onDraft({ kind: 'clip', clipId: clip.id, volume: next })}
+                onCommit={(next) => send(planClipAudio(clip.id, next, duckOthers))}
+              />
+              <CheckField
+                label={t('inspector.duckOthers')}
+                checked={duckOthers !== null}
+                disabled={locked}
+                onChange={(on) => send(planClipAudio(clip.id, volume, on ? DEFAULT_DUCK : null))}
+              />
+              {duckOthers !== null ? (
+                <DuckLevel
+                  key={duckOthers}
+                  level={duckOthers}
+                  disabled={locked}
+                  onCommit={(level) => send(planClipAudio(clip.id, volume, level))}
+                />
+              ) : null}
+            </>
+          )}
         </InspectorSection>
       ) : null}
     </>
+  );
+}
+
+const SPEED_RIPPLE_KEY = 'kator.inspector.speedRipple';
+
+function readSpeedRipple(): boolean {
+  try {
+    return window.localStorage.getItem(SPEED_RIPPLE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+/** Speed as a percentage or as the length it gives, and what happens to the clips behind it. */
+function SpeedSection({
+  project,
+  clip,
+  disabled,
+  onSubmitEdit,
+}: {
+  readonly project: WorkspaceProjectView;
+  readonly clip: TimelineClipView;
+  readonly disabled: boolean;
+  readonly onSubmitEdit: (plan: PlannedEdit) => Promise<unknown>;
+}) {
+  const { t } = useI18n();
+  const [ripple, setRipple] = useState(readSpeedRipple);
+  const [error, setError] = useState<string | null>(null);
+  const percent = (clip.speed ?? 1) * 100;
+  const seconds =
+    (toFrames(clip.durationTime, project) * project.fpsDenominator) / project.fpsNumerator;
+
+  const apply = (speed: number) => {
+    const plan = planSpeed(project, clip.id, { speed, ripple });
+    setError(plan.ok || plan.reason === 'No change.' ? null : plan.reason);
+    if (plan.ok) void onSubmitEdit(plan);
+  };
+
+  return (
+    <InspectorSection
+      title={t('inspector.speed')}
+      actions={
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={disabled || !clip.speed}
+          onClick={() => apply(1)}
+        >
+          {t('common.reset')}
+        </Button>
+      }
+    >
+      <div className="kator-field-pair">
+        <NumberField
+          label={t('inspector.speedLabel')}
+          ariaLabel={t('inspector.speedAria')}
+          value={percent}
+          digits={Number.isInteger(Number(percent.toFixed(2))) ? 0 : 2}
+          min={SPEED_MIN * 100}
+          max={SPEED_MAX * 100}
+          step={5}
+          unit="%"
+          disabled={disabled}
+          onCommit={(value) => apply(value / 100)}
+        />
+        <NumberField
+          label={t('inspector.durationLabel')}
+          ariaLabel={t('inspector.durationAria')}
+          value={seconds}
+          digits={2}
+          min={project.fpsDenominator / project.fpsNumerator}
+          step={0.1}
+          unit="s"
+          disabled={disabled}
+          onCommit={(value) => {
+            const frames = Math.max(
+              1,
+              Math.round((value * project.fpsNumerator) / project.fpsDenominator),
+            );
+            apply(speedForDuration(project, clip, frames));
+          }}
+        />
+      </div>
+      <CheckField
+        label={t('inspector.speedRipple')}
+        checked={ripple}
+        disabled={disabled}
+        onChange={(on) => {
+          setRipple(on);
+          setError(null);
+          try {
+            window.localStorage.setItem(SPEED_RIPPLE_KEY, on ? 'on' : 'off');
+          } catch {
+            // The choice still applies to this clip.
+          }
+        }}
+      />
+      {error ? <InlineError>{error}</InlineError> : null}
+    </InspectorSection>
   );
 }
 

@@ -10,6 +10,9 @@ import { Sun } from '@phosphor-icons/react/dist/ssr/Sun';
 import { Moon } from '@phosphor-icons/react/dist/ssr/Moon';
 import { ClosedCaptioning } from '@phosphor-icons/react/dist/ssr/ClosedCaptioning';
 import { Info } from '@phosphor-icons/react/dist/ssr/Info';
+import { ArrowsInLineHorizontal } from '@phosphor-icons/react/dist/ssr/ArrowsInLineHorizontal';
+import { LinkSimple } from '@phosphor-icons/react/dist/ssr/LinkSimple';
+import { LinkSimpleBreak } from '@phosphor-icons/react/dist/ssr/LinkSimpleBreak';
 import { Cpu } from '@phosphor-icons/react/dist/ssr/Cpu';
 import { DotsThree } from '@phosphor-icons/react/dist/ssr/DotsThree';
 import { FileText } from '@phosphor-icons/react/dist/ssr/FileText';
@@ -1370,4 +1373,40 @@ export function StarIcon({ size = 16, className, style }: IconProps) {
 
 export function StarFilledIcon({ size = 16, className, style }: IconProps) {
   return <Star size={size} weight="fill" className={className} style={style} aria-hidden="true" />;
+}
+
+export function LinkIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <LinkSimple
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function UnlinkIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <LinkSimpleBreak
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function CloseGapIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <ArrowsInLineHorizontal
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
 }

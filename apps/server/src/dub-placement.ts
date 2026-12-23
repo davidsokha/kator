@@ -3,7 +3,8 @@ import {
   captionTrackCues,
   isCaptionTrack,
   rationalTimeToSeconds,
-  subtractRationalTime,
+  clipSpeed,
+  clipTimelineDuration,
 } from '@kator/core';
 import type { ProjectManager } from './project/project-manager.js';
 import { detectSourceLanguage } from './dubbing-translation.js';
@@ -27,6 +28,8 @@ export function resolveDubPlacement(
     !asset ||
     !clip ||
     clip.disabled ||
+    // Source lines and generated speech are placed one to one, so a changed speed is refused.
+    clipSpeed(clip) !== 1 ||
     !['video', 'audio'].includes(clip.tag) ||
     ![asset.assetId, asset.aliasPath, asset.locator].includes(clip.sourcePath) ||
     metadata.activeRevision !== revision
@@ -34,9 +37,7 @@ export function resolveDubPlacement(
     return null;
   const atMs = Math.round(rationalTimeToSeconds(clip.at) * 1000);
   const inMs = Math.round(rationalTimeToSeconds(clip.sourceIn) * 1000);
-  const durationMs = Math.round(
-    rationalTimeToSeconds(subtractRationalTime(clip.sourceOut, clip.sourceIn)) * 1000,
-  );
+  const durationMs = Math.round(rationalTimeToSeconds(clipTimelineDuration(clip)) * 1000);
   const captions = document.tracks
     .filter(isCaptionTrack)
     .flatMap(captionTrackCues)

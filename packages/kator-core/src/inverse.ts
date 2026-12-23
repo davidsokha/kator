@@ -1,14 +1,31 @@
 import type { CaptionCue, EditCommand, RationalTime } from '@kator/contracts';
 import { captionTrackStyle, clipToCaptionCue, isCaptionClip, isCaptionTrack } from './captions.js';
-import type { ParsedFilmDocument } from './film.js';
+import {
+  clipSpeed,
+  clipTimelineDuration,
+  sourceTimeAtOffset,
+  speedDuration,
+  type ParsedFilmDocument,
+} from './film.js';
+import { clipLinkId, clipPlaysEmbeddedAudio } from './links.js';
 import { clipDuckOthers, clipFraming, clipMasks, clipVolume } from './reel.js';
-import { addRationalTime, subtractRationalTime } from './timing.js';
+import { addRationalTime, createRationalTime, subtractRationalTime } from './timing.js';
 
 interface ClipPlacement {
   readonly trackId: string;
   readonly at: RationalTime;
   readonly sourceIn: RationalTime;
   readonly sourceOut: RationalTime;
+  readonly speed: number;
+  readonly duration: RationalTime;
+  readonly linkId: string | null;
+  readonly embeddedAudio: boolean;
+}
+
+function speedCommand(clipId: string, clip: ClipPlacement): EditCommand {
+  return clip.speed === 1
+    ? { kind: 'setSpeed', clipId, speed: 1 }
+    : { kind: 'setSpeed', clipId, speed: clip.speed, duration: clip.duration };
 }
 
 /**
@@ -33,6 +50,10 @@ export function invertEditCommands(
         at: clip.at,
         sourceIn: clip.sourceIn,
         sourceOut: clip.sourceOut,
+        speed: clipSpeed(clip),
+        duration: clipTimelineDuration(clip),
+        linkId: clipLinkId(clip),
+        embeddedAudio: clipPlaysEmbeddedAudio(clip),
       });
     }
   }
@@ -90,6 +111,47 @@ export function invertEditCommands(
       if (!prev) return null;
       inverse.unshift({ kind: 'setClipAudio', clipId: cmd.clipId, ...prev });
       audio.set(cmd.clipId, { volume: cmd.volume, duckOthers: cmd.duckOthers });
+    } else if (cmd.kind === 'setSpeed') {
+      const s = state.get(cmd.clipId);
+      if (!s) return null;
+      inverse.unshift(speedCommand(cmd.clipId, s));
+      state.set(cmd.clipId, {
+        ...s,
+        speed: cmd.speed,
+        duration:
+          (cmd.speed === 1 ? undefined : cmd.duration) ??
+          speedDuration(s.sourceIn, s.sourceOut, cmd.speed, before.timebase),
+      });
+    } else if (cmd.kind === 'setEmbeddedAudio') {
+      const s = state.get(cmd.clipId);
+      if (!s) return null;
+      inverse.unshift({ kind: cmd.kind, clipId: cmd.clipId, enabled: s.embeddedAudio });
+      state.set(cmd.clipId, { ...s, embeddedAudio: cmd.enabled });
+    } else if (cmd.kind === 'setLink') {
+      const byLink = new Map<string | null, string[]>();
+      for (const clipId of cmd.clipIds) {
+        const s = state.get(clipId);
+        if (!s) return null;
+        byLink.set(s.linkId, [...(byLink.get(s.linkId) ?? []), clipId]);
+        state.set(clipId, { ...s, linkId: cmd.linkId });
+      }
+      inverse.unshift(
+        ...[...byLink].map(([linkId, clipIds]) => ({ kind: 'setLink' as const, clipIds, linkId })),
+      );
+    } else if (cmd.kind === 'shiftClips') {
+      for (const clipId of cmd.clipIds) {
+        const s = state.get(clipId);
+        if (!s) return null;
+        const clip = clipsById.get(clipId);
+        if (clip && isCaptionClip(clip)) genericCaptionEdit = true;
+        state.set(clipId, { ...s, at: addRationalTime(s.at, cmd.delta) });
+      }
+      const { ticks, rateNumerator, rateDenominator } = cmd.delta;
+      inverse.unshift({
+        kind: 'shiftClips',
+        clipIds: cmd.clipIds,
+        delta: createRationalTime(-BigInt(ticks), rateNumerator, rateDenominator),
+      });
     } else if (cmd.kind === 'setCaptionStyle') {
       const prev = captionTracks.get(cmd.trackId);
       if (!prev) return null;
@@ -137,6 +199,10 @@ export function invertEditCommands(
         at: cmd.at,
         sourceIn: cmd.sourceIn,
         sourceOut: cmd.sourceOut,
+        speed: 1,
+        duration: subtractRationalTime(cmd.sourceOut, cmd.sourceIn),
+        linkId: cmd.linkId ?? null,
+        embeddedAudio: cmd.embeddedAudio !== false,
       });
       framing.set(cmd.clipId, null);
       masks.set(cmd.clipId, []);
@@ -169,13 +235,22 @@ export function invertEditCommands(
     } else if (cmd.kind === 'trim') {
       const s = state.get(cmd.clipId);
       if (!s) return null;
-      inverse.unshift({
-        kind: 'trim',
-        clipId: cmd.clipId,
-        sourceIn: s.sourceIn,
-        sourceOut: s.sourceOut,
+      inverse.unshift(
+        {
+          kind: 'trim',
+          clipId: cmd.clipId,
+          sourceIn: s.sourceIn,
+          sourceOut: s.sourceOut,
+        },
+        // A piece of a split clip can be a frame longer or shorter than its source suggests.
+        ...(s.speed === 1 ? [] : [speedCommand(cmd.clipId, s)]),
+      );
+      state.set(cmd.clipId, {
+        ...s,
+        sourceIn: cmd.sourceIn,
+        sourceOut: cmd.sourceOut,
+        duration: speedDuration(cmd.sourceIn, cmd.sourceOut, s.speed, before.timebase),
       });
-      state.set(cmd.clipId, { ...s, sourceIn: cmd.sourceIn, sourceOut: cmd.sourceOut });
     } else if (cmd.kind === 'move') {
       const s = state.get(cmd.clipId);
       if (!s) return null;
@@ -184,21 +259,32 @@ export function invertEditCommands(
     } else if (cmd.kind === 'split') {
       const s = state.get(cmd.clipId);
       if (!s || state.has(cmd.newClipId)) return null;
-      const splitSource = addRationalTime(s.sourceIn, subtractRationalTime(cmd.at, s.at));
+      const offset = subtractRationalTime(cmd.at, s.at);
+      const splitSource = sourceTimeAtOffset(s.sourceIn, offset, s.speed, before.timebase);
       inverse.unshift({ kind: 'join', clipId: cmd.clipId, nextClipId: cmd.newClipId });
-      state.set(cmd.clipId, { ...s, sourceOut: splitSource });
+      state.set(cmd.clipId, { ...s, sourceOut: splitSource, duration: offset });
       state.set(cmd.newClipId, {
-        trackId: s.trackId,
+        ...s,
         at: cmd.at,
         sourceIn: splitSource,
-        sourceOut: s.sourceOut,
+        duration: subtractRationalTime(s.duration, offset),
+        linkId: null,
       });
     } else if (cmd.kind === 'join') {
       const a = state.get(cmd.clipId);
       const b = state.get(cmd.nextClipId);
       if (!a || !b) return null;
-      inverse.unshift({ kind: 'split', clipId: cmd.clipId, at: b.at, newClipId: cmd.nextClipId });
-      state.set(cmd.clipId, { ...a, sourceOut: b.sourceOut });
+      inverse.unshift(
+        { kind: 'split', clipId: cmd.clipId, at: b.at, newClipId: cmd.nextClipId },
+        ...(b.linkId
+          ? [{ kind: 'setLink' as const, clipIds: [cmd.nextClipId], linkId: b.linkId }]
+          : []),
+      );
+      state.set(cmd.clipId, {
+        ...a,
+        sourceOut: b.sourceOut,
+        duration: addRationalTime(a.duration, b.duration),
+      });
       state.delete(cmd.nextClipId);
     } else {
       return null;

@@ -101,6 +101,10 @@ export type EditCommand =
       readonly at: RationalTime;
       readonly sourceIn: RationalTime;
       readonly sourceOut: RationalTime;
+      /** Joins the new clip to every clip that carries the same link. See `setLink`. */
+      readonly linkId?: string;
+      /** `false` inserts a video without its own sound, which a linked audio clip plays. */
+      readonly embeddedAudio?: false;
     }
   | { readonly kind: 'removeClip'; readonly clipId: string }
   | {
@@ -191,6 +195,38 @@ export type EditCommand =
       readonly duckOthers: number | null;
     }
   | {
+      /**
+       * Plays a video or audio clip faster or slower without changing which part of the source it
+       * uses. The clip's length on the timeline becomes source length / speed in whole project
+       * frames. `duration` names that length exactly and must be within one frame of it.
+       */
+      readonly kind: 'setSpeed';
+      readonly clipId: string;
+      readonly speed: number;
+      readonly duration?: RationalTime;
+    }
+  | {
+      /**
+       * Links clips so the editor moves, trims, splits and removes them together; null unlinks
+       * them. Only video, image and audio clips can be linked.
+       */
+      readonly kind: 'setLink';
+      readonly clipIds: readonly string[];
+      readonly linkId: string | null;
+    }
+  | {
+      /** Turns a video clip's own sound off (an audio clip plays it) or on again. */
+      readonly kind: 'setEmbeddedAudio';
+      readonly clipId: string;
+      readonly enabled: boolean;
+    }
+  | {
+      /** Moves clips on their own tracks by one amount, earlier when `delta` is negative. */
+      readonly kind: 'shiftClips';
+      readonly clipIds: readonly string[];
+      readonly delta: RationalTime;
+    }
+  | {
       /** Replaces every cue on a caption track in one edit, creating the track when missing. */
       readonly kind: 'setCaptions';
       readonly trackId: string;
@@ -252,6 +288,8 @@ export interface MediaAssetRecord {
   readonly width: number;
   readonly height: number;
   readonly readOnly: true;
+  /** Whether probing found sound in a video. Absent when unknown (assets registered earlier). */
+  readonly hasAudio?: boolean;
   /**
    * `matroska` for a `.mkv` original that probing confirmed. Absent for every other asset, which
    * keeps its earlier behavior. A Matroska original is never served to a media element; it is

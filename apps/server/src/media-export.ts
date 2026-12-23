@@ -7,6 +7,7 @@ import type {
   CaptionCue,
   CaptionStyle,
   ClipMask,
+  MediaAssetRecord,
   ProjectMetadata,
   StreamInventory,
   TemplateId,
@@ -18,10 +19,15 @@ import {
   captionTrackStyle,
   clipFraming,
   clipMasks,
+  clipPlaysEmbeddedAudio,
+  clipSpeed,
+  clipTimelineDuration,
   clipVolume,
   duckSpans,
   duckSpansFor,
+  foldLinkedAudio,
   framingRect,
+  inferMediaKind,
   isCaptionClip,
   isCaptionTrack,
   maskBlurSigma,
@@ -32,6 +38,7 @@ import {
   type DuckSpan,
   type PixelRect,
   type ParsedClip,
+  type ParsedTrack,
   type TemplateProps,
   type TemplateShot,
 } from '@kator/core';
@@ -101,7 +108,10 @@ export interface PlannedExportClip {
   readonly atSec: number;
   readonly sourceInSec: number;
   readonly sourceOutSec: number;
+  /** Length on the timeline. */
   readonly durationSec: number;
+  /** Playback speed; absent at normal speed. */
+  readonly speed?: number;
   readonly muted: boolean;
   readonly hidden: boolean;
   readonly hasAudio: boolean;
@@ -457,7 +467,7 @@ export async function tryBuildStreamCopyArgs(
   }
   if (activeVisual.length !== 1) return null;
   const clip = activeVisual[0]!;
-  if (clip.kind !== 'video' || clip.frame || clip.masks?.length) return null;
+  if (clip.kind !== 'video' || clip.frame || clip.masks?.length || clip.speed) return null;
   if (activeAudio.some((a) => a !== clip)) return null;
 
   const headTrim = Math.max(0, rangeStart - clip.atSec);
@@ -849,6 +859,37 @@ export async function buildCompositionRenderPlan(
   const clips: PlannedExportClip[] = [];
   let maxEndSec = 0;
   const ducking = duckSpans(doc);
+  // A picture and its linked sound that still match are rendered as one input, as before the
+  // sound was separated. Sound that was moved, trimmed or unlinked is mixed on its own.
+  const folded = foldLinkedAudio(doc);
+  const foldedAudioIds = new Set([...folded.values()].map((sound) => sound.clip.id));
+  const isMuted = (track: ParsedTrack) =>
+    track.attrs['muted'] === true || track.attrs['muted'] === 'true';
+  /** The stream a video asset plays, or null when it has no sound. */
+  const resolveVideoSound = async (
+    asset: MediaAssetRecord,
+  ): Promise<{ audioStreamIndex?: number; audioDelayMs?: number } | null> => {
+    // A Matroska original, or one with a recorded choice, uses exactly its selected stream;
+    // a "choice required" asset stops the export instead of mixing in a guessed track.
+    let audio = audioChoiceCache.get(asset.assetId);
+    if (!audio) {
+      audio = await resolvePlaybackAudio(asset, inventories);
+      audioChoiceCache.set(asset.assetId, audio);
+    }
+    if (audio.kind === 'stream') {
+      return {
+        audioStreamIndex: audio.streamIndex,
+        ...(audio.delayMs !== undefined ? { audioDelayMs: audio.delayMs } : {}),
+      };
+    }
+    if (audio.kind !== 'legacy') return null;
+    let found = audioStreamCache.get(asset.locator);
+    if (found === undefined) {
+      found = await probeHasAudioStream(asset.locator, options);
+      audioStreamCache.set(asset.locator, found);
+    }
+    return found ? {} : null;
+  };
   const fps = doc.timebase.rateNumerator / doc.timebase.rateDenominator;
   // Whole frames, so the cut lands exactly where the preview shows it.
   const toFrame = (sec: number) => Math.round(sec * fps) / fps;
@@ -862,7 +903,7 @@ export async function buildCompositionRenderPlan(
     range !== null && (atSec >= range.endSec || atSec + durationSec <= range.startSec);
 
   for (const track of doc.tracks) {
-    const muted = track.attrs['muted'] === true || track.attrs['muted'] === 'true';
+    const muted = isMuted(track);
     const hidden = track.attrs['hidden'] === true || track.attrs['hidden'] === 'true';
     if (isCaptionTrack(track)) {
       const cues = captionTrackCues(track);
@@ -893,7 +934,7 @@ export async function buildCompositionRenderPlan(
       }
     }
     for (const clip of track.clips) {
-      if (clip.disabled || isCaptionClip(clip)) continue;
+      if (clip.disabled || isCaptionClip(clip) || foldedAudioIds.has(clip.id)) continue;
       if (isTemplateClip(clip)) {
         const atSec = rationalTimeToSeconds(clip.at);
         const durationSec =
@@ -940,39 +981,25 @@ export async function buildCompositionRenderPlan(
       const atSec = Math.max(0, rationalTimeToSeconds(clip.at));
       const sourceInSec = Math.max(0, rationalTimeToSeconds(clip.sourceIn));
       const sourceOutSec = Math.max(sourceInSec, rationalTimeToSeconds(clip.sourceOut));
-      const durationSec = sourceOutSec - sourceInSec;
+      const speed = clipSpeed(clip);
+      const durationSec =
+        speed === 1
+          ? sourceOutSec - sourceInSec
+          : rationalTimeToSeconds(clipTimelineDuration(clip));
       if (durationSec <= 0) continue;
       if (outsideRange(atSec, durationSec)) {
         maxEndSec = Math.max(maxEndSec, atSec + durationSec);
         continue;
       }
 
-      let hasAudio = false;
-      let audioStreamIndex: number | undefined;
-      let audioDelayMs: number | undefined;
+      const linkedSound = folded.get(clip.id);
+      const isVideoAsset = inferMediaKind(asset.codec, asset.aliasPath) === 'video';
+      let sound: { audioStreamIndex?: number; audioDelayMs?: number } | null = null;
       if (clip.tag === 'audio') {
-        hasAudio = true;
-      } else if (clip.tag === 'video') {
-        // A Matroska original, or one with a recorded choice, uses exactly its selected stream;
-        // a "choice required" asset stops the export instead of mixing in a guessed track.
-        let audio = audioChoiceCache.get(asset.assetId);
-        if (!audio) {
-          audio = await resolvePlaybackAudio(asset, inventories);
-          audioChoiceCache.set(asset.assetId, audio);
-        }
-        if (audio.kind === 'stream') {
-          hasAudio = true;
-          audioStreamIndex = audio.streamIndex;
-          audioDelayMs = audio.delayMs;
-        } else if (audio.kind === 'legacy') {
-          const cached = audioStreamCache.get(asset.locator);
-          if (cached !== undefined) {
-            hasAudio = cached;
-          } else {
-            hasAudio = await probeHasAudioStream(asset.locator, options);
-            audioStreamCache.set(asset.locator, hasAudio);
-          }
-        }
+        // An audio clip can play the sound of a video.
+        sound = isVideoAsset ? await resolveVideoSound(asset) : {};
+      } else if (clip.tag === 'video' && (linkedSound || clipPlaysEmbeddedAudio(clip))) {
+        sound = await resolveVideoSound(asset);
       }
 
       const endSec = atSec + durationSec;
@@ -981,8 +1008,8 @@ export async function buildCompositionRenderPlan(
       const source = { width: asset.width, height: asset.height };
       const framing = clip.tag === 'audio' ? null : clipFraming(clip);
       const masks = clip.tag === 'audio' ? [] : clipMasks(clip);
-      const volume = clipVolume(clip) / 100;
-      const ducks = duckSpansFor(ducking, track.id, atSec, endSec);
+      const volume = clipVolume(linkedSound?.clip ?? clip) / 100;
+      const ducks = duckSpansFor(ducking, linkedSound?.track.id ?? track.id, atSec, endSec);
       clips.push({
         ...(framing ? { frame: framingRect(framing, source, doc) } : {}),
         ...(masks.length
@@ -1001,14 +1028,14 @@ export async function buildCompositionRenderPlan(
         sourceInSec,
         sourceOutSec,
         durationSec,
-        muted,
+        ...(speed !== 1 ? { speed } : {}),
+        muted: linkedSound ? isMuted(linkedSound.track) : muted,
         hidden,
-        hasAudio,
+        hasAudio: sound !== null,
         ...(asset.width > 0 && asset.height > 0
           ? { sourceWidth: asset.width, sourceHeight: asset.height }
           : {}),
-        ...(audioStreamIndex !== undefined ? { audioStreamIndex } : {}),
-        ...(audioDelayMs !== undefined ? { audioDelayMs } : {}),
+        ...sound,
       });
     }
   }
@@ -1043,7 +1070,26 @@ function trimAudioFilter(item: PlannedExportClip, start: string, end: string): s
   const restart = item.audioDelayMs
     ? `asetpts=PTS-${start}/TB,aresample=48000:async=1:first_pts=0`
     : 'asetpts=PTS-STARTPTS,aresample=48000';
-  return `${trim},${restart},aformat=channel_layouts=stereo`;
+  return `${trim},${restart},aformat=channel_layouts=stereo${tempoFilter(item.speed ?? 1)}`;
+}
+
+/**
+ * Speeds sound up or slows it down at its own pitch, as a browser does in the preview. One
+ * `atempo` keeps every sample only from half to double speed, so larger changes are chained.
+ */
+export function tempoFilter(speed: number): string {
+  const factors: number[] = [];
+  let rest = speed;
+  while (rest > 2) {
+    factors.push(2);
+    rest /= 2;
+  }
+  while (rest < 0.5) {
+    factors.push(0.5);
+    rest /= 0.5;
+  }
+  if (rest !== 1) factors.push(rest);
+  return factors.map((factor) => `,atempo=${String(Number(factor.toFixed(6)))}`).join('');
 }
 
 /** The clip's audio input: its chosen stream by absolute index, or the input's first audio. */
@@ -1133,9 +1179,12 @@ export function buildCompositionFfmpegArgs(
     const headTrim = Math.max(0, rangeStart - item.atSec);
     const tailTrim = Math.max(0, clipEnd - rangeEnd);
     const effectiveAt = Math.max(0, item.atSec - rangeStart);
-    const effectiveSourceIn = item.sourceInSec + headTrim;
-    const effectiveSourceOut = Math.max(effectiveSourceIn, item.sourceOutSec - tailTrim);
-    const effectiveDuration = effectiveSourceOut - effectiveSourceIn;
+    const speed = item.speed ?? 1;
+    const effectiveSourceIn = item.sourceInSec + headTrim * speed;
+    const effectiveSourceOut = Math.max(effectiveSourceIn, item.sourceOutSec - tailTrim * speed);
+    const effectiveDuration = item.speed
+      ? item.durationSec - headTrim - tailTrim
+      : effectiveSourceOut - effectiveSourceIn;
     if (effectiveDuration <= 1e-6) continue;
 
     const inputIdx = activeClips.length;
@@ -1211,6 +1260,19 @@ export function buildCompositionFfmpegArgs(
   // 1 us epsilon prevents 6-decimal rounding (e.g. 2/30 -> 0.066667) from excluding the
   // intended first frame or retaining an unintended final frame on half-open [at, end).
   const bound = (sec: number) => Math.max(0, sec - 1e-6).toFixed(6);
+
+  // A sped-up or slowed-down clip is retimed before it is put on the project frame grid.
+  const restartPts = (item: PlannedExportClip) =>
+    item.speed ? `setpts=(PTS-STARTPTS)/${String(item.speed)}` : 'setpts=PTS-STARTPTS';
+  // Its last picture is held to the clip's exact length, which is rounded to whole frames.
+  const tailPad = (clip: ActiveExportClip) =>
+    clip.item.speed
+      ? `tpad=stop_mode=clone:stop_duration=${clip.effectiveDuration.toFixed(6)}`
+      : 'tpad=stop_mode=add:color=black:stop_duration=0.5';
+  const holdOverlay = (clip: ActiveExportClip) =>
+    clip.item.speed
+      ? `,${tailPad(clip)},trim=end_frame=${String(Math.max(1, Math.ceil(clip.effectiveDuration * fps - 1e-3)))}`
+      : '';
 
   const appendMasks = (inputLabel: string, clip: ActiveExportClip): string => {
     let current = inputLabel;
@@ -1333,7 +1395,7 @@ export function buildCompositionFfmpegArgs(
         if (clip.item.masks?.length) {
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS[${trimmed}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
           );
           srcLabel = appendMasks(trimmed, clip);
         }
@@ -1343,11 +1405,11 @@ export function buildCompositionFfmpegArgs(
         const filterIdx = filters.length;
         if (clip.item.masks?.length) {
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,tpad=stop_mode=add:color=black:stop_duration=0.5,trim=end_frame=${String(segFrames)}[${label}]`,
+            `[${srcLabel}]fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
           );
         } else {
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS,fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,tpad=stop_mode=add:color=black:stop_duration=0.5,trim=end_frame=${String(segFrames)}[${label}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
           );
         }
         segments.push({ label, filterIdx });
@@ -1416,15 +1478,15 @@ export function buildCompositionFfmpegArgs(
         if (item.masks?.length) {
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS[${trimmed}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
           );
           srcLabel = appendMasks(trimmed, clip);
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=yuv420p,setsar=1[${prepared}]`,
+            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=yuv420p,setsar=1[${prepared}]`,
           );
         } else {
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS,fps=${fpsExpr},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=yuv420p,setsar=1[${prepared}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${holdOverlay(clip)},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=yuv420p,setsar=1[${prepared}]`,
           );
         }
       } else {
@@ -1533,8 +1595,9 @@ export function buildCompositionFfmpegArgs(
         const endStr = clip.localOut.toFixed(6);
         const delayMs = Math.max(0, Math.round(clip.effectiveAt * 1000));
         const delayFilter = delayMs > 0 ? `,adelay=${String(delayMs)}|${String(delayMs)}` : '';
+        const lengthFilter = item.speed ? `,atrim=end=${clip.effectiveDuration.toFixed(6)}` : '';
         filters.push(
-          `[${audioInputLabel(clip.inputIdx, item)}]${trimAudioFilter(item, startStr, endStr)}${delayFilter}${gainFilter(item, rangeStart, plan.totalDurationSec)}[${aLabel}]`,
+          `[${audioInputLabel(clip.inputIdx, item)}]${trimAudioFilter(item, startStr, endStr)}${lengthFilter}${delayFilter}${gainFilter(item, rangeStart, plan.totalDurationSec)}[${aLabel}]`,
         );
         audioLabels.push(`[${aLabel}]`);
       }

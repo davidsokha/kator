@@ -16,6 +16,13 @@ export {
 } from './timing.js';
 
 export {
+  SPEED_ATTR,
+  SPEED_MAX,
+  SPEED_MIN,
+  clipSpeed,
+  clipTimelineDuration,
+  sourceTimeAtOffset,
+  speedDuration,
   computeCompositionDuration,
   parseFilmComposition,
   reconstructRationalSeconds,
@@ -36,6 +43,15 @@ export {
   validateEditRequest,
   type CompiledEditResult,
 } from './commands.js';
+
+export {
+  EMBEDDED_AUDIO_ATTR,
+  LINK_ATTR,
+  clipLinkId,
+  clipPlaysEmbeddedAudio,
+  foldLinkedAudio,
+  type FoldedSound,
+} from './links.js';
 
 export { invertEditCommands } from './inverse.js';
 

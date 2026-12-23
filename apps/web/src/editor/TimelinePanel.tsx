@@ -17,14 +17,18 @@ import { useI18n } from '../i18n/index.js';
 import { usePlaybackTicks, type PlaybackClock } from './playback-clock.js';
 import {
   AlertTriangleIcon,
+  AudioWaveformIcon,
+  CloseGapIcon,
   EyeIcon,
   EyeOffIcon,
+  LinkIcon,
   LockIcon,
   MagnetIcon,
   PlusIcon,
   CloseIcon,
   ScissorsIcon,
   TextTIcon,
+  UnlinkIcon,
   UnlockIcon,
   VolumeIcon,
   VolumeXIcon,
@@ -60,6 +64,8 @@ import {
   planEditIntent,
   planMove,
   planRemoveTrack,
+  planRestoreAudio,
+  planSeparateAudio,
   planTrackFlag,
   planTrimEdge,
   snapDelta,
@@ -70,7 +76,7 @@ import {
 } from './edit-planning.js';
 import { TemplateComposer } from './TemplateComposer.js';
 import { speakerColors } from './script-lines.js';
-import { shouldSuppressShortcut } from './shortcuts.js';
+import { shouldSuppressShortcut, type EditIntent } from './shortcuts.js';
 import { Filmstrip, filmstripFrameCount, filmstripSpriteUrl } from './filmstrip.js';
 import {
   buildWaveformSvgPath,
@@ -116,7 +122,7 @@ export interface TimelinePanelProps {
   /** True while edits cannot be sent (no connection, another edit pending, recovery needed). */
   readonly editingDisabled?: boolean | undefined;
   /** Requests a toolbar edit (split at the playhead). */
-  readonly onEditIntent?: ((intent: { readonly kind: 'split' }) => void) | undefined;
+  readonly onEditIntent?: ((intent: EditIntent) => void) | undefined;
   /** Track lane currently highlighted as a target for a media-bin drag. */
   readonly mediaDropTrackId?: string | null | undefined;
   /** Why the last edit was refused, if it was. */
@@ -480,6 +486,7 @@ const TimelineClip = memo(function TimelineClip({
   canTrim,
   canMove,
   selected,
+  linkedSelected,
   diffKind,
   speakerColor,
   lane = 0,
@@ -507,6 +514,8 @@ const TimelineClip = memo(function TimelineClip({
   readonly canTrim: boolean;
   readonly canMove: boolean;
   readonly selected: boolean;
+  /** Not selected itself, but linked to a clip that is: an edit of that one takes it along. */
+  readonly linkedSelected: boolean;
   readonly diffKind: 'added' | 'modified' | undefined;
   readonly lane?: number | undefined;
   readonly laneCount?: number | undefined;
@@ -526,7 +535,12 @@ const TimelineClip = memo(function TimelineClip({
   ]
     .filter(Boolean)
     .join(' ');
-  const thumbUrl = !clip.missing ? (clip.thumbnailUrl ?? media?.thumbnailUrl) : undefined;
+  // The sound of a video on an audio track is drawn as sound.
+  const thumbUrl =
+    clip.missing || (trackKind === 'audio' && media?.kind === 'video')
+      ? undefined
+      : (clip.thumbnailUrl ?? media?.thumbnailUrl);
+  const speedLabel = clip.speed ? formatSpeed(clip.speed) : null;
   const barCount = waveformBarCountForWidth(drawWidthPx);
   const sourceDurSec = clip.sourceDuration
     ? rationalTimeToSeconds(clip.sourceDuration)
@@ -545,7 +559,11 @@ const TimelineClip = memo(function TimelineClip({
         )
       : Math.max(
           startRatio + 0.01,
-          Math.min(1, startRatio + (sourceDurSec > 0 ? durationSeconds / sourceDurSec : 1)),
+          Math.min(
+            1,
+            startRatio +
+              (sourceDurSec > 0 ? (durationSeconds * (clip.speed ?? 1)) / sourceDurSec : 1),
+          ),
         );
   const audioWaveformPath =
     trackKind === 'audio' && !clip.missing && !thumbUrl && decodedPeaks
@@ -553,7 +571,7 @@ const TimelineClip = memo(function TimelineClip({
       : '';
   const filmstripFrames = filmstripFrameCount(sourceDurSec);
   const embeddedAudioPath =
-    trackKind === 'video' && !clip.missing && decodedPeaks
+    trackKind === 'video' && clip.embeddedAudio !== false && !clip.missing && decodedPeaks
       ? buildWaveformSvgPath(sliceWaveformPeaks(decodedPeaks, startRatio, endRatio, barCount))
       : '';
 
@@ -592,7 +610,10 @@ const TimelineClip = memo(function TimelineClip({
           track: trackKind === 'captions' ? t('timeline.subtitlesTrack') : trackLabel,
           locked: clip.locked ? t('timeline.clipLockedSuffix') : '',
           missing: clip.missing ? t('timeline.clipMissingSuffix') : '',
+          linked: clip.linkId ? t('timeline.clipLinkedSuffix') : '',
+          speed: speedLabel ? t('timeline.clipSpeedSuffix', { speed: speedLabel }) : '',
         })}
+        data-linked-selected={linkedSelected ? 'true' : undefined}
         data-movable={canMove ? 'true' : undefined}
         data-compact={compact ? 'true' : undefined}
         data-proposal-diff={diffKind}
@@ -640,8 +661,21 @@ const TimelineClip = memo(function TimelineClip({
                   {durationSeconds.toFixed(1)}s
                 </span>
               ) : null}
-              {clip.locked || clip.missing ? (
+              {clip.locked || clip.missing || clip.linkId || speedLabel ? (
                 <span className="kator-timeline-clip__flags">
+                  {speedLabel ? (
+                    <span
+                      className="kator-track-flag kator-timeline-clip__speed kator-num"
+                      title={t('timeline.speedTitle', { speed: speedLabel })}
+                    >
+                      {speedLabel}
+                    </span>
+                  ) : null}
+                  {clip.linkId ? (
+                    <span className="kator-track-flag" title={t('timeline.linkedTitle')}>
+                      <LinkIcon size={11} />
+                    </span>
+                  ) : null}
                   {clip.locked ? (
                     <span
                       className="kator-track-flag kator-track-flag--warning"
@@ -713,6 +747,11 @@ const TimelineClip = memo(function TimelineClip({
     </ContextMenuTrigger>
   );
 });
+
+/** A speed as a percentage, without needless decimals: 2 → 200%, 1.255 → 125.5%. */
+export function formatSpeed(speed: number): string {
+  return `${String(Number((speed * 100).toFixed(1)))}%`;
+}
 
 const TimelineTracks = memo(function TimelineTracks({
   tracks,
@@ -1085,6 +1124,17 @@ const TimelineTracks = memo(function TimelineTracks({
       const clip = project.clips.find((item) => item.id === payload.id);
       if (!clip) return [];
       const removeIds = selectedClipIdSet.has(clip.id) ? [...selectedClipIdSet] : [clip.id];
+      const media = mediaById.get(clip.mediaId);
+      const onPicture = tracks.find((item) => item.id === clip.trackId)?.kind !== 'audio';
+      const soundPlan =
+        media?.kind !== 'video' || !onPicture
+          ? null
+          : clip.embeddedAudio !== false
+            ? () => planSeparateAudio(project, clip.id)
+            : clip.linkId
+              ? null
+              : () => planRestoreAudio(project, clip.id);
+      const hasLinkEntry = Boolean(clip.linkId) || (removeIds.length > 1 && !clip.caption);
       // Planned again when chosen: the playhead may have moved since the menu opened.
       const action = (intent: Parameters<typeof planEditIntent>[1], clipIds = [clip.id]) => {
         const plan = () => planEditIntent(project, intent, playheadRef.current, clipIds);
@@ -1124,6 +1174,32 @@ const TimelineTracks = memo(function TimelineTracks({
           ...action({ kind: 'nudge', frames: 1 }),
         },
         { type: 'separator', id: 'sep-clip-2' },
+        ...(hasLinkEntry
+          ? [
+              {
+                id: 'toggle-link',
+                label: clip.linkId ? t('timeline.ctx.unlink') : t('timeline.ctx.link'),
+                shortcut: 'L',
+                icon: clip.linkId ? <UnlinkIcon size={14} /> : <LinkIcon size={14} />,
+                ...action({ kind: 'toggle_link' }, clip.linkId ? [clip.id] : removeIds),
+              },
+            ]
+          : []),
+        ...(soundPlan
+          ? [
+              {
+                id: 'clip-sound',
+                label:
+                  clip.embeddedAudio === false
+                    ? t('timeline.ctx.useClipSound')
+                    : t('timeline.ctx.separateAudio'),
+                icon: <AudioWaveformIcon size={14} />,
+                disabled: !canEdit || !soundPlan().ok,
+                onSelect: () => submitPlan(soundPlan()),
+              },
+            ]
+          : []),
+        ...(hasLinkEntry || soundPlan ? [{ type: 'separator' as const, id: 'sep-clip-3' }] : []),
         {
           id: 'remove',
           label:
@@ -1133,6 +1209,14 @@ const TimelineTracks = memo(function TimelineTracks({
           shortcut: 'Del',
           tone: 'danger',
           ...action({ kind: 'remove' }, removeIds),
+        },
+        {
+          id: 'ripple-remove',
+          label: t('timeline.ctx.rippleRemove'),
+          shortcut: 'Shift+Del',
+          icon: <CloseGapIcon size={14} />,
+          tone: 'danger',
+          ...action({ kind: 'ripple_remove' }, removeIds),
         },
       ];
     }
@@ -1247,6 +1331,35 @@ const TimelineTracks = memo(function TimelineTracks({
     ];
   };
 
+  const linkedToSelected = new Set(
+    project.clips.flatMap((clip) =>
+      clip.linkId && selectedClipIdSet.has(clip.id) ? [clip.linkId] : [],
+    ),
+  );
+  const draggedClip = preview
+    ? project.clips.find((clip) => clip.id === preview.clipId)
+    : undefined;
+  /** Where a clip is drawn during a drag: a linked clip follows the one being dragged. */
+  const previewOf = (
+    clip: TimelineClipView,
+  ): { readonly start: number; readonly length: number } | null => {
+    if (!preview) return null;
+    if (preview.clipId === clip.id) return preview;
+    if (!draggedClip?.linkId || draggedClip.linkId !== clip.linkId) return null;
+    return {
+      start:
+        toFrames(clip.startTime, project) +
+        preview.start -
+        toFrames(draggedClip.startTime, project),
+      length: Math.max(
+        1,
+        toFrames(clip.durationTime, project) +
+          preview.length -
+          toFrames(draggedClip.durationTime, project),
+      ),
+    };
+  };
+
   return (
     <ContextMenuGroup items={buildMenuItems}>
       {tracks.map((track) => {
@@ -1261,7 +1374,7 @@ const TimelineTracks = memo(function TimelineTracks({
           : baseTrackClips;
         const parsedLabel = splitTrackLabel(track.label, track.id, track.kind, t);
         const clipBounds = trackClips.map((clip) => {
-          const clipPreview = preview?.clipId === clip.id ? preview : null;
+          const clipPreview = previewOf(clip);
           const startSeconds = clipPreview
             ? (clipPreview.start * project.fpsDenominator) / project.fpsNumerator
             : rationalTimeToSeconds(clip.startTime);
@@ -1440,13 +1553,22 @@ const TimelineTracks = memo(function TimelineTracks({
                         dragging={Boolean(clipPreview)}
                         compact={widthPx < COMPACT_CLIP_PX}
                         tight={tight}
-                        showDuration={widthPx >= 72 && !clip.caption}
+                        // Room for the name comes first: the link and speed marks take the length's place.
+                        showDuration={
+                          widthPx >= 72 + (clip.linkId ? 24 : 0) + (clip.speed ? 48 : 0) &&
+                          !clip.caption
+                        }
                         drawWidthPx={drawsToWidth ? widthPx : 0}
                         rowHeight={rowHeight}
                         decodedPeaks={decodedPeaks}
                         canTrim={canEdit && !isPropertyLocked(clip, 'trim')}
                         canMove={canEdit && !isPropertyLocked(clip, 'move')}
                         selected={selectedClipIdSet.has(clip.id)}
+                        linkedSelected={Boolean(
+                          clip.linkId &&
+                          linkedToSelected.has(clip.linkId) &&
+                          !selectedClipIdSet.has(clip.id),
+                        )}
                         ghosted={Boolean(
                           preview?.clipId === clip.id &&
                           preview.trackId &&
@@ -1594,6 +1716,15 @@ export const TimelinePanel = memo(function TimelinePanel({
     return grouped;
   }, [project]);
   const selectedClipIdSet = useMemo(() => new Set(selectedClipIds), [selectedClipIds]);
+  // The same rule as the planner: one linked group can be unlinked, anything else linked.
+  const selectionLinked = useMemo(() => {
+    const links = new Set(
+      (project?.clips ?? [])
+        .filter((clip) => selectedClipIdSet.has(clip.id))
+        .map((clip) => clip.linkId),
+    );
+    return links.size === 1 && !links.has(undefined);
+  }, [project?.clips, selectedClipIdSet]);
   const durationSeconds = useMemo(
     () => rationalTimeToSeconds(getProjectDuration(project)),
     [project],
@@ -1885,6 +2016,34 @@ export const TimelinePanel = memo(function TimelinePanel({
             >
               <ScissorsIcon size={16} />
             </Button>
+          ) : null}
+          {onEditIntent ? (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="kator-btn--icon"
+                aria-label={t('timeline.rippleDeleteAria')}
+                title={t('timeline.rippleDeleteTitle')}
+                disabled={!project || editingDisabled || selectedClipIds.length === 0}
+                onClick={() => onEditIntent({ kind: 'ripple_remove' })}
+              >
+                <CloseGapIcon size={16} />
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="kator-btn--icon"
+                aria-label={selectionLinked ? t('timeline.unlinkAria') : t('timeline.linkAria')}
+                title={selectionLinked ? t('timeline.unlinkTitle') : t('timeline.linkTitle')}
+                disabled={
+                  !project || editingDisabled || (!selectionLinked && selectedClipIds.length < 2)
+                }
+                onClick={() => onEditIntent({ kind: 'toggle_link' })}
+              >
+                {selectionLinked ? <UnlinkIcon size={16} /> : <LinkIcon size={16} />}
+              </Button>
+            </>
           ) : null}
           {onSubmitEdit ? (
             <Popover

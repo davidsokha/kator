@@ -82,11 +82,14 @@ export function PreviewTransform({
   media,
   stage,
   handlers,
+  onPickAt,
 }: {
   readonly clip: TimelineClipView;
   readonly media: MediaItemView | undefined;
   readonly stage: StageSize;
   readonly handlers: ClipEditHandlers;
+  /** A click without a drag selects what is under it, as on the rest of the preview. */
+  readonly onPickAt?: ((clientX: number, clientY: number) => void) | undefined;
 }) {
   const { t } = useI18n();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -135,7 +138,11 @@ export function PreviewTransform({
       if (keep) commit(last);
       else handlers.onCancel();
     };
-    const up = () => finish(true);
+    const up = () => {
+      const clicked = last === null && subject === 'picture';
+      finish(true);
+      if (clicked) onPickAt?.(clientX, clientY);
+    };
     const cancel = () => finish(false);
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;

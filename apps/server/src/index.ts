@@ -23,6 +23,7 @@ import {
   CoreValidationError,
   effectiveTranscriptCues,
   EXPORT_PART_MIN_SECONDS,
+  clipTimelineDuration,
   subtractRationalTime,
   compareRationalTime,
   buildProposalComparison,
@@ -1525,9 +1526,7 @@ async function handleProjectApiRequest(
       track?.clips.some(
         (c) =>
           rationalTimeToSeconds(c.at) < start + rationalTimeToSeconds(audio.duration) &&
-          rationalTimeToSeconds(c.at) +
-            rationalTimeToSeconds(subtractRationalTime(c.sourceOut, c.sourceIn)) >
-            start,
+          rationalTimeToSeconds(c.at) + rationalTimeToSeconds(clipTimelineDuration(c)) > start,
       )
     ) {
       throw new ServerOperationError(
@@ -3369,11 +3368,7 @@ export async function stageDubbingSessionProposal(
     } else {
       for (const existingClip of existingDubTrack.clips) {
         const start = rationalTimeToSeconds(existingClip.at);
-        const end =
-          start +
-          rationalTimeToSeconds(
-            subtractRationalTime(existingClip.sourceOut, existingClip.sourceIn),
-          );
+        const end = start + rationalTimeToSeconds(clipTimelineDuration(existingClip));
         const at = placement ? rationalTimeToSeconds(placement.clip.at) : 0;
         const until =
           at + (placement ? placement.durationMs / 1000 : rationalTimeToSeconds(dubAsset.duration));

@@ -15,8 +15,23 @@ export interface ActivePreviewClip {
   readonly durationSeconds: number;
   /** Where the clip starts inside its media file; split and trimmed clips start part way in. */
   readonly sourceInSeconds: number;
+  /** Playback speed; 1 is normal. Source time runs this much faster than the timeline. */
+  readonly speed: number;
   readonly trackHidden: boolean;
   readonly trackMuted: boolean;
+  /** The track whose sound this is, which decides what ducks it. */
+  readonly soundTrackId: string;
+}
+
+/** The media time an active clip shows at the playhead. */
+export function mediaOffsetOf(item: ActivePreviewClip): number {
+  return item.sourceInSeconds + item.offsetSeconds * item.speed;
+}
+
+/** Sets a media element's rate so that loading another source keeps it. Pitch is preserved. */
+export function setPlaybackRate(el: HTMLMediaElement, rate: number): void {
+  if (el.defaultPlaybackRate !== rate) el.defaultPlaybackRate = rate;
+  if (el.playbackRate !== rate) el.playbackRate = rate;
 }
 
 export function clampMediaOffset(mediaEl: HTMLMediaElement, offsetSeconds: number): number {
@@ -35,6 +50,8 @@ export interface PlaybackTargetInput {
   readonly clipStartSeconds: number;
   readonly clipDurationSeconds: number;
   readonly sourceInSeconds: number;
+  /** The clip's playback speed; 1 when absent. */
+  readonly speed?: number | undefined;
 }
 
 /**
@@ -60,7 +77,7 @@ export function resolvePlaybackTarget(input: PlaybackTargetInput): number {
     return input.capturedOffsetSeconds;
   }
   const elapsedIntoClip = Math.min(liveTimelineSeconds - clipStart, clipDuration);
-  return input.sourceInSeconds + elapsedIntoClip;
+  return input.sourceInSeconds + elapsedIntoClip * (input.speed ?? 1);
 }
 
 export function playMediaWithAutoplayFallback(
@@ -93,12 +110,14 @@ export function syncPlayingFollowerDrift(
   nowMs: number,
   lastResyncMsRef: { current: number },
   onHardSeek?: ((target: number) => void) | undefined,
+  baseRate = 1,
 ): void {
-  const drift = el.currentTime - targetOffset;
+  // Measured in timeline seconds, so the limits mean the same at every clip speed.
+  const drift = (el.currentTime - targetOffset) / baseRate;
   const absDrift = Math.abs(drift);
   if (absDrift <= DRIFT_SETTLE_SEC) {
-    if (el.playbackRate !== 1) {
-      el.playbackRate = 1;
+    if (el.playbackRate !== baseRate) {
+      el.playbackRate = baseRate;
     }
     return;
   }
@@ -106,14 +125,14 @@ export function syncPlayingFollowerDrift(
     return;
   }
   if (absDrift <= DRIFT_HARD_SEEK_SEC) {
-    const desiredRate = drift < 0 ? 1.25 : 0.8;
+    const desiredRate = baseRate * (drift < 0 ? 1.25 : 0.8);
     if (el.playbackRate !== desiredRate) {
       el.playbackRate = desiredRate;
     }
     return;
   }
-  if (el.playbackRate !== 1) {
-    el.playbackRate = 1;
+  if (el.playbackRate !== baseRate) {
+    el.playbackRate = baseRate;
   }
   if (nowMs - lastResyncMsRef.current >= PLAYBACK_RESYNC_COOLDOWN_MS) {
     lastResyncMsRef.current = nowMs;
@@ -145,6 +164,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   readonly clipStartSeconds: number;
   readonly clipDurationSeconds: number;
   readonly sourceInSeconds: number;
+  readonly speed: number;
   readonly frameIntervalSeconds?: number | undefined;
   readonly isPlaying: boolean;
   readonly seekVersion: number;
@@ -160,6 +180,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     clipStartSeconds,
     clipDurationSeconds,
     sourceInSeconds,
+    speed,
     frameIntervalSeconds,
     isPlaying,
     seekVersion,
@@ -173,6 +194,8 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   const lastResyncMsRef = useRef(-Infinity);
   const offsetRef = useRef(mediaOffset);
   offsetRef.current = mediaOffset;
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
 
   const seekSchedulerRef = useRef<PreviewSeekScheduler | null>(null);
   if (seekSchedulerRef.current === null && isVideo) {
@@ -187,15 +210,18 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     if (el && el.getAttribute('src') !== previewUrl) {
       el.src = previewUrl;
     }
+    if (el) setPlaybackRate(el, speedRef.current);
     seekScheduler?.setSource(previewUrl);
     return () => {
       seekScheduler?.invalidate();
-      if (el && el.playbackRate !== 1) {
-        el.playbackRate = 1;
-      }
+      if (el) setPlaybackRate(el, 1);
       teardownMediaElement(el);
     };
   }, [enabled, previewUrl, seekScheduler]);
+
+  useEffect(() => {
+    if (mediaRef.current) setPlaybackRate(mediaRef.current, speed);
+  }, [speed]);
 
   // Play/Pause synchronization.
   useEffect(() => {
@@ -221,9 +247,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
         playMediaWithAutoplayFallback(el);
       }
     } else {
-      if (el.playbackRate !== 1) {
-        el.playbackRate = 1;
-      }
+      setPlaybackRate(el, speedRef.current);
       el.pause();
     }
   }, [enabled, isVideo, previewUrl, isPlaying, seekScheduler]);
@@ -247,18 +271,26 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
             clipStartSeconds,
             clipDurationSeconds,
             sourceInSeconds,
+            speed,
           }),
         );
         const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
         if (isVideo && seekScheduler) {
-          syncPlayingFollowerDrift(el, target, nowMs, lastResyncMsRef, (seekTarget) => {
-            seekScheduler.requestSeek(el as unknown as HTMLVideoElement, seekTarget, {
-              intent: 'commit',
-              frameIntervalSeconds,
-            });
-          });
+          syncPlayingFollowerDrift(
+            el,
+            target,
+            nowMs,
+            lastResyncMsRef,
+            (seekTarget) => {
+              seekScheduler.requestSeek(el as unknown as HTMLVideoElement, seekTarget, {
+                intent: 'commit',
+                frameIntervalSeconds,
+              });
+            },
+            speed,
+          );
         } else {
-          syncPlayingFollowerDrift(el, target, nowMs, lastResyncMsRef);
+          syncPlayingFollowerDrift(el, target, nowMs, lastResyncMsRef, undefined, speed);
         }
       }
       return;
@@ -267,9 +299,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     // Pausing keeps the exact decoded frame; do not re-seek to a rounded clock position.
     if (!isPlaying && !isExplicitSeek && wasPlaying) return;
 
-    if (el.playbackRate !== 1) {
-      el.playbackRate = 1;
-    }
+    setPlaybackRate(el, speedRef.current);
 
     const target = isExplicitSeek ? offsetRef.current : mediaOffset;
     if (isVideo && seekScheduler) {
@@ -300,6 +330,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     clipStartSeconds,
     clipDurationSeconds,
     sourceInSeconds,
+    speed,
     readLiveTimelineSeconds,
     seekVersion,
     seekIntent,
@@ -310,9 +341,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   return {
     mediaRef,
     onLoadedMetadata(el: T) {
-      if (el.playbackRate !== 1) {
-        el.playbackRate = 1;
-      }
+      setPlaybackRate(el, speedRef.current);
       const target = offsetRef.current;
       if (isVideo && seekScheduler) {
         seekScheduler.onLoadedMetadata(
@@ -391,10 +420,11 @@ export function OverlayVisualLayer({
     enabled: isVideo,
     isVideo: true,
     previewUrl,
-    mediaOffset: item.sourceInSeconds + item.offsetSeconds,
+    mediaOffset: mediaOffsetOf(item),
     clipStartSeconds: item.startSeconds,
     clipDurationSeconds: item.durationSeconds,
     sourceInSeconds: item.sourceInSeconds,
+    speed: item.speed,
     frameIntervalSeconds,
     isPlaying,
     seekVersion,
@@ -457,6 +487,7 @@ export interface ExtraAudioLayerProps {
   readonly volume?: number | undefined;
   /** Reads the live master timeline position at drift-decision time; null when no media clock is available. */
   readonly readLiveTimelineSeconds?: (() => number | null) | undefined;
+  readonly onMediaError?: ((previewUrl: string) => void) | undefined;
 }
 
 /**
@@ -473,19 +504,22 @@ export function ExtraAudioLayer({
   seekIntent,
   volume = 1,
   readLiveTimelineSeconds,
+  onMediaError,
 }: ExtraAudioLayerProps) {
   const sync = useSecondaryMediaSync<HTMLAudioElement>({
     enabled: true,
     isVideo: false,
     previewUrl,
-    mediaOffset: item.sourceInSeconds + item.offsetSeconds,
+    mediaOffset: mediaOffsetOf(item),
     clipStartSeconds: item.startSeconds,
     clipDurationSeconds: item.durationSeconds,
     sourceInSeconds: item.sourceInSeconds,
+    speed: item.speed,
     isPlaying,
     seekVersion,
     seekIntent,
     readLiveTimelineSeconds,
+    onMediaError,
   });
 
   useEffect(() => {

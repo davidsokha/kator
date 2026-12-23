@@ -5,7 +5,13 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { pixelsToFrames, planInsertMedia, type PlannedEdit } from './edit-planning.js';
+import {
+  canInsertPart,
+  pixelsToFrames,
+  planInsertMedia,
+  type EditPlan,
+  type PlannedEdit,
+} from './edit-planning.js';
 import type { MediaItemView, WorkspaceProjectView } from './workspace-store.js';
 
 const MEDIA_DRAG_THRESHOLD_PX = 4;
@@ -55,7 +61,25 @@ function acceptsMediaDrop(
   const media = project?.media.find((item) => item.id === mediaId);
   const track = project?.tracks.find((item) => item.id === trackId);
   if (!media || media.status !== 'ready' || !track || track.locked) return false;
-  return track.kind === (media.kind === 'audio' ? 'audio' : 'video');
+  if (track.kind === 'audio') return media.kind === 'audio' || canInsertPart(media, 'audio');
+  return track.kind === 'video' && media.kind !== 'audio';
+}
+
+/** A video dropped on an audio track leaves only its sound there. */
+function planDrop(
+  project: WorkspaceProjectView,
+  mediaId: string,
+  target: MediaDropTarget,
+): EditPlan {
+  const onAudio = project.tracks.find((track) => track.id === target.trackId)?.kind === 'audio';
+  return planInsertMedia(
+    project,
+    mediaId,
+    target.trackId,
+    target.frame,
+    true,
+    onAudio ? 'audio' : 'both',
+  );
 }
 
 /**
@@ -118,7 +142,7 @@ export function useMediaTimelineDrag({
           hidePreview();
           return;
         }
-        const plan = planInsertMedia(latest.project, mediaId, target.trackId, target.frame, true);
+        const plan = planDrop(latest.project, mediaId, target);
         if (!plan.ok) {
           hidePreview();
           return;
@@ -189,7 +213,7 @@ export function useMediaTimelineDrag({
         if (!latest.enabled || !latest.project || !latest.onSubmitEdit) return;
         const target = dropTargetAt(up.clientX, up.clientY, latest.project, latest.zoomPxPerSecond);
         if (!target) return;
-        const plan = planInsertMedia(latest.project, mediaId, target.trackId, target.frame, true);
+        const plan = planDrop(latest.project, mediaId, target);
         if (plan.ok) void latest.onSubmitEdit(plan);
         else if (plan.reason !== 'No change.') latest.onNotice(plan.reason);
       }

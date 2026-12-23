@@ -1,10 +1,13 @@
 import type { ProjectMetadata, RationalTime } from '@kator/contracts';
 import {
+  clipLinkId,
+  clipPlaysEmbeddedAudio,
+  clipSpeed,
+  clipTimelineDuration,
   compareRationalTime,
   findCaptionTrack,
   isCaptionClip,
   rationalTimeToSeconds,
-  subtractRationalTime,
   type ParsedFilmDocument,
 } from '@kator/core';
 import { ServerOperationError } from '../project/project-manager.js';
@@ -63,7 +66,9 @@ export function buildProjectSummary(input: {
     );
     const templateId = clip.attrs['data-kator-template'];
     const props = templateProps[clip.id];
-    const duration = subtractRationalTime(clip.sourceOut, clip.sourceIn);
+    const duration = clipTimelineDuration(clip);
+    const speed = clipSpeed(clip);
+    const linkId = clipLinkId(clip);
     return {
       id: clip.id,
       trackId,
@@ -78,6 +83,10 @@ export function buildProjectSummary(input: {
         : {}),
       ...(typeof templateId === 'string' ? { templateId } : {}),
       ...(props ? { props } : {}),
+      ...(speed !== 1 ? { speed } : {}),
+      // Clips with the same link are edited together: naming one of them is enough.
+      ...(linkId ? { linkId } : {}),
+      ...(clipPlaysEmbeddedAudio(clip) ? {} : { ownSound: false }),
       ...(clip.disabled ? { disabled: true } : {}),
     };
   };

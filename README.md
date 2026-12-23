@@ -15,6 +15,8 @@ Download the [Windows x64 alpha installer](https://github.com/davidsokha/kator/r
 3. Use **Transcript** for captions, **Speak** for narration or **Dub** for a Khmer audio track.
 4. Choose **Export** to save an MP4. In source builds, **Split into parts** saves a long video as numbered files of 1, 5 or 10 minutes, or a length you choose.
 
+In source builds, double-click media to preview it. Videos are added with linked picture and sound; right-click media to add only one of them. Press **L** to link or unlink clips and **Shift+Delete** to delete and close the gap. Set clip speed and length in the Inspector.
+
 In source builds, switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Approve audio in **Review**.
 
 Speech processing and rendering run locally. Translation sends subtitle text to your provider. Agents can receive approved project context. See [Privacy](PRIVACY.md).

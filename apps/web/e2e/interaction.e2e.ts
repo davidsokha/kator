@@ -433,7 +433,8 @@ test.describe('insert and remove', () => {
     await page.mouse.up();
     await expectExactlyOneRevision(project, before);
     const afterDrop = await project.snapshot();
-    expect(afterDrop.document.tracks.flatMap((t) => t.clips)).toHaveLength(5);
+    // A video with sound lands as a linked picture and sound.
+    expect(afterDrop.document.tracks.flatMap((t) => t.clips)).toHaveLength(6);
     for (const track of afterDrop.document.tracks) {
       const spans = track.clips
         .map((clip) => ({
@@ -449,7 +450,7 @@ test.describe('insert and remove', () => {
     const dragged = await project.revision();
     await page.keyboard.press('i');
     await expectExactlyOneRevision(project, dragged);
-    expect((await project.snapshot()).document.tracks.flatMap((t) => t.clips)).toHaveLength(6);
+    expect((await project.snapshot()).document.tracks.flatMap((t) => t.clips)).toHaveLength(8);
   });
 });
 

@@ -1,0 +1,356 @@
+import type { CaptionCue, EditCommand } from '@kator/contracts';
+import {
+  DEFAULT_CAPTION_STYLE,
+  MIN_CAPTION_MS,
+  SPEED_MAX,
+  SPEED_MIN,
+  rationalTimeToSeconds,
+  speedDuration,
+} from '@kator/core';
+import {
+  MAX_EDIT_COMMANDS,
+  captionCuesOf,
+  captionTrackOf,
+  clipSettingPlan,
+  frameToMs,
+  fromFrames,
+  isPropertyLocked,
+  linkedPartners,
+  toFrames,
+  withLinkedClips,
+  type EditPlan,
+  type RefusedEdit,
+} from './edit-planning.js';
+import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
+
+/**
+ * Ripple edits: removing a clip or changing its length and closing (or opening) the timeline
+ * behind it. On the main picture track the whole film moves, so sound, titles and subtitles stay
+ * with the picture they belong to. On any other track only that track moves.
+ *
+ * Locked tracks stay where they are. A ripple that would put clips on top of each other, or pull a
+ * clip away from the one it is linked to, is refused as a whole.
+ */
+
+interface Span {
+  readonly start: number;
+  readonly end: number;
+}
+
+const refuse = (reason: string): RefusedEdit => ({ ok: false, reason });
+
+function spanOf(project: WorkspaceProjectView, clip: TimelineClipView): Span {
+  const start = toFrames(clip.startTime, project);
+  return { start, end: start + toFrames(clip.durationTime, project) };
+}
+
+function mainTrackId(project: WorkspaceProjectView): string | undefined {
+  return project.tracks.find((track) => track.kind === 'video')?.id;
+}
+
+/** The union of spans, without the parts that `keep` still covers. */
+function subtractSpans(spans: readonly Span[], keep: readonly Span[]): Span[] {
+  const edges = [...new Set([...spans, ...keep].flatMap(({ start, end }) => [start, end]))].sort(
+    (a, b) => a - b,
+  );
+  const covers = (list: readonly Span[], from: number) =>
+    list.some(({ start, end }) => start <= from && end > from);
+  const out: Span[] = [];
+  edges.slice(0, -1).forEach((from, index) => {
+    const to = edges[index + 1]!;
+    if (!covers(spans, from) || covers(keep, from)) return;
+    const last = out.at(-1);
+    if (last?.end === from) out[out.length - 1] = { start: last.start, end: to };
+    else out.push({ start: from, end: to });
+  });
+  return out;
+}
+
+interface RetimeInput {
+  readonly project: WorkspaceProjectView;
+  readonly removed: ReadonlySet<string>;
+  /** Clips that keep their start and get another length. */
+  readonly lengths: ReadonlyMap<string, number>;
+  /** Where a timeline frame goes. Never decreasing. */
+  readonly map: (frame: number) => number;
+  /** Tracks that move, or null when the whole film does. */
+  readonly tracks: ReadonlySet<string> | null;
+}
+
+/** The commands that move everything a ripple moves, or why it cannot. */
+function retimeCommands(input: RetimeInput): readonly EditCommand[] | RefusedEdit {
+  const { project, removed, lengths, map, tracks } = input;
+  const tracksById = new Map(project.tracks.map((track) => [track.id, track]));
+  const moves = (clip: TimelineClipView) =>
+    !tracksById.get(clip.trackId)?.locked && (tracks === null || tracks.has(clip.trackId));
+  const staying = project.clips.filter((clip) => !clip.caption && !removed.has(clip.id));
+
+  const deltas = new Map<string, number>();
+  for (const clip of staying) {
+    const { start } = spanOf(project, clip);
+    deltas.set(clip.id, moves(clip) && !lengths.has(clip.id) ? map(start) - start : 0);
+  }
+  // On a single track, stop at the first clip whose linked partner stays on another track.
+  if (tracks !== null) {
+    let barrier = Number.POSITIVE_INFINITY;
+    for (const clip of staying) {
+      if (!deltas.get(clip.id)) continue;
+      if (linkedPartners(project, clip).some((partner) => !moves(partner))) {
+        barrier = Math.min(barrier, spanOf(project, clip).start);
+      }
+    }
+    for (const clip of staying) {
+      if (spanOf(project, clip).start >= barrier) deltas.set(clip.id, 0);
+    }
+  }
+  // Linked clips move by the amount their picture does, even when their edges differ.
+  for (const clip of staying) {
+    if (tracksById.get(clip.trackId)?.kind !== 'video') continue;
+    const delta = deltas.get(clip.id) ?? 0;
+    for (const partner of linkedPartners(project, clip)) {
+      if (removed.has(partner.id) || partner.caption || lengths.has(partner.id)) continue;
+      if (!moves(partner) && delta !== 0) {
+        return refuse(
+          `Track ${tracksById.get(partner.trackId)?.label ?? partner.trackId} is locked, and a linked clip on it would lose sync. Unlock the track or unlink the clip.`,
+        );
+      }
+      deltas.set(partner.id, delta);
+    }
+  }
+
+  const byDelta = new Map<number, string[]>();
+  for (const clip of staying) {
+    const delta = deltas.get(clip.id) ?? 0;
+    if (delta === 0) continue;
+    if (isPropertyLocked(clip, 'move')) {
+      return refuse(`${clip.label} is locked against moving. Unlock it first.`);
+    }
+    if (spanOf(project, clip).start + delta < 0) {
+      return refuse('A linked clip would move before the start of the timeline.');
+    }
+    byDelta.set(delta, [...(byDelta.get(delta) ?? []), clip.id]);
+  }
+
+  for (const track of project.tracks) {
+    const spans = staying
+      .filter((clip) => clip.trackId === track.id)
+      .map((clip) => {
+        const before = spanOf(project, clip);
+        const start = before.start + (deltas.get(clip.id) ?? 0);
+        const length = lengths.get(clip.id) ?? before.end - before.start;
+        return { before, after: { start, end: start + length } };
+      })
+      .sort((a, b) => a.after.start - b.after.start);
+    for (let i = 0; i < spans.length; i += 1) {
+      for (let j = i + 1; j < spans.length; j += 1) {
+        const a = spans[i]!;
+        const b = spans[j]!;
+        if (b.after.start >= a.after.end) break;
+        if (a.before.start < b.before.end && b.before.start < a.before.end) continue;
+        return refuse(
+          `Clips on track ${track.label} would overlap. Move or trim them first, or delete without closing the gap.`,
+        );
+      }
+    }
+  }
+
+  const commands: EditCommand[] = [...byDelta].map(([delta, clipIds]) => ({
+    kind: 'shiftClips',
+    clipIds,
+    delta: fromFrames(delta, project),
+  }));
+
+  const captions = captionTrackOf(project);
+  if (captions && !captions.locked && tracks === null) {
+    const { fpsNumerator, fpsDenominator } = project;
+    const mapMs = (ms: number) => {
+      // Between frames, keep the distance to the frame before.
+      const frame = Math.floor((ms * fpsNumerator) / (1000 * fpsDenominator) + 1e-6);
+      const rest = ms - frameToMs(frame, project);
+      return frameToMs(map(frame), project) + (map(frame + 1) > map(frame) ? rest : 0);
+    };
+    const before = captionCuesOf(project);
+    const after = before.flatMap((cue): CaptionCue[] => {
+      if (removed.has(cue.clipId)) return [];
+      const startMs = mapMs(cue.startMs);
+      const endMs = mapMs(cue.endMs);
+      if (startMs === cue.startMs && endMs === cue.endMs) return [cue];
+      return endMs - startMs >= MIN_CAPTION_MS ? [{ ...cue, startMs, endMs }] : [];
+    });
+    if (
+      after.length !== before.length ||
+      after.some((cue, i) => cue.startMs !== before[i]!.startMs || cue.endMs !== before[i]!.endMs)
+    ) {
+      commands.push({
+        kind: 'setCaptions',
+        trackId: captions.id,
+        cues: after,
+        style: captions.captionStyle ?? DEFAULT_CAPTION_STYLE,
+      });
+    }
+  }
+  return commands;
+}
+
+/** Removes clips and closes the space they leave. */
+export function planRippleRemove(
+  project: WorkspaceProjectView,
+  selectedClipIds: readonly string[],
+): EditPlan {
+  const clips = withLinkedClips(project, selectedClipIds);
+  if (!clips.length) return refuse('Select timeline clips to remove.');
+  if (clips.some((clip) => clip.locked || (clip.lockedProperties?.length ?? 0) > 0)) {
+    return refuse('Unlock the selected clips before removing them.');
+  }
+  const timed = clips.filter((clip) => !clip.caption);
+  if (!timed.length) return refuse('Subtitles leave no gap to close. Use Delete to remove them.');
+  const removed = new Set(clips.map((clip) => clip.id));
+  const main = mainTrackId(project);
+  const wholeFilm = timed.some((clip) => clip.trackId === main);
+  const cutTracks = new Set(wholeFilm ? [main!] : timed.map((clip) => clip.trackId));
+  const onCutTracks = project.clips.filter((clip) => !clip.caption && cutTracks.has(clip.trackId));
+  const cuts = subtractSpans(
+    onCutTracks.filter((clip) => removed.has(clip.id)).map((clip) => spanOf(project, clip)),
+    onCutTracks.filter((clip) => !removed.has(clip.id)).map((clip) => spanOf(project, clip)),
+  );
+  const map = (frame: number) =>
+    frame - cuts.reduce((sum, cut) => sum + Math.max(0, Math.min(frame, cut.end) - cut.start), 0);
+  const retimed = retimeCommands({
+    project,
+    removed,
+    lengths: new Map(),
+    map,
+    tracks: wholeFilm ? null : cutTracks,
+  });
+  if ('ok' in retimed) return retimed;
+  // Selected subtitles that `setCaptions` did not already leave out.
+  const replacesCaptions = retimed.some((command) => command.kind === 'setCaptions');
+  const commands: EditCommand[] = [
+    ...clips
+      .filter((clip) => !clip.caption || !replacesCaptions)
+      .map((clip) => ({ kind: 'removeClip' as const, clipId: clip.id })),
+    ...retimed,
+  ];
+  if (commands.length > MAX_EDIT_COMMANDS) {
+    return refuse('That is too many clips for one ripple delete. Remove fewer at a time.');
+  }
+  return {
+    ok: true,
+    commands,
+    preview: { start: cuts[0]?.start ?? 0, length: 0 },
+    summary: 'Ripple delete selected clips',
+  };
+}
+
+export interface SpeedChange {
+  readonly speed: number;
+  /** Moves what follows so the clip neither covers it nor leaves a gap. */
+  readonly ripple: boolean;
+}
+
+/** Frames of source a clip uses, at normal speed. */
+export function sourceFramesOf(project: WorkspaceProjectView, clip: TimelineClipView): number {
+  return clip.sourceIn && clip.sourceOut
+    ? toFrames(clip.sourceOut, project) - toFrames(clip.sourceIn, project)
+    : toFrames(clip.durationTime, project);
+}
+
+/** The speed at which a clip lasts `frames`, rounded as it is saved. */
+export function speedForDuration(
+  project: WorkspaceProjectView,
+  clip: TimelineClipView,
+  frames: number,
+): number {
+  const { sourceIn, sourceOut } = clip;
+  const source =
+    sourceIn && sourceOut
+      ? rationalTimeToSeconds(sourceOut) - rationalTimeToSeconds(sourceIn)
+      : rationalTimeToSeconds(clip.durationTime);
+  const seconds = (frames * project.fpsDenominator) / project.fpsNumerator;
+  const speed = Math.round((source / seconds) * 1_000_000) / 1_000_000;
+  // A length equal to the source's is normal speed, not 0.99999.
+  return Math.abs(speed - 1) < 1e-4 ? 1 : speed;
+}
+
+/** Changes a clip's speed, and that of the clips linked to it. */
+export function planSpeed(
+  project: WorkspaceProjectView,
+  clipId: string,
+  { speed, ripple }: SpeedChange,
+): EditPlan {
+  const clip = project.clips.find((item) => item.id === clipId);
+  if (!clip) return refuse('That clip is no longer on the timeline.');
+  const playable = (item: TimelineClipView) =>
+    !item.caption &&
+    !item.template &&
+    project.media.find((media) => media.id === item.mediaId)?.kind !== 'image';
+  if (!playable(clip)) return refuse('Only video and audio clips have a speed.');
+  if (!Number.isFinite(speed) || speed < SPEED_MIN || speed > SPEED_MAX) {
+    return refuse(`Speed must be from ${String(SPEED_MIN * 100)}% to ${String(SPEED_MAX * 100)}%.`);
+  }
+  if ((clip.speed ?? 1) === speed) return refuse('No change.');
+  const group = [clip, ...linkedPartners(project, clip).filter(playable)];
+  if (group.some((item) => item.locked || (item.lockedProperties?.length ?? 0) > 0)) {
+    return refuse('Unlock the clip and the clips linked to it before changing the speed.');
+  }
+  const timebase = { rateNumerator: project.fpsNumerator, rateDenominator: project.fpsDenominator };
+  const zero = fromFrames(0, project);
+  const lengths = new Map(
+    group.map((item) => [
+      item.id,
+      toFrames(
+        speedDuration(item.sourceIn ?? zero, item.sourceOut ?? item.durationTime, speed, timebase),
+        project,
+      ),
+    ]),
+  );
+  const commands: EditCommand[] = group.map((item) => ({
+    kind: 'setSpeed',
+    clipId: item.id,
+    speed,
+  }));
+  const span = spanOf(project, clip);
+  const newLength = lengths.get(clipId)!;
+  if (ripple) {
+    const main = mainTrackId(project);
+    // The picture on the main track decides, even when its sound is the clip that is open.
+    const lead = group.find((item) => item.trackId === main) ?? clip;
+    const { start, end } = spanOf(project, lead);
+    const leadLength = lengths.get(lead.id)!;
+    const ratio = leadLength / Math.max(1, end - start);
+    const retimed = retimeCommands({
+      project,
+      removed: new Set(),
+      lengths,
+      map: (frame) =>
+        frame <= start
+          ? frame
+          : frame < end
+            ? start + Math.round((frame - start) * ratio)
+            : frame + leadLength - (end - start),
+      tracks: lead.trackId === main ? null : new Set(group.map((item) => item.trackId)),
+    });
+    if ('ok' in retimed) return retimed;
+    commands.push(...retimed);
+  } else {
+    for (const item of group) {
+      const own = spanOf(project, item);
+      const end = own.start + lengths.get(item.id)!;
+      const covers = project.clips.some((other) => {
+        if (other.id === item.id || other.trackId !== item.trackId) return false;
+        const o = spanOf(project, other);
+        return o.start >= own.end && o.start < end;
+      });
+      if (covers) {
+        return refuse(
+          'The clip would cover the next one. Turn on "Move later clips", or make room first.',
+        );
+      }
+    }
+  }
+  const plan = clipSettingPlan(
+    `Set ${clip.label} to ${String(Number((speed * 100).toFixed(2)))}% speed`,
+    commands,
+  );
+  return plan.ok ? { ...plan, preview: { start: span.start, length: newLength } } : plan;
+}

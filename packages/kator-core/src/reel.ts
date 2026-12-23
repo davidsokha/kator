@@ -1,5 +1,6 @@
 import type { ClipFraming, ClipMask } from '@kator/contracts';
-import type { ParsedClip, ParsedFilmDocument } from './film.js';
+import { clipTimelineDuration, type ParsedClip, type ParsedFilmDocument } from './film.js';
+import { clipPlaysEmbeddedAudio } from './links.js';
 import { CoreValidationError, rationalTimeToSeconds } from './timing.js';
 
 /**
@@ -185,13 +186,12 @@ export function duckSpans(doc: ParsedFilmDocument): DuckSpan[] {
     const own: DuckSpan[] = [];
     for (const clip of track.clips) {
       const duck = clipDuckOthers(clip);
-      if (clip.disabled || duck === null) continue;
+      if (clip.disabled || duck === null || !clipPlaysEmbeddedAudio(clip)) continue;
       const startSec = rationalTimeToSeconds(clip.at);
       own.push({
         trackId: track.id,
         startSec,
-        endSec:
-          startSec + rationalTimeToSeconds(clip.sourceOut) - rationalTimeToSeconds(clip.sourceIn),
+        endSec: startSec + rationalTimeToSeconds(clipTimelineDuration(clip)),
         level: duck / 100,
       });
     }

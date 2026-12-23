@@ -363,6 +363,14 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Preview stage, transport, zoom, safe zones, cues and transient overlays.',
   },
   {
+    name: 'SourceMonitor',
+    displayName: 'SourceMonitor',
+    source: 'apps/web/src/editor/SourceMonitor.tsx',
+    group: 'preview',
+    summary:
+      'Plays one asset in the preview panel and adds it, or one part of it, to the timeline.',
+  },
+  {
     name: 'PreviewTransform',
     displayName: 'PreviewTransform',
     source: 'apps/web/src/editor/PreviewTransform.tsx',
