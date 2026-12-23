@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -624,12 +624,23 @@ export async function runContainedNdjsonCli(input: {
     throw new ServerOperationError('SESSION_CANCELLED', 'Session cancelled before spawn', 499);
   }
 
-  const child = spawn(input.launchSpec.command, [...input.launchSpec.args], {
-    cwd: input.launchSpec.cwd,
-    env: input.launchSpec.env,
-    detached: true,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    child = spawn(input.launchSpec.command, [...input.launchSpec.args], {
+      cwd: input.launchSpec.cwd,
+      env: input.launchSpec.env,
+      detached: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    // Windows throws here, rather than emitting an error, for a file it cannot run.
+    const reason = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+    throw new ServerOperationError(
+      'PROVIDER_UNAVAILABLE',
+      `Failed to spawn "${input.provider}": ${reason}`,
+      500,
+    );
+  }
 
   const pid = child.pid;
   if (typeof pid === 'number' && pid > 0) {

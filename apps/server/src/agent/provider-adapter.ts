@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import type { ProviderDockerRuntime } from './docker-provider.js';
 import path from 'node:path';
 import type {
@@ -199,6 +200,18 @@ export function buildScrubbedProviderEnv(
   return scrubbed;
 }
 
+function killWindowsProcessTree(pid: number): Promise<void> {
+  const systemRoot = process.env['SystemRoot'] ?? 'C:\\Windows';
+  return new Promise<void>((resolve) => {
+    execFile(
+      path.join(systemRoot, 'System32', 'taskkill.exe'),
+      ['/PID', String(pid), '/T', '/F'],
+      { timeout: 5000, windowsHide: true },
+      () => resolve(),
+    );
+  }).catch(() => undefined);
+}
+
 /** Terminates an entire detached process group cleanly on cancellation, verifying orphan cleanup. */
 export async function terminateProcessGroup(
   pid: number,
@@ -223,6 +236,11 @@ export async function terminateProcessGroup(
     };
     if (!isAlive()) {
       return { terminated: true, signalUsed: 'ALREADY_EXITED', orphanRemaining: false };
+    }
+    // Ending one process leaves its children running on Windows, so end the whole tree first.
+    await killWindowsProcessTree(pid);
+    if (!isAlive()) {
+      return { terminated: true, signalUsed: 'SIGKILL', orphanRemaining: false };
     }
     try {
       process.kill(pid, 'SIGTERM');

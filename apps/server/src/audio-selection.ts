@@ -73,46 +73,50 @@ export function selectionMatches(
 export const MATROSKA_VIDEO_START_TOLERANCE_SEC = 0.05;
 
 /**
- * How far the sound and the picture may start apart before the export would move one against the
- * other. The export restarts the trimmed picture and the trimmed sound each at zero, so a source
- * whose sound begins `d` after its picture (counting only what is at or after zero) exports with
- * the sound `d` early or late. Measured with the real exporter across seven fixtures, the exported
- * error equalled `d` to within 1 ms. This limit is 20 ms, well inside the 33.4 ms (about one frame
- * at 30 fps) marker limit of the Gate 6 export evidence, and a negative start such as AAC priming
- * (about -21 ms) counts as zero because the trim removes it.
+ * How far the picture may start after the sound. The export restarts both at zero and does not
+ * correct this direction, so the exported error equals the difference. 20 ms is well inside the
+ * 33.4 ms (about one frame at 30 fps) marker limit of the Gate 6 export evidence. A negative start
+ * such as AAC priming (about -21 ms) counts as zero because the trim removes it.
  */
 export const MATROSKA_AV_START_TOLERANCE_SEC = 0.02;
+
+/**
+ * How far the sound may start after the picture. The delay is carried in `PlaybackAudio` and kept
+ * by the proxy, the waveform and the export, so it is not an error; later starts are refused.
+ */
+export const MATROSKA_AUDIO_DELAY_LIMIT_SEC = 0.05;
 
 function startSeconds(stream: { readonly start: RationalTime | null } | undefined): number | null {
   return stream?.start ? rationalTimeToSeconds(stream.start) : null;
 }
 
 /**
- * Refuses a Matroska source whose timeline Kator cannot reproduce, instead of correcting it.
+ * Refuses a Matroska source whose timeline Kator cannot reproduce, and returns how many whole
+ * milliseconds the selected sound starts after the picture.
  *
  * The preview proxy and the export graph both take source time from the stream's own timestamps
  * after resetting the picture to zero, so a late picture, or a selected audio stream that starts
  * away from the picture, would play in one place and export in another. One check in the shared
- * resolver gives the proxy, the waveform and the export the same answer; there is no timestamp
- * normalization. Timing that the file does not state is refused, never assumed to be zero. A
+ * resolver gives the proxy, the waveform and the export the same answer. Timing that the file does not state is refused, never assumed to be zero. A
  * silent file only needs the picture check.
  */
 function assertSupportedMatroskaTiming(
   inventory: StreamInventory,
   audioIndex: number | null,
-): void {
+): number {
   const videoStart = startSeconds(inventory.streams.find((stream) => stream.codecType === 'video'));
   if (videoStart === null) throw new AudioSelectionError('SOURCE_TIMING_UNAVAILABLE');
   if (Math.abs(videoStart) > MATROSKA_VIDEO_START_TOLERANCE_SEC) {
     throw new AudioSelectionError('UNSUPPORTED_NONZERO_START_TIME');
   }
-  if (audioIndex === null) return;
+  if (audioIndex === null) return 0;
   const audioStart = startSeconds(inventory.streams.find((stream) => stream.index === audioIndex));
   if (audioStart === null) throw new AudioSelectionError('SOURCE_TIMING_UNAVAILABLE');
-  const offset = Math.abs(Math.max(0, audioStart) - Math.max(0, videoStart));
-  if (offset > MATROSKA_AV_START_TOLERANCE_SEC) {
+  const delay = Math.max(0, audioStart) - Math.max(0, videoStart);
+  if (delay > MATROSKA_AUDIO_DELAY_LIMIT_SEC || -delay > MATROSKA_AV_START_TOLERANCE_SEC) {
     throw new AudioSelectionError('UNSUPPORTED_AUDIO_START_OFFSET');
   }
+  return Math.max(0, Math.round(delay * 1000));
 }
 
 /** What the person is asked to choose between, and why nothing was chosen for them. */
@@ -128,8 +132,15 @@ export function resolvePlaybackAudioFromInventory(
     if (!selectionMatches(recorded, inventory)) {
       throw new AudioSelectionError('AUDIO_SELECTION_INVALID');
     }
-    if (isMatroskaAsset(asset)) assertSupportedMatroskaTiming(inventory, recorded.streamIndex);
-    return { kind: 'stream', streamIndex: recorded.streamIndex, codecName: recorded.codecName };
+    const delayMs = isMatroskaAsset(asset)
+      ? assertSupportedMatroskaTiming(inventory, recorded.streamIndex)
+      : 0;
+    return {
+      kind: 'stream',
+      streamIndex: recorded.streamIndex,
+      codecName: recorded.codecName,
+      ...(delayMs > 0 ? { delayMs } : {}),
+    };
   }
   if (!isMatroskaAsset(asset)) return { kind: 'legacy' };
   const picked = selectStream(inventory, 'audio');
@@ -140,8 +151,13 @@ export function resolvePlaybackAudioFromInventory(
   if (picked.kind === 'selected') {
     const codecName = picked.stream.codecName;
     if (codecName === null) throw new AudioSelectionError('AUDIO_SELECTION_INVALID');
-    assertSupportedMatroskaTiming(inventory, picked.stream.index);
-    return { kind: 'stream', streamIndex: picked.stream.index, codecName };
+    const delayMs = assertSupportedMatroskaTiming(inventory, picked.stream.index);
+    return {
+      kind: 'stream',
+      streamIndex: picked.stream.index,
+      codecName,
+      ...(delayMs > 0 ? { delayMs } : {}),
+    };
   }
   throw new AudioSelectionError(
     'AUDIO_CHOICE_REQUIRED',

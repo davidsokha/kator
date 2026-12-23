@@ -13,10 +13,12 @@ import {
 import type { ProviderTurnContext } from './agent/provider-adapter.js';
 import { ScopedProjectToolRouter } from './agent/tool-router.js';
 import { ProjectManager, ServerOperationError, sha256Hex } from './index.js';
+import { closeTrackedProjects, trackProject } from './test-support/tracked-projects.js';
 
 const tempDirs: string[] = [];
 
 afterEach(() => {
+  closeTrackedProjects();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
@@ -95,7 +97,9 @@ function createRoughCutFixture(options?: {
 </html>
 `;
 
-  const pm = ProjectManager.initialize({ projectDir, runtimeDir, metadata, initialFilmHtml });
+  const pm = trackProject(
+    ProjectManager.initialize({ projectDir, runtimeDir, metadata, initialFilmHtml }),
+  );
   const router = new ScopedProjectToolRouter(pm);
   return { root, projectDir, runtimeDir, media1, media2, pm, router };
 }
@@ -424,7 +428,7 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
     expect(afterReject.metadata.locks).toEqual(beforeReject.metadata.locks);
 
     // Reopen project from disk and verify warnings + repair disclosures are still persisted.
-    const reopened = ProjectManager.open(projectDir, runtimeDir).manager;
+    const reopened = trackProject(ProjectManager.open(projectDir, runtimeDir).manager);
     const persisted = reopened.store.getProposal(resultObj.proposal.proposalId);
     expect(persisted).not.toBeNull();
     expect(persisted!.diff.diagnostics.some((d) => d.code === 'REPAIR_APPLIED')).toBe(true);
@@ -699,7 +703,9 @@ describe('Gate 5 PR E: assemble_rough_cut', () => {
     const initialFilmHtml = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"></head>
 <body><section id="v1"></section></body></html>`;
-    const pm = ProjectManager.initialize({ projectDir, runtimeDir, metadata, initialFilmHtml });
+    const pm = trackProject(
+      ProjectManager.initialize({ projectDir, runtimeDir, metadata, initialFilmHtml }),
+    );
     const router = new ScopedProjectToolRouter(pm);
 
     await expect(

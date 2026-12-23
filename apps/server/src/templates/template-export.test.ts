@@ -24,9 +24,11 @@ function hasFfmpeg(): boolean {
     return false;
   }
 }
+import { closeTrackedProjects, trackProject } from '../test-support/tracked-projects.js';
 
 const tempDirs: string[] = [];
 afterEach(() => {
+  closeTrackedProjects();
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -78,6 +80,7 @@ async function setup() {
     mediaDir,
     stateDir: path.join(dir, 'state'),
   });
+  trackProject(created.manager);
   const manager = created.manager;
   const media = new MediaProxyManager({ cacheDir: path.join(dir, 'cache') });
   const exporter = new MediaExportManager({

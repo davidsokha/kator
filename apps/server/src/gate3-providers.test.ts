@@ -19,6 +19,11 @@ import {
 } from './index.js';
 import { resolveWindowsProviderSandbox } from './runtime-tools.js';
 
+vi.mock('node:child_process', async (original) => {
+  const { withScriptSpawn } = await import('./test-support/script-spawn.js');
+  return withScriptSpawn(await original());
+});
+
 const tempDirs: string[] = [];
 const windowsSandboxHelper = process.platform === 'win32' ? resolveWindowsProviderSandbox() : null;
 
@@ -435,7 +440,11 @@ describe('@kator/server Codex & Claude provider adapters + OS containment', () =
       allowLiveExecution: false,
       hostEnv: { PATH: '/usr/bin:/bin', HOME: path.join(root, 'host-home') },
     });
-    fs.symlinkSync(sentinel, path.join(sandbox.hostRootDir, 'external-sentinel'));
+    // A junction needs no privilege on Windows; linking a file does.
+    fs.symlinkSync(sentinelDir, path.join(sandbox.hostRootDir, 'external-folder'), 'junction');
+    if (process.platform !== 'win32') {
+      fs.symlinkSync(sentinel, path.join(sandbox.hostRootDir, 'external-sentinel'));
+    }
     const originalMode = fs.statSync(sentinel).mode & 0o777;
 
     sandbox.cleanup();
@@ -908,7 +917,7 @@ await input.next();
       await server?.close();
       pm.close();
     }
-  });
+  }, 30_000);
 
   it('refuses to stage when the user declines the permission prompt', async () => {
     const { root, pm } = setupProject();

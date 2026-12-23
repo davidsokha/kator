@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -136,10 +137,14 @@ describe('startKatorMcpSocket', () => {
     call = vi.fn(async () => ({ isError: false, text: 'ok' })),
   ) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-mcp-'));
-    const socketPath = path.join(dir, 'kator-mcp.sock');
+    const isWindows = process.platform === 'win32';
+    // Windows uses a named pipe, as the Claude adapter does; it has no file mode to check.
+    const socketPath = isWindows
+      ? `\\\\.\\pipe\\kator-mcp-test-${randomUUID()}`
+      : path.join(dir, 'kator-mcp.sock');
     const server = await startKatorMcpSocket(socketPath, tools, call);
     try {
-      expect(fs.statSync(socketPath).mode & 0o777).toBe(0o600);
+      if (!isWindows) expect(fs.statSync(socketPath).mode & 0o777).toBe(0o600);
       await run(socketPath);
     } finally {
       await server.close();

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectMetadata } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import { buildSyntheticWavBuffer } from './dev-timeline.js';
@@ -30,9 +30,16 @@ function hasFfmpeg(): boolean {
     return false;
   }
 }
+import { closeTrackedProjects, trackProject } from './test-support/tracked-projects.js';
+
+vi.mock('node:child_process', async (original) => {
+  const { withScriptSpawn } = await import('./test-support/script-spawn.js');
+  return withScriptSpawn(await original());
+});
 
 const tempDirs: string[] = [];
 afterEach(() => {
+  closeTrackedProjects();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     fs.chmodSync(dir, 0o755);
@@ -108,12 +115,12 @@ function jpegSize(root: string, jpeg: Buffer): { width: number; height: number }
 
 /** A stand-in for ffmpeg that never finishes, to exercise limits and shutdown. */
 function hangingFfmpeg(root: string): string {
-  const script = path.join(root, 'hanging-ffmpeg.sh');
+  const script = path.join(root, 'hanging-ffmpeg.mjs');
   fs.mkdirSync(path.join(root, 'pids'), { recursive: true });
-  // Records its process ID (kept by `exec`) so the test can check it was killed.
+  // Records its process ID so the test can check it was killed.
   fs.writeFileSync(
     script,
-    `#!/bin/sh\necho $$ > '${path.join(root, 'pids')}/'$$\nexec sleep 30\n`,
+    `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(path.join(root, 'pids') + path.sep)} + process.pid, '');\nsetTimeout(() => {}, 30_000);\n`,
     { mode: 0o755 },
   );
   return script;
@@ -190,13 +197,15 @@ describe.skipIf(!hasFfmpeg())('server thumbnails and filmstrips', () => {
       ],
     };
     const runtimeDir = path.join(root, 'runtime');
-    const pm = ProjectManager.initialize({
-      projectDir: path.join(root, 'Proj.kator'),
-      runtimeDir,
-      metadata,
-      initialFilmHtml:
-        '<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n<section id="v1">\n</section>\n</body>\n</html>\n',
-    });
+    const pm = trackProject(
+      ProjectManager.initialize({
+        projectDir: path.join(root, 'Proj.kator'),
+        runtimeDir,
+        metadata,
+        initialFilmHtml:
+          '<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n<section id="v1">\n</section>\n</body>\n</html>\n',
+      }),
+    );
     const check = () =>
       [video, photo, audio, broken].map((file) => sha256Hex(fs.readFileSync(file)));
     return { root, pm, runtimeDir, originals, originalHashes, check };
@@ -331,7 +340,6 @@ describe.skipIf(!hasFfmpeg())('server thumbnails and filmstrips', () => {
     await expect(offline.get(asset, { kind: 'thumbnail' })).rejects.toBeInstanceOf(
       MediaFramesError,
     );
-    pm.close();
   });
 
   it('refuses an unknown asset ID even with a validly signed grant', async () => {
@@ -360,7 +368,6 @@ describe.skipIf(!hasFfmpeg())('server thumbnails and filmstrips', () => {
       expect(errorCode(res.body)).toBe('NOT_FOUND');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      pm.close();
     }
   });
 });
@@ -455,7 +462,10 @@ describe('preview frame limits and shutdown', () => {
     fs.writeFileSync(path.join(cacheDir, 'notes.txt'), 'not ours');
     // A link with an owned-looking name is not followed or deleted.
     const link = `${'b'.repeat(32)}-thumb.jpg`;
-    fs.symlinkSync(outside, path.join(cacheDir, link));
+    // Windows needs a privilege to link a file, but not to link a folder with a junction.
+    const linked = process.platform === 'win32' ? path.join(root, 'precious') : outside;
+    if (linked !== outside) fs.mkdirSync(linked);
+    fs.symlinkSync(linked, path.join(cacheDir, link), 'junction');
     const old = new Date(0);
     fs.lutimesSync(path.join(cacheDir, link), old, old);
 

@@ -113,6 +113,9 @@ function decodePeaks(
         // unambiguous, otherwise FFmpeg's first audio stream as before.
         '-map',
         audioMapArg(audio) ?? '0:a:0?',
+        ...(audio.kind === 'stream' && audio.delayMs
+          ? ['-af', `aresample=${String(DECODE_SAMPLE_RATE)}:async=1:first_pts=0`]
+          : []),
         '-ac',
         '1',
         '-ar',
