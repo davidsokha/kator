@@ -27,6 +27,7 @@ import {
   maskBlurSigma,
   maskPixelRect,
   parseFilmComposition,
+  planExportParts,
   rationalTimeToSeconds,
   type DuckSpan,
   type PixelRect,
@@ -78,7 +79,13 @@ export interface ExportJobState {
   readonly revision: string;
   readonly status: ExportJobStatus;
   readonly progress: number;
+  /** The finished file; the first one when the export was split. */
   readonly outputPath?: string | undefined;
+  /** Every finished file of a split export, in order. */
+  readonly outputPaths?: readonly string[] | undefined;
+  /** A split export's file count and the one being rendered, from 1. */
+  readonly partCount?: number | undefined;
+  readonly currentPart?: number | undefined;
   readonly error?: string | undefined;
   readonly startedAt: string;
   readonly finishedAt?: string | undefined;
@@ -106,6 +113,8 @@ export interface PlannedExportClip {
    * assets that keep FFmpeg's default pick (the first audio stream, as before).
    */
   readonly audioStreamIndex?: number;
+  /** How long after the picture the original's sound starts; absent when it does not. */
+  readonly audioDelayMs?: number;
   /** Templates: the template's own duration and fade, so split parts fade as one. */
   readonly templateDurationSec?: number;
   readonly fadeSec?: number;
@@ -555,7 +564,7 @@ export async function tryBuildStreamCopyArgs(
   const gain = gainFilter(clip, rangeStart, plan.totalDurationSec);
   args.push(
     '-filter_complex',
-    `[${audioSrc}]atrim=start=0:end=${totalDur},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${gain}[aout]`,
+    `[${audioSrc}]${trimAudioFilter(clip, '0', totalDur)}${gain}[aout]`,
     '-map',
     '0:v:0',
     '-map',
@@ -940,6 +949,7 @@ export async function buildCompositionRenderPlan(
 
       let hasAudio = false;
       let audioStreamIndex: number | undefined;
+      let audioDelayMs: number | undefined;
       if (clip.tag === 'audio') {
         hasAudio = true;
       } else if (clip.tag === 'video') {
@@ -953,6 +963,7 @@ export async function buildCompositionRenderPlan(
         if (audio.kind === 'stream') {
           hasAudio = true;
           audioStreamIndex = audio.streamIndex;
+          audioDelayMs = audio.delayMs;
         } else if (audio.kind === 'legacy') {
           const cached = audioStreamCache.get(asset.locator);
           if (cached !== undefined) {
@@ -997,6 +1008,7 @@ export async function buildCompositionRenderPlan(
           ? { sourceWidth: asset.width, sourceHeight: asset.height }
           : {}),
         ...(audioStreamIndex !== undefined ? { audioStreamIndex } : {}),
+        ...(audioDelayMs !== undefined ? { audioDelayMs } : {}),
       });
     }
   }
@@ -1019,6 +1031,19 @@ export async function buildCompositionRenderPlan(
     ...(captionSpec ? { captionSpec } : {}),
     clips,
   };
+}
+
+/**
+ * Trims a clip's sound and restarts it at zero, at 48 kHz stereo. When the original's sound starts
+ * after its picture, the gap is filled with silence instead of being closed. The gap comes from the
+ * decoded timestamps: FFmpeg versions differ in whether AAC priming counts towards a stated start.
+ */
+function trimAudioFilter(item: PlannedExportClip, start: string, end: string): string {
+  const trim = `atrim=start=${start}:end=${end}`;
+  const restart = item.audioDelayMs
+    ? `asetpts=PTS-${start}/TB,aresample=48000:async=1:first_pts=0`
+    : 'asetpts=PTS-STARTPTS,aresample=48000';
+  return `${trim},${restart},aformat=channel_layouts=stereo`;
 }
 
 /** The clip's audio input: its chosen stream by absolute index, or the input's first audio. */
@@ -1480,7 +1505,7 @@ export function buildCompositionFfmpegArgs(
         // Shift ducking spans into clip-local time because `asetpts=PTS-STARTPTS` starts at t=0.
         const gain = gainFilter(clip.item, rangeStart + clip.effectiveAt, clip.effectiveDuration);
         filters.push(
-          `[${audioInputLabel(clip.inputIdx, clip.item)}]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=${String(sampleRate)},aformat=channel_layouts=stereo${gain},apad=pad_len=${String(segSamples)},atrim=end_sample=${String(segSamples)},asetpts=PTS-STARTPTS[${label}]`,
+          `[${audioInputLabel(clip.inputIdx, clip.item)}]${trimAudioFilter(clip.item, startStr, endStr)}${gain},apad=pad_len=${String(segSamples)},atrim=end_sample=${String(segSamples)},asetpts=PTS-STARTPTS[${label}]`,
         );
         audioSegments.push({ label, filterIdx });
         cursorSample = entry.endSample;
@@ -1509,7 +1534,7 @@ export function buildCompositionFfmpegArgs(
         const delayMs = Math.max(0, Math.round(clip.effectiveAt * 1000));
         const delayFilter = delayMs > 0 ? `,adelay=${String(delayMs)}|${String(delayMs)}` : '';
         filters.push(
-          `[${audioInputLabel(clip.inputIdx, item)}]atrim=start=${startStr}:end=${endStr},asetpts=PTS-STARTPTS,aresample=${String(sampleRate)},aformat=channel_layouts=stereo${delayFilter}${gainFilter(item, rangeStart, plan.totalDurationSec)}[${aLabel}]`,
+          `[${audioInputLabel(clip.inputIdx, item)}]${trimAudioFilter(item, startStr, endStr)}${delayFilter}${gainFilter(item, rangeStart, plan.totalDurationSec)}[${aLabel}]`,
         );
         audioLabels.push(`[${aLabel}]`);
       }
@@ -1665,6 +1690,20 @@ export class MediaExportManager {
     }
   }
 
+  /** `name - part 01.mp4` and so on, renumbering the name when any of those files exists. */
+  #availablePartNames(filename: string, count: number, directory: string): string[] {
+    const name = filename.replace(/\.mp4$/i, '');
+    const digits = Math.max(2, String(count).length);
+    for (let n = 1; ; n += 1) {
+      const stem = n === 1 ? name : `${name} ${String(n)}`;
+      const names = Array.from(
+        { length: count },
+        (_, i) => `${stem} - part ${String(i + 1).padStart(digits, '0')}.mp4`,
+      );
+      if (!names.some((file) => fs.existsSync(path.join(directory, file)))) return names;
+    }
+  }
+
   hasRunningJob(): boolean {
     return this.#activeJobId !== null;
   }
@@ -1687,6 +1726,8 @@ export class MediaExportManager {
     /** A user-chosen existing folder; the server route authorizes it before calling here. */
     readonly outputDirectory?: string | undefined;
     readonly range?: ExportRange | undefined;
+    /** Saves consecutive files of this many seconds instead of one file. */
+    readonly splitSec?: number | undefined;
   }): ExportJobState {
     if (!input.baseRevision || !input.baseRevision.trim()) {
       throw new Error('BASE_REVISION_REQUIRED');
@@ -1720,15 +1761,11 @@ export class MediaExportManager {
     const safeName = (
       input.outputFilename ?? `kator-export-${input.metadata.activeRevision}-${jobId}.mp4`
     ).replace(UNSAFE_FILENAME_RE, '_');
-    const finalPath = path.join(exportDir, safeName);
-    if (fs.existsSync(finalPath)) {
+    // A split export picks free part names once it knows how many files there are.
+    if (input.splitSec === undefined && fs.existsSync(path.join(exportDir, safeName))) {
       throw new Error('EXPORT_FILE_EXISTS');
     }
-
-    const tmpPath = path.join(
-      exportDir,
-      `${safeName}.tmp.${String(process.pid)}.${randomBytes(4).toString('hex')}.mp4`,
-    );
+    const tmpPaths: string[] = [];
 
     const controller = new AbortController();
     const initialState: ExportJobState = {
@@ -1765,27 +1802,46 @@ export class MediaExportManager {
           }
         : undefined;
 
-    let captionScratch: string | undefined;
     const run = (async (): Promise<ExportJobState> => {
       const deadlineTimer = setTimeout(() => controller.abort(), DEFAULT_EXPORT_TIMEOUT_MS);
       deadlineTimer.unref();
       try {
         assertDiskHeadroom(exportDir, DEFAULT_MIN_DISK_HEADROOM_BYTES);
-        const plan = await buildCompositionRenderPlan(capturedFilmHtml, capturedMetadata, {
-          signal: controller.signal,
-          ...(templates ? { templates } : {}),
-          ...(input.range ? { range: input.range } : {}),
-        });
-        if (plan.captionAss) {
-          await assertCaptionFilterAvailable(this.#ffmpegBin);
-          captionScratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-export-captions-'));
-          writeCaptionScratch(captionScratch, plan.captionAss);
+        const planRange = (range: ExportRange | undefined) =>
+          buildCompositionRenderPlan(capturedFilmHtml, capturedMetadata, {
+            signal: controller.signal,
+            ...(templates ? { templates } : {}),
+            ...(range ? { range } : {}),
+          });
+        const fullPlan = await planRange(input.range);
+        const fullStart = fullPlan.rangeStartSec ?? 0;
+        const parts =
+          input.splitSec === undefined
+            ? []
+            : planExportParts(
+                { startSec: fullStart, endSec: fullStart + fullPlan.totalDurationSec },
+                input.splitSec,
+                fullPlan.fpsNumerator / fullPlan.fpsDenominator,
+              );
+        const split = parts.length > 1;
+        const fileNames = split
+          ? this.#availablePartNames(safeName, parts.length, exportDir)
+          : [input.splitSec === undefined ? safeName : this.availableName(safeName, exportDir)];
+        const finalPaths = fileNames.map((name) => path.join(exportDir, name));
+        for (const name of fileNames) {
+          tmpPaths.push(
+            path.join(
+              exportDir,
+              `${name}.tmp.${String(process.pid)}.${randomBytes(4).toString('hex')}.mp4`,
+            ),
+          );
         }
+        if (fullPlan.captionAss) await assertCaptionFilterAvailable(this.#ffmpegBin);
 
         // Pre-export original-media SHA-256 verification (originals only, never proxies) in
         // parallel with hardware encoder resolution.
         const uniqueOriginals = new Map<string, string>();
-        for (const item of plan.clips) {
+        for (const item of fullPlan.clips) {
           if (item.kind !== 'template') uniqueOriginals.set(item.sourcePath, item.sha256);
         }
         const [detectedEncoder] = await Promise.all([
@@ -1800,278 +1856,324 @@ export class MediaExportManager {
         ]);
 
         const videoEncoder: ExportVideoEncoder =
-          detectedEncoder !== 'libx264' && isHardwareDimensionsSupported(plan.width, plan.height)
+          detectedEncoder !== 'libx264' &&
+          isHardwareDimensionsSupported(fullPlan.width, fullPlan.height)
             ? detectedEncoder
             : 'libx264';
 
-        const updateProgress = (progress: number) => {
-          if (record.state.status === 'running') {
-            record.state = { ...record.state, progress };
-          }
-        };
-
-        const runSinglePass = async (encoder: ExportVideoEncoder) => {
-          const args = buildCompositionFfmpegArgs(plan, tmpPath, { videoEncoder: encoder });
-          await runExportFfmpeg(args, plan.totalDurationSec, {
-            ffmpegBin: this.#ffmpegBin,
-            signal: controller.signal,
-            cwd: captionScratch,
-            onProgress: updateProgress,
-          });
-        };
-
-        const runParallelChunked = async (encoder: ExportVideoEncoder, chunkCount: number) => {
-          const fps = plan.fpsNumerator / plan.fpsDenominator;
-          const totalFrames = Math.round(plan.totalDurationSec * fps);
-          if (totalFrames < chunkCount * 2) {
-            await runSinglePass(encoder);
-            return;
-          }
-          const chunkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-export-chunks-'));
-          try {
-            const baseRangeStart = plan.rangeStartSec ?? 0;
-            // Collect clip boundary frames inside (0, totalFrames) so chunk splits snap to
-            // existing cuts when nearby instead of splitting a clip in half and double-decoding it.
-            const cutFrames = new Set<number>();
-            for (const item of plan.clips) {
-              if (item.kind === 'audio' || item.hidden) continue;
-              for (const t of [
-                item.atSec - baseRangeStart,
-                item.atSec + item.durationSec - baseRangeStart,
-              ]) {
-                const f = Math.round(t * fps);
-                if (f > 0 && f < totalFrames) cutFrames.add(f);
-              }
-            }
-            const splitFrames: number[] = [0];
-            const idealStep = totalFrames / chunkCount;
-            const snapWindow = Math.round(idealStep * 0.25);
-            for (let k = 1; k < chunkCount; k += 1) {
-              const target = Math.round(k * idealStep);
-              let best = target;
-              let bestDist = snapWindow + 1;
-              for (const cf of cutFrames) {
-                const dist = Math.abs(cf - target);
-                if (
-                  dist < bestDist &&
-                  cf > splitFrames[splitFrames.length - 1]! &&
-                  cf < totalFrames
-                ) {
-                  best = cf;
-                  bestDist = dist;
-                }
-              }
-              splitFrames.push(best);
-            }
-            splitFrames.push(totalFrames);
-
-            const timescale =
-              plan.fpsNumerator < 1000 ? plan.fpsNumerator * 1000 : plan.fpsNumerator;
-            const perChunkThreads = Math.max(2, Math.floor(exportThreadCount() / chunkCount));
-
-            const chunkProgress = new Array<number>(chunkCount).fill(0);
-            const chunkDurations: number[] = [];
-            const chunkPaths: string[] = [];
-
-            const reportAggregateProgress = () => {
-              let weighted = 0;
-              for (let k = 0; k < chunkCount; k += 1) {
-                weighted += chunkProgress[k]! * chunkDurations[k]!;
-              }
-              const ratio = Math.min(0.96, weighted / Math.max(1e-6, plan.totalDurationSec));
-              updateProgress(Number(ratio.toFixed(3)));
-            };
-
-            const chunkTasks: Promise<void>[] = [];
-            for (let k = 0; k < chunkCount; k += 1) {
-              const f0 = splitFrames[k]!;
-              const f1 = splitFrames[k + 1]!;
-              const offsetSec = (f0 * plan.fpsDenominator) / plan.fpsNumerator;
-              const chunkDurSec = ((f1 - f0) * plan.fpsDenominator) / plan.fpsNumerator;
-              const chunkRangeStart = baseRangeStart + offsetSec;
-              const chunkPath = path.join(chunkDir, `chunk-${String(k)}.mp4`);
-              chunkPaths.push(chunkPath);
-              chunkDurations.push(chunkDurSec);
-
-              let chunkCaptionAss: string | undefined;
-              let chunkCaptionDir: string | undefined;
-              if (plan.captionSpec) {
-                const offsetMs = Math.round(offsetSec * 1000);
-                const endMs = Math.round((offsetSec + chunkDurSec) * 1000);
-                const visibleCues = plan.captionSpec.cues
-                  .filter((cue) => cue.endMs > offsetMs && cue.startMs < endMs)
-                  .map((cue) => ({
-                    ...cue,
-                    startMs: Math.max(0, cue.startMs - offsetMs),
-                    endMs: Math.min(endMs, cue.endMs) - offsetMs,
-                  }));
-                if (visibleCues.length) {
-                  chunkCaptionAss = buildCaptionAss({
-                    cues: visibleCues,
-                    style: plan.captionSpec.style,
-                    width: plan.width,
-                    height: plan.height,
-                    fps,
-                  });
-                  chunkCaptionDir = path.join(chunkDir, `cap-${String(k)}`);
-                  writeCaptionScratch(chunkCaptionDir, chunkCaptionAss);
-                }
-              }
-
-              const chunkPlan: ExportRenderPlan = {
-                width: plan.width,
-                height: plan.height,
-                fpsNumerator: plan.fpsNumerator,
-                fpsDenominator: plan.fpsDenominator,
-                totalDurationSec: chunkDurSec,
-                ...(chunkRangeStart > 0 ? { rangeStartSec: chunkRangeStart } : {}),
-                ...(chunkCaptionAss ? { captionAss: chunkCaptionAss } : {}),
-                clips: plan.clips,
-              };
-
-              const chunkArgs = buildCompositionFfmpegArgs(chunkPlan, chunkPath, {
-                videoEncoder: encoder,
-                mode: 'video',
-                threads: perChunkThreads,
-                videoTrackTimescale: timescale,
-              });
-
-              const idx = k;
-              chunkTasks.push(
-                runExportFfmpeg(chunkArgs, chunkDurSec, {
-                  ffmpegBin: this.#ffmpegBin,
-                  signal: controller.signal,
-                  cwd: chunkCaptionDir,
-                  onProgress: (p) => {
-                    chunkProgress[idx] = p;
-                    reportAggregateProgress();
-                  },
-                }),
-              );
-            }
-
-            // Encode one continuous AAC audio track in parallel so chunk boundaries have zero
-            // AAC priming drift or audio glitches.
-            const audioPath = path.join(chunkDir, 'audio.m4a');
-            const audioArgs = buildCompositionFfmpegArgs(plan, audioPath, {
-              mode: 'audio',
-              threads: 2,
-            });
-            chunkTasks.push(
-              runExportFfmpeg(audioArgs, plan.totalDurationSec, {
-                ffmpegBin: this.#ffmpegBin,
-                signal: controller.signal,
-                onProgress: () => {},
-              }),
-            );
-
-            await Promise.all(chunkTasks);
-
-            const listPath = path.join(chunkDir, 'concat.txt');
-            fs.writeFileSync(
-              listPath,
-              `${chunkPaths.map((p) => `file '${concatListPath(p)}'`).join('\n')}\n`,
-              'utf8',
-            );
-            const stitchArgs = [
-              '-v',
-              'error',
-              '-nostdin',
-              '-y',
-              '-progress',
-              'pipe:1',
-              '-f',
-              'concat',
-              '-safe',
-              '0',
-              '-i',
-              listPath,
-              '-i',
-              audioPath,
-              '-map',
-              '0:v:0',
-              '-map',
-              '1:a:0',
-              '-c',
-              'copy',
-              '-movflags',
-              '+faststart',
-              '-f',
-              'mp4',
-              tmpPath,
-            ];
-            await runExportFfmpeg(stitchArgs, plan.totalDurationSec, {
+        /** Renders one file. True when its output was already validated. */
+        const renderFile = async (
+          plan: ExportRenderPlan,
+          tmpPath: string,
+          captionScratch: string | undefined,
+          updateProgress: (progress: number) => void,
+        ): Promise<boolean> => {
+          const runSinglePass = async (encoder: ExportVideoEncoder) => {
+            const args = buildCompositionFfmpegArgs(plan, tmpPath, { videoEncoder: encoder });
+            await runExportFfmpeg(args, plan.totalDurationSec, {
               ffmpegBin: this.#ffmpegBin,
               signal: controller.signal,
-              onProgress: () => updateProgress(0.99),
-            });
-          } finally {
-            fs.rmSync(chunkDir, { recursive: true, force: true });
-          }
-        };
-
-        let validated = false;
-        const streamCopyArgs = await tryBuildStreamCopyArgs(plan, tmpPath, {
-          signal: controller.signal,
-        });
-        if (streamCopyArgs) {
-          try {
-            await runExportFfmpeg(streamCopyArgs, plan.totalDurationSec, {
-              ffmpegBin: this.#ffmpegBin,
-              signal: controller.signal,
+              cwd: captionScratch,
               onProgress: updateProgress,
             });
-            await validateExportedMp4(tmpPath, plan, { signal: controller.signal });
-            validated = true;
-          } catch {
-            if (controller.signal.aborted) {
-              throw new Error('EXPORT_CANCELLED');
-            }
-            // Stream-copy output did not satisfy exact frame/duration validation (e.g. non-keyframe
-            // trim boundary): discard temp file and fall back cleanly to full re-encode.
-            try {
-              if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-            } catch {
-              // Ignore cleanup errors before fallback.
-            }
-          }
-        }
+          };
 
-        if (!validated) {
-          const activeVisualClips = plan.clips.filter((c) => c.kind !== 'audio' && !c.hidden);
-          const multiClipOrFiltered =
-            activeVisualClips.length > 1 ||
-            Boolean(plan.captionAss) ||
-            activeVisualClips.some((c) => Boolean(c.masks?.length) || Boolean(c.frame));
-          const chunkCount = resolveExportChunkCount(
-            plan.totalDurationSec,
-            videoEncoder,
-            os.availableParallelism(),
-            { multiClipOrFiltered },
-          );
-          try {
-            if (chunkCount > 1) {
-              await runParallelChunked(videoEncoder, chunkCount);
-            } else {
-              await runSinglePass(videoEncoder);
+          const runParallelChunked = async (encoder: ExportVideoEncoder, chunkCount: number) => {
+            const fps = plan.fpsNumerator / plan.fpsDenominator;
+            const totalFrames = Math.round(plan.totalDurationSec * fps);
+            if (totalFrames < chunkCount * 2) {
+              await runSinglePass(encoder);
+              return;
             }
-          } catch (encodeErr) {
-            if (controller.signal.aborted) {
-              throw encodeErr;
-            }
-            if (videoEncoder === 'libx264' && chunkCount <= 1) {
-              throw encodeErr;
-            }
-            // Chunked or hardware encode failed at runtime (e.g. NVENC session limit or driver
-            // issue): fall back transparently to single-pass software libx264 on a clean temp file.
+            const chunkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-export-chunks-'));
             try {
-              if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-            } catch {
-              // Ignore cleanup errors before fallback.
+              const baseRangeStart = plan.rangeStartSec ?? 0;
+              // Collect clip boundary frames inside (0, totalFrames) so chunk splits snap to
+              // existing cuts when nearby instead of splitting a clip in half and double-decoding it.
+              const cutFrames = new Set<number>();
+              for (const item of plan.clips) {
+                if (item.kind === 'audio' || item.hidden) continue;
+                for (const t of [
+                  item.atSec - baseRangeStart,
+                  item.atSec + item.durationSec - baseRangeStart,
+                ]) {
+                  const f = Math.round(t * fps);
+                  if (f > 0 && f < totalFrames) cutFrames.add(f);
+                }
+              }
+              const splitFrames: number[] = [0];
+              const idealStep = totalFrames / chunkCount;
+              const snapWindow = Math.round(idealStep * 0.25);
+              for (let k = 1; k < chunkCount; k += 1) {
+                const target = Math.round(k * idealStep);
+                let best = target;
+                let bestDist = snapWindow + 1;
+                for (const cf of cutFrames) {
+                  const dist = Math.abs(cf - target);
+                  if (
+                    dist < bestDist &&
+                    cf > splitFrames[splitFrames.length - 1]! &&
+                    cf < totalFrames
+                  ) {
+                    best = cf;
+                    bestDist = dist;
+                  }
+                }
+                splitFrames.push(best);
+              }
+              splitFrames.push(totalFrames);
+
+              const timescale =
+                plan.fpsNumerator < 1000 ? plan.fpsNumerator * 1000 : plan.fpsNumerator;
+              const perChunkThreads = Math.max(2, Math.floor(exportThreadCount() / chunkCount));
+
+              const chunkProgress = new Array<number>(chunkCount).fill(0);
+              const chunkDurations: number[] = [];
+              const chunkPaths: string[] = [];
+
+              const reportAggregateProgress = () => {
+                let weighted = 0;
+                for (let k = 0; k < chunkCount; k += 1) {
+                  weighted += chunkProgress[k]! * chunkDurations[k]!;
+                }
+                const ratio = Math.min(0.96, weighted / Math.max(1e-6, plan.totalDurationSec));
+                updateProgress(Number(ratio.toFixed(3)));
+              };
+
+              const chunkTasks: Promise<void>[] = [];
+              for (let k = 0; k < chunkCount; k += 1) {
+                const f0 = splitFrames[k]!;
+                const f1 = splitFrames[k + 1]!;
+                const offsetSec = (f0 * plan.fpsDenominator) / plan.fpsNumerator;
+                const chunkDurSec = ((f1 - f0) * plan.fpsDenominator) / plan.fpsNumerator;
+                const chunkRangeStart = baseRangeStart + offsetSec;
+                const chunkPath = path.join(chunkDir, `chunk-${String(k)}.mp4`);
+                chunkPaths.push(chunkPath);
+                chunkDurations.push(chunkDurSec);
+
+                let chunkCaptionAss: string | undefined;
+                let chunkCaptionDir: string | undefined;
+                if (plan.captionSpec) {
+                  const offsetMs = Math.round(offsetSec * 1000);
+                  const endMs = Math.round((offsetSec + chunkDurSec) * 1000);
+                  const visibleCues = plan.captionSpec.cues
+                    .filter((cue) => cue.endMs > offsetMs && cue.startMs < endMs)
+                    .map((cue) => ({
+                      ...cue,
+                      startMs: Math.max(0, cue.startMs - offsetMs),
+                      endMs: Math.min(endMs, cue.endMs) - offsetMs,
+                    }));
+                  if (visibleCues.length) {
+                    chunkCaptionAss = buildCaptionAss({
+                      cues: visibleCues,
+                      style: plan.captionSpec.style,
+                      width: plan.width,
+                      height: plan.height,
+                      fps,
+                    });
+                    chunkCaptionDir = path.join(chunkDir, `cap-${String(k)}`);
+                    writeCaptionScratch(chunkCaptionDir, chunkCaptionAss);
+                  }
+                }
+
+                const chunkPlan: ExportRenderPlan = {
+                  width: plan.width,
+                  height: plan.height,
+                  fpsNumerator: plan.fpsNumerator,
+                  fpsDenominator: plan.fpsDenominator,
+                  totalDurationSec: chunkDurSec,
+                  ...(chunkRangeStart > 0 ? { rangeStartSec: chunkRangeStart } : {}),
+                  ...(chunkCaptionAss ? { captionAss: chunkCaptionAss } : {}),
+                  clips: plan.clips,
+                };
+
+                const chunkArgs = buildCompositionFfmpegArgs(chunkPlan, chunkPath, {
+                  videoEncoder: encoder,
+                  mode: 'video',
+                  threads: perChunkThreads,
+                  videoTrackTimescale: timescale,
+                });
+
+                const idx = k;
+                chunkTasks.push(
+                  runExportFfmpeg(chunkArgs, chunkDurSec, {
+                    ffmpegBin: this.#ffmpegBin,
+                    signal: controller.signal,
+                    cwd: chunkCaptionDir,
+                    onProgress: (p) => {
+                      chunkProgress[idx] = p;
+                      reportAggregateProgress();
+                    },
+                  }),
+                );
+              }
+
+              // Encode one continuous AAC audio track in parallel so chunk boundaries have zero
+              // AAC priming drift or audio glitches.
+              const audioPath = path.join(chunkDir, 'audio.m4a');
+              const audioArgs = buildCompositionFfmpegArgs(plan, audioPath, {
+                mode: 'audio',
+                threads: 2,
+              });
+              chunkTasks.push(
+                runExportFfmpeg(audioArgs, plan.totalDurationSec, {
+                  ffmpegBin: this.#ffmpegBin,
+                  signal: controller.signal,
+                  onProgress: () => {},
+                }),
+              );
+
+              await Promise.all(chunkTasks);
+
+              const listPath = path.join(chunkDir, 'concat.txt');
+              fs.writeFileSync(
+                listPath,
+                `${chunkPaths.map((p) => `file '${concatListPath(p)}'`).join('\n')}\n`,
+                'utf8',
+              );
+              const stitchArgs = [
+                '-v',
+                'error',
+                '-nostdin',
+                '-y',
+                '-progress',
+                'pipe:1',
+                '-f',
+                'concat',
+                '-safe',
+                '0',
+                '-i',
+                listPath,
+                '-i',
+                audioPath,
+                '-map',
+                '0:v:0',
+                '-map',
+                '1:a:0',
+                '-c',
+                'copy',
+                '-movflags',
+                '+faststart',
+                '-f',
+                'mp4',
+                tmpPath,
+              ];
+              await runExportFfmpeg(stitchArgs, plan.totalDurationSec, {
+                ffmpegBin: this.#ffmpegBin,
+                signal: controller.signal,
+                onProgress: () => updateProgress(0.99),
+              });
+            } finally {
+              fs.rmSync(chunkDir, { recursive: true, force: true });
             }
-            await runSinglePass('libx264');
+          };
+
+          let validated = false;
+          const streamCopyArgs = await tryBuildStreamCopyArgs(plan, tmpPath, {
+            signal: controller.signal,
+          });
+          if (streamCopyArgs) {
+            try {
+              await runExportFfmpeg(streamCopyArgs, plan.totalDurationSec, {
+                ffmpegBin: this.#ffmpegBin,
+                signal: controller.signal,
+                onProgress: updateProgress,
+              });
+              await validateExportedMp4(tmpPath, plan, { signal: controller.signal });
+              validated = true;
+            } catch {
+              if (controller.signal.aborted) {
+                throw new Error('EXPORT_CANCELLED');
+              }
+              // Stream-copy output did not satisfy exact frame/duration validation (e.g. non-keyframe
+              // trim boundary): discard temp file and fall back cleanly to full re-encode.
+              try {
+                if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+              } catch {
+                // Ignore cleanup errors before fallback.
+              }
+            }
           }
+
+          if (!validated) {
+            const activeVisualClips = plan.clips.filter((c) => c.kind !== 'audio' && !c.hidden);
+            const multiClipOrFiltered =
+              activeVisualClips.length > 1 ||
+              Boolean(plan.captionAss) ||
+              activeVisualClips.some((c) => Boolean(c.masks?.length) || Boolean(c.frame));
+            const chunkCount = resolveExportChunkCount(
+              plan.totalDurationSec,
+              videoEncoder,
+              os.availableParallelism(),
+              { multiClipOrFiltered },
+            );
+            try {
+              if (chunkCount > 1) {
+                await runParallelChunked(videoEncoder, chunkCount);
+              } else {
+                await runSinglePass(videoEncoder);
+              }
+            } catch (encodeErr) {
+              if (controller.signal.aborted) {
+                throw encodeErr;
+              }
+              if (videoEncoder === 'libx264' && chunkCount <= 1) {
+                throw encodeErr;
+              }
+              // Chunked or hardware encode failed at runtime (e.g. NVENC session limit or driver
+              // issue): fall back transparently to single-pass software libx264 on a clean temp file.
+              try {
+                if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+              } catch {
+                // Ignore cleanup errors before fallback.
+              }
+              await runSinglePass('libx264');
+            }
+          }
+          return validated;
+        };
+
+        // The last file is checked together with the originals, below.
+        let unchecked: { readonly path: string; readonly plan: ExportRenderPlan } | undefined;
+        let doneSec = 0;
+        for (const [index, tmpPath] of tmpPaths.entries()) {
+          // Each file gets the full time limit, so a long split is not cut off part way.
+          deadlineTimer.refresh();
+          if (split) {
+            assertDiskHeadroom(exportDir, DEFAULT_MIN_DISK_HEADROOM_BYTES);
+            record.state = {
+              ...record.state,
+              partCount: parts.length,
+              currentPart: index + 1,
+            };
+          }
+          const plan = split ? await planRange(parts[index]) : fullPlan;
+          let captionScratch: string | undefined;
+          try {
+            if (plan.captionAss) {
+              captionScratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kator-export-captions-'));
+              writeCaptionScratch(captionScratch, plan.captionAss);
+            }
+            const validated = await renderFile(plan, tmpPath, captionScratch, (progress) => {
+              if (record.state.status !== 'running') return;
+              const overall = split
+                ? (doneSec + progress * plan.totalDurationSec) / fullPlan.totalDurationSec
+                : progress;
+              record.state = { ...record.state, progress: Math.min(1, overall) };
+            });
+            if (validated) {
+              // Already checked.
+            } else if (index < tmpPaths.length - 1) {
+              await validateExportedMp4(tmpPath, plan, { signal: controller.signal });
+            } else {
+              unchecked = { path: tmpPath, plan };
+            }
+          } finally {
+            if (captionScratch) fs.rmSync(captionScratch, { recursive: true, force: true });
+          }
+          doneSec += plan.totalDurationSec;
         }
+        deadlineTimer.refresh();
 
         // Post-export original-media SHA-256 verification (and MP4 validation when not already
         // validated by the stream-copy fast path) in parallel.
@@ -2084,39 +2186,38 @@ export class MediaExportManager {
               }
             }
           })(),
-          ...(validated ? [] : [validateExportedMp4(tmpPath, plan, { signal: controller.signal })]),
+          ...(unchecked
+            ? [validateExportedMp4(unchecked.path, unchecked.plan, { signal: controller.signal })]
+            : []),
         ]);
         if (controller.signal.aborted) {
           throw new Error('EXPORT_CANCELLED');
         }
-        // Atomic no-overwrite publication: hard-link fails with EEXIST if finalPath already exists.
+        // Atomic no-overwrite publication: hard-link fails with EEXIST if the file already exists.
+        // A split export publishes every file or none.
+        const published: string[] = [];
         try {
-          fs.linkSync(tmpPath, finalPath);
+          for (const [index, finalPath] of finalPaths.entries()) {
+            fs.linkSync(tmpPaths[index]!, finalPath);
+            published.push(finalPath);
+          }
         } catch (linkErr) {
+          for (const file of published) fs.rmSync(file, { force: true });
           if ((linkErr as NodeJS.ErrnoException).code === 'EEXIST') {
             throw new Error('EXPORT_FILE_EXISTS');
           }
           throw linkErr;
         }
-        try {
-          fs.unlinkSync(tmpPath);
-        } catch {
-          // Best-effort cleanup of temp link after atomic publish.
-        }
         record.state = {
           ...record.state,
           status: 'completed',
           progress: 1,
-          outputPath: finalPath,
+          outputPath: finalPaths[0],
+          ...(split ? { outputPaths: finalPaths } : {}),
           finishedAt: new Date().toISOString(),
         };
         return record.state;
       } catch (err) {
-        try {
-          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-        } catch {
-          // Ignore cleanup errors.
-        }
         const message = err instanceof Error ? err.message : String(err);
         const cancelled = controller.signal.aborted || message === 'EXPORT_CANCELLED';
         record.state = {
@@ -2129,7 +2230,13 @@ export class MediaExportManager {
       } finally {
         clearTimeout(deadlineTimer);
         for (const release of leases) release();
-        if (captionScratch) fs.rmSync(captionScratch, { recursive: true, force: true });
+        for (const tmpPath of tmpPaths) {
+          try {
+            fs.rmSync(tmpPath, { force: true });
+          } catch {
+            // Best-effort cleanup of this export's own temporary files.
+          }
+        }
         if (this.#activeJobId === jobId) {
           this.#activeJobId = null;
         }

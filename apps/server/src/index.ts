@@ -21,6 +21,7 @@ import {
 import {
   CoreValidationError,
   effectiveTranscriptCues,
+  EXPORT_PART_MIN_SECONDS,
   subtractRationalTime,
   compareRationalTime,
   buildProposalComparison,
@@ -1725,6 +1726,16 @@ async function handleProjectApiRequest(
       }
       range = { startSec, endSec };
     }
+    const splitSec = body['splitSec'] ?? undefined;
+    if (
+      splitSec !== undefined &&
+      (typeof splitSec !== 'number' ||
+        !Number.isFinite(splitSec) ||
+        splitSec < EXPORT_PART_MIN_SECONDS)
+    ) {
+      writeJson(res, 400, { error: 'EXPORT_SPLIT_INVALID' });
+      return;
+    }
     if (!baseRevision) {
       writeJson(res, 400, { error: 'BASE_REVISION_REQUIRED' });
       return;
@@ -1736,9 +1747,14 @@ async function handleProjectApiRequest(
         filmHtml,
         metadata: currentMeta,
         baseRevision,
-        outputFilename: outputFilename && manager.availableName(outputFilename, outputDirectory),
+        // A split export finds free names for its own numbered files.
+        outputFilename:
+          outputFilename && splitSec === undefined
+            ? manager.availableName(outputFilename, outputDirectory)
+            : outputFilename,
         ...(outputDirectory ? { outputDirectory } : {}),
         range,
+        splitSec,
       });
       writeJson(res, 202, job);
     } catch (err) {
@@ -2519,8 +2535,16 @@ export function handleLocalRequest(
   if (runtime && exportMatch?.[1] && exportMatch[2]) {
     const url = new URL(req.url ?? '/', 'http://kator.invalid');
     const job = mediaExportManagers.get(runtime)?.getJob(exportMatch[2]);
-    if (url.searchParams.get('download') === '1' && job?.outputPath) {
-      const filename = path.basename(job.outputPath);
+    // `part` picks one file of a split export, from 1; anything else finds no file.
+    const partParam = url.searchParams.get('part');
+    const exportedFile =
+      partParam === null
+        ? job?.outputPath
+        : /^[1-9]\d{0,3}$/.test(partParam)
+          ? job?.outputPaths?.[Number(partParam) - 1]
+          : undefined;
+    if (url.searchParams.get('download') === '1' && exportedFile) {
+      const filename = path.basename(exportedFile);
       const ascii = filename.replace(/[^A-Za-z0-9._ -]/g, '_');
       res.setHeader(
         'content-disposition',
@@ -2533,7 +2557,7 @@ export function handleLocalRequest(
       projectId: exportMatch[1],
       assetId: `export:${exportMatch[2]}`,
       signer: mediaSignerFor(runtime),
-      filePath: job?.outputPath ?? '',
+      filePath: exportedFile ?? '',
       contentType: 'video/mp4',
     });
     return;

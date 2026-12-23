@@ -111,6 +111,8 @@ describe('ASR acquisition', () => {
 
   it('fails closed for incomplete Khmer preview configuration without consulting Whisper', async () => {
     vi.stubEnv('KATOR_PACKAGED_RUNTIME', '0');
+    // A worker built in this checkout must not be found.
+    vi.stubEnv('KATOR_RUNTIME_ROOT', makeTempDir('krama-runtime-'));
     vi.stubEnv('KATOR_KRAMA_HOME', makeTempDir('krama-incomplete-'));
     vi.stubEnv('KATOR_KRAMA_PYTHON', process.execPath);
     vi.stubEnv('ORT_DYLIB_PATH', '');

@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AudioArtifact, type ProjectMetadata } from '@kator/contracts';
-import { compareRationalTime, createRationalTime } from '@kator/core';
+import { compareRationalTime, createRationalTime, rationalTimeToSeconds } from '@kator/core';
 import {
   AudioExtractionError,
   AudioExtractionStore,
@@ -15,6 +15,7 @@ import {
   checkExtractedDuration,
   estimateAudioBytes,
 } from './audio-extraction.js';
+import { closeTrackedProjects, trackProject } from './test-support/tracked-projects.js';
 import {
   MockProviderAdapter,
   ProjectManager,
@@ -40,6 +41,11 @@ function ffmpeg(args: readonly string[]): void {
   execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { stdio: 'ignore' });
 }
 
+vi.mock('node:child_process', async (original) => {
+  const { withScriptSpawn } = await import('./test-support/script-spawn.js');
+  return withScriptSpawn(await original());
+});
+
 const tempDirs: string[] = [];
 const activeStores: AudioExtractionStore[] = [];
 const cleanupHooks: Array<() => void | Promise<void>> = [];
@@ -61,6 +67,7 @@ afterEach(async () => {
       }),
     ),
   );
+  closeTrackedProjects();
   while (tempDirs.length) {
     try {
       fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
@@ -157,14 +164,38 @@ function cacheFiles(cacheDir: string): string[] {
   return fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).sort() : [];
 }
 
-/** A stand-in `ffmpeg` that logs its extraction calls and then runs the real binary. */
-function loggingFfmpeg(dir: string): { bin: string; calls: () => number } {
-  const bin = path.join(dir, 'ffmpeg-logging.sh');
-  const log = path.join(dir, 'calls.log');
+/**
+ * A stand-in `ffmpeg`. `onExtract` runs for extraction calls, with `args`, `output`, `fs` and
+ * `real(args)` in scope; every other call, and any `onExtract` that returns, runs the real binary.
+ */
+function ffmpegStub(dir: string, name: string, onExtract: string): string {
+  const bin = path.join(dir, name);
   fs.writeFileSync(
     bin,
-    `#!/bin/sh\ncase "$*" in *"-map"*) echo x >> "${log}";; esac\nexec ffmpeg "$@"\n`,
+    `#!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+const args = process.argv.slice(2);
+const output = args.at(-1);
+const real = (list) => process.exit(spawnSync('ffmpeg', list, { stdio: 'inherit' }).status ?? 1);
+const hang = () => new Promise((resolve) => setTimeout(resolve, 30_000));
+if (args.includes('-map')) {
+${onExtract}
+}
+real(args);
+`,
     { mode: 0o755 },
+  );
+  return bin;
+}
+
+/** A stand-in `ffmpeg` that logs its extraction calls and then runs the real binary. */
+function loggingFfmpeg(dir: string): { bin: string; calls: () => number } {
+  const log = path.join(dir, 'calls.log');
+  const bin = ffmpegStub(
+    dir,
+    'ffmpeg-logging.mjs',
+    `fs.appendFileSync(${JSON.stringify(log)}, 'x\\n');`,
   );
   return {
     bin,
@@ -438,24 +469,27 @@ describe.skipIf(!hasFfmpeg())('audio extraction with real FFmpeg', () => {
     expect(samples.slice(0, 64).some((value) => Math.abs(value) > 500)).toBe(true);
   });
 
-  it('records the negative start of a primed AAC stream instead of trimming it', async () => {
+  it('keeps a primed AAC sound at its source time, however FFmpeg reports the priming', async () => {
     const { dir, cacheDir } = workspace();
     const source = path.join(dir, 'primed.mkv');
     ffmpeg([
       '-f',
       'lavfi',
       '-i',
-      'sine=frequency=440:sample_rate=48000:duration=2',
+      'aevalsrc=if(gte(t\\,1)\\,0.9*sin(2*PI*1000*t)\\,0):s=48000:d=2',
       '-c:a',
       'aac',
       source,
     ]);
     const store = newStore(cacheDir);
-    const artifact = ready(await store.prepare(assetFor(source), { profile: 'editing-v1' }));
-    const start = artifact.mapping.streamStart!;
-    expect(BigInt(start.ticks)).toBeLessThan(0n);
-    // The priming frame is part of the stream, so the artifact has it and the offset says so.
-    expect(artifact.sampleCount).toBe(97_280);
+    const artifact = ready(await store.prepare(assetFor(source), { profile: 'analysis-v1' }));
+    // FFmpeg before 8 keeps the priming frame and states a negative start. Later versions drop the
+    // frame and state zero. Either way the recorded start must place the samples correctly.
+    const start = rationalTimeToSeconds(artifact.mapping.streamStart!);
+    expect(start).toBeLessThanOrEqual(0);
+    const samples = int16(readWav(wavFileOf(store, artifact)).data);
+    const onset = samples.findIndex((value) => Math.abs(value) > 3000);
+    expect(Math.abs(start + onset / 16_000 - 1)).toBeLessThan(0.002);
   });
 
   it('keeps an impulse at its source time through resampling and downmix', async () => {
@@ -759,11 +793,10 @@ describe.skipIf(!hasFfmpeg())('audio extraction with real FFmpeg', () => {
 
     it('maps FFmpeg failure to a closed code and removes the temporary file', async () => {
       const { dir, cacheDir } = workspace();
-      const failing = path.join(dir, 'ffmpeg-fail.sh');
-      fs.writeFileSync(
-        failing,
-        '#!/bin/sh\ncase "$*" in *-map*) for last; do :; done; echo partial > "$last"; echo secret-path >&2; exit 1;; esac\nexec ffmpeg "$@"\n',
-        { mode: 0o755 },
+      const failing = ffmpegStub(
+        dir,
+        'ffmpeg-fail.mjs',
+        "fs.writeFileSync(output, 'partial'); console.error('secret-path'); process.exit(1);",
       );
       const store = newStore(cacheDir, { ffmpegBin: failing });
       const error = await store
@@ -777,12 +810,11 @@ describe.skipIf(!hasFfmpeg())('audio extraction with real FFmpeg', () => {
 
     it('rejects output that is not what was asked for', async () => {
       const { dir, cacheDir } = workspace();
-      const lying = path.join(dir, 'ffmpeg-lying.sh');
       // Succeeds but writes a stereo 8 kHz file, ignoring the profile.
-      fs.writeFileSync(
-        lying,
-        '#!/bin/sh\ncase "$*" in *-map*) for last; do :; done; exec ffmpeg -v error -y -f lavfi -i sine=duration=1 -ac 2 -ar 8000 -c:a pcm_s16le -f wav "$last";; esac\nexec ffmpeg "$@"\n',
-        { mode: 0o755 },
+      const lying = ffmpegStub(
+        dir,
+        'ffmpeg-lying.mjs',
+        "real([...'-v error -y -f lavfi -i sine=duration=1 -ac 2 -ar 8000 -c:a pcm_s16le -f wav'.split(' '), output]);",
       );
       const store = newStore(cacheDir, { ffmpegBin: lying });
       await expect(
@@ -793,12 +825,11 @@ describe.skipIf(!hasFfmpeg())('audio extraction with real FFmpeg', () => {
 
     it('rejects extracted audio that is shorter than the stream declares', async () => {
       const { dir, cacheDir } = workspace();
-      const short = path.join(dir, 'ffmpeg-short.sh');
       // Right format, but one second where the source holds two.
-      fs.writeFileSync(
-        short,
-        '#!/bin/sh\ncase "$*" in *-map*) for last; do :; done; exec ffmpeg -v error -y -f lavfi -i sine=duration=1:sample_rate=48000 -ac 1 -ar 16000 -c:a pcm_s16le -f wav "$last";; esac\nexec ffmpeg "$@"\n',
-        { mode: 0o755 },
+      const short = ffmpegStub(
+        dir,
+        'ffmpeg-short.mjs',
+        "real([...'-v error -y -f lavfi -i sine=duration=1:sample_rate=48000 -ac 1 -ar 16000 -c:a pcm_s16le -f wav'.split(' '), output]);",
       );
       const store = newStore(cacheDir, { ffmpegBin: short });
       await expect(
@@ -809,12 +840,7 @@ describe.skipIf(!hasFfmpeg())('audio extraction with real FFmpeg', () => {
 
     it('stops a runaway job at its time limit', async () => {
       const { dir, cacheDir } = workspace();
-      const slow = path.join(dir, 'ffmpeg-slow.sh');
-      fs.writeFileSync(
-        slow,
-        '#!/bin/sh\ncase "$*" in *-map*) exec sleep 30;; esac\nexec ffmpeg "$@"\n',
-        { mode: 0o755 },
-      );
+      const slow = ffmpegStub(dir, 'ffmpeg-slow.mjs', 'await hang();');
       const store = newStore(cacheDir, { ffmpegBin: slow, timeoutMs: 300 });
       await expect(
         store.prepare(assetFor(tone(dir)), { profile: 'analysis-v1' }),
@@ -825,14 +851,13 @@ describe.skipIf(!hasFfmpeg())('audio extraction with real FFmpeg', () => {
     it('cancels a running job and a later request starts fresh', async () => {
       const { dir, cacheDir } = workspace();
       const source = tone(dir);
-      const slow = path.join(dir, 'ffmpeg-slow.sh');
       const gate = path.join(dir, 'slow-on');
       const started = path.join(dir, 'slow-started');
       fs.writeFileSync(gate, '');
-      fs.writeFileSync(
-        slow,
-        `#!/bin/sh\nif [ -e "${gate}" ]; then case "$*" in *-map*) : > "${started}"; exec sleep 30;; esac; fi\nexec ffmpeg "$@"\n`,
-        { mode: 0o755 },
+      const slow = ffmpegStub(
+        dir,
+        'ffmpeg-slow.mjs',
+        `if (fs.existsSync(${JSON.stringify(gate)})) { fs.writeFileSync(${JSON.stringify(started)}, ''); await hang(); }`,
       );
       const store = newStore(cacheDir, { ffmpegBin: slow });
       const running = store.prepare(assetFor(source), { profile: 'analysis-v1' });
@@ -1013,13 +1038,15 @@ describe.skipIf(!hasFfmpeg())('audio routes', () => {
       locks: [],
       assets: [asset('a-audio', withAudio), asset('a-silent', silent)],
     };
-    const pm = ProjectManager.initialize({
-      projectDir: path.join(root, 'Proj.kator'),
-      runtimeDir: path.join(root, 'runtime'),
-      metadata,
-      initialFilmHtml:
-        '<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n<section id="a1">\n</section>\n</body>\n</html>\n',
-    });
+    const pm = trackProject(
+      ProjectManager.initialize({
+        projectDir: path.join(root, 'Proj.kator'),
+        runtimeDir: path.join(root, 'runtime'),
+        metadata,
+        initialFilmHtml:
+          '<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n<section id="a1">\n</section>\n</body>\n</html>\n',
+      }),
+    );
     const sm = new SessionManager(pm, { adapters: [new MockProviderAdapter()] });
     const config = createDefaultServerConfig(0);
     const server = await startLocalServer(config, { projectManager: pm, sessionManager: sm });

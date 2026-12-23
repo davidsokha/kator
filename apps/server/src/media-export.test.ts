@@ -425,6 +425,156 @@ describe('Gate 6 — Kator authoritative FFmpeg MP4 export (ADR-G6-01)', () => {
     }
   }, 25_000);
 
+  it('splits an export into numbered files that hold every frame once, or saves nothing', async () => {
+    const dir = makeTempDir('kator-export-split-');
+    const mediaDir = path.join(dir, 'media');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const clip = path.join(mediaDir, 'clip.mp4');
+    synthesizeClip(clip, 5, 440);
+    const before = createHash('sha256').update(fs.readFileSync(clip)).digest('hex');
+    const created = createProjectFromMedia({
+      projectDir: path.join(dir, 'project'),
+      mediaDir,
+      stateDir: path.join(dir, 'state'),
+    });
+    const { filmHtml, metadata } = created.manager.readState();
+    const exportDir = path.join(dir, 'exports');
+    const manager = new MediaExportManager({ exportDir });
+    const start = (splitSec: number) =>
+      manager.startExport({
+        filmHtml,
+        metadata,
+        baseRevision: metadata.activeRevision,
+        outputFilename: 'ep.mp4',
+        splitSec,
+      });
+    /** How many frames the file decodes to. */
+    const frames = (file: string) =>
+      spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:v', '-f', 'framemd5', '-'], {
+        encoding: 'utf8',
+      })
+        .stdout.split('\n')
+        .filter((line) => line && !line.startsWith('#')).length;
+
+    try {
+      const done = await manager.waitForJob(start(2).jobId);
+      expect(done?.status, done?.error).toBe('completed');
+      expect(done?.progress).toBe(1);
+      expect(done?.outputPaths?.map((file) => path.basename(file))).toEqual([
+        'ep - part 01.mp4',
+        'ep - part 02.mp4',
+        'ep - part 03.mp4',
+      ]);
+      expect(done?.outputPath).toBe(done?.outputPaths?.[0]);
+      expect(done!.outputPaths!.map(frames)).toEqual([60, 60, 30]);
+
+      // The picture at the start of part 2 is the source's frame 60, not a repeat of frame 59.
+      const difference = (sourceFrame: number) => {
+        const run = spawnSync(
+          'ffmpeg',
+          [
+            '-i',
+            done!.outputPaths![1]!,
+            '-i',
+            clip,
+            '-lavfi',
+            `[0:v]trim=end_frame=1,setpts=0[a];[1:v]trim=start_frame=${String(sourceFrame)}:end_frame=${String(sourceFrame + 1)},setpts=0[b];[a][b]psnr`,
+            '-f',
+            'null',
+            '-',
+          ],
+          { encoding: 'utf8' },
+        );
+        return Number(/average:([\d.]+)/.exec(run.stderr)?.[1]);
+      };
+      expect(difference(60)).toBeGreaterThan(difference(59));
+      expect(difference(60)).toBeGreaterThan(difference(61));
+
+      // A second split keeps the first one's files.
+      const again = await manager.waitForJob(start(3).jobId);
+      expect(again?.outputPaths?.map((file) => path.basename(file))).toEqual([
+        'ep 2 - part 01.mp4',
+        'ep 2 - part 02.mp4',
+      ]);
+      // A video shorter than one part is a plain export.
+      const short = await manager.waitForJob(start(60).jobId);
+      expect(short?.outputPaths).toBeUndefined();
+      expect(path.basename(short!.outputPath!)).toBe('ep.mp4');
+
+      const saved = fs.readdirSync(exportDir).sort();
+      expect(saved).toHaveLength(6);
+      const running = start(1);
+      while ((manager.getJob(running.jobId)?.currentPart ?? 0) < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      manager.cancel(running.jobId);
+      expect((await manager.waitForJob(running.jobId))?.status).toBe('cancelled');
+      expect(fs.readdirSync(exportDir).sort()).toEqual(saved);
+      expect(createHash('sha256').update(fs.readFileSync(clip)).digest('hex')).toBe(before);
+    } finally {
+      created.manager.close();
+    }
+
+    const config = createDefaultServerConfig(0);
+    const reopened = createProjectFromMedia({
+      projectDir: path.join(dir, 'project-http'),
+      mediaDir,
+      stateDir: path.join(dir, 'state-http'),
+    });
+    const server = await startLocalServer(config, {
+      projectManager: reopened.manager,
+      sessionManager: new SessionManager(reopened.manager, { adapters: [] }),
+    });
+    try {
+      for (const splitSec of [0, -1, '300', 0.5]) {
+        const res = await fetch(
+          `${server.url}/api/projects/${reopened.metadata.projectId}/export`,
+          {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${config.capabilityToken}`,
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({ baseRevision: reopened.metadata.activeRevision, splitSec }),
+          },
+        );
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: 'EXPORT_SPLIT_INVALID' });
+      }
+
+      // Every finished part can be opened with the export's own grant; other numbers find nothing.
+      const api = `${server.url}/api/projects/${reopened.metadata.projectId}/export`;
+      const headers = {
+        authorization: `Bearer ${config.capabilityToken}`,
+        'content-type': 'application/json',
+      };
+      const started = await fetch(api, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ baseRevision: reopened.metadata.activeRevision, splitSec: 3 }),
+      });
+      const { jobId } = (await started.json()) as { jobId: string };
+      let job: { status: string; downloadPath?: string; outputPaths?: string[] };
+      do {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        job = (await (await fetch(`${api}/${jobId}`, { headers })).json()) as typeof job;
+      } while (job.status === 'running');
+      expect(job.outputPaths).toHaveLength(2);
+      const file = `${server.url}${job.downloadPath!}`;
+      for (const [i, saved] of job.outputPaths!.entries()) {
+        const res = await fetch(`${file}&part=${String(i + 1)}`);
+        expect(Buffer.from(await res.arrayBuffer()).equals(fs.readFileSync(saved))).toBe(true);
+      }
+      for (const part of ['0', '3', '-1', 'x']) {
+        expect((await fetch(`${file}&part=${part}`)).status).toBe(404);
+      }
+      expect((await fetch(`${file.split('?')[0]!}?part=1`)).status).toBe(401);
+    } finally {
+      await server.close();
+      reopened.manager.close();
+    }
+  }, 60_000);
+
   it('uses input seeking, range-local composition, trim-before-mask, concat base layer, and software encoder override', async () => {
     const dir = makeTempDir('kator-export-fast-');
     const mediaDir = path.join(dir, 'media');

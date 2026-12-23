@@ -205,7 +205,7 @@ export function probeCodexModelCatalog(input: {
         ? { CODEX_HOME: hostEnv['CODEX_HOME'] }
         : {}),
   };
-  return new Promise((resolve) => {
+  return new Promise<readonly ProviderModelOption[]>((resolve) => {
     let settled = false;
     let buffer = '';
     const finish = (models: readonly ProviderModelOption[]) => {
@@ -272,7 +272,8 @@ export function probeCodexModelCatalog(input: {
         capabilities: { experimentalApi: true },
       },
     });
-  });
+    // Windows throws from spawn, rather than emitting an error, for a file it cannot run.
+  }).catch(() => []);
 }
 
 function probeClaudeVersion(executable: string, env: NodeJS.ProcessEnv): string | undefined {

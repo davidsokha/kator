@@ -112,26 +112,29 @@ describe('@kator/server Phase 0 security boundary', () => {
     fs.mkdirSync(outsideDir);
     fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'secret');
 
+    // Junctions on Windows, where they need no privilege; ordinary links elsewhere.
     // Existing symlink pointing to existing outside directory
-    fs.symlinkSync(outsideDir, path.join(approvedRoot, 'escape-link'));
+    fs.symlinkSync(outsideDir, path.join(approvedRoot, 'escape-link'), 'junction');
     // Dangling symlinks pointing to nonexistent targets outside approvedRoot
     fs.symlinkSync(
       path.join(outsideDir, 'nonexistent-file.mp4'),
       path.join(approvedRoot, 'dangling-file'),
+      'junction',
     );
     fs.symlinkSync(
       path.join(outsideDir, 'nonexistent-dir'),
       path.join(approvedRoot, 'dangling-dir'),
+      'junction',
     );
     // Chained internal symlink -> dangling external symlink
     fs.mkdirSync(path.join(approvedRoot, 'nested'));
-    fs.symlinkSync('../dangling-dir', path.join(approvedRoot, 'nested', 'hop-link'));
+    fs.symlinkSync('../dangling-dir', path.join(approvedRoot, 'nested', 'hop-link'), 'junction');
     // Symlink cycle inside approvedRoot
-    fs.symlinkSync('cycle-b', path.join(approvedRoot, 'cycle-a'));
-    fs.symlinkSync('cycle-a', path.join(approvedRoot, 'cycle-b'));
+    fs.symlinkSync('cycle-b', path.join(approvedRoot, 'cycle-a'), 'junction');
+    fs.symlinkSync('cycle-a', path.join(approvedRoot, 'cycle-b'), 'junction');
     // Valid internal symlink and folder prefixed with '..'
     fs.mkdirSync(path.join(approvedRoot, 'clips'));
-    fs.symlinkSync('clips', path.join(approvedRoot, 'clips-alias'));
+    fs.symlinkSync('clips', path.join(approvedRoot, 'clips-alias'), 'junction');
 
     const allowedFile = resolveContainedPath(approvedRoot, 'clips/clip-01.mp4');
     expect(allowedFile.startsWith(fs.realpathSync(approvedRoot))).toBe(true);

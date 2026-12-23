@@ -74,14 +74,22 @@ describe('dubbing-mixdown (real FFmpeg)', () => {
       cacheKey: 'k1',
     };
 
-    const res = await mixDubbingAudio({
-      cues: [{ cue, wavPath: cuePath }],
-      totalDurationMs: 3000,
-      outputPath: outPath,
-      meBedPath: bedPath,
-    });
-    expect(res.durationMs).toBeGreaterThanOrEqual(2900);
-    expect(res.durationMs).toBeLessThanOrEqual(3100);
+    // FFmpeg 9.1 lost the end of most mixes, but not all, so one run could pass by chance.
+    for (let run = 0; run < 8; run += 1) {
+      const res = await mixDubbingAudio({
+        cues: [{ cue, wavPath: cuePath }],
+        totalDurationMs: 3000,
+        outputPath: outPath,
+        meBedPath: bedPath,
+      });
+      expect(Math.abs(res.durationMs - 3000)).toBeLessThanOrEqual(1);
+      // The bed plays to the end; silence there would mean its last sound was dropped.
+      const end = (await fsp.readFile(outPath)).subarray(-Math.round(44_100 * 0.02) * 4);
+      let peak = 0;
+      for (let at = 0; at < end.length; at += 2)
+        peak = Math.max(peak, Math.abs(end.readInt16LE(at)));
+      expect(peak).toBeGreaterThan(300);
+    }
   });
 
   it('detects silence intervals in a silent WAV', async () => {

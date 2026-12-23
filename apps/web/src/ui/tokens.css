@@ -60,6 +60,8 @@
     var(--kator-surface-control)
   );
   --kator-focus-offset: 2px;
+  /* Form fields: the ring sits on the 1px border, so no gap or second line shows. */
+  --kator-field-focus-offset: -1px;
 
   /* Text & accent */
   --kator-text-primary: #f5f5f5;

@@ -10,6 +10,7 @@ import {
   type StreamInventory,
 } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
+import { closeTrackedProjects, trackProject } from './test-support/tracked-projects.js';
 import {
   MockProviderAdapter,
   ProjectManager,
@@ -710,6 +711,7 @@ describe('StreamInventoryStore cache', () => {
 describe.skipIf(!hasFfmpeg())('stream inventory route', () => {
   const tempDirs: string[] = [];
   afterEach(() => {
+    closeTrackedProjects();
     while (tempDirs.length) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
   });
 
@@ -768,13 +770,15 @@ describe.skipIf(!hasFfmpeg())('stream inventory route', () => {
       locks: [],
       assets: [asset('a-good', goodPath), asset('a-bad', badPath)],
     };
-    const pm = ProjectManager.initialize({
-      projectDir: path.join(root, 'Proj.kator'),
-      runtimeDir: path.join(root, 'runtime'),
-      metadata,
-      initialFilmHtml:
-        '<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n<section id="a1">\n</section>\n</body>\n</html>\n',
-    });
+    const pm = trackProject(
+      ProjectManager.initialize({
+        projectDir: path.join(root, 'Proj.kator'),
+        runtimeDir: path.join(root, 'runtime'),
+        metadata,
+        initialFilmHtml:
+          '<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n<section id="a1">\n</section>\n</body>\n</html>\n',
+      }),
+    );
     const sm = new SessionManager(pm, { adapters: [new MockProviderAdapter()] });
     const config = createDefaultServerConfig(0);
     const server = await startLocalServer(config, { projectManager: pm, sessionManager: sm });

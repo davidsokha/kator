@@ -29,3 +29,37 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+  # Most people run Kator on Windows, so the same tests run there with the FFmpeg Kator ships.
+  windows-tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Fingerprint native pins
+        id: pins
+        run: node scripts/windows-cache-keys.mjs >> $env:GITHUB_OUTPUT
+      - name: Cache tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/runtime-deps/win32-x64/tools/node
+            build/runtime-deps/win32-x64/tools/git
+            build/runtime-deps/win32-x64/tools/ffmpeg
+            build/runtime-deps/win32-x64/tools/onnxruntime
+            build/runtime-deps/win32-x64/tools/sherpaOnnx
+          key: win-x64-v2-tools-${{ steps.pins.outputs.tools }}
+      - name: Prepare pinned runtime tools
+        run: pnpm runtime:tools
+      - name: Put the pinned FFmpeg on PATH
+        run: |
+          $ffmpeg = Get-ChildItem build/runtime-deps/win32-x64/tools/ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ffmpeg) { throw 'The pinned FFmpeg was not prepared' }
+          $ffmpeg.DirectoryName >> $env:GITHUB_PATH
+          & $ffmpeg.FullName -version | Select-Object -First 1
+      - run: pnpm test

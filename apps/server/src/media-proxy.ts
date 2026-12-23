@@ -1834,6 +1834,9 @@ export class MediaProxyManager {
               .join('\n');
             fs.writeFileSync(listPath, `${listContent}\n`, 'utf8');
 
+            // FFmpeg restarts each input at zero, so a late sound needs its delay put back.
+            const delayMs = input.audio?.kind === 'stream' ? (input.audio.delayMs ?? 0) : 0;
+            const audioOffset = delayMs > 0 ? ['-itsoffset', (delayMs / 1000).toFixed(3)] : [];
             const stitchArgs = [
               '-v',
               'error',
@@ -1846,7 +1849,7 @@ export class MediaProxyManager {
               '-i',
               listPath,
               ...(hasAudio
-                ? ['-i', audioPath, '-map', '0:v:0', '-map', '1:a:0']
+                ? [...audioOffset, '-i', audioPath, '-map', '0:v:0', '-map', '1:a:0']
                 : ['-map', '0:v:0']),
               '-c',
               'copy',

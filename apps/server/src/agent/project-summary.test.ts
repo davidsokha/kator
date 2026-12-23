@@ -9,9 +9,11 @@ import { callNativeKatorTool, type NativeTurnState } from './cli-runner.js';
 import type { ProviderTurnContext } from './provider-adapter.js';
 import { buildProjectSummary } from './project-summary.js';
 import { ScopedProjectToolRouter } from './tool-router.js';
+import { closeTrackedProjects, trackProject } from '../test-support/tracked-projects.js';
 
 const tempDirs: string[] = [];
 afterEach(() => {
+  closeTrackedProjects();
   while (tempDirs.length > 0) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
 });
 
@@ -45,15 +47,17 @@ function fixture() {
       },
     ],
   };
-  const pm = ProjectManager.initialize({
-    projectDir: path.join(root, 'Summary.kator'),
-    runtimeDir: path.join(root, 'runtime'),
-    metadata,
-    initialFilmHtml: `<!doctype html><html><head><meta name="viewport" content="width=1920, height=1080"></head><body>
+  const pm = trackProject(
+    ProjectManager.initialize({
+      projectDir: path.join(root, 'Summary.kator'),
+      runtimeDir: path.join(root, 'runtime'),
+      metadata,
+      initialFilmHtml: `<!doctype html><html><head><meta name="viewport" content="width=1920, height=1080"></head><body>
 <section id="v1"><video id="clip-01" src="assets/originals/a.mp4#t=1,5" at="0"></video></section>
 <section id="v2"></section>
 </body></html>`,
-  });
+    }),
+  );
   return { root, pm, router: new ScopedProjectToolRouter(pm) };
 }
 

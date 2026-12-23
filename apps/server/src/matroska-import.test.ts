@@ -3,20 +3,23 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { SUPPORTED_MEDIA, createRationalTime } from '@kator/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SUPPORTED_MEDIA, createRationalTime, rationalTimeToSeconds } from '@kator/core';
 import { createDefaultServerConfig, startLocalServer, SessionManager } from './index.js';
 import {
   AudioSelectionError,
   initialAudioSelection,
-  MATROSKA_AV_START_TOLERANCE_SEC,
   resolvePlaybackAudio,
   resolvePlaybackAudioFromInventory,
   selectionMatches,
 } from './audio-selection.js';
 import { derivableMediaType, mediaTypeForPath } from './media-access.js';
 import { probeFileForImport, scanMediaFolder } from './media-import.js';
-import { buildCompositionFfmpegArgs, buildCompositionRenderPlan } from './media-export.js';
+import {
+  buildCompositionFfmpegArgs,
+  buildCompositionRenderPlan,
+  tryBuildStreamCopyArgs,
+} from './media-export.js';
 import { buildProxyFfmpegArgs, projectMediaManager } from './media-proxy.js';
 import { ProjectManager } from './project/project-manager.js';
 import { createProjectFromMedia } from './project-launch.js';
@@ -32,6 +35,7 @@ function hasFfmpeg(): boolean {
     return false;
   }
 }
+import { closeTrackedProjects, trackProject } from './test-support/tracked-projects.js';
 
 const tempDirs: string[] = [];
 function makeTempDir(prefix: string): string {
@@ -40,6 +44,8 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 afterEach(() => {
+  vi.unstubAllEnvs();
+  closeTrackedProjects();
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -210,7 +216,8 @@ function flashAndBeep(file: string): { flash: number; beep: number } {
       '-f',
       'lavfi',
       '-i',
-      `movie=${file},signalstats`,
+      // Inside a filter, `:` separates options and `\\` escapes, so a Windows path needs both handled.
+      `movie='${file.replaceAll('\\', '/').replaceAll(':', '\\:')}',signalstats`,
       '-show_entries',
       'frame=pts_time:frame_tags=lavfi.signalstats.YAVG',
       '-of',
@@ -227,6 +234,8 @@ function flashAndBeep(file: string): { flash: number; beep: number } {
     'ffmpeg',
     [
       '-hide_banner',
+      // Keep the file's own times: FFmpeg otherwise moves a negative (AAC priming) start to zero.
+      '-copyts',
       '-i',
       file,
       '-map',
@@ -243,6 +252,16 @@ function flashAndBeep(file: string): { flash: number; beep: number } {
   expect(flash).toBeDefined();
   expect(beep).not.toBeNull();
   return { flash: Number(flash![0]), beep: Number(beep![1]) };
+}
+
+/**
+ * How far the proxy and the export may move the sound. FFmpeg before 8.1 states AAC priming as a negative
+ * start and moves the file to zero, so the sound is off by the priming (about 21 ms).
+ * Later versions, which Kator ships, state zero and get no allowance.
+ */
+function statedPrimingSec(inventory: Awaited<ReturnType<typeof probeStreamInventory>>): number {
+  const { start } = inventory.container;
+  return start ? Math.max(0, -rationalTimeToSeconds(start)) : 0;
 }
 
 function makeSyncMatroska(file: string): void {
@@ -276,6 +295,7 @@ function makeSyncMatroska(file: string): void {
 function makeOffsetMatroska(
   file: string,
   offsets: { readonly audioSec?: number; readonly videoSec?: number },
+  durationSec = 3,
 ): void {
   execFileSync(
     'ffmpeg',
@@ -287,12 +307,12 @@ function makeOffsetMatroska(
       '-f',
       'lavfi',
       '-i',
-      "color=black:s=320x240:r=30:d=3,geq=lum='if(gte(T,1),255,0)':cb=128:cr=128",
+      `color=black:s=320x240:r=30:d=${String(durationSec)},geq=lum='if(gte(T,1),255,0)':cb=128:cr=128`,
       ...(offsets.audioSec ? ['-itsoffset', String(offsets.audioSec)] : []),
       '-f',
       'lavfi',
       '-i',
-      "aevalsrc='if(gte(t,1),0.8*sin(2*PI*1000*t),0)':s=48000:d=3",
+      `aevalsrc='if(gte(t,1),0.8*sin(2*PI*1000*t),0)':s=48000:d=${String(durationSec)}`,
       '-c:v',
       'libx264',
       '-pix_fmt',
@@ -519,6 +539,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
     const originalHash = sha256Of(original);
 
     const created = createProjectFromMedia({ projectDir, mediaDir, stateDir });
+    trackProject(created.manager);
     const asset = created.metadata.assets[0]!;
     // The new project registered the container; two audio tracks and no default: no choice yet.
     expect(asset.container).toBe('matroska');
@@ -683,6 +704,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
 
     // Reopening the project keeps the choice, and the original is byte-for-byte unchanged.
     const reopened = ProjectManager.open(projectDir, created.runtimeDir);
+    trackProject(reopened.manager);
     expect(reopened.metadata.assets[0]!.selectedAudioStream).toEqual({
       streamIndex: 2,
       codecName: 'aac',
@@ -695,9 +717,11 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
     const root = makeTempDir('kator-mkv-sync-');
     const source = path.join(root, 'sync.mkv');
     makeSyncMatroska(source);
-    // Matroska keeps AAC priming as a negative audio start; the source really has one.
+    // FFmpeg before 8 reports AAC priming as a negative start; later versions remove it and report
+    // zero. Neither may be read as a late start.
     const inventory = await probeStreamInventory(source, sha256Of(source));
-    expect(Number(inventory.container.start?.ticks)).toBeLessThan(0);
+    expect(inventory.container.start).not.toBeNull();
+    expect(Number(inventory.container.start!.ticks)).toBeLessThanOrEqual(0);
     const reference = flashAndBeep(source);
     expect(reference.flash).toBeCloseTo(1, 3);
 
@@ -712,7 +736,9 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
     const derived = flashAndBeep(proxy);
     // Within a millisecond or so of the source for the picture; the sound is not touched.
     expect(Math.abs(derived.flash - reference.flash)).toBeLessThan(0.005);
-    expect(Math.abs(derived.beep - reference.beep)).toBeLessThan(0.005);
+    expect(Math.abs(derived.beep - reference.beep)).toBeLessThan(
+      0.005 + statedPrimingSec(inventory),
+    );
 
     // A trimmed export from the same file: half a second in, so the flash lands half a second in.
     const mediaDir = path.join(root, 'media');
@@ -723,6 +749,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
       mediaDir,
       stateDir: path.join(root, 'state'),
     });
+    trackProject(created.manager);
     const state = created.manager.readState();
     const clip = state.document.tracks.find((track) => track.id === 'v1')!.clips[0]!;
     await created.manager.applyHumanEdit({
@@ -749,7 +776,9 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
     expect(run.status).toBe(0);
     const out = flashAndBeep(exported);
     expect(Math.abs(out.flash - 0.5)).toBeLessThan(0.02);
-    expect(Math.abs(out.beep - out.flash - (reference.beep - reference.flash))).toBeLessThan(0.02);
+    expect(Math.abs(out.beep - out.flash - (reference.beep - reference.flash))).toBeLessThan(
+      0.005 + statedPrimingSec(inventory),
+    );
   }, 60_000);
 
   it.each([
@@ -761,8 +790,8 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
     ['audio starting before a late picture', { videoSec: 1 }, 'UNSUPPORTED_NONZERO_START_TIME'],
     ['both streams starting late', { audioSec: 1, videoSec: 1 }, 'UNSUPPORTED_NONZERO_START_TIME'],
     [
-      'audio starting 60 ms after the picture',
-      { audioSec: 0.06 },
+      'audio starting 100 ms after the picture',
+      { audioSec: 0.1 },
       'UNSUPPORTED_AUDIO_START_OFFSET',
     ],
     ['a picture starting a frame late', { videoSec: 0.04 }, 'UNSUPPORTED_AUDIO_START_OFFSET'],
@@ -779,6 +808,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
         mediaDir,
         stateDir: path.join(root, 'state'),
       });
+      trackProject(created.manager);
       const asset = created.metadata.assets[0]!;
       // The lone audio stream was selected at import, so nothing about the choice is in question.
       expect(asset.selectedAudioStream).toMatchObject({ streamIndex: 1, codecName: 'aac' });
@@ -840,33 +870,92 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
   );
 
   it.each([
-    ['AAC priming only', 0],
-    ['audio 40 ms after the picture (about 19 ms once priming is counted)', 0.04],
+    ['AAC priming only', 0, 3],
+    ['audio 19 ms after the picture', 0.019, 3],
+    ['audio 40 ms after the picture', 0.04, 3],
+    // Long enough for the proxy to be built in parts and joined.
+    ['audio 40 ms after the picture of a long source', 0.04, 22],
   ])(
-    'accepts %s and exports it within 20 ms of the source, inside the 33.4 ms Gate 6 limit',
-    async (_name, audioSec) => {
+    'accepts %s and keeps the sound in place in the proxy, the export and trims of it',
+    async (_name, audioSec, durationSec) => {
+      vi.stubEnv('KATOR_PROXY_CHUNKS', '2');
       const root = makeTempDir('kator-mkv-boundary-');
       const mediaDir = path.join(root, 'media');
       fs.mkdirSync(mediaDir);
       const source = path.join(mediaDir, 'boundary.mkv');
-      makeOffsetMatroska(source, { audioSec });
-      const reference = flashAndBeep(source);
+      makeOffsetMatroska(source, { audioSec }, durationSec);
+      const gapOf = (file: string) => {
+        const at = flashAndBeep(file);
+        return at.beep - at.flash;
+      };
+      const reference = gapOf(source);
+      expect(Math.abs(reference - audioSec)).toBeLessThan(0.003);
+
+      const inventory = await probeStreamInventory(source, sha256Of(source));
+      const limit = 0.005 + statedPrimingSec(inventory);
+      const audio = resolvePlaybackAudioFromInventory(
+        { container: 'matroska', sha256: sha256Of(source) },
+        inventory,
+      );
+      const { MediaProxyManager } = await import('./media-proxy.js');
+      const proxy = await new MediaProxyManager({ cacheDir: path.join(root, 'cache') }).ensureProxy(
+        {
+          sourcePath: source,
+          fingerprint: sha256Of(source),
+          fps: 30,
+          audio,
+        },
+      );
+      expect(Math.abs(gapOf(proxy) - reference)).toBeLessThan(limit);
+
       const created = createProjectFromMedia({
         projectDir: path.join(root, 'project'),
         mediaDir,
         stateDir: path.join(root, 'state'),
       });
-      const state = created.manager.readState();
-      const plan = await buildCompositionRenderPlan(state.filmHtml, state.metadata);
-      expect(plan.clips[0]).toMatchObject({ hasAudio: true, audioStreamIndex: 1 });
-      const exported = path.join(root, 'boundary.mp4');
-      expect(
-        spawnSync('ffmpeg', buildCompositionFfmpegArgs(plan, exported), { stdio: 'ignore' }).status,
-      ).toBe(0);
-      const out = flashAndBeep(exported);
-      const error = Math.abs(out.beep - out.flash - (reference.beep - reference.flash));
-      expect(error).toBeLessThanOrEqual(MATROSKA_AV_START_TOLERANCE_SEC + 0.002);
-      expect(error).toBeLessThan(0.0334);
+      trackProject(created.manager);
+      const clip = created.manager.readState().document.tracks.find((track) => track.id === 'v1')!
+        .clips[0]!;
+      // From the start, from inside the delay, and from after it.
+      for (const frames of [0, 1, 15]) {
+        const before = created.manager.readState();
+        if (frames > 0) {
+          await created.manager.applyHumanEdit({
+            projectId: before.metadata.projectId,
+            baseRevision: before.metadata.activeRevision,
+            requestId: `trim-${String(frames)}`,
+            actor: 'human',
+            commands: [
+              {
+                kind: 'trim',
+                clipId: clip.id,
+                sourceIn: createRationalTime(String(frames), 30, 1),
+                sourceOut: clip.sourceOut,
+              },
+            ],
+          });
+        }
+        const state = created.manager.readState();
+        const plan = await buildCompositionRenderPlan(state.filmHtml, state.metadata);
+        expect(plan.clips[0]).toMatchObject({ hasAudio: true, audioStreamIndex: 1 });
+        const exported = path.join(root, `export-${String(frames)}.mp4`);
+        const run = (args: readonly string[]) =>
+          expect(spawnSync('ffmpeg', [...args], { stdio: 'ignore' }).status).toBe(0);
+        run(buildCompositionFfmpegArgs(plan, exported));
+        expect(Math.abs(gapOf(exported) - reference)).toBeLessThan(limit);
+        if (frames > 0) continue;
+        // The faster export that copies the picture, with the sound copied and then re-encoded.
+        for (const volume of [undefined, 0.8]) {
+          const clips = plan.clips.map((item) =>
+            volume === undefined ? item : { ...item, volume },
+          );
+          const copied = path.join(root, `copied-${String(volume)}.mp4`);
+          const args = await tryBuildStreamCopyArgs({ ...plan, clips }, copied);
+          expect(args).not.toBeNull();
+          run(args!);
+          expect(Math.abs(gapOf(copied) - reference)).toBeLessThan(limit);
+        }
+      }
     },
     120_000,
   );
@@ -909,6 +998,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
       mediaDir,
       stateDir: path.join(root, 'state'),
     });
+    trackProject(created.manager);
     const asset = created.metadata.assets[0]!;
     expect(asset.container).toBe('matroska');
     expect(asset.selectedAudioStream).toBeUndefined();
@@ -977,6 +1067,7 @@ suite('Matroska import, audio choice and playback (real FFmpeg)', () => {
       mediaDir,
       stateDir: path.join(root, 'state'),
     });
+    trackProject(created.manager);
     expect(created.metadata.assets[0]!.container).toBeUndefined();
     expect(created.metadata.assets[0]!.selectedAudioStream).toBeUndefined();
 
