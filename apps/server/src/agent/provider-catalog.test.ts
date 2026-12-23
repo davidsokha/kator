@@ -1,13 +1,18 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   claudeModelCatalog,
   loadProviderCatalog,
   parseCodexModelList,
   probeCodexModelCatalog,
 } from './provider-catalog.js';
+
+vi.mock('node:child_process', async (original) => {
+  const { withScriptSpawn } = await import('../test-support/script-spawn.js');
+  return withScriptSpawn(await original());
+});
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -131,6 +136,13 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
         reasoningEfforts: [{ id: 'medium', label: 'Medium', description: 'Balanced' }],
       },
     ]);
+  });
+
+  it('offers no models when the installed CLI cannot be started', async () => {
+    const dir = tempDir();
+    const broken = path.join(dir, 'codex.exe');
+    fs.writeFileSync(broken, 'not a program', { mode: 0o755 });
+    expect(await probeCodexModelCatalog({ executable: broken, env: { HOME: dir } })).toEqual([]);
   });
 
   it('builds the catalog only for locally registered providers', async () => {

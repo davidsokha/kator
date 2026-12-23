@@ -12,10 +12,12 @@ import {
   sha256Hex,
   startLocalServer,
 } from './index.js';
+import { closeTrackedProjects, trackProject } from './test-support/tracked-projects.js';
 
 const tempDirs: string[] = [];
 
 afterEach(() => {
+  closeTrackedProjects();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
@@ -66,7 +68,9 @@ function createReviewServerFixture() {
 </body>
 </html>`;
 
-  const pm = ProjectManager.initialize({ projectDir, runtimeDir, metadata, initialFilmHtml });
+  const pm = trackProject(
+    ProjectManager.initialize({ projectDir, runtimeDir, metadata, initialFilmHtml }),
+  );
   return { root, projectDir, runtimeDir, pm };
 }
 

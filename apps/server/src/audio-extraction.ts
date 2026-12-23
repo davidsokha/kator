@@ -269,7 +269,7 @@ export function checkExtractedDuration(input: {
 // FFmpeg execution
 
 function readFfmpegVersion(bin: string): Promise<string | null> {
-  return new Promise((resolve) => {
+  return new Promise<string | null>((resolve) => {
     execFile(
       bin,
       ['-hide_banner', '-version'],
@@ -283,7 +283,8 @@ function readFfmpegVersion(bin: string): Promise<string | null> {
         resolve(match?.[1] ?? null);
       },
     );
-  });
+    // Windows throws here, rather than calling back, for a file it cannot run.
+  }).catch(() => null);
 }
 
 function runFfmpeg(

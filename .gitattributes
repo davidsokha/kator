@@ -1,2 +1,5 @@
 tests/gate-3-harness/*.sh text eol=lf
 /scripts/voxpocket-worker.patch text eol=lf
+# Tests compare these files byte for byte with generated text.
+/tests/gate-3-harness/*.mjs text eol=lf
+/packages/kator-core/src/template-font.ts text eol=lf

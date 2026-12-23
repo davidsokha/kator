@@ -25,9 +25,11 @@ function hasFfmpeg(): boolean {
     return false;
   }
 }
+import { closeTrackedProjects, trackProject } from './test-support/tracked-projects.js';
 
 const tempDirs: string[] = [];
 afterEach(() => {
+  closeTrackedProjects();
   while (tempDirs.length > 0) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
 });
 
@@ -101,13 +103,15 @@ describe.skipIf(!hasFfmpeg())('server waveform peaks', () => {
       locks: [],
       assets: [asset('a-bed', wavPath, 'pcm_s16le', 20), asset('a-pic', silentPath, 'h264', 10)],
     };
-    const pm = ProjectManager.initialize({
-      projectDir: path.join(root, 'Proj.kator'),
-      runtimeDir: path.join(root, 'runtime'),
-      metadata,
-      initialFilmHtml:
-        '<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n<section id="a1">\n</section>\n</body>\n</html>\n',
-    });
+    const pm = trackProject(
+      ProjectManager.initialize({
+        projectDir: path.join(root, 'Proj.kator'),
+        runtimeDir: path.join(root, 'runtime'),
+        metadata,
+        initialFilmHtml:
+          '<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n<section id="a1">\n</section>\n</body>\n</html>\n',
+      }),
+    );
     const sm = new SessionManager(pm, { adapters: [new MockProviderAdapter()] });
     const config = createDefaultServerConfig(0);
     const server = await startLocalServer(config, { projectManager: pm, sessionManager: sm });

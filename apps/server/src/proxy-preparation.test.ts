@@ -374,7 +374,7 @@ describe('media cache profile', () => {
     const projectDir = path.join(root, 'project');
     fs.mkdirSync(path.join(projectDir, 'cache-here'), { recursive: true });
     const link = path.join(root, 'innocent-looking-cache');
-    fs.symlinkSync(path.join(projectDir, 'cache-here'), link);
+    fs.symlinkSync(path.join(projectDir, 'cache-here'), link, 'junction');
     const linked = resolveMediaCacheConfig({
       projectId: 'p1',
       projectDir,
@@ -385,7 +385,7 @@ describe('media cache profile', () => {
     expect(fs.readdirSync(path.join(projectDir, 'cache-here'))).toEqual([]);
     // The project folder reached through a link is still the project folder.
     const projectLink = path.join(root, 'project-link');
-    fs.symlinkSync(projectDir, projectLink);
+    fs.symlinkSync(projectDir, projectLink, 'junction');
     const viaLink = resolveMediaCacheConfig({
       projectId: 'p1',
       projectDir: projectLink,

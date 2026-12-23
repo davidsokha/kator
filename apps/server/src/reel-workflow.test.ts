@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +23,10 @@ const CAPTION = 'ខ្ញុំស្រឡាញ់អ្នកខ្លាំ
 let root: string;
 let media: string;
 let handle: LocalServerHandle;
+
+/** Awkward to quote on every system; Windows does not allow `"` in a name. */
+const EPISODE =
+  process.platform === 'win32' ? "Episode 1 & 'pilot'.mp4" : 'Episode 1 & "pilot".mp4';
 
 function ffmpeg(args: readonly string[]): Buffer {
   return execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-y', ...args], {
@@ -63,19 +67,26 @@ function frameAt(file: string, seconds: number, width: number, height: number) {
 
 /** Mean volume in dB of part of a file. */
 function meanVolume(file: string, start: number, duration: number): number {
-  const out = execFileSync(
-    'sh',
+  const run = spawnSync(
+    'ffmpeg',
     [
-      '-c',
-      'ffmpeg -nostdin -ss "$1" -t "$2" -i "$3" -vn -af volumedetect -f null - 2>&1',
-      'sh',
+      '-nostdin',
+      '-ss',
       String(start),
+      '-t',
       String(duration),
+      '-i',
       file,
+      '-vn',
+      '-af',
+      'volumedetect',
+      '-f',
+      'null',
+      '-',
     ],
     { encoding: 'utf8' },
   );
-  return Number(/mean_volume: (-?[\d.]+) dB/.exec(out)![1]);
+  return Number(/mean_volume: (-?[\d.]+) dB/.exec(run.stderr)![1]);
 }
 
 beforeAll(async () => {
@@ -100,7 +111,7 @@ beforeAll(async () => {
     'yuv420p',
     '-c:a',
     'aac',
-    path.join(media, 'Episode 1 & "pilot".mp4'),
+    path.join(media, EPISODE),
   ]);
   ffmpeg([
     '-f',
@@ -175,13 +186,9 @@ describe('caption renderer', () => {
 describe('media browsing', () => {
   it('lists folders and media only, inside the allowed folders', () => {
     const listing = listFolder(media, [root]);
-    expect(listing.entries.map((e) => e.name)).toEqual([
-      'music',
-      'broken.mp4',
-      'Episode 1 & "pilot".mp4',
-    ]);
+    expect(listing.entries.map((e) => e.name)).toEqual(['music', 'broken.mp4', EPISODE]);
     expect(() => listFolder(os.tmpdir(), [root])).toThrow(/can only browse/);
-    fs.symlinkSync('/etc', path.join(media, 'escape'));
+    fs.symlinkSync(os.tmpdir(), path.join(media, 'escape'), 'junction');
     expect(() => listFolder(path.join(media, 'escape'), [root])).toThrow(/can only browse/);
     fs.unlinkSync(path.join(media, 'escape'));
   });
@@ -204,7 +211,7 @@ describe('short drama to Reel, through the server only', () => {
     const base = `/api/projects/${projectId}`;
     expect(fs.readdirSync(path.join(root, 'projects'))).toEqual(['ភាគ ១- Love-Hate']);
 
-    const episode = path.join(media, 'Episode 1 & "pilot".mp4');
+    const episode = path.join(media, EPISODE);
     const before = fs.readFileSync(episode);
     const voice = path.join(media, 'music', 'voice.wav');
     const imported = await api<{
@@ -396,6 +403,6 @@ describe('short drama to Reel, through the server only', () => {
       `/api/projects/${reopened.body.projectId}`,
     );
     expect(snapshot.body.metadata.assets).toHaveLength(2);
-    expect((await api('/api/library/open', { path: '/etc' })).status).toBe(403);
+    expect((await api('/api/library/open', { path: os.tmpdir() })).status).toBe(403);
   });
 });

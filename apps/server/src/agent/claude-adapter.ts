@@ -116,10 +116,12 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       const mcpBridge = isWindows
         ? (() => {
             const id = randomUUID();
-            return {
-              hostPipe: `\\\\.\\pipe\\kator-mcp-host-${id}`,
-              containerPipe: `\\\\.\\pipe\\kator-mcp-ac-${id}`,
-            };
+            const hostPipe = `\\\\.\\pipe\\kator-mcp-host-${id}`;
+            // Only the sandbox helper opens the container's pipe; without it, connect directly.
+            const containerPipe = sandbox.useOsSandbox
+              ? `\\\\.\\pipe\\kator-mcp-ac-${id}`
+              : hostPipe;
+            return { hostPipe, containerPipe };
           })()
         : undefined;
       mcp = await startKatorMcpSocket(
