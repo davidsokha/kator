@@ -5,6 +5,7 @@ import {
   type EditMode,
   type AuthorizedTurn,
 } from './editor/auto-edit.js';
+import type { SoundLibraryApi } from './editor/SoundLibrary.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   EditCommand,
@@ -13,6 +14,7 @@ import type {
   ProviderCatalogEntry,
   ProviderKind,
   TranslationProviderKind,
+  SoundEffectId,
 } from '@kator/contracts';
 import type { ParsedFilmDocument, ProposalComparison } from '@kator/core';
 import {
@@ -21,6 +23,7 @@ import {
   canApproveProposal,
   validateLoopbackServerUrl,
   type LibraryResponse,
+  type MediaImportResponse,
   type MediaImportProgress,
   type MediaUploadProgress,
   type ProjectSnapshotResponse,
@@ -84,7 +87,12 @@ import {
   type ProjectState,
   type QueuedEdit,
 } from './editor/optimistic-edit.js';
-import { describeEditError, planPlaceImported, type PlannedEdit } from './editor/edit-planning.js';
+import {
+  describeEditError,
+  planPlaceImported,
+  planPlaceMedia,
+  type PlannedEdit,
+} from './editor/edit-planning.js';
 import {
   buildLocalMediaWorkspaceView,
   isLocalFixtureRequested,
@@ -1138,31 +1146,29 @@ export function App() {
     return outcome;
   }
 
-  /** Makes a picture of a video frame, then cuts it into the timeline as one undoable edit. */
-  async function handleFreezeFrame(request: FreezeFrameRequest): Promise<void> {
+  /** Registers one file Kator made or brought, and returns the project with it and its media ID. */
+  async function addKatorMedia(
+    add: (metadata: ProjectMetadata) => Promise<MediaImportResponse>,
+    failure: string,
+  ): Promise<{ readonly view: WorkspaceProjectView; readonly mediaId: string }> {
     if (!client || !projectSnap) throw new Error('Open a project first.');
     const { metadata } = await settledProject(projectSnap.metadata.projectId);
     let view: WorkspaceProjectView | null = null;
-    let stillId: string | undefined;
+    let mediaId: string | undefined;
     mutationInFlightRef.current = true;
     try {
-      const taken = await client.takeStillFrame(
-        metadata.projectId,
-        metadata.activeRevision,
-        request.mediaId,
-        request.atSeconds,
-      );
-      stillId = [...taken.importedIds, ...taken.relinkedIds, ...taken.existingIds][0];
-      if (taken.result) {
+      const added = await add(metadata);
+      mediaId = [...added.importedIds, ...added.relinkedIds, ...added.existingIds][0];
+      if (added.result) {
         // The timeline is unchanged, so steps that undo by restoring still apply to it.
         const stateId = historyStateId(metadata.activeRevision);
         acceptedHistoryState.current = {
-          revision: taken.result.metadata.activeRevision,
+          revision: added.result.metadata.activeRevision,
           stateId,
         };
-        showProjectState(taken.result.metadata, taken.result.document);
+        showProjectState(added.result.metadata, added.result.document);
       }
-      const state = taken.result ?? displayRef.current;
+      const state = added.result ?? displayRef.current;
       if (state) {
         view = projectSnapshotToWorkspaceView({
           metadata: state.metadata,
@@ -1172,8 +1178,29 @@ export function App() {
     } finally {
       mutationInFlightRef.current = false;
     }
-    if (!view || !stillId) throw new Error('That frame could not be read.');
-    const plan = planFreezeFrame(view, request, stillId);
+    if (!view || !mediaId) throw new Error(failure);
+    return { view, mediaId };
+  }
+
+  /** Makes a picture of a video frame, then cuts it into the timeline as one undoable edit. */
+  async function handleFreezeFrame(request: FreezeFrameRequest): Promise<void> {
+    const { view, mediaId } = await addKatorMedia(
+      ({ projectId, activeRevision }) =>
+        client!.takeStillFrame(projectId, activeRevision, request.mediaId, request.atSeconds),
+      'That frame could not be read.',
+    );
+    const plan = planFreezeFrame(view, request, mediaId);
+    if (!plan.ok) throw new Error(plan.reason);
+    enqueueEdit(plan.commands, 'edit');
+  }
+
+  /** Adds a sound effect to the project's media, then places it at `frame` as one undoable edit. */
+  async function handleAddSound(soundId: SoundEffectId, frame: number): Promise<void> {
+    const { view, mediaId } = await addKatorMedia(
+      ({ projectId, activeRevision }) => client!.addSoundEffect(projectId, activeRevision, soundId),
+      'That sound could not be added.',
+    );
+    const plan = planPlaceMedia(view, mediaId, frame);
     if (!plan.ok) throw new Error(plan.reason);
     enqueueEdit(plan.commands, 'edit');
   }
@@ -1740,6 +1767,19 @@ export function App() {
   const stableFreezeFrame = useCallback(
     (request: FreezeFrameRequest) => freezeFrameRef.current(request),
     [],
+  );
+  const projectSnapId = projectSnap?.metadata.projectId;
+  const addSoundRef = useRef(handleAddSound);
+  addSoundRef.current = handleAddSound;
+  const soundLibrary = useMemo<SoundLibraryApi | undefined>(
+    () =>
+      client && projectSnapId
+        ? {
+            load: (soundId) => client.fetchSoundEffect(projectSnapId, soundId),
+            add: (soundId, frame) => addSoundRef.current(soundId, frame),
+          }
+        : undefined,
+    [client, projectSnapId],
   );
   const stableUndo = useCallback(() => latestHandlersRef.current.handleUndo(), []);
   const stableRedo = useCallback(() => latestHandlersRef.current.handleRedo(), []);
@@ -2393,6 +2433,7 @@ export function App() {
       onRedo={stableRedo}
       onSubmitEdit={stableSubmitEdit}
       onFreezeFrame={client ? stableFreezeFrame : undefined}
+      soundLibrary={soundLibrary}
       editingDisabled={!client || !projectSnap || hasUnreconciled}
       editError={editError ?? (hasUnreconciled ? t('shell.editingPausedRecovery') : null)}
       serverStatusLabel={

@@ -19,6 +19,7 @@ import {
   type OcrRegion,
   type RationalTime,
   type TranslationProviderKind,
+  type SoundEffectId,
 } from '@kator/contracts';
 import {
   compareRationalTime,
@@ -154,6 +155,7 @@ import {
   type MediaParts,
   type SourceRange,
 } from './edit-planning.js';
+import type { SoundLibraryApi } from './SoundLibrary.js';
 import { BeatMarkersDialog } from './BeatMarkersDialog.js';
 import { markerAt, nextMarkerFrame, planAddMarker } from './marker-planning.js';
 import { chooseFreezeFrame } from './ripple-planning.js';
@@ -207,6 +209,7 @@ export interface EditorShellProps {
   readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
   /** Makes a picture of a video frame and holds it on the timeline. Rejects with the reason. */
   readonly onFreezeFrame?: ((request: FreezeFrameRequest) => Promise<void>) | undefined;
+  readonly soundLibrary?: SoundLibraryApi | undefined;
   /** True while edits cannot be sent (no connection, an edit pending, recovery needed). */
   readonly editingDisabled?: boolean | undefined;
   /** The server's answer to the last refused edit, shown on the timeline. */
@@ -852,6 +855,7 @@ export function EditorShell({
   onRedo,
   onSubmitEdit,
   onFreezeFrame,
+  soundLibrary,
   editingDisabled = false,
   editError = null,
   exportState,
@@ -1702,6 +1706,18 @@ export function EditorShell({
     onSubmitEdit: canSubmitEdits ? submitEdit : undefined,
     onNotice: setEditNotice,
   });
+  const handleAddSound = useCallback(
+    async (soundId: SoundEffectId) => {
+      if (!project || !soundLibrary) return;
+      setEditNotice(null);
+      try {
+        await soundLibrary.add(soundId, toFrames(playheadRef.current, project));
+      } catch (error) {
+        setEditNotice(describeEditError(error instanceof Error ? error.message : String(error)));
+      }
+    },
+    [project, soundLibrary],
+  );
   const handleInsertMediaById = useCallback(
     (mediaId: string, parts: MediaParts = 'both', range?: SourceRange) => {
       if (!project || !canSubmitEdits) return;
@@ -2587,6 +2603,8 @@ export function EditorShell({
                     onSelectMedia={handleSelectMedia}
                     onClearSelection={handleClearSelection}
                     onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
+                    soundLibrary={soundLibrary}
+                    onAddSound={canSubmitEdits && soundLibrary ? handleAddSound : undefined}
                     onPreviewMedia={previewProject ? undefined : handlePreviewMedia}
                     onMediaPointerDown={
                       canSubmitEdits ? mediaTimelineDrag.onMediaPointerDown : undefined

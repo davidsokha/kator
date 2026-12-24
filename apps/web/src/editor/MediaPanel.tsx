@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import type { SoundEffectId } from '@kator/contracts';
 import { useI18n } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
@@ -58,6 +59,7 @@ import {
   type AssetCategoryId,
   type AssetScopeId,
 } from './asset-library.js';
+import { SoundLibrary, type SoundLibraryApi } from './SoundLibrary.js';
 import { canInsertPart, type MediaParts } from './edit-planning.js';
 import type {
   MediaItemView,
@@ -87,6 +89,8 @@ export interface MediaPanelProps {
   /** Starts pointer-driven dragging from a media card to the timeline. */
   readonly onMediaPointerDown?:
     ((mediaId: string, event: ReactPointerEvent<HTMLButtonElement>) => void) | undefined;
+  readonly soundLibrary?: SoundLibraryApi | undefined;
+  readonly onAddSound?: ((soundId: SoundEffectId) => Promise<void>) | undefined;
   /** Opens the import dialog. */
   readonly onImport?: (() => void) | undefined;
 }
@@ -236,6 +240,8 @@ export const MediaPanel = memo(function MediaPanel({
   onInsertMedia,
   onPreviewMedia,
   onMediaPointerDown,
+  soundLibrary,
+  onAddSound,
   onImport,
 }: MediaPanelProps) {
   const { t } = useI18n();
@@ -330,6 +336,10 @@ export const MediaPanel = memo(function MediaPanel({
     setFavorites(next);
     saveFavoriteMediaIds(projectId, next);
   }
+
+  const showsSounds = Boolean(
+    project && soundLibrary && category === 'sounds' && scope !== 'import',
+  );
 
   let emptyState: ReactNode = null;
   if (!project) {
@@ -539,29 +549,31 @@ export const MediaPanel = memo(function MediaPanel({
                 },
               ]}
             />
-            <Segmented
-              ariaLabel={t('media.viewAria')}
-              size="sm"
-              fit="content"
-              value={viewMode}
-              options={[
-                {
-                  value: 'grid',
-                  label: '',
-                  ariaLabel: t('media.gridView'),
-                  title: t('media.gridViewTitle'),
-                  icon: <LayoutGridIcon size={16} />,
-                },
-                {
-                  value: 'list',
-                  label: '',
-                  ariaLabel: t('media.listView'),
-                  title: t('media.listViewTitle'),
-                  icon: <ListIcon size={16} />,
-                },
-              ]}
-              onChange={onViewModeChange}
-            />
+            {showsSounds ? null : (
+              <Segmented
+                ariaLabel={t('media.viewAria')}
+                size="sm"
+                fit="content"
+                value={viewMode}
+                options={[
+                  {
+                    value: 'grid',
+                    label: '',
+                    ariaLabel: t('media.gridView'),
+                    title: t('media.gridViewTitle'),
+                    icon: <LayoutGridIcon size={16} />,
+                  },
+                  {
+                    value: 'list',
+                    label: '',
+                    ariaLabel: t('media.listView'),
+                    title: t('media.listViewTitle'),
+                    icon: <ListIcon size={16} />,
+                  },
+                ]}
+                onChange={onViewModeChange}
+              />
+            )}
           </div>
 
           <ContextMenuGroup<
@@ -654,7 +666,15 @@ export const MediaPanel = memo(function MediaPanel({
                   }
                 }}
               >
-                {emptyState ??
+                {showsSounds && soundLibrary ? (
+                  <SoundLibrary
+                    load={soundLibrary.load}
+                    query={searchQuery}
+                    favoritesOnly={scope === 'favorites'}
+                    onAdd={onAddSound}
+                  />
+                ) : (
+                  (emptyState ??
                   (project ? (
                     <div
                       className={`kator-media-items kator-media-items--${viewMode}`}
@@ -846,7 +866,8 @@ export const MediaPanel = memo(function MediaPanel({
                         );
                       })}
                     </div>
-                  ) : null)}
+                  ) : null))
+                )}
               </div>
             </ContextMenuTrigger>
           </ContextMenuGroup>

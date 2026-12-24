@@ -505,6 +505,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Named markers on the timeline ruler.',
   },
   {
+    name: 'SoundLibrary',
+    displayName: 'SoundLibrary',
+    source: 'apps/web/src/editor/SoundLibrary.tsx',
+    group: 'media',
+    summary: 'Built-in sound effects to play, star and place at the playhead.',
+  },
+  {
     name: 'BeatMarkersDialog',
     displayName: 'BeatMarkersDialog',
     source: 'apps/web/src/editor/BeatMarkersDialog.tsx',
