@@ -17,10 +17,10 @@ import {
   DarkThemeIcon,
   InfoIcon,
   LightThemeIcon,
-  ProviderIcon,
   SlidersIcon,
   SystemThemeIcon,
   TerminalIcon,
+  TranslateIcon,
 } from '../ui/icons.js';
 import {
   Button,
@@ -40,7 +40,12 @@ import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 import { UpdateSettings } from './UpdateSettings.js';
 import { UploadsSettings, type UploadsApi } from './UploadsSettings.js';
-import { PROVIDER_SUMMARY_KEYS } from './provider-guidance.js';
+import {
+  ProviderCheck,
+  ProviderList,
+  useProviderAccounts,
+  type ProviderAccountsApi,
+} from './ProviderList.js';
 
 export type { UploadsApi };
 
@@ -120,7 +125,16 @@ export interface AgentSettingsConfig {
   readonly modelOptions?: readonly ProviderModelOption[] | undefined;
   readonly reasoningEffort?: string | undefined;
   readonly reasoningOptions?: readonly ProviderReasoningOption[] | undefined;
+  /** The providers that are turned on. */
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
+  /** Every provider found on this computer, including those turned off. */
+  readonly installedProviders?: readonly SelectOption<ProviderKind>[] | undefined;
+  /** Every provider Kator supports, with its name. */
+  readonly knownProviders?: readonly SelectOption<ProviderKind>[] | undefined;
+  readonly disabledProviders?: readonly ProviderKind[] | undefined;
+  readonly accountsApi?: ProviderAccountsApi | undefined;
+  readonly onProviderEnabledChange?:
+    ((provider: ProviderKind, enabled: boolean) => void) | undefined;
   /** A project is open and its snapshot is loaded. */
   readonly connected: boolean;
   /** The local server answered; it may still have no project open. */
@@ -419,12 +433,32 @@ export function SettingsDialog({
     items[nextIndex]?.focus();
   }
 
-  const connectionLabel = agentSettings?.connected
-    ? t('settings.agents.connected')
-    : agentSettings?.serverReachable
-      ? t('settings.server.noProjectStatus')
-      : t('settings.server.notConnected');
   const provider = agentSettings?.provider ?? null;
+  const installedProviders =
+    agentSettings?.installedProviders ?? agentSettings?.providerOptions ?? [];
+  const accountsState = useProviderAccounts(
+    agentSettings?.accountsApi,
+    open && displayedSection === 'agents',
+  );
+  // A CLI that is installed but signed out is listed too, so the person can sign in here.
+  const providerRows = (agentSettings?.knownProviders ?? installedProviders).filter(
+    (option) =>
+      installedProviders.some((entry) => entry.value === option.value) ||
+      accountsState.accounts?.some((entry) => entry.provider === option.value),
+  );
+  const isMissing = (kind: ProviderKind) =>
+    accountsState.accounts?.some((entry) => entry.provider === kind && entry.install !== null) ??
+    false;
+  const providerGroups = [
+    {
+      title: t('settings.providers.installedGroup'),
+      rows: providerRows.filter((option) => !isMissing(option.value)),
+    },
+    {
+      title: t('settings.providers.notInstalledGroup'),
+      rows: providerRows.filter((option) => isMissing(option.value)),
+    },
+  ].filter((group) => group.rows.length > 0);
   const agentLocked = Boolean(agentSettings?.busyReason);
 
   return (
@@ -606,75 +640,39 @@ export function SettingsDialog({
                   <h3 id="kator-settings-agents" className="kator-settings__section-title">
                     {t('settings.section.providers')}
                   </h3>
-                  <StatusBadge
-                    tone={agentSettings.connected ? 'success' : 'neutral'}
-                    label={connectionLabel}
-                  />
+                  {agentSettings.accountsApi ? <ProviderCheck state={accountsState} /> : null}
                 </div>
-                {!agentSettings.connected ? (
-                  <p className="kator-settings__hint">{t('settings.providers.openProject')}</p>
-                ) : agentSettings.providerOptions.length > 0 && provider ? (
+                {providerRows.length > 0 ? (
                   <>
-                    <div className="kator-settings__group">
-                      <h4 className="kator-settings__group-title">
-                        {t('settings.providers.agentGroup')}
-                      </h4>
-                      <div
-                        className="kator-provider-list"
-                        role="radiogroup"
-                        aria-label={t('agent.providerAria')}
-                      >
-                        {agentSettings.providerOptions.map((option) => {
-                          const isActive = option.value === provider;
-                          return (
-                            <div
-                              key={option.value}
-                              className="kator-provider-row"
-                              data-active={isActive ? 'true' : undefined}
-                            >
-                              <span className="kator-provider-row__icon" aria-hidden="true">
-                                <ProviderIcon provider={option.value} size={18} />
-                              </span>
-                              <div className="kator-provider-row__copy">
-                                <div className="kator-provider-row__title">
-                                  <span className="kator-settings__row-label">{option.label}</span>
-                                  {isActive ? (
-                                    <StatusBadge
-                                      tone="success"
-                                      icon={<CheckIcon size={12} />}
-                                      label={t('settings.providers.active')}
-                                    />
-                                  ) : null}
-                                </div>
-                                <span className="kator-provider-row__summary">
-                                  {t(PROVIDER_SUMMARY_KEYS[option.value])}
-                                </span>
-                              </div>
-                              <Button
-                                size="sm"
-                                variant={isActive ? 'secondary' : 'ghost'}
-                                role="radio"
-                                aria-checked={isActive}
-                                disabled={agentLocked || isActive}
-                                onClick={() => agentSettings.onProviderChange?.(option.value)}
-                              >
-                                {isActive
-                                  ? t('settings.providers.active')
-                                  : t('settings.providers.selectBtn')}
-                              </Button>
-                            </div>
-                          );
-                        })}
+                    {providerGroups.map((group) => (
+                      <div key={group.title} className="kator-settings__group">
+                        <h4 className="kator-settings__group-title">{group.title}</h4>
+                        <ProviderList
+                          label={group.title}
+                          providers={group.rows}
+                          state={accountsState}
+                          disabledProviders={agentSettings.disabledProviders ?? []}
+                          locked={agentLocked}
+                          onEnabledChange={agentSettings.onProviderEnabledChange}
+                        />
                       </div>
-                    </div>
-                    {agentSettings.onProviderChange && agentSettings.onModelChange && (
+                    ))}
+                    {installedProviders.length > 0 && !provider ? (
+                      <p className="kator-settings__hint">{t('agent.allProvidersOffDesc')}</p>
+                    ) : null}
+                    {provider && agentSettings.onProviderChange && agentSettings.onModelChange && (
                       <div className="kator-settings__group">
                         <h4 className="kator-settings__group-title">
                           {t('settings.providers.defaults')}
                         </h4>
                         <div className="kator-settings__row">
-                          <span className="kator-settings__row-label">
-                            {t('settings.providers.agentGroup')}
+                          <span className="kator-settings__row-heading">
+                            <span className="kator-provider-row__icon" aria-hidden="true">
+                              <TerminalIcon size={18} />
+                            </span>
+                            <span className="kator-settings__row-label">
+                              {t('settings.providers.agentGroup')}
+                            </span>
                           </span>
                           <ModelPicker
                             provider={provider}
@@ -686,36 +684,70 @@ export function SettingsDialog({
                             onModelChange={agentSettings.onModelChange}
                             onReasoningChange={agentSettings.onReasoningChange}
                             isRunning={agentLocked}
+                            settingsRow
                           />
                         </div>
-                        {translationPicker && (
+                        {translationPicker ? (
                           <div className="kator-settings__row">
-                            <span className="kator-settings__row-label">
-                              {t('settings.providers.translation')}
+                            <span className="kator-settings__row-heading">
+                              <span className="kator-provider-row__icon" aria-hidden="true">
+                                <TranslateIcon size={18} />
+                              </span>
+                              <span className="kator-settings__row-label">
+                                {t('settings.providers.translation')}
+                              </span>
                             </span>
                             <ModelPicker
                               {...translationPicker}
                               isRunning={agentLocked}
-                              hint={t('settings.providers.translationHint')}
+                              settingsRow
+                              hint={[
+                                t('settings.providers.translationHint', {
+                                  destination: translationPicker.destination,
+                                }),
+                                translationPicker.mayTrain
+                                  ? t('settings.providers.translationFree')
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' ')}
                             />
                           </div>
+                        ) : (
+                          <div className="kator-settings__row">
+                            <span className="kator-settings__row-heading">
+                              <span className="kator-provider-row__icon" aria-hidden="true">
+                                <TranslateIcon size={18} />
+                              </span>
+                              <span className="kator-settings__row-label">
+                                {t('settings.providers.translation')}
+                              </span>
+                            </span>
+                            <span className="kator-muted">
+                              {t('settings.providers.translationNeeds')}
+                            </span>
+                          </div>
                         )}
-                        <p className="kator-settings__hint">
-                          {t('settings.providers.defaultsHint')}
-                        </p>
                       </div>
                     )}
                     {agentSettings.busyReason ? (
                       <Notice tone="warning">{agentSettings.busyReason}</Notice>
                     ) : null}
                   </>
+                ) : !agentSettings.connected ? (
+                  <p className="kator-settings__hint">
+                    {t(
+                      agentSettings.serverReachable
+                        ? 'settings.providers.openProject'
+                        : 'settings.server.notAnswering',
+                    )}
+                  </p>
                 ) : (
                   <div className="kator-settings__group">
                     <h4 className="kator-settings__group-title">
                       {t('settings.providers.noneTitle')}
                     </h4>
                     <p className="kator-settings__hint">{t('settings.providers.noneInstall')}</p>
-                    <p className="kator-settings__hint">{t('settings.providers.noneSignIn')}</p>
                   </div>
                 )}
               </section>

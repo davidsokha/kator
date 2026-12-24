@@ -110,6 +110,25 @@ describe('SettingsDialog in EditorShell', () => {
     expect(within(dialog).getByText('Settings')).toBeTruthy();
   });
 
+  it('says on Providers when the local server does not answer', () => {
+    render(
+      <EditorShell
+        agentSettings={{
+          serverUrl: 'http://127.0.0.1:4173',
+          provider: null,
+          model: '',
+          providerOptions: [],
+          connected: false,
+          serverReachable: false,
+          busyReason: null,
+        }}
+        requestedSettings={{ section: 'agents', seq: 1 }}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).getByText(/local server is not answering/)).toBeTruthy();
+  });
+
   it('asks for a project on Providers and never for a server address or token', () => {
     const agentSettings: AgentSettingsConfig = {
       serverUrl: 'http://127.0.0.1:4173',
@@ -128,7 +147,6 @@ describe('SettingsDialog in EditorShell', () => {
     );
 
     const dialog = screen.getByRole('dialog', { hidden: true });
-    expect(within(dialog).getByText('No project open')).toBeTruthy();
     expect(
       within(dialog).getByText(
         'Open a project to choose the provider and model its agent will use.',
@@ -162,7 +180,7 @@ describe('SettingsDialog in EditorShell', () => {
     expect(within(dialog).getByText('No provider available')).toBeTruthy();
     expect(
       within(dialog).getByText(
-        'Kator did not find a signed-in Claude Code or Codex CLI that it can run on this computer. Install one and sign in with its own login, then restart Kator.',
+        'Kator cannot run providers safely on this computer. On Linux, install bubblewrap, then restart Kator.',
       ),
     ).toBeTruthy();
     expect(
@@ -195,6 +213,28 @@ describe('SettingsDialog in EditorShell', () => {
     expect(within(dialog).queryByRole('button', { hidden: true, name: 'Server' })).toBeNull();
     expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
     expect(within(dialog).queryByRole('combobox', { hidden: true })).toBeNull();
+  });
+
+  it('keeps the Translation row and says what it needs when no provider can translate', () => {
+    render(
+      <EditorShell
+        initialProject={PROJECT}
+        agentSettings={{
+          serverUrl: 'http://127.0.0.1:4173',
+          provider: 'antigravity',
+          model: 'agent-only',
+          providerOptions: [{ value: 'antigravity', label: 'Antigravity' }],
+          connected: true,
+          serverReachable: true,
+          busyReason: null,
+          onProviderChange: vi.fn(),
+          onModelChange: vi.fn(),
+        }}
+        translationCatalog={[{ provider: 'antigravity', models: [] }]}
+        requestedSettings={{ section: 'agents', seq: 1 }}
+      />,
+    );
+    expect(screen.getByText('Needs Codex, Claude or OpenCode')).toBeTruthy();
   });
 
   it('remembers the translation model across projects independently from Agent', async () => {
@@ -258,20 +298,21 @@ describe('SettingsDialog in EditorShell', () => {
     ).toBeTruthy();
     expect(screen.getByRole('button', { hidden: true, name: /Model: agent-only/ })).toBeTruthy();
   });
-  it('switches providers from the list and blocks changes while busy', () => {
+  it('switches providers from the default model picker and blocks changes while busy', () => {
     const onProviderChange = vi.fn();
     const agentSettings: AgentSettingsConfig = {
       serverUrl: 'http://127.0.0.1:4173',
       provider: 'claude',
       model: 'claude-opus-5-5',
       providerOptions: [
-        { value: 'claude', label: 'Claude Code CLI' },
-        { value: 'codex', label: 'Codex CLI' },
+        { value: 'claude', label: 'Claude Code' },
+        { value: 'codex', label: 'Codex' },
       ],
       connected: true,
       serverReachable: true,
       busyReason: null,
       onProviderChange,
+      onModelChange: vi.fn(),
     };
     const { rerender } = render(
       <EditorShell
@@ -285,8 +326,10 @@ describe('SettingsDialog in EditorShell', () => {
     expect(within(dialog).queryByRole('textbox', { hidden: true, name: 'Model' })).toBeNull();
     expect(within(dialog).queryByRole('combobox', { hidden: true, name: 'Reasoning' })).toBeNull();
 
-    const useButton = within(dialog).getByRole('radio', { hidden: true, name: 'Use' });
-    fireEvent.click(useButton);
+    const picker = () =>
+      within(dialog).getByRole('button', { hidden: true, name: 'Model: claude-opus-5-5' });
+    fireEvent.click(picker());
+    fireEvent.click(screen.getByRole('button', { hidden: true, name: 'Codex' }));
     expect(onProviderChange).toHaveBeenCalledWith('codex');
 
     rerender(
@@ -296,8 +339,55 @@ describe('SettingsDialog in EditorShell', () => {
         requestedSettings={{ section: 'agents', seq: 2 }}
       />,
     );
-    expect((useButton as HTMLButtonElement).disabled).toBe(true);
+    expect((picker() as HTMLButtonElement).disabled).toBe(true);
     expect(within(dialog).getByText('Turn in progress.')).toBeTruthy();
+  });
+
+  it('turns providers on and off and keeps disabled ones listed', () => {
+    const onProviderEnabledChange = vi.fn();
+    const claude = { value: 'claude' as const, label: 'Claude Code' };
+    const codex = { value: 'codex' as const, label: 'Codex' };
+    const agentSettings: AgentSettingsConfig = {
+      serverUrl: 'http://127.0.0.1:4173',
+      provider: 'claude',
+      model: '',
+      providerOptions: [claude],
+      installedProviders: [codex, claude],
+      disabledProviders: ['codex'],
+      connected: true,
+      serverReachable: true,
+      busyReason: null,
+      onProviderEnabledChange,
+    };
+    const view = (settings: AgentSettingsConfig) => (
+      <EditorShell
+        initialProject={PROJECT}
+        agentSettings={settings}
+        requestedSettings={{ section: 'agents', seq: 1 }}
+      />
+    );
+    const { rerender } = render(view(agentSettings));
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    const toggle = (name: string) =>
+      within(dialog).getByRole('switch', { hidden: true, name: `Enable ${name}` });
+
+    expect(toggle('Codex').getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle('Codex'));
+    expect(onProviderEnabledChange).toHaveBeenLastCalledWith('codex', true);
+    fireEvent.click(toggle('Claude Code'));
+    expect(onProviderEnabledChange).toHaveBeenLastCalledWith('claude', false);
+
+    // With every provider off, the list stays so one can be turned on again.
+    rerender(
+      view({
+        ...agentSettings,
+        provider: null,
+        providerOptions: [],
+        disabledProviders: ['codex', 'claude'],
+      }),
+    );
+    expect(toggle('Claude Code').getAttribute('aria-checked')).toBe('false');
+    expect(within(dialog).getByText(/Turn on a provider in Settings/)).toBeTruthy();
   });
 
   it('switches UI language to Khmer, persists local preference, and supports bilingual settings search', () => {

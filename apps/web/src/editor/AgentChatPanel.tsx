@@ -116,6 +116,8 @@ export interface AgentChatPanelProps {
   readonly pendingPermission?: PendingPermissionRequest | null | undefined;
   readonly onResolvePermission?: ((permissionId: string, approved: boolean) => void) | undefined;
   readonly providerOptions: readonly SelectOption<ProviderKind>[];
+  /** Providers are installed, but the person turned all of them off in Settings. */
+  readonly allProvidersDisabled?: boolean | undefined;
   readonly provider: ProviderKind | null;
   readonly model: string;
   /** Model choices and reasoning levels reported by the server for this provider. */
@@ -437,6 +439,7 @@ export function AgentChatPanel({
   onNewChat,
   onReviewProposal,
   onRejectProposal,
+  allProvidersDisabled,
 }: AgentChatPanelProps) {
   const { locale, t, tPlural } = useI18n();
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -580,7 +583,11 @@ export function AgentChatPanel({
             {connectionReady ? (
               <>
                 <h2 className="kator-chat-empty__title">
-                  {provider ? t('agent.emptyTitle') : t('agent.noProviders')}
+                  {provider
+                    ? t('agent.emptyTitle')
+                    : allProvidersDisabled
+                      ? t('agent.allProvidersOff')
+                      : t('agent.noProviders')}
                 </h2>
                 {provider ? (
                   <>
@@ -604,7 +611,11 @@ export function AgentChatPanel({
                   </>
                 ) : (
                   <>
-                    <p>{t('agent.noSignedInCli')}</p>
+                    <p>
+                      {t(
+                        allProvidersDisabled ? 'agent.allProvidersOffDesc' : 'agent.noSignedInCli',
+                      )}
+                    </p>
                     {onOpenAgentSettings ? (
                       <Button size="sm" variant="secondary" onClick={onOpenAgentSettings}>
                         {t('agent.providerSettings')}
@@ -887,6 +898,7 @@ export function AgentChatPanel({
 
 export function ModelPicker({
   provider,
+  settingsRow = false,
   isRunning,
   hint,
   providerOptions,
@@ -907,7 +919,13 @@ export function ModelPicker({
   | 'onModelChange'
   | 'onReasoningChange'
   | 'onOpenAgentSettings'
-> & { provider: ProviderKind; isRunning: boolean; hint?: string }) {
+> & {
+  provider: ProviderKind;
+  isRunning: boolean;
+  hint?: string;
+  /** Shown as a settings row value, with the same arrow as the rows around it. */
+  settingsRow?: boolean;
+}) {
   const { t } = useI18n();
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [modelDraft, setModelDraft] = useState(model);
@@ -989,7 +1007,11 @@ export function ModelPicker({
             {hasCatalog && activeReasoningLabel ? (
               <span className="kator-chat-model__reasoning">{activeReasoningLabel}</span>
             ) : null}
-            {hint ? <ChevronDownIcon size={12} /> : null}
+            {settingsRow ? (
+              <ChevronDownIcon size={16} className="kator-chat-model__chevron" />
+            ) : hint ? (
+              <ChevronDownIcon size={12} />
+            ) : null}
           </>
         }
         triggerAriaLabel={modelTriggerAriaLabel}
@@ -1004,7 +1026,7 @@ export function ModelPicker({
         }
         triggerVariant="ghost"
         triggerSize="sm"
-        triggerClassName={`kator-chat-model${model ? ' kator-chat-model--set' : ''}`}
+        triggerClassName={`kator-chat-model${model ? ' kator-chat-model--set' : ''}${settingsRow ? ' kator-chat-model--row' : ''}`}
         triggerDisabled={isRunning}
         width={hasCatalog ? 540 : 340}
         align="end"

@@ -172,6 +172,15 @@ function findNodePackageRoot(realScriptPath: string): { pkgRoot: string; relEntr
   return { pkgRoot, relEntry };
 }
 
+/** OpenAI's own installer unpacks Codex with helper programs it needs beside it. */
+function findCodexPackageRoot(realExec: string): string | null {
+  const root = path.dirname(path.dirname(realExec));
+  return path.basename(path.dirname(realExec)) === 'bin' &&
+    fs.existsSync(path.join(root, 'codex-package.json'))
+    ? root
+    : null;
+}
+
 function sanitizeAssetSummary(shots: unknown): unknown {
   if (!shots || typeof shots !== 'object') return shots;
   const record = shots as Record<string, unknown>;
@@ -888,7 +897,11 @@ export function prepareProviderSandbox(input: {
         let containerCommand = '';
         let containerArgs: readonly string[] = finalArgs;
         const pkgInfo = findNodePackageRoot(realExec);
-        if (pkgInfo) {
+        const codexRoot = input.provider === 'codex' ? findCodexPackageRoot(realExec) : null;
+        if (codexRoot) {
+          bwrapArgs.push('--ro-bind', codexRoot, '/sandbox/pkg');
+          containerCommand = `/sandbox/pkg/bin/${path.basename(realExec)}`;
+        } else if (pkgInfo) {
           bwrapArgs.push('--ro-bind', pkgInfo.pkgRoot, '/sandbox/pkg');
           containerCommand = '/sandbox/node/bin/node';
           containerArgs = [`/sandbox/pkg/${pkgInfo.relEntry}`, ...finalArgs];

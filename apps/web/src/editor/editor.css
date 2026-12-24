@@ -2170,6 +2170,16 @@
   color: var(--kator-text-primary);
 }
 
+.kator-chat-model__chevron {
+  flex-shrink: 0;
+  color: var(--kator-text-muted);
+}
+
+/* Puts the arrow in line with the icon buttons of other settings rows. */
+.kator-chat-model--row {
+  padding-inline-end: 5px;
+}
+
 .kator-chat-model__value {
   min-width: 0;
   overflow: hidden;
@@ -3862,6 +3872,9 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--kator-space-4);
+  /* One height for one-line and two-line rows; provider rows use the same. */
+  box-sizing: border-box;
+  min-height: 64px;
   padding: var(--kator-space-3);
   border-radius: var(--kator-radius-lg);
   background-color: var(--kator-surface-base);
@@ -3871,22 +3884,107 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kator-provider-item {
   border-radius: var(--kator-radius-lg);
-  overflow: hidden;
+  background-color: var(--kator-surface-base);
 }
 
 .kator-provider-row {
   display: flex;
   align-items: center;
+  box-sizing: border-box;
+  min-height: 64px;
   gap: var(--kator-space-3);
   padding: var(--kator-space-3);
-  border-radius: var(--kator-radius-sm);
-  background-color: var(--kator-surface-base);
-  transition: background-color var(--kator-duration-fast) var(--kator-ease-standard);
 }
 
-.kator-provider-row:hover {
+.kator-provider-check {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+}
+
+.kator-provider-check__status {
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-small);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kator-provider-check__icon--busy {
+    animation: kator-save-spin 800ms linear infinite;
+  }
+}
+
+.kator-provider-row__version {
+  color: var(--kator-text-muted);
+  font-weight: var(--kator-weight-regular, 400);
+}
+
+.kator-provider-check__label {
+  display: inline-grid;
+  justify-items: start;
+}
+
+.kator-provider-check__label > span {
+  grid-area: 1 / 1;
+}
+
+.kator-provider-check__label > [aria-hidden] {
+  visibility: hidden;
+}
+
+.kator-provider-row__no-details {
+  flex: none;
+  width: var(--kator-control-sm);
+}
+
+.kator-provider-row__chevron--open {
+  transform: rotate(180deg);
+}
+
+/* Lines up with the provider name: row padding, icon and gap. */
+.kator-provider-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+  padding: 0 var(--kator-space-3) var(--kator-space-3) calc(36px + 2 * var(--kator-space-3));
+}
+
+.kator-provider-panel__text {
+  margin: 0;
+  color: var(--kator-text-muted);
+  font-size: var(--kator-size-base);
+  line-height: 1.4;
+}
+
+.kator-provider-panel__actions,
+.kator-provider-panel__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kator-space-2);
+}
+
+.kator-provider-panel__form > :first-child {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.kator-provider-panel__code {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--kator-control-sm);
+  padding-inline: var(--kator-space-2);
+  border-radius: var(--kator-radius-sm);
   background-color: var(--kator-surface-subtle);
+  font-size: var(--kator-size-base);
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 
 .kator-provider-row__icon {
@@ -3900,6 +3998,10 @@
   flex: none;
 }
 
+.kator-provider-item[data-disabled] .kator-provider-row__icon {
+  opacity: 0.5;
+}
+
 .kator-provider-row__copy {
   display: flex;
   flex-direction: column;
@@ -3908,16 +4010,11 @@
   min-width: 0;
 }
 
-.kator-provider-row__title {
-  display: flex;
-  align-items: center;
-  gap: var(--kator-space-2);
-}
-
 .kator-provider-row__summary {
   font-size: var(--kator-size-base);
   color: var(--kator-text-muted);
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .kator-settings__hint {
@@ -3925,6 +4022,13 @@
   color: var(--kator-text-muted);
   font-size: var(--kator-size-title);
   line-height: 1.5;
+}
+
+.kator-settings__row-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-3);
+  min-width: 0;
 }
 
 .kator-settings__row-copy {

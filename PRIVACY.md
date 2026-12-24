@@ -32,6 +32,18 @@ Selecting **Repair voice engine** or **Repair Whisper** contacts GitHub and its 
 
 The installed Windows app contacts GitHub about updates only when the user selects **Check for updates**, or at startup if the user turns on **Download updates automatically**, which is off by default. With that setting on, Kator also downloads a new version by itself; it never installs one until the user selects **Restart to update**. With it off, nothing is downloaded until the user selects **Download** or **Download update**. Checks and downloads go to github.com and its download hosts, which receive your IP address and request headers. Kator sends no project data, installation ID or analytics. Builds run from source cannot update themselves.
 
+## Provider accounts
+
+**Settings → Providers** shows the version, account email and plan that each installed provider CLI reports. Kator reads them when that page opens or you select **Check again**, shows them only there and does not store or log them. A status check may make the CLI contact its own provider.
+
+**Sign in**, **Change account** and **Sign out** run the provider's own CLI and affect that CLI on the whole computer. You sign in on the provider's page in your browser. If the page shows a one-time code, Kator passes the code you paste straight to the CLI. Kator does not read, store or send the resulting credentials for sign-in.
+
+**Install** runs the vendor's official installer, shown to you first, on your computer. It downloads from that vendor (OpenAI, Anthropic, OpenCode or Google; OpenCode uses npm on Windows), which receives your IP address and request headers. Kator adds no project data, API keys or analytics. Nothing is installed until you confirm.
+
+## Translation
+
+Translating captions or a dub sends the subtitle text to the provider you chose: Codex, Claude or OpenCode. OpenCode passes it to the service its selected model belongs to, which Kator names before you send. OpenCode says some of its free models may use the text for training. Audio and video are not sent.
+
 ## Optional model downloads
 
 Selecting Download from Hugging Face in Local AI requests only the selected package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. The NVIDIA acceleration package also requests NVIDIA's cuBLAS files from developer.download.nvidia.com. These hosts receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.

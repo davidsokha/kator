@@ -4,6 +4,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  isTranslationProvider,
   PHASE_0_PROJECT_SCHEMA_VERSION,
   type DubbingSession,
   type EditCommand,
@@ -43,6 +44,8 @@ import {
 } from './audio-selection.js';
 import type { PlaybackAudio } from './playback-audio.js';
 import type { AgentMediaToolsHost } from './agent/agent-media-tools.js';
+import type { ProviderAccountManager } from './agent/provider-accounts.js';
+import type { LiveProviderKind } from './agent/provider-descriptors.js';
 import type { SessionManager } from './agent/session-manager.js';
 import { ProjectManager, ServerOperationError, sha256Hex } from './project/project-manager.js';
 import { MEDIA_ROUTE, MediaGrantSigner, serveProjectMedia } from './media-access.js';
@@ -1571,7 +1574,7 @@ async function handleProjectApiRequest(
     return;
   }
 
-  // One-click subtitle translation using the authorized live provider (Codex/Claude), tool-disabled.
+  // One-click subtitle translation using the authorized live provider (Codex, Claude or OpenCode), tool-disabled.
   if (subPath === '/captions/translate' && req.method === 'POST') {
     const body = await readJsonBody(req);
     if (body['consentGranted'] !== true) {
@@ -1626,12 +1629,14 @@ async function handleProjectApiRequest(
     if (!runtime.sessionManager.hasLiveTranslationProvider()) {
       writeJson(res, 503, {
         error: 'NO_TRANSLATION_PROVIDER',
-        message: 'No live translation provider is configured. Sign in to Codex or Claude first.',
+        message:
+          'No live translation provider is configured. Sign in to Codex, Claude or OpenCode first.',
       });
       return;
     }
+    const requested = body['provider'];
     const provider =
-      body['provider'] === 'codex' || body['provider'] === 'claude' ? body['provider'] : undefined;
+      typeof requested === 'string' && isTranslationProvider(requested) ? requested : undefined;
     const model =
       typeof body['model'] === 'string' && body['model'].trim() ? body['model'].trim() : undefined;
     const reasoningEffort =
@@ -2124,6 +2129,7 @@ export function handleLocalRequest(
   switcher?: ProjectSwitcher,
   localModels?: LocalModelManager,
   localTasks?: LocalTaskSupervisor,
+  providerAccounts?: ProviderAccountManager,
 ): void {
   if (!isAllowedHostHeader(req.headers.host, actualPort)) {
     writeJson(res, 403, { error: 'FORBIDDEN_HOST' });
@@ -2619,6 +2625,19 @@ export function handleLocalRequest(
     return;
   }
 
+  if (url.pathname.startsWith('/api/provider-accounts')) {
+    void handleProviderAccountsRequest(req, res, url, providerAccounts, () =>
+      runningActivity(runtime, localModels, localTasks),
+    ).catch((err: unknown) => {
+      if (err instanceof ServerOperationError) {
+        writeJson(res, err.statusCode, { error: err.code, message: err.message });
+      } else {
+        writeJson(res, 500, { error: 'INTERNAL_ERROR' });
+      }
+    });
+    return;
+  }
+
   if (url.pathname === '/api/library/native-grants' && req.method === 'POST') {
     const secretHeader = req.headers['x-kator-native-grant'];
     if (
@@ -2823,7 +2842,7 @@ export function handleLocalRequest(
           const manager = activeProject?.sessionManager;
           if (
             !manager ||
-            (provider !== 'codex' && provider !== 'claude') ||
+            !isTranslationProvider(provider) ||
             !manager.availableProviders().includes(provider) ||
             !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(model)
           )
@@ -3332,6 +3351,57 @@ export async function stageDubbingSessionProposal(
 
 const dubbingController = new DubbingRouteController();
 
+/** Provider versions, accounts and sign-in. Requests name a provider, never a program or a link. */
+async function handleProviderAccountsRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  accounts: ProviderAccountManager | undefined,
+  activity: () => readonly ServerActivityKind[],
+): Promise<void> {
+  if (url.pathname === '/api/provider-accounts' && req.method === 'GET') {
+    if (accounts && url.searchParams.get('preview') === '1') {
+      writeJson(res, 200, accounts.preview());
+      return;
+    }
+    const refresh = url.searchParams.get('refresh') === '1';
+    writeJson(res, 200, accounts ? await accounts.list(refresh) : { accounts: [] });
+    return;
+  }
+  if (accounts && url.pathname === '/api/provider-accounts/check' && req.method === 'POST') {
+    writeJson(res, 200, await accounts.checkAgain());
+    return;
+  }
+  const match =
+    /^\/api\/provider-accounts\/(codex|claude|opencode|antigravity)\/(sign-in|code|open|cancel|sign-out|install|cancel-install)$/.exec(
+      url.pathname,
+    );
+  if (!accounts || !match || req.method !== 'POST') {
+    writeJson(res, 404, { error: 'NOT_FOUND' });
+    return;
+  }
+  const provider = match[1] as LiveProviderKind;
+  const action = match[2];
+  if (
+    (action === 'sign-in' || action === 'sign-out') &&
+    activity().some((kind) => kind === 'agent' || kind === 'dubbing')
+  ) {
+    throw new ServerOperationError(
+      'PERMISSION_DENIED',
+      'Finish or stop the running agent or dubbing work first',
+      409,
+    );
+  }
+  if (action === 'sign-in') accounts.startSignIn(provider);
+  else if (action === 'code') accounts.submitCode(provider, (await readJsonBody(req))['code']);
+  else if (action === 'open') accounts.openPage(provider);
+  else if (action === 'cancel') accounts.cancelSignIn(provider);
+  else if (action === 'install') accounts.install(provider);
+  else if (action === 'cancel-install') accounts.cancelInstall(provider);
+  else await accounts.signOut(provider);
+  writeJson(res, 200, await accounts.list());
+}
+
 /** Machine-level local processing task list and cancellation; no task payload or path is exposed. */
 function handleLocalTasksRequest(
   req: IncomingMessage,
@@ -3380,6 +3450,8 @@ export interface LibraryOptions {
   readonly onProjectOpened?: (opened: OpenedLibraryProject) => void;
   /** Machine-level local processing task supervisor. */
   readonly localTasks?: LocalTaskSupervisor | undefined;
+  /** Provider CLIs on this computer and their sign-in. */
+  readonly providerAccounts?: ProviderAccountManager | undefined;
 }
 
 async function handleLocalModelsRequest(
@@ -3633,7 +3705,7 @@ function createAgentMediaToolsHost(
       if (!runtime.sessionManager.hasLiveTranslationProvider()) {
         throw new ServerOperationError(
           'PROVIDER_UNAVAILABLE',
-          'No live translation provider is configured. Sign in to Codex or Claude in Settings.',
+          'No live translation provider is configured. Sign in to Codex, Claude or OpenCode in Settings.',
           503,
         );
       }
@@ -3790,7 +3862,17 @@ export async function startLocalServer(
 
   const server = http.createServer((req, res) => {
     try {
-      handleLocalRequest(req, res, config, actualPort, runtime, switcher, localModels, localTasks);
+      handleLocalRequest(
+        req,
+        res,
+        config,
+        actualPort,
+        runtime,
+        switcher,
+        localModels,
+        localTasks,
+        libraryOptions?.providerAccounts,
+      );
     } catch (err) {
       // One request that throws must not stop the server for the rest of the editor.
       const message = redactSensitiveText(err instanceof Error ? err.message : String(err));

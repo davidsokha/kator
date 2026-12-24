@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { AgentEventType, AgentUsageMetrics } from '@kator/contracts';
 import { ServerOperationError } from '../project/project-manager.js';
 import { KATOR_MCP_RELAY_SOURCE, startKatorMcpSocket } from './claude-mcp-socket.js';
-import { KATOR_NATIVE_TOOLS, callNativeKatorTool } from './cli-runner.js';
+import { KATOR_NATIVE_TOOLS, TRANSLATION_INSTRUCTIONS, callNativeKatorTool } from './cli-runner.js';
 import {
   terminateProcessGroup,
   type ProviderAdapter,
@@ -42,6 +42,8 @@ export interface AcpTurnOptions {
   readonly providerKind?: 'opencode' | 'antigravity';
   readonly sessionId?: string | null;
   readonly mcpServers: readonly AcpMcpServerConfig[];
+  /** Fail rather than answer with another model, which could send the text to another service. */
+  readonly requireModel?: boolean | undefined;
   /** Exact MCP tool names permitted for auto-approval when autoApprove is false. */
   readonly allowedMcpTools: ReadonlySet<string>;
   /** Auto-approve ACP tool permission requests (default: true). When false, only allowedMcpTools are approved. */
@@ -172,6 +174,20 @@ export function evaluateAcpPermissionRequest(
     return { outcome: 'selected', optionId: 'allow_once' };
   }
   return { outcome: 'selected', optionId: 'reject_once' };
+}
+
+/** False when the agent refused the model or reports that it kept another one. */
+function acceptedModel(result: unknown, model: string): boolean {
+  if (!result || typeof result !== 'object') return false;
+  const options = (result as Record<string, unknown>)['configOptions'];
+  if (!Array.isArray(options)) return true;
+  const current = options.find(
+    (option: unknown) =>
+      typeof option === 'object' &&
+      option !== null &&
+      (option as Record<string, unknown>)['id'] === 'model',
+  ) as Record<string, unknown> | undefined;
+  return current?.['currentValue'] === undefined || current['currentValue'] === model;
 }
 
 /**
@@ -356,7 +372,7 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
             : null;
         if (content?.['type'] === 'text' && typeof content['text'] === 'string') {
           textChunks.push(content['text']);
-          options.emitEvent('assistant.delta', { delta: content['text'] });
+          options.emitEvent('assistant.delta', { text: content['text'] });
         }
       }
     }
@@ -500,11 +516,18 @@ export async function runAcpTurn(options: AcpTurnOptions): Promise<AcpTurnResult
           modelId: `${options.model}${effortSuffix}`,
         }).catch(() => {});
       } else if (options.providerKind === 'opencode') {
-        await sendRequest('session/set_config_option', {
+        const configured = await sendRequest('session/set_config_option', {
           sessionId: acpSessionId,
           configId: 'model',
           value: options.model,
-        }).catch(() => {});
+        }).catch(() => null);
+        if (options.requireModel && !acceptedModel(configured, options.model)) {
+          throw new ServerOperationError(
+            'PROVIDER_UNAVAILABLE',
+            'OpenCode could not use the chosen model',
+            503,
+          );
+        }
         if (options.reasoningEffort) {
           await sendRequest('session/set_config_option', {
             sessionId: acpSessionId,
@@ -628,10 +651,14 @@ export class AcpCliAdapter implements ProviderAdapter {
       process.platform === 'win32'
         ? `\\\\.\\pipe\\kator-acp-mcp-${randomUUID()}`
         : path.join(bridgeDir, 'kator-mcp.sock');
-    const mcp = await startKatorMcpSocket(socketPath, KATOR_NATIVE_TOOLS, (name, toolArgs) =>
-      callNativeKatorTool(ctx, state, name, toolArgs),
-    );
-    const allowedMcpTools = new Set(KATOR_NATIVE_TOOLS.map((tool) => `mcp__kator__${tool.name}`));
+    // A translation only turns text into text, so it gets no tools and may approve none.
+    const tools = ctx.translationOnly ? [] : KATOR_NATIVE_TOOLS;
+    const mcp = ctx.translationOnly
+      ? null
+      : await startKatorMcpSocket(socketPath, tools, (name, toolArgs) =>
+          callNativeKatorTool(ctx, state, name, toolArgs),
+        );
+    const allowedMcpTools = new Set(tools.map((tool) => `mcp__kator__${tool.name}`));
 
     try {
       const result = await runAcpTurn({
@@ -640,20 +667,17 @@ export class AcpCliAdapter implements ProviderAdapter {
         env,
         sandboxCwd: workDir,
         canonicalProjectDir: ctx.canonicalProjectDir,
-        prompt: ctx.prompt,
+        prompt: ctx.translationOnly ? `${TRANSLATION_INSTRUCTIONS}\n\n${ctx.prompt}` : ctx.prompt,
+        requireModel: ctx.translationOnly,
         model: ctx.model || undefined,
         reasoningEffort: ctx.reasoningEffort,
         providerKind: this.kind,
         sessionId,
-        mcpServers: [
-          {
-            name: 'kator',
-            command: process.execPath,
-            args: [relayPath, socketPath],
-          },
-        ],
+        mcpServers: mcp
+          ? [{ name: 'kator', command: process.execPath, args: [relayPath, socketPath] }]
+          : [],
         allowedMcpTools,
-        autoApprove: ctx.policy.acpAutoApprove ?? true,
+        autoApprove: ctx.translationOnly ? false : (ctx.policy.acpAutoApprove ?? true),
         signal: ctx.signal,
         emitEvent: ctx.emitEvent,
         ...(ctx.policy.executionTimeoutMs !== undefined
@@ -678,7 +702,7 @@ export class AcpCliAdapter implements ProviderAdapter {
         providerSessionRef: result.acpSessionId || null,
       };
     } finally {
-      await mcp.close().catch(() => {});
+      await mcp?.close().catch(() => {});
       try {
         fs.rmSync(bridgeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       } catch {

@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   defaultAgentPreferences,
   readAgentPreferences,
+  readDisabledProviders,
   saveAgentPreferences,
+  saveDisabledProviders,
 } from './agent-preferences.js';
 
 describe('agent preferences', () => {
@@ -19,6 +21,17 @@ describe('agent preferences', () => {
       models: { mock: 'mock-v1', claude: 'claude-opus-5-5', codex: 'gpt-6-luna' },
       reasoning: { claude: 'high', codex: 'medium' },
     });
+  });
+
+  it('remembers disabled providers and ignores malformed ones', () => {
+    window.localStorage.clear();
+    expect(readDisabledProviders()).toEqual([]);
+    saveDisabledProviders(['codex']);
+    expect(readDisabledProviders()).toEqual(['codex']);
+    window.localStorage.setItem('kator.agent.disabledProviders', '["claude","other",1]');
+    expect(readDisabledProviders()).toEqual(['claude']);
+    window.localStorage.setItem('kator.agent.disabledProviders', 'not json');
+    expect(readDisabledProviders()).toEqual([]);
   });
 
   it('ignores malformed or unknown stored values', () => {

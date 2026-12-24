@@ -1200,6 +1200,8 @@ export function Field({ label, hint, className, children }: FieldProps) {
 
 export interface SwitchFieldProps {
   readonly label: string;
+  /** Keeps the label for screen readers only, when the row already shows what the switch is for. */
+  readonly hideLabel?: boolean | undefined;
   /** Explains the setting under its label; the switch then sits at the end of the row. */
   readonly description?: string | undefined;
   readonly checked: boolean;
@@ -1222,7 +1224,14 @@ export function CheckField({ label, checked, disabled, onChange }: SwitchFieldPr
 }
 
 /** Accessible on/off switch backed by @ui-sdk/react Switch. */
-export function SwitchField({ label, description, checked, disabled, onChange }: SwitchFieldProps) {
+export function SwitchField({
+  label,
+  hideLabel,
+  description,
+  checked,
+  disabled,
+  onChange,
+}: SwitchFieldProps) {
   if (description !== undefined) {
     return (
       <UiField className="kator-switch-field kator-switch-field--row">
@@ -1253,7 +1262,7 @@ export function SwitchField({ label, description, checked, disabled, onChange }:
       >
         <UiSwitchThumb className="kator-switch__thumb" />
       </UiSwitch>
-      <span>{label}</span>
+      <span className={hideLabel ? 'kator-sr-only' : undefined}>{label}</span>
     </label>
   );
 }

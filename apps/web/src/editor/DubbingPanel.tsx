@@ -317,7 +317,7 @@ export function DubbingPanel({
   const selected = translationPicker?.model ? translationPicker : null;
   const effort = selected?.reasoningEffort;
   const hint = selected
-    ? `Generate sends subtitle text to ${selected.provider === 'codex' ? 'Codex' : 'Claude'}. Audio and video stay local.`
+    ? `Generate sends subtitle text to ${selected.destination}. Audio and video stay local.${selected.mayTrain ? ' This free model may use the text for training.' : ''}`
     : 'Enter a custom model or choose another provider to translate subtitles.';
   const overflowingCount = session.cues.filter(
     (c) => !c.locked && c.status === 'flagged_duration',
@@ -499,7 +499,7 @@ export function DubbingPanel({
                 <span className="kator-muted">
                   {translationPicker
                     ? hint
-                    : 'Connect Codex or Claude in Settings to translate subtitles.'}
+                    : 'Connect Codex, Claude or OpenCode in Settings to translate subtitles.'}
                 </span>
               </div>
             )}

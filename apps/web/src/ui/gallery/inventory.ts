@@ -559,6 +559,20 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Settings section that lists uploaded media and removes copies no project uses.',
   },
   {
+    name: 'ProviderList',
+    displayName: 'ProviderList',
+    source: 'apps/web/src/editor/ProviderList.tsx',
+    group: 'dialogs',
+    summary: 'Provider versions, accounts, sign-in and on/off switches in Settings.',
+  },
+  {
+    name: 'ProviderCheck',
+    displayName: 'ProviderCheck',
+    source: 'apps/web/src/editor/ProviderList.tsx',
+    group: 'dialogs',
+    summary: 'Shows when providers were last checked, with a button to check them again.',
+  },
+  {
     name: 'UpdateButton',
     displayName: 'UpdateButton',
     source: 'apps/web/src/editor/UpdateButton.tsx',
