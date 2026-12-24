@@ -835,6 +835,144 @@ describe('G6-C PreviewMonitor composition parity', () => {
     expect(secondaryPlay).toHaveBeenCalledTimes(1);
   });
 
+  describe('clips that start or end while playing', () => {
+    const monitor = (project: WorkspaceProjectView, frame: number, isPlaying = true) => (
+      <PreviewMonitor
+        project={project}
+        playhead={t(frame)}
+        projectDuration={t(300)}
+        isPlaying={isPlaying}
+        zoom="fit"
+        onTogglePlay={() => undefined}
+        onStepFrames={() => undefined}
+        onSeekTime={() => undefined}
+        onJumpStart={() => undefined}
+        onJumpEnd={() => undefined}
+        onZoomChange={() => undefined}
+      />
+    );
+    /** Makes every element report real play/pause state, and records the calls. */
+    const trackMedia = () => {
+      const running = new WeakSet<HTMLMediaElement>();
+      const pauses: HTMLMediaElement[] = [];
+      vi.spyOn(HTMLMediaElement.prototype, 'paused', 'get').mockImplementation(function (
+        this: HTMLMediaElement,
+      ) {
+        return !running.has(this);
+      });
+      vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(4);
+      vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (
+        this: HTMLMediaElement,
+      ) {
+        running.add(this);
+        return Promise.resolve();
+      });
+      vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (
+        this: HTMLMediaElement,
+      ) {
+        if (running.delete(this)) pauses.push(this);
+      });
+      return pauses;
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it('keeps the picture and sound running while an upper clip starts and ends', () => {
+      const pauses = trackMedia();
+      const project = baseProject({
+        tracks: [
+          makeTrack('v1', 'V1', 'video'),
+          makeTrack('v2', 'V2', 'video'),
+          makeTrack('a1', 'A1', 'audio'),
+        ],
+        clips: [
+          makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 300),
+          makeClip('c-v2', 'v2', 'm-v2', 'v2', 120, 30),
+          makeClip('c-a1', 'a1', 'm-a1', 'a1', 0, 290),
+        ],
+      });
+      const { container, rerender } = render(monitor(project, 0, false));
+      rerender(monitor(project, 0));
+      const picture = container.querySelector<HTMLVideoElement>('video.kator-preview-video')!;
+      const sound = container.querySelector('audio')!;
+      const upper = () =>
+        container.querySelector<HTMLVideoElement>('video[data-preview-layer="overlay"]');
+      expect(picture.paused).toBe(false);
+      expect(sound.paused).toBe(false);
+      expect(upper()).toBeNull();
+
+      // Loaded ahead of its start: unseen, silent and waiting.
+      rerender(monitor(project, 90));
+      const waiting = upper()!;
+      expect(waiting.dataset['previewUpcoming']).toBe('true');
+      expect(waiting.muted).toBe(true);
+      expect(waiting.paused).toBe(true);
+      expect(waiting.parentElement!.style.opacity).toBe('0');
+
+      rerender(monitor(project, 121));
+      expect(upper()).toBe(waiting);
+      expect(waiting.dataset['previewUpcoming']).toBeUndefined();
+      expect(waiting.muted).toBe(false);
+      expect(waiting.paused).toBe(false);
+      expect(waiting.parentElement!.style.opacity).toBe('1');
+
+      rerender(monitor(project, 151));
+      expect(upper()).toBeNull();
+      expect(pauses).not.toContain(picture);
+      expect(pauses).not.toContain(sound);
+      expect(picture.paused).toBe(false);
+      expect(sound.paused).toBe(false);
+    });
+
+    it('does not move a running layer when a clip starts on a track below it', () => {
+      trackMedia();
+      const project = baseProject({
+        tracks: [
+          makeTrack('v1', 'V1', 'video'),
+          makeTrack('v2', 'V2', 'video'),
+          makeTrack('v3', 'V3', 'video'),
+        ],
+        clips: [
+          makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 300),
+          makeClip('c-v2', 'v2', 'm-v2', 'v2', 60, 100),
+          makeClip('c-v3', 'v3', 'm-v2', 'v3', 0, 300),
+        ],
+      });
+      const { container, rerender } = render(monitor(project, 30));
+      const order = () =>
+        Array.from(container.querySelectorAll<HTMLElement>('[data-preview-layer]')).map(
+          (el) => el.dataset['clipId'],
+        );
+      expect(order()).toEqual(['c-v2', 'c-v3']);
+      rerender(monitor(project, 61));
+      expect(order()).toEqual(['c-v2', 'c-v3']);
+    });
+
+    it('loads the next sound ahead and plays it from the same element', () => {
+      const pauses = trackMedia();
+      const project = baseProject({
+        clips: [
+          makeClip('c-v1', 'v1', 'm-v1', 'v1', 0, 300),
+          makeClip('c-a1', 'a1', 'm-a1', 'a1', 0, 60),
+          { ...makeClip('c-a2', 'a1', 'm-a2', 'a2', 60, 60), sourceIn: t(30), sourceOut: t(90) },
+        ],
+      });
+      const { container, rerender } = render(monitor(project, 30));
+      const picture = container.querySelector<HTMLVideoElement>('video.kator-preview-video')!;
+      const next = container.querySelector<HTMLAudioElement>('audio[src="/media/a2.wav"]')!;
+      expect(next.paused).toBe(true);
+      expect(next.muted).toBe(true);
+      expect(next.currentTime).toBeCloseTo(1);
+
+      rerender(monitor(project, 61));
+      expect(container.querySelectorAll('audio')).toHaveLength(1);
+      expect(container.querySelector('audio')).toBe(next);
+      expect(next.getAttribute('src')).toBe('/media/a2.wav');
+      expect(next.muted).toBe(false);
+      expect(next.paused).toBe(false);
+      expect(pauses).not.toContain(picture);
+    });
+  });
+
   it('cancels pending coordinated start on pause and resumes cleanly once ready', () => {
     const project = baseProject({
       tracks: [makeTrack('v1', 'V1', 'video'), makeTrack('v2', 'V2', 'video')],
