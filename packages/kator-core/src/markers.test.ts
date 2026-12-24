@@ -71,7 +71,28 @@ describe('timeline markers', () => {
     expect(run(run(start, ...batch).nextHtml, ...undo).nextHtml).toBe(start);
   });
 
+  it('undo and redo a full project of added markers in one command each', () => {
+    const start = run(EMPTY, set('mine', 3)).nextHtml;
+    const add: EditCommand = {
+      kind: 'setMarkers',
+      markers: Array.from({ length: MAX_MARKERS - 1 }, (_, n) => ({
+        markerId: `beat-${n}`,
+        at: at(n * 10),
+        name: '',
+      })),
+    };
+    const added = run(start, add).nextHtml;
+    const undo = invertEditCommands(doc(start), [add])!;
+    expect(undo).toHaveLength(1);
+    expect(run(added, ...undo).nextHtml).toBe(start);
+    const redo = invertEditCommands(doc(added), undo)!;
+    expect(redo).toHaveLength(1);
+    expect(run(start, ...redo).nextHtml).toBe(added);
+  });
+
   it.each<[string, EditCommand]>([
+    ['from an empty list', { kind: 'removeMarkers', markerIds: [] }],
+    ['listed twice', { kind: 'removeMarkers', markerIds: ['m', 'm'] }],
     ['before zero', set('m', -1)],
     ['with two lines', set('m', 1, 'a\nb')],
     ['with a very long name', set('m', 1, 'x'.repeat(121))],

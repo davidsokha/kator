@@ -505,6 +505,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Named markers on the timeline ruler.',
   },
   {
+    name: 'BeatMarkersDialog',
+    displayName: 'BeatMarkersDialog',
+    source: 'apps/web/src/editor/BeatMarkersDialog.tsx',
+    group: 'timeline',
+    summary: 'Finds the beats of a clip and marks them on the timeline.',
+  },
+  {
     name: 'AlignControls',
     displayName: 'AlignControls',
     source: 'apps/web/src/editor/AlignControls.tsx',

@@ -4754,6 +4754,21 @@
   color: var(--kator-status-warning);
 }
 
+.kator-timeline-marker-tick {
+  position: absolute;
+  top: 20px;
+  width: 1px;
+  height: 7px;
+  background: var(--kator-status-warning);
+  pointer-events: none;
+}
+
+.kator-beats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-3);
+}
+
 .kator-timeline-marker__form {
   display: flex;
   flex-direction: column;

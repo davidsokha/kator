@@ -21,6 +21,38 @@ export interface TimelineMarkersProps {
   readonly disabled: boolean;
 }
 
+/** Closest two flags may stand; between them the ruler stays free to press. */
+const MIN_FLAG_GAP_PX = 24;
+
+/**
+ * Markers that get a flag. Where unnamed ones (such as beats) crowd together, the rest are drawn as
+ * ticks until the timeline is zoomed in. Named ones and the open one always have a flag.
+ */
+export function flaggedMarkers(
+  markers: readonly TimelineMarker[],
+  zoomPxPerSecond: number,
+  openMarkerId: string | null,
+): ReadonlySet<string> {
+  const x = (marker: TimelineMarker) => rationalTimeToSeconds(marker.at) * zoomPxPerSecond;
+  const always = markers.filter((marker) => marker.name || marker.markerId === openMarkerId);
+  const flagged = new Set(always.map((marker) => marker.markerId));
+  let last = -Infinity;
+  let next = 0;
+  for (const marker of markers) {
+    if (flagged.has(marker.markerId)) {
+      last = x(marker);
+      continue;
+    }
+    while (next < always.length && x(always[next]!) < x(marker)) next += 1;
+    const ahead = always[next];
+    if (x(marker) - last < MIN_FLAG_GAP_PX) continue;
+    if (ahead && x(ahead) - x(marker) < MIN_FLAG_GAP_PX) continue;
+    flagged.add(marker.markerId);
+    last = x(marker);
+  }
+  return flagged;
+}
+
 /** Markers on the timeline ruler. Choosing one goes to it and opens its name. */
 export function TimelineMarkers({
   markers,
@@ -34,12 +66,24 @@ export function TimelineMarkers({
   disabled,
 }: TimelineMarkersProps) {
   const { t } = useI18n();
+  const flagged = flaggedMarkers(markers, zoomPxPerSecond, openMarkerId);
   return markers.map((marker) => {
+    const left = leadPx + rationalTimeToSeconds(marker.at) * zoomPxPerSecond;
+    if (!flagged.has(marker.markerId)) {
+      return (
+        <div
+          key={marker.markerId}
+          className="kator-timeline-marker-tick"
+          data-marker-id={marker.markerId}
+          style={{ left: `${String(left)}px` }}
+          aria-hidden="true"
+        />
+      );
+    }
     const time = formatTime(marker);
     const label = marker.name
       ? t('timeline.marker.named', { name: marker.name, time })
       : t('timeline.marker.unnamed', { time });
-    const left = leadPx + rationalTimeToSeconds(marker.at) * zoomPxPerSecond;
     return (
       <div
         key={marker.markerId}

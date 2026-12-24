@@ -126,6 +126,14 @@ export interface ClipFades {
 }
 
 /** A named point on the timeline. It is a working note: never drawn or exported. */
+/** Beats of an asset's own sound, in seconds of the source. */
+export interface MediaBeats {
+  readonly beats: readonly number[];
+  readonly bpm: number | null;
+  /** `none`: no steady beat, as in speech; `unsure`: worth checking before use. */
+  readonly certainty: 'clear' | 'unsure' | 'none';
+}
+
 export interface TimelineMarker {
   readonly markerId: string;
   readonly at: RationalTime;
@@ -306,6 +314,8 @@ export type EditCommand =
       readonly markers: readonly TimelineMarker[];
     }
   | { readonly kind: 'removeMarker'; readonly markerId: string }
+  /** Removes several at once, so undoing many added markers is still one small edit. */
+  | { readonly kind: 'removeMarkers'; readonly markerIds: readonly string[] }
   | {
       readonly kind: 'setOverride';
       readonly clipId: string;

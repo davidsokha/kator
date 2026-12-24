@@ -757,6 +757,17 @@ Requested by the owner. This adds `setMarkers` and `removeMarker` to the editing
 - **Picture color.** Export now writes pictures with the footage's color matrix. Before, pictures in HD exports used the SD matrix and came out with slightly wrong colors, which would have made a freeze frame flash. Output is tagged only when the footage is. HDR frames get no special handling.
 - **Agents.** The proposal schema does not offer markers or freeze frames.
 
+### Beat markers (2026-12-25)
+
+Requested by the owner. **Add markers on beats** in a clip's menu finds the beat of its sound and adds timeline markers, so dragged clips snap to the music.
+
+- **Detection.** Kator's own TypeScript, run on this computer from FFmpeg's decoded audio, with no new dependency. Method, accuracy against hand-marked beats and limits are in [the research notes](research/beat-markers/README.md). Results are kept in memory only, behind the same media grant as waveforms.
+- **Certainty.** Speech and unsteady music get a warning instead of a refusal, because some music with a low score is still marked correctly.
+- **Choice.** Every half beat, beat, 2nd or 4th beat, and which beat to start on. The detector does not know where bars begin.
+- **One edit.** New markers replace the clip's earlier beat markers in one undoable edit. Markers the user named are kept. `removeMarkers` was added because undoing more than 100 markers with `removeMarker` exceeded the batch limit.
+- **Crowded markers.** Unnamed markers closer than 24 px are drawn as ticks until the timeline is zoomed in, so the ruler can still be pressed.
+- **Limits.** Files up to 20 minutes, and 500 markers in a project. Agents cannot add beat markers.
+
 ### Inspector layout, crop and angle (2026-12-24)
 
 Requested by the owner, with another editor's Inspector as the reference for structure. Kator's own controls and tokens are used.

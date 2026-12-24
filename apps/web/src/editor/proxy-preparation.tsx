@@ -244,6 +244,7 @@ const WAITING_KEYS: Readonly<Record<string, MessageKey>> = {
   'title-card': 'proxy.wait.titleCard',
   caption: 'proxy.wait.caption',
   waveform: 'proxy.wait.waveform',
+  beats: 'proxy.wait.beats',
   'audio-extraction': 'proxy.wait.audioExtraction',
   subtitles: 'proxy.wait.subtitles',
   'local-ocr': 'proxy.wait.localOcr',

@@ -20,6 +20,7 @@ export const MEDIA_JOB_KINDS = [
   'title-card',
   'caption',
   'waveform',
+  'beats',
   'audio-extraction',
   'subtitles',
   'local-ocr',
