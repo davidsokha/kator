@@ -824,6 +824,12 @@ function joinComparableAttrs(clip: ParsedClip): Record<string, string | true> {
   return comparable;
 }
 
+/** The nearest whole millisecond, the same distance for a time and its opposite. */
+function wholeMs(time: RationalTime): number {
+  const seconds = rationalTimeToSeconds(time);
+  return Math.sign(seconds) * Math.round(Math.abs(seconds) * 1000);
+}
+
 function requireTrack(tracks: readonly MutableTrack[], trackId: string): MutableTrack {
   const track = tracks.find((t) => t.id === trackId);
   if (!track) throw new CoreValidationError('UNSUPPORTED_MUTATION', `Unknown track "${trackId}"`);
@@ -1051,11 +1057,11 @@ function applySingleCommand(
       track.clips.forEach((clip, index) => {
         if (!wanted.delete(clip.id)) return;
         assertNotLocked(metadata, track, clip.id, 'move');
-        const moved = addRationalTime(clip.at, cmd.delta);
-        // Captions are timed in whole milliseconds.
+        // Captions are timed in whole milliseconds. Rounding the distance, and not the result, lets
+        // the opposite shift bring them back exactly.
         const at = isCaptionClip(clip)
-          ? createRationalTime(Math.round(rationalTimeToSeconds(moved) * 1000), 1000, 1)
-          : moved;
+          ? createRationalTime(wholeMs(clip.at) + wholeMs(cmd.delta), 1000, 1)
+          : addRationalTime(clip.at, cmd.delta);
         if (rationalTimeToSeconds(at) < 0) {
           throw new CoreValidationError(
             'SOURCE_RANGE_OUT_OF_BOUNDS',

@@ -84,6 +84,13 @@ export function toFrames(time: RationalTime, timebase: Timebase): number {
   );
 }
 
+/** The whole frames up to a time, or up to the next one, for a limit that must not be passed. */
+function wholeFrames(time: RationalTime, timebase: Timebase, rounding: 'floor' | 'ceil' = 'floor') {
+  return Number(
+    convertRationalTime(time, timebase.fpsNumerator, timebase.fpsDenominator, rounding).ticks,
+  );
+}
+
 export function fromFrames(frames: number, timebase: Timebase): RationalTime {
   return createRationalTime(String(frames), timebase.fpsNumerator, timebase.fpsDenominator);
 }
@@ -175,6 +182,7 @@ function planCaptionTiming(
   end: number,
   summary: string,
 ): EditPlan {
+  const startMs = frameToMs(start, project);
   return {
     ok: true,
     commands: [
@@ -183,8 +191,9 @@ function planCaptionTiming(
         trackId: clip.trackId,
         cue: {
           clipId: clip.id,
-          startMs: frameToMs(start, project),
-          endMs: frameToMs(end, project),
+          startMs,
+          // Whole frames can come out just below the shortest length a subtitle may have.
+          endMs: Math.max(frameToMs(end, project), startMs + MIN_CAPTION_MS),
           text: clip.caption?.text ?? '',
           ...(clip.caption?.originalText ? { originalText: clip.caption.originalText } : {}),
           ...(clip.caption?.translatedText ? { translatedText: clip.caption.translatedText } : {}),
@@ -503,7 +512,8 @@ function nearestSharedDelta(
     if (last && span.from < last.to) last.to = Math.max(last.to, span.to);
     else joined.push({ ...span });
   }
-  const earliest = -Math.min(...parts.map(({ start }) => start));
+  // A subtitle can start between frames; rounding up would let it pass the start.
+  const earliest = -Math.min(...parts.map(({ clip }) => wholeFrames(clip.startTime, project)));
   const desired = Math.max(earliest, wanted);
   const allowed = (delta: number) =>
     delta >= earliest && !joined.some(({ from, to }) => delta > from && delta < to);
@@ -527,6 +537,18 @@ function moveLinked(
   desiredStart: number,
 ): EditPlan {
   if (partners.some((partner) => isPropertyLocked(partner, 'move'))) return LINKED_LOCKED;
+  const from = toFrames(clip.startTime, project);
+  const to = from + toFrames(clip.durationTime, project);
+  // They move together, so a partner that is in the way on the other track always will be.
+  const covered = partners.some((partner) => {
+    const at = toFrames(partner.startTime, project);
+    return (
+      partner.trackId === trackId && at < to && at + toFrames(partner.durationTime, project) > from
+    );
+  });
+  if (covered && trackId !== clip.trackId) {
+    return { ok: false, reason: 'A linked clip is in the way on that track.' };
+  }
   const parts = [clip, ...partners].map((part) => {
     const start = toFrames(part.startTime, project);
     return {
@@ -660,7 +682,15 @@ function trimSingleEdge(
     const next =
       edge === 'end'
         ? { start: f.start, end: clamp(end + deltaFrames, f.start + min, nextStart) }
-        : { start: clamp(f.start + deltaFrames, Math.min(prevEnd, f.start), end - min), end };
+        : {
+            // One already at its shortest stays where it is.
+            start: clamp(
+              f.start + deltaFrames,
+              Math.min(prevEnd, f.start),
+              Math.max(f.start, end - min),
+            ),
+            end,
+          };
     if (next.start === f.start && next.end === end) return noChange();
     return planCaptionTiming(project, clip, next.start, next.end, 'Change subtitle timing');
   }
@@ -1478,9 +1508,13 @@ export function planSlip(
   }
   let delta = deltaFrames;
   for (const part of parts) {
-    const { sourceIn, sourceOut, sourceLength } = clipFrames(part, project);
-    delta = Math.max(-sourceIn, delta);
-    if (sourceLength !== null) delta = Math.min(Math.max(0, sourceLength - sourceOut), delta);
+    const { sourceLength } = clipFrames(part, project);
+    // The ends of a sped clip can lie between frames, so only whole free frames count.
+    delta = Math.max(-wholeFrames(part.sourceIn!, project), delta);
+    if (sourceLength !== null) {
+      const free = sourceLength - wholeFrames(part.sourceOut!, project, 'ceil');
+      delta = Math.min(Math.max(0, free), delta);
+    }
   }
   if (!delta) return { ok: false, reason: 'No change.' };
   const shift = fromFrames(delta, project);

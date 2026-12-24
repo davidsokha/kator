@@ -122,7 +122,11 @@ export function planPaste(
     return refuse('Copied clips can only be pasted into the project they came from.');
   }
   const delta = frame - clipboard.start;
-  const deltaMs = frameToMs(frame, project) - frameToMs(clipboard.start, project);
+  const deltaMs = Math.max(
+    frameToMs(frame, project) - frameToMs(clipboard.start, project),
+    // A subtitle can start between frames; it must not land before the timeline.
+    ...clipboard.clips.flatMap(({ caption }) => (caption ? [-caption.startMs] : [])),
+  );
   const newLinks = new Map<string, string>();
   for (const { linkId } of clipboard.clips) if (linkId) newLinks.set(linkId, newLinkId());
   const byTrack = new Map<string, TimelineClipView[]>();

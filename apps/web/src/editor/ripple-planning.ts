@@ -110,17 +110,26 @@ function retimeCommands(input: RetimeInput): readonly EditCommand[] | RefusedEdi
       if (spanOf(project, clip).start >= barrier) deltas.set(clip.id, 0);
     }
   }
-  // Linked clips move by the amount their picture does, even when their edges differ.
-  for (const clip of staying) {
-    if (tracksById.get(clip.trackId)?.kind !== 'video') continue;
+  // Linked clips move by the amount their picture does, even when their edges differ. With several
+  // linked pictures the lowest track leads.
+  const led = new Set<string>();
+  const order = new Map(project.tracks.map((track, index) => [track.id, index]));
+  const leaders = staying
+    .filter((clip) => tracksById.get(clip.trackId)?.kind === 'video')
+    .sort((a, b) => order.get(a.trackId)! - order.get(b.trackId)!);
+  for (const clip of leaders) {
+    if (led.has(clip.id)) continue;
     const delta = deltas.get(clip.id) ?? 0;
     for (const partner of linkedPartners(project, clip)) {
       if (removed.has(partner.id) || partner.caption || lengths.has(partner.id)) continue;
+      // Pictures that follow each other on one track each go where the ripple takes them.
+      if (partner.trackId === clip.trackId || led.has(partner.id)) continue;
       if (!moves(partner) && delta !== 0) {
         return refuse(
           `Track ${tracksById.get(partner.trackId)?.label ?? partner.trackId} is locked, and a linked clip on it would lose sync. Unlock the track or unlink the clip.`,
         );
       }
+      led.add(partner.id);
       deltas.set(partner.id, delta);
     }
   }
@@ -547,6 +556,22 @@ export function planFreezeFrame(
         : new Set([clip, ...linkedPartners(project, clip)].map((item) => item.trackId)),
   });
   if ('ok' in retimed) return retimed;
+  // A clip that had to stay, such as one linked to another track, may be where the picture goes.
+  const shifted = new Set(
+    retimed.flatMap((command) => (command.kind === 'shiftClips' ? command.clipIds : [])),
+  );
+  const covers = view.clips.some((item) => {
+    if (item.trackId !== clip.trackId) return false;
+    const { start: from, end: to } = spanOf(view, item);
+    return shifted.has(item.id)
+      ? from < frame && to + hold > frame
+      : from >= frame && from < frame + hold;
+  });
+  if (covers) {
+    return refuse(
+      'The freeze frame would cover a later clip that cannot move. Unlink that clip or make room first.',
+    );
+  }
   const commands: EditCommand[] = [
     ...cuts,
     // A marker on the frozen frame stays on it.

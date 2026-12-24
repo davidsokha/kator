@@ -261,6 +261,30 @@ describe('shiftClips', () => {
     expectUndo(html, commands);
   });
 
+  it('brings subtitles back to the same millisecond', () => {
+    const cue = { clipId: 'cap', startMs: 3292, endMs: 4000, text: 'Hi' };
+    const captioned = run(html, [
+      { kind: 'addTrack', trackId: 't-captions', trackKind: 'captions' },
+      ...[3291, 3292, 3299].map((startMs, i) => ({
+        kind: 'setCaption' as const,
+        trackId: 't-captions',
+        cue: { ...cue, clipId: `cap${String(i)}`, startMs },
+      })),
+    ]);
+    const starts = (text: string) =>
+      [0, 1, 2].map((i) =>
+        Math.round(rationalTimeToSeconds(clip(text, `cap${String(i)}`).at) * 1000),
+      );
+    for (const frames of [1, 7, 8, 40]) {
+      const shift = (by: number): EditCommand[] => [
+        { kind: 'shiftClips', clipIds: ['cap0', 'cap1', 'cap2'], delta: f(by) },
+      ];
+      expect(starts(run(run(captioned, shift(frames)), shift(-frames)))).toEqual([
+        3291, 3292, 3299,
+      ]);
+    }
+  });
+
   it('refuses the whole batch for a negative start, a locked track or an unknown clip', () => {
     const shift = (clipIds: string[], delta: number): EditCommand[] => [
       { kind: 'shiftClips', clipIds, delta: f(delta) },
