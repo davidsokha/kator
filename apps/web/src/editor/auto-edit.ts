@@ -1,0 +1,71 @@
+import type { ProposalRecord } from '@kator/contracts';
+import type { SessionSnapshotResponse } from '../agent-client.js';
+
+export type EditMode = 'propose' | 'auto' | 'full';
+export interface AuthorizedTurn {
+  readonly mode: 'auto' | 'full';
+  readonly projectId: string;
+  readonly sessionId: string;
+  readonly revision: string;
+  readonly afterSeq: number;
+}
+
+export function eligibleDiagnostics(proposal: ProposalRecord, mode: EditMode) {
+  return (
+    mode !== 'propose' &&
+    proposal.diff.diagnostics.every((d) => mode === 'full' && d.severity === 'info')
+  );
+}
+
+export function mayStage(
+  turn: AuthorizedTurn | null,
+  detail: SessionSnapshotResponse,
+  permissionId: string,
+) {
+  if (
+    !turn ||
+    turn.mode !== 'full' ||
+    detail.session.sessionId !== turn.sessionId ||
+    detail.session.projectId !== turn.projectId ||
+    detail.session.status !== 'awaiting_permission'
+  )
+    return false;
+  return detail.events.some(
+    (e) =>
+      e.seq > turn.afterSeq &&
+      e.type === 'permission.requested' &&
+      e.payload['permissionId'] === permissionId &&
+      e.payload['scope'] === 'propose' &&
+      (e.payload['toolName'] === 'propose_revision' ||
+        e.payload['toolName'] === 'assemble_rough_cut'),
+  );
+}
+
+// Never infer consent from a restored conversation or from the latest project proposal.
+export function automaticProposal(
+  turn: AuthorizedTurn,
+  detail: SessionSnapshotResponse,
+): ProposalRecord | undefined {
+  const { session, events, proposals } = detail;
+  if (
+    session.status !== 'completed' ||
+    session.sessionId !== turn.sessionId ||
+    session.projectId !== turn.projectId
+  )
+    return;
+  const current = events.filter((e) => e.seq > turn.afterSeq);
+  const staged = current.filter((e) => e.type === 'proposal.staged');
+  const completed = current.filter((e) => e.type === 'session.completed');
+  if (staged.length !== 1 || completed.length !== 1) return;
+  const id = staged[0]?.payload['proposalId'];
+  if (!id || completed[0]?.payload['proposalId'] !== id) return;
+  return proposals.find(
+    (p) =>
+      p.proposalId === id &&
+      p.projectId === turn.projectId &&
+      p.sessionId === turn.sessionId &&
+      p.baseRevision === turn.revision &&
+      p.status === 'reviewable' &&
+      eligibleDiagnostics(p, turn.mode),
+  );
+}

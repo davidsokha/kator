@@ -1,3 +1,4 @@
+import type { EditMode } from './auto-edit.js';
 import type { ProviderKind } from '@kator/contracts';
 
 const STORAGE_KEY = 'kator.agent.preferences';
@@ -107,5 +108,24 @@ function safeStorage(): Storage | null {
     return window.localStorage;
   } catch {
     return null;
+  }
+}
+
+export const EDIT_MODE_KEY = 'kator.agent.editMode';
+export function readEditMode(storage: Storage | null = safeStorage()): EditMode {
+  try {
+    const mode = storage?.getItem(EDIT_MODE_KEY);
+    return mode === 'auto' || mode === 'full' ? mode : 'propose';
+  } catch {
+    return 'propose';
+  }
+}
+export function saveEditMode(mode: EditMode, storage: Storage | null = safeStorage()): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(EDIT_MODE_KEY, mode);
+    return true;
+  } catch {
+    return false;
   }
 }

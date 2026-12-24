@@ -190,6 +190,7 @@ export interface EditorShellProps {
   /** Edits shown on screen that the server has not confirmed yet. */
   readonly pendingEdits?: number | undefined;
   /** Actions shown in the agent panel's own header. */
+  readonly conversationTitle?: string | undefined;
   readonly agentActions?: ReactNode | undefined;
   readonly uiBridgeRegistry?: KatorUiBridgeRegistry | undefined;
   /**
@@ -840,6 +841,7 @@ export function EditorShell({
   serverStatusLabel = 'Server: disconnected',
   connected = false,
   pendingEdits = 0,
+  conversationTitle,
   agentActions,
   uiBridgeRegistry,
   uiClientId,
@@ -2551,9 +2553,9 @@ export function EditorShell({
                 className="kator-sidebar-content"
                 hidden={state.sidebarView !== 'agent'}
               >
-                {state.sidebarView === 'agent' ? (
-                  <AgentPanel actions={agentActions}>{agentSlot}</AgentPanel>
-                ) : null}
+                <AgentPanel title={conversationTitle} actions={agentActions}>
+                  {agentSlot}
+                </AgentPanel>
               </div>
               <div
                 id={`${sidebarId}-media`}

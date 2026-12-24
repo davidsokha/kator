@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
+  EDIT_MODE_KEY,
+  readEditMode,
+  saveEditMode,
   defaultAgentPreferences,
   readAgentPreferences,
   readDisabledProviders,
@@ -52,4 +55,19 @@ describe('agent preferences', () => {
     window.localStorage.setItem('kator.agent.preferences', 'not json');
     expect(readAgentPreferences()).toEqual(defaultAgentPreferences());
   });
+});
+
+it('uses one global edit mode and falls back to proposals for absent or invalid settings', () => {
+  const storage = window.localStorage;
+  storage.clear();
+  expect(readEditMode()).toBe('propose');
+  for (const mode of ['auto', 'full', 'propose'] as const) {
+    expect(saveEditMode(mode)).toBe(true);
+    expect(readEditMode()).toBe(mode);
+  }
+  storage.setItem(EDIT_MODE_KEY, 'invalid');
+  expect(readEditMode()).toBe('propose');
+  expect(saveEditMode('full', null)).toBe(false);
+  expect(readEditMode(null)).toBe('propose');
+  storage.clear();
 });

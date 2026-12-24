@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createAgent } from '@ui-sdk/react/agent';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ProposalRecord } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
@@ -74,6 +75,7 @@ function renderPanel(overrides: Partial<AgentChatPanelProps> = {}) {
     onSendMessage: vi.fn(),
     onCancelSession: vi.fn(),
     onNewChat: vi.fn(),
+    onAcceptProposal: vi.fn(),
     onReviewProposal: vi.fn(),
     onRejectProposal: vi.fn(),
     ...overrides,
@@ -175,10 +177,47 @@ describe('AgentChatPanel', () => {
     expect(props.onRejectProposal).toHaveBeenCalledWith('prop-1');
   });
 
+  it('accepts the exact proposal without opening review', () => {
+    const edit = proposal();
+    const props = renderPanel({ messages: MESSAGES, proposals: [edit] });
+    const accept = screen.getByRole('button', { name: 'Accept' });
+    expect(accept.hasAttribute('data-agent-confirm')).toBe(true);
+    fireEvent.click(accept);
+    expect(props.onAcceptProposal).toHaveBeenCalledWith(edit);
+    expect(props.onReviewProposal).not.toHaveBeenCalled();
+  });
+
+  it('requires review for warnings', () => {
+    renderPanel({
+      messages: MESSAGES,
+      proposals: [
+        proposal({
+          diff: {
+            ...proposal().diff,
+            diagnostics: [
+              { code: 'SOURCE_RANGE_OUT_OF_BOUNDS', severity: 'warning', message: 'Check timing' },
+            ],
+          },
+        }),
+      ],
+    });
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Review changes' })).toBeTruthy();
+  });
+
+  it('prevents duplicate decisions while a request is pending', () => {
+    const props = renderPanel({ messages: MESSAGES, decisionBusy: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(props.onAcceptProposal).not.toHaveBeenCalled();
+    expect(props.onRejectProposal).not.toHaveBeenCalled();
+  });
+
   it('explains why an out-of-date proposal cannot be accepted while still allowing review', () => {
     renderPanel({ messages: MESSAGES, activeRevision: 'rev-0004' });
     const card = screen.getByRole('region', { name: 'Proposed edit' });
     expect(card.textContent).toContain('Out of date');
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
     expect(card.textContent).toContain('The project changed after this was proposed');
     expect(
       (screen.getByRole('button', { name: 'Review changes' }) as HTMLButtonElement).disabled,
@@ -450,5 +489,63 @@ describe('AgentChatPanel', () => {
       expect(writeText).toHaveBeenCalledWith('I trimmed the intro to 5 seconds.'),
     );
     expect(screen.getByRole('status').textContent).toBe('Copied');
+  });
+});
+
+describe('conversation presentation', () => {
+  const agent = createAgent({ allow: (step) => !step.confirm });
+  it('requires user confirmation before an agent can raise edit permissions', async () => {
+    const onEditModeChange = vi.fn();
+    renderPanel({ onEditModeChange });
+    fireEvent.click(screen.getByRole('button', { name: 'Model: mock-v1' }));
+    for (const ref of ['Auto edit', 'Full access']) {
+      expect(agent.snapshot().some((item) => item.label === ref)).toBe(true);
+      expect((await agent.act({ steps: [{ ref, action: 'press' }] })).ok).toBe(false);
+    }
+    expect(onEditModeChange).not.toHaveBeenCalled();
+  });
+
+  it('formats Khmer lists and keeps external resources inert', () => {
+    renderPanel({
+      messages: [
+        {
+          ...MESSAGES[1]!,
+          text: '**កាត់ត**\n\n- **Cue 1**\n- [blocked](javascript:alert)\n- ![photo](https://example.org/x)\n\n<img src="bad">\n\n[safe](https://example.org)',
+        },
+      ],
+    });
+    const log = screen.getByRole('log');
+    expect(log.querySelector('strong')?.textContent).toBe('កាត់ត');
+    expect(log.querySelectorAll('li strong')).toHaveLength(1);
+    expect(log.querySelector('img')).toBeNull();
+    expect(log.querySelectorAll('a')).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'safe' }).getAttribute('rel')).toContain('noreferrer');
+  });
+  it('keeps accepted edits compact and preserves revision details', () => {
+    renderPanel({ messages: MESSAGES, proposals: [proposal({ status: 'applied' })] });
+    const receipt = screen.getByText('Accepted').closest('details')!;
+    expect(receipt.open).toBe(false);
+    fireEvent.click(receipt.querySelector('summary')!);
+    expect(receipt.open).toBe(true);
+    expect(receipt.textContent).toContain('rev-0003');
+  });
+  it('pauses following while reading, then jumps to the newest turn', () => {
+    renderPanel({ messages: MESSAGES });
+    const log = screen.getByRole('log');
+    Object.defineProperties(log, { scrollHeight: { value: 800 }, clientHeight: { value: 300 } });
+    fireEvent.scroll(log);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }));
+    expect(log.scrollTop).toBe(800);
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+  });
+  it('does not submit an IME composition and refuses unapproved agent send', async () => {
+    const props = renderPanel({ prompt: 'កាត់ត' });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message the agent' }), {
+      key: 'Enter',
+      isComposing: true,
+    });
+    expect(agent.snapshot().some((item) => item.label === 'Send')).toBe(true);
+    expect((await agent.act({ steps: [{ ref: 'Send', action: 'press' }] })).ok).toBe(false);
+    expect(props.onSendMessage).not.toHaveBeenCalled();
   });
 });

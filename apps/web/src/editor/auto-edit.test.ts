@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import type { SessionSnapshotResponse } from '../agent-client.js';
+import { automaticProposal, mayStage } from './auto-edit.js';
+
+const turn = {
+  mode: 'auto' as const,
+  projectId: 'p',
+  sessionId: 's',
+  revision: 'rev-2',
+  afterSeq: 10,
+};
+function snapshot() {
+  return {
+    session: { projectId: 'p', sessionId: 's', status: 'completed' },
+    events: [
+      { seq: 11, type: 'proposal.staged', payload: { proposalId: 'edit' } },
+      { seq: 12, type: 'session.completed', payload: { proposalId: 'edit' } },
+    ],
+    proposals: [
+      {
+        proposalId: 'edit',
+        projectId: 'p',
+        sessionId: 's',
+        baseRevision: 'rev-2',
+        status: 'reviewable',
+        diff: { diagnostics: [] },
+      },
+    ],
+  } as unknown as SessionSnapshotResponse;
+}
+describe('automatic proposal eligibility', () => {
+  it('selects only the fresh completed turn', () => {
+    const data = snapshot();
+    expect(automaticProposal(turn, data)).toBe(data.proposals[0]);
+    for (const change of [
+      { projectId: 'other' },
+      { sessionId: 'older' },
+      { revision: 'rev-3' },
+      { afterSeq: 11 },
+    ]) {
+      expect(automaticProposal({ ...turn, ...change }, data)).toBeUndefined();
+    }
+  });
+  it('leaves ambiguous and failed turns for the user', () => {
+    const data = snapshot();
+    expect(
+      automaticProposal(turn, { ...data, events: [...data.events, data.events[0]!] }),
+    ).toBeUndefined();
+    expect(
+      automaticProposal(turn, { ...data, session: { ...data.session, status: 'failed' } }),
+    ).toBeUndefined();
+    expect(
+      automaticProposal(turn, {
+        ...data,
+        events: [data.events[0]!, { ...data.events[1]!, payload: { proposalId: 'other' } }],
+      }),
+    ).toBeUndefined();
+  });
+  it('never auto-applies warnings, repairs or stale edits', () => {
+    const data = snapshot();
+    const edit = data.proposals[0]!;
+    for (const severity of ['warning', 'info', 'error'] as const) {
+      expect(
+        automaticProposal(turn, {
+          ...data,
+          proposals: [
+            {
+              ...edit,
+              diff: {
+                ...edit.diff,
+                diagnostics: [{ severity, code: 'SOURCE_RANGE_OUT_OF_BOUNDS', message: 'test' }],
+              },
+            },
+          ],
+        }),
+      ).toBeUndefined();
+    }
+    expect(
+      automaticProposal(turn, { ...data, proposals: [{ ...edit, status: 'stale' }] }),
+    ).toBeUndefined();
+  });
+});
+
+it('limits Full access to staging and informational diagnostics', () => {
+  const data = snapshot();
+  const full = { ...turn, mode: 'full' as const };
+  const edit = data.proposals[0]!;
+  for (const severity of ['info', 'warning', 'error'] as const) {
+    const result = automaticProposal(full, {
+      ...data,
+      proposals: [
+        {
+          ...edit,
+          diff: {
+            ...edit.diff,
+            diagnostics: [{ severity, code: 'REPAIR_APPLIED', message: 'test' }],
+          },
+        },
+      ],
+    });
+    expect(Boolean(result)).toBe(severity === 'info');
+  }
+  for (const toolName of [
+    'propose_revision',
+    'assemble_rough_cut',
+    'translate_captions',
+    'get_transcript',
+    'transcribe_asset',
+  ]) {
+    const detail: SessionSnapshotResponse = {
+      ...data,
+      session: { ...data.session, status: 'awaiting_permission' },
+      events: [
+        {
+          ...data.events[0]!,
+          type: 'permission.requested',
+          payload: { permissionId: 'ask', scope: 'propose', toolName },
+        },
+      ],
+    };
+    expect(mayStage(full, detail, 'ask')).toBe(
+      ['propose_revision', 'assemble_rough_cut'].includes(toolName),
+    );
+    expect(mayStage(turn, detail, 'ask')).toBe(false);
+    expect(mayStage(full, detail, 'other')).toBe(false);
+  }
+});
