@@ -42,7 +42,7 @@ describe('saved data format', () => {
           "session_events: session_id seq type payload_json timestamp",
           "sessions: session_id project_id provider model reasoning_effort thread_id base_revision status consent_granted provider_resumable provider_session_ref last_seq error_code error_message usage_json created_at updated_at",
         ],
-        "dataFormat": 1,
+        "dataFormat": 2,
         "projectSchema": 1,
       }
     `);
