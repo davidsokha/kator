@@ -46,4 +46,6 @@ Open the printed address.
 
 Run focused tests and the affected package’s typecheck. See [Contributing](CONTRIBUTING.md), [browser checks](apps/web/e2e/README.md), [desktop builds](apps/desktop/README.md) and [launch status](docs/launch-checklist.md).
 
+PR checks select app suites from the changed paths. Run `pnpm test` for the full workspace or `pnpm --filter @kator/server test --shard=1/4` for one server shard. See [CI selection and timing](docs/07-testing-evaluation.md#ci-selection-and-timing).
+
 [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Trademark policy](TRADEMARK.md) · [Security](SECURITY.md)
