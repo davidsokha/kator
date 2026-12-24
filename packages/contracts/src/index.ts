@@ -4,8 +4,11 @@ export const PHASE_0_PROJECT_SCHEMA_VERSION = 1 as const;
  * Format of everything Kator saves: project files, the project database and the state folder.
  * Raise it when the previous release could no longer read or safely use what this one writes. The
  * desktop app then refuses to go back to that release. New optional fields do not need a raise.
+ *
+ * 2: cropped and turned pictures, which 0.1.0-alpha.6 cannot open, and clip speed and linked sound,
+ * which it would ignore.
  */
-export const DATA_FORMAT_VERSION = 1 as const;
+export const DATA_FORMAT_VERSION = 2 as const;
 
 export const KATOR_ERROR_CODES = [
   'SOURCE_RANGE_OUT_OF_BOUNDS',
