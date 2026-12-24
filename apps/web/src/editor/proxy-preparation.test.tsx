@@ -137,7 +137,7 @@ describe('proxy URLs', () => {
   it('explains each failure in words that name a next step and no paths', () => {
     expect(
       proxyFailureText(status('failed', { error: 'PROXY_ESTIMATE_EXCEEDS_CAPACITY' })),
-    ).toContain('KATOR_MEDIA_CACHE_PROFILE=extended');
+    ).toContain('Choose 2 GB in Settings');
     expect(
       proxyFailureText(
         status('failed', {
@@ -158,6 +158,31 @@ describe('proxy URLs', () => {
     expect(proxyFailureText(status('failed', { error: 'PROXY_UNAVAILABLE' }))).toContain(
       'could not prepare',
     );
+  });
+});
+
+describe('changing preview storage', () => {
+  it('offers the setting for a too long video and asks again once it changed', async () => {
+    vi.useFakeTimers();
+    const api = (first: ProxyPreparationStatus): ProxyPreparationApi => ({
+      prepare: vi.fn().mockResolvedValue(first),
+      status: vi.fn().mockResolvedValue(first),
+      cancel: vi.fn(),
+    });
+    const small = api(status('failed', { error: 'PROXY_ESTIMATE_EXCEEDS_CAPACITY' }));
+    const large = api(status('generating', { progress: 0.4, cacheProfile: 'extended' }));
+    const onOpenPreviewStorage = vi.fn();
+    const view = render(<PreviewMonitor {...propsWith(small, { onOpenPreviewStorage })} />);
+    await tick();
+    fireEvent.click(screen.getByRole('button', { name: 'Change preview storage' }));
+    expect(onOpenPreviewStorage).toHaveBeenCalledOnce();
+    expect(small.prepare).toHaveBeenCalledOnce();
+
+    view.rerender(<PreviewMonitor {...propsWith(large, { onOpenPreviewStorage })} />);
+    await tick();
+    expect(large.prepare).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Change preview storage' })).toBeNull();
+    expect(screen.getByRole('progressbar')).toBeTruthy();
   });
 });
 
@@ -319,7 +344,7 @@ describe('preview while a proxy is prepared', () => {
     };
     const view = renderWith(api);
     await tick(0);
-    expect(screen.getByRole('alert').textContent).toContain('too long for the preview cache');
+    expect(screen.getByRole('alert').textContent).toContain('too long for 512 MB');
     expect(view.container.querySelector('video')).toBeNull();
     current = status('ready');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));

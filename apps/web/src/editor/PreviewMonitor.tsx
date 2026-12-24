@@ -98,6 +98,8 @@ import {
 export interface PreviewMonitorProps {
   /** Builds and reports preview proxies. Absent in fixtures and tests, where proxies count as ready. */
   readonly proxyPreparation?: ProxyPreparationApi | undefined;
+  /** Opens the setting that allows longer previews. */
+  readonly onOpenPreviewStorage?: (() => void) | undefined;
   readonly project: WorkspaceProjectView | null;
   readonly playhead: RationalTime;
   readonly projectDuration: RationalTime;
@@ -492,6 +494,7 @@ const MuteButton = memo(function MuteButton({
 /** Neutral-surround preview monitor with playable video, scrub bar, transport controls, and rational timecode. */
 export function PreviewMonitor({
   proxyPreparation,
+  onOpenPreviewStorage,
   project,
   playhead: committedPlayhead,
   playbackClock,
@@ -1775,6 +1778,7 @@ export function PreviewMonitor({
                     label={active.clip.label}
                     onCancel={() => proxies.cancel(activePendingProxyUrl)}
                     onRetry={() => proxies.retry(activePendingProxyUrl)}
+                    onOpenStorage={onOpenPreviewStorage}
                   />
                 ) : activePreviewUrl && active?.media?.kind === 'image' ? (
                   <img

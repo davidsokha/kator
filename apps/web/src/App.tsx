@@ -36,6 +36,7 @@ import type { ProxyPreparationApi } from './editor/proxy-preparation.js';
 import type { TranscriptApi } from './editor/TranscriptPanel.js';
 import { exportFilename, type ExportOptions, type ExportState } from './editor/ExportDialog.js';
 import type { ImportOutcome } from './editor/ImportDialog.js';
+import type { PreviewStorageApi } from './editor/PreviewStorageSettings.js';
 import type { LocalTasksApi } from './editor/LocalTasksIndicator.js';
 import { ProposalReviewPanel, type ReviewLoadState } from './editor/ProposalReviewPanel.js';
 import { CheckpointList } from './editor/CheckpointList.js';
@@ -484,6 +485,23 @@ export function App() {
     () =>
       client
         ? { list: () => client.listUploads(), remove: (ids) => client.removeUploads(ids) }
+        : undefined,
+    [client],
+  );
+
+  /** Rises when preview storage changed, which starts the previews on screen again. */
+  const [previewStorageRevision, setPreviewStorageRevision] = useState(0);
+  const previewStorageApi = useMemo<PreviewStorageApi | undefined>(
+    () =>
+      client
+        ? {
+            read: () => client.getPreviewStorage(),
+            write: async (size) => {
+              const next = await client.setPreviewStorage(size);
+              setPreviewStorageRevision((revision) => revision + 1);
+              return next;
+            },
+          }
         : undefined,
     [client],
   );
@@ -1157,7 +1175,9 @@ export function App() {
             cancel: (assetId) => client.cancelProxy(transcriptProjectId, assetId),
           }
         : undefined,
-    [client, transcriptProjectId],
+    // A new object makes the monitor ask for its previews again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [client, transcriptProjectId, previewStorageRevision],
   );
 
   async function handleCancelSession() {
@@ -2159,6 +2179,7 @@ export function App() {
       localAiApi={localAiApi}
       uploadsApi={uploadsApi}
       hardwareApi={hardwareApi}
+      previewStorageApi={previewStorageApi}
       audioTracks={audioTrackApi}
       proxyPreparation={proxyPreparationApi}
       localTasksApi={localTasksApi}

@@ -559,6 +559,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Settings section that lists uploaded media and removes copies no project uses.',
   },
   {
+    name: 'PreviewStorageSettings',
+    displayName: 'PreviewStorageSettings',
+    source: 'apps/web/src/editor/PreviewStorageSettings.tsx',
+    group: 'dialogs',
+    summary: 'Settings row that chooses how much space previews may use.',
+  },
+  {
     name: 'HardwareSettings',
     displayName: 'HardwareSettings',
     source: 'apps/web/src/editor/HardwareSettings.tsx',

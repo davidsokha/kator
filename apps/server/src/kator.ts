@@ -15,6 +15,8 @@ import {
   createLoopbackCapabilityToken,
   startLocalServer,
 } from './index.js';
+import { setMediaCacheProfile } from './media-proxy.js';
+import { readPreviewStorage } from './preview-storage.js';
 import { ProjectLibrary } from './project-library.js';
 import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
 import { LocalTaskSupervisor } from './local-tasks.js';
@@ -88,6 +90,7 @@ async function main(): Promise<void> {
   }
   assertRuntimeReady();
   const stateDir = resolveStateDir();
+  setMediaCacheProfile(readPreviewStorage(stateDir));
   let providers = launcherProviderOptions();
   let providerCatalog = await loadProviderCatalog(providers.policy);
 

@@ -71,6 +71,7 @@ import { DesktopWindowControls } from './DesktopWindowControls.js';
 import { isDesktopShell, onNativeDrop } from '../desktop-native.js';
 import { getDesktopBridge } from '../desktop-native.js';
 import { useDesktopUpdate, type DesktopUpdate, type UpdateStatus } from '../desktop-update.js';
+import type { PreviewStorageApi } from './PreviewStorageSettings.js';
 import { ModelDownloadButton } from './ModelDownloadButton.js';
 import { UpdateButton } from './UpdateButton.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
@@ -242,6 +243,7 @@ export interface EditorShellProps {
   readonly localAiApi?: LocalAiApi | undefined;
   readonly uploadsApi?: UploadsApi | undefined;
   readonly hardwareApi?: HardwareApi | undefined;
+  readonly previewStorageApi?: PreviewStorageApi | undefined;
   /** Lists and chooses a video's audio track (Matroska files). */
   readonly audioTracks?: AudioTrackApi | undefined;
   /** Builds and reports preview proxies for the monitor. */
@@ -807,6 +809,7 @@ export function EditorShell({
   localAiApi,
   uploadsApi,
   hardwareApi,
+  previewStorageApi,
   audioTracks,
   proxyPreparation,
   localTasksApi,
@@ -1394,6 +1397,7 @@ export function EditorShell({
     if (dialog === 'settings') setSettingsSection('general');
     setOpenDialog(dialog);
   }, []);
+  const openGeneralSettings = useCallback(() => handleOpenDialog('settings'), [handleOpenDialog]);
   const handleToggleSidebar = useCallback(() => dispatch({ type: 'toggle_sidebar' }), []);
   // Stable, so the memoized header is not rendered again on every playback frame.
   const handleToggleHome = useMemo(
@@ -2140,6 +2144,7 @@ export function EditorShell({
                     >
                       <PreviewMonitor
                         proxyPreparation={proxyPreparation}
+                        onOpenPreviewStorage={previewStorageApi ? openGeneralSettings : undefined}
                         lowSpecProfile={previewProxyMode === 'proxy'}
                         project={draftedPreview}
                         inspectorOpen={!state.inspectorCollapsed}
@@ -2543,6 +2548,7 @@ export function EditorShell({
           localAiApi={localAiApi}
           uploadsApi={uploadsApi}
           hardwareApi={hardwareApi}
+          previewStorageApi={previewStorageApi}
           desktopUpdate={desktopUpdate}
         />
       ) : null}

@@ -454,6 +454,60 @@ describe('SettingsDialog in EditorShell', () => {
   });
 });
 
+describe('SettingsDialog search', () => {
+  const never = () => new Promise<never>(() => {});
+  it.each([
+    ['providers', 'Providers'],
+    ['sign in', 'Providers'],
+    ['opencode', 'Providers'],
+    ['translation', 'Providers'],
+    ['krama', 'Local AI'],
+    ['Whisper', 'Local AI'],
+    ['speaker', 'Local AI'],
+    ['nvidia', 'Local AI'],
+    ['preview storage', 'General'],
+    ['uploads', 'General'],
+    ['memory', 'Hardware'],
+    ['updates', 'About'],
+  ])('finds %s in %s', (query, section) => {
+    render(
+      <SettingsDialog
+        open
+        onClose={() => {}}
+        themePreference="dark"
+        resolvedTheme="dark"
+        onThemePreferenceChange={() => {}}
+        localAiApi={{
+          list: never,
+          importPackage: never,
+          verify: never,
+          remove: never,
+          listFolder: never,
+        }}
+        hardwareApi={{ read: never }}
+        agentSettings={{
+          serverUrl: '',
+          provider: null,
+          model: '',
+          providerOptions: [],
+          connected: true,
+          serverReachable: true,
+          busyReason: null,
+        }}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    fireEvent.input(within(dialog).getByRole('searchbox', { hidden: true }), {
+      target: { value: query },
+    });
+    const found = [...dialog.querySelectorAll('.kator-settings__nav-item')].map(
+      (item) => item.textContent,
+    );
+    expect(found).toContain(section);
+    expect(found.length).toBeLessThan(4);
+  });
+});
+
 describe('SettingsDialog Local AI', () => {
   it('is hidden when no Local AI API is connected', () => {
     render(

@@ -702,3 +702,11 @@ The owner then asked for other things that disappear without a reason. Hardware 
 The owner asked for a Hardware page in Settings so that people know their own specifications. It is read-only, because Kator chooses the graphics card or processor itself (ADR-LA-03), and it shows what transcription and Khmer voices run on now. `GET /api/hardware` describes the computer that runs the server, which the page says, because a browser may be on another one. Graphics cards come from the speech worker's own report; without it Kator asks the operating system (`lspci`, `Win32_VideoController` or `system_profiler`), and `nvidia-smi` adds memory and driver. Nothing is stored or sent.
 
 NVIDIA acceleration stays in Local AI, which owns every download, queue and removal (ADR-LA-01). Where it is supported and not installed, the Khmer voices row on Hardware has a **Speed up** button that opens it there.
+
+### Preview storage setting, Settings search and recent projects (2026-12-24)
+
+The owner asked for three fixes after a review of Settings.
+
+- **Preview storage** is now a choice in Settings → General: 512 MB (default) or 2 GB for each project. A video of about 27 minutes or more does not fit 512 MB, and the only way out was to start Kator with `KATOR_MEDIA_CACHE_PROFILE=extended`. The saved choice wins over that variable; the location rules are unchanged. A change stops running previews, removes the old ones and starts those on screen again. It is refused while an export or agent turn runs. Going back to 512 MB also removes the larger previews of other projects when they are next opened.
+- **Settings search** matches page names and what each page holds, in English and Khmer.
+- **Recent projects** follow the saved voices rule: the start page says when the list could not be fully read, a damaged list is copied to `recent-projects.damaged-*.json` before a new one is written, and a list that cannot be opened is never replaced.

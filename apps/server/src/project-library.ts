@@ -258,24 +258,44 @@ export class ProjectLibrary {
     return path.join(this.#stateDir, 'recent-projects.json');
   }
 
-  #readRecent(): Omit<RecentProject, 'available'>[] {
+  /**
+   * damaged: some or all of the file is not a list of projects; unreadable: it could not be opened
+   * now, so nothing may replace it.
+   */
+  #readRecent(): {
+    readonly state: 'ok' | 'damaged' | 'unreadable';
+    readonly projects: Omit<RecentProject, 'available'>[];
+  } {
+    let raw: string;
     try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(this.#recentFile, 'utf8'));
-      if (!Array.isArray(parsed)) return [];
-      return parsed.filter(
+      raw = fs.readFileSync(this.#recentFile, 'utf8');
+    } catch (err) {
+      const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+      return { state: missing ? 'ok' : 'unreadable', projects: [] };
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return { state: 'damaged', projects: [] };
+      const projects = parsed.filter(
         (entry): entry is Omit<RecentProject, 'available'> =>
           Boolean(entry) &&
           typeof (entry as RecentProject).name === 'string' &&
           typeof (entry as RecentProject).path === 'string' &&
           typeof (entry as RecentProject).openedAt === 'string',
       );
+      return { state: projects.length === parsed.length ? 'ok' : 'damaged', projects };
     } catch {
-      return [];
+      return { state: 'damaged', projects: [] };
     }
   }
 
+  /** Whether projects are missing from the list because Kator could not read it. */
+  recentDamaged(): boolean {
+    return this.#readRecent().state !== 'ok';
+  }
+
   recent(): RecentProject[] {
-    return this.#readRecent().map(({ name, path: projectPath, openedAt }) => ({
+    return this.#readRecent().projects.map(({ name, path: projectPath, openedAt }) => ({
       name,
       path: projectPath,
       openedAt,
@@ -283,17 +303,35 @@ export class ProjectLibrary {
     }));
   }
 
+  /** Copies a damaged list aside, so its projects can still be found. False when it could not. */
+  #keepDamagedList(): boolean {
+    const name = `recent-projects.damaged-${String(Date.now())}-${crypto.randomBytes(4).toString('hex')}.json`;
+    try {
+      fs.copyFileSync(
+        this.#recentFile,
+        path.join(this.#stateDir, name),
+        fs.constants.COPYFILE_EXCL,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Remembers an opened project. A pointer only: the project folder stays the record. */
   remember(projectDir: string, name: string): void {
     const real = fs.realpathSync(projectDir);
-    const next = [
-      { name, path: real, openedAt: new Date().toISOString() },
-      ...this.#readRecent().filter((entry) => entry.path !== real),
-    ].slice(0, MAX_RECENT);
-    fs.mkdirSync(this.#stateDir, { recursive: true });
-    const temp = `${this.#recentFile}.${String(process.pid)}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(temp, this.#recentFile);
+    const { state, projects } = this.#readRecent();
+    if (state === 'ok' || (state === 'damaged' && this.#keepDamagedList())) {
+      const next = [
+        { name, path: real, openedAt: new Date().toISOString() },
+        ...projects.filter((entry) => entry.path !== real),
+      ].slice(0, MAX_RECENT);
+      fs.mkdirSync(this.#stateDir, { recursive: true });
+      const temp = `${this.#recentFile}.${String(process.pid)}.tmp`;
+      fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+      fs.renameSync(temp, this.#recentFile);
+    }
     try {
       recordUploadUse(path.join(this.#stateDir, 'uploads'), { path: real, name });
     } catch {
@@ -373,7 +411,7 @@ export class ProjectLibrary {
 
   /** Opens a project folder chosen from the recent list or the browser. */
   open(requested: string): OpenedLibraryProject {
-    const listed = this.#readRecent().some((entry) => entry.path === requested);
+    const listed = this.#readRecent().projects.some((entry) => entry.path === requested);
     const projectDir = listed ? requested : resolveBrowsable(requested, this.#roots);
     if (!isExistingProject(projectDir)) {
       throw new ServerOperationError('MISSING_ASSET', 'No Kator project is in that folder', 404);

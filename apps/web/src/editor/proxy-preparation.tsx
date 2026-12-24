@@ -77,6 +77,7 @@ export function useProxyPreparation(
   const revalidated = useRef(new Set<string>());
   const apiRef = useRef(api);
   apiRef.current = api;
+  const lastApi = useRef(api);
   const targets = new Map<string, ProxyTarget>();
   for (const url of urls) {
     const target = parseProxyUrl(url);
@@ -150,6 +151,17 @@ export function useProxyPreparation(
       return next ?? prev;
     });
   }, [targetKeys]);
+
+  // Another API means other previews on the server (another project or preview storage), so what
+  // was known no longer holds. Before the effect below, which then asks for them again.
+  useEffect(() => {
+    if (lastApi.current === api) return;
+    lastApi.current = api;
+    for (const handle of running.current.values()) handle.stop = true;
+    running.current.clear();
+    revalidated.current.clear();
+    setStatuses(new Map());
+  }, [api]);
 
   useEffect(() => {
     if (!api) return;
@@ -251,6 +263,13 @@ export function proxyPhaseText(
   return translate(locale, phaseKey ?? 'proxy.phase.idle');
 }
 
+/** The larger preview storage would allow this video, and is not already refused here. */
+const largerStorageHelps = (status: ProxyPreparationStatus) =>
+  status.cacheProfile === 'standard' &&
+  !status.cacheFallbackReason &&
+  (status.error === 'DERIVED_ARTIFACT_TOO_LARGE' ||
+    status.error === 'PROXY_ESTIMATE_EXCEEDS_CAPACITY');
+
 /** Plain wording for each closed failure code; no file names or paths. */
 export function proxyFailureText(
   status: ProxyPreparationStatus,
@@ -269,9 +288,11 @@ export function proxyFailureText(
     case 'PROXY_ESTIMATE_EXCEEDS_CAPACITY':
       return translate(
         locale,
-        status.cacheProfile === 'standard'
-          ? 'proxy.err.tooLargeStandard'
-          : 'proxy.err.tooLargeExtended',
+        profileHint
+          ? 'proxy.err.tooLargeRefused'
+          : status.cacheProfile === 'standard'
+            ? 'proxy.err.tooLargeStandard'
+            : 'proxy.err.tooLargeExtended',
         { hint: profileHint },
       );
     case 'INSUFFICIENT_DISK_SPACE':
@@ -307,11 +328,14 @@ export function ProxyPreparationPanel({
   label,
   onCancel,
   onRetry,
+  onOpenStorage,
 }: {
   readonly status: ProxyPreparationStatus | undefined;
   readonly label: string;
   readonly onCancel: () => void;
   readonly onRetry: () => void;
+  /** Opens the preview storage setting. */
+  readonly onOpenStorage?: (() => void) | undefined;
 }) {
   const { locale, t } = useI18n();
   const answered = status !== undefined;
@@ -344,9 +368,15 @@ export function ProxyPreparationPanel({
       {state === 'failed' && status ? (
         <>
           <InlineError>{proxyFailureText(status, locale)}</InlineError>
-          <Button size="sm" onClick={onRetry}>
-            {t('proxy.tryAgain')}
-          </Button>
+          {onOpenStorage && largerStorageHelps(status) ? (
+            <Button size="sm" aria-haspopup="dialog" onClick={onOpenStorage}>
+              {t('proxy.openStorage')}
+            </Button>
+          ) : (
+            <Button size="sm" onClick={onRetry}>
+              {t('proxy.tryAgain')}
+            </Button>
+          )}
         </>
       ) : state === 'cancelled' ? (
         <>

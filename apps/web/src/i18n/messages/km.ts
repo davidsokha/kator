@@ -897,12 +897,25 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'proxy.wait.subtitles': 'កំពុងរង់ចាំការទាញយកអក្សររត់បញ្ចប់',
   'proxy.wait.localOcr': 'កំពុងរង់ចាំការអានអក្សររត់ក្នុងស្រទាប់បញ្ចប់',
   'proxy.cacheHint.ram':
-    ' ឃ្លាំងបន្ថែមមិនត្រូវបានប្រើទេ ព្រោះថតរបស់វាស្ថិតក្នុងអង្គចងចាំ RAM; សូមជ្រើសថតលើថាសដោយប្រើ KATOR_MEDIA_CACHE_DIR។',
+    ' ទំហំផ្ទុក 2 GB មិនត្រូវបានប្រើទេ ព្រោះថតរបស់វាស្ថិតក្នុងអង្គចងចាំ RAM; សូមជ្រើសថតលើថាសដោយប្រើ KATOR_MEDIA_CACHE_DIR។',
   'proxy.cacheHint.insideProject':
-    ' ឃ្លាំងបន្ថែមមិនត្រូវបានប្រើទេ ព្រោះថតរបស់វាស្ថិតនៅក្នុងថតគម្រោង; សូមជ្រើសថតផ្សេងដោយប្រើ KATOR_MEDIA_CACHE_DIR។',
-  'proxy.cacheHint.unavailable': ' ឃ្លាំងបន្ថែមមិនត្រូវបានប្រើទេ ព្រោះមិនអាចបង្កើតថតរបស់វាបាន។',
-  'proxy.err.tooLargeStandard':
-    'ឯកសារនេះវែងពេកសម្រាប់ឃ្លាំងមើលជាមុន។ សូមចាប់ផ្ដើម Kator ជាមួយ KATOR_MEDIA_CACHE_PROFILE=extended ដើម្បីអនុញ្ញាត 2 GiB។{hint}',
+    ' ទំហំផ្ទុក 2 GB មិនត្រូវបានប្រើទេ ព្រោះថតរបស់វាស្ថិតនៅក្នុងថតគម្រោង; សូមជ្រើសថតផ្សេងដោយប្រើ KATOR_MEDIA_CACHE_DIR។',
+  'proxy.cacheHint.unavailable': ' ទំហំផ្ទុក 2 GB មិនត្រូវបានប្រើទេ ព្រោះមិនអាចបង្កើតថតរបស់វាបាន។',
+  'proxy.err.tooLargeStandard': 'វីដេអូនេះវែងពេកសម្រាប់ទំហំផ្ទុក 512 MB។ សូមជ្រើស 2 GB ក្នុង ការកំណត់ → ទូទៅ។',
+  'settings.playback': 'ការចាក់ និងការរំកិល',
+  'settings.previewQuality': 'គុណភាពមើលជាមុន',
+  'settings.previewQuality.proxyHint': 'ប្រើច្បាប់ចម្លងតូច 540p ដើម្បីកែសម្រួលបានរលូន។',
+  'settings.previewQuality.originalHint': 'ចាក់ឯកសារដើមក្នុងគុណភាពពេញ។',
+  'settings.previewQuality.proxy': 'ច្បាប់តូច (លឿន)',
+  'settings.previewQuality.original': 'គុណភាពពេញ',
+  'settings.previewStorage': 'ទំហំផ្ទុកសម្រាប់មើលជាមុន',
+  'settings.previewStorage.standardHint': 'សម្រាប់វីដេអូប្រវែងប្រហែល 25 នាទី។',
+  'settings.previewStorage.extendedHint':
+    'សម្រាប់វីដេអូប្រវែងប្រហែល 1 ម៉ោង 45 នាទី។ ប្រើរហូតដល់ 2 GB សម្រាប់គម្រោងនីមួយៗ។',
+  'proxy.openStorage': 'ប្ដូរទំហំផ្ទុក',
+  'proxy.err.tooLargeRefused': 'វីដេអូនេះវែងពេកសម្រាប់ទំហំផ្ទុកមើលជាមុន។{hint}',
+  'start.recentDamaged':
+    'Kator មិនអាចអានបញ្ជីគម្រោងថ្មីៗបានពេញលេញទេ។ គម្រោងរបស់អ្នកនៅមានសុវត្ថិភាព។ សូមប្រើ «បើកថត» ដើម្បីស្វែងរកវា។',
   'proxy.err.tooLargeExtended':
     'ឯកសារនេះវែងពេកសម្រាប់ឃ្លាំងមើលជាមុន។ សូមលុបទំហំទំនេរបន្ថែម ឬកាត់ឯកសារខ្លីជាងនេះ។{hint}',
   'proxy.err.diskSpace': 'ទំហំទំនេរលើថាសមិនគ្រប់គ្រាន់សម្រាប់ការមើលជាមុនទេ។ សូមបង្កើនទំហំទំនេរ រួចព្យាយាមម្ដងទៀត។',

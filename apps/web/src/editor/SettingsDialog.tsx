@@ -33,6 +33,7 @@ import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
 import { HardwareSettings, type HardwareApi } from './HardwareSettings.js';
 import { LocalModelsSettings, useLocalModelsPreload } from './LocalModelsSettings.js';
 import type { LocalAiApi } from './local-models-store.js';
+import { PreviewStorageSettings, type PreviewStorageApi } from './PreviewStorageSettings.js';
 import { UpdateSettings } from './UpdateSettings.js';
 import { UploadsSettings, type UploadsApi } from './UploadsSettings.js';
 import {
@@ -74,7 +75,7 @@ const SETTINGS_SECTIONS: readonly {
     labelKey: 'settings.section.general',
     group: 'Preferences',
     terms:
-      'general appearance theme system light dark language locale khmer english ទូទៅ រូបរាង ផ្ទៃពណ៌ ប្រព័ន្ធ ភ្លឺ ងងឹត ភាសា ខ្មែរ',
+      'preferences playback scrubbing preview quality proxy full original video storage cache space 512 mb 2 gb uploaded uploads media files copies remove unused ការចាក់ ការមើលជាមុន ទំហំផ្ទុក ផ្ទុកឡើង មេឌៀ appearance theme system light dark language locale khmer english ទូទៅ រូបរាង ផ្ទៃពណ៌ ប្រព័ន្ធ ភ្លឺ ងងឹត ភាសា ខ្មែរ',
   },
   {
     id: 'local-ai',
@@ -82,7 +83,7 @@ const SETTINGS_SECTIONS: readonly {
     labelKey: 'settings.section.localAi',
     group: 'Preferences',
     terms:
-      'local ai offline model install verify remove import folder ocr speech voice storage AI ក្នុងម៉ាស៊ីន ម៉ូដែល',
+      'whisper krama sensevoice voxcpm2 voxpocket pyannote htdemucs pp-ocrv6 nvidia cuda gpu acceleration speed up faster download downloads transcription transcribe transcript subtitles speaker identification separation dub dubbing voices hugging face offline model models install verify remove import folder ocr speech voice storage AI ក្នុងម៉ាស៊ីន ម៉ូដែល',
   },
   {
     id: 'hardware',
@@ -97,7 +98,8 @@ const SETTINGS_SECTIONS: readonly {
     label: 'Providers',
     labelKey: 'settings.section.providers',
     group: 'Agents',
-    terms: 'agent provider model codex claude mock',
+    terms:
+      'agents model models default codex openai chatgpt claude code anthropic opencode antigravity google gemini mock account sign in out log login email plan install cli reasoning translation translate ភ្នាក់ងារ គណនី ចូល ចេញ ដំឡើង បកប្រែ ម៉ូដែល',
   },
   {
     id: 'about',
@@ -105,7 +107,7 @@ const SETTINGS_SECTIONS: readonly {
     labelKey: 'settings.section.about',
     group: 'Resources',
     terms:
-      'about kator version update license mit privacy github អំពី កំណែ បច្ចុប្បន្នភាព ឯកជនភាព អាជ្ញាប័ណ្ណ',
+      'kator version updates download automatically test versions restart go back previous release notes source code license mit privacy github អំពី កំណែ បច្ចុប្បន្នភាព ឯកជនភាព អាជ្ញាប័ណ្ណ',
   },
 ];
 
@@ -156,6 +158,7 @@ export interface SettingsDialogProps {
   readonly localAiApi?: LocalAiApi | undefined;
   readonly uploadsApi?: UploadsApi | undefined;
   readonly hardwareApi?: HardwareApi | undefined;
+  readonly previewStorageApi?: PreviewStorageApi | undefined;
   /** Present only in the desktop app. */
   readonly desktopUpdate?: DesktopUpdate | null | undefined;
 }
@@ -177,6 +180,7 @@ export function SettingsDialog({
   localAiApi,
   uploadsApi,
   hardwareApi,
+  previewStorageApi,
   desktopUpdate,
 }: SettingsDialogProps) {
   const { t, locale, preference: contextLocalePreference, setPreference } = useI18n();
@@ -216,12 +220,12 @@ export function SettingsDialog({
 
   const words = search.trim().toLowerCase().split(/\s+/);
   const sections = SETTINGS_SECTIONS.filter(
-    ({ id, terms }) =>
+    ({ id, label, labelKey, terms }) =>
       (id === 'general' ||
         Boolean(
           id === 'local-ai' ? localAiApi : id === 'hardware' ? hardwareApi : agentSettings,
         )) &&
-      words.every((word) => `${id} ${terms}`.includes(word)),
+      words.every((word) => `${id} ${label} ${t(labelKey)} ${terms}`.toLowerCase().includes(word)),
   );
 
   const displayedSection =
@@ -435,30 +439,38 @@ export function SettingsDialog({
                     />
                   </div>
                 </div>
-                {onPreviewProxyModeChange ? (
+                {onPreviewProxyModeChange || previewStorageApi ? (
                   <div className="kator-settings__group">
-                    <h4 className="kator-settings__group-title">Playback &amp; scrubbing</h4>
-                    <div className="kator-settings__row">
-                      <div className="kator-settings__row-copy">
-                        <span className="kator-settings__row-label">Preview quality</span>
-                        <span className="kator-muted">
-                          {previewProxyMode === 'proxy'
-                            ? 'Uses 540p preview proxies and scrub thumbnails for smooth editing.'
-                            : 'Plays and scrubs original media directly at full resolution.'}
-                        </span>
+                    <h4 className="kator-settings__group-title">{t('settings.playback')}</h4>
+                    {onPreviewProxyModeChange ? (
+                      <div className="kator-settings__row">
+                        <div className="kator-settings__row-copy">
+                          <span className="kator-settings__row-label">
+                            {t('settings.previewQuality')}
+                          </span>
+                          <span className="kator-muted">
+                            {previewProxyMode === 'proxy'
+                              ? t('settings.previewQuality.proxyHint')
+                              : t('settings.previewQuality.originalHint')}
+                          </span>
+                        </div>
+                        <Segmented
+                          ariaLabel={t('settings.previewQuality')}
+                          size="lg"
+                          fit="content"
+                          value={previewProxyMode}
+                          options={[
+                            { value: 'proxy' as const, label: t('settings.previewQuality.proxy') },
+                            {
+                              value: 'original' as const,
+                              label: t('settings.previewQuality.original'),
+                            },
+                          ]}
+                          onChange={onPreviewProxyModeChange}
+                        />
                       </div>
-                      <Segmented
-                        ariaLabel="Preview quality"
-                        size="lg"
-                        fit="content"
-                        value={previewProxyMode}
-                        options={[
-                          { value: 'proxy' as const, label: 'Proxy (fast)' },
-                          { value: 'original' as const, label: 'Full quality' },
-                        ]}
-                        onChange={onPreviewProxyModeChange}
-                      />
-                    </div>
+                    ) : null}
+                    {previewStorageApi ? <PreviewStorageSettings api={previewStorageApi} /> : null}
                   </div>
                 ) : null}
                 {uploadsApi ? <UploadsSettings api={uploadsApi} /> : null}

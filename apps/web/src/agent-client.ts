@@ -13,6 +13,8 @@ import type {
   UploadsResponse,
   LocalTaskStatus,
   LocalTasksResponse,
+  PreviewStorageResponse,
+  PreviewStorageSize,
   AsrMode,
   AsrRange,
   AsrReadiness,
@@ -178,6 +180,8 @@ export interface LibraryResponse {
   /** Where new projects are created. */
   readonly projectsDir: string;
   readonly projects: readonly LibraryProject[];
+  /** Projects are missing because the saved list could not be read. */
+  readonly recentDamaged?: boolean;
 }
 
 export interface FolderEntry {
@@ -678,6 +682,14 @@ export class KatorAgentRpcClient {
 
   removeUploads(ids: readonly string[]): Promise<UploadsResponse> {
     return this.request('POST', '/api/uploads/remove', { ids });
+  }
+
+  getPreviewStorage(): Promise<PreviewStorageResponse> {
+    return this.request('GET', '/api/preview-storage');
+  }
+
+  setPreviewStorage(size: PreviewStorageSize): Promise<PreviewStorageResponse> {
+    return this.request('POST', '/api/preview-storage', { size });
   }
 
   getHardware(): Promise<HardwareInfo> {
