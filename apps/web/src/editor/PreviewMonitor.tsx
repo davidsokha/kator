@@ -489,7 +489,7 @@ const MuteButton = memo(function MuteButton({
         width={34}
         triggerVariant="ghost"
         triggerSize="sm"
-        triggerClassName="kator-icon-btn kator-icon-btn--sm"
+        triggerClassName="kator-btn--icon"
         triggerDisabled={disabled}
         triggerAriaLabel={
           muted || effectiveVolume === 0 ? t('preview.unmuteAudio') : t('preview.muteAudio')

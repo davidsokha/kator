@@ -264,7 +264,7 @@ test.describe('PR A.1 critical usability regressions', () => {
     }
   });
 
-  test('F-08: media grid cards keep a fixed width while the sidebar resizes', async ({
+  test('F-08: media grid cards fill the row and stay card-sized while the sidebar resizes', async ({
     page,
     project: _project,
   }) => {
@@ -273,8 +273,13 @@ test.describe('PR A.1 critical usability regressions', () => {
 
     const cards = page.locator('.kator-media-items--grid .kator-media-card');
     const card = cards.first();
-    const initial = await box(card);
-    expect(initial.width).toBeCloseTo(96, 0);
+    // Cards share the row, and another column is added before they could reach twice their minimum.
+    const expectCardSized = async () => {
+      const { width } = await box(card);
+      expect(width).toBeGreaterThanOrEqual(111.5);
+      expect(width).toBeLessThan(2 * 112 + 8);
+    };
+    await expectCardSized();
 
     const divider = page.getByRole('separator', { name: 'Resize sidebar' });
     const dragSidebar = async (dx: number) => {
@@ -286,15 +291,15 @@ test.describe('PR A.1 critical usability regressions', () => {
     };
 
     await dragSidebar(160);
-    const wider = await box(card);
-    expect(wider.width).toBeCloseTo(initial.width, 0);
-
-    await dragSidebar(-220);
-    const narrower = await box(card);
-    expect(narrower.width).toBeCloseTo(initial.width, 0);
+    await expectCardSized();
+    const first = await box(card);
     const second = await box(cards.nth(1));
-    expect(second.y).toBeCloseTo(narrower.y, 0);
-    expect(second.x).toBeGreaterThan(narrower.x + narrower.width);
+    expect(second.y).toBeCloseTo(first.y, 0);
+    expect(second.x).toBeGreaterThan(first.x + first.width);
+
+    // At its narrowest the sidebar has room for one column.
+    await dragSidebar(-220);
+    await expectCardSized();
   });
 
   test('F-05: light-mode disconnected KatorMark keeps chalk/lime contrast on the dark stage', async ({

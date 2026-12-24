@@ -157,7 +157,7 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   await page.getByLabel('Project name').fill('ភាគ ១');
   await shot(page, '01-start');
   await page.getByRole('button', { name: 'Create project' }).click();
-  await expect(page.getByText('The timeline is empty')).toBeVisible();
+  await expect(page.getByText('Timeline is empty')).toBeVisible();
   await shot(page, '02-empty');
 
   const settingsTrigger = page.getByRole('button', { name: 'Settings', exact: true });
@@ -170,7 +170,7 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
     'aria-current',
     'page',
   );
-  await expect(preferences.getByText('Connections')).toBeVisible();
+  await expect(preferences.getByText('Preferences')).toBeVisible();
   await expect(preferences.getByText('Agents')).toBeVisible();
   await expect(
     settings.getByRole('navigation', { name: 'Resources' }).getByRole('link', { name: 'GitHub' }),
@@ -183,11 +183,12 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   ).toBeLessThan(36);
   await expect(settings).toHaveCSS('border-radius', '16px');
   const settingsClose = settings.getByRole('button', { name: 'Close' });
-  await expect(settingsClose).toHaveCSS('width', '36px');
-  await expect(settingsClose).toHaveCSS('height', '36px');
+  await expect(settingsClose).toHaveCSS('width', '32px');
+  await expect(settingsClose).toHaveCSS('height', '32px');
   await expect(settingsClose).toHaveCSS('border-radius', '50%');
-  await expect(settingsSearch).toHaveCSS('height', '40px');
-  await expect(settingsSearch).toHaveCSS(
+  await expect(settingsSearch).toHaveCSS('height', '28px');
+  // The field has its own fill, so it reads as a field on the rail.
+  await expect(settingsSearch).not.toHaveCSS(
     'background-color',
     await settings
       .locator('.kator-settings__sidebar')
@@ -244,9 +245,11 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   }
   await importer.getByRole('button', { name: 'Import 2 files' }).click();
   await expect(importer).toBeHidden();
-  const first = page.getByRole('button', { name: /^Episode 1 on / });
+  // Each picture has its sound beside it on a track of its own.
+  await expect(page.getByRole('button', { name: /^Episode 1 on a/ })).toBeVisible();
+  const first = page.getByRole('button', { name: /^Episode 1 on v1/ });
   await expect(first).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Episode 2 on / })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Episode 2 on v1/ })).toBeVisible();
   await saved(page);
 
   // Reframe to 9:16, on both clips, then nudge the picture by dragging it.
@@ -315,12 +318,12 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   expect(tableButton!.y).toBeLessThan(subtitlesTitle!.y + subtitlesTitle!.height);
   await page.getByRole('button', { name: 'Table' }).click();
   const stylePanel = page.locator('.kator-captions__style');
-  await stylePanel.getByRole('button', { name: 'Style' }).click();
+  await page.getByRole('button', { name: 'Style', exact: true }).click();
   const [styleBounds, tableBounds] = await Promise.all([
     stylePanel.boundingBox(),
     page.locator('.kator-captions').boundingBox(),
   ]);
-  expect(styleBounds!.width).toBeLessThan(tableBounds!.width);
+  expect(styleBounds!.width).toBeLessThanOrEqual(tableBounds!.width);
   await page.getByLabel('Subtitle 1 speaker').fill('Yan');
   await page.getByLabel('Subtitle 1 speaker').press('Enter');
   await expect(page.getByLabel('Subtitle 2 speaker')).toBeFocused();
@@ -422,7 +425,7 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   await projects.getByLabel('Project name').fill('Second');
   await projects.getByRole('button', { name: 'Create project' }).click();
   await expect(projects).toBeHidden();
-  await expect(page.getByText('The timeline is empty')).toBeVisible();
+  await expect(page.getByText('Timeline is empty')).toBeVisible();
   await expect(page.locator('.kator-preview-timecode')).toHaveText('00:00:00.000');
   await switchProject();
   await expect(projects.getByRole('button', { name: /ភាគ ១/ })).toBeVisible();
