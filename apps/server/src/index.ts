@@ -110,7 +110,7 @@ import { linesInRange, resolveDubPlacement, type DubLine } from './dub-placement
 import { DubbingRouteController } from './dubbing-routes.js';
 
 import { detectSilenceIntervals } from './dubbing-mixdown.js';
-import { listUserVoicePresets } from './user-voices.js';
+import { userVoicesUnreadable, listUserVoicePresets } from './user-voices.js';
 import { createSessionTranslationProvider, translateTimedCaptions } from './dubbing-translation.js';
 import { resolveUserVoiceForSynthesis } from './user-voices.js';
 import { resolveBuiltinVoicePreset, listBuiltinVoicePresets } from './voice-presets.js';
@@ -3589,7 +3589,7 @@ function createAgentMediaToolsHost(
       };
     },
     listVoices: async () => {
-      const custom = await listUserVoicePresets(resolveStateDir()).catch(() => []);
+      const custom = await listUserVoicePresets(resolveStateDir());
       return {
         builtin: (await listBuiltinVoicePresets(resolveStateDir())).map((p) => ({
           id: p.id,
@@ -3605,6 +3605,7 @@ function createAgentMediaToolsHost(
           style: p.style,
           durationMs: p.durationMs,
         })),
+        ...((await userVoicesUnreadable(resolveStateDir())) ? { customUnreadable: true } : {}),
       };
     },
     detectSilences: async ({ asset, noiseDb, minDurationSec }) => {

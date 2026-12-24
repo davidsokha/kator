@@ -11,6 +11,7 @@ import {
   listUserVoicePresets,
   resolveUserVoicePreset,
   resolveUserVoiceForSynthesis,
+  userVoicesUnreadable,
 } from './user-voices.js';
 
 function makePcmToneWav(durationMs = 2_000, sampleRate = 44_100): Buffer {
@@ -103,5 +104,68 @@ describe('user-voices', () => {
 
     expect(await resolveUserVoicePreset('../outside', dir)).toBeNull();
     expect(await deleteUserVoicePreset(dir, '../outside')).toBe(false);
+  });
+
+  const voice = (dir: string, label: string) =>
+    createUserVoicePreset(dir, {
+      label,
+      referenceText: 'សួស្ដី',
+      authorized: true,
+      audioBuffer: makePcmToneWav(2_000),
+    });
+  const labels = async (dir: string) => (await listUserVoicePresets(dir)).map((p) => p.label);
+
+  it('reports a damaged list, never deletes from it, and keeps it when a voice is added', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kator-my-voices-damaged-'));
+    tempDirs.push(dir);
+    expect(await userVoicesUnreadable(dir)).toBe(false);
+    const old = await voice(dir, 'Old');
+    const voices = path.join(dir, 'my-voices');
+    const index = path.join(voices, 'index.json');
+    const damaged = fs.readFileSync(index, 'utf8').slice(0, -5);
+    fs.writeFileSync(index, damaged);
+
+    expect(await labels(dir)).toEqual([]);
+    expect(await userVoicesUnreadable(dir)).toBe(true);
+    await expect(deleteUserVoicePreset(dir, old.id)).rejects.toMatchObject({
+      code: 'USER_VOICE_LIST_UNREADABLE',
+    });
+    expect(fs.readFileSync(index, 'utf8')).toBe(damaged);
+
+    await voice(dir, 'New');
+    expect(await labels(dir)).toEqual(['New']);
+    const kept = fs.readdirSync(voices).filter((name) => name.startsWith('index.damaged-'));
+    expect(kept).toHaveLength(1);
+    expect(fs.readFileSync(path.join(voices, kept[0]!), 'utf8')).toBe(damaged);
+    expect(fs.existsSync(path.join(voices, `${old.id}.wav`))).toBe(true);
+  });
+
+  it('keeps entries it does not understand when voices are added and deleted', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kator-my-voices-entries-'));
+    tempDirs.push(dir);
+    const first = await voice(dir, 'First');
+    const index = path.join(dir, 'my-voices', 'index.json');
+    const strange = { id: 'from-a-newer-kator', label: 'Strange' };
+    fs.writeFileSync(index, JSON.stringify([first, strange, null]));
+    expect(await userVoicesUnreadable(dir)).toBe(true);
+    await voice(dir, 'Second');
+    expect(await labels(dir)).toEqual(['First', 'Second']);
+    expect(await deleteUserVoicePreset(dir, first.id)).toBe(true);
+    expect(await labels(dir)).toEqual(['Second']);
+    expect((JSON.parse(fs.readFileSync(index, 'utf8')) as unknown[]).slice(0, 2)).toEqual([
+      strange,
+      null,
+    ]);
+  });
+
+  it('refuses to add a voice while the list cannot be opened', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kator-my-voices-locked-'));
+    tempDirs.push(dir);
+    const voices = path.join(dir, 'my-voices');
+    // A folder in its place fails to open on every system, whoever runs the test.
+    fs.mkdirSync(path.join(voices, 'index.json'), { recursive: true });
+    expect(await userVoicesUnreadable(dir)).toBe(true);
+    await expect(voice(dir, 'New')).rejects.toMatchObject({ code: 'USER_VOICE_LIST_UNREADABLE' });
+    expect(fs.readdirSync(voices)).toEqual(['index.json']);
   });
 });
