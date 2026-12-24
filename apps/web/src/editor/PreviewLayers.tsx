@@ -173,6 +173,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   readonly playbackRate: number;
   readonly frameIntervalSeconds?: number | undefined;
   readonly isPlaying: boolean;
+  readonly upcoming: boolean;
   readonly seekVersion: number;
   readonly seekIntent: SeekIntent;
   readonly readLiveTimelineSeconds?: (() => number | null) | undefined;
@@ -190,6 +191,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     playbackRate,
     frameIntervalSeconds,
     isPlaying,
+    upcoming,
     seekVersion,
     seekIntent,
     readLiveTimelineSeconds,
@@ -270,7 +272,8 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     if (!el || !enabled) return;
 
     if (isPlaying && !isExplicitSeek) {
-      if (!el.paused && el.readyState >= 2) {
+      // An upcoming clip is only getting its decoder running; there is no position to hold yet.
+      if (!upcoming && !el.paused && el.readyState >= 2) {
         const target = clampMediaOffset(
           el,
           resolvePlaybackTarget({
@@ -334,6 +337,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     enabled,
     isVideo,
     isPlaying,
+    upcoming,
     mediaOffset,
     clipStartSeconds,
     clipDurationSeconds,
@@ -388,6 +392,8 @@ export interface OverlayVisualLayerProps {
   readonly item: ActivePreviewClip;
   readonly previewUrl: string;
   readonly isPlaying: boolean;
+  /** The clip starts soon: loaded and waiting at its first frame, unseen and silent. */
+  readonly upcoming?: boolean | undefined;
   /** How fast the whole timeline plays (J/K/L); 1 when absent. */
   readonly playbackRate?: number | undefined;
   readonly muted: boolean;
@@ -412,6 +418,7 @@ export function OverlayVisualLayer({
   item,
   previewUrl,
   isPlaying,
+  upcoming = false,
   playbackRate = 1,
   muted,
   lowSpecProfile,
@@ -440,6 +447,7 @@ export function OverlayVisualLayer({
     playbackRate,
     frameIntervalSeconds,
     isPlaying,
+    upcoming,
     seekVersion,
     seekIntent,
     readLiveTimelineSeconds,
@@ -473,12 +481,13 @@ export function OverlayVisualLayer({
       ref={sync.mediaRef}
       data-preview-layer="overlay"
       data-clip-id={item.clip.id}
+      data-preview-upcoming={upcoming ? 'true' : undefined}
       data-hidden={item.trackHidden ? 'true' : undefined}
       src={previewUrl}
       crossOrigin="anonymous"
-      muted={muted || item.trackMuted}
+      muted={muted || item.trackMuted || upcoming}
       playsInline
-      preload={lowSpecProfile ? 'metadata' : 'auto'}
+      preload={lowSpecProfile && !upcoming ? 'metadata' : 'auto'}
       className="kator-preview-layer kator-preview-layer--video"
       style={layerStyle}
       onPlay={resumeSharedAudioContext}
@@ -493,6 +502,8 @@ export interface ExtraAudioLayerProps {
   readonly item: ActivePreviewClip;
   readonly previewUrl: string;
   readonly isPlaying: boolean;
+  /** The clip starts soon: loaded and waiting at its first frame, unseen and silent. */
+  readonly upcoming?: boolean | undefined;
   /** How fast the whole timeline plays (J/K/L); 1 when absent. */
   readonly playbackRate?: number | undefined;
   readonly muted: boolean;
@@ -513,6 +524,7 @@ export function ExtraAudioLayer({
   item,
   previewUrl,
   isPlaying,
+  upcoming = false,
   playbackRate = 1,
   muted,
   lowSpecProfile,
@@ -533,6 +545,7 @@ export function ExtraAudioLayer({
     speed: item.speed,
     playbackRate,
     isPlaying,
+    upcoming,
     seekVersion,
     seekIntent,
     readLiveTimelineSeconds,
@@ -549,10 +562,11 @@ export function ExtraAudioLayer({
       ref={sync.mediaRef}
       data-preview-audio-layer="extra"
       data-clip-id={item.clip.id}
+      data-preview-upcoming={upcoming ? 'true' : undefined}
       src={previewUrl}
       crossOrigin="anonymous"
-      muted={muted || item.trackMuted}
-      preload={lowSpecProfile ? 'metadata' : 'auto'}
+      muted={muted || item.trackMuted || upcoming}
+      preload={lowSpecProfile && !upcoming ? 'metadata' : 'auto'}
       onPlay={resumeSharedAudioContext}
       onLoadedMetadata={(event) => sync.onLoadedMetadata(event.currentTarget)}
       onError={() => sync.onError()}

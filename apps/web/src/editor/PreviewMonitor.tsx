@@ -189,6 +189,12 @@ const STANDBY_STARTUP_SECONDS = 0.1;
 /** At the cut, a prerolled standby further than this from its in point is seeked there first. */
 const HANDOFF_TOLERANCE_SECONDS = 0.06;
 
+/**
+ * While playing, clips on the tracks above and the audio tracks are loaded this long before they
+ * start (in seconds of watching), so they join a running picture instead of holding it up.
+ */
+const FOLLOWER_LOOKAHEAD_SECONDS = 2;
+
 interface StandbyClip {
   readonly clipId: string;
   readonly url: string;
@@ -212,7 +218,9 @@ function isMediaElementReadyForStart(el: HTMLMediaElement): boolean {
 
 function getStageMediaElements(stage: HTMLElement | null): HTMLMediaElement[] {
   if (!stage) return [];
-  return Array.from(stage.querySelectorAll<HTMLMediaElement>('video, audio'));
+  return Array.from(stage.querySelectorAll<HTMLMediaElement>('video, audio')).filter(
+    (el) => el.dataset['previewUpcoming'] !== 'true',
+  );
 }
 
 const ZOOM_SCALE: Record<Exclude<PreviewZoomMode, 'fit'>, number> = {
@@ -222,12 +230,17 @@ const ZOOM_SCALE: Record<Exclude<PreviewZoomMode, 'fit'>, number> = {
   '200%': 2,
 };
 
-function findActiveClipsOnTrackKind(
+/**
+ * The clips under the playhead, bottom track first. With `lookaheadSeconds`, the clips that start
+ * within that time instead, each at its first frame.
+ */
+function findClipsOnTrackKind(
   project: WorkspaceProjectView | null,
   playhead: RationalTime,
   playheadSeconds: number,
   trackKind: 'video' | 'audio',
   sounds: ReadonlyMap<string, ClipSound>,
+  lookaheadSeconds?: number,
 ): ActivePreviewClip[] {
   if (!project) return [];
   const mediaById = new Map(project.media.map((item) => [item.id, item]));
@@ -250,8 +263,16 @@ function findActiveClipsOnTrackKind(
 
   const active: ActivePreviewClip[] = [];
   for (const { clip } of matchingClips) {
-    if (!clipCoversTime(clip, playhead)) continue;
     const startSec = rationalTimeToSeconds(clip.startTime);
+    if (lookaheadSeconds === undefined) {
+      if (!clipCoversTime(clip, playhead)) continue;
+    } else if (
+      clip.missing ||
+      compareRationalTime(clip.startTime, playhead) <= 0 ||
+      startSec - playheadSeconds > lookaheadSeconds
+    ) {
+      continue;
+    }
     const durSec = rationalTimeToSeconds(clip.durationTime);
     const track = trackById.get(clip.trackId);
     active.push({
@@ -671,7 +692,7 @@ export function PreviewMonitor({
     ? formatTimebaseLabel(project.fpsNumerator, project.fpsDenominator)
     : 'No timebase';
 
-  const activeVisualClips = findActiveClipsOnTrackKind(
+  const activeVisualClips = findClipsOnTrackKind(
     project,
     playhead,
     playheadSeconds,
@@ -682,18 +703,54 @@ export function PreviewMonitor({
   const active = activeVisualClips[0] ?? null;
   const primaryZIndex = active ? (zOrder?.get(active.clip.id) ?? 0) : 0;
   const extraVisualClips = activeVisualClips.slice(1);
-  const activeAudioClips = findActiveClipsOnTrackKind(
+  const activeAudioClips = findClipsOnTrackKind(
     project,
     playhead,
     playheadSeconds,
     'audio',
     sounds,
   );
-  // Proxies are built in the background: ask for the ones the visible clips need, and hold their
-  // video elements back until the server says each is ready.
+  // Clips about to join the running picture. Only those that will be followers: a clip on the
+  // picture's own track has the standby slot, and one below it becomes the picture itself.
+  const lookahead = FOLLOWER_LOOKAHEAD_SECONDS * playbackRate;
+  const trackIndex = (item: ActivePreviewClip) =>
+    project?.tracks.findIndex((track) => track.id === item.clip.trackId) ?? -1;
+  const upcomingVisualClips =
+    isPlaying && active
+      ? findClipsOnTrackKind(project, playhead, playheadSeconds, 'video', sounds, lookahead).filter(
+          (item) => trackIndex(item) > trackIndex(active),
+        )
+      : [];
+  const upcomingAudioClips = isPlaying
+    ? findClipsOnTrackKind(project, playhead, playheadSeconds, 'audio', sounds, lookahead)
+    : [];
+  // The next clip to play from the main audio element: the first to start on its track or below.
+  const mainAudio = activeAudioClips[0];
+  const nextMainAudio = upcomingAudioClips
+    .filter((item) => !mainAudio || trackIndex(item) <= trackIndex(mainAudio))
+    .reduce<ActivePreviewClip | null>(
+      (first, item) => (first && first.startSeconds <= item.startSeconds ? first : item),
+      null,
+    );
+  const audioLeader = mainAudio ?? nextMainAudio;
+  const upcomingExtraAudioClips = audioLeader
+    ? upcomingAudioClips.filter((item) => trackIndex(item) > trackIndex(audioLeader))
+    : [];
+  // Always by track, then start: a clip that starts must not change the order, because moving a
+  // playing element in the document pauses it.
+  const inFixedOrder = (now: ActivePreviewClip[], soon: ActivePreviewClip[]) =>
+    [
+      ...now.map((item) => ({ item, upcoming: false })),
+      ...soon.map((item) => ({ item, upcoming: true })),
+    ].sort(
+      (a, b) =>
+        trackIndex(a.item) - trackIndex(b.item) || a.item.startSeconds - b.item.startSeconds,
+    );
+  // Proxies are built in the background: ask for the ones the visible and
+  // upcoming clips need, and hold their video elements back until the server says each is ready.
   const wantedClips = [
     resolveRawClipPreviewUrl(active?.media, active?.clip.missing, lowSpecProfile, failedProxyUrls),
-    ...extraVisualClips.map((layer) =>
+    ...[...extraVisualClips, ...upcomingVisualClips].map((layer) =>
       layer.clip.missing || layer.media?.kind !== 'video'
         ? undefined
         : resolveRawClipPreviewUrl(
@@ -704,7 +761,7 @@ export function PreviewMonitor({
           ),
     ),
     // The separated sound of a video plays from the same preview file as its picture.
-    ...activeAudioClips.map((layer) =>
+    ...[...activeAudioClips, ...upcomingAudioClips].map((layer) =>
       layer.clip.missing || layer.media?.kind !== 'video'
         ? undefined
         : resolveRawClipPreviewUrl(
@@ -803,6 +860,13 @@ export function PreviewMonitor({
       : undefined;
   const activeAudioUrl = audioUrlOf(activeAudio);
   const isAudioClip = Boolean(activeAudioUrl && failedPreviewUrl !== activeAudioUrl);
+  // The next main audio gets its own element, which becomes the main one when it starts (they are
+  // keyed by address). A clip of the file already playing keeps that element instead.
+  const nextAudioUrl = audioUrlOf(nextMainAudio);
+  const audioCue =
+    nextMainAudio && nextAudioUrl && !(isAudioClip && nextAudioUrl === activeAudioUrl)
+      ? { url: nextAudioUrl, offsetSeconds: nextMainAudio.sourceInSeconds }
+      : null;
   const activeAudioSpeed = activeAudio?.speed ?? 1;
   const activeAudioRate = activeAudioSpeed * playbackRate;
   const activeAudioOffset = activeAudio ? mediaOffsetOf(activeAudio) : 0;
@@ -1518,6 +1582,31 @@ export function PreviewMonitor({
     };
   }, [activeAudioUrl]);
 
+  const audioCueRef = useRef<HTMLAudioElement | null>(null);
+  const audioCueUrl = audioCue?.url;
+  const audioCueOffset = audioCue?.offsetSeconds ?? 0;
+  useEffect(() => {
+    const element = audioCueRef.current;
+    if (!element || !audioCueUrl) return undefined;
+    const apply = () => {
+      try {
+        element.currentTime = clampMediaOffset(element, audioCueOffset);
+      } catch {
+        // Ignore seek errors; the clip is aligned again when it starts.
+      }
+    };
+    if (element.readyState >= 1) apply();
+    else element.addEventListener('loadedmetadata', apply, { once: true });
+    return () => element.removeEventListener('loadedmetadata', apply);
+  }, [audioCueUrl, audioCueOffset]);
+  useEffect(() => {
+    const element = audioCueRef.current;
+    return () => {
+      // Once the clip has started, this is the main audio element and stays loaded.
+      if (element !== audioRef.current) teardownMediaElement(element);
+    };
+  }, [audioCueUrl]);
+
   const activeFollowerUrls: string[] = [];
   for (const layer of extraVisualClips) {
     if (layer.clip.missing || layer.media?.kind !== 'video') continue;
@@ -1551,19 +1640,42 @@ export function PreviewMonitor({
   const coordinatedMasterKeyRef = useRef(activePreviewUrl);
   if (!handedOff) coordinatedMasterKeyRef.current = activePreviewUrl;
   const coordinatedMasterKey = coordinatedMasterKeyRef.current;
+  // Clips that start or end while playing join or leave a running picture, and drift correction
+  // brings them into step. Starting over for them would pause the picture and all other sound at
+  // every such edge. Only a seek that changes the set of clips starts them together again.
+  const followerSeekRef = useRef({
+    seekVersion,
+    membership: activeFollowerMembershipKey,
+    start: 0,
+  });
+  const followerSeek = followerSeekRef.current;
+  if (
+    followerSeek.seekVersion !== seekVersion ||
+    followerSeek.membership !== activeFollowerMembershipKey
+  ) {
+    followerSeekRef.current = {
+      seekVersion,
+      membership: activeFollowerMembershipKey,
+      start:
+        followerSeek.seekVersion !== seekVersion &&
+        followerSeek.membership !== activeFollowerMembershipKey
+          ? followerSeek.start + 1
+          : followerSeek.start,
+    };
+  }
+  const followerStart = followerSeekRef.current.start;
   useEffect(() => {
     startGenerationRef.current += 1;
     setCoordinatedStartReady(false);
-  }, [
-    isPlaying,
-    requiresCoordinatedStart,
-    coordinatedMasterKey,
-    activeFollowerMembershipKey,
-    currentProjectId,
-  ]);
+  }, [isPlaying, coordinatedMasterKey, followerStart, currentProjectId]);
 
   useEffect(() => {
-    if (!requiresCoordinatedStart || coordinatedStartReady) return;
+    if (!isPlaying || !isVideoClip || coordinatedStartReady) return;
+    if (!requiresCoordinatedStart) {
+      // Nothing to wait for: the picture is running, and later clips join it.
+      setCoordinatedStartReady(true);
+      return;
+    }
     const gen = ++startGenerationRef.current;
     const elements = getStageMediaElements(stageRef.current);
     const pending = elements.filter((el) => !isMediaElementReadyForStart(el));
@@ -1617,6 +1729,8 @@ export function PreviewMonitor({
       cleanup();
     };
   }, [
+    isPlaying,
+    isVideoClip,
     requiresCoordinatedStart,
     coordinatedStartReady,
     activePreviewUrl,
@@ -1663,6 +1777,9 @@ export function PreviewMonitor({
   }, [activeClipId, activeSlot]);
 
   const followersPlaying = masterPlaying && !(isVideoClip && primaryBuffering);
+  /** Play() takes a moment to show a frame, so an upcoming clip gets going just before it starts. */
+  const startsNow = (item: ActivePreviewClip) =>
+    item.startSeconds - playheadSeconds <= STANDBY_STARTUP_SECONDS * playbackRate;
 
   useEffect(() => {
     if (!isPlaying || !isVideoClip) {
@@ -2238,7 +2355,8 @@ export function PreviewMonitor({
                     </span>
                   </div>
                 ) : null}
-                {extraVisualClips.map((layer, index) => {
+                {inFixedOrder(extraVisualClips, upcomingVisualClips).map((entry, index) => {
+                  const { item: layer, upcoming } = entry;
                   const resolved = resolveClipPreviewUrl(
                     layer.media,
                     layer.clip.missing,
@@ -2247,19 +2365,22 @@ export function PreviewMonitor({
                     proxies,
                   );
                   if (!resolved.previewUrl) return null;
+                  // The same elements stay mounted when the clip starts, already loaded.
                   return (
                     <div
                       key={layer.clip.id}
                       className="kator-preview-group"
+                      aria-hidden={upcoming ? true : undefined}
                       style={{
                         zIndex: zOrder?.get(layer.clip.id) ?? index + 1,
-                        opacity: pictureOpacity(layer),
+                        opacity: upcoming ? 0 : pictureOpacity(layer),
                       }}
                     >
                       <OverlayVisualLayer
                         item={layer}
                         previewUrl={resolved.previewUrl}
-                        isPlaying={followersPlaying}
+                        isPlaying={followersPlaying && (!upcoming || startsNow(layer))}
+                        upcoming={upcoming}
                         playbackRate={playbackRate}
                         muted={muted}
                         lowSpecProfile={lowSpecProfile}
@@ -2285,7 +2406,7 @@ export function PreviewMonitor({
                           }
                         }}
                       />
-                      {layer.trackHidden ? null : (
+                      {layer.trackHidden || upcoming ? null : (
                         <PictureMasks
                           clip={layer.clip}
                           media={layer.media}
@@ -2312,33 +2433,48 @@ export function PreviewMonitor({
                     isDraftingStyle={isDraftingCaptionStyle}
                   />
                 ) : null}
-                {activeAudioUrl && isAudioClip ? (
-                  <audio
-                    key={activeAudioUrl}
-                    ref={audioRef}
-                    src={activeAudioUrl}
-                    crossOrigin="anonymous"
-                    muted={audioMuted}
-                    preload={lowSpecProfile ? 'metadata' : 'auto'}
-                    onPlay={resumeSharedAudioContext}
-                    onError={() => handleSoundError(activeAudioUrl)}
-                    onLoadedMetadata={(event) => {
-                      const audio = event.currentTarget;
-                      const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
-                      if (Math.abs(audio.currentTime - targetOffset) > 0.001) {
-                        try {
-                          audio.currentTime = targetOffset;
-                        } catch {
-                          // Ignore seek error.
+                {/* One list, so the cue's element is kept when it becomes the main one. */}
+                {[
+                  activeAudioUrl && isAudioClip ? (
+                    <audio
+                      key={activeAudioUrl}
+                      ref={audioRef}
+                      src={activeAudioUrl}
+                      crossOrigin="anonymous"
+                      muted={audioMuted}
+                      preload={lowSpecProfile ? 'metadata' : 'auto'}
+                      onPlay={resumeSharedAudioContext}
+                      onError={() => handleSoundError(activeAudioUrl)}
+                      onLoadedMetadata={(event) => {
+                        const audio = event.currentTarget;
+                        const targetOffset = clampMediaOffset(audio, audioOffsetRef.current);
+                        if (Math.abs(audio.currentTime - targetOffset) > 0.001) {
+                          try {
+                            audio.currentTime = targetOffset;
+                          } catch {
+                            // Ignore seek error.
+                          }
                         }
-                      }
-                      if (followersPlaying && audio.paused) {
-                        playMediaElement(audio);
-                      }
-                    }}
-                  />
-                ) : null}
-                {extraAudioClips.map((audioItem) => {
+                        if (followersPlaying && audio.paused) {
+                          playMediaElement(audio);
+                        }
+                      }}
+                    />
+                  ) : null,
+                  audioCue ? (
+                    <audio
+                      key={audioCue.url}
+                      ref={audioCueRef}
+                      data-preview-upcoming="true"
+                      src={audioCue.url}
+                      crossOrigin="anonymous"
+                      muted
+                      preload="auto"
+                    />
+                  ) : null,
+                ]}
+                {inFixedOrder(extraAudioClips, upcomingExtraAudioClips).map((entry) => {
+                  const { item: audioItem, upcoming } = entry;
                   const url = audioUrlOf(audioItem);
                   if (!url) return null;
                   return (
@@ -2346,7 +2482,8 @@ export function PreviewMonitor({
                       key={audioItem.clip.id}
                       item={audioItem}
                       previewUrl={url}
-                      isPlaying={followersPlaying}
+                      isPlaying={followersPlaying && (!upcoming || startsNow(audioItem))}
+                      upcoming={upcoming}
                       playbackRate={playbackRate}
                       muted={muted}
                       lowSpecProfile={lowSpecProfile}
