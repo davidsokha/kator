@@ -39,7 +39,8 @@ export interface DesktopUpdate {
   readonly check: () => void;
   readonly download: () => void;
   readonly cancel: () => void;
-  readonly install: () => void;
+  /** Restarts into the new version. Resolves to false when something stopped the restart. */
+  readonly install: () => Promise<boolean>;
   readonly goBack: () => void;
 }
 
@@ -86,20 +87,27 @@ export function useDesktopUpdate(): DesktopUpdate | null {
   /** Versions already downloaded automatically, so a failure or a cancel is not retried. */
   const autoDownloaded = useRef(new Set<string>());
 
+  /** Resolves to false when the command failed or running work blocked it. */
   const run = useCallback(async (command: string, args?: Record<string, unknown>) => {
     const bridge = getDesktopBridge();
-    if (!bridge) return;
+    if (!bridge) return false;
     setBlockedBy([]);
     try {
       const result = await bridge.invoke<unknown>(command, args);
-      if (isUpdateStatus(result)) setStatus(result);
-      else if (typeof result === 'object' && result !== null && 'blockedBy' in result) {
+      if (isUpdateStatus(result)) {
+        setStatus(result);
+        return !result.error;
+      }
+      if (typeof result === 'object' && result !== null && 'blockedBy' in result) {
         const install = result as { blockedBy: ServerActivityKind[]; status: UpdateStatus };
         setBlockedBy(install.blockedBy);
         setStatus(install.status);
+        return install.blockedBy.length === 0 && !install.status.error;
       }
+      return true;
     } catch {
       setStatus((current) => current && { ...current, error: 'unavailable' });
+      return false;
     }
   }, []);
 
@@ -142,6 +150,10 @@ export function useDesktopUpdate(): DesktopUpdate | null {
     void run('update_download');
   }, [autoUpdate, foundVersion, run]);
 
+  // Stable, so the memoized editor header does not redraw during playback.
+  const download = useCallback(() => void run('update_download'), [run]);
+  const install = useCallback(() => run('update_install'), [run]);
+
   if (!status) return null;
   return {
     status,
@@ -154,9 +166,9 @@ export function useDesktopUpdate(): DesktopUpdate | null {
     },
     setTestChannel: (enabled) => void run('update_set_channel', { test: enabled }),
     check: () => void run('update_check'),
-    download: () => void run('update_download'),
+    download,
     cancel: () => void run('update_cancel'),
-    install: () => void run('update_install'),
+    install,
     goBack: () => void run('update_rollback'),
   };
 }

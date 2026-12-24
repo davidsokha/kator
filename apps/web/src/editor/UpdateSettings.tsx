@@ -99,7 +99,7 @@ export function UpdateSettings({ update }: { readonly update: DesktopUpdate }) {
         size="sm"
         variant="primary"
         data-agent-confirm={`Closes Kator, installs ${version} and restarts`}
-        onClick={update.install}
+        onClick={() => void update.install()}
       >
         {t('settings.update.restart')}
       </Button>

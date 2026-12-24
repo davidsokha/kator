@@ -1202,13 +1202,14 @@ export const KM_MESSAGES: Record<MessageKey, string> = {
   'settings.update.autoHint':
     'Kator ពិនិត្យ GitHub ពេលវាចាប់ផ្ដើម ហើយទាញយកកំណែថ្មី។ វាដំឡើងតែពេលអ្នកចាប់ផ្ដើមឡើងវិញប៉ុណ្ណោះ។ GitHub មើលឃើញអាសយដ្ឋាន IP របស់អ្នក។ Kator មិនផ្ញើទិន្នន័យគម្រោងទេ។',
   'settings.update.previous': 'ត្រឡប់ទៅកំណែ {version}',
-  'settings.update.headerReady': 'បច្ចុប្បន្នភាពរួចរាល់',
+  'settings.update.headerDownload': 'ទាញយកបច្ចុប្បន្នភាព',
+  'settings.update.headerDownloading': 'កំពុងទាញយក {pct}%',
   'settings.update.check': 'ពិនិត្យរកបច្ចុប្បន្នភាព',
   'settings.update.download': 'ទាញយក',
   'settings.update.cancel': 'បោះបង់',
   'settings.update.restart': 'ចាប់ផ្ដើមឡើងវិញដើម្បីធ្វើបច្ចុប្បន្នភាព',
   'settings.update.notes': 'កំណត់ចំណាំកំណែ',
-  'settings.update.headerAction': 'មានបច្ចុប្បន្នភាព',
+  'settings.update.headerFailed': 'បច្ចុប្បន្នភាពបរាជ័យ',
   'settings.update.testChannel': 'ទទួលកំណែសាកល្បងមុនគេ',
   'settings.update.testChannelHint':
     'កំណែសាកល្បងមកដល់មុនអ្នកផ្សេង ហើយអាចមានបញ្ហា។ អ្នកអាចត្រឡប់ទៅកំណែមុនវិញបាន ក្រោយពេលធ្វើបច្ចុប្បន្នភាព។',
