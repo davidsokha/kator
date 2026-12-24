@@ -9,7 +9,20 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  workspace:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      suites: ${{ steps.plan.outputs.suites }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: plan
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-tests.mjs
+
+  validation:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,20 +31,20 @@ jobs:
         with:
           node-version-file: '.node-version'
           cache: pnpm
-      - name: Install FFmpeg and FFprobe
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
-          ffmpeg -version | head -n 1
-          ffprobe -version | head -n 1
       - run: pnpm install --frozen-lockfile
       - run: pnpm fmt:check
       - run: pnpm typecheck
-      - run: pnpm test
       - run: pnpm build
-  # Most people run Kator on Windows, so the same tests run there with the FFmpeg Kator ships.
-  windows-tests:
-    runs-on: windows-latest
+
+  tests:
+    needs: changes
+    name: ${{ matrix.os }} / ${{ matrix.job.suite }} ${{ matrix.job.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        job: ${{ fromJSON(needs.changes.outputs.suites) }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -41,10 +54,17 @@ jobs:
           node-version-file: '.node-version'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install FFmpeg and FFprobe
+        if: runner.os == 'Linux' && matrix.job.suite == 'server'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Fingerprint native pins
+        if: runner.os == 'Windows' && matrix.job.suite == 'server'
         id: pins
         run: node scripts/windows-cache-keys.mjs >> $env:GITHUB_OUTPUT
       - name: Cache tools
+        if: runner.os == 'Windows' && matrix.job.suite == 'server'
         uses: actions/cache@v4
         with:
           path: |
@@ -55,11 +75,41 @@ jobs:
             build/runtime-deps/win32-x64/tools/sherpaOnnx
           key: win-x64-v2-tools-${{ steps.pins.outputs.tools }}
       - name: Prepare pinned runtime tools
+        if: runner.os == 'Windows' && matrix.job.suite == 'server'
         run: pnpm runtime:tools
       - name: Put the pinned FFmpeg on PATH
+        if: runner.os == 'Windows' && matrix.job.suite == 'server'
         run: |
           $ffmpeg = Get-ChildItem build/runtime-deps/win32-x64/tools/ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1
           if (-not $ffmpeg) { throw 'The pinned FFmpeg was not prepared' }
           $ffmpeg.DirectoryName >> $env:GITHUB_PATH
           & $ffmpeg.FullName -version | Select-Object -First 1
-      - run: pnpm test
+      - if: matrix.job.suite == 'shared'
+        run: |
+          pnpm --filter @kator/contracts --filter @kator/core test
+          node --test scripts/ci-tests.test.mjs scripts/runtime-packaging.test.mjs
+        shell: bash
+      - if: matrix.job.suite == 'web'
+        run: pnpm --filter @kator/web test
+      - if: matrix.job.suite == 'server'
+        run: pnpm --filter @kator/server test --shard=${{ matrix.job.shard }}
+
+  # Preserve the required GitHub status context for the entire matrix.
+  workspace:
+    if: always()
+    needs: [changes, validation, tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every selected job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: echo "$RESULTS" | jq -e 'all(.[]; .result == "success")'
+
+  # Branch protection also requires the original Windows status by name.
+  windows-tests:
+    if: always()
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the full test matrix to pass
+        run: test "${{ needs.tests.result }}" = success

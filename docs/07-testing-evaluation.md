@@ -85,3 +85,16 @@ Apply the negative tests in [telemetry and diagnostics](10-telemetry-diagnostics
 ## CI and release evidence
 
 Initial PR CI: formatting, typecheck, unit tests, deterministic mock-agent integration, minimal browser smoke where affordable. Add media/visual tests to a pinned runner with explicit baseline approval. Heavy 4K, provider, export and security suites may be manual/pre-release until CI cost is justified. No automatic baseline replacement on regression. Store evidence per exact commit, environment, fixture and run ID. Any change to a core contract, provider or renderer requires targeted regression coverage. Release packaging remains a separate gate after Phase 0.
+
+### CI selection and timing
+
+The Phase 0 workflow always checks formatting, types and the build. Both Linux and Windows run contracts, core, CI selection and runtime packaging tests. A PR confined to `apps/web/src/` or `apps/server/src/` adds only that app's suite. Changes to both run both. Markdown under docs or at the root adds no app suites. Other paths, missing or empty diffs and main pushes run every suite. The web job includes baseline validation. Windows server jobs use the pinned FFmpeg. The required `workspace` check waits for the plan, validation and entire selected matrix to succeed.
+
+Each OS runs four server shards. The sequencer assigns long files first to the lightest shard. [Weights](../scripts/server-durations.json) are rounded seconds from a Linux run at `0d8c500e3a78eb45253b276b6177690dc356f1d4` with three workers. New and short files default to one. These estimates guide scheduling only. To refresh them from a successful full run, use a temporary report outside the checkout on Linux with jq installed.
+
+```sh
+report=$(mktemp)
+pnpm --filter @kator/server test --maxWorkers=3 --reporter=json --outputFile="$report" &&
+  jq -S '[.testResults[] | {key:(.name | split("/apps/server/") | last), value:((.endTime-.startTime)/1000 | round)} | select(.value > 1)] | from_entries' "$report" > scripts/server-durations.json
+rm -f "$report"
+```
