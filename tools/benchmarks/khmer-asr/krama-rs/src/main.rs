@@ -2,11 +2,11 @@
 //!
 //! Usage:
 //!   kator-krama-worker --ort-dylib <onnxruntime> [--decoder greedy] [--threads N]
-//!                      <model-root> <original.wav> <slowed.wav> <output.json> <cancel-file>
+//!                      <model-root> <audio.wav> <output.json> <cancel-file>
 //!
-//! Mirrors `tools/benchmarks/khmer-asr/worker.py`: Silero VAD over the original 16 kHz PCM picks
-//! speech spans, each span is cut from the 0.65x slowed PCM, and Krama INT8
-//! (Nukthean/krama-asr-khmer-onnx @ babc41ec) transcribes it with greedy CTC decoding.
+//! Mirrors `tools/benchmarks/khmer-asr/worker.py`: Silero VAD over the 16 kHz PCM picks speech
+//! spans, and Krama INT8 (Nukthean/krama-asr-khmer-onnx @ babc41ec) transcribes each one with
+//! greedy CTC decoding.
 //! Inputs are supervised PCM derivatives in the task's private folder, never original media.
 //! Exit codes: 0 ok, 1 failure, 2 usage, 130 cancelled.
 
@@ -22,7 +22,6 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const SAMPLE_RATE: usize = 16_000;
-const SLOW: f64 = 0.65;
 const BLANK_ID: usize = 0;
 const FIRST_CLUSTER_ID: usize = 5;
 const FRAME_LENGTH: usize = 320;
@@ -32,9 +31,9 @@ const N_FREQ: usize = FFT_LENGTH / 2 + 1;
 const N_MELS: usize = 128;
 const MEL_FLOOR: f32 = 0.001;
 const VOCAB_SIZE: usize = 3072;
-/// Krama emits a piece of text this long after its sound begins, in original time: the median
-/// distance from detected speech onset to the first emission was 203-229 ms on two recordings.
-const EMISSION_DELAY: usize = SAMPLE_RATE * 220 / 1000;
+/// Krama emits a piece of text this long after its sound begins; see
+/// docs/research/khmer-asr/krama-preview.md for the measurement.
+const EMISSION_DELAY: usize = SAMPLE_RATE * 285 / 1000;
 const MAX_SECONDS: usize = 3600;
 const MAX_TEXT_CHARS: usize = 2000;
 const MAX_SEGMENTS: usize = 20_000;
@@ -451,8 +450,7 @@ fn run(args: &Args) -> R<()> {
         planner: FftPlanner::new(),
     };
 
-    let audio = read_pcm(&args.original)?;
-    let slow = read_pcm(&args.slowed)?;
+    let audio = read_pcm(&args.audio)?;
     let mut segments = Vec::new();
     let spans = speech_spans(&audio, &mut vad, &cancel)?;
     let speech: usize = spans.iter().map(|(start, end)| end - start).sum();
@@ -460,9 +458,7 @@ fn run(args: &Args) -> R<()> {
     for (start, end) in spans {
         cancel.check()?;
         report_progress(PROGRESS_SCANNED, PROGRESS_END, transcribed, speech);
-        let a = ((start as f64 / SLOW).round() as usize).min(slow.len());
-        let b = ((end as f64 / SLOW).round() as usize).min(slow.len());
-        let (text, marks) = krama.transcribe(&slow[a..b])?;
+        let (text, marks) = krama.transcribe(&audio[start..end])?;
         transcribed += end - start;
         if text.chars().count() > MAX_TEXT_CHARS || segments.len() >= MAX_SEGMENTS {
             return err("output limit");
@@ -504,8 +500,7 @@ struct Args {
     ort_dylib: PathBuf,
     threads: usize,
     root: PathBuf,
-    original: PathBuf,
-    slowed: PathBuf,
+    audio: PathBuf,
     output: PathBuf,
     cancel: PathBuf,
 }
@@ -530,13 +525,12 @@ fn parse_args() -> Option<Args> {
             _ => positional.push(PathBuf::from(a)),
         }
     }
-    let [root, original, slowed, output, cancel]: [PathBuf; 5] = positional.try_into().ok()?;
+    let [root, audio, output, cancel]: [PathBuf; 4] = positional.try_into().ok()?;
     Some(Args {
         ort_dylib: ort_dylib?,
         threads,
         root,
-        original,
-        slowed,
+        audio,
         output,
         cancel,
     })
@@ -544,7 +538,7 @@ fn parse_args() -> Option<Args> {
 
 fn main() {
     let Some(args) = parse_args() else {
-        eprintln!("usage: kator-krama-worker --ort-dylib <path> [--threads N] <root> <original.wav> <slowed.wav> <output.json> <cancel-file>");
+        eprintln!("usage: kator-krama-worker --ort-dylib <path> [--threads N] <root> <audio.wav> <output.json> <cancel-file>");
         std::process::exit(2);
     };
     match run(&args) {

@@ -78,19 +78,18 @@ def spans(audio, vad, cancel):
         yield start, end
 
 
-def main(root, original, slowed, output, cancel):
+def main(root, source, output, cancel):
     k = load_krama(root.resolve())
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = 1
     vad = ort.InferenceSession(str(root / "vad.onnx"), opts, providers=["CPUExecutionProvider"])
     model, tokens = k.load_model(root / "krama", num_threads=4)
-    audio, slow = pcm(original), pcm(slowed)
+    audio = pcm(source)
     segments = []
     for start, end in spans(audio, vad, cancel):
         if cancel.exists():
             raise SystemExit(130)
-        samples = slow[round(start / .65):round(end / .65)]
-        text = k.transcribe(model, tokens, samples, sr=16000, use_decoder=True, beam_size=12)
+        text = k.transcribe(model, tokens, audio[start:end], sr=16000, use_decoder=True, beam_size=12)
         if len(text) > 2000 or len(segments) >= 20000:
             raise ValueError
         if text.strip():

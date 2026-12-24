@@ -6,7 +6,27 @@ Krama runs locally on CPU in the native `kator-krama-worker` (Rust, [tools/bench
 
 Krama appears in Settings → Local AI → Khmer transcription whenever the worker binary and the pinned ONNX Runtime library are present: `workers/` in a packaged runtime, or `tools/benchmarks/khmer-asr/krama-rs/target/release` plus `ORT_DYLIB_PATH` (or `build/runtime/workers`) in a source checkout. Download from Hugging Face and GitHub verifies 353,206,260 bytes across five pinned files: the Krama encoder, log-mel parameters, config and vocabulary, and Silero VAD. The decoder and the Python helper are no longer downloaded. The worker re-verifies every digest before loading. Runtime packaging builds the crate from `scripts/runtime-pins.mjs` (`kramaWorker`) and stages it in `workers/`.
 
-The pipeline is unchanged except for decoding: the supervisor extracts mono 16 kHz PCM and a 65% tempo copy, Silero picks speech spans on the original, and Krama transcribes the matching slow regions with greedy CTC. Exit codes: 0 ok, 1 failure (fixed category on stderr, no paths or text), 2 usage, 130 cancelled. The output file is created exclusively and never overwritten. Transcripts record `engine: krama-worker`, `engineVersion: krama-babc41ec-greedy-v2` (v2 adds text times; the text is unchanged).
+The pipeline is unchanged except for decoding: the supervisor extracts mono 16 kHz PCM, Silero picks speech spans, and Krama transcribes them at [normal speed](#normal-speed-2026-12-24) with greedy CTC. Exit codes: 0 ok, 1 failure (fixed category on stderr, no paths or text), 2 usage, 130 cancelled. The output file is created exclusively and never overwritten. Transcripts record `engine: krama-worker`, `engineVersion: krama-babc41ec-greedy-v3` (v2 added text times; v3 reads normal-speed audio).
+
+### Normal speed (2026-12-24)
+
+Krama used to read a copy slowed to 65%, a setting scored on one very fast narration. Both the native worker and the Python preview (`krama-babc41ec-beam12-v2`) now read the audio at normal speed.
+
+FLEURS `km_kh` test, 20 clips (sentences without digits or Latin text) joined into one recording and sped up with FFmpeg `atempo`, native worker:
+
+| Khmer characters per second of speech | CER, normal speed | CER, 65% |
+|---:|---:|---:|
+| 12.4 (as recorded) | 4.0% | 8.3% |
+| 15.1 | 5.7% | 6.2% |
+| 17.7 | 7.2% | 6.9% |
+| 19.9 | 11.9% | 9.7% |
+| 20.7 | 21.0% | 15.5% |
+
+Three local recordings without a verified transcript were compared with the output of another recognizer (Kiri ASR Medium), which ranks the speeds but does not measure accuracy: a drama excerpt at 12.7 characters per second (normal 8.9%, 65% 11.4%), a phone recording at 13.3 (18.0%, 22.8%) and the original narration at 21.5 (12.1%, 9.2%).
+
+Known cost: very fast speech, from about 20 characters per second, is transcribed less accurately than before. Choosing the speed per recording from a measured speaking rate worked in testing, but the owner judged such recordings rare and chose normal speed for all.
+
+Text comes out later at normal speed: the same text in both runs was a median 58–73 ms apart on eight recordings, so 285 ms is subtracted instead of 220 ms.
 
 ### Greedy versus decoder rescoring (2026-12-22)
 
@@ -32,7 +52,7 @@ The original source-build experiment remains available for research only with KA
 2. Set KATOR_KRAMA_HOME to an absolute directory containing vad.onnx at its root and a krama subdirectory. Place the original encoder.int8.onnx, decoder.int8.onnx, krama_onnx.py, logmel_params.npz, vocab.json and config.json from the [pinned Krama release](https://huggingface.co/Nukthean/krama-asr-khmer-onnx/tree/babc41ecce6157039fe5e74bb24fac81bbca19d2) in krama. Use the [Silero VAD ONNX artifact](https://github.com/snakers4/silero-vad/blob/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/src/silero_vad/data/silero_vad.onnx) matching the digest in [worker.py](../../../tools/benchmarks/khmer-asr/worker.py). A changed upstream file will fail verification. Do not edit the pins to bypass a mismatch.
 3. Run pnpm start in that environment. Import a video, open Transcript → Speech, choose Accurate and Khmer, then Transcribe speech. Review the draft before applying it. Unset both variables and restart to restore Whisper for explicit Khmer. Auto language selection does not use Krama.
 
-The task supervisor extracts mono 16 kHz PCM and a second copy at 65% tempo. Silero detects speech on the original mix. Krama decodes matching regions of the slow copy with beam 12. The server maps draft timings to source time and refines Khmer line breaks. Processing is limited to 30 minutes per request with temporary disk and memory proportional to duration. Speech detection can omit short phrases. Timings within regions are estimates. The preview excludes neural correction, bundled model installation and external inference.
+The task supervisor extracts mono 16 kHz PCM. Silero detects speech on the original mix. Krama decodes those regions with beam 12. The server maps draft timings to source time and refines Khmer line breaks. Processing is limited to 30 minutes per request with temporary disk and memory proportional to duration. Speech detection can omit short phrases. Timings within regions are estimates. The preview excludes neural correction, bundled model installation and external inference.
 
 ### Evidence and limits
 
@@ -58,7 +78,7 @@ Krama text has no spaces. `refineKhmerSubtitleCues` now breaks lines and cues on
 
 ### Measured text times (2026-12-22)
 
-The worker now reports when each piece of text is spoken: `marks`, a list of `[UTF-16 offset, milliseconds]` per segment, taken from the CTC frame that emitted it (about 26 ms resolution). Emissions trail the sound, so 220 ms is subtracted; the median distance from detected speech onset to the first emission was 229 ms on the second recording and 203 ms on 20 concatenated FLEURS clips. The server rejects marks that do not ascend or leave their segment.
+The worker now reports when each piece of text is spoken: `marks`, a list of `[UTF-16 offset, milliseconds]` per segment, taken from the CTC frame that emitted it (about 26 ms resolution). Emissions trail the sound, so 220 ms was subtracted (285 ms since the change to [normal speed](#normal-speed-2026-12-24)); the median distance from detected speech onset to the first emission was 229 ms on the second recording and 203 ms on 20 concatenated FLEURS clips. The server rejects marks that do not ascend or leave their segment.
 
 `refineKhmerSubtitleCues` uses the marks to choose breaks at pauses, start and end each cue with its own words, and rejoin speech regions that were cut without a pause. A region over 11 seconds is still recognized in two parts, so sounds at that cut can be misheard, but the text is no longer forced to break there. Without marks (the Python preview) times stay proportional to text length.
 
