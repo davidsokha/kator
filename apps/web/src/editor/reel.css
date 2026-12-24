@@ -1412,21 +1412,115 @@
 
 .kator-transform__picture {
   position: absolute;
-  outline: 1px solid color-mix(in srgb, var(--kator-accent) 85%, transparent);
+}
+
+.kator-transform__outline {
+  position: absolute;
+  pointer-events: none;
+  outline: 1.5px solid var(--kator-transform);
   outline-offset: -1px;
 }
 
 /* Only its handles and label take part; the picture underneath still drags. */
-.kator-transform__visible {
+.kator-transform__visible,
+.kator-transform__handles {
   position: absolute;
   pointer-events: none;
 }
 
-.kator-transform__visible > .kator-transform__corner {
+.kator-transform__handles > * {
   pointer-events: auto;
 }
 
-/* Live size: on the picture only while something is being dragged. */
+/* Bars in the middle of each side crop it. A small picture has none, see below. */
+.kator-transform__side {
+  position: absolute;
+  border-radius: 2px;
+  background-color: var(--kator-transform);
+}
+
+.kator-transform__side::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+.kator-transform__side--top,
+.kator-transform__side--bottom {
+  left: 50%;
+  width: 18px;
+  height: 4px;
+  transform: translateX(-50%);
+}
+
+.kator-transform__side--left,
+.kator-transform__side--right {
+  top: 50%;
+  width: 4px;
+  height: 18px;
+  transform: translateY(-50%);
+}
+
+.kator-transform__side--top {
+  top: -2px;
+}
+
+.kator-transform__side--bottom {
+  bottom: -2px;
+}
+
+.kator-transform__side--left {
+  left: -2px;
+}
+
+.kator-transform__side--right {
+  right: -2px;
+}
+
+.kator-transform__knob {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  display: grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background-color: var(--kator-transform);
+  color: var(--kator-on-transform);
+  cursor: grab;
+}
+
+.kator-transform__knob[data-inside='true'] {
+  top: 14px;
+  bottom: auto;
+}
+
+.kator-transform__knob:active {
+  cursor: grabbing;
+}
+
+/* The picture's size, upright under it however it is turned. */
+.kator-transform__label {
+  position: absolute;
+  display: none;
+  padding: 2px var(--kator-space-2);
+  border-radius: var(--kator-radius-sm);
+  transform: translateX(-50%);
+  background-color: var(--kator-transform);
+  color: var(--kator-on-transform);
+  font-size: var(--kator-size-small);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.kator-transform__label[data-shown='true'] {
+  display: block;
+}
+
+/* Live size of a covered area, only while it is being dragged. */
 .kator-transform__size {
   position: absolute;
   left: 50%;
@@ -1454,20 +1548,17 @@
 
 .kator-transform__mask {
   position: absolute;
-  border: 1px dashed var(--kator-accent);
+  border: 1px dashed var(--kator-transform);
   cursor: move;
 }
 
-/* 8 px rounded corner handles centered on each vertex, with a 24 px hit target. */
+/* 7 px square corner handles centered on each vertex, with a 23 px hit target. */
 .kator-transform__corner {
   position: absolute;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background-color: var(--kator-accent);
-  box-shadow:
-    0 0 0 1px var(--kator-surface-base),
-    0 1px 3px var(--kator-backdrop-scrim);
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  background-color: var(--kator-transform);
 }
 
 .kator-transform__corner::before {
@@ -1498,6 +1589,88 @@
   right: -4px;
   bottom: -4px;
   cursor: nwse-resize;
+}
+
+/* The clip a click would select. Thinner than the selected clip's box, and without handles. */
+.kator-preview-hover {
+  position: absolute;
+  z-index: 23;
+  pointer-events: none;
+}
+
+.kator-preview-hover__box {
+  position: absolute;
+  outline: 1px solid var(--kator-transform);
+  outline-offset: -1px;
+}
+
+/* Handles follow the picture's size on the screen. The middle of a small one stays free to drag:
+   it has no side bars, and its corners are caught from outside it. The Inspector still crops it. */
+.kator-transform__handles {
+  container: kator-transform-box / size;
+}
+
+.kator-transform__knob::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+@container kator-transform-box (max-width: 80px) {
+  .kator-transform__side--top,
+  .kator-transform__side--bottom {
+    display: none;
+  }
+}
+
+@container kator-transform-box (max-height: 80px) {
+  .kator-transform__side--left,
+  .kator-transform__side--right {
+    display: none;
+  }
+}
+
+@container kator-transform-box (max-width: 80px) or (max-height: 80px) {
+  .kator-transform__handles > .kator-transform__corner {
+    width: 5px;
+    height: 5px;
+  }
+
+  .kator-transform__handles > .kator-transform__corner--nw {
+    top: -3px;
+    left: -3px;
+  }
+
+  .kator-transform__handles > .kator-transform__corner--nw::before {
+    inset: -12px 0 0 -12px;
+  }
+
+  .kator-transform__handles > .kator-transform__corner--ne {
+    top: -3px;
+    right: -3px;
+  }
+
+  .kator-transform__handles > .kator-transform__corner--ne::before {
+    inset: -12px -12px 0 0;
+  }
+
+  .kator-transform__handles > .kator-transform__corner--sw {
+    bottom: -3px;
+    left: -3px;
+  }
+
+  .kator-transform__handles > .kator-transform__corner--sw::before {
+    inset: 0 0 -12px -12px;
+  }
+
+  .kator-transform__handles > .kator-transform__corner--se {
+    bottom: -3px;
+    right: -3px;
+  }
+
+  .kator-transform__handles > .kator-transform__corner--se::before {
+    inset: 0 -12px -12px 0;
+  }
 }
 
 /* Said over a black monitor while a clip's first preview copy is made. */

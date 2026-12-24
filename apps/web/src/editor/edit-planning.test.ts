@@ -280,11 +280,10 @@ describe('insert and remove planning', () => {
     expect(plan.ok).toBe(true);
     if (plan.ok) {
       expect(plan.preview.start).toBe(168);
-      expect(
-        accept(plan.commands)[
-          plan.commands[0]!.kind === 'insertClip' ? plan.commands[0]!.clipId : ''
-        ]?.at,
-      ).toBe(168);
+      const inserted = plan.commands.flatMap((c) => (c.kind === 'insertClip' ? [c.clipId] : []));
+      const clips = accept(plan.commands);
+      // The picture and its linked sound start together.
+      expect(inserted.map((id) => clips[id]?.at)).toEqual([168, 168]);
     }
   });
 

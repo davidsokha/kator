@@ -27,7 +27,8 @@
   --kator-chalk: #f0f2e9;
 
   /* Semantic workspace surfaces: true neutral greys, so nothing tints how footage is seen
-     (docs/09-ux-ui-guidelines.md). Lime is kept for the Export action and the brand mark. */
+     (docs/09-ux-ui-guidelines.md). Lime is kept for the Export action, the preview's
+     bounding box and the brand mark. */
   --kator-preview-surround: #141414;
   /* Monitor backdrop: the same surface as the panels, so the monitor reads as part of the
      workspace; the frame edge line keeps a black frame visible against it. */
@@ -70,6 +71,9 @@
   --kator-accent-hover: #d6d6d6;
   --kator-on-accent: #171717;
   --kator-export: var(--kator-lime);
+  /* The box and handles around a picture in the preview; the same in both themes, over footage. */
+  --kator-transform: var(--kator-lime);
+  --kator-on-transform: #171717;
   --kator-export-hover: color-mix(in srgb, var(--kator-lime) 86%, #ffffff);
   --kator-on-export: var(--kator-carbon);
   --kator-mark-k: var(--kator-chalk);

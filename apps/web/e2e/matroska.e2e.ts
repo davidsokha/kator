@@ -110,7 +110,6 @@ test('plays a Matroska file through its proxy, asks for the audio track, and pla
     const video = page.locator('video.kator-preview-video');
     // With two tracks and no default, the inspector says so instead of guessing.
     await clip.click();
-    await page.getByRole('tab', { name: 'Inspector' }).click();
     await expect(page.getByText(/plays without sound until you choose one/i)).toBeVisible();
     const chooser = page.getByRole('combobox', { name: 'Audio track' });
     await expect(chooser).toContainText('Choose a track');

@@ -15,7 +15,7 @@ test('mounts Khmer Dubbing workspace, shows actionable errors, and renders revie
   try {
     // 1. Real server-backed mount inside EditorShell -> Voice tab
     await openEditor(page);
-    await page.getByRole('tab', { name: 'Voice' }).click();
+    await page.getByRole('button', { name: 'Voice', exact: true }).click();
 
     const dubbingRegion = page.getByRole('region', { name: 'Khmer Dubbing' });
     await expect(dubbingRegion).toBeVisible();

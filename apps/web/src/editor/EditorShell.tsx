@@ -34,6 +34,7 @@ import {
   FilmIcon,
   FolderOpenIcon,
   GearIcon,
+  HistoryIcon,
   KatorMark,
   PanelLeftIcon,
   PanelRightIcon,
@@ -93,6 +94,7 @@ import { useMediaTimelineDrag } from './media-timeline-drag.js';
 import type { ClipEditHandlers } from './PreviewTransform.js';
 import { ProjectStart, type ProjectStartProps } from './ProjectStart.js';
 import { PreviewMonitor } from './PreviewMonitor.js';
+import { SourceMonitor, type SourceControls } from './SourceMonitor.js';
 import { LivePlayhead, PlaybackClock, usePlaybackTicks } from './playback-clock.js';
 import type { ProxyPreparationApi } from './proxy-preparation.js';
 import type { TemplateImageLoader } from './template-overlay.js';
@@ -108,13 +110,21 @@ import {
   type PreviewProxyMode,
   type SettingsSectionId,
 } from './SettingsDialog.js';
-import { TimelinePanel } from './TimelinePanel.js';
+import { TimelinePanel, toolPanelButtonId, type ToolPanelId } from './TimelinePanel.js';
 import {
   isPlayPauseKey,
+  resolveClipboardShortcut,
+  type ShuttleKey,
+  nextShuttleRate,
+  resolveEditPointShortcut,
+  resolveShuttleShortcut,
+  resolveSourceShortcut,
+  shouldSuppressShortcut,
   isTextEntryTarget,
   resolveEditShortcut,
   resolveEditorShortcut,
   resolveLogicalKey,
+  type ClipboardIntent,
   type EditIntent,
 } from './shortcuts.js';
 
@@ -131,14 +141,23 @@ function pickKeyFields(event: globalThis.KeyboardEvent) {
   };
 }
 import {
+  fromFrames,
   planEditIntent,
   planFraming,
   planMasks,
   planPlaceMedia,
+  describeEditError,
   toFrames,
   type EditPlan,
   type PlannedEdit,
+  linkedPartners,
+  type MediaParts,
+  type SourceRange,
 } from './edit-planning.js';
+import { markerAt, nextMarkerFrame, planAddMarker } from './marker-planning.js';
+import { chooseFreezeFrame } from './ripple-planning.js';
+import { nextEditPoint, planPasteSettings } from './look-planning.js';
+import { copyClips, planPaste, type ClipClipboard } from './clipboard-planning.js';
 import {
   createInitialWorkspaceState,
   formatTimecode,
@@ -150,6 +169,8 @@ import {
   workspaceReducer,
   type PreviewZoomMode,
   type RightPanelTab,
+  type FreezeFrameRequest,
+  type TimelineClipView,
   type WorkspaceProjectView,
   clipCoversTime,
 } from './workspace-store.js';
@@ -182,6 +203,8 @@ export interface EditorShellProps {
   readonly onRedo?: (() => void) | undefined;
   /** Sends a manual edit through the server's command path; resolves after the refresh. */
   readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  /** Makes a picture of a video frame and holds it on the timeline. Rejects with the reason. */
+  readonly onFreezeFrame?: ((request: FreezeFrameRequest) => Promise<void>) | undefined;
   /** True while edits cannot be sent (no connection, an edit pending, recovery needed). */
   readonly editingDisabled?: boolean | undefined;
   /** The server's answer to the last refused edit, shown on the timeline. */
@@ -459,7 +482,14 @@ interface EditorHeaderProps extends Pick<
   readonly onOpenUpdate: () => void;
   readonly localAiApi?: LocalAiApi | undefined;
   readonly onOpenLocalAi: () => void;
+  readonly reviewOpen: boolean;
+  /** A proposal is waiting for the user's decision. */
+  readonly reviewPending: boolean;
+  readonly onToggleReview: () => void;
 }
+
+/** Closing the panel from inside it returns focus here. */
+const HISTORY_BUTTON_ID = 'kator-history-button';
 
 /** Memoized, with the tabs below: the shell redraws on every playback step. */
 const EditorHeader = memo(function EditorHeader({
@@ -495,6 +525,9 @@ const EditorHeader = memo(function EditorHeader({
   onOpenUpdate,
   localAiApi,
   onOpenLocalAi,
+  reviewOpen,
+  reviewPending,
+  onToggleReview,
 }: EditorHeaderProps) {
   const { t } = useI18n();
   const desktopShell = isDesktopShell();
@@ -667,6 +700,23 @@ const EditorHeader = memo(function EditorHeader({
                 onOpenDetails={onOpenUpdate}
               />
             ) : null}
+            {!showHome && project ? (
+              <ToggleButton
+                id={HISTORY_BUTTON_ID}
+                variant="ghost"
+                pressed={reviewOpen}
+                onPressedChange={onToggleReview}
+                className="kator-btn--icon kator-history-trigger"
+                aria-label={t('header.history')}
+                aria-description={reviewPending ? t('common.pendingReview') : undefined}
+                title={reviewPending ? t('header.historyPending') : t('header.history')}
+              >
+                <HistoryIcon size={18} />
+                {reviewPending ? (
+                  <span className="kator-history-trigger__dot" aria-hidden="true" />
+                ) : null}
+              </ToggleButton>
+            ) : null}
             <IconButton
               variant="ghost"
               size="sm"
@@ -769,6 +819,17 @@ const SidebarTabs = memo(function SidebarTabs({
 /** Persistent viewport-bounded Phase 0 editor shell (docs/09-ux-ui-guidelines.md). */
 const LAYOUT_STORAGE_KEY = 'kator.workspace.layout.v1';
 
+/** The separated sound of a video on the timeline, which is offered as that one video. */
+function isSoundOfPicture(project: WorkspaceProjectView, clip: TimelineClipView): boolean {
+  const kinds = new Map(project.tracks.map((track) => [track.id, track.kind]));
+  return (
+    kinds.get(clip.trackId) === 'audio' &&
+    linkedPartners(project, clip).some(
+      (other) => other.mediaId === clip.mediaId && kinds.get(other.trackId) !== 'audio',
+    )
+  );
+}
+
 export function EditorShell({
   initialProject = null,
   clientId = 'client-local-1',
@@ -787,6 +848,7 @@ export function EditorShell({
   onUndo,
   onRedo,
   onSubmitEdit,
+  onFreezeFrame,
   editingDisabled = false,
   editError = null,
   exportState,
@@ -993,15 +1055,37 @@ export function EditorShell({
   rightTabRef.current = state.activeRightTab;
   const scriptTableRef = useRef(state.scriptTable);
   scriptTableRef.current = state.scriptTable;
+  // The media item open in the preview panel. Playing, seeking or selecting on the timeline shows
+  // the timeline again.
+  const [sourceMediaId, setSourceMediaId] = useState<string | null>(null);
+  const sourceMedia =
+    (!previewProject && project?.media.find((item) => item.id === sourceMediaId)) || null;
+  const sourceControlsRef = useRef<SourceControls | null>(null);
+  const sourceOpenRef = useRef(false);
+  sourceOpenRef.current = sourceMedia !== null;
+  const handlePreviewMedia = useCallback((mediaId: string) => {
+    dispatch({ type: 'toggle_playing', playing: false });
+    setSourceMediaId(mediaId);
+  }, []);
+  const handleCloseSource = useCallback(() => setSourceMediaId(null), []);
+  // Marked parts of sources, for this session and project. Never saved with the project.
+  const [sourceRanges, setSourceRanges] = useState<Readonly<Record<string, SourceRange | null>>>(
+    {},
+  );
+  const [clipboard, setClipboard] = useState<ClipClipboard | null>(null);
+  useEffect(() => {
+    if (state.isPlaying) setSourceMediaId(null);
+  }, [state.isPlaying]);
   const handleSelectTimelineClip = useCallback(
     (
       id: string | undefined,
       mode: 'replace' | 'toggle' | 'range' | 'clear',
       orderedIds: readonly string[],
     ) => {
+      if (id) setSourceMediaId(null);
       dispatch({ type: 'select_timeline', id, mode, orderedIds });
       if (!id || mode !== 'replace') return;
-      // Show the tab that edits what was picked, unless the Review tab is in use.
+      // Show the tab that edits what was picked, unless version history is open.
       const isCaption = Boolean(clipsRef.current?.find((clip) => clip.id === id)?.caption);
       const wanted = isCaption ? 'captions' : 'inspector';
       const other = isCaption ? 'inspector' : 'captions';
@@ -1014,9 +1098,40 @@ export function EditorShell({
   const handleScriptTable = useCallback((open: boolean) => {
     dispatch({ type: 'set_script_table', open });
   }, []);
-  const handleRightTabChange = useCallback((tab: RightPanelTab) => {
-    dispatch({ type: 'set_right_tab', tab });
-  }, []);
+  // Panels opened from the title bar and the timeline toolbar take the Inspector's place. Closing
+  // version history shows the panel that was open before it; closing any other shows the Inspector.
+  // A side that was collapsed collapses again.
+  const openPanel = state.inspectorCollapsed ? null : state.activeRightTab;
+  const beforeReviewRef = useRef<RightPanelTab>('inspector');
+  const wasCollapsedRef = useRef(false);
+  useEffect(() => {
+    if (state.activeRightTab !== 'review') beforeReviewRef.current = state.activeRightTab;
+    if (openPanel === 'inspector') wasCollapsedRef.current = false;
+  }, [state.activeRightTab, openPanel]);
+  const handleTogglePanel = useCallback(
+    (panel: RightPanelTab) => {
+      if (openPanel !== panel) {
+        if (openPanel === null) wasCollapsedRef.current = true;
+        dispatch({ type: 'set_right_tab', tab: panel });
+        return;
+      }
+      const collapse = wasCollapsedRef.current;
+      dispatch({
+        type: 'set_right_tab',
+        tab: panel === 'review' ? beforeReviewRef.current : 'inspector',
+      });
+      if (collapse) dispatch({ type: 'toggle_inspector_collapsed', collapsed: true });
+    },
+    [openPanel],
+  );
+  const handleToggleReview = useCallback(() => handleTogglePanel('review'), [handleTogglePanel]);
+  const handleClosePanel = useCallback(() => {
+    if (openPanel === null || openPanel === 'inspector') return;
+    handleTogglePanel(openPanel);
+    document
+      .getElementById(openPanel === 'review' ? HISTORY_BUTTON_ID : toolPanelButtonId(openPanel))
+      ?.focus();
+  }, [handleTogglePanel, openPanel]);
 
   useEffect(() => {
     onRightTabChange?.(state.activeRightTab);
@@ -1033,6 +1148,7 @@ export function EditorShell({
   const wasPlayingBeforeScrubRef = useRef(false);
 
   const handleUserSeek = useCallback((time: RationalTime, intent: SeekIntent = 'commit') => {
+    setSourceMediaId(null);
     if (intent === 'scrub') {
       if (isPlayingRef.current && !wasPlayingBeforeScrubRef.current) {
         wasPlayingBeforeScrubRef.current = true;
@@ -1085,6 +1201,7 @@ export function EditorShell({
       if (!orderedIds.includes(clipId)) {
         return { ok: false, error: { code: 'NOT_FOUND', message: `Clip "${clipId}" not found.` } };
       }
+      setSourceMediaId(null);
       dispatch({ type: 'select_timeline', id: clipId, mode: 'replace', orderedIds });
       return { ok: true, state: { selectedClipId: clipId } };
     },
@@ -1158,8 +1275,79 @@ export function EditorShell({
     setSeekVersion((prev) => prev + 1);
   }
 
+  // J, K and L. Playing forwards faster speeds up the media; backwards has no media support, so the
+  // playhead is moved back in steps, without sound.
+  const [forwardRate, setForwardRate] = useState(1);
+  const [reverseRate, setReverseRate] = useState(0);
+  const forwardRateRef = useRef(forwardRate);
+  forwardRateRef.current = forwardRate;
+  useEffect(() => {
+    if (!state.isPlaying) setForwardRate(1);
+    else setReverseRate(0);
+  }, [state.isPlaying]);
+  useEffect(() => setReverseRate(0), [previewViewKey, sourceMediaId]);
+
+  function handleShuttle(key: ShuttleKey) {
+    if (!project || durationSeconds <= 0) return;
+    const rate = nextShuttleRate(reverseRate || (state.isPlaying ? forwardRate : 0), key);
+    wasPlayingBeforeScrubRef.current = false;
+    if (rate > 0) {
+      setReverseRate(0);
+      if (!state.isPlaying) startOrStopPlayback();
+      setForwardRate(rate);
+      return;
+    }
+    if (state.isPlaying) dispatch({ type: 'toggle_playing', playing: false });
+    setReverseRate(rate);
+  }
+
+  useEffect(() => {
+    if (reverseRate === 0 || state.isPlaying) return undefined;
+    let shown = playheadRef.current;
+    const start = Math.max(0, rationalTimeToSeconds(shown));
+    let seeks = seekVersionRef.current;
+    let startedAt: number | null = null;
+    let rafId = window.requestAnimationFrame(function tick(now) {
+      // More seeks than this loop made: the person moved the playhead, and it stays there.
+      if (seekVersionRef.current > seeks) {
+        setReverseRate(0);
+        return;
+      }
+      startedAt ??= now;
+      const seconds = Math.max(0, start + ((now - startedAt) / 1000) * reverseRate);
+      const next = secondsToRationalTime(seconds, fpsNumerator, fpsDenominator, 'round');
+      if (compareRationalTime(next, shown) !== 0) {
+        shown = next;
+        seeks += 1;
+        dispatch({ type: 'set_playhead', time: next });
+        setSeekIntent('scrub');
+        setSeekVersion((prev) => prev + 1);
+      }
+      if (seconds <= 0) {
+        setReverseRate(0);
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [reverseRate, state.isPlaying, fpsNumerator, fpsDenominator]);
+  const reversing = reverseRate !== 0;
+  useEffect(() => {
+    if (!reversing) return undefined;
+    return () => {
+      // Shows the exact frame it stopped on.
+      setSeekIntent('commit');
+      setSeekVersion((prev) => prev + 1);
+    };
+  }, [reversing]);
+
   function handleTogglePlay() {
     wasPlayingBeforeScrubRef.current = false;
+    if (reverseRate !== 0) setReverseRate(0);
+    else startOrStopPlayback();
+  }
+
+  function startOrStopPlayback() {
     if (!state.isPlaying) {
       resumeSharedAudioContext();
       if (durationSeconds > 0 && playheadSeconds >= durationSeconds - 0.001) {
@@ -1212,7 +1400,7 @@ export function EditorShell({
         currentSec = latestSec;
       }
 
-      currentSec += deltaSec;
+      currentSec += deltaSec * forwardRateRef.current;
 
       if (currentSec >= durationSeconds) {
         dispatch({ type: 'set_playhead', time: activePreviewDuration });
@@ -1273,7 +1461,16 @@ export function EditorShell({
           clip.sourceOut &&
           compareRationalTime(prev.sourceOut, clip.sourceOut) !== 0);
       const settings = (c: typeof clip) =>
-        JSON.stringify([c.framing, c.masks, c.volume, c.duckOthers, c.caption]);
+        JSON.stringify([
+          c.framing,
+          c.masks,
+          c.volume,
+          c.duckOthers,
+          c.caption,
+          c.speed,
+          c.look,
+          c.fades,
+        ]);
       if (moved || resized || trimmed || settings(prev) !== settings(clip)) {
         modifiedIds.add(clip.id);
       }
@@ -1417,6 +1614,10 @@ export function EditorShell({
     () => dispatch({ type: 'toggle_inspector_collapsed' }),
     [],
   );
+  const handleSelectPreviewClip = useCallback(
+    (clipId: string) => handleSelectTimelineClip(clipId, 'replace', [clipId]),
+    [handleSelectTimelineClip],
+  );
   const handleClearSelection = useCallback(() => {
     dispatch({ type: 'select_timeline', id: undefined, mode: 'clear', orderedIds: [] });
     dispatch({ type: 'select_media', id: undefined, mode: 'clear', orderedIds: [] });
@@ -1462,15 +1663,20 @@ export function EditorShell({
       dispatch({ type: 'select_timeline', id: undefined, mode: 'clear', orderedIds: [] });
       dispatch({ type: 'select_media', id: undefined, mode: 'clear', orderedIds: [] });
       dispatch({ type: 'set_playhead', time: secondsToRationalTime(0, 30, 1, 'round') });
+      // Another project can use the same media IDs for other files.
+      setSourceMediaId(null);
+      setSourceRanges({});
+      setClipboard(null);
       setSeekIntent('commit');
       setSeekVersion((prev) => prev + 1);
     }
     if (shownProjectId !== undefined) lastProjectIdRef.current = shownProjectId;
   }, [shownProjectId]);
-  // A saved change, another project or a preview switch replaces whatever was being dragged.
+  // Another project, clip or preview replaces whatever was being dragged. A new revision does not:
+  // that is often an earlier edit being confirmed, and the control would jump back while in use.
   useEffect(
     () => setDraft(null),
-    [project?.projectId, project?.revision, previewProject?.revision],
+    [project?.projectId, previewProject?.revision, state.timelineSelection],
   );
 
   const canSubmitEdits = Boolean(project && onSubmitEdit) && !editingDisabled && !previewProject;
@@ -1489,11 +1695,17 @@ export function EditorShell({
     onNotice: setEditNotice,
   });
   const handleInsertMediaById = useCallback(
-    (mediaId: string) => {
+    (mediaId: string, parts: MediaParts = 'both', range?: SourceRange) => {
       if (!project || !canSubmitEdits) return;
       const media = project.media.find((item) => item.id === mediaId);
       if (!media) return;
-      const plan = planPlaceMedia(project, media.id, toFrames(playheadRef.current, project));
+      const plan = planPlaceMedia(
+        project,
+        media.id,
+        toFrames(playheadRef.current, project),
+        parts,
+        range,
+      );
       if (!plan.ok) {
         setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
         return;
@@ -1533,6 +1745,9 @@ export function EditorShell({
         (c) =>
           !c.caption &&
           !c.template &&
+          // A dub follows its source second by second, so a clip at another speed cannot take one.
+          !c.speed &&
+          !isSoundOfPicture(project, c) &&
           project.media.some((m) => m.id === c.mediaId && m.kind !== 'image'),
       ) ?? [],
     [project],
@@ -1552,7 +1767,10 @@ export function EditorShell({
 
   const selectedDubClips = activeIds.length
     ? dubClips.filter((c) =>
-        activeIds.includes(state.activeSelectionContext === 'timeline' ? c.id : c.mediaId),
+        state.activeSelectionContext === 'timeline'
+          ? activeIds.includes(c.id) ||
+            (project && linkedPartners(project, c).some((other) => activeIds.includes(other.id)))
+          : activeIds.includes(c.mediaId),
       )
     : dubClips;
   const [dubRunning, setDubRunning] = useState(false);
@@ -1579,6 +1797,7 @@ export function EditorShell({
       : !activeIds.length && underPlayhead.length === 1
         ? underPlayhead[0]
         : undefined;
+  const voiceAvailable = Boolean(transcripts?.tts || (dubbingClient && drafted));
   const dubVisible = state.activeRightTab === 'voice' && voiceToolMode === 'dub';
   const chosenId = dubClip?.id;
   useEffect(() => {
@@ -1664,6 +1883,15 @@ export function EditorShell({
       playheadSeconds,
       onUndo,
     ],
+  );
+  const transcriptAvailable = Boolean(transcriptSlot);
+  const toolPanels = useMemo<readonly ToolPanelId[]>(
+    () => [
+      'captions',
+      ...(transcriptAvailable ? (['transcript'] as const) : []),
+      ...(voiceAvailable ? (['voice'] as const) : []),
+    ],
+    [transcriptAvailable, voiceAvailable],
   );
   const draftedPreview = useMemo(
     () => applyDraft(activePreviewProject, draft),
@@ -1801,9 +2029,143 @@ export function EditorShell({
     [],
   );
 
+  // What to select, or where to put the playhead, once an edit shows in the project.
+  const afterEditRef = useRef<{
+    readonly arrived: (project: WorkspaceProjectView) => boolean;
+    readonly select?: readonly string[];
+    readonly playheadFrame?: number;
+  } | null>(null);
+  useEffect(() => {
+    const after = afterEditRef.current;
+    if (!project || !after?.arrived(project)) return;
+    afterEditRef.current = null;
+    const { select, playheadFrame } = after;
+    if (select?.length) {
+      dispatch({ type: 'select_timeline', id: select[0], mode: 'replace', orderedIds: select });
+      if (select.length > 1) {
+        dispatch({ type: 'select_timeline', id: select.at(-1), mode: 'range', orderedIds: select });
+      }
+    }
+    if (playheadFrame !== undefined) {
+      dispatch({ type: 'set_playhead', time: fromFrames(playheadFrame, project) });
+      setSeekIntent('commit');
+      setSeekVersion((prev) => prev + 1);
+    }
+  }, [project]);
+
+  /** Whether a clipboard key has something to work on. If not, the browser keeps it. */
+  const canRunClipboard = (kind: ClipboardIntent['kind']) => {
+    if (!project || previewProject) return false;
+    if (kind === 'paste') return canSubmitEdits && clipboard !== null;
+    if (kind === 'paste_settings' && !clipboard) return false;
+    return (
+      state.activeSelectionContext === 'timeline' &&
+      state.timelineSelection.length > 0 &&
+      (kind === 'copy' || canSubmitEdits)
+    );
+  };
+  const canRunClipboardRef = useRef(canRunClipboard);
+  canRunClipboardRef.current = canRunClipboard;
+  const runClipboard = (kind: ClipboardIntent['kind']) => {
+    if (!project || !canRunClipboard(kind)) return;
+    if (kind === 'paste_settings') {
+      const plan = planPasteSettings(project, clipboard!, state.timelineSelection);
+      if (plan.ok) void submitEdit(plan);
+      else setEditNotice(plan.reason);
+      return;
+    }
+    const copied = kind === 'paste' ? clipboard : copyClips(project, state.timelineSelection);
+    if (!copied) return;
+    if (kind === 'copy') {
+      setClipboard(copied);
+      setEditNotice(null);
+      return;
+    }
+    if (kind === 'cut') {
+      const plan = planEditIntent(
+        project,
+        { kind: 'remove' },
+        playheadRef.current,
+        state.timelineSelection,
+      );
+      if (!plan.ok) {
+        setEditNotice(plan.reason);
+        return;
+      }
+      setClipboard(copied);
+      void submitEdit(plan);
+      return;
+    }
+    const at = kind === 'paste' ? toFrames(playheadRef.current, project) : copied.end;
+    const plan = planPaste(project, copied, at);
+    if (!plan.ok) {
+      setEditNotice(plan.reason);
+      return;
+    }
+    const ids = plan.pastedClipIds;
+    afterEditRef.current = {
+      arrived: (next) => ids.every((id) => next.clips.some((clip) => clip.id === id)),
+      select: ids,
+      // After the pasted clips, so pasting again continues from there.
+      ...(kind === 'paste' ? { playheadFrame: at + plan.preview.length } : {}),
+    };
+    void submitEdit(plan);
+  };
+
+  const [openMarkerId, setOpenMarkerId] = useState<string | null>(null);
+  const [freezing, setFreezing] = useState(false);
   const runEditIntent = (intent: EditIntent) => {
+    afterEditRef.current = null;
+    if (
+      intent.kind === 'copy' ||
+      intent.kind === 'cut' ||
+      intent.kind === 'paste' ||
+      intent.kind === 'duplicate' ||
+      intent.kind === 'paste_settings'
+    ) {
+      runClipboard(intent.kind);
+      return;
+    }
     if (!project || !canSubmitEdits) return;
-    if (intent.kind === 'remove' && state.activeSelectionContext !== 'timeline') return;
+    if (intent.kind === 'add_marker') {
+      // While a source is open, the timeline and its playhead are out of sight.
+      if (sourceMedia) return;
+      const frame = toFrames(playheadRef.current, project);
+      const existing = markerAt(project, frame);
+      if (existing) setOpenMarkerId(existing.markerId);
+      else submitPlan(planAddMarker(project, frame));
+      return;
+    }
+    if (intent.kind === 'freeze_frame') {
+      if (!onFreezeFrame || freezing) return;
+      const frame = toFrames(playheadRef.current, project);
+      const chosen = chooseFreezeFrame(project, frame, state.timelineSelection);
+      if (!chosen.ok) {
+        setEditNotice(chosen.reason);
+        return;
+      }
+      const { newClipId } = chosen.request;
+      setEditNotice(null);
+      setFreezing(true);
+      afterEditRef.current = {
+        arrived: (next) => next.clips.some((clip) => clip.id === newClipId),
+        select: [newClipId],
+      };
+      void onFreezeFrame(chosen.request)
+        .catch((error: unknown) => {
+          afterEditRef.current = null;
+          setEditNotice(describeEditError(error instanceof Error ? error.message : String(error)));
+        })
+        .finally(() => setFreezing(false));
+      return;
+    }
+    if (
+      (intent.kind === 'remove' ||
+        intent.kind === 'ripple_remove' ||
+        intent.kind === 'toggle_link') &&
+      state.activeSelectionContext !== 'timeline'
+    )
+      return;
     const media =
       intent.kind === 'insert_media' &&
       state.activeSelectionContext === 'media' &&
@@ -1820,6 +2182,20 @@ export function EditorShell({
       setEditNotice(plan.reason === 'No change.' ? null : plan.reason);
       return;
     }
+    if (intent.kind === 'trim_to_playhead' && intent.ripple && intent.edge === 'start') {
+      // The frame under the playhead moves to where the clip starts; follow it there.
+      const { start, length } = plan.preview;
+      const trimmed = plan.commands.flatMap((command) =>
+        command.kind === 'trim' ? [command.clipId] : [],
+      );
+      afterEditRef.current = {
+        arrived: (next) =>
+          next.clips.some(
+            (clip) => trimmed.includes(clip.id) && toFrames(clip.durationTime, next) === length,
+          ),
+        playheadFrame: start,
+      };
+    }
     void submitEdit(plan);
   };
   const runEditIntentRef = useRef(runEditIntent);
@@ -1829,8 +2205,33 @@ export function EditorShell({
     [],
   );
 
+  const reversingRef = useRef(reversing);
+  reversingRef.current = reversing;
+  const shuttleRef = useRef(handleShuttle);
+  shuttleRef.current = sourceMedia
+    ? (key) => {
+        // A source plays forwards at its own speed; J goes back a second.
+        const controls = sourceControlsRef.current;
+        if (key === 'reverse') controls?.step(-Math.round(fpsNumerator / fpsDenominator));
+        else controls?.play(key === 'forward');
+      }
+    : handleShuttle;
+
+  const seekEditPointRef = useRef<(to: 'cut' | 'marker', direction: -1 | 1) => void>(
+    () => undefined,
+  );
+  seekEditPointRef.current = (to, direction) => {
+    const shown = previewProject ?? project;
+    if (!shown) return;
+    const find = to === 'marker' ? nextMarkerFrame : nextEditPoint;
+    const frame = find(shown, toFrames(playheadRef.current, shown), direction);
+    if (frame !== null) handleUserSeek(fromFrames(frame, shown));
+  };
+
   const togglePlayRef = useRef(handleTogglePlay);
-  togglePlayRef.current = handleTogglePlay;
+  togglePlayRef.current = sourceMedia
+    ? () => sourceControlsRef.current?.toggle()
+    : handleTogglePlay;
 
   // Handle playback before focused controls receive Space, except where it operates a sidebar
   // control, menu, modal, or text field.
@@ -1922,6 +2323,41 @@ export function EditorShell({
       )
         return;
 
+      if (event.key === '?' && !event.repeat && !shouldSuppressShortcut(event.target, event.key)) {
+        event.preventDefault();
+        setSettingsSection('shortcuts');
+        setOpenDialog('settings');
+        return;
+      }
+
+      const clipboardIntent = resolveClipboardShortcut(event);
+      if (
+        clipboardIntent &&
+        canRunClipboardRef.current(clipboardIntent.kind) &&
+        // Text selected on the page is what the person means to copy.
+        !(clipboardIntent.kind === 'copy' && window.getSelection()?.toString())
+      ) {
+        event.preventDefault();
+        runEditIntentRef.current(clipboardIntent);
+        return;
+      }
+      if (sourceOpenRef.current) {
+        const action = resolveSourceShortcut(event);
+        if (action) {
+          event.preventDefault();
+          if (action === 'insert') sourceControlsRef.current?.insert();
+          else sourceControlsRef.current?.mark(action === 'mark_in' ? 'start' : 'end');
+          return;
+        }
+      }
+
+      const shuttle = resolveShuttleShortcut(event);
+      if (shuttle) {
+        event.preventDefault();
+        shuttleRef.current(shuttle);
+        return;
+      }
+
       const intent = resolveEditShortcut(
         event,
         shortcutContextRef.current.fpsNumerator,
@@ -1933,9 +2369,36 @@ export function EditorShell({
         return;
       }
 
+      if (sourceOpenRef.current && event.key === 'Escape' && !isTextEntryTarget(target)) {
+        event.preventDefault();
+        setSourceMediaId(null);
+        return;
+      }
+      const editPoint = sourceOpenRef.current ? null : resolveEditPointShortcut(event);
+      if (editPoint) {
+        event.preventDefault();
+        seekEditPointRef.current(editPoint.to, editPoint.direction);
+        return;
+      }
+      if (event.key === 'Escape' && reversingRef.current && !isTextEntryTarget(target)) {
+        event.preventDefault();
+        setReverseRate(0);
+        return;
+      }
       const action = resolveEditorShortcut(event, shortcutContextRef.current);
       if (!action) return;
       event.preventDefault();
+      // While a source is open, the playback keys move through it and leave the timeline alone.
+      if (sourceOpenRef.current) {
+        if (action.type === 'step_playhead_frames') {
+          sourceControlsRef.current?.step(action.frames);
+          return;
+        }
+        if (action.type === 'set_playhead') {
+          sourceControlsRef.current?.seek(event.key === 'Home' ? 'start' : 'end');
+          return;
+        }
+      }
       if (
         (action.type === 'toggle_media_collapsed' || action.type === 'toggle_agent_collapsed') &&
         document.getElementById(sidebarId)?.contains(document.activeElement)
@@ -2022,6 +2485,9 @@ export function EditorShell({
         }
         localTasksApi={localTasksApi}
         inspectorOpen={!state.inspectorCollapsed}
+        reviewOpen={openPanel === 'review'}
+        reviewPending={Boolean(hasReviewableProposal)}
+        onToggleReview={handleToggleReview}
         exportState={exportState}
         onExport={onExport}
         onCancelExport={onCancelExport}
@@ -2107,6 +2573,7 @@ export function EditorShell({
                     onSelectMedia={handleSelectMedia}
                     onClearSelection={handleClearSelection}
                     onInsertMedia={canSubmitEdits ? handleInsertMediaById : undefined}
+                    onPreviewMedia={previewProject ? undefined : handlePreviewMedia}
                     onMediaPointerDown={
                       canSubmitEdits ? mediaTimelineDrag.onMediaPointerDown : undefined
                     }
@@ -2142,60 +2609,83 @@ export function EditorShell({
                       className="kator-center-column"
                       aria-label={t('shell.editorWorkspaceAria')}
                     >
-                      <PreviewMonitor
-                        proxyPreparation={proxyPreparation}
-                        onOpenPreviewStorage={previewStorageApi ? openGeneralSettings : undefined}
-                        lowSpecProfile={previewProxyMode === 'proxy'}
-                        project={draftedPreview}
-                        inspectorOpen={!state.inspectorCollapsed}
-                        onToggleInspector={handleToggleInspector}
-                        isDraftingCaptionStyle={draft?.kind === 'captionStyle'}
-                        playhead={previewPlayhead}
-                        projectDuration={activePreviewDuration}
-                        isPlaying={state.isPlaying}
-                        zoom={state.previewZoom}
-                        onClearSelection={handleClearSelection}
-                        seekVersion={seekVersion}
-                        seekIntent={seekIntent}
-                        onTogglePlay={handleTogglePlay}
-                        onStepFrames={handleStepFrames}
-                        onSeekTime={handleUserSeek}
-                        onJumpStart={() =>
-                          handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
-                        }
-                        onJumpEnd={() => handleUserSeek(activePreviewDuration)}
-                        onZoomChange={handlePreviewZoom}
-                        playbackClock={playbackClock}
-                        onPlaybackTick={(time) => playbackClock.set(time)}
-                        onPlaybackStop={() => dispatch({ type: 'toggle_playing', playing: false })}
-                        onVideoElementChange={setPreviewVideoEl}
-                        onAudioElementChange={setPreviewAudioEl}
-                        onMutedChange={setPreviewMuted}
-                        loadTemplateImage={loadTemplateImage}
-                        loadCaptionImage={loadCaptionImage}
-                        selectedClipId={
-                          state.timelineSelection.length === 1
-                            ? state.timelineSelection[0]
-                            : undefined
-                        }
-                        clipEditing={canSubmitEdits ? clipEditing : undefined}
-                        emptyAction={
-                          canImport && canSubmitEdits ? (
-                            <Button variant="primary" onClick={handleOpenImport}>
-                              <FolderOpenIcon size={14} />
-                              {t('import.title')}
-                            </Button>
-                          ) : undefined
-                        }
-                        ocrRegion={ocrRegion}
-                        ocrRegionActive={Boolean(
-                          transcripts &&
-                          ocrBoundaryActive &&
-                          state.activeRightTab === 'transcript' &&
-                          !state.inspectorCollapsed,
-                        )}
-                        onOcrRegionChange={handleOcrRegionChange}
-                      />
+                      {sourceMedia && project ? (
+                        <SourceMonitor
+                          key={sourceMedia.id}
+                          media={sourceMedia}
+                          fpsNumerator={project.fpsNumerator}
+                          fpsDenominator={project.fpsDenominator}
+                          lowSpecProfile={previewProxyMode === 'proxy'}
+                          proxyPreparation={proxyPreparation}
+                          controlsRef={sourceControlsRef}
+                          onClose={handleCloseSource}
+                          range={sourceRanges[sourceMedia.id] ?? null}
+                          onRangeChange={(range) =>
+                            setSourceRanges((prev) => ({ ...prev, [sourceMedia.id]: range }))
+                          }
+                          onInsert={canSubmitEdits ? handleInsertMediaById : undefined}
+                        />
+                      ) : null}
+                      <div className="kator-timeline-monitor" hidden={sourceMedia !== null}>
+                        <PreviewMonitor
+                          proxyPreparation={proxyPreparation}
+                          onOpenPreviewStorage={previewStorageApi ? openGeneralSettings : undefined}
+                          lowSpecProfile={previewProxyMode === 'proxy'}
+                          project={draftedPreview}
+                          inspectorOpen={!state.inspectorCollapsed}
+                          onToggleInspector={handleToggleInspector}
+                          isDraftingCaptionStyle={draft?.kind === 'captionStyle'}
+                          playhead={previewPlayhead}
+                          projectDuration={activePreviewDuration}
+                          isPlaying={state.isPlaying}
+                          playbackRate={reverseRate || forwardRate}
+                          zoom={state.previewZoom}
+                          onClearSelection={handleClearSelection}
+                          onSelectClip={handleSelectPreviewClip}
+                          seekVersion={seekVersion}
+                          seekIntent={seekIntent}
+                          onTogglePlay={handleTogglePlay}
+                          onStepFrames={handleStepFrames}
+                          onSeekTime={handleUserSeek}
+                          onJumpStart={() =>
+                            handleUserSeek(createRationalTime('0', fpsNumerator, fpsDenominator))
+                          }
+                          onJumpEnd={() => handleUserSeek(activePreviewDuration)}
+                          onZoomChange={handlePreviewZoom}
+                          playbackClock={playbackClock}
+                          onPlaybackTick={(time) => playbackClock.set(time)}
+                          onPlaybackStop={() =>
+                            dispatch({ type: 'toggle_playing', playing: false })
+                          }
+                          onVideoElementChange={setPreviewVideoEl}
+                          onAudioElementChange={setPreviewAudioEl}
+                          onMutedChange={setPreviewMuted}
+                          loadTemplateImage={loadTemplateImage}
+                          loadCaptionImage={loadCaptionImage}
+                          selectedClipId={
+                            state.timelineSelection.length === 1
+                              ? state.timelineSelection[0]
+                              : undefined
+                          }
+                          clipEditing={canSubmitEdits ? clipEditing : undefined}
+                          emptyAction={
+                            canImport && canSubmitEdits ? (
+                              <Button variant="primary" onClick={handleOpenImport}>
+                                <FolderOpenIcon size={14} />
+                                {t('import.title')}
+                              </Button>
+                            ) : undefined
+                          }
+                          ocrRegion={ocrRegion}
+                          ocrRegionActive={Boolean(
+                            transcripts &&
+                            ocrBoundaryActive &&
+                            state.activeRightTab === 'transcript' &&
+                            !state.inspectorCollapsed,
+                          )}
+                          onOcrRegionChange={handleOcrRegionChange}
+                        />
+                      </div>
                     </main>
                   </ResizablePane>
 
@@ -2216,14 +2706,13 @@ export function EditorShell({
                           activeSelectionContext={state.activeSelectionContext}
                           mediaSelection={state.mediaSelection}
                           timelineSelection={state.timelineSelection}
-                          onTabChange={handleRightTabChange}
                           scriptTable={state.scriptTable}
                           onScriptTableChange={handleScriptTable}
                           reviewSlot={reviewSlot}
                           audioTracks={audioTracks}
                           transcriptSlot={transcriptSlot}
                           voiceSlot={
-                            transcripts?.tts || (dubbingClient && drafted) ? (
+                            voiceAvailable ? (
                               <div className="kator-voice-tab">
                                 <Segmented
                                   ariaLabel="Voice workflow"
@@ -2426,7 +2915,7 @@ export function EditorShell({
                           onDraft={setDraft}
                           onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
                           editingDisabled={!canSubmitEdits}
-                          hasReviewableProposal={hasReviewableProposal}
+                          onClosePanel={handleClosePanel}
                         />
                       </ResizablePane>
                     </>
@@ -2445,6 +2934,11 @@ export function EditorShell({
               >
                 <div className="kator-timeline-row">
                   <TimelinePanel
+                    toolPanels={toolPanels}
+                    openToolPanel={
+                      openPanel === 'inspector' || openPanel === 'review' ? null : openPanel
+                    }
+                    onToggleToolPanel={handleTogglePanel}
                     project={activePreviewProject}
                     zoomPxPerSecond={state.timelineZoom}
                     playhead={previewPlayhead}
@@ -2461,6 +2955,9 @@ export function EditorShell({
                     onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
                     editingDisabled={!canSubmitEdits}
                     onEditIntent={handleEditIntent}
+                    openMarkerId={openMarkerId}
+                    onOpenMarkerChange={setOpenMarkerId}
+                    canPaste={canSubmitEdits && clipboard !== null}
                     mediaDropTrackId={mediaTimelineDrag.dropTrackId}
                     notice={editNotice ?? editError}
                     onDismissNotice={editNotice ? () => setEditNotice(null) : undefined}

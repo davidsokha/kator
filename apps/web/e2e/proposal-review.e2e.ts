@@ -27,10 +27,10 @@ test.describe('proposal review', () => {
 
     await project.runSession('Trim clip-01', 'e2e-review');
 
-    // Reload so the editor picks up the newly staged proposal immediately, then open Review tab.
+    // Reload so the editor picks up the newly staged proposal immediately, then open version history.
     await page.reload();
     await waitForMediaSettled(page);
-    await page.getByRole('tab', { name: 'Review' }).click();
+    await page.getByRole('button', { name: 'Version history', exact: true }).click();
 
     const reviewRegion = page.getByRole('region', { name: 'Staged proposal review' });
     await expect(reviewRegion).toBeVisible();
@@ -68,7 +68,7 @@ test.describe('proposal review', () => {
 
     await page.reload();
     await waitForMediaSettled(page);
-    await page.getByRole('tab', { name: 'Review' }).click();
+    await page.getByRole('button', { name: 'Version history', exact: true }).click();
 
     await expect(reviewRegion.getByText('Out of date')).toBeVisible();
     await expect(reviewRegion.getByRole('button', { name: 'Approve changes' })).toBeDisabled();
@@ -79,7 +79,7 @@ test.describe('proposal review', () => {
     await project.runSession('Trim clip-01 again', 'e2e-review');
     await page.reload();
     await waitForMediaSettled(page);
-    await page.getByRole('tab', { name: 'Review' }).click();
+    await page.getByRole('button', { name: 'Version history', exact: true }).click();
     await expect(reviewRegion.getByText('Ready to review')).toBeVisible();
     await reviewRegion.getByRole('button', { name: 'Approve changes' }).click();
     await expect

@@ -24,6 +24,7 @@ import {
   ListIcon,
   MicrophoneIcon,
   MusicIcon,
+  PlayIcon,
   PlusIcon,
   SlidersIcon,
   StarFilledIcon,
@@ -57,6 +58,7 @@ import {
   type AssetCategoryId,
   type AssetScopeId,
 } from './asset-library.js';
+import { canInsertPart, type MediaParts } from './edit-planning.js';
 import type {
   MediaItemView,
   MediaViewMode,
@@ -79,7 +81,9 @@ export interface MediaPanelProps {
   ) => void;
   /** Clears both media and timeline selection from empty space in the bin. */
   readonly onClearSelection?: (() => void) | undefined;
-  readonly onInsertMedia?: ((mediaId: string) => void) | undefined;
+  readonly onInsertMedia?: ((mediaId: string, parts?: MediaParts) => void) | undefined;
+  /** Plays an item in the preview panel. */
+  readonly onPreviewMedia?: ((mediaId: string) => void) | undefined;
   /** Starts pointer-driven dragging from a media card to the timeline. */
   readonly onMediaPointerDown?:
     ((mediaId: string, event: ReactPointerEvent<HTMLButtonElement>) => void) | undefined;
@@ -230,6 +234,7 @@ export const MediaPanel = memo(function MediaPanel({
   onSelectMedia,
   onClearSelection,
   onInsertMedia,
+  onPreviewMedia,
   onMediaPointerDown,
   onImport,
 }: MediaPanelProps) {
@@ -583,7 +588,26 @@ export const MediaPanel = memo(function MediaPanel({
               if (payload.kind === 'item') {
                 const { item } = payload;
                 const isFavorite = favorites.has(item.id);
+                const partEntry = (part: 'video' | 'audio'): ContextMenuEntry => ({
+                  id: `insert-${part}-only`,
+                  label: t(part === 'video' ? 'media.insertVideoOnly' : 'media.insertAudioOnly'),
+                  icon: part === 'video' ? <FilmIcon size={16} /> : <AudioWaveformIcon size={16} />,
+                  disabled: !onInsertMedia || item.status !== 'ready' || !canInsertPart(item, part),
+                  onSelect: () => onInsertMedia?.(item.id, part),
+                });
                 return [
+                  ...(onPreviewMedia
+                    ? [
+                        {
+                          id: 'preview-media',
+                          label: t('media.previewItem'),
+                          shortcut: 'Enter',
+                          icon: <PlayIcon size={16} />,
+                          disabled: item.status !== 'ready',
+                          onSelect: () => onPreviewMedia(item.id),
+                        },
+                      ]
+                    : []),
                   {
                     id: 'insert-media',
                     label: t('media.insertAtPlayhead'),
@@ -592,6 +616,7 @@ export const MediaPanel = memo(function MediaPanel({
                     disabled: !onInsertMedia || item.status !== 'ready',
                     onSelect: () => onInsertMedia?.(item.id),
                   },
+                  ...(item.kind === 'video' ? [partEntry('video'), partEntry('audio')] : []),
                   {
                     id: 'toggle-favorite',
                     label: isFavorite
@@ -722,6 +747,21 @@ export const MediaPanel = memo(function MediaPanel({
                                 onClick={(event) =>
                                   onSelectMedia(item.id, getSelectionMode(event), orderedIds)
                                 }
+                                onDoubleClick={() => {
+                                  if (item.status === 'ready') onPreviewMedia?.(item.id);
+                                }}
+                                onKeyDown={(event) => {
+                                  if (
+                                    event.key !== 'Enter' ||
+                                    !onPreviewMedia ||
+                                    item.status !== 'ready'
+                                  ) {
+                                    return;
+                                  }
+                                  event.preventDefault();
+                                  onSelectMedia(item.id, 'replace', orderedIds);
+                                  onPreviewMedia(item.id);
+                                }}
                               >
                                 <div className={thumbClasses} aria-hidden="true">
                                   <MediaThumb item={item} />

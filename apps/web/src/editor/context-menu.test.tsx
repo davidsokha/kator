@@ -186,7 +186,12 @@ describe('Timeline context menus', () => {
     fireEvent.click(insertItem);
     expect(onSubmitEdit).toHaveBeenCalledTimes(1);
     expect(onSubmitEdit.mock.calls[0]?.[0]).toMatchObject({
-      commands: [{ kind: 'insertClip', mediaId: 'm1' }],
+      // The only audio track is locked, so the linked sound gets a new one.
+      commands: [
+        { kind: 'addTrack', trackKind: 'audio' },
+        { kind: 'insertClip', mediaId: 'm1', trackId: 'v1', embeddedAudio: false },
+        { kind: 'insertClip', mediaId: 'm1' },
+      ],
     });
   });
 

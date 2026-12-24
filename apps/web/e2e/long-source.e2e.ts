@@ -79,11 +79,7 @@ test('a long source shows real preview progress, stays usable, stops and starts 
 
     // The editor stays usable while it builds.
     await page.getByRole('button', { name: /^long on /i }).click();
-    await page.getByRole('tab', { name: 'Inspector' }).click();
-    await expect(page.getByRole('tab', { name: 'Inspector' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    await expect(page.getByRole('region', { name: 'Inspector', exact: true })).toBeVisible();
     await expect(panel).toBeVisible();
 
     // Stop is honored and not undone by the next poll.

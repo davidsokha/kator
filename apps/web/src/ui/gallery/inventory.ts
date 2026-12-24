@@ -363,6 +363,14 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Preview stage, transport, zoom, safe zones, cues and transient overlays.',
   },
   {
+    name: 'SourceMonitor',
+    displayName: 'SourceMonitor',
+    source: 'apps/web/src/editor/SourceMonitor.tsx',
+    group: 'preview',
+    summary:
+      'Plays one asset in the preview panel and adds it, or one part of it, to the timeline.',
+  },
+  {
     name: 'PreviewTransform',
     displayName: 'PreviewTransform',
     source: 'apps/web/src/editor/PreviewTransform.tsx',
@@ -375,6 +383,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     source: 'apps/web/src/editor/PreviewLayers.tsx',
     group: 'preview',
     summary: 'Non-primary overlay visual loops and extra audio followers for playback.',
+  },
+  {
+    name: 'PreviewHover',
+    displayName: 'PreviewHover',
+    source: 'apps/web/src/editor/PreviewHover.tsx',
+    group: 'preview',
+    summary: 'Outline of the clip under the pointer in the preview.',
   },
   {
     name: 'PictureMasks',
@@ -453,6 +468,48 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     source: 'apps/web/src/editor/InspectorSection.tsx',
     group: 'timeline',
     summary: 'Collapsible inspector section wrapper with optional divide and actions.',
+  },
+  {
+    name: 'ShortcutsSettings',
+    displayName: 'ShortcutsSettings',
+    source: 'apps/web/src/editor/ShortcutsSettings.tsx',
+    group: 'shell',
+    summary: 'Every editor shortcut, by task.',
+  },
+  {
+    name: 'PictureSections',
+    displayName: 'PictureSections',
+    source: 'apps/web/src/editor/PictureSections.tsx',
+    group: 'timeline',
+    summary: 'Position, size, angle, crop and fill of the selected picture.',
+  },
+  {
+    name: 'TimingSection',
+    displayName: 'TimingSection',
+    source: 'apps/web/src/editor/TimingSection.tsx',
+    group: 'timeline',
+    summary: 'Start, source part, speed and length of the selected clip.',
+  },
+  {
+    name: 'LookSections',
+    displayName: 'LookSections',
+    source: 'apps/web/src/editor/LookSections.tsx',
+    group: 'timeline',
+    summary: 'Turn buttons, opacity, colour and fades of the selected clip.',
+  },
+  {
+    name: 'TimelineMarkers',
+    displayName: 'TimelineMarkers',
+    source: 'apps/web/src/editor/TimelineMarkers.tsx',
+    group: 'timeline',
+    summary: 'Named markers on the timeline ruler.',
+  },
+  {
+    name: 'AlignControls',
+    displayName: 'AlignControls',
+    source: 'apps/web/src/editor/AlignControls.tsx',
+    group: 'timeline',
+    summary: 'Aligns the selected pictures to the edges or middle of the frame.',
   },
   {
     name: 'ClipInspector',

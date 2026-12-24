@@ -16,6 +16,13 @@ export {
 } from './timing.js';
 
 export {
+  SPEED_ATTR,
+  SPEED_MAX,
+  SPEED_MIN,
+  clipSpeed,
+  clipTimelineDuration,
+  sourceTimeAtOffset,
+  speedDuration,
   computeCompositionDuration,
   parseFilmComposition,
   reconstructRationalSeconds,
@@ -36,6 +43,15 @@ export {
   validateEditRequest,
   type CompiledEditResult,
 } from './commands.js';
+
+export {
+  EMBEDDED_AUDIO_ATTR,
+  LINK_ATTR,
+  clipLinkId,
+  clipPlaysEmbeddedAudio,
+  foldLinkedAudio,
+  type FoldedSound,
+} from './links.js';
 
 export { invertEditCommands } from './inverse.js';
 
@@ -173,9 +189,15 @@ export {
 export {
   MASK_MIN_SIDE,
   DEFAULT_FRAMING,
+  DEFAULT_LOOK,
+  FADES_ATTR,
+  FADE_MAX_MS,
+  VOLUME_MAX,
+  LOOK_ATTR,
   DUCK_ATTR,
   DUCK_RAMP_SECONDS,
   FRAMING_ATTR,
+  FRAMING_OFFSET_MAX,
   FRAMING_ZOOM_MAX,
   FRAMING_ZOOM_MIN,
   MASKS_ATTR,
@@ -183,17 +205,27 @@ export {
   MAX_CLIP_MASKS,
   VOLUME_ATTR,
   clipDuckOthers,
+  clipFades,
   clipFraming,
+  clipLook,
   clipMasks,
+  fadeGainAt,
+  fadeSeconds,
+  lookColor,
+  turnedSize,
   clipVolume,
   duckGainAt,
   duckSpans,
   duckSpansFor,
   framingRect,
+  shownPicture,
+  CROP_KEEP_MIN,
+  NO_CROP,
   maskBlurSigma,
   maskPixelRect,
   type DuckSpan,
   type PixelRect,
+  type ShownPicture,
 } from './reel.js';
 
 export {
@@ -216,3 +248,5 @@ export {
   planExportParts,
   type ExportPartRange,
 } from './export-parts.js';
+
+export { MARKERS_ATTR, MARKER_NAME_MAX, MAX_MARKERS, sortMarkers } from './markers.js';

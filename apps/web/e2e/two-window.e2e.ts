@@ -56,10 +56,7 @@ test.describe('agent UI tools across two windows', () => {
 
       await expect(pageOne.getByLabel('Playhead timecode')).toHaveText('00:00:02.000');
       await expect(patternC(pageOne)).toHaveAttribute('aria-selected', 'true');
-      await expect(pageOne.getByRole('tab', { name: 'Inspector' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      );
+      await expect(pageOne.getByRole('region', { name: 'Inspector', exact: true })).toBeVisible();
 
       // Window 2 is unchanged.
       await expect(pageTwo.getByLabel('Playhead timecode')).toHaveText(timecodeTwo ?? '');

@@ -66,7 +66,7 @@ async function transcripts(project: KatorProject): Promise<readonly Summary[]> {
 
 async function openTranscriptTab(page: Page): Promise<void> {
   await openEditor(page);
-  await page.getByRole('tab', { name: 'Transcript' }).click();
+  await page.getByRole('button', { name: 'Transcript', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Read subtitles' })).toBeVisible();
 }
 
@@ -242,7 +242,11 @@ test('a changed subtitle file makes the transcript read-only and keeps the revie
     );
     try {
       await page.reload();
-      await page.getByRole('tab', { name: 'Transcript' }).click();
+      // The open panel is remembered.
+      await expect(page.getByRole('button', { name: 'Transcript', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
       // The list item, not its "Delete ep1.srt transcript" button.
       await page.getByRole('button', { name: /^ep1\.srt/ }).click();
       await expect(
@@ -306,7 +310,11 @@ test('a reviewed transcript survives cache cleanup, a restart and a missing subt
 
       // The page shows it the same way: readable, corrections kept, nothing editable or addable.
       await page.reload();
-      await page.getByRole('tab', { name: 'Transcript' }).click();
+      // The open panel is remembered.
+      await expect(page.getByRole('button', { name: 'Transcript', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
       const item = page.getByRole('button', { name: /^ep1\.srt/ });
       await expect(item.getByText('File missing')).toBeVisible();
       await item.click();

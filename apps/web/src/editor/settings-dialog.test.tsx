@@ -98,6 +98,24 @@ describe('SettingsDialog in EditorShell', () => {
     expect(screen.getByText('Settings Fixture')).toBeTruthy();
   });
 
+  it('lists the keyboard shortcuts, and ? opens that page', () => {
+    render(<EditorShell initialProject={PROJECT} />);
+    expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull();
+
+    fireEvent.keyDown(window, { key: '?', shiftKey: true });
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    const heading = { hidden: true, name: 'Keyboard shortcuts' };
+    expect(within(dialog).getByRole('heading', heading)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { hidden: true, name: 'Close' }));
+
+    // Settings itself still opens on General, and the page is in its list.
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const reopened = screen.getByRole('dialog', { hidden: true });
+    expect(within(reopened).queryByRole('heading', heading)).toBeNull();
+    fireEvent.click(within(reopened).getByRole('button', { hidden: true, name: 'Shortcuts' }));
+    expect(within(reopened).getByRole('heading', heading)).toBeTruthy();
+  });
+
   it('is accessible when no project is open', () => {
     render(<EditorShell />);
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));

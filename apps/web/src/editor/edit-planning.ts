@@ -10,6 +10,7 @@ import type {
   TemplateId,
 } from '@kator/contracts';
 import {
+  addRationalTime,
   DEFAULT_CAPTION_STYLE,
   MIN_CAPTION_MS,
   captionTextProblem,
@@ -20,12 +21,21 @@ import {
   normalizeCaptionText,
   normalizeSpeaker,
   normalizeTemplateProps,
+  rationalTimeToSeconds,
   reconstructRationalSeconds,
   createRationalTime,
+  sourceTimeAtOffset,
+  speedDuration,
   STAGE_SIDE_MAX,
   STAGE_SIDE_MIN,
 } from '@kator/core';
-import { stageOf, type TimelineClipView, type WorkspaceProjectView } from './workspace-store.js';
+import {
+  stageOf,
+  type MediaItemView,
+  type TimelineClipView,
+  type WorkspaceProjectView,
+} from './workspace-store.js';
+import { planRippleRemove, planRippleTrim } from './ripple-planning.js';
 import { replaceInLines } from './script-lines.js';
 
 /**
@@ -71,6 +81,13 @@ export interface Timebase {
 export function toFrames(time: RationalTime, timebase: Timebase): number {
   return Number(
     convertRationalTime(time, timebase.fpsNumerator, timebase.fpsDenominator, 'round').ticks,
+  );
+}
+
+/** The whole frames up to a time, or up to the next one, for a limit that must not be passed. */
+function wholeFrames(time: RationalTime, timebase: Timebase, rounding: 'floor' | 'ceil' = 'floor') {
+  return Number(
+    convertRationalTime(time, timebase.fpsNumerator, timebase.fpsDenominator, rounding).ticks,
   );
 }
 
@@ -128,7 +145,7 @@ function neighbourBounds(
   frames: ClipFrames,
   timebase: Timebase,
 ): { readonly prevEnd: number; readonly nextStart: number } {
-  const end = frames.start + (frames.sourceOut - frames.sourceIn);
+  const end = frames.start + toFrames(clip.durationTime, timebase);
   let prevEnd = 0;
   let nextStart = Number.POSITIVE_INFINITY;
   for (const other of project.clips) {
@@ -165,6 +182,7 @@ function planCaptionTiming(
   end: number,
   summary: string,
 ): EditPlan {
+  const startMs = frameToMs(start, project);
   return {
     ok: true,
     commands: [
@@ -173,8 +191,9 @@ function planCaptionTiming(
         trackId: clip.trackId,
         cue: {
           clipId: clip.id,
-          startMs: frameToMs(start, project),
-          endMs: frameToMs(end, project),
+          startMs,
+          // Whole frames can come out just below the shortest length a subtitle may have.
+          endMs: Math.max(frameToMs(end, project), startMs + MIN_CAPTION_MS),
           text: clip.caption?.text ?? '',
           ...(clip.caption?.originalText ? { originalText: clip.caption.originalText } : {}),
           ...(clip.caption?.translatedText ? { translatedText: clip.caption.translatedText } : {}),
@@ -191,8 +210,457 @@ function minCaptionFrames(timebase: Timebase): number {
   return Math.ceil((MIN_CAPTION_MS * timebase.fpsNumerator) / timebase.fpsDenominator / 1000) + 1;
 }
 
-/** Moves one clip edge by `deltaFrames`, stopping at the source bounds and neighbouring clips. */
+/** Commands one edit may hold; see `validateEditRequest` in `@kator/core`. */
+export const MAX_EDIT_COMMANDS = 100;
+
+const LINKED_LOCKED: RefusedEdit = {
+  ok: false,
+  reason: 'A linked clip is locked. Unlock it, or unlink the clips to edit this one alone.',
+};
+
+export function newLinkId(): string {
+  return `link-${crypto.randomUUID().slice(0, 12)}`;
+}
+
+/** The other clips linked to a clip. */
+export function linkedPartners(
+  project: WorkspaceProjectView,
+  clip: TimelineClipView,
+): readonly TimelineClipView[] {
+  if (!clip.linkId) return [];
+  return project.clips.filter((other) => other.id !== clip.id && other.linkId === clip.linkId);
+}
+
+/** The named clips and every clip linked to one of them, in timeline order of the project. */
+export function withLinkedClips(
+  project: WorkspaceProjectView,
+  clipIds: readonly string[],
+): readonly TimelineClipView[] {
+  const wanted = new Set(clipIds);
+  const links = new Set(
+    project.clips.flatMap((clip) => (wanted.has(clip.id) && clip.linkId ? [clip.linkId] : [])),
+  );
+  return project.clips.filter(
+    (clip) => wanted.has(clip.id) || (clip.linkId !== undefined && links.has(clip.linkId)),
+  );
+}
+
+/** Links pictures with their sound. */
+export function planLink(project: WorkspaceProjectView, clipIds: readonly string[]): EditPlan {
+  const clips = project.clips.filter((clip) => clipIds.includes(clip.id));
+  const kinds = new Map(project.tracks.map((track) => [track.id, track.kind]));
+  const media = clips.filter((clip) => !clip.caption && !clip.template);
+  const sounds = media.filter((clip) => kinds.get(clip.trackId) === 'audio').length;
+  if (media.length !== clips.length || !sounds || sounds === media.length) {
+    return { ok: false, reason: 'Select a video clip and an audio clip to link them.' };
+  }
+  if (clips.some((clip) => isPropertyLocked(clip, 'move'))) {
+    return { ok: false, reason: 'Unlock the selected clips before linking them.' };
+  }
+  const [first] = clips;
+  if (
+    first?.linkId &&
+    withLinkedClips(project, [first.id]).length === clips.length &&
+    clips.every((clip) => clip.linkId === first.linkId)
+  ) {
+    return { ok: false, reason: 'These clips are already linked.' };
+  }
+  return clipSettingPlan('Link clips', [
+    { kind: 'setLink', clipIds: clips.map((clip) => clip.id), linkId: newLinkId() },
+  ]);
+}
+
+/** Unlinks the clips when they are one linked group; otherwise links them. */
+export function planToggleLink(
+  project: WorkspaceProjectView,
+  clipIds: readonly string[],
+): EditPlan {
+  const clips = project.clips.filter((clip) => clipIds.includes(clip.id));
+  const link = clips[0]?.linkId;
+  return link && clips.every((clip) => clip.linkId === link)
+    ? planUnlink(project, clipIds)
+    : planLink(project, clipIds);
+}
+
+export function planUnlink(project: WorkspaceProjectView, clipIds: readonly string[]): EditPlan {
+  const clips = withLinkedClips(project, clipIds).filter((clip) => clip.linkId);
+  if (!clips.length) return { ok: false, reason: 'These clips are not linked.' };
+  if (clips.some((clip) => isPropertyLocked(clip, 'move'))) return LINKED_LOCKED;
+  return clipSettingPlan('Unlink clips', [
+    { kind: 'setLink', clipIds: clips.map((clip) => clip.id), linkId: null },
+  ]);
+}
+
+/** Moves a video clip's own sound to a linked clip on an audio track. */
+export function planSeparateAudio(project: WorkspaceProjectView, clipId: string): EditPlan {
+  const clip = findClip(project, clipId);
+  const media = project.media.find((item) => item.id === clip?.mediaId);
+  const kind = project.tracks.find((track) => track.id === clip?.trackId)?.kind;
+  if (!clip || media?.kind !== 'video' || kind === 'audio' || clip.embeddedAudio === false) {
+    return { ok: false, reason: 'This clip has no sound of its own to separate.' };
+  }
+  if (media.hasAudio === false) return { ok: false, reason: 'This video has no sound.' };
+  if (clip.locked) return { ok: false, reason: 'Unlock the clip before separating its sound.' };
+  const f = clipFrames(clip, project);
+  const length = toFrames(clip.durationTime, project);
+  const track = audioTrackFor(project, f.start, length);
+  if (!track) return { ok: false, reason: 'The project has no room for another track.' };
+  const soundId = `clip-${crypto.randomUUID()}`;
+  const linkId = clip.linkId ?? newLinkId();
+  return clipSettingPlan('Separate audio', [
+    ...track.commands,
+    {
+      kind: 'insertClip',
+      clipId: soundId,
+      mediaId: clip.mediaId,
+      trackId: track.trackId,
+      at: clip.startTime,
+      sourceIn: clip.sourceIn ?? fromFrames(f.sourceIn, project),
+      sourceOut: clip.sourceOut ?? fromFrames(f.sourceOut, project),
+      linkId,
+    },
+    ...(clip.speed
+      ? [
+          {
+            kind: 'setSpeed' as const,
+            clipId: soundId,
+            speed: clip.speed,
+            duration: clip.durationTime,
+          },
+        ]
+      : []),
+    ...(clip.volume !== undefined || typeof clip.duckOthers === 'number'
+      ? [
+          {
+            kind: 'setClipAudio' as const,
+            clipId: soundId,
+            volume: clip.volume ?? 100,
+            duckOthers: clip.duckOthers ?? null,
+          },
+        ]
+      : []),
+    ...(clip.fades ? [{ kind: 'setClipFades' as const, clipId: soundId, fades: clip.fades }] : []),
+    { kind: 'setEmbeddedAudio', clipId, enabled: false },
+    ...(clip.linkId ? [] : [{ kind: 'setLink' as const, clipIds: [clipId], linkId }]),
+  ]);
+}
+
+/** Lets a video clip play its own sound again, after its separated sound was removed. */
+export function planRestoreAudio(project: WorkspaceProjectView, clipId: string): EditPlan {
+  const clip = findClip(project, clipId);
+  if (clip?.embeddedAudio !== false) {
+    return { ok: false, reason: 'This clip already plays its own sound.' };
+  }
+  if (clip.locked) return { ok: false, reason: 'Unlock the clip before changing its sound.' };
+  return clipSettingPlan('Use clip sound', [{ kind: 'setEmbeddedAudio', clipId, enabled: true }]);
+}
+
+/**
+ * Trims a clip with a changed speed. The edge follows the pointer in timeline frames; the source
+ * range follows at the clip's speed, in milliseconds rather than whole frames.
+ */
+function trimSpedEdge(
+  clip: TimelineClipView,
+  speed: number,
+  edge: 'start' | 'end',
+  deltaFrames: number,
+  prevEnd: number,
+  nextStart: number,
+  tb: Timebase,
+): EditPlan {
+  const timebase = { rateNumerator: tb.fpsNumerator, rateDenominator: tb.fpsDenominator };
+  const start = toFrames(clip.startTime, tb);
+  const length = toFrames(clip.durationTime, tb);
+  const sourceIn = clip.sourceIn ?? fromFrames(0, tb);
+  const sourceOut =
+    clip.sourceOut ?? sourceTimeAtOffset(sourceIn, clip.durationTime, speed, timebase);
+  const inSec = rationalTimeToSeconds(sourceIn);
+  const outSec = rationalTimeToSeconds(sourceOut);
+  const lengthFor = (from: RationalTime, to: RationalTime) =>
+    toFrames(speedDuration(from, to, speed, timebase), tb);
+  const secondsPerFrame = (tb.fpsDenominator / tb.fpsNumerator) * speed;
+  const sourceEnd = clip.sourceDuration ? rationalTimeToSeconds(clip.sourceDuration) : null;
+  const extra = sourceEnd === null ? Infinity : Math.floor((sourceEnd - outSec) / secondsPerFrame);
+
+  if (edge === 'end') {
+    const room = Math.max(length, nextStart - start);
+    const wanted = clamp(length + deltaFrames, 1, Math.min(room, length + Math.max(0, extra)));
+    if (wanted === length) return noChange();
+    const newOut = sourceTimeAtOffset(sourceOut, fromFrames(wanted - length, tb), speed, timebase);
+    if (compareRationalTime(newOut, sourceIn) <= 0) return noChange();
+    const newLength = lengthFor(sourceIn, newOut);
+    if (newLength > room) return noChange();
+    return {
+      ok: true,
+      commands: [{ kind: 'trim', clipId: clip.id, sourceIn, sourceOut: newOut }],
+      preview: { start, length: newLength },
+      summary: `Trim end of ${clip.label}`,
+    };
+  }
+  const before = Math.floor(inSec / secondsPerFrame + 1e-6);
+  const delta = clamp(
+    deltaFrames,
+    Math.max(-before, Math.min(0, prevEnd - start), -start),
+    length - 1,
+  );
+  if (delta === 0) return noChange();
+  const newIn = sourceTimeAtOffset(sourceIn, fromFrames(delta, tb), speed, timebase);
+  if (compareRationalTime(newIn, sourceOut) >= 0) return noChange();
+  const newLength = lengthFor(newIn, sourceOut);
+  const newStart = start + length - newLength;
+  if (newStart < 0) return noChange();
+  return {
+    ok: true,
+    commands: [
+      { kind: 'trim', clipId: clip.id, sourceIn: newIn, sourceOut },
+      { kind: 'move', clipId: clip.id, trackId: clip.trackId, at: fromFrames(newStart, tb) },
+    ],
+    preview: { start: newStart, length: newLength },
+    summary: `Trim start of ${clip.label}`,
+  };
+}
+
+/**
+ * Moves one clip edge by `deltaFrames`, stopping at the source bounds and neighbouring clips.
+ * Linked clips are trimmed by the same amount, so the edge stops where the first of them must.
+ */
 export function planTrimEdge(
+  project: WorkspaceProjectView,
+  clipId: string,
+  edge: 'start' | 'end',
+  deltaFrames: number,
+): EditPlan {
+  const first = trimSingleEdge(project, clipId, edge, deltaFrames);
+  const clip = findClip(project, clipId);
+  if (!first.ok || !clip) return first;
+  const partners = linkedPartners(project, clip);
+  if (!partners.length) return first;
+  if (
+    partners.some(
+      (partner) =>
+        isPropertyLocked(partner, 'trim') ||
+        (edge === 'start' && isPropertyLocked(partner, 'move')),
+    )
+  ) {
+    return LINKED_LOCKED;
+  }
+  const moved = (part: TimelineClipView, plan: PlannedEdit) => {
+    const start = toFrames(part.startTime, project);
+    return edge === 'start'
+      ? plan.preview.start - start
+      : plan.preview.start + plan.preview.length - start - toFrames(part.durationTime, project);
+  };
+  let delta = moved(clip, first);
+  // Each pass can only shorten the trim, so a few passes settle it.
+  for (let pass = 0; pass < 4 && delta !== 0; pass += 1) {
+    const plans: PlannedEdit[] = [];
+    let shortest = delta;
+    for (const part of [clip, ...partners]) {
+      const plan = trimSingleEdge(project, part.id, edge, delta);
+      const reached = plan.ok ? moved(part, plan) : 0;
+      if (Math.abs(reached) < Math.abs(shortest)) shortest = reached;
+      if (plan.ok) plans.push(plan);
+    }
+    if (shortest === delta) {
+      return { ...plans[0]!, commands: plans.flatMap((plan) => plan.commands) };
+    }
+    delta = shortest;
+  }
+  return noChange();
+}
+
+interface MovingPart {
+  readonly clip: TimelineClipView;
+  /** Where the clip goes; its own track unless it changes. */
+  readonly trackId: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * The amount nearest to `wanted` by which all parts can move without landing on another clip, or
+ * null when there is none. Parts that already overlap a clip stay free to do so.
+ */
+function nearestSharedDelta(
+  project: WorkspaceProjectView,
+  parts: readonly MovingPart[],
+  wanted: number,
+): number | null {
+  const ids = new Set(parts.map(({ clip }) => clip.id));
+  const others = new Map<string, { readonly start: number; readonly end: number }[]>();
+  for (const other of project.clips) {
+    if (ids.has(other.id)) continue;
+    const start = toFrames(other.startTime, project);
+    const span = { start, end: start + toFrames(other.durationTime, project) };
+    const list = others.get(other.trackId);
+    if (list) list.push(span);
+    else others.set(other.trackId, [span]);
+  }
+  // Amounts at which a part would overlap a neighbour, as open intervals.
+  const blocked: { readonly from: number; to: number }[] = [];
+  for (const { clip, trackId, start, end } of parts) {
+    for (const other of others.get(trackId) ?? []) {
+      if (trackId === clip.trackId && other.start < end && other.end > start) continue;
+      blocked.push({ from: other.start - end, to: other.end - start });
+    }
+  }
+  blocked.sort((a, b) => a.from - b.from);
+  // Joined, so the free amounts are the edges between the intervals that are left.
+  const joined: { readonly from: number; to: number }[] = [];
+  for (const span of blocked) {
+    const last = joined.at(-1);
+    if (last && span.from < last.to) last.to = Math.max(last.to, span.to);
+    else joined.push({ ...span });
+  }
+  // A subtitle can start between frames; rounding up would let it pass the start.
+  const earliest = -Math.min(...parts.map(({ clip }) => wholeFrames(clip.startTime, project)));
+  const desired = Math.max(earliest, wanted);
+  const allowed = (delta: number) =>
+    delta >= earliest && !joined.some(({ from, to }) => delta > from && delta < to);
+  let best: number | null = null;
+  for (const delta of [desired, earliest, ...joined.flatMap(({ from, to }) => [from, to])]) {
+    if (!allowed(delta)) continue;
+    if (best === null || Math.abs(delta - desired) < Math.abs(best - desired)) best = delta;
+  }
+  return best;
+}
+
+/**
+ * Moves linked clips by one amount: the one nearest to where the dragged clip was asked to go at
+ * which none of them lands on another clip. Clips that already overlap one stay free to do so.
+ */
+function moveLinked(
+  project: WorkspaceProjectView,
+  clip: TimelineClipView,
+  partners: readonly TimelineClipView[],
+  trackId: string,
+  desiredStart: number,
+): EditPlan {
+  if (partners.some((partner) => isPropertyLocked(partner, 'move'))) return LINKED_LOCKED;
+  const from = toFrames(clip.startTime, project);
+  const to = from + toFrames(clip.durationTime, project);
+  // They move together, so a partner that is in the way on the other track always will be.
+  const covered = partners.some((partner) => {
+    const at = toFrames(partner.startTime, project);
+    return (
+      partner.trackId === trackId && at < to && at + toFrames(partner.durationTime, project) > from
+    );
+  });
+  if (covered && trackId !== clip.trackId) {
+    return { ok: false, reason: 'A linked clip is in the way on that track.' };
+  }
+  const parts = [clip, ...partners].map((part) => {
+    const start = toFrames(part.startTime, project);
+    return {
+      clip: part,
+      trackId: part === clip ? trackId : part.trackId,
+      start,
+      end: start + toFrames(part.durationTime, project),
+    };
+  });
+  const start = parts[0]!.start;
+  const delta = nearestSharedDelta(project, parts, desiredStart - start);
+  if (delta === null || (delta === 0 && trackId === clip.trackId)) {
+    return desiredStart === start
+      ? noChange()
+      : { ok: false, reason: 'These linked clips have no free space there.' };
+  }
+  return {
+    ok: true,
+    commands: parts.map((entry) => ({
+      kind: 'move',
+      clipId: entry.clip.id,
+      trackId: entry.trackId,
+      at: fromFrames(entry.start + delta, project),
+    })),
+    preview: {
+      start: start + delta,
+      length: toFrames(clip.durationTime, project),
+      ...(trackId === clip.trackId ? {} : { trackId }),
+    },
+    summary: `Move ${clip.label}`,
+  };
+}
+
+/**
+ * Moves several clips, with everything linked to them, by one amount. Aiming the dragged clip at
+ * another track takes along the chosen clips that share its track, unless some already are there.
+ */
+export function planMoveClips(
+  project: WorkspaceProjectView,
+  leadId: string,
+  clipIds: readonly string[],
+  deltaFrames: number,
+  targetTrackId?: string,
+): EditPlan {
+  const lead = findClip(project, leadId);
+  if (!lead) return { ok: false, reason: 'That clip is no longer on the timeline.' };
+  const clips = withLinkedClips(project, [leadId, ...clipIds]);
+  if (clips.length === 1 + linkedPartners(project, lead).length) {
+    return planMove(project, leadId, deltaFrames, targetTrackId);
+  }
+  const locked = clips.find((clip) => isPropertyLocked(clip, 'move'));
+  if (locked) {
+    return { ok: false, reason: `${locked.label} is locked against moving. Unlock it first.` };
+  }
+  const from = project.tracks.find((track) => track.id === lead.trackId);
+  const to = project.tracks.find((track) => track.id === targetTrackId);
+  const changesTrack =
+    to !== undefined &&
+    to.id !== lead.trackId &&
+    !to.locked &&
+    to.kind !== 'captions' &&
+    from?.kind !== 'captions' &&
+    (from?.kind === 'audio') === (to.kind === 'audio') &&
+    !clips.some((clip) => clip.trackId === to.id);
+  const parts = clips.map((clip) => {
+    const start = toFrames(clip.startTime, project);
+    return {
+      clip,
+      start,
+      end: start + toFrames(clip.durationTime, project),
+      trackId: changesTrack && clip.trackId === lead.trackId ? to.id : clip.trackId,
+    };
+  });
+  const delta = nearestSharedDelta(project, parts, deltaFrames);
+  if (delta === null || (delta === 0 && !changesTrack)) {
+    return deltaFrames === 0
+      ? noChange()
+      : { ok: false, reason: 'These clips have no free space there.' };
+  }
+  const staying = parts.filter((part) => part.trackId === part.clip.trackId);
+  const commands: EditCommand[] = parts
+    .filter((part) => part.trackId !== part.clip.trackId)
+    .map((part) => ({
+      kind: 'move',
+      clipId: part.clip.id,
+      trackId: part.trackId,
+      at: fromFrames(part.start + delta, project),
+    }));
+  if (commands.length >= MAX_EDIT_COMMANDS) {
+    return { ok: false, reason: 'That is too many clips to move to another track at once.' };
+  }
+  if (delta !== 0 && staying.length) {
+    commands.push({
+      kind: 'shiftClips',
+      clipIds: staying.map((part) => part.clip.id),
+      delta: fromFrames(delta, project),
+    });
+  }
+  return {
+    ok: true,
+    commands,
+    preview: {
+      start: toFrames(lead.startTime, project) + delta,
+      length: toFrames(lead.durationTime, project),
+      ...(changesTrack ? { trackId: to.id } : {}),
+    },
+    summary: `Move ${String(clips.length)} clips`,
+  };
+}
+
+/** Moves one edge of one clip, stopping at the source bounds and neighbouring clips. */
+function trimSingleEdge(
   project: WorkspaceProjectView,
   clipId: string,
   edge: 'start' | 'end',
@@ -214,10 +682,20 @@ export function planTrimEdge(
     const next =
       edge === 'end'
         ? { start: f.start, end: clamp(end + deltaFrames, f.start + min, nextStart) }
-        : { start: clamp(f.start + deltaFrames, Math.min(prevEnd, f.start), end - min), end };
+        : {
+            // One already at its shortest stays where it is.
+            start: clamp(
+              f.start + deltaFrames,
+              Math.min(prevEnd, f.start),
+              Math.max(f.start, end - min),
+            ),
+            end,
+          };
     if (next.start === f.start && next.end === end) return noChange();
     return planCaptionTiming(project, clip, next.start, next.end, 'Change subtitle timing');
   }
+
+  if (clip.speed) return trimSpedEdge(clip, clip.speed, edge, deltaFrames, prevEnd, nextStart, tb);
 
   if (edge === 'end') {
     const maxOut = Math.min(
@@ -331,7 +809,7 @@ export function planMove(
   }
   const tb = project;
   const f = clipFrames(clip, tb);
-  const length = f.sourceOut - f.sourceIn;
+  const length = toFrames(clip.durationTime, tb);
   const end = f.start + length;
   const desiredStart = Math.max(0, f.start + deltaFrames);
   const desiredEnd = desiredStart + length;
@@ -373,6 +851,10 @@ export function planMove(
   if (clip.caption) {
     return planCaptionTiming(project, clip, newStart, newStart + length, 'Move subtitle');
   }
+  const partners = linkedPartners(project, clip);
+  if (partners.length) {
+    return moveLinked(project, clip, partners, destinationTrackId, f.start + deltaFrames);
+  }
   return {
     ok: true,
     commands: [{ kind: 'move', clipId, trackId: destinationTrackId, at: fromFrames(newStart, tb) }],
@@ -385,7 +867,7 @@ export function planMove(
 }
 
 /**
- * Pulls a drag onto the nearest edge of another clip, the playhead or the start, when either
+ * Pulls a drag onto the nearest edge of another clip, a marker, the playhead or the start, when either
  * moving edge comes within `threshold` frames of it.
  */
 export function snapDelta(
@@ -395,6 +877,8 @@ export function snapDelta(
   deltaFrames: number,
   threshold: number,
   playheadFrame: number,
+  /** Other clips that move along, whose edges are not something to snap to. */
+  movingIds?: ReadonlySet<string>,
 ): number {
   const clip = findClip(project, clipId);
   if (!clip || threshold < 1) return deltaFrames;
@@ -402,8 +886,11 @@ export function snapDelta(
   const end = start + toFrames(clip.durationTime, project);
   const moving = mode === 'start' ? [start] : mode === 'end' ? [end] : [start, end];
   const targets = [0, playheadFrame];
+  for (const marker of project.markers ?? []) targets.push(toFrames(marker.at, project));
   for (const other of project.clips) {
-    if (other.id === clipId) continue;
+    // Linked clips move along, so their edges are not something to snap to.
+    if (other.id === clipId || (clip.linkId && other.linkId === clip.linkId)) continue;
+    if (movingIds?.has(other.id)) continue;
     const at = toFrames(other.startTime, project);
     targets.push(at, at + toFrames(other.durationTime, project));
   }
@@ -461,15 +948,32 @@ export function planSplit(project: WorkspaceProjectView, clipId: string, frame: 
     };
   }
   const f = clipFrames(clip, project);
-  const length = f.sourceOut - f.sourceIn;
+  const length = toFrames(clip.durationTime, project);
   if (frame <= f.start || frame >= f.start + length) {
     return { ok: false, reason: 'Move the playhead inside the clip to split it.' };
   }
+  const partners = linkedPartners(project, clip).filter((partner) => {
+    const start = toFrames(partner.startTime, project);
+    return frame > start && frame < start + toFrames(partner.durationTime, project);
+  });
+  if (partners.some((partner) => isPropertyLocked(partner, 'split'))) return LINKED_LOCKED;
+  const at = fromFrames(frame, project);
+  const commands: EditCommand[] = [];
+  const secondHalves: string[] = [];
+  let view = project;
+  for (const part of [clip, ...partners]) {
+    const newClipId = nextClipId(view);
+    view = { ...view, clips: [...view.clips, { ...part, id: newClipId }] };
+    commands.push({ kind: 'split', clipId: part.id, at, newClipId });
+    secondHalves.push(newClipId);
+  }
+  // The second halves belong to each other now, not to the first halves.
+  if (partners.length) {
+    commands.push({ kind: 'setLink', clipIds: secondHalves, linkId: newLinkId() });
+  }
   return {
     ok: true,
-    commands: [
-      { kind: 'split', clipId, at: fromFrames(frame, project), newClipId: nextClipId(project) },
-    ],
+    commands,
     preview: { start: f.start, length: frame - f.start },
     summary: `Split ${clip.label}`,
   };
@@ -481,29 +985,34 @@ export function planTrimToFrame(
   clipId: string,
   edge: 'start' | 'end',
   frame: number,
+  ripple = false,
 ): EditPlan {
   const clip = findClip(project, clipId);
   if (!clip) return { ok: false, reason: 'That clip is no longer on the timeline.' };
   const f = clipFrames(clip, project);
-  const end = f.start + (f.sourceOut - f.sourceIn);
+  const end = f.start + toFrames(clip.durationTime, project);
   if (frame <= f.start || frame >= end) {
     return { ok: false, reason: 'Move the playhead inside the clip to trim it there.' };
   }
-  return edge === 'start'
-    ? planTrimEdge(project, clipId, 'start', frame - f.start)
-    : planTrimEdge(project, clipId, 'end', frame - end);
+  const plan = ripple ? planRippleTrim : planTrimEdge;
+  return plan(project, clipId, edge, frame - (edge === 'start' ? f.start : end));
 }
 
 export type EditIntentLike =
   | { readonly kind: 'split' }
   | { readonly kind: 'remove' }
-  | { readonly kind: 'trim_to_playhead'; readonly edge: 'start' | 'end' }
+  | { readonly kind: 'ripple_remove' }
+  | { readonly kind: 'toggle_link' }
+  | {
+      readonly kind: 'trim_to_playhead';
+      readonly edge: 'start' | 'end';
+      readonly ripple?: boolean;
+    }
   | { readonly kind: 'nudge'; readonly frames: number };
 
 /**
  * Plans a keyboard or toolbar edit. Split and trim act on the selected clip under the playhead,
- * or the clip under the playhead when nothing selected is there. Nudge needs exactly one
- * selected clip.
+ * or the clip under the playhead when nothing selected is there. Nudge moves every selected clip.
  */
 export function planEditIntent(
   project: WorkspaceProjectView,
@@ -511,8 +1020,9 @@ export function planEditIntent(
   playhead: RationalTime,
   selectedClipIds: readonly string[],
 ): EditPlan {
+  if (intent.kind === 'toggle_link') return planToggleLink(project, selectedClipIds);
   if (intent.kind === 'remove') {
-    const clips = project.clips.filter((clip) => selectedClipIds.includes(clip.id));
+    const clips = withLinkedClips(project, selectedClipIds);
     if (!clips.length) return { ok: false, reason: 'Select timeline clips to remove.' };
     if (clips.some((clip) => clip.locked || (clip.lockedProperties?.length ?? 0) > 0))
       return { ok: false, reason: 'Unlock the selected clips before removing them.' };
@@ -523,11 +1033,11 @@ export function planEditIntent(
       summary: 'Remove selected clips (leave gaps)',
     };
   }
+  if (intent.kind === 'ripple_remove') return planRippleRemove(project, selectedClipIds);
   if (intent.kind === 'nudge') {
-    if (selectedClipIds.length !== 1 || !selectedClipIds[0]) {
-      return { ok: false, reason: 'Select one clip to move it.' };
-    }
-    return planMove(project, selectedClipIds[0], intent.frames);
+    return selectedClipIds[0]
+      ? planMoveClips(project, selectedClipIds[0], selectedClipIds, intent.frames)
+      : { ok: false, reason: 'Select a clip to move it.' };
   }
   const frame = toFrames(playhead, project);
   const clip = clipAtFrame(project, frame, selectedClipIds);
@@ -542,7 +1052,7 @@ export function planEditIntent(
   }
   return intent.kind === 'split'
     ? planSplit(project, clip.id, frame)
-    : planTrimToFrame(project, clip.id, intent.edge, frame);
+    : planTrimToFrame(project, clip.id, intent.edge, frame, intent.ripple);
 }
 
 /**
@@ -629,6 +1139,57 @@ export function planTrackFlag(
   };
 }
 
+/** Tracks Kator fills itself (speech and dubs); the sound of footage is not put on them. */
+export const GENERATED_AUDIO_TRACK = /^audio-/;
+/** The most tracks a project can hold; see `addTrack` in `@kator/core`. */
+export const MAX_TRACKS = 24;
+
+/**
+ * An unlocked audio track that is free for a span, or the commands and ID for a new one. Null when
+ * the project cannot hold another track.
+ */
+function audioTrackFor(
+  project: WorkspaceProjectView,
+  start: number,
+  length: number,
+): { readonly trackId: string; readonly commands: readonly EditCommand[] } | null {
+  const free = project.tracks.find(
+    (track) =>
+      track.kind === 'audio' &&
+      !track.locked &&
+      !GENERATED_AUDIO_TRACK.test(track.id) &&
+      isFree(project, track.id, start, length),
+  );
+  if (free) return { trackId: free.id, commands: [] };
+  if (project.tracks.length >= MAX_TRACKS) return null;
+  const trackId = nextTrackId(project, 'a');
+  return { trackId, commands: [{ kind: 'addTrack', trackId, trackKind: 'audio' }] };
+}
+
+/**
+ * What of a video goes on the timeline. `both` makes two linked clips, the picture and its sound
+ * on an audio track; `joined` one clip that plays its own sound. Other media ignore this.
+ */
+export type MediaParts = 'both' | 'joined' | 'video' | 'audio';
+
+/** The part of a source to place, in whole project frames from its start; `end` is exclusive. */
+export interface SourceRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Whether a media item has the picture or the sound to place alone. */
+export function canInsertPart(media: MediaItemView, part: 'video' | 'audio'): boolean {
+  return media.kind === 'video' && (part === 'video' || media.hasAudio !== false);
+}
+
+/** The kind of track that takes a media item, or the chosen part of it. */
+function trackKindFor(media: MediaItemView, parts: MediaParts): 'video' | 'audio' {
+  return media.kind === 'audio' || (media.kind === 'video' && parts === 'audio')
+    ? 'audio'
+    : 'video';
+}
+
 /** Places a registered media item at an explicit whole-frame position without ripple. */
 export function planInsertMedia(
   project: WorkspaceProjectView,
@@ -636,20 +1197,27 @@ export function planInsertMedia(
   trackId: string,
   frame: number,
   avoidOverlap = false,
+  parts: MediaParts = 'both',
+  range?: SourceRange,
 ): EditPlan {
   const media = project.media.find((item) => item.id === mediaId);
   const track = project.tracks.find((item) => item.id === trackId);
   if (!media || media.status !== 'ready') return { ok: false, reason: 'Media is unavailable.' };
-  if (!track || track.locked || track.kind !== (media.kind === 'audio' ? 'audio' : 'video'))
+  if (media.kind === 'video' && parts === 'audio' && !canInsertPart(media, 'audio'))
+    return { ok: false, reason: 'This video has no sound.' };
+  if (!track || track.locked || track.kind !== trackKindFor(media, parts))
     return { ok: false, reason: 'Choose an unlocked compatible track.' };
   const duration = media.durationTime;
   const timebase = { rateNumerator: project.fpsNumerator, rateDenominator: project.fpsDenominator };
-  const length = duration
+  const sourceLength = duration
     ? Number(
         convertRationalTime(duration, project.fpsNumerator, project.fpsDenominator, 'floor').ticks,
       )
     : Math.floor((media.durationSeconds * project.fpsNumerator) / project.fpsDenominator);
-  if (length < 1 || !Number.isSafeInteger(frame) || frame < 0)
+  const from = range?.start ?? 0;
+  const to = Math.min(range?.end ?? sourceLength, sourceLength);
+  const length = to - from;
+  if (length < 1 || from < 0 || ![from, to, frame].every(Number.isSafeInteger) || frame < 0)
     return { ok: false, reason: 'Invalid media range or position.' };
   const start = avoidOverlap
     ? nearestFreeStart(project, trackId, null, length, frame, project)
@@ -657,6 +1225,7 @@ export function planInsertMedia(
   // Use the full range when it fits the persisted format. If rounding would overrun the
   // source, use the last whole project frame that fits.
   const sourceOut =
+    to === sourceLength &&
     duration &&
     compareRationalTime(
       reconstructRationalSeconds(
@@ -667,22 +1236,53 @@ export function planInsertMedia(
       duration,
     ) <= 0
       ? duration
-      : fromFrames(length, project);
+      : fromFrames(to, project);
+  const insert = {
+    kind: 'insertClip',
+    mediaId,
+    at: fromFrames(start, project),
+    sourceIn: fromFrames(from, project),
+    sourceOut,
+  } as const;
+  const clipId = `clip-${crypto.randomUUID()}`;
+  const sound =
+    parts === 'both' && canInsertPart(media, 'audio')
+      ? audioTrackFor(project, start, length)
+      : null;
+  const linkId = newLinkId();
   return {
     ok: true,
-    commands: [
-      {
-        kind: 'insertClip',
-        clipId: `clip-${crypto.randomUUID()}`,
-        mediaId,
-        trackId,
-        at: fromFrames(start, project),
-        sourceIn: fromFrames(0, project),
-        sourceOut,
-      },
-    ],
+    commands: sound
+      ? [
+          ...sound.commands,
+          { ...insert, clipId, trackId, linkId, embeddedAudio: false },
+          {
+            ...insert,
+            clipId: `clip-${crypto.randomUUID()}`,
+            trackId: sound.trackId,
+            linkId,
+          },
+        ]
+      : [
+          {
+            ...insert,
+            clipId,
+            trackId,
+            ...(parts === 'video' && canInsertPart(media, 'audio')
+              ? { embeddedAudio: false as const }
+              : {}),
+          },
+        ],
     preview: { start, length },
-    summary: `Insert ${media.name}`,
+    summary: `Insert ${media.name}${
+      media.kind !== 'video'
+        ? ''
+        : parts === 'video'
+          ? ' (video only)'
+          : parts === 'audio'
+            ? ' (audio only)'
+            : ''
+    }`,
   };
 }
 
@@ -694,7 +1294,7 @@ export function nextTrackId(project: WorkspaceProjectView, prefix: string): stri
   return `${prefix}${String(n)}`;
 }
 
-const TRACK_PREFIX: Record<Exclude<AddableTrackKind, 'captions'>, string> = {
+export const TRACK_PREFIX: Record<Exclude<AddableTrackKind, 'captions'>, string> = {
   video: 'v',
   audio: 'a',
   overlay: 't',
@@ -736,7 +1336,7 @@ function trackEndFrame(project: WorkspaceProjectView, trackId: string): number {
     );
 }
 
-function isFree(
+export function isFree(
   project: WorkspaceProjectView,
   trackId: string,
   start: number,
@@ -758,20 +1358,34 @@ export function planPlaceMedia(
   project: WorkspaceProjectView,
   mediaId: string,
   frame: number,
+  parts: MediaParts = 'both',
+  range?: SourceRange,
 ): EditPlan {
   const media = project.media.find((item) => item.id === mediaId);
   if (!media || media.status !== 'ready') return { ok: false, reason: 'Media is unavailable.' };
-  const trackKind = media.kind === 'audio' ? 'audio' : 'video';
-  const length = Math.max(
-    1,
-    Math.floor((media.durationSeconds * project.fpsNumerator) / project.fpsDenominator),
+  const trackKind = trackKindFor(media, parts);
+  const whole = Math.floor((media.durationSeconds * project.fpsNumerator) / project.fpsDenominator);
+  const length = Math.max(1, range ? Math.min(range.end, whole) - range.start : whole);
+  const soundOfVideo = trackKind === 'audio' && media.kind === 'video';
+  const tracks = project.tracks.filter(
+    (track) =>
+      track.kind === trackKind &&
+      !track.locked &&
+      !(soundOfVideo && GENERATED_AUDIO_TRACK.test(track.id)),
   );
-  const tracks = project.tracks.filter((track) => track.kind === trackKind && !track.locked);
   const free = tracks.find((track) => isFree(project, track.id, frame, length));
-  if (free) return planInsertMedia(project, mediaId, free.id, frame);
+  if (free) return planInsertMedia(project, mediaId, free.id, frame, false, parts, range);
   const main = tracks[0];
-  if (media.kind === 'video' && main) {
-    return planInsertMedia(project, mediaId, main.id, trackEndFrame(project, main.id));
+  if (trackKind === 'video' && media.kind === 'video' && main) {
+    return planInsertMedia(
+      project,
+      mediaId,
+      main.id,
+      trackEndFrame(project, main.id),
+      false,
+      parts,
+      range,
+    );
   }
   const trackId = nextTrackId(project, TRACK_PREFIX[trackKind]);
   const plan = planInsertMedia(
@@ -785,6 +1399,9 @@ export function planPlaceMedia(
     mediaId,
     trackId,
     frame,
+    false,
+    parts,
+    range,
   );
   return plan.ok
     ? { ...plan, commands: [{ kind: 'addTrack', trackId, trackKind }, ...plan.commands] }
@@ -796,6 +1413,19 @@ export function planPlaceImported(
   project: WorkspaceProjectView,
   mediaIds: readonly string[],
 ): EditPlan {
+  const plan = placeInOrder(project, mediaIds, 'both');
+  // Separating the sound takes two commands a video. A larger import keeps the sound in the
+  // picture clips, so it still arrives as one edit; it can be separated clip by clip.
+  return plan.ok && plan.commands.length > MAX_EDIT_COMMANDS
+    ? placeInOrder(project, mediaIds, 'joined')
+    : plan;
+}
+
+function placeInOrder(
+  project: WorkspaceProjectView,
+  mediaIds: readonly string[],
+  parts: MediaParts,
+): EditPlan {
   let view = project;
   const commands: EditCommand[] = [];
   for (const mediaId of mediaIds) {
@@ -803,40 +1433,43 @@ export function planPlaceImported(
     if (!media) continue;
     const main = view.tracks.find((track) => track.kind === 'video' && !track.locked);
     const frame = media.kind === 'audio' || !main ? 0 : trackEndFrame(view, main.id);
-    const plan = planPlaceMedia(view, mediaId, frame);
+    const plan = planPlaceMedia(view, mediaId, frame, parts);
     if (!plan.ok) return plan;
     commands.push(...plan.commands);
-    const added = plan.commands.find((command) => command.kind === 'addTrack');
-    const insert = plan.commands.find((command) => command.kind === 'insertClip');
-    if (!insert) continue;
-    view = {
-      ...view,
-      tracks: added
-        ? [
+    for (const command of plan.commands) {
+      if (command.kind === 'addTrack' && command.trackKind !== 'captions') {
+        view = {
+          ...view,
+          tracks: [
             ...view.tracks,
             {
-              id: added.trackId,
-              label: added.trackId,
-              kind: media.kind === 'audio' ? 'audio' : 'video',
+              id: command.trackId,
+              label: command.trackId,
+              kind: command.trackKind,
               locked: false,
               muted: false,
             },
-          ]
-        : view.tracks,
-      clips: [
-        ...view.clips,
-        {
-          id: insert.clipId,
-          mediaId,
-          trackId: insert.trackId,
-          label: media.name,
-          startTime: fromFrames(plan.preview.start, view),
-          durationTime: fromFrames(plan.preview.length, view),
-          locked: false,
-          missing: false,
-        },
-      ],
-    };
+          ],
+        };
+      } else if (command.kind === 'insertClip') {
+        view = {
+          ...view,
+          clips: [
+            ...view.clips,
+            {
+              id: command.clipId,
+              mediaId,
+              trackId: command.trackId,
+              label: media.name,
+              startTime: fromFrames(plan.preview.start, view),
+              durationTime: fromFrames(plan.preview.length, view),
+              locked: false,
+              missing: false,
+            },
+          ],
+        };
+      }
+    }
   }
   if (!commands.length) return { ok: false, reason: 'There is nothing to place.' };
   return {
@@ -847,10 +1480,53 @@ export function planPlaceImported(
   };
 }
 
-function clipSettingPlan(summary: string, commands: readonly EditCommand[]): EditPlan {
+export function clipSettingPlan(summary: string, commands: readonly EditCommand[]): EditPlan {
   return commands.length
     ? { ok: true, commands, preview: { start: 0, length: 0 }, summary }
     : { ok: false, reason: 'No change.' };
+}
+
+/**
+ * Shows another part of the source in the same place and for the same time. Linked clips go along,
+ * so sound and picture stay together.
+ */
+export function planSlip(
+  project: WorkspaceProjectView,
+  clipId: string,
+  deltaFrames: number,
+): EditPlan {
+  const clip = findClip(project, clipId);
+  if (!clip) return { ok: false, reason: 'That clip is no longer on the timeline.' };
+  const parts = [clip, ...linkedPartners(project, clip)].filter(
+    (part) =>
+      part.sourceIn &&
+      part.sourceOut &&
+      project.media.find((item) => item.id === part.mediaId)?.kind !== 'image',
+  );
+  if (parts.some((part) => isPropertyLocked(part, 'trim'))) {
+    return parts.length > 1 ? LINKED_LOCKED : { ok: false, reason: LOCK_REASONS.trim };
+  }
+  let delta = deltaFrames;
+  for (const part of parts) {
+    const { sourceLength } = clipFrames(part, project);
+    // The ends of a sped clip can lie between frames, so only whole free frames count.
+    delta = Math.max(-wholeFrames(part.sourceIn!, project), delta);
+    if (sourceLength !== null) {
+      const free = sourceLength - wholeFrames(part.sourceOut!, project, 'ceil');
+      delta = Math.min(Math.max(0, free), delta);
+    }
+  }
+  if (!delta) return { ok: false, reason: 'No change.' };
+  const shift = fromFrames(delta, project);
+  return clipSettingPlan(
+    'Change source part',
+    parts.map((part) => ({
+      kind: 'trim',
+      clipId: part.id,
+      sourceIn: addRationalTime(part.sourceIn!, shift),
+      sourceOut: addRationalTime(part.sourceOut!, shift),
+    })),
+  );
 }
 
 /** Reframes clips; null shows the whole picture again. */

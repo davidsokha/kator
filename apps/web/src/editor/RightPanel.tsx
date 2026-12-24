@@ -1,23 +1,29 @@
 import { memo, type ReactNode } from 'react';
 import { rationalTimeToSeconds, secondsToRationalTime } from '@kator/core';
-import { useI18n } from '../i18n/index.js';
+import { useI18n, type MessageKey } from '../i18n/index.js';
 import {
   AlertTriangleIcon,
   AudioWaveformIcon,
   CaptionsIcon,
-  FileTextIcon,
+  CloseIcon,
   FilmIcon,
-  GitCompareIcon,
   ImageIcon,
   ListIcon,
   LockIcon,
-  MicrophoneIcon,
-  SlidersIcon,
 } from '../ui/icons.js';
-import { EmptyState, StatusBadge, Tabs, ToggleButton, type TabItem } from '../ui/primitives.js';
+import {
+  EmptyState,
+  IconButton,
+  PanelHeader,
+  StatusBadge,
+  ToggleButton,
+} from '../ui/primitives.js';
 import type { PlannedEdit } from './edit-planning.js';
 import { toFrames } from './edit-planning.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
+import { AlignControls } from './AlignControls.js';
+import { alignableClips } from './align-planning.js';
+import { FadeSection } from './LookSections.js';
 import { ClipInspector } from './ClipInspector.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { WorkspaceDraft } from './clip-draft.js';
@@ -38,12 +44,11 @@ export interface RightPanelProps {
   readonly activeSelectionContext: SelectionContext;
   readonly mediaSelection: readonly string[];
   readonly timelineSelection: readonly string[];
-  readonly onTabChange: (tab: RightPanelTab) => void;
   readonly reviewSlot?: ReactNode | undefined;
   readonly captionsSlot?: ReactNode | undefined;
-  /** The transcript tab appears only when this is given. */
+  /** The transcript panel appears only when this is given. */
   readonly transcriptSlot?: ReactNode | undefined;
-  /** The standalone Khmer voice tab appears only when this is given. */
+  /** The standalone Khmer voice panel appears only when this is given. */
   readonly voiceSlot?: ReactNode | undefined;
   /** Subtitles shown as a wide table rather than a side list. */
   readonly scriptTable?: boolean | undefined;
@@ -53,43 +58,19 @@ export interface RightPanelProps {
   /** Saves a project-level edit, such as the stage size, through the timeline's edit path. */
   readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
   readonly editingDisabled?: boolean | undefined;
-  readonly hasReviewableProposal?: boolean | undefined;
+  /** Leaves an opened panel for what was shown before it. */
+  readonly onClosePanel?: (() => void) | undefined;
   /** Lists and chooses a video's audio track (Matroska files, ADR-M1-02). */
   readonly audioTracks?: AudioTrackApi | undefined;
 }
 
-const RIGHT_TAB_DEFS: readonly {
-  readonly id: RightPanelTab;
-  readonly labelKey:
-    'right.tab.inspector' | 'right.tab.captions' | 'right.tab.transcript' | 'right.tab.review';
-  readonly panelId: string;
-  readonly icon: ReactNode;
-}[] = [
-  {
-    id: 'inspector',
-    labelKey: 'right.tab.inspector',
-    panelId: 'panel-inspector',
-    icon: <SlidersIcon size={16} />,
-  },
-  {
-    id: 'captions',
-    labelKey: 'right.tab.captions',
-    panelId: 'panel-captions',
-    icon: <CaptionsIcon size={16} />,
-  },
-  {
-    id: 'transcript',
-    labelKey: 'right.tab.transcript',
-    panelId: 'panel-transcript',
-    icon: <FileTextIcon size={16} />,
-  },
-  {
-    id: 'review',
-    labelKey: 'right.tab.review',
-    panelId: 'panel-review',
-    icon: <GitCompareIcon size={16} />,
-  },
-];
+const PANEL_TITLE_KEYS = {
+  inspector: 'right.tab.inspector',
+  captions: 'right.tab.captions',
+  transcript: 'right.tab.transcript',
+  voice: 'right.tab.voice',
+  review: 'header.history',
+} as const satisfies Record<RightPanelTab, MessageKey>;
 
 function formatMediaRate(numerator: number, denominator: number, fpsTemplate: string): string {
   if (!denominator) return '—';
@@ -144,6 +125,8 @@ const InspectorBody = memo(function InspectorBody({
         (sum, clip) => sum + rationalTimeToSeconds(clip.durationTime),
         0,
       );
+      const fading = selectedClips.filter((clip) => !clip.caption && !clip.template);
+      const pictures = alignableClips(project, timelineSelection);
       const trackCount = new Set(selectedClips.map((clip) => clip.trackId)).size;
       return (
         <div className="kator-inspector-stack">
@@ -168,6 +151,25 @@ const InspectorBody = memo(function InspectorBody({
               <dd className="kator-num">{project.revision}</dd>
             </dl>
           </div>
+          {onSubmitEdit && pictures.length > 0 ? (
+            <InspectorSection title={t('inspector.align')}>
+              <AlignControls
+                project={project}
+                clipIds={pictures.map((clip) => clip.id)}
+                disabled={Boolean(editingDisabled) || pictures.some((clip) => clip.locked)}
+                onAlign={(plan) => void onSubmitEdit(plan)}
+              />
+            </InspectorSection>
+          ) : null}
+          {onSubmitEdit && fading.length > 0 ? (
+            <FadeSection
+              clips={fading}
+              disabled={Boolean(editingDisabled) || fading.some((clip) => clip.locked)}
+              onSend={(plan) => {
+                if (plan.ok) void onSubmitEdit(plan);
+              }}
+            />
+          ) : null}
         </div>
       );
     }
@@ -175,7 +177,8 @@ const InspectorBody = memo(function InspectorBody({
     const clipMediaKind = project.media.find((item) => item.id === clip.mediaId)?.kind;
     const ClipIcon = clip.caption
       ? CaptionsIcon
-      : clipMediaKind === 'audio'
+      : clipMediaKind === 'audio' ||
+          project.tracks.find((track) => track.id === clip.trackId)?.kind === 'audio'
         ? AudioWaveformIcon
         : clipMediaKind === 'image'
           ? ImageIcon
@@ -188,6 +191,7 @@ const InspectorBody = memo(function InspectorBody({
       project.fpsDenominator,
       'round',
     );
+    const editable = onSubmitEdit && onDraft && !clip.template && !clip.caption;
     return (
       <div className="kator-inspector-stack">
         <div className="kator-inspector-header">
@@ -209,7 +213,7 @@ const InspectorBody = memo(function InspectorBody({
           </div>
         </div>
 
-        {onSubmitEdit && onDraft && !clip.template && !clip.caption ? (
+        {editable ? (
           <ClipInspector
             key={clip.id}
             project={project}
@@ -221,16 +225,18 @@ const InspectorBody = memo(function InspectorBody({
           />
         ) : null}
 
-        <InspectorSection title={t('right.timing')}>
-          <dl className="kator-kv-list">
-            <dt>{t('right.start')}</dt>
-            <dd className="kator-num">{formatTimecode(clip.startTime)}</dd>
-            <dt>{t('right.end')}</dt>
-            <dd className="kator-num">{formatTimecode(clipEndTime)}</dd>
-            <dt>{t('right.duration')}</dt>
-            <dd className="kator-num">{t('right.secondsShort', { value: clipDurationSec })}</dd>
-          </dl>
-        </InspectorSection>
+        {editable ? null : (
+          <InspectorSection title={t('right.timing')}>
+            <dl className="kator-kv-list">
+              <dt>{t('right.start')}</dt>
+              <dd className="kator-num">{formatTimecode(clip.startTime)}</dd>
+              <dt>{t('right.end')}</dt>
+              <dd className="kator-num">{formatTimecode(clipEndTime)}</dd>
+              <dt>{t('right.duration')}</dt>
+              <dd className="kator-num">{t('right.secondsShort', { value: clipDurationSec })}</dd>
+            </dl>
+          </InspectorSection>
+        )}
 
         {clip.template && onSubmitEdit ? (
           <InspectorSection title={t('right.titleSection')}>
@@ -357,7 +363,6 @@ export const RightPanel = memo(function RightPanel({
   activeSelectionContext,
   mediaSelection,
   timelineSelection,
-  onTabChange,
   reviewSlot,
   captionsSlot,
   transcriptSlot,
@@ -367,64 +372,46 @@ export const RightPanel = memo(function RightPanel({
   onSubmitEdit,
   onDraft,
   editingDisabled,
-  hasReviewableProposal,
+  onClosePanel,
   audioTracks,
 }: RightPanelProps) {
   const { t } = useI18n();
-  const rightTabs: readonly TabItem<RightPanelTab>[] = [
-    ...RIGHT_TAB_DEFS.map((def) => ({
-      id: def.id,
-      label: t(def.labelKey),
-      panelId: def.panelId,
-      icon: def.icon,
-    })),
-    ...(voiceSlot
-      ? [
-          {
-            id: 'voice' as const,
-            label: 'Voice',
-            panelId: 'panel-voice',
-            icon: <MicrophoneIcon size={16} />,
-          },
-        ]
-      : []),
-  ];
-  const available = transcriptSlot ? rightTabs : rightTabs.filter((tab) => tab.id !== 'transcript');
-  const tabs: readonly TabItem<RightPanelTab>[] = hasReviewableProposal
-    ? available.map((tab) => (tab.id === 'review' ? { ...tab, dot: true } : tab))
-    : available;
+  const closeLabel = activeTab === 'review' ? t('header.historyClose') : t('right.closePanel');
   return (
     <aside
       className="kator-side-panel kator-side-panel--right"
       style={width !== undefined ? { width: `${width}px` } : undefined}
       aria-label={t('right.panelAria')}
     >
-      <div className="kator-right-panel__bar">
-        <Tabs
-          items={tabs}
-          activeId={activeTab}
-          onSelect={onTabChange}
-          ariaLabel={t('right.tabsListAria')}
-        />
-        {activeTab === 'captions' && project && onScriptTableChange ? (
-          <ToggleButton
-            variant="ghost"
-            pressed={Boolean(scriptTable)}
-            onPressedChange={onScriptTableChange}
-            className="kator-right-panel__table"
-            aria-label={t('right.wideTable')}
-            title={scriptTable ? t('right.tableBackToList') : t('right.tableOpenWide')}
-          >
-            <ListIcon size={16} />
-            <span>{t('right.wideTable')}</span>
-          </ToggleButton>
-        ) : null}
-      </div>
+      <PanelHeader
+        title={t(PANEL_TITLE_KEYS[activeTab])}
+        actions={
+          activeTab === 'inspector' ? undefined : (
+            <>
+              {activeTab === 'captions' && project && onScriptTableChange ? (
+                <ToggleButton
+                  variant="ghost"
+                  pressed={Boolean(scriptTable)}
+                  onPressedChange={onScriptTableChange}
+                  aria-label={t('right.wideTable')}
+                  title={scriptTable ? t('right.tableBackToList') : t('right.tableOpenWide')}
+                >
+                  <ListIcon size={16} />
+                  <span>{t('right.wideTable')}</span>
+                </ToggleButton>
+              ) : null}
+              <IconButton aria-label={closeLabel} title={closeLabel} onClick={onClosePanel}>
+                <CloseIcon size={16} />
+              </IconButton>
+            </>
+          )
+        }
+      />
 
       <div
         id="panel-inspector"
-        role="tabpanel"
-        aria-labelledby="tab-inspector"
+        role="region"
+        aria-label={t(PANEL_TITLE_KEYS.inspector)}
         className="kator-tabpanel"
         data-agent-confirm="Changes the selected clip or stage through the inspector"
         hidden={activeTab !== 'inspector'}
@@ -443,8 +430,8 @@ export const RightPanel = memo(function RightPanel({
 
       <div
         id="panel-captions"
-        role="tabpanel"
-        aria-labelledby="tab-captions"
+        role="region"
+        aria-label={t(PANEL_TITLE_KEYS.captions)}
         className="kator-tabpanel"
         data-agent-confirm="Edits subtitle lines, timing, or styling"
         hidden={activeTab !== 'captions'}
@@ -457,8 +444,8 @@ export const RightPanel = memo(function RightPanel({
       {transcriptSlot ? (
         <div
           id="panel-transcript"
-          role="tabpanel"
-          aria-labelledby="tab-transcript"
+          role="region"
+          aria-label={t(PANEL_TITLE_KEYS.transcript)}
           className="kator-tabpanel"
           data-agent-confirm="Edits transcript sources, cues, or subtitle output"
           hidden={activeTab !== 'transcript'}
@@ -470,8 +457,8 @@ export const RightPanel = memo(function RightPanel({
       {voiceSlot ? (
         <div
           id="panel-voice"
-          role="tabpanel"
-          aria-labelledby="tab-voice"
+          role="region"
+          aria-label={t(PANEL_TITLE_KEYS.voice)}
           className="kator-tabpanel"
           hidden={activeTab !== 'voice'}
         >
@@ -481,8 +468,8 @@ export const RightPanel = memo(function RightPanel({
 
       <div
         id="panel-review"
-        role="tabpanel"
-        aria-labelledby="tab-review"
+        role="region"
+        aria-label={t('header.history')}
         className="kator-tabpanel"
         data-agent-confirm="Approves, rejects, or restores project revisions"
         hidden={activeTab !== 'review'}

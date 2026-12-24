@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import type { ClipFraming, ClipMask } from '@kator/contracts';
-import { DEFAULT_FRAMING, FRAMING_ZOOM_MAX, FRAMING_ZOOM_MIN, MAX_CLIP_MASKS } from '@kator/core';
+import type { ClipMask } from '@kator/contracts';
+import { MAX_CLIP_MASKS, VOLUME_MAX } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
-import { PlusIcon, TrashIcon } from '../ui/icons.js';
+import { AudioWaveformIcon, PlusIcon, TrashIcon, VolumeIcon } from '../ui/icons.js';
 import {
   Button,
   CheckField,
@@ -12,13 +12,20 @@ import {
   Segmented,
 } from '../ui/primitives.js';
 import {
+  canInsertPart,
+  linkedPartners,
   planClipAudio,
-  planFraming,
   planMasks,
+  planRestoreAudio,
+  planSeparateAudio,
   type EditPlan,
   type PlannedEdit,
 } from './edit-planning.js';
 import { AudioTrackSection, type AudioTrackApi } from './AudioTrackSection.js';
+import { FadeSection, LookSection } from './LookSections.js';
+import { planDissolve } from './look-planning.js';
+import { CropSection, PositionSection } from './PictureSections.js';
+import { TimingSection } from './TimingSection.js';
 import { InspectorSection } from './InspectorSection.js';
 import type { WorkspaceDraft } from './clip-draft.js';
 import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
@@ -59,14 +66,20 @@ export function ClipInspector({
 }: ClipInspectorProps) {
   const { t } = useI18n();
   const media = project.media.find((item) => item.id === clip.mediaId);
-  const framing = clip.framing ?? DEFAULT_FRAMING;
   const masks = clip.masks ?? [];
   const volume = clip.volume ?? 100;
   const duckOthers = clip.duckOthers ?? null;
   const locked = disabled || clip.locked;
   const band = subtitleBand(media ?? {});
-  const hasPicture = media?.kind === 'video' || media?.kind === 'image';
-  const hasSound = media?.kind === 'video' || media?.kind === 'audio';
+  const onPicture = project.tracks.find((track) => track.id === clip.trackId)?.kind !== 'audio';
+  // The sound of a video, on an audio track, has no picture to change.
+  const hasPicture = onPicture && (media?.kind === 'video' || media?.kind === 'image');
+  const hasSound = media?.kind === 'audio' || (media ? canInsertPart(media, 'audio') : false);
+  /** A picture whose sound plays from another clip, or not at all. */
+  const soundOff = clip.embeddedAudio === false;
+  const soundClip = soundOff
+    ? linkedPartners(project, clip).find((partner) => partner.mediaId === clip.mediaId)
+    : undefined;
   // Clips that can take the same framing: other unlocked pictures on the same track.
   const siblings = project.clips.filter(
     (other) =>
@@ -81,90 +94,58 @@ export function ClipInspector({
     if (plan.ok) void onSubmitEdit(plan);
     onDraft(null);
   };
-  const commitFraming = (next: ClipFraming) => send(planFraming([clip.id], next));
-  const draftFraming = (next: ClipFraming) =>
-    onDraft({ kind: 'clip', clipId: clip.id, framing: next });
 
   return (
     <>
       {hasPicture && media?.width ? (
-        <InspectorSection
-          title={t('inspector.framing')}
-          actions={
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={locked || !clip.framing}
-              onClick={() => send(planFraming([clip.id], null))}
-            >
-              {t('common.reset')}
-            </Button>
-          }
-        >
-          <Segmented
-            ariaLabel={t('inspector.framing')}
-            value={framing.mode}
-            disabled={locked}
-            options={[
-              { value: 'fit', label: t('inspector.wholePicture') },
-              { value: 'fill', label: t('inspector.fillFrame') },
-            ]}
-            onChange={(mode) => commitFraming({ ...framing, mode, zoom: 1, x: 0, y: 0 })}
-          />
-          <RangeField
-            label={t('inspector.zoom')}
-            value={Math.round(framing.zoom * 100)}
-            min={FRAMING_ZOOM_MIN * 100}
-            max={Math.min(400, FRAMING_ZOOM_MAX * 100)}
-            step={1}
-            unit="%"
-            disabled={locked}
-            onChange={(zoom) => draftFraming({ ...framing, zoom: zoom / 100 })}
-            onCommit={(zoom) => commitFraming({ ...framing, zoom: zoom / 100 })}
-          />
-          <div className="kator-field-pair">
-            {(
-              [
-                [t('inspector.axisX'), t('inspector.leftRight'), 'x'],
-                [t('inspector.axisY'), t('inspector.upDown'), 'y'],
-              ] as const
-            ).map(([label, name, axis]) => (
-              <NumberField
-                key={axis}
-                label={label}
-                ariaLabel={t('common.exactValue', { label: name })}
-                value={Math.round(framing[axis] * 1000) / 10}
-                digits={1}
-                min={-150}
-                max={150}
-                step={0.5}
-                unit="%"
-                disabled={locked}
-                onCommit={(value) => commitFraming({ ...framing, [axis]: value / 100 })}
-              />
-            ))}
-          </div>
-          <p className="kator-inspector-hint">{t('inspector.dragHint')}</p>
-          {siblings.length > 0 ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={locked}
-              onClick={() =>
-                send(
-                  planFraming(
-                    siblings.map((other) => other.id).slice(0, 100),
-                    clip.framing ?? null,
-                  ),
-                )
+        <PositionSection
+          project={project}
+          clip={clip}
+          media={media}
+          disabled={locked}
+          onSend={send}
+          onDraft={onDraft}
+        />
+      ) : null}
+
+      <FadeSection
+        key={clip.id}
+        clips={[clip]}
+        disabled={locked}
+        onSend={send}
+        onDissolve={
+          hasPicture
+            ? () => {
+                const plan = planDissolve(project, clip.id);
+                send(plan);
+                return plan.ok ? null : plan.reason;
               }
-            >
-              {siblings.length === 1
-                ? t('inspector.useFramingOther')
-                : t('inspector.useFramingAll', { count: siblings.length + 1 })}
-            </Button>
-          ) : null}
-        </InspectorSection>
+            : undefined
+        }
+      />
+
+      {hasPicture && media?.width ? (
+        <CropSection
+          clip={clip}
+          media={media}
+          siblings={siblings}
+          disabled={locked}
+          onSend={send}
+          onDraft={onDraft}
+        />
+      ) : null}
+
+      {hasPicture ? (
+        <>
+          <LookSection
+            part="appearance"
+            clip={clip}
+            disabled={locked}
+            onSend={send}
+            onDraft={onDraft}
+          />
+          <LookSection part="color" clip={clip} disabled={locked} onSend={send} onDraft={onDraft} />
+        </>
       ) : null}
 
       {hasPicture && media?.width ? (
@@ -269,38 +250,83 @@ export function ClipInspector({
         </InspectorSection>
       ) : null}
 
+      {media ? (
+        <TimingSection
+          key={`timing-${clip.id}`}
+          project={project}
+          clip={clip}
+          disabled={locked}
+          onSubmitEdit={onSubmitEdit}
+        />
+      ) : null}
+
       {hasSound ? (
-        <InspectorSection title={t('inspector.sound')}>
+        <InspectorSection
+          title={t('inspector.sound')}
+          actions={
+            media?.kind === 'video' && onPicture && !soundClip ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={locked}
+                onClick={() =>
+                  send(
+                    soundOff
+                      ? planRestoreAudio(project, clip.id)
+                      : planSeparateAudio(project, clip.id),
+                  )
+                }
+              >
+                {soundOff ? <VolumeIcon size={14} /> : <AudioWaveformIcon size={14} />}
+                <span>
+                  {soundOff ? t('timeline.ctx.useClipSound') : t('timeline.ctx.separateAudio')}
+                </span>
+              </Button>
+            ) : undefined
+          }
+        >
           {audioTracks &&
           media?.kind === 'video' &&
           (media.container === 'matroska' || media.audioStreamIndex !== undefined) ? (
             <AudioTrackSection media={media} api={audioTracks} disabled={disabled} />
           ) : null}
-          <RangeField
-            label={t('inspector.volume')}
-            value={volume}
-            min={0}
-            max={100}
-            step={1}
-            unit="%"
-            disabled={locked}
-            onChange={(next) => onDraft({ kind: 'clip', clipId: clip.id, volume: next })}
-            onCommit={(next) => send(planClipAudio(clip.id, next, duckOthers))}
-          />
-          <CheckField
-            label={t('inspector.duckOthers')}
-            checked={duckOthers !== null}
-            disabled={locked}
-            onChange={(on) => send(planClipAudio(clip.id, volume, on ? DEFAULT_DUCK : null))}
-          />
-          {duckOthers !== null ? (
-            <DuckLevel
-              key={duckOthers}
-              level={duckOthers}
-              disabled={locked}
-              onCommit={(level) => send(planClipAudio(clip.id, volume, level))}
-            />
-          ) : null}
+          {soundOff ? (
+            <p className="kator-inspector-hint">
+              {soundClip
+                ? t('inspector.soundOnTrack', {
+                    track: soundClip.trackId.toUpperCase(),
+                  })
+                : t('inspector.soundOff')}
+            </p>
+          ) : (
+            <>
+              <RangeField
+                label={t('inspector.volume')}
+                value={volume}
+                min={0}
+                max={VOLUME_MAX}
+                step={1}
+                unit="%"
+                disabled={locked}
+                onChange={(next) => onDraft({ kind: 'clip', clipId: clip.id, volume: next })}
+                onCommit={(next) => send(planClipAudio(clip.id, next, duckOthers))}
+              />
+              <CheckField
+                label={t('inspector.duckOthers')}
+                checked={duckOthers !== null}
+                disabled={locked}
+                onChange={(on) => send(planClipAudio(clip.id, volume, on ? DEFAULT_DUCK : null))}
+              />
+              {duckOthers !== null ? (
+                <DuckLevel
+                  key={duckOthers}
+                  level={duckOthers}
+                  disabled={locked}
+                  onCommit={(level) => send(planClipAudio(clip.id, volume, level))}
+                />
+              ) : null}
+            </>
+          )}
         </InspectorSection>
       ) : null}
     </>

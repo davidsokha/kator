@@ -96,7 +96,7 @@ async function openTab(page: Page): Promise<void> {
   await openEditor(page);
   // The preview shows its picture only once the proxy is built (ADR-M1-03).
   await waitForMediaSettled(page);
-  await page.getByRole('tab', { name: 'Transcript' }).click();
+  await page.getByRole('button', { name: 'Transcript', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Read subtitles' })).toBeVisible();
 }
 
@@ -154,7 +154,7 @@ test.describe('transcript tab', () => {
   test('several embedded subtitle tracks', async ({ page }) => {
     await withProject(path.join(runDir(), 'visual-streams'), async () => {
       await openEditor(page, { expectProject: false });
-      await page.getByRole('tab', { name: 'Transcript' }).click();
+      await page.getByRole('button', { name: 'Transcript', exact: true }).click();
       // Tracks inside the video are listed under the File method.
       await page.getByRole('button', { name: 'File', exact: true }).click();
       await expect(page.getByText('Track 1 · eng')).toBeVisible();
@@ -208,7 +208,11 @@ test.describe('transcript tab', () => {
       );
       try {
         await page.reload();
-        await page.getByRole('tab', { name: 'Transcript' }).click();
+        // The open panel is remembered.
+        await expect(page.getByRole('button', { name: 'Transcript', exact: true })).toHaveAttribute(
+          'aria-pressed',
+          'true',
+        );
         // The list item, not its "Delete ep1.srt transcript" button.
         await page.getByRole('button', { name: /^ep1\.srt/ }).click();
         await openReview(page);
@@ -276,7 +280,9 @@ test.describe('transcript tab, compact window', () => {
     });
   });
 
-  test('tabs are not cut off at the narrowest panel width', async ({ page }) => {
+  test('panel buttons are not cut off, and the narrowest panel keeps its header', async ({
+    page,
+  }) => {
     await withProject(undefined, async () => {
       await openTab(page);
       const handle = await page
@@ -290,18 +296,17 @@ test.describe('transcript tab, compact window', () => {
         .getByRole('complementary', { name: 'Inspector panel' })
         .boundingBox())!;
       expect(aside.width).toBeLessThanOrEqual(241);
-      for (const name of ['Inspector', 'Subtitles', 'Transcript', 'Review']) {
-        const tab = page.getByRole('tab', { name });
-        await expect(tab).toBeVisible();
-        const box = (await tab.boundingBox())!;
-        expect(box.x).toBeGreaterThanOrEqual(aside.x);
-        expect(box.x + box.width).toBeLessThanOrEqual(aside.x + aside.width);
-        await expect(tab).toHaveAttribute('title', name);
+      // The buttons show only icons and keep their names.
+      const toolbar = (await page.locator('.kator-timeline-toolbar').boundingBox())!;
+      for (const name of ['Subtitles', 'Transcript', 'Zoom in timeline']) {
+        const button = page.locator('.kator-timeline-toolbar').getByRole('button', { name });
+        await expect(button).toBeVisible();
+        const box = (await button.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(toolbar.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(toolbar.x + toolbar.width);
       }
-      await blur(page);
-      await expect(page.locator('.kator-right-panel__bar')).toHaveScreenshot(
-        'transcript-tabs-narrow.png',
-      );
+      const close = (await page.getByRole('button', { name: 'Close panel' }).boundingBox())!;
+      expect(close.x + close.width).toBeLessThanOrEqual(aside.x + aside.width);
     });
   });
 });

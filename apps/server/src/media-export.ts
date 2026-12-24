@@ -6,7 +6,10 @@ import path from 'node:path';
 import type {
   CaptionCue,
   CaptionStyle,
+  ClipFades,
+  ClipLook,
   ClipMask,
+  MediaAssetRecord,
   ProjectMetadata,
   StreamInventory,
   TemplateId,
@@ -16,12 +19,24 @@ import {
   MASK_COLOR,
   captionTrackCues,
   captionTrackStyle,
+  clipFades,
   clipFraming,
+  clipLook,
+  fadeSeconds,
+  lookColor,
+  turnedSize,
   clipMasks,
+  clipPlaysEmbeddedAudio,
+  clipSpeed,
+  clipTimelineDuration,
   clipVolume,
   duckSpans,
   duckSpansFor,
+  foldLinkedAudio,
   framingRect,
+  shownPicture,
+  type ShownPicture,
+  inferMediaKind,
   isCaptionClip,
   isCaptionTrack,
   maskBlurSigma,
@@ -32,10 +47,12 @@ import {
   type DuckSpan,
   type PixelRect,
   type ParsedClip,
+  type ParsedTrack,
   type TemplateProps,
   type TemplateShot,
 } from '@kator/core';
 import { resolvePlaybackAudio, type PlaybackAudio } from './audio-selection.js';
+import { videoColorMatrix, type ColorMatrix } from './color-matrix.js';
 import { resolveRuntimeTool } from './runtime-tools.js';
 import { probeStreamInventory } from './stream-inventory.js';
 import {
@@ -101,7 +118,10 @@ export interface PlannedExportClip {
   readonly atSec: number;
   readonly sourceInSec: number;
   readonly sourceOutSec: number;
+  /** Length on the timeline. */
   readonly durationSec: number;
+  /** Playback speed; absent at normal speed. */
+  readonly speed?: number;
   readonly muted: boolean;
   readonly hidden: boolean;
   readonly hasAudio: boolean;
@@ -120,11 +140,18 @@ export interface PlannedExportClip {
   readonly fadeSec?: number;
   /** Where a reframed picture lands; absent for the default centred fit. */
   readonly frame?: PixelRect;
+  /** What a crop and an angle leave of it; absent when it is shown whole and upright. */
+  readonly shown?: ShownPicture;
   readonly masks?: readonly { readonly rect: PixelRect; readonly mode: ClipMask['mode'] }[];
   readonly maskSigma?: number;
   /** 0-1 clip volume and the spans in which other tracks lower it; absent when unchanged. */
   readonly volume?: number;
   readonly ducks?: readonly DuckSpan[];
+  /** How the picture is turned and coloured. */
+  readonly look?: ClipLook;
+  /** Fades of the picture, and of the sound, which can come from a linked clip. */
+  readonly fades?: ClipFades;
+  readonly soundFades?: ClipFades;
 }
 
 /** Part of the timeline to export, in seconds. */
@@ -156,6 +183,8 @@ export interface ExportRenderPlan {
   readonly totalDurationSec: number;
   /** Timeline time the video starts at; absent when it starts at zero. */
   readonly rangeStartSec?: number;
+  /** Colour matrix pictures are written with, when the footage does not use BT.601. */
+  readonly pictureMatrix?: ColorMatrix;
   /** ASS script for the caption track, drawn over everything else. */
   readonly captionAss?: string;
   /** Raw range-local caption cues + style so parallel chunks can emit per-chunk ASS scripts. */
@@ -457,7 +486,8 @@ export async function tryBuildStreamCopyArgs(
   }
   if (activeVisual.length !== 1) return null;
   const clip = activeVisual[0]!;
-  if (clip.kind !== 'video' || clip.frame || clip.masks?.length) return null;
+  if (clip.kind !== 'video' || clip.frame || clip.masks?.length || clip.speed) return null;
+  if (clip.look || clip.fades) return null;
   if (activeAudio.some((a) => a !== clip)) return null;
 
   const headTrim = Math.max(0, rangeStart - clip.atSec);
@@ -474,7 +504,10 @@ export async function tryBuildStreamCopyArgs(
   const fps = plan.fpsNumerator / plan.fpsDenominator;
   const hasOwnAudio = !clip.muted && clip.hasAudio;
   const needAudioCopy =
-    hasOwnAudio && (clip.volume ?? 1) === 1 && !(clip.ducks && clip.ducks.length > 0);
+    hasOwnAudio &&
+    (clip.volume ?? 1) === 1 &&
+    !clip.soundFades &&
+    !(clip.ducks && clip.ducks.length > 0);
   const probe = await probeStreamCopyEligibility(
     clip.sourcePath,
     {
@@ -849,6 +882,37 @@ export async function buildCompositionRenderPlan(
   const clips: PlannedExportClip[] = [];
   let maxEndSec = 0;
   const ducking = duckSpans(doc);
+  // A picture and its linked sound that still match are rendered as one input, as before the
+  // sound was separated. Sound that was moved, trimmed or unlinked is mixed on its own.
+  const folded = foldLinkedAudio(doc);
+  const foldedAudioIds = new Set([...folded.values()].map((sound) => sound.clip.id));
+  const isMuted = (track: ParsedTrack) =>
+    track.attrs['muted'] === true || track.attrs['muted'] === 'true';
+  /** The stream a video asset plays, or null when it has no sound. */
+  const resolveVideoSound = async (
+    asset: MediaAssetRecord,
+  ): Promise<{ audioStreamIndex?: number; audioDelayMs?: number } | null> => {
+    // A Matroska original, or one with a recorded choice, uses exactly its selected stream;
+    // a "choice required" asset stops the export instead of mixing in a guessed track.
+    let audio = audioChoiceCache.get(asset.assetId);
+    if (!audio) {
+      audio = await resolvePlaybackAudio(asset, inventories);
+      audioChoiceCache.set(asset.assetId, audio);
+    }
+    if (audio.kind === 'stream') {
+      return {
+        audioStreamIndex: audio.streamIndex,
+        ...(audio.delayMs !== undefined ? { audioDelayMs: audio.delayMs } : {}),
+      };
+    }
+    if (audio.kind !== 'legacy') return null;
+    let found = audioStreamCache.get(asset.locator);
+    if (found === undefined) {
+      found = await probeHasAudioStream(asset.locator, options);
+      audioStreamCache.set(asset.locator, found);
+    }
+    return found ? {} : null;
+  };
   const fps = doc.timebase.rateNumerator / doc.timebase.rateDenominator;
   // Whole frames, so the cut lands exactly where the preview shows it.
   const toFrame = (sec: number) => Math.round(sec * fps) / fps;
@@ -862,7 +926,7 @@ export async function buildCompositionRenderPlan(
     range !== null && (atSec >= range.endSec || atSec + durationSec <= range.startSec);
 
   for (const track of doc.tracks) {
-    const muted = track.attrs['muted'] === true || track.attrs['muted'] === 'true';
+    const muted = isMuted(track);
     const hidden = track.attrs['hidden'] === true || track.attrs['hidden'] === 'true';
     if (isCaptionTrack(track)) {
       const cues = captionTrackCues(track);
@@ -893,7 +957,7 @@ export async function buildCompositionRenderPlan(
       }
     }
     for (const clip of track.clips) {
-      if (clip.disabled || isCaptionClip(clip)) continue;
+      if (clip.disabled || isCaptionClip(clip) || foldedAudioIds.has(clip.id)) continue;
       if (isTemplateClip(clip)) {
         const atSec = rationalTimeToSeconds(clip.at);
         const durationSec =
@@ -940,51 +1004,53 @@ export async function buildCompositionRenderPlan(
       const atSec = Math.max(0, rationalTimeToSeconds(clip.at));
       const sourceInSec = Math.max(0, rationalTimeToSeconds(clip.sourceIn));
       const sourceOutSec = Math.max(sourceInSec, rationalTimeToSeconds(clip.sourceOut));
-      const durationSec = sourceOutSec - sourceInSec;
+      const speed = clipSpeed(clip);
+      const durationSec =
+        speed === 1
+          ? sourceOutSec - sourceInSec
+          : rationalTimeToSeconds(clipTimelineDuration(clip));
       if (durationSec <= 0) continue;
       if (outsideRange(atSec, durationSec)) {
         maxEndSec = Math.max(maxEndSec, atSec + durationSec);
         continue;
       }
 
-      let hasAudio = false;
-      let audioStreamIndex: number | undefined;
-      let audioDelayMs: number | undefined;
+      const linkedSound = folded.get(clip.id);
+      const isVideoAsset = inferMediaKind(asset.codec, asset.aliasPath) === 'video';
+      let sound: { audioStreamIndex?: number; audioDelayMs?: number } | null = null;
       if (clip.tag === 'audio') {
-        hasAudio = true;
-      } else if (clip.tag === 'video') {
-        // A Matroska original, or one with a recorded choice, uses exactly its selected stream;
-        // a "choice required" asset stops the export instead of mixing in a guessed track.
-        let audio = audioChoiceCache.get(asset.assetId);
-        if (!audio) {
-          audio = await resolvePlaybackAudio(asset, inventories);
-          audioChoiceCache.set(asset.assetId, audio);
-        }
-        if (audio.kind === 'stream') {
-          hasAudio = true;
-          audioStreamIndex = audio.streamIndex;
-          audioDelayMs = audio.delayMs;
-        } else if (audio.kind === 'legacy') {
-          const cached = audioStreamCache.get(asset.locator);
-          if (cached !== undefined) {
-            hasAudio = cached;
-          } else {
-            hasAudio = await probeHasAudioStream(asset.locator, options);
-            audioStreamCache.set(asset.locator, hasAudio);
-          }
-        }
+        // An audio clip can play the sound of a video.
+        sound = isVideoAsset ? await resolveVideoSound(asset) : {};
+      } else if (clip.tag === 'video' && (linkedSound || clipPlaysEmbeddedAudio(clip))) {
+        sound = await resolveVideoSound(asset);
       }
 
       const endSec = atSec + durationSec;
       if (endSec > maxEndSec) maxEndSec = endSec;
 
-      const source = { width: asset.width, height: asset.height };
+      const look = clip.tag === 'audio' ? null : clipLook(clip);
+      const fades = clip.tag === 'audio' ? null : clipFades(clip);
+      const soundFades = sound ? clipFades(linkedSound?.clip ?? clip) : null;
+      // Everything after the turn, masks included, works on the turned picture.
+      const source = turnedSize({ width: asset.width, height: asset.height }, look);
       const framing = clip.tag === 'audio' ? null : clipFraming(clip);
       const masks = clip.tag === 'audio' ? [] : clipMasks(clip);
-      const volume = clipVolume(clip) / 100;
-      const ducks = duckSpansFor(ducking, track.id, atSec, endSec);
+      const volume = clipVolume(linkedSound?.clip ?? clip) / 100;
+      const ducks = duckSpansFor(ducking, linkedSound?.track.id ?? track.id, atSec, endSec);
+      const frame =
+        (framing || look || fades) && source.width > 0 && source.height > 0
+          ? framingRect(framing, source, doc)
+          : null;
       clips.push({
-        ...(framing ? { frame: framingRect(framing, source, doc) } : {}),
+        // A picture that is see-through or coloured is placed exactly, without black bars that
+        // would cover what is below or change colour with it. The preview does the same.
+        ...(frame ? { frame } : {}),
+        ...(frame && (framing?.crop || framing?.angle)
+          ? { shown: shownPicture(framing, frame) }
+          : {}),
+        ...(look ? { look } : {}),
+        ...(fades ? { fades } : {}),
+        ...(soundFades ? { soundFades } : {}),
         ...(masks.length
           ? {
               masks: masks.map((mask) => ({ rect: maskPixelRect(mask, source), mode: mask.mode })),
@@ -1001,14 +1067,14 @@ export async function buildCompositionRenderPlan(
         sourceInSec,
         sourceOutSec,
         durationSec,
-        muted,
+        ...(speed !== 1 ? { speed } : {}),
+        muted: linkedSound ? isMuted(linkedSound.track) : muted,
         hidden,
-        hasAudio,
+        hasAudio: sound !== null,
         ...(asset.width > 0 && asset.height > 0
-          ? { sourceWidth: asset.width, sourceHeight: asset.height }
+          ? { sourceWidth: source.width, sourceHeight: source.height }
           : {}),
-        ...(audioStreamIndex !== undefined ? { audioStreamIndex } : {}),
-        ...(audioDelayMs !== undefined ? { audioDelayMs } : {}),
+        ...sound,
       });
     }
   }
@@ -1020,6 +1086,18 @@ export async function buildCompositionRenderPlan(
   const endSec = range ? Math.min(range.endSec, maxEndSec) : maxEndSec;
   if (endSec - startSec < 1 / fps - 1e-6) throw new Error('EXPORT_RANGE_INVALID');
 
+  // Pictures are written with the colour matrix the footage uses, so a frame taken from a video
+  // has the same colours as the video around it.
+  const footage = clips.find((item) => item.kind === 'video' && !item.hidden);
+  const pictureMatrix =
+    footage && clips.some((item) => item.kind === 'image' && !item.hidden)
+      ? await videoColorMatrix(
+          footage.sourcePath,
+          Math.min(footage.sourceWidth ?? 0, footage.sourceHeight ?? 0),
+          options,
+        )
+      : null;
+
   return {
     width: doc.width,
     height: doc.height,
@@ -1027,6 +1105,7 @@ export async function buildCompositionRenderPlan(
     fpsDenominator: doc.timebase.rateDenominator,
     totalDurationSec: endSec - startSec,
     ...(startSec > 0 ? { rangeStartSec: startSec } : {}),
+    ...(pictureMatrix && pictureMatrix.name !== 'bt601' ? { pictureMatrix } : {}),
     ...(captionAss ? { captionAss } : {}),
     ...(captionSpec ? { captionSpec } : {}),
     clips,
@@ -1043,7 +1122,26 @@ function trimAudioFilter(item: PlannedExportClip, start: string, end: string): s
   const restart = item.audioDelayMs
     ? `asetpts=PTS-${start}/TB,aresample=48000:async=1:first_pts=0`
     : 'asetpts=PTS-STARTPTS,aresample=48000';
-  return `${trim},${restart},aformat=channel_layouts=stereo`;
+  return `${trim},${restart},aformat=channel_layouts=stereo${tempoFilter(item.speed ?? 1)}`;
+}
+
+/**
+ * Speeds sound up or slows it down at its own pitch, as a browser does in the preview. One
+ * `atempo` keeps every sample only from half to double speed, so larger changes are chained.
+ */
+export function tempoFilter(speed: number): string {
+  const factors: number[] = [];
+  let rest = speed;
+  while (rest > 2) {
+    factors.push(2);
+    rest /= 2;
+  }
+  while (rest < 0.5) {
+    factors.push(0.5);
+    rest /= 0.5;
+  }
+  if (rest !== 1) factors.push(rest);
+  return factors.map((factor) => `,atempo=${String(Number(factor.toFixed(6)))}`).join('');
 }
 
 /** The clip's audio input: its chosen stream by absolute index, or the input's first audio. */
@@ -1067,16 +1165,112 @@ function gainFilter(
       level: d.level,
     }))
     .filter((d) => d.endSec > 0 && d.startSec < totalDurationSec);
-  if (volume === 1 && !ducks.length) return '';
-  if (!ducks.length) return `,volume=${volume.toFixed(2)}`;
+  const fade = fadeSeconds(item.soundFades, item.durationSec);
+  const startSec = item.atSec - rangeStartSec;
+  const endSec = startSec + item.durationSec;
+  const ramps = [
+    ...(fade.in > 0 ? [`clip((t-(${startSec.toFixed(4)}))/${fade.in.toFixed(4)},0,1)`] : []),
+    ...(fade.out > 0 ? [`clip((${endSec.toFixed(4)}-t)/${fade.out.toFixed(4)},0,1)`] : []),
+  ];
+  if (volume === 1 && !ducks.length && !ramps.length) return '';
+  if (!ducks.length && !ramps.length) return `,volume=${volume.toFixed(2)}`;
   const gain = ducks
     .map(({ startSec, endSec, level }) => {
       const ramp = Math.min(DUCK_RAMP_SECONDS, (endSec - startSec) / 2).toFixed(4);
       const depth = `clip(min((t-${startSec.toFixed(4)})/${ramp},(${endSec.toFixed(4)}-t)/${ramp}),0,1)`;
       return `(1-${(1 - level).toFixed(2)}*${depth})`;
     })
-    .reduce((all, next) => `min(${all},${next})`);
-  return `,volume=volume='${volume.toFixed(2)}*${gain}':eval=frame`;
+    .reduce<string | null>((all, next) => (all ? `min(${all},${next})` : next), null);
+  const factors = [volume.toFixed(2), ...(gain ? [gain] : []), ...ramps].join('*');
+  return `,volume=volume='${factors}':eval=frame`;
+}
+
+/** Turns and colours a picture, before anything else is done to it. Starts with a comma. */
+function lookFilter(item: PlannedExportClip): string {
+  const { look } = item;
+  if (!look) return '';
+  const parts: string[] = [];
+  if (look.rotate === 90) parts.push('transpose=clock');
+  if (look.rotate === 270) parts.push('transpose=cclock');
+  const half = look.rotate === 180;
+  if (look.flipX !== half) parts.push('hflip');
+  if (look.flipY !== half) parts.push('vflip');
+  const color = lookColor(look);
+  if (color) {
+    // Brightness and contrast scale luma and chroma alike, so no trip through RGB is needed. Luma
+    // is clipped in between, as the preview does.
+    const chromaGain = color.saturation * color.brightness * color.contrast;
+    const chroma = `clip(128+${chromaGain.toFixed(4)}*(val-128),minval,maxval)`;
+    const lit = `clip(${color.brightness.toFixed(4)}*(val-minval),0,maxval-minval)`;
+    const middle = '(maxval-minval)/2';
+    const luma = `clip(minval+${middle}+${color.contrast.toFixed(4)}*(${lit}-${middle}),minval,maxval)`;
+    parts.push(
+      `format=${item.kind === 'image' ? 'yuva420p' : 'yuv420p'}`,
+      `lutyuv=y='${luma}':u='${chroma}':v='${chroma}'`,
+    );
+  }
+  return parts.map((part) => `,${part}`).join('');
+}
+
+function hasAlpha(item: PlannedExportClip): boolean {
+  return Boolean(item.fades) || Boolean(item.shown?.angle) || (item.look?.opacity ?? 100) < 100;
+}
+
+/**
+ * Opacity and fades, for frames that start at zero. Frame times are first moved to where they are
+ * in the clip, so an export range or part that starts inside a fade continues it.
+ */
+function alphaFilter(item: PlannedExportClip, headTrimSec: number): string {
+  if (!hasAlpha(item)) return '';
+  const opacity = item.look?.opacity ?? 100;
+  const fade = fadeSeconds(item.fades, item.durationSec);
+  return [
+    ',format=yuva420p',
+    ...(opacity < 100 ? [`lutyuv=a='val*${(opacity / 100).toFixed(2)}'`] : []),
+    ...(fade.in > 0 || fade.out > 0 ? [`setpts=PTS-STARTPTS+${headTrimSec.toFixed(6)}/TB`] : []),
+    ...(fade.in > 0 ? [`fade=t=in:st=0:d=${fade.in.toFixed(6)}:alpha=1`] : []),
+    ...(fade.out > 0
+      ? [
+          `fade=t=out:st=${(item.durationSec - fade.out).toFixed(6)}:d=${fade.out.toFixed(6)}:alpha=1`,
+        ]
+      : []),
+  ].join(',');
+}
+
+/** The even-sized box a turned picture is drawn in, with room for its smoothed edges. */
+function turnedBox({ bounds }: ShownPicture): { readonly width: number; readonly height: number } {
+  const size = (value: number) => Math.ceil(value / 2) * 2 + 4;
+  return { width: size(bounds.width), height: size(bounds.height) };
+}
+
+/** Crops and turns a picture that already has its size on the stage. Starts with a comma. */
+function shownFilter({ shown }: PlannedExportClip): string {
+  if (!shown) return '';
+  const { crop, angle } = shown;
+  const parts: string[] = [];
+  if (crop) {
+    parts.push(`crop=${[crop.width, crop.height, crop.x, crop.y].map(String).join(':')}:exact=1`);
+  }
+  if (angle) {
+    const box = turnedBox(shown);
+    parts.push(
+      // A clear border lets the edges blend with what is below them.
+      'pad=iw+4:ih+4:2:2:color=black@0',
+      `rotate=${((angle * Math.PI) / 180).toFixed(8)}:ow=${String(box.width)}:oh=${String(box.height)}:c=black@0`,
+    );
+  }
+  return parts.map((part) => `,${part}`).join('');
+}
+
+/** Where a clip's prepared picture is laid over the stage. */
+function overlayOrigin({ frame, shown }: PlannedExportClip): string {
+  if (!frame) return '0:0';
+  if (!shown?.angle) {
+    return `${String(frame.x + (shown?.crop?.x ?? 0))}:${String(frame.y + (shown?.crop?.y ?? 0))}`;
+  }
+  const box = turnedBox(shown);
+  const { x, y, width, height } = shown.bounds;
+  return `${String(Math.round(x + (width - box.width) / 2))}:${String(Math.round(y + (height - box.height) / 2))}`;
 }
 
 interface ActiveExportClip {
@@ -1133,9 +1327,12 @@ export function buildCompositionFfmpegArgs(
     const headTrim = Math.max(0, rangeStart - item.atSec);
     const tailTrim = Math.max(0, clipEnd - rangeEnd);
     const effectiveAt = Math.max(0, item.atSec - rangeStart);
-    const effectiveSourceIn = item.sourceInSec + headTrim;
-    const effectiveSourceOut = Math.max(effectiveSourceIn, item.sourceOutSec - tailTrim);
-    const effectiveDuration = effectiveSourceOut - effectiveSourceIn;
+    const speed = item.speed ?? 1;
+    const effectiveSourceIn = item.sourceInSec + headTrim * speed;
+    const effectiveSourceOut = Math.max(effectiveSourceIn, item.sourceOutSec - tailTrim * speed);
+    const effectiveDuration = item.speed
+      ? item.durationSec - headTrim - tailTrim
+      : effectiveSourceOut - effectiveSourceIn;
     if (effectiveDuration <= 1e-6) continue;
 
     const inputIdx = activeClips.length;
@@ -1212,6 +1409,20 @@ export function buildCompositionFfmpegArgs(
   // intended first frame or retaining an unintended final frame on half-open [at, end).
   const bound = (sec: number) => Math.max(0, sec - 1e-6).toFixed(6);
 
+  // A sped-up or slowed-down clip is retimed before it is put on the project frame grid.
+  const restartPts = (item: PlannedExportClip) =>
+    (item.speed ? `setpts=(PTS-STARTPTS)/${String(item.speed)}` : 'setpts=PTS-STARTPTS') +
+    lookFilter(item);
+  // Its last picture is held to the clip's exact length, which is rounded to whole frames.
+  const tailPad = (clip: ActiveExportClip) =>
+    clip.item.speed
+      ? `tpad=stop_mode=clone:stop_duration=${clip.effectiveDuration.toFixed(6)}`
+      : 'tpad=stop_mode=add:color=black:stop_duration=0.5';
+  const holdOverlay = (clip: ActiveExportClip) =>
+    clip.item.speed
+      ? `,${tailPad(clip)},trim=end_frame=${String(Math.max(1, Math.ceil(clip.effectiveDuration * fps - 1e-3)))}`
+      : '';
+
   const appendMasks = (inputLabel: string, clip: ActiveExportClip): string => {
     let current = inputLabel;
     (clip.item.masks ?? []).forEach(({ rect, mode }, m) => {
@@ -1251,7 +1462,7 @@ export function buildCompositionFfmpegArgs(
 
   const fitFilterFor = (item: PlannedExportClip, isImage: boolean): string => {
     if (item.frame) {
-      return `scale=${String(item.frame.width)}:${String(item.frame.height)}`;
+      return `scale=${String(item.frame.width)}:${String(item.frame.height)}${shownFilter(item)}`;
     }
     if (!isImage && item.sourceWidth === plan.width && item.sourceHeight === plan.height) {
       return '';
@@ -1333,7 +1544,7 @@ export function buildCompositionFfmpegArgs(
         if (clip.item.masks?.length) {
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS[${trimmed}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
           );
           srcLabel = appendMasks(trimmed, clip);
         }
@@ -1343,11 +1554,11 @@ export function buildCompositionFfmpegArgs(
         const filterIdx = filters.length;
         if (clip.item.masks?.length) {
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,tpad=stop_mode=add:color=black:stop_duration=0.5,trim=end_frame=${String(segFrames)}[${label}]`,
+            `[${srcLabel}]fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
           );
         } else {
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS,fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,tpad=stop_mode=add:color=black:stop_duration=0.5,trim=end_frame=${String(segFrames)}[${label}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${fitPart},format=yuv420p,setsar=1,${tailPad(clip)},trim=end_frame=${String(segFrames)}[${label}]`,
           );
         }
         segments.push({ label, filterIdx });
@@ -1410,31 +1621,43 @@ export function buildCompositionFfmpegArgs(
 
       const fit = fitFilterFor(item, item.kind === 'image');
       const fitPart = fit ? `,${fit}` : '';
+      const alpha = alphaFilter(item, clip.headTrim);
       if (item.kind === 'video') {
         // Trim FIRST so masks (gblur/drawbox) only run on kept frames, in source coordinates.
         let srcLabel = `${String(clip.inputIdx)}:v`;
         if (item.masks?.length) {
           const trimmed = `vtrim${String(clip.inputIdx)}`;
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS[${trimmed}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)}[${trimmed}]`,
           );
           srcLabel = appendMasks(trimmed, clip);
           filters.push(
-            `[${srcLabel}]fps=${fpsExpr},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=yuv420p,setsar=1[${prepared}]`,
+            `[${srcLabel}]fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1[${prepared}]`,
           );
         } else {
           filters.push(
-            `[${srcLabel}]trim=start=${startStr}:end=${endStr},setpts=PTS-STARTPTS,fps=${fpsExpr},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=yuv420p,setsar=1[${prepared}]`,
+            `[${srcLabel}]trim=start=${startStr}:end=${endStr},${restartPts(clip.item)},fps=${fpsExpr}${holdOverlay(clip)}${alpha},setpts=PTS-STARTPTS+${atOffsetExpr}${fitPart},format=${hasAlpha(item) ? 'yuva420p' : 'yuv420p'},setsar=1[${prepared}]`,
           );
         }
       } else {
-        const maskedLabel = appendMasks(`${String(clip.inputIdx)}:v`, clip);
+        let imageLabel = `${String(clip.inputIdx)}:v`;
+        const look = lookFilter(item);
+        if (look) {
+          const looked = `vlook${String(clip.inputIdx)}`;
+          filters.push(`[${imageLabel}]${look.slice(1)}[${looked}]`);
+          imageLabel = looked;
+        }
+        const maskedLabel = appendMasks(imageLabel, clip);
+        // Tagged only when the footage is: FFmpeg converts one of the two when they disagree.
+        const matrixPart = plan.pictureMatrix
+          ? `,scale=out_color_matrix=${plan.pictureMatrix.name}:out_range=tv,format=yuva420p${plan.pictureMatrix.stated ? '' : ',setparams=colorspace=unknown'}`
+          : '';
         filters.push(
-          `[${maskedLabel}]format=rgba,setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr}${fitPart},setsar=1[${prepared}]`,
+          `[${maskedLabel}]format=rgba${alpha},setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr}${fitPart}${matrixPart},setsar=1[${prepared}]`,
         );
       }
 
-      const origin = item.frame ? `${String(item.frame.x)}:${String(item.frame.y)}` : '0:0';
+      const origin = overlayOrigin(item);
       filters.push(
         `[${currentVideoLabel}][${prepared}]overlay=${origin}:enable='gte(t,${atBoundStr})*lt(t,${atEndStr})':eof_action=pass[${nextComposite}]`,
       );
@@ -1533,8 +1756,9 @@ export function buildCompositionFfmpegArgs(
         const endStr = clip.localOut.toFixed(6);
         const delayMs = Math.max(0, Math.round(clip.effectiveAt * 1000));
         const delayFilter = delayMs > 0 ? `,adelay=${String(delayMs)}|${String(delayMs)}` : '';
+        const lengthFilter = item.speed ? `,atrim=end=${clip.effectiveDuration.toFixed(6)}` : '';
         filters.push(
-          `[${audioInputLabel(clip.inputIdx, item)}]${trimAudioFilter(item, startStr, endStr)}${delayFilter}${gainFilter(item, rangeStart, plan.totalDurationSec)}[${aLabel}]`,
+          `[${audioInputLabel(clip.inputIdx, item)}]${trimAudioFilter(item, startStr, endStr)}${lengthFilter}${delayFilter}${gainFilter(item, rangeStart, plan.totalDurationSec)}[${aLabel}]`,
         );
         audioLabels.push(`[${aLabel}]`);
       }
@@ -1985,6 +2209,7 @@ export class MediaExportManager {
                   ...(chunkRangeStart > 0 ? { rangeStartSec: chunkRangeStart } : {}),
                   ...(chunkCaptionAss ? { captionAss: chunkCaptionAss } : {}),
                   clips: plan.clips,
+                  ...(plan.pictureMatrix ? { pictureMatrix: plan.pictureMatrix } : {}),
                 };
 
                 const chunkArgs = buildCompositionFfmpegArgs(chunkPlan, chunkPath, {

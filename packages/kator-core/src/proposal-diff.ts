@@ -9,6 +9,9 @@ import type {
 } from '@kator/contracts';
 import { validateAndCompileEditBatch } from './commands.js';
 import {
+  SPEED_ATTR,
+  clipSpeed,
+  clipTimelineDuration,
   computeCompositionDuration,
   parseFilmComposition,
   type ParsedClip,
@@ -23,7 +26,11 @@ import {
 } from './captions.js';
 import {
   DUCK_ATTR,
+  FADES_ATTR,
   FRAMING_ATTR,
+  LOOK_ATTR,
+  clipFades,
+  clipLook,
   MASKS_ATTR,
   VOLUME_ATTR,
   clipDuckOthers,
@@ -32,12 +39,7 @@ import {
   clipVolume,
 } from './reel.js';
 import { parseTemplateShot } from './templates.js';
-import {
-  CoreValidationError,
-  compareRationalTime,
-  rationalTimeToSeconds,
-  subtractRationalTime,
-} from './timing.js';
+import { CoreValidationError, compareRationalTime, rationalTimeToSeconds } from './timing.js';
 
 export interface ProposalClipSummary {
   readonly clipId: string;
@@ -92,7 +94,7 @@ export interface ProposalOverrideChange {
 /** A changed clip setting, in words a person reviewing the proposal can read. */
 export interface ProposalSettingChange {
   readonly clipId: string;
-  readonly setting: 'framing' | 'masks' | 'volume' | 'ducking';
+  readonly setting: 'framing' | 'masks' | 'volume' | 'ducking' | 'speed' | 'look' | 'fades';
   readonly before: string;
   readonly after: string;
 }
@@ -163,7 +165,7 @@ function toClipSummary(trackId: string, clip: ParsedClip): ProposalClipSummary {
     tag: clip.tag,
     sourcePath: clip.sourcePath,
     at: clip.at,
-    duration: subtractRationalTime(clip.sourceOut, clip.sourceIn),
+    duration: clipTimelineDuration(clip),
     ...(typeof tpl === 'string' ? { templateId: tpl as TemplateId } : {}),
   };
 }
@@ -259,7 +261,31 @@ function describeFraming(clip: ParsedClip): string {
   if (framing.x !== 0 || framing.y !== 0) {
     parts.push(`moved ${percent(framing.x)} × ${percent(framing.y)}`);
   }
+  if (framing.crop) {
+    const { top, right, bottom, left } = framing.crop;
+    parts.push(`cropped ${[top, right, bottom, left].map(percent).join(' ')}`);
+  }
+  if (framing.angle) parts.push(`turned ${String(framing.angle)}°`);
   return parts.join(', ');
+}
+
+function describeLook(clip: ParsedClip): string {
+  const look = clipLook(clip);
+  if (!look) return 'As recorded';
+  const parts: string[] = [];
+  if (look.rotate) parts.push(`rotated ${String(look.rotate)}°`);
+  if (look.flipX) parts.push('flipped left–right');
+  if (look.flipY) parts.push('flipped up–down');
+  if (look.opacity !== 100) parts.push(`opacity ${String(look.opacity)}%`);
+  for (const key of ['brightness', 'contrast', 'saturation'] as const) {
+    if (look[key]) parts.push(`${key} ${look[key] > 0 ? '+' : ''}${String(look[key])}`);
+  }
+  return parts.join(', ');
+}
+
+function describeFades(clip: ParsedClip): string {
+  const fades = clipFades(clip);
+  return fades ? `In ${String(fades.inMs / 1000)} s, out ${String(fades.outMs / 1000)} s` : 'None';
 }
 
 function describeMasks(clip: ParsedClip): string {
@@ -273,6 +299,8 @@ function diffSettings(before: ParsedClip | undefined, after: ParsedClip): Propos
   const describe = {
     framing: { attr: FRAMING_ATTR, text: describeFraming, initial: 'Fit' },
     masks: { attr: MASKS_ATTR, text: describeMasks, initial: 'None' },
+    look: { attr: LOOK_ATTR, text: describeLook, initial: 'As recorded' },
+    fades: { attr: FADES_ATTR, text: describeFades, initial: 'None' },
     volume: {
       attr: VOLUME_ATTR,
       text: (clip: ParsedClip) => `${String(clipVolume(clip))}%`,
@@ -285,6 +313,11 @@ function diffSettings(before: ParsedClip | undefined, after: ParsedClip): Propos
         return duck === null ? 'Off' : `Others at ${String(duck)}%`;
       },
       initial: 'Off',
+    },
+    speed: {
+      attr: SPEED_ATTR,
+      text: (clip: ParsedClip) => `${String(Number((clipSpeed(clip) * 100).toFixed(2)))}%`,
+      initial: '100%',
     },
   } as const;
   return Object.entries(describe).flatMap(([setting, { attr, text, initial }]) =>
@@ -324,7 +357,8 @@ function findLockConflicts(
   const trackById = new Map(doc.tracks.map((t) => [t.id, t]));
 
   for (const cmd of commands) {
-    if (cmd.kind === 'setStage') continue;
+    if (cmd.kind === 'setStage' || cmd.kind === 'setMarkers' || cmd.kind === 'removeMarker')
+      continue;
     if (cmd.kind === 'setTrack') {
       const tr = trackById.get(cmd.trackId);
       if (tr?.locked || cmd.locked !== undefined) {
@@ -334,6 +368,26 @@ function findLockConflicts(
           property: 'locked',
           reason: `Track "${cmd.trackId}" is locked against agent lock/state changes`,
         });
+      }
+      continue;
+    }
+    if ('clipIds' in cmd) {
+      for (const clipId of cmd.clipIds) {
+        const tr = clipTrack.get(clipId);
+        if (tr?.locked) {
+          add({ clipId, trackId: tr.id, reason: `Track "${tr.id}" is locked` });
+        }
+        const property = cmd.kind === 'shiftClips' ? 'move' : cmd.kind;
+        for (const lock of metadata.locks) {
+          if (lock.clipId !== clipId || (lock.property !== '*' && lock.property !== property)) {
+            continue;
+          }
+          add({
+            clipId,
+            property: lock.property,
+            reason: `Property "${lock.property}" on clip "${clipId}" is manually locked`,
+          });
+        }
       }
       continue;
     }

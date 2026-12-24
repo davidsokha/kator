@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isPlaced } from './picture-layout.js';
 import type { RationalTime } from '@kator/contracts';
 import { rationalTimeToSeconds, subtractRationalTime, templateOpacity } from '@kator/core';
 import { useI18n } from '../i18n/index.js';
@@ -93,8 +94,8 @@ export function activeTemplates(
   const ordered = visualClipsInOrder(project, playhead);
   let topOpaqueVideo = -1;
   ordered.forEach((clip, index) => {
-    // A reframed video may leave part of the stage open, so it hides nothing by rule.
-    if (!clip.template && !clip.framing && mediaById.get(clip.mediaId)?.kind === 'video') {
+    // A placed or see-through video may leave part of the stage open, so it hides nothing by rule.
+    if (!clip.template && !isPlaced(clip) && mediaById.get(clip.mediaId)?.kind === 'video') {
       topOpaqueVideo = index;
     }
   });

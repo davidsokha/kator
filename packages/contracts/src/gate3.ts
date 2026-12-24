@@ -44,13 +44,26 @@ export type AddableTrackKind = 'video' | 'audio' | 'overlay' | 'captions';
 /**
  * How a visual clip sits in the stage. `fit` shows the whole picture, `fill` covers the stage and
  * crops what falls outside. `zoom` multiplies that size; `x`/`y` move the picture's centre, as a
- * fraction of the stage's width and height.
+ * fraction of the stage's width and height. `crop` hides edges and leaves the rest where it is.
+ * `angle` turns the picture clockwise around the centre it has without the crop, in degrees.
  */
 export interface ClipFraming {
   readonly mode: 'fit' | 'fill';
   readonly zoom: number;
   readonly x: number;
   readonly y: number;
+  /** Absent when the picture is upright. */
+  readonly angle?: number | undefined;
+  /** Absent when nothing is cropped. */
+  readonly crop?: ClipCrop | undefined;
+}
+
+/** Parts hidden at each edge, as fractions of the picture as it is shown before `angle`. */
+export interface ClipCrop {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
 }
 
 /**
@@ -92,6 +105,34 @@ export interface CaptionCue {
   readonly speaker?: string | undefined;
 }
 
+/**
+ * How a picture is turned and coloured. The source is rotated clockwise, then flipped. `opacity` is
+ * 0-100 %; brightness, contrast and saturation run from -100 to 100, where 0 changes nothing.
+ */
+export interface ClipLook {
+  readonly rotate: 0 | 90 | 180 | 270;
+  readonly flipX: boolean;
+  readonly flipY: boolean;
+  readonly opacity: number;
+  readonly brightness: number;
+  readonly contrast: number;
+  readonly saturation: number;
+}
+
+/** Fades at the ends of a clip, in timeline milliseconds. */
+export interface ClipFades {
+  readonly inMs: number;
+  readonly outMs: number;
+}
+
+/** A named point on the timeline. It is a working note: never drawn or exported. */
+export interface TimelineMarker {
+  readonly markerId: string;
+  readonly at: RationalTime;
+  /** One line of text; may be empty. */
+  readonly name: string;
+}
+
 export type EditCommand =
   | {
       readonly kind: 'insertClip';
@@ -101,6 +142,10 @@ export type EditCommand =
       readonly at: RationalTime;
       readonly sourceIn: RationalTime;
       readonly sourceOut: RationalTime;
+      /** Joins the new clip to every clip that carries the same link. See `setLink`. */
+      readonly linkId?: string;
+      /** `false` inserts a video without its own sound, which a linked audio clip plays. */
+      readonly embeddedAudio?: false;
     }
   | { readonly kind: 'removeClip'; readonly clipId: string }
   | {
@@ -175,6 +220,21 @@ export type EditCommand =
       readonly framing: ClipFraming | null;
     }
   | {
+      /** Null returns the picture to how it was recorded. */
+      readonly kind: 'setClipLook';
+      readonly clipId: string;
+      readonly look: ClipLook | null;
+    }
+  | {
+      /**
+       * Fades what the clip plays: a picture from and to transparent, and sound from and to
+       * silence. A video that plays its own sound fades both. Zero or null removes a fade.
+       */
+      readonly kind: 'setClipFades';
+      readonly clipId: string;
+      readonly fades: ClipFades | null;
+    }
+  | {
       /** Replaces the clip's masks; an empty list removes them. */
       readonly kind: 'setMasks';
       readonly clipId: string;
@@ -189,6 +249,38 @@ export type EditCommand =
       readonly clipId: string;
       readonly volume: number;
       readonly duckOthers: number | null;
+    }
+  | {
+      /**
+       * Plays a video or audio clip faster or slower without changing which part of the source it
+       * uses. The clip's length on the timeline becomes source length / speed in whole project
+       * frames. `duration` names that length exactly and must be within one frame of it.
+       */
+      readonly kind: 'setSpeed';
+      readonly clipId: string;
+      readonly speed: number;
+      readonly duration?: RationalTime;
+    }
+  | {
+      /**
+       * Links clips so the editor moves, trims, splits and removes them together; null unlinks
+       * them. Only video, image and audio clips can be linked.
+       */
+      readonly kind: 'setLink';
+      readonly clipIds: readonly string[];
+      readonly linkId: string | null;
+    }
+  | {
+      /** Turns a video clip's own sound off (an audio clip plays it) or on again. */
+      readonly kind: 'setEmbeddedAudio';
+      readonly clipId: string;
+      readonly enabled: boolean;
+    }
+  | {
+      /** Moves clips on their own tracks by one amount, earlier when `delta` is negative. */
+      readonly kind: 'shiftClips';
+      readonly clipIds: readonly string[];
+      readonly delta: RationalTime;
     }
   | {
       /** Replaces every cue on a caption track in one edit, creating the track when missing. */
@@ -208,6 +300,12 @@ export type EditCommand =
       readonly trackId: string;
       readonly style: CaptionStyle;
     }
+  | {
+      /** Adds timeline markers, or replaces the ones with those IDs. Others stay. */
+      readonly kind: 'setMarkers';
+      readonly markers: readonly TimelineMarker[];
+    }
+  | { readonly kind: 'removeMarker'; readonly markerId: string }
   | {
       readonly kind: 'setOverride';
       readonly clipId: string;
@@ -252,6 +350,8 @@ export interface MediaAssetRecord {
   readonly width: number;
   readonly height: number;
   readonly readOnly: true;
+  /** Whether probing found sound in a video. Absent when unknown (assets registered earlier). */
+  readonly hasAudio?: boolean;
   /**
    * `matroska` for a `.mkv` original that probing confirmed. Absent for every other asset, which
    * keeps its earlier behavior. A Matroska original is never served to a media element; it is

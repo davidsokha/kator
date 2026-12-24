@@ -38,6 +38,8 @@ export interface ApplyPlacement {
   readonly sourceIn: RationalTime;
   readonly sourceOut: RationalTime;
   readonly at: RationalTime;
+  /** Playback speed of the clip; absent at normal speed. */
+  readonly speed?: number | undefined;
 }
 
 export interface ApplyTimebase {
@@ -177,6 +179,15 @@ function subSeconds(a: Seconds, b: Seconds): Seconds {
   return addSeconds(a, { n: -b.n, d: b.d });
 }
 
+/** Source time into timeline time. Speeds are saved with at most six decimals. */
+function atSpeed(time: Seconds, speed: number): Seconds {
+  if (speed === 1) return time;
+  const n = time.n * 1_000_000n;
+  const d = time.d * BigInt(Math.round(speed * 1_000_000));
+  const g = gcd(n < 0n ? -n : n, d) || 1n;
+  return { n: n / g, d: d / g };
+}
+
 function compareSeconds(a: Seconds, b: Seconds): number {
   const left = a.n * b.d;
   const right = b.n * a.d;
@@ -285,8 +296,9 @@ export function planTranscriptCandidates(input: {
         continue;
       }
       const at = secondsOf(placement.at);
-      const compStart = addSeconds(at, subSeconds(from, clipIn));
-      const compEnd = addSeconds(at, subSeconds(to, clipIn));
+      const speed = placement.speed ?? 1;
+      const compStart = addSeconds(at, atSpeed(subSeconds(from, clipIn), speed));
+      const compEnd = addSeconds(at, atSpeed(subSeconds(to, clipIn), speed));
       const notes: CandidateNote[] = [];
       if (from !== cueStart) notes.push('clipped-start');
       if (to !== cueEnd) notes.push('clipped-end');

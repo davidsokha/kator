@@ -2,65 +2,74 @@ import type { RationalTime } from '@kator/contracts';
 import { createRationalTime } from '@kator/core';
 import type { WorkspaceAction, WorkspaceUiState } from './workspace-store.js';
 
-export interface ShortcutBinding {
-  readonly id: string;
-  readonly keys: string;
-  readonly description: string;
-}
+export const SHORTCUT_GROUPS = ['playback', 'editing', 'clipboard', 'media', 'view'] as const;
 
-/** Documented Phase 0 transient editor shortcuts (docs/09-ux-ui-guidelines.md §5). */
-export const EDITOR_SHORTCUTS: readonly ShortcutBinding[] = [
-  { id: 'play_pause', keys: 'Space', description: 'Toggle preview playback' },
-  { id: 'clear_or_stop', keys: 'Escape', description: 'Stop playback or clear active selection' },
-  { id: 'step_back_frame', keys: 'ArrowLeft', description: 'Step backward 1 frame' },
-  { id: 'step_forward_frame', keys: 'ArrowRight', description: 'Step forward 1 frame' },
-  { id: 'step_back_second', keys: 'Shift+ArrowLeft', description: 'Step backward 1 second' },
-  { id: 'step_forward_second', keys: 'Shift+ArrowRight', description: 'Step forward 1 second' },
-  { id: 'seek_start', keys: 'Home', description: 'Jump playhead to start' },
-  { id: 'seek_end', keys: 'End', description: 'Jump playhead to timeline end' },
-  { id: 'toggle_media', keys: '[', description: 'Toggle media panel' },
-  { id: 'toggle_inspector', keys: ']', description: 'Toggle inspector panel' },
-  { id: 'toggle_agent', keys: '\\', description: 'Toggle agent panel' },
-  { id: 'zoom_in', keys: '+ / =', description: 'Zoom in timeline' },
-  { id: 'zoom_out', keys: '-', description: 'Zoom out timeline' },
-  {
-    id: 'split',
-    keys: 'S',
-    description: 'Split the selected clip (or the clip under the playhead)',
-  },
-  { id: 'trim_start', keys: 'Q', description: 'Trim the clip start to the playhead' },
-  { id: 'trim_end', keys: 'W', description: 'Trim the clip end to the playhead' },
-  { id: 'nudge_back', keys: 'Alt+ArrowLeft', description: 'Move the selected clip back 1 frame' },
-  {
-    id: 'nudge_forward',
-    keys: 'Alt+ArrowRight',
-    description: 'Move the selected clip forward 1 frame',
-  },
-  {
-    id: 'insert_media',
-    keys: 'I',
-    description: 'Insert selected media at the playhead on the first compatible unlocked track',
-  },
-  {
-    id: 'remove',
-    keys: 'Delete / Backspace',
-    description: 'Remove selected timeline clips, leaving gaps',
-  },
-  {
-    id: 'select_all',
-    keys: 'Ctrl+A',
-    description: 'Select every clip on the timeline (with the timeline focused)',
-  },
-  { id: 'undo', keys: 'Ctrl+Z', description: 'Undo the last accepted edit' },
-  { id: 'redo', keys: 'Ctrl+Shift+Z / Ctrl+Y', description: 'Redo' },
-];
+/** Every editor shortcut, as shown in the shortcut list (docs/09-ux-ui-guidelines.md §5). */
+export const EDITOR_SHORTCUTS = [
+  { id: 'play_pause', group: 'playback', keys: ['Space'] },
+  { id: 'clear_or_stop', group: 'playback', keys: ['Esc'] },
+  { id: 'step_frame', group: 'playback', keys: ['←', '→'] },
+  { id: 'step_second', group: 'playback', keys: ['Shift+←', 'Shift+→'] },
+  { id: 'shuttle', group: 'playback', keys: ['J', 'K', 'L'] },
+  { id: 'edit_points', group: 'playback', keys: ['↑', '↓'] },
+  { id: 'markers', group: 'playback', keys: ['Shift+↑', 'Shift+↓'] },
+  { id: 'seek_ends', group: 'playback', keys: ['Home', 'End'] },
+  { id: 'split', group: 'editing', keys: ['S'] },
+  { id: 'trim', group: 'editing', keys: ['Q', 'W'] },
+  { id: 'ripple_trim', group: 'editing', keys: ['Shift+Q', 'Shift+W'] },
+  { id: 'nudge', group: 'editing', keys: [',', '.'] },
+  { id: 'nudge_second', group: 'editing', keys: ['Shift+,', 'Shift+.'] },
+  { id: 'remove', group: 'editing', keys: ['Delete'] },
+  { id: 'ripple_remove', group: 'editing', keys: ['Shift+Delete'] },
+  { id: 'toggle_link', group: 'editing', keys: ['Shift+L'] },
+  { id: 'add_marker', group: 'editing', keys: ['M'] },
+  { id: 'freeze_frame', group: 'editing', keys: ['Shift+F'] },
+  { id: 'undo', group: 'editing', keys: ['Ctrl+Z'] },
+  { id: 'redo', group: 'editing', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'] },
+  { id: 'select_all', group: 'clipboard', keys: ['Ctrl+A'] },
+  { id: 'copy', group: 'clipboard', keys: ['Ctrl+C'] },
+  { id: 'cut', group: 'clipboard', keys: ['Ctrl+X'] },
+  { id: 'paste', group: 'clipboard', keys: ['Ctrl+V'] },
+  { id: 'paste_settings', group: 'clipboard', keys: ['Ctrl+Alt+V'] },
+  { id: 'duplicate', group: 'clipboard', keys: ['Ctrl+D'] },
+  { id: 'insert_media', group: 'media', keys: ['I'] },
+  { id: 'mark_source', group: 'media', keys: ['I', 'O'] },
+  { id: 'add_source', group: 'media', keys: ['Shift+I'] },
+  { id: 'zoom', group: 'view', keys: ['+', '-'] },
+  { id: 'toggle_media', group: 'view', keys: ['['] },
+  { id: 'toggle_inspector', group: 'view', keys: [']'] },
+  { id: 'toggle_agent', group: 'view', keys: ['\\'] },
+  { id: 'shortcuts', group: 'view', keys: ['?'] },
+] as const satisfies readonly {
+  readonly id: string;
+  readonly group: (typeof SHORTCUT_GROUPS)[number];
+  readonly keys: readonly string[];
+}[];
+
+/** Clip clipboard actions. Copying is transient; the others end in a planned edit. */
+export type ClipboardIntent =
+  | { readonly kind: 'copy' }
+  | { readonly kind: 'cut' }
+  | { readonly kind: 'paste' }
+  | { readonly kind: 'duplicate' }
+  | { readonly kind: 'paste_settings' };
 
 /** A manual edit requested from the keyboard or toolbar. Planned by `planEditIntent`. */
 export type EditIntent =
   | { readonly kind: 'split' }
   | { readonly kind: 'remove' }
+  | { readonly kind: 'ripple_remove' }
+  | { readonly kind: 'toggle_link' }
   | { readonly kind: 'insert_media' }
-  | { readonly kind: 'trim_to_playhead'; readonly edge: 'start' | 'end' }
+  | { readonly kind: 'add_marker' }
+  | { readonly kind: 'freeze_frame' }
+  | {
+      readonly kind: 'trim_to_playhead';
+      readonly edge: 'start' | 'end';
+      /** Close the gap the trim leaves. */
+      readonly ripple?: boolean;
+    }
+  | ClipboardIntent
   | { readonly kind: 'nudge'; readonly frames: number };
 
 export interface ShortcutTargetLike {
@@ -104,7 +113,31 @@ const INTERACTIVE_WIDGET_ROLES = new Set([
 ]);
 const INTERACTIVE_WIDGET_SELECTOR =
   'button, a, [role="tab"], [role="separator"], [role="slider"], [role="combobox"], [role="listbox"], [role="option"], [role="button"], [role="menuitem"]';
-const WIDGET_NAV_KEYS = new Set([' ', 'Space', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
+const WIDGET_NAV_KEYS = new Set([
+  ' ',
+  'Space',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+]);
+/**
+ * A plain button uses only Space and Enter, yet keeps focus after a click, so the other keys still
+ * move the playhead. Buttons inside a widget with its own arrow keys, or that open a menu, do not.
+ */
+const PLAIN_BUTTON = 'button:not([role]):not([aria-haspopup])';
+const ARROW_KEY_WIDGET =
+  '[role="tablist"], [role="radiogroup"], [role="listbox"], [role="grid"], [role="menubar"]';
+
+function isPlainButton(element: ShortcutTargetLike): boolean {
+  return Boolean(
+    element.closest &&
+    (element.closest('[data-clip-id]') ||
+      (element.closest(PLAIN_BUTTON) && !element.closest(ARROW_KEY_WIDGET))),
+  );
+}
 
 function asTargetLike(target: ShortcutKeyEventLike['target']): ShortcutTargetLike | null {
   if (!target || typeof target !== 'object') return null;
@@ -156,7 +189,8 @@ export function shouldSuppressShortcut(
     return true;
   }
 
-  if (key && WIDGET_NAV_KEYS.has(key)) {
+  const usesKey = key === ' ' || key === 'Space' || !isPlainButton(element);
+  if (key && WIDGET_NAV_KEYS.has(key) && usesKey) {
     if (INTERACTIVE_TAGS.has(tag)) {
       return true;
     }
@@ -236,8 +270,28 @@ export function resolveLogicalKey(
 ): string {
   if (isLatinKey(event.key) || event.key.length > 1) return event.key;
   switch (event.code) {
+    case 'KeyC':
+      return 'c';
+    case 'KeyD':
+      return 'd';
+    case 'KeyO':
+      return 'o';
+    case 'KeyV':
+      return 'v';
+    case 'KeyX':
+      return 'x';
     case 'KeyI':
       return 'i';
+    case 'KeyF':
+      return 'f';
+    case 'KeyJ':
+      return 'j';
+    case 'KeyK':
+      return 'k';
+    case 'KeyL':
+      return 'l';
+    case 'KeyM':
+      return 'm';
     case 'KeyS':
       return 's';
     case 'KeyQ':
@@ -367,18 +421,96 @@ export function resolveEditShortcut(
   if (shouldSuppressShortcut(event.target, logicalKey)) return null;
   if (event.altKey) return null;
   if (logicalKey === 'Delete' || logicalKey === 'Backspace')
-    return event.repeat ? null : { kind: 'remove' };
+    return event.repeat ? null : { kind: event.shiftKey ? 'ripple_remove' : 'remove' };
   const second = Math.max(1, Math.round(fpsNumerator / fpsDenominator));
   // Comma and period nudge by a frame; with Shift they arrive as < and > and nudge by a second.
   if (logicalKey === ',') return { kind: 'nudge', frames: -1 };
   if (logicalKey === '.') return { kind: 'nudge', frames: 1 };
   if (logicalKey === '<') return { kind: 'nudge', frames: -second };
   if (logicalKey === '>') return { kind: 'nudge', frames: second };
-  if (event.shiftKey) return null;
   const key = logicalKey.toLowerCase();
+  if (event.shiftKey) {
+    if (event.repeat) return null;
+    if (key === 'l') return { kind: 'toggle_link' };
+    if (key === 'f') return { kind: 'freeze_frame' };
+    if (key !== 'q' && key !== 'w') return null;
+    return { kind: 'trim_to_playhead', edge: key === 'q' ? 'start' : 'end', ripple: true };
+  }
   if (key === 'i') return { kind: 'insert_media' };
   if (key === 's') return { kind: 'split' };
+  if (key === 'm') return event.repeat ? null : { kind: 'add_marker' };
   if (key === 'q') return { kind: 'trim_to_playhead', edge: 'start' };
   if (key === 'w') return { kind: 'trim_to_playhead', edge: 'end' };
   return null;
+}
+
+const CLIPBOARD_KEYS: Readonly<Record<string, 'copy' | 'cut' | 'paste' | 'duplicate'>> = {
+  c: 'copy',
+  x: 'cut',
+  v: 'paste',
+  d: 'duplicate',
+};
+
+/** Ctrl/Cmd+C, X, V and D for clips. Text fields and dialogs keep their own. */
+export function resolveClipboardShortcut(event: ShortcutKeyEventLike): ClipboardIntent | null {
+  if (event.defaultPrevented || event.isComposing || event.repeat) return null;
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey) return null;
+  if (event.altKey) {
+    // By its place on the keyboard: with Alt the key types another character on some layouts.
+    const isV = event.code ? event.code === 'KeyV' : event.key.toLowerCase() === 'v';
+    return isV && !shouldSuppressShortcut(event.target) ? { kind: 'paste_settings' } : null;
+  }
+  const kind = CLIPBOARD_KEYS[resolveLogicalKey(event).toLowerCase()];
+  return kind && !shouldSuppressShortcut(event.target) ? { kind } : null;
+}
+
+/** I, O and Shift+I while a source is open in the preview panel. */
+export function resolveSourceShortcut(
+  event: ShortcutKeyEventLike,
+): 'mark_in' | 'mark_out' | 'insert' | null {
+  if (event.defaultPrevented || event.isComposing || event.repeat) return null;
+  if (event.ctrlKey || event.metaKey || event.altKey) return null;
+  if (shouldSuppressShortcut(event.target)) return null;
+  const key = resolveLogicalKey(event).toLowerCase();
+  if (key === 'i') return event.shiftKey ? 'insert' : 'mark_in';
+  return key === 'o' && !event.shiftKey ? 'mark_out' : null;
+}
+
+/** Up and Down: the cut before or after the playhead; with Shift, the marker. */
+export function resolveEditPointShortcut(
+  event: ShortcutKeyEventLike,
+): { readonly to: 'cut' | 'marker'; readonly direction: -1 | 1 } | null {
+  if (event.defaultPrevented || event.isComposing) return null;
+  if (event.ctrlKey || event.metaKey || event.altKey) return null;
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return null;
+  if (shouldSuppressShortcut(event.target, event.key)) return null;
+  return {
+    to: event.shiftKey ? 'marker' : 'cut',
+    direction: event.key === 'ArrowUp' ? -1 : 1,
+  };
+}
+
+/** Speeds J and L step through, relative to normal playback. */
+const SHUTTLE_RATES = [1, 2, 4] as const;
+
+export type ShuttleKey = 'reverse' | 'stop' | 'forward';
+
+/** J, K and L: play backwards, stop, play forwards. */
+export function resolveShuttleShortcut(event: ShortcutKeyEventLike): ShuttleKey | null {
+  if (event.defaultPrevented || event.isComposing || event.repeat) return null;
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return null;
+  if (shouldSuppressShortcut(event.target)) return null;
+  const key = resolveLogicalKey(event).toLowerCase();
+  return key === 'j' ? 'reverse' : key === 'k' ? 'stop' : key === 'l' ? 'forward' : null;
+}
+
+/**
+ * The speed after J or L, negative when playing backwards and 0 when stopped. Another press goes
+ * faster; the other key starts in its own direction at normal speed.
+ */
+export function nextShuttleRate(rate: number, key: ShuttleKey): number {
+  if (key === 'stop') return 0;
+  const sign = key === 'forward' ? 1 : -1;
+  if (Math.sign(rate) !== sign) return sign;
+  return sign * (SHUTTLE_RATES.find((step) => step > Math.abs(rate)) ?? Math.abs(rate));
 }

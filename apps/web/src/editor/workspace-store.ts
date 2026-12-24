@@ -1,15 +1,24 @@
 import type {
   CaptionStyle,
+  ClipFades,
   ClipFraming,
+  ClipLook,
   ClipMask,
   ProjectMetadata,
   RationalTime,
   SafeScalar,
+  TimelineMarker,
 } from '@kator/contracts';
 import {
   captionTrackStyle,
   clipDuckOthers,
+  clipLinkId,
+  clipPlaysEmbeddedAudio,
+  clipSpeed,
+  clipTimelineDuration,
+  clipFades,
   clipFraming,
+  clipLook,
   clipMasks,
   clipToCaptionCue,
   clipVolume,
@@ -25,7 +34,6 @@ import {
   CoreValidationError,
   createRationalTime,
   rationalTimeToSeconds,
-  subtractRationalTime,
   toStageSide,
   type ParsedClip,
   type ParsedFilmDocument,
@@ -75,6 +83,8 @@ export interface MediaItemView {
   readonly container?: 'matroska' | undefined;
   /** Video only: the audio stream that plays, by the file's own index; absent until chosen. */
   readonly audioStreamIndex?: number | undefined;
+  /** Video only: whether the file has sound. Absent when unknown, which counts as yes. */
+  readonly hasAudio?: boolean | undefined;
 }
 
 export interface TimelineTrackView {
@@ -128,10 +138,19 @@ export interface TimelineClipView {
   /** Reframing inside the stage; null or absent shows the whole picture. */
   readonly framing?: ClipFraming | null | undefined;
   readonly masks?: readonly ClipMask[] | undefined;
+  /** How the picture is turned and coloured; absent as recorded. */
+  readonly look?: ClipLook | null | undefined;
+  readonly fades?: ClipFades | null | undefined;
   /** 0-100; absent means 100. */
   readonly volume?: number | undefined;
   /** Level (0-100) the other tracks drop to while this clip plays, or null. */
   readonly duckOthers?: number | null | undefined;
+  /** Playback speed; absent at normal speed. `durationTime` already includes it. */
+  readonly speed?: number | undefined;
+  /** Clips with the same link are edited together. */
+  readonly linkId?: string | undefined;
+  /** False on a video clip whose own sound is turned off. */
+  readonly embeddedAudio?: false | undefined;
 }
 
 /** Read-only view projection derived from server/project state. Never a writable timeline. */
@@ -144,12 +163,26 @@ export interface WorkspaceProjectView {
   readonly media: readonly MediaItemView[];
   readonly tracks: readonly TimelineTrackView[];
   readonly clips: readonly TimelineClipView[];
+  /** Named points on the timeline, in time order. Absent when there are none. */
+  readonly markers?: readonly TimelineMarker[] | undefined;
   /** Stage (output frame) size in pixels from film.html. Absent in older fixtures: 1920×1080. */
   readonly stage?: StageSize | undefined;
   /** "Original": the displayed size of the first video, or first still, rounded to even pixels. */
   readonly originalStage?: StageSize | null | undefined;
   /** Spans that lower the sound of other tracks, the same ones export uses. */
   readonly duckSpans?: readonly DuckSpan[] | undefined;
+}
+
+/** A frame of a video clip to hold on the timeline; see `planFreezeFrame`. */
+export interface FreezeFrameRequest {
+  readonly clipId: string;
+  /** The ID the held picture gets. */
+  readonly newClipId: string;
+  /** Timeline frame to hold. */
+  readonly frame: number;
+  readonly mediaId: string;
+  /** The same frame, in the video's own time. */
+  readonly atSeconds: number;
 }
 
 export interface StageSize {
@@ -282,6 +315,7 @@ export function projectSnapshotToWorkspaceView(input: {
       status: 'ready',
       ...(asset.width > 0 && asset.height > 0 ? { width: asset.width, height: asset.height } : {}),
       ...(asset.container ? { container: asset.container } : {}),
+      ...(asset.hasAudio === undefined ? {} : { hasAudio: asset.hasAudio }),
       ...(asset.selectedAudioStream
         ? { audioStreamIndex: asset.selectedAudioStream.streamIndex }
         : {}),
@@ -324,15 +358,19 @@ export function projectSnapshotToWorkspaceView(input: {
               clip.id);
         const framing = clipFraming(clip);
         const masks = clipMasks(clip);
+        const look = clipLook(clip);
+        const fades = clipFades(clip);
         const volume = clipVolume(clip);
         const duckOthers = clipDuckOthers(clip);
+        const speed = clipSpeed(clip);
+        const linkId = clipLinkId(clip);
         clips.push({
           id: clip.id,
           mediaId: matchedAsset?.assetId ?? clip.sourcePath,
           trackId: track.id,
           label,
           startTime: clip.at,
-          durationTime: subtractRationalTime(clip.sourceOut, clip.sourceIn),
+          durationTime: clipTimelineDuration(clip),
           sourceIn: clip.sourceIn,
           sourceOut: clip.sourceOut,
           sourceDuration: clip.tag === 'img' ? undefined : matchedAsset?.duration,
@@ -357,8 +395,13 @@ export function projectSnapshotToWorkspaceView(input: {
             : {}),
           ...(framing ? { framing } : {}),
           ...(masks.length ? { masks } : {}),
+          ...(look ? { look } : {}),
+          ...(fades ? { fades } : {}),
           ...(volume !== 100 ? { volume } : {}),
           ...(duckOthers !== null ? { duckOthers } : {}),
+          ...(speed !== 1 ? { speed } : {}),
+          ...(linkId ? { linkId } : {}),
+          ...(clipPlaysEmbeddedAudio(clip) ? {} : { embeddedAudio: false as const }),
         });
       }
     }
@@ -388,6 +431,7 @@ export function projectSnapshotToWorkspaceView(input: {
     media,
     tracks,
     clips,
+    ...(document?.markers?.length ? { markers: document.markers } : {}),
     stage: document ? { width: document.width, height: document.height } : DEFAULT_STAGE,
     originalStage,
     ...(document ? { duckSpans: duckSpans(document) } : {}),
@@ -529,10 +573,9 @@ export function createInitialWorkspaceState(
     scriptTable: Boolean(prefs?.scriptTable ?? false),
     mediaSearch: '',
     mediaViewMode: prefs?.mediaViewMode === 'list' ? 'list' : 'grid',
+    // Version history ('review') is opened on request and never restored.
     activeRightTab:
-      prefs?.activeRightTab === 'captions' ||
-      prefs?.activeRightTab === 'transcript' ||
-      prefs?.activeRightTab === 'review'
+      prefs?.activeRightTab === 'captions' || prefs?.activeRightTab === 'transcript'
         ? prefs.activeRightTab
         : 'inspector',
     previewZoom: 'fit',
@@ -955,8 +998,7 @@ export function parseLayoutPrefs(raw: string | null | undefined): Partial<Worksp
     if (
       record.activeRightTab === 'inspector' ||
       record.activeRightTab === 'captions' ||
-      record.activeRightTab === 'transcript' ||
-      record.activeRightTab === 'review'
+      record.activeRightTab === 'transcript'
     ) {
       prefs.activeRightTab = record.activeRightTab;
     }

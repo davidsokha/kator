@@ -8,6 +8,7 @@ import type {
   RationalTime,
   SafeScalar,
   TemplateId,
+  TimelineMarker,
 } from '@kator/contracts';
 import {
   CAPTION_STYLE_ATTR,
@@ -21,14 +22,22 @@ import {
   validateCaptionCues,
   validateCaptionStyle,
 } from './captions.js';
+import { EMBEDDED_AUDIO_ATTR, LINK_ATTR, linkedCommands } from './links.js';
+import { MAX_MARKERS, sortMarkers, validateMarkerName } from './markers.js';
 import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
   DUCK_ATTR,
+  FADES_ATTR,
   FRAMING_ATTR,
+  LOOK_ATTR,
+  clipFades,
+  validateFades,
+  validateLook,
   MASKS_ATTR,
   VOLUME_ATTR,
   validateFraming,
   validateMasks,
+  VOLUME_MAX,
   validatePercent,
 } from './reel.js';
 import {
@@ -39,10 +48,17 @@ import {
   renderTemplateShot,
 } from './templates.js';
 import {
+  SPEED_ATTR,
+  SPEED_DURATION_ATTR,
+  clipSpeed,
+  clipTimelineDuration,
   computeCompositionDuration,
   parseFilmComposition,
   reconstructRationalSeconds,
   serializeFilmComposition,
+  sourceTimeAtOffset,
+  speedDuration,
+  validateSpeed,
   type ParsedClip,
   type ParsedFilmDocument,
   type ParsedTrack,
@@ -84,9 +100,10 @@ function assertExactKeys(
   record: Record<string, unknown>,
   requiredKeys: readonly string[],
   label: string,
+  optionalKeys: readonly string[] = [],
 ): void {
   const keys = Object.keys(record);
-  const allowed = new Set(requiredKeys);
+  const allowed = new Set([...requiredKeys, ...optionalKeys]);
   for (const key of keys) {
     if (!allowed.has(key) || key === '__proto__' || key === 'constructor' || key === 'prototype') {
       throw new CoreValidationError(
@@ -113,6 +130,23 @@ function assertSafeIdentifier(value: unknown, label: string): string {
     );
   }
   return value;
+}
+
+/** Upper bound for a list of clip IDs in one command; a ripple can touch a whole timeline. */
+const MAX_COMMAND_CLIP_IDS = 5000;
+
+function validateClipIdList(value: unknown, label: string): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_COMMAND_CLIP_IDS) {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      `${label} must list between 1 and ${String(MAX_COMMAND_CLIP_IDS)} clips`,
+    );
+  }
+  const ids = value.map((id: unknown) => assertSafeIdentifier(id, label));
+  if (new Set(ids).size !== ids.length) {
+    throw new CoreValidationError('UNSUPPORTED_MUTATION', `${label} names a clip twice`);
+  }
+  return ids;
 }
 
 function assertBoundedToken(value: unknown, label: string): string {
@@ -198,6 +232,22 @@ function validateStageSide(value: unknown, label: string): number {
   return value;
 }
 
+function validateMarker(raw: unknown): TimelineMarker {
+  if (!isPlainRecord(raw)) {
+    throw new CoreValidationError('UNSUPPORTED_MUTATION', 'A marker must be an object');
+  }
+  assertExactKeys(raw, ['markerId', 'at', 'name'], 'marker');
+  const at = validateRationalTimeField(raw['at'], 'marker.at');
+  if (rationalTimeToSeconds(at) < 0) {
+    throw new CoreValidationError('SOURCE_RANGE_OUT_OF_BOUNDS', 'A marker cannot be before zero');
+  }
+  return {
+    markerId: assertSafeIdentifier(raw['markerId'], 'marker.markerId'),
+    at,
+    name: validateMarkerName(raw['name']),
+  };
+}
+
 /** Validates a single discriminated EditCommand at runtime before staging or execution. */
 export function validateEditCommand(raw: unknown): EditCommand {
   if (!isPlainRecord(raw)) {
@@ -213,6 +263,7 @@ export function validateEditCommand(raw: unknown): EditCommand {
       raw,
       ['kind', 'clipId', 'mediaId', 'trackId', 'at', 'sourceIn', 'sourceOut'],
       'insertClip command',
+      ['linkId', 'embeddedAudio'],
     );
     const clipId = assertSafeIdentifier(raw['clipId'], 'insertClip.clipId');
     const mediaId = assertBoundedToken(raw['mediaId'], 'insertClip.mediaId');
@@ -226,7 +277,26 @@ export function validateEditCommand(raw: unknown): EditCommand {
         'SOURCE_RANGE_OUT_OF_BOUNDS',
         'Insertion position cannot be negative',
       );
-    return { kind, clipId, mediaId, trackId, at, sourceIn, sourceOut };
+    const embeddedAudio = raw['embeddedAudio'];
+    if (embeddedAudio !== undefined && embeddedAudio !== false) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'insertClip.embeddedAudio can only be false',
+      );
+    }
+    return {
+      kind,
+      clipId,
+      mediaId,
+      trackId,
+      at,
+      sourceIn,
+      sourceOut,
+      ...(raw['linkId'] === undefined
+        ? {}
+        : { linkId: assertSafeIdentifier(raw['linkId'], 'insertClip.linkId') }),
+      ...(embeddedAudio === false ? { embeddedAudio } : {}),
+    };
   }
   if (kind === 'trim') {
     assertExactKeys(raw, ['kind', 'clipId', 'sourceIn', 'sourceOut'], 'trim command');
@@ -409,6 +479,21 @@ export function validateEditCommand(raw: unknown): EditCommand {
     );
     return { kind: 'setOverride', clipId, elementId, property, value };
   }
+  if (kind === 'setMarkers') {
+    assertExactKeys(raw, ['kind', 'markers'], 'setMarkers command');
+    const markers = raw['markers'];
+    if (!Array.isArray(markers) || !markers.length || markers.length > MAX_MARKERS) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `setMarkers must list between 1 and ${String(MAX_MARKERS)} markers`,
+      );
+    }
+    return { kind, markers: markers.map(validateMarker) };
+  }
+  if (kind === 'removeMarker') {
+    assertExactKeys(raw, ['kind', 'markerId'], 'removeMarker command');
+    return { kind, markerId: assertSafeIdentifier(raw['markerId'], 'removeMarker.markerId') };
+  }
   if (kind === 'addTrack') {
     assertExactKeys(raw, ['kind', 'trackId', 'trackKind'], 'addTrack command');
     const trackId = assertSafeIdentifier(raw['trackId'], 'addTrack.trackId');
@@ -450,14 +535,75 @@ export function validateEditCommand(raw: unknown): EditCommand {
       masks: validateMasks(raw['masks']),
     };
   }
+  if (kind === 'setClipLook') {
+    assertExactKeys(raw, ['kind', 'clipId', 'look'], 'setClipLook command');
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setClipLook.clipId'),
+      look: validateLook(raw['look']),
+    };
+  }
+  if (kind === 'setClipFades') {
+    assertExactKeys(raw, ['kind', 'clipId', 'fades'], 'setClipFades command');
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setClipFades.clipId'),
+      fades: validateFades(raw['fades']),
+    };
+  }
   if (kind === 'setClipAudio') {
     assertExactKeys(raw, ['kind', 'clipId', 'volume', 'duckOthers'], 'setClipAudio command');
     const duck = raw['duckOthers'];
     return {
       kind,
       clipId: assertSafeIdentifier(raw['clipId'], 'setClipAudio.clipId'),
-      volume: validatePercent(raw['volume'], 'setClipAudio.volume'),
+      volume: validatePercent(raw['volume'], 'setClipAudio.volume', VOLUME_MAX),
       duckOthers: duck === null ? null : validatePercent(duck, 'setClipAudio.duckOthers'),
+    };
+  }
+  if (kind === 'setSpeed') {
+    assertExactKeys(raw, ['kind', 'clipId', 'speed'], 'setSpeed command', ['duration']);
+    const clipId = assertSafeIdentifier(raw['clipId'], 'setSpeed.clipId');
+    const speed = validateSpeed(raw['speed']);
+    if (raw['duration'] === undefined) return { kind, clipId, speed };
+    const duration = validateRationalTimeField(raw['duration'], 'setSpeed.duration');
+    if (rationalTimeToSeconds(duration) <= 0) {
+      throw new CoreValidationError(
+        'SOURCE_RANGE_OUT_OF_BOUNDS',
+        'setSpeed.duration must be positive',
+      );
+    }
+    return { kind, clipId, speed, duration };
+  }
+  if (kind === 'setLink') {
+    assertExactKeys(raw, ['kind', 'clipIds', 'linkId'], 'setLink command');
+    return {
+      kind,
+      clipIds: validateClipIdList(raw['clipIds'], 'setLink.clipIds'),
+      linkId: raw['linkId'] === null ? null : assertSafeIdentifier(raw['linkId'], 'setLink.linkId'),
+    };
+  }
+  if (kind === 'setEmbeddedAudio') {
+    assertExactKeys(raw, ['kind', 'clipId', 'enabled'], 'setEmbeddedAudio command');
+    const enabled = raw['enabled'];
+    if (typeof enabled !== 'boolean') {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'setEmbeddedAudio.enabled must be a boolean',
+      );
+    }
+    return {
+      kind,
+      clipId: assertSafeIdentifier(raw['clipId'], 'setEmbeddedAudio.clipId'),
+      enabled,
+    };
+  }
+  if (kind === 'shiftClips') {
+    assertExactKeys(raw, ['kind', 'clipIds', 'delta'], 'shiftClips command');
+    return {
+      kind,
+      clipIds: validateClipIdList(raw['clipIds'], 'shiftClips.clipIds'),
+      delta: validateRationalTimeField(raw['delta'], 'shiftClips.delta'),
     };
   }
   if (kind === 'setCaptions') {
@@ -653,10 +799,35 @@ function updateClipRecord(
   };
 }
 
+/** The clip's attributes with these fades instead of its own. */
+function withFades(
+  attrs: Readonly<Record<string, string | true>>,
+  inMs: number,
+  outMs: number,
+): Record<string, string | true> {
+  const { [FADES_ATTR]: _fades, ...rest } = attrs;
+  const fades = validateFades({ inMs, outMs });
+  return fades ? { ...rest, [FADES_ATTR]: canonicalJson(fades) } : rest;
+}
+
 /** Clip attributes that must match for a join; identity and timing are compared separately. */
 function joinComparableAttrs(clip: ParsedClip): Record<string, string | true> {
   const { id: _id, src: _src, at: _at, disabled: _disabled, ...rest } = clip.attrs;
-  return rest;
+  // A split piece may be linked to another clip than its first half, and has its own length.
+  // Each piece keeps the fade at its own outer end; see `split`.
+  const {
+    [LINK_ATTR]: _link,
+    [SPEED_DURATION_ATTR]: _duration,
+    [FADES_ATTR]: _fades,
+    ...comparable
+  } = rest;
+  return comparable;
+}
+
+/** The nearest whole millisecond, the same distance for a time and its opposite. */
+function wholeMs(time: RationalTime): number {
+  const seconds = rationalTimeToSeconds(time);
+  return Math.sign(seconds) * Math.round(Math.abs(seconds) * 1000);
 }
 
 function requireTrack(tracks: readonly MutableTrack[], trackId: string): MutableTrack {
@@ -742,7 +913,24 @@ function applySingleCommand(
   shotFiles: Record<string, string>,
   affected: Set<string>,
   stage: { width: number; height: number },
+  markers: Map<string, TimelineMarker>,
 ): void {
+  if (cmd.kind === 'setMarkers') {
+    for (const marker of cmd.markers) markers.set(marker.markerId, marker);
+    if (markers.size > MAX_MARKERS) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `A project can hold at most ${String(MAX_MARKERS)} markers`,
+      );
+    }
+    return;
+  }
+  if (cmd.kind === 'removeMarker') {
+    if (!markers.delete(cmd.markerId)) {
+      throw new CoreValidationError('UNSUPPORTED_MUTATION', `Unknown marker "${cmd.markerId}"`);
+    }
+    return;
+  }
   if (cmd.kind === 'setStage') {
     stage.width = cmd.width;
     stage.height = cmd.height;
@@ -797,12 +985,97 @@ function applySingleCommand(
     affected.add(cmd.clipId);
     return;
   }
+  if (cmd.kind === 'setClipLook') {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipLook', ['video', 'img'], {
+      [LOOK_ATTR]: cmd.look ? canonicalJson(cmd.look) : null,
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setClipFades') {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setClipFades', ['video', 'img', 'audio'], {
+      [FADES_ATTR]: cmd.fades ? canonicalJson(cmd.fades) : null,
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
   if (cmd.kind === 'setClipAudio') {
     setClipAttrs(tracks, metadata, cmd.clipId, 'setClipAudio', ['video', 'audio'], {
       [VOLUME_ATTR]: cmd.volume === 100 ? null : String(cmd.volume),
       [DUCK_ATTR]: cmd.duckOthers === null ? null : String(cmd.duckOthers),
     });
     affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setSpeed') {
+    const loc = findClipLocation(tracks, cmd.clipId);
+    if (!loc) throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${cmd.clipId}"`);
+    const { sourceIn, sourceOut } = loc.clip;
+    const timebase = metadata.defaultTimebase;
+    let timelineDuration: RationalTime | undefined;
+    if (cmd.speed !== 1) {
+      const exact = speedDuration(sourceIn, sourceOut, cmd.speed, timebase);
+      const difference = cmd.duration
+        ? Math.abs(rationalTimeToSeconds(cmd.duration) - rationalTimeToSeconds(exact))
+        : 0;
+      if (difference > (1.01 * timebase.rateDenominator) / timebase.rateNumerator) {
+        throw new CoreValidationError(
+          'SOURCE_RANGE_OUT_OF_BOUNDS',
+          `The duration given for clip "${cmd.clipId}" does not match its speed`,
+        );
+      }
+      timelineDuration = cmd.duration ?? exact;
+    }
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setSpeed', ['video', 'audio'], {
+      [SPEED_ATTR]: cmd.speed === 1 ? null : String(cmd.speed),
+    });
+    loc.track.clips[loc.clipIndex] = updateClipRecord(loc.track.clips[loc.clipIndex]!, {
+      timelineDuration,
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'setLink') {
+    for (const clipId of cmd.clipIds) {
+      setClipAttrs(tracks, metadata, clipId, 'setLink', ['video', 'img', 'audio'], {
+        [LINK_ATTR]: cmd.linkId,
+      });
+      affected.add(clipId);
+    }
+    return;
+  }
+  if (cmd.kind === 'setEmbeddedAudio') {
+    setClipAttrs(tracks, metadata, cmd.clipId, 'setEmbeddedAudio', ['video'], {
+      [EMBEDDED_AUDIO_ATTR]: cmd.enabled ? null : 'off',
+    });
+    affected.add(cmd.clipId);
+    return;
+  }
+  if (cmd.kind === 'shiftClips') {
+    const wanted = new Set(cmd.clipIds);
+    for (const track of tracks) {
+      track.clips.forEach((clip, index) => {
+        if (!wanted.delete(clip.id)) return;
+        assertNotLocked(metadata, track, clip.id, 'move');
+        // Captions are timed in whole milliseconds. Rounding the distance, and not the result, lets
+        // the opposite shift bring them back exactly.
+        const at = isCaptionClip(clip)
+          ? createRationalTime(wholeMs(clip.at) + wholeMs(cmd.delta), 1000, 1)
+          : addRationalTime(clip.at, cmd.delta);
+        if (rationalTimeToSeconds(at) < 0) {
+          throw new CoreValidationError(
+            'SOURCE_RANGE_OUT_OF_BOUNDS',
+            `Clip "${clip.id}" cannot start before the timeline`,
+          );
+        }
+        track.clips[index] = updateClipRecord(clip, { at });
+        affected.add(clip.id);
+      });
+    }
+    const [missing] = wanted;
+    if (missing !== undefined) {
+      throw new CoreValidationError('MISSING_ASSET', `Unknown clip "${missing}"`);
+    }
     return;
   }
   if (cmd.kind === 'setCaptionStyle') {
@@ -925,12 +1198,19 @@ function applySingleCommand(
     assertClipSourceBounds(persistedIn, persistedOut, asset);
     const kind = inferMediaKind(asset.codec, asset.aliasPath);
     const trackKind = inferTrackKind(track.id, track.clips[0]?.tag);
-    if ((kind === 'audio' ? 'audio' : 'video') !== trackKind)
+    // A video on an audio track plays only its sound.
+    const soundOnly = kind === 'video' && trackKind === 'audio';
+    if (!soundOnly && (kind === 'audio' ? 'audio' : 'video') !== trackKind)
       throw new CoreValidationError(
         'UNSUPPORTED_MUTATION',
         'Media is incompatible with the target track',
       );
-    const tag = kind === 'image' ? 'img' : kind;
+    const tag = soundOnly ? 'audio' : kind === 'image' ? 'img' : kind;
+    if (cmd.embeddedAudio === false && tag !== 'video')
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        'Only a video clip has its own sound to turn off',
+      );
     track.clips.push({
       id: cmd.clipId,
       tag,
@@ -940,7 +1220,10 @@ function applySingleCommand(
       sourceOut: cmd.sourceOut,
       at: cmd.at,
       disabled: false,
-      attrs: {},
+      attrs: {
+        ...(cmd.linkId ? { [LINK_ATTR]: cmd.linkId } : {}),
+        ...(cmd.embeddedAudio === false ? { [EMBEDDED_AUDIO_ATTR]: 'off' } : {}),
+      },
     });
     affected.add(cmd.clipId);
     return;
@@ -967,6 +1250,16 @@ function applySingleCommand(
     loc.track.clips[loc.clipIndex] = updateClipRecord(loc.clip, {
       sourceIn: cmd.sourceIn,
       sourceOut: cmd.sourceOut,
+      ...(loc.clip.timelineDuration
+        ? {
+            timelineDuration: speedDuration(
+              cmd.sourceIn,
+              cmd.sourceOut,
+              clipSpeed(loc.clip),
+              metadata.defaultTimebase,
+            ),
+          }
+        : {}),
     });
     affected.add(cmd.clipId);
     return;
@@ -986,7 +1279,7 @@ function applySingleCommand(
     assertNotLocked(metadata, loc.track, cmd.clipId, 'split');
 
     const offsetIntoClip = subtractRationalTime(cmd.at, loc.clip.at);
-    const clipDuration = subtractRationalTime(loc.clip.sourceOut, loc.clip.sourceIn);
+    const clipDuration = clipTimelineDuration(loc.clip);
     const zero = createRationalTime('0', cmd.at.rateNumerator, cmd.at.rateDenominator);
     if (
       compareRationalTime(offsetIntoClip, zero) <= 0 ||
@@ -998,12 +1291,37 @@ function applySingleCommand(
       );
     }
 
-    const splitSourceTime = addRationalTime(loc.clip.sourceIn, offsetIntoClip);
-    const firstHalf = updateClipRecord(loc.clip, { sourceOut: splitSourceTime });
+    const splitSourceTime = sourceTimeAtOffset(
+      loc.clip.sourceIn,
+      offsetIntoClip,
+      clipSpeed(loc.clip),
+      metadata.defaultTimebase,
+    );
+    if (
+      compareRationalTime(splitSourceTime, loc.clip.sourceIn) <= 0 ||
+      compareRationalTime(splitSourceTime, loc.clip.sourceOut) >= 0
+    ) {
+      throw new CoreValidationError(
+        'SOURCE_RANGE_OUT_OF_BOUNDS',
+        `Split point for clip "${cmd.clipId}" leaves a piece without source`,
+      );
+    }
+    const sped = loc.clip.timelineDuration !== undefined;
+    // The cut itself plays straight through: the fades stay at the outer ends.
+    const fades = clipFades(loc.clip);
+    const firstHalf = updateClipRecord(loc.clip, {
+      sourceOut: splitSourceTime,
+      attrs: withFades(loc.clip.attrs, fades?.inMs ?? 0, 0),
+      ...(sped ? { timelineDuration: offsetIntoClip } : {}),
+    });
+    // The new piece is linked to nothing until its own partner exists; see `setLink`.
+    const { [LINK_ATTR]: _link, ...secondAttrs } = loc.clip.attrs;
     const secondHalf = updateClipRecord(loc.clip, {
       id: cmd.newClipId,
       sourceIn: splitSourceTime,
       at: cmd.at,
+      attrs: withFades(secondAttrs, 0, fades?.outMs ?? 0),
+      ...(sped ? { timelineDuration: subtractRationalTime(clipDuration, offsetIntoClip) } : {}),
     });
     loc.track.clips.splice(loc.clipIndex, 1, firstHalf, secondHalf);
     affected.add(cmd.clipId);
@@ -1032,8 +1350,12 @@ function applySingleCommand(
     }
     const a = first.clip;
     const b = second.clip;
-    const firstEnd = addRationalTime(a.at, subtractRationalTime(a.sourceOut, a.sourceIn));
+    const firstEnd = addRationalTime(a.at, clipTimelineDuration(a));
+    const firstFades = clipFades(a);
+    const secondFades = clipFades(b);
     const continuous =
+      !firstFades?.outMs &&
+      !secondFades?.inMs &&
       first.track.id === second.track.id &&
       a.tag === b.tag &&
       a.sourcePath === b.sourcePath &&
@@ -1047,7 +1369,13 @@ function applySingleCommand(
         `Clips "${cmd.clipId}" and "${cmd.nextClipId}" are not continuous pieces of one clip`,
       );
     }
-    first.track.clips[first.clipIndex] = updateClipRecord(a, { sourceOut: b.sourceOut });
+    first.track.clips[first.clipIndex] = updateClipRecord(a, {
+      sourceOut: b.sourceOut,
+      attrs: withFades(a.attrs, firstFades?.inMs ?? 0, secondFades?.outMs ?? 0),
+      ...(a.timelineDuration
+        ? { timelineDuration: addRationalTime(a.timelineDuration, clipTimelineDuration(b)) }
+        : {}),
+    });
     const removeIndex = first.track.clips.findIndex((c) => c.id === cmd.nextClipId);
     first.track.clips.splice(removeIndex, 1);
     affected.add(cmd.clipId);
@@ -1241,8 +1569,24 @@ export function validateAndCompileEditBatch(input: {
   }
 
   const stage = { width: parsed.width, height: parsed.height };
+  const markers = new Map((parsed.markers ?? []).map((marker) => [marker.markerId, marker]));
+  // People see and send every clip an edit touches. An agent names one clip, so the clips linked
+  // to it follow here; otherwise a trimmed picture would lose its sound.
+  const explicit = new Set(
+    request.commands.flatMap((cmd) => ('clipId' in cmd ? [`${cmd.kind}:${cmd.clipId}`] : [])),
+  );
+  const reservedIds = new Set(
+    request.commands.flatMap((cmd) =>
+      cmd.kind === 'split' ? [cmd.newClipId] : 'clipId' in cmd ? [cmd.clipId] : [],
+    ),
+  );
   for (const cmd of request.commands) {
-    applySingleCommand(mutableTracks, metadata, cmd, shotFiles, affected, stage);
+    const linked =
+      request.actor === 'agent' ? linkedCommands(mutableTracks, cmd, explicit, reservedIds) : [];
+    applySingleCommand(mutableTracks, metadata, cmd, shotFiles, affected, stage, markers);
+    for (const extra of linked) {
+      applySingleCommand(mutableTracks, metadata, extra, shotFiles, affected, stage, markers);
+    }
   }
 
   const nextTracks: ParsedTrack[] = mutableTracks.map((t) => ({
@@ -1256,6 +1600,7 @@ export function validateAndCompileEditBatch(input: {
     height: stage.height,
     timebase: parsed.timebase,
     tracks: nextTracks,
+    ...(markers.size ? { markers: sortMarkers([...markers.values()]) } : {}),
   };
 
   const nextHtml = serializeFilmComposition(nextDoc);

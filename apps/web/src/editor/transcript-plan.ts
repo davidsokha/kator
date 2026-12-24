@@ -53,6 +53,7 @@ export function transcriptPlacements(
         sourceIn,
         sourceOut: clip.sourceOut ?? addRationalTime(sourceIn, clip.durationTime),
         at: clip.startTime,
+        ...(clip.speed ? { speed: clip.speed } : {}),
         label: clip.label,
         startSeconds: rationalTimeToSeconds(clip.startTime),
       };

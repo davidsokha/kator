@@ -157,7 +157,7 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   await page.getByLabel('Project name').fill('ភាគ ១');
   await shot(page, '01-start');
   await page.getByRole('button', { name: 'Create project' }).click();
-  await expect(page.getByText('The timeline is empty')).toBeVisible();
+  await expect(page.getByText('Timeline is empty')).toBeVisible();
   await shot(page, '02-empty');
 
   const settingsTrigger = page.getByRole('button', { name: 'Settings', exact: true });
@@ -170,7 +170,7 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
     'aria-current',
     'page',
   );
-  await expect(preferences.getByText('Connections')).toBeVisible();
+  await expect(preferences.getByText('Preferences')).toBeVisible();
   await expect(preferences.getByText('Agents')).toBeVisible();
   await expect(
     settings.getByRole('navigation', { name: 'Resources' }).getByRole('link', { name: 'GitHub' }),
@@ -183,11 +183,12 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   ).toBeLessThan(36);
   await expect(settings).toHaveCSS('border-radius', '16px');
   const settingsClose = settings.getByRole('button', { name: 'Close' });
-  await expect(settingsClose).toHaveCSS('width', '36px');
-  await expect(settingsClose).toHaveCSS('height', '36px');
+  await expect(settingsClose).toHaveCSS('width', '32px');
+  await expect(settingsClose).toHaveCSS('height', '32px');
   await expect(settingsClose).toHaveCSS('border-radius', '50%');
-  await expect(settingsSearch).toHaveCSS('height', '40px');
-  await expect(settingsSearch).toHaveCSS(
+  await expect(settingsSearch).toHaveCSS('height', '28px');
+  // The field has its own fill, so it reads as a field on the rail.
+  await expect(settingsSearch).not.toHaveCSS(
     'background-color',
     await settings
       .locator('.kator-settings__sidebar')
@@ -244,9 +245,11 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   }
   await importer.getByRole('button', { name: 'Import 2 files' }).click();
   await expect(importer).toBeHidden();
-  const first = page.getByRole('button', { name: /^Episode 1 on / });
+  // Each picture has its sound beside it on a track of its own.
+  await expect(page.getByRole('button', { name: /^Episode 1 on a/ })).toBeVisible();
+  const first = page.getByRole('button', { name: /^Episode 1 on v1/ });
   await expect(first).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Episode 2 on / })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Episode 2 on v1/ })).toBeVisible();
   await saved(page);
 
   // Reframe to 9:16, on both clips, then nudge the picture by dragging it.
@@ -256,9 +259,11 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   await page.getByRole('button', { name: 'Use on the other clip on this track' }).click();
   await saved(page);
   const transform = page.locator('.kator-transform');
+  const across = page.getByLabel('Left–right, exact value');
+  const filled = await across.inputValue();
   await drag(page, transform, 40, 0);
   await saved(page);
-  await expect(page.getByLabel('Left–right, exact value')).not.toHaveValue('0.0');
+  await expect(across).not.toHaveValue(filled);
 
   // Cover the burned-in subtitles.
   const coveredAreas = page.getByRole('button', { name: 'Covered areas' });
@@ -282,7 +287,7 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
     ),
   ]);
   expect(fonts).toHaveLength(1);
-  await page.getByRole('tab', { name: 'Subtitles' }).click();
+  await page.getByRole('button', { name: 'Subtitles', exact: true }).click();
   await page.getByLabel('Subtitle file').setInputFiles(path.join(root, 'media/Drama/khmer.srt'));
   await expect(page.getByLabel('Subtitle 2 text')).toHaveValue('ខ្ញុំស្រឡាញ់ប្រទេសកម្ពុជា');
   await saved(page);
@@ -305,18 +310,20 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   await saved(page);
 
   // The same subtitles as a wide table: name the speaker, then hear one line on its own.
-  // The button shares the tabs' row at the panel's normal width.
+  // The button is in the panel's header.
   const tableButton = await page.getByRole('button', { name: 'Table' }).boundingBox();
-  const subtitlesTab = await page.getByRole('tab', { name: 'Subtitles' }).boundingBox();
-  expect(tableButton!.y).toBeLessThan(subtitlesTab!.y + subtitlesTab!.height / 2);
+  const subtitlesTitle = await page
+    .getByRole('heading', { name: 'Subtitles', exact: true })
+    .boundingBox();
+  expect(tableButton!.y).toBeLessThan(subtitlesTitle!.y + subtitlesTitle!.height);
   await page.getByRole('button', { name: 'Table' }).click();
   const stylePanel = page.locator('.kator-captions__style');
-  await stylePanel.getByRole('button', { name: 'Style' }).click();
+  await page.getByRole('button', { name: 'Style', exact: true }).click();
   const [styleBounds, tableBounds] = await Promise.all([
     stylePanel.boundingBox(),
     page.locator('.kator-captions').boundingBox(),
   ]);
-  expect(styleBounds!.width).toBeLessThan(tableBounds!.width);
+  expect(styleBounds!.width).toBeLessThanOrEqual(tableBounds!.width);
   await page.getByLabel('Subtitle 1 speaker').fill('Yan');
   await page.getByLabel('Subtitle 1 speaker').press('Enter');
   await expect(page.getByLabel('Subtitle 2 speaker')).toBeFocused();
@@ -418,7 +425,7 @@ test('makes a Khmer Reel from a widescreen episode without leaving the editor', 
   await projects.getByLabel('Project name').fill('Second');
   await projects.getByRole('button', { name: 'Create project' }).click();
   await expect(projects).toBeHidden();
-  await expect(page.getByText('The timeline is empty')).toBeVisible();
+  await expect(page.getByText('Timeline is empty')).toBeVisible();
   await expect(page.locator('.kator-preview-timecode')).toHaveText('00:00:00.000');
   await switchProject();
   await expect(projects.getByRole('button', { name: /ភាគ ១/ })).toBeVisible();

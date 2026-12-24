@@ -163,7 +163,8 @@
   flex-shrink: 0;
 }
 
-.kator-sidebar-trigger {
+.kator-sidebar-trigger,
+.kator-history-trigger {
   position: relative;
 }
 
@@ -172,7 +173,8 @@
   color: var(--kator-text-primary);
 }
 
-.kator-sidebar-trigger__busy {
+.kator-sidebar-trigger__busy,
+.kator-history-trigger__dot {
   position: absolute;
   inset-block-start: var(--kator-space-1);
   inset-inline-end: var(--kator-space-1);
@@ -338,6 +340,233 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+/* The timeline's monitor keeps its state while a source is shown in its place. */
+.kator-timeline-monitor {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.kator-timeline-monitor[hidden] {
+  display: none;
+}
+
+.kator-source-monitor {
+  min-height: 0;
+  outline: none;
+}
+
+.kator-source-monitor__header {
+  display: flex;
+  align-items: center;
+  gap: var(--kator-space-2);
+  padding: var(--kator-space-2) var(--kator-space-3);
+  background-color: var(--kator-surface-elevated);
+}
+
+.kator-source-monitor__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kator-source-monitor__insert {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.kator-source-monitor__picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--kator-space-2);
+}
+
+.kator-source-monitor__picture > video,
+.kator-source-monitor__picture > img {
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.kator-source-monitor__seek {
+  margin: var(--kator-space-2) var(--kator-space-3) 0;
+}
+
+.kator-align-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--kator-space-2);
+}
+
+.kator-align-controls__row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+/* Three buttons read as one bar, like the number fields below them. */
+.kator-align-controls__row > .kator-btn {
+  width: 100%;
+  border-radius: 0;
+}
+
+.kator-align-controls__row > .kator-btn:first-child {
+  border-start-start-radius: var(--kator-radius-md);
+  border-end-start-radius: var(--kator-radius-md);
+}
+
+.kator-align-controls__row > .kator-btn:last-child {
+  border-start-end-radius: var(--kator-radius-md);
+  border-end-end-radius: var(--kator-radius-md);
+}
+
+/* The part of the source a clip plays, within the whole source. */
+.kator-source-part {
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--kator-radius-sm);
+  background-color: var(--kator-surface-control);
+}
+
+.kator-source-part > span {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  background-color: var(--kator-accent);
+}
+
+.kator-look-turns {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--kator-space-1);
+}
+
+/* A fade darkens the corner of the clip that it takes away. */
+.kator-timeline-clip__fade {
+  position: absolute;
+  /* Below the clip's name. */
+  inset-block: 16px 0;
+  z-index: 1;
+  background-color: color-mix(in srgb, var(--kator-surface-base) 65%, transparent);
+  pointer-events: none;
+}
+
+.kator-timeline-clip__fade-handle {
+  position: absolute;
+  top: 18px;
+  z-index: 4;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--kator-surface-base);
+  border-radius: 50%;
+  background-color: var(--kator-text-primary);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+/* A larger area to grab than the dot itself. */
+.kator-timeline-clip__fade-handle::before {
+  position: absolute;
+  inset: -6px;
+  content: '';
+}
+
+.kator-timeline-clip__fade-handle--in {
+  transform: translateX(-50%);
+}
+
+.kator-timeline-clip__fade-handle--out {
+  transform: translateX(50%);
+}
+
+.kator-timeline-clip__fade-value {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  padding: 0 var(--kator-space-1);
+  border-radius: var(--kator-radius-sm);
+  background-color: var(--kator-surface-base);
+  color: var(--kator-text-primary);
+  font-size: var(--kator-size-small);
+  transform: translateX(-50%);
+}
+
+.kator-shortcuts {
+  columns: 2 280px;
+  column-gap: var(--kator-space-6);
+}
+
+.kator-shortcuts section {
+  margin-bottom: var(--kator-space-4);
+  break-inside: avoid;
+}
+
+.kator-shortcuts h4 {
+  margin: 0;
+}
+
+.kator-shortcuts dl {
+  margin: var(--kator-space-1) 0 0;
+}
+
+.kator-shortcuts__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--kator-space-3);
+  padding-block: var(--kator-space-1);
+}
+
+.kator-shortcuts__row dd {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--kator-space-1);
+  margin: 0;
+}
+
+.kator-shortcuts kbd {
+  padding: 0 var(--kator-space-1);
+  border: 1px solid var(--kator-border-subtle);
+  border-radius: var(--kator-radius-sm);
+  background-color: var(--kator-surface-hover);
+  font: inherit;
+  font-size: var(--kator-size-small);
+}
+
+.kator-timeline-clip__fade--in {
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+
+.kator-timeline-clip__fade--out {
+  right: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+
+/* The marked part of the source, under the position slider. */
+.kator-source-monitor__range {
+  position: relative;
+  height: 3px;
+  margin: 0 var(--kator-space-3);
+}
+
+.kator-source-monitor__range > span {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  border-radius: 999px;
+  background-color: var(--kator-text-primary);
 }
 
 /* Asset library (left column) */
@@ -862,6 +1091,22 @@
   object-fit: contain;
   display: block;
   background-color: var(--kator-stage-canvas);
+}
+
+.kator-preview-group {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.kator-preview-group > .kator-preview-video {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+
+.kator-preview-group > .kator-preview-video--standby {
+  pointer-events: none;
 }
 
 .kator-preview-video--image {
@@ -1466,6 +1711,10 @@
   color: var(--kator-text-muted);
 }
 
+.kator-timeline-clip__speed {
+  font-size: var(--kator-size-small);
+}
+
 .kator-track-flag--warning {
   color: var(--kator-status-warning);
 }
@@ -1657,6 +1906,10 @@
   border-color: var(--kator-accent);
   box-shadow: inset 0 0 0 1px var(--kator-accent);
   z-index: 1;
+}
+
+.kator-timeline-clip[data-linked-selected='true'] {
+  border-color: color-mix(in srgb, var(--kator-accent) 60%, transparent);
 }
 
 .kator-timeline-clip[data-proposal-diff='added'] {
@@ -3323,18 +3576,6 @@
   font-size: var(--kator-size-base);
 }
 
-/* Right panel: tabs and the active tab's own actions share one bar. */
-.kator-right-panel__bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--kator-space-2);
-  padding: var(--kator-space-2);
-  border-bottom: 1px solid var(--kator-border-subtle);
-  container: right-bar / inline-size;
-}
-
 .kator-checkpoints {
   display: flex;
   flex-direction: column;
@@ -3393,92 +3634,6 @@
   padding: 0 var(--kator-space-2);
   font-size: var(--kator-size-small);
   color: var(--kator-text-muted);
-}
-
-/* At the panel's usual width the tabs leave room for the icon only; its name stays for tooltips. */
-@container right-bar (max-width: 340px) {
-  .kator-right-panel__table {
-    width: 28px;
-    margin-left: -4px;
-    padding: 0;
-  }
-
-  .kator-right-panel__table span {
-    display: none;
-  }
-}
-
-.kator-right-panel__bar .kator-tabs {
-  gap: var(--kator-space-1);
-  padding: var(--kator-space-1);
-  min-width: 0;
-  border-bottom: none;
-  border-radius: var(--kator-radius-lg);
-  background-color: var(--kator-surface-subtle);
-}
-
-.kator-right-panel__bar .kator-tab {
-  min-height: 24px;
-  padding: 0 var(--kator-space-2);
-  gap: var(--kator-space-1);
-  white-space: nowrap;
-}
-
-.kator-right-panel__bar .kator-tab[aria-selected='true'] {
-  background-color: var(--kator-surface-active);
-}
-
-/* With the three original tabs, below 270px they keep their words and drop their icons. */
-@container right-bar (max-width: 270px) {
-  .kator-right-panel__bar:not(:has(.kator-tab:nth-child(4))) .kator-tab svg {
-    display: none;
-  }
-}
-
-/*
- * Four tabs (Inspector, Subtitles, Transcript, Review) need about 300px with their words and
- * more with icons. The panel can be dragged from 240px to 480px wide, so the strip adapts instead
- * of cutting a tab off: icons and words down to 380px, then words alone (with tighter padding
- * below 340px, so the Table button still fits beside them), then icons alone below 290px. The
- * words stay in the accessible name, and each tab has a title.
- */
-@container right-bar (max-width: 380px) {
-  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab svg {
-    display: none;
-  }
-}
-
-@container right-bar (max-width: 340px) {
-  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab {
-    padding: 0 4px;
-  }
-}
-
-@container right-bar (max-width: 290px) {
-  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab {
-    position: relative;
-  }
-
-  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab svg {
-    display: inline-block;
-  }
-
-  .kator-right-panel__bar:has(.kator-tab:nth-child(4)) .kator-tab > span:not(.kator-tab__dot) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-
-.kator-right-panel__actions {
-  display: inline-flex;
-  margin-left: auto;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
 }
 
 /* Agent: its own full-height column, beside the workspace rather than inside another panel. */
@@ -3617,6 +3772,7 @@
   border-bottom: 1px solid var(--kator-border-subtle);
   background-color: var(--kator-surface-elevated);
   contain: layout style;
+  container: timeline-toolbar / inline-size;
 }
 
 .kator-timeline-toolbar__group {
@@ -3626,9 +3782,20 @@
   min-width: 0;
 }
 
-/* The zoom controls never clip; the clip summary gives way first. */
-.kator-timeline-toolbar__group:last-child {
+/* The panel and zoom controls never clip; the clip summary gives way first. */
+.kator-timeline-toolbar__group:first-of-type {
+  flex: 1 1 0;
+}
+
+.kator-timeline-toolbar__group:not(:first-of-type) {
   flex-shrink: 0;
+}
+
+/* In a narrow toolbar the zoom slider leaves its two buttons. */
+@container timeline-toolbar (max-width: 700px) {
+  .kator-timeline-toolbar .kator-timeline-zoom-slider {
+    display: none;
+  }
 }
 
 .kator-timeline-toolbar__summary {
@@ -3669,8 +3836,12 @@
 .kator-settings-dialog {
   --kator-settings-rail: var(--kator-surface-subtle);
   --kator-settings-active-page: var(--kator-surface-active);
-  width: min(1040px, calc(100vw - 48px));
-  height: min(740px, calc(100dvh - 48px));
+  --kator-settings-edge: var(--kator-space-6);
+  /* Fills the height under the title bar. The side gaps grow with the window. */
+  --kator-settings-side: clamp(var(--kator-settings-edge), calc((100vw - 900px) / 4), 320px);
+  width: calc(100vw - 2 * var(--kator-settings-side));
+  height: calc(100dvh - var(--kator-header-height, 0px) - 2 * var(--kator-settings-edge));
+  max-height: none;
 }
 
 :root[data-theme='light'] .kator-settings-dialog {
@@ -3822,7 +3993,7 @@
   flex-direction: column;
   gap: var(--kator-space-5);
   width: 100%;
-  max-width: 720px;
+  max-width: 960px;
   margin-inline: auto;
   animation: kator-section-in var(--kator-duration-fast) var(--kator-ease-standard);
 }
@@ -4080,6 +4251,10 @@
 }
 
 @media (max-width: 560px) {
+  .kator-settings-dialog {
+    --kator-settings-edge: var(--kator-space-4);
+  }
+
   .kator-settings {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
@@ -4557,4 +4732,37 @@
   display: grid;
   place-items: center;
   min-height: 100vh;
+}
+
+/* Timeline markers: flags in the lower half of the ruler, so the playhead's
+   handle never covers the marker it stands on. */
+.kator-timeline-marker {
+  position: absolute;
+  top: 13px;
+  z-index: 3;
+  transform: translateX(-3px);
+}
+
+.kator-timeline-marker .kator-btn.kator-timeline-marker__flag {
+  width: 16px;
+  min-width: 0;
+  height: 15px;
+  min-height: 0;
+  padding: 0;
+  color: var(--kator-status-warning);
+}
+
+.kator-timeline-marker__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+}
+
+.kator-timeline-marker__actions {
+  display: flex;
+  justify-content: space-between;
+}
+
+.kator-preview-rate {
+  color: var(--kator-accent);
 }

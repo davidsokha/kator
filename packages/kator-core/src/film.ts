@@ -1,4 +1,5 @@
-import type { RationalTime } from '@kator/contracts';
+import type { RationalTime, TimelineMarker } from '@kator/contracts';
+import { MARKERS_ATTR, parseMarkers, serializeMarkers } from './markers.js';
 import {
   CoreValidationError,
   addRationalTime,
@@ -26,7 +27,71 @@ export interface ParsedClip {
   readonly at: RationalTime;
   readonly disabled: boolean;
   readonly attrs: Readonly<Record<string, string | true>>;
+  /**
+   * Length on the timeline of a clip with a changed speed. Absent at normal speed, where it is
+   * exactly `sourceOut - sourceIn`. Read it through {@link clipTimelineDuration}.
+   */
+  readonly timelineDuration?: RationalTime | undefined;
   readonly rawElement?: string;
+}
+
+/** Playback speed of a video or audio clip; absent at normal speed. */
+export const SPEED_ATTR = 'data-kator-speed';
+/** Timeline length in seconds of a clip with a changed speed, so its pieces always meet. */
+export const SPEED_DURATION_ATTR = 'data-kator-duration';
+export const SPEED_MIN = 0.1;
+export const SPEED_MAX = 10;
+
+export function validateSpeed(value: unknown): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < SPEED_MIN ||
+    value > SPEED_MAX
+  ) {
+    throw new CoreValidationError(
+      'UNSUPPORTED_MUTATION',
+      `speed must be a number from ${String(SPEED_MIN)} to ${String(SPEED_MAX)}`,
+    );
+  }
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+export function clipSpeed(clip: Pick<ParsedClip, 'attrs'>): number {
+  const raw = clip.attrs[SPEED_ATTR];
+  return typeof raw === 'string' ? validateSpeed(Number(raw)) : 1;
+}
+
+/** Whole project frames, at least one, that a source range fills at `speed`. */
+export function speedDuration(
+  sourceIn: RationalTime,
+  sourceOut: RationalTime,
+  speed: number,
+  timebase: TimebaseSpec,
+): RationalTime {
+  if (speed === 1) return subtractRationalTime(sourceOut, sourceIn);
+  const seconds = (rationalTimeToSeconds(sourceOut) - rationalTimeToSeconds(sourceIn)) / speed;
+  const frames = Math.round((seconds * timebase.rateNumerator) / timebase.rateDenominator + 1e-6);
+  return createRationalTime(Math.max(1, frames), timebase.rateNumerator, timebase.rateDenominator);
+}
+
+/** How long a clip lasts on the timeline. */
+export function clipTimelineDuration(
+  clip: Pick<ParsedClip, 'sourceIn' | 'sourceOut' | 'timelineDuration'>,
+): RationalTime {
+  return clip.timelineDuration ?? subtractRationalTime(clip.sourceOut, clip.sourceIn);
+}
+
+/** The source time a clip shows `offset` into its timeline span, as film.html will save it. */
+export function sourceTimeAtOffset(
+  sourceIn: RationalTime,
+  offset: RationalTime,
+  speed: number,
+  timebase: TimebaseSpec,
+): RationalTime {
+  if (speed === 1) return addRationalTime(sourceIn, offset);
+  const seconds = rationalTimeToSeconds(sourceIn) + rationalTimeToSeconds(offset) * speed;
+  return reconstructRationalSeconds(seconds.toFixed(3), timebase, 'sourceTime');
 }
 
 export interface ParsedTrack {
@@ -41,8 +106,11 @@ export interface ParsedFilmDocument {
   readonly height: number;
   readonly timebase: TimebaseSpec;
   readonly tracks: readonly ParsedTrack[];
+  /** Timeline markers in time order. Absent when there are none. */
+  readonly markers?: readonly TimelineMarker[];
 }
 
+const BODY_OPEN_RE = /<body\b([^>]*)>/i;
 const SECTION_OPEN_RE = /<section\b([^>]*)>([\s\S]*?)<\/section>/gi;
 const CLIP_ELEMENT_RE = /<(video|iframe|img|audio)\b([^>]*)>(?:<\/\1>)?/gi;
 const ATTR_RE = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*"([^"]*)")?/g;
@@ -201,6 +269,21 @@ export function parseFilmComposition(
 
       const atRaw = typeof clipAttrs['at'] === 'string' ? clipAttrs['at'] : '0';
       const at = reconstructRationalSeconds(atRaw, timebase, `${clipId}.at`);
+      const speed = clipSpeed({ attrs: clipAttrs });
+      const savedDuration = clipAttrs[SPEED_DURATION_ATTR];
+      let timelineDuration: RationalTime | undefined;
+      if (speed !== 1) {
+        timelineDuration =
+          typeof savedDuration === 'string'
+            ? reconstructRationalSeconds(savedDuration, timebase, `${clipId}.duration`)
+            : speedDuration(sourceIn, sourceOut, speed, timebase);
+        if (rationalTimeToSeconds(timelineDuration) <= 0) {
+          throw new CoreValidationError(
+            'SOURCE_RANGE_OUT_OF_BOUNDS',
+            `Clip "${clipId}" has no length on the timeline`,
+          );
+        }
+      }
 
       clips.push({
         id: clipId,
@@ -212,6 +295,7 @@ export function parseFilmComposition(
         at,
         disabled: clipAttrs['disabled'] === true,
         attrs: clipAttrs,
+        ...(timelineDuration ? { timelineDuration } : {}),
         rawElement,
       });
     }
@@ -224,7 +308,9 @@ export function parseFilmComposition(
     });
   }
 
-  return { width, height, timebase, tracks };
+  const bodyAttrs = parseAttributes(BODY_OPEN_RE.exec(html)?.[1] ?? '');
+  const markers = parseMarkers(bodyAttrs[MARKERS_ATTR], timebase);
+  return { width, height, timebase, tracks, ...(markers.length ? { markers } : {}) };
 }
 
 function serializeAttributes(attrs: Readonly<Record<string, string | true>>): string {
@@ -248,6 +334,11 @@ function serializeClip(clip: ParsedClip): string {
   const atStr = formatMediaFragmentSeconds(clip.at, 3);
 
   const attrs: Record<string, string | true> = { ...clip.attrs };
+  if (clip.timelineDuration) {
+    attrs[SPEED_DURATION_ATTR] = formatMediaFragmentSeconds(clip.timelineDuration, 3);
+  } else {
+    delete attrs[SPEED_DURATION_ATTR];
+  }
   attrs['id'] = clip.id;
   attrs['src'] = `${clip.sourcePath}#t=${inStr},${outStr}`;
   attrs['at'] = atStr;
@@ -289,7 +380,10 @@ export function serializeFilmComposition(doc: ParsedFilmDocument): string {
     return `<section ${serializeAttributes(ordered)}>\n${inner ? `${inner}\n` : ''}</section>`;
   });
 
-  return `<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=${String(doc.width)}, height=${String(doc.height)}">\n</head>\n<body>\n${sections.join('\n')}\n</body>\n</html>\n`;
+  const body = doc.markers?.length
+    ? `<body ${serializeAttributes({ [MARKERS_ATTR]: serializeMarkers(doc.markers) })}>`
+    : '<body>';
+  return `<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=${String(doc.width)}, height=${String(doc.height)}">\n</head>\n${body}\n${sections.join('\n')}\n</body>\n</html>\n`;
 }
 
 /** Computes exact rational timeline duration across all enabled clips. */
@@ -298,8 +392,7 @@ export function computeCompositionDuration(doc: ParsedFilmDocument): RationalTim
   for (const track of doc.tracks) {
     for (const clip of track.clips) {
       if (clip.disabled) continue;
-      const clipDuration = subtractRationalTime(clip.sourceOut, clip.sourceIn);
-      const clipEnd = addRationalTime(clip.at, clipDuration);
+      const clipEnd = addRationalTime(clip.at, clipTimelineDuration(clip));
       if (compareRationalTime(clipEnd, maxEnd) > 0) {
         maxEnd = clipEnd;
       }

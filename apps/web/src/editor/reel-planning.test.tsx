@@ -99,12 +99,14 @@ describe('placing and snapping', () => {
     const inserts = plan.commands.filter(
       (c): c is Extract<EditCommand, { kind: 'insertClip' }> => c.kind === 'insertClip',
     );
-    expect(inserts.map((c) => [c.trackId, Number(c.at.ticks)])).toEqual([
-      ['v1', 0],
-      [inserts[1]!.trackId, 0],
-      ['v1', 300],
+    // Each episode is a picture with its linked sound on a1; the voiceover gets its own track.
+    expect(inserts.map((c) => [c.mediaId, c.trackId, Number(c.at.ticks)])).toEqual([
+      ['ep', 'v1', 0],
+      ['ep', 'a1', 0],
+      ['voice', 'a2', 0],
+      ['ep2', 'v1', 300],
+      ['ep2', 'a1', 300],
     ]);
-    expect(inserts[1]!.trackId).not.toBe('v1');
   });
 
   it('snaps the nearest edge within reach and leaves other drags alone', () => {

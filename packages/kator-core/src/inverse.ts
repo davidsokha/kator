@@ -1,14 +1,31 @@
 import type { CaptionCue, EditCommand, RationalTime } from '@kator/contracts';
 import { captionTrackStyle, clipToCaptionCue, isCaptionClip, isCaptionTrack } from './captions.js';
-import type { ParsedFilmDocument } from './film.js';
-import { clipDuckOthers, clipFraming, clipMasks, clipVolume } from './reel.js';
-import { addRationalTime, subtractRationalTime } from './timing.js';
+import {
+  clipSpeed,
+  clipTimelineDuration,
+  sourceTimeAtOffset,
+  speedDuration,
+  type ParsedFilmDocument,
+} from './film.js';
+import { clipLinkId, clipPlaysEmbeddedAudio } from './links.js';
+import { clipDuckOthers, clipFades, clipFraming, clipLook, clipMasks, clipVolume } from './reel.js';
+import { addRationalTime, createRationalTime, subtractRationalTime } from './timing.js';
 
 interface ClipPlacement {
   readonly trackId: string;
   readonly at: RationalTime;
   readonly sourceIn: RationalTime;
   readonly sourceOut: RationalTime;
+  readonly speed: number;
+  readonly duration: RationalTime;
+  readonly linkId: string | null;
+  readonly embeddedAudio: boolean;
+}
+
+function speedCommand(clipId: string, clip: ClipPlacement): EditCommand {
+  return clip.speed === 1
+    ? { kind: 'setSpeed', clipId, speed: 1 }
+    : { kind: 'setSpeed', clipId, speed: clip.speed, duration: clip.duration };
 }
 
 /**
@@ -33,12 +50,17 @@ export function invertEditCommands(
         at: clip.at,
         sourceIn: clip.sourceIn,
         sourceOut: clip.sourceOut,
+        speed: clipSpeed(clip),
+        duration: clipTimelineDuration(clip),
+        linkId: clipLinkId(clip),
+        embeddedAudio: clipPlaysEmbeddedAudio(clip),
       });
     }
   }
 
   const inverse: EditCommand[] = [];
   let stage = { width: before.width, height: before.height };
+  const markers = new Map((before.markers ?? []).map((marker) => [marker.markerId, marker]));
   const trackState = new Map(
     before.tracks.map((track) => [
       track.id,
@@ -52,6 +74,8 @@ export function invertEditCommands(
   const clipsById = new Map(before.tracks.flatMap((t) => t.clips.map((c) => [c.id, c] as const)));
   const framing = new Map([...clipsById].map(([id, clip]) => [id, clipFraming(clip)]));
   const masks = new Map([...clipsById].map(([id, clip]) => [id, clipMasks(clip)]));
+  const looks = new Map([...clipsById].map(([id, clip]) => [id, clipLook(clip)]));
+  const fades = new Map([...clipsById].map(([id, clip]) => [id, clipFades(clip)]));
   const audio = new Map(
     [...clipsById].map(([id, clip]) => [
       id,
@@ -85,11 +109,62 @@ export function invertEditCommands(
       if (!prev) return null;
       inverse.unshift({ kind: 'setMasks', clipId: cmd.clipId, masks: prev });
       masks.set(cmd.clipId, [...cmd.masks]);
+    } else if (cmd.kind === 'setClipLook') {
+      const prev = looks.get(cmd.clipId);
+      if (prev === undefined) return null;
+      inverse.unshift({ kind: 'setClipLook', clipId: cmd.clipId, look: prev });
+      looks.set(cmd.clipId, cmd.look);
+    } else if (cmd.kind === 'setClipFades') {
+      const prev = fades.get(cmd.clipId);
+      if (prev === undefined) return null;
+      inverse.unshift({ kind: 'setClipFades', clipId: cmd.clipId, fades: prev });
+      fades.set(cmd.clipId, cmd.fades);
     } else if (cmd.kind === 'setClipAudio') {
       const prev = audio.get(cmd.clipId);
       if (!prev) return null;
       inverse.unshift({ kind: 'setClipAudio', clipId: cmd.clipId, ...prev });
       audio.set(cmd.clipId, { volume: cmd.volume, duckOthers: cmd.duckOthers });
+    } else if (cmd.kind === 'setSpeed') {
+      const s = state.get(cmd.clipId);
+      if (!s) return null;
+      inverse.unshift(speedCommand(cmd.clipId, s));
+      state.set(cmd.clipId, {
+        ...s,
+        speed: cmd.speed,
+        duration:
+          (cmd.speed === 1 ? undefined : cmd.duration) ??
+          speedDuration(s.sourceIn, s.sourceOut, cmd.speed, before.timebase),
+      });
+    } else if (cmd.kind === 'setEmbeddedAudio') {
+      const s = state.get(cmd.clipId);
+      if (!s) return null;
+      inverse.unshift({ kind: cmd.kind, clipId: cmd.clipId, enabled: s.embeddedAudio });
+      state.set(cmd.clipId, { ...s, embeddedAudio: cmd.enabled });
+    } else if (cmd.kind === 'setLink') {
+      const byLink = new Map<string | null, string[]>();
+      for (const clipId of cmd.clipIds) {
+        const s = state.get(clipId);
+        if (!s) return null;
+        byLink.set(s.linkId, [...(byLink.get(s.linkId) ?? []), clipId]);
+        state.set(clipId, { ...s, linkId: cmd.linkId });
+      }
+      inverse.unshift(
+        ...[...byLink].map(([linkId, clipIds]) => ({ kind: 'setLink' as const, clipIds, linkId })),
+      );
+    } else if (cmd.kind === 'shiftClips') {
+      for (const clipId of cmd.clipIds) {
+        const s = state.get(clipId);
+        if (!s) return null;
+        const clip = clipsById.get(clipId);
+        if (clip && isCaptionClip(clip)) genericCaptionEdit = true;
+        state.set(clipId, { ...s, at: addRationalTime(s.at, cmd.delta) });
+      }
+      const { ticks, rateNumerator, rateDenominator } = cmd.delta;
+      inverse.unshift({
+        kind: 'shiftClips',
+        clipIds: cmd.clipIds,
+        delta: createRationalTime(-BigInt(ticks), rateNumerator, rateDenominator),
+      });
     } else if (cmd.kind === 'setCaptionStyle') {
       const prev = captionTracks.get(cmd.trackId);
       if (!prev) return null;
@@ -137,9 +212,15 @@ export function invertEditCommands(
         at: cmd.at,
         sourceIn: cmd.sourceIn,
         sourceOut: cmd.sourceOut,
+        speed: 1,
+        duration: subtractRationalTime(cmd.sourceOut, cmd.sourceIn),
+        linkId: cmd.linkId ?? null,
+        embeddedAudio: cmd.embeddedAudio !== false,
       });
       framing.set(cmd.clipId, null);
       masks.set(cmd.clipId, []);
+      looks.set(cmd.clipId, null);
+      fades.set(cmd.clipId, null);
       audio.set(cmd.clipId, { volume: 100, duckOthers: null });
     } else if (cmd.kind === 'setTrack') {
       const prev = trackState.get(cmd.trackId);
@@ -163,19 +244,41 @@ export function invertEditCommands(
       }
       inverse.unshift(undo);
       trackState.set(cmd.trackId, next);
+    } else if (cmd.kind === 'setMarkers') {
+      const changed = cmd.markers.flatMap(({ markerId }) => markers.get(markerId) ?? []);
+      const added = cmd.markers.filter(({ markerId }) => !markers.has(markerId));
+      inverse.unshift(
+        ...added.map(({ markerId }) => ({ kind: 'removeMarker' as const, markerId })),
+        ...(changed.length ? [{ kind: 'setMarkers' as const, markers: changed }] : []),
+      );
+      for (const marker of cmd.markers) markers.set(marker.markerId, marker);
+    } else if (cmd.kind === 'removeMarker') {
+      const prev = markers.get(cmd.markerId);
+      if (!prev) return null;
+      inverse.unshift({ kind: 'setMarkers', markers: [prev] });
+      markers.delete(cmd.markerId);
     } else if (cmd.kind === 'setStage') {
       inverse.unshift({ kind: 'setStage', width: stage.width, height: stage.height });
       stage = { width: cmd.width, height: cmd.height };
     } else if (cmd.kind === 'trim') {
       const s = state.get(cmd.clipId);
       if (!s) return null;
-      inverse.unshift({
-        kind: 'trim',
-        clipId: cmd.clipId,
-        sourceIn: s.sourceIn,
-        sourceOut: s.sourceOut,
+      inverse.unshift(
+        {
+          kind: 'trim',
+          clipId: cmd.clipId,
+          sourceIn: s.sourceIn,
+          sourceOut: s.sourceOut,
+        },
+        // A piece of a split clip can be a frame longer or shorter than its source suggests.
+        ...(s.speed === 1 ? [] : [speedCommand(cmd.clipId, s)]),
+      );
+      state.set(cmd.clipId, {
+        ...s,
+        sourceIn: cmd.sourceIn,
+        sourceOut: cmd.sourceOut,
+        duration: speedDuration(cmd.sourceIn, cmd.sourceOut, s.speed, before.timebase),
       });
-      state.set(cmd.clipId, { ...s, sourceIn: cmd.sourceIn, sourceOut: cmd.sourceOut });
     } else if (cmd.kind === 'move') {
       const s = state.get(cmd.clipId);
       if (!s) return null;
@@ -184,21 +287,40 @@ export function invertEditCommands(
     } else if (cmd.kind === 'split') {
       const s = state.get(cmd.clipId);
       if (!s || state.has(cmd.newClipId)) return null;
-      const splitSource = addRationalTime(s.sourceIn, subtractRationalTime(cmd.at, s.at));
+      const offset = subtractRationalTime(cmd.at, s.at);
+      const splitSource = sourceTimeAtOffset(s.sourceIn, offset, s.speed, before.timebase);
       inverse.unshift({ kind: 'join', clipId: cmd.clipId, nextClipId: cmd.newClipId });
-      state.set(cmd.clipId, { ...s, sourceOut: splitSource });
+      state.set(cmd.clipId, { ...s, sourceOut: splitSource, duration: offset });
       state.set(cmd.newClipId, {
-        trackId: s.trackId,
+        ...s,
         at: cmd.at,
         sourceIn: splitSource,
-        sourceOut: s.sourceOut,
+        duration: subtractRationalTime(s.duration, offset),
+        linkId: null,
       });
+      // As `split` leaves them: each piece keeps the fade at its outer end.
+      const whole = fades.get(cmd.clipId);
+      fades.set(cmd.clipId, whole?.inMs ? { inMs: whole.inMs, outMs: 0 } : null);
+      fades.set(cmd.newClipId, whole?.outMs ? { inMs: 0, outMs: whole.outMs } : null);
+      looks.set(cmd.newClipId, looks.get(cmd.clipId) ?? null);
     } else if (cmd.kind === 'join') {
       const a = state.get(cmd.clipId);
       const b = state.get(cmd.nextClipId);
       if (!a || !b) return null;
-      inverse.unshift({ kind: 'split', clipId: cmd.clipId, at: b.at, newClipId: cmd.nextClipId });
-      state.set(cmd.clipId, { ...a, sourceOut: b.sourceOut });
+      inverse.unshift(
+        { kind: 'split', clipId: cmd.clipId, at: b.at, newClipId: cmd.nextClipId },
+        ...(b.linkId
+          ? [{ kind: 'setLink' as const, clipIds: [cmd.nextClipId], linkId: b.linkId }]
+          : []),
+      );
+      state.set(cmd.clipId, {
+        ...a,
+        sourceOut: b.sourceOut,
+        duration: addRationalTime(a.duration, b.duration),
+      });
+      const inMs = fades.get(cmd.clipId)?.inMs ?? 0;
+      const outMs = fades.get(cmd.nextClipId)?.outMs ?? 0;
+      fades.set(cmd.clipId, inMs || outMs ? { inMs, outMs } : null);
       state.delete(cmd.nextClipId);
     } else {
       return null;

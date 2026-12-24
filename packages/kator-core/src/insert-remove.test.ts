@@ -110,7 +110,8 @@ describe('insert/remove contract', () => {
     { ...insert, sourceOut: f(301) },
     { ...insert, sourceOut: f(30) },
     { ...insert, at: f(-1) },
-    { ...insert, trackId: 'a1' },
+    // Audio cannot go on a video track. A video may go on an audio track, where it plays its sound.
+    { ...insert, trackId: 'a1', embeddedAudio: false as const },
     { ...insert, trackId: 't1' },
   ])('rejects invalid insertion %# atomically', (command) => {
     const film = FILM.replace(

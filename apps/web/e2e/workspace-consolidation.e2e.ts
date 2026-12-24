@@ -112,7 +112,7 @@ test.describe('PR C workspace consolidation', () => {
     await expect(timecode).toHaveText('00:00:00.000');
 
     // Timeline + Track opens shared DropdownMenu and lists track options.
-    const addTrackBtn = page.getByRole('button', { name: 'Add track' });
+    const addTrackBtn = page.getByRole('button', { name: 'Add a track' });
     await addTrackBtn.click();
     await expect(page.getByRole('menuitem', { name: 'Video or picture' })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Sound' })).toBeVisible();
@@ -145,7 +145,7 @@ test.describe('PR C workspace consolidation', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openEditor(page);
 
-    await page.getByRole('tab', { name: 'Subtitles' }).click();
+    await page.getByRole('button', { name: 'Subtitles', exact: true }).click();
     await page.getByRole('button', { name: 'Add at playhead' }).click();
     const newText = page.getByRole('textbox', { name: 'New subtitle text' });
     await newText.fill('សួស្តី Hello');
@@ -168,19 +168,19 @@ test.describe('PR C workspace consolidation', () => {
     expect(findMetrics.scrollHeight).toBeLessThanOrEqual(findMetrics.clientHeight + 1);
 
     // Both Style and Find open at 1280x800 and 900x670: no horizontal overflow and subtitle row reachable (F-12).
-    const styleToggle = page
-      .locator('.kator-captions__style')
-      .getByRole('button', { name: 'Style' });
+    const styleToggle = page.getByRole('button', { name: 'Style', exact: true });
     await expect(styleToggle).toHaveAttribute('aria-expanded', 'true');
     for (const vp of [
       { width: 1280, height: 800 },
       { width: 900, height: 670 },
     ]) {
       await page.setViewportSize(vp);
-      const overflow = await page.getByRole('tabpanel', { name: 'Subtitles' }).evaluate((el) => ({
-        scrollWidth: el.scrollWidth,
-        clientWidth: el.clientWidth,
-      }));
+      const overflow = await page
+        .getByRole('region', { name: 'Subtitles', exact: true })
+        .evaluate((el) => ({
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }));
       expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 1);
       const row = page.getByRole('list', { name: 'Subtitles' }).locator('li').first();
       await row.scrollIntoViewIfNeeded();

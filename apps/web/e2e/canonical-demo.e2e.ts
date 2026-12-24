@@ -160,7 +160,7 @@ test.describe('Canonical 30-second demonstration (offline validation)', () => {
       );
       await page.reload();
       await waitForMediaSettled(page);
-      await page.getByRole('tab', { name: 'Review' }).click();
+      await page.getByRole('button', { name: 'Version history', exact: true }).click();
 
       const reviewRegion = page.getByRole('region', { name: 'Staged proposal review' });
       await expect(reviewRegion).toBeVisible();
@@ -177,7 +177,7 @@ test.describe('Canonical 30-second demonstration (offline validation)', () => {
       await project.runSession('Trim clip-01 for calm pacing', 'e2e-canonical-demo');
       await page.reload();
       await waitForMediaSettled(page);
-      await page.getByRole('tab', { name: 'Review' }).click();
+      await page.getByRole('button', { name: 'Version history', exact: true }).click();
       await expect(reviewRegion.getByText('Ready to review')).toBeVisible();
       await reviewRegion.getByRole('button', { name: 'Approve changes' }).click();
       await expect

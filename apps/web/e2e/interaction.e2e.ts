@@ -194,9 +194,10 @@ test.describe('focus', () => {
         header[i - 1]!.x,
       );
     }
-    // Home comes first, then the sidebar trigger, then the project menu.
-    expect(header[0]!.name).toBe('Home');
-    expect(header[1]!.name).toBe('Toggle sidebar');
+    // The sidebar trigger comes first (Undo and Redo have nothing to do yet), then Home, then the
+    // project menu.
+    expect(header[0]!.name).toBe('Toggle sidebar');
+    expect(header[1]!.name).toBe('Home');
     expect(header[2]!.name).toContain('rev-0001');
     // Moving focus is transient.
     expect(await project.revision()).toBe('rev-0001');
@@ -433,7 +434,8 @@ test.describe('insert and remove', () => {
     await page.mouse.up();
     await expectExactlyOneRevision(project, before);
     const afterDrop = await project.snapshot();
-    expect(afterDrop.document.tracks.flatMap((t) => t.clips)).toHaveLength(5);
+    // A video with sound lands as a linked picture and sound.
+    expect(afterDrop.document.tracks.flatMap((t) => t.clips)).toHaveLength(6);
     for (const track of afterDrop.document.tracks) {
       const spans = track.clips
         .map((clip) => ({
@@ -449,7 +451,7 @@ test.describe('insert and remove', () => {
     const dragged = await project.revision();
     await page.keyboard.press('i');
     await expectExactlyOneRevision(project, dragged);
-    expect((await project.snapshot()).document.tracks.flatMap((t) => t.clips)).toHaveLength(6);
+    expect((await project.snapshot()).document.tracks.flatMap((t) => t.clips)).toHaveLength(8);
   });
 });
 
