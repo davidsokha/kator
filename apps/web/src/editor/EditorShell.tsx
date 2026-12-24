@@ -114,7 +114,10 @@ import { TimelinePanel } from './TimelinePanel.js';
 import {
   isPlayPauseKey,
   resolveClipboardShortcut,
+  type ShuttleKey,
+  nextShuttleRate,
   resolveEditPointShortcut,
+  resolveShuttleShortcut,
   resolveSourceShortcut,
   shouldSuppressShortcut,
   isTextEntryTarget,
@@ -143,6 +146,7 @@ import {
   planFraming,
   planMasks,
   planPlaceMedia,
+  describeEditError,
   toFrames,
   type EditPlan,
   type PlannedEdit,
@@ -150,6 +154,8 @@ import {
   type MediaParts,
   type SourceRange,
 } from './edit-planning.js';
+import { markerAt, nextMarkerFrame, planAddMarker } from './marker-planning.js';
+import { chooseFreezeFrame } from './ripple-planning.js';
 import { nextEditPoint, planPasteSettings } from './look-planning.js';
 import { ShortcutsDialog } from './ShortcutsDialog.js';
 import { copyClips, planPaste, type ClipClipboard } from './clipboard-planning.js';
@@ -164,6 +170,7 @@ import {
   workspaceReducer,
   type PreviewZoomMode,
   type RightPanelTab,
+  type FreezeFrameRequest,
   type TimelineClipView,
   type WorkspaceProjectView,
   clipCoversTime,
@@ -197,6 +204,8 @@ export interface EditorShellProps {
   readonly onRedo?: (() => void) | undefined;
   /** Sends a manual edit through the server's command path; resolves after the refresh. */
   readonly onSubmitEdit?: ((plan: PlannedEdit) => Promise<unknown>) | undefined;
+  /** Makes a picture of a video frame and holds it on the timeline. Rejects with the reason. */
+  readonly onFreezeFrame?: ((request: FreezeFrameRequest) => Promise<void>) | undefined;
   /** True while edits cannot be sent (no connection, an edit pending, recovery needed). */
   readonly editingDisabled?: boolean | undefined;
   /** The server's answer to the last refused edit, shown on the timeline. */
@@ -825,6 +834,7 @@ export function EditorShell({
   onUndo,
   onRedo,
   onSubmitEdit,
+  onFreezeFrame,
   editingDisabled = false,
   editError = null,
   exportState,
@@ -1220,8 +1230,79 @@ export function EditorShell({
     setSeekVersion((prev) => prev + 1);
   }
 
+  // J, K and L. Playing forwards faster speeds up the media; backwards has no media support, so the
+  // playhead is moved back in steps, without sound.
+  const [forwardRate, setForwardRate] = useState(1);
+  const [reverseRate, setReverseRate] = useState(0);
+  const forwardRateRef = useRef(forwardRate);
+  forwardRateRef.current = forwardRate;
+  useEffect(() => {
+    if (!state.isPlaying) setForwardRate(1);
+    else setReverseRate(0);
+  }, [state.isPlaying]);
+  useEffect(() => setReverseRate(0), [previewViewKey, sourceMediaId]);
+
+  function handleShuttle(key: ShuttleKey) {
+    if (!project || durationSeconds <= 0) return;
+    const rate = nextShuttleRate(reverseRate || (state.isPlaying ? forwardRate : 0), key);
+    wasPlayingBeforeScrubRef.current = false;
+    if (rate > 0) {
+      setReverseRate(0);
+      if (!state.isPlaying) startOrStopPlayback();
+      setForwardRate(rate);
+      return;
+    }
+    if (state.isPlaying) dispatch({ type: 'toggle_playing', playing: false });
+    setReverseRate(rate);
+  }
+
+  useEffect(() => {
+    if (reverseRate === 0 || state.isPlaying) return undefined;
+    let shown = playheadRef.current;
+    const start = Math.max(0, rationalTimeToSeconds(shown));
+    let seeks = seekVersionRef.current;
+    let startedAt: number | null = null;
+    let rafId = window.requestAnimationFrame(function tick(now) {
+      // More seeks than this loop made: the person moved the playhead, and it stays there.
+      if (seekVersionRef.current > seeks) {
+        setReverseRate(0);
+        return;
+      }
+      startedAt ??= now;
+      const seconds = Math.max(0, start + ((now - startedAt) / 1000) * reverseRate);
+      const next = secondsToRationalTime(seconds, fpsNumerator, fpsDenominator, 'round');
+      if (compareRationalTime(next, shown) !== 0) {
+        shown = next;
+        seeks += 1;
+        dispatch({ type: 'set_playhead', time: next });
+        setSeekIntent('scrub');
+        setSeekVersion((prev) => prev + 1);
+      }
+      if (seconds <= 0) {
+        setReverseRate(0);
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [reverseRate, state.isPlaying, fpsNumerator, fpsDenominator]);
+  const reversing = reverseRate !== 0;
+  useEffect(() => {
+    if (!reversing) return undefined;
+    return () => {
+      // Shows the exact frame it stopped on.
+      setSeekIntent('commit');
+      setSeekVersion((prev) => prev + 1);
+    };
+  }, [reversing]);
+
   function handleTogglePlay() {
     wasPlayingBeforeScrubRef.current = false;
+    if (reverseRate !== 0) setReverseRate(0);
+    else startOrStopPlayback();
+  }
+
+  function startOrStopPlayback() {
     if (!state.isPlaying) {
       resumeSharedAudioContext();
       if (durationSeconds > 0 && playheadSeconds >= durationSeconds - 0.001) {
@@ -1274,7 +1355,7 @@ export function EditorShell({
         currentSec = latestSec;
       }
 
-      currentSec += deltaSec;
+      currentSec += deltaSec * forwardRateRef.current;
 
       if (currentSec >= durationSeconds) {
         dispatch({ type: 'set_playhead', time: activePreviewDuration });
@@ -1975,6 +2056,8 @@ export function EditorShell({
     void submitEdit(plan);
   };
 
+  const [openMarkerId, setOpenMarkerId] = useState<string | null>(null);
+  const [freezing, setFreezing] = useState(false);
   const runEditIntent = (intent: EditIntent) => {
     afterEditRef.current = null;
     if (
@@ -1988,6 +2071,38 @@ export function EditorShell({
       return;
     }
     if (!project || !canSubmitEdits) return;
+    if (intent.kind === 'add_marker') {
+      // While a source is open, the timeline and its playhead are out of sight.
+      if (sourceMedia) return;
+      const frame = toFrames(playheadRef.current, project);
+      const existing = markerAt(project, frame);
+      if (existing) setOpenMarkerId(existing.markerId);
+      else submitPlan(planAddMarker(project, frame));
+      return;
+    }
+    if (intent.kind === 'freeze_frame') {
+      if (!onFreezeFrame || freezing) return;
+      const frame = toFrames(playheadRef.current, project);
+      const chosen = chooseFreezeFrame(project, frame, state.timelineSelection);
+      if (!chosen.ok) {
+        setEditNotice(chosen.reason);
+        return;
+      }
+      const { newClipId } = chosen.request;
+      setEditNotice(null);
+      setFreezing(true);
+      afterEditRef.current = {
+        arrived: (next) => next.clips.some((clip) => clip.id === newClipId),
+        select: [newClipId],
+      };
+      void onFreezeFrame(chosen.request)
+        .catch((error: unknown) => {
+          afterEditRef.current = null;
+          setEditNotice(describeEditError(error instanceof Error ? error.message : String(error)));
+        })
+        .finally(() => setFreezing(false));
+      return;
+    }
     if (
       (intent.kind === 'remove' ||
         intent.kind === 'ripple_remove' ||
@@ -2034,11 +2149,26 @@ export function EditorShell({
     [],
   );
 
-  const seekEditPointRef = useRef<(direction: -1 | 1) => void>(() => undefined);
-  seekEditPointRef.current = (direction) => {
+  const reversingRef = useRef(reversing);
+  reversingRef.current = reversing;
+  const shuttleRef = useRef(handleShuttle);
+  shuttleRef.current = sourceMedia
+    ? (key) => {
+        // A source plays forwards at its own speed; J goes back a second.
+        const controls = sourceControlsRef.current;
+        if (key === 'reverse') controls?.step(-Math.round(fpsNumerator / fpsDenominator));
+        else controls?.play(key === 'forward');
+      }
+    : handleShuttle;
+
+  const seekEditPointRef = useRef<(to: 'cut' | 'marker', direction: -1 | 1) => void>(
+    () => undefined,
+  );
+  seekEditPointRef.current = (to, direction) => {
     const shown = previewProject ?? project;
     if (!shown) return;
-    const frame = nextEditPoint(shown, toFrames(playheadRef.current, shown), direction);
+    const find = to === 'marker' ? nextMarkerFrame : nextEditPoint;
+    const frame = find(shown, toFrames(playheadRef.current, shown), direction);
     if (frame !== null) handleUserSeek(fromFrames(frame, shown));
   };
 
@@ -2164,6 +2294,13 @@ export function EditorShell({
         }
       }
 
+      const shuttle = resolveShuttleShortcut(event);
+      if (shuttle) {
+        event.preventDefault();
+        shuttleRef.current(shuttle);
+        return;
+      }
+
       const intent = resolveEditShortcut(
         event,
         shortcutContextRef.current.fpsNumerator,
@@ -2183,7 +2320,12 @@ export function EditorShell({
       const editPoint = sourceOpenRef.current ? null : resolveEditPointShortcut(event);
       if (editPoint) {
         event.preventDefault();
-        seekEditPointRef.current(editPoint);
+        seekEditPointRef.current(editPoint.to, editPoint.direction);
+        return;
+      }
+      if (event.key === 'Escape' && reversingRef.current && !isTextEntryTarget(target)) {
+        event.preventDefault();
+        setReverseRate(0);
         return;
       }
       const action = resolveEditorShortcut(event, shortcutContextRef.current);
@@ -2436,6 +2578,7 @@ export function EditorShell({
                           playhead={previewPlayhead}
                           projectDuration={activePreviewDuration}
                           isPlaying={state.isPlaying}
+                          playbackRate={reverseRate || forwardRate}
                           zoom={state.previewZoom}
                           onClearSelection={handleClearSelection}
                           onSelectClip={handleSelectPreviewClip}
@@ -2748,6 +2891,8 @@ export function EditorShell({
                     onSubmitEdit={onSubmitEdit ? submitEdit : undefined}
                     editingDisabled={!canSubmitEdits}
                     onEditIntent={handleEditIntent}
+                    openMarkerId={openMarkerId}
+                    onOpenMarkerChange={setOpenMarkerId}
                     canPaste={canSubmitEdits && clipboard !== null}
                     mediaDropTrackId={mediaTimelineDrag.dropTrackId}
                     notice={editNotice ?? editError}

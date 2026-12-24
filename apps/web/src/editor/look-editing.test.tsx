@@ -228,8 +228,11 @@ describe('keys', () => {
   });
 
   it('Up and Down go from cut to cut, except inside a slider', () => {
-    expect(resolveEditPointShortcut(key({ key: 'ArrowUp' }))).toBe(-1);
-    expect(resolveEditPointShortcut(key({ key: 'ArrowDown' }))).toBe(1);
+    expect(resolveEditPointShortcut(key({ key: 'ArrowUp' }))).toEqual({ to: 'cut', direction: -1 });
+    expect(resolveEditPointShortcut(key({ key: 'ArrowDown' }))).toEqual({
+      to: 'cut',
+      direction: 1,
+    });
     const slider = document.createElement('div');
     slider.setAttribute('role', 'slider');
     expect(resolveEditPointShortcut(key({ key: 'ArrowDown' }, slider))).toBeNull();

@@ -29,6 +29,7 @@ import {
   MagnetIcon,
   PlusIcon,
   CloseIcon,
+  MarkerIcon,
   ScissorsIcon,
   TextTIcon,
   UnlinkIcon,
@@ -56,6 +57,7 @@ import {
   LAYOUT_LIMITS,
   type MediaItemView,
   type SelectionMode,
+  formatTimecode,
   type TimelineClipView,
   type TimelineTrackView,
   type WorkspaceProjectView,
@@ -78,6 +80,7 @@ import {
   type TrackFlag,
   type PlannedEdit,
 } from './edit-planning.js';
+import { TimelineMarkers } from './TimelineMarkers.js';
 import { planRippleTrim } from './ripple-planning.js';
 import { TemplateComposer } from './TemplateComposer.js';
 import { speakerColors } from './script-lines.js';
@@ -129,6 +132,9 @@ export interface TimelinePanelProps {
   readonly editingDisabled?: boolean | undefined;
   /** Requests a toolbar edit (split at the playhead). */
   readonly onEditIntent?: ((intent: EditIntent) => void) | undefined;
+  /** The marker whose name is being edited. */
+  readonly openMarkerId?: string | null | undefined;
+  readonly onOpenMarkerChange?: ((markerId: string | null) => void) | undefined;
   /** Whether copied clips can be pasted. */
   readonly canPaste?: boolean | undefined;
   /** Track lane currently highlighted as a target for a media-bin drag. */
@@ -1426,7 +1432,7 @@ const TimelineTracks = memo(function TimelineTracks({
               {
                 id: 'toggle-link',
                 label: clip.linkId ? t('timeline.ctx.unlink') : t('timeline.ctx.link'),
-                shortcut: 'L',
+                shortcut: 'Shift+L',
                 icon: clip.linkId ? <UnlinkIcon size={14} /> : <LinkIcon size={14} />,
                 ...action({ kind: 'toggle_link' }, clip.linkId ? [clip.id] : removeIds),
               },
@@ -1443,6 +1449,17 @@ const TimelineTracks = memo(function TimelineTracks({
                 icon: <AudioWaveformIcon size={14} />,
                 disabled: !canEdit || !soundPlan().ok,
                 onSelect: () => submitPlan(soundPlan()),
+              },
+            ]
+          : []),
+        ...(onEditIntent && onPicture && media?.kind === 'video'
+          ? [
+              {
+                id: 'freeze-frame',
+                label: t('timeline.ctx.freezeFrame'),
+                shortcut: 'Shift+F',
+                disabled: !canEdit,
+                onSelect: () => onEditIntent({ kind: 'freeze_frame' }),
               },
             ]
           : []),
@@ -1967,6 +1984,8 @@ export const TimelinePanel = memo(function TimelinePanel({
   onSubmitEdit,
   editingDisabled = false,
   onEditIntent,
+  openMarkerId = null,
+  onOpenMarkerChange,
   canPaste = false,
   mediaDropTrackId = null,
   notice = null,
@@ -2339,6 +2358,19 @@ export const TimelinePanel = memo(function TimelinePanel({
               </Button>
             </>
           ) : null}
+          {onEditIntent ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="kator-btn--icon"
+              aria-label={t('timeline.addMarkerAria')}
+              title={t('timeline.addMarkerTitle')}
+              disabled={!project || editingDisabled}
+              onClick={() => onEditIntent({ kind: 'add_marker' })}
+            >
+              <MarkerIcon size={16} />
+            </Button>
+          ) : null}
           {onSubmitEdit ? (
             <Popover
               id="kator-timeline-title-popover"
@@ -2546,6 +2578,19 @@ export const TimelinePanel = memo(function TimelinePanel({
                   tickStep={tickStep}
                   laneMinWidth={laneMinWidth}
                 />
+                {project.markers?.length ? (
+                  <TimelineMarkers
+                    markers={project.markers}
+                    zoomPxPerSecond={zoomPxPerSecond}
+                    leadPx={LANE_LEAD_PX}
+                    formatTime={(marker) => formatTimecode(marker.at)}
+                    openMarkerId={openMarkerId}
+                    onOpenMarkerChange={(id) => onOpenMarkerChange?.(id)}
+                    onSeek={(marker) => onSeekTime(marker.at)}
+                    onSubmitEdit={onSubmitEdit}
+                    disabled={editingDisabled}
+                  />
+                ) : null}
                 <div
                   ref={hoverGuideRef}
                   className="kator-timeline-hover-guide"

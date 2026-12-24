@@ -66,7 +66,7 @@ test.describe('clip editing', () => {
 
     // Unlink and link again from the keyboard.
     await added.click();
-    await page.keyboard.press('l');
+    await page.keyboard.press('Shift+L');
     await expect(page.locator('[title^="Linked"]')).toHaveCount(0);
     await page.keyboard.press('Control+z');
     await expect(page.locator('[title^="Linked"]')).toHaveCount(2);
@@ -382,5 +382,117 @@ test.describe('clip editing', () => {
     // Twice the level is 6 dB more.
     expect(raised - recorded).toBeGreaterThanOrEqual(Math.min(5, -recorded - 1));
     expect(raised - recorded).toBeLessThanOrEqual(7);
+  });
+
+  test('plays with J, K and L, marks places and freezes a frame', async ({ page, project }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openEditor(page);
+    const revision = async () => revisionNumber(await project.revision());
+    const seconds = async () => {
+      const text = await page.getByLabel('Playhead timecode').innerText();
+      const [h, m, s] = text.split(':').map(Number);
+      return h! * 3600 + m! * 60 + s!;
+    };
+    const stage = '.kator-preview-stage video';
+    const rate = page.locator('.kator-preview-rate');
+    const play = page.getByRole('button', { name: 'Play preview' });
+    const pause = page.getByRole('button', { name: 'Pause preview' });
+    const start = await revision();
+    await expect
+      .poll(() =>
+        page.evaluate((q) => document.querySelector<HTMLVideoElement>(q)?.readyState, stage),
+      )
+      .toBeGreaterThanOrEqual(2);
+
+    // L plays, and again twice as fast; the media itself runs at that rate.
+    await page.keyboard.press('l');
+    await expect(pause).toBeVisible();
+    await expect(rate).toHaveCount(0);
+    await page.keyboard.press('l');
+    await expect(rate).toHaveText('2×');
+    await expect.poll(async () => (await playing(page, stage))?.rate).toBe(2);
+    await expect.poll(seconds).toBeGreaterThan(1);
+    await page.screenshot({ path: test.info().outputPath('shuttle.png') });
+
+    // J runs back, and the picture follows; K stops there and stays.
+    await page.keyboard.press('j');
+    await expect(rate).toHaveText('−1×');
+    const turned = await seconds();
+    await expect.poll(seconds).toBeLessThan(turned - 0.4);
+    await page.keyboard.press('k');
+    await expect(play).toBeVisible();
+    await expect(rate).toHaveCount(0);
+    const stopped = await seconds();
+    await page.waitForTimeout(300);
+    expect(await seconds()).toBe(stopped);
+
+    // It stops by itself at the start.
+    await page.keyboard.press('j');
+    await page.keyboard.press('j');
+    await expect(rate).toHaveText('−2×');
+    await expect(play).toBeVisible({ timeout: 8000 });
+    expect(await seconds()).toBe(0);
+    // Moving the playhead takes over from it.
+    await page.keyboard.press('End');
+    await page.keyboard.press('j');
+    await expect.poll(async () => (await rate.count()) === 1).toBe(true);
+    await page.keyboard.press('Home');
+    await expect(play).toBeVisible();
+    expect(await seconds()).toBe(0);
+    expect(await revision()).toBe(start);
+
+    // A marker one second in, named with a second M.
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('m');
+    const flags = page.locator('.kator-timeline-marker__flag');
+    await expect(flags).toHaveCount(1);
+    await page.keyboard.press('m');
+    const name = page.getByRole('textbox', { name: 'Marker name' });
+    await expect(name).toBeFocused();
+    await name.fill('Smile');
+    await page.screenshot({ path: test.info().outputPath('marker.png') });
+    await name.press('Enter');
+    await expect(page.getByRole('button', { name: /^Smile, marker at 00:00:01/ })).toBeVisible();
+    expect(await revision()).toBe(start + 2);
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+ArrowDown');
+    expect(await seconds()).toBe(1);
+
+    // The frame there is held for two seconds, and one undo removes it.
+    const pictures = page.locator('.kator-timeline-track-row--video [data-clip-id]');
+    const before = await pictures.count();
+    const shown = () =>
+      page.evaluate(async (query) => {
+        const element = document.querySelector<HTMLVideoElement | HTMLImageElement>(query);
+        if (!element) return null;
+        let source: CanvasImageSource = element;
+        if (element instanceof HTMLImageElement) {
+          // Loaded again in a way that lets the page read its pixels.
+          const readable = new Image();
+          readable.crossOrigin = 'anonymous';
+          readable.src = `${element.src}&readable=1`;
+          await readable.decode();
+          source = readable;
+        }
+        const canvas = document.createElement('canvas');
+        [canvas.width, canvas.height] = [8, 8];
+        const context = canvas.getContext('2d')!;
+        context.drawImage(source, 0, 0, 8, 8);
+        return [...context.getImageData(0, 0, 8, 8).data];
+      }, '.kator-preview-stage img, .kator-preview-stage video');
+    const playingFrame = (await shown())!;
+    await page.keyboard.press('Shift+F');
+    const still = page.locator('[data-clip-id^="freeze-"]');
+    await expect(still).toHaveCount(1);
+    await expect(still).toHaveAttribute('aria-selected', 'true');
+    await expect(pictures).toHaveCount(before + 2);
+    await expect(page.locator('.kator-preview-stage img')).toBeVisible();
+    const heldFrame = (await shown())!;
+    const difference = playingFrame.map((value, i) => Math.abs(value - heldFrame[i]!));
+    expect(difference.reduce((a, b) => a + b) / difference.length).toBeLessThan(4);
+    await page.screenshot({ path: test.info().outputPath('freeze.png') });
+    await page.keyboard.press('Control+z');
+    await expect(still).toHaveCount(0);
+    await expect(pictures).toHaveCount(before);
   });
 });

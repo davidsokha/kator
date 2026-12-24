@@ -15,11 +15,13 @@ Download the [Windows x64 alpha installer](https://github.com/davidsokha/kator/r
 3. Use **Transcript** for captions, **Speak** for narration or **Dub** for a Khmer audio track.
 4. Choose **Export** to save an MP4. In source builds, **Split into parts** saves a long video as numbered files of 1, 5 or 10 minutes, or a length you choose.
 
-In source builds, double-click media to preview it. Videos are added with linked picture and sound; right-click media to add only one of them. Press **L** to link or unlink clips and **Shift+Delete** to delete and close the gap. Set clip speed and length in the Inspector.
+In source builds, double-click media to preview it. Videos are added with linked picture and sound; right-click media to add only one of them. Press **Shift+L** to link or unlink clips and **Shift+Delete** to delete and close the gap. Set clip speed and length in the Inspector.
 
 In source builds, press **I** and **O** in the source preview to mark the part to add, then **Shift+I** to add it. Select several clips to move them together. **Ctrl+C**, **Ctrl+X**, **Ctrl+V** and **Ctrl+D** copy, cut, paste and duplicate clips. Turn on **Ripple trim** in the timeline toolbar, or press **Shift+Q** or **Shift+W**, to trim and close the gap. Under **Framing** in the Inspector, align videos and pictures to the edges or center of the frame.
 
 Under **Look** in the Inspector, rotate or flip a picture and change its opacity, brightness, contrast and saturation. To fade a picture or sound, drag the dots at the top of a selected clip or use **Fades**. **Dissolve from previous clip** blends two clips that meet; it needs footage that was trimmed off at the cut. Volume goes up to 200%. **Ctrl+Alt+V** gives the selected clips the settings of the copied clip, and the **Up** and **Down** keys jump between cuts. Press **?** for every shortcut.
+
+**L** plays, **K** stops and **J** plays backwards without sound; press **L** or **J** again for 2× and 4×. **M** marks the playhead's position; press it again to name the marker, and use **Shift+Up** and **Shift+Down** to jump between markers. **Shift+F** holds the frame at the playhead for two seconds as a picture clip.
 
 In source builds, switch between **Original** and **Translated** subtitles offline. Dub a selected clip from subtitles or a transcript, or add speech at the playhead. Approve audio in **Review**.
 

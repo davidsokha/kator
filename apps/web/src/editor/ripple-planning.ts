@@ -5,6 +5,7 @@ import {
   SPEED_MAX,
   SPEED_MIN,
   rationalTimeToSeconds,
+  sourceTimeAtOffset,
   speedDuration,
 } from '@kator/core';
 import {
@@ -16,18 +17,23 @@ import {
   fromFrames,
   isPropertyLocked,
   linkedPartners,
+  planSplit,
   planTrimEdge,
   toFrames,
   withLinkedClips,
   type EditPlan,
   type RefusedEdit,
 } from './edit-planning.js';
-import type { TimelineClipView, WorkspaceProjectView } from './workspace-store.js';
+import type {
+  FreezeFrameRequest,
+  TimelineClipView,
+  WorkspaceProjectView,
+} from './workspace-store.js';
 
 /**
  * Ripple edits: removing a clip or changing its length and closing (or opening) the timeline
- * behind it. On the main picture track the whole film moves, so sound, titles and subtitles stay
- * with the picture they belong to. On any other track only that track moves.
+ * behind it. On the main picture track the whole film moves, so sound, titles, subtitles and markers
+ * stay with the picture they belong to. On any other track only that track moves.
  *
  * Locked tracks stay where they are. A ripple that would put clips on top of each other, or pull a
  * clip away from the one it is linked to, is refused as a whole.
@@ -74,7 +80,7 @@ interface RetimeInput {
   readonly lengths: ReadonlyMap<string, number>;
   /** Where a timeline frame goes. Never decreasing. */
   readonly map: (frame: number) => number;
-  /** Tracks that move, or null when the whole film does. */
+  /** Tracks that move, or null when the whole film does, markers included. */
   readonly tracks: ReadonlySet<string> | null;
 }
 
@@ -160,6 +166,15 @@ function retimeCommands(input: RetimeInput): readonly EditCommand[] | RefusedEdi
     clipIds,
     delta: fromFrames(delta, project),
   }));
+
+  if (tracks === null) {
+    const markers = (project.markers ?? []).flatMap((marker) => {
+      const frame = toFrames(marker.at, project);
+      const to = map(frame);
+      return to === frame ? [] : [{ ...marker, at: fromFrames(to, project) }];
+    });
+    if (markers.length) commands.push({ kind: 'setMarkers', markers });
+  }
 
   const captions = captionTrackOf(project);
   if (captions && !captions.locked && tracks === null) {
@@ -419,4 +434,153 @@ export function planSpeed(
     commands,
   );
   return plan.ok ? { ...plan, preview: { start: span.start, length: newLength } } : plan;
+}
+
+/** How long a new freeze frame holds. Dragging its edge changes that, as for any picture. */
+export const FREEZE_SECONDS = 2;
+
+/**
+ * Finds the frame to freeze: that of the selected video under the playhead, or else of the topmost
+ * one. Refuses here, before a picture is made, when the frame could not be placed.
+ */
+export function chooseFreezeFrame(
+  project: WorkspaceProjectView,
+  frame: number,
+  selectedClipIds: readonly string[],
+): { readonly ok: true; readonly request: FreezeFrameRequest } | RefusedEdit {
+  const order = new Map(project.tracks.map((track, index) => [track.id, index]));
+  const under = project.clips
+    .filter((clip) => {
+      const track = project.tracks.find((item) => item.id === clip.trackId);
+      const { start, end } = spanOf(project, clip);
+      return (
+        track?.kind === 'video' &&
+        !track.hidden &&
+        frame >= start &&
+        frame < end &&
+        project.media.find((item) => item.id === clip.mediaId)?.kind === 'video'
+      );
+    })
+    .sort((a, b) => (order.get(b.trackId) ?? 0) - (order.get(a.trackId) ?? 0));
+  const clip = under.find((item) => selectedClipIds.includes(item.id)) ?? under[0];
+  if (!clip) return refuse('Place the playhead on a video clip to freeze its frame.');
+  const timebase = { rateNumerator: project.fpsNumerator, rateDenominator: project.fpsDenominator };
+  const offset = fromFrames(frame - spanOf(project, clip).start, project);
+  const shown = sourceTimeAtOffset(
+    clip.sourceIn ?? fromFrames(0, project),
+    offset,
+    clip.speed ?? 1,
+    timebase,
+  );
+  const request: FreezeFrameRequest = {
+    clipId: clip.id,
+    newClipId: `freeze-${crypto.randomUUID().slice(0, 12)}`,
+    frame,
+    mediaId: clip.mediaId,
+    atSeconds: rationalTimeToSeconds(shown),
+  };
+  const plan = planFreezeFrame(project, request, clip.mediaId);
+  return plan.ok ? { ok: true, request } : plan;
+}
+
+/**
+ * Cuts a clip at the frame and holds a picture of that frame there, moving everything after it
+ * later. The clip's linked sound is cut at the same place, so it waits for the picture.
+ */
+export function planFreezeFrame(
+  project: WorkspaceProjectView,
+  { clipId, newClipId, frame }: FreezeFrameRequest,
+  stillMediaId: string,
+): EditPlan {
+  const clip = project.clips.find((item) => item.id === clipId);
+  if (!clip) return refuse('That clip is no longer on the timeline.');
+  if (clip.locked || (clip.lockedProperties?.length ?? 0) > 0) {
+    return refuse('Unlock the clip before adding a freeze frame.');
+  }
+  const { start, end } = spanOf(project, clip);
+  if (frame < start || frame >= end) {
+    return refuse('Place the playhead on a video clip to freeze its frame.');
+  }
+  const hold = Math.max(
+    1,
+    Math.round((FREEZE_SECONDS * project.fpsNumerator) / project.fpsDenominator),
+  );
+  const at = fromFrames(frame, project);
+  const cut = frame > start ? planSplit(project, clipId, frame) : null;
+  if (cut && !cut.ok) return cut;
+  const cuts = cut?.commands ?? [];
+  const secondHalves = new Map(
+    cuts.flatMap((command) =>
+      command.kind === 'split' ? [[command.clipId, command.newClipId] as const] : [],
+    ),
+  );
+  const linkId = cuts.flatMap((command) =>
+    command.kind === 'setLink' && command.linkId ? [command.linkId] : [],
+  )[0];
+  // The timeline as the cut leaves it.
+  const view: WorkspaceProjectView = {
+    ...project,
+    clips: project.clips.flatMap((item): TimelineClipView[] => {
+      const secondId = secondHalves.get(item.id);
+      if (!secondId) return [item];
+      const span = spanOf(project, item);
+      return [
+        { ...item, durationTime: fromFrames(frame - span.start, project) },
+        {
+          ...item,
+          id: secondId,
+          startTime: at,
+          durationTime: fromFrames(span.end - frame, project),
+          linkId,
+        },
+      ];
+    }),
+  };
+  const retimed = retimeCommands({
+    project: view,
+    removed: new Set(),
+    lengths: new Map(),
+    map: (value) => (value >= frame ? value + hold : value),
+    tracks:
+      clip.trackId === mainTrackId(project)
+        ? null
+        : new Set([clip, ...linkedPartners(project, clip)].map((item) => item.trackId)),
+  });
+  if ('ok' in retimed) return retimed;
+  const commands: EditCommand[] = [
+    ...cuts,
+    // A marker on the frozen frame stays on it.
+    ...retimed.flatMap((command): EditCommand[] => {
+      if (command.kind !== 'setMarkers') return [command];
+      const markers = command.markers.filter(
+        (marker) => toFrames(marker.at, project) !== frame + hold,
+      );
+      return markers.length ? [{ ...command, markers }] : [];
+    }),
+    {
+      kind: 'insertClip',
+      clipId: newClipId,
+      mediaId: stillMediaId,
+      trackId: clip.trackId,
+      at,
+      sourceIn: fromFrames(0, project),
+      sourceOut: fromFrames(hold, project),
+    },
+    ...(clip.framing
+      ? [{ kind: 'setFraming' as const, clipId: newClipId, framing: clip.framing }]
+      : []),
+    ...(clip.look ? [{ kind: 'setClipLook' as const, clipId: newClipId, look: clip.look }] : []),
+    ...(clip.masks?.length
+      ? [{ kind: 'setMasks' as const, clipId: newClipId, masks: clip.masks }]
+      : []),
+  ];
+  if (commands.length > MAX_EDIT_COMMANDS) {
+    return refuse('Too many clips would have to move for this freeze frame.');
+  }
+  return {
+    ok: true,
+    commands,
+    preview: { start: frame, length: hold },
+    summary: `Freeze a frame of ${clip.label}`,
+  };
 }

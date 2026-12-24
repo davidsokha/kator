@@ -10,7 +10,9 @@ export const EDITOR_SHORTCUTS = [
   { id: 'clear_or_stop', group: 'playback', keys: ['Esc'] },
   { id: 'step_frame', group: 'playback', keys: ['←', '→'] },
   { id: 'step_second', group: 'playback', keys: ['Shift+←', 'Shift+→'] },
+  { id: 'shuttle', group: 'playback', keys: ['J', 'K', 'L'] },
   { id: 'edit_points', group: 'playback', keys: ['↑', '↓'] },
+  { id: 'markers', group: 'playback', keys: ['Shift+↑', 'Shift+↓'] },
   { id: 'seek_ends', group: 'playback', keys: ['Home', 'End'] },
   { id: 'split', group: 'editing', keys: ['S'] },
   { id: 'trim', group: 'editing', keys: ['Q', 'W'] },
@@ -19,7 +21,9 @@ export const EDITOR_SHORTCUTS = [
   { id: 'nudge_second', group: 'editing', keys: ['Shift+,', 'Shift+.'] },
   { id: 'remove', group: 'editing', keys: ['Delete'] },
   { id: 'ripple_remove', group: 'editing', keys: ['Shift+Delete'] },
-  { id: 'toggle_link', group: 'editing', keys: ['L'] },
+  { id: 'toggle_link', group: 'editing', keys: ['Shift+L'] },
+  { id: 'add_marker', group: 'editing', keys: ['M'] },
+  { id: 'freeze_frame', group: 'editing', keys: ['Shift+F'] },
   { id: 'undo', group: 'editing', keys: ['Ctrl+Z'] },
   { id: 'redo', group: 'editing', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'] },
   { id: 'select_all', group: 'clipboard', keys: ['Ctrl+A'] },
@@ -57,6 +61,8 @@ export type EditIntent =
   | { readonly kind: 'ripple_remove' }
   | { readonly kind: 'toggle_link' }
   | { readonly kind: 'insert_media' }
+  | { readonly kind: 'add_marker' }
+  | { readonly kind: 'freeze_frame' }
   | {
       readonly kind: 'trim_to_playhead';
       readonly edge: 'start' | 'end';
@@ -276,8 +282,16 @@ export function resolveLogicalKey(
       return 'x';
     case 'KeyI':
       return 'i';
+    case 'KeyF':
+      return 'f';
+    case 'KeyJ':
+      return 'j';
+    case 'KeyK':
+      return 'k';
     case 'KeyL':
       return 'l';
+    case 'KeyM':
+      return 'm';
     case 'KeyS':
       return 's';
     case 'KeyQ':
@@ -416,12 +430,15 @@ export function resolveEditShortcut(
   if (logicalKey === '>') return { kind: 'nudge', frames: second };
   const key = logicalKey.toLowerCase();
   if (event.shiftKey) {
-    if (event.repeat || (key !== 'q' && key !== 'w')) return null;
+    if (event.repeat) return null;
+    if (key === 'l') return { kind: 'toggle_link' };
+    if (key === 'f') return { kind: 'freeze_frame' };
+    if (key !== 'q' && key !== 'w') return null;
     return { kind: 'trim_to_playhead', edge: key === 'q' ? 'start' : 'end', ripple: true };
   }
   if (key === 'i') return { kind: 'insert_media' };
   if (key === 's') return { kind: 'split' };
-  if (key === 'l') return event.repeat ? null : { kind: 'toggle_link' };
+  if (key === 'm') return event.repeat ? null : { kind: 'add_marker' };
   if (key === 'q') return { kind: 'trim_to_playhead', edge: 'start' };
   if (key === 'w') return { kind: 'trim_to_playhead', edge: 'end' };
   return null;
@@ -459,11 +476,41 @@ export function resolveSourceShortcut(
   return key === 'o' && !event.shiftKey ? 'mark_out' : null;
 }
 
-/** Up and Down: the cut before or after the playhead. */
-export function resolveEditPointShortcut(event: ShortcutKeyEventLike): -1 | 1 | null {
+/** Up and Down: the cut before or after the playhead; with Shift, the marker. */
+export function resolveEditPointShortcut(
+  event: ShortcutKeyEventLike,
+): { readonly to: 'cut' | 'marker'; readonly direction: -1 | 1 } | null {
   if (event.defaultPrevented || event.isComposing) return null;
-  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return null;
+  if (event.ctrlKey || event.metaKey || event.altKey) return null;
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return null;
   if (shouldSuppressShortcut(event.target, event.key)) return null;
-  return event.key === 'ArrowUp' ? -1 : 1;
+  return {
+    to: event.shiftKey ? 'marker' : 'cut',
+    direction: event.key === 'ArrowUp' ? -1 : 1,
+  };
+}
+
+/** Speeds J and L step through, relative to normal playback. */
+const SHUTTLE_RATES = [1, 2, 4] as const;
+
+export type ShuttleKey = 'reverse' | 'stop' | 'forward';
+
+/** J, K and L: play backwards, stop, play forwards. */
+export function resolveShuttleShortcut(event: ShortcutKeyEventLike): ShuttleKey | null {
+  if (event.defaultPrevented || event.isComposing || event.repeat) return null;
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return null;
+  if (shouldSuppressShortcut(event.target)) return null;
+  const key = resolveLogicalKey(event).toLowerCase();
+  return key === 'j' ? 'reverse' : key === 'k' ? 'stop' : key === 'l' ? 'forward' : null;
+}
+
+/**
+ * The speed after J or L, negative when playing backwards and 0 when stopped. Another press goes
+ * faster; the other key starts in its own direction at normal speed.
+ */
+export function nextShuttleRate(rate: number, key: ShuttleKey): number {
+  if (key === 'stop') return 0;
+  const sign = key === 'forward' ? 1 : -1;
+  if (Math.sign(rate) !== sign) return sign;
+  return sign * (SHUTTLE_RATES.find((step) => step > Math.abs(rate)) ?? Math.abs(rate));
 }

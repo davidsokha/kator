@@ -112,6 +112,14 @@ export interface ClipFades {
   readonly outMs: number;
 }
 
+/** A named point on the timeline. It is a working note: never drawn or exported. */
+export interface TimelineMarker {
+  readonly markerId: string;
+  readonly at: RationalTime;
+  /** One line of text; may be empty. */
+  readonly name: string;
+}
+
 export type EditCommand =
   | {
       readonly kind: 'insertClip';
@@ -279,6 +287,12 @@ export type EditCommand =
       readonly trackId: string;
       readonly style: CaptionStyle;
     }
+  | {
+      /** Adds timeline markers, or replaces the ones with those IDs. Others stay. */
+      readonly kind: 'setMarkers';
+      readonly markers: readonly TimelineMarker[];
+    }
+  | { readonly kind: 'removeMarker'; readonly markerId: string }
   | {
       readonly kind: 'setOverride';
       readonly clipId: string;

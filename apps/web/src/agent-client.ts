@@ -862,6 +862,21 @@ export class KatorAgentRpcClient {
     });
   }
 
+  /** Adds one frame of a video to the project's media as a picture. */
+  takeStillFrame(
+    projectId: string,
+    baseRevision: string,
+    assetId: string,
+    atSeconds: number,
+  ): Promise<MediaImportResponse> {
+    return this.request('POST', `/api/projects/${encodeURIComponent(projectId)}/still-frame`, {
+      requestId: `still-${crypto.randomUUID()}`,
+      baseRevision,
+      assetId,
+      atSeconds,
+    });
+  }
+
   /**
    * Browser upload of one file: the page cannot see file paths, so the server stores a Kator-owned
    * copy outside the project and imports it on the same revision-checked path. XMLHttpRequest is

@@ -110,6 +110,8 @@ export interface PreviewMonitorProps {
   readonly playhead: RationalTime;
   readonly projectDuration: RationalTime;
   readonly isPlaying: boolean;
+  /** How fast the timeline plays (J/K/L). Negative while it runs backwards, without sound. */
+  readonly playbackRate?: number | undefined;
   readonly zoom: PreviewZoomMode;
   readonly seekVersion?: number | undefined;
   readonly seekIntent?: SeekIntent | undefined;
@@ -515,6 +517,7 @@ export function PreviewMonitor({
   playbackClock,
   projectDuration,
   isPlaying,
+  playbackRate: shuttleRate = 1,
   zoom,
   seekVersion = 0,
   seekIntent = 'commit',
@@ -544,6 +547,8 @@ export function PreviewMonitor({
   ocrRegionActive = false,
   onOcrRegionChange,
 }: PreviewMonitorProps) {
+  // Running backwards is a series of seeks made by the editor, so the media itself is paused.
+  const playbackRate = shuttleRate > 0 ? shuttleRate : 1;
   const playhead = usePlaybackTime(playbackClock, committedPlayhead, isPlaying);
   const { project, sounds } = useMemo(() => playbackView(editedProject), [editedProject]);
   const { t } = useI18n();
@@ -770,6 +775,7 @@ export function PreviewMonitor({
   const activeAudioUrl = audioUrlOf(activeAudio);
   const isAudioClip = Boolean(activeAudioUrl && failedPreviewUrl !== activeAudioUrl);
   const activeAudioSpeed = activeAudio?.speed ?? 1;
+  const activeAudioRate = activeAudioSpeed * playbackRate;
   const activeAudioOffset = activeAudio ? mediaOffsetOf(activeAudio) : 0;
   const activeAudioStartSeconds = activeAudio?.startSeconds ?? 0;
   const activeAudioDurationSeconds = activeAudio?.durationSeconds ?? 0;
@@ -1050,11 +1056,11 @@ export function PreviewMonitor({
     // Both in timeline seconds; the incoming file runs at its own speed.
     const lead = (standby.offsetSeconds - standby.prerollStartSeconds) / speed;
     if (lead <= 0 || element.seeking || element.readyState < 2) return;
-    if (remaining > lead + STANDBY_STARTUP_SECONDS) {
+    if (remaining > lead + STANDBY_STARTUP_SECONDS * playbackRate) {
       // Not yet due, or the playhead went back: wait at the preroll start.
       if (!element.paused) {
         element.pause();
-        element.playbackRate = speed;
+        setPlaybackRate(element, speed * playbackRate);
         element.currentTime = standby.prerollStartSeconds;
       }
       return;
@@ -1064,8 +1070,10 @@ export function PreviewMonitor({
       void element.play()?.catch(() => {});
       return;
     }
-    const drift = (element.currentTime - standby.offsetSeconds) / speed + remaining;
-    element.playbackRate = speed * Math.min(1.5, Math.max(0.75, 1 - drift * 3));
+    const drift =
+      ((element.currentTime - standby.offsetSeconds) / speed + remaining) / playbackRate;
+    const nudge = Math.min(1.5, Math.max(0.75, 1 - drift * 3));
+    setPlaybackRate(element, speed * playbackRate * nudge);
   }
 
   /**
@@ -1077,7 +1085,7 @@ export function PreviewMonitor({
     incoming: HTMLVideoElement,
     standby: StandbyClip & { readonly slot: 0 | 1 },
   ) {
-    setPlaybackRate(incoming, standby.speed);
+    setPlaybackRate(incoming, standby.speed * playbackRate);
     if (
       Math.abs(incoming.currentTime - standby.offsetSeconds) >
       HANDOFF_TOLERANCE_SECONDS * standby.speed
@@ -1352,7 +1360,7 @@ export function PreviewMonitor({
   const standbyClipId = standbyInfo?.clipId;
   const standbyOffset = standbyInfo?.prerollStartSeconds;
   const standbyUrl = standbyInfo?.url;
-  const standbySpeed = standbyInfo?.speed ?? 1;
+  const standbySpeed = (standbyInfo?.speed ?? 1) * playbackRate;
   useEffect(() => {
     if (!standbyClipId || !standbyUrl) return undefined;
     const element = videoSlotRefs.current[standbySlot];
@@ -1500,11 +1508,12 @@ export function PreviewMonitor({
   // The clip's own speed, set again for each source because loading one resets the rate. This runs
   // before the effects below, so an element never starts at another clip's speed.
   useEffect(() => {
-    if (videoRef.current && isVideoClip) setPlaybackRate(videoRef.current, activeSpeed);
-  }, [activeSpeed, activePreviewUrl, isVideoClip, activeSlot, activeClipId]);
+    if (videoRef.current && isVideoClip)
+      setPlaybackRate(videoRef.current, activeSpeed * playbackRate);
+  }, [activeSpeed, playbackRate, activePreviewUrl, isVideoClip, activeSlot, activeClipId]);
   useEffect(() => {
-    if (audioRef.current && isAudioClip) setPlaybackRate(audioRef.current, activeAudioSpeed);
-  }, [activeAudioSpeed, activeAudioUrl, isAudioClip, activeAudioId]);
+    if (audioRef.current && isAudioClip) setPlaybackRate(audioRef.current, activeAudioRate);
+  }, [activeAudioRate, activeAudioUrl, isAudioClip, activeAudioId]);
 
   // 1. Mount / Play-Pause effect: never depends on activeOffset so playback never micro-seeks.
   useEffect(() => {
@@ -1558,7 +1567,7 @@ export function PreviewMonitor({
         playMediaElement(audio);
       }
     } else {
-      setPlaybackRate(audio, activeAudioSpeed);
+      setPlaybackRate(audio, activeAudioRate);
       audio.pause();
     }
   }, [activeAudioUrl, isAudioClip, followersPlaying]);
@@ -1634,7 +1643,7 @@ export function PreviewMonitor({
           nowMs,
           lastAudioResyncMsRef,
           undefined,
-          activeAudioSpeed,
+          activeAudioRate,
         );
       }
       return;
@@ -1642,7 +1651,7 @@ export function PreviewMonitor({
     // Pausing keeps the exact decoded audio position; do not re-seek to a rounded clock position.
     if (!isPlaying && !isExplicitSeek && wasPlaying) return;
     if (seekIntent === 'scrub' && !isExplicitSeek) return;
-    setPlaybackRate(audio, activeAudioSpeed);
+    setPlaybackRate(audio, activeAudioRate);
     if (audio.readyState >= 1) {
       const targetOffset = clampMediaOffset(
         audio,
@@ -1663,6 +1672,7 @@ export function PreviewMonitor({
     activeAudioDurationSeconds,
     activeAudioSourceInSeconds,
     activeAudioSpeed,
+    activeAudioRate,
     readLiveTimelineSeconds,
     seekVersion,
     seekIntent,
@@ -1727,6 +1737,7 @@ export function PreviewMonitor({
     activeClipDurSec,
     activeSourceInSec,
     activeSpeed,
+    playbackRate,
     durationSeconds,
     fpsNumerator,
     fpsDenominator,
@@ -2132,6 +2143,7 @@ export function PreviewMonitor({
                         item={layer}
                         previewUrl={resolved.previewUrl}
                         isPlaying={followersPlaying}
+                        playbackRate={playbackRate}
                         muted={muted}
                         lowSpecProfile={lowSpecProfile}
                         seekVersion={seekVersion}
@@ -2218,6 +2230,7 @@ export function PreviewMonitor({
                       item={audioItem}
                       previewUrl={url}
                       isPlaying={followersPlaying}
+                      playbackRate={playbackRate}
                       muted={muted}
                       lowSpecProfile={lowSpecProfile}
                       seekVersion={seekVersion}
@@ -2315,11 +2328,23 @@ export function PreviewMonitor({
             <span className="kator-num kator-muted" aria-label={t('preview.sequenceDurationAria')}>
               {durationTimecode}
             </span>
+            {shuttleRate !== 1 ? (
+              <span
+                className="kator-num kator-preview-rate"
+                aria-label={
+                  shuttleRate < 0
+                    ? t('preview.reverseRateAria', { rate: -shuttleRate })
+                    : t('preview.rateAria', { rate: shuttleRate })
+                }
+              >
+                {`${shuttleRate < 0 ? '−' : ''}${String(Math.abs(shuttleRate))}×`}
+              </span>
+            ) : null}
           </div>
 
           <TransportButtons
             disabled={transportDisabled}
-            isPlaying={isPlaying}
+            isPlaying={isPlaying || shuttleRate < 0}
             actions={transportActions}
           />
 

@@ -8,6 +8,7 @@ import type {
   RationalTime,
   SafeScalar,
   TemplateId,
+  TimelineMarker,
 } from '@kator/contracts';
 import {
   CAPTION_STYLE_ATTR,
@@ -22,6 +23,7 @@ import {
   validateCaptionStyle,
 } from './captions.js';
 import { EMBEDDED_AUDIO_ATTR, LINK_ATTR, linkedCommands } from './links.js';
+import { MAX_MARKERS, sortMarkers, validateMarkerName } from './markers.js';
 import { inferMediaKind, inferTrackKind } from './media-kind.js';
 import {
   DUCK_ATTR,
@@ -228,6 +230,22 @@ function validateStageSide(value: unknown, label: string): number {
     throw new CoreValidationError('UNSUPPORTED_MUTATION', `${label} must be an even number`);
   }
   return value;
+}
+
+function validateMarker(raw: unknown): TimelineMarker {
+  if (!isPlainRecord(raw)) {
+    throw new CoreValidationError('UNSUPPORTED_MUTATION', 'A marker must be an object');
+  }
+  assertExactKeys(raw, ['markerId', 'at', 'name'], 'marker');
+  const at = validateRationalTimeField(raw['at'], 'marker.at');
+  if (rationalTimeToSeconds(at) < 0) {
+    throw new CoreValidationError('SOURCE_RANGE_OUT_OF_BOUNDS', 'A marker cannot be before zero');
+  }
+  return {
+    markerId: assertSafeIdentifier(raw['markerId'], 'marker.markerId'),
+    at,
+    name: validateMarkerName(raw['name']),
+  };
 }
 
 /** Validates a single discriminated EditCommand at runtime before staging or execution. */
@@ -460,6 +478,21 @@ export function validateEditCommand(raw: unknown): EditCommand {
       'UNSUPPORTED_MUTATION',
     );
     return { kind: 'setOverride', clipId, elementId, property, value };
+  }
+  if (kind === 'setMarkers') {
+    assertExactKeys(raw, ['kind', 'markers'], 'setMarkers command');
+    const markers = raw['markers'];
+    if (!Array.isArray(markers) || !markers.length || markers.length > MAX_MARKERS) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `setMarkers must list between 1 and ${String(MAX_MARKERS)} markers`,
+      );
+    }
+    return { kind, markers: markers.map(validateMarker) };
+  }
+  if (kind === 'removeMarker') {
+    assertExactKeys(raw, ['kind', 'markerId'], 'removeMarker command');
+    return { kind, markerId: assertSafeIdentifier(raw['markerId'], 'removeMarker.markerId') };
   }
   if (kind === 'addTrack') {
     assertExactKeys(raw, ['kind', 'trackId', 'trackKind'], 'addTrack command');
@@ -874,7 +907,24 @@ function applySingleCommand(
   shotFiles: Record<string, string>,
   affected: Set<string>,
   stage: { width: number; height: number },
+  markers: Map<string, TimelineMarker>,
 ): void {
+  if (cmd.kind === 'setMarkers') {
+    for (const marker of cmd.markers) markers.set(marker.markerId, marker);
+    if (markers.size > MAX_MARKERS) {
+      throw new CoreValidationError(
+        'UNSUPPORTED_MUTATION',
+        `A project can hold at most ${String(MAX_MARKERS)} markers`,
+      );
+    }
+    return;
+  }
+  if (cmd.kind === 'removeMarker') {
+    if (!markers.delete(cmd.markerId)) {
+      throw new CoreValidationError('UNSUPPORTED_MUTATION', `Unknown marker "${cmd.markerId}"`);
+    }
+    return;
+  }
   if (cmd.kind === 'setStage') {
     stage.width = cmd.width;
     stage.height = cmd.height;
@@ -1513,6 +1563,7 @@ export function validateAndCompileEditBatch(input: {
   }
 
   const stage = { width: parsed.width, height: parsed.height };
+  const markers = new Map((parsed.markers ?? []).map((marker) => [marker.markerId, marker]));
   // People see and send every clip an edit touches. An agent names one clip, so the clips linked
   // to it follow here; otherwise a trimmed picture would lose its sound.
   const explicit = new Set(
@@ -1526,9 +1577,9 @@ export function validateAndCompileEditBatch(input: {
   for (const cmd of request.commands) {
     const linked =
       request.actor === 'agent' ? linkedCommands(mutableTracks, cmd, explicit, reservedIds) : [];
-    applySingleCommand(mutableTracks, metadata, cmd, shotFiles, affected, stage);
+    applySingleCommand(mutableTracks, metadata, cmd, shotFiles, affected, stage, markers);
     for (const extra of linked) {
-      applySingleCommand(mutableTracks, metadata, extra, shotFiles, affected, stage);
+      applySingleCommand(mutableTracks, metadata, extra, shotFiles, affected, stage, markers);
     }
   }
 
@@ -1543,6 +1594,7 @@ export function validateAndCompileEditBatch(input: {
     height: stage.height,
     timebase: parsed.timebase,
     tracks: nextTracks,
+    ...(markers.size ? { markers: sortMarkers([...markers.values()]) } : {}),
   };
 
   const nextHtml = serializeFilmComposition(nextDoc);

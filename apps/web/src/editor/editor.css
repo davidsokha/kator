@@ -4776,3 +4776,36 @@
   place-items: center;
   min-height: 100vh;
 }
+
+/* Timeline markers: flags in the lower half of the ruler, so the playhead's
+   handle never covers the marker it stands on. */
+.kator-timeline-marker {
+  position: absolute;
+  top: 13px;
+  z-index: 3;
+  transform: translateX(-3px);
+}
+
+.kator-timeline-marker .kator-btn.kator-timeline-marker__flag {
+  width: 16px;
+  min-width: 0;
+  height: 15px;
+  min-height: 0;
+  padding: 0;
+  color: var(--kator-status-warning);
+}
+
+.kator-timeline-marker__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kator-space-2);
+}
+
+.kator-timeline-marker__actions {
+  display: flex;
+  justify-content: space-between;
+}
+
+.kator-preview-rate {
+  color: var(--kator-accent);
+}

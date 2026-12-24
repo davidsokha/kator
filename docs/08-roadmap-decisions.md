@@ -743,4 +743,15 @@ Requested by the owner as the tools an editor needs every day. This adds `setCli
 - **Paste settings.** Copies framing, look, covered areas, fades and volume, by kind of clip. Speed is left out because it changes the length.
 - **Volume above 100%.** Plays through Web Audio in the preview. Loud recordings can clip, in the preview and in the export; there is no limiter.
 - **Agents.** The proposal schema does not offer look or fades yet, and keeps its 100% volume limit. Proposal review names both settings.
-- **Not included.** Markers, freeze frames, keyframes, J/K/L playback (L links clips) and automatic loudness.
+- **Not included.** Keyframes and automatic loudness. Markers, freeze frames and J/K/L playback followed in the next section.
+
+### Playback keys, markers and freeze frames (2026-12-24)
+
+Requested by the owner. This adds `setMarkers` and `removeMarker` to the editing contract and one server route for still frames.
+
+- **J/K/L.** L plays forward and J backward, at 1×, 2× and 4×; K stops. Linking moved from L to Shift+L. Backward playback steps the preview through seeks and has no sound.
+- **Markers.** Saved in `film.html`, so they follow undo, checkpoints and revisions. Whole-film ripple edits move them with the footage. Kator versions without markers can open the film but may drop them when they save an edit.
+- **Freeze frame.** The server takes the frame from the original at full size and registers it as a project picture. The clip and its linked sound are split, everything later moves by two seconds, and the picture keeps the clip's framing, look and covered areas. One undo removes it from the timeline; the picture stays in the project's media. The original is only read.
+- **Still storage.** Pictures are kept by content hash in Kator's runtime folder. They are project media, not a cache, and must not be cleaned up while a project uses them.
+- **Picture color.** Export now writes pictures with the footage's color matrix. Before, pictures in HD exports used the SD matrix and came out with slightly wrong colors, which would have made a freeze frame flash. Output is tagged only when the footage is. HDR frames get no special handling.
+- **Agents.** The proposal schema does not offer markers or freeze frames.

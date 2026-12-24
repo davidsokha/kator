@@ -230,7 +230,7 @@ describe('linked clips on the timeline', () => {
     const { commands, onSubmitEdit } = open();
     fireEvent.click(timelineClip(/^Scene on V1/));
     fireEvent.click(screen.getByRole('button', { name: 'Unlink selected clips' }));
-    fireEvent.keyDown(window, { key: 'l' });
+    fireEvent.keyDown(window, { key: 'L', shiftKey: true });
     fireEvent.contextMenu(timelineClip(/^Scene on V1/));
     fireEvent.click(menuItem(/Unlink clips/));
     expect(onSubmitEdit).toHaveBeenCalledTimes(3);
@@ -300,11 +300,11 @@ describe('speed and duration in the inspector', () => {
 });
 
 describe('shortcuts', () => {
-  it('tells ripple delete from delete and takes L on a Khmer keyboard', () => {
+  it('tells ripple delete from delete and takes Shift+L on a Khmer keyboard', () => {
     const key = (init: object) => resolveEditShortcut({ key: '', ...init }, 30, 1);
     expect(key({ key: 'Delete' })).toEqual({ kind: 'remove' });
     expect(key({ key: 'Backspace', shiftKey: true })).toEqual({ kind: 'ripple_remove' });
-    expect(key({ key: 'ល', code: 'KeyL' })).toEqual({ kind: 'toggle_link' });
+    expect(key({ key: 'ឡ', code: 'KeyL', shiftKey: true })).toEqual({ kind: 'toggle_link' });
     expect(key({ key: 'l', ctrlKey: true })).toBeNull();
   });
 });

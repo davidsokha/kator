@@ -28,8 +28,12 @@ export function mediaOffsetOf(item: ActivePreviewClip): number {
   return item.sourceInSeconds + item.offsetSeconds * item.speed;
 }
 
+/** Browsers refuse rates outside this range. A clip that would need more plays as fast as it can. */
+const limitRate = (rate: number) => Math.min(16, Math.max(0.0625, rate));
+
 /** Sets a media element's rate so that loading another source keeps it. Pitch is preserved. */
-export function setPlaybackRate(el: HTMLMediaElement, rate: number): void {
+export function setPlaybackRate(el: HTMLMediaElement, wanted: number): void {
+  const rate = limitRate(wanted);
   if (el.defaultPlaybackRate !== rate) el.defaultPlaybackRate = rate;
   if (el.playbackRate !== rate) el.playbackRate = rate;
 }
@@ -110,9 +114,10 @@ export function syncPlayingFollowerDrift(
   nowMs: number,
   lastResyncMsRef: { current: number },
   onHardSeek?: ((target: number) => void) | undefined,
-  baseRate = 1,
+  wantedRate = 1,
 ): void {
-  // Measured in timeline seconds, so the limits mean the same at every clip speed.
+  const baseRate = limitRate(wantedRate);
+  // Measured in seconds of watching, so the limits mean the same at every speed.
   const drift = (el.currentTime - targetOffset) / baseRate;
   const absDrift = Math.abs(drift);
   if (absDrift <= DRIFT_SETTLE_SEC) {
@@ -125,7 +130,7 @@ export function syncPlayingFollowerDrift(
     return;
   }
   if (absDrift <= DRIFT_HARD_SEEK_SEC) {
-    const desiredRate = baseRate * (drift < 0 ? 1.25 : 0.8);
+    const desiredRate = limitRate(baseRate * (drift < 0 ? 1.25 : 0.8));
     if (el.playbackRate !== desiredRate) {
       el.playbackRate = desiredRate;
     }
@@ -165,6 +170,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   readonly clipDurationSeconds: number;
   readonly sourceInSeconds: number;
   readonly speed: number;
+  readonly playbackRate: number;
   readonly frameIntervalSeconds?: number | undefined;
   readonly isPlaying: boolean;
   readonly seekVersion: number;
@@ -181,6 +187,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     clipDurationSeconds,
     sourceInSeconds,
     speed,
+    playbackRate,
     frameIntervalSeconds,
     isPlaying,
     seekVersion,
@@ -194,8 +201,9 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   const lastResyncMsRef = useRef(-Infinity);
   const offsetRef = useRef(mediaOffset);
   offsetRef.current = mediaOffset;
-  const speedRef = useRef(speed);
-  speedRef.current = speed;
+  const rate = speed * playbackRate;
+  const rateRef = useRef(rate);
+  rateRef.current = rate;
 
   const seekSchedulerRef = useRef<PreviewSeekScheduler | null>(null);
   if (seekSchedulerRef.current === null && isVideo) {
@@ -210,7 +218,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     if (el && el.getAttribute('src') !== previewUrl) {
       el.src = previewUrl;
     }
-    if (el) setPlaybackRate(el, speedRef.current);
+    if (el) setPlaybackRate(el, rateRef.current);
     seekScheduler?.setSource(previewUrl);
     return () => {
       seekScheduler?.invalidate();
@@ -220,8 +228,8 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   }, [enabled, previewUrl, seekScheduler]);
 
   useEffect(() => {
-    if (mediaRef.current) setPlaybackRate(mediaRef.current, speed);
-  }, [speed]);
+    if (mediaRef.current) setPlaybackRate(mediaRef.current, rate);
+  }, [rate]);
 
   // Play/Pause synchronization.
   useEffect(() => {
@@ -247,7 +255,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
         playMediaWithAutoplayFallback(el);
       }
     } else {
-      setPlaybackRate(el, speedRef.current);
+      setPlaybackRate(el, rateRef.current);
       el.pause();
     }
   }, [enabled, isVideo, previewUrl, isPlaying, seekScheduler]);
@@ -287,10 +295,10 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
                 frameIntervalSeconds,
               });
             },
-            speed,
+            rate,
           );
         } else {
-          syncPlayingFollowerDrift(el, target, nowMs, lastResyncMsRef, undefined, speed);
+          syncPlayingFollowerDrift(el, target, nowMs, lastResyncMsRef, undefined, rate);
         }
       }
       return;
@@ -299,7 +307,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     // Pausing keeps the exact decoded frame; do not re-seek to a rounded clock position.
     if (!isPlaying && !isExplicitSeek && wasPlaying) return;
 
-    setPlaybackRate(el, speedRef.current);
+    setPlaybackRate(el, rateRef.current);
 
     const target = isExplicitSeek ? offsetRef.current : mediaOffset;
     if (isVideo && seekScheduler) {
@@ -331,6 +339,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
     clipDurationSeconds,
     sourceInSeconds,
     speed,
+    rate,
     readLiveTimelineSeconds,
     seekVersion,
     seekIntent,
@@ -341,7 +350,7 @@ function useSecondaryMediaSync<T extends HTMLMediaElement>(options: {
   return {
     mediaRef,
     onLoadedMetadata(el: T) {
-      setPlaybackRate(el, speedRef.current);
+      setPlaybackRate(el, rateRef.current);
       const target = offsetRef.current;
       if (isVideo && seekScheduler) {
         seekScheduler.onLoadedMetadata(
@@ -379,6 +388,8 @@ export interface OverlayVisualLayerProps {
   readonly item: ActivePreviewClip;
   readonly previewUrl: string;
   readonly isPlaying: boolean;
+  /** How fast the whole timeline plays (J/K/L); 1 when absent. */
+  readonly playbackRate?: number | undefined;
   readonly muted: boolean;
   readonly lowSpecProfile: boolean;
   readonly seekVersion: number;
@@ -401,6 +412,7 @@ export function OverlayVisualLayer({
   item,
   previewUrl,
   isPlaying,
+  playbackRate = 1,
   muted,
   lowSpecProfile,
   seekVersion,
@@ -425,6 +437,7 @@ export function OverlayVisualLayer({
     clipDurationSeconds: item.durationSeconds,
     sourceInSeconds: item.sourceInSeconds,
     speed: item.speed,
+    playbackRate,
     frameIntervalSeconds,
     isPlaying,
     seekVersion,
@@ -480,6 +493,8 @@ export interface ExtraAudioLayerProps {
   readonly item: ActivePreviewClip;
   readonly previewUrl: string;
   readonly isPlaying: boolean;
+  /** How fast the whole timeline plays (J/K/L); 1 when absent. */
+  readonly playbackRate?: number | undefined;
   readonly muted: boolean;
   readonly lowSpecProfile: boolean;
   readonly seekVersion: number;
@@ -498,6 +513,7 @@ export function ExtraAudioLayer({
   item,
   previewUrl,
   isPlaying,
+  playbackRate = 1,
   muted,
   lowSpecProfile,
   seekVersion,
@@ -515,6 +531,7 @@ export function ExtraAudioLayer({
     clipDurationSeconds: item.durationSeconds,
     sourceInSeconds: item.sourceInSeconds,
     speed: item.speed,
+    playbackRate,
     isPlaying,
     seekVersion,
     seekIntent,

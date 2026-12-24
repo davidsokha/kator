@@ -85,9 +85,11 @@ import {
   applyServerMediaUrls,
   markUnavailableMedia,
   projectSnapshotToWorkspaceView,
+  type FreezeFrameRequest,
   type RightPanelTab,
   type WorkspaceProjectView,
 } from './editor/workspace-store.js';
+import { planFreezeFrame } from './editor/ripple-planning.js';
 import { KatorUiBridgeRegistry } from './ui/agent-bridge.js';
 import { NewChatIcon } from './ui/icons.js';
 import { createWindowClientId, startUiCommandLoop } from './ui/ui-command-loop.js';
@@ -1048,6 +1050,46 @@ export function App() {
     return outcome;
   }
 
+  /** Makes a picture of a video frame, then cuts it into the timeline as one undoable edit. */
+  async function handleFreezeFrame(request: FreezeFrameRequest): Promise<void> {
+    if (!client || !projectSnap) throw new Error('Open a project first.');
+    const { metadata } = await settledProject(projectSnap.metadata.projectId);
+    let view: WorkspaceProjectView | null = null;
+    let stillId: string | undefined;
+    mutationInFlightRef.current = true;
+    try {
+      const taken = await client.takeStillFrame(
+        metadata.projectId,
+        metadata.activeRevision,
+        request.mediaId,
+        request.atSeconds,
+      );
+      stillId = [...taken.importedIds, ...taken.relinkedIds, ...taken.existingIds][0];
+      if (taken.result) {
+        // The timeline is unchanged, so steps that undo by restoring still apply to it.
+        const stateId = historyStateId(metadata.activeRevision);
+        acceptedHistoryState.current = {
+          revision: taken.result.metadata.activeRevision,
+          stateId,
+        };
+        showProjectState(taken.result.metadata, taken.result.document);
+      }
+      const state = taken.result ?? displayRef.current;
+      if (state) {
+        view = projectSnapshotToWorkspaceView({
+          metadata: state.metadata,
+          document: state.document,
+        });
+      }
+    } finally {
+      mutationInFlightRef.current = false;
+    }
+    if (!view || !stillId) throw new Error('That frame could not be read.');
+    const plan = planFreezeFrame(view, request, stillId);
+    if (!plan.ok) throw new Error(plan.reason);
+    enqueueEdit(plan.commands, 'edit');
+  }
+
   /**
    * Browser upload: sends each file's bytes (the page cannot see paths), one at a time, on the same
    * revision-checked import path. Unsupported types are reported without uploading them.
@@ -1533,6 +1575,12 @@ export function App() {
   latestHandlersRef.current = { handleSubmitEdit, handleUndo, handleRedo };
   const stableSubmitEdit = useCallback(
     (plan: PlannedEdit) => latestHandlersRef.current.handleSubmitEdit(plan),
+    [],
+  );
+  const freezeFrameRef = useRef(handleFreezeFrame);
+  freezeFrameRef.current = handleFreezeFrame;
+  const stableFreezeFrame = useCallback(
+    (request: FreezeFrameRequest) => freezeFrameRef.current(request),
     [],
   );
   const stableUndo = useCallback(() => latestHandlersRef.current.handleUndo(), []);
@@ -2115,6 +2163,7 @@ export function App() {
       onUndo={stableUndo}
       onRedo={stableRedo}
       onSubmitEdit={stableSubmitEdit}
+      onFreezeFrame={client ? stableFreezeFrame : undefined}
       editingDisabled={!client || !projectSnap || hasUnreconciled}
       editError={editError ?? (hasUnreconciled ? t('shell.editingPausedRecovery') : null)}
       serverStatusLabel={

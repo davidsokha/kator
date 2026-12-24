@@ -477,6 +477,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Turning, opacity, colour and fades of the selected clip.',
   },
   {
+    name: 'TimelineMarkers',
+    displayName: 'TimelineMarkers',
+    source: 'apps/web/src/editor/TimelineMarkers.tsx',
+    group: 'timeline',
+    summary: 'Named markers on the timeline ruler.',
+  },
+  {
     name: 'AlignControls',
     displayName: 'AlignControls',
     source: 'apps/web/src/editor/AlignControls.tsx',

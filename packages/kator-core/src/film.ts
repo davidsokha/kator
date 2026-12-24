@@ -1,4 +1,5 @@
-import type { RationalTime } from '@kator/contracts';
+import type { RationalTime, TimelineMarker } from '@kator/contracts';
+import { MARKERS_ATTR, parseMarkers, serializeMarkers } from './markers.js';
 import {
   CoreValidationError,
   addRationalTime,
@@ -105,8 +106,11 @@ export interface ParsedFilmDocument {
   readonly height: number;
   readonly timebase: TimebaseSpec;
   readonly tracks: readonly ParsedTrack[];
+  /** Timeline markers in time order. Absent when there are none. */
+  readonly markers?: readonly TimelineMarker[];
 }
 
+const BODY_OPEN_RE = /<body\b([^>]*)>/i;
 const SECTION_OPEN_RE = /<section\b([^>]*)>([\s\S]*?)<\/section>/gi;
 const CLIP_ELEMENT_RE = /<(video|iframe|img|audio)\b([^>]*)>(?:<\/\1>)?/gi;
 const ATTR_RE = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*"([^"]*)")?/g;
@@ -304,7 +308,9 @@ export function parseFilmComposition(
     });
   }
 
-  return { width, height, timebase, tracks };
+  const bodyAttrs = parseAttributes(BODY_OPEN_RE.exec(html)?.[1] ?? '');
+  const markers = parseMarkers(bodyAttrs[MARKERS_ATTR], timebase);
+  return { width, height, timebase, tracks, ...(markers.length ? { markers } : {}) };
 }
 
 function serializeAttributes(attrs: Readonly<Record<string, string | true>>): string {
@@ -374,7 +380,10 @@ export function serializeFilmComposition(doc: ParsedFilmDocument): string {
     return `<section ${serializeAttributes(ordered)}>\n${inner ? `${inner}\n` : ''}</section>`;
   });
 
-  return `<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=${String(doc.width)}, height=${String(doc.height)}">\n</head>\n<body>\n${sections.join('\n')}\n</body>\n</html>\n`;
+  const body = doc.markers?.length
+    ? `<body ${serializeAttributes({ [MARKERS_ATTR]: serializeMarkers(doc.markers) })}>`
+    : '<body>';
+  return `<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=${String(doc.width)}, height=${String(doc.height)}">\n</head>\n${body}\n${sections.join('\n')}\n</body>\n</html>\n`;
 }
 
 /** Computes exact rational timeline duration across all enabled clips. */

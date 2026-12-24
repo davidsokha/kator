@@ -81,6 +81,8 @@ type EditCommand =
   | { kind: 'setClipAudio'; clipId: string; volume: number; duckOthers: number | null }
   | { kind: 'setClipLook'; clipId: string; look: ClipLook | null }
   | { kind: 'setClipFades'; clipId: string; fades: { inMs: number; outMs: number } | null }
+  | { kind: 'setMarkers'; markers: readonly TimelineMarker[] }
+  | { kind: 'removeMarker'; markerId: string }
   | { kind: 'setCaptions'; trackId: string; cues: readonly CaptionCue[]; style: CaptionStyle }
   | { kind: 'setCaption'; trackId: string; cue: CaptionCue }
   | { kind: 'setCaptionStyle'; trackId: string; style: CaptionStyle }
@@ -98,6 +100,8 @@ Linked clips share a `linkId` (`data-kator-link`). A video with `embeddedAudio: 
 Framing, covered areas, volume and ducking are optional attributes of a clip in `film.html`; a clip without them plays as before. Masks use fractions of the displayed source picture, so they stay on the same part of the footage when the clip is reframed. Volume is 0–200% of the recorded level; agents can set up to 100%. Caption cues are clips on one caption track, timed in whole milliseconds. `removeTrack` refuses a track that still holds media. See [ADR-P1-01](08-roadmap-decisions.md#adr-p1-01--short-drama-reel-editing-in-the-existing-composition-and-export-path).
 
 `setClipLook` turns a picture by quarter turns, flips it, and sets opacity (0–100%) and brightness, contrast and saturation (−100 to 100). The source is rotated, then flipped, then colored; framing and masks apply to the turned picture. `setClipFades` sets linear fades of up to 10 seconds for a picture, or for a sound clip. A clip's own sound fades with its picture. Both are stored on the clip (`data-kator-look`, `data-kator-fades`), and values that change nothing are removed. A split leaves the fade-in on the first piece and the fade-out on the second; `join` refuses pieces that fade where they meet. See [look, fades and dissolves](08-roadmap-decisions.md#look-fades-and-dissolves-2026-12-24).
+
+`setMarkers` adds markers or replaces those with the same ID; `removeMarker` removes one. A marker has a time and an optional one-line name of up to 120 characters, and a film holds up to 500. They are stored together on the `<body>` of `film.html` (`data-kator-markers`), which is absent when there are none. Markers never affect preview or export. See [playback keys, markers and freeze frames](08-roadmap-decisions.md#playback-keys-markers-and-freeze-frames-2026-12-24).
 
 Both manual changes and semantic tools lower to these validated primitives. Server checks project permission, base revision, target IDs, locks, asset bounds and structural lint. Commands in a batch succeed together or leave the canonical composition unchanged. Drag/scrub interaction may preview continuously; commit one meaningful transaction on completion.
 

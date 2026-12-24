@@ -836,7 +836,7 @@ export function planMove(
 }
 
 /**
- * Pulls a drag onto the nearest edge of another clip, the playhead or the start, when either
+ * Pulls a drag onto the nearest edge of another clip, a marker, the playhead or the start, when either
  * moving edge comes within `threshold` frames of it.
  */
 export function snapDelta(
@@ -855,6 +855,7 @@ export function snapDelta(
   const end = start + toFrames(clip.durationTime, project);
   const moving = mode === 'start' ? [start] : mode === 'end' ? [end] : [start, end];
   const targets = [0, playheadFrame];
+  for (const marker of project.markers ?? []) targets.push(toFrames(marker.at, project));
   for (const other of project.clips) {
     // Linked clips move along, so their edges are not something to snap to.
     if (other.id === clipId || (clip.linkId && other.linkId === clip.linkId)) continue;

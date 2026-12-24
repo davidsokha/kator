@@ -60,6 +60,7 @@ export function invertEditCommands(
 
   const inverse: EditCommand[] = [];
   let stage = { width: before.width, height: before.height };
+  const markers = new Map((before.markers ?? []).map((marker) => [marker.markerId, marker]));
   const trackState = new Map(
     before.tracks.map((track) => [
       track.id,
@@ -243,6 +244,19 @@ export function invertEditCommands(
       }
       inverse.unshift(undo);
       trackState.set(cmd.trackId, next);
+    } else if (cmd.kind === 'setMarkers') {
+      const changed = cmd.markers.flatMap(({ markerId }) => markers.get(markerId) ?? []);
+      const added = cmd.markers.filter(({ markerId }) => !markers.has(markerId));
+      inverse.unshift(
+        ...added.map(({ markerId }) => ({ kind: 'removeMarker' as const, markerId })),
+        ...(changed.length ? [{ kind: 'setMarkers' as const, markers: changed }] : []),
+      );
+      for (const marker of cmd.markers) markers.set(marker.markerId, marker);
+    } else if (cmd.kind === 'removeMarker') {
+      const prev = markers.get(cmd.markerId);
+      if (!prev) return null;
+      inverse.unshift({ kind: 'setMarkers', markers: [prev] });
+      markers.delete(cmd.markerId);
     } else if (cmd.kind === 'setStage') {
       inverse.unshift({ kind: 'setStage', width: stage.width, height: stage.height });
       stage = { width: cmd.width, height: cmd.height };

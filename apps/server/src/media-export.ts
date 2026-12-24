@@ -50,6 +50,7 @@ import {
   type TemplateShot,
 } from '@kator/core';
 import { resolvePlaybackAudio, type PlaybackAudio } from './audio-selection.js';
+import { videoColorMatrix, type ColorMatrix } from './color-matrix.js';
 import { resolveRuntimeTool } from './runtime-tools.js';
 import { probeStreamInventory } from './stream-inventory.js';
 import {
@@ -178,6 +179,8 @@ export interface ExportRenderPlan {
   readonly totalDurationSec: number;
   /** Timeline time the video starts at; absent when it starts at zero. */
   readonly rangeStartSec?: number;
+  /** Colour matrix pictures are written with, when the footage does not use BT.601. */
+  readonly pictureMatrix?: ColorMatrix;
   /** ASS script for the caption track, drawn over everything else. */
   readonly captionAss?: string;
   /** Raw range-local caption cues + style so parallel chunks can emit per-chunk ASS scripts. */
@@ -1074,6 +1077,18 @@ export async function buildCompositionRenderPlan(
   const endSec = range ? Math.min(range.endSec, maxEndSec) : maxEndSec;
   if (endSec - startSec < 1 / fps - 1e-6) throw new Error('EXPORT_RANGE_INVALID');
 
+  // Pictures are written with the colour matrix the footage uses, so a frame taken from a video
+  // has the same colours as the video around it.
+  const footage = clips.find((item) => item.kind === 'video' && !item.hidden);
+  const pictureMatrix =
+    footage && clips.some((item) => item.kind === 'image' && !item.hidden)
+      ? await videoColorMatrix(
+          footage.sourcePath,
+          Math.min(footage.sourceWidth ?? 0, footage.sourceHeight ?? 0),
+          options,
+        )
+      : null;
+
   return {
     width: doc.width,
     height: doc.height,
@@ -1081,6 +1096,7 @@ export async function buildCompositionRenderPlan(
     fpsDenominator: doc.timebase.rateDenominator,
     totalDurationSec: endSec - startSec,
     ...(startSec > 0 ? { rangeStartSec: startSec } : {}),
+    ...(pictureMatrix && pictureMatrix.name !== 'bt601' ? { pictureMatrix } : {}),
     ...(captionAss ? { captionAss } : {}),
     ...(captionSpec ? { captionSpec } : {}),
     clips,
@@ -1587,8 +1603,12 @@ export function buildCompositionFfmpegArgs(
           imageLabel = looked;
         }
         const maskedLabel = appendMasks(imageLabel, clip);
+        // Tagged only when the footage is: FFmpeg converts one of the two when they disagree.
+        const matrixPart = plan.pictureMatrix
+          ? `,scale=out_color_matrix=${plan.pictureMatrix.name}:out_range=tv,format=yuva420p${plan.pictureMatrix.stated ? '' : ',setparams=colorspace=unknown'}`
+          : '';
         filters.push(
-          `[${maskedLabel}]format=rgba${alpha},setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr}${fitPart},setsar=1[${prepared}]`,
+          `[${maskedLabel}]format=rgba${alpha},setpts=PTS-STARTPTS+${atOffsetExpr},fps=${fpsExpr}${fitPart}${matrixPart},setsar=1[${prepared}]`,
         );
       }
 
@@ -2144,6 +2164,7 @@ export class MediaExportManager {
                   ...(chunkRangeStart > 0 ? { rangeStartSec: chunkRangeStart } : {}),
                   ...(chunkCaptionAss ? { captionAss: chunkCaptionAss } : {}),
                   clips: plan.clips,
+                  ...(plan.pictureMatrix ? { pictureMatrix: plan.pictureMatrix } : {}),
                 };
 
                 const chunkArgs = buildCompositionFfmpegArgs(chunkPlan, chunkPath, {

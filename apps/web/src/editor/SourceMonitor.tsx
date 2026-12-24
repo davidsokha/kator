@@ -27,6 +27,7 @@ import { formatTimecode, type MediaItemView } from './workspace-store.js';
 /** What the editor's playback keys do while a source is open. */
 export interface SourceControls {
   readonly toggle: () => void;
+  readonly play: (playing: boolean) => void;
   readonly step: (frames: number) => void;
   readonly seek: (edge: 'start' | 'end') => void;
   /** Marks the shown frame as the first or last one to add. */
@@ -122,6 +123,9 @@ export function SourceMonitor({
       }
       armStop(element.currentTime);
       void element.play()?.catch(() => setIsPlaying(false));
+    },
+    play(playing) {
+      if (!disabled && playing === element.paused) controls.toggle();
     },
     step(frames) {
       if (disabled) return;

@@ -33,6 +33,7 @@ import {
   normalizeCaptionText,
   parseTemplateShot,
   rationalTimeToSeconds,
+  inferMediaKind,
   toStageSide,
   validateCaptionStyle,
   type TemplateShot,
@@ -102,6 +103,7 @@ import { ProxyPreparations, type ProxyPreparationRequest } from './proxy-prepara
 import { LocalTaskSupervisor } from './local-tasks.js';
 import { probeFileForImport, projectRateFor, type ProbedFile } from './media-import.js';
 import { receiveUpload } from './media-upload.js';
+import { saveStillFrame } from './still-frame.js';
 import { listUploads, recordUploadUse, removeUploads } from './upload-usage.js';
 import {
   browseRoots,
@@ -1158,6 +1160,8 @@ async function importFiles(
   files: readonly string[],
   requestId: string,
   displayNames: readonly string[] = files.map((file) => path.basename(file)),
+  /** Registers the files under their display names. */
+  renamed = false,
 ): Promise<void> {
   const probed: ProbedFile[] = [];
   const unreadable: string[] = [];
@@ -1166,7 +1170,7 @@ async function importFiles(
       const name = displayNames[index] ?? path.basename(file);
       importProgress.set(projectManager, { done: index, total: files.length, name });
       const result = await probeFileForImport(file);
-      if (result) probed.push(result);
+      if (result) probed.push(renamed ? { ...result, name } : result);
       else unreadable.push(name);
     }
     const outcome = await projectManager.importMedia({
@@ -1317,6 +1321,57 @@ async function handleMediaUpload(
 }
 
 /**
+ * Takes one frame of a registered video as a picture and adds it to the project's media, on the
+ * same revision-checked path as an import. The timeline does not change here.
+ */
+async function handleStillFrame(
+  req: IncomingMessage,
+  res: ServerResponse,
+  projectManager: ProjectManager,
+): Promise<void> {
+  const body = await readJsonBody(req);
+  const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : '';
+  const atSeconds = body['atSeconds'];
+  if (
+    !/^[A-Za-z0-9._-]{1,128}$/.test(requestId) ||
+    typeof atSeconds !== 'number' ||
+    !Number.isFinite(atSeconds) ||
+    atSeconds < 0
+  ) {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Choose a frame of a video', 400);
+  }
+  const { metadata } = projectManager.readState();
+  const asset = metadata.assets.find((item) => item.assetId === body['assetId']);
+  if (!asset || !fs.existsSync(asset.locator)) {
+    throw new ServerOperationError('MISSING_ASSET', 'The media file could not be found', 404);
+  }
+  if (inferMediaKind(asset.codec, asset.aliasPath) !== 'video') {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Only a video has frames to take', 400);
+  }
+  const assertReady = () => {
+    if (body['baseRevision'] !== projectManager.readState().metadata.activeRevision) {
+      throw new ServerOperationError('STALE_REVISION', 'The project changed; try again', 409);
+    }
+    if (importProgress.has(projectManager)) {
+      throw new ServerOperationError('UNSUPPORTED_MUTATION', 'An import is already running', 409);
+    }
+  };
+  assertReady();
+  let file: string;
+  try {
+    file = await saveStillFrame({ asset, atSeconds, runtimeDir: projectManager.runtimeDir });
+  } catch {
+    throw new ServerOperationError('MISSING_ASSET', 'That frame could not be read', 422);
+  }
+  assertReady();
+  const minutes = Math.floor(atSeconds / 60);
+  const seconds = (atSeconds - minutes * 60).toFixed(2).padStart(5, '0').replace('.', '-');
+  const stem = path.parse(asset.aliasPath).name;
+  const name = `${stem} ${String(minutes).padStart(2, '0')}-${seconds}.png`;
+  await importFiles(res, projectManager, [file], requestId, [name], true);
+}
+
+/**
  * Chooses (or clears) the audio stream a video plays, is exported with and shows a waveform for
  * (ADR-M1-02). The choice is recorded on the asset as one revision; it never touches the
  * composition and never changes which stream transcription extracts.
@@ -1438,6 +1493,11 @@ async function handleProjectApiRequest(
 
   if (subPath === '/media-upload' && req.method === 'POST') {
     await handleMediaUpload(req, res, url, projectManager);
+    return;
+  }
+
+  if (subPath === '/still-frame' && req.method === 'POST') {
+    await handleStillFrame(req, res, projectManager);
     return;
   }
 

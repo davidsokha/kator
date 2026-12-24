@@ -17,6 +17,7 @@ import { AlignTop } from '@phosphor-icons/react/dist/ssr/AlignTop';
 import { AlignCenterVertical } from '@phosphor-icons/react/dist/ssr/AlignCenterVertical';
 import { AlignBottom } from '@phosphor-icons/react/dist/ssr/AlignBottom';
 import { ArrowClockwise } from '@phosphor-icons/react/dist/ssr/ArrowClockwise';
+import { Flag } from '@phosphor-icons/react/dist/ssr/Flag';
 import { Keyboard } from '@phosphor-icons/react/dist/ssr/Keyboard';
 import { FlipHorizontal } from '@phosphor-icons/react/dist/ssr/FlipHorizontal';
 import { FlipVertical } from '@phosphor-icons/react/dist/ssr/FlipVertical';
@@ -1551,5 +1552,11 @@ export function KeyboardIcon({ size = 16, className, style }: IconProps) {
       style={style}
       aria-hidden="true"
     />
+  );
+}
+
+export function MarkerIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Flag size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
   );
 }

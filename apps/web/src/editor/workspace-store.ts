@@ -7,6 +7,7 @@ import type {
   ProjectMetadata,
   RationalTime,
   SafeScalar,
+  TimelineMarker,
 } from '@kator/contracts';
 import {
   captionTrackStyle,
@@ -162,12 +163,26 @@ export interface WorkspaceProjectView {
   readonly media: readonly MediaItemView[];
   readonly tracks: readonly TimelineTrackView[];
   readonly clips: readonly TimelineClipView[];
+  /** Named points on the timeline, in time order. Absent when there are none. */
+  readonly markers?: readonly TimelineMarker[] | undefined;
   /** Stage (output frame) size in pixels from film.html. Absent in older fixtures: 1920×1080. */
   readonly stage?: StageSize | undefined;
   /** "Original": the displayed size of the first video, or first still, rounded to even pixels. */
   readonly originalStage?: StageSize | null | undefined;
   /** Spans that lower the sound of other tracks, the same ones export uses. */
   readonly duckSpans?: readonly DuckSpan[] | undefined;
+}
+
+/** A frame of a video clip to hold on the timeline; see `planFreezeFrame`. */
+export interface FreezeFrameRequest {
+  readonly clipId: string;
+  /** The ID the held picture gets. */
+  readonly newClipId: string;
+  /** Timeline frame to hold. */
+  readonly frame: number;
+  readonly mediaId: string;
+  /** The same frame, in the video's own time. */
+  readonly atSeconds: number;
 }
 
 export interface StageSize {
@@ -416,6 +431,7 @@ export function projectSnapshotToWorkspaceView(input: {
     media,
     tracks,
     clips,
+    ...(document?.markers?.length ? { markers: document.markers } : {}),
     stage: document ? { width: document.width, height: document.height } : DEFAULT_STAGE,
     originalStage,
     ...(document ? { duckSpans: duckSpans(document) } : {}),

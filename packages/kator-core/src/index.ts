@@ -244,3 +244,5 @@ export {
   planExportParts,
   type ExportPartRange,
 } from './export-parts.js';
+
+export { MARKERS_ATTR, MARKER_NAME_MAX, MAX_MARKERS, sortMarkers } from './markers.js';
