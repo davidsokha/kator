@@ -7,6 +7,7 @@ import type {
   CheckpointRecord,
   CueReviewEdit,
   EditRequest,
+  HardwareInfo,
   LocalModelsResponse,
   ProviderAccountsResponse,
   UploadsResponse,
@@ -679,12 +680,21 @@ export class KatorAgentRpcClient {
     return this.request('POST', '/api/uploads/remove', { ids });
   }
 
+  getHardware(): Promise<HardwareInfo> {
+    return this.request('GET', '/api/hardware');
+  }
+
   listLocalModels(): Promise<LocalModelsResponse> {
     return this.request('GET', '/api/models');
   }
 
+  /** Queues the download; `listLocalModels` then reports its progress and outcome. */
   downloadModel(modelId: string): Promise<LocalModelsResponse> {
-    return this.request('POST', '/api/models/download', { modelId, consent: true });
+    return this.request('POST', '/api/models/download', {
+      modelId,
+      consent: true,
+      background: true,
+    });
   }
 
   cancelModelDownload(modelId: string): Promise<LocalModelsResponse> {

@@ -8,6 +8,8 @@ Kator is intended to edit and render local projects without a Kator account, hos
 
 Local operational diagnostics and available performance/agent usage statistics are enabled by default, bounded and inspectable; optional metrics may be disabled. Required recovery journals are separate from optional diagnostics. Kator does not send automatic product analytics or crash reports during Phase 0. Advertising trackers, session recording and device fingerprinting are out of scope permanently under this policy.
 
+**Settings → Hardware** reads this computer's processor, memory, graphics cards and drivers, storage size and operating system when it is opened. Kator shows them there and does not store, log or send them. It reads no serial number, computer name or user name.
+
 ## External services
 
 Local provider authentication does not mean local model inference. When a user chooses a remote AI provider, approved prompts and limited project context may be transmitted to that provider under its own terms and privacy practices. Kator must disclose destination, purpose and categories of context before enabling the transfer, enforce limits and offer a local/manual workflow when consent is declined. No full original media transfer by default. A provider's own diagnostic or telemetry behavior must be audited and disclosed; unsupported isolation or unexpected outbound behavior is a blocker for integration, not a promise of control over another company's systems.
@@ -46,4 +48,4 @@ Translating captions or a dub sends the subtitle text to the provider you chose:
 
 ## Optional model downloads
 
-Selecting Download from Hugging Face in Local AI requests only the selected package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. The NVIDIA acceleration package also requests NVIDIA's cuBLAS files from developer.download.nvidia.com. These hosts receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.
+Local AI names the hosts before a download starts. Starting it requests only the selected package and its required files from huggingface.co and its delivery hosts under huggingface.co or hf.co. The NVIDIA acceleration package also requests NVIDIA's cuBLAS files from developer.download.nvidia.com. These hosts receive your IP address, request headers, model filename and any resume offset. Kator sends no project media, text, provider credentials or analytics. Interrupted bytes remain in the local model cache until retry. Folder installation works offline.

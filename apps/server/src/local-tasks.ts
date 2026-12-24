@@ -7,6 +7,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  type LocalModelUnavailable,
   type AsrMode,
   type AsrRange,
   type AsrWorkerProblem,
@@ -18,7 +19,12 @@ import {
   type OcrWorkerProblem,
   type TtsWorkerProblem,
 } from '@kator/contracts';
-import { parseGpuDevicesReport, selectWhisperVulkanDevice } from './gpu-selection.js';
+import {
+  parseGpuDevicesReport,
+  selectWhisperVulkanDevice,
+  type GpuDevice,
+} from './gpu-selection.js';
+import { graphicsName, type LocalAiHardware } from './hardware.js';
 import { withSharedMediaJobSlot } from './media-job-slot.js';
 import { mediaJobTimeoutMs } from './media-proxy.js';
 import { ocrPixelRegion, parseOcrRegion } from './ocr-region.js';
@@ -661,6 +667,9 @@ export class LocalTaskSupervisor {
   #ttsBatchSlotDepth = 0;
   #whisperGpu: Promise<{
     readonly index: number;
+    readonly name: string;
+    /** Every device the driver reported, not only the chosen one. */
+    readonly devices: readonly GpuDevice[];
     readonly voiceEligible: boolean;
     readonly parallelVoiceEligible: boolean;
     readonly nvidia: boolean;
@@ -985,24 +994,73 @@ export class LocalTaskSupervisor {
   }
 
   /**
-   * Whether to offer the separate CUDA voice worker: this build has no CUDA worker of its own, its
-   * voice runtime can use one, and the selected GPU is a supported NVIDIA GPU.
+   * Why the separate CUDA voice worker cannot be installed here, or null when it can: this build has
+   * no CUDA worker of its own, its voice runtime can use one, and the selected GPU is supported.
    */
-  async cudaVoiceOffered(): Promise<boolean> {
-    if (!this.#installedCudaVoice) return false;
+  async cudaVoiceUnavailable(): Promise<LocalModelUnavailable | null> {
+    if (!this.#installedCudaVoice) return 'windows';
     const resolved = this.#tryResolveTtsWorker();
-    if (!resolved.ok) return false;
+    if (!resolved.ok) return 'runtime';
     const { bin } = resolved.worker;
     const root = path.dirname(path.dirname(bin));
-    if (
-      path.basename(path.dirname(bin)) !== 'cpu' ||
-      !isExistingFile(path.join(root, 'pipe-v1')) ||
-      isExecutableAvailable(path.join(root, 'cuda', path.basename(bin)))
-    )
-      return false;
+    if (path.basename(path.dirname(bin)) !== 'cpu' || !isExistingFile(path.join(root, 'pipe-v1')))
+      return 'runtime';
+    if (isExecutableAvailable(path.join(root, 'cuda', path.basename(bin)))) return 'included';
     const probe = this.#speechProbe();
     const gpu = probe ? await this.#whisperGpuDevice(probe) : null;
-    return Boolean(gpu?.voiceEligible && gpu.cudaSupported);
+    return gpu?.voiceEligible && gpu.cudaSupported ? null : 'gpu';
+  }
+
+  /**
+   * The builds of the voice worker to try, best first, or null when `bin` is a single
+   * build for the CPU.
+   */
+  async #voiceBackends(bin: string) {
+    const root = path.dirname(path.dirname(bin));
+    if (path.basename(path.dirname(bin)) !== 'cpu' || !isExistingFile(path.join(root, 'pipe-v1')))
+      return null;
+    const bundledCuda = path.join(root, 'cuda', path.basename(bin));
+    const cuda = isExecutableAvailable(bundledCuda)
+      ? bundledCuda
+      : ((await this.#installedCudaVoice?.()) ?? bundledCuda);
+    const vulkan = path.join(root, 'vulkan', path.basename(bin));
+    const hasCuda = !this.#cudaRemoving && isExecutableAvailable(cuda);
+    const hasVulkan = isExecutableAvailable(vulkan);
+    const nowMs = this.#now().getTime();
+    const probe =
+      (hasCuda && nowMs >= this.#cudaRetryAt) || (hasVulkan && nowMs >= this.#voiceRetryAt)
+        ? this.#speechProbe()
+        : null;
+    const gpu = probe ? await this.#whisperGpuDevice(probe) : null;
+    const backends: Array<'cuda' | 'vulkan' | 'cpu'> = [];
+    if (gpu?.voiceEligible && gpu.nvidia && hasCuda && nowMs >= this.#cudaRetryAt)
+      backends.push('cuda');
+    if (gpu?.voiceEligible && hasVulkan && nowMs >= this.#voiceRetryAt) backends.push('vulkan');
+    backends.push('cpu');
+    return { backends, cuda, vulkan, hasCuda, hasVulkan, gpu };
+  }
+
+  /** The graphics cards the speech worker sees, and what transcription and voices run on now. */
+  async hardware(): Promise<LocalAiHardware> {
+    const probe = this.#speechProbe();
+    const gpu = probe ? await this.#whisperGpuDevice(probe) : null;
+    const asr = this.#tryResolveAsrWorker('accurate');
+    const tts = this.#tryResolveTtsWorker();
+    return {
+      devices: gpu?.devices ?? [],
+      uses: {
+        transcription: !asr.ok
+          ? null
+          : gpu && asr.worker.whisper?.vulkan && !this.#whisperVulkanFailed
+            ? 'gpu'
+            : 'cpu',
+        voice: tts.ok ? ((await this.#voiceBackends(tts.worker.bin))?.backends[0] ?? 'cpu') : null,
+        gpu: gpu ? graphicsName(gpu.name) : null,
+        canAddCuda:
+          (await this.cudaVoiceUnavailable()) === null &&
+          (await this.#installedCudaVoice?.()) === null,
+      },
+    };
   }
 
   /** Runs `remove` with the installed CUDA worker stopped. Refuses while it is generating. */
@@ -1115,32 +1173,9 @@ export class LocalTaskSupervisor {
         { mode: 0o600 },
       );
       const steps = String(request.steps ?? 5);
-      const root = path.dirname(path.dirname(worker.bin));
-      if (
-        path.basename(path.dirname(worker.bin)) === 'cpu' &&
-        isExistingFile(path.join(root, 'pipe-v1'))
-      ) {
-        const bundledCuda = path.join(root, 'cuda', path.basename(worker.bin));
-        const cuda = isExecutableAvailable(bundledCuda)
-          ? bundledCuda
-          : ((await this.#installedCudaVoice?.()) ?? bundledCuda);
-        const vulkan = path.join(root, 'vulkan', path.basename(worker.bin));
-        const hasCuda = !this.#cudaRemoving && isExecutableAvailable(cuda);
-        const hasVulkan = isExecutableAvailable(vulkan);
-        const nowMs = this.#now().getTime();
-        const probe =
-          (hasCuda && nowMs >= this.#cudaRetryAt) || (hasVulkan && nowMs >= this.#voiceRetryAt)
-            ? this.#speechProbe()
-            : null;
-        const gpu = probe ? await this.#whisperGpuDevice(probe) : null;
-        const backends: Array<'cuda' | 'vulkan' | 'cpu'> = [];
-        if (gpu?.voiceEligible && gpu.nvidia && hasCuda && nowMs >= this.#cudaRetryAt) {
-          backends.push('cuda');
-        }
-        if (gpu?.voiceEligible && hasVulkan && nowMs >= this.#voiceRetryAt) {
-          backends.push('vulkan');
-        }
-        backends.push('cpu');
+      const builds = await this.#voiceBackends(worker.bin);
+      if (builds) {
+        const { backends, cuda, vulkan, hasCuda, hasVulkan, gpu } = builds;
         for (const backend of backends) {
           if (cancellationRequested(record)) return { kind: 'cancelled' };
           const env = workerEnvironment();
@@ -1467,6 +1502,9 @@ export class LocalTaskSupervisor {
     readonly prefixArgs: readonly string[];
   }): Promise<{
     readonly index: number;
+    readonly name: string;
+    /** Every device the driver reported, not only the chosen one. */
+    readonly devices: readonly GpuDevice[];
     readonly voiceEligible: boolean;
     readonly parallelVoiceEligible: boolean;
     readonly nvidia: boolean;
@@ -1493,11 +1531,14 @@ export class LocalTaskSupervisor {
             resolve(null);
             return;
           }
-          const device = selectWhisperVulkanDevice(parseGpuDevicesReport(stdout));
+          const devices = parseGpuDevicesReport(stdout);
+          const device = selectWhisperVulkanDevice(devices);
           resolve(
             device
               ? {
                   index: device.index,
+                  name: device.name,
+                  devices,
                   voiceEligible:
                     device.kind === 'discrete' && device.deviceLocalBytes >= 4 * 1024 ** 3,
                   parallelVoiceEligible:

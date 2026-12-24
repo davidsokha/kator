@@ -341,6 +341,7 @@ function ReadSubtitles({
       Updates
     </Button>
   );
+  const [tracksFailed, setTracksFailed] = useState(false);
   const [asrCheckFailed, setAsrCheckFailed] = useState(false);
   const [asrMode, setAsrMode] = useState<AsrMode>('fast');
   const [asrLanguage, setAsrLanguage] = useState('auto');
@@ -495,6 +496,7 @@ function ReadSubtitles({
   useEffect(() => {
     const mine = ++request.current;
     setTracks(null);
+    setTracksFailed(false);
     setTrack(null);
     if (!assetId) return;
     api.sources(assetId).then(
@@ -505,7 +507,9 @@ function ReadSubtitles({
         setTrack(usable.length === 1 ? usable[0]!.index : null);
       },
       () => {
-        if (request.current === mine) setTracks([]);
+        if (request.current !== mine) return;
+        setTracks([]);
+        setTracksFailed(true);
       },
     );
   }, [api, assetId]);
@@ -694,6 +698,11 @@ function ReadSubtitles({
                     asrLanguage === 'auto' &&
                     asrReadiness.kramaAvailable !== undefined && (
                       <div>{t('transcript.chooseKhmer')}</div>
+                    )}
+                  {asrMode === 'accurate' &&
+                    asrLanguage === 'km' &&
+                    asrReadiness.kramaAvailable === undefined && (
+                      <div>{t('transcript.krama.fallback')}</div>
                     )}
                 </div>
               )}
@@ -943,12 +952,16 @@ function ReadSubtitles({
             </Field>
           ) : null}
 
-          {captureMethod === 'file' && (tracks === null || tracks.length > 0) ? (
+          {captureMethod === 'file' && assetId ? (
             <fieldset className="kator-transcript__tracks" disabled={disabled || busy !== null}>
               <legend className="kator-field__label">{t('transcript.tracksInVideo')}</legend>
               {tracks === null ? (
                 <p className="kator-inspector-hint" role="status">
                   {t('transcript.lookingForTracks')}
+                </p>
+              ) : tracks.length === 0 ? (
+                <p className="kator-inspector-hint" role="status">
+                  {t(tracksFailed ? 'transcript.tracksFailed' : 'transcript.noSubtitleTracks')}
                 </p>
               ) : (
                 tracks.map((item) => (

@@ -1,4 +1,4 @@
-import { managedKrama, kramaPackage } from './krama.js';
+import { kramaPackage, pythonPreviewConfigured } from './krama.js';
 import {
   canDownload,
   downloadOverheadBytes,
@@ -13,6 +13,7 @@ import { Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
   LOCAL_MODEL_INVENTORY,
+  type LocalModelActivity,
   type LocalModelArtifact,
   type LocalModelId,
   type LocalModelPackage,
@@ -150,19 +151,27 @@ export class LocalModelManager {
   /** Live download state, reported by list() so the UI can show measured progress. */
   readonly #activity = new Map<
     LocalModelId,
-    { phase: 'downloading' | 'verifying'; receivedBytes: number; controller: AbortController }
+    {
+      phase: LocalModelActivity['phase'];
+      receivedBytes: number;
+      readonly controller: AbortController;
+    }
   >();
+  /** Settles when every download requested so far has ended; the next one starts after it. */
+  #downloads: Promise<unknown> = Promise.resolve();
+  readonly #downloadErrors = new Map<LocalModelId, string>();
   readonly #downloadSources: DownloadSources | undefined;
 
   constructor(options: LocalModelManagerOptions) {
     this.modelsDir = path.resolve(options.modelsDir);
     this.#inventory =
       options.inventory ??
-      (managedKrama()
-        ? LOCAL_MODEL_INVENTORY.flatMap((pkg) =>
+      // The Python preview reads its own folder, so there is no package to manage.
+      (pythonPreviewConfigured()
+        ? LOCAL_MODEL_INVENTORY
+        : LOCAL_MODEL_INVENTORY.flatMap((pkg) =>
             pkg.id === 'whisper-large-v3-turbo' ? [pkg, kramaPackage] : [pkg],
-          )
-        : LOCAL_MODEL_INVENTORY);
+          ));
     this.#downloadSources = options.downloadSources;
     this.#byId = new Map(this.#inventory.map((model) => [model.id, model]));
   }
@@ -197,6 +206,7 @@ export class LocalModelManager {
       throw new ServerOperationError('MODEL_BUSY', 'This model is already being changed.', 409);
     }
     this.#busy.add(model.id);
+    this.#downloadErrors.delete(model.id);
   }
 
   async #isOwnedDirectory(directory: string, model: LocalModelPackage): Promise<boolean> {
@@ -341,9 +351,18 @@ export class LocalModelManager {
     const models = await Promise.all(
       this.#inventory.map(async (model) => {
         const activity = this.#activity.get(model.id);
+        const status = await this.#statusFor(model);
+        const downloadable = canDownload(model, this.#downloadSources);
+        const downloadError = this.#downloadErrors.get(model.id);
         return {
-          ...(await this.#statusFor(model)),
-          downloadable: canDownload(model, this.#downloadSources),
+          ...status,
+          downloadable,
+          ...(downloadError !== undefined && status.state === 'not-installed'
+            ? { downloadError }
+            : {}),
+          ...(downloadable && !activity && status.state === 'not-installed'
+            ? { requiredFreeBytes: this.#requiredFreeBytes(model) }
+            : {}),
           ...(activity
             ? {
                 activity: {
@@ -363,18 +382,57 @@ export class LocalModelManager {
     };
   }
 
-  async installDownload(modelId: string, consent: unknown) {
+  /**
+   * Room for the download and the installed copy at the same time. Downloads run one after another,
+   * so of those before it only the installed copies remain by then.
+   */
+  #requiredFreeBytes(model: LocalModelPackage): number {
+    const copies = (item: LocalModelPackage) =>
+      2 * item.totalBytes + downloadOverheadBytes(item, this.#downloadSources);
+    let kept = 0;
+    let peak = 0;
+    for (const [id, activity] of this.#activity) {
+      if (id === model.id) break;
+      const other = this.#byId.get(id);
+      if (!other) continue;
+      peak = Math.max(peak, kept + copies(other) - activity.receivedBytes);
+      kept += other.totalBytes - activity.receivedBytes;
+    }
+    return Math.max(peak, kept + copies(model)) + MIN_FREE_HEADROOM_BYTES;
+  }
+
+  #assertSpace(model: LocalModelPackage): void {
+    const free = diskFreeBytes(this.modelsDir);
+    if (free !== null && free < this.#requiredFreeBytes(model))
+      throw new ServerOperationError(
+        'MODEL_UNAVAILABLE',
+        'Free space for the download and installation first.',
+        400,
+      );
+  }
+
+  /** Downloads and installs a model, after any downloads requested before it. */
+  async installDownload(modelId: string, consent: unknown): Promise<LocalModelsResponse> {
+    return await (
+      await this.#beginDownload(modelId, consent)
+    ).finished;
+  }
+
+  /** Same, without waiting for it: `list()` reports its activity and, if it fails, why. */
+  async queueDownload(modelId: string, consent: unknown): Promise<LocalModelsResponse> {
+    const { finished } = await this.#beginDownload(modelId, consent);
+    finished.catch(() => undefined);
+    return await this.list();
+  }
+
+  /** Refuses at once what cannot work; `finished` settles when the download has ended. */
+  async #beginDownload(modelId: string, consent: unknown) {
     const model = this.packageFor(modelId);
     if (consent !== true || !canDownload(model, this.#downloadSources))
       throw new ServerOperationError('MODEL_INVALID', 'Confirm the model download.', 400);
     this.#acquire(model);
-    const activity = {
-      phase: 'downloading' as 'downloading' | 'verifying',
-      receivedBytes: 0,
-      controller: new AbortController(),
-    };
-    this.#activity.set(model.id, activity);
-    let dir: string;
+    const phase = this.#activity.size === 0 ? 'downloading' : 'queued';
+    this.#activity.set(model.id, { phase, receivedBytes: 0, controller: new AbortController() });
     try {
       if ((await this.#statusFor(model)).state !== 'not-installed')
         throw new ServerOperationError(
@@ -382,19 +440,53 @@ export class LocalModelManager {
           'Check the existing model before downloading.',
           409,
         );
-      const free = diskFreeBytes(this.modelsDir);
-      const needed =
-        2 * model.totalBytes +
-        downloadOverheadBytes(model, this.#downloadSources) +
-        MIN_FREE_HEADROOM_BYTES;
-      if (free !== null && free < needed)
-        throw new ServerOperationError(
-          'MODEL_UNAVAILABLE',
-          'Free space for the download and installation first.',
-          400,
-        );
+      this.#assertSpace(model);
+    } catch (error) {
+      this.#activity.delete(model.id);
+      this.#busy.delete(model.id);
+      throw error;
+    }
+    const before = this.#downloads;
+    const finished = this.#runDownload(model, before);
+    this.#downloads = Promise.allSettled([before, finished]);
+    return { finished };
+  }
+
+  async #runDownload(
+    model: LocalModelPackage,
+    before: Promise<unknown>,
+  ): Promise<LocalModelsResponse> {
+    try {
+      return await this.#downloadInTurn(model, before);
+    } catch (error) {
+      if (error instanceof ServerOperationError && error.code !== 'MODEL_CANCELLED')
+        this.#downloadErrors.set(model.id, error.message);
+      throw error;
+    }
+  }
+
+  async #downloadInTurn(
+    model: LocalModelPackage,
+    before: Promise<unknown>,
+  ): Promise<LocalModelsResponse> {
+    const activity = this.#activity.get(model.id)!;
+    const { signal } = activity.controller;
+    let dir: string;
+    try {
+      // A cancelled download leaves the queue at once, not when its turn comes.
+      await Promise.race([
+        before,
+        new Promise<never>((_resolve, reject) => {
+          const abort = () => reject(new Error('cancelled'));
+          if (signal.aborted) abort();
+          else signal.addEventListener('abort', abort, { once: true });
+        }),
+      ]);
+      activity.phase = 'downloading';
+      // The disk may have filled while it waited.
+      this.#assertSpace(model);
       dir = await downloadPackage(this.modelsDir, model, this.#downloadSources, {
-        signal: activity.controller.signal,
+        signal,
         onProgress: (bytes) => {
           activity.receivedBytes = bytes;
         },
@@ -433,11 +525,11 @@ export class LocalModelManager {
     }
   }
 
-  /** Stops a running download. Verification, once started, runs to completion. */
+  /** Stops a running or waiting download. Verification, once started, runs to completion. */
   cancelDownload(modelId: string): boolean {
     const model = this.packageFor(modelId);
     const activity = this.#activity.get(model.id);
-    if (!activity || activity.phase !== 'downloading') return false;
+    if (!activity || activity.phase === 'verifying') return false;
     activity.controller.abort();
     return true;
   }

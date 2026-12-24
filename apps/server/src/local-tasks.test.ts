@@ -853,11 +853,17 @@ it('uses a separately installed CUDA worker and offers it only on supported NVID
     });
   };
   const rtx = supervisor('NVIDIA GeForce RTX 3080 Laptop GPU');
-  expect(await rtx.cudaVoiceOffered()).toBe(true);
-  expect(await supervisor('NVIDIA GeForce GTX 1660 Ti').cudaVoiceOffered()).toBe(true);
-  expect(await supervisor('NVIDIA GeForce GTX 1080 Ti').cudaVoiceOffered()).toBe(false);
-  expect(await supervisor('AMD Radeon RX 7900 XTX').cudaVoiceOffered()).toBe(false);
-  expect(await supervisor('NVIDIA GeForce RTX 3080', false).cudaVoiceOffered()).toBe(false);
+  expect(await rtx.cudaVoiceUnavailable()).toBeNull();
+  expect(await supervisor('NVIDIA GeForce GTX 1660 Ti').cudaVoiceUnavailable()).toBeNull();
+  expect(await supervisor('NVIDIA GeForce GTX 1080 Ti').cudaVoiceUnavailable()).toBe('gpu');
+  expect(await supervisor('AMD Radeon RX 7900 XTX').cudaVoiceUnavailable()).toBe('gpu');
+  expect(await supervisor('NVIDIA GeForce RTX 3080', false).cudaVoiceUnavailable()).toBe('windows');
+
+  // Settings → Hardware names the card and the build that voices run on.
+  expect(await rtx.hardware()).toMatchObject({
+    devices: [{ name: 'NVIDIA GeForce RTX 3080 Laptop GPU' }],
+    uses: { voice: 'vulkan', gpu: 'NVIDIA GeForce RTX 3080 Laptop GPU', canAddCuda: true },
+  });
 
   const bins: string[] = [];
   const backends: string[] = [];
@@ -886,6 +892,9 @@ it('uses a separately installed CUDA worker and offers it only on supported NVID
     run.mockRestore();
   }
 
+  expect((await rtx.hardware()).uses).toMatchObject({ voice: 'cuda', canAddCuda: false });
+  expect((await supervisor('NVIDIA GeForce GTX 1080 Ti').hardware()).uses.canAddCuda).toBe(false);
+
   const release = vi.spyOn(VoiceSession.prototype, 'releaseExecutable').mockResolvedValue(false);
   const remove = vi.fn();
   try {
@@ -899,5 +908,40 @@ it('uses a separately installed CUDA worker and offers it only on supported NVID
   // A worker bundled with the app makes the separate package redundant.
   fs.mkdirSync(path.join(root, 'cuda'));
   fs.writeFileSync(path.join(root, 'cuda', 'worker'), '');
-  expect(await rtx.cudaVoiceOffered()).toBe(false);
+  expect(await rtx.cudaVoiceUnavailable()).toBe('included');
+});
+
+it('uses the CPU voice worker when there is no build for the graphics card', async () => {
+  const root = tempDir('voice-cpu-only');
+  fs.mkdirSync(path.join(root, 'cpu'));
+  fs.writeFileSync(path.join(root, 'cpu', 'worker'), '');
+  fs.writeFileSync(path.join(root, 'pipe-v1'), '1');
+  const tasks = new LocalTaskSupervisor({
+    taskDir: path.join(root, 'tasks'),
+    voxpocketBin: path.join(root, 'cpu', 'worker'),
+    speechWorkerBin: path.join(root, 'missing'),
+  });
+  const backends: string[] = [];
+  const run = vi.spyOn(VoiceSession.prototype, 'run').mockImplementation(async (job) => {
+    fs.writeFileSync(job.fields[3]!, 'audio');
+    return 0;
+  });
+  try {
+    const result = await tasks.submitTts({
+      assetId: 'test',
+      text: 'test',
+      modelPath: path.join(root, 'pipe-v1'),
+      onBackend: (b) => backends.push(b),
+    }).settled;
+    expect(result.ok).toBe(true);
+    expect(backends).toEqual(['cpu']);
+    expect((await tasks.hardware()).uses).toEqual({
+      transcription: null,
+      voice: 'cpu',
+      gpu: null,
+      canAddCuda: false,
+    });
+  } finally {
+    run.mockRestore();
+  }
 });

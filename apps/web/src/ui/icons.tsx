@@ -13,6 +13,12 @@ import { Info } from '@phosphor-icons/react/dist/ssr/Info';
 import { Cpu } from '@phosphor-icons/react/dist/ssr/Cpu';
 import { DotsThree } from '@phosphor-icons/react/dist/ssr/DotsThree';
 import { FileText } from '@phosphor-icons/react/dist/ssr/FileText';
+import { GraphicsCard } from '@phosphor-icons/react/dist/ssr/GraphicsCard';
+import { HardDrive } from '@phosphor-icons/react/dist/ssr/HardDrive';
+import { Memory } from '@phosphor-icons/react/dist/ssr/Memory';
+import { Lightning } from '@phosphor-icons/react/dist/ssr/Lightning';
+import { Users } from '@phosphor-icons/react/dist/ssr/Users';
+import { UserSound } from '@phosphor-icons/react/dist/ssr/UserSound';
 import { Microphone } from '@phosphor-icons/react/dist/ssr/Microphone';
 import { MusicNotes } from '@phosphor-icons/react/dist/ssr/MusicNotes';
 import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
@@ -1197,6 +1203,78 @@ export function InfoIcon({ size = 16, className, style }: IconProps) {
 export function CpuIcon({ size = 16, className, style }: IconProps) {
   return (
     <Cpu size={size} weight={ICON_WEIGHT} className={className} style={style} aria-hidden="true" />
+  );
+}
+
+export function GraphicsCardIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <GraphicsCard
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function HardDriveIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <HardDrive
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function MemoryIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Memory
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function LightningIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Lightning
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function UsersIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <Users
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function UserSoundIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <UserSound
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
   );
 }
 

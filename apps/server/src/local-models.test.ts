@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   LOCAL_MODEL_INVENTORY,
   LOCAL_MODEL_INVENTORY_BYTES,
@@ -413,7 +413,7 @@ describe('local model API routes', () => {
     }
   });
 
-  it('offers NVIDIA acceleration only when supported and stops its worker before removal', async () => {
+  it('installs NVIDIA acceleration only when supported, says why not, and stops its worker before removal', async () => {
     const { model: base, content } = packageFixture('cuda worker\n');
     const model = { ...base, id: 'voxpocket-cuda' as const };
     const root = tempDir('cuda-source');
@@ -433,7 +433,7 @@ describe('local model API routes', () => {
       }) as unknown as () => SessionManager,
       localModels: manager,
       localTasks: {
-        cudaVoiceOffered: async () => offered,
+        cudaVoiceUnavailable: async () => (offered ? null : 'gpu'),
         removingCudaVoice: async (bin: string, remove: () => Promise<unknown>) => {
           removing.push(bin);
           return remove();
@@ -449,11 +449,16 @@ describe('local model API routes', () => {
           'content-type': 'application/json',
         },
       });
-      const json = (await response.json()) as { models?: Array<{ state: string }> };
-      return { status: response.status, states: json.models?.map((m) => m.state) };
+      const json = (await response.json()) as {
+        models?: Array<{ state: string; unavailable?: string }>;
+      };
+      return {
+        status: response.status,
+        states: json.models?.map((m) => (m.unavailable ? `${m.state}:${m.unavailable}` : m.state)),
+      };
     };
     try {
-      expect((await call('')).states).toEqual([]);
+      expect((await call('')).states).toEqual(['not-installed:gpu']);
       expect((await call('/import', { modelId: model.id, sourceDir })).status).toBe(400);
       offered = true;
       expect((await call('')).states).toEqual(['not-installed']);
@@ -463,9 +468,51 @@ describe('local model API routes', () => {
       // Still listed, so it can be removed after the GPU changes.
       offered = false;
       expect((await call('')).states).toEqual(['installed']);
-      expect((await call('/remove', { modelId: model.id })).states).toEqual([]);
+      expect((await call('/remove', { modelId: model.id })).states).toEqual(['not-installed:gpu']);
       expect(removing).toEqual([path.join(manager.directoryFor(model.id), 'voxcpm_tts.exe')]);
     } finally {
+      await handle.close();
+    }
+  });
+
+  it('always lists Krama, and refuses to install it without its worker', async () => {
+    vi.stubEnv('KATOR_RUNTIME_ROOT', tempDir('no-krama-worker'));
+    vi.stubEnv('KATOR_KRAMA_HOME', '');
+    const root = tempDir('krama-source');
+    const stateDir = tempDir('state');
+    const manager = new LocalModelManager({ modelsDir: path.join(stateDir, 'models') });
+    const config = createDefaultServerConfig(0);
+    const handle = await startLocalServer(config, undefined, {
+      library: new ProjectLibrary({ stateDir, roots: [root] }),
+      createSessionManager: (() => {
+        throw new Error('No sessions are opened by this test.');
+      }) as unknown as () => SessionManager,
+      localModels: manager,
+    });
+    const headers = {
+      authorization: `Bearer ${config.capabilityToken}`,
+      'content-type': 'application/json',
+    };
+    try {
+      const list = (await (await fetch(`${handle.url}/api/models`, { headers })).json()) as {
+        models: Array<{ package: { id: string }; unavailable?: string }>;
+      };
+      expect(list.models.find((m) => m.package.id === 'krama-km')?.unavailable).toBe('windows-app');
+      expect(list.models.find((m) => m.package.id === 'voxcpm2')?.unavailable).toBeUndefined();
+      for (const [route, body] of [
+        ['download', { modelId: 'krama-km', consent: true, background: true }],
+        ['import', { modelId: 'krama-km', sourceDir: root }],
+      ] as const) {
+        const refused = await fetch(`${handle.url}/api/models/${route}`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+        });
+        expect(refused.status).toBe(400);
+        expect(JSON.stringify(await refused.json())).toContain('MODEL_UNAVAILABLE');
+      }
+    } finally {
+      vi.unstubAllEnvs();
       await handle.close();
     }
   });

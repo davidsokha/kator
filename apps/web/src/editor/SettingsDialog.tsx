@@ -1,20 +1,17 @@
 import { ModelPicker } from './AgentChatPanel.js';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type {
-  LocalModelPackage,
-  LocalModelsResponse,
+  LocalModelId,
   ProviderKind,
   ProviderModelOption,
   ProviderReasoningOption,
 } from '@kator/contracts';
-import { invokeDesktop, isDesktopShell } from '../desktop-native.js';
 import type { DesktopUpdate } from '../desktop-update.js';
 import { useI18n, type LocalePreference, type MessageKey } from '../i18n/index.js';
 import {
-  AlertTriangleIcon,
-  CheckIcon,
   CpuIcon,
   DarkThemeIcon,
+  GraphicsCardIcon,
   InfoIcon,
   LightThemeIcon,
   SlidersIcon,
@@ -23,21 +20,19 @@ import {
   TranslateIcon,
 } from '../ui/icons.js';
 import {
-  Button,
-  InlineError,
   LinkButton,
   Modal,
   Notice,
-  Progress,
   SearchField,
   Segmented,
   Select,
-  StatusBadge,
   type SegmentedProps,
   type SelectOption,
 } from '../ui/primitives.js';
 import type { ResolvedTheme, ThemePreference } from '../ui/theme.js';
-import { FileBrowser, type ListFolder } from './FileBrowser.js';
+import { HardwareSettings, type HardwareApi } from './HardwareSettings.js';
+import { LocalModelsSettings, useLocalModelsPreload } from './LocalModelsSettings.js';
+import type { LocalAiApi } from './local-models-store.js';
 import { UpdateSettings } from './UpdateSettings.js';
 import { UploadsSettings, type UploadsApi } from './UploadsSettings.js';
 import {
@@ -47,22 +42,11 @@ import {
   type ProviderAccountsApi,
 } from './ProviderList.js';
 
-export type { UploadsApi };
+export type { HardwareApi, LocalAiApi, UploadsApi };
 
-export type SettingsSectionId = 'general' | 'agents' | 'local-ai' | 'about';
+export type SettingsSectionId = 'general' | 'agents' | 'local-ai' | 'hardware' | 'about';
 
 /** Server-backed model management actions surfaced in Settings → Local AI. */
-export interface LocalAiApi {
-  readonly kramaReady?: () => Promise<boolean | undefined>;
-  readonly list: () => Promise<LocalModelsResponse>;
-  readonly downloadModel?: (modelId: string) => Promise<LocalModelsResponse>;
-  readonly cancelDownload?: (modelId: string) => Promise<LocalModelsResponse>;
-  readonly importPackage: (modelId: string, sourceDir: string) => Promise<LocalModelsResponse>;
-  readonly verify: (modelId: string) => Promise<LocalModelsResponse>;
-  readonly remove: (modelId: string) => Promise<LocalModelsResponse>;
-  readonly listFolder: ListFolder;
-}
-
 type SettingsGroup = 'Preferences' | 'Agents' | 'Resources';
 
 const SETTINGS_GROUP_KEYS: Record<SettingsGroup, MessageKey> = {
@@ -99,6 +83,14 @@ const SETTINGS_SECTIONS: readonly {
     group: 'Preferences',
     terms:
       'local ai offline model install verify remove import folder ocr speech voice storage AI ក្នុងម៉ាស៊ីន ម៉ូដែល',
+  },
+  {
+    id: 'hardware',
+    label: 'Hardware',
+    labelKey: 'settings.section.hardware',
+    group: 'Preferences',
+    terms:
+      'speed up driver operating computer spec cpu processor gpu graphics card nvidia memory ram storage disk system ផ្នែករឹង កុំព្យូទ័រ អង្គចងចាំ',
   },
   {
     id: 'agents',
@@ -163,15 +155,9 @@ export interface SettingsDialogProps {
   readonly agentSettings?: AgentSettingsConfig | undefined;
   readonly localAiApi?: LocalAiApi | undefined;
   readonly uploadsApi?: UploadsApi | undefined;
+  readonly hardwareApi?: HardwareApi | undefined;
   /** Present only in the desktop app. */
   readonly desktopUpdate?: DesktopUpdate | null | undefined;
-}
-
-function modelErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error) {
-    return error.message.replace(/^[A-Z_]+:\s*/, '');
-  }
-  return fallback;
 }
 
 /** Workspace preferences dialog; changes apply immediately without creating project revisions. */
@@ -190,187 +176,26 @@ export function SettingsDialog({
   agentSettings,
   localAiApi,
   uploadsApi,
+  hardwareApi,
   desktopUpdate,
 }: SettingsDialogProps) {
-  const {
-    t,
-    locale,
-    preference: contextLocalePreference,
-    setPreference,
-    formatBytes: formatDiskBytes,
-  } = useI18n();
+  const { t, locale, preference: contextLocalePreference, setPreference } = useI18n();
   const localePreference = localePreferenceProp ?? contextLocalePreference;
   const onLocalePreferenceChange = onLocalePreferenceChangeProp ?? setPreference;
 
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(initialSection);
   const [search, setSearch] = useState('');
+  const [showModel, setShowModel] = useState<LocalModelId | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
-  const [kramaReady, setKramaReady] = useState<boolean>();
-  const [localModels, setLocalModels] = useState<LocalModelsResponse | null>(null);
-  const [modelsLoading, setModelsLoading] = useState(false);
-  const [modelsError, setModelsError] = useState<string | null>(null);
-  const [modelsNotice, setModelsNotice] = useState<string | null>(null);
-  const [modelBusy, setModelBusy] = useState<string | null>(null);
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [cancelRequested, setCancelRequested] = useState(false);
-  const downloadingRef = useRef<string | null>(null);
-  const [importPicking, setImportPicking] = useState<string | null>(null);
-  const [importTarget, setImportTarget] = useState<LocalModelPackage | null>(null);
-  const [importFolder, setImportFolder] = useState<string | null>(null);
-  const [removeTarget, setRemoveTarget] = useState<LocalModelPackage | null>(null);
-  const desktopAvailable = isDesktopShell();
+  useLocalModelsPreload(localAiApi, open);
 
   useEffect(() => {
     if (!open) return;
     setActiveSection(initialSection);
+    setShowModel(null);
     setSearch('');
-    setModelsError(null);
-    setModelsNotice(null);
-    setImportPicking(null);
-    setImportTarget(null);
-    setRemoveTarget(null);
   }, [open, initialSection]);
-
-  async function loadLocalModels() {
-    if (!localAiApi) return;
-    setModelsLoading(true);
-    setModelsError(null);
-    try {
-      const [models, ready] = await Promise.all([
-        localAiApi.list(),
-        localAiApi.kramaReady?.().catch(() => undefined),
-      ]);
-      setKramaReady(ready);
-      setLocalModels(models);
-    } catch (err) {
-      setModelsError(modelErrorMessage(err, t('settings.localAi.genericError')));
-    } finally {
-      setModelsLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (!open || activeSection !== 'local-ai' || !localAiApi) return;
-    void loadLocalModels();
-    // The API object is stable for one connection; reloading is explicit or on section entry.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, activeSection, localAiApi]);
-
-  async function runModelAction(
-    modelId: string,
-    action: () => Promise<LocalModelsResponse>,
-    successMessage: string,
-    download = false,
-  ) {
-    if (!localAiApi) return;
-    setModelBusy(modelId);
-    setModelsError(null);
-    setModelsNotice(null);
-    if (download) {
-      downloadingRef.current = modelId;
-      setDownloadingId(modelId);
-      setCancelRequested(false);
-    }
-    try {
-      const result = await action();
-      downloadingRef.current = null;
-      if (modelId === 'krama-km')
-        setKramaReady(await localAiApi.kramaReady?.().catch(() => undefined));
-      setLocalModels(result);
-      setModelsNotice(successMessage);
-    } catch (err) {
-      downloadingRef.current = null;
-      const message = modelErrorMessage(err, t('settings.localAi.genericError'));
-      if (err instanceof Error && err.message.startsWith('MODEL_CANCELLED')) {
-        setModelsNotice(message);
-        void localAiApi
-          .list()
-          .then(setLocalModels)
-          .catch(() => undefined);
-      } else setModelsError(message);
-    } finally {
-      downloadingRef.current = null;
-      setDownloadingId(null);
-      setModelBusy(null);
-    }
-  }
-
-  // Measured progress: poll the server's byte count while a download request is open.
-  useEffect(() => {
-    if (!downloadingId || !localAiApi) return;
-    let stopped = false;
-    const timer = window.setInterval(() => {
-      void localAiApi
-        .list()
-        .then((result) => {
-          if (!stopped && downloadingRef.current === downloadingId) setLocalModels(result);
-        })
-        .catch(() => undefined);
-    }, 750);
-    return () => {
-      stopped = true;
-      window.clearInterval(timer);
-    };
-  }, [downloadingId, localAiApi]);
-
-  async function cancelDownload(modelId: string) {
-    if (!localAiApi?.cancelDownload) return;
-    setCancelRequested(true);
-    setModelsError(null);
-    try {
-      await localAiApi.cancelDownload(modelId);
-    } catch (err) {
-      setCancelRequested(false);
-      setModelsError(modelErrorMessage(err, t('settings.localAi.genericError')));
-    }
-  }
-
-  async function chooseImportFolder(target: LocalModelPackage): Promise<void> {
-    if (!desktopAvailable) {
-      setImportFolder(null);
-      setImportTarget(target);
-      return;
-    }
-    setImportPicking(target.id);
-    setModelsError(null);
-    try {
-      const folder = await invokeDesktop<string | null>('pick_project_folder', {
-        title: t('native.pickModelFolderTitle'),
-      });
-      if (!folder) return;
-      setImportTarget(target);
-      setImportFolder(folder);
-    } catch (err) {
-      setModelsError(modelErrorMessage(err, t('settings.localAi.genericError')));
-    } finally {
-      setImportPicking(null);
-    }
-  }
-
-  async function confirmImport() {
-    if (!importTarget || !importFolder || !localAiApi || modelBusy) return;
-    const target = importTarget;
-    const folder = importFolder;
-    setImportTarget(null);
-    setImportFolder(null);
-    await runModelAction(
-      target.id,
-      () => localAiApi.importPackage(target.id, folder),
-      t('settings.localAi.installedNotice', { model: target.model }),
-    );
-  }
-
-  async function confirmRemove() {
-    if (!removeTarget || !localAiApi || modelBusy) return;
-    const target = removeTarget;
-    setRemoveTarget(null);
-    await runModelAction(
-      target.id,
-      () => localAiApi.remove(target.id),
-      t('settings.localAi.removedNotice', { model: target.model }),
-    );
-  }
 
   const themeOptions: SegmentedProps<ThemePreference>['options'] = [
     { value: 'system', label: t('settings.theme.system'), icon: <SystemThemeIcon size={16} /> },
@@ -392,7 +217,10 @@ export function SettingsDialog({
   const words = search.trim().toLowerCase().split(/\s+/);
   const sections = SETTINGS_SECTIONS.filter(
     ({ id, terms }) =>
-      (id === 'general' || (id === 'local-ai' ? Boolean(localAiApi) : Boolean(agentSettings))) &&
+      (id === 'general' ||
+        Boolean(
+          id === 'local-ai' ? localAiApi : id === 'hardware' ? hardwareApi : agentSettings,
+        )) &&
       words.every((word) => `${id} ${terms}`.includes(word)),
   );
 
@@ -403,6 +231,7 @@ export function SettingsDialog({
 
   function selectSection(section: SettingsSectionId) {
     setActiveSection(section);
+    setShowModel(null);
     setSearch('');
     contentRef.current?.scrollTo?.({ top: 0 });
   }
@@ -516,6 +345,8 @@ export function SettingsDialog({
                             <SlidersIcon size={16} />
                           ) : section.id === 'local-ai' ? (
                             <CpuIcon size={16} />
+                          ) : section.id === 'hardware' ? (
+                            <GraphicsCardIcon size={16} />
                           ) : section.id === 'about' ? (
                             <InfoIcon size={16} />
                           ) : (
@@ -835,413 +666,26 @@ export function SettingsDialog({
               </section>
             ) : null}
 
+            {displayedSection === 'hardware' && hardwareApi ? (
+              <HardwareSettings
+                api={hardwareApi}
+                onSpeedUpVoices={
+                  localAiApi
+                    ? () => {
+                        selectSection('local-ai');
+                        setShowModel('voxpocket-cuda');
+                      }
+                    : undefined
+                }
+              />
+            ) : null}
+
             {displayedSection === 'local-ai' && localAiApi ? (
-              <section
-                className="kator-settings__section"
-                aria-labelledby="kator-settings-local-ai"
-              >
-                <div className="kator-settings__section-header">
-                  <h3 id="kator-settings-local-ai" className="kator-settings__section-title">
-                    {t('settings.section.localAi')}
-                  </h3>
-                  {modelsLoading ? (
-                    <span className="kator-settings__hint" role="status">
-                      {t('settings.localAi.reading')}
-                    </span>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={Boolean(modelBusy)}
-                      onClick={() => void loadLocalModels()}
-                    >
-                      {t('settings.localAi.refresh')}
-                    </Button>
-                  )}
-                </div>
-                <p className="kator-settings__hint">{t('settings.localAi.offlineHint')}</p>
-                {modelsError ? <InlineError>{modelsError}</InlineError> : null}
-                {modelsNotice ? <Notice tone="info">{modelsNotice}</Notice> : null}
-                {localModels ? (
-                  <div className="kator-settings__group">
-                    <h4 className="kator-settings__group-title">
-                      {t('settings.localAi.modelsGroup')}
-                    </h4>
-                    <div className="kator-local-models">
-                      {kramaReady !== undefined &&
-                        !localModels.models.some((m) => m.package.id === 'krama-km') && (
-                          <div className="kator-local-model" data-model-id="krama-preview">
-                            <div className="kator-local-model__copy">
-                              <div className="kator-local-model__title">
-                                <span className="kator-settings__row-label">
-                                  {t('settings.localAi.krama')}
-                                </span>
-                                <StatusBadge
-                                  tone={kramaReady ? 'success' : 'warning'}
-                                  label={
-                                    kramaReady
-                                      ? t('settings.localAi.kramaReady')
-                                      : t('settings.localAi.status.unavailable')
-                                  }
-                                />
-                              </div>
-                              <span className="kator-local-model__meta">
-                                {t('transcript.krama.preview')} ·{' '}
-                                {kramaReady
-                                  ? t('settings.localAi.kramaUsage')
-                                  : t('transcript.krama.missing')}
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                      {localModels.models.map((status) => {
-                        const pkg = status.package;
-                        const installed = status.state === 'installed';
-                        const invalid = status.state === 'invalid';
-                        const unmanaged = status.state === 'unmanaged';
-                        const experimental =
-                          pkg.acceptance === 'pending' || pkg.distribution !== 'cleared';
-                        const canInstall = pkg.installable && !installed && !invalid && !unmanaged;
-                        const busy = modelBusy === pkg.id;
-                        return (
-                          <div
-                            key={pkg.id}
-                            className="kator-local-model"
-                            data-model-id={pkg.id}
-                            data-state={status.state}
-                          >
-                            <div className="kator-local-model__copy">
-                              <div className="kator-local-model__title">
-                                <span className="kator-settings__row-label">
-                                  {pkg.id === 'krama-km'
-                                    ? t('settings.localAi.krama')
-                                    : pkg.capability}
-                                </span>
-                                {installed ? (
-                                  <StatusBadge
-                                    tone="success"
-                                    icon={<CheckIcon size={12} />}
-                                    label={t('settings.localAi.status.installed')}
-                                  />
-                                ) : null}
-                                {invalid ? (
-                                  <StatusBadge
-                                    tone="warning"
-                                    icon={<AlertTriangleIcon size={12} />}
-                                    label={t('settings.localAi.status.needsAttention')}
-                                  />
-                                ) : null}
-                                {unmanaged ? (
-                                  <StatusBadge
-                                    tone="warning"
-                                    icon={<AlertTriangleIcon size={12} />}
-                                    label={t('settings.localAi.status.unmanaged')}
-                                  />
-                                ) : null}
-                                {experimental ? (
-                                  <StatusBadge
-                                    tone="warning"
-                                    label={t('settings.localAi.status.experimental')}
-                                  />
-                                ) : null}
-                                {!installed && !invalid && !unmanaged && !pkg.installable ? (
-                                  <StatusBadge
-                                    tone="neutral"
-                                    label={t('settings.localAi.status.unavailable')}
-                                  />
-                                ) : null}
-                              </div>
-                              <span className="kator-local-model__meta">
-                                <span className="kator-local-model__name">{pkg.model}</span>
-                                {' · '}
-                                {pkg.license}
-                                {pkg.licenseNote ? ` · ${pkg.licenseNote}` : ''}
-                              </span>
-                              {pkg.id === 'krama-km' && (
-                                <span className="kator-settings__hint">
-                                  {installed && kramaReady === false
-                                    ? t('transcript.krama.missing')
-                                    : t('settings.localAi.kramaUsage')}
-                                </span>
-                              )}
-                              {pkg.distribution === 'unresolved' ? (
-                                <span className="kator-settings__hint">
-                                  {t('settings.localAi.unresolvedRights')}
-                                </span>
-                              ) : null}
-                              {pkg.id === 'voxpocket-cuda' ? (
-                                <span className="kator-settings__hint">
-                                  {t('settings.localAi.cudaVoiceHint')}
-                                </span>
-                              ) : null}
-                              {status.problem ? (
-                                <span className="kator-local-model__problem" role="status">
-                                  {status.problem}
-                                </span>
-                              ) : null}
-                              {busy && downloadingId === pkg.id ? (
-                                <div className="kator-local-model__progress">
-                                  {status.activity?.phase === 'downloading' ? (
-                                    <Progress
-                                      ariaLabel={t('settings.localAi.downloadingAria', {
-                                        model: pkg.model,
-                                      })}
-                                      label={t('settings.localAi.downloadProgress', {
-                                        received: formatDiskBytes(status.activity.receivedBytes),
-                                        total: formatDiskBytes(status.activity.totalBytes),
-                                      })}
-                                      value={
-                                        (100 * status.activity.receivedBytes) /
-                                        Math.max(1, status.activity.totalBytes)
-                                      }
-                                    />
-                                  ) : (
-                                    <Progress
-                                      ariaLabel={t('settings.localAi.downloadingAria', {
-                                        model: pkg.model,
-                                      })}
-                                      label={
-                                        status.activity?.phase === 'verifying'
-                                          ? t('settings.localAi.verifyingDownload')
-                                          : t('settings.localAi.startingDownload')
-                                      }
-                                      value={null}
-                                    />
-                                  )}
-                                </div>
-                              ) : busy ? (
-                                <span className="kator-settings__hint" role="status">
-                                  {installed
-                                    ? t('settings.localAi.verifyingFiles')
-                                    : t('settings.localAi.installingFiles')}
-                                </span>
-                              ) : null}
-                            </div>
-                            <div className="kator-local-model__actions">
-                              {busy && downloadingId === pkg.id ? (
-                                status.activity?.phase !== 'verifying' &&
-                                localAiApi?.cancelDownload ? (
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={cancelRequested}
-                                    onClick={() => void cancelDownload(pkg.id)}
-                                  >
-                                    {cancelRequested
-                                      ? t('settings.localAi.cancellingDownload')
-                                      : t('settings.localAi.cancelDownload')}
-                                  </Button>
-                                ) : null
-                              ) : canInstall &&
-                                status.downloadable &&
-                                localAiApi?.downloadModel ? null : (
-                                <span className="kator-local-model__size kator-num">
-                                  {formatDiskBytes(pkg.totalBytes)}
-                                </span>
-                              )}
-                              {installed ? (
-                                <>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={Boolean(modelBusy)}
-                                    onClick={() =>
-                                      void runModelAction(
-                                        pkg.id,
-                                        () => localAiApi.verify(pkg.id),
-                                        t('settings.localAi.verifiedNotice', { model: pkg.model }),
-                                      )
-                                    }
-                                  >
-                                    {t('settings.localAi.verifyBtn')}
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={Boolean(modelBusy)}
-                                    onClick={() => setRemoveTarget(pkg)}
-                                  >
-                                    {t('settings.localAi.removeBtn')}
-                                  </Button>
-                                </>
-                              ) : null}
-                              {invalid && status.owned ? (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={Boolean(modelBusy)}
-                                  onClick={() => setRemoveTarget(pkg)}
-                                >
-                                  {t('settings.localAi.removeFilesBtn')}
-                                </Button>
-                              ) : null}
-                              {canInstall &&
-                              status.downloadable &&
-                              localAiApi?.downloadModel &&
-                              !(busy && downloadingId === pkg.id) ? (
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  data-agent-confirm={
-                                    pkg.id === 'krama-km'
-                                      ? 'Downloads Krama from Hugging Face and Silero VAD from GitHub and installs them locally'
-                                      : pkg.id === 'voxpocket-cuda'
-                                        ? 'Downloads this package from Hugging Face and NVIDIA and installs it locally'
-                                        : 'Downloads this model from Hugging Face and installs it locally'
-                                  }
-                                  disabled={Boolean(modelBusy)}
-                                  onClick={() =>
-                                    void runModelAction(
-                                      pkg.id,
-                                      () => localAiApi.downloadModel!(pkg.id),
-                                      t('settings.localAi.installedNotice', { model: pkg.model }),
-                                      true,
-                                    )
-                                  }
-                                >
-                                  {t(
-                                    pkg.id === 'krama-km'
-                                      ? 'settings.localAi.downloadKrama'
-                                      : pkg.id === 'voxpocket-cuda'
-                                        ? 'settings.localAi.downloadCudaVoice'
-                                        : 'settings.localAi.downloadModel',
-                                    { size: formatDiskBytes(pkg.downloadBytes ?? pkg.totalBytes) },
-                                  )}
-                                </Button>
-                              ) : null}
-                              {canInstall && !(busy && downloadingId === pkg.id) ? (
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  disabled={Boolean(modelBusy || importPicking)}
-                                  onClick={() => void chooseImportFolder(pkg)}
-                                >
-                                  {t('settings.localAi.installFromFolderBtn')}
-                                </Button>
-                              ) : null}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <p className="kator-settings__hint kator-local-models__storage">
-                      {t('settings.localAi.storageLabel')}
-                      <bdi>{localModels.storageDir}</bdi>
-                      {localModels.diskFreeBytes !== null
-                        ? t('settings.localAi.diskFreeSuffix', {
-                            size: formatDiskBytes(localModels.diskFreeBytes),
-                          })
-                        : ''}
-                    </p>
-                  </div>
-                ) : !modelsLoading && !modelsError ? (
-                  <Button size="sm" variant="secondary" onClick={() => void loadLocalModels()}>
-                    {t('settings.localAi.loadModelsBtn')}
-                  </Button>
-                ) : null}
-              </section>
+              <LocalModelsSettings api={localAiApi} showModel={showModel} />
             ) : null}
           </div>
         </div>
       </Modal>
-
-      {importTarget && localAiApi ? (
-        <Modal
-          open
-          onClose={() => {
-            if (!modelBusy) {
-              setImportTarget(null);
-              setImportFolder(null);
-            }
-          }}
-          title={t('settings.localAi.installModalTitle', { model: importTarget.model })}
-          description={t('settings.localAi.installModalDesc')}
-          size="lg"
-          className="kator-browser-dialog kator-import-dialog"
-          footer={
-            <>
-              <span className="kator-modal__spacer kator-settings__hint" role="status">
-                {modelBusy
-                  ? t('settings.localAi.installingFiles')
-                  : importFolder
-                    ? t('settings.localAi.folderStatus', { folder: importFolder })
-                    : ''}
-              </span>
-              {desktopAvailable ? (
-                <Button
-                  variant="secondary"
-                  disabled={Boolean(modelBusy || importPicking)}
-                  onClick={() => void chooseImportFolder(importTarget)}
-                >
-                  {t('settings.localAi.chooseAnotherFolderBtn')}
-                </Button>
-              ) : null}
-              <Button
-                variant="ghost"
-                disabled={Boolean(modelBusy)}
-                onClick={() => {
-                  setImportTarget(null);
-                  setImportFolder(null);
-                }}
-              >
-                {t('common.cancel')}
-              </Button>
-              <Button
-                variant="primary"
-                disabled={Boolean(modelBusy) || !importFolder}
-                data-agent-confirm="Installs this verified model package into Kator's local model folder"
-                onClick={() => void confirmImport()}
-              >
-                {t('settings.localAi.installAndVerifyBtn')}
-              </Button>
-            </>
-          }
-        >
-          {desktopAvailable ? (
-            <p className="kator-settings__hint">{t('settings.localAi.nativeFolderHint')}</p>
-          ) : (
-            <FileBrowser
-              listFolder={localAiApi.listFolder}
-              mode="folder"
-              disabled={Boolean(modelBusy)}
-              onFolderChange={setImportFolder}
-            />
-          )}
-        </Modal>
-      ) : null}
-
-      {removeTarget ? (
-        <Modal
-          open
-          onClose={() => {
-            if (!modelBusy) setRemoveTarget(null);
-          }}
-          title={t('settings.localAi.removeModalTitle', { model: removeTarget.model })}
-          description={t('settings.localAi.removeModalDesc')}
-          size="sm"
-          footer={
-            <>
-              <Button
-                variant="ghost"
-                disabled={Boolean(modelBusy)}
-                onClick={() => setRemoveTarget(null)}
-              >
-                {t('common.cancel')}
-              </Button>
-              <Button
-                variant="danger"
-                disabled={Boolean(modelBusy)}
-                data-agent-confirm="Removes the installed local model files from this computer"
-                onClick={() => void confirmRemove()}
-              >
-                {t('settings.localAi.removeModalBtn')}
-              </Button>
-            </>
-          }
-        >
-          <p className="kator-settings__hint">{t('settings.localAi.removeModalHint')}</p>
-        </Modal>
-      ) : null}
     </>
   );
 }
