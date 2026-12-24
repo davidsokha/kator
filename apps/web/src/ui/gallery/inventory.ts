@@ -559,6 +559,13 @@ export const EDITOR_INVENTORY: readonly EditorInventoryEntry[] = [
     summary: 'Settings section that lists uploaded media and removes copies no project uses.',
   },
   {
+    name: 'UpdateButton',
+    displayName: 'UpdateButton',
+    source: 'apps/web/src/editor/UpdateButton.tsx',
+    group: 'shell',
+    summary: 'Header button that downloads an update, shows its progress and restarts Kator.',
+  },
+  {
     name: 'UpdateSettings',
     displayName: 'UpdateSettings',
     source: 'apps/web/src/editor/UpdateSettings.tsx',

@@ -3934,6 +3934,26 @@
   min-width: 0;
 }
 
+.kator-update-button {
+  flex-shrink: 0;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.kator-update-button[aria-disabled='true'] {
+  cursor: default;
+}
+
+.kator-update-button__track {
+  width: 48px;
+  height: 4px;
+  background-color: var(--kator-border-strong);
+}
+
+.kator-update-button__track > .kator-progress__fill {
+  display: block;
+}
+
 .kator-update__status {
   align-items: flex-start;
 }

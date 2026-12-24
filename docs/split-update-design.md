@@ -59,7 +59,7 @@ Cancelling or failing before step 5 leaves the installed version untouched.
 
 ### In the app
 
-`apps/desktop/src-tauri/src/updater.rs` owns the state and `update_files.rs` handles the tools. **Settings → About → Updates** shows them. A header button appears once a check finds an update. Before restarting, the shell asks the local server for running work (`GET /api/activity`) and refuses if there is any, or if the server does not answer.
+`apps/desktop/src-tauri/src/updater.rs` owns the state and `update_files.rs` handles the tools. **Settings → About → Updates** shows them. A header button appears once a check finds an update: **Download update** starts the download, then the button shows its progress and becomes **Restart to update**. If the download fails or running work blocks the restart, it leads to Settings, which explains why. Before restarting, the shell asks the local server for running work (`GET /api/activity`) and refuses if there is any, or if the server does not answer.
 
 Testers turn on **Get test versions early** in Settings → About → Updates to use the test feed. Kator remembers the choice in its update folder, and the environment variable `KATOR_UPDATE_CHANNEL=test` also selects it. A channel with no release yet makes GitHub answer 404, which Kator reports as no update for that channel instead of a connection problem. Debug builds also accept a local feed and key, which `node tools/benchmarks/split-update/update-e2e.mjs` uses to update a throwaway installation from start to finish.
 

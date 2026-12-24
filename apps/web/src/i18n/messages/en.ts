@@ -1240,13 +1240,14 @@ export const EN_MESSAGES = {
   'settings.update.autoHint':
     'Kator checks GitHub when it starts and downloads new versions. It installs only when you restart. GitHub sees your IP address; Kator sends no project data.',
   'settings.update.previous': 'Go back to {version}',
-  'settings.update.headerReady': 'Update ready',
+  'settings.update.headerDownload': 'Download update',
+  'settings.update.headerDownloading': 'Downloading {pct}%',
   'settings.update.check': 'Check for updates',
   'settings.update.download': 'Download',
   'settings.update.cancel': 'Cancel',
   'settings.update.restart': 'Restart to update',
   'settings.update.notes': 'Release notes',
-  'settings.update.headerAction': 'Update available',
+  'settings.update.headerFailed': 'Update failed',
   'settings.update.testChannel': 'Get test versions early',
   'settings.update.testChannelHint':
     'Test versions arrive before everyone gets them and may have problems. You can go back after an update.',

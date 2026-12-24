@@ -69,7 +69,8 @@ import { AudioLevelMeter, resumeSharedAudioContext } from './AudioLevelMeter.js'
 import { DesktopWindowControls } from './DesktopWindowControls.js';
 import { isDesktopShell, onNativeDrop } from '../desktop-native.js';
 import { getDesktopBridge } from '../desktop-native.js';
-import { useDesktopUpdate } from '../desktop-update.js';
+import { useDesktopUpdate, type DesktopUpdate, type UpdateStatus } from '../desktop-update.js';
+import { UpdateButton } from './UpdateButton.js';
 import type { LibraryResponse, MediaImportProgress } from '../agent-client.js';
 import { CaptionsPanel, type NewLineDraft, type TranslateCaptionsFn } from './CaptionsPanel.js';
 import type { AudioTrackApi } from './AudioTrackSection.js';
@@ -445,10 +446,11 @@ interface EditorHeaderProps extends Pick<
   readonly showHome?: boolean | undefined;
   readonly onToggleHome?: (() => void) | undefined;
   readonly onOpenDialog: (dialog: EditorDialog) => void;
-  /** Set while an update can be downloaded or installed. */
-  readonly onOpenUpdate?: (() => void) | undefined;
-  /** The update is downloaded and waits only for a restart. */
-  readonly updateReady?: boolean | undefined;
+  /** Absent outside the desktop app. */
+  readonly updateStatus?: UpdateStatus | undefined;
+  readonly onDownloadUpdate?: DesktopUpdate['download'] | undefined;
+  readonly onInstallUpdate?: DesktopUpdate['install'] | undefined;
+  readonly onOpenUpdate: () => void;
 }
 
 /** Memoized, with the tabs below: the shell redraws on every playback step. */
@@ -479,8 +481,10 @@ const EditorHeader = memo(function EditorHeader({
   showHome,
   onToggleHome,
   onOpenDialog,
+  updateStatus,
+  onDownloadUpdate,
+  onInstallUpdate,
   onOpenUpdate,
-  updateReady,
 }: EditorHeaderProps) {
   const { t } = useI18n();
   const desktopShell = isDesktopShell();
@@ -644,10 +648,13 @@ const EditorHeader = memo(function EditorHeader({
 
           <div className="kator-editor-header__right">
             <LocalTasksIndicator api={localTasksApi} onOpenDub={onOpenDubTask} />
-            {onOpenUpdate ? (
-              <Button variant="secondary" size="sm" aria-haspopup="dialog" onClick={onOpenUpdate}>
-                {t(updateReady ? 'settings.update.headerReady' : 'settings.update.headerAction')}
-              </Button>
+            {updateStatus && onDownloadUpdate && onInstallUpdate ? (
+              <UpdateButton
+                status={updateStatus}
+                onDownload={onDownloadUpdate}
+                onInstall={onInstallUpdate}
+                onOpenDetails={onOpenUpdate}
+              />
             ) : null}
             <IconButton
               variant="ghost"
@@ -1401,7 +1408,6 @@ export function EditorShell({
     [],
   );
   const desktopUpdate = useDesktopUpdate();
-  const updateFound = ['available', 'ready'].includes(desktopUpdate?.status.phase ?? '');
   const openUpdate = useCallback(() => {
     setSettingsSection('about');
     setOpenDialog('settings');
@@ -1960,8 +1966,10 @@ export function EditorShell({
         </div>
       ) : null}
       <EditorHeader
-        onOpenUpdate={updateFound ? openUpdate : undefined}
-        updateReady={desktopUpdate?.status.phase === 'ready'}
+        updateStatus={desktopUpdate?.status}
+        onDownloadUpdate={desktopUpdate?.download}
+        onInstallUpdate={desktopUpdate?.install}
+        onOpenUpdate={openUpdate}
         project={project}
         resolvedTheme={resolvedTheme}
         projects={projects}

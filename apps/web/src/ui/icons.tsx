@@ -33,6 +33,7 @@ import { CaretLeft } from '@phosphor-icons/react/dist/ssr/CaretLeft';
 import { CaretRight } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { Check } from '@phosphor-icons/react/dist/ssr/Check';
 import { Copy } from '@phosphor-icons/react/dist/ssr/Copy';
+import { DownloadSimple } from '@phosphor-icons/react/dist/ssr/DownloadSimple';
 import { Eye } from '@phosphor-icons/react/dist/ssr/Eye';
 import { EyeSlash } from '@phosphor-icons/react/dist/ssr/EyeSlash';
 import { Export } from '@phosphor-icons/react/dist/ssr/Export';
@@ -229,6 +230,19 @@ export function SearchIcon({ size = 16, className, style }: IconProps) {
 export function DownloadIcon({ size = 16, className, style }: IconProps) {
   return (
     <Export
+      size={size}
+      weight={ICON_WEIGHT}
+      className={className}
+      style={style}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** Fetching something to this computer; `DownloadIcon` is the export glyph. */
+export function DownloadSimpleIcon({ size = 16, className, style }: IconProps) {
+  return (
+    <DownloadSimple
       size={size}
       weight={ICON_WEIGHT}
       className={className}

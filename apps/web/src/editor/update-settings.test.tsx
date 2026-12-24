@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTO_UPDATE_STORAGE_KEY, useDesktopUpdate, type UpdateStatus } from '../desktop-update.js';
+import { UpdateButton } from './UpdateButton.js';
 import { UpdateSettings } from './UpdateSettings.js';
 
 const IDLE: UpdateStatus = {
@@ -232,6 +233,91 @@ describe('UpdateSettings', () => {
     fakeShell({ update_status: { ...IDLE, supported: false } });
     render(<Harness />);
     await screen.findByText(/only in the installed app/);
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+describe('UpdateButton', () => {
+  const openDetails = vi.fn();
+  function HeaderHarness() {
+    const update = useDesktopUpdate();
+    return update ? (
+      <UpdateButton
+        status={update.status}
+        onDownload={update.download}
+        onInstall={update.install}
+        onOpenDetails={openDetails}
+      />
+    ) : null;
+  }
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    openDetails.mockClear();
+  });
+  afterEach(() => {
+    cleanup();
+    Reflect.deleteProperty(window, '__TAURI__');
+  });
+
+  it('downloads, shows progress and restarts from one button that keeps focus', async () => {
+    const ready: UpdateStatus = { ...AVAILABLE, phase: 'ready' };
+    const shell = fakeShell({
+      update_status: AVAILABLE,
+      update_download: { ...AVAILABLE, phase: 'downloading' },
+      update_install: { blockedBy: [], status: { ...ready, phase: 'installing' } },
+    });
+    render(<HeaderHarness />);
+    const control = await button('Download update');
+    expect(control.getAttribute('data-agent-confirm')).toContain('1.1.0');
+    control.focus();
+    fireEvent.click(control);
+    expect(await button('Downloading 0%')).toBe(control);
+
+    shell.push({ ...AVAILABLE, phase: 'downloading', receivedBytes: 1_250_000 });
+    expect(await button('Downloading 25%')).toBe(control);
+    expect(control.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(control);
+    expect(shell.calls).toEqual(['update_status', 'update_download']);
+
+    shell.push(ready);
+    expect(await button('Restart to update')).toBe(control);
+    expect(document.activeElement).toBe(control);
+    expect(control.getAttribute('data-agent-confirm')).toContain('restarts');
+    expect(screen.getByRole('status').textContent).toContain('1.1.0');
+    fireEvent.click(control);
+    await button('Restarting Kator…');
+    expect(shell.calls).toEqual(['update_status', 'update_download', 'update_install']);
+    expect(openDetails).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['running work', { blockedBy: ['export'], error: null }],
+    ['an error', { blockedBy: [], error: 'unavailable' as const }],
+  ])('opens the details when %s stops the restart', async (_name, { blockedBy, error }) => {
+    const ready: UpdateStatus = { ...AVAILABLE, phase: 'ready' };
+    fakeShell({
+      update_status: ready,
+      update_install: { blockedBy, status: { ...ready, error } },
+    });
+    render(<HeaderHarness />);
+    fireEvent.click(await button('Restart to update'));
+    await vi.waitFor(() => expect(openDetails).toHaveBeenCalledOnce());
+    await button('Restart to update');
+  });
+
+  it('leads to the details after a failed download', async () => {
+    const shell = fakeShell({ update_status: { ...AVAILABLE, error: 'network' } });
+    render(<HeaderHarness />);
+    fireEvent.click(await button('Update failed'));
+    expect(openDetails).toHaveBeenCalledOnce();
+    expect(shell.calls).toEqual(['update_status']);
+  });
+
+  it('stays hidden while there is nothing to install', async () => {
+    const shell = fakeShell({ update_status: IDLE });
+    render(<HeaderHarness />);
+    await vi.waitFor(() => expect(shell.calls).toEqual(['update_status']));
     expect(screen.queryByRole('button')).toBeNull();
   });
 });
