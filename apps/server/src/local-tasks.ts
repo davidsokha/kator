@@ -1692,18 +1692,7 @@ export class LocalTaskSupervisor {
       // otherwise or when the GPU run fails. Cancellation and timeouts are never retried.
       const attempts: WhisperAttempt[] = [];
       if (request.model.id === 'krama-km') {
-        const slowed = path.join(workDir, 'slow.wav');
-        const tempo = await this.#spawnTracked(
-          record,
-          worker.ffmpegBin,
-          ['-nostdin', '-v', 'error', '-i', wavPath, '-af', 'atempo=0.65', slowed],
-          timeoutMs,
-        );
-        if (cancellationRequested(record)) return { kind: 'cancelled' };
-        if (tempo.timedOut) return { kind: 'failed', code: 'LOCAL_TASK_TIMEOUT' };
-        if (tempo.error || tempo.code !== 0)
-          return { kind: 'failed', code: 'LOCAL_TASK_WORKER_FAILED' };
-        workerArgs.push(wavPath, slowed, outputPath, cancelFile);
+        workerArgs.push(wavPath, outputPath, cancelFile);
       } else if (request.model.id === 'whisper-large-v3-turbo') {
         const whisper = worker.whisper!;
         const gpu =
