@@ -926,13 +926,27 @@ export const EN_MESSAGES = {
   'proxy.wait.subtitles': 'Waiting for subtitle extraction to finish',
   'proxy.wait.localOcr': 'Waiting for local subtitle reading to finish',
   'proxy.cacheHint.ram':
-    ' The extended cache was not used because its folder is in memory; choose a folder on disk with KATOR_MEDIA_CACHE_DIR.',
+    ' The 2 GB storage was not used because its folder is in memory; choose a folder on disk with KATOR_MEDIA_CACHE_DIR.',
   'proxy.cacheHint.insideProject':
-    ' The extended cache was not used because its folder is inside the project; choose another with KATOR_MEDIA_CACHE_DIR.',
+    ' The 2 GB storage was not used because its folder is inside the project; choose another with KATOR_MEDIA_CACHE_DIR.',
   'proxy.cacheHint.unavailable':
-    ' The extended cache was not used because its folder could not be created.',
+    ' The 2 GB storage was not used because its folder could not be created.',
   'proxy.err.tooLargeStandard':
-    'This source is too long for the preview cache. Start Kator with KATOR_MEDIA_CACHE_PROFILE=extended to allow 2 GiB.{hint}',
+    'This video is too long for 512 MB of preview storage. Choose 2 GB in Settings → General.',
+  'settings.playback': 'Playback and scrubbing',
+  'settings.previewQuality': 'Preview quality',
+  'settings.previewQuality.proxyHint': 'Uses small 540p copies for smooth editing.',
+  'settings.previewQuality.originalHint': 'Plays the original files at full resolution.',
+  'settings.previewQuality.proxy': 'Proxy (fast)',
+  'settings.previewQuality.original': 'Full quality',
+  'settings.previewStorage': 'Preview storage',
+  'settings.previewStorage.standardHint': 'For videos up to about 25 minutes.',
+  'settings.previewStorage.extendedHint':
+    'For videos up to about 1 hour 45 minutes. Uses up to 2 GB for each project.',
+  'proxy.openStorage': 'Change preview storage',
+  'proxy.err.tooLargeRefused': 'This video is too long for preview storage.{hint}',
+  'start.recentDamaged':
+    'Kator could not read the full list of recent projects. The projects themselves are safe. Use Open folder to find them.',
   'proxy.err.tooLargeExtended':
     'This source is too long for the preview cache. Free some space or edit a shorter source.{hint}',
   'proxy.err.diskSpace':

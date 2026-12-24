@@ -124,3 +124,17 @@ it('creates a project from dropped media and hands the files over', async () => 
   );
   expect(onCreate).not.toHaveBeenCalled();
 });
+
+it('says when the recent projects could not be read', () => {
+  const library = { projectId: null, projectPath: null, projectsDir: '/p', projects: [] };
+  const props = {
+    listFolder: vi.fn(),
+    onCreate: vi.fn(),
+    onCreateWithMedia: vi.fn(),
+    onOpen: vi.fn(),
+  };
+  const view = render(<ProjectStart library={library} {...props} />);
+  expect(screen.queryByText(/could not read the full list/)).toBeNull();
+  view.rerender(<ProjectStart library={{ ...library, recentDamaged: true }} {...props} />);
+  expect(screen.getByText(/could not read the full list/)).toBeTruthy();
+});

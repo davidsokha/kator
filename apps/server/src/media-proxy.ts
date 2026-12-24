@@ -14,6 +14,7 @@ import {
 } from '@kator/core';
 import {
   resolveMediaCacheConfig,
+  type MediaCacheProfile,
   STANDARD_CACHE_BUDGET_BYTES,
   type MediaCacheConfig,
 } from './media-cache-config.js';
@@ -1238,6 +1239,10 @@ export class MediaProxyManager {
     return new Set(this.#leaseCounts.keys());
   }
 
+  leasedPaths(): ReadonlySet<string> {
+    return this.#leasedPathSet();
+  }
+
   /** Returns the current active lease count for `filePath` (used by lifecycle/eviction tests). */
   activeLeaseCount(filePath: string): number {
     return this.#leaseCounts.get(filePath) ?? 0;
@@ -2456,6 +2461,14 @@ export class MediaProxyManager {
  */
 const projectMediaManagers = new WeakMap<object, MediaProxyManager>();
 
+/** Chosen in Settings; without it the environment decides. */
+let chosenCacheProfile: MediaCacheProfile | undefined;
+
+/** Applies to projects opened from now on; see `replaceProjectMediaManager` for an open one. */
+export function setMediaCacheProfile(profile: MediaCacheProfile | undefined): void {
+  chosenCacheProfile = profile;
+}
+
 export function projectMediaManager(owner: object, projectId: string): MediaProxyManager {
   let manager = projectMediaManagers.get(owner);
   if (!manager) {
@@ -2465,7 +2478,11 @@ export function projectMediaManager(owner: object, projectId: string): MediaProx
       projectId: safeProjectId,
       runtimeDir: typeof located.runtimeDir === 'string' ? located.runtimeDir : undefined,
       projectDir: typeof located.projectDir === 'string' ? located.projectDir : undefined,
+      profile: chosenCacheProfile,
     });
+    // Previews left from the larger storage would otherwise keep their space for good.
+    if (config.profile === 'standard' && typeof located.runtimeDir === 'string')
+      clearCache(path.join(located.runtimeDir, 'derived', 'proxy'));
     manager = new MediaProxyManager({
       cacheDir: config.cacheDir,
       maxBudgetBytes: config.maxBudgetBytes,
@@ -2474,6 +2491,25 @@ export function projectMediaManager(owner: object, projectId: string): MediaProx
     projectMediaManagers.set(owner, manager);
   }
   return manager;
+}
+
+/** Removes Kator's own rebuildable files from a cache folder, except those in use. */
+function clearCache(cacheDir: string, inUse?: ReadonlySet<string>): void {
+  try {
+    enforceCacheBudget(cacheDir, 0, inUse);
+  } catch {
+    // Rebuildable files that cannot be removed now only cost space.
+  }
+}
+
+/** Stops the open project's media jobs and drops its previews, so the next use follows the setting. */
+export async function replaceProjectMediaManager(owner: object): Promise<void> {
+  const manager = projectMediaManagers.get(owner);
+  if (!manager) return;
+  // First, so a request that arrives meanwhile already gets the new storage.
+  projectMediaManagers.delete(owner);
+  await manager.cancelAllAndWait();
+  clearCache(manager.cacheConfig.cacheDir, manager.leasedPaths());
 }
 
 /** Cancels the project's running and queued derived-media jobs, if it has a manager. */

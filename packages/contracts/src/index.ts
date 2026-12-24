@@ -68,6 +68,7 @@ export * from './audio-artifact.js';
 export * from './local-tasks.js';
 export * from './ui-transport.js';
 export * from './hardware.js';
+export * from './preview-storage.js';
 export * from './local-models.js';
 export * from './uploads.js';
 export * from './provider-accounts.js';

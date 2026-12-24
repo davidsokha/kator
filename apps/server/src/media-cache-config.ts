@@ -88,7 +88,7 @@ export function parseCacheProfile(value: string | undefined): MediaCacheProfile 
  * Chooses where derived proxies live and how much space they may use.
  *
  * - `standard` (default): the OS temporary directory and 512 MiB, exactly as before.
- * - `extended` (`KATOR_MEDIA_CACHE_PROFILE=extended`): 2 GiB in `<runtimeDir>/derived/proxy`, or in
+ * - `extended` (chosen in Settings, or `KATOR_MEDIA_CACHE_PROFILE=extended`): 2 GiB in `<runtimeDir>/derived/proxy`, or in
  *   `<KATOR_MEDIA_CACHE_DIR>/kator-proxy/<projectId>` when it is set. It is refused, and the standard profile used, when that
  *   location is RAM-backed, inside the project folder (a Git repository) or cannot be created.
  */
@@ -98,6 +98,8 @@ export function resolveMediaCacheConfig(input: {
   readonly projectDir?: string | undefined;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly tmpDir?: string;
+  /** The person's choice in Settings; it wins over the environment. */
+  readonly profile?: MediaCacheProfile | undefined;
 }): MediaCacheConfig {
   const env = input.env ?? process.env;
   const safeProjectId = input.projectId.replace(/[^A-Za-z0-9._-]/g, '_');
@@ -105,7 +107,7 @@ export function resolveMediaCacheConfig(input: {
     cacheDir: path.join(input.tmpDir ?? os.tmpdir(), 'kator-derived-cache', safeProjectId),
     maxBudgetBytes: STANDARD_CACHE_BUDGET_BYTES,
   };
-  const requested = parseCacheProfile(env['KATOR_MEDIA_CACHE_PROFILE']);
+  const requested = input.profile ?? parseCacheProfile(env['KATOR_MEDIA_CACHE_PROFILE']);
   if (requested === 'standard') {
     return { requestedProfile: 'standard', profile: 'standard', ...standard };
   }

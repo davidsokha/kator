@@ -3,7 +3,7 @@ import type { LibraryResponse } from '../agent-client.js';
 import { invokeDesktop, isDesktopShell, onNativeDrop } from '../desktop-native.js';
 import { useI18n } from '../i18n/index.js';
 import { ArrowRightIcon, FilmIcon, FolderOpenIcon, PlusIcon } from '../ui/icons.js';
-import { Button, InlineError, Input, Modal, SearchField } from '../ui/primitives.js';
+import { Button, InlineError, Input, Modal, Notice, SearchField } from '../ui/primitives.js';
 import { FileBrowser, type ListFolder } from './FileBrowser.js';
 import { UPLOAD_ACCEPT, isImportableName, type InitialMedia } from './media-files.js';
 
@@ -338,6 +338,10 @@ export function ProjectStart({
               </Button>
             </div>
           </div>
+
+          {library?.recentDamaged ? (
+            <Notice tone="warning">{t('start.recentDamaged')}</Notice>
+          ) : null}
 
           {isFtux ? (
             <div className="kator-start__templates">

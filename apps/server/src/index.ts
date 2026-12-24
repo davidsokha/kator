@@ -89,9 +89,13 @@ import {
   type MediaProxyManager,
   cancelProjectMediaJobsAndWait,
   projectMediaManager,
+  replaceProjectMediaManager,
+  setMediaCacheProfile,
   serveDerivedFile,
 } from './media-proxy.js';
 import { MediaExportManager, type ExportJobState, type ExportRange } from './media-export.js';
+import { parseCacheProfile } from './media-cache-config.js';
+import { readPreviewStorage, writePreviewStorage } from './preview-storage.js';
 import { audioKeySuffix } from './playback-audio.js';
 import { ProxyPreparations, type ProxyPreparationRequest } from './proxy-preparation.js';
 import { LocalTaskSupervisor } from './local-tasks.js';
@@ -105,7 +109,11 @@ import {
   type OpenedLibraryProject,
   type ProjectLibrary,
 } from './project-library.js';
-import type { LocalModelsResponse, LocalModelUnavailable } from '@kator/contracts';
+import type {
+  LocalModelsResponse,
+  LocalModelUnavailable,
+  PreviewStorageSize,
+} from '@kator/contracts';
 import { CUDA_VOICE_BINARY, CUDA_VOICE_ID, LocalModelManager } from './local-models.js';
 import { kramaConfigured, managedKrama, resolveKrama } from './krama.js';
 import { acquireAsrTranscript, asrModelAvailable } from './asr-acquisition.js';
@@ -1047,6 +1055,7 @@ async function handleLibraryRequest(
       projectPath: current?.projectManager.projectDir ?? null,
       projectsDir: library.projectsDir,
       projects: library.recent(),
+      recentDamaged: library.recentDamaged(),
     });
     return;
   }
@@ -1207,6 +1216,45 @@ async function handleUploadsRequest(
     return;
   }
   writeJson(res, 404, { error: 'NOT_FOUND' });
+}
+
+/** Reads and changes how much space previews may use. The open project switches at once. */
+async function handlePreviewStorageRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  runtime: ServerProjectRuntime | undefined,
+): Promise<void> {
+  const stateDir = resolveStateDir();
+  const current = (): PreviewStorageSize =>
+    readPreviewStorage(stateDir) ?? parseCacheProfile(process.env['KATOR_MEDIA_CACHE_PROFILE']);
+  if (req.method === 'GET') {
+    writeJson(res, 200, { size: current() });
+    return;
+  }
+  if (req.method !== 'POST') {
+    writeJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+    return;
+  }
+  const { size } = await readJsonBody(req);
+  if (size !== 'standard' && size !== 'extended') {
+    throw new ServerOperationError('UNSUPPORTED_MUTATION', 'Choose a preview storage size', 400);
+  }
+  if (size !== current()) {
+    if (
+      runtime &&
+      (mediaExportManagers.get(runtime)?.hasRunningJob() || runtime.sessionManager.hasActiveTurn())
+    ) {
+      throw new ServerOperationError(
+        'UNSUPPORTED_MUTATION',
+        'Wait for the export or agent to finish, then change preview storage',
+        409,
+      );
+    }
+    writePreviewStorage(stateDir, size);
+    setMediaCacheProfile(size);
+    if (runtime) await replaceProjectMediaManager(runtime.projectManager);
+  }
+  writeJson(res, 200, { size: current() });
 }
 
 /**
@@ -2741,6 +2789,20 @@ export function handleLocalRequest(
       writeJson(res, 500, {
         error: 'INTERNAL_ERROR',
         message: 'Kator could not check which projects use these uploads.',
+      });
+    });
+    return;
+  }
+
+  if (switcher && url.pathname === '/api/preview-storage') {
+    void handlePreviewStorageRequest(req, res, runtime).catch((err: unknown) => {
+      if (err instanceof ServerOperationError) {
+        writeJson(res, err.statusCode, { error: err.code, message: err.message });
+        return;
+      }
+      writeJson(res, 500, {
+        error: 'INTERNAL_ERROR',
+        message: 'Kator could not change preview storage.',
       });
     });
     return;
